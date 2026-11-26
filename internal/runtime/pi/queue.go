@@ -465,14 +465,21 @@ func (r *Runner) waitingFor(when runtime.TurnWhen) bool {
 // emitQueueEvent publishes one queue lifecycle event, keeping the client_msg_id
 // that Send supplied so the optimistic bubble can be matched.
 func (r *Runner) emitQueueEvent(item queuedItem, state runtime.QueueState) {
+	turnID := ""
+	if t := r.currentTurn(); t != nil {
+		turnID = t.ID
+	}
+	r.emitQueueEventIn(turnID, item, state)
+}
+
+// emitQueueEventIn publishes one queue lifecycle event in the given turn.
+func (r *Runner) emitQueueEventIn(turnID string, item queuedItem, state runtime.QueueState) {
 	if item.When != runtime.WhenSteer {
 		return
 	}
 	r.emit(func(m runtime.EventMeta) runtime.Event {
-		if t := r.currentTurn(); t != nil {
-			m.TurnID = t.ID
-		}
-		return runtime.QueueEvent{
+		m.TurnID = turnID
+		ev := runtime.QueueEvent{
 			EventMeta:   m,
 			MessageID:   item.ID,
 			ClientMsgID: item.ClientMsgID,
@@ -480,6 +487,15 @@ func (r *Runner) emitQueueEvent(item queuedItem, state runtime.QueueState) {
 			State:       state,
 			Text:        item.Text,
 		}
+		if state == runtime.QueueDiscarded {
+			// Handed back: RuntimeEnv sends again what the user sent, before Pi
+			// expanded templates.
+			if item.SentText != "" {
+				ev.Text = item.SentText
+			}
+			ev.Reason = "the turn ended before Pi took the steer"
+		}
+		return ev
 	})
 }
 
@@ -617,6 +633,12 @@ func (r *Runner) takeItem(item queuedItem) {
 		r.openTurnForQueued(item)
 		return
 	}
+	if item.Handed {
+		// Already handed back as cleared, yet Pi took it: of steers with the same
+		// text Pi took another one. The take belongs to a twin not handed back,
+		// which counts as the cleared one from now on.
+		item = r.swapHandedLocked(item)
+	}
 	r.bindOnLeaveLocked(&item)
 	announce := !item.Announced
 	item.Announced = true
@@ -630,17 +652,44 @@ func (r *Runner) takeItem(item queuedItem) {
 	r.mu.Unlock()
 }
 
+// swapHandedLocked returns the twin (same text, not handed back) of a handed-back
+// steer Pi took, and marks the twin handed back in its place. Without a twin the
+// item is returned as is. The caller holds r.mu.
+func (r *Runner) swapHandedLocked(item queuedItem) queuedItem {
+	for _, list := range [][]queuedItem{r.queue, r.limbo} {
+		for i := range list {
+			twin := &list[i]
+			if twin.When == item.When && twin.TextHash == item.TextHash && twin.Bound && !twin.Handed {
+				taken := *twin
+				twin.Handed = true
+				r.logf("Pi took a steer handed back as cleared; its twin takes its place", "item", item.ID, "twin", taken.ID)
+				return taken
+			}
+		}
+	}
+	r.logf("Pi took a steer handed back as cleared", "item", item.ID)
+	return item
+}
+
 // cancelItem reports an item a clear_queue dropped.
 //
 // QueueCancelled is the user's cancel (Interrupt) and is not handed back; an item
 // a settled turn's clear dropped was not cancelled by anyone, so it goes back to
 // RuntimeEnv as QueueDiscarded. An item already handed back reports nothing more.
+//
+// An item without a client id that a settle clear dropped is an extension's own,
+// not the user's words: it is not handed back, only logged.
 func (r *Runner) cancelItem(item queuedItem, state runtime.QueueState) {
 	if item.Handed {
 		return
 	}
 	r.mu.Lock()
 	r.bindOnLeaveLocked(&item)
+	if state == runtime.QueueDiscarded && item.ClientMsgID == "" {
+		r.mu.Unlock()
+		r.logf("settle clear dropped an extension's queue item", "item", item.ID, "kind", string(item.When), "item_hash", item.TextHash)
+		return
+	}
 	announce := !item.Announced
 	r.mu.Unlock()
 	if announce {

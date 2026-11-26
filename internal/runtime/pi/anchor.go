@@ -3,6 +3,10 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -74,25 +78,29 @@ func (r *Runner) settleWithAnchor(t *turnState, status runtime.TurnStatus, apiEr
 // it puts them back at the head of its queue).
 //
 // clear_queue drops everything, so it is only used when every queued item is one
-// of this runner's steers; an extension's items stay where they are. The caller
-// holds r.mu.
+// of this runner's steers; an extension's items stay where they are. Steers
+// already handed back (their clear is still to be read) are not cleared again.
+// The caller holds r.mu.
 func (r *Runner) leftoverSteersLocked() []queuedItem {
-	if len(r.queue) == 0 {
-		return nil
-	}
+	var out []queuedItem
 	for _, item := range r.queue {
 		if item.When != runtime.WhenSteer || !item.Bound {
 			return nil
 		}
+		if !item.Handed {
+			out = append(out, item)
+		}
 	}
-	return clipItems(r.queue)
+	return clipItems(out)
 }
 
 // discardLeftovers hands the settling turn's leftover steers that Pi cleared back
 // to RuntimeEnv, right before its TurnEnded. Pi answers the clear before the
 // lookup (both are synchronous and were written in that order), so the answer is
-// among the held lines and names exactly what was cleared; a steer missing from it
-// was taken by a run that started meanwhile.
+// normally among the held lines and names exactly what was cleared; a steer
+// missing from it was taken by a run that started meanwhile. Pi takes from the
+// head of its queue and the clear drops what is left, so among steers with the
+// same text the cleared ones are the last.
 //
 // The clear itself takes effect where its answer sits in the stream: its id joins
 // clearCmds before the held lines are processed, so its queue_update parks what
@@ -101,13 +109,20 @@ func (r *Runner) leftoverSteersLocked() []queuedItem {
 // what it was). The handed-back items stay in the mirror until then, marked
 // Handed, and report nothing more.
 //
-// Without an answer (the lookup timed out, the process exited, or Pi never
-// answered the clear) every leftover still mirrored counts as cleared and leaves
-// the mirror now, unless a run started after the settle (it takes them) or no
-// clear reached the holder (Pi still has them). The caller holds frameMu.
+// Without an answer among the held lines:
+//   - the process exited: every leftover still mirrored is handed back;
+//   - a run started after the settle: it may take some first, so the clear is
+//     tracked like an answered one and its late answer decides (clearAnswered
+//     hands back what it dropped); it is given up after a while (expireClear);
+//   - otherwise (the lookup timed out, or Pi never answered the clear): every
+//     leftover still mirrored counts as cleared and leaves the mirror now.
+//
+// Nothing is handed back when no clear reached the holder. The caller holds
+// frameMu.
 func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 	r.mu.Lock()
 	clears := append([]string(nil), s.Clears...)
+	exited := r.sawExit
 	r.mu.Unlock()
 	if len(s.Leftover) == 0 || len(clears) == 0 {
 		return
@@ -131,15 +146,27 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 			cleared[hash]++
 		}
 	}
-	if len(answered) == 0 && heldRunStarted(held) {
-		// No word from the clear, and a run started after the turn settled: it
-		// takes the steers (or leaves them for its own end). Its takes are still
-		// to be processed from the held lines.
+	track := func(ids []string, expire bool) {
+		for _, id := range ids {
+			if !slices.Contains(r.clearCmds, id) {
+				r.clearCmds = append(r.clearCmds, id)
+				r.settleClears = append(r.settleClears, id)
+				if expire {
+					go r.expireClear(id)
+				}
+			}
+		}
+	}
+	if len(answered) == 0 && !exited && heldRunStarted(held) {
+		r.mu.Lock()
+		track(clears, true)
+		r.mu.Unlock()
 		return
 	}
 	var gone []queuedItem
 	r.mu.Lock()
-	for _, left := range s.Leftover {
+	for j := len(s.Leftover) - 1; j >= 0; j-- {
+		left := s.Leftover[j]
 		i := slices.IndexFunc(r.queue, func(q queuedItem) bool { return q.ID == left.ID && q.Bound && !q.Handed })
 		if i < 0 {
 			continue
@@ -156,30 +183,63 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 		}
 		gone = append(gone, item)
 	}
-	for _, id := range answered {
-		if !slices.Contains(r.clearCmds, id) {
-			r.clearCmds = append(r.clearCmds, id)
-			r.settleClears = append(r.settleClears, id)
-		}
-	}
+	track(answered, false)
 	r.mu.Unlock()
+	slices.Reverse(gone) // in queue order
 	for _, item := range gone {
-		text := item.SentText
-		if text == "" {
-			text = item.Text
+		r.emitQueueEventIn(s.Turn.ID, item, runtime.QueueDiscarded)
+	}
+}
+
+// expireClear gives up a settle clear whose answer never came: it leaves
+// clearCmds, and what it parked in limbo (no user message showed it was taken)
+// counts as cleared. While its answer is among the held lines it is not given up.
+func (r *Runner) expireClear(id string) {
+	r.mu.Lock()
+	wait := r.anchorWait
+	r.mu.Unlock()
+	for {
+		select {
+		case <-r.readDone:
+			return
+		case <-time.After(wait):
 		}
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			m.TurnID = s.Turn.ID
-			return runtime.QueueEvent{
-				EventMeta:   m,
-				MessageID:   item.ID,
-				ClientMsgID: item.ClientMsgID,
-				When:        runtime.WhenSteer,
-				State:       runtime.QueueDiscarded,
-				Text:        text,
-				Reason:      "the turn ended before Pi took the steer",
+		r.frameMu.Lock()
+		r.mu.Lock()
+		if !slices.Contains(r.clearCmds, id) || r.closed {
+			r.mu.Unlock()
+			r.frameMu.Unlock()
+			return
+		}
+		pending := false
+		for _, line := range r.held {
+			var head struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
 			}
-		})
+			if json.Unmarshal(line, &head) == nil && head.Type == "response" && head.ID == id {
+				pending = true
+			}
+		}
+		if pending {
+			r.mu.Unlock()
+			r.frameMu.Unlock()
+			continue
+		}
+		r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
+		r.settleClears = slices.DeleteFunc(r.settleClears, func(c string) bool { return c == id })
+		var dropped []queuedItem
+		if len(r.clearCmds) == 0 {
+			dropped, r.limbo = r.limbo, nil
+		}
+		r.mu.Unlock()
+		r.logf("settle clear never answered", "cmd", id, "dropped", len(dropped))
+		for _, item := range dropped {
+			r.cancelItem(item, runtime.QueueDiscarded)
+		}
+		r.emitCheckpoint()
+		r.frameMu.Unlock()
+		return
 	}
 }
 
@@ -242,9 +302,9 @@ func (r *Runner) writeLookup(id, clearCmd string, clear, payload []byte, done ch
 	// once anchorTimeout passed while this runner kept reading. Each command is
 	// its own Write (one whole message per Write).
 	r.writeMu.Lock()
-	if clear != nil && r.tr.Write(ctx, clear) != nil {
-		// The holder refused the clear (or the connection is going): Pi still has
-		// the steers, so they must not be handed back on this clear's account.
+	if clear != nil && writeRefused(r.tr.Write(ctx, clear)) {
+		// The holder refused the clear: Pi still has the steers, so they must not
+		// be handed back on this clear's account.
 		r.mu.Lock()
 		if s := r.settling; s != nil {
 			s.Clears = slices.DeleteFunc(s.Clears, func(c string) bool { return c == clearCmd })
@@ -376,6 +436,25 @@ func heldMessages(held [][]byte) int {
 		}
 	}
 	return n
+}
+
+// writeRefused reports whether a failed Write is known not to have reached the
+// agent: the holder refused it (its input queue was full). A Write cut short by
+// its context, a closed connection or a detach may still have landed, and an
+// attached runner clears again anyway, so those keep the clear.
+func writeRefused(err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, net.ErrClosed), errors.Is(err, io.EOF), errors.Is(err, io.ErrClosedPipe),
+		errors.Is(err, os.ErrClosed), errors.Is(err, runtime.ErrSessionClosed):
+		return false
+	case strings.Contains(err.Error(), "may have been accepted"):
+		// The holder client's answer-behind-output error: the input may be in.
+		return false
+	}
+	return true
 }
 
 // heldRunStarted reports whether a held line starts a run.

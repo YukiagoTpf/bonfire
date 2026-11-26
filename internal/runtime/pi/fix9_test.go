@@ -1,0 +1,242 @@
+package pi
+
+// Round-9 fixes: tests beyond the reviewer's repros (review9_test.go).
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
+)
+
+// The lookup times out after a run started and before Pi answered the settle
+// clear; the daemon restarts before the late answer. The attached runner still
+// knows the clear was the settle's: the answer hands the steer back
+// (QueueDiscarded, not QueueCancelled), once, and the clear is forgotten after
+// it. (mutations N7, N8, N9)
+func TestLateSettleClearAnswerAcrossAttach(t *testing.T) {
+	ctx := context.Background()
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	var mu sync.Mutex
+	clearID := ""
+	var oldConn *runtimetest.ReplayTransport
+	p.onClear = func(id string, tr *runtimetest.ReplayTransport) {
+		mu.Lock()
+		clearID = id
+		mu.Unlock()
+		for _, f := range []string{frameAgentStart, frameTurnStart, r8CustomStart, r8CustomEnd} {
+			tr.PushStdoutLine(f)
+		}
+	}
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] == cmdGetEntries {
+			mu.Lock()
+			defer mu.Unlock()
+			return tr == oldConn // the first process never gets the lookup answered
+		}
+		return p.handle(cmd, tr)
+	})
+	mu.Lock()
+	oldConn = tr
+	mu.Unlock()
+	setAnchorWait(r, 300*time.Millisecond)
+	steerLeftOver(t, p, r, "and the tests")
+	p.abort(tr)
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	cp := waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		c, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			return false
+		}
+		var st adapterState
+		_ = json.Unmarshal(c.State.AdapterState, &st)
+		return st.Settling == nil && len(st.SettleClears) == 1
+	}).(runtime.CheckpointEvent)
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	tr2 := tr.ResumeFrom(cp.State.LastSeq)
+	r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr2, cp.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close(ctx, true)
+	mu.Lock()
+	id := clearID
+	mu.Unlock()
+	appendRaw(t, file, customEntry("x1", "a1"), asstEntry("a2", "x1", "ok", "stop"))
+	for _, f := range []string{`{"type":"queue_update","steering":[],"followUp":[]}`, resp(cmdClearQueue, id, `{"steering":["and the tests"],"followUp":[]}`),
+		assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled} {
+		tr2.PushStdoutLine(f)
+	}
+	evs := collectUntil(t, r2.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	evs = append(evs, drainEvents(r2.Events(), 100*time.Millisecond)...)
+	out, seq := r9Outcomes(evs)
+	if got := out["c-steer"]; len(got) != 1 || got[0] != string(runtime.QueueDiscarded) {
+		t.Fatalf("c-steer outcomes %v (%s), want handed back once", got, seq)
+	}
+	var st adapterState
+	_ = json.Unmarshal(r2.State().AdapterState, &st)
+	if len(st.SettleClears) != 0 || len(st.ClearCmds) != 0 {
+		t.Fatalf("after the answer: settle clears %v, clear commands %v; want none", st.SettleClears, st.ClearCmds)
+	}
+}
+
+// A settle clear whose answer never comes is given up: it leaves the pending
+// clears, what it parked counts as cleared and goes back, and the session can be
+// released.
+func TestUnansweredSettleClearExpires(t *testing.T) {
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	p.onClear = func(id string, tr *runtimetest.ReplayTransport) {
+		// A run starts; Pi drops the steer but its answer is lost.
+		for _, f := range []string{frameAgentStart, frameTurnStart, r8CustomStart, r8CustomEnd} {
+			tr.PushStdoutLine(f)
+		}
+	}
+	lookups := 0
+	var mu sync.Mutex
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] == cmdGetEntries {
+			mu.Lock()
+			lookups++
+			n := lookups
+			mu.Unlock()
+			return n == 1
+		}
+		return p.handle(cmd, tr)
+	})
+	setAnchorWait(r, 200*time.Millisecond)
+	steerLeftOver(t, p, r, "and the tests")
+	p.abort(tr)
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	// The clear's queue_update, then nothing.
+	tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":[]}`)
+	appendRaw(t, file, customEntry("x1", "a1"), asstEntry("a2", "x1", "ok", "stop"))
+	for _, f := range []string{assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled} {
+		tr.PushStdoutLine(f)
+	}
+	var evs []runtime.Event
+	deadline := time.After(3 * time.Second)
+	for {
+		if out, _ := r9Outcomes(evs); len(out["c-steer"]) > 0 {
+			break
+		}
+		select {
+		case ev := <-r.Events():
+			evs = append(evs, ev)
+		case <-deadline:
+			_, seq := r9Outcomes(evs)
+			t.Fatalf("no outcome for the steer: %s", seq)
+		}
+	}
+	evs = append(evs, drainEvents(r.Events(), 300*time.Millisecond)...)
+	out, seq := r9Outcomes(evs)
+	if got := out["c-steer"]; len(got) != 1 || got[0] != string(runtime.QueueDiscarded) {
+		t.Fatalf("c-steer outcomes %v (%s), want handed back once", got, seq)
+	}
+	if ok, why := r.CanIdleRelease(); !ok {
+		t.Fatalf("CanIdleRelease = false (%s)", why)
+	}
+}
+
+// A refused Write is the holder's refusal unless it is a context, connection or
+// closed-session error, or an answer that may still have been taken.
+func TestWriteRefused(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false},
+		{context.Canceled, false},
+		{context.DeadlineExceeded, false},
+		{runtime.ErrSessionClosed, false},
+		{&netClosedErr{}, false},
+		{refusalErr("holder: no answer to the write within 64 MiB of output not taken from Frames; the input may have been accepted"), false},
+		{refusalErr("holder write 3: input_queue_overflow: queue full"), true},
+	} {
+		if got := writeRefused(tc.err); got != tc.want {
+			t.Errorf("writeRefused(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+}
+
+type refusalErr string
+
+func (e refusalErr) Error() string { return string(e) }
+
+// netClosedErr wraps net.ErrClosed the way a closed connection reports it.
+type netClosedErr struct{}
+
+func (*netClosedErr) Error() string { return "use of closed network connection" }
+func (*netClosedErr) Unwrap() error { return net.ErrClosed }
+
+// A steer handed back while its clear's answer is still held behind the next
+// turn's lookup, and that lookup times out: the steer is neither cleared again
+// nor handed back twice. (mutation N1, with leftoverSteersLocked skipping handed
+// items)
+func TestHandedSteerAcrossAnotherSettleThatTimesOut(t *testing.T) {
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	p.onClear = func(id string, tr *runtimetest.ReplayTransport) {
+		p.mu.Lock()
+		text := p.steers[0]
+		p.steers = nil
+		p.mu.Unlock()
+		appendRaw(t, file, customEntry("x1", "a1"), asstEntry("a2", "x1", "ok", "stop"))
+		// A whole run an extension started settles before Pi reads the clear.
+		for _, f := range []string{frameAgentStart, frameTurnStart, r8CustomStart, r8CustomEnd,
+			assistantStart(), assistantEnd("ok", "stop"), turnEnd("stop"), frameAgentEnd, frameSettled,
+			`{"type":"queue_update","steering":[],"followUp":[]}`, resp(cmdClearQueue, id, `{"steering":["`+text+`"],"followUp":[]}`),
+		} {
+			tr.PushStdoutLine(f)
+		}
+	}
+	lookups := 0
+	var mu sync.Mutex
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] == cmdGetEntries {
+			mu.Lock()
+			lookups++
+			n := lookups
+			mu.Unlock()
+			return n == 2 // the extension run's lookup times out
+		}
+		return p.handle(cmd, tr)
+	})
+	setAnchorWait(r, 300*time.Millisecond)
+	steerLeftOver(t, p, r, "and the tests")
+	tr.ResetWrites()
+	p.abort(tr)
+	ends := 0
+	evs := collectUntil(t, r.Events(), func(ev runtime.Event) bool {
+		if _, ok := ev.(runtime.TurnEndedEvent); ok {
+			ends++
+		}
+		return ends == 2
+	})
+	evs = append(evs, drainEvents(r.Events(), 200*time.Millisecond)...)
+	out, seq := r9Outcomes(evs)
+	if got := out["c-steer"]; len(got) != 1 || got[0] != string(runtime.QueueDiscarded) {
+		t.Fatalf("c-steer outcomes %v (%s), want handed back once", got, seq)
+	}
+	clears := 0
+	for _, w := range tr.WriteLines() {
+		if strings.Contains(w, `"clear_queue"`) {
+			clears++
+		}
+	}
+	if clears != 1 {
+		t.Fatalf("%d clears written, want 1 (the handed steer is not cleared again)", clears)
+	}
+	if ok, why := r.CanIdleRelease(); !ok {
+		t.Fatalf("CanIdleRelease = false (%s)", why)
+	}
+}

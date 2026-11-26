@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -390,6 +391,11 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.steerTaken = st.SteerTaken
 	r.clearCmds = st.ClearCmds
 	r.settleClears = st.SettleClears
+	for _, id := range r.settleClears {
+		if slices.Contains(r.clearCmds, id) {
+			go r.expireClear(id)
+		}
+	}
 	r.limbo = st.Limbo
 	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
 	r.turnEnds = st.TurnEnds
@@ -1854,8 +1860,15 @@ func (r *Runner) userMessage(msg *piMessage) {
 	// message nobody registered.
 	clientMsgID := ""
 	if len(r.steerTaken) > 0 {
-		taken := r.steerTaken[0]
-		r.steerTaken = r.steerTaken[1:]
+		// Pi delivers taken steers in order, but it removes a queue item by text
+		// when any user message starts, so a prompt with the same words as a queued
+		// steer reads as that steer's take: prefer the taken item with this text.
+		k := slices.IndexFunc(r.steerTaken, func(q queuedItem) bool { return sameQueuedText(q, text) })
+		if k < 0 {
+			k = 0
+		}
+		taken := r.steerTaken[k]
+		r.steerTaken = slices.Delete(r.steerTaken, k, k+1)
 		clientMsgID = taken.ClientMsgID
 		if !sameQueuedText(taken, text) {
 			// The take decides, the text only cross-checks it.

@@ -82,8 +82,8 @@ type simModel struct {
 	lines       map[string]string
 	seq         int
 	forkSeq     int
-	conts       []string          // first entry of each extension run, in run order
-	userIDs     map[string]string // text of every user message written -> its entry id
+	conts       []string            // first entry of each extension run, in run order
+	userIDs     map[string][]string // text of every user message written -> its entry ids
 	stats       map[string]int
 	maxDelayUS  int
 	seq2        int
@@ -131,7 +131,7 @@ func (m *simModel) appendEntry(role, text string, opener bool) string {
 	m.entries = append(m.entries, simEntry{id: id, role: role, text: text, opener: opener})
 	m.lines[id] = line
 	if role == "user" {
-		m.userIDs[text] = id
+		m.userIDs[text] = append(m.userIDs[text], id)
 	}
 	return id
 }
@@ -428,6 +428,20 @@ func (m *simModel) handle(cmd map[string]any) {
 		behavior, _ := cmd["streamingBehavior"].(string)
 		m.promptSync(id, text, behavior, false)
 	case cmdClearQueue:
+		if os.Getenv("SIM_R9") != "" && !m.streaming && !m.settling && len(m.agentSteer) > 0 && m.rng.Intn(2) == 0 {
+			// review 9: an extension starts a run before Pi reads the clear; the run
+			// may take some of the leftover steers first.
+			m.seq2++
+			m.stats["r9 run before clear"]++
+			before := len(m.agentSteer)
+			m.extTrigger(fmt.Sprintf("x-r9-%d", m.seq2), false)
+			for i := 0; i < 1+m.rng.Intn(6) && len(m.agentSteer) == before && m.streaming; i++ {
+				m.await()
+			}
+			if len(m.agentSteer) < before {
+				m.stats["r9 run took a leftover"]++
+			}
+		}
 		if os.Getenv("SIM_R8") != "" && m.streaming && !m.compacting {
 			// review 8: an extension queued a follow-up in the running run before Pi
 			// read the clear.
@@ -629,7 +643,7 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	file := newSessionFile(t)
 	m := &simModel{
 		t: t, dir: filepath.Dir(file), file: file, sessionID: sessionID,
-		rng: rand.New(rand.NewSource(seed)), maxDelayUS: 1500, lines: map[string]string{}, stats: map[string]int{}, userIDs: map[string]string{},
+		rng: rand.New(rand.NewSource(seed)), maxDelayUS: 1500, lines: map[string]string{}, stats: map[string]int{}, userIDs: map[string][]string{},
 		expand: os.Getenv("SIM_TPL") != "",
 	}
 	cmds := make(chan map[string]any, 64)
@@ -680,6 +694,11 @@ func (s *simRun) drive(ops, phase int) {
 					in := runtime.TurnInput{ClientMsgID: cid, Text: "s-" + cid, When: runtime.WhenSteer}
 					if s.m.expand && rng.Intn(2) == 0 {
 						in.Text = "/tpl s-" + cid
+					}
+					if os.Getenv("SIM_R9") != "" && rng.Intn(3) == 0 {
+						// review 9: steers with the same words (Pi tells them apart by
+						// position only).
+						in.Text = "same words"
 					}
 					s.send(in)
 				case k < 9:
@@ -801,10 +820,15 @@ func (s *simRun) check() []string {
 	sends := s.sends
 	lost := s.lost
 	s.sendMu.Unlock()
-	byText := map[string]string{}
+	// Texts can repeat (SIM_R9): a message is matched to the sender it is tagged
+	// with, or to one of the senders of that text.
+	byText := map[string][]string{}
 	for cid, sd := range sends {
-		byText[sd.text] = cid
-		byText["EXPANDED "+strings.TrimPrefix(sd.text, "/tpl ")] = cid
+		byText[sd.text] = append(byText[sd.text], cid)
+		if strings.HasPrefix(sd.text, "/tpl ") {
+			exp := "EXPANDED " + strings.TrimPrefix(sd.text, "/tpl ")
+			byText[exp] = append(byText[exp], cid)
+		}
 	}
 	s.evMu.Lock()
 	evs := append([]runtime.Event(nil), s.evs...)
@@ -848,7 +872,24 @@ func (s *simRun) check() []string {
 			if e.Role != runtime.RoleUser {
 				continue
 			}
-			want := byText[e.Text]
+			senders := byText[e.Text]
+			want := ""
+			switch {
+			case e.ClientMsgID != "" && slices.Contains(senders, e.ClientMsgID):
+				want = e.ClientMsgID
+			case !e.Interjection && slices.Contains(senders, turnClient[e.TurnID]):
+				want = turnClient[e.TurnID]
+			default:
+				for _, c := range senders {
+					if !interjected[c] && claimed[c] == "" {
+						want = c
+						break
+					}
+				}
+				if want == "" && len(senders) > 0 {
+					want = senders[0]
+				}
+			}
 			if !e.Interjection {
 				if tc := turnClient[e.TurnID]; tc != want && !(tc == "" && lost[want]) {
 					probs = append(probs, fmt.Sprintf("turn %s prompt %q belongs to %s but the turn carries client %q", e.TurnID, e.Text, want, tc))
@@ -898,6 +939,38 @@ func (s *simRun) check() []string {
 			}
 		}
 	}
+	// review 9: every steer reaches exactly one outcome; a steer reported started
+	// reaches the conversation.
+	if os.Getenv("SIM_R9") != "" {
+		outcomes := map[string][]string{}
+		for _, ev := range evs {
+			e, ok := ev.(runtime.QueueEvent)
+			if !ok {
+				continue
+			}
+			switch e.State {
+			case runtime.QueueStarted, runtime.QueueDiscarded, runtime.QueueCancelled, runtime.QueueRefused:
+				if e.ClientMsgID == "" {
+					s.m.mu.Lock()
+					s.m.stats["r9 ext steer "+string(e.State)]++
+					s.m.mu.Unlock()
+					continue
+				}
+				outcomes[e.ClientMsgID] = append(outcomes[e.ClientMsgID], string(e.State))
+				s.m.mu.Lock()
+				s.m.stats["r9 "+string(e.State)]++
+				s.m.mu.Unlock()
+			}
+		}
+		for cid, o := range outcomes {
+			if len(o) > 1 {
+				probs = append(probs, fmt.Sprintf("R9 steer %s has outcomes %v", cid, o))
+			}
+			if len(o) == 1 && o[0] == string(runtime.QueueStarted) && !interjected[cid] && claimed[cid] == "" {
+				probs = append(probs, fmt.Sprintf("R9 steer %s reported started but never reached the conversation", cid))
+			}
+		}
+	}
 	for cid, sd := range sends {
 		if sd.err != nil || sd.disp == runtime.DispositionHandled {
 			continue
@@ -923,9 +996,9 @@ func (s *simRun) check() []string {
 // message that started it. Every text is unique in a round.
 func (s *simRun) anchorCheck(evs []runtime.Event) []string {
 	s.m.mu.Lock()
-	userIDs := make(map[string]string, len(s.m.userIDs))
+	userIDs := make(map[string][]string, len(s.m.userIDs))
 	for k, v := range s.m.userIDs {
-		userIDs[k] = v
+		userIDs[k] = append([]string(nil), v...)
 	}
 	conts := append([]string(nil), s.m.conts...)
 	s.m.mu.Unlock()
@@ -942,7 +1015,7 @@ func (s *simRun) anchorCheck(evs []runtime.Event) []string {
 		case runtime.TurnEndedEvent:
 			text, prompted := first[e.TurnID]
 			switch {
-			case prompted && e.NativeAnchor != userIDs[text]:
+			case prompted && !slices.Contains(userIDs[text], e.NativeAnchor):
 				probs = append(probs, fmt.Sprintf("turn %s (first user %q) anchored at %q, the model wrote %q", e.TurnID, text, e.NativeAnchor, userIDs[text]))
 			case !prompted && e.NativeAnchor != "" && !slices.Contains(conts, e.NativeAnchor):
 				probs = append(probs, fmt.Sprintf("turn %s without a user message anchored at %q, not at an extension's message", e.TurnID, e.NativeAnchor))

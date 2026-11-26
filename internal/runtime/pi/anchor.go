@@ -413,6 +413,19 @@ func (r *Runner) forgetKeptLocked(id string) {
 // would have been answered first. The steers parked behind it, with no other
 // clear pending, left Pi's queue by Pi's own doing: they are takes, settled as
 // a clear that dropped nothing settles them. Runs in the read loop.
+//
+// This rule holds for clears only; do not extend it to prompts. In Pi 1.6.0:
+//   - rpc-mode.js reads stdin line by line and calls `void handleInputLine(line)`
+//     for each: lines are handled concurrently, not one after another.
+//   - Its "clear_queue" case returns success(session.clearQueue()) with no await;
+//     the answer is output in a microtask queued before any later line's.
+//   - Its "prompt" case answers from the preflightResult callback, which
+//     agent-session.js prompt() calls only after `await _preparePrompt` (the
+//     extension input hooks, `await _runInputHandlers`) and, for a steer,
+//     `await _queueSteer`.
+// So an answer to a command written after a prompt does not show that Pi never
+// read the prompt: a later clear is regularly answered first. A kept prompt only
+// expires on a quiet stream (expireKept).
 func (r *Runner) dropUnreadKeptClears(answered string) {
 	r.mu.Lock()
 	var unread []string

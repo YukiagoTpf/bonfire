@@ -154,3 +154,67 @@ func TestJ9FixInFlightHandBackForgetsTheID(t *testing.T) {
 		t.Fatalf("a replayed hand-back queued it again: %v", q)
 	}
 }
+
+// A turn the reload already read, started at the computer after the rewind:
+// its live start still makes the session work, and its live end is not
+// shown a second time.
+func TestJ9FixReloadedTurnStillMovesTheSession(t *testing.T) {
+	r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+		ad.caps.RewindConversation = true
+		ad.rewindFullRewrite = true
+		ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+			if cursor != "" {
+				return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end"}, nil
+			}
+			evs := append(historyTurn("t1", "t1", "q1", "a1"), historyTurn("t5", "t5", "q5", "a5")...)
+			return &runtime.HistoryBatch{HistoryID: "th", Cursor: "after:t5", Events: evs}, nil
+		}
+	})
+	sid := r.ref.GetSessionId()
+	for _, n := range []string{"1", "2"} {
+		pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "t" + n, Prompt: "q" + n})
+		pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+	}
+	r.up.waitFor(t, "two turns", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, sid, false), []string{"q1", "q2"})
+	})
+	r.waitUntil("idle", func() bool {
+		_, st, _ := hubView(r.up.snapshot(), sid)
+		return st != pb.HostStatus_HOST_STATUS_WORKING
+	})
+	if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.up.waitFor(t, "reloaded", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, sid, true), []string{"q1", "q5"})
+	})
+	pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t5", NativeAnchor: "t5", Prompt: "q5"})
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t5", Status: "completed"})
+	r.waitUntil("t5 over", func() bool {
+		_, st, _ := hubView(r.up.snapshot(), sid)
+		return st != pb.HostStatus_HOST_STATUS_WORKING
+	})
+	time.Sleep(200 * time.Millisecond)
+	if p := prompts(r.up.snapshot(), sid, false); !slices.Equal(p, []string{"q1", "q5"}) {
+		t.Fatalf("turns shown after the live frames: %v", p)
+	}
+	ends := 0
+	for _, ev := range r.up.snapshot() {
+		rep := ev.GetItemsReport()
+		if rep == nil || rep.GetSessionId() != sid {
+			continue
+		}
+		if rep.GetRewritten() {
+			ends = 0
+		}
+		for _, it := range rep.GetItems() {
+			if it.GetTurnEnd() {
+				ends++
+			}
+		}
+	}
+	if ends != 2 {
+		t.Fatalf("turn ends shown after the reload: %d, want 2 (t1, t5)", ends)
+	}
+}

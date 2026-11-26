@@ -68,3 +68,40 @@ export function Pill({
     </Base.Root>
   );
 }
+
+/**
+ * Pills folded into one 28 px line for short screens: 「Opus 5.5 · high ·
+ * auto · 上下文 76%」, each value in its pill's tone; the whole line opens
+ * the pills (`onOpen`, usually a Sheet with them). The touch target is
+ * taller than the line (2.1).
+ */
+export function PillSummary({
+  items,
+  label,
+  onOpen,
+}: {
+  items: ReadonlyArray<{ key: string; text: string; tone?: "default" | "warning" | "danger" }>;
+  /** What opens, for screen readers: 「改模型、思考强度和权限模式」. */
+  label: string;
+  onOpen: () => void;
+}) {
+  const text = items.map((item) => item.text).join(" · ");
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`${label}，现在是 ${text}`}
+      className="relative flex h-7 min-w-0 max-w-full items-center gap-1 rounded-full px-2 text-xs text-secondary select-none after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
+    >
+      <span className="min-w-0 truncate">
+        {items.map((item, i) => (
+          <span key={item.key}>
+            {i > 0 ? " · " : null}
+            <span className={item.tone === "warning" ? "text-warning" : item.tone === "danger" ? "text-danger" : undefined}>{item.text}</span>
+          </span>
+        ))}
+      </span>
+      <ExpandIcon aria-hidden className="size-3 shrink-0 text-tertiary" />
+    </button>
+  );
+}

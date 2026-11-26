@@ -25,9 +25,11 @@ import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
 import { Menu, MenuChoices, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
-import { Pill } from "@/ui/Pill";
+import { Pill, PillSummary } from "@/ui/Pill";
+import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
 
+import { composerIsCompact } from "./compactControls";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { Timeline } from "./Timeline";
 
@@ -42,6 +44,7 @@ export function SessionView({
   headerActions,
   showConnection = true,
   teamTab = true,
+  compactControls = false,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
@@ -56,6 +59,12 @@ export function SessionView({
    * Workers are left to their Leader and never shown.
    */
   teamTab?: boolean;
+  /**
+   * Fold the pills above the input into one 28 px line that opens them
+   * in a sheet: true, or "auto" for pages under 700 px high or 400 to
+   * 500 px wide (compactControls.ts). Off by default.
+   */
+  compactControls?: boolean | "auto";
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -65,6 +74,9 @@ export function SessionView({
   const [view, setView] = useState<"talk" | "team">("talk");
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
+  const page = useRef<HTMLDivElement>(null);
+  const size = useSize(page, compactControls === "auto");
+  const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
 
   // Seen once open (新进展 → quiet).
   useEffect(() => {
@@ -88,7 +100,7 @@ export function SessionView({
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-bg">
+    <div ref={page} className="flex h-full min-h-0 flex-col bg-bg">
       <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} />
       {showConnection && !hub.hub.connected ? (
         <div className="border-b border-border bg-surface px-4 py-1.5">
@@ -143,6 +155,7 @@ export function SessionView({
             session={session}
             notice={notice}
             onNotice={setNotice}
+            compact={compact}
             pointer={
               pendingOut ? (
                 // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
@@ -164,6 +177,21 @@ const PENDING_WORDS: Record<string, string> = {
   plan: "计划等你批",
   dialog: "有一个选择等你定",
 };
+
+/** The element's size while `watch`, else 0 × 0. */
+function useSize(ref: RefObject<HTMLElement | null>, watch: boolean): { width: number; height: number } {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!watch || !element) return;
+    const measure = () => setSize((old) => (old.width === element.clientWidth && old.height === element.clientHeight ? old : { width: element.clientWidth, height: element.clientHeight }));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, watch]);
+  return watch ? size : { width: 0, height: 0 };
+}
 
 /** The session's card waiting on the user, if any. */
 function pendingCard(detail: { turns: Array<{ blocks: Block[] }> } | undefined): { id: string; kind: string } | undefined {
@@ -270,16 +298,20 @@ function SessionComposer({
   notice,
   onNotice,
   pointer,
+  compact,
 }: {
   session: Session;
   notice: { tone: NoticeTone; text: string } | null;
   onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
+  /** The pills as one line that opens them in a sheet. */
+  compact: boolean;
   /** 「有一个提问等你回答 ›」 when that card is out of view. */
   pointer?: ReactNode;
 }) {
   const transport = useTransport();
   const [draft, setDraft] = useState("");
   const [resuming, setResuming] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const working = session.attention === "working";
   const caps = session.caps;
   // How a message sent while it works lands (8.13): it waits for the turn to end
@@ -387,6 +419,25 @@ function SessionComposer({
     </>
   );
 
+  const summary: Array<{ key: string; text: string; tone?: "default" | "warning" | "danger" }> = [{ key: "model", text: session.model }];
+  if (session.effort && session.efforts.length > 0) summary.push({ key: "effort", text: session.effort });
+  if (caps.permissionModes.length > 0 && session.permissionMode) {
+    summary.push({ key: "mode", text: permissionModeName(session.permissionMode), tone: DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default" });
+  }
+  if (both) summary.push({ key: "busy", text: `忙时：${BUSY_WAY[busyWay]}` });
+  if (context !== undefined) summary.push({ key: "context", text: `上下文 ${percent(context)}`, tone: level === "normal" ? "default" : level });
+
+  const controls = compact ? (
+    <>
+      <PillSummary items={summary} label="改模型、思考强度和权限模式" onOpen={() => setControlsOpen(true)} />
+      <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="会话设置">
+        <div className="flex flex-wrap items-center gap-1.5">{toolbar}</div>
+      </Sheet>
+    </>
+  ) : (
+    toolbar
+  );
+
   return (
     <Composer
       value={draft}
@@ -409,7 +460,7 @@ function SessionComposer({
           : undefined
       }
       onAttach={caps.images || caps.files ? () => onNotice({ tone: "info", text: "演示里还不能加文件" }) : undefined}
-      toolbar={toolbar}
+      toolbar={controls}
       notice={noticeLine}
     />
   );

@@ -1124,6 +1124,12 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 		e.forgetSteer(s, ev.ClientMsgID)
 		return
 	case runtime.QueueCancelled:
+		if ev.ClientMsgID == "" {
+			// An item the agent or an extension queued itself (Pi's settle
+			// clear): not the user's words, so no notice; its queue item
+			// above already ends it.
+			return
+		}
 		sent, _ := e.takeSentSteer(s, ev.ClientMsgID)
 		e.noteHandedBackInFlight(s, ev)
 		if strings.TrimSpace(sent.Text) != "" {

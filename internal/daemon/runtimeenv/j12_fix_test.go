@@ -126,3 +126,32 @@ func TestJ12FixLateTurnOfItsOwnTakesTheQueuedSteer(t *testing.T) {
 		t.Fatalf("queue file: %v", q)
 	}
 }
+
+// A cancelled queue item without a ClientMsgID (Pi's settle clear of an
+// extension's item) is not the user's: no "steer cancelled" notice.
+func TestJ12FixCancelledExtensionItemNoNotice(t *testing.T) {
+	r := newV4Rig(t, runtime.KindPi, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	pushWire(r.h.tr, wireMsg{Type: "queue", State: string(runtime.QueueQueued), Text: "extension words"})
+	pushWire(r.h.tr, wireMsg{Type: "queue", State: string(runtime.QueueCancelled), Text: "extension words"})
+	// A steer of the user's, cancelled after it: its notice comes, so the
+	// extension's had its turn by then.
+	if _, err := r.send("my words", "steer", "sm"); err != nil {
+		t.Fatal(err)
+	}
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "sm", State: string(runtime.QueueCancelled), Text: "my words"})
+	r.waitUntil("the user's notice", func() bool {
+		for _, n := range r.notices() {
+			if strings.Contains(n, "my words") {
+				return true
+			}
+		}
+		return false
+	})
+	for _, n := range r.notices() {
+		if strings.Contains(n, "extension words") {
+			t.Fatalf("notice for an extension's item: %q", n)
+		}
+	}
+}

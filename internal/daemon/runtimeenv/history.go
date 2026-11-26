@@ -350,19 +350,75 @@ var (
 var (
 	errReloadInterrupted = errors.New("reload interrupted by the user")
 	errReloadTimedOut    = errors.New("reload out of time")
+	errReloadOverflow    = errors.New("reload ended: too many events meanwhile")
 )
+
+// maxReloadBacklog bounds the events a reload holds back while it reads
+// (readReload); past it the reload ends with what it read.
+var maxReloadBacklog = 8192
+
+// reloadBacklog is the event loop's channel and the events read from it
+// while a reload reads the transcript (consumeEvents handles them next).
+type reloadBacklog struct {
+	ch      <-chan runtime.Event
+	backlog *[]runtime.Event
+}
+
+type reloadBacklogKey struct{}
+
+func withReloadBacklog(ctx context.Context, ch <-chan runtime.Event, backlog *[]runtime.Event) context.Context {
+	return context.WithValue(ctx, reloadBacklogKey{}, reloadBacklog{ch: ch, backlog: backlog})
+}
 
 // readReload reads the whole transcript for a reload, bounded by
 // reloadTimeout and ended by an interrupt (s.reloadCancel). cause says why
-// it stopped early: errReloadInterrupted, errReloadTimedOut, or nil (read,
-// or failed on its own).
+// it stopped early: errReloadInterrupted, errReloadTimedOut,
+// errReloadOverflow (with what was read), or nil (read, or failed on its
+// own). On the event loop (consumeEvents), it reads the runner's events
+// meanwhile into the loop's backlog: an adapter that answers the read on
+// the same stream (Codex) is not stuck behind a full channel.
 func (e *Env) readReload(ctx context.Context, s *rtSession, hist string, limit time.Duration) (*runtime.HistoryBatch, bool, error) {
 	cctx, cancel := context.WithCancelCause(ctx)
 	tctx, tcancel := context.WithTimeoutCause(cctx, limit, errReloadTimedOut)
 	e.mu.Lock()
 	s.reloadCancel = func() { cancel(errReloadInterrupted) }
 	e.mu.Unlock()
-	batch, complete := e.readNativeHistoryAll(tctx, s, hist, "")
+	var (
+		batch    *runtime.HistoryBatch
+		complete bool
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				e.log.Error("panic reading the transcript for a reload", "session", s.id, "panic", r)
+				batch, complete = nil, false
+			}
+		}()
+		batch, complete = e.readNativeHistoryAll(tctx, s, hist, "")
+	}()
+	src, _ := ctx.Value(reloadBacklogKey{}).(reloadBacklog)
+	evCh := src.ch
+	if src.backlog == nil {
+		evCh = nil
+	}
+	for waiting := true; waiting; {
+		select {
+		case <-done:
+			waiting = false
+		case ev, ok := <-evCh:
+			if !ok {
+				evCh = nil // the loop sees it closed next
+				continue
+			}
+			*src.backlog = append(*src.backlog, ev)
+			if len(*src.backlog) == maxReloadBacklog {
+				e.log.Warn("too many events during a transcript reload; ending it", "session", s.id, "events", maxReloadBacklog)
+				cancel(errReloadOverflow)
+			}
+		}
+	}
 	e.mu.Lock()
 	s.reloadCancel = nil
 	e.mu.Unlock()
@@ -371,6 +427,9 @@ func (e *Env) readReload(ctx context.Context, s *rtSession, hist string, limit t
 	cancel(nil)
 	if batch != nil && complete {
 		return batch, true, nil
+	}
+	if errors.Is(cause, errReloadOverflow) {
+		return batch, false, cause
 	}
 	if cause != nil && ctx.Err() == nil {
 		return nil, false, cause // stopped early: what was read does not count
@@ -418,9 +477,14 @@ func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory s
 		// interrupt's events wait behind it.
 		e.log.Info("transcript reload interrupted; reading again", "session", s.id)
 		batch, complete, cause = e.readReload(ctx, s, hist, reloadRetryTimeout)
-		if cause != nil {
+		if cause != nil && !errors.Is(cause, errReloadOverflow) {
 			cause = errReloadInterrupted // what the user did, not the short retry
 		}
+	}
+	// Ended for the events held back meanwhile: like a read cut short.
+	overflow := errors.Is(cause, errReloadOverflow)
+	if overflow {
+		cause = nil
 	}
 	if batch != nil {
 		e.mu.Lock()
@@ -447,6 +511,12 @@ func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory s
 		}
 		e.log.Warn("transcript reload after a rewrite did not finish; keeping the conversation", "session", s.id, "cause", cause)
 		e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msg, true, e.now())}, nil, nil, false, false)
+		return
+	}
+	if overflow {
+		// Nothing read yet: the conversation stays as it was.
+		e.log.Warn("transcript reload after a rewrite ended before a page; keeping the conversation", "session", s.id)
+		e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadPartial, true, e.now())}, nil, nil, false, false)
 		return
 	}
 	e.log.Warn("cannot reload the transcript after a rewrite; clearing the conversation", "session", s.id)

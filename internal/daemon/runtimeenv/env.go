@@ -2996,24 +2996,59 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 	if !caps.Interrupt {
 		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持中断")
 	}
-	res, err := runner.Interrupt(ctx)
+	// A transcript reload under way ends once the interrupt went through
+	// (the user stopped work: the reload does not hold up its events), or
+	// after interruptReloadGrace if the answer is slow; refused quickly
+	// (no turn to stop, say), the reload goes on.
+	type answer struct {
+		res *runtime.InterruptResult
+		err error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				answered <- answer{err: fmt.Errorf("interrupt panicked: %v", r)}
+			}
+		}()
+		res, err := runner.Interrupt(ctx)
+		answered <- answer{res, err}
+	}()
+	var a answer
+	grace := time.NewTimer(interruptReloadGrace)
+	select {
+	case a = <-answered:
+		grace.Stop()
+		if a.err == nil {
+			e.cancelReload(s)
+		}
+	case <-grace.C:
+		e.cancelReload(s)
+		a = <-answered
+	}
+	res, err := a.res, a.err
 	if err != nil {
-		// Refused (no turn to stop, say): a transcript reload under way
-		// goes on.
 		return mapRuntimeErrorLog(e.log, err)
 	}
-	e.mu.Lock()
-	if cancel := s.reloadCancel; cancel != nil {
-		// The user stopped work: a transcript reload does not hold up the
-		// events of the interrupt.
-		cancel()
-	}
-	e.mu.Unlock()
 	if res != nil && res.Unconfirmed {
 		e.log.Warn("interrupt unconfirmed; recycling session process", "session", s.id)
 		go e.recycleSession(context.WithoutCancel(ctx), s)
 	}
 	return nil
+}
+
+// interruptReloadGrace is how long an interrupt's answer may take before a
+// transcript reload under way ends anyway.
+var interruptReloadGrace = 200 * time.Millisecond
+
+// cancelReload ends a transcript reload under way (readReload).
+func (e *Env) cancelReload(s *rtSession) {
+	e.mu.Lock()
+	cancel := s.reloadCancel
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // recycleSession kills an unresponsive runner after an unconfirmed interrupt,
@@ -4132,9 +4167,39 @@ func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTran
 	defer persistTick.Stop()
 
 	evCh := runner.Events()
-	ctx := context.Background()
+	// A reload after a rewrite keeps reading evCh into backlog while it
+	// reads the transcript (readReload), so the adapter never blocks on a
+	// full channel; backlog is handled first, in order.
+	var backlog []runtime.Event
+	ctx := withReloadBacklog(context.Background(), evCh, &backlog)
+	handle := func(ev runtime.Event) {
+		if _, isClosed := ev.(runtime.SessionClosedEvent); !isClosed && !e.isCurrentRunner(s, runner) {
+			// Ignore non-terminal events from a stale/replaced runner.
+			return
+		}
+		if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
+			e.handleCheckpoint(s, dt, cp)
+			return
+		}
+		if closedEv, isClosed := ev.(runtime.SessionClosedEvent); !isClosed || closedEv.Reason != runtime.CloseDetached {
+			e.mu.Lock()
+			if s.runner == runner {
+				s.attachHadActivity = true
+				s.reconnectAttempt = 0
+			}
+			e.mu.Unlock()
+		}
+		e.handleEvent(ctx, s, runner, dt, ev)
+	}
 
 	for {
+		if len(backlog) > 0 {
+			ev := backlog[0]
+			backlog[0] = nil
+			backlog = backlog[1:]
+			handle(ev)
+			continue
+		}
 		select {
 		case ev, ok := <-evCh:
 			if !ok {
@@ -4146,23 +4211,7 @@ func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTran
 				}
 				return
 			}
-			if _, isClosed := ev.(runtime.SessionClosedEvent); !isClosed && !e.isCurrentRunner(s, runner) {
-				// Ignore non-terminal events from a stale/replaced runner.
-				continue
-			}
-			if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
-				e.handleCheckpoint(s, dt, cp)
-				continue
-			}
-			if closedEv, isClosed := ev.(runtime.SessionClosedEvent); !isClosed || closedEv.Reason != runtime.CloseDetached {
-				e.mu.Lock()
-				if s.runner == runner {
-					s.attachHadActivity = true
-					s.reconnectAttempt = 0
-				}
-				e.mu.Unlock()
-			}
-			e.handleEvent(ctx, s, runner, dt, ev)
+			handle(ev)
 
 		case <-persistTick.C:
 			if e.isCurrentRunner(s, runner) {

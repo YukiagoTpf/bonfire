@@ -107,6 +107,13 @@ func CancelRefusalTextForTest(kind runtime.InteractionKind, err error) string {
 	return userMessage(cancelRefusal(nil, kind, err))
 }
 
+// SetReloadBacklogForTest sets how many events a reload holds back.
+func SetReloadBacklogForTest(n int) func() {
+	old := maxReloadBacklog
+	maxReloadBacklog = n
+	return func() { maxReloadBacklog = old }
+}
+
 // SetReloadTimeoutForTest bounds a whole reload after a rewrite.
 func SetReloadTimeoutForTest(d time.Duration) func() {
 	old, oldRetry := reloadTimeout, reloadRetryTimeout

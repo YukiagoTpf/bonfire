@@ -4,6 +4,8 @@ package runtimeenv
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -68,5 +70,54 @@ func TestJ11FixLateTakeOfAHandedBackSteer(t *testing.T) {
 	env.finishSettled(ctx, s, queuedMsg{ClientMsgID: "qh", Text: "H", Steer: true})
 	if len(s.queue) != 0 {
 		t.Fatalf("a hand-back the agent took back is queued: %v", s.queue)
+	}
+}
+
+// A steer of attachments only loses them at a turn end too.
+func TestJ11FixTurnEndDropsAttachmentsOnlySteers(t *testing.T) {
+	s := &rtSession{sentSteers: map[string]sentSteer{"qa": {Attachments: []runtime.Attachment{{BlobID: "b1", Name: "a.png"}}}}}
+	dropSteerWordsLocked(s)
+	if v, ok := s.sentSteers["qa"]; !ok || len(v.Attachments) != 0 {
+		t.Fatalf("after the turn end: %v %v", v, ok)
+	}
+}
+
+// While a hand-back is held, a record write keeps the checkpoint on disk
+// but the session's options as they are now.
+func TestJ11FixHeldWriteKeepsTheCurrentOptions(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "runtime")
+	env, err := New(Config{HomeDir: t.TempDir(), StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := runtime.SessionRef{Agent: runtime.KindCodex, NativeID: "j11-o"}
+	s := &rtSession{
+		key: "s_j11o", id: "codex:j11-o", ref: ref, holderID: "h-j11", cwd: "/tmp",
+		options:        runtime.SessionOptions{Model: "m-old"},
+		lastCheckpoint: &runtime.RunnerState{Version: 1, Ref: ref, HolderID: "h-j11", LastSeq: 5},
+		pendingPersist: true,
+	}
+	env.flushPendingCheckpoint(s, nil, true)
+	env.mu.Lock()
+	s.settling = map[string]*runtime.QueueEvent{"qa": {ClientMsgID: "qa", State: runtime.QueueDiscarded}}
+	s.lastCheckpoint = &runtime.RunnerState{Version: 1, Ref: ref, HolderID: "h-j11", LastSeq: 9}
+	s.options = runtime.SessionOptions{Model: "m-new"}
+	env.mu.Unlock()
+	env.saveSentSteers(s)
+	b, err := os.ReadFile(sessionRecordPath(stateDir, s.key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct {
+		State struct {
+			LastSeq uint64                 `json:"last_seq"`
+			Options runtime.SessionOptions `json:"options"`
+		} `json:"state"`
+	}
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.State.LastSeq != 5 || rec.State.Options.Model != "m-new" {
+		t.Fatalf("held write: last_seq %d, model %q", rec.State.LastSeq, rec.State.Options.Model)
 	}
 }

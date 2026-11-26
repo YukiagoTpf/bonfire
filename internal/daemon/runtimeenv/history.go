@@ -49,11 +49,13 @@ const maxHistoryPages = 10000
 // move, or a page the adapter marks Reset (it would start over: ACP does so
 // at the position of a turn still open, which the pages read already
 // cover). The result is one batch with every page's events and the last
-// cursor; Reset and UnstableAnchors come from the first page.
-func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID, cursor string) *runtime.HistoryBatch {
+// cursor; Reset and UnstableAnchors come from the first page. complete is
+// false when a later page could not be read (or the page bound was hit):
+// the batch then holds only the pages before it.
+func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID, cursor string) (batch *runtime.HistoryBatch, complete bool) {
 	first := e.readNativeHistory(ctx, s, historyID, cursor)
 	if first == nil {
-		return nil
+		return nil, false
 	}
 	out := *first
 	out.Events = slices.Clone(first.Events)
@@ -61,12 +63,22 @@ func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID,
 		historyID = out.HistoryID
 	}
 	last := first
-	for range maxHistoryPages {
+	complete = true
+	for i := 0; ; i++ {
 		if len(last.Events) == 0 || out.Cursor == "" {
 			break
 		}
+		if i == maxHistoryPages {
+			complete = false
+			break
+		}
 		next := e.readNativeHistory(ctx, s, historyID, out.Cursor)
-		if next == nil || next.Reset || next.Cursor == out.Cursor {
+		if next == nil {
+			e.log.Warn("transcript read stopped at a page that could not be read", "session", s.id, "pages", i+1)
+			complete = false
+			break
+		}
+		if next.Reset || next.Cursor == out.Cursor {
 			break
 		}
 		out.Events = append(out.Events, next.Events...)
@@ -76,18 +88,23 @@ func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID,
 		out.UnstableAnchors = out.UnstableAnchors || next.UnstableAnchors
 		last = next
 	}
-	return &out
+	return &out, complete
 }
 
 // importNativeHistory reports the history of a native session just opened
 // for import and records its turns.
 func (e *Env) importNativeHistory(ctx context.Context, s *rtSession) {
-	batch := e.readNativeHistoryAll(ctx, s, "", "")
+	batch, complete := e.readNativeHistoryAll(ctx, s, "", "")
 	if batch == nil {
 		return
 	}
 	e.ingestHistory(ctx, s, batch, false)
+	if !complete {
+		e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryImportPartial, true, e.now())}, nil, nil, false, false)
+	}
 }
+
+const msgHistoryImportPartial = "没能读出全部对话记录，这里只显示了前面一部分；会话可以照常使用"
 
 // catchUpNativeHistory reports what was added to the transcript while the
 // session slept. Caller holds sendMu, before the agent is opened again.
@@ -107,10 +124,18 @@ func (e *Env) catchUpNativeHistory(ctx context.Context, s *rtSession) {
 		e.log.Info("transcript position is stale; not catching up", "session", s.id)
 		return
 	}
-	batch := e.readNativeHistoryAll(ctx, s, histID, cursor)
+	batch, complete := e.readNativeHistoryAll(ctx, s, histID, cursor)
 	if batch == nil {
 		return
 	}
+	if !complete && (batch.Reset || batch.UnstableAnchors) {
+		// A whole transcript cut short would replace the conversation with
+		// part of it: keep what is shown; the next wake reads again.
+		e.log.Warn("transcript catch-up cut short; not reloading", "session", s.id)
+		return
+	}
+	// Appended page by page: what was read goes on, and the cursor is where
+	// the next wake goes on from.
 	if len(batch.Events) == 0 && !batch.Reset {
 		e.setNativeCursor(s, batch)
 		return
@@ -121,8 +146,9 @@ func (e *Env) catchUpNativeHistory(ctx context.Context, s *rtSession) {
 		e.ingestHistory(ctx, s, batch, true)
 	case batch.UnstableAnchors:
 		// Turns cannot be appended by anchor: reload the whole transcript.
-		full := e.readNativeHistoryAll(ctx, s, histID, "")
-		if full == nil {
+		full, fullComplete := e.readNativeHistoryAll(ctx, s, histID, "")
+		if full == nil || !fullComplete {
+			e.log.Warn("transcript reload for catch-up could not be read in full; not reloading", "session", s.id)
 			return
 		}
 		e.ingestHistory(ctx, s, full, true)
@@ -139,8 +165,18 @@ func (e *Env) syncNativeCursor(ctx context.Context, s *rtSession) {
 	cursor := s.nativeCursor
 	histID := s.nativeHistoryID
 	e.mu.Unlock()
-	if batch := e.readNativeHistoryAll(ctx, s, histID, cursor); batch != nil {
+	batch, complete := e.readNativeHistoryAll(ctx, s, histID, cursor)
+	switch {
+	case batch == nil:
+	case complete:
 		e.setNativeCursor(s, batch)
+	default:
+		// Not read to the end: the rest was reported live, so catching up
+		// from the page reached would report it again.
+		e.mu.Lock()
+		s.nativeCursorStale = true
+		s.urgentPersist = true
+		e.mu.Unlock()
 	}
 }
 
@@ -239,8 +275,15 @@ func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory s
 	if moved {
 		defer e.reportSessions(ctx)
 	}
-	if batch := e.readNativeHistoryAll(ctx, s, hist, ""); batch != nil {
+	batch, complete := e.readNativeHistoryAll(ctx, s, hist, "")
+	if batch != nil {
 		e.ingestHistory(ctx, s, batch, true)
+		if !complete {
+			// Cut short: what was read is shown, and the user is told it
+			// may not be all, so part of it does not pass for the whole.
+			e.log.Warn("transcript reload after a rewrite cut short", "session", s.id)
+			e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadFailed, true, e.now())}, nil, nil, false, false)
+		}
 		return
 	}
 	e.log.Warn("cannot reload the transcript after a rewrite; clearing the conversation", "session", s.id)

@@ -1378,6 +1378,14 @@ func TestV4FullRewriteReloadsFromHistory(t *testing.T) {
 				if _, err := dry("t1"); protocol.CodeOf(err) != protocol.CodeNotFound {
 					t.Fatalf("turns kept after a failed reload: %v", err)
 				}
+				// turns.jsonl is cleared too: a restart must not bring the
+				// rewound turns back.
+				tl, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.turns.jsonl"))
+				for _, p := range tl {
+					if b, _ := os.ReadFile(p); strings.Contains(string(b), `"turn_id"`) {
+						t.Fatalf("turns.jsonl after a failed reload: %s", b)
+					}
+				}
 			} else {
 				if got, err := dry("t1"); err != nil || got != (runtime.TurnRef{TurnID: "t1", Anchor: "a1"}) {
 					t.Fatalf("reloaded turn: %+v %v", got, err)

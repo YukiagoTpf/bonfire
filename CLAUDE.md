@@ -37,6 +37,7 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 ## 界面
 
 - 改两个 App 的界面之前读 `docs/ui-guidelines.md`，提交说明里写依据的条目号；没写到又容易错的，先补进去再写代码。
+- 改 `apps/web` 前读 `docs/web-ui.md` 和 `docs/ui-guidelines.md`；合并前过 `make web-check`。
 - 提交前按它第 13 节的清单过一遍，没测到的写清楚。
 
 ## 开发

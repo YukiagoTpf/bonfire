@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+
+import { baseSnapshot } from "@/dev/fixtures/base";
+
+import { middleTruncate } from "./format";
+import { isListed, keeperHome, keeperName, keeperState, lastWords, leadersOf, nowSummary } from "./selectors";
+
+// The Keeper-first home (docs/layout.md 11.2): Workers never show, a waiting
+// Leader is listed once, the SuperAgent is its own card.
+describe("keeperHome", () => {
+  const snapshot = baseSnapshot();
+  const home = keeperHome(snapshot);
+  const everyone = [...home.waiting, ...home.keepers, ...home.leaderGroups.flatMap((g) => g.leaders), ...home.solo];
+
+  it("never lists a Worker", () => {
+    expect(everyone.some((s) => s.role === "worker")).toBe(false);
+  });
+
+  it("lists a waiting Leader under 等你 only", () => {
+    const ids = everyone.map((s) => s.id).filter((id) => id !== "codex:k-shop");
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(home.waiting.map((s) => s.id)).toContain("claude:l-index");
+    expect(home.leaderGroups.flatMap((g) => g.leaders).some((s) => s.attention === "waiting")).toBe(false);
+  });
+
+  it("puts the team's questions before solo sessions, the longest waiting first", () => {
+    const roles = home.waiting.map((s) => s.role);
+    expect(roles.indexOf("solo")).toBeGreaterThan(roles.lastIndexOf("leader"));
+    expect(roles.indexOf("solo")).toBeGreaterThan(roles.lastIndexOf("keeper"));
+    const team = home.waiting.filter((s) => s.role !== "solo").map((s) => s.escalation?.at ?? 0);
+    expect(team).toEqual([...team].sort((a, b) => a - b));
+  });
+
+  it("keeps the SuperAgent out of every list", () => {
+    expect(home.superAgent?.role).toBe("super");
+    expect(everyone.some((s) => s.role === "super")).toBe(false);
+    expect(snapshot.sessions.filter(isListed).some((s) => s.role === "super")).toBe(false);
+  });
+
+  it("orders Keepers by project, the pinned first, never by state (ui-guidelines 7.10)", () => {
+    expect(home.keepers.map((k) => k.project)).toEqual(["acme-api", "notes", "web-shop"]);
+    const flipped = baseSnapshot();
+    for (const s of flipped.sessions) if (s.role === "keeper") s.attention = s.attention === "waiting" ? "quiet" : "waiting";
+    expect(keeperHome(flipped).keepers.map((k) => k.id)).toEqual(home.keepers.map((k) => k.id));
+  });
+
+  it("groups running Leaders by project", () => {
+    for (const group of home.leaderGroups) expect(group.leaders.every((l) => l.project === group.project && l.role === "leader")).toBe(true);
+  });
+});
+
+describe("Keeper helpers", () => {
+  const snapshot = baseSnapshot();
+  it("lists a Keeper's live Leaders, waiting first", () => {
+    const leaders = leadersOf(snapshot, "claude:k-acme");
+    expect(leaders.map((l) => l.role)).toEqual(leaders.map(() => "leader"));
+    expect(leaders[0]?.attention).toBe("waiting");
+  });
+  it("adds the computer only when a project has two Keepers", () => {
+    const keeper = snapshot.sessions.find((s) => s.id === "claude:k-acme")!;
+    expect(keeperName(snapshot, keeper)).toBe("acme-api Keeper");
+    snapshot.sessions.push({ ...keeper, id: "claude:k-acme-2", machine: "dev-box" });
+    expect(keeperName(snapshot, keeper)).toBe("acme-api Keeper · my-mac");
+  });
+  it("says a Keeper's state, the most pressing first (layout 11.2)", () => {
+    const get = (id: string) => snapshot.sessions.find((s) => s.id === id)!;
+    expect(keeperState(snapshot, get("codex:k-shop"))).toEqual({ tone: "waiting", text: "等你 · 1 个 Leader 在干" });
+    expect(keeperState(snapshot, get("claude:k-acme"))).toEqual({ tone: "working", text: "1 个 Leader 在干" });
+    expect(keeperState(snapshot, { ...get("claude:k-notes"), attention: "working" })).toEqual({ tone: "working", text: "工作中" });
+    expect(keeperState(snapshot, get("claude:k-notes"))).toEqual({ tone: "idle", text: "空闲" });
+  });
+  it("cuts a path in the middle so its end stays", () => {
+    expect(middleTruncate("src/server/auth/session/refresh.ts", 24)).toBe("src/…/session/refresh.ts");
+    expect(middleTruncate("short.ts", 24)).toBe("short.ts");
+  });
+  it("counts 等你 as the page's list shows it, so the title and the group agree", () => {
+    expect(nowSummary(snapshot)).toMatch(/· 6 件等你$/u);
+    expect(nowSummary(snapshot, { waiting: 7 })).toMatch(/· 7 件等你$/u);
+  });
+  it("reads a session's latest words without Markdown", () => {
+    expect(lastWords(snapshot, "claude:super")).toBe("记下了，放进「想看的」。");
+  });
+});

@@ -19,5 +19,30 @@ jobs:
       - uses: bufbuild/buf-action@v1
         with:
           setup_only: true
+      # make lint includes the web client's lint (apps/web).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
       - run: make lint
       - run: make test
+      - run: make web-check
+      # The gallery scan (docs/web-ui.md section 7). Screenshot baselines are
+      # not in git, so here it runs the checks only.
+      - name: Install the scan's browser
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium
+      - name: Scan the gallery
+        working-directory: apps/web
+        run: npm run scan
+      - name: Keep the scan's report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gallery-scan
+          path: |
+            apps/web/e2e/report/
+            apps/web/e2e/results/
+          if-no-files-found: ignore
+          retention-days: 7

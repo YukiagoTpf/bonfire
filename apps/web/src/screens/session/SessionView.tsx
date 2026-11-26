@@ -1,0 +1,437 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+
+import { meterLevel, percent, tokens } from "@/model/format";
+import { useHub, useTransport } from "@/model/hub";
+import { sessionById, sessionName, workersOf } from "@/model/selectors";
+import type { SessionOption } from "@/model/transport";
+import type { Block, Delivery, SessionView as Session } from "@/model/types";
+import { ATTENTION_TONE, ATTENTION_WORD, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
+import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
+import { Button } from "@/ui/Button";
+import { Composer } from "@/ui/Composer";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { EmptyState } from "@/ui/EmptyState";
+import {
+  BackIcon,
+  ChangesIcon,
+  DisbandIcon,
+  EndSessionIcon,
+  FaceIcon,
+  MoreIcon,
+  MuteIcon,
+  RenameIcon,
+} from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+import { ListRow } from "@/ui/ListRow";
+import { Menu, MenuChoices, MenuItem, MenuSeparator } from "@/ui/Menu";
+import { Notice, type NoticeTone } from "@/ui/Notice";
+import { Pill } from "@/ui/Pill";
+import { Tabs } from "@/ui/Tabs";
+
+import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
+import { Timeline } from "./Timeline";
+
+/**
+ * The session page: the one the three layouts share (docs/layout.md 11.3).
+ * Every control follows the session's caps (ui-guidelines 1.11).
+ */
+export function SessionView({
+  sessionId,
+  onBack,
+  onOpenSession,
+  headerActions,
+  showConnection = true,
+  teamTab = true,
+}: {
+  sessionId: string;
+  /** Narrow windows: back to the list. */
+  onBack?: () => void;
+  onOpenSession?: (id: string) => void;
+  /** Layout-specific buttons in the header, e.g. the task panel toggle. */
+  headerActions?: ReactNode;
+  /** Say here that the Firelink is out of reach; off when the page already says it (0.4). */
+  showConnection?: boolean;
+  /**
+   * A Leader's 「对话 / 队伍」 switch and a Worker's banner. Off where
+   * Workers are left to their Leader and never shown.
+   */
+  teamTab?: boolean;
+}) {
+  const hub = useHub();
+  const transport = useTransport();
+  const session = sessionById(hub, sessionId);
+  const detail = hub.details[sessionId];
+  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
+  const [view, setView] = useState<"talk" | "team">("talk");
+  const scroller = useRef<HTMLDivElement>(null);
+  const nearBottom = useRef(true);
+
+  // Seen once open (新进展 → quiet).
+  useEffect(() => {
+    if (session?.attention === "new") transport.markSeen(sessionId);
+  }, [session?.attention, sessionId, transport]);
+
+  // A card waiting on the user that is out of view, with the brief's 「要你定」 line out of view too (11.3, ui-guidelines 0.4).
+  const pendingOut = usePendingOutOfView(scroller, pendingCard(detail));
+
+  // Follow the end while the user is there; leave them alone after they scroll up.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
+  });
+
+  if (!session || !detail) {
+    return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
+  }
+
+  const fail = (text: string) => setNotice({ tone: "error", text });
+  const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} />
+      {showConnection && !hub.hub.connected ? (
+        <div className="border-b border-border bg-surface px-4 py-1.5">
+          <Notice tone="warning">连不上 Firelink，正在重连</Notice>
+        </div>
+      ) : null}
+      <div
+        ref={scroller}
+        data-session-scroller=""
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4">
+          {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
+          <BriefLines session={session} onOpenSession={onOpenSession} />
+          {teamTab && session.role === "leader" ? (
+            <Tabs
+              label="对话或队伍"
+              value={view}
+              onChange={setView}
+              items={[
+                { value: "talk", label: "对话" },
+                { value: "team", label: "队伍", count: workers.length },
+              ]}
+            />
+          ) : null}
+          {view === "team" && session.role === "leader" ? (
+            <TeamList workers={workers} onOpenSession={onOpenSession} />
+          ) : (
+            <>
+              <Timeline
+                turns={detail.turns}
+                role={session.role}
+                live={session.attention === "working"}
+                now={hub.now}
+                onOpenSession={onOpenSession}
+                // A failure is said under the card that failed (ui-guidelines 5.11).
+                onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
+              />
+              <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
+              <QueuedList session={session} queued={detail.queued} onError={fail} />
+            </>
+          )}
+        </div>
+      </div>
+      <div className="border-t border-border bg-bg">
+        <div className="mx-auto max-w-3xl px-4 pt-2 pb-3">
+          <SessionComposer
+            session={session}
+            notice={notice}
+            onNotice={setNotice}
+            pointer={
+              pendingOut ? (
+                // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
+                <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
+                  {PENDING_WORDS[pendingOut]}
+                </Notice>
+              ) : null
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const PENDING_WORDS: Record<string, string> = {
+  permission: "有一个权限要你定",
+  question: "有一个提问等你回答",
+  plan: "计划等你批",
+  dialog: "有一个选择等你定",
+};
+
+/** The session's card waiting on the user, if any. */
+function pendingCard(detail: { turns: Array<{ blocks: Block[] }> } | undefined): { id: string; kind: string } | undefined {
+  for (const turn of detail?.turns ?? []) {
+    for (const block of turn.blocks) {
+      if (block.kind === "interaction" && block.interaction.state === "pending") return { id: block.interaction.id, kind: block.interaction.kind };
+    }
+  }
+  return undefined;
+}
+
+/** The waiting card's kind when neither it nor the brief's ask line can be seen. */
+function usePendingOutOfView(scroller: RefObject<HTMLDivElement | null>, pending: { id: string; kind: string } | undefined): string | null {
+  const [hidden, setHidden] = useState(false);
+  const id = pending?.id;
+  useEffect(() => {
+    const root = scroller.current;
+    const card = root?.querySelector<HTMLElement>("[data-pending-card]");
+    if (!root || !card || !id) return;
+    const seen = new Map<Element, boolean>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) seen.set(entry.target, entry.isIntersecting);
+        setHidden(![...seen.values()].some(Boolean));
+      },
+      { root },
+    );
+    observer.observe(card);
+    const ask = root.querySelector("[data-ask-line]");
+    if (ask) observer.observe(ask);
+    return () => observer.disconnect();
+  }, [scroller, id]);
+  return pending && hidden ? pending.kind : null;
+}
+
+function SessionHeader({
+  session,
+  onBack,
+  actions,
+  onError,
+}: {
+  session: Session;
+  onBack?: () => void;
+  actions?: ReactNode;
+  onError: (text: string) => void;
+}) {
+  const transport = useTransport();
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const isLeader = session.role === "leader";
+  return (
+    <header className="flex min-h-14 items-center gap-2 border-b border-border bg-surface px-2 py-1.5">
+      {onBack ? <IconButton icon={BackIcon} label="回到列表" onClick={onBack} /> : <span className="w-2" />}
+      {session.role === "super" ? (
+        <SuperAgentAvatar size="sm" />
+      ) : (
+        <SessionAvatar project={session.project} agent={session.agent} emoji={session.emoji} size="sm" />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <h1 className="truncate text-sm font-medium text-text">{sessionName(session)}</h1>
+        <SessionStateLine session={session} />
+      </div>
+      {actions}
+      <Menu trigger={<IconButton icon={MoreIcon} label={`${sessionName(session)}的更多操作`} noTooltip />}>
+        <MenuItem icon={RenameIcon}>改名字</MenuItem>
+        <MenuItem icon={FaceIcon}>换头像</MenuItem>
+        <MenuItem icon={MuteIcon}>静音</MenuItem>
+        <MenuItem icon={ChangesIcon}>看改动</MenuItem>
+        {session.caps.compact ? (
+          <MenuItem disabled={session.attention === "working"}>
+            压缩上下文
+          </MenuItem>
+        ) : null}
+        {!session.ended ? (
+          <>
+            <MenuSeparator />
+            <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
+              {isLeader ? "解散队伍" : "结束会话"}
+            </MenuItem>
+          </>
+        ) : null}
+      </Menu>
+      <ConfirmDialog
+        open={confirmEnd}
+        onOpenChange={setConfirmEnd}
+        title={isLeader ? `解散「${sessionName(session)}」的队伍？` : `结束「${sessionName(session)}」？`}
+        description={
+          isLeader
+            ? "Leader 和它的 Worker 都会停下。对话记录还在，能恢复。"
+            : "agent 会停下。对话记录还在，之后能恢复会话。"
+        }
+        confirmLabel={isLeader ? "解散" : "结束"}
+        onConfirm={() => transport.endSession(session.id).catch((e: unknown) => onError(String(e)))}
+      />
+    </header>
+  );
+}
+
+/** Permission mode ids shown in the warning colour. */
+const DANGEROUS_MODES = new Set(["auto", "full access", "bypassPermissions"]);
+
+/** Input bar and the pills above it, each by caps (1.11). */
+function SessionComposer({
+  session,
+  notice,
+  onNotice,
+  pointer,
+}: {
+  session: Session;
+  notice: { tone: NoticeTone; text: string } | null;
+  onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
+  /** 「有一个提问等你回答 ›」 when that card is out of view. */
+  pointer?: ReactNode;
+}) {
+  const transport = useTransport();
+  const [draft, setDraft] = useState("");
+  const [resuming, setResuming] = useState(false);
+  const working = session.attention === "working";
+  const caps = session.caps;
+  // How a message sent while it works lands (8.13): it waits for the turn to end
+  // unless the user picks 「立即发送」; an agent with one way just uses it.
+  const both = takesBothWays(session);
+  const [busyWay, setBusyWay] = useState<Delivery>(session.busyDefault);
+  const way: Delivery = both ? busyWay : session.busyDefault;
+  const otherWay: Delivery = way === "steer" ? "after_turn" : "steer";
+
+  const noticeLine = notice ? (
+    <Notice tone={notice.tone} onDismiss={() => onNotice(null)}>
+      {notice.text}
+    </Notice>
+  ) : (
+    (pointer ?? null)
+  );
+
+  if (session.ended) {
+    if (!caps.resume) return <Notice tone="info">会话已结束</Notice>;
+    return (
+      <div className="flex flex-col gap-2">
+        {noticeLine}
+        <Button
+          variant="primary"
+          busy={resuming}
+          onClick={async () => {
+            setResuming(true);
+            try {
+              await transport.resumeSession(session.id);
+            } finally {
+              setResuming(false);
+            }
+          }}
+        >
+          恢复会话
+        </Button>
+      </div>
+    );
+  }
+
+  const change = (option: SessionOption) => (value: string) =>
+    transport.setOption(session.id, option, value).catch((e: unknown) => onNotice({ tone: "error", text: String(e) }));
+  const context = caps.contextWindow && session.context ? session.context.used / session.context.window : undefined;
+  const level = context === undefined ? "normal" : meterLevel(context);
+
+  const toolbar = (
+    <>
+      <Pill
+        label="模型"
+        disabled={working}
+        menu={caps.liveModelSwitch ? <MenuChoices label="模型" value={session.model} options={session.models.map((m) => ({ value: m, label: m }))} onChange={change("model")} /> : undefined}
+      >
+        {session.model}
+      </Pill>
+      {session.effort && session.efforts.length > 0 ? (
+        <Pill
+          label="思考强度"
+          disabled={working}
+          menu={caps.liveEffortSwitch ? <MenuChoices label="思考强度" value={session.effort} options={session.efforts.map((m) => ({ value: m, label: m }))} onChange={change("effort")} /> : undefined}
+        >
+          {session.effort}
+        </Pill>
+      ) : null}
+      {caps.permissionModes.length > 0 && session.permissionMode ? (
+        <Pill
+          label="权限模式"
+          tone={DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default"}
+          menu={
+            caps.livePermissionSwitch ? (
+              <MenuChoices
+                label="权限模式"
+                value={session.permissionMode}
+                options={caps.permissionModes.map((m) => ({ value: m, label: permissionModeName(m), warning: DANGEROUS_MODES.has(m) }))}
+                onChange={change("permissionMode")}
+              />
+            ) : undefined
+          }
+        >
+          {permissionModeName(session.permissionMode)}
+        </Pill>
+      ) : null}
+      {both ? (
+        <Pill
+          label="忙时发话"
+          menu={
+            <MenuChoices
+              label="agent 工作时发的话"
+              value={busyWay}
+              options={[
+                { value: "after_turn", label: BUSY_WAY.after_turn, detail: "这一轮做完再按顺序发" },
+                { value: "steer", label: BUSY_WAY.steer, detail: "插进正在做的这一轮" },
+              ]}
+              onChange={(next: Delivery) => setBusyWay(next)}
+            />
+          }
+        >
+          {`忙时：${BUSY_WAY[busyWay]}`}
+        </Pill>
+      ) : null}
+      {context !== undefined && session.context ? (
+        <Pill label="上下文" tone={level === "normal" ? "default" : level}>
+          {`上下文 ${percent(context)} · ${tokens(session.context.used)}`}
+        </Pill>
+      ) : null}
+    </>
+  );
+
+  return (
+    <Composer
+      value={draft}
+      onChange={setDraft}
+      placeholder={
+        working ? sendLabel(session, way) : session.role === "keeper" ? `跟 ${session.project} Keeper 说` : session.role === "super" ? "随手记一句…" : "发消息"
+      }
+      sendLabel={sendLabel(session, way)}
+      otherLabel={both ? SEND_WHILE_WORKING[otherWay] : undefined}
+      working={working}
+      onSend={(text, other) =>
+        transport.send(session.id, text, working ? (other ? otherWay : way) : undefined).catch((e: unknown) => {
+          setDraft(text);
+          onNotice({ tone: "error", text: `没发出去：${e instanceof Error ? e.message : String(e)}` });
+        })
+      }
+      onInterrupt={
+        caps.interrupt
+          ? () => transport.interrupt(session.id).catch((e: unknown) => onNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) }))
+          : undefined
+      }
+      onAttach={caps.images || caps.files ? () => onNotice({ tone: "info", text: "演示里还不能加文件" }) : undefined}
+      toolbar={toolbar}
+      notice={noticeLine}
+    />
+  );
+}
+
+/** A Leader's Workers (11.3 「队伍」): small brief rows. */
+function TeamList({ workers, onOpenSession }: { workers: Session[]; onOpenSession?: (id: string) => void }) {
+  if (workers.length === 0) return <EmptyState title="还没有 Worker" detail="Leader 开了 Worker 以后列在这里。" />;
+  return (
+    <ul className="-mx-4 flex flex-col">
+      {workers.map((w) => (
+        <li key={w.id}>
+          <ListRow
+            avatar={<SessionAvatar project={w.project} agent={w.agent} emoji={w.emoji} />}
+            title={sessionName(w)}
+            subtitle={`${ATTENTION_WORD[w.attention]} · ${w.brief?.now ?? ""}`}
+            tone={ATTENTION_TONE[w.attention]}
+            label={`Worker ${sessionName(w)}，${ATTENTION_WORD[w.attention]}`}
+            onOpen={() => onOpenSession?.(w.id)}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}

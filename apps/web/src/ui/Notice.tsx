@@ -1,0 +1,98 @@
+import { cva } from "class-variance-authority";
+import { useEffect, type ReactNode } from "react";
+
+import { AlertIcon, CloseIcon, DoneIcon, ForwardIcon, InfoIcon, RetryIcon } from "./icons";
+import { IconButton } from "./IconButton";
+import { Spinner } from "./Spinner";
+
+export type NoticeTone = "error" | "warning" | "info" | "done" | "progress";
+
+const row = cva("flex w-full items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm text-text", {
+  variants: {
+    openable: { true: "cursor-pointer hover:bg-hover", false: "" },
+  },
+});
+
+const AUTO_DISMISS_MS: Partial<Record<NoticeTone, number>> = { done: 2000, info: 4000 };
+
+function ToneIcon({ tone }: { tone: NoticeTone }) {
+  switch (tone) {
+    case "error":
+      return <AlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-danger" />;
+    case "warning":
+      return <AlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />;
+    case "info":
+      return <InfoIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-secondary" />;
+    case "done":
+      return <DoneIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-new-text" />;
+    case "progress":
+      return (
+        <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+          <Spinner size="sm" />
+        </span>
+      );
+  }
+}
+
+/**
+ * The one way to say an error, a warning or a note (ui-guidelines 5.10):
+ * the card's own background, a small icon, one sentence of at most three
+ * lines. Errors stay until dismissed or retried; a done note leaves after
+ * about 2 s, an info note after about 4 s. Screen readers read it out.
+ */
+export function Notice({
+  tone,
+  children,
+  onRetry,
+  retryLabel,
+  onDismiss,
+  onOpen,
+  live: speaks = true,
+}: {
+  tone: NoticeTone;
+  /** What happened + what to do (11.4). */
+  children: ReactNode;
+  onRetry?: () => void;
+  /** 「重试发送」: verb + object (1.2). */
+  retryLabel?: string;
+  onDismiss?: () => void;
+  /** Goes somewhere else: the whole row is the button, with a ›. */
+  onOpen?: () => void;
+  /** Off for a line that comes and goes as the page scrolls: it is not news (5.9). */
+  live?: boolean;
+}) {
+  useEffect(() => {
+    const after = AUTO_DISMISS_MS[tone];
+    if (!after || !onDismiss) return;
+    const timer = setTimeout(onDismiss, after);
+    return () => clearTimeout(timer);
+  }, [tone, onDismiss]);
+
+  const text = <span className="line-clamp-3 min-w-0 flex-1">{children}</span>;
+  const live = !speaks ? undefined : tone === "error" ? "assertive" : "polite";
+
+  if (onOpen) {
+    return (
+      <button type="button" className={row({ openable: true })} onClick={onOpen} aria-live={live}>
+        <ToneIcon tone={tone} />
+        {text}
+        <ForwardIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-tertiary" />
+      </button>
+    );
+  }
+  return (
+    <div role={tone === "error" ? "alert" : "status"} aria-live={live} className={row({ openable: false })}>
+      <ToneIcon tone={tone} />
+      {text}
+      {onRetry && retryLabel ? (
+        <span className="-my-1 -mr-2">
+          <IconButton icon={RetryIcon} label={retryLabel} size="sm" onClick={onRetry} />
+        </span>
+      ) : onDismiss && tone === "error" ? (
+        <span className="-my-1 -mr-2">
+          <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" onClick={onDismiss} />
+        </span>
+      ) : null}
+    </div>
+  );
+}

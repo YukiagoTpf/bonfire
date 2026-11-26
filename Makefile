@@ -1,7 +1,7 @@
 # Common tasks. Generated protocol code is committed, so `go build` works
 # without buf; run `make proto` after editing proto/.
 
-.PHONY: all build build-linux build-windows dist test lint proto ios ios-test release-android release-ios
+.PHONY: all build build-linux build-windows dist test lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
 
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
@@ -70,9 +70,33 @@ dist:
 test:
 	go test -race -timeout 30m ./...
 
-lint:
+lint: web-lint
 	go vet ./...
 	buf lint
+
+# The web client (apps/web, docs/web-ui.md); needs Node 24 or later.
+# web-deps installs node_modules when the lock file is newer.
+WEB := apps/web
+web-deps:
+	@cd $(WEB) && if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then \
+		npm ci --no-audit --no-fund; \
+	fi
+
+web-lint: web-deps
+	cd $(WEB) && npm run lint
+
+# Type check, lint, unit tests (with the lint rules' reverse tests), the
+# production and preview builds, and the check that the production build
+# has no gallery or fixtures.
+web-check: web-deps
+	cd $(WEB) && npm run check
+
+# The gallery scan in a headless browser (docs/web-ui.md section 7): every
+# state at three widths, light and dark, on its own port. Screenshot
+# baselines (not in git) are compared where they exist; UPDATE_BASELINES=1
+# rewrites them.
+web-scan: web-deps
+	cd $(WEB) && npx playwright install chromium && npm run scan
 
 proto:
 	buf generate

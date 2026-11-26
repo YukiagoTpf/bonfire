@@ -44,3 +44,24 @@ func TestJ12FixHeldFinalWriteIsNotAcked(t *testing.T) {
 		})
 	}
 }
+
+// For the drain, an entry that is no longer the head (a hand-back came in
+// front of it since it looked) is not marked sending; a send-now of one
+// anywhere in the queue is.
+func TestJ12FixSetQueueSendingOnlyTheHead(t *testing.T) {
+	env, err := New(Config{HomeDir: t.TempDir(), StateDir: filepath.Join(t.TempDir(), "runtime")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &rtSession{key: "s_j12h", id: "pi:j12h", ref: runtime.SessionRef{Agent: runtime.KindPi, NativeID: "j12h"}, cwd: "/tmp",
+		queue: []queuedMsg{{ClientMsgID: "qb", Text: "B", Steer: true, State: queueStateQueued}, {ClientMsgID: "qa", Text: "A", State: queueStateQueued}}}
+	if err := env.setQueueSending(s, "qa", "A", true); err != errQueueHeadGone {
+		t.Fatalf("drain mark of a second entry: %v", err)
+	}
+	if err := env.setQueueSending(s, "qa", "A", false); err != nil {
+		t.Fatalf("send-now mark: %v", err)
+	}
+	if s.queue[1].State != queueStateSending {
+		t.Fatalf("state %q", s.queue[1].State)
+	}
+}

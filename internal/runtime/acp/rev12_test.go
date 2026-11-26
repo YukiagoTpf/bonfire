@@ -122,7 +122,7 @@ func TestR12AttachAwaitingSteerArmsTimer(t *testing.T) {
 
 // Q4b: a steer accepted, not read, in a turn that fails is handed back at once,
 // and Send(now_if_idle) is open right after TurnEnded: if Grok then runs the
-// steer as a fallback (未验证 for a failed turn; it does after a normal end and a
+// steer as a fallback (unverified for a failed turn; it does after a normal end and a
 // cancel, recordings 30, 34) the steer is delivered twice, the H1 shape.
 func TestR12FailedTurnLeavesH1Window(t *testing.T) {
 	ctx, tr, r := r9Open(t, "h-r12-failed")

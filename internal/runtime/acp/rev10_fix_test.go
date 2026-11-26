@@ -554,7 +554,7 @@ func TestR10StillQueuedSkipsTakenSteers(t *testing.T) {
 
 // S12, round 12 M-2: a turn that fails before the model read an accepted steer
 // leaves it awaiting its fallback (whether Grok runs one after a failure is
-// 未验证); with none, the settle timer hands it back. Send stays busy meanwhile.
+// unverified); with none, the settle timer hands it back. Send stays busy meanwhile.
 func TestR10FailedTurnHandsBackUnreadSteer(t *testing.T) {
 	prev := steerSettleTimeout.Load()
 	steerSettleTimeout.Store(int64(200 * time.Millisecond))

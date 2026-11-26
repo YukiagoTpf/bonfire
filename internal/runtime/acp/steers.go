@@ -35,7 +35,7 @@ import (
 //     (AwaitingFallback once its turn ended, on its own or failed, or accepted
 //     while no turn ran), and Send(WhenNowIfIdle) answers ErrTurnBusy: a prompt
 //     sent meanwhile would run after the fallback and could not be told from it.
-//     After a failed turn (未验证: not recorded) the fallback or the settle timer
+//     After a failed turn (unverified: not recorded) the fallback or the settle timer
 //     decides, so a fallback Grok still runs is not a second delivery;
 //   - refused: the interject failed (QueueRefused, handed back);
 //   - cancelled: the user interrupted the turn the steer was written in before
@@ -259,7 +259,7 @@ func (r *acpRunner) steersAtTurnEndLocked(status runtime.TurnStatus, endedTurnID
 			r.closeSteerLocked(i, steerHandback(*s, runtime.QueueCancelled, reason), &out)
 		case s.Accepted:
 			// Not read in the turn: Grok runs it as a turn of its own next. After a
-			// failed turn too (未验证, not recorded): handing it back at once would
+			// failed turn too (unverified, not recorded): handing it back at once would
 			// deliver it twice if Grok still runs it, so the fallback or the settle
 			// timer decides.
 			s.AwaitingFallback = true

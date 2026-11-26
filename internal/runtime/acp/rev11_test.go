@@ -122,7 +122,7 @@ func TestR11FallbackQueuedBehindWakeHandedBack(t *testing.T) {
 }
 
 // R11-3: claim by "oldest awaiting" when the text does not match. Steer S1 is
-// handed back by a failed turn (decision: TurnFailed hands back, 未验证 whether
+// handed back by a failed turn (decision: TurnFailed hands back, unverified whether
 // Grok still runs a fallback). Steer S2, answered after the failure, awaits its
 // fallback. Grok's fallback for S1 ("first") arrives: no awaiting steer has its
 // text, so it claims S2: S2's QueueStarted/TurnStarted announce "second" while

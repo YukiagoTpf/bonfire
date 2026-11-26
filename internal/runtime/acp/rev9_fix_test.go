@@ -17,7 +17,9 @@ import (
 
 func r9Open(t *testing.T, hid string) (context.Context, *runtimetest.ReplayTransport, runtime.Runner) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Generous: a deadline for waits only; some tests push 1000+ frames, slow
+	// under -race on a loaded machine.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	tr := handshakeEntries(grokInitResp, grokNewResp)
 	r := rev2Open(t, NewGrokAdapter(), tr, hid)
@@ -29,11 +31,17 @@ func r9Steers(evs []runtime.Event, clientMsgID string) (handbacks []runtime.Queu
 	for _, ev := range evs {
 		switch e := ev.(type) {
 		case runtime.QueueEvent:
-			if e.ClientMsgID == clientMsgID {
+			// Started and Completed are lifecycle (a fallback turn runs it), not outcomes.
+			if e.ClientMsgID == clientMsgID && e.State != runtime.QueueStarted && e.State != runtime.QueueCompleted {
 				handbacks = append(handbacks, e)
 			}
 		case runtime.MessageEvent:
 			if e.Interjection && e.ClientMsgID == clientMsgID {
+				echoes++
+			}
+		case runtime.TurnStartedEvent:
+			// Grok's fallback turn for the steer (round 10b) is its outcome too.
+			if e.AgentInitiated && e.ClientMsgID == clientMsgID {
 				echoes++
 			}
 		}
@@ -54,9 +62,37 @@ func r9WantHandback(t *testing.T, evs []runtime.Event, clientMsgID, text string,
 	}
 }
 
-// Mid 4, M10, M11: a steer accepted without an echo by the end of its turn is
-// handed back once, with its words and When=steer.
-func TestR9AcceptedUnechoedSteerHandedBackAtTurnEnd(t *testing.T) {
+func r9WantTaken(t *testing.T, evs []runtime.Event, clientMsgID, text string) {
+	t.Helper()
+	hb, echoes := r9Steers(evs, clientMsgID)
+	if len(hb) != 0 || echoes != 1 {
+		rev2Dump(t, evs)
+		t.Fatalf("steer %s: handbacks %+v, taken %d times; want taken once", clientMsgID, hb, echoes)
+	}
+	for _, ev := range evs {
+		if m, ok := ev.(runtime.MessageEvent); ok && m.ClientMsgID == clientMsgID && (m.Text != text || m.Role != runtime.RoleUser) {
+			t.Fatalf("taken steer = %+v, want the user's words %q", m, text)
+		}
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok && ts.ClientMsgID == clientMsgID && ts.AgentInitiated &&
+			(ts.Prompt != text || ts.Trigger != runtime.TriggerUser || !isGrokSteerFallback(ts.NativeAnchor)) {
+			t.Fatalf("steer fallback turn = %+v, want Trigger user, Prompt %q, a fallback anchor", ts, text)
+		}
+	}
+}
+
+// r9Fallback pushes Grok's fallback turn for a steer: queued, run, done.
+func r9Fallback(tr *runtimetest.ReplayTransport, id, text string) {
+	pid := grokSteerFallbackPrefix + id
+	tr.PushStdoutLine(r8Q(pid, text))
+	tr.PushStdoutLine(r8Chunk(pid, "fallback answer"))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"` + pid + `","stop_reason":"end_turn"}}}`)
+	tr.PushStdoutLine(r8Q("", ""))
+}
+
+// Round 10b (recordings 28, 30): a steer Grok accepted but the model did not read
+// in its turn runs as a turn of its own after the turn ends on its own. That turn
+// is its outcome: nothing is reported in the turn that ended.
+func TestR10AcceptedSteerRunsAsFallbackTurn(t *testing.T) {
 	ctx, tr, r := r9Open(t, "h-r9f-accepted")
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
 		t.Fatal(err)
@@ -66,22 +102,49 @@ func TestR9AcceptedUnechoedSteerHandedBackAtTurnEnd(t *testing.T) {
 		t.Fatalf("steer = %+v %v", res, err)
 	}
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
-	tr.PushStdoutLine(r8Chunk("pA", "answer"))
+	tr.PushStdoutLine(r8Done("pA"))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	if hb, n := r9Steers(evs, "c-steer"); len(hb) != 0 || n != 0 {
+		t.Fatalf("steer reported in the turn that ended (%+v, %d): its outcome is the fallback turn", hb, n)
+	}
+	r9Fallback(tr, "1", "also this")
+	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
+	r9WantTaken(t, evs, "c-steer", "also this")
+}
+
+// Round 10: agent output after the steer was accepted means the model read it:
+// it is reported taken right there, before that output.
+func TestR10AcceptedSteerTakenAtNextOutput(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-read")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	tr.PushStdoutLine(r8Chunk("pA", "before"))
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "also this", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"also this"}}`)
+	tr.PushStdoutLine(r8Chunk("pA", "after"))
 	tr.PushStdoutLine(r8Done("pA"))
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 	evs := collectForWindow(r.Events(), 300*time.Millisecond)
-	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
-	// The handback precedes TurnEnded, so RuntimeEnv has it back before draining.
-	sawHandback := false
+	r9WantTaken(t, evs, "c-steer", "also this")
+	var order []string
 	for _, ev := range evs {
-		switch ev.(type) {
-		case runtime.QueueEvent:
-			sawHandback = true
-		case runtime.TurnEndedEvent:
-			if !sawHandback {
-				t.Fatal("TurnEnded before the steer's handback")
+		switch e := ev.(type) {
+		case runtime.TextDeltaEvent:
+			order = append(order, e.Delta)
+		case runtime.MessageEvent:
+			if e.ClientMsgID == "c-steer" {
+				order = append(order, "STEER")
 			}
 		}
+	}
+	if strings.Join(order, ",") != "before,STEER,after" {
+		t.Fatalf("order %v, want the steer between the output before and after it was read", order)
 	}
 }
 
@@ -99,6 +162,8 @@ func TestR9EchoedSteerNotHandedBack(t *testing.T) {
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"also this"}}`)
 	tr.PushStdoutLine(r8Done("pA"))
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	// Round 10b: an accepted steer the model did not read runs as its own turn.
+	r9Fallback(tr, "1", "also this")
 	evs := collectForWindow(r.Events(), 300*time.Millisecond)
 	hb, echoes := r9Steers(evs, "c-steer")
 	if len(hb) != 0 || echoes != 1 {
@@ -107,15 +172,16 @@ func TestR9EchoedSteerNotHandedBack(t *testing.T) {
 	}
 }
 
-// Mid 4: a steer answered after its turn ended without an echo next is handed
-// back at the next frame; one answered with an error is refused (mid 3), once.
+// A steer answered after its turn ended: accepted, Grok runs it as a turn of its
+// own (recording 30), so it is taken at once; answered with an error, it is
+// refused (handed back), once.
 func TestR9SteerAnsweredAfterTurnEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		reply string
 		state runtime.QueueState
 	}{
-		{"accepted_no_echo", `{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`, runtime.QueueDiscarded},
+		{"accepted_no_echo", `{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`, ""},
 		{"refused", `{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"no prompt is running"}}`, runtime.QueueRefused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,7 +202,16 @@ func TestR9SteerAnsweredAfterTurnEnd(t *testing.T) {
 			tr.PushStdoutLine(tc.reply)
 			tr.PushStdoutLine(r8Q("", ""))
 			evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
+			if tc.state == "" {
+				r9Fallback(tr, "1", "also this")
+				evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
+				r9WantTaken(t, evs, "c-steer", "also this")
+				return
+			}
 			r9WantHandback(t, evs, "c-steer", "also this", tc.state)
+			if hb, _ := r9Steers(evs, "c-steer"); hb[0].Reason != "no prompt is running" {
+				t.Fatalf("refusal reason %q, want the agent's error", hb[0].Reason)
+			}
 		})
 	}
 }
@@ -411,6 +486,8 @@ func TestR9EchoMatchesAcceptedSteer(t *testing.T) {
 	tr.PushStdoutLine(r8Done("pA"))
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"no prompt is running"}}`)
+	// Round 10b: an accepted steer the model did not read runs as its own turn.
+	r9Fallback(tr, "1", "nudge")
 	evs := collectForWindow(r.Events(), 400*time.Millisecond)
 	if hb, echoes := r9Steers(evs, "c-2"); len(hb) != 0 || echoes != 1 {
 		rev2Dump(t, evs)
@@ -439,6 +516,9 @@ func TestR9TwoSteersAnsweredTogetherAfterTurnEnd(t *testing.T) {
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"steer 1"}}`)
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"steer 2"}}`)
 	tr.PushStdoutLine(r8Q("", ""))
+	// Round 10b: an accepted steer the model did not read runs as its own turn.
+	r9Fallback(tr, "1", "steer 1")
+	r9Fallback(tr, "2", "steer 2")
 	evs := collectForWindow(r.Events(), 400*time.Millisecond)
 	for _, id := range []string{"c-1", "c-2"} {
 		if hb, echoes := r9Steers(evs, id); len(hb) != 0 || echoes != 1 {
@@ -636,10 +716,10 @@ func TestR9PromptTextMatchIgnoresSurroundingWhitespace(t *testing.T) {
 	}
 }
 
-// Contract: a steer the agent did not take when the user interrupts is handed
-// back as discarded, never reported as cancelled (QueueCancelled is the user's
-// own cancel and is not handed back).
-func TestR9InterruptedSteerHandedBackNotCancelled(t *testing.T) {
+// Contract (round 10): when the user interrupts, steers the model has not read
+// are cancelled: not handed back, not resent. Recording 31: Grok drops an
+// accepted steer with the cancelled turn and runs no turn for it.
+func TestR10InterruptedSteersCancelled(t *testing.T) {
 	ctx, tr, r := r9Open(t, "h-r9f-int")
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
 		t.Fatal(err)
@@ -648,14 +728,31 @@ func TestR9InterruptedSteerHandedBackNotCancelled(t *testing.T) {
 	if _, err := r.Send(ctx, runtime.TurnInput{Text: "also this", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "and this", When: runtime.WhenSteer, ClientMsgID: "c-unanswered"}); err != nil {
+		t.Fatal(err)
+	}
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"also this"}}`)
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`)
+		// A late answer to the second steer is absorbed.
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":5,"result":{"result":{"status":"queued"}}}`)
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"and this"}}`)
 	}()
-	if _, err := r.Interrupt(ctx); err != nil {
+	res, err := r.Interrupt(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if len(res.StillQueued) != 2 {
+		t.Fatalf("StillQueued = %v, want both steers", res.StillQueued)
+	}
 	evs := collectForWindow(r.Events(), 300*time.Millisecond)
-	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
+	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueCancelled)
+	r9WantHandback(t, evs, "c-unanswered", "and this", runtime.QueueCancelled)
+	for _, ev := range evs {
+		if m, ok := ev.(runtime.MessageEvent); ok && m.Interjection {
+			t.Fatalf("interjection %+v after the steers were cancelled", m)
+		}
+	}
 }

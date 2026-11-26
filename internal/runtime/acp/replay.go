@@ -342,7 +342,9 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 				trigger = grokWakeTurn(g.promptID, "").Trigger
 			}
 			ev.Trigger = trigger
-			if trigger != runtime.TriggerUser && trigger != runtime.TriggerContinuation {
+			// As live: every turn the agent opened itself is AgentInitiated,
+			// continuations and Grok's steer fallback turns (Trigger user) included.
+			if trigger != runtime.TriggerUser || isGrokSteerFallback(g.promptID) {
 				ev.AgentInitiated = true
 				ev.TriggerTaskID = grokWakeTurn(g.promptID, "").TaskID
 			}

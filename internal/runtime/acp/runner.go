@@ -56,64 +56,6 @@ type pendingInteraction struct {
 	Opened          runtime.InteractionOpenedEvent `json:"opened"`
 }
 
-// pendingInterjectSend is a Grok steer (_x.ai/interject) written but not echoed back
-// as an interjection yet.
-//
-// Every steer ends exactly once (recorded with grok 1.0.77: Grok answers the
-// interject and echoes it as an interjection together, as it takes it, and then
-// honors it in the running turn, even from the turn's final answer):
-//   - echoed: the agent took it (MessageEvent Interjection with its ClientMsgID);
-//   - refused: the interject failed (QueueEvent QueueRefused);
-//   - handed back (QueueEvent QueueDiscarded): accepted without an echo by the end
-//     of its turn, or, when accepted after its turn had ended, by the next frame
-//     that is not its echo; or the process exited first.
-//
-// A steer not answered yet when its turn ends stays pending: its answer and echo
-// may still come, and handing it back then would deliver it twice.
-type pendingInterjectSend struct {
-	RPCID       int64  `json:"rpc_id"`
-	ClientMsgID string `json:"client_msg_id"`
-	Text        string `json:"text,omitempty"`
-	Accepted    bool   `json:"accepted,omitempty"` // the interject was answered without an error
-}
-
-// steerHandback is the QueueEvent that gives a steer the agent did not take back
-// to RuntimeEnv, which puts it at the head of its queue (contract v4: a steer is
-// never silently lost).
-func steerHandback(s pendingInterjectSend, state runtime.QueueState, reason string) runtime.QueueEvent {
-	return runtime.QueueEvent{
-		MessageID:   s.ClientMsgID,
-		ClientMsgID: s.ClientMsgID,
-		When:        runtime.WhenSteer,
-		State:       state,
-		Text:        s.Text,
-		Reason:      reason,
-	}
-}
-
-// discardedSteerEvents hands back steers the agent never took.
-func discardedSteerEvents(steers []pendingInterjectSend) []runtime.QueueEvent {
-	out := make([]runtime.QueueEvent, 0, len(steers))
-	for _, s := range steers {
-		out = append(out, steerHandback(s, runtime.QueueDiscarded, ""))
-	}
-	return out
-}
-
-// takeAcceptedSteersLocked removes the steers the agent accepted but did not echo
-// and returns their handback events (r.mu held). Steers not answered yet stay.
-func (r *acpRunner) takeAcceptedSteersLocked() []runtime.QueueEvent {
-	var taken []pendingInterjectSend
-	r.pendingInterjects = slices.DeleteFunc(r.pendingInterjects, func(pi pendingInterjectSend) bool {
-		if pi.Accepted {
-			taken = append(taken, pi)
-			return true
-		}
-		return false
-	})
-	return discardedSteerEvents(taken)
-}
-
 // trackedQueueItem is an entry seen in Grok's own prompt queue (agent-generated
 // wake prompts waiting behind the running turn). Bonfire never queues prompts in
 // the agent: after-turn delivery belongs to RuntimeEnv (runtime contract v4).
@@ -129,6 +71,9 @@ type pendingNextTurn struct {
 	PromptID string              `json:"prompt_id"`
 	TaskID   string              `json:"task_id,omitempty"`
 	Text     string              `json:"text,omitempty"`
+	// ClientMsgID is set when the turn is Grok's fallback run of a steer (claimed
+	// in beginPendingTurnLocked, see claimSteerFallbackLocked).
+	ClientMsgID string `json:"client_msg_id,omitempty"`
 }
 
 // pendingUserTurnState tracks a Send(WhenNowIfIdle) reservation (guarded by r.mu).
@@ -212,6 +157,7 @@ type adapterState struct {
 	ActiveTurnID              string                            `json:"active_turn_id,omitempty"`
 	ActivePromptText          string                            `json:"active_prompt_text,omitempty"`
 	ActiveNativePromptID      string                            `json:"active_native_prompt_id,omitempty"`
+	ActiveSteer               *pendingInterjectSend             `json:"active_steer,omitempty"`
 	LastSettledNativePromptID string                            `json:"last_settled_native_prompt_id,omitempty"`
 	RecentlySettledPrompts    []string                          `json:"recently_settled_prompts,omitempty"`
 	IgnoredPreTurnWakeID      string                            `json:"ignored_pre_turn_wake_id,omitempty"`
@@ -224,6 +170,7 @@ type adapterState struct {
 	PendingInterjects         []pendingInterjectSend            `json:"pending_interjects,omitempty"`
 	TrackedQueue              map[string]trackedQueueItem       `json:"tracked_queue,omitempty"`
 	PendingNext               *pendingNextTurn                  `json:"pending_next,omitempty"`
+	HeldForPendingNext        *heldOutput                       `json:"held_for_pending_next,omitempty"`
 	OpenTools                 map[string]openToolState          `json:"open_tools,omitempty"`
 	ClosedTools               map[string]bool                   `json:"closed_tools,omitempty"`
 	ClosedToolOrder           []string                          `json:"closed_tool_order,omitempty"`
@@ -307,6 +254,7 @@ type acpRunner struct {
 	activeTurnID              string
 	activePromptText          string
 	activeNativePromptID      string
+	activeSteer               *pendingInterjectSend // the steer the running fallback turn runs (QueueStarted sent)
 	lastSettledNativePromptID string
 	recentlySettledPrompts    []string
 	ignoredPreTurnWakeID      string
@@ -318,8 +266,15 @@ type acpRunner struct {
 	ignoredRPCIDs             map[int64]bool
 	pendingInterjects         []pendingInterjectSend
 	trackedQueue              map[string]trackedQueueItem
-	sendRefusedForAgentQueue  bool         // a Send was ErrTurnBusy only for trackedQueue (see handleQueueChanged)
-	heldForPendingNext        []heldUpdate // output of the wake in pendingNext (holdForPendingNext); not persisted
+	sendRefusedForAgentQueue  bool // a Send was ErrTurnBusy only for trackedQueue (see handleQueueChanged)
+	sendRefusedForSteer       bool // a Send was ErrTurnBusy for an open steer (see steerSettledIdleLocked)
+	steerTimer                *time.Timer
+	steerTimerGen             uint64          // the armed steerTimer's generation (see armSteerTimerLocked)
+	owedSteerEvents           []runtime.Event // see takeOwedSteerEvents
+	owedStarts                []*pendingStart // see finishPendingTurnStart
+	loopWake                  chan struct{}
+	replayingHeld             bool       // replayAndSettle is replaying held output (readLoop only)
+	heldForPendingNext        heldOutput // output of the wake in pendingNext (holdForPendingNext)
 	pendingNext               *pendingNextTurn
 	rpcWaiters                map[string]chan rpcMessage
 	openTools                 map[string]openToolState
@@ -543,7 +498,7 @@ func (r *acpRunner) rollbackPendingUserTurn(p *pendingUserTurn) (committed bool)
 	}
 	r.emitMu.Unlock()
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, false)
 		r.emitStateCheckpointIfIdleFrame()
 	}
 	return false
@@ -562,6 +517,7 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 	}
 
 	r := &acpRunner{
+		loopWake:                make(chan struct{}, 1),
 		flavor:                  flavor,
 		host:                    host,
 		tr:                      tr,
@@ -628,6 +584,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		turnDoneCh = make(chan struct{})
 	}
 	r := &acpRunner{
+		loopWake:                  make(chan struct{}, 1),
 		flavor:                    flavor,
 		host:                      host,
 		tr:                        tr,
@@ -653,6 +610,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		activeTurnID:              p.ActiveTurnID,
 		activePromptText:          p.ActivePromptText,
 		activeNativePromptID:      p.ActiveNativePromptID,
+		activeSteer:               p.ActiveSteer,
 		lastSettledNativePromptID: p.LastSettledNativePromptID,
 		recentlySettledPrompts:    append([]string(nil), p.RecentlySettledPrompts...),
 		ignoredPreTurnWakeID:      p.IgnoredPreTurnWakeID,
@@ -665,6 +623,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		pendingInterjects:         append([]pendingInterjectSend(nil), p.PendingInterjects...),
 		trackedQueue:              orEmptyTrackedQueueMap(p.TrackedQueue),
 		pendingNext:               clonePendingNextTurn(p.PendingNext),
+		heldForPendingNext:        p.HeldForPendingNext.clone(),
 		rpcWaiters:                map[string]chan rpcMessage{},
 		openTools:                 orEmptyToolsMap(p.OpenTools),
 		closedTools:               orEmptyStrBoolMap(p.ClosedTools),
@@ -772,7 +731,7 @@ func (r *acpRunner) startOrphanedPendingNext() {
 	}
 	r.emitMu.Unlock()
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, true)
 		r.emitStateCheckpointIfIdleFrame()
 	}
 }
@@ -995,6 +954,7 @@ func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
 		ActiveTurnID:              r.activeTurnID,
 		ActivePromptText:          r.activePromptText,
 		ActiveNativePromptID:      r.activeNativePromptID,
+		ActiveSteer:               r.activeSteer,
 		LastSettledNativePromptID: r.lastSettledNativePromptID,
 		RecentlySettledPrompts:    append([]string(nil), r.recentlySettledPrompts...),
 		IgnoredPreTurnWakeID:      r.ignoredPreTurnWakeID,
@@ -1007,6 +967,7 @@ func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
 		PendingInterjects:         append([]pendingInterjectSend(nil), r.pendingInterjects...),
 		TrackedQueue:              maps.Clone(r.trackedQueue),
 		PendingNext:               clonePendingNextTurn(r.pendingNext),
+		HeldForPendingNext:        r.heldForPendingNext.cloneOrNil(),
 		OpenTools:                 maps.Clone(r.openTools),
 		ClosedTools:               maps.Clone(r.closedTools),
 		ClosedToolOrder:           append([]string(nil), r.closedToolOrder...),
@@ -1105,13 +1066,19 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 		r.mu.Unlock()
 		return nil, runtime.ErrSessionClosed
 	}
-	if r.inTurn || r.pendingUserTurn != nil || len(r.trackedQueue) > 0 {
+	if r.inTurn || r.pendingUserTurn != nil || len(r.trackedQueue) > 0 || r.hasOpenSteersLocked() {
 		// A wake waiting in Grok's own queue (trackedQueue) runs before any new
 		// prompt: a user prompt sent now would be queued behind it and could not be
 		// told from it. Busy until the wake has run (RuntimeEnv retries after its
 		// TurnEnded) or has left the queue without running (Idle SessionMetaEvent).
+		// The same for a steer whose outcome is open with no turn running: Grok
+		// runs it as a fallback turn before the prompt (recordings 30, 33).
 		if !r.inTurn && r.pendingUserTurn == nil {
-			r.sendRefusedForAgentQueue = true
+			if len(r.trackedQueue) > 0 {
+				r.sendRefusedForAgentQueue = true
+			} else {
+				r.sendRefusedForSteer = true
+			}
 		}
 		r.mu.Unlock()
 		return nil, runtime.ErrTurnBusy
@@ -1212,74 +1179,6 @@ func (r *acpRunner) rollbackPendingInterject(rpcID int64) {
 	r.emitStateCheckpointIfIdleFrame()
 }
 
-// popPendingInterjectForEcho removes the steer an interjection echo with text
-// stands for and returns its ClientMsgID ("" when none is pending). Grok echoes a
-// steer right after answering its interject, so an accepted steer comes first;
-// within a group the text decides, then the order of sending.
-func (r *acpRunner) popPendingInterjectForEcho(text string) string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	idx := -1
-	for _, accepted := range []bool{true, false} {
-		first := -1
-		for i, pi := range r.pendingInterjects {
-			if pi.Accepted != accepted {
-				continue
-			}
-			if first < 0 {
-				first = i
-			}
-			if pi.Text == text {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			idx = first
-		}
-		if idx >= 0 {
-			break
-		}
-	}
-	if idx < 0 {
-		return ""
-	}
-	id := r.pendingInterjects[idx].ClientMsgID
-	r.pendingInterjects = slices.Delete(r.pendingInterjects, idx, idx+1)
-	return id
-}
-
-// handBackAcceptedSteersIfIdle hands back steers accepted after their turn ended
-// and not echoed right away: an echo always follows the interject's answer
-// directly, so a frame that is not the echo means none is coming. Called for
-// every inbound frame before it is handled.
-func (r *acpRunner) handBackAcceptedSteersIfIdle(msg rpcMessage) {
-	r.mu.Lock()
-	if r.inTurn || !slices.ContainsFunc(r.pendingInterjects, func(pi pendingInterjectSend) bool { return pi.Accepted }) ||
-		msg.Method == grokInterjectionEcho {
-		r.mu.Unlock()
-		return
-	}
-	if msg.hasID() && msg.Method == "" {
-		var numID int64
-		_, _ = fmt.Sscanf(msg.idKey(), "%d", &numID)
-		if r.ignoredRPCIDs[numID] {
-			// The answer to another steer: its own echo follows it.
-			r.mu.Unlock()
-			return
-		}
-	}
-	handback := r.takeAcceptedSteersLocked()
-	r.mu.Unlock()
-	for _, qe := range handback {
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			qe.EventMeta = m
-			return qe
-		})
-	}
-	r.emitStateCheckpointIfIdleFrame()
-}
-
 func (r *acpRunner) buildPromptBlocks(in runtime.TurnInput) ([]any, error) {
 	var blocks []any
 	for _, att := range in.Attachments {
@@ -1375,8 +1274,10 @@ func (r *acpRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, er
 	// Capture the active turn identity & completion channel before sending session/cancel
 	// so we can wait for authoritative turn-end confirmation without TOCTOU (rev4 #1, #6).
 	r.mu.Lock()
-	// Steers not consumed yet, taken before the turn ends (settling hands them back
-	// as QueueDiscarded and forgets them).
+	// Steers whose outcome is open, taken before the turn ends (settling cancels
+	// the ones of this turn). With no turn running nothing is cancelled: a cancel
+	// does not drop fallback turns still to run (recordings 34, 35); the one it
+	// ends, if it just started, still claimed its steer.
 	stillQueued := r.collectQueuedIDsLocked()
 	hadTurn := r.inTurn
 	targetTurnID := r.activeTurnID
@@ -1438,12 +1339,12 @@ func (r *acpRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, er
 	}, nil
 }
 
-// collectQueuedIDsLocked lists steers written to the agent but not consumed yet
-// (Grok interjections not echoed back), by ClientMsgID.
+// collectQueuedIDsLocked lists steers written to the agent whose outcome is still
+// open, by ClientMsgID.
 func (r *acpRunner) collectQueuedIDsLocked() []string {
 	var out []string
 	for _, pi := range r.pendingInterjects {
-		if pi.ClientMsgID != "" {
+		if pi.ClientMsgID != "" && !pi.Closed {
 			out = append(out, pi.ClientMsgID)
 		}
 	}
@@ -1992,12 +1893,44 @@ func (r *acpRunner) emitLocked(turnID, parentTool, childSID string, build func(r
 	}
 }
 
+// lockMuNoOwedStartLocked takes r.mu with no TurnStarted owed (caller holds
+// r.emitMu, which keeps any other event out meanwhile). A user Send commits its
+// turn under r.mu alone (commitPendingUserTurnLocked): a checkpoint snapshot taken
+// after an earlier flush could carry the new ActiveTurnID ahead of that turn's
+// TurnStarted. Checking under r.mu closes that gap.
+func (r *acpRunner) lockMuNoOwedStartLocked(site string) {
+	for {
+		if h := testHookBeforeSnapshotLock.Load(); h != nil {
+			(*h)()
+		}
+		if h := testHookSnapshotSite.Load(); h != nil {
+			(*h)(site)
+		}
+		r.mu.Lock()
+		if r.owedTurnStart == nil {
+			return
+		}
+		r.mu.Unlock()
+		r.flushOwedTurnStartLocked()
+	}
+}
+
+// testHookBeforeSnapshotLock, when set by a test, runs right before
+// lockMuNoOwedStartLocked takes r.mu: where a racing commit would land.
+// testHookSnapshotSite is the same with the caller named ("beginFrame",
+// "finishFrame", "checkpoint"). testHookReplayHeld runs as replayAndSettle
+// starts.
+var (
+	testHookBeforeSnapshotLock atomic.Pointer[func()]
+	testHookSnapshotSite       atomic.Pointer[func(site string)]
+	testHookReplayHeld         atomic.Pointer[func()]
+)
+
 // beginFrame captures the current idle/post-Send state as committedState and marks
 // readLoop as mid-frame so concurrent State() calls never observe partial frame mutations (M5).
 func (r *acpRunner) beginFrame() {
 	r.emitMu.Lock()
-	r.flushOwedTurnStartLocked()
-	r.mu.Lock()
+	r.lockMuNoOwedStartLocked("beginFrame")
 	r.committedState = r.snapshotStateLocked(r.eventSeq.Load())
 	r.inFrame = true
 	r.mu.Unlock()
@@ -2016,7 +1949,7 @@ func (r *acpRunner) emitStateCheckpointIfIdleFrame() {
 	if r.eventsClosed {
 		return
 	}
-	r.mu.Lock()
+	r.lockMuNoOwedStartLocked("checkpoint")
 	if r.inFrame {
 		r.mu.Unlock()
 		return
@@ -2178,36 +2111,85 @@ type pendingStart struct {
 	status       runtime.TurnStatus
 	usage        *runtime.TurnUsage
 	apiErr       *runtime.APIError
-	held         []heldUpdate // output that arrived while the turn waited in pendingNext
+	held         heldOutput // output that arrived while the turn waited in pendingNext
+	unclaimed    bool       // a steer fallback turn no open steer claims (logged)
 }
 
-// heldUpdate is a session/update kept back for a turn that has not opened yet.
-type heldUpdate struct {
-	params json.RawMessage
-	raw    []byte
+// heldOutput is the output of the wake waiting in pendingNext, kept back until
+// that wake's turn opens (holdForPendingNext). It is part of the checkpoint: the
+// frames it holds are acknowledged and would not be delivered again.
+type heldOutput struct {
+	Updates      []json.RawMessage `json:"updates,omitempty"` // session/update params, in order
+	Bytes        int               `json:"bytes,omitempty"`
+	DroppedBytes int               `json:"dropped_bytes,omitempty"` // over the limits, not kept
+	ToolIDs      map[string]bool   `json:"tool_ids,omitempty"`      // tools started in held output
 }
 
-// maxHeldForPendingNext bounds heldForPendingNext; past it, output is handled as
-// it arrives (in the running turn), as before round 9.
-const maxHeldForPendingNext = 4096
+func (h heldOutput) empty() bool { return len(h.Updates) == 0 && h.DroppedBytes == 0 }
+
+func (h *heldOutput) clone() heldOutput {
+	if h == nil {
+		return heldOutput{}
+	}
+	return heldOutput{Updates: slices.Clone(h.Updates), Bytes: h.Bytes, DroppedBytes: h.DroppedBytes, ToolIDs: maps.Clone(h.ToolIDs)}
+}
+
+func (h heldOutput) cloneOrNil() *heldOutput {
+	if h.empty() {
+		return nil
+	}
+	c := h.clone()
+	return &c
+}
+
+// Limits of heldOutput. Output past them is dropped, and the wake's turn opens
+// with a notice saying how much: it never lands in the turn still running.
+const (
+	maxHeldForPendingNext      = 1024
+	maxHeldForPendingNextBytes = 256 << 10
+)
 
 // holdForPendingNext keeps a session/update of the wake waiting in pendingNext
 // until that wake's turn opens. Grok can run a wake while the user's prompt is
 // still the active turn here (both entered its queue within milliseconds), and
-// the wake's output carries the wake's promptId. Held output is not persisted: a
-// runner reattached meanwhile handles later frames as they come.
-func (r *acpRunner) holdForPendingNext(promptID string, params json.RawMessage, raw []byte) bool {
-	if promptID == "" {
-		return false
+// the wake's output carries the wake's promptId. Grok writes some tool updates
+// without a promptId (recording 26): those of a tool started in held output are
+// held with it.
+func (r *acpRunner) holdForPendingNext(env sessionUpdateEnvelope, kind string, params json.RawMessage) bool {
+	promptID := extractEnvelopePromptID(env)
+	var toolID string
+	if kind == "tool_call" || kind == "tool_call_update" {
+		var u struct {
+			ToolCallID string `json:"toolCallId"`
+		}
+		_ = json.Unmarshal(env.Update, &u)
+		toolID = u.ToolCallID
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.pendingNext == nil || promptID != r.pendingNext.PromptID ||
-		(r.inTurn && promptID == r.activeNativePromptID) ||
-		len(r.heldForPendingNext) >= maxHeldForPendingNext {
+	if r.pendingNext == nil {
 		return false
 	}
-	r.heldForPendingNext = append(r.heldForPendingNext, heldUpdate{params: slices.Clone(params), raw: slices.Clone(raw)})
+	h := &r.heldForPendingNext
+	switch {
+	case promptID == "" && kind == "tool_call_update" && toolID != "" && h.ToolIDs[toolID]:
+	case promptID == "" || promptID != r.pendingNext.PromptID:
+		return false
+	case r.inTurn && promptID == r.activeNativePromptID:
+		return false
+	}
+	if len(h.Updates) >= maxHeldForPendingNext || h.Bytes+len(params) > maxHeldForPendingNextBytes {
+		h.DroppedBytes += len(params)
+		return true
+	}
+	h.Updates = append(h.Updates, slices.Clone(params))
+	h.Bytes += len(params)
+	if kind == "tool_call" && toolID != "" {
+		if h.ToolIDs == nil {
+			h.ToolIDs = map[string]bool{}
+		}
+		h.ToolIDs[toolID] = true
+	}
 	return true
 }
 
@@ -2233,23 +2215,54 @@ func (r *acpRunner) startPendingTurn(next *pendingNextTurn) {
 	}
 	r.emitMu.Unlock()
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, true)
 	}
+	r.emitSteerOutcomes(r.takeOwedSteerEvents())
 }
 
 // deferNextLocked keeps next as pendingNext (r.mu held), superseding a different
 // wake already waiting there (the agent moved on to the newer prompt).
 func (r *acpRunner) deferNextLocked(next *pendingNextTurn) {
-	if prev := r.pendingNext; prev != nil && prev.PromptID == next.PromptID {
+	prev := r.pendingNext
+	if prev != nil && prev.PromptID == next.PromptID {
 		return
 	}
+	if prev != nil && prev.PromptID != "" {
+		// Grok runs one prompt at a time: a newer one running means prev finished.
+		// It never gets a turn here; late output tagged with it is a trailing chunk.
+		delete(r.completedNativePrompts, prev.PromptID)
+		r.recordRecentlySettledNativePromptLocked(prev.PromptID)
+	}
+	if prev != nil && prev.ClientMsgID != "" {
+		// A claimed steer fallback superseded before its turn opened here: Grok ran
+		// it, and its output is held for the newer turn. Report the steer taken.
+		r.owedSteerEvents = append(r.owedSteerEvents, steerTaken(pendingInterjectSend{ClientMsgID: prev.ClientMsgID, Text: prev.Text}))
+	}
 	r.pendingNext = next
+}
+
+// takeOwedSteerEvents returns steer outcomes decided under r.mu by code that
+// cannot emit there (deferNextLocked).
+func (r *acpRunner) takeOwedSteerEvents() []runtime.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	evs := r.owedSteerEvents
+	r.owedSteerEvents = nil
+	return evs
 }
 
 // beginPendingTurnLocked makes next the active turn (r.mu held; the caller holds
 // r.emitMu and keeps the slot from being observed free in between).
 func (r *acpRunner) beginPendingTurnLocked(next *pendingNextTurn) *pendingStart {
 	ps := &pendingStart{next: next, turnID: runtime.NewTurnID(), nativeAnchor: next.PromptID}
+	// A fallback turn claimed its steer when it was seen running
+	// (handleQueueChanged); one that did not runs as an agent turn, logged.
+	r.activeSteer = nil
+	if next.ClientMsgID != "" {
+		r.activeSteer = &pendingInterjectSend{ClientMsgID: next.ClientMsgID, Text: next.Text}
+	} else if isGrokSteerFallback(next.PromptID) {
+		ps.unclaimed = true
+	}
 	r.inTurn = true
 	r.turnExpectsRPC = false
 	r.turnDoneCh = make(chan struct{})
@@ -2262,7 +2275,7 @@ func (r *acpRunner) beginPendingTurnLocked(next *pendingNextTurn) *pendingStart 
 	// Output held while the turn waited (a superseded wake's too: it never gets a
 	// turn of its own, and the newer wake is what Grok ran next).
 	ps.held = r.heldForPendingNext
-	r.heldForPendingNext = nil
+	r.heldForPendingNext = heldOutput{}
 
 	// The turn's terminal signal may have arrived before the previous turn settled
 	// (X1/X7): settle it right after its TurnStarted.
@@ -2282,6 +2295,7 @@ func (r *acpRunner) emitPendingTurnStartLocked(ps *pendingStart) {
 		return
 	}
 	next := ps.next
+	r.emitSteerStartedLocked(next.ClientMsgID, next.Text)
 	tev := runtime.TurnStartedEvent{
 		EventMeta: runtime.EventMeta{
 			Seq:    r.eventSeq.Add(1),
@@ -2291,6 +2305,7 @@ func (r *acpRunner) emitPendingTurnStartLocked(ps *pendingStart) {
 		Trigger:        next.Trigger,
 		AgentInitiated: true,
 		TriggerTaskID:  next.TaskID,
+		ClientMsgID:    next.ClientMsgID,
 		Prompt:         next.Text,
 		NativeAnchor:   ps.nativeAnchor,
 	}
@@ -2298,14 +2313,72 @@ func (r *acpRunner) emitPendingTurnStartLocked(ps *pendingStart) {
 	case r.events <- tev:
 	case <-r.stopCh:
 	}
+	if ps.unclaimed {
+		r.emitUnclaimedFallbackLocked(ps.turnID, next)
+	}
 }
 
-// finishPendingTurnStart arms the watchdog and settles a turn whose end already
-// arrived. Callers hold no locks.
-func (r *acpRunner) finishPendingTurnStart(ps *pendingStart) {
+// finishPendingTurnStart arms the watchdog, replays the output held for the turn
+// and settles it if its end already arrived. Callers hold no locks. Off readLoop
+// (onLoop false) the replay and settle are left to readLoop (runOwedStarts):
+// handleSessionUpdate is not safe beside readLoop's own frames.
+func (r *acpRunner) finishPendingTurnStart(ps *pendingStart, onLoop bool) {
 	r.resetWatchdog()
-	for _, u := range ps.held {
-		r.handleSessionUpdate(u.params, u.raw)
+	if !onLoop {
+		r.mu.Lock()
+		r.owedStarts = append(r.owedStarts, ps)
+		r.mu.Unlock()
+		select {
+		case r.loopWake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	r.replayAndSettle(ps)
+}
+
+// runOwedStarts finishes, on readLoop, the turn starts handed off elsewhere.
+func (r *acpRunner) runOwedStarts() {
+	r.mu.Lock()
+	owed := r.owedStarts
+	r.owedStarts = nil
+	seq := r.lastSeq
+	r.mu.Unlock()
+	if len(owed) == 0 {
+		return
+	}
+	r.beginFrame()
+	for _, ps := range owed {
+		r.replayAndSettle(ps)
+	}
+	r.finishFrame(seq, nil, false)
+}
+
+// replayAndSettle replays ps's held output and settles a turn already done.
+func (r *acpRunner) replayAndSettle(ps *pendingStart) {
+	if h := testHookReplayHeld.Load(); h != nil {
+		(*h)()
+	}
+	// Held output belongs to this turn even when tagged with a superseded wake's
+	// promptId, which is settled by now (deferNextLocked).
+	r.mu.Lock()
+	r.replayingHeld = true
+	r.mu.Unlock()
+	for _, u := range ps.held.Updates {
+		r.handleSessionUpdate(u, nil)
+	}
+	r.mu.Lock()
+	r.replayingHeld = false
+	r.mu.Unlock()
+	if n := ps.held.DroppedBytes; n > 0 {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.NoticeEvent{
+				EventMeta:  m,
+				NoticeKind: "warning",
+				IsError:    true,
+				Text:       fmt.Sprintf("%d bytes of this turn's output were dropped: the agent ran it while the previous turn was still open, and it went past the hold limit", n),
+			}
+		})
 	}
 	if ps.preDone {
 		r.settleTurn(ps.status, ps.usage, ps.apiErr)
@@ -2326,6 +2399,17 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 		return
 	}
 	turnID := runtime.NewTurnID()
+	var clientMsgID string
+	unclaimed := false
+	r.activeSteer = nil
+	if isGrokSteerFallback(msgID) {
+		claim := grokWakeTurn(msgID, prompt)
+		unclaimed = !r.claimSteerFallbackLocked(claim)
+		trigger, clientMsgID, prompt = claim.Trigger, claim.ClientMsgID, claim.Text
+		if clientMsgID != "" {
+			r.activeSteer = &pendingInterjectSend{ClientMsgID: clientMsgID, Text: prompt}
+		}
+	}
 	r.inTurn = true
 	r.turnExpectsRPC = false
 	r.turnDoneCh = make(chan struct{})
@@ -2338,6 +2422,7 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 	r.mu.Unlock()
 
 	if !r.eventsClosed {
+		r.emitSteerStartedLocked(clientMsgID, prompt)
 		seq := r.eventSeq.Add(1)
 		ev := runtime.TurnStartedEvent{
 			EventMeta: runtime.EventMeta{
@@ -2348,12 +2433,16 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 			Trigger:        trigger,
 			AgentInitiated: true,
 			TriggerTaskID:  taskID,
+			ClientMsgID:    clientMsgID,
 			Prompt:         prompt,
 			NativeAnchor:   msgID,
 		}
 		select {
 		case r.events <- ev:
 		case <-r.stopCh:
+		}
+		if unclaimed {
+			r.emitUnclaimedFallbackLocked(turnID, &pendingNextTurn{PromptID: msgID, Text: prompt})
 		}
 	}
 	r.emitMu.Unlock()
@@ -2445,7 +2534,21 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, star
 	}
 
 	sawExit := false
-	for f := range r.tr.Frames() {
+	frames := r.tr.Frames()
+	for {
+		// Turn starts handed off outside readLoop replay their held output here,
+		// in order, before any newer frame (finishPendingTurnStart).
+		r.runOwedStarts()
+		var f runtime.Frame
+		var ok bool
+		select {
+		case f, ok = <-frames:
+		case <-r.loopWake:
+			continue
+		}
+		if !ok {
+			break
+		}
 		r.mu.Lock()
 		if f.Seq <= r.lastSeq {
 			r.mu.Unlock()
@@ -2495,9 +2598,7 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, star
 func (r *acpRunner) finishFrame(seq uint64, lineBuf []byte, updateLineBuf bool) {
 	r.emitMu.Lock()
 	defer r.emitMu.Unlock()
-	r.flushOwedTurnStartLocked()
-
-	r.mu.Lock()
+	r.lockMuNoOwedStartLocked("finishFrame")
 	if updateLineBuf {
 		r.lineBuf = append([]byte(nil), lineBuf...)
 	}
@@ -2550,7 +2651,6 @@ func (r *acpRunner) processLoadReplayFrames(frames []rpcMessage) {
 }
 
 func (r *acpRunner) dispatchMessage(msg rpcMessage, rawLine []byte) {
-	r.handBackAcceptedSteersIfIdle(msg)
 	hasID := msg.hasID()
 	hasMethod := msg.Method != ""
 
@@ -2588,31 +2688,16 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 
 	if r.ignoredRPCIDs[numID] {
 		delete(r.ignoredRPCIDs, numID)
-		var refused []runtime.QueueEvent
+		// The answer to a steer (see pendingInterjectSend): an error hands it back
+		// as refused, a success means Grok accepted it.
+		var errMsg *string
 		if msg.Error != nil {
-			// The agent did not take the steer: hand it back (round 9), and drop its
-			// entry so the next interjection echo is not attributed to it (X2).
-			r.pendingInterjects = slices.DeleteFunc(r.pendingInterjects, func(pi pendingInterjectSend) bool {
-				if pi.RPCID == numID {
-					refused = append(refused, steerHandback(pi, runtime.QueueRefused, msg.Error.Message))
-					return true
-				}
-				return false
-			})
-		} else {
-			for i := range r.pendingInterjects {
-				if r.pendingInterjects[i].RPCID == numID {
-					r.pendingInterjects[i].Accepted = true
-				}
-			}
+			errMsg = &msg.Error.Message
 		}
+		outcomes := r.steerAnsweredLocked(numID, errMsg)
 		r.mu.Unlock()
-		for _, qe := range refused {
-			r.emit(func(m runtime.EventMeta) runtime.Event {
-				qe.EventMeta = m
-				return qe
-			})
-		}
+		r.emitSteerOutcomes(outcomes)
+		r.emitIdleIfSteersSettled()
 		if msg.Error != nil {
 			errMsg := msg.Error.Message
 			r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -2925,7 +3010,7 @@ func (r *acpRunner) handleSessionUpdate(params json.RawMessage, rawLine []byte) 
 	}
 
 	isChild := env.SessionID != "" && env.SessionID != r.ref.NativeID
-	if !isChild && r.holdForPendingNext(extractEnvelopePromptID(env), params, rawLine) {
+	if !isChild && r.holdForPendingNext(env, hdr.SessionUpdate, params) {
 		return
 	}
 
@@ -2950,6 +3035,7 @@ func (r *acpRunner) handleSessionUpdate(params json.RawMessage, rawLine []byte) 
 				return
 			}
 			r.ensureTurnForAgentOutput(pid)
+			r.noteSteersRead()
 			r.mu.Lock()
 			r.pendingThought += u.Content.Text
 			r.mu.Unlock()
@@ -2987,6 +3073,7 @@ func (r *acpRunner) handleSessionUpdate(params json.RawMessage, rawLine []byte) 
 				return
 			}
 			r.ensureTurnForAgentOutput(pid)
+			r.noteSteersRead()
 			r.flushThinking("")
 			r.mu.Lock()
 			r.pendingText += u.Content.Text
@@ -3039,6 +3126,7 @@ func (r *acpRunner) handleSessionUpdate(params json.RawMessage, rawLine []byte) 
 				return
 			}
 			r.ensureTurnForAgentOutput(pid)
+			r.noteSteersRead()
 			r.flushThinking("")
 			r.flushText("")
 		} else {
@@ -3249,6 +3337,9 @@ func (r *acpRunner) shouldIgnoreTrailingChunk(promptID string) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.replayingHeld {
+		return false
+	}
 	if r.inTurn && promptID == r.activeNativePromptID {
 		return false
 	}
@@ -3644,14 +3735,16 @@ func (r *acpRunner) flushIdleOutput() {
 // settleTurnIfID settles an RPC-less turn ONLY if wantTurnID is still the active turn
 // inside r.mu.Lock(), eliminating TOCTOU races between Interrupt timeout and turn transitions.
 func (r *acpRunner) settleTurnIfID(wantTurnID string, status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError) {
-	r.settleTurnInternal(wantTurnID, true, status, usage, apiErr)
+	r.settleTurnInternal(wantTurnID, true, status, usage, apiErr, false)
 }
 
 func (r *acpRunner) settleTurn(status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError) {
-	r.settleTurnInternal("", false, status, usage, apiErr)
+	r.settleTurnInternal("", false, status, usage, apiErr, true)
 }
 
-func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError) {
+// onLoop is false when called outside readLoop (Interrupt's local settle): a turn
+// handed off to then replays its held output on readLoop.
+func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError, onLoop bool) {
 	// Pre-check turn identity BEFORE stopping watchdog or flushing thinking/text so a
 	// stale settleTurnIfID call can never disrupt a newer turn (rev5 #13).
 	r.mu.Lock()
@@ -3711,9 +3804,11 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	r.activeNativePromptID = ""
 	r.ignoredPreTurnWakeID = ""
 	r.steerPromptRPCIDs = nil
-	// Steers accepted but not echoed were not taken; ones still unanswered keep
-	// waiting for their answer (see pendingInterjectSend).
-	unconsumedSteers := r.takeAcceptedSteersLocked()
+	// Steers settle with the turn (see pendingInterjectSend).
+	unconsumedSteers := append(r.steersAtTurnEndLocked(status, turnID, isGrokSteerFallback(endAnchor)), r.takeActiveSteerLocked()...)
+	if !r.hasOpenSteersLocked() {
+		r.sendRefusedForSteer = false // this TurnEnded is the retry signal
+	}
 
 	// Settle ONLY unclosed tools belonging to THIS turn; out-of-turn idle tools
 	// (TurnID == "") survive unrelated turns (rev4 #4, #5).
@@ -3815,11 +3910,8 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	}
 	// Unconsumed steers go out before TurnEnded, so RuntimeEnv has them back in its
 	// queue before it drains the next entry.
-	for _, qe := range unconsumedSteers {
-		emitNow(turnID, "", "", func(m runtime.EventMeta) runtime.Event {
-			qe.EventMeta = m
-			return qe
-		})
+	for _, ev := range unconsumedSteers {
+		emitNow(turnID, "", "", func(m runtime.EventMeta) runtime.Event { return withEventMeta(ev, m) })
 	}
 	emitNow(turnID, "", "", func(m runtime.EventMeta) runtime.Event {
 		return runtime.TurnEndedEvent{
@@ -3843,7 +3935,7 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 
 	r.finishSchedulesEndedInTurn(turnID)
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, onLoop)
 	}
 }
 
@@ -3964,10 +4056,14 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 	// Agent-side queue entries and a deferred wake die with the process; steers it
 	// never consumed are handed back.
 	r.pendingNext = nil
-	r.heldForPendingNext = nil
+	r.heldForPendingNext = heldOutput{}
 	clear(r.trackedQueue)
-	unconsumedSteers := discardedSteerEvents(r.pendingInterjects)
-	r.pendingInterjects = nil
+	unconsumedSteers := append(r.steersAtExitLocked(), r.takeActiveSteerLocked()...)
+	if next := r.pendingNext; next != nil && next.ClientMsgID != "" {
+		// Claimed, but its turn never opened here.
+		unconsumedSteers = append(unconsumedSteers, steerHandback(pendingInterjectSend{ClientMsgID: next.ClientMsgID, Text: next.Text},
+			runtime.QueueDiscarded, "the agent exited before it ran the steer"))
+	}
 	r.mu.Unlock()
 
 	for _, t := range tools {
@@ -3991,11 +4087,8 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 			}
 		})
 	}
-	for _, qe := range unconsumedSteers {
-		r.emitWithTurnID(turnID, "", func(m runtime.EventMeta) runtime.Event {
-			qe.EventMeta = m
-			return qe
-		})
+	for _, ev := range unconsumedSteers {
+		r.emitWithTurnID(turnID, "", func(m runtime.EventMeta) runtime.Event { return withEventMeta(ev, m) })
 	}
 	if wasInTurn {
 		r.emitWithTurnID(turnID, "", func(m runtime.EventMeta) runtime.Event {

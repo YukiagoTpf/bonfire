@@ -1231,6 +1231,24 @@ func runGrokRandomInterleavingIter(t *testing.T, rng *mathrand.Rand, iter int) {
 		}
 	}
 
+	// Like real Grok (recordings 28, 30), run a fallback turn for each steer it
+	// accepted too late for its turn (round 10: that turn is the steer's outcome).
+	syncReadLoop()
+	var waitState adapterState
+	_ = json.Unmarshal(r.State().AdapterState, &waitState)
+	for i, st := range waitState.PendingInterjects {
+		if st.AwaitingFallback && !st.Closed {
+			pid := fmt.Sprintf("%ssim-%d", grokSteerFallbackPrefix, i)
+			running = &simGrokItem{promptID: pid, text: st.Text, runningKind: "prompt", isWake: true, started: true}
+			pushQueueChanged()
+			running = nil
+			pushChunk(pid, "fallback")
+			pushTurnDoneNotifs(pid, "end_turn", 0)
+			pushQueueChanged()
+			logStep(fmt.Sprintf("SteerFallback(%s)", pid))
+		}
+	}
+
 	// Wait for readLoop to finish every single frame pushed above via deterministic barrier.
 	syncReadLoop()
 	var idleState adapterState

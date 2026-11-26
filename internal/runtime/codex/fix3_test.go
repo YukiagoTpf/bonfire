@@ -977,8 +977,9 @@ func TestFix3ForkChildEventsHidden(t *testing.T) {
 	if _, err := r.Fork(ctx, runtime.TurnRef{}); err != nil {
 		t.Fatal(err)
 	}
-	transport.PushStdoutLine(`{"method":"thread/status/changed","params":{"threadId":"thr-fork","status":{"type":"idle"}}}`)
-	transport.PushStdoutLine(`{"method":"thread/status/changed","params":{"threadId":"thr-agent","status":{"type":"active"}}}`)
+	// thread/status/changed is noise anyway; an unknown notification is not.
+	transport.PushStdoutLine(`{"method":"codex/test/unknown","params":{"threadId":"thr-fork","x":1}}`)
+	transport.PushStdoutLine(`{"method":"codex/test/unknown","params":{"threadId":"thr-agent","x":2}}`)
 	var visible, hidden []string
 	for _, ev := range collectFor(t, r, 150*time.Millisecond) {
 		if raw, ok := ev.(runtime.RawEvent); ok {

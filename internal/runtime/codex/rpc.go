@@ -22,6 +22,9 @@ var noiseMethods = map[string]struct{}{
 	"thread/queue/changed": {},
 	// Sent after thread/revert; Rewind reports the FullRewrite itself.
 	"thread/reverted": {},
+	// active / idle / notLoaded around every turn and reload; the turn
+	// events already say it (0.172 sends it about three times a turn).
+	"thread/status/changed": {},
 }
 
 type rpcError struct {

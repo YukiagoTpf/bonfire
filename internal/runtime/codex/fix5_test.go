@@ -253,3 +253,93 @@ func TestFix5SettledToolsEvictOldestOnly(t *testing.T) {
 		}
 	}
 }
+
+// Recorded on codex 0.172 with the owning app-server open: three turns, a
+// revert before the third, then a revert while a command runs (Codex ends that
+// turn interrupted first). The live stream carries FullRewrite and no replay;
+// a short passive app-server reads the history after each revert at once.
+func TestFix5RecordedRevertAndPassiveReload(t *testing.T) {
+	ctx := context.Background()
+	r, _ := openFixture(t, "revert_live.jsonl")
+	var turns []string
+	for _, text := range []string{"Reply only: ALPHA", "Reply only: BRAVO", "Reply only: CHARLIE"} {
+		res, err := r.Send(ctx, runtime.TurnInput{Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns = append(turns, res.MessageID)
+		drainUntil(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	}
+	if _, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{Anchor: turns[2]}}); err != nil {
+		t.Fatal(err)
+	}
+	evs := collectFor(t, r, 100*time.Millisecond)
+	if !slices.ContainsFunc(evs, func(ev runtime.Event) bool { h, ok := ev.(runtime.HistoryRewrittenEvent); return ok && h.FullRewrite }) {
+		t.Fatalf("no FullRewrite: %s", eventBrief(evs))
+	}
+	for _, ev := range evs {
+		switch ev.(type) {
+		case runtime.MessageEvent, runtime.TurnStartedEvent:
+			t.Fatalf("history replayed on the live stream: %s", eventBrief(evs))
+		case runtime.RawEvent:
+			if ev.(runtime.RawEvent).Visible {
+				t.Fatalf("visible raw event after revert: %+v", ev)
+			}
+		}
+	}
+
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "Run the shell command `sleep 8`, then reply DONE."}); err != nil {
+		t.Fatal(err)
+	}
+	drainUntil(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.ToolStartedEvent); return ok })
+	if _, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{Anchor: turns[1]}}); err != nil {
+		t.Fatal(err)
+	}
+	evs = collectFor(t, r, 150*time.Millisecond)
+	var ended, full bool
+	completions := 0
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnEndedEvent:
+			ended = e.Status == runtime.TurnInterrupted
+		case runtime.ToolCompletedEvent:
+			completions++
+		case runtime.HistoryRewrittenEvent:
+			full = e.FullRewrite && ended
+		}
+	}
+	if !ended || !full || completions != 1 {
+		t.Fatalf("revert while running: ended=%v full-after-end=%v tool completions=%d (%s)", ended, full, completions, eventBrief(evs))
+	}
+
+	for _, c := range []struct {
+		file    string
+		prompts []string
+	}{
+		{"revert_passive.jsonl", []string{"Reply only: ALPHA", "Reply only: BRAVO"}},
+		{"revert_running_passive.jsonl", []string{"Reply only: ALPHA"}},
+	} {
+		entries, err := runtimetest.LoadRecording("testdata/" + c.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := runtimetest.NewFakeHost(t)
+		host.QueueExec(entries...)
+		batch, err := New().ReadHistory(ctx, host, r.Ref(), "", "")
+		if err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		var prompts []string
+		for _, ev := range batch.Events {
+			if s, ok := ev.(runtime.TurnStartedEvent); ok {
+				prompts = append(prompts, s.Prompt)
+				if s.NativeAnchor != s.TurnID {
+					t.Fatalf("%s: unanchored turn %+v", c.file, s)
+				}
+			}
+		}
+		if !slices.Equal(prompts, c.prompts) {
+			t.Fatalf("%s: turns read = %q, want %q", c.file, prompts, c.prompts)
+		}
+	}
+}

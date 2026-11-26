@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -341,5 +343,111 @@ func TestFix5RecordedRevertAndPassiveReload(t *testing.T) {
 		if !slices.Equal(prompts, c.prompts) {
 			t.Fatalf("%s: turns read = %q, want %q", c.file, prompts, c.prompts)
 		}
+	}
+}
+
+// The recorded order when a revert lands on a running turn (codex 0.172): the
+// turn ends interrupted, then the running command's own item/completed, then
+// the revert result, then thread/reverted. The adapter turns that into one
+// tool completion and TurnEnded before the FullRewrite, with thread/reverted
+// off the timeline. The fixtures pass the strict sanitizer.
+func TestFix5RecordedRevertWhileRunningOrder(t *testing.T) {
+	for _, name := range []string{"revert_live.jsonl", "revert_passive.jsonl", "revert_running_passive.jsonl"} {
+		data, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f := runtimetest.ScanBytes(name, data); len(f) > 0 {
+			t.Fatalf("%s not sanitized: %v", name, f)
+		}
+	}
+
+	entries, err := runtimetest.LoadRecording(filepath.Join("testdata", "revert_live.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	reverts, revertID := 0, ""
+	for _, e := range entries {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Turn struct {
+					Status string `json:"status"`
+				} `json:"turn"`
+				Item struct {
+					Type string `json:"type"`
+				} `json:"item"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(e.Line), &m); err != nil {
+			t.Fatal(err)
+		}
+		if e.Dir == "out" && m.Method == "thread/revert" {
+			reverts++
+			revertID = string(m.ID)
+			continue
+		}
+		if reverts != 2 || e.Dir != "in" {
+			continue
+		}
+		switch {
+		case m.Method == "turn/completed":
+			order = append(order, "turn/completed "+m.Params.Turn.Status)
+		case m.Method == "item/completed":
+			order = append(order, "item/completed "+m.Params.Item.Type)
+		case m.Method == "" && string(m.ID) == revertID:
+			order = append(order, "revert result")
+		case m.Method == "thread/reverted":
+			order = append(order, "thread/reverted")
+		}
+	}
+	want := []string{"turn/completed interrupted", "item/completed commandExecution", "revert result", "thread/reverted"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("recorded order = %q, want %q", order, want)
+	}
+
+	ctx := context.Background()
+	r, _ := openFixture(t, "revert_live.jsonl")
+	var turns []string
+	for _, text := range []string{"Reply only: ALPHA", "Reply only: BRAVO", "Reply only: CHARLIE"} {
+		res, err := r.Send(ctx, runtime.TurnInput{Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns = append(turns, res.MessageID)
+		drainUntil(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	}
+	if _, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{Anchor: turns[2]}}); err != nil {
+		t.Fatal(err)
+	}
+	collectFor(t, r, 80*time.Millisecond)
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "Run the shell command `sleep 8`, then reply DONE."}); err != nil {
+		t.Fatal(err)
+	}
+	drainUntil(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.ToolStartedEvent); return ok })
+	if _, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{Anchor: turns[1]}}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range collectFor(t, r, 150*time.Millisecond) {
+		switch e := ev.(type) {
+		case runtime.ToolCompletedEvent:
+			got = append(got, "tool completed")
+		case runtime.TurnEndedEvent:
+			got = append(got, "turn ended "+string(e.Status))
+		case runtime.HistoryRewrittenEvent:
+			if e.FullRewrite {
+				got = append(got, "full rewrite")
+			}
+		case runtime.RawEvent:
+			if e.Visible {
+				got = append(got, "visible "+e.RawType)
+			}
+		}
+	}
+	if want := []string{"tool completed", "turn ended interrupted", "full rewrite"}; !slices.Equal(got, want) {
+		t.Fatalf("adapter order = %q, want %q", got, want)
 	}
 }

@@ -2991,17 +2991,19 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 	if !caps.Interrupt {
 		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持中断")
 	}
+	res, err := runner.Interrupt(ctx)
+	if err != nil {
+		// Refused (no turn to stop, say): a transcript reload under way
+		// goes on.
+		return mapRuntimeErrorLog(e.log, err)
+	}
 	e.mu.Lock()
 	if cancel := s.reloadCancel; cancel != nil {
-		// The user stops work: a transcript reload does not hold up the
+		// The user stopped work: a transcript reload does not hold up the
 		// events of the interrupt.
 		cancel()
 	}
 	e.mu.Unlock()
-	res, err := runner.Interrupt(ctx)
-	if err != nil {
-		return mapRuntimeErrorLog(e.log, err)
-	}
 	if res != nil && res.Unconfirmed {
 		e.log.Warn("interrupt unconfirmed; recycling session process", "session", s.id)
 		go e.recycleSession(context.WithoutCancel(ctx), s)

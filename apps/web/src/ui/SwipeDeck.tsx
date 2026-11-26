@@ -316,8 +316,9 @@ export function SwipeDeck({
             drawer &&
               !pinned &&
               cn(
-                "absolute inset-y-0 right-0 z-30 w-105 max-w-full border-l border-border bg-bg shadow-lg transition-transform duration-base ease-standard",
-                asideShown ? "translate-x-0" : "translate-x-full",
+                "absolute inset-y-0 right-0 z-30 w-105 max-w-full border-l border-border bg-bg transition-transform duration-base ease-standard",
+                // The shadow only while shown: off the edge it showed along the page's right side.
+                asideShown ? "translate-x-0 shadow-lg" : "translate-x-full",
               ),
           )}
         >

@@ -75,7 +75,8 @@ export function QuickDispatch({ onOpen }: { onOpen: OpenSession }) {
           {toast.text}
         </Notice>
       ) : null}
-      <div className="flex min-w-0 items-end gap-2">
+      {/* With large text the line wraps under the chip rather than being squeezed (3.5): its minimum is in rem. */}
+      <div className="flex min-w-0 flex-wrap items-end gap-2">
         <div className="shrink-0 pb-1.5">
           <Menu
             align="start"
@@ -99,7 +100,7 @@ export function QuickDispatch({ onOpen }: { onOpen: OpenSession }) {
             />
           </Menu>
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 shrink grow basis-48">
           <Composer value={draft} onChange={setDraft} placeholder={`跟 ${name} 说`} sendLabel={`发给 ${name}`} onSend={(text) => send(text)} />
         </div>
       </div>

@@ -51,7 +51,7 @@ export function PcRightPane({
   return (
     <aside ref={ref} aria-label="选中的会话" className={cn("flex min-h-0 shrink-0 flex-col border-l border-border bg-bg", narrow ? "w-105" : "w-105 xl:w-135")}>
       <div className="flex min-h-11 items-center gap-2 border-b border-border px-3">
-        <Tabs label="对话、队伍和改动、账本" value={shown} onChange={onTab} items={items} />
+        {session ? <Tabs label="对话、队伍和改动、账本" value={shown} onChange={onTab} items={items} /> : null}
         <span className="flex-1" />
         <IconButton icon={InspectorIcon} label="收起右栏" size="sm" onClick={onCollapse} />
       </div>

@@ -5,8 +5,10 @@ import { useHub, useTransport } from "@/model/hub";
 import { keeperHome, keeperName, nowSummary, projectCounts, sessionById, sessionName } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { SuperAgentAvatar } from "@/ui/Avatar";
+import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
+import { EmptyState } from "@/ui/EmptyState";
 import { CloseIcon, ComputerIcon, InfoIcon, InspectorIcon, PinIcon, UnpinIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
@@ -18,6 +20,7 @@ import { Tooltip } from "@/ui/Tooltip";
 
 import { CardTimeText } from "../../cards/StateText";
 import { sendLabel, takesBothWays } from "../../session/SessionParts";
+import { AskKeeperSheet } from "../AskKeeperSheet";
 import { ConnectionLine, SessionRow } from "../parts";
 import { keeperGroups, soloRest, waitingTitle } from "./data";
 import { PcKeeperHeader, PcLeaderRow } from "./PcRows";
@@ -75,6 +78,7 @@ export function PcLayout({ initialSession }: { initialSession?: string }) {
   const [interrupting, setInterrupting] = useState<string | null>(null);
   const [pinned, setPinned] = useState(false);
   const [superOpen, setSuperOpen] = useState(startsOnSuper);
+  const [asking, setAsking] = useState(false);
 
   const note = (id: string, tone: NoticeTone, text: string) => setNotes((now) => new Map(now).set(id, { tone, text, key: nextKey() }));
   const clearNote = (id: string) =>
@@ -319,7 +323,21 @@ export function PcLayout({ initialSession }: { initialSession?: string }) {
             </div>
           ) : null}
           <div {...bind} className="min-h-0 flex-1 overflow-y-auto pb-6">
-            {groups.length === 0 ? <p className="px-4 pt-4 text-sm text-secondary">{filter ? `${filter} 没有 Keeper 和 Leader` : "还没有 Keeper 和 Leader"}</p> : null}
+            {groups.length === 0 ? (
+              filter ? (
+                <p className="px-4 pt-4 text-sm text-secondary">{filter} 没有 Keeper 和 Leader</p>
+              ) : (
+                <EmptyState
+                  title="还没有 Keeper 和 Leader"
+                  detail="跟 Keeper 说一件事，它会拆成任务、开 Leader。"
+                  action={
+                    <Button variant="primary" onClick={() => setAsking(true)}>
+                      跟 Keeper 说
+                    </Button>
+                  }
+                />
+              )
+            ) : null}
             {groups.map((g) => (
               <section key={g.keeper?.id ?? `orphans-${g.project}`} aria-label={g.keeper ? keeperName(hub, g.keeper) : g.project} className="border-b border-border">
                 {g.keeper ? (
@@ -402,6 +420,7 @@ export function PcLayout({ initialSession }: { initialSession?: string }) {
           />
         }
       />
+      <AskKeeperSheet open={asking} onOpenChange={setAsking} onOpen={(id) => select(id)} />
     </div>
   );
 }

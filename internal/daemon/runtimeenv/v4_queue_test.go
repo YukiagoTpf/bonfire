@@ -1182,7 +1182,7 @@ func TestV4TranscriptReadAcrossPages(t *testing.T) {
 		}
 	}
 	addTurns("u1", "u2", "u3")
-	const page = 4 // turns are 3 events: pages end mid-turn
+	const page = 2 // turns are 3 events: pages end mid-turn
 	ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1209,6 +1209,9 @@ func TestV4TranscriptReadAcrossPages(t *testing.T) {
 	up.waitFor(t, "whole imported transcript", func(evs []*pb.Envelope) bool {
 		return slices.Equal(prompts(evs, ref.GetSessionId(), false), want)
 	})
+	// Turns the daemon ran itself are in the transcript too by the release;
+	// the release reads past them, so the catch-up does not report them.
+	addTurns("l1", "l2")
 	if _, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ReleaseSession{ReleaseSession: &pb.ReleaseSession{Session: ref}}}); err != nil {
 		t.Fatal(err)
 	}

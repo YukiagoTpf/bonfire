@@ -39,7 +39,7 @@ func TestReadNativeHistoryAllFollowsPages(t *testing.T) {
 	ad := &pagedAdapter{pages: map[string]*runtime.HistoryBatch{
 		"":       {HistoryID: "h", Cursor: "2", Events: []runtime.Event{msgEv("a"), msgEv("b")}},
 		"2":      {HistoryID: "h", Cursor: "open:3", Events: []runtime.Event{msgEv("c")}},
-		"open:3": {HistoryID: "h", Cursor: "open:3", Reset: true, Events: []runtime.Event{msgEv("a"), msgEv("b"), msgEv("c")}},
+		"open:3": {HistoryID: "h", Cursor: "open:3+", Reset: true, Events: []runtime.Event{msgEv("a"), msgEv("b"), msgEv("c")}},
 	}}
 	s := &rtSession{adapter: ad, ref: runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "n1"}}
 	b := e.readNativeHistoryAll(context.Background(), s, "", "")

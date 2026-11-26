@@ -103,10 +103,15 @@ type Updater struct {
 	// asked for runs on it, and a restart is not arranged once it ended.
 	life context.Context
 
-	// gmu guards gateSkip: while a check waits in the gate, closing
-	// gateSkip ends the wait and restarts now (`bonfire update`).
-	gmu      sync.Mutex
-	gateSkip chan struct{}
+	// gmu guards gateSkip and skipRequested: while a check waits in the
+	// gate, closing gateSkip ends the wait and restarts now (`bonfire
+	// update`); before it reaches the gate, skipRequested has it not wait.
+	gmu           sync.Mutex
+	gateSkip      chan struct{}
+	skipRequested bool
+	// gateClosed reports that what the gate waits on has shut down (the
+	// runtime): a restart is not arranged then.
+	gateClosed func() bool
 
 	// mu is held by Check, and guards skippedHolders.
 	mu                sync.Mutex
@@ -255,10 +260,22 @@ func (u *Updater) check(ctx context.Context, gate bool) (string, error) {
 				close(skip)
 				return "updated; restarting now without waiting for idle sessions", nil
 			}
+			// Still downloading or trying the new build: it restarts
+			// without waiting when it gets there.
+			u.gmu.Lock()
+			u.skipRequested = true
+			u.gmu.Unlock()
+			return "an update is under way; it restarts without waiting for idle sessions", nil
 		}
 		return "an update is under way", nil
 	}
 	defer u.mu.Unlock()
+	defer func() {
+		// A request for this check only.
+		u.gmu.Lock()
+		u.skipRequested = false
+		u.gmu.Unlock()
+	}()
 	if updated.Load() {
 		return "updated; restarting", nil
 	}
@@ -343,6 +360,12 @@ func (u *Updater) waitGate(ctx context.Context) error {
 	defer cancel()
 	skip := make(chan struct{})
 	u.gmu.Lock()
+	if u.skipRequested {
+		u.skipRequested = false
+		u.gmu.Unlock()
+		u.log.Info("bonfire update: restarting without waiting for idle sessions")
+		return nil
+	}
 	u.gateSkip = skip
 	u.gmu.Unlock()
 	defer func() {
@@ -363,7 +386,7 @@ func (u *Updater) waitGate(ctx context.Context) error {
 		u.log.Info("bonfire update: restarting without waiting for idle sessions")
 		return nil
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || (u.gateClosed != nil && u.gateClosed()) {
 		return errStopping
 	}
 	return nil

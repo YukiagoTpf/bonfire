@@ -146,6 +146,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 			upd.SetRestartGate(func(ctx context.Context) {
 				env.WaitIdleForRestart(ctx, agentrt.DefaultUpdateIdleWaitMax)
 			})
+			upd.gateClosed = env.ShuttingDown
 		}
 	}
 	// The setup check for the app's checklist (docs/protocol.md §5.8).

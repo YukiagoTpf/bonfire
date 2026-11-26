@@ -586,6 +586,9 @@ func (s *simRun) restart() {
 		return
 	}
 	s.r, s.tr, s.done = r2, tr2, s.collect(r2)
+	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
+		setAnchorWait(r2, time.Duration(d)*time.Millisecond) // review 10: lookups time out, clears answer late
+	}
 	s.swaps++
 }
 
@@ -671,6 +674,9 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	}
 	s := &simRun{t: t, m: m, host: host, ad: ad, seed: seed, r: r, tr: m.tr, sends: map[string]*simSend{}, lost: map[string]bool{}}
 	s.done = s.collect(r)
+	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
+		setAnchorWait(r, time.Duration(d)*time.Millisecond)
+	}
 	return s
 }
 
@@ -774,7 +780,9 @@ func runSimRound(t *testing.T, seed int64) (*simRun, []string) {
 	}
 	time.Sleep(30 * time.Millisecond)
 	probs := s.check()
-	probs = append(probs, s.forkCheck()...)
+	if os.Getenv("SIM_R10_WAIT_MS") == "" {
+		probs = append(probs, s.forkCheck()...) // anchors may be missing (review 10)
+	}
 	return s, probs
 }
 
@@ -982,7 +990,9 @@ func (s *simRun) check() []string {
 			probs = append(probs, fmt.Sprintf("send %s was handed back (QueueDiscarded) and also reached Pi's conversation", cid))
 		}
 	}
-	probs = append(probs, s.anchorCheck(evs)...)
+	if os.Getenv("SIM_R10_WAIT_MS") == "" {
+		probs = append(probs, s.anchorCheck(evs)...)
+	}
 	if ok, why := s.cur().CanIdleRelease(); !ok {
 		var st adapterState
 		_ = json.Unmarshal(s.cur().State().AdapterState, &st)

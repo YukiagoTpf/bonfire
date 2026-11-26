@@ -2,6 +2,7 @@ package runtimeenv
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -339,8 +340,48 @@ func reloadedTurnsOf(batch *runtime.HistoryBatch) map[string]bool {
 	return m
 }
 
-// reloadTimeout bounds a whole reload after a rewrite, every page together.
-var reloadTimeout = 20 * time.Second
+// reloadTimeout bounds a whole reload after a rewrite, every page together,
+// and reloadRetryTimeout the read again after an interrupt.
+var (
+	reloadTimeout      = 20 * time.Second
+	reloadRetryTimeout = 2 * time.Second
+)
+
+var (
+	errReloadInterrupted = errors.New("reload interrupted by the user")
+	errReloadTimedOut    = errors.New("reload out of time")
+)
+
+// readReload reads the whole transcript for a reload, bounded by
+// reloadTimeout and ended by an interrupt (s.reloadCancel). cause says why
+// it stopped early: errReloadInterrupted, errReloadTimedOut, or nil (read,
+// or failed on its own).
+func (e *Env) readReload(ctx context.Context, s *rtSession, hist string, limit time.Duration) (*runtime.HistoryBatch, bool, error) {
+	cctx, cancel := context.WithCancelCause(ctx)
+	tctx, tcancel := context.WithTimeoutCause(cctx, limit, errReloadTimedOut)
+	e.mu.Lock()
+	s.reloadCancel = func() { cancel(errReloadInterrupted) }
+	e.mu.Unlock()
+	batch, complete := e.readNativeHistoryAll(tctx, s, hist, "")
+	e.mu.Lock()
+	s.reloadCancel = nil
+	e.mu.Unlock()
+	cause := context.Cause(tctx)
+	tcancel()
+	cancel(nil)
+	if batch != nil && complete {
+		return batch, true, nil
+	}
+	if cause != nil && ctx.Err() == nil {
+		return nil, false, cause // stopped early: what was read does not count
+	}
+	return batch, complete, nil
+}
+
+const (
+	msgHistoryReloadInterrupted = "对话已经改写，重新读取对话记录被打断，这里显示的可能还是改写前的内容；会话可以照常使用"
+	msgHistoryReloadTimedOut    = "对话已经改写，重新读取对话记录超时，这里显示的可能还是改写前的内容；会话可以照常使用"
+)
 
 const msgHistoryReloadFailed = "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用"
 
@@ -368,15 +409,16 @@ func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory s
 	}
 	// Read on the event loop, so what the agent does after the rewrite
 	// comes after the reload; bounded as a whole, and an interrupt ends it.
-	rctx, cancel := context.WithTimeout(ctx, reloadTimeout)
-	e.mu.Lock()
-	s.reloadCancel = cancel
-	e.mu.Unlock()
-	batch, complete := e.readNativeHistoryAll(rctx, s, hist, "")
-	e.mu.Lock()
-	s.reloadCancel = nil
-	e.mu.Unlock()
-	cancel()
+	batch, complete, cause := e.readReload(ctx, s, hist, reloadTimeout)
+	if errors.Is(cause, errReloadInterrupted) {
+		// The user stopped work, not the read: read again, briefly, as the
+		// interrupt's events wait behind it.
+		e.log.Info("transcript reload interrupted; reading again", "session", s.id)
+		batch, complete, cause = e.readReload(ctx, s, hist, reloadRetryTimeout)
+		if cause != nil {
+			cause = errReloadInterrupted // what the user did, not the short retry
+		}
+	}
 	if batch != nil {
 		e.mu.Lock()
 		s.reloadedTurns = reloadedTurnsOf(batch)
@@ -389,6 +431,19 @@ func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory s
 			e.log.Warn("transcript reload after a rewrite cut short", "session", s.id)
 			e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadFailed, true, e.now())}, nil, nil, false, false)
 		}
+		return
+	}
+	if cause != nil {
+		// Interrupted (again) or out of time: the transcript is fine, the
+		// read did not finish. The conversation and turns.jsonl stay as
+		// they were (they may still show what the rewrite took back), and
+		// the user is told.
+		msg := msgHistoryReloadInterrupted
+		if errors.Is(cause, errReloadTimedOut) {
+			msg = msgHistoryReloadTimedOut
+		}
+		e.log.Warn("transcript reload after a rewrite did not finish; keeping the conversation", "session", s.id, "cause", cause)
+		e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msg, true, e.now())}, nil, nil, false, false)
 		return
 	}
 	e.log.Warn("cannot reload the transcript after a rewrite; clearing the conversation", "session", s.id)

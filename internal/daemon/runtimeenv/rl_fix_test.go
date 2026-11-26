@@ -189,10 +189,20 @@ func TestRLReloadBoundedAndEndedByInterrupt(t *testing.T) {
 			}
 			r.turnEnd("t3") // what the interrupt brings
 			r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
-			if w := time.Since(start); w > 3*time.Second {
+			// The interrupt ends the read; one short read again (2 s) may
+			// follow, never the whole 20 s.
+			if w := time.Since(start); w > 4*time.Second {
 				t.Fatalf("the turn end waited %v behind the reload", w)
 			}
-			r.waitNotice("对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用")
+			if how == "interrupt" {
+				r.waitNotice("对话已经改写，重新读取对话记录被打断，这里显示的可能还是改写前的内容；会话可以照常使用")
+			} else {
+				r.waitNotice("对话已经改写，重新读取对话记录超时，这里显示的可能还是改写前的内容；会话可以照常使用")
+			}
+			// The conversation stays: q1 and q2 can still be rewound to.
+			if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t1", DryRun: true}}}); err != nil {
+				t.Fatalf("the conversation went with the unfinished reload: %v", err)
+			}
 		})
 	}
 }

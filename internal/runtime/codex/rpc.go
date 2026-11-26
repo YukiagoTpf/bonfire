@@ -20,6 +20,8 @@ var noiseMethods = map[string]struct{}{
 	// Codex's own after-turn queue. This adapter never uses it (after-turn
 	// queueing is RuntimeEnv's), so a change is not conversation.
 	"thread/queue/changed": {},
+	// Sent after thread/revert; Rewind reports the FullRewrite itself.
+	"thread/reverted": {},
 }
 
 type rpcError struct {

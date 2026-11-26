@@ -3,6 +3,8 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"mime"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -51,6 +53,28 @@ type fileChange struct {
 type userContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+	Path string `json:"path"`
+}
+
+// userAttachments are a user message's local images, as Bonfire sent them
+// (localImage paths in the session inbox). Remote images carry no path.
+func userAttachments(raw json.RawMessage) []runtime.Attachment {
+	var parts []userContent
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return nil
+	}
+	var out []runtime.Attachment
+	for _, p := range parts {
+		if p.Type != "localImage" || p.Path == "" {
+			continue
+		}
+		mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(p.Path)))
+		if mt == "" {
+			mt = "image/*"
+		}
+		out = append(out, runtime.Attachment{Name: filepath.Base(p.Path), Mime: mt, Path: p.Path})
+	}
+	return out
 }
 
 func parseItem(raw json.RawMessage) (threadItem, bool) {

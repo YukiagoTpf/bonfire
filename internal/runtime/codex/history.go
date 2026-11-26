@@ -387,11 +387,19 @@ func historyTurnEvents(turn historyTurn, at time.Time) []runtime.Event {
 	}
 	for _, raw := range turn.Items {
 		item, ok := parseItem(raw)
-		if ok && item.Type == "userMessage" {
+		if !ok {
+			continue
+		}
+		if item.Type == "userMessage" {
 			start.Trigger, start.AgentInitiated = runtime.TriggerUser, false
 			start.Prompt = userText(item.Content)
 			start.ClientMsgID = item.ClientID
+			start.Attachments = userAttachments(item.Content)
 			break
+		}
+		if item.Type == "contextCompaction" {
+			// A compaction turn (thread/compact/start), not a wake-up.
+			start.Trigger = runtime.TriggerCompaction
 		}
 	}
 	end := runtime.TurnEndedEvent{EventMeta: meta, Status: runtime.TurnCompleted, NativeAnchor: turn.ID}
@@ -428,6 +436,7 @@ func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runti
 				ItemID:       item.ID,
 				Role:         runtime.RoleUser,
 				Text:         userText(item.Content),
+				Attachments:  userAttachments(item.Content),
 				ClientMsgID:  item.ClientID,
 				Interjection: users > 0,
 			})

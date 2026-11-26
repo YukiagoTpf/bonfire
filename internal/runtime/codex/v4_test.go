@@ -289,22 +289,25 @@ func TestV4SteerDiscardedOnExit(t *testing.T) {
 // A steer accepted before a daemon restart is in the checkpoint (ids only, not
 // its text), and Attach still settles it.
 func TestV4SteerSurvivesAttach(t *testing.T) {
+	// The checkpoint keeps the steer's text, cut and marked when long, and its
+	// attachments: a hand-back after Attach carries them (review 5).
 	ctx := context.Background()
 	r, tr := v4busy(t, func(p []byte, x *runtimetest.ReplayTransport) {
 		if methodOf(p) == "turn/steer" {
 			x.PushStdoutLine(v4steerResult(p, "turn-1"))
 		}
 	})
-	secret := strings.Repeat("长", 500)
-	if _, err := r.Send(ctx, runtime.TurnInput{Text: secret, When: runtime.WhenSteer, ClientMsgID: "s1"}); err != nil {
+	long := strings.Repeat("长", 2000) // 6000 bytes, over maxStoredText
+	att := []runtime.Attachment{{Name: "a.png", Mime: "image/png", Path: "/home/me/inbox/a.png"}}
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: long, When: runtime.WhenSteer, ClientMsgID: "s1", Attachments: att}); err != nil {
 		t.Fatal(err)
 	}
 	cp := waitEvent(t, r, func(ev runtime.Event) bool {
 		c, ok := ev.(runtime.CheckpointEvent)
 		return ok && strings.Contains(string(c.State.AdapterState), `"s1"`)
 	}).(runtime.CheckpointEvent)
-	if strings.Contains(string(cp.State.AdapterState), "长") {
-		t.Fatal("checkpoint keeps the steer's text")
+	if n := len(cp.State.AdapterState); n > maxStoredText+2<<10 {
+		t.Fatalf("AdapterState = %d bytes with one long steer", n)
 	}
 	r2, tr2 := f3attach(t, tr, cp.State)
 	tr2.PushStdoutLine(f3done("turn-1", "completed"))
@@ -313,8 +316,12 @@ func TestV4SteerSurvivesAttach(t *testing.T) {
 		t.Fatalf("after attach, steer states = %v", got)
 	}
 	for _, ev := range evs {
-		if q, ok := ev.(runtime.QueueEvent); ok && (q.ClientMsgID != "s1" || q.When != runtime.WhenSteer) {
-			t.Fatalf("after attach, steer event = %+v", q)
+		q, ok := ev.(runtime.QueueEvent)
+		if !ok {
+			continue
+		}
+		if q.ClientMsgID != "s1" || q.When != runtime.WhenSteer || !strings.HasPrefix(q.Text, strings.Repeat("长", 1000)) || !strings.Contains(q.Text, "[cut: ") || !slices.Equal(q.Attachments, att) {
+			t.Fatalf("after attach, steer event = %d bytes %q..., atts %v", len(q.Text), q.Text[len(q.Text)-30:], q.Attachments)
 		}
 	}
 }

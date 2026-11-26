@@ -449,10 +449,9 @@ func (r *runner) pendingSteerLocked(id string) *steerMsg {
 		if p.steer != nil && p.steer.id == id {
 			return p.steer
 		}
-		if p.send != nil && p.send.in.ClientMsgID == id {
-			p.send.seen = true
-		}
 	}
+	// The user's turn/start not yet claimed (in flight, or restored by
+	// Attach): if Codex merged it into a running turn, it was read.
 	if s := r.send; s != nil && s.in.ClientMsgID == id {
 		s.seen = true
 	}
@@ -538,14 +537,21 @@ func (r *runner) call(ctx context.Context, method string, params any) (json.RawM
 // takes them in when the result arrives (deliver). A written turn/start stays
 // r.send when ctx ends first, so its result still claims the turn.
 func (r *runner) callWith(ctx context.Context, method string, params any, steer *steerMsg, send *userSend) (json.RawMessage, error) {
+	raw, _, err := r.callOut(ctx, method, params, steer, send)
+	return raw, err
+}
+
+// callOut is callWith that also says whether the request was written: a
+// request that went out may take effect even when its caller gives up first.
+func (r *runner) callOut(ctx context.Context, method string, params any, steer *steerMsg, send *userSend) (json.RawMessage, bool, error) {
 	rawParams, err := json.Marshal(params)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	r.mu.Lock()
 	if r.exited || r.holderDetached {
 		r.mu.Unlock()
-		return nil, runtime.ErrSessionClosed
+		return nil, false, runtime.ErrSessionClosed
 	}
 	id := r.nextRPC
 	r.nextRPC++
@@ -564,7 +570,7 @@ func (r *runner) callWith(ctx context.Context, method string, params any, steer 
 	}{id, method, rawParams})
 	if err != nil {
 		r.dropPending(key)
-		return nil, err
+		return nil, false, err
 	}
 	werr := r.tr.Write(ctx, body)
 	if werr == nil && send != nil {
@@ -577,23 +583,23 @@ func (r *runner) callWith(ctx context.Context, method string, params any, steer 
 	}
 	if werr != nil {
 		r.dropPending(key)
-		return nil, werr
+		return nil, false, werr
 	}
 	select {
 	case res := <-ch:
-		return res.raw, res.err
+		return res.raw, true, res.err
 	case <-ctx.Done():
 		// The result may be in already.
 		select {
 		case res := <-ch:
-			return res.raw, res.err
+			return res.raw, true, res.err
 		default:
 		}
 		// A written turn/start stays r.send: deliver still claims its turn.
 		r.dropPending(key)
-		return nil, ctx.Err()
+		return nil, true, ctx.Err()
 	case <-r.done:
-		return nil, runtime.ErrSessionClosed
+		return nil, true, runtime.ErrSessionClosed
 	}
 }
 

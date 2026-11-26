@@ -298,7 +298,7 @@ func (r *runner) restore(st storedState) {
 	}
 	for _, m := range st.Steers {
 		if m.ID != "" && len(r.steers) < maxStoredSteers {
-			r.steers = append(r.steers, steerMsg{id: m.ID, clientID: m.ClientID, turnID: m.TurnID})
+			r.steers = append(r.steers, steerMsg{id: m.ID, clientID: m.ClientID, turnID: m.TurnID, text: m.Text, atts: m.Attachments})
 		}
 	}
 	for _, tool := range st.Tools {
@@ -588,12 +588,14 @@ type storedSend struct {
 	FromTeam bool   `json:"from_team,omitempty"`
 }
 
-// storedSteer is a steer accepted and not yet read. Its text is not kept: it
-// went out in the QueueQueued event, and RuntimeEnv has it by ClientMsgID.
+// storedSteer is a steer accepted and not yet read. Its text (cut and marked
+// when long) and attachments are kept so a hand-back after Attach carries them.
 type storedSteer struct {
-	ID       string `json:"id"`
-	ClientID string `json:"client_id,omitempty"`
-	TurnID   string `json:"turn_id,omitempty"`
+	ID          string               `json:"id"`
+	ClientID    string               `json:"client_id,omitempty"`
+	TurnID      string               `json:"turn_id,omitempty"`
+	Text        string               `json:"text,omitempty"`
+	Attachments []runtime.Attachment `json:"attachments,omitempty"`
 }
 
 type storedTool struct {

@@ -367,7 +367,10 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 	}
 	// A steer's text went out in its QueueEvent; RuntimeEnv keeps it by ClientMsgID.
 	for _, m := range r.steers {
-		st.Steers = append(st.Steers, storedSteer{ID: m.id, ClientID: m.clientID, TurnID: m.turnID})
+		st.Steers = append(st.Steers, storedSteer{
+			ID: m.id, ClientID: m.clientID, TurnID: m.turnID,
+			Text: cutText(m.text, maxStoredText), Attachments: m.atts,
+		})
 		if len(st.Steers) >= maxStoredSteers {
 			break
 		}
@@ -718,15 +721,19 @@ func (r *runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	r.interruptTurn = turnID
 	r.mu.Unlock()
 	r.cancelOpen(ctx, turnID)
-	if _, err := r.call(ctx, "turn/interrupt", map[string]any{
+	if _, written, err := r.callOut(ctx, "turn/interrupt", map[string]any{
 		"threadId": threadID,
 		"turnId":   turnID,
-	}); err != nil {
-		r.mu.Lock()
-		if r.interruptTurn == turnID && r.activeTurn == turnID {
-			r.interruptTurn = prev
+	}, nil, nil); err != nil {
+		// Out and not refused (the caller's ctx ended first), it may still
+		// stop the turn: the mark stays. Unwritten or refused, it is undone.
+		if !written || isRPCError(err) {
+			r.mu.Lock()
+			if r.interruptTurn == turnID && r.activeTurn == turnID {
+				r.interruptTurn = prev
+			}
+			r.mu.Unlock()
 		}
-		r.mu.Unlock()
 		return nil, err
 	}
 	if !r.waitTurnEnd(ctx, turnID) {
@@ -1156,10 +1163,25 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 	if turnID == "" {
 		return nil, runtime.ErrNotFound
 	}
-	if _, err := r.call(ctx, "thread/revert", map[string]any{
+	// 0.172 ends a running turn (interrupted) before it reverts. The user
+	// asked for that: the turn's unread steers are cancelled, as on Interrupt.
+	r.mu.Lock()
+	running, prev := r.activeTurn, r.interruptTurn
+	if running != "" {
+		r.interruptTurn = running
+	}
+	r.mu.Unlock()
+	if _, written, err := r.callOut(ctx, "thread/revert", map[string]any{
 		"threadId":     r.Ref().NativeID,
 		"beforeTurnId": turnID,
-	}); err != nil {
+	}, nil, nil); err != nil {
+		if running != "" && (!written || isRPCError(err)) {
+			r.mu.Lock()
+			if r.interruptTurn == running && r.activeTurn == running {
+				r.interruptTurn = prev
+			}
+			r.mu.Unlock()
+		}
 		if serverMissing(err) {
 			return nil, fmt.Errorf("%w: %v", runtime.ErrNotFound, err)
 		}

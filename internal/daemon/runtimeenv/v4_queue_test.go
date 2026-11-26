@@ -1666,10 +1666,17 @@ func TestV4SentSteersSurviveARestart(t *testing.T) {
 	if _, err := r.send("T", "steer", "qt"); err != nil {
 		t.Fatal(err)
 	}
+	// Saved before they are written, not only when the daemon stops.
+	if got := r.savedSentSteers(); !slices.Equal(got, []string{"qs", "qt"}) {
+		t.Fatalf("record sent_steers after the steers: %v", got)
+	}
 	// T is handed back before the restart and goes to the queue; then it is
 	// withdrawn, so a replayed hand-back would show up as a new entry.
 	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qt", State: string(runtime.QueueDiscarded), Text: "T"})
 	r.waitQueued("T")
+	if got := r.savedSentSteers(); !slices.Equal(got, []string{"qs"}) {
+		t.Fatalf("record sent_steers after the hand-back: %v", got)
+	}
 	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, MessageId: "qt"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1700,4 +1707,24 @@ func TestV4SentSteersSurviveARestart(t *testing.T) {
 	if q := r.queueFile(); len(q) != 1 || q[0]["client_msg_id"] != "qs" {
 		t.Fatalf("queue after the restart: %v", q)
 	}
+}
+
+// savedSentSteers lists the steer ids in the session record on disk.
+func (r *v4Rig) savedSentSteers() []string {
+	r.t.Helper()
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	var out []string
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var rec struct {
+			SentSteers map[string]time.Time `json:"sent_steers"`
+		}
+		if json.Unmarshal(b, &rec) == nil {
+			for id := range rec.SentSteers {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }

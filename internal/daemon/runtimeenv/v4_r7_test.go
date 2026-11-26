@@ -191,3 +191,49 @@ func TestV4StaleTranscriptCursorIsNotCaughtUp(t *testing.T) {
 		t.Fatalf("caught up from a stale position: reads %q", reads)
 	}
 }
+
+// The holder dies mid-turn and is gone by the reconnect: the session goes
+// to sleep from the dead holder's spool, with no TurnEnded. The queued
+// message goes then (the session is woken for it), instead of the queue
+// holding WORKING forever.
+func TestV4QueueAfterHolderGoneOnReconnect(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.holders.mu.Lock()
+	r.holders.connectErr = runtime.ErrNotFound
+	r.holders.mu.Unlock()
+	if err := r.holders.detachLive(r.h.holderID); err != nil {
+		t.Fatal(err)
+	}
+	r.waitUntil("A sent after the holder was gone", func() bool { return len(r.sendsOf("qa")) == 1 })
+}
+
+// A replay of an earlier turn with the head's text, recorded again after
+// the head was marked "sending", is not the head's turn: the head goes.
+func TestV4QueueHeadNotTakenByAReplayedOlderTurn(t *testing.T) {
+	defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			return nil, runtime.ErrTurnBusy, true
+		}
+	})
+	r.turnStart("t0", "", "A")
+	r.turnEnd("t0")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+	r.turnStart("t1", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.env.Shutdown(r.ctx)
+	r.ad.mu.Lock()
+	r.ad.sendFn = nil
+	r.ad.mu.Unlock()
+	r.setHeadSending(2)
+	// The holder replays t0 (its checkpoint lagged), then t1 ends.
+	r.turnStart("t0", "", "A")
+	r.turnEnd("t0")
+	r.turnEnd("t1")
+	r.startEnv()
+	r.waitUntil("A sent", func() bool { return len(r.sendsOf("qa")) == 1 })
+}

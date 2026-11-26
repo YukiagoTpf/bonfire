@@ -1125,6 +1125,7 @@ func TestLegacyAppSeesNoRuntimeQueueOfOtherAgents(t *testing.T) {
 	th := newTestHub(t)
 	d := th.connectWith(t, func(h *pb.DaemonHello) {
 		h.Capabilities = append(h.Capabilities, protocol.CapRuntime)
+		h.Envs[0].HostKind = "herdr"
 		h.Envs = append(h.Envs, &pb.EnvInfo{EnvId: "runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: "runtime"})
 	})
 	cLegacy, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)

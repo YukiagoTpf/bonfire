@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -258,5 +259,40 @@ func TestR8FixLoadedSteersBounded(t *testing.T) {
 	}
 	if n := len(r.savedSentSteers()); n > 256 {
 		t.Fatalf("%d steers kept after loading", n)
+	}
+}
+
+// The drain's Send fails with ErrSessionClosed but the agent got the
+// message: its turn (without ClientMsgID) comes with the replay after the
+// reconnect. The head stayed "sending", so the replay settles it: not
+// sent twice.
+func TestR8FixClosedSendTakenIsNotSentAgain(t *testing.T) {
+	defer runtimeenv.SetQueueVerifyGraceForTest(300 * time.Millisecond)()
+	var once sync.Once
+	var r *v4Rig
+	r = newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID != "qa" {
+				return nil, nil, false
+			}
+			first := false
+			once.Do(func() { first = true })
+			if !first {
+				return nil, nil, false
+			}
+			// The agent took it, then the transport dropped.
+			pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "A"})
+			_ = r.holders.detachLive(r.h.holderID)
+			return nil, runtime.ErrSessionClosed, true
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t0")
+	r.waitUntil("queue settled", func() bool { return r.queueFile() == nil })
+	time.Sleep(600 * time.Millisecond)
+	if n := len(r.sendsOf("qa")); n != 0 {
+		t.Fatalf("a message the agent got was sent again (%d)", n)
 	}
 }

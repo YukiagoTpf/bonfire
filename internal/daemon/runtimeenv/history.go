@@ -226,14 +226,19 @@ const msgHistoryReloadFailed = "对话已经改写，但没能重新读出对话
 // is cleared as rewritten and the user is told; the session stays usable.
 func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory string) {
 	e.mu.Lock()
-	if newHistory != "" {
+	moved := newHistory != "" && newHistory != s.historyID
+	if moved {
 		s.historyID = newHistory
+		s.urgentPersist = true
 	}
 	hist := newHistory
 	if hist == "" {
 		hist = s.nativeHistoryID
 	}
 	e.mu.Unlock()
+	if moved {
+		defer e.reportSessions(ctx)
+	}
 	if batch := e.readNativeHistoryAll(ctx, s, hist, ""); batch != nil {
 		e.ingestHistory(ctx, s, batch, true)
 		return

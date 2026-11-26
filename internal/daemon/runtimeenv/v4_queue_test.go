@@ -1334,7 +1334,17 @@ func TestV4FullRewriteReloadsFromHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			if fail {
-				r.waitNotice("对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用")
+				// The old conversation goes: the notice comes in a rewritten report.
+				r.up.waitFor(t, "rewritten notice", func(evs []*pb.Envelope) bool {
+					for _, ev := range evs {
+						rep := ev.GetItemsReport()
+						if rep.GetSessionId() == sid && rep.GetRewritten() && len(rep.GetItems()) > 0 &&
+							rep.GetItems()[0].GetText() == "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用" {
+							return true
+						}
+					}
+					return false
+				})
 			} else {
 				r.up.waitFor(t, "reloaded history", func(evs []*pb.Envelope) bool {
 					return slices.Equal(prompts(evs, sid, true), []string{"q1"})
@@ -1377,4 +1387,67 @@ func TestV4FullRewriteReloadsFromHistory(t *testing.T) {
 			r.waitUntil("A sent after the live turn", func() bool { return len(r.sendsOf("qa")) == 1 })
 		})
 	}
+}
+
+// Rewind's own trim of the turns must not cut a reload that already
+// replaced them: the daemon saw only the agent's later turns live, and the
+// reloaded transcript holds earlier ones the live index does not count.
+func TestV4FullRewriteReloadNotTrimmedByRewind(t *testing.T) {
+	var r *v4Rig
+	var mu sync.Mutex
+	var histIDs []string
+	r = newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+		ad.caps.RewindConversation = true
+		ad.rewindFullRewrite = true
+		ad.rewindNewHistory = "th2"
+		ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+			mu.Lock()
+			histIDs = append(histIDs, historyID)
+			mu.Unlock()
+			if cursor != "" {
+				return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end"}, nil
+			}
+			// Two turns from before the daemon followed the session.
+			evs := append(historyTurn("h:a1", "a1", "q1", "answer 1"), historyTurn("h:a2", "a2", "q2", "answer 2")...)
+			return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end", Events: evs}, nil
+		}
+		ad.afterFullRewrite = func() {
+			// The reload lands before Rewind returns and trims.
+			r.up.waitFor(t, "reloaded history", func(evs []*pb.Envelope) bool {
+				return slices.Equal(prompts(evs, r.ref.GetSessionId(), true), []string{"q1", "q2"})
+			})
+		}
+	})
+	sid := r.ref.GetSessionId()
+	for _, n := range []string{"3", "4"} {
+		pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "a" + n, Prompt: "q" + n})
+		pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+	}
+	r.up.waitFor(t, "2 turns", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 2 })
+	if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t3"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"h:a1", "h:a2"} {
+		if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: id, DryRun: true}}}); err != nil {
+			t.Fatalf("reloaded turn %s lost: %v", id, err)
+		}
+	}
+	// The read follows the rewrite's new history, and the session takes it.
+	mu.Lock()
+	first := histIDs[0]
+	mu.Unlock()
+	if first != "th2" {
+		t.Fatalf("read history %q, want th2", first)
+	}
+	r.up.waitFor(t, "session history th2", func(evs []*pb.Envelope) bool {
+		hist := ""
+		for _, ev := range evs {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.GetSessionId() == sid {
+					hist = ds.GetHistory()
+				}
+			}
+		}
+		return hist == "th2"
+	})
 }

@@ -361,6 +361,11 @@ type fakeAdapter struct {
 	// rewindFullRewrite makes a real Rewind rewrite the transcript in place
 	// and emit HistoryRewrittenEvent{FullRewrite: true}, as Codex does.
 	rewindFullRewrite bool
+	// rewindNewHistory is the FullRewrite event's NewHistory.
+	rewindNewHistory string
+	// afterFullRewrite runs after Rewind emitted the FullRewrite event and
+	// before it returns.
+	afterFullRewrite func()
 }
 
 func newFakeAdapter(kind runtime.Kind) *fakeAdapter {
@@ -1043,10 +1048,13 @@ func (r *fakeRunner) Rewind(_ context.Context, req runtime.RewindReq) (*runtime.
 	r.ad.mu.Lock()
 	r.ad.rewindCount++
 	r.ad.rewindReqs = append(r.ad.rewindReqs, req)
-	full := r.ad.rewindFullRewrite
+	full, after, newHist := r.ad.rewindFullRewrite, r.ad.afterFullRewrite, r.ad.rewindNewHistory
 	r.ad.mu.Unlock()
 	if full && !req.DryRun {
-		r.emit(runtime.HistoryRewrittenEvent{EventMeta: r.nextMeta(""), FullRewrite: true})
+		r.emit(runtime.HistoryRewrittenEvent{EventMeta: r.nextMeta(""), FullRewrite: true, NewHistory: newHist})
+		if after != nil {
+			after()
+		}
 	}
 	return &runtime.RewindResult{Rewritten: !req.DryRun}, nil
 }

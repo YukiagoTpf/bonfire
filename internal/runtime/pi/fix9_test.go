@@ -240,3 +240,34 @@ func TestHandedSteerAcrossAnotherSettleThatTimesOut(t *testing.T) {
 		t.Fatalf("CanIdleRelease = false (%s)", why)
 	}
 }
+
+// Pi removes a queue item by text whenever a user message starts, so its queue
+// can report steers taken in another order than it injects them: each injected
+// steer keeps the client id of the taken item with its text.
+func TestInjectedSteerMatchesTakenItemByText(t *testing.T) {
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	r, tr := v4Runner(t, file, p.handle)
+	steerLeftOver(t, p, r, "other words")
+	if res, err := r.Send(context.Background(), runtime.TurnInput{Text: "same words", ClientMsgID: "c-same", When: runtime.WhenSteer}); err != nil || res.Disposition != runtime.DispositionSteered {
+		t.Fatalf("second steer: %+v %v", res, err)
+	}
+	waitForState(t, r, func(st adapterState) bool { return len(st.Queue) == 2 })
+	for _, f := range []string{
+		`{"type":"queue_update","steering":["other words"],"followUp":[]}`,
+		`{"type":"queue_update","steering":[],"followUp":[]}`,
+		userStart("other words"), userEnd("other words"), userStart("same words"), userEnd("same words"),
+	} {
+		tr.PushStdoutLine(f)
+	}
+	got := map[string]string{}
+	collectUntil(t, r.Events(), func(ev runtime.Event) bool {
+		if m, ok := ev.(runtime.MessageEvent); ok && m.Role == runtime.RoleUser && m.Interjection {
+			got[m.Text] = m.ClientMsgID
+		}
+		return len(got) == 2
+	})
+	if got["other words"] != "c-steer" || got["same words"] != "c-same" {
+		t.Fatalf("interjections tagged %v, want other words=c-steer, same words=c-same", got)
+	}
+}

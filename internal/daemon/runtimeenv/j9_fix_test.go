@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
@@ -71,4 +72,48 @@ func TestJ9FixLegacySteerIDsLoaded(t *testing.T) {
 	r.startEnv()
 	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qold", State: string(runtime.QueueDiscarded), Text: "old words"})
 	r.waitQueued("old words")
+}
+
+// A head left "sending" whose turns were reloaded since (fewer than at the
+// mark): its words decide. Found, it is taken; not found, it may still
+// have reached the agent, so the user is asked instead of it going again.
+func TestJ9FixHeadAfterAReloadIsNotResentBlindly(t *testing.T) {
+	for _, found := range []bool{true, false} {
+		t.Run(map[bool]string{true: "found", false: "unsure"}[found], func(t *testing.T) {
+			defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
+			r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+				ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+					return nil, runtime.ErrTurnBusy, true
+				}
+			})
+			r.turnStart("t0", "", "work")
+			r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+			r.mustQueue("A", "qa")
+			if found {
+				r.turnEnd("t0")
+				r.turnStart("t1", "", "A") // in the reloaded transcript, before the mark's count
+			}
+			r.env.Shutdown(r.ctx)
+			r.ad.mu.Lock()
+			r.ad.sendFn = nil
+			r.ad.mu.Unlock()
+			r.setHeadSending(9) // more turns than there are now
+			r.startEnv()
+			time.Sleep(600 * time.Millisecond)
+			if n := len(r.sendsOf("qa")); n != 0 {
+				t.Fatalf("sent again (%d)", n)
+			}
+			q := r.queueFile()
+			if found {
+				if len(q) != 0 {
+					t.Fatalf("a head the reloaded turns show taken is still queued: %v", q)
+				}
+				return
+			}
+			if len(q) != 1 || q[0]["state"] != "failed" {
+				t.Fatalf("queue: %v", q)
+			}
+			r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发")
+		})
+	}
 }

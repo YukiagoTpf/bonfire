@@ -415,7 +415,7 @@ func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) err
 
 // setQueueSending marks an entry "sending" with the text that goes to the
 // agent (a pending system prompt joined in front), for the restart's
-// look at the turns (headTakenLocked).
+// look at the turns (headVerdictLocked).
 func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string) error {
 	e.mu.Lock()
 	i := queueIndexLocked(s, clientMsgID)
@@ -1203,26 +1203,28 @@ func queuePreview(s string) string {
 	return s
 }
 
-// headTakenLocked reports whether turns.jsonl has a turn started by the
-// queue head's message: one with its ClientMsgID or, for an agent whose
-// TurnStarted carries none, one recorded after the head was marked
-// "sending" with its text that is not a replay of an earlier turn.
-func headTakenLocked(s *rtSession) (queuedMsg, bool) {
+// What the turns say about a head left "sending" (headVerdictLocked).
+const (
+	headNotTaken = iota
+	headTaken
+	// headUnsure: the turns were reloaded since the mark (a rewrite made
+	// them fewer) and none matches; the agent may have it.
+	headUnsure
+)
+
+// headVerdictLocked says whether turns.jsonl shows the queue head taken: a
+// turn with its ClientMsgID or, for an agent whose TurnStarted carries none,
+// one recorded after the head was marked "sending" with its words (not a
+// replay of an earlier turn); or, after a reload, whether that is unsure.
+func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 	head := s.queue[0]
 	if slices.ContainsFunc(s.turns, func(t recordedTurn) bool {
 		return t.ClientMsgID != "" && t.ClientMsgID == head.ClientMsgID
 	}) {
-		return head, true
+		return head, headTaken
 	}
-	if head.TurnsAtSend == nil || *head.TurnsAtSend < 0 || *head.TurnsAtSend > len(s.turns) {
-		return head, false
-	}
-	from := *head.TurnsAtSend
-	older := make(map[string]bool, from)
-	for _, t := range s.turns[:from] {
-		if t.TurnID != "" {
-			older[t.TurnID] = true
-		}
+	if head.TurnsAtSend == nil || *head.TurnsAtSend < 0 {
+		return head, headNotTaken
 	}
 	probes := []recordedTurn{makeRecordedTurn("", "", head.Text)}
 	if head.SentText != "" {
@@ -1231,15 +1233,34 @@ func headTakenLocked(s *rtSession) (queuedMsg, bool) {
 	// A pending system prompt joined in front (joinPendingPrompt), also
 	// for an entry saved without SentText.
 	joined := "\n\n---\n\n" + strings.TrimSpace(head.Text)
-	return head, slices.ContainsFunc(s.turns[from:], func(t recordedTurn) bool {
-		if t.ClientMsgID != "" || older[t.TurnID] {
-			return false
-		}
+	matches := func(t recordedTurn) bool {
 		if !t.isTruncated() && strings.TrimSpace(head.Text) != "" && strings.HasSuffix(t.Prompt, joined) {
 			return true
 		}
 		return slices.ContainsFunc(probes, t.matchesPrompt)
-	})
+	}
+	from := *head.TurnsAtSend
+	if from > len(s.turns) {
+		// Fewer turns than at the mark: they were reloaded, and the count
+		// no longer tells the turns after it. Its words decide; with none
+		// to show for it, it may still have reached the agent.
+		if slices.ContainsFunc(s.turns, func(t recordedTurn) bool { return t.ClientMsgID == "" && matches(t) }) {
+			return head, headTaken
+		}
+		return head, headUnsure
+	}
+	older := make(map[string]bool, from)
+	for _, t := range s.turns[:from] {
+		if t.TurnID != "" {
+			older[t.TurnID] = true
+		}
+	}
+	if slices.ContainsFunc(s.turns[from:], func(t recordedTurn) bool {
+		return t.ClientMsgID == "" && !older[t.TurnID] && matches(t)
+	}) {
+		return head, headTaken
+	}
+	return head, headNotTaken
 }
 
 // reconcileQueueOnStart resolves a head left "sending" by a crash: the agent
@@ -1252,7 +1273,8 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 		e.mu.Unlock()
 		return
 	}
-	head, taken := headTakenLocked(s)
+	head, verdict := headVerdictLocked(s)
+	taken := verdict == headTaken
 	live := s.runner != nil
 	if !taken && live {
 		s.queueVerifying = true
@@ -1283,6 +1305,9 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 			}
 			e.finishQueueVerify(context.Background(), s)
 		}()
+	case verdict == headUnsure:
+		e.log.Warn("queued message may have reached the agent; asking the user", "session", s.id)
+		e.failQueueHead(ctx, s, head, msgQueueUnknownSent, msgQueueUnknownNotice)
 	default:
 		e.log.Info("queued message may not have reached the agent before restart; sending it again", "session", s.id)
 		if err := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); err != nil {
@@ -1327,15 +1352,20 @@ func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 	e.mu.Lock()
 	s.queueVerifying = false
 	var head queuedMsg
-	var sending, taken bool
+	var sending bool
+	verdict := headNotTaken
 	if len(s.queue) > 0 && s.queue[0].State == queueStateSending {
 		sending = true
-		head, taken = headTakenLocked(s)
+		head, verdict = headVerdictLocked(s)
 	}
 	e.mu.Unlock()
 	switch {
-	case sending && taken:
+	case sending && verdict == headTaken:
 		e.dequeue(ctx, s, head.ClientMsgID)
+	case sending && verdict == headUnsure:
+		e.log.Warn("queued message may have reached the agent; asking the user", "session", s.id)
+		e.failQueueHead(ctx, s, head, msgQueueUnknownSent, msgQueueUnknownNotice)
+		return
 	case sending:
 		e.log.Info("queued message did not reach the agent before restart; sending it again", "session", s.id)
 		if err := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); err != nil {

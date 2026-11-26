@@ -1,0 +1,597 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	mathrand "math/rand"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
+	"github.com/YukiagoTpf/bonfire/internal/runtime/runtimetest"
+)
+
+// Round 10 (acp-fix10): tests for the fixes and for the mutants that survived.
+
+// The flaky "CheckpointEvent tagged <turn> precedes its TurnStarted": a user Send
+// commits its turn under r.mu alone while readLoop is between flushing owed
+// TurnStarted events and taking r.mu for a checkpoint. The hook lands a commit
+// exactly there.
+func TestR10CheckpointNeverPrecedesTurnStarted(t *testing.T) {
+	ctx, tr, rr := r9Open(t, "h-r10f-race")
+	r := rr.(*acpRunner)
+	var once sync.Once
+	hook := func() {
+		once.Do(func() {
+			r.mu.Lock()
+			r.inTurn = true
+			r.turnExpectsRPC = true
+			r.activeTurnID = "t_hook"
+			r.owedTurnStart = &runtime.TurnStartedEvent{EventMeta: runtime.EventMeta{TurnID: "t_hook"}, Trigger: runtime.TriggerUser}
+			r.mu.Unlock()
+		})
+	}
+	testHookBeforeSnapshotLock.Store(&hook)
+	defer testHookBeforeSnapshotLock.Store(nil)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"session_info_update","title":"x"}}}`)
+	evs := runtimetest.CollectUntil(t, ctx, rr.Events(), func(ev runtime.Event) bool {
+		ts, ok := ev.(runtime.TurnStartedEvent)
+		return ok && ts.TurnID == "t_hook"
+	})
+	for _, ev := range evs {
+		if cp, ok := ev.(runtime.CheckpointEvent); ok && (cp.TurnID == "t_hook" || cp.State.ActiveTurnID == "t_hook") {
+			t.Fatalf("checkpoint seq %d tagged t_hook before its TurnStarted", cp.Seq)
+		}
+	}
+}
+
+// The same race through the random interleavings: a pause where the commit lands
+// makes it show up in the existing invariant (checkpoint before TurnStarted).
+func TestR10RandomInterleavingSnapshotWindow(t *testing.T) {
+	hook := func() { time.Sleep(20 * time.Microsecond) }
+	testHookBeforeSnapshotLock.Store(&hook)
+	defer testHookBeforeSnapshotLock.Store(nil)
+	seeds := int64(4)
+	if testing.Short() {
+		seeds = 1
+	}
+	for seed := int64(201); seed < 201+seeds; seed++ {
+		rng := mathrand.New(mathrand.NewSource(seed))
+		for iter := range 300 {
+			runGrokRandomInterleavingIter(t, rng, int(seed)*1000+iter)
+		}
+	}
+}
+
+// The failing sequence from the runtimeenv fixer's run, fixed: Send, chunk, steer,
+// end notifications, unconfirmed interrupt, a wake that starts and ends, a second
+// unconfirmed interrupt. No checkpoint carries a turn before its TurnStarted.
+func TestR10ReportedCheckpointSequence(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tr := handshakeEntries(grokInitResp, grokNewResp)
+	host := runtimetest.NewFakeHost(t)
+	host.OnSpawn = func(_ context.Context, _ string, _ runtime.LaunchSpec) (runtime.SpawnResult, error) {
+		return runtime.SpawnResult{Transport: tr, HolderID: "h-r10f-seq"}, nil
+	}
+	ad := NewGrokAdapter(WithInterruptConfirmTimeout(5 * time.Millisecond))
+	rr, err := ad.Open(ctx, host, runtime.OpenReq{SessionKey: "s-r10f-seq", Cwd: "/home/me/proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Detach()
+	hook := func() { time.Sleep(50 * time.Microsecond) }
+	testHookBeforeSnapshotLock.Store(&hook)
+	defer testHookBeforeSnapshotLock.Store(nil)
+
+	if _, err := rr.Send(ctx, runtime.TurnInput{Text: "user-1", ClientMsgID: "c-u-1"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("p-u-1", "user-1"))
+	tr.PushStdoutLine(r8Chunk("p-u-1", "chunk"))
+	if _, err := rr.Send(ctx, runtime.TurnInput{Text: "nudge", When: runtime.WhenSteer, ClientMsgID: "c-st"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Done("p-u-1"))
+	_, _ = rr.Interrupt(ctx)
+	tr.PushStdoutLine(r8Q("task-completed-W3", "wake-3"))
+	tr.PushStdoutLine(r8Done("task-completed-W3"))
+	_, _ = rr.Interrupt(ctx)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{}}`)
+	evs := collectForWindow(rr.Events(), 300*time.Millisecond)
+	started := map[string]bool{}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			started[e.TurnID] = true
+		case runtime.CheckpointEvent:
+			if id := e.TurnID; id != "" && !started[id] {
+				rev2Dump(t, evs)
+				t.Fatalf("checkpoint seq %d tagged %s before its TurnStarted", e.Seq, id)
+			}
+		}
+	}
+}
+
+// Held wake output: past the byte limit it is dropped, never put in the running
+// turn, and the wake's turn says how much was dropped.
+func TestR10HeldWakeOutputByteLimitNotice(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-bytes")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "check this", ClientMsgID: "c-b"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("", "", "sched-1=<system-reminder>Scheduled task", "pB=check this"))
+	tr.PushStdoutLine(r8Q("sched-1", "<system-reminder>Scheduled task", "pB=check this"))
+	big := strings.Repeat("x", 64<<10)
+	for range 5 {
+		tr.PushStdoutLine(r8Chunk("sched-1", big))
+	}
+	tr.PushStdoutLine(r8Done("sched-1"))
+	tr.PushStdoutLine(r8Q("pB", "check this"))
+	tr.PushStdoutLine(r8Chunk("pB", "answer to B"))
+	tr.PushStdoutLine(r8Done("pB"))
+	tr.PushStdoutLine(r8Q("", ""))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := collectForWindow(r.Events(), 800*time.Millisecond)
+	starts, text, anchors := r9Turns(evs)
+	var wake string
+	for _, s := range starts {
+		if s.ClientMsgID == "c-b" && text[s.TurnID] != "answer to B" {
+			t.Fatalf("user turn holds %d bytes besides its answer", len(text[s.TurnID]))
+		}
+		if anchors[s.TurnID] == "sched-1" {
+			wake = s.TurnID
+		}
+	}
+	deltas := 0
+	for _, ev := range evs {
+		if d, ok := ev.(runtime.TextDeltaEvent); ok && d.TurnID == wake && wake != "" {
+			deltas += len(d.Delta)
+		}
+	}
+	if wake == "" || deltas != 3*len(big) {
+		t.Fatalf("wake turn %q streamed %d bytes, want the 3 chunks under the limit (%d)", wake, deltas, 3*len(big))
+	}
+	for _, ev := range evs {
+		if n, ok := ev.(runtime.NoticeEvent); ok && n.TurnID == wake && n.NoticeKind == "warning" && strings.Contains(n.Text, "dropped") {
+			return
+		}
+	}
+	rev2Dump(t, evs)
+	t.Fatal("no notice in the wake's turn about the dropped output")
+}
+
+// Held wake output is in the checkpoint until its turn opens.
+func TestR10HeldWakeOutputInCheckpoint(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-cp")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "check this", ClientMsgID: "c-b"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("", "", "sched-1=<system-reminder>Scheduled task", "pB=check this"))
+	tr.PushStdoutLine(r8Q("sched-1", "<system-reminder>Scheduled task", "pB=check this"))
+	tr.PushStdoutLine(r10Tool("sched-1", "tool_call", ""))
+	tr.PushStdoutLine(r10Tool("", "tool_call_update", "in_progress"))
+	tr.PushStdoutLine(r8Chunk("sched-1", "tick"))
+	var last adapterState
+	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		cp, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			return false
+		}
+		last = adapterState{}
+		_ = json.Unmarshal(cp.State.AdapterState, &last)
+		return last.HeldForPendingNext != nil && len(last.HeldForPendingNext.Updates) == 3
+	})
+	if !last.HeldForPendingNext.ToolIDs["call-w1"] {
+		t.Fatalf("held tool ids %v, want call-w1", last.HeldForPendingNext.ToolIDs)
+	}
+	for _, ev := range collectForWindow(r.Events(), 100*time.Millisecond) {
+		if u, ok := ev.(runtime.ToolUpdatedEvent); ok && u.ToolUseID == "call-w1" {
+			t.Fatalf("the held tool's update was handled in the running turn: %+v", u)
+		}
+	}
+}
+
+// Low 2 / N13: a refused steer carries the agent's error as its reason.
+// (TestR9SteerAnsweredAfterTurnEnd/refused checks it too.)
+
+// N02-N05: the Idle signal needs the agent idle: no turn running (N02), no user
+// Send in flight (N03), no wake waiting to open (N04); and the refusal that arms
+// it only counts when nothing else made the Send busy (N05).
+func TestR10IdleSignalOnlyWhenNothingRuns(t *testing.T) {
+	setup := func(t *testing.T, hid string) (context.Context, *runtimetest.ReplayTransport, runtime.Runner) {
+		ctx, tr, r := r9Open(t, hid)
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+			t.Fatal(err)
+		}
+		tr.PushStdoutLine(r8Q("pA", "A"))
+		tr.PushStdoutLine(r8Q("pA", "A", "task-completed-W=bg done"))
+		tr.PushStdoutLine(r8Q("", "", "task-completed-W=bg done"))
+		tr.PushStdoutLine(r8Done("pA"))
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+		return ctx, tr, r
+	}
+	noIdle := func(t *testing.T, evs []runtime.Event) {
+		t.Helper()
+		for _, ev := range evs {
+			if m, ok := ev.(runtime.SessionMetaEvent); ok && m.Idle != nil {
+				rev2Dump(t, evs)
+				t.Fatalf("Idle signal %+v while the agent is not idle", m)
+			}
+		}
+	}
+	t.Run("turn_running", func(t *testing.T) { // N02
+		ctx, tr, r := setup(t, "h-r10f-idle-turn")
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "B", ClientMsgID: "c-b"}); err == nil {
+			t.Fatal("Send B not refused")
+		}
+		// The agent starts a turn of its own (not from the queue), then the entry leaves.
+		tr.PushStdoutLine(r8Chunk("cont-1", "thinking on"))
+		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+		tr.PushStdoutLine(r8Q("", ""))
+		noIdle(t, collectForWindow(r.Events(), 200*time.Millisecond))
+	})
+	t.Run("wake_waiting", func(t *testing.T) { // N04
+		ctx, tr, r := setup(t, "h-r10f-idle-next")
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "B", ClientMsgID: "c-b"}); err == nil {
+			t.Fatal("Send B not refused")
+		}
+		ar := r.(*acpRunner)
+		ar.mu.Lock()
+		ar.pendingNext = grokWakeTurn("sched-9", "tick")
+		ar.mu.Unlock()
+		tr.PushStdoutLine(r8Q("", ""))
+		noIdle(t, collectForWindow(r.Events(), 200*time.Millisecond))
+		_ = ctx
+	})
+	t.Run("send_in_flight", func(t *testing.T) { // N03
+		ctx, tr, r := setup(t, "h-r10f-idle-send")
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "B", ClientMsgID: "c-b"}); err == nil {
+			t.Fatal("Send B not refused")
+		}
+		ar := r.(*acpRunner)
+		ar.mu.Lock()
+		ar.pendingUserTurn = &pendingUserTurn{state: pendingWriting, done: make(chan struct{})}
+		ar.mu.Unlock()
+		tr.PushStdoutLine(r8Q("", ""))
+		evs := collectForWindow(r.Events(), 200*time.Millisecond)
+		ar.mu.Lock()
+		ar.pendingUserTurn = nil
+		ar.mu.Unlock()
+		noIdle(t, evs)
+		_ = ctx
+	})
+	t.Run("busy_for_turn_not_queue", func(t *testing.T) { // N05
+		ctx, tr, r := r9Open(t, "h-r10f-idle-arm")
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+			t.Fatal(err)
+		}
+		tr.PushStdoutLine(r8Q("pA", "A"))
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"session_info_update","title":"__b__"}}}`)
+		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			m, ok := ev.(runtime.SessionMetaEvent)
+			return ok && m.Title == "__b__"
+		})
+		// Refused because turn A runs, not for Grok's queue.
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "B", ClientMsgID: "c-b"}); err == nil {
+			t.Fatal("Send B not refused")
+		}
+		tr.PushStdoutLine(r8Done("pA"))
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+		tr.PushStdoutLine(r8Q("", "", "task-completed-X=bg done"))
+		tr.PushStdoutLine(r8Q("", ""))
+		noIdle(t, collectForWindow(r.Events(), 200*time.Millisecond))
+	})
+}
+
+// N06: a prompt that starts from Grok's queue is bound to the user's turn only if
+// it is not a prompt Grok wrote itself. (N07's empty-text guard was removed: the
+// queued texts now compare exactly as at entry time, see handleQueueChanged.)
+func TestR10QueuedPromptBindGuards(t *testing.T) {
+	t.Run("wake_with_user_text", func(t *testing.T) { // N06
+		ctx, tr, r := r9Open(t, "h-r10f-bind-wake")
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: "bg done", ClientMsgID: "c-a"}); err != nil {
+			t.Fatal(err)
+		}
+		tr.PushStdoutLine(r8Q("", "", "task-completed-Q=bg done", "pA=bg done pl"))
+		tr.PushStdoutLine(r8Q("task-completed-Q", "bg done", "pA=bg done pl"))
+		tr.PushStdoutLine(r8Chunk("task-completed-Q", "wake out"))
+		tr.PushStdoutLine(r8Done("task-completed-Q"))
+		tr.PushStdoutLine(r8Q("pA", "bg done"))
+		tr.PushStdoutLine(r8Chunk("pA", "answer"))
+		tr.PushStdoutLine(r8Done("pA"))
+		tr.PushStdoutLine(r8Q("", ""))
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+		evs := collectForWindow(r.Events(), 500*time.Millisecond)
+		starts, text, anchors := r9Turns(evs)
+		for _, s := range starts {
+			if s.ClientMsgID == "c-a" && (anchors[s.TurnID] != "pA" || text[s.TurnID] != "answer") {
+				rev2Dump(t, evs)
+				t.Fatalf("user turn: anchor %q text %q, want pA and its answer", anchors[s.TurnID], text[s.TurnID])
+			}
+		}
+	})
+}
+
+// Recording 28 (grok 1.0.77): a steer accepted in the stop-hook window, after the
+// model's last call. Grok runs it as a turn of its own (interject-fallback-…)
+// right after the turn: the steer is reported taken once, before the turn ends,
+// and the fallback opens as a continuation with the steer's output.
+func TestR10RecordedSteerInStopHookRunsAsOwnTurn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rr := rev6StartRecorded(t, ctx, NewGrokAdapter(), "grok/28-steer-stop-hook-live.jsonl")
+	rr.send(runtime.TurnInput{Text: "Do not use any tools. Write a numbered list of 8 short facts about rivers, one per line.", ClientMsgID: "c-a"})
+	evs := rr.until(func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+	evs = append(evs, collectForWindow(rr.r.Events(), 100*time.Millisecond)...)
+	if res, err := rr.r.Send(ctx, runtime.TurnInput{Text: "Also end your answer with the word STEER_OK.", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil || res.Disposition != runtime.DispositionSteered {
+		t.Fatalf("steer = %+v %v", res, err)
+	}
+	ends := 0
+	evs = append(evs, rr.until(func(ev runtime.Event) bool {
+		if _, ok := ev.(runtime.TurnEndedEvent); ok {
+			ends++
+		}
+		return ends == 2
+	})...)
+	r9WantTaken(t, evs, "c-steer", "Also end your answer with the word STEER_OK.")
+	starts, text, anchors := r9Turns(evs)
+	var fallback runtime.TurnStartedEvent
+	for _, s := range starts {
+		if strings.HasPrefix(anchors[s.TurnID], grokSteerFallbackPrefix) {
+			fallback = s
+		}
+	}
+	if fallback.TurnID == "" || fallback.Trigger != runtime.TriggerContinuation || !fallback.AgentInitiated ||
+		!strings.HasSuffix(strings.TrimSpace(text[fallback.TurnID]), "STEER_OK") {
+		rev2Dump(t, evs)
+		t.Fatalf("fallback turn = %+v (%q), want a continuation ending with STEER_OK", fallback, text[fallback.TurnID])
+	}
+	rr.send(runtime.TurnInput{Text: "Reply exactly C_OK.", ClientMsgID: "c-c"})
+	rr.untilTurnEnds(1)
+	rev6AssertRandomIDs(t, rr.live, 3)
+}
+
+// Recording 29: a steer accepted before the model's first call is read in the
+// same turn: taken, no turn of its own.
+func TestR10RecordedSteerAtTurnStartReadInTurn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rr := rev6StartRecorded(t, ctx, NewGrokAdapter(), "grok/29-steer-turn-start-live.jsonl")
+	rr.send(runtime.TurnInput{Text: "Do not use any tools. Write a numbered list of 8 short facts about rivers, one per line.", ClientMsgID: "c-a"})
+	evs := rr.until(func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })
+	if _, err := rr.r.Send(ctx, runtime.TurnInput{Text: "Also end your answer with the word STEER_OK.", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
+		t.Fatal(err)
+	}
+	evs = append(evs, rr.until(func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })...)
+	r9WantTaken(t, evs, "c-steer", "Also end your answer with the word STEER_OK.")
+	rr.send(runtime.TurnInput{Text: "Reply exactly C_OK.", ClientMsgID: "c-c"})
+	rr.untilTurnEnds(1)
+	rev6AssertRandomIDs(t, rr.live, 2)
+}
+
+// Recording 31: a steer accepted while a tool runs, then the user cancels. Grok
+// drops it (no fallback turn): the steer is cancelled, not handed back.
+func TestR10RecordedSteerThenCancelCancelled(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rr := rev6StartRecorded(t, ctx, NewGrokAdapter(WithInterruptConfirmTimeout(2*time.Second)), "grok/31-steer-then-cancel-live.jsonl")
+	rr.send(runtime.TurnInput{Text: "Run the shell command `sleep 20` in the foreground and wait for it to finish, then reply exactly A_DONE.", ClientMsgID: "c-a"})
+	evs := rr.until(func(ev runtime.Event) bool { _, ok := ev.(runtime.ToolStartedEvent); return ok })
+	if _, err := rr.r.Send(ctx, runtime.TurnInput{Text: "Also end your answer with the word STEER_OK.", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
+		t.Fatal(err)
+	}
+	evs = append(evs, collectForWindow(rr.r.Events(), 100*time.Millisecond)...)
+	if _, err := rr.r.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	evs = append(evs, collectForWindow(rr.r.Events(), 300*time.Millisecond)...)
+	r9WantHandback(t, evs, "c-steer", "Also end your answer with the word STEER_OK.", runtime.QueueCancelled)
+	rr.live = append(rr.live, rev6TurnStarts(evs)...)
+	res, err := rr.r.Send(ctx, runtime.TurnInput{Text: "Reply exactly C_OK.", ClientMsgID: "c-c"})
+	if err != nil || res.Disposition != runtime.DispositionStarted {
+		t.Fatalf("Send after the cancel = %+v %v", res, err)
+	}
+	rr.untilTurnEnds(1)
+}
+
+// Recordings 28 and 30 in history: the fallback turn reads back as an
+// agent-initiated continuation anchored at its interject-fallback- promptId.
+func TestR10HistoryFallbackTurn(t *testing.T) {
+	for _, f := range []string{"testdata/grok/28-steer-stop-hook-load.jsonl", "testdata/grok/30-steer-after-turn-load.jsonl"} {
+		evs, _ := coalesceReplayHistory(r8LoadFrames(t, f), time.Unix(0, 0))
+		found := false
+		for _, ev := range evs {
+			if ts, ok := ev.(runtime.TurnStartedEvent); ok && strings.HasPrefix(ts.NativeAnchor, grokSteerFallbackPrefix) {
+				found = true
+				if ts.Trigger != runtime.TriggerContinuation || ts.Prompt != "Also end your answer with the word STEER_OK." {
+					t.Errorf("%s: fallback turn = %+v", f, ts)
+				}
+			}
+		}
+		if !found {
+			rev2Dump(t, evs)
+			t.Errorf("%s: no fallback turn in history", f)
+		}
+	}
+}
+
+// N15: output of the running turn's own prompt is never held, even when the
+// same promptId also waits in pendingNext (defensive: the held copy would only
+// replay into a duplicate turn).
+func TestR10ActivePromptOutputNeverHeld(t *testing.T) {
+	ctx, tr, rr := r9Open(t, "h-r10f-n15")
+	if _, err := rr.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"session_info_update","title":"__b__"}}}`)
+	runtimetest.CollectUntil(t, ctx, rr.Events(), func(ev runtime.Event) bool {
+		m, ok := ev.(runtime.SessionMetaEvent)
+		return ok && m.Title == "__b__"
+	})
+	r := rr.(*acpRunner)
+	r.mu.Lock()
+	r.pendingNext = grokWakeTurn("pA", "A")
+	r.mu.Unlock()
+	tr.PushStdoutLine(r8Chunk("pA", "answer"))
+	evs := runtimetest.CollectUntil(t, ctx, rr.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TextDeltaEvent); return ok })
+	if d := evs[len(evs)-1].(runtime.TextDeltaEvent); d.Delta != "answer" {
+		t.Fatalf("delta %q", d.Delta)
+	}
+	r.mu.Lock()
+	r.pendingNext = nil
+	r.mu.Unlock()
+}
+
+// S6: an echo for a steer whose turn already ended reports it taken at once, even
+// before the interject's answer (Grok runs it as a turn of its own).
+func TestR10EchoAfterTurnEndTakenAtOnce(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-echo-idle")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "also this", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Done("pA"))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	tr.PushStdoutLine(r10Echo)
+	evs = append(evs, collectForWindow(r.Events(), 200*time.Millisecond)...)
+	r9WantTaken(t, evs, "c-steer", "also this")
+}
+
+// S7: the echo goes to the steer with its exact text, so that steer counts as
+// accepted when its turn ends even though its answer has not come yet.
+func TestR10EchoByTextAcceptsItsSteer(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-echo-text")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	for _, st := range []struct{ id, text string }{{"c-1", "first"}, {"c-2", "second"}} {
+		if _, err := r.Send(ctx, runtime.TurnInput{Text: st.text, When: runtime.WhenSteer, ClientMsgID: st.id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/interjection","params":{"sessionId":"` + gsid + `","text":"second"}}`)
+	tr.PushStdoutLine(r8Done("pA"))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	r9WantTaken(t, evs, "c-1", "first")
+	r9WantTaken(t, evs, "c-2", "second")
+}
+
+// S9: a steer already reported taken is not handed back when the process exits
+// before its echo came.
+func TestR10ExitKeepsTakenSteerTaken(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-exit")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "also this", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
+	tr.PushStdoutLine(r8Chunk("pA", "read it"))
+	tr.PushExit(1, "killed")
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.SessionClosedEvent); return ok })
+	r9WantTaken(t, evs, "c-steer", "also this")
+}
+
+// S10: StillQueued lists only steers whose outcome is open, not ones already taken.
+func TestR10StillQueuedSkipsTakenSteers(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-still")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "taken", When: runtime.WhenSteer, ClientMsgID: "c-taken"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
+	tr.PushStdoutLine(r8Chunk("pA", "read it"))
+	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		m, ok := ev.(runtime.MessageEvent)
+		return ok && m.ClientMsgID == "c-taken"
+	})
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "open", When: runtime.WhenSteer, ClientMsgID: "c-open"}); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`)
+	}()
+	res, err := r.Interrupt(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.StillQueued) != 1 || res.StillQueued[0] != "c-open" {
+		t.Fatalf("StillQueued = %v, want [c-open]", res.StillQueued)
+	}
+}
+
+// S12: a turn that fails before the model read an accepted steer hands it back.
+func TestR10FailedTurnHandsBackUnreadSteer(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-failed")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "A", ClientMsgID: "c-a"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("pA", "A"))
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "also this", When: runtime.WhenSteer, ClientMsgID: "c-steer"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":4,"result":{"result":{"status":"queued"}}}`)
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"model unavailable"}}`)
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	if te := evs[len(evs)-1].(runtime.TurnEndedEvent); te.Status != runtime.TurnFailed {
+		t.Fatalf("turn status %s, want failed", te.Status)
+	}
+	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
+}
+
+// H6: held output is also bounded by frame count (each checkpoint carries it).
+func TestR10HeldWakeOutputFrameLimit(t *testing.T) {
+	ctx, tr, r := r9Open(t, "h-r10f-frames")
+	if _, err := r.Send(ctx, runtime.TurnInput{Text: "check this", ClientMsgID: "c-b"}); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(r8Q("", "", "sched-1=<system-reminder>Scheduled task", "pB=check this"))
+	tr.PushStdoutLine(r8Q("sched-1", "<system-reminder>Scheduled task", "pB=check this"))
+	for range maxHeldForPendingNext + 5 {
+		tr.PushStdoutLine(r8Chunk("sched-1", "t"))
+	}
+	tr.PushStdoutLine(r8Done("sched-1"))
+	tr.PushStdoutLine(r8Q("pB", "check this"))
+	tr.PushStdoutLine(r8Done("pB"))
+	tr.PushStdoutLine(r8Q("", ""))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	ends := 0
+	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+		if _, ok := ev.(runtime.TurnEndedEvent); ok {
+			ends++
+		}
+		return ends == 2
+	})
+	deltas, notice := 0, false
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TextDeltaEvent:
+			deltas++
+		case runtime.NoticeEvent:
+			notice = notice || strings.Contains(e.Text, "dropped")
+		}
+	}
+	if deltas != maxHeldForPendingNext || !notice {
+		t.Fatalf("wake deltas %d (want %d) notice=%v", deltas, maxHeldForPendingNext, notice)
+	}
+}

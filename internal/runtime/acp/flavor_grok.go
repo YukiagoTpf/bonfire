@@ -682,16 +682,23 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 			Text      string `json:"text"`
 		}
 		if json.Unmarshal(params, &p) == nil && p.Text != "" {
-			clientMsgID := r.popPendingInterjectForEcho(p.Text)
-			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
-				return runtime.MessageEvent{
-					EventMeta:    m,
-					Role:         runtime.RoleUser,
-					Text:         p.Text,
-					ClientMsgID:  clientMsgID,
-					Interjection: true,
-				}
-			})
+			// The echo confirms Grok accepted a steer; the steer's own outcome
+			// says whether it reached the model (pendingInterjectSend). An echo no
+			// steer owns (written by another client) is shown as it is.
+			r.mu.Lock()
+			outcomes, owned := r.steerEchoedLocked(p.Text)
+			r.mu.Unlock()
+			r.emitSteerOutcomes(outcomes)
+			if !owned {
+				r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
+					return runtime.MessageEvent{
+						EventMeta:    m,
+						Role:         runtime.RoleUser,
+						Text:         p.Text,
+						Interjection: true,
+					}
+				})
+			}
 		}
 		return true
 
@@ -864,6 +871,10 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 
 	var startNow *pendingNextTurn
 
+	// emitMu is held across the state change and the Idle signal below, so a Send
+	// that starts a turn meanwhile cannot get its TurnStarted out first.
+	r.emitMu.Lock()
+	r.flushOwedTurnStartLocked()
 	r.mu.Lock()
 	if r.trackedQueue == nil {
 		r.trackedQueue = map[string]trackedQueueItem{}
@@ -957,11 +968,10 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 
 		case v.busy && v.nativePromptID == "" && startedFromQueue != nil &&
 			!isGrokWakePromptID(startedFromQueue.ID) &&
-			((p.RunningText != "" && v.promptMatches(p.RunningText)) ||
-				(startedFromQueue.Text != "" && v.promptMatches(startedFromQueue.Text))):
+			(v.promptMatches(p.RunningText) || v.promptMatches(startedFromQueue.Text)):
 			// The slot holder's own prompt, tracked while another entry waited with it
-			// and its queue text could not be told apart then, now runs. (Empty text is
-			// no evidence: it would match any attachment-only prompt.)
+			// and its queue text could not be told apart then, now runs. The texts
+			// compare as in the entries above (an attachment-only prompt shows no text).
 			v.bindPrompt(p.RunningPromptID)
 
 		case v.busy && v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID && startedFromQueue == nil:
@@ -1009,24 +1019,33 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		idleAgain = startNow == nil && !r.inTurn && r.pendingUserTurn == nil && r.pendingNext == nil
 	}
 	r.mu.Unlock()
+	if idleAgain && !r.eventsClosed {
+		idle := true
+		ev := runtime.SessionMetaEvent{EventMeta: runtime.EventMeta{Seq: r.eventSeq.Add(1), At: r.host.Now()}, Idle: &idle}
+		select {
+		case r.events <- ev:
+		case <-r.stopCh:
+		}
+	}
+	r.emitMu.Unlock()
 
 	if startNow != nil {
 		r.startPendingTurn(startNow)
-	}
-	if idleAgain {
-		idle := true
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.SessionMetaEvent{EventMeta: m, Idle: &idle}
-		})
 	}
 }
 
 // grokWakeTurn describes a prompt Grok started on its own: task-completed- and
 // subagent-completed- prompts are background wakes (the suffix names the task);
+// interject-fallback- runs a steer accepted too late for its turn (a
+// continuation; the steer itself was reported taken, see pendingInterjectSend);
 // anything else (a scheduler or monitor firing, whatever its runningKind) is a
 // scheduled wake.
 func grokWakeTurn(promptID, text string) *pendingNextTurn {
 	next := &pendingNextTurn{Trigger: runtime.TriggerScheduled, PromptID: promptID, Text: text}
+	if strings.HasPrefix(promptID, grokSteerFallbackPrefix) {
+		next.Trigger = runtime.TriggerContinuation
+		return next
+	}
 	for _, prefix := range grokWakePrefixes {
 		if id, ok := strings.CutPrefix(promptID, prefix); ok {
 			next.Trigger = runtime.TriggerBackgroundWake
@@ -1042,9 +1061,17 @@ const grokInterjectionEcho = "_x.ai/session/interjection"
 // grokWakePrefixes name the prompts Grok writes itself when background work ends.
 var grokWakePrefixes = []string{"task-completed-", "subagent-completed-"}
 
-// isGrokWakePromptID reports a promptId of a prompt Grok wrote on its own when a
-// background task or subagent finished.
+// grokSteerFallbackPrefix names the turn Grok runs for a steer it accepted after
+// the model's last call in its turn (testdata/grok/28, 30).
+const grokSteerFallbackPrefix = "interject-fallback-"
+
+// isGrokWakePromptID reports a promptId of a prompt Grok wrote on its own: when a
+// background task or subagent finished, or to run a late steer. Such a prompt is
+// never a user's Send.
 func isGrokWakePromptID(promptID string) bool {
+	if strings.HasPrefix(promptID, grokSteerFallbackPrefix) {
+		return true
+	}
 	for _, prefix := range grokWakePrefixes {
 		if strings.HasPrefix(promptID, prefix) {
 			return true

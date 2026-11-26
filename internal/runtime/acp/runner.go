@@ -266,7 +266,14 @@ type acpRunner struct {
 	ignoredRPCIDs             map[int64]bool
 	pendingInterjects         []pendingInterjectSend
 	trackedQueue              map[string]trackedQueueItem
-	sendRefusedForAgentQueue  bool       // a Send was ErrTurnBusy only for trackedQueue (see handleQueueChanged)
+	sendRefusedForAgentQueue  bool // a Send was ErrTurnBusy only for trackedQueue (see handleQueueChanged)
+	sendRefusedForSteer       bool // a Send was ErrTurnBusy for an open steer (see steerSettledIdleLocked)
+	steerTimer                *time.Timer
+	steerTimerGen             uint64          // the armed steerTimer's generation (see armSteerTimerLocked)
+	owedSteerEvents           []runtime.Event // see takeOwedSteerEvents
+	owedStarts                []*pendingStart // see finishPendingTurnStart
+	loopWake                  chan struct{}
+	replayingHeld             bool       // replayAndSettle is replaying held output (readLoop only)
 	heldForPendingNext        heldOutput // output of the wake in pendingNext (holdForPendingNext)
 	pendingNext               *pendingNextTurn
 	rpcWaiters                map[string]chan rpcMessage
@@ -491,7 +498,7 @@ func (r *acpRunner) rollbackPendingUserTurn(p *pendingUserTurn) (committed bool)
 	}
 	r.emitMu.Unlock()
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, false)
 		r.emitStateCheckpointIfIdleFrame()
 	}
 	return false
@@ -510,6 +517,7 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 	}
 
 	r := &acpRunner{
+		loopWake:                make(chan struct{}, 1),
 		flavor:                  flavor,
 		host:                    host,
 		tr:                      tr,
@@ -576,6 +584,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		turnDoneCh = make(chan struct{})
 	}
 	r := &acpRunner{
+		loopWake:                  make(chan struct{}, 1),
 		flavor:                    flavor,
 		host:                      host,
 		tr:                        tr,
@@ -722,7 +731,7 @@ func (r *acpRunner) startOrphanedPendingNext() {
 	}
 	r.emitMu.Unlock()
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, true)
 		r.emitStateCheckpointIfIdleFrame()
 	}
 }
@@ -1057,13 +1066,19 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 		r.mu.Unlock()
 		return nil, runtime.ErrSessionClosed
 	}
-	if r.inTurn || r.pendingUserTurn != nil || len(r.trackedQueue) > 0 {
+	if r.inTurn || r.pendingUserTurn != nil || len(r.trackedQueue) > 0 || r.hasOpenSteersLocked() {
 		// A wake waiting in Grok's own queue (trackedQueue) runs before any new
 		// prompt: a user prompt sent now would be queued behind it and could not be
 		// told from it. Busy until the wake has run (RuntimeEnv retries after its
 		// TurnEnded) or has left the queue without running (Idle SessionMetaEvent).
+		// The same for a steer whose outcome is open with no turn running: Grok
+		// runs it as a fallback turn before the prompt (recordings 30, 33).
 		if !r.inTurn && r.pendingUserTurn == nil {
-			r.sendRefusedForAgentQueue = true
+			if len(r.trackedQueue) > 0 {
+				r.sendRefusedForAgentQueue = true
+			} else {
+				r.sendRefusedForSteer = true
+			}
 		}
 		r.mu.Unlock()
 		return nil, runtime.ErrTurnBusy
@@ -1259,21 +1274,16 @@ func (r *acpRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, er
 	// Capture the active turn identity & completion channel before sending session/cancel
 	// so we can wait for authoritative turn-end confirmation without TOCTOU (rev4 #1, #6).
 	r.mu.Lock()
-	// Steers not consumed yet, taken before the turn ends (settling hands them back
-	// as QueueDiscarded and forgets them).
+	// Steers whose outcome is open, taken before the turn ends (settling cancels
+	// the ones of this turn). With no turn running nothing is cancelled: a cancel
+	// does not drop fallback turns still to run (recordings 34, 35); the one it
+	// ends, if it just started, still claimed its steer.
 	stillQueued := r.collectQueuedIDsLocked()
 	hadTurn := r.inTurn
 	targetTurnID := r.activeTurnID
 	targetNoRPC := r.inTurn && !r.turnExpectsRPC && r.activePromptRPCID == 0
 	doneCh := r.turnDoneCh
-	// With a turn running, settling it cancels the steers it has; with none, the
-	// steers waiting for their fallback turn are cancelled here.
-	var cancelledSteers []runtime.Event
-	if !hadTurn {
-		cancelledSteers = r.steersCancelAwaitingLocked()
-	}
 	r.mu.Unlock()
-	r.emitSteerOutcomes(cancelledSteers)
 
 	params := map[string]any{
 		"sessionId": r.nativeSessionID(),
@@ -1888,10 +1898,13 @@ func (r *acpRunner) emitLocked(turnID, parentTool, childSID string, build func(r
 // turn under r.mu alone (commitPendingUserTurnLocked): a checkpoint snapshot taken
 // after an earlier flush could carry the new ActiveTurnID ahead of that turn's
 // TurnStarted. Checking under r.mu closes that gap.
-func (r *acpRunner) lockMuNoOwedStartLocked() {
+func (r *acpRunner) lockMuNoOwedStartLocked(site string) {
 	for {
 		if h := testHookBeforeSnapshotLock.Load(); h != nil {
 			(*h)()
+		}
+		if h := testHookSnapshotSite.Load(); h != nil {
+			(*h)(site)
 		}
 		r.mu.Lock()
 		if r.owedTurnStart == nil {
@@ -1904,13 +1917,20 @@ func (r *acpRunner) lockMuNoOwedStartLocked() {
 
 // testHookBeforeSnapshotLock, when set by a test, runs right before
 // lockMuNoOwedStartLocked takes r.mu: where a racing commit would land.
-var testHookBeforeSnapshotLock atomic.Pointer[func()]
+// testHookSnapshotSite is the same with the caller named ("beginFrame",
+// "finishFrame", "checkpoint"). testHookReplayHeld runs as replayAndSettle
+// starts.
+var (
+	testHookBeforeSnapshotLock atomic.Pointer[func()]
+	testHookSnapshotSite       atomic.Pointer[func(site string)]
+	testHookReplayHeld         atomic.Pointer[func()]
+)
 
 // beginFrame captures the current idle/post-Send state as committedState and marks
 // readLoop as mid-frame so concurrent State() calls never observe partial frame mutations (M5).
 func (r *acpRunner) beginFrame() {
 	r.emitMu.Lock()
-	r.lockMuNoOwedStartLocked()
+	r.lockMuNoOwedStartLocked("beginFrame")
 	r.committedState = r.snapshotStateLocked(r.eventSeq.Load())
 	r.inFrame = true
 	r.mu.Unlock()
@@ -1929,7 +1949,7 @@ func (r *acpRunner) emitStateCheckpointIfIdleFrame() {
 	if r.eventsClosed {
 		return
 	}
-	r.lockMuNoOwedStartLocked()
+	r.lockMuNoOwedStartLocked("checkpoint")
 	if r.inFrame {
 		r.mu.Unlock()
 		return
@@ -2195,27 +2215,53 @@ func (r *acpRunner) startPendingTurn(next *pendingNextTurn) {
 	}
 	r.emitMu.Unlock()
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, true)
 	}
+	r.emitSteerOutcomes(r.takeOwedSteerEvents())
 }
 
 // deferNextLocked keeps next as pendingNext (r.mu held), superseding a different
 // wake already waiting there (the agent moved on to the newer prompt).
 func (r *acpRunner) deferNextLocked(next *pendingNextTurn) {
-	if prev := r.pendingNext; prev != nil && prev.PromptID == next.PromptID {
+	prev := r.pendingNext
+	if prev != nil && prev.PromptID == next.PromptID {
 		return
 	}
+	if prev != nil && prev.PromptID != "" {
+		// Grok runs one prompt at a time: a newer one running means prev finished.
+		// It never gets a turn here; late output tagged with it is a trailing chunk.
+		delete(r.completedNativePrompts, prev.PromptID)
+		r.recordRecentlySettledNativePromptLocked(prev.PromptID)
+	}
+	if prev != nil && prev.ClientMsgID != "" {
+		// A claimed steer fallback superseded before its turn opened here: Grok ran
+		// it, and its output is held for the newer turn. Report the steer taken.
+		r.owedSteerEvents = append(r.owedSteerEvents, steerTaken(pendingInterjectSend{ClientMsgID: prev.ClientMsgID, Text: prev.Text}))
+	}
 	r.pendingNext = next
+}
+
+// takeOwedSteerEvents returns steer outcomes decided under r.mu by code that
+// cannot emit there (deferNextLocked).
+func (r *acpRunner) takeOwedSteerEvents() []runtime.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	evs := r.owedSteerEvents
+	r.owedSteerEvents = nil
+	return evs
 }
 
 // beginPendingTurnLocked makes next the active turn (r.mu held; the caller holds
 // r.emitMu and keeps the slot from being observed free in between).
 func (r *acpRunner) beginPendingTurnLocked(next *pendingNextTurn) *pendingStart {
 	ps := &pendingStart{next: next, turnID: runtime.NewTurnID(), nativeAnchor: next.PromptID}
-	if isGrokSteerFallback(next.PromptID) {
-		cp := *next
-		ps.unclaimed = !r.claimSteerFallbackLocked(&cp)
-		ps.next = &cp
+	// A fallback turn claimed its steer when it was seen running
+	// (handleQueueChanged); one that did not runs as an agent turn, logged.
+	r.activeSteer = nil
+	if next.ClientMsgID != "" {
+		r.activeSteer = &pendingInterjectSend{ClientMsgID: next.ClientMsgID, Text: next.Text}
+	} else if isGrokSteerFallback(next.PromptID) {
+		ps.unclaimed = true
 	}
 	r.inTurn = true
 	r.turnExpectsRPC = false
@@ -2272,13 +2318,58 @@ func (r *acpRunner) emitPendingTurnStartLocked(ps *pendingStart) {
 	}
 }
 
-// finishPendingTurnStart arms the watchdog and settles a turn whose end already
-// arrived. Callers hold no locks.
-func (r *acpRunner) finishPendingTurnStart(ps *pendingStart) {
+// finishPendingTurnStart arms the watchdog, replays the output held for the turn
+// and settles it if its end already arrived. Callers hold no locks. Off readLoop
+// (onLoop false) the replay and settle are left to readLoop (runOwedStarts):
+// handleSessionUpdate is not safe beside readLoop's own frames.
+func (r *acpRunner) finishPendingTurnStart(ps *pendingStart, onLoop bool) {
 	r.resetWatchdog()
+	if !onLoop {
+		r.mu.Lock()
+		r.owedStarts = append(r.owedStarts, ps)
+		r.mu.Unlock()
+		select {
+		case r.loopWake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	r.replayAndSettle(ps)
+}
+
+// runOwedStarts finishes, on readLoop, the turn starts handed off elsewhere.
+func (r *acpRunner) runOwedStarts() {
+	r.mu.Lock()
+	owed := r.owedStarts
+	r.owedStarts = nil
+	seq := r.lastSeq
+	r.mu.Unlock()
+	if len(owed) == 0 {
+		return
+	}
+	r.beginFrame()
+	for _, ps := range owed {
+		r.replayAndSettle(ps)
+	}
+	r.finishFrame(seq, nil, false)
+}
+
+// replayAndSettle replays ps's held output and settles a turn already done.
+func (r *acpRunner) replayAndSettle(ps *pendingStart) {
+	if h := testHookReplayHeld.Load(); h != nil {
+		(*h)()
+	}
+	// Held output belongs to this turn even when tagged with a superseded wake's
+	// promptId, which is settled by now (deferNextLocked).
+	r.mu.Lock()
+	r.replayingHeld = true
+	r.mu.Unlock()
 	for _, u := range ps.held.Updates {
 		r.handleSessionUpdate(u, nil)
 	}
+	r.mu.Lock()
+	r.replayingHeld = false
+	r.mu.Unlock()
 	if n := ps.held.DroppedBytes; n > 0 {
 		r.emit(func(m runtime.EventMeta) runtime.Event {
 			return runtime.NoticeEvent{
@@ -2310,10 +2401,14 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 	turnID := runtime.NewTurnID()
 	var clientMsgID string
 	unclaimed := false
+	r.activeSteer = nil
 	if isGrokSteerFallback(msgID) {
 		claim := grokWakeTurn(msgID, prompt)
 		unclaimed = !r.claimSteerFallbackLocked(claim)
 		trigger, clientMsgID, prompt = claim.Trigger, claim.ClientMsgID, claim.Text
+		if clientMsgID != "" {
+			r.activeSteer = &pendingInterjectSend{ClientMsgID: clientMsgID, Text: prompt}
+		}
 	}
 	r.inTurn = true
 	r.turnExpectsRPC = false
@@ -2439,7 +2534,21 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, star
 	}
 
 	sawExit := false
-	for f := range r.tr.Frames() {
+	frames := r.tr.Frames()
+	for {
+		// Turn starts handed off outside readLoop replay their held output here,
+		// in order, before any newer frame (finishPendingTurnStart).
+		r.runOwedStarts()
+		var f runtime.Frame
+		var ok bool
+		select {
+		case f, ok = <-frames:
+		case <-r.loopWake:
+			continue
+		}
+		if !ok {
+			break
+		}
 		r.mu.Lock()
 		if f.Seq <= r.lastSeq {
 			r.mu.Unlock()
@@ -2489,7 +2598,7 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, star
 func (r *acpRunner) finishFrame(seq uint64, lineBuf []byte, updateLineBuf bool) {
 	r.emitMu.Lock()
 	defer r.emitMu.Unlock()
-	r.lockMuNoOwedStartLocked()
+	r.lockMuNoOwedStartLocked("finishFrame")
 	if updateLineBuf {
 		r.lineBuf = append([]byte(nil), lineBuf...)
 	}
@@ -2588,6 +2697,7 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 		outcomes := r.steerAnsweredLocked(numID, errMsg)
 		r.mu.Unlock()
 		r.emitSteerOutcomes(outcomes)
+		r.emitIdleIfSteersSettled()
 		if msg.Error != nil {
 			errMsg := msg.Error.Message
 			r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -3227,6 +3337,9 @@ func (r *acpRunner) shouldIgnoreTrailingChunk(promptID string) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.replayingHeld {
+		return false
+	}
 	if r.inTurn && promptID == r.activeNativePromptID {
 		return false
 	}
@@ -3622,14 +3735,16 @@ func (r *acpRunner) flushIdleOutput() {
 // settleTurnIfID settles an RPC-less turn ONLY if wantTurnID is still the active turn
 // inside r.mu.Lock(), eliminating TOCTOU races between Interrupt timeout and turn transitions.
 func (r *acpRunner) settleTurnIfID(wantTurnID string, status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError) {
-	r.settleTurnInternal(wantTurnID, true, status, usage, apiErr)
+	r.settleTurnInternal(wantTurnID, true, status, usage, apiErr, false)
 }
 
 func (r *acpRunner) settleTurn(status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError) {
-	r.settleTurnInternal("", false, status, usage, apiErr)
+	r.settleTurnInternal("", false, status, usage, apiErr, true)
 }
 
-func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError) {
+// onLoop is false when called outside readLoop (Interrupt's local settle): a turn
+// handed off to then replays its held output on readLoop.
+func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, status runtime.TurnStatus, usage *runtime.TurnUsage, apiErr *runtime.APIError, onLoop bool) {
 	// Pre-check turn identity BEFORE stopping watchdog or flushing thinking/text so a
 	// stale settleTurnIfID call can never disrupt a newer turn (rev5 #13).
 	r.mu.Lock()
@@ -3690,7 +3805,10 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	r.ignoredPreTurnWakeID = ""
 	r.steerPromptRPCIDs = nil
 	// Steers settle with the turn (see pendingInterjectSend).
-	unconsumedSteers := append(r.steersAtTurnEndLocked(status, isGrokSteerFallback(endAnchor)), r.takeActiveSteerLocked()...)
+	unconsumedSteers := append(r.steersAtTurnEndLocked(status, turnID, isGrokSteerFallback(endAnchor)), r.takeActiveSteerLocked()...)
+	if !r.hasOpenSteersLocked() {
+		r.sendRefusedForSteer = false // this TurnEnded is the retry signal
+	}
 
 	// Settle ONLY unclosed tools belonging to THIS turn; out-of-turn idle tools
 	// (TurnID == "") survive unrelated turns (rev4 #4, #5).
@@ -3817,7 +3935,7 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 
 	r.finishSchedulesEndedInTurn(turnID)
 	if ps != nil {
-		r.finishPendingTurnStart(ps)
+		r.finishPendingTurnStart(ps, onLoop)
 	}
 }
 
@@ -3941,6 +4059,11 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 	r.heldForPendingNext = heldOutput{}
 	clear(r.trackedQueue)
 	unconsumedSteers := append(r.steersAtExitLocked(), r.takeActiveSteerLocked()...)
+	if next := r.pendingNext; next != nil && next.ClientMsgID != "" {
+		// Claimed, but its turn never opened here.
+		unconsumedSteers = append(unconsumedSteers, steerHandback(pendingInterjectSend{ClientMsgID: next.ClientMsgID, Text: next.Text},
+			runtime.QueueDiscarded, "the agent exited before it ran the steer"))
+	}
 	r.mu.Unlock()
 
 	for _, t := range tools {

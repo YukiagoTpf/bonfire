@@ -318,6 +318,7 @@ func (f *grokFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Tur
 		RPCID:       rpcID,
 		ClientMsgID: in.ClientMsgID,
 		Text:        in.Text,
+		WrittenTurn: r.activeTurnID,
 	})
 	r.mu.Unlock()
 
@@ -942,6 +943,11 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		if _, already := r.trackedQueue[e.ID]; already {
 			continue
 		}
+		if isGrokSteerFallback(e.ID) {
+			// Not recorded (fallbacks were never listed), but if Grok lists one, its
+			// steer waits for it.
+			r.markSteerFallbackQueuedLocked(e.Text)
+		}
 		preTurnWakeRunning := p.RunningPromptID == "" ||
 			runningIsForeign ||
 			(v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID) ||
@@ -950,7 +956,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		matchesActivePrompt := !isGrokWakePromptID(e.ID) && (len(p.Entries) == 1 || v.promptMatches(e.Text))
 		if v.busy && v.nativePromptID == "" && preTurnWakeRunning && matchesActivePrompt {
 			v.bindPrompt(e.ID)
-			if runningIsForeign && startedFromQueue == nil {
+			if runningIsForeign && startedFromQueue == nil && !isGrokSteerFallback(p.RunningPromptID) {
 				v.ignoreWake(p.RunningPromptID)
 			}
 			continue
@@ -965,6 +971,24 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		case p.RunningPromptID != v.nativePromptID && r.isRecentlySettledNativePromptLocked(p.RunningPromptID):
 			// Stale queue/changed for a prompt that was already settled (whether currently
 			// idle or in a newer turn, rev5 #2 / R16). Never reopen it as pendingNext.
+
+		case isGrokSteerFallback(p.RunningPromptID):
+			// Grok runs a late steer as a turn of its own: seen running, it is that
+			// steer's outcome now (claimed), even while the turn here is still
+			// settling or a user prompt waits behind it (recording 33). It is never
+			// taken for the user's prompt or ignored as a wake that raced a Send.
+			if p.RunningPromptID == v.nativePromptID || (r.pendingNext != nil && r.pendingNext.PromptID == p.RunningPromptID) {
+				break
+			}
+			next := grokWakeTurn(p.RunningPromptID, p.RunningText)
+			if !r.claimSteerFallbackLocked(next) {
+				next.Trigger = runtime.TriggerContinuation
+			}
+			if v.busy {
+				r.deferNextLocked(next)
+			} else {
+				startNow = next
+			}
 
 		case v.busy && v.nativePromptID == "" && startedFromQueue != nil &&
 			!isGrokWakePromptID(startedFromQueue.ID) &&
@@ -1032,6 +1056,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 	if startNow != nil {
 		r.startPendingTurn(startNow)
 	}
+	r.emitSteerOutcomes(r.takeOwedSteerEvents())
 }
 
 // grokWakeTurn describes a prompt Grok started on its own: task-completed- and

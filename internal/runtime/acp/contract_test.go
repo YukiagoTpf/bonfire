@@ -638,14 +638,19 @@ func TestGrokContractSuite(t *testing.T) {
 			return uniquenessScenario(grokInitResp, grokNewResp, sid, runtime.LauncherConfig{Name: "grok", Agent: runtime.KindGrok, Command: []string{"grok", "agent", "stdio"}})
 		},
 		// Grok names a user prompt (promptId) only once it runs: the turn starts with no
-		// anchor and its TurnEndedEvent carries the promptId.
+		// anchor and its TurnEndedEvent carries the promptId. The output comes first:
+		// it commits the turn on readLoop, so the queue change that names the prompt is
+		// always read after TurnStarted. (With the queue change first, readLoop could
+		// bind the promptId before Send's Write returned and the turn would start with
+		// its anchor already known: valid, but not the case under test; that ordering
+		// made this case flaky.)
 		LateBoundAnchor: func(_ *testing.T) runtimetest.LateBoundAnchorScenario {
 			return runtimetest.LateBoundAnchorScenario{
 				Scenario: runtimetest.Scenario{
 					Transport: basicTurnTransport(grokInitResp, grokNewResp, func(id string) []string {
 						return []string{
-							`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + sid + `","entries":[],"runningPromptId":"p-late","runningKind":"prompt","runningText":"late anchor"}}`,
 							`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}},"_meta":{"promptId":"p-late"}}}`,
+							`{"jsonrpc":"2.0","method":"_x.ai/queue/changed","params":{"sessionId":"` + sid + `","entries":[],"runningPromptId":"p-late","runningKind":"prompt","runningText":"late anchor"}}`,
 							`{"jsonrpc":"2.0","id":` + id + `,"result":{"stopReason":"end_turn"}}`,
 						}
 					}),

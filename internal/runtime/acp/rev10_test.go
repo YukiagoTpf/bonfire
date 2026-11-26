@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	mathrand "math/rand"
 	"strings"
@@ -103,10 +104,19 @@ func TestR10UnansweredSteerNeverResolved(t *testing.T) {
 	}
 	tr.PushStdoutLine(r8Done("pA"))
 	tr.PushStdoutLine(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
+	// Round 11 H1: Send is busy while the steer's outcome is open; with no turn to
+	// count, the settle timeout resolves it.
+	old := steerSettleTimeout.Load()
+	steerSettleTimeout.Store(int64(200 * time.Millisecond))
+	defer steerSettleTimeout.Store(old)
 	evs := runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
 	for i := range 3 {
 		pid := fmt.Sprintf("p%d", i)
 		if _, err := r.Send(ctx, runtime.TurnInput{Text: pid, ClientMsgID: "c-" + pid}); err != nil {
+			if errors.Is(err, runtime.ErrTurnBusy) {
+				evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
+				break
+			}
 			t.Fatal(err)
 		}
 		tr.PushStdoutLine(r8Q(pid, pid))

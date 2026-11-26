@@ -647,18 +647,19 @@ func TestR10bFallbackTurnCarriesSteer(t *testing.T) {
 	t.Fatal("no fallback turn")
 }
 
-// A user Interrupt while the steer waits for its fallback cancels it; the
-// fallback that still comes is absorbed: an agent turn with no ClientMsgID, a
-// hidden log event, and no second outcome.
-func TestR10bInterruptWhileAwaitingCancels(t *testing.T) {
+// Round 11 (recordings 34, 35): a user Interrupt with no turn running does not
+// drop a steer waiting for its fallback: Grok still starts the fallback (and the
+// cancel may end it at once). The fallback claims the steer: taken once.
+func TestR11IdleInterruptKeepsAwaitingSteer(t *testing.T) {
 	ctx, tr, r, evs := r10bAwaiting(t, "h-r10b-int")
 	if _, err := r.Interrupt(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r9Fallback(tr, "late", "also this")
+	pid := grokSteerFallbackPrefix + "late"
+	tr.PushStdoutLine(r8Q(pid, "also this"))
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionId":"` + gsid + `","update":{"sessionUpdate":"turn_completed","prompt_id":"` + pid + `","stop_reason":"cancelled"}}}`)
 	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
-	r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueCancelled)
-	r10bWantUnclaimed(t, evs)
+	r9WantTaken(t, evs, "c-steer", "also this")
 }
 
 func r10bWantUnclaimed(t *testing.T, evs []runtime.Event) {
@@ -700,20 +701,34 @@ func TestR10bFallbackAfterFailedTurnAbsorbed(t *testing.T) {
 	r10bWantUnclaimed(t, evs)
 }
 
-// No fallback before another (non-fallback) turn ends: handed back. A process
-// exit while waiting hands it back too.
+// No fallback within two turns started after the steer was written (round 11 low
+// 2: the turn it was written in does not count): handed back. A process exit
+// while waiting hands it back too.
 func TestR10bNoFallbackHandsBack(t *testing.T) {
-	t.Run("other_turn_ends", func(t *testing.T) {
+	t.Run("two_later_turns_end", func(t *testing.T) {
 		ctx, tr, r, evs := r10bAwaiting(t, "h-r10b-none")
-		tr.PushStdoutLine(r8Chunk("cont-1", "on my own"))
-		tr.PushStdoutLine(r8Done("cont-1"))
-		evs = append(evs, runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })...)
+		for i, pid := range []string{"cont-1", "cont-2"} {
+			tr.PushStdoutLine(r8Chunk(pid, "on my own"))
+			tr.PushStdoutLine(r8Done(pid))
+			evs = append(evs, runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })...)
+			if hb, _ := r9Steers(evs, "c-steer"); i == 0 && len(hb) != 0 {
+				t.Fatalf("handed back after one later turn: %+v", hb)
+			}
+		}
 		r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
 	})
 	t.Run("exit", func(t *testing.T) {
 		ctx, tr, r, evs := r10bAwaiting(t, "h-r10b-exit")
 		tr.PushExit(1, "killed")
 		evs = append(evs, runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.SessionClosedEvent); return ok })...)
+		r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
+	})
+	t.Run("timeout", func(t *testing.T) {
+		old := steerSettleTimeout.Load()
+		steerSettleTimeout.Store(int64(100 * time.Millisecond))
+		defer steerSettleTimeout.Store(old)
+		_, _, r, evs := r10bAwaiting(t, "h-r10b-timeout")
+		evs = append(evs, collectForWindow(r.Events(), 400*time.Millisecond)...)
 		r9WantHandback(t, evs, "c-steer", "also this", runtime.QueueDiscarded)
 	})
 }
@@ -769,13 +784,17 @@ func TestR10bFallbackClaimsByText(t *testing.T) {
 	r9WantTaken(t, evs, "c-2", "second")
 }
 
-// B10: a fallback turn seen first through its output (no queue change before it)
-// claims its steer too.
-func TestR10bFallbackSeenByOutputClaims(t *testing.T) {
+// Round 11 low 1: a fallback turn seen only through its output (no queue change
+// with its text) has no text to claim a steer by: it runs as an unclaimed agent
+// turn; the steer stays open.
+func TestR10bFallbackSeenByOutputUnclaimed(t *testing.T) {
 	_, tr, r, evs := r10bAwaiting(t, "h-r10b-output")
 	tr.PushStdoutLine(r8Chunk(grokSteerFallbackPrefix+"o", "ok"))
 	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
-	r9WantTaken(t, evs, "c-steer", "also this")
+	r10bWantUnclaimed(t, evs)
+	if hb, n := r9Steers(evs, "c-steer"); len(hb) != 0 || n != 0 {
+		t.Fatalf("steer resolved by a fallback it was not matched to: %+v %d", hb, n)
+	}
 }
 
 // Round 10c: as the Claude adapter, the claimed fallback turn is preceded by
@@ -787,7 +806,6 @@ func TestR10cQueueStartedBeforeFallbackTurn(t *testing.T) {
 		push func(tr *runtimetest.ReplayTransport)
 	}{
 		{"from_queue", func(tr *runtimetest.ReplayTransport) { r9Fallback(tr, "q", "also this") }},
-		{"from_output", func(tr *runtimetest.ReplayTransport) { tr.PushStdoutLine(r8Chunk(grokSteerFallbackPrefix+"o", "ok")) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, tr, r, evs := r10bAwaiting(t, "h-r10c-"+tc.name)

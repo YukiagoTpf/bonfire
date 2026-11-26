@@ -60,11 +60,12 @@ func (r SessionRef) SessionID() string {
 //   - Withdrawing one item or clearing the queue is handled locally in RuntimeEnv
 //     without writing to the adapter.
 //   - A drain Send that returns ErrTurnBusy (the agent opened a turn of its own, the
-//     agent has work of its own queued, or an interaction is still open) is not a
-//     failure: the entry stays at the head of the queue and RuntimeEnv retries after
+//     agent has work of its own queued, a steer's outcome is still open, or an
+//     interaction is still open) is not a failure: the entry stays at the head of the queue and RuntimeEnv retries after
 //     the next TurnEndedEvent or interaction resolution. RuntimeEnv also tries to
 //     drain on a SessionMetaEvent with Idle true: work the agent queued on its own
-//     can leave its queue without running, and no TurnEndedEvent follows then.
+//     (or a steer it accepted) can end without running, and no TurnEndedEvent
+//     follows then.
 //     Idle is only a hint to try again, not a statement that the session is idle. A drain Send that fails for any other reason stops
 //     draining and surfaces the error on that entry; later entries wait for the user.
 //   - A steer the agent never consumed (QueueEvent with State QueueDiscarded or

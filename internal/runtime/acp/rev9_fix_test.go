@@ -17,7 +17,9 @@ import (
 
 func r9Open(t *testing.T, hid string) (context.Context, *runtimetest.ReplayTransport, runtime.Runner) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Generous: a deadline for waits only; some tests push 1000+ frames, slow
+	// under -race on a loaded machine.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	tr := handshakeEntries(grokInitResp, grokNewResp)
 	r := rev2Open(t, NewGrokAdapter(), tr, hid)

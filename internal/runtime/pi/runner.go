@@ -480,20 +480,33 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		close(r.readDone)
 		return r, nil
 	}
-	// Every field is set and nothing else runs yet. From the first goroutine on,
-	// the runner's state is only touched under its locks.
+	// Every field is set and nothing else runs yet: what the goroutines below
+	// need is read first. From the first goroutine on, the runner's state is only
+	// touched under its locks.
 	for _, id := range r.ixOrder {
 		ix := r.interactions[id]
 		r.announceInteraction(ix, ix.ExpiresAt)
 	}
-	go r.expiryLoop()
+	var expiringClears []string
 	for _, id := range r.settleClears {
 		if slices.Contains(r.clearCmds, id) {
-			go r.expireClear(id)
+			expiringClears = append(expiringClears, id)
 		}
 	}
+	type keptStart struct {
+		id     string
+		behind bool
+	}
+	var kept []keptStart
 	for _, id := range r.keptCmds {
-		go r.expireKept(id, slices.Contains(r.keptBehind, id), 0)
+		kept = append(kept, keptStart{id, slices.Contains(r.keptBehind, id)})
+	}
+	go r.expiryLoop()
+	for _, id := range expiringClears {
+		go r.expireClear(id)
+	}
+	for _, k := range kept {
+		go r.expireKept(k.id, k.behind, 0)
 	}
 	go r.readLoop()
 	// The lookup the previous runner wrote may never be answered to this one (its
@@ -1389,14 +1402,12 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 		// a retry Pi will not inject another steer into this run.
 		r.mu.Lock()
 		r.runEnded = !rec.boolean("willRetry")
-		var stale []queuedItem
-		if r.runEnded {
-			// Pi delivers a steer it takes in the same run, right after its
-			// queue_update. A take still waiting for its message now never gets one;
-			// left in place, it would lend its client id to the next user message
-			// read as a steer.
-			stale, r.steerTaken = r.steerTaken, nil
-		}
+		// Pi delivers a steer it takes right after its queue_update, before the
+		// run's agent_end, retried or not (Pi 1.6.0). A take still waiting for its
+		// message now never gets one; left in place, it would lend its client id to
+		// the next user message read as a steer.
+		stale := r.steerTaken
+		r.steerTaken = nil
 		ended := r.runEnded
 		r.mu.Unlock()
 		for _, item := range stale {
@@ -1586,6 +1597,9 @@ func (r *Runner) noteTurnProgress(msg *piMessage) {
 // where the hub turn ends (not at turn_end, and not at agent_end: a retry can
 // still follow that).
 func (r *Runner) settleAgent(aborted bool) {
+	// Steers left parked by a kept clear that expired after agent_end are decided
+	// now at the latest (settleParkedAtRunEnd ran at agent_end, before it).
+	r.settleParkedAtRunEnd()
 	r.mu.Lock()
 	t := r.turn
 	r.runActive = false

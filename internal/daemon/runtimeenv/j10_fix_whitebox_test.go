@@ -74,3 +74,21 @@ func TestJ10FixHeldHandBackKeepsTheWrittenCheckpoint(t *testing.T) {
 		t.Fatalf("after the hold: last_seq %d, want 9", rec.State.LastSeq)
 	}
 }
+
+// At a turn end the kept steers lose their words, but for one whose
+// hand-back is held (settling) or whose send is under way: those are
+// queued again with the words they were sent with.
+func TestJ10FixTurnEndKeepsTheWordsStillNeeded(t *testing.T) {
+	s := &rtSession{
+		settling:      map[string]*runtime.QueueEvent{"qh": {ClientMsgID: "qh", State: runtime.QueueDiscarded}},
+		steerInFlight: "qf",
+		sentSteers:    map[string]sentSteer{"qh": {Text: "H"}, "qf": {Text: "F"}, "qr": {Text: "R"}},
+	}
+	dropSteerWordsLocked(s)
+	if s.sentSteers["qh"].Text != "H" || s.sentSteers["qf"].Text != "F" {
+		t.Fatalf("words still needed dropped: %v", s.sentSteers)
+	}
+	if v, ok := s.sentSteers["qr"]; !ok || v.Text != "" {
+		t.Fatalf("a read steer: %v %v", v, ok)
+	}
+}

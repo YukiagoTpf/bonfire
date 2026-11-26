@@ -4263,7 +4263,9 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 		return
 	}
 	if err := e.persistSessionStateOpts(s, *cp, clearAttempts, clearFaulted); err != nil {
-		e.log.Warn("failed to persist checkpoint state", "session", s.id, "seq", cp.LastSeq, "err", err)
+		if !errors.Is(err, errHeldBack) { // held since the look above: it stays pending
+			e.log.Warn("failed to persist checkpoint state", "session", s.id, "seq", cp.LastSeq, "err", err)
+		}
 		return
 	}
 	now := e.now()
@@ -5519,7 +5521,7 @@ func cloneRunnerState(st *runtime.RunnerState) *runtime.RunnerState {
 }
 
 func (e *Env) persistSessionState(s *rtSession, st runtime.RunnerState) {
-	if err := e.persistSessionStateErr(s, st); err != nil {
+	if err := e.persistSessionStateErr(s, st); err != nil && !errors.Is(err, errHeldBack) {
 		e.log.Warn("failed to persist runtime session state", "session", s.id, "err", err)
 	}
 }
@@ -5527,6 +5529,11 @@ func (e *Env) persistSessionState(s *rtSession, st runtime.RunnerState) {
 func (e *Env) persistSessionStateErr(s *rtSession, st runtime.RunnerState) error {
 	return e.persistSessionStateOpts(s, st, false, false)
 }
+
+// errHeldBack: a hand-back is held, so the record kept an older checkpoint
+// than the one asked for, or the write waits for the next flush. Nothing
+// past what is on disk may be acked.
+var errHeldBack = errors.New("a held hand-back keeps the checkpoint on disk")
 
 func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clearAttempts, clearFaulted bool) error {
 	s.persistMu.Lock()
@@ -5553,19 +5560,21 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		e.mu.Unlock()
 		return nil
 	}
+	heldBack := false
 	if heldHandBackLocked(s) && st.HolderID != "" && st.LastSeq > 0 {
 		// A hand-back waits for its entry's send to settle (finishSettled):
 		// no checkpoint past it reaches disk, so a crash meanwhile replays
 		// it. The record keeps the checkpoint last written; with none for
 		// this holder, the write waits for the next flush.
 		if p := s.persistedState; p != nil && p.HolderID == st.HolderID {
+			heldBack = p.LastSeq < st.LastSeq
 			keep := *cloneRunnerState(p)
 			keep.Options = s.options
 			st = keep
 		} else {
 			s.pendingPersist = true
 			e.mu.Unlock()
-			return nil
+			return errHeldBack
 		}
 	}
 	if st.Ref.NativeID == "" {
@@ -5644,6 +5653,9 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		s.persistedHolder = st.HolderID
 		s.persistedSeq = st.LastSeq
 		s.persistedState = cloneRunnerState(&st)
+	}
+	if heldBack {
+		return errHeldBack
 	}
 	return nil
 }

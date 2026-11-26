@@ -42,6 +42,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `Composer` | 输入栏 | 组字的回车不发送（3.6）；发送不禁用输入框（8.6） |
 | `Markdown` | agent 的回答 | 不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
 | `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；带复制 |
+| `SwipeDeck`、`useDeckPaneVisible` | SuperAgent 和当前页（首页或会话页）左右两页 | SuperAgent 在右边，左滑进、右滑回；`mode="pager"` 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼），能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回；`mode="drawer"` 是右边 420px 抽屉，`pinned` 钉在旁边。两页一直挂着，藏起来的那页 `inert` + `aria-hidden`；拖动时收键盘；⌘J（Ctrl+J）、`ref` 的 `open`/`close`/`toggle` 给按钮用。判定逻辑在 `swipe.ts`，有单测 |
 | `icons.tsx` | 图标 | 一个意思一个图标，照 1.9；页面不直接引 `lucide-react` |
 
 缺参数时不在页面里改样子，在原语上加 variant；原语和 token 由维护者统一改，别的分支提出来再加。

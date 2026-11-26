@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
 // The saved steers stay bounded: the oldest go first.
@@ -47,5 +49,20 @@ func TestSentSteersTextBounded(t *testing.T) {
 	capSentSteersLocked(one)
 	if len(one) != 1 {
 		t.Fatal("a single long steer dropped")
+	}
+}
+
+// Attachments weigh too: steers of attachments alone stay bounded.
+func TestSentSteersAttachmentsBounded(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	long := strings.Repeat("p", maxSentSteerBytes/3+1)
+	m := map[string]sentSteer{}
+	for i := range 4 {
+		m["s"+strconv.Itoa(i)] = sentSteer{At: base.Add(time.Duration(i) * time.Second),
+			Attachments: []runtime.Attachment{{Name: "a.png", Path: long}}}
+	}
+	capSentSteersLocked(m)
+	if len(m) != 2 {
+		t.Fatalf("%d kept, want the 2 newest", len(m))
 	}
 }

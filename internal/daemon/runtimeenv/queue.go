@@ -958,12 +958,26 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 // remembered when Steered and is forgotten otherwise. text and atts are
 // the user's words, without a pending system prompt.
 func (e *Env) sendNoting(ctx context.Context, s *rtSession, runner runtime.Runner, in runtime.TurnInput, text string, atts []runtime.Attachment) (*runtime.SendResult, error) {
-	e.noteSteerSent(s, in.ClientMsgID, text, atts)
+	// In memory while Send runs (a hand-back during it finds it); on disk
+	// only once it is Steered: an ordinary send costs no extra write.
+	noted := e.rememberSteer(s, in.ClientMsgID, text, atts)
 	res, err := runner.Send(ctx, in)
-	if err != nil || res == nil || res.Disposition != runtime.DispositionSteered {
-		e.forgetSteer(s, in.ClientMsgID)
+	switch {
+	case !noted:
+	case err != nil || res == nil || res.Disposition != runtime.DispositionSteered:
+		e.dropSteerQuiet(s, in.ClientMsgID)
+	default:
+		e.saveSentSteers(s)
 	}
 	return res, err
+}
+
+// dropSteerQuiet forgets a steer noted only in memory (rememberSteer)
+// without a save of its own.
+func (e *Env) dropSteerQuiet(s *rtSession, id string) {
+	e.mu.Lock()
+	delete(s.sentSteers, id)
+	e.mu.Unlock()
 }
 
 // sendQueuedEntry is sendNoting for an entry still in the queue: a hand-
@@ -1068,6 +1082,10 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	text, atts := ev.Text, ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
+	case runtime.QueueCompleted:
+		// The agent read it: it will not come back.
+		e.forgetSteer(s, ev.ClientMsgID)
+		return
 	case runtime.QueueCancelled:
 		sent, _ := e.takeSentSteer(s, ev.ClientMsgID)
 		e.noteHandedBackInFlight(s, ev)
@@ -1352,26 +1370,52 @@ type sentSteer struct {
 // noteSteerSent remembers a steer this RuntimeEnv is about to write (text
 // as the user wrote it) and saves it before the write.
 func (e *Env) noteSteerSent(s *rtSession, id, text string, atts []runtime.Attachment) {
+	if e.rememberSteer(s, id, text, atts) {
+		e.saveSentSteers(s)
+	}
+}
+
+// rememberSteer is noteSteerSent in memory only (a turn-starting
+// send, saved only if it turns out Steered). It reports whether it noted.
+func (e *Env) rememberSteer(s *rtSession, id, text string, atts []runtime.Attachment) bool {
 	if id == "" {
-		return
+		return false
 	}
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if s.sentSteers == nil {
 		s.sentSteers = map[string]sentSteer{}
 	}
 	s.sentSteers[id] = sentSteer{At: e.now(), Text: text, Attachments: slices.Clone(atts)}
 	capSentSteersLocked(s.sentSteers)
+	return true
+}
+
+// saveSentSteers writes the session record now (with sentSteers).
+func (e *Env) saveSentSteers(s *rtSession) {
+	e.mu.Lock()
 	st := e.buildDurableStateLocked(s)
 	e.mu.Unlock()
 	e.persistSessionState(s, st)
 }
 
+// steerSize is what a kept steer weighs against maxSentSteerBytes: its
+// text and its attachments' names and paths.
+func steerSize(v sentSteer) int {
+	n := len(v.Text)
+	for _, a := range v.Attachments {
+		n += len(a.BlobID) + len(a.Name) + len(a.Mime) + len(a.Path) + 32
+	}
+	return n
+}
+
 // capSentSteersLocked drops the oldest steers beyond maxSentSteers, or
-// while their text passes maxSentSteerBytes (the newest one stays).
+// while they weigh more than maxSentSteerBytes (steerSize; the newest one
+// stays).
 func capSentSteersLocked(m map[string]sentSteer) {
 	size := 0
 	for _, v := range m {
-		size += len(v.Text)
+		size += steerSize(v)
 	}
 	for len(m) > maxSentSteers || (size > maxSentSteerBytes && len(m) > 1) {
 		var oldest string
@@ -1381,7 +1425,7 @@ func capSentSteersLocked(m map[string]sentSteer) {
 				oldest, at = k, v.At
 			}
 		}
-		size -= len(m[oldest].Text)
+		size -= steerSize(m[oldest])
 		delete(m, oldest)
 	}
 }

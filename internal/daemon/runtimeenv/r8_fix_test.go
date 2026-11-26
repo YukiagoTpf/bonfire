@@ -200,10 +200,25 @@ func (r *v4Rig) savedLastSeq() float64 {
 func TestR8FixDrainSendSavesTheNextCheckpoint(t *testing.T) {
 	v4PersistEvery = time.Hour
 	defer func() { v4PersistEvery = 0 }()
-	r := newV4Rig(t, runtime.KindClaude, nil)
+	var r *v4Rig
+	var turnEndSaved atomic.Int64
+	r = newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID == "qa" {
+				// After t0's own (urgent) save: the save checked here is the
+				// send's, not the turn end's.
+				deadline := time.Now().Add(3 * time.Second)
+				for r.savedLastSeq() < float64(turnEndSaved.Load()) && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
+			return nil, nil, false
+		}
+	})
 	r.turnStart("t0", "", "work")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
 	r.mustQueue("A", "qa")
+	turnEndSaved.Store(int64(r.savedLastSeq()) + 1)
 	r.turnEnd("t0")
 	r.waitUntil("A sent", func() bool { return len(r.sendsOf("qa")) == 1 })
 	time.Sleep(100 * time.Millisecond)

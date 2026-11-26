@@ -4267,6 +4267,14 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.Event) {
 	now := e.now()
 	if e.skipReloadedEvent(s, ev) {
+		// A turn the reload already showed: no items again, but its start
+		// and end still move the session (status, the queue's drain).
+		switch ev := ev.(type) {
+		case runtime.TurnStartedEvent:
+			e.reloadedTurnStarted(ctx, s, ev, now)
+		case runtime.TurnEndedEvent:
+			e.handleTurnEndedItems(ctx, s, ev, now, false)
+		}
 		return
 	}
 	switch ev := ev.(type) {
@@ -4621,6 +4629,34 @@ func (e *Env) handleSessionMeta(ctx context.Context, s *rtSession, ev runtime.Se
 }
 
 func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.TurnEndedEvent, now time.Time) {
+	e.handleTurnEndedItems(ctx, s, ev, now, true)
+}
+
+// reloadedTurnStarted is the live start of a turn a reload already read from
+// the transcript (skipReloadedEvent): the session works and a queued message
+// the turn took leaves the queue, but the turn is neither recorded nor shown
+// again.
+func (e *Env) reloadedTurnStarted(ctx context.Context, s *rtSession, ev runtime.TurnStartedEvent, now time.Time) {
+	e.mu.Lock()
+	s.activeTurnStart = nil
+	s.activeTurnRec = recordedTurn{TurnID: ev.TurnID, Anchor: ev.NativeAnchor}
+	s.lastActivityAt = now
+	s.updatedAt = now
+	s.turnActive = true
+	s.activeTurnID = ev.TurnID
+	s.live = liveTailState{turnID: ev.TurnID}
+	if !e.hasOpenInteractionLocked(s.id) {
+		s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
+	}
+	e.mu.Unlock()
+	e.dequeue(ctx, s, ev.ClientMsgID)
+	e.reportSessions(ctx)
+}
+
+// handleTurnEndedItems is handleTurnEnded; without items (a turn a reload
+// already showed) it reports no turn-end item and binds no anchor, and
+// moves the session on as usual.
+func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime.TurnEndedEvent, now time.Time, items bool) {
 	// 1. Clear LiveTail before ending turn.
 	e.clearLiveTail(ctx, s, now)
 
@@ -4650,13 +4686,17 @@ func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.Turn
 		e.notifyEnvelope(ctx, ce)
 	}
 
-	// 3. A native anchor known only now is bound to the turn (contract v4).
-	e.bindLateAnchor(s, ev)
+	if items {
+		// 3. A native anchor known only now is bound to the turn (contract v4).
+		e.bindLateAnchor(s, ev)
 
-	// 4. Emit ItemsReport (turn-end item + usage meta) STRICTLY BEFORE SessionsReport!
-	it := translateTurnEnded(ev, now)
-	meta := buildUsageMeta(ev.Usage)
-	e.emitItems(ctx, s, []*pb.Item{it}, meta, nil, false, false)
+		// 4. Emit ItemsReport (turn-end item + usage meta) STRICTLY BEFORE SessionsReport!
+		it := translateTurnEnded(ev, now)
+		meta := buildUsageMeta(ev.Usage)
+		e.emitItems(ctx, s, []*pb.Item{it}, meta, nil, false, false)
+	} else if meta := buildUsageMeta(ev.Usage); meta != nil {
+		e.emitItems(ctx, s, nil, meta, nil, false, false) // its usage still counts
+	}
 
 	// 5. Transition HostStatus and send SessionsReport AFTER ItemsReport.
 	e.mu.Lock()

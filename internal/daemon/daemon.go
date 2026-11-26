@@ -123,6 +123,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	log.Info("bonfire daemon started", "hub", creds.HubURL, "version", version.Version, "build", version.Build)
 	upd := NewUpdater(creds, home, cancel, log)
+	upd.life = ctx
 	st.local.update = upd.CheckNow
 	link := newHubLink(creds, st, log)
 	if rtEnv != nil {

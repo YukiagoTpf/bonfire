@@ -1330,12 +1330,14 @@ func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 		}
 		return head, headUnsure
 	case head.LastTurnAtSend != "" && from > 0 && s.turns[from-1].TurnID != head.LastTurnAtSend:
-		// Another turn where its last one was (a reload): the turns from
-		// that place on may be the ones after the mark, the head's among
-		// them; an earlier one with its words is an earlier message. With
-		// none, it may still have reached the agent. (An entry saved
+		// Another turn where its last one was (a reload): one after that
+		// place with its words is the head's. The turn in that place may be
+		// the head's (the mark's last rewound away) or the mark's last
+		// under a new id (a reload that renamed every turn) with the same
+		// words, an earlier message: it cannot tell, so neither can this.
+		// With none, it may still have reached the agent. (An entry saved
 		// without LastTurnAtSend goes by the count, as it did.)
-		if slices.ContainsFunc(s.turns[from-1:], untagged) {
+		if slices.ContainsFunc(s.turns[from:], untagged) {
 			return head, headTaken
 		}
 		return head, headUnsure

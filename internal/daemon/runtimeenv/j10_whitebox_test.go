@@ -85,7 +85,10 @@ func TestJ10HeadAfterReloadToTheSameCount(t *testing.T) {
 			makeRecordedTurn("t5", "t5", "A"), // the head's turn, read back by the reload
 		},
 	}
-	if _, v := headVerdictLocked(s); v != headTaken {
+	// Taken, or unsure (review 12: the turn in the mark's place may be the
+	// mark's last renamed, TestRV12RenamedSlotSameTextTakenUnsent): not
+	// "not taken", which sent it again.
+	if _, v := headVerdictLocked(s); v == headNotTaken {
 		t.Fatalf("verdict %d (taken %d, not taken %d, unsure %d): the head's own turn is in the reloaded turns", v, headTaken, headNotTaken, headUnsure)
 	}
 }

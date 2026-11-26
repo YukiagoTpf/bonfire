@@ -4215,6 +4215,13 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 		e.mu.Unlock()
 		return
 	}
+	if heldHandBackLocked(s) {
+		// A hand-back waits for its entry's send to settle (finishSettled):
+		// no checkpoint past it is saved or acked until it is queued, so a
+		// crash meanwhile replays it. It stays pending for the next flush.
+		e.mu.Unlock()
+		return
+	}
 	cp := cloneRunnerState(s.lastCheckpoint)
 	pending := s.pendingPersist || s.urgentPersist
 	// R4 #1 & #2: NEVER clear s.attachAttempts or s.faulted in memory before

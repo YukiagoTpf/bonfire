@@ -1152,6 +1152,16 @@ func (e *Env) noteHandedBackInFlight(s *rtSession, ev runtime.QueueEvent) bool {
 	return true
 }
 
+// heldHandBackLocked reports whether a hand-back waits in s.settling.
+func heldHandBackLocked(s *rtSession) bool {
+	for _, ev := range s.settling {
+		if ev != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // holdWhileSettling keeps a hand-back of an entry whose send is settling
 // (takeSettledLocked) for finishSettled, and reports whether it did.
 func (e *Env) holdWhileSettling(s *rtSession, ev runtime.QueueEvent) bool {

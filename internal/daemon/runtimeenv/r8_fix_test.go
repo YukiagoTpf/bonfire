@@ -211,6 +211,9 @@ func TestR8FixDrainSendSavesTheNextCheckpoint(t *testing.T) {
 				for r.savedLastSeq() < float64(turnEndSaved.Load()) && time.Now().Before(deadline) {
 					time.Sleep(5 * time.Millisecond)
 				}
+				// The record can show that position before the turn end's
+				// flush has finished with its urgent flag: let it finish.
+				time.Sleep(100 * time.Millisecond)
 			}
 			return nil, nil, false
 		}

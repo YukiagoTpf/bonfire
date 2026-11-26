@@ -567,7 +567,11 @@ func TestJ10CodexReloadBeforeDrainedTurnEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.mustUntil("q5 started", func() bool { return r.startedCount("q5") == 1 })
-	r.mustUntil("reload", func() bool { return r.srv.lists >= 1 })
+	r.mustUntil("reload", func() bool {
+		r.srv.mu.Lock()
+		defer r.srv.mu.Unlock()
+		return r.srv.lists >= 1
+	})
 	time.Sleep(200 * time.Millisecond)
 	r.srv.finishRunning("completed")
 	ok := r.waitUntil("q6 done", 5*time.Second, func() bool {

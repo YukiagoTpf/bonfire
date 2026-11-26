@@ -429,6 +429,13 @@ func markTurnsAtSendLocked(s *rtSession, i int) {
 	}
 }
 
+// sendStartsWorkLocked says whether a send that started a turn, back now,
+// still has to say WORKING: not if its turn already started (the start
+// set the status) or already ended (ends was turnEnds before the send).
+func sendStartsWorkLocked(s *rtSession, ends uint64) bool {
+	return !s.turnActive && s.turnEnds == ends
+}
+
 // errQueueHeadGone: the entry about to be sent left the queue, or for the
 // drain is no longer its head (setQueueSending).
 var errQueueHeadGone = errors.New("queue head changed before its send")
@@ -552,6 +559,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		e.mu.Lock()
 		runner := s.runner
 		pendingPrompt := s.pendingPrompt
+		ends := s.turnEnds
 		e.mu.Unlock()
 		if runner == nil {
 			return
@@ -612,7 +620,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			// Write the session record soon: a restart must not take the
 			// message for one the agent never saw.
 			s.urgentPersist = true
-			if res == nil || res.Disposition != runtime.DispositionHandled {
+			if (res == nil || res.Disposition != runtime.DispositionHandled) && sendStartsWorkLocked(s, ends) {
 				// Its turn is on the way: the hub is not told DONE in between.
 				s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
 			}
@@ -847,6 +855,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	e.mu.Lock()
 	runner := s.runner
 	pendingPrompt := s.pendingPrompt
+	ends := s.turnEnds
 	e.mu.Unlock()
 	if runner == nil {
 		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
@@ -877,7 +886,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 		if pendingPrompt != "" {
 			s.pendingPrompt = ""
 		}
-		if res == nil || res.Disposition != runtime.DispositionHandled {
+		if (res == nil || res.Disposition != runtime.DispositionHandled) && sendStartsWorkLocked(s, ends) {
 			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING // its turn is on the way
 		}
 		e.mu.Unlock()

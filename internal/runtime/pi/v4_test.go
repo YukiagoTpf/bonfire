@@ -76,7 +76,18 @@ func TestAnchorFromWalk(t *testing.T) {
 // get_entries through answer (nil: from the file).
 func v4Runner(t *testing.T, file string, onCmd func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool) (runtime.Runner, *runtimetest.ReplayTransport) {
 	t.Helper()
+	return v4RunnerOn(t, file, onCmd, nil)
+}
+
+// v4RunnerOn is v4Runner whose runner talks to wrap(tr) when wrap is set.
+func v4RunnerOn(t *testing.T, file string, onCmd func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool,
+	wrap func(*runtimetest.ReplayTransport) runtime.Transport) (runtime.Runner, *runtimetest.ReplayTransport) {
+	t.Helper()
 	tr := script(handshakeWithFile(file))
+	var spawned runtime.Transport = tr
+	if wrap != nil {
+		spawned = wrap(tr)
+	}
 	tr.SetOnWrite(func(p []byte, tr *runtimetest.ReplayTransport) {
 		var cmd map[string]any
 		if json.Unmarshal(p, &cmd) != nil {
@@ -102,7 +113,7 @@ func v4Runner(t *testing.T, file string, onCmd func(cmd map[string]any, tr *runt
 	host := runtimetest.NewFakeHost(t)
 	host.SetBinary("pi", "/usr/local/bin/pi")
 	host.OnSpawn = func(context.Context, string, runtime.LaunchSpec) (runtime.SpawnResult, error) {
-		return runtime.SpawnResult{Transport: tr, HolderID: "holder-1"}, nil
+		return runtime.SpawnResult{Transport: spawned, HolderID: "holder-1"}, nil
 	}
 	r, err := New().Open(context.Background(), host, openReq(t))
 	if err != nil {

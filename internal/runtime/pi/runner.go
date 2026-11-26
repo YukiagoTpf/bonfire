@@ -190,8 +190,9 @@ type adapterState struct {
 	// ClearMeta holds, per settle clear, the leftovers it was written for and
 	// whether the user cancelled them meanwhile.
 	ClearMeta map[string]clearMeta `json:"clear_meta,omitempty"`
-	// UserCancelledIDs are the steers the user's Interrupt cancelled whose clear
-	// has not settled them yet; if Pi exits first they end cancelled.
+	// UserCancelledIDs are the client ids of the steers the user's Interrupt
+	// cancelled and that are not settled yet: a clear or Pi's exit ends them
+	// cancelled. (070e0a7 wrote item ids here; Attach converts them.)
 	UserCancelledIDs []string     `json:"user_cancelled_ids,omitempty"`
 	Limbo            []queuedItem `json:"limbo,omitempty"`
 	// Cursor is the entry the next turn's anchor lookup starts after; CursorOK is
@@ -301,7 +302,9 @@ type Runner struct {
 	// settleClears are the clearCmds a settled turn wrote (see adapterState).
 	settleClears []string
 	clearMeta    map[string]clearMeta
-	// userCancelled lists steers the user's Interrupt cancelled (see adapterState).
+	// userCancelled lists the client ids of steers the user's Interrupt cancelled
+	// (see adapterState). A client id is stable: an item's own id changes when
+	// Pi's answer binds it to its command.
 	userCancelled []string
 	limbo         []queuedItem // items that left the queue while a clear was unanswered
 	// runEnded is set by the run's last agent_end (no retry follows): Pi can no
@@ -409,7 +412,6 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		// A checkpoint from before clear_meta (or with none): Interrupt writes to it.
 		r.clearMeta = map[string]clearMeta{}
 	}
-	r.userCancelled = st.UserCancelledIDs
 	for _, id := range r.settleClears {
 		if slices.Contains(r.clearCmds, id) {
 			go r.expireClear(id)
@@ -425,6 +427,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 	r.asstSeq = st.AsstSeq
 	r.itemPrefix = st.ItemPrefix
 	r.forkFileLate = st.ForkFileLate
+	r.rebuildUserCancelled(st) // after queue, limbo, pending, clearMeta and settling
 	for _, id := range st.OpenTools {
 		r.openTools[id] = true
 	}
@@ -1035,18 +1038,23 @@ func (r *Runner) call(ctx context.Context, typ string, args map[string]any, time
 	r.mu.Unlock()
 
 	payload, err := command(id, typ, args)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		err = ctx.Err()
 	}
-	r.writeMu.Lock()
-	err = r.tr.Write(ctx, payload)
-	r.writeMu.Unlock()
+	written := false
+	if err == nil {
+		r.writeMu.Lock()
+		err = r.tr.Write(ctx, payload)
+		r.writeMu.Unlock()
+		written = true
+	}
 	if err != nil {
 		r.mu.Lock()
 		delete(r.pendingCalls, id)
 		// A write that never landed must not consume a command id: the next command
 		// reuses it, so a retry looks exactly like the first attempt on the wire.
-		if r.nextCmdID == num {
+		// One that may have reached Pi keeps it: Pi may answer that id.
+		if r.nextCmdID == num && !(written && writeMaybeDelivered(err)) {
 			r.nextCmdID--
 		}
 		r.mu.Unlock()

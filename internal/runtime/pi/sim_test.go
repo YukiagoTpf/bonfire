@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +88,12 @@ type simModel struct {
 	stats       map[string]int
 	maxDelayUS  int
 	seq2        int
+
+	// review 12: the user's clears (written by Interrupt) and the steers they
+	// dropped that were written before that Interrupt began.
+	isUserClear func(id string) (int, bool)
+	steerWrite  func(text string) (int, bool)
+	userDropped map[string]bool
 }
 
 func (m *simModel) out(line string) { m.tr.PushStdoutLine(line) }
@@ -448,9 +455,27 @@ func (m *simModel) handle(cmd map[string]any) {
 			m.seq2++
 			m.extFollowUp(fmt.Sprintf("f-r8-%d", m.seq2), true)
 		}
+		if m.isUserClear != nil {
+			if start, ok := m.isUserClear(id); ok {
+				for _, text := range m.dispSteer {
+					if w, ok := m.steerWrite(text); ok && w < start {
+						m.userDropped[text] = true
+						r12Drops.Add(1)
+					}
+				}
+			}
+		}
 		b, _ := json.Marshal(map[string]any{"steering": append([]string{}, m.dispSteer...), "followUp": append([]string{}, m.dispFollow...)})
 		m.dispSteer, m.dispFollow, m.agentSteer, m.agentFollow = nil, nil, nil, nil
 		m.queueUpdate()
+		if os.Getenv("SIM_R12_HANG") != "" && m.isUserClear != nil && m.rng.Intn(2) == 0 {
+			if _, user := m.isUserClear(id); user {
+				// review 12: Pi read the user's clear and hangs before answering it;
+				// the process is killed later.
+				m.stats["r12 user clear unanswered"]++
+				return
+			}
+		}
 		m.out(resp(cmdClearQueue, id, string(b)))
 	case cmdAbort:
 		if m.streaming {
@@ -540,6 +565,12 @@ type simRun struct {
 	// cancels are the user's Interrupts (review 11): the steers accepted and
 	// unsettled when each was called, and the runner's event seq once it returned.
 	cancels []simCancel
+
+	// review 12
+	writeCount func() int
+	live       atomic.Value // *Runner, read without curMu by the model
+	intrStart  int
+	intrSeq    uint64
 }
 
 type simCancel struct {
@@ -573,6 +604,16 @@ func (s *simRun) interrupt() {
 	eligible := s.unsettledSteers()
 	swaps := s.swapsNow()
 	r := s.cur()
+	if s.writeCount != nil {
+		s.sendMu.Lock()
+		if s.intrStart == 0 {
+			s.intrStart = s.writeCount() + 1
+			var st0 adapterState
+			_ = json.Unmarshal(r.State().AdapterState, &st0)
+			s.intrSeq = st0.EventSeq
+		}
+		s.sendMu.Unlock()
+	}
 	if _, err := r.Interrupt(context.Background()); err != nil || swaps != s.swapsNow() {
 		return
 	}
@@ -595,6 +636,43 @@ func (s *simRun) cancelCheck(evs []runtime.Event) []string {
 			q, ok := ev.(runtime.QueueEvent)
 			if ok && q.State == runtime.QueueDiscarded && q.Seq > c.seq && slices.Contains(c.cids, q.ClientMsgID) {
 				probs = append(probs, fmt.Sprintf("steer %s was queued when the user interrupted, then handed back", q.ClientMsgID))
+			}
+		}
+	}
+	return append(probs, s.userDropCheck(evs)...)
+}
+
+// userDropCheck (review 12): a steer written before the first Interrupt began
+// and dropped by that user's clear in Pi is not handed back after it.
+var r12Drops atomic.Int64
+
+func (s *simRun) userDropCheck(evs []runtime.Event) []string {
+	s.m.mu.Lock()
+	dropped := map[string]bool{}
+	for k := range s.m.userDropped {
+		dropped[k] = true
+	}
+	s.m.mu.Unlock()
+	s.sendMu.Lock()
+	since := s.intrSeq
+	texts := map[string][]string{}
+	for cid, sd := range s.sends {
+		text := sd.text
+		if strings.HasPrefix(text, "/tpl ") {
+			text = "EXPANDED " + strings.TrimPrefix(text, "/tpl ")
+		}
+		texts[text] = append(texts[text], cid)
+	}
+	s.sendMu.Unlock()
+	var probs []string
+	for _, ev := range evs {
+		q, ok := ev.(runtime.QueueEvent)
+		if !ok || q.State != runtime.QueueDiscarded || q.Seq <= since {
+			continue
+		}
+		for text := range dropped {
+			if cids := texts[text]; len(cids) == 1 && cids[0] == q.ClientMsgID {
+				probs = append(probs, fmt.Sprintf("R12 steer %s was dropped by the user's clear in Pi, then handed back", q.ClientMsgID))
 			}
 		}
 	}
@@ -649,6 +727,7 @@ func (s *simRun) restart() {
 		return
 	}
 	s.r, s.tr, s.done = r2, tr2, s.collect(r2)
+	s.live.Store(r2.(*Runner))
 	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
 		setAnchorWait(r2, time.Duration(d)*time.Millisecond) // review 10: lookups time out, clears answer late
 	}
@@ -714,12 +793,39 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	}
 	cmds := make(chan map[string]any, 64)
 	m.tr = runtimetest.NewReplayTransport()
+	var wmu sync.Mutex
+	writes := 0
+	steerAt := map[string]int{}
+	m.userDropped = map[string]bool{}
 	m.tr.SetOnWrite(func(b []byte, _ *runtimetest.ReplayTransport) {
 		var cmd map[string]any
 		if json.Unmarshal(b, &cmd) == nil {
+			wmu.Lock()
+			writes++
+			if cmd["type"] == cmdPrompt && cmd["streamingBehavior"] == "steer" {
+				text, _ := cmd["message"].(string)
+				if m.expand && strings.HasPrefix(text, "/tpl ") {
+					text = "EXPANDED " + strings.TrimPrefix(text, "/tpl ")
+				}
+				if _, dup := steerAt[text]; !dup {
+					steerAt[text] = writes
+				}
+			}
+			wmu.Unlock()
 			cmds <- cmd
 		}
 	})
+	m.steerWrite = func(text string) (int, bool) {
+		wmu.Lock()
+		defer wmu.Unlock()
+		w, ok := steerAt[text]
+		return w, ok
+	}
+	writeCount := func() int {
+		wmu.Lock()
+		defer wmu.Unlock()
+		return writes
+	}
 	go func() {
 		for cmd := range cmds {
 			m.handle(cmd)
@@ -739,6 +845,20 @@ func newSimRun(t *testing.T, seed int64) *simRun {
 	s.done = s.collect(r)
 	if d := simEnvInt("SIM_R10_WAIT_MS", 0); d > 0 {
 		setAnchorWait(r, time.Duration(d)*time.Millisecond)
+	}
+	s.writeCount = writeCount
+	s.live.Store(r.(*Runner))
+	m.isUserClear = func(id string) (int, bool) {
+		pr := s.live.Load().(*Runner)
+		pr.mu.Lock()
+		user := slices.Contains(pr.clearCmds, id) && !slices.Contains(pr.settleClears, id)
+		pr.mu.Unlock()
+		if !user {
+			return 0, false
+		}
+		s.sendMu.Lock()
+		defer s.sendMu.Unlock()
+		return s.intrStart, s.intrStart > 0
 	}
 	return s
 }

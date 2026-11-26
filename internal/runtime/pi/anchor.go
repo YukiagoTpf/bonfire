@@ -186,7 +186,11 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 		r.mu.Unlock()
 		return
 	}
-	var gone []queuedItem
+	type handBack struct {
+		item  queuedItem
+		state runtime.QueueState
+	}
+	var gone []handBack
 	r.mu.Lock()
 	for j := len(s.Leftover) - 1; j >= 0; j-- {
 		left := s.Leftover[j]
@@ -200,13 +204,17 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 		}
 		cleared[item.TextHash]--
 		r.queue[i].Handed = true
-		gone = append(gone, item)
+		st := state
+		if r.userCancelledLocked(item) {
+			st = runtime.QueueCancelled
+		}
+		gone = append(gone, handBack{item, st})
 	}
 	track(answered, false)
 	r.mu.Unlock()
 	slices.Reverse(gone) // in queue order
-	for _, item := range gone {
-		r.emitQueueEventIn(s.Turn.ID, item, state)
+	for _, g := range gone {
+		r.emitQueueEventIn(s.Turn.ID, g.item, g.state)
 	}
 }
 
@@ -293,12 +301,14 @@ func (r *Runner) expireClear(id string) {
 			}
 			return false
 		})
-		r.pruneUserCancelledLocked()
 		r.mu.Unlock()
 		r.logf("settle clear never answered", "cmd", id, "dropped", len(dropped))
 		for _, item := range dropped {
-			r.cancelItem(item, state)
+			r.cancelItem(item, state) // a steer the user cancelled ends cancelled
 		}
+		r.mu.Lock()
+		r.pruneUserCancelledLocked() // after cancelItem has looked the items up
+		r.mu.Unlock()
 		r.emitCheckpoint()
 		r.frameMu.Unlock()
 		return
@@ -333,7 +343,7 @@ func (r *Runner) discardUnresolvedSteers() {
 		for _, item := range list {
 			if item.When == runtime.WhenSteer && item.Bound && item.ClientMsgID != "" && !item.Handed {
 				state := runtime.QueueDiscarded
-				if slices.Contains(r.userCancelled, item.ID) {
+				if r.userCancelledLocked(item) {
 					state = runtime.QueueCancelled
 				}
 				gone = append(gone, outcome{item, state})
@@ -348,13 +358,91 @@ func (r *Runner) discardUnresolvedSteers() {
 	}
 }
 
-// pruneUserCancelledLocked keeps userCancelled to steers still unsettled (in the
-// queue or parked). The caller holds r.mu.
+// pruneUserCancelledLocked keeps userCancelled to steers still unsettled: queued,
+// parked, or written and not answered yet. The caller holds r.mu.
 func (r *Runner) pruneUserCancelledLocked() {
-	r.userCancelled = slices.DeleteFunc(r.userCancelled, func(id string) bool {
-		in := func(q queuedItem) bool { return q.ID == id }
-		return !slices.ContainsFunc(r.queue, in) && !slices.ContainsFunc(r.limbo, in)
+	r.userCancelled = slices.DeleteFunc(r.userCancelled, func(cid string) bool {
+		in := func(q queuedItem) bool { return q.ClientMsgID == cid }
+		waiting := slices.ContainsFunc(r.pending, func(p pendingPrompt) bool { return p.ClientMsgID == cid })
+		return !slices.ContainsFunc(r.queue, in) && !slices.ContainsFunc(r.limbo, in) && !waiting
 	})
+}
+
+// userCancelledLocked reports whether the user's Interrupt cancelled this steer.
+// The caller holds r.mu.
+func (r *Runner) userCancelledLocked(item queuedItem) bool {
+	return item.ClientMsgID != "" && slices.Contains(r.userCancelled, item.ClientMsgID)
+}
+
+// noteUserCancelLocked records what the user's Interrupt cancels: every steer of
+// theirs queued, parked behind a clear, or written and not answered yet, at
+// this moment (one sent later is not). It reports whether anything was added.
+// The caller holds r.mu.
+func (r *Runner) noteUserCancelLocked() bool {
+	added := false
+	add := func(cid string) {
+		if cid != "" && !slices.Contains(r.userCancelled, cid) {
+			r.userCancelled = append(r.userCancelled, cid)
+			added = true
+		}
+	}
+	for _, list := range [][]queuedItem{r.queue, r.limbo} {
+		for _, item := range list {
+			if item.When == runtime.WhenSteer && item.Bound && !item.Handed {
+				add(item.ClientMsgID)
+			}
+		}
+	}
+	for _, p := range r.pending {
+		// A bound command's item is in the queue or parked (above).
+		if p.When == runtime.WhenSteer && p.State == cmdWaiting {
+			add(p.ClientMsgID)
+		}
+	}
+	return added
+}
+
+// rebuildUserCancelled completes userCancelled from what older checkpoints
+// recorded: item ids (070e0a7), a settle clear marked cancelled (its items) and
+// a settling turn the user interrupted (its leftovers), both afcc84e. Called on
+// Attach.
+func (r *Runner) rebuildUserCancelled(st adapterState) {
+	byID := func(id string) string {
+		for _, list := range [][]queuedItem{r.queue, r.limbo} {
+			for _, item := range list {
+				if item.ID == id {
+					return item.ClientMsgID
+				}
+			}
+		}
+		return ""
+	}
+	r.userCancelled = nil
+	add := func(cid string) {
+		if cid != "" && !slices.Contains(r.userCancelled, cid) {
+			r.userCancelled = append(r.userCancelled, cid)
+		}
+	}
+	for _, id := range st.UserCancelledIDs {
+		if cid := byID(id); cid != "" {
+			add(cid) // an item id, as 070e0a7 wrote
+		} else {
+			add(id)
+		}
+	}
+	for _, meta := range r.clearMeta {
+		if meta.Cancelled {
+			for _, id := range meta.Items {
+				add(byID(id))
+			}
+		}
+	}
+	if s := r.settling; s != nil && s.UserCancelled {
+		for _, left := range s.Leftover {
+			add(left.ClientMsgID)
+		}
+	}
+	r.pruneUserCancelledLocked()
 }
 
 // lookupAnchorLocked writes the get_entries command for the settling turn. The
@@ -569,6 +657,21 @@ func writeRefused(err error) bool {
 	var refused *holderclient.WriteError
 	return errors.As(err, &refused) &&
 		(refused.Kind == protocol.ErrorInputQueueOverflow || refused.Kind == protocol.ErrorStdinClosed)
+}
+
+// writeMaybeDelivered reports whether a failed Write may have reached the agent
+// all the same: the holder had the input when the caller's ctx ended, or its
+// answer was lost behind output (holderclient.ErrAnswerBehindOutput). A command
+// written so keeps its registration, since Pi may answer it. Every other failure
+// is treated as not delivered: the runner must not stay busy on a write that
+// failed (runtime.Runner.Send), and only these two are known to have left the
+// holder client.
+func writeMaybeDelivered(err error) bool {
+	if err == nil || writeRefused(err) {
+		return false
+	}
+	return errors.Is(err, holderclient.ErrAnswerBehindOutput) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // heldRunStarted reports whether a held line starts a run.

@@ -495,6 +495,11 @@ func (NoticeEvent) runtimeEvent() {}
 // HistoryRewrittenEvent signals either a branch abandon or a full transcript reload
 // (e.g. in-place Codex revert, or external continuation catch-up on an adapter whose
 // HistoryBatch sets UnstableAnchors = true).
+//
+// FullRewrite carries no replay: RuntimeEnv drops the session's items and turns and
+// reloads them from Adapter.ReadHistory(historyID, "") across all pages (NewHistory,
+// when set, is the historyID to read). Adapters MUST NOT re-emit the rewritten history
+// on the live stream; live events after it are new turns only.
 type HistoryRewrittenEvent struct {
 	EventMeta
 	FullRewrite bool // true -> ItemsReport.Rewritten = true (revert or unanchored reload); false -> branch cut marker

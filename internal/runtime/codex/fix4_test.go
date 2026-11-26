@@ -562,3 +562,38 @@ func TestFix4NoIdleWhileTurnRuns(t *testing.T) {
 		}
 	}
 }
+
+// Rewind reports a full rewrite and nothing else: RuntimeEnv reloads the
+// thread with ReadHistory. No turn list is read, no history is re-emitted.
+func TestFix4RewindHasNoLiveReplay(t *testing.T) {
+	ctx := context.Background()
+	_, r, tr, _ := openScript(t, ctx, nil)
+	tr.SetOnWrite(func(p []byte, x *runtimetest.ReplayTransport) {
+		if methodOf(p) == "thread/revert" {
+			x.PushStdoutLine(`{"id":` + itoa(rpcIDOf(p)) + `,"result":{}}`)
+		}
+	})
+	collectFor(t, r, 30*time.Millisecond)
+	tr.ResetWrites()
+	res, err := r.Rewind(ctx, runtime.RewindReq{Target: runtime.TurnRef{Anchor: "turn-b"}})
+	if err != nil || !res.Rewritten {
+		t.Fatalf("rewind = %+v, %v", res, err)
+	}
+	var full bool
+	for _, ev := range collectFor(t, r, 80*time.Millisecond) {
+		switch e := ev.(type) {
+		case runtime.HistoryRewrittenEvent:
+			full = e.FullRewrite
+		case runtime.MessageEvent, runtime.TurnStartedEvent, runtime.ToolStartedEvent:
+			t.Fatalf("history re-emitted on the live stream: %+v", e)
+		}
+	}
+	if !full {
+		t.Fatal("no FullRewrite")
+	}
+	for _, l := range tr.WriteLines() {
+		if m := methodOf([]byte(l)); m != "thread/revert" {
+			t.Fatalf("rewind wrote %s", l)
+		}
+	}
+}

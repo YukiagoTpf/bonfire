@@ -1165,10 +1165,8 @@ func (r *runner) Rewind(ctx context.Context, req runtime.RewindReq) (*runtime.Re
 		}
 		return nil, err
 	}
+	// No replay here: RuntimeEnv reloads the rewritten thread with ReadHistory.
 	r.emit(runtime.HistoryRewrittenEvent{EventMeta: r.meta(""), FullRewrite: true})
-	if err := r.replayTurns(ctx); err != nil {
-		return nil, err
-	}
 	return &runtime.RewindResult{Rewritten: true}, nil
 }
 
@@ -1181,45 +1179,6 @@ func (r *runner) resolveTurn(at runtime.TurnRef) string {
 		return at.Anchor
 	}
 	return at.TurnID
-}
-
-func (r *runner) replayTurns(ctx context.Context) error {
-	var cursor string
-	for page := 0; page < maxListPages; page++ {
-		params := map[string]any{
-			"threadId":      r.Ref().NativeID,
-			"itemsView":     "full",
-			"sortDirection": "asc",
-			"limit":         50,
-		}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		raw, err := r.call(ctx, "thread/turns/list", params)
-		if err != nil {
-			return err
-		}
-		var body struct {
-			Data []struct {
-				ID    string            `json:"id"`
-				Items []json.RawMessage `json:"items"`
-			} `json:"data"`
-			NextCursor *string `json:"nextCursor"`
-		}
-		if err := json.Unmarshal(raw, &body); err != nil {
-			return err
-		}
-		for _, turn := range body.Data {
-			for _, ev := range historyEvents(turn.ID, turn.Items, r.host.Now()) {
-				r.emit(ev)
-			}
-		}
-		if body.NextCursor == nil || *body.NextCursor == "" {
-			return nil
-		}
-		cursor = *body.NextCursor
-	}
-	return nil
 }
 
 // applyCollabLocked stores an explicit plan or default mode. Empty is rejected

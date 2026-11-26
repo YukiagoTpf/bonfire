@@ -120,7 +120,6 @@ func TestR4StartRefusedDuringCompactionIsBusy(t *testing.T) {
 // The replayed turns carry no NativeAnchor, so RuntimeEnv's TurnID->anchor
 // table cannot learn the rewritten history from the stream.
 func TestR4RewindReplayHasNoTurnBounds(t *testing.T) {
-	t.Skip("fix4 low 3 waits for a decision: RuntimeEnv relies on the live replay after FullRewrite")
 	ctx := context.Background()
 	_, r, tr, _ := openScript(t, ctx, nil)
 	tr.SetOnWrite(func(p []byte, x *runtimetest.ReplayTransport) {

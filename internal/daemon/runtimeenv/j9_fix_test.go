@@ -82,10 +82,15 @@ func TestJ9FixLegacySteerIDsLoaded(t *testing.T) {
 
 // A head left "sending" whose turns were reloaded since (fewer than at the
 // mark): its words decide. Found, it is taken; not found, it may still
-// have reached the agent, so the user is asked instead of it going again.
+// have reached the agent, so the user is asked instead of it going again,
+// with the holder still there or gone.
 func TestJ9FixHeadAfterAReloadIsNotResentBlindly(t *testing.T) {
-	for _, found := range []bool{true, false} {
-		t.Run(map[bool]string{true: "found", false: "unsure"}[found], func(t *testing.T) {
+	for _, c := range []struct {
+		name        string
+		found, gone bool
+	}{{"found", true, false}, {"unsure", false, false}, {"unsure_holder_gone", false, true}} {
+		found := c.found
+		t.Run(c.name, func(t *testing.T) {
 			defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
 			r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
 				ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
@@ -104,6 +109,11 @@ func TestJ9FixHeadAfterAReloadIsNotResentBlindly(t *testing.T) {
 			r.ad.sendFn = nil
 			r.ad.mu.Unlock()
 			r.setHeadSending(9) // more turns than there are now
+			if c.gone {
+				r.holders.mu.Lock()
+				r.holders.connectErr = runtime.ErrNotFound
+				r.holders.mu.Unlock()
+			}
 			r.startEnv()
 			time.Sleep(600 * time.Millisecond)
 			if n := len(r.sendsOf("qa")); n != 0 {
@@ -163,7 +173,7 @@ func TestJ9FixInFlightHandBackForgetsTheID(t *testing.T) {
 
 // A turn the reload already read, started at the computer after the rewind:
 // its live start still makes the session work, and its live end is not
-// shown a second time.
+// shown a second time (its usage still counts).
 func TestJ9FixReloadedTurnStillMovesTheSession(t *testing.T) {
 	r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
 		ad.caps.RewindConversation = true
@@ -196,7 +206,15 @@ func TestJ9FixReloadedTurnStillMovesTheSession(t *testing.T) {
 	})
 	pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t5", NativeAnchor: "t5", Prompt: "q5"})
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
-	pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t5", Status: "completed"})
+	pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t5", Status: "completed", CtxTokens: 777, CtxWindow: 200000})
+	r.up.waitFor(t, "t5's usage", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			if m := ev.GetItemsReport().GetMeta(); m != nil && m.GetContextTokens() == 777 {
+				return true
+			}
+		}
+		return false
+	})
 	r.waitUntil("t5 over", func() bool {
 		_, st, _ := hubView(r.up.snapshot(), sid)
 		return st != pb.HostStatus_HOST_STATUS_WORKING

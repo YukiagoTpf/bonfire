@@ -536,6 +536,69 @@ type simRun struct {
 	lost   map[string]bool // sends that failed while the runner was being replaced
 	swaps  int
 	rewind bool
+
+	// cancels are the user's Interrupts (review 11): the steers accepted and
+	// unsettled when each was called, and the runner's event seq once it returned.
+	cancels []simCancel
+}
+
+type simCancel struct {
+	cids []string
+	seq  uint64
+}
+
+// unsettledSteers lists the accepted steers with no outcome yet.
+func (s *simRun) unsettledSteers() []string {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	s.evMu.Lock()
+	defer s.evMu.Unlock()
+	settled := map[string]bool{}
+	for _, ev := range s.evs {
+		if q, ok := ev.(runtime.QueueEvent); ok && q.State != runtime.QueueQueued {
+			settled[q.ClientMsgID] = true
+		}
+	}
+	var out []string
+	for cid, sd := range s.sends {
+		if sd.err == nil && sd.when == runtime.WhenSteer && sd.disp == runtime.DispositionSteered && !settled[cid] {
+			out = append(out, cid)
+		}
+	}
+	return out
+}
+
+// interrupt is the user's Interrupt, recorded for cancelCheck.
+func (s *simRun) interrupt() {
+	eligible := s.unsettledSteers()
+	swaps := s.swapsNow()
+	r := s.cur()
+	if _, err := r.Interrupt(context.Background()); err != nil || swaps != s.swapsNow() {
+		return
+	}
+	var st adapterState
+	_ = json.Unmarshal(r.State().AdapterState, &st)
+	s.sendMu.Lock()
+	s.cancels = append(s.cancels, simCancel{cids: eligible, seq: st.EventSeq})
+	s.sendMu.Unlock()
+}
+
+// cancelCheck: a steer queued when the user interrupted is cancelled with the
+// turn (or Pi had already taken it); it is never handed back afterwards.
+func (s *simRun) cancelCheck(evs []runtime.Event) []string {
+	s.sendMu.Lock()
+	cancels := append([]simCancel(nil), s.cancels...)
+	s.sendMu.Unlock()
+	var probs []string
+	for _, c := range cancels {
+		for _, ev := range evs {
+			q, ok := ev.(runtime.QueueEvent)
+			if ok && q.State == runtime.QueueDiscarded && q.Seq > c.seq && slices.Contains(c.cids, q.ClientMsgID) {
+				probs = append(probs, fmt.Sprintf("steer %s was queued when the user interrupted, then handed back", q.ClientMsgID))
+			}
+		}
+	}
+	return probs
 }
 
 func (s *simRun) cur() runtime.Runner {
@@ -695,7 +758,11 @@ func (s *simRun) drive(ops, phase int) {
 				cid := fmt.Sprintf("c%d-%d-%d", phase, d, i)
 				switch k := rng.Intn(11); {
 				case k < 4:
-					s.send(runtime.TurnInput{ClientMsgID: cid, Text: "p-" + cid})
+					in := runtime.TurnInput{ClientMsgID: cid, Text: "p-" + cid}
+					if os.Getenv("SIM_R11_SAME") != "" && rng.Intn(3) == 0 {
+						in.Text = "same words" // review 11: a prompt with a steer's words
+					}
+					s.send(in)
 				case k < 7:
 					in := runtime.TurnInput{ClientMsgID: cid, Text: "s-" + cid, When: runtime.WhenSteer}
 					if s.m.expand && rng.Intn(2) == 0 {
@@ -711,7 +778,7 @@ func (s *simRun) drive(ops, phase int) {
 					s.send(runtime.TurnInput{ClientMsgID: cid, Text: "t-" + cid, When: runtime.WhenSteer})
 				case k == 9:
 					if !noInt {
-						_, _ = s.cur().Interrupt(context.Background())
+						s.interrupt()
 					}
 				default:
 					s.m.mu.Lock()
@@ -993,6 +1060,7 @@ func (s *simRun) check() []string {
 	if os.Getenv("SIM_R10_WAIT_MS") == "" {
 		probs = append(probs, s.anchorCheck(evs)...)
 	}
+	probs = append(probs, s.cancelCheck(evs)...)
 	if ok, why := s.cur().CanIdleRelease(); !ok {
 		var st adapterState
 		_ = json.Unmarshal(s.cur().State().AdapterState, &st)

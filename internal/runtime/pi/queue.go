@@ -784,6 +784,7 @@ func (r *Runner) clearAnswered(resp responseMsg) {
 		}
 	}
 	r.limbo = nil
+	r.pruneUserCancelledLocked()
 	r.mu.Unlock()
 
 	// Takes happened before the clear (Pi only takes from a non-empty queue).
@@ -973,14 +974,35 @@ func (r *Runner) Interrupt(ctx context.Context) (*runtime.InterruptResult, error
 	// The user stopped the turn: steers its settle clear drops, now or when its
 	// answer comes, are cancelled with it, not handed back.
 	marked := false
+	cancel := func(id string) {
+		if !slices.Contains(r.userCancelled, id) {
+			r.userCancelled = append(r.userCancelled, id)
+			marked = true
+		}
+	}
+	if needClear {
+		// Only what is queued at this moment is the user's cancel: a steer that
+		// arrives later is not.
+		for _, item := range r.queue {
+			if item.When == runtime.WhenSteer && !item.Handed {
+				cancel(item.ID)
+			}
+		}
+	}
 	if s := r.settling; s != nil && len(s.Leftover) > 0 && !s.UserCancelled {
 		s.UserCancelled, marked = true, true
+		for _, left := range s.Leftover {
+			cancel(left.ID)
+		}
 	}
 	for _, id := range r.settleClears {
 		if meta := r.clearMeta[id]; !meta.Cancelled {
 			meta.Cancelled = true
 			r.clearMeta[id] = meta
 			marked = true
+			for _, item := range meta.Items {
+				cancel(item)
+			}
 		}
 	}
 	r.mu.Unlock()

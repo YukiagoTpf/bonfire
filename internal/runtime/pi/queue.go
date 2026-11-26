@@ -249,9 +249,11 @@ func (r *Runner) writeTracked(ctx context.Context, typ string, args map[string]a
 	if err != nil && written && writeMaybeDelivered(err) {
 		r.mu.Lock()
 		delete(r.pendingCalls, id)
+		r.keptCmds = append(r.keptCmds, id)
 		r.mu.Unlock()
 		r.emitCheckpoint()
 		r.frameMu.Unlock()
+		go r.expireKept(id)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return responseMsg{}, err
 		}

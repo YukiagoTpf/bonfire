@@ -263,17 +263,7 @@ func (r *Runner) expireClear(id string) {
 			r.frameMu.Unlock()
 			return
 		}
-		pending := false
-		for _, line := range r.held {
-			var head struct {
-				Type string `json:"type"`
-				ID   string `json:"id"`
-			}
-			if json.Unmarshal(line, &head) == nil && head.Type == "response" && head.ID == id {
-				pending = true
-			}
-		}
-		if pending {
+		if r.answerHeldLocked(id) {
 			r.mu.Unlock()
 			r.frameMu.Unlock()
 			since = time.Now()
@@ -313,6 +303,87 @@ func (r *Runner) expireClear(id string) {
 		r.frameMu.Unlock()
 		return
 	}
+}
+
+// expireKept drops a kept command's registration (writeTracked) when Pi has not
+// answered it within keptWait: the write never reached Pi after all (the holder
+// refused it once ctx had ended), and the runner must not stay busy on it. The
+// wait restarts while its answer is held back (settling); it ends when Pi exits,
+// whose own path settles what is left.
+//   - A prompt still waiting for its answer is forgotten; its Send already
+//     returned the write's error, so nothing is handed back.
+//   - A clear (the user's Interrupt) is forgotten. Steers parked behind it with
+//     no other clear pending left Pi's queue without being taken (a take settles
+//     with the user message), so the clear did reach Pi: the ones the user's
+//     Interrupt cancelled end cancelled (cancelItem), any other goes back.
+func (r *Runner) expireKept(id string) {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	since := time.Now()
+	for {
+		select {
+		case <-r.readDone:
+			return
+		case <-ticker.C:
+		}
+		r.mu.Lock()
+		wait := r.keptWait
+		r.mu.Unlock()
+		if time.Since(since) < wait {
+			continue
+		}
+		r.frameMu.Lock()
+		r.mu.Lock()
+		if !slices.Contains(r.keptCmds, id) || r.closed {
+			r.mu.Unlock()
+			r.frameMu.Unlock()
+			return
+		}
+		if r.answerHeldLocked(id) {
+			r.mu.Unlock()
+			r.frameMu.Unlock()
+			since = time.Now()
+			continue
+		}
+		r.keptCmds = slices.DeleteFunc(r.keptCmds, func(c string) bool { return c == id })
+		if i := r.pendingIndexLocked(id); i >= 0 && r.pending[i].State == cmdWaiting {
+			r.removePendingLocked(i)
+		}
+		var dropped []queuedItem
+		if slices.Contains(r.clearCmds, id) {
+			r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })
+			if len(r.clearCmds) == 0 {
+				dropped, r.limbo = r.limbo, nil
+			}
+		}
+		r.mu.Unlock()
+		r.logf("kept command never answered", "cmd", id, "dropped", len(dropped))
+		for _, item := range dropped {
+			r.cancelItem(item, runtime.QueueDiscarded)
+		}
+		r.mu.Lock()
+		r.pruneUserCancelledLocked()
+		r.mu.Unlock()
+		r.emitCheckpoint()
+		r.frameMu.Unlock()
+		return
+	}
+}
+
+// answerHeldLocked reports whether Pi's answer to command id is among the held
+// lines (it is applied once the settling turn is released). The caller holds
+// r.mu.
+func (r *Runner) answerHeldLocked(id string) bool {
+	for _, line := range r.held {
+		var head struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		}
+		if json.Unmarshal(line, &head) == nil && head.Type == "response" && head.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // waitingClear reports a pending clear that is not a settle clear (the user's

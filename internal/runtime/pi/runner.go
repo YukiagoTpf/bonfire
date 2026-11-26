@@ -187,6 +187,10 @@ type adapterState struct {
 	// SettleClears are the ClearCmds written for a settled turn's leftover steers
 	// rather than by the user (Interrupt): what they drop was not cancelled.
 	SettleClears []string `json:"settle_clears,omitempty"`
+	// KeptCmds are commands whose write failed but may have reached Pi
+	// (writeMaybeDelivered): their registration waits a bounded time for Pi's
+	// answer (expireKept).
+	KeptCmds []string `json:"kept_cmds,omitempty"`
 	// ClearMeta holds, per settle clear, the leftovers it was written for and
 	// whether the user cancelled them meanwhile.
 	ClearMeta map[string]clearMeta `json:"clear_meta,omitempty"`
@@ -301,6 +305,8 @@ type Runner struct {
 	clearCmds  []string     // clear_queue commands Pi has not answered
 	// settleClears are the clearCmds a settled turn wrote (see adapterState).
 	settleClears []string
+	keptCmds     []string      // see adapterState.KeptCmds
+	keptWait     time.Duration // how long a kept command waits for its answer
 	clearMeta    map[string]clearMeta
 	// userCancelled lists the client ids of steers the user's Interrupt cancelled
 	// (see adapterState). A client id is stable: an item's own id changes when
@@ -358,6 +364,7 @@ func newRunner(a *Adapter, host runtime.Host, tr runtime.Transport, holderID str
 		cmdPrefix:    "bonfire-",
 		itemPrefix:   itemPrefixFor(holderID, req.ResumeNativeID),
 		anchorWait:   anchorTimeout,
+		keptWait:     callTimeout,
 	}
 	if req.ResumeNativeID != "" {
 		r.ref = runtime.SessionRef{Agent: runtime.KindPi, NativeID: req.ResumeNativeID}
@@ -385,6 +392,7 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		skipThrough:  state.LastSeq,
 		cmdPrefix:    "bonfire-" + attachNonce() + "-",
 		anchorWait:   anchorTimeout,
+		keptWait:     callTimeout,
 	}
 	if len(state.AdapterState) == 0 {
 		return nil, fmt.Errorf("pi: attach without adapter state: %w", runtime.ErrSessionClosed)
@@ -416,6 +424,10 @@ func restoreRunner(a *Adapter, host runtime.Host, tr runtime.Transport, state ru
 		if slices.Contains(r.clearCmds, id) {
 			go r.expireClear(id)
 		}
+	}
+	r.keptCmds = st.KeptCmds
+	for _, id := range r.keptCmds {
+		go r.expireKept(id)
 	}
 	r.limbo = st.Limbo
 	r.cursor, r.cursorOK, r.noEntries = st.Cursor, st.CursorOK, st.NoEntries
@@ -619,6 +631,7 @@ func (r *Runner) stateLocked(record bool) runtime.RunnerState {
 		SteerTaken:       clipItems(r.steerTaken),
 		ClearCmds:        append([]string(nil), r.clearCmds...),
 		SettleClears:     append([]string(nil), r.settleClears...),
+		KeptCmds:         append([]string(nil), r.keptCmds...),
 		ClearMeta:        maps.Clone(r.clearMeta),
 		UserCancelledIDs: append([]string(nil), r.userCancelled...),
 		Limbo:            clipItems(r.limbo),
@@ -938,6 +951,7 @@ func (r *Runner) deliverResponse(line []byte) bool {
 	}
 	applied := r.applyResponse(resp)
 	r.mu.Lock()
+	r.keptCmds = slices.DeleteFunc(r.keptCmds, func(id string) bool { return id == resp.ID })
 	ch, ok := r.pendingCalls[resp.ID]
 	if ok {
 		delete(r.pendingCalls, resp.ID)

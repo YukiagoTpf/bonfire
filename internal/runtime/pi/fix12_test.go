@@ -356,3 +356,238 @@ func TestExpiredSettleClearDropsUserCancelledSteer(t *testing.T) {
 		t.Fatalf("userCancelled %v after the steer settled", rr.userCancelled)
 	}
 }
+
+func setKeptWait(r runtime.Runner, d time.Duration) {
+	pr := r.(*Runner)
+	pr.mu.Lock()
+	pr.keptWait = d
+	pr.mu.Unlock()
+}
+
+func keptCmds(r runtime.Runner) []string {
+	pr := r.(*Runner)
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	return append([]string(nil), pr.keptCmds...)
+}
+
+// A kept prompt Pi never answers (the holder refused it after ctx ended) is
+// dropped after a bounded wait: the runner is idle again and takes the next
+// prompt. (lead's condition on low 6)
+func TestKeptPromptExpires(t *testing.T) {
+	file := newSessionFile(t)
+	swallow := true
+	var mu sync.Mutex
+	var lt *lateErrTransport
+	r, _ := v4RunnerOn(t, file, func(cmd map[string]any, _ *runtimetest.ReplayTransport) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return cmd["type"] == cmdPrompt && swallow
+	}, func(tr *runtimetest.ReplayTransport) runtime.Transport {
+		lt = &lateErrTransport{ReplayTransport: tr}
+		return lt
+	})
+	setKeptWait(r, 200*time.Millisecond)
+	lt.failAfterNextWrite(context.DeadlineExceeded)
+	if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "p1", ClientMsgID: "c-lost"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Send err = %v", err)
+	}
+	if ok, _ := r.CanIdleRelease(); ok {
+		t.Fatal("kept prompt: runner idle at once, want it busy until the wait ends")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if ok, _ := r.CanIdleRelease(); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("runner still busy on a kept prompt Pi never answered")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if k := keptCmds(r); len(k) != 0 {
+		t.Fatalf("kept commands %v after expiry", k)
+	}
+	waitForState(t, r, func(st adapterState) bool { return len(st.Pending) == 0 && len(st.KeptCmds) == 0 })
+	mu.Lock()
+	swallow = false
+	mu.Unlock()
+	if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "p2", ClientMsgID: "c-next"}); err != nil {
+		t.Fatal(err)
+	}
+	started := waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok }).(runtime.TurnStartedEvent)
+	if started.ClientMsgID != "c-next" {
+		t.Fatalf("turn started for %q, want c-next", started.ClientMsgID)
+	}
+}
+
+// A kept prompt answered in time is no longer kept.
+func TestKeptPromptAnsweredIsNotKept(t *testing.T) {
+	file := newSessionFile(t)
+	var lt *lateErrTransport
+	r, _ := v4RunnerOn(t, file, nil, func(tr *runtimetest.ReplayTransport) runtime.Transport {
+		lt = &lateErrTransport{ReplayTransport: tr}
+		return lt
+	})
+	lt.failAfterNextWrite(context.DeadlineExceeded)
+	_, _ = r.Send(context.Background(), runtime.TurnInput{Text: "p1", ClientMsgID: "c-late"})
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	if k := keptCmds(r); len(k) != 0 {
+		t.Fatalf("kept commands %v after Pi answered", k)
+	}
+}
+
+// The user's clear is kept (its write may have reached Pi) and never answered;
+// Pi's queue_update took the steer out of the queue. After the bounded wait the
+// clear is dropped and the parked steer ends cancelled.
+func TestKeptUserClearExpiresAndCancelsParked(t *testing.T) {
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	p.onClear = func(_ string, tr *runtimetest.ReplayTransport) {
+		tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":[]}`) // no answer
+	}
+	var lt *lateErrTransport
+	r, _ := v4RunnerOn(t, file, p.handle, func(tr *runtimetest.ReplayTransport) runtime.Transport {
+		lt = &lateErrTransport{ReplayTransport: tr}
+		return lt
+	})
+	setKeptWait(r, 200*time.Millisecond)
+	steerLeftOver(t, p, r, "and the tests")
+	lt.failAfterNextWrite(context.DeadlineExceeded)          // the Interrupt's clear
+	go func() { _, _ = r.Interrupt(context.Background()) }() // abort not answered
+	waitForState(t, r, func(st adapterState) bool { return len(st.KeptCmds) == 1 && len(st.Limbo) == 1 })
+	got, seq := gapOutcome(t, r.Events(), nil, 3*time.Second)
+	if len(got) != 1 || got[0] != string(runtime.QueueCancelled) {
+		t.Fatalf("parked steer outcomes %v, want cancelled (%s)", got, seq)
+	}
+	waitForState(t, r, func(st adapterState) bool {
+		return len(st.KeptCmds) == 0 && len(st.ClearCmds) == 0 && len(st.Limbo) == 0 && len(st.UserCancelledIDs) == 0
+	})
+}
+
+// A kept command in a checkpoint still expires after Attach.
+func TestKeptPromptExpiresAfterAttach(t *testing.T) {
+	file := newSessionFile(t)
+	var lt *lateErrTransport
+	r, tr := v4RunnerOn(t, file, func(cmd map[string]any, _ *runtimetest.ReplayTransport) bool {
+		return cmd["type"] == cmdPrompt
+	}, func(tr *runtimetest.ReplayTransport) runtime.Transport {
+		lt = &lateErrTransport{ReplayTransport: tr}
+		return lt
+	})
+	lt.failAfterNextWrite(context.DeadlineExceeded)
+	_, _ = r.Send(context.Background(), runtime.TurnInput{Text: "p1", ClientMsgID: "c-lost"})
+	waitForState(t, r, func(st adapterState) bool { return len(st.KeptCmds) == 1 })
+	r2, _ := r12Attach(t, tr, r.State())
+	if k := keptCmds(r2); len(k) != 1 {
+		t.Fatalf("kept commands after Attach %v, want the one", k)
+	}
+	setKeptWait(r2, 100*time.Millisecond)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if ok, _ := r2.CanIdleRelease(); ok && len(keptCmds(r2)) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("attached runner still busy on the kept prompt")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// keptRun is a runner with one kept command, id, set up by hand; expireKept is
+// started on it.
+func keptRun(t *testing.T, id string, setup func(rr *Runner)) (*Runner, runtime.Runner) {
+	t.Helper()
+	file := newSessionFile(t)
+	r, _ := v4Runner(t, file, nil)
+	drainEvents(r.Events(), 50*time.Millisecond)
+	rr := r.(*Runner)
+	rr.mu.Lock()
+	rr.keptWait = 100 * time.Millisecond
+	rr.keptCmds = []string{id}
+	setup(rr)
+	rr.mu.Unlock()
+	go rr.expireKept(id)
+	return rr, r
+}
+
+// On expiry of a kept user clear, of the steers parked behind it the one the
+// user cancelled ends cancelled and the one sent after the Interrupt goes back.
+// (mutation M59)
+func TestKeptClearExpiryDecidesPerItem(t *testing.T) {
+	_, r := keptRun(t, "bonfire-k1", func(rr *Runner) {
+		rr.clearCmds = []string{"bonfire-k1"}
+		rr.limbo = []queuedItem{
+			{ID: "m95", When: runtime.WhenSteer, Text: "a", ClientMsgID: "c-steer", Bound: true, Announced: true},
+			{ID: "m96", When: runtime.WhenSteer, Text: "b", ClientMsgID: "c-after", Bound: true, Announced: true},
+		}
+		rr.userCancelled = []string{"c-steer"}
+	})
+	evs := drainEvents(r.Events(), time.Second)
+	out, seq := r9Outcomes(evs)
+	if !slices.Equal(out["c-steer"], []string{string(runtime.QueueCancelled)}) || !slices.Equal(out["c-after"], []string{string(runtime.QueueDiscarded)}) {
+		t.Fatalf("outcomes %v, want c-steer cancelled and c-after handed back (%s)", out, seq)
+	}
+}
+
+// With another clear still pending, a kept clear's expiry leaves the parked
+// steers to it. (mutation M58)
+func TestKeptClearExpiryLeavesParkedToOtherClear(t *testing.T) {
+	rr, r := keptRun(t, "bonfire-k1", func(rr *Runner) {
+		rr.clearCmds = []string{"bonfire-k1", "bonfire-k2"}
+		rr.limbo = []queuedItem{{ID: "m97", When: runtime.WhenSteer, Text: "a", ClientMsgID: "c-steer", Bound: true, Announced: true}}
+	})
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.CheckpointEvent); return ok })
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if len(rr.limbo) != 1 || !slices.Equal(rr.clearCmds, []string{"bonfire-k2"}) {
+		t.Fatalf("limbo %v clears %v, want the steer still parked behind bonfire-k2", rr.limbo, rr.clearCmds)
+	}
+}
+
+// A kept prompt that Pi evidently read (a queue item was bound to it) is not
+// forgotten on expiry. (mutation M57)
+func TestKeptBoundPromptIsNotForgotten(t *testing.T) {
+	rr, r := keptRun(t, "bonfire-k1", func(rr *Runner) {
+		rr.pending = []pendingPrompt{{ID: "m98", CmdID: "bonfire-k1", ClientMsgID: "c-b", Text: "b", When: runtime.WhenSteer, State: cmdBound}}
+	})
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.CheckpointEvent); return ok })
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if len(rr.pending) != 1 || len(rr.keptCmds) != 0 {
+		t.Fatalf("pending %v kept %v, want the bound command kept in pending", rr.pending, rr.keptCmds)
+	}
+}
+
+// A kept prompt is checkpointed again once forgotten. (mutation M61)
+func TestKeptPromptExpiryIsCheckpointed(t *testing.T) {
+	_, r := keptRun(t, "bonfire-k1", func(rr *Runner) {
+		rr.pending = []pendingPrompt{{ID: "m99", CmdID: "bonfire-k1", ClientMsgID: "c-p", Text: "p", When: runtime.WhenNowIfIdle}}
+	})
+	waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		cp, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			return false
+		}
+		var st adapterState
+		_ = json.Unmarshal(cp.State.AdapterState, &st)
+		return len(st.Pending) == 0 && len(st.KeptCmds) == 0
+	})
+}
+
+// While the kept command's answer is held back (a settling turn), it is not
+// forgotten. (mutation M56)
+func TestKeptCommandWaitsForHeldAnswer(t *testing.T) {
+	rr, _ := keptRun(t, "bonfire-k1", func(rr *Runner) {
+		rr.pending = []pendingPrompt{{ID: "m100", CmdID: "bonfire-k1", ClientMsgID: "c-p", Text: "p", When: runtime.WhenSteer}}
+		rr.held = [][]byte{[]byte(resp(cmdPrompt, "bonfire-k1", `{"disposition":"queued"}`))}
+	})
+	time.Sleep(400 * time.Millisecond) // four times keptWait
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if len(rr.keptCmds) != 1 || len(rr.pending) != 1 {
+		t.Fatalf("kept %v pending %v, want them kept while the answer is held", rr.keptCmds, rr.pending)
+	}
+	rr.held = nil
+}

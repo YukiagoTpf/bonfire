@@ -535,10 +535,12 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - **排队（合同 v4）**：agent 忙时发的话进 `runtimeenv` 自己的队列，不交给 agent。
   - 每个会话一份 `<sessionKey>.queue`，每次改动原子写；每条记 `client_msg_id`、文字、附件、状态（`queued`/`sending`/`failed`）、加入时间。
   - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
-  - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent.Idle`（它自己排的活没跑就走了）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。
-  - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
-  - 中途补充 agent 没接住（`QueueDiscarded`、`QueueRefused`，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队头并说明；只认 runtimeenv 自己发出的插话（按 `client_msg_id`，没带的发之前补一个），agent 或扩展自己排的条目只记日志、不当成用户的话重发。`QueueCancelled` 是用户自己取消的（打断、清空）：不再发，对话里说一声。
-  - 撤回、清空只改本地队列；立即发送：agent 在忙按中途补充发（不支持的回 `unsupported`），空闲直接开新轮。结束会话时队里的标取消并说明。
+  - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent.Idle`（它自己排的活没跑就走了）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。送没送到说不准的，单独提示「可能已经发出」。
+  - 每发出一条就重报一次会话状态（agent 自己处理掉、不开轮的那种也是）。holder 在一轮中途死掉、会话转成休眠或故障时也推一次队列：休眠的唤醒后发队头。
+  - 发队头时 daemon 被停掉：不算失败，队头留在 `sending`，下次启动按下一条处理。
+  - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；agent 的轮不带 `client_msg_id` 的，看标成 `sending` 之后记下的轮里有没有同样的话（不算重放的旧轮）；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
+  - 中途补充 agent 没接住（`QueueDiscarded`、`QueueRefused`，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队头并说明；只认 runtimeenv 自己发出的插话（按 `client_msg_id`，没带的发之前补一个），agent 或扩展自己排的条目只记日志、不当成用户的话重发。发出的插话 id 存在会话记录里（最多 256 条），重启后才交还的也认得；交还过的立刻从记录里删掉，holder 重放同一条交还不会再排一次。`QueueCancelled` 是用户自己取消的（打断、清空）：不再发，对话里说一声。
+  - 撤回、清空只改本地队列；立即发送：agent 在忙按中途补充发（不支持的回 `unsupported`），空闲直接开新轮。按中途补充发的，适配器收下以后才出队；全部立即发送碰到一条没收下的就停，后面的留在它后面。结束会话时队里的标取消并说明。
   - 队里还有要发的，会话对 hub 一直报 `WORKING`，hub 不会清掉「排队中」，也不会先推「做完了」。
 - **轮次和锚点**：`turns.jsonl` 每轮记 `turn_id`、原生锚点、开头那句话（超 4 KiB 存前缀加全文 hash）和 `client_msg_id`。锚点轮结束才知道的，追加一条 `anchor` 记录。回退、分叉只按锚点交给适配器；老客户端的 `prompt + skip` 在这里翻成锚点，没有锚点回 `not_found`。
 - **对话记录**：导入已有会话时读一遍 agent 自己的记录（`ReadHistory`，一页一页读到底：ACP 一页 200 条），报成条目，轮次记成 `h:<锚点>`，可以回退、分叉。空闲释放后记下读到哪；唤醒前从那里往后读（期间有人在终端里接着聊），没有稳定锚点（`UnstableAnchors`）或适配器重置时整段重报（`rewritten`）。适配器报整段改写（`HistoryRewrittenEvent{FullRewrite}`，比如 Codex 回退以后）时，实时流上不再回放历史：daemon 从头 `ReadHistory` 读到底，整段重报，`turns.jsonl` 连锚点一起重建；读回来的轮结束不算实时的轮结束，不触发排队发送。读失败时在对话里提示用户，会话照常可用。

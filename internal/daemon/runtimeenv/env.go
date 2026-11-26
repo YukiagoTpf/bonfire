@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1009,6 +1010,10 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		nativeHistoryID:   rec.NativeHistoryID,
 		nativeCursor:      rec.NativeCursor,
 		nativeCursorStale: rec.NativeCursorStale,
+		sentSteers:        maps.Clone(rec.SentSteers),
+	}
+	if s.sentSteers != nil {
+		capSentSteersLocked(s.sentSteers)
 	}
 	rebuildTurnIndexLocked(s)
 	return s
@@ -5488,6 +5493,7 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		NativeHistoryID:     s.nativeHistoryID,
 		NativeCursor:        s.nativeCursor,
 		NativeCursorStale:   s.nativeCursorStale,
+		SentSteers:          maps.Clone(s.sentSteers),
 	}
 	e.mu.Unlock()
 	if err := saveSessionRecord(e.stateDir, rec); err != nil {

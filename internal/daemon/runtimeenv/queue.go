@@ -1056,48 +1056,72 @@ func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 // maxSentSteers bounds how many steer ids a session remembers.
 const maxSentSteers = 256
 
-// noteSteerSent remembers a steer this RuntimeEnv is about to write.
+// The steer ids are kept in the SessionRecord (SentSteers), so a steer
+// written before a restart and handed back after it still goes back to the
+// queue. A new id is written before the steer, and a taken one before the
+// requeue it leads to: a replayed hand-back then finds it gone.
+
+// noteSteerSent remembers a steer this RuntimeEnv is about to write and
+// saves it before the write.
 func (e *Env) noteSteerSent(s *rtSession, id string) {
 	if id == "" {
 		return
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if s.sentSteers == nil {
 		s.sentSteers = map[string]time.Time{}
 	}
 	s.sentSteers[id] = e.now()
-	for len(s.sentSteers) > maxSentSteers {
+	capSentSteersLocked(s.sentSteers)
+	st := e.buildDurableStateLocked(s)
+	e.mu.Unlock()
+	e.persistSessionState(s, st)
+}
+
+// capSentSteersLocked drops the oldest ids beyond maxSentSteers.
+func capSentSteersLocked(m map[string]time.Time) {
+	for len(m) > maxSentSteers {
 		var oldest string
 		var at time.Time
-		for k, t := range s.sentSteers {
-			if oldest == "" || t.Before(at) {
+		for k, t := range m {
+			if oldest == "" || t.Before(at) || (t.Equal(at) && k < oldest) {
 				oldest, at = k, t
 			}
 		}
-		delete(s.sentSteers, oldest)
+		delete(m, oldest)
 	}
 }
 
-// forgetSteer drops a steer id that was not written or has ended.
+// forgetSteer drops a steer id that was not written or has ended. The
+// record follows with the next save.
 func (e *Env) forgetSteer(s *rtSession, id string) {
 	if id == "" {
 		return
 	}
 	e.mu.Lock()
-	delete(s.sentSteers, id)
+	if _, ok := s.sentSteers[id]; ok {
+		delete(s.sentSteers, id)
+		s.urgentPersist = true
+	}
 	e.mu.Unlock()
 }
 
 // takeSentSteer reports whether id is a steer this RuntimeEnv wrote, and
-// forgets it: a steer is handed back at most once.
+// forgets it, saved at once: a steer is handed back at most once, a
+// replayed hand-back included.
 func (e *Env) takeSentSteer(s *rtSession, id string) bool {
 	if id == "" {
 		return false
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	_, ok := s.sentSteers[id]
+	if !ok {
+		e.mu.Unlock()
+		return false
+	}
 	delete(s.sentSteers, id)
-	return ok
+	st := e.buildDurableStateLocked(s)
+	e.mu.Unlock()
+	e.persistSessionState(s, st)
+	return true
 }

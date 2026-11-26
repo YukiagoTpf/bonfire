@@ -161,6 +161,10 @@ type SessionRecord struct {
 	NativeHistoryID   string `json:"native_history_id,omitempty"`
 	NativeCursor      string `json:"native_cursor,omitempty"`
 	NativeCursorStale bool   `json:"native_cursor_stale,omitempty"`
+	// SentSteers are the ClientMsgIDs of steers the daemon wrote and the
+	// agent has not handed back, with when (at most maxSentSteers): a
+	// steer handed back after a restart still goes back to the queue.
+	SentSteers map[string]time.Time `json:"sent_steers,omitempty"`
 }
 
 func sessionsDir(stateDir string) string {

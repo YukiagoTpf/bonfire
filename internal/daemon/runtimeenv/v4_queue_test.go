@@ -1652,3 +1652,52 @@ func TestV4SteerFromQueueHandedBackDuringTheSend(t *testing.T) {
 		})
 	}
 }
+
+// A steer written before a restart and handed back after it still goes
+// back to the queue: the ids of written steers are in the SessionRecord.
+// One taken before the restart is not taken again by a replayed hand-back.
+func TestV4SentSteersSurviveARestart(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	if _, err := r.send("S", "steer", "qs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.send("T", "steer", "qt"); err != nil {
+		t.Fatal(err)
+	}
+	// T is handed back before the restart and goes to the queue; then it is
+	// withdrawn, so a replayed hand-back would show up as a new entry.
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qt", State: string(runtime.QueueDiscarded), Text: "T"})
+	r.waitQueued("T")
+	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, MessageId: "qt"}); err != nil {
+		t.Fatal(err)
+	}
+	r.env.Shutdown(r.ctx)
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	found := false
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var rec struct {
+			SentSteers map[string]time.Time `json:"sent_steers"`
+		}
+		if json.Unmarshal(b, &rec) != nil || rec.SentSteers == nil {
+			continue
+		}
+		found = true
+		if _, ok := rec.SentSteers["qs"]; !ok || len(rec.SentSteers) != 1 {
+			t.Fatalf("record sent_steers: %v", rec.SentSteers)
+		}
+	}
+	if !found {
+		t.Fatalf("no sent_steers in the session record (%v)", recs)
+	}
+	r.startEnv()
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qt", State: string(runtime.QueueDiscarded), Text: "T"})
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueDiscarded), Text: "S"})
+	r.waitQueued("S")
+	time.Sleep(150 * time.Millisecond)
+	if q := r.queueFile(); len(q) != 1 || q[0]["client_msg_id"] != "qs" {
+		t.Fatalf("queue after the restart: %v", q)
+	}
+}

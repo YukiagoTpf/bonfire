@@ -429,6 +429,20 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			Text:        text,
 			Attachments: head.Attachments,
 		})
+		if err != nil {
+			e.mu.Lock()
+			stopping := e.shuttingDown
+			e.mu.Unlock()
+			if stopping || ctx.Err() != nil {
+				// The daemon stops during the send: not a failure. The head
+				// stays saved "sending", and the next start finds out from
+				// turns.jsonl and the holder's replay whether the agent took
+				// it (reconcileQueueOnStart), so it is neither lost nor sent
+				// twice. No notice: the user did nothing wrong.
+				e.log.Info("queue drain: stopped during the send; the next start settles the head", "session", s.id, "err", err)
+				return
+			}
+		}
 		switch {
 		case err == nil:
 			e.mu.Lock()

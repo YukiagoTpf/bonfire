@@ -92,3 +92,38 @@ func TestJ10FixTurnEndKeepsTheWordsStillNeeded(t *testing.T) {
 		t.Fatalf("a read steer: %v %v", v, ok)
 	}
 }
+
+// A session loaded at a start knows the checkpoint on disk as the one last
+// written: a record write while a hand-back is held keeps it, not waits.
+func TestJ10FixLoadedSessionKnowsTheWrittenCheckpoint(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "runtime")
+	env, err := New(Config{HomeDir: t.TempDir(), StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := runtime.SessionRef{Agent: runtime.KindCodex, NativeID: "j10-3"}
+	rec := &SessionRecord{
+		SessionKey: "s_j10l", SessionID: ref.SessionID(),
+		State:      runtime.RunnerState{Version: 1, Ref: ref, HolderID: "h-j10", LastSeq: 5, Cwd: "/tmp"},
+		SentSteers: map[string]sentSteer{"sb": {Text: "B"}},
+	}
+	s := env.sessionFromRecord(nil, rec)
+	env.mu.Lock()
+	s.settling = map[string]*runtime.QueueEvent{"qa": {ClientMsgID: "qa", State: runtime.QueueDiscarded}}
+	s.lastCheckpoint = &runtime.RunnerState{Version: 1, Ref: ref, HolderID: "h-j10", LastSeq: 9}
+	delete(s.sentSteers, "sb")
+	env.mu.Unlock()
+	env.saveSentSteers(s)
+	b, err := os.ReadFile(sessionRecordPath(stateDir, s.key))
+	if err != nil {
+		t.Fatalf("the write waited although the checkpoint on disk is known: %v", err)
+	}
+	var got struct {
+		State struct {
+			LastSeq uint64 `json:"last_seq"`
+		} `json:"state"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil || got.State.LastSeq != 5 {
+		t.Fatalf("last_seq %d (%v), want the written 5", got.State.LastSeq, err)
+	}
+}

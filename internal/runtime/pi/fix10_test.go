@@ -155,3 +155,119 @@ func TestSteerWithThePendingPromptsWordsIsBusy(t *testing.T) {
 		t.Fatalf("steer with other words: %+v %v", res, err)
 	}
 }
+
+// interruptAfterTrackedClear leaves the settled turn's clear unanswered (its
+// lookup times out), runs an extension's run, and interrupts it; Pi answers the
+// Interrupt's clear with nothing (the settle clear already dropped the steer)
+// and the abort with the run's end. lateAnswer, when set, then delivers the
+// settle clear's answer.
+func interruptAfterTrackedClear(t *testing.T, lateAnswer bool) []runtime.Event {
+	t.Helper()
+	ctx := context.Background()
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	var mu sync.Mutex
+	settleClear := ""
+	p.onClear = func(id string, tr *runtimetest.ReplayTransport) {
+		mu.Lock()
+		defer mu.Unlock()
+		if settleClear == "" {
+			settleClear = id // answered late, or never
+			return
+		}
+		tr.PushStdoutLine(resp(cmdClearQueue, id, `{"steering":[],"followUp":[]}`))
+	}
+	lookups := 0
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		id, _ := cmd["id"].(string)
+		switch cmd["type"] {
+		case cmdGetEntries:
+			mu.Lock()
+			lookups++
+			n := lookups
+			mu.Unlock()
+			return n == 1
+		case cmdAbort:
+			appendRaw(t, file, asstEntry("a2", "x1", "", "aborted"))
+			for _, f := range []string{assistantEnd("", "aborted"), turnEnd("aborted"), frameAgentEnd, frameSettledAbort, resp(cmdAbort, id, "")} {
+				tr.PushStdoutLine(f)
+			}
+			return true
+		}
+		return p.handle(cmd, tr)
+	})
+	setAnchorWait(r, 300*time.Millisecond)
+	steerLeftOver(t, p, r, "first")
+	p.abort(tr)
+	evs := collectUntil(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	appendRaw(t, file, customEntry("x1", "a1"))
+	for _, f := range []string{frameAgentStart, frameTurnStart, r8CustomStart, r8CustomEnd, assistantStart()} {
+		tr.PushStdoutLine(f)
+	}
+	evs = append(evs, collectUntil(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnStartedEvent); return ok })...)
+	if _, err := r.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if lateAnswer {
+		mu.Lock()
+		id := settleClear
+		mu.Unlock()
+		tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":[]}`)
+		tr.PushStdoutLine(resp(cmdClearQueue, id, `{"steering":["first"],"followUp":[]}`))
+	}
+	deadline := time.After(3 * time.Second)
+	for {
+		if out, _ := r9Outcomes(evs); len(out["c-steer"]) > 0 {
+			break
+		}
+		select {
+		case ev := <-r.Events():
+			evs = append(evs, ev)
+		case <-deadline:
+			_, seq := r9Outcomes(evs)
+			t.Fatalf("no outcome for the steer: %s", seq)
+		}
+	}
+	return append(evs, drainEvents(r.Events(), 200*time.Millisecond)...)
+}
+
+// The user interrupts while the settled turn's clear is still unanswered: what
+// that clear dropped is the user's cancel, when its answer comes or when it is
+// given up. (mutations R78, R80)
+func TestInterruptCancelsWhatATrackedSettleClearDrops(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		evs := interruptAfterTrackedClear(t, late)
+		out, seq := r9Outcomes(evs)
+		if got := out["c-steer"]; len(got) != 1 || got[0] != string(runtime.QueueCancelled) {
+			t.Fatalf("late answer %v: c-steer outcomes %v, want cancelled (%s)", late, got, seq)
+		}
+	}
+}
+
+// A clear that never reached the holder (the lookup's time ran out while the
+// write waited its turn) cannot have dropped anything: the steer is not handed
+// back on its account, and Pi never sees it. (mutation R82)
+func TestClearNeverWrittenHandsNothingBack(t *testing.T) {
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	r, tr := v4Runner(t, file, p.handle)
+	setAnchorWait(r, 150*time.Millisecond)
+	steerLeftOver(t, p, r, "and the tests")
+	tr.ResetWrites()
+	pr := r.(*Runner)
+	pr.writeMu.Lock() // another Write holds the transport past the lookup's time
+	p.abort(tr)
+	time.Sleep(300 * time.Millisecond)
+	pr.writeMu.Unlock()
+	evs := collectUntil(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	evs = append(evs, drainEvents(r.Events(), 600*time.Millisecond)...)
+	out, seq := r9Outcomes(evs)
+	if len(out["c-steer"]) != 0 {
+		t.Fatalf("c-steer outcomes %v, but no clear reached Pi (%s)", out["c-steer"], seq)
+	}
+	for _, w := range tr.WriteLines() {
+		if strings.Contains(w, cmdClearQueue) {
+			t.Fatalf("a clear was written: %s", w)
+		}
+	}
+}

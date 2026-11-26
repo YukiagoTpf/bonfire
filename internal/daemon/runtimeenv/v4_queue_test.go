@@ -1290,3 +1290,91 @@ func TestV4OnlyOwnSteersAreRequeued(t *testing.T) {
 		t.Fatalf("sent %d times", n)
 	}
 }
+
+// A FullRewrite (Codex after Rewind) is followed by no live replay: the
+// session is reloaded from ReadHistory as a rewrite, turns.jsonl rebuilt
+// with anchors, and the reloaded turn ends neither drain the queue nor end
+// the live turn. If the transcript cannot be read, the user is told and the
+// session stays usable.
+func TestV4FullRewriteReloadsFromHistory(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "reloaded"
+		if fail {
+			name = "read_fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+				ad.caps.RewindConversation = true
+				ad.rewindFullRewrite = true
+				ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+					if fail {
+						return nil, errors.New("codex: thread/read failed")
+					}
+					if cursor != "" {
+						return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end"}, nil
+					}
+					// The transcript after rewinding to before t2: t1 only.
+					return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end", Events: historyTurn("t1", "a1", "q1", "answer 1")}, nil
+				}
+			})
+			sid := r.ref.GetSessionId()
+			for _, n := range []string{"1", "2", "3"} {
+				pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "a" + n, Prompt: "q" + n})
+				pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+			}
+			r.up.waitFor(t, "3 turns", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 3 })
+			r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+			// The agent works on and a message waits in the queue.
+			r.turnStart("t4", "", "q4")
+			r.up.waitFor(t, "turn 4", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 4 })
+			r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+			r.mustQueue("A", "qa")
+			r.waitQueued("A")
+			if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t2"}}}); err != nil {
+				t.Fatal(err)
+			}
+			if fail {
+				r.waitNotice("对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用")
+			} else {
+				r.up.waitFor(t, "reloaded history", func(evs []*pb.Envelope) bool {
+					return slices.Equal(prompts(evs, sid, true), []string{"q1"})
+				})
+			}
+			r.waitQueued("A")
+			time.Sleep(150 * time.Millisecond)
+			if len(r.sendsOf("qa")) != 0 {
+				t.Fatal("a reloaded turn end drained the queue")
+			}
+			_, st, _ := hubView(r.up.snapshot(), sid)
+			if st != pb.HostStatus_HOST_STATUS_WORKING {
+				t.Fatalf("status %v: a reloaded turn end ended the live turn", st)
+			}
+			dry := func(turnID string) (runtime.TurnRef, error) {
+				_, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: turnID, DryRun: true}}})
+				r.ad.mu.Lock()
+				defer r.ad.mu.Unlock()
+				return r.ad.rewindReqs[len(r.ad.rewindReqs)-1].Target, err
+			}
+			if fail {
+				if _, err := dry("t1"); protocol.CodeOf(err) != protocol.CodeNotFound {
+					t.Fatalf("turns kept after a failed reload: %v", err)
+				}
+			} else {
+				if got, err := dry("t1"); err != nil || got != (runtime.TurnRef{TurnID: "t1", Anchor: "a1"}) {
+					t.Fatalf("reloaded turn: %+v %v", got, err)
+				}
+				if _, err := dry("t3"); protocol.CodeOf(err) != protocol.CodeNotFound {
+					t.Fatalf("a rewound turn is still known: %v", err)
+				}
+				tl, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.turns.jsonl"))
+				b, _ := os.ReadFile(tl[0])
+				if !strings.Contains(string(b), `"anchor":"a1"`) || strings.Contains(string(b), `"turn_id":"t3"`) {
+					t.Fatalf("turns.jsonl not rebuilt: %s", b)
+				}
+			}
+			// Usable: the queued message goes when the live turn ends.
+			r.turnEnd("t4")
+			r.waitUntil("A sent after the live turn", func() bool { return len(r.sendsOf("qa")) == 1 })
+		})
+	}
+}

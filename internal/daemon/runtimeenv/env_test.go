@@ -358,6 +358,9 @@ type fakeAdapter struct {
 	readHistoryFn func(historyID, cursor string) (*runtime.HistoryBatch, error)
 	// historyReads records the cursor of every ReadHistory call.
 	historyReads []string
+	// rewindFullRewrite makes a real Rewind rewrite the transcript in place
+	// and emit HistoryRewrittenEvent{FullRewrite: true}, as Codex does.
+	rewindFullRewrite bool
 }
 
 func newFakeAdapter(kind runtime.Kind) *fakeAdapter {
@@ -1040,7 +1043,11 @@ func (r *fakeRunner) Rewind(_ context.Context, req runtime.RewindReq) (*runtime.
 	r.ad.mu.Lock()
 	r.ad.rewindCount++
 	r.ad.rewindReqs = append(r.ad.rewindReqs, req)
+	full := r.ad.rewindFullRewrite
 	r.ad.mu.Unlock()
+	if full && !req.DryRun {
+		r.emit(runtime.HistoryRewrittenEvent{EventMeta: r.nextMeta(""), FullRewrite: true})
+	}
 	return &runtime.RewindResult{Rewritten: !req.DryRun}, nil
 }
 func (r *fakeRunner) Fork(_ context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {

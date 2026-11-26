@@ -32,6 +32,7 @@ func UserTextsForTest() map[string]string {
 		"cancel_unsupported":    msgCancelUnsupported,
 		"cancel_not_allowed":    msgCancelNotAllowed,
 		"cancel_use_buttons":    msgCancelUseButtons,
+		"history_reload_failed": msgHistoryReloadFailed,
 		"cancel_with_answer":    msgCancelWithAnswer,
 		"queue_save_failed":     msgQueueSaveFailed,
 		"queue_not_found":       msgQueueNotFound,

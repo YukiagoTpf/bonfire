@@ -191,6 +191,7 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 		s.itemCursor = 0
 		s.hubCursor = 0
 		s.items = nil
+		s.turnsReloads++
 	} else {
 		s.turns = append(s.turns, turns...)
 	}
@@ -208,4 +209,52 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 
 	e.setNativeCursor(s, batch)
 	e.emitItems(ctx, s, items, nil, nil, false, rewrite)
+	if rewrite {
+		// The hub drops SessionSummary.queued with a rewritten report.
+		e.announceQueue(ctx, s)
+	}
+}
+
+const msgHistoryReloadFailed = "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用"
+
+// reloadAfterRewrite answers HistoryRewrittenEvent{FullRewrite: true}: the
+// agent rewrote its transcript in place (Codex after Rewind) and replays
+// nothing live, so the session is reloaded from ReadHistory, every page,
+// as a rewrite: items marked rewritten, turns.jsonl rebuilt with anchors.
+// The reloaded TurnEnded events are history: nothing here drains the queue
+// or ends a live turn. If the transcript cannot be read, the conversation
+// is cleared as rewritten and the user is told; the session stays usable.
+func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory string) {
+	e.mu.Lock()
+	if newHistory != "" {
+		s.historyID = newHistory
+	}
+	hist := newHistory
+	if hist == "" {
+		hist = s.nativeHistoryID
+	}
+	e.mu.Unlock()
+	if batch := e.readNativeHistoryAll(ctx, s, hist, ""); batch != nil {
+		e.ingestHistory(ctx, s, batch, true)
+		return
+	}
+	e.log.Warn("cannot reload the transcript after a rewrite; clearing the conversation", "session", s.id)
+	s.turnsMu.Lock()
+	e.mu.Lock()
+	s.itemCursor = 0
+	s.hubCursor = 0
+	s.items = nil
+	s.turns = nil
+	s.legacyTurns = nil
+	s.turnsReloads++
+	clear(s.turnByID)
+	key := s.key
+	s.urgentPersist = true
+	e.mu.Unlock()
+	if err := rewriteSessionTurns(e.stateDir, key, nil); err != nil {
+		e.log.Warn("cannot clear the turn log", "session", s.id, "err", err)
+	}
+	s.turnsMu.Unlock()
+	e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadFailed, true, e.now())}, nil, nil, false, true)
+	e.announceQueue(ctx, s)
 }

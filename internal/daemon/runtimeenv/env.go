@@ -246,6 +246,8 @@ type rtSession struct {
 	// drain after a restart while a reattached holder replays its frames.
 	queue          []queuedMsg
 	queueVerifying bool
+	// turnsReloads counts reloads of the turns from the agent's transcript.
+	turnsReloads uint64
 	// sentSteers are the ClientMsgIDs of steers this RuntimeEnv wrote, so a
 	// steer the agent hands back is told from the agent's own items.
 	sentSteers map[string]time.Time
@@ -3198,6 +3200,7 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 	target := runtime.TurnRef{TurnID: m.GetTurnId(), Anchor: m.GetAnchor()}
 	e.mu.Lock()
 	resolved, matchedIdx, resolveErr := e.resolveTurnRefLocked(s, target, m.GetPrompt(), m.GetSkip(), "回退")
+	reloads := s.turnsReloads
 	e.mu.Unlock()
 	if resolveErr != nil {
 		return nil, resolveErr
@@ -3216,7 +3219,9 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 		var trimmed []recordedTurn
 		var skey string
 		e.mu.Lock()
-		if matchedIdx <= len(s.turns) {
+		// A FullRewrite reload (history.go) already replaced the turns from
+		// the agent's transcript: the index no longer names the same turn.
+		if s.turnsReloads == reloads && matchedIdx <= len(s.turns) {
 			s.turns = slices.Clone(s.turns[:matchedIdx])
 			rebuildTurnIndexLocked(s)
 			trimmed = slices.Clone(s.turns)
@@ -4340,23 +4345,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 
 	case runtime.HistoryRewrittenEvent:
 		if ev.FullRewrite {
-			s.turnsMu.Lock()
-			e.mu.Lock()
-			if ev.NewHistory != "" {
-				s.historyID = ev.NewHistory
-			}
-			s.itemCursor = 0
-			s.hubCursor = 0
-			s.items = nil
-			s.turns = nil
-			s.legacyTurns = nil
-			clear(s.turnByID)
-			skey := s.key
-			s.urgentPersist = true
-			e.mu.Unlock()
-			_ = rewriteSessionTurns(e.stateDir, skey, nil)
-			s.turnsMu.Unlock()
-			e.emitItems(ctx, s, nil, nil, nil, false, true)
+			e.reloadAfterRewrite(ctx, s, ev.NewHistory)
 		} else {
 			it := &pb.Item{
 				Kind:       pb.ItemKind_ITEM_KIND_MARKER,

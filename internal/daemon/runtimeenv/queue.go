@@ -54,6 +54,7 @@ const (
 	msgQueueSteerQueued    = "agent 现在收不下插话，这条已排队，等这轮结束再发"
 	msgQueueSteerMissed    = "这条插话没赶上这一轮，已排到下一轮开头"
 	msgQueueSteerDropped   = "agent 没有收下这条插话，已排到下一轮开头"
+	msgQueueSteerTakenLate = "agent 后来还是收下了这条插话，已从排队里拿掉，不会再发一次"
 	msgQueueSteerCancelled = "插话已取消，没有发出："
 	msgQueueUnknownSent    = "这条消息可能已经发出，先看看对话里有没有收到；没有的话可以撤回，或点立即发送"
 	msgQueueWakeFailed     = "会话没能恢复"
@@ -1098,6 +1099,7 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	case runtime.QueueDiscarded, runtime.QueueRefused:
 	case runtime.QueueStarted, runtime.QueueCompleted:
 		// The agent read it: it will not come back.
+		e.takeLateSteer(ctx, s, ev.ClientMsgID)
 		e.forgetSteer(s, ev.ClientMsgID)
 		return
 	case runtime.QueueCancelled:
@@ -1151,6 +1153,37 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 		return
 	}
 	e.takeSentSteer(s, ev.ClientMsgID)
+}
+
+// takeLateSteer handles the agent showing it read a steer it had handed
+// back (Pi may report QueueStarted after its Discarded): the later word
+// counts. A hand-back still held (settling) is dropped; an entry queued
+// again for it leaves the queue, and the user is told it will not go
+// again. An entry being sent is left to its send.
+func (e *Env) takeLateSteer(ctx context.Context, s *rtSession, id string) {
+	if id == "" {
+		return
+	}
+	e.mu.Lock()
+	if ev, held := s.settling[id]; held {
+		if ev != nil {
+			s.settling[id] = nil // its hand-back is void: nothing was said yet
+		}
+		e.mu.Unlock()
+		return
+	}
+	i := queueIndexLocked(s, id)
+	if i < 0 || !s.queue[i].Steer || id == s.steerInFlight ||
+		(s.queue[i].State != "" && s.queue[i].State != queueStateQueued) {
+		e.mu.Unlock()
+		return
+	}
+	q, _ := takeQueuedLocked(s, id)
+	e.mu.Unlock()
+	e.log.Info("agent took a steer it had handed back; dropping it from the queue", "session", s.id)
+	e.finishDequeue(ctx, s, q)
+	e.notifyQueue(ctx, s, msgQueueSteerTakenLate, false)
+	e.reportSessions(ctx)
 }
 
 // noteHandedBackInFlight records the agent's word on a steer from the queue

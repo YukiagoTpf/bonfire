@@ -70,7 +70,10 @@ func (r SessionRef) SessionID() string {
 //   - A steer the agent never consumed (QueueEvent with State QueueDiscarded or
 //     QueueRefused, or DispositionNotThisTurn after the one retry) goes back to the
 //     head of the local queue so the user's words are never silently lost. Each
-//     steer ends once: taken by the agent, or handed back once. QueueCancelled means
+//     steer ends once: taken by the agent, or handed back once. One exception: Pi may
+//     report QueueStarted for a steer it already handed back as cleared (it took the
+//     item after all); RuntimeEnv goes by the later word and takes the queued entry
+//     back out. QueueCancelled means
 //     the user cancelled it (Interrupt, clearing the queue): it is not handed back,
 //     and an adapter never reports a steer the agent simply did not take as
 //     cancelled.

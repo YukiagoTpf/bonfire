@@ -49,6 +49,7 @@ func UserTextsForTest() map[string]string {
 		"queue_steer_queued":         msgQueueSteerQueued,
 		"queue_steer_missed":         msgQueueSteerMissed,
 		"queue_steer_dropped":        msgQueueSteerDropped,
+		"queue_steer_taken_late":     msgQueueSteerTakenLate,
 		"queue_steer_cancelled":      msgQueueSteerCancelled + "「整理日志」",
 		"queue_unknown_sent":         msgQueueUnknownSent,
 		"queue_unknown_notice":       msgQueueUnknownNotice,

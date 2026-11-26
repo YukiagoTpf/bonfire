@@ -4292,9 +4292,12 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 	now := e.now()
 	switch ev := ev.(type) {
 	case runtime.TurnStartedEvent:
-		e.forgetSteer(s, ev.ClientMsgID) // the agent read it: it will not come back
+		// The agent read it: it will not come back.
+		e.takeLateSteer(ctx, s, ev.ClientMsgID)
+		e.forgetSteer(s, ev.ClientMsgID)
 	case runtime.MessageEvent:
 		if ev.Interjection {
+			e.takeLateSteer(ctx, s, ev.ClientMsgID)
 			e.forgetSteer(s, ev.ClientMsgID)
 		}
 	}

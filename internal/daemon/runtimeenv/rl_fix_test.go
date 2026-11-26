@@ -7,9 +7,10 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
-	"time"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -147,4 +148,51 @@ func TestRLMergedAppSendHandedBack(t *testing.T) {
 	r.turnStart("t1", "", "")
 	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qm", State: string(runtime.QueueDiscarded)})
 	r.waitQueued("M")
+}
+
+// A reload after a rewrite is bounded as a whole, and an interrupt ends it
+// at once: the events after it are not held up behind a slow transcript.
+func TestRLReloadBoundedAndEndedByInterrupt(t *testing.T) {
+	for _, how := range []string{"interrupt", "timeout"} {
+		t.Run(how, func(t *testing.T) {
+			if how == "timeout" {
+				defer runtimeenv.SetReloadTimeoutForTest(300 * time.Millisecond)()
+			}
+			reading := make(chan struct{})
+			var once sync.Once
+			r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+				ad.caps.RewindConversation = true
+				ad.rewindFullRewrite = true
+				ad.readHistoryCtxFn = func(ctx context.Context, historyID, cursor string) (*runtime.HistoryBatch, error) {
+					once.Do(func() { close(reading) })
+					<-ctx.Done() // a transcript that never comes
+					return nil, ctx.Err()
+				}
+			})
+			sid := r.ref.GetSessionId()
+			for _, n := range []string{"1", "2"} {
+				pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "t" + n, Prompt: "q" + n})
+				pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+			}
+			r.up.waitFor(t, "2 turns", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 2 })
+			r.turnStart("t3", "", "q3")
+			r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+			if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t2"}}}); err != nil {
+				t.Fatal(err)
+			}
+			<-reading
+			start := time.Now()
+			if how == "interrupt" {
+				if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: r.ref}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.turnEnd("t3") // what the interrupt brings
+			r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+			if w := time.Since(start); w > 3*time.Second {
+				t.Fatalf("the turn end waited %v behind the reload", w)
+			}
+			r.waitNotice("对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用")
+		})
+	}
 }

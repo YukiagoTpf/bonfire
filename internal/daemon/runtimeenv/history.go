@@ -3,6 +3,9 @@ package runtimeenv
 import (
 	"context"
 	"slices"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -220,9 +223,18 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 		}
 	}
 
+	var running *pb.Item
 	s.turnsMu.Lock()
 	e.mu.Lock()
 	if rewrite {
+		// The turn running now, if the transcript leaves it out (Codex
+		// lists no turn in progress), stays: its live events go on.
+		if keep, it, ok := runningTurnLeftOutLocked(s, turns); ok {
+			turns = append(turns, keep)
+			if it != nil {
+				running = proto.Clone(it).(*pb.Item)
+			}
+		}
 		s.turns = turns
 		s.itemCursor = 0
 		s.hubCursor = 0
@@ -245,11 +257,90 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 
 	e.setNativeCursor(s, batch)
 	e.emitItems(ctx, s, items, nil, nil, false, rewrite)
+	if running != nil {
+		// After the transcript: the running turn's start, so its prompt
+		// shows above what it goes on saying.
+		e.emitItems(ctx, s, []*pb.Item{running}, nil, nil, false, false)
+	}
 	if rewrite {
 		// The hub drops SessionSummary.queued with a rewritten report.
 		e.announceQueue(ctx, s)
 	}
 }
+
+// runningTurnLeftOutLocked is the recorded turn running now, and its start
+// item, when turns (a reloaded transcript) leave it out.
+func runningTurnLeftOutLocked(s *rtSession, turns []recordedTurn) (recordedTurn, *pb.Item, bool) {
+	cur := s.activeTurnRec
+	if !s.turnActive || s.activeTurnID == "" || cur.TurnID != s.activeTurnID {
+		return recordedTurn{}, nil, false
+	}
+	for _, t := range turns {
+		if t.TurnID == cur.TurnID || (cur.Anchor != "" && t.Anchor == cur.Anchor) {
+			return recordedTurn{}, nil, false
+		}
+	}
+	return cur, s.activeTurnStart, true
+}
+
+// skipReloadedEvent drops the live events of a turn a reload already read
+// from the transcript: they were queued behind the reload on the event
+// loop and would show the turn twice. The first live turn the reload did
+// not read ends the skipping. Checkpoints, queue, interaction and session
+// events always go through.
+func (e *Env) skipReloadedEvent(s *rtSession, ev runtime.Event) bool {
+	switch ev.(type) {
+	case runtime.CheckpointEvent, runtime.QueueEvent, runtime.SessionBoundEvent, runtime.SessionMetaEvent,
+		runtime.SessionClosedEvent, runtime.HistoryRewrittenEvent, runtime.InteractionOpenedEvent:
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+		if len(s.reloadedTurns) == 0 {
+			return false
+		}
+		if s.reloadedTurns["t:"+ts.TurnID] || (ts.NativeAnchor != "" && s.reloadedTurns["a:"+ts.NativeAnchor]) {
+			if s.skipLiveTurns == nil {
+				s.skipLiveTurns = map[string]bool{}
+			}
+			s.skipLiveTurns[ts.TurnID] = true
+			return true
+		}
+		s.reloadedTurns = nil
+		return false
+	}
+	id := ev.Meta().TurnID
+	if id == "" || !s.skipLiveTurns[id] {
+		return false
+	}
+	if _, ok := ev.(runtime.TurnEndedEvent); ok {
+		delete(s.skipLiveTurns, id)
+	}
+	return true
+}
+
+// reloadedTurnsOf names the turns a reloaded batch holds (skipReloadedEvent).
+func reloadedTurnsOf(batch *runtime.HistoryBatch) map[string]bool {
+	m := map[string]bool{}
+	for _, ev := range batch.Events {
+		switch ev := ev.(type) {
+		case runtime.TurnStartedEvent:
+			m["t:"+ev.TurnID] = true
+			if ev.NativeAnchor != "" {
+				m["a:"+ev.NativeAnchor] = true
+			}
+		case runtime.TurnEndedEvent:
+			if ev.NativeAnchor != "" {
+				m["a:"+ev.NativeAnchor] = true
+			}
+		}
+	}
+	return m
+}
+
+// reloadTimeout bounds a whole reload after a rewrite, every page together.
+var reloadTimeout = 20 * time.Second
 
 const msgHistoryReloadFailed = "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用"
 
@@ -275,8 +366,22 @@ func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory s
 	if moved {
 		defer e.reportSessions(ctx)
 	}
-	batch, complete := e.readNativeHistoryAll(ctx, s, hist, "")
+	// Read on the event loop, so what the agent does after the rewrite
+	// comes after the reload; bounded as a whole, and an interrupt ends it.
+	rctx, cancel := context.WithTimeout(ctx, reloadTimeout)
+	e.mu.Lock()
+	s.reloadCancel = cancel
+	e.mu.Unlock()
+	batch, complete := e.readNativeHistoryAll(rctx, s, hist, "")
+	e.mu.Lock()
+	s.reloadCancel = nil
+	e.mu.Unlock()
+	cancel()
 	if batch != nil {
+		e.mu.Lock()
+		s.reloadedTurns = reloadedTurnsOf(batch)
+		s.skipLiveTurns = nil
+		e.mu.Unlock()
 		e.ingestHistory(ctx, s, batch, true)
 		if !complete {
 			// Cut short: what was read is shown, and the user is told it

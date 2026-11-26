@@ -251,6 +251,17 @@ type rtSession struct {
 	// steerHandedBack what the agent said about it meanwhile (steerQueued).
 	steerInFlight   string
 	steerHandedBack runtime.QueueState
+	// After a reload (reloadAfterRewrite): reloadedTurns names the turns
+	// it read ("t:" TurnID, "a:" anchor), whose live events, queued behind
+	// the reload, are skipped (skipLiveTurns) so a turn is not shown twice.
+	reloadedTurns map[string]bool
+	skipLiveTurns map[string]bool
+	// activeTurnStart is the running turn's start item, kept through a
+	// reload that does not list it (Codex leaves out a turn in progress).
+	activeTurnStart *pb.Item
+	activeTurnRec   recordedTurn
+	// reloadCancel ends a reload under way (an interrupt does not wait for it).
+	reloadCancel context.CancelFunc
 	// turnsReloads counts reloads of the turns from the agent's transcript.
 	turnsReloads uint64
 	// sentSteers are the ClientMsgIDs of steers this RuntimeEnv wrote, so a
@@ -2964,6 +2975,13 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 	if !caps.Interrupt {
 		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持中断")
 	}
+	e.mu.Lock()
+	if cancel := s.reloadCancel; cancel != nil {
+		// The user stops work: a transcript reload does not hold up the
+		// events of the interrupt.
+		cancel()
+	}
+	e.mu.Unlock()
 	res, err := runner.Interrupt(ctx)
 	if err != nil {
 		return mapRuntimeErrorLog(e.log, err)
@@ -4240,6 +4258,9 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 
 func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.Event) {
 	now := e.now()
+	if e.skipReloadedEvent(s, ev) {
+		return
+	}
 	switch ev := ev.(type) {
 	case runtime.SessionBoundEvent:
 		e.handleSessionBound(ctx, s, runner, ev, now)
@@ -4258,6 +4279,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		// concurrent Rewind rewrites cannot race with TurnStarted appends.
 		s.turnsMu.Lock()
 		e.mu.Lock()
+		s.activeTurnStart = proto.Clone(it).(*pb.Item)
 		s.lastActivityAt = now
 		s.updatedAt = now
 		s.turnActive = true
@@ -4267,6 +4289,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			s.nativeCursorStale = true
 		}
 		dupTurnID, existingPromptLen, recTurn := e.recordTurnLocked(s, ev)
+		s.activeTurnRec = recTurn
 		sid := s.id
 		skey := s.key
 		var allTurns []recordedTurn

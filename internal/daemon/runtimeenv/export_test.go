@@ -102,3 +102,10 @@ func FailTurnLogWritesForTest(fail bool) { testFailTurnLogWrites.Store(fail) }
 func CancelRefusalTextForTest(kind runtime.InteractionKind, err error) string {
 	return userMessage(cancelRefusal(nil, kind, err))
 }
+
+// SetReloadTimeoutForTest bounds a whole reload after a rewrite.
+func SetReloadTimeoutForTest(d time.Duration) func() {
+	old := reloadTimeout
+	reloadTimeout = d
+	return func() { reloadTimeout = old }
+}

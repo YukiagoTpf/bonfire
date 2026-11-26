@@ -356,6 +356,8 @@ type fakeAdapter struct {
 	respondErr error
 	// readHistoryFn, when set, answers ReadHistory.
 	readHistoryFn func(historyID, cursor string) (*runtime.HistoryBatch, error)
+	// readHistoryCtxFn is readHistoryFn with the read's context.
+	readHistoryCtxFn func(ctx context.Context, historyID, cursor string) (*runtime.HistoryBatch, error)
 	// historyReads records the cursor of every ReadHistory call.
 	historyReads []string
 	// busyUntilTurnStarts makes a turn-starting Send leave the fake busy
@@ -436,12 +438,16 @@ func (a *fakeAdapter) ListSessions(_ context.Context, _ runtime.Host, _ runtime.
 	}}, nil
 }
 
-func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+func (a *fakeAdapter) ReadHistory(ctx context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
 	if !a.caps.ReadNativeHistory {
 		return nil, runtime.ErrUnsupported
 	}
 	a.mu.Lock()
 	a.historyReads = append(a.historyReads, afterCursor)
+	if cfn := a.readHistoryCtxFn; cfn != nil {
+		a.mu.Unlock()
+		return cfn(ctx, historyID, afterCursor)
+	}
 	fn := a.readHistoryFn
 	evs := slices.Clone(a.readHistoryEvents)
 	a.mu.Unlock()

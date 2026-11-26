@@ -11,22 +11,24 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
-// A steer the agent shows it read (its words as an interjection, or a
-// turn of its own) is forgotten; one it says nothing of keeps only its id
+// A steer the agent shows it read (QueueStarted, its words as an
+// interjection, or a turn of its own) is forgotten; one it says nothing of keeps only its id
 // once the turn ends, and a hand-back after that still queues the words
 // the agent hands back.
 func TestJ10FixReadSteersForgotten(t *testing.T) {
 	r := newV4Rig(t, runtime.KindAgy, nil)
 	r.turnStart("t0", "", "work")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
-	for _, id := range []string{"si", "st", "sq"} {
+	for _, id := range []string{"si", "ss", "st", "sq"} {
 		if _, err := r.send("steer "+id, "steer", id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	r.waitUntil("three kept", func() bool { return len(r.savedSentSteers()) == 3 })
+	r.waitUntil("four kept", func() bool { return len(r.savedSentSteers()) == 4 })
 	pushWire(r.h.tr, wireMsg{Type: "message", Role: string(runtime.RoleUser), Text: "steer si", ClientMsgID: "si", Interjection: true})
 	r.waitUntil("the interjection's steer forgotten", func() bool { return !slices.Contains(r.savedSentSteers(), "si") })
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "ss", State: string(runtime.QueueStarted)})
+	r.waitUntil("the started steer forgotten", func() bool { return !slices.Contains(r.savedSentSteers(), "ss") })
 	r.turnEnd("t0")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
 	r.waitUntil("words dropped", func() bool { return len(r.savedSentSteers()) == 0 && len(r.savedSteerIDs()) == 2 })

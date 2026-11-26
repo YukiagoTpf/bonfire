@@ -271,3 +271,64 @@ func TestInjectedSteerMatchesTakenItemByText(t *testing.T) {
 		t.Fatalf("interjections tagged %v, want other words=c-steer, same words=c-same", got)
 	}
 }
+
+// A settle clear still unanswered when the daemon restarts is given up by the
+// attached runner too: the steer goes back and nothing waits for the clear.
+// (mutation M59)
+func TestUnansweredSettleClearExpiresAfterAttach(t *testing.T) {
+	ctx := context.Background()
+	file := newSessionFile(t)
+	p := &leftoverPi{t: t, file: file}
+	p.onClear = func(id string, tr *runtimetest.ReplayTransport) {
+		for _, f := range []string{frameAgentStart, frameTurnStart, r8CustomStart, r8CustomEnd} {
+			tr.PushStdoutLine(f)
+		}
+	}
+	var mu sync.Mutex
+	var oldConn *runtimetest.ReplayTransport
+	r, tr := v4Runner(t, file, func(cmd map[string]any, tr *runtimetest.ReplayTransport) bool {
+		if cmd["type"] == cmdGetEntries {
+			mu.Lock()
+			defer mu.Unlock()
+			return tr == oldConn
+		}
+		return p.handle(cmd, tr)
+	})
+	mu.Lock()
+	oldConn = tr
+	mu.Unlock()
+	setAnchorWait(r, 200*time.Millisecond)
+	steerLeftOver(t, p, r, "and the tests")
+	p.abort(tr)
+	waitFor(t, r.Events(), func(ev runtime.Event) bool { _, ok := ev.(runtime.TurnEndedEvent); return ok })
+	tr.PushStdoutLine(`{"type":"queue_update","steering":[],"followUp":[]}`)
+	cp := waitFor(t, r.Events(), func(ev runtime.Event) bool {
+		c, ok := ev.(runtime.CheckpointEvent)
+		if !ok {
+			return false
+		}
+		var st adapterState
+		_ = json.Unmarshal(c.State.AdapterState, &st)
+		return len(st.Limbo) == 1 && len(st.SettleClears) == 1
+	}).(runtime.CheckpointEvent)
+	if err := tr.Detach(); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := New().Attach(ctx, runtimetest.NewFakeHost(t), tr.ResumeFrom(cp.State.LastSeq), cp.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close(ctx, true)
+	setAnchorWait(r2, 200*time.Millisecond)
+	ev := waitFor(t, r2.Events(), func(ev runtime.Event) bool {
+		q, ok := ev.(runtime.QueueEvent)
+		return ok && q.ClientMsgID == "c-steer"
+	}).(runtime.QueueEvent)
+	if ev.State != runtime.QueueDiscarded {
+		t.Fatalf("after Attach the steer ended %s, want discarded", ev.State)
+	}
+	// The clear is gone and nothing waits for it (the extension's run is still on).
+	waitForState(t, r2, func(st adapterState) bool {
+		return len(st.ClearCmds) == 0 && len(st.SettleClears) == 0 && len(st.Queue) == 0 && len(st.Limbo) == 0
+	})
+}

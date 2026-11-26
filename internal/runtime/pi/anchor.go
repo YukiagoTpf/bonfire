@@ -195,14 +195,20 @@ func (r *Runner) discardLeftovers(s *settlingTurn, held [][]byte) {
 // clearCmds, and what it parked in limbo (no user message showed it was taken)
 // counts as cleared. While its answer is among the held lines it is not given up.
 func (r *Runner) expireClear(id string) {
-	r.mu.Lock()
-	wait := r.anchorWait
-	r.mu.Unlock()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	since := time.Now()
 	for {
 		select {
 		case <-r.readDone:
 			return
-		case <-time.After(wait):
+		case <-ticker.C:
+		}
+		r.mu.Lock()
+		wait := r.anchorWait
+		r.mu.Unlock()
+		if time.Since(since) < wait {
+			continue
 		}
 		r.frameMu.Lock()
 		r.mu.Lock()
@@ -224,6 +230,7 @@ func (r *Runner) expireClear(id string) {
 		if pending {
 			r.mu.Unlock()
 			r.frameMu.Unlock()
+			since = time.Now()
 			continue
 		}
 		r.clearCmds = slices.DeleteFunc(r.clearCmds, func(c string) bool { return c == id })

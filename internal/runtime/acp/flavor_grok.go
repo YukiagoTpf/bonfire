@@ -676,13 +676,13 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		f.handleQueueChanged(r, params)
 		return true
 
-	case "_x.ai/session/interjection":
+	case grokInterjectionEcho:
 		var p struct {
 			SessionID string `json:"sessionId"`
 			Text      string `json:"text"`
 		}
 		if json.Unmarshal(params, &p) == nil && p.Text != "" {
-			clientMsgID := r.popPendingInterjectClientID()
+			clientMsgID := r.popPendingInterjectForEcho(p.Text)
 			r.emitForSession(p.SessionID, func(m runtime.EventMeta) runtime.Event {
 				return runtime.MessageEvent{
 					EventMeta:    m,
@@ -955,6 +955,15 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 			// Stale queue/changed for a prompt that was already settled (whether currently
 			// idle or in a newer turn, rev5 #2 / R16). Never reopen it as pendingNext.
 
+		case v.busy && v.nativePromptID == "" && startedFromQueue != nil &&
+			!isGrokWakePromptID(startedFromQueue.ID) &&
+			((p.RunningText != "" && v.promptMatches(p.RunningText)) ||
+				(startedFromQueue.Text != "" && v.promptMatches(startedFromQueue.Text))):
+			// The slot holder's own prompt, tracked while another entry waited with it
+			// and its queue text could not be told apart then, now runs. (Empty text is
+			// no evidence: it would match any attachment-only prompt.)
+			v.bindPrompt(p.RunningPromptID)
+
 		case v.busy && v.ignoredWakeID != "" && p.RunningPromptID == v.ignoredWakeID && startedFromQueue == nil:
 			// Pre-existing wake that was already running when user Send raced it (X5);
 			// do not bind it to the user turn and do not queue it as pendingNext.
@@ -991,10 +1000,24 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 			}
 		}
 	}
+	// A Send refused for the entries Grok had queued is retried by RuntimeEnv on
+	// the TurnEnded of the turn they start; entries that left without running
+	// (Grok dropped them, e.g. with a cancelled turn) need the Idle signal instead.
+	idleAgain := false
+	if r.sendRefusedForAgentQueue && len(r.trackedQueue) == 0 {
+		r.sendRefusedForAgentQueue = false
+		idleAgain = startNow == nil && !r.inTurn && r.pendingUserTurn == nil && r.pendingNext == nil
+	}
 	r.mu.Unlock()
 
 	if startNow != nil {
 		r.startPendingTurn(startNow)
+	}
+	if idleAgain {
+		idle := true
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.SessionMetaEvent{EventMeta: m, Idle: &idle}
+		})
 	}
 }
 
@@ -1013,6 +1036,9 @@ func grokWakeTurn(promptID, text string) *pendingNextTurn {
 	return next
 }
 
+// grokInterjectionEcho is the notification Grok sends when it takes a steer.
+const grokInterjectionEcho = "_x.ai/session/interjection"
+
 // grokWakePrefixes name the prompts Grok writes itself when background work ends.
 var grokWakePrefixes = []string{"task-completed-", "subagent-completed-"}
 
@@ -1028,13 +1054,18 @@ func isGrokWakePromptID(promptID string) bool {
 }
 
 // matchesRunningPromptText reports whether Grok's runningText matches a prompt we sent,
-// tolerating truncation suffixes ("..." / "…") on long prompts.
+// tolerating surrounding whitespace and truncation suffixes ("..." / "…") on long
+// prompts.
 func matchesRunningPromptText(sentText, runningText string) bool {
 	if sentText == runningText {
 		return true
 	}
+	sentText, runningText = strings.TrimSpace(sentText), strings.TrimSpace(runningText)
 	if runningText == "" || sentText == "" {
 		return false
+	}
+	if sentText == runningText {
+		return true
 	}
 	for _, suffix := range []string{"...", "…"} {
 		if trimmed, ok := strings.CutSuffix(runningText, suffix); ok && len(trimmed) >= 16 && strings.HasPrefix(sentText, trimmed) {

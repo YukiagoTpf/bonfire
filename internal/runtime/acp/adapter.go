@@ -259,6 +259,9 @@ func (a *Adapter) tryServeCachedHistoryPage(sessionID, cwd string, startIdx int,
 	}
 	// Only serve from cache when strictly more pages remain from the prior load;
 	// if startIdx >= len(entry.events), caller is polling for newly appended turns.
+	// That includes a cursor that stopped before an open trailing turn (it is at
+	// least openTurnCursorBase): it asks for that turn as it is now, never as the
+	// cache saw it.
 	if startIdx >= len(entry.events) {
 		return nil, false
 	}
@@ -286,12 +289,25 @@ func (a *Adapter) putCachedHistory(sessionID, cwd string, h historyLoad, now tim
 	a.histCache[sessionID+"|"+cwd] = cachedHistoryEntry{historyLoad: h, loadedAt: now}
 }
 
+// openTurnCursorBase marks a cursor that stopped before an open trailing turn:
+// the cursor is openTurnCursorBase plus that turn's index. It stays a plain
+// decimal (and fits a 32-bit int), but no transcript is that long, so it never
+// reads as an event index.
+const openTurnCursorBase = 1 << 30
+
 // sliceHistoryBatch returns the page of h after afterCursor (an event index).
 // fresh is true when h was just reloaded rather than taken from the cache of an
 // earlier load: a cursor into an earlier load of a transcript whose turns are
 // identified by position (h.unstable) then means catch-up after the session was
 // continued elsewhere, and the whole transcript is sent again (Reset), since
 // positions may have shifted.
+//
+// The trailing turn may have no TurnEnded yet and still grow (its last message is
+// coalesced into one longer MessageEvent at the same index). Its events are sent
+// with the last page, and the cursor records that the read stopped before an open
+// turn (openTurnCursorBase + its index). A read at such a cursor sends the whole
+// transcript again with Reset: appending would repeat the open turn, and the
+// open turn alone cannot be replaced without a rewrite.
 func sliceHistoryBatch(h historyLoad, afterCursor string, fresh bool) *runtime.HistoryBatch {
 	allEvents := h.events
 	var (
@@ -311,11 +327,9 @@ func sliceHistoryBatch(h historyLoad, afterCursor string, fresh bool) *runtime.H
 	end := min(start+maxHistoryBatchEvents, len(allEvents))
 	cursor := end
 	if end == len(allEvents) {
-		// The trailing turn has no TurnEnded yet and may still grow (its last message
-		// is coalesced into one longer MessageEvent at the same index). Its events
-		// are sent, but the cursor stays before it: the next read sends the whole
-		// turn again (same TurnID, same event positions) once it has moved on.
-		cursor = max(start, trailingOpenTurnStart(allEvents))
+		if open := trailingOpenTurnStart(allEvents); open < len(allEvents) {
+			cursor = openTurnCursorBase + open
+		}
 	}
 	return &runtime.HistoryBatch{
 		HistoryID:       h.historyID,

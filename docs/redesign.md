@@ -124,7 +124,7 @@ type Runner interface {
 - **源头还是 agent 自己的会话存储。** Bonfire 不另存一份对话当真身；hub 上的条目副本照旧（`architecture.md` 第 5.4 节）。会话 id 还是 `<agent>:<agent 自己的会话 id>`。
 - **轮次 id 只要求唯一，原生锚点可晚绑定。** 在线 `TurnStartedEvent.TurnID` 在同一个会话内唯一（含跨进程、恢复与重启 `Attach`），不再要求与 `ReadHistory` 读回的历史 id 一致：开轮时已有原生锚点的直接用作 `TurnID` 并填 `NativeAnchor`；没有的分配 128 位随机 id，原生锚点可在轮结束时通过 `TurnEndedEvent.NativeAnchor` 晚绑定（拿不到则留空）。`ReadHistory` 按锚点确定性派生历史 `TurnID`（如 `h:<锚点>`）；没有稳定锚点的按位置派生并标明 `HistoryBatch.UnstableAnchors = true`。回退与分叉（`TurnRef`）只认锚点，拿不到锚点回 `ErrNotFound`、不靠提示词猜；老客户端的 `prompt+skip` 由 daemon 运行时按「`TurnID -> 锚点`」表翻译。
 - **别处追加了要认得出来。** 用户在终端里用恢复参数接着同一个会话说了话，daemon 下次打开时重读记录：有稳定锚点的按锚点或游标接在后面；无稳定锚点（`UnstableAnchors = true`）的整段重取（`HistoryRewrittenEvent{FullRewrite: true}`）。
-- **`after_turn` 排队统一归 daemon 运行时，不交给各家原生队列。** 适配器 `Send` 只收 `now_if_idle` 与 `steer`，`QueueEvent` 只报 `steer` 的生命周期。daemon 运行时在 `~/.bonfire` 下落盘维护每会话的待发队列，在 `TurnEndedEvent` 后按顺序发 `Send(now_if_idle)`；若 agent 在两轮之间自主开了唤醒轮，先等它结束再发下一条。撤回、清空在 daemon 本地完成；「立即发送」转为 `steer`（不支持 `steer` 的 agent 该项不可用）。忙时未指定投递方式时，所有 agent 统一默认「等这轮结束（`after_turn`）」。
+- **`after_turn` 排队统一归 daemon 运行时，不交给各家原生队列。** 适配器 `Send` 只收 `now_if_idle` 与 `steer`，`QueueEvent` 只报 `steer` 的生命周期。daemon 运行时在 `~/.bonfire` 下落盘维护每会话的待发队列，在 `TurnEndedEvent` 后按顺序发 `Send(now_if_idle)`；若 agent 在两轮之间自主开了唤醒轮，先等它结束再发下一条；agent 自己排着的唤醒没跑就离开了队列时，适配器发一条空闲信号（`SessionMetaEvent.Idle`），daemon 运行时据此再试。agent 没收下的插话（丢弃、拒收）交还 daemon 运行时放回队头；每条插话只有一种结局：被 agent 收下，或交还一次。用户自己取消的插话（中断、清空，`QueueCancelled`）不交还；适配器不能把 agent 只是没收下的插话报成取消。撤回、清空在 daemon 本地完成；「立即发送」转为 `steer`（不支持 `steer` 的 agent 该项不可用）。忙时未指定投递方式时，所有 agent 统一默认「等这轮结束（`after_turn`）」。
 - **电脑上已有的会话能导入。** 列出 agent 存储里的会话，选一个在 Bonfire 里恢复。这取代原来的「收编」。
 
 ### 4.3 holder：常驻

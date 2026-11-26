@@ -59,14 +59,21 @@ func (r SessionRef) SessionID() string {
 //     when !Caps.Steer, "send now" is unavailable.
 //   - Withdrawing one item or clearing the queue is handled locally in RuntimeEnv
 //     without writing to the adapter.
-//   - A drain Send that returns ErrTurnBusy (the agent opened a turn of its own, or an
-//     interaction is still open) is not a failure: the entry stays at the head of the
-//     queue and RuntimeEnv retries after the next TurnEndedEvent or interaction
-//     resolution. A drain Send that fails for any other reason stops draining and
-//     surfaces the error on that entry; later entries wait for the user.
-//   - A steer the agent never consumed (QueueEvent with State QueueDiscarded, or
-//     DispositionNotThisTurn after the one retry) goes back to the head of the local
-//     queue so the user's words are never silently lost.
+//   - A drain Send that returns ErrTurnBusy (the agent opened a turn of its own, the
+//     agent has work of its own queued, or an interaction is still open) is not a
+//     failure: the entry stays at the head of the queue and RuntimeEnv retries after
+//     the next TurnEndedEvent or interaction resolution. RuntimeEnv also tries to
+//     drain when it sees the session become idle (SessionMetaEvent with Idle true):
+//     work the agent queued on its own can leave its queue without running, and no
+//     TurnEndedEvent follows then. A drain Send that fails for any other reason stops
+//     draining and surfaces the error on that entry; later entries wait for the user.
+//   - A steer the agent never consumed (QueueEvent with State QueueDiscarded or
+//     QueueRefused, or DispositionNotThisTurn after the one retry) goes back to the
+//     head of the local queue so the user's words are never silently lost. Each
+//     steer ends once: taken by the agent, or handed back once. QueueCancelled means
+//     the user cancelled it (Interrupt, clearing the queue): it is not handed back,
+//     and an adapter never reports a steer the agent simply did not take as
+//     cancelled.
 //   - Draining only starts once RuntimeEnv has persisted the queue change, so a daemon
 //     crash between TurnEndedEvent and the drain Send neither drops nor repeats an entry
 //     (on restart the head entry is sent again only if no TurnStartedEvent carried its
@@ -604,7 +611,10 @@ type InterruptResult struct {
 	// timeout (recommended: DefaultInterruptConfirmTimeout = 10s).
 	// RuntimeEnv marks the runner stale and recycles the process before the next turn.
 	Unconfirmed bool
-	StillQueued []string // agent-side message IDs still pending after interrupt (e.g. unconsumed steer messages)
+	// StillQueued lists agent-side message IDs still pending after the interrupt
+	// (e.g. steers not consumed yet). It is advisory only: whether an entry goes
+	// back to RuntimeEnv's queue follows the QueueEvents the adapter emits for it.
+	StillQueued []string
 }
 
 // TurnRef names a turn for Rewind or Fork strictly by native anchor (no prompt/skip matching).

@@ -29,7 +29,8 @@ func r9Steers(evs []runtime.Event, clientMsgID string) (handbacks []runtime.Queu
 	for _, ev := range evs {
 		switch e := ev.(type) {
 		case runtime.QueueEvent:
-			if e.ClientMsgID == clientMsgID {
+			// Started and Completed are lifecycle (a fallback turn runs it), not outcomes.
+			if e.ClientMsgID == clientMsgID && e.State != runtime.QueueStarted && e.State != runtime.QueueCompleted {
 				handbacks = append(handbacks, e)
 			}
 		case runtime.MessageEvent:

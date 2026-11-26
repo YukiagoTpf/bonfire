@@ -157,6 +157,7 @@ type adapterState struct {
 	ActiveTurnID              string                            `json:"active_turn_id,omitempty"`
 	ActivePromptText          string                            `json:"active_prompt_text,omitempty"`
 	ActiveNativePromptID      string                            `json:"active_native_prompt_id,omitempty"`
+	ActiveSteer               *pendingInterjectSend             `json:"active_steer,omitempty"`
 	LastSettledNativePromptID string                            `json:"last_settled_native_prompt_id,omitempty"`
 	RecentlySettledPrompts    []string                          `json:"recently_settled_prompts,omitempty"`
 	IgnoredPreTurnWakeID      string                            `json:"ignored_pre_turn_wake_id,omitempty"`
@@ -253,6 +254,7 @@ type acpRunner struct {
 	activeTurnID              string
 	activePromptText          string
 	activeNativePromptID      string
+	activeSteer               *pendingInterjectSend // the steer the running fallback turn runs (QueueStarted sent)
 	lastSettledNativePromptID string
 	recentlySettledPrompts    []string
 	ignoredPreTurnWakeID      string
@@ -599,6 +601,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		activeTurnID:              p.ActiveTurnID,
 		activePromptText:          p.ActivePromptText,
 		activeNativePromptID:      p.ActiveNativePromptID,
+		activeSteer:               p.ActiveSteer,
 		lastSettledNativePromptID: p.LastSettledNativePromptID,
 		recentlySettledPrompts:    append([]string(nil), p.RecentlySettledPrompts...),
 		ignoredPreTurnWakeID:      p.IgnoredPreTurnWakeID,
@@ -942,6 +945,7 @@ func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
 		ActiveTurnID:              r.activeTurnID,
 		ActivePromptText:          r.activePromptText,
 		ActiveNativePromptID:      r.activeNativePromptID,
+		ActiveSteer:               r.activeSteer,
 		LastSettledNativePromptID: r.lastSettledNativePromptID,
 		RecentlySettledPrompts:    append([]string(nil), r.recentlySettledPrompts...),
 		IgnoredPreTurnWakeID:      r.ignoredPreTurnWakeID,
@@ -2245,6 +2249,7 @@ func (r *acpRunner) emitPendingTurnStartLocked(ps *pendingStart) {
 		return
 	}
 	next := ps.next
+	r.emitSteerStartedLocked(next.ClientMsgID, next.Text)
 	tev := runtime.TurnStartedEvent{
 		EventMeta: runtime.EventMeta{
 			Seq:    r.eventSeq.Add(1),
@@ -2322,6 +2327,7 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 	r.mu.Unlock()
 
 	if !r.eventsClosed {
+		r.emitSteerStartedLocked(clientMsgID, prompt)
 		seq := r.eventSeq.Add(1)
 		ev := runtime.TurnStartedEvent{
 			EventMeta: runtime.EventMeta{
@@ -3684,7 +3690,7 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	r.ignoredPreTurnWakeID = ""
 	r.steerPromptRPCIDs = nil
 	// Steers settle with the turn (see pendingInterjectSend).
-	unconsumedSteers := r.steersAtTurnEndLocked(status, isGrokSteerFallback(endAnchor))
+	unconsumedSteers := append(r.steersAtTurnEndLocked(status, isGrokSteerFallback(endAnchor)), r.takeActiveSteerLocked()...)
 
 	// Settle ONLY unclosed tools belonging to THIS turn; out-of-turn idle tools
 	// (TurnID == "") survive unrelated turns (rev4 #4, #5).
@@ -3934,7 +3940,7 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 	r.pendingNext = nil
 	r.heldForPendingNext = heldOutput{}
 	clear(r.trackedQueue)
-	unconsumedSteers := r.steersAtExitLocked()
+	unconsumedSteers := append(r.steersAtExitLocked(), r.takeActiveSteerLocked()...)
 	r.mu.Unlock()
 
 	for _, t := range tools {

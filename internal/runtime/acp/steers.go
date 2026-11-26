@@ -25,6 +25,7 @@ import (
 //     or accepted while no turn ran, it waits (AwaitingFallback) for Grok's
 //     interject-fallback- turn. That turn's TurnStarted is its outcome: Trigger
 //     user, AgentInitiated, its ClientMsgID and text (claimSteerFallbackLocked),
+//     preceded by QueueStarted and closed by QueueCompleted when that turn ends,
 //     the way the Claude adapter reports a late steer. If no such turn comes
 //     (process exit, user cancel, or another turn ends first), it ends as below;
 //   - refused: the interject failed (QueueRefused, handed back);
@@ -261,6 +262,7 @@ func isGrokSteerFallback(promptID string) bool {
 func (r *acpRunner) claimSteerFallbackLocked(next *pendingNextTurn) bool {
 	next.Trigger = runtime.TriggerContinuation
 	next.ClientMsgID = ""
+	r.activeSteer = nil
 	i := slices.IndexFunc(r.pendingInterjects, func(s pendingInterjectSend) bool {
 		return s.AwaitingFallback && !s.Closed && s.Text == next.Text
 	})
@@ -275,8 +277,43 @@ func (r *acpRunner) claimSteerFallbackLocked(next *pendingNextTurn) bool {
 	next.Trigger = runtime.TriggerUser
 	next.ClientMsgID = s.ClientMsgID
 	next.Text = s.Text
+	cp := *s
+	r.activeSteer = &cp
 	r.pruneSteersLocked()
 	return true
+}
+
+// takeActiveSteerLocked ends the steer the ending fallback turn ran: QueueCompleted,
+// as the Claude adapter closes a started steer (r.mu held).
+func (r *acpRunner) takeActiveSteerLocked() []runtime.Event {
+	s := r.activeSteer
+	if s == nil {
+		return nil
+	}
+	r.activeSteer = nil
+	return []runtime.Event{steerHandback(*s, runtime.QueueCompleted, "")}
+}
+
+// emitSteerStartedLocked emits QueueStarted for a steer whose fallback turn is
+// about to start, right before its TurnStarted, as the Claude adapter does for a
+// late steer (caller holds r.emitMu). clientMsgID "" (no steer claimed) emits
+// nothing.
+func (r *acpRunner) emitSteerStartedLocked(clientMsgID, text string) {
+	if clientMsgID == "" || r.eventsClosed {
+		return
+	}
+	ev := runtime.QueueEvent{
+		EventMeta:   runtime.EventMeta{Seq: r.eventSeq.Add(1), At: r.host.Now()},
+		MessageID:   clientMsgID,
+		ClientMsgID: clientMsgID,
+		When:        runtime.WhenSteer,
+		State:       runtime.QueueStarted,
+		Text:        text,
+	}
+	select {
+	case r.events <- ev:
+	case <-r.stopCh:
+	}
 }
 
 // emitUnclaimedFallbackLocked logs a fallback turn no open steer claimed, as a

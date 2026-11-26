@@ -777,3 +777,84 @@ func TestR10bFallbackSeenByOutputClaims(t *testing.T) {
 	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
 	r9WantTaken(t, evs, "c-steer", "also this")
 }
+
+// Round 10c: as the Claude adapter, the claimed fallback turn is preceded by
+// QueueStarted for its steer (ClientMsgID, When steer, its text); an unclaimed one
+// by none. Both ways a fallback turn is first seen.
+func TestR10cQueueStartedBeforeFallbackTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		push func(tr *runtimetest.ReplayTransport)
+	}{
+		{"from_queue", func(tr *runtimetest.ReplayTransport) { r9Fallback(tr, "q", "also this") }},
+		{"from_output", func(tr *runtimetest.ReplayTransport) { tr.PushStdoutLine(r8Chunk(grokSteerFallbackPrefix+"o", "ok")) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, tr, r, evs := r10bAwaiting(t, "h-r10c-"+tc.name)
+			tc.push(tr)
+			evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
+			started := -1
+			for i, ev := range evs {
+				switch e := ev.(type) {
+				case runtime.QueueEvent:
+					if e.ClientMsgID == "c-steer" && e.State == runtime.QueueStarted {
+						if started >= 0 || e.When != runtime.WhenSteer || e.Text != "also this" || e.MessageID != "c-steer" {
+							t.Fatalf("QueueStarted = %+v (seen before: %v)", e, started >= 0)
+						}
+						started = i
+					}
+				case runtime.TurnStartedEvent:
+					if e.ClientMsgID == "c-steer" {
+						if started < 0 || started != i-1 {
+							rev2Dump(t, evs)
+							t.Fatalf("TurnStarted at %d, QueueStarted at %d: want QueueStarted right before", i, started)
+						}
+						return
+					}
+				}
+			}
+			rev2Dump(t, evs)
+			t.Fatal("no claimed fallback turn")
+		})
+	}
+	t.Run("unclaimed", func(t *testing.T) {
+		ctx, tr, r := r9Open(t, "h-r10c-none")
+		_ = ctx
+		r9Fallback(tr, "x", "nobody's")
+		for _, ev := range collectForWindow(r.Events(), 300*time.Millisecond) {
+			if q, ok := ev.(runtime.QueueEvent); ok && q.State == runtime.QueueStarted {
+				t.Fatalf("QueueStarted %+v for an unclaimed fallback turn", q)
+			}
+		}
+	})
+}
+
+// Round 10c: the started steer ends with QueueCompleted when its fallback turn
+// ends, before that TurnEnded (no steer stays "started").
+func TestR10cQueueCompletedWhenFallbackTurnEnds(t *testing.T) {
+	_, tr, r, evs := r10bAwaiting(t, "h-r10c-done")
+	r9Fallback(tr, "q", "also this")
+	evs = append(evs, collectForWindow(r.Events(), 300*time.Millisecond)...)
+	var states []string
+	fallbackTurn := ""
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.QueueEvent:
+			if e.ClientMsgID == "c-steer" {
+				states = append(states, string(e.State))
+			}
+		case runtime.TurnStartedEvent:
+			if e.ClientMsgID == "c-steer" {
+				fallbackTurn = e.TurnID
+			}
+		case runtime.TurnEndedEvent:
+			if e.TurnID == fallbackTurn && fallbackTurn != "" {
+				states = append(states, "turn_ended")
+			}
+		}
+	}
+	if strings.Join(states, ",") != "started,completed,turn_ended" {
+		rev2Dump(t, evs)
+		t.Fatalf("steer lifecycle %v, want started, completed, then the fallback turn's end", states)
+	}
+}

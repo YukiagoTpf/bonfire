@@ -495,12 +495,15 @@ type runtimeAwareSink interface {
 // Such an App shows what it sent to a working agent other than Claude as
 // queued by itself, as under herdr only Claude's queue reached the hub. A
 // headless runtime session reports its queue for every agent, so that App
-// would show each message twice: for it, a runtime session of another
-// agent carries no queue, as under herdr.
+// would show each message twice: for it, a working runtime session of
+// another agent carries no queue, as under herdr. Only while working: the
+// App shows its own "queued" only then, and a queue left when the session
+// stopped (a failed head waiting for the user) is the hub's to show, so
+// the user can withdraw it or send it now.
 func (h *Hub) hideRuntimeQueueLocked(upd *pb.FleetUpdate) *pb.FleetUpdate {
 	var hide []int
 	for i, s := range upd.GetSessions() {
-		if len(s.GetQueued()) == 0 || s.GetAgent() == "claude" {
+		if len(s.GetQueued()) == 0 || s.GetAgent() == "claude" || s.GetHostStatus() != pb.HostStatus_HOST_STATUS_WORKING {
 			continue
 		}
 		r := s.GetRef()

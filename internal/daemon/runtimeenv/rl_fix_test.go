@@ -294,3 +294,16 @@ func TestRLSyncCutShortLeavesThePositionStale(t *testing.T) {
 		t.Fatalf("caught up from a position read only part way: reads %q", reads)
 	}
 }
+
+// A steer the user cancelled, reported without its words, is still named
+// in the notice: they are the ones it was sent with.
+func TestRLCancelledSteerWithoutTextIsNamed(t *testing.T) {
+	r := newV4Rig(t, runtime.KindCodex, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	if _, err := r.send("整理日志", "steer", "qs"); err != nil {
+		t.Fatal(err)
+	}
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueCancelled)})
+	r.waitNotice("插话已取消，没有发出：「整理日志」")
+}

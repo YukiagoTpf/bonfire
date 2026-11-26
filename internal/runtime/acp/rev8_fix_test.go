@@ -126,8 +126,8 @@ func TestR8AttachForcesIdleReleaseOff(t *testing.T) {
 	}
 }
 
-// Low 3 (Agy too): a history whose last turn is still open keeps the cursor before
-// that turn, so the next read resends it whole.
+// Low 3 (Agy too), round 9 mid 1: a history whose last turn is still open ends with a
+// cursor that records it, and the next read resends the whole transcript (Reset).
 func TestR8HistoryCursorBeforeOpenTrailingTurn(t *testing.T) {
 	upd := func(pid, kind, text string) rpcMessage {
 		return rpcMessage{Method: "session/update", Params: json.RawMessage(`{"sessionId":"s","_meta":{"promptId":"` + pid + `"},"update":{"sessionUpdate":"` + kind + `","content":{"type":"text","text":"` + text + `"}}}`)}
@@ -137,14 +137,15 @@ func TestR8HistoryCursorBeforeOpenTrailingTurn(t *testing.T) {
 	evs, unstable := coalesceReplayHistory(frames, time.Unix(0, 0))
 	b := sliceHistoryBatch(historyLoad{historyID: "h", events: evs, unstable: unstable}, "", true)
 	start := trailingOpenTurnStart(evs)
-	if start == len(evs) || b.Cursor != itoa(start) || len(b.Events) != len(evs) {
+	if start == len(evs) || b.Cursor != itoa(openTurnCursorBase+start) || len(b.Events) != len(evs) {
 		t.Fatalf("cursor %s, events %d/%d, trailing turn at %d: want all events and the cursor at the trailing turn", b.Cursor, len(b.Events), len(evs), start)
 	}
-	// Once the turn has ended the cursor covers it.
+	// Once the turn has ended, the read at that cursor sends everything again with
+	// Reset, and the cursor covers it.
 	evs2, _ := coalesceReplayHistory(append(frames, rpcMessage{Method: "_x.ai/session_notification", Params: json.RawMessage(`{"sessionId":"s","update":{"sessionUpdate":"turn_completed","prompt_id":"p2","stop_reason":"end_turn"}}`)}), time.Unix(0, 0))
 	b2 := sliceHistoryBatch(historyLoad{historyID: "h", events: evs2}, b.Cursor, true)
-	if b2.Cursor != itoa(len(evs2)) || b2.Reset {
-		t.Fatalf("after the turn ended: cursor %s reset=%v, want %d", b2.Cursor, b2.Reset, len(evs2))
+	if b2.Cursor != itoa(len(evs2)) || !b2.Reset || len(b2.Events) != len(evs2) {
+		t.Fatalf("after the turn ended: cursor %s reset=%v events %d, want reset, %d events, cursor %d", b2.Cursor, b2.Reset, len(b2.Events), len(evs2), len(evs2))
 	}
 }
 

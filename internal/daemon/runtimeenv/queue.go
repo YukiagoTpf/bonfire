@@ -63,6 +63,8 @@ const (
 	msgQueueNoRelease      = "还有排队的消息，暂时不能休眠"
 	// msgQueueFailedFmt takes the reason the head was not sent.
 	msgQueueFailedFmt = "排队的消息没发出去：%s。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发"
+	// msgQueueUnknownNotice stands alone: the message may well have gone.
+	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发"
 )
 
 // queuedMsg is one message waiting for the agent.
@@ -408,7 +410,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		if sleeping {
 			if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
 				e.log.Warn("queue drain: wake failed", "session", s.id, "err", err)
-				e.failQueueHead(ctx, s, head, msgQueueWakeFailed)
+				e.failQueueHead(ctx, s, head, msgQueueWakeFailed, "")
 				return
 			}
 			continue
@@ -489,25 +491,29 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			return
 		case isAnswerBehindOutput(err):
 			e.log.Warn("queue drain: delivery unknown", "session", s.id, "err", err)
-			e.failQueueHead(ctx, s, head, msgQueueUnknownSent)
+			e.failQueueHead(ctx, s, head, msgQueueUnknownSent, msgQueueUnknownNotice)
 			return
 		default:
 			e.log.Warn("queue drain: send failed", "session", s.id, "err", err)
-			e.failQueueHead(ctx, s, head, userMessage(mapRuntimeErrorLog(e.log, err)))
+			e.failQueueHead(ctx, s, head, userMessage(mapRuntimeErrorLog(e.log, err)), "")
 			return
 		}
 	}
 }
 
-// failQueueHead marks the head failed, stops draining and tells the user.
+// failQueueHead marks the head failed (reason is kept on the entry), stops
+// draining and tells the user: notice, or by default that it was not sent.
 // The session then reports its own status again (no longer WORKING for a
 // queue that does not move); the hub clears its queue on that change, so
 // the queue is announced again after the report.
-func (e *Env) failQueueHead(ctx context.Context, s *rtSession, head queuedMsg, reason string) {
+func (e *Env) failQueueHead(ctx context.Context, s *rtSession, head queuedMsg, reason, notice string) {
 	if err := e.setQueueState(s, head.ClientMsgID, queueStateFailed, reason); err != nil {
 		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 	}
-	e.notifyQueue(ctx, s, fmt.Sprintf(msgQueueFailedFmt, strings.TrimRight(reason, "。")), true)
+	if notice == "" {
+		notice = fmt.Sprintf(msgQueueFailedFmt, strings.TrimRight(reason, "。"))
+	}
+	e.notifyQueue(ctx, s, notice, true)
 	e.reportSessions(ctx)
 	e.announceQueue(ctx, s)
 }

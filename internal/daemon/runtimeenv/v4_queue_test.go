@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -1549,5 +1551,31 @@ func (r *v4Rig) setHeadSending(turnsAtSend int) {
 	b, _ = json.Marshal(qf)
 	if err := os.WriteFile(m[0], b, 0o600); err != nil {
 		r.t.Fatal(err)
+	}
+}
+
+// A drained message whose delivery is unknown gets a notice of its own,
+// not "was not sent" wrapped around "may have been sent".
+func TestV4QueueUnknownDeliveryNotice(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID == "qa" {
+				return nil, fmt.Errorf("adapter write: %w", holderclient.ErrAnswerBehindOutput), true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t0")
+	r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发")
+	for _, n := range r.notices() {
+		if strings.Contains(n, "没发出去") {
+			t.Fatalf("unknown delivery told as not sent: %q", n)
+		}
+	}
+	if q := r.queueFile(); len(q) != 1 || q[0]["state"] != "failed" {
+		t.Fatalf("queue: %v", q)
 	}
 }

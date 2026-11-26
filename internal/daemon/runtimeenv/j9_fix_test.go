@@ -3,6 +3,7 @@ package runtimeenv_test
 // Tests for the joint review 9 fixes.
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -33,11 +34,16 @@ func TestJ9FixOnlySteeredSendsAreSaved(t *testing.T) {
 			return nil, nil, false
 		}
 	})
+	time.Sleep(200 * time.Millisecond) // the start's own writes
+	before := r.recordStat()
 	if _, err := r.send("M", "now_if_idle", "qm"); err != nil {
 		t.Fatal(err)
 	}
 	if savedDuring.Load() || slices.Contains(r.savedSentSteers(), "qm") {
 		t.Fatal("an ordinary send was saved as a steer")
+	}
+	if after := r.recordStat(); !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("an ordinary send rewrote the session record")
 	}
 	r.turnStart("t1", "qm", "M")
 	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
@@ -216,5 +222,66 @@ func TestJ9FixReloadedTurnStillMovesTheSession(t *testing.T) {
 	}
 	if ends != 2 {
 		t.Fatalf("turn ends shown after the reload: %d, want 2 (t1, t5)", ends)
+	}
+}
+
+// recordStat is the session record file's stat.
+func (r *v4Rig) recordStat() os.FileInfo {
+	r.t.Helper()
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	if len(recs) != 1 {
+		r.t.Fatalf("session records: %v", recs)
+	}
+	fi, err := os.Stat(recs[0])
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return fi
+}
+
+// An interrupt cuts the reload's read short; it reads again, and when that
+// read works the conversation is the reloaded one, with no notice.
+func TestJ9FixInterruptedReloadReadsAgain(t *testing.T) {
+	var reads atomic.Int32
+	reading := make(chan struct{})
+	r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+		ad.caps.RewindConversation = true
+		ad.rewindFullRewrite = true
+		ad.readHistoryCtxFn = func(ctx context.Context, historyID, cursor string) (*runtime.HistoryBatch, error) {
+			if cursor != "" {
+				return &runtime.HistoryBatch{HistoryID: "th", Cursor: "after:t1"}, nil
+			}
+			if reads.Add(1) == 1 {
+				close(reading)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return &runtime.HistoryBatch{HistoryID: "th", Cursor: "after:t1", Events: historyTurn("t1", "t1", "q1", "a1")}, nil
+		}
+	})
+	sid := r.ref.GetSessionId()
+	for _, n := range []string{"1", "2"} {
+		pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "t" + n, Prompt: "q" + n})
+		pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+	}
+	r.up.waitFor(t, "2 turns", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 2 })
+	if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	<-reading
+	if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Interrupt{Interrupt: &pb.Interrupt{Session: r.ref}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.up.waitFor(t, "reloaded", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, sid, true), []string{"q1"})
+	})
+	if n := reads.Load(); n != 2 {
+		t.Fatalf("reads %d, want 2", n)
+	}
+	texts := runtimeenv.UserTextsForTest()
+	for _, n := range r.notices() {
+		if n == texts["history_reload_interrupted"] || n == texts["history_reload_failed"] {
+			t.Fatalf("notice after a read that worked: %q", n)
+		}
 	}
 }

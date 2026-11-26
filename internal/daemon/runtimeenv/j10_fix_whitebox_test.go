@@ -66,6 +66,10 @@ func TestJ10FixHeldHandBackKeepsTheWrittenCheckpoint(t *testing.T) {
 	if _, ok := rec.SentSteers["sb"]; ok {
 		t.Fatal("the cancelled steer is still in the record")
 	}
+	env.flushPendingCheckpoint(s, nil, true) // held: nothing goes, it stays pending
+	if rec := read(); rec.State.LastSeq != 5 {
+		t.Fatalf("a flush while held: last_seq %d", rec.State.LastSeq)
+	}
 	env.mu.Lock()
 	s.settling["qa"] = nil
 	env.mu.Unlock()

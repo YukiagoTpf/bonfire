@@ -19,15 +19,23 @@ import (
 //     fallback turn (31).
 //
 // Every steer therefore ends exactly once:
-//   - taken: MessageEvent Interjection with its ClientMsgID, emitted when it is
-//     known to reach the model: agent output follows its acceptance in the turn,
-//     the turn ends on its own, or it was accepted while no turn ran;
+//   - taken: MessageEvent Interjection with its ClientMsgID, emitted when agent
+//     output follows its acceptance in the running turn (the model read it);
+//   - run as its own turn: accepted but not read when its turn ended on its own,
+//     or accepted while no turn ran, it waits (AwaitingFallback) for Grok's
+//     interject-fallback- turn. That turn's TurnStarted is its outcome: Trigger
+//     user, AgentInitiated, its ClientMsgID and text (claimSteerFallbackLocked),
+//     the way the Claude adapter reports a late steer. If no such turn comes
+//     (process exit, user cancel, or another turn ends first), it ends as below;
 //   - refused: the interject failed (QueueRefused, handed back);
 //   - cancelled: the user interrupted the turn before the model read it, or before
 //     Grok answered the interject (QueueCancelled, not handed back);
 //   - discarded (handed back): the process exited first, the turn failed before
-//     the model read it, or Grok left the interject unanswered through a second
-//     turn end.
+//     the model read it (未验证: whether Grok still runs a fallback then is not
+//     recorded; if it does, the fallback is absorbed as an unclaimed agent turn and
+//     RuntimeEnv may deliver the steer twice), Grok left the interject unanswered
+//     through a second turn end, or no fallback turn came before another turn
+//     ended.
 //
 // An entry whose outcome was reported stays as a tombstone (Closed) until its
 // answer and echo have come, so a late answer or echo is absorbed, not reported
@@ -41,6 +49,9 @@ type pendingInterjectSend struct {
 	Echoed      bool   `json:"echoed,omitempty"`
 	Closed      bool   `json:"closed,omitempty"`    // the outcome was reported
 	TurnEnds    int    `json:"turn_ends,omitempty"` // turn ends seen since it was written
+	// AwaitingFallback: accepted, not read in its turn; Grok runs it as a turn of
+	// its own next (see above).
+	AwaitingFallback bool `json:"awaiting_fallback,omitempty"`
 }
 
 const (
@@ -137,7 +148,7 @@ func (r *acpRunner) steerAnsweredLocked(rpcID int64, errMsg *string) []runtime.E
 		s.Accepted = true
 		if !r.inTurn {
 			// Accepted with no turn running: Grok runs it as a turn of its own.
-			r.closeSteerLocked(i, steerTaken(*s), &out)
+			s.AwaitingFallback = true
 		}
 	}
 	r.pruneSteersLocked()
@@ -173,7 +184,7 @@ func (r *acpRunner) steerEchoedLocked(text string) ([]runtime.Event, bool) {
 	if !s.Closed {
 		s.Accepted = true
 		if !r.inTurn {
-			r.closeSteerLocked(i, steerTaken(*s), &out)
+			s.AwaitingFallback = true
 		}
 	}
 	r.pruneSteersLocked()
@@ -186,7 +197,7 @@ func (r *acpRunner) steerEchoedLocked(text string) ([]runtime.Event, bool) {
 func (r *acpRunner) steersReadLocked() []runtime.Event {
 	var out []runtime.Event
 	for i, s := range r.pendingInterjects {
-		if s.Accepted && !s.Closed {
+		if s.Accepted && !s.Closed && !s.AwaitingFallback {
 			r.closeSteerLocked(i, steerTaken(s), &out)
 		}
 	}
@@ -197,13 +208,18 @@ func (r *acpRunner) steersReadLocked() []runtime.Event {
 }
 
 // steersAtTurnEndLocked settles steers when a turn ends with status (r.mu held).
-func (r *acpRunner) steersAtTurnEndLocked(status runtime.TurnStatus) []runtime.Event {
+// fallbackTurn is true for Grok's fallback turn of a steer: Grok runs those one
+// after another, so its end does not count against steers awaiting theirs.
+func (r *acpRunner) steersAtTurnEndLocked(status runtime.TurnStatus, fallbackTurn bool) []runtime.Event {
 	var out []runtime.Event
 	cancelled := status == runtime.TurnCancelled || status == runtime.TurnInterrupted
 	for i := range r.pendingInterjects {
 		s := r.pendingInterjects[i]
 		if s.Closed {
 			r.pendingInterjects[i].TurnEnds++
+			continue
+		}
+		if s.AwaitingFallback && fallbackTurn && !cancelled {
 			continue
 		}
 		r.pendingInterjects[i].TurnEnds++
@@ -215,12 +231,76 @@ func (r *acpRunner) steersAtTurnEndLocked(status runtime.TurnStatus) []runtime.E
 			}
 			r.closeSteerLocked(i, steerHandback(s, runtime.QueueCancelled, reason), &out)
 		case s.Accepted && status == runtime.TurnFailed:
+			// 未验证: Grok's behaviour after a failed turn is not recorded.
 			r.closeSteerLocked(i, steerHandback(s, runtime.QueueDiscarded, "the turn failed before the agent read the steer"), &out)
+		case s.AwaitingFallback && r.pendingInterjects[i].TurnEnds >= unansweredSteerTurnEnds:
+			r.closeSteerLocked(i, steerHandback(s, runtime.QueueDiscarded, "the agent ran no turn for the steer"), &out)
 		case s.Accepted:
-			// Read in the turn, or run by Grok as a turn of its own next.
-			r.closeSteerLocked(i, steerTaken(s), &out)
+			// Not read in the turn: Grok runs it as a turn of its own next.
+			r.pendingInterjects[i].AwaitingFallback = true
 		case r.pendingInterjects[i].TurnEnds >= unansweredSteerTurnEnds:
 			r.closeSteerLocked(i, steerHandback(s, runtime.QueueDiscarded, "the agent never answered the steer"), &out)
+		}
+	}
+	r.pruneSteersLocked()
+	return out
+}
+
+// isGrokSteerFallback reports the promptId of the turn Grok runs for a steer it
+// accepted too late for its turn.
+func isGrokSteerFallback(promptID string) bool {
+	return len(promptID) > len(grokSteerFallbackPrefix) && promptID[:len(grokSteerFallbackPrefix)] == grokSteerFallbackPrefix
+}
+
+// claimSteerFallbackLocked gives a fallback turn (next, an interject-fallback-
+// prompt) its steer: the oldest one awaiting a fallback with the same text, else
+// the oldest one awaiting (Grok's text may be cut). The steer's outcome is this
+// turn: next gets Trigger user, its ClientMsgID and text. With none awaiting (the
+// steer was handed back or cancelled already, or is unknown) next stays an agent
+// turn with no ClientMsgID, and false is returned (r.mu held).
+func (r *acpRunner) claimSteerFallbackLocked(next *pendingNextTurn) bool {
+	next.Trigger = runtime.TriggerContinuation
+	next.ClientMsgID = ""
+	i := slices.IndexFunc(r.pendingInterjects, func(s pendingInterjectSend) bool {
+		return s.AwaitingFallback && !s.Closed && s.Text == next.Text
+	})
+	if i < 0 {
+		i = slices.IndexFunc(r.pendingInterjects, func(s pendingInterjectSend) bool { return s.AwaitingFallback && !s.Closed })
+	}
+	if i < 0 {
+		return false
+	}
+	s := &r.pendingInterjects[i]
+	s.Closed, s.TurnEnds = true, 0
+	next.Trigger = runtime.TriggerUser
+	next.ClientMsgID = s.ClientMsgID
+	next.Text = s.Text
+	r.pruneSteersLocked()
+	return true
+}
+
+// emitUnclaimedFallbackLocked logs a fallback turn no open steer claimed, as a
+// hidden RawEvent in that turn (caller holds r.emitMu).
+func (r *acpRunner) emitUnclaimedFallbackLocked(turnID string, next *pendingNextTurn) {
+	if r.eventsClosed {
+		return
+	}
+	ev := runtime.NewRawEvent(runtime.EventMeta{Seq: r.eventSeq.Add(1), At: r.host.Now(), TurnID: turnID},
+		"acp:steer_fallback_unclaimed", "Grok ran a steer fallback turn with no open steer for it; run as an agent turn", nil)
+	ev.Visible = false
+	select {
+	case r.events <- ev:
+	case <-r.stopCh:
+	}
+}
+
+// steersCancelAwaitingLocked cancels steers waiting for their fallback turn when
+// the user interrupts with no turn running (r.mu held).
+func (r *acpRunner) steersCancelAwaitingLocked() []runtime.Event {
+	var out []runtime.Event
+	for i, s := range r.pendingInterjects {
+		if s.AwaitingFallback && !s.Closed {
+			r.closeSteerLocked(i, steerHandback(s, runtime.QueueCancelled, "the user interrupted before the agent ran the steer"), &out)
 		}
 	}
 	r.pruneSteersLocked()

@@ -1036,14 +1036,16 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 
 // grokWakeTurn describes a prompt Grok started on its own: task-completed- and
 // subagent-completed- prompts are background wakes (the suffix names the task);
-// interject-fallback- runs a steer accepted too late for its turn (a
-// continuation; the steer itself was reported taken, see pendingInterjectSend);
+// interject-fallback- runs a user's steer accepted too late for its turn (Trigger
+// user, agent-initiated; see pendingInterjectSend);
 // anything else (a scheduler or monitor firing, whatever its runningKind) is a
 // scheduled wake.
 func grokWakeTurn(promptID, text string) *pendingNextTurn {
 	next := &pendingNextTurn{Trigger: runtime.TriggerScheduled, PromptID: promptID, Text: text}
 	if strings.HasPrefix(promptID, grokSteerFallbackPrefix) {
-		next.Trigger = runtime.TriggerContinuation
+		// The user's steer, run by Grok as a turn of its own (live, a steer claims
+		// it; see claimSteerFallbackLocked).
+		next.Trigger = runtime.TriggerUser
 		return next
 	}
 	for _, prefix := range grokWakePrefixes {

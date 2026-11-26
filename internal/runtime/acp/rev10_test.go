@@ -296,6 +296,12 @@ func TestR10RandomInterleavingEverySteerEndsOnce(t *testing.T) {
 				case runtime.QueueDiscarded, runtime.QueueRefused, runtime.QueueCancelled:
 					outcome[e.ClientMsgID]++
 				}
+			case runtime.TurnStartedEvent:
+				// Round 10b (lead's decision): Grok's fallback turn for a steer is
+				// that steer's outcome.
+				if e.AgentInitiated && e.ClientMsgID != "" {
+					outcome[e.ClientMsgID]++
+				}
 			}
 		}
 		report := func(format string, args ...any) {

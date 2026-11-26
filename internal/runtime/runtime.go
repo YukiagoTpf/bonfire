@@ -70,7 +70,11 @@ func (r SessionRef) SessionID() string {
 //   - A steer the agent never consumed (QueueEvent with State QueueDiscarded or
 //     QueueRefused, or DispositionNotThisTurn after the one retry) goes back to the
 //     head of the local queue so the user's words are never silently lost. Each
-//     steer ends once: taken by the agent, or handed back once. QueueCancelled means
+//     steer ends once: taken by the agent, or handed back once. Taken is either a
+//     MessageEvent with Interjection and the steer's ClientMsgID (read in the
+//     running turn) or, for a steer that came too late for its turn, an
+//     agent-initiated TurnStartedEvent with Trigger user and that ClientMsgID (the
+//     agent runs it as a turn of its own). QueueCancelled means
 //     the user cancelled it: when the user interrupts, steers the agent has not
 //     read yet are reported cancelled. They are not handed back and not resent,
 //     and an adapter never reports a steer the agent simply did not take as

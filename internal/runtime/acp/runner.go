@@ -71,6 +71,9 @@ type pendingNextTurn struct {
 	PromptID string              `json:"prompt_id"`
 	TaskID   string              `json:"task_id,omitempty"`
 	Text     string              `json:"text,omitempty"`
+	// ClientMsgID is set when the turn is Grok's fallback run of a steer (claimed
+	// in beginPendingTurnLocked, see claimSteerFallbackLocked).
+	ClientMsgID string `json:"client_msg_id,omitempty"`
 }
 
 // pendingUserTurnState tracks a Send(WhenNowIfIdle) reservation (guarded by r.mu).
@@ -1259,7 +1262,14 @@ func (r *acpRunner) Interrupt(ctx context.Context) (*runtime.InterruptResult, er
 	targetTurnID := r.activeTurnID
 	targetNoRPC := r.inTurn && !r.turnExpectsRPC && r.activePromptRPCID == 0
 	doneCh := r.turnDoneCh
+	// With a turn running, settling it cancels the steers it has; with none, the
+	// steers waiting for their fallback turn are cancelled here.
+	var cancelledSteers []runtime.Event
+	if !hadTurn {
+		cancelledSteers = r.steersCancelAwaitingLocked()
+	}
 	r.mu.Unlock()
+	r.emitSteerOutcomes(cancelledSteers)
 
 	params := map[string]any{
 		"sessionId": r.nativeSessionID(),
@@ -2078,6 +2088,7 @@ type pendingStart struct {
 	usage        *runtime.TurnUsage
 	apiErr       *runtime.APIError
 	held         heldOutput // output that arrived while the turn waited in pendingNext
+	unclaimed    bool       // a steer fallback turn no open steer claims (logged)
 }
 
 // heldOutput is the output of the wake waiting in pendingNext, kept back until
@@ -2197,6 +2208,11 @@ func (r *acpRunner) deferNextLocked(next *pendingNextTurn) {
 // r.emitMu and keeps the slot from being observed free in between).
 func (r *acpRunner) beginPendingTurnLocked(next *pendingNextTurn) *pendingStart {
 	ps := &pendingStart{next: next, turnID: runtime.NewTurnID(), nativeAnchor: next.PromptID}
+	if isGrokSteerFallback(next.PromptID) {
+		cp := *next
+		ps.unclaimed = !r.claimSteerFallbackLocked(&cp)
+		ps.next = &cp
+	}
 	r.inTurn = true
 	r.turnExpectsRPC = false
 	r.turnDoneCh = make(chan struct{})
@@ -2238,12 +2254,16 @@ func (r *acpRunner) emitPendingTurnStartLocked(ps *pendingStart) {
 		Trigger:        next.Trigger,
 		AgentInitiated: true,
 		TriggerTaskID:  next.TaskID,
+		ClientMsgID:    next.ClientMsgID,
 		Prompt:         next.Text,
 		NativeAnchor:   ps.nativeAnchor,
 	}
 	select {
 	case r.events <- tev:
 	case <-r.stopCh:
+	}
+	if ps.unclaimed {
+		r.emitUnclaimedFallbackLocked(ps.turnID, next)
 	}
 }
 
@@ -2283,6 +2303,13 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 		return
 	}
 	turnID := runtime.NewTurnID()
+	var clientMsgID string
+	unclaimed := false
+	if isGrokSteerFallback(msgID) {
+		claim := grokWakeTurn(msgID, prompt)
+		unclaimed = !r.claimSteerFallbackLocked(claim)
+		trigger, clientMsgID, prompt = claim.Trigger, claim.ClientMsgID, claim.Text
+	}
 	r.inTurn = true
 	r.turnExpectsRPC = false
 	r.turnDoneCh = make(chan struct{})
@@ -2305,12 +2332,16 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 			Trigger:        trigger,
 			AgentInitiated: true,
 			TriggerTaskID:  taskID,
+			ClientMsgID:    clientMsgID,
 			Prompt:         prompt,
 			NativeAnchor:   msgID,
 		}
 		select {
 		case r.events <- ev:
 		case <-r.stopCh:
+		}
+		if unclaimed {
+			r.emitUnclaimedFallbackLocked(turnID, &pendingNextTurn{PromptID: msgID, Text: prompt})
 		}
 	}
 	r.emitMu.Unlock()
@@ -3653,7 +3684,7 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	r.ignoredPreTurnWakeID = ""
 	r.steerPromptRPCIDs = nil
 	// Steers settle with the turn (see pendingInterjectSend).
-	unconsumedSteers := r.steersAtTurnEndLocked(status)
+	unconsumedSteers := r.steersAtTurnEndLocked(status, isGrokSteerFallback(endAnchor))
 
 	// Settle ONLY unclosed tools belonging to THIS turn; out-of-turn idle tools
 	// (TurnID == "") survive unrelated turns (rev4 #4, #5).

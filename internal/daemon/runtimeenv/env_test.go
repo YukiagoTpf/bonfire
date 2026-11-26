@@ -356,8 +356,22 @@ type fakeAdapter struct {
 	respondErr error
 	// readHistoryFn, when set, answers ReadHistory.
 	readHistoryFn func(historyID, cursor string) (*runtime.HistoryBatch, error)
+	// readHistoryCtxFn is readHistoryFn with the read's context.
+	readHistoryCtxFn func(ctx context.Context, historyID, cursor string) (*runtime.HistoryBatch, error)
 	// historyReads records the cursor of every ReadHistory call.
 	historyReads []string
+	// busyUntilTurnStarts makes a turn-starting Send leave the fake busy
+	// until the turn starts or ends: another turn-starting Send meanwhile
+	// gets ErrTurnBusy, as from a real agent (the v4 queue tests).
+	busyUntilTurnStarts bool
+	// rewindFullRewrite makes a real Rewind rewrite the transcript in place
+	// and emit HistoryRewrittenEvent{FullRewrite: true}, as Codex does.
+	rewindFullRewrite bool
+	// rewindNewHistory is the FullRewrite event's NewHistory.
+	rewindNewHistory string
+	// afterFullRewrite runs after Rewind emitted the FullRewrite event and
+	// before it returns.
+	afterFullRewrite func()
 }
 
 func newFakeAdapter(kind runtime.Kind) *fakeAdapter {
@@ -424,12 +438,16 @@ func (a *fakeAdapter) ListSessions(_ context.Context, _ runtime.Host, _ runtime.
 	}}, nil
 }
 
-func (a *fakeAdapter) ReadHistory(_ context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
+func (a *fakeAdapter) ReadHistory(ctx context.Context, _ runtime.Host, _ runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
 	if !a.caps.ReadNativeHistory {
 		return nil, runtime.ErrUnsupported
 	}
 	a.mu.Lock()
 	a.historyReads = append(a.historyReads, afterCursor)
+	if cfn := a.readHistoryCtxFn; cfn != nil {
+		a.mu.Unlock()
+		return cfn(ctx, historyID, afterCursor)
+	}
 	fn := a.readHistoryFn
 	evs := slices.Clone(a.readHistoryEvents)
 	a.mu.Unlock()
@@ -529,6 +547,10 @@ type fakeRunner struct {
 	hangForever bool
 	openIx      map[string]runtime.InteractionOpenedEvent
 	openTools   map[string]bool
+	// startPending is set by a turn-starting Send until the turn starts
+	// (or ends): like a real agent, the fake refuses another turn-starting
+	// Send meanwhile (ErrTurnBusy).
+	startPending bool
 }
 
 func newFakeRunner(ad *fakeAdapter, host runtime.Host, tr runtime.Transport, state runtime.RunnerState, attached, hangForever bool) *fakeRunner {
@@ -784,6 +806,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 	case "turn_start":
 		r.mu.Lock()
 		r.state.ActiveTurnID = m.TurnID
+		r.startPending = false
 		r.mu.Unlock()
 		trigger := runtime.TurnTrigger(m.Trigger)
 		if trigger == "" {
@@ -852,6 +875,7 @@ func (r *fakeRunner) handleWire(frameSeq uint64, m wireMsg) {
 	case "turn_end":
 		r.mu.Lock()
 		r.state.ActiveTurnID = ""
+		r.startPending = false
 		r.mu.Unlock()
 		st := runtime.TurnStatus(m.Status)
 		if st == "" {
@@ -959,6 +983,17 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	if !r.ad.Caps().SupportsWhen(in.EffectiveWhen()) {
 		return nil, runtime.ErrUnsupported
 	}
+	r.ad.mu.Lock()
+	startsTurn := r.ad.busyUntilTurnStarts && in.EffectiveWhen() == runtime.WhenNowIfIdle
+	r.ad.mu.Unlock()
+	if startsTurn {
+		r.mu.Lock()
+		pending := r.startPending
+		r.mu.Unlock()
+		if pending {
+			return nil, runtime.ErrTurnBusy
+		}
+	}
 	if firstDisp == runtime.DispositionNotThisTurn {
 		r.ad.mu.Lock()
 		r.ad.sendCount++
@@ -976,6 +1011,11 @@ func (r *fakeRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.S
 	r.ad.sendInputs = append(r.ad.sendInputs, in)
 	r.ad.lastSendInput = in
 	r.ad.mu.Unlock()
+	if startsTurn {
+		r.mu.Lock()
+		r.startPending = true
+		r.mu.Unlock()
+	}
 	return &runtime.SendResult{MessageID: "msg-1", Disposition: runtime.DispositionStarted}, nil
 }
 
@@ -1040,7 +1080,14 @@ func (r *fakeRunner) Rewind(_ context.Context, req runtime.RewindReq) (*runtime.
 	r.ad.mu.Lock()
 	r.ad.rewindCount++
 	r.ad.rewindReqs = append(r.ad.rewindReqs, req)
+	full, after, newHist := r.ad.rewindFullRewrite, r.ad.afterFullRewrite, r.ad.rewindNewHistory
 	r.ad.mu.Unlock()
+	if full && !req.DryRun {
+		r.emit(runtime.HistoryRewrittenEvent{EventMeta: r.nextMeta(""), FullRewrite: true, NewHistory: newHist})
+		if after != nil {
+			after()
+		}
+	}
 	return &runtime.RewindResult{Rewritten: !req.DryRun}, nil
 }
 func (r *fakeRunner) Fork(_ context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {

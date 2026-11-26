@@ -99,6 +99,19 @@ type Updater struct {
 	// waitIdle, when set, holds a planned restart until the headless
 	// runtime's sessions are idle (SetRestartGate).
 	waitIdle func(ctx context.Context)
+	// life ends when the daemon stops (nil: never). An update the hub
+	// asked for runs on it, and a restart is not arranged once it ended.
+	life context.Context
+
+	// gmu guards gateSkip and skipRequested: while a check waits in the
+	// gate, closing gateSkip ends the wait and restarts now (`bonfire
+	// update`); before it reaches the gate, skipRequested has it not wait.
+	gmu           sync.Mutex
+	gateSkip      chan struct{}
+	skipRequested bool
+	// gateClosed reports that what the gate waits on has shut down (the
+	// runtime): a restart is not arranged then.
+	gateClosed func() bool
 
 	// mu is held by Check, and guards skippedHolders.
 	mu                sync.Mutex
@@ -196,7 +209,11 @@ func (u *Updater) Start(ctx context.Context) (*pb.UpdateStarted, error) {
 		return nil, err
 	}
 	go func() {
-		if msg, err := u.Check(context.Background()); err != nil {
+		ctx := u.life
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if msg, err := u.Check(ctx); err != nil {
 			u.log.Warn("update failed", "err", err)
 		} else {
 			u.log.Info("update asked for by the hub", "result", msg)
@@ -221,16 +238,44 @@ func (u *Updater) Check(ctx context.Context) (string, error) {
 }
 
 // CheckNow is Check for `bonfire update` on the machine: the user asked for
-// it there and then, so the restart does not wait for idle sessions.
+// it there and then, so the restart does not wait for idle sessions. A
+// check already waiting in the gate with the new build in place stops
+// waiting and restarts now.
 func (u *Updater) CheckNow(ctx context.Context) (string, error) {
 	return u.check(ctx, false)
 }
 
+// errStopping is returned by a check whose gate ended because the daemon
+// is stopping: the restart is not arranged.
+var errStopping = errors.New("the daemon is stopping; the new build is in place and runs from the next start")
+
 func (u *Updater) check(ctx context.Context, gate bool) (string, error) {
 	if !u.mu.TryLock() {
+		if !gate {
+			u.gmu.Lock()
+			skip := u.gateSkip
+			u.gateSkip = nil
+			u.gmu.Unlock()
+			if skip != nil {
+				close(skip)
+				return "updated; restarting now without waiting for idle sessions", nil
+			}
+			// Still downloading or trying the new build: it restarts
+			// without waiting when it gets there.
+			u.gmu.Lock()
+			u.skipRequested = true
+			u.gmu.Unlock()
+			return "an update is under way; it restarts without waiting for idle sessions", nil
+		}
 		return "an update is under way", nil
 	}
 	defer u.mu.Unlock()
+	defer func() {
+		// A request for this check only.
+		u.gmu.Lock()
+		u.skipRequested = false
+		u.gmu.Unlock()
+	}()
 	if updated.Load() {
 		return "updated; restarting", nil
 	}
@@ -291,7 +336,10 @@ func (u *Updater) check(ctx context.Context, gate bool) (string, error) {
 	u.refreshHolders(ctx, dir)
 	if gate && u.waitIdle != nil {
 		// The new build is in place; the restart waits for idle sessions.
-		u.waitIdle(ctx)
+		if err := u.waitGate(ctx); err != nil {
+			u.log.Info("not restarting into the new build", "build", rel.Build, "err", err)
+			return "", err
+		}
 	}
 	u.log.Info("updated; restarting into the new build", "from", version.Version, "to", rel.Version, "build", rel.Build)
 	updated.Store(true)
@@ -300,6 +348,48 @@ func (u *Updater) check(ctx context.Context, gate bool) (string, error) {
 	}
 	go u.stop()
 	return fmt.Sprintf("updated to build %d (%s); restarting", rel.Build, rel.Version), nil
+}
+
+// waitGate waits in the restart gate. It returns nil when the gate opened
+// or `bonfire update` cut the wait short (CheckNow), and errStopping when
+// the wait ended because ctx ended (the daemon's life, for the periodic
+// check and the hub's UpdateDaemon): a daemon being stopped must not
+// arrange its own restart.
+func (u *Updater) waitGate(ctx context.Context) error {
+	gctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	skip := make(chan struct{})
+	u.gmu.Lock()
+	if u.skipRequested {
+		u.skipRequested = false
+		u.gmu.Unlock()
+		u.log.Info("bonfire update: restarting without waiting for idle sessions")
+		return nil
+	}
+	u.gateSkip = skip
+	u.gmu.Unlock()
+	defer func() {
+		u.gmu.Lock()
+		if u.gateSkip == skip {
+			u.gateSkip = nil
+		}
+		u.gmu.Unlock()
+	}()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		u.waitIdle(gctx)
+	}()
+	select {
+	case <-done:
+	case <-skip:
+		u.log.Info("bonfire update: restarting without waiting for idle sessions")
+		return nil
+	}
+	if ctx.Err() != nil || (u.gateClosed != nil && u.gateClosed()) {
+		return errStopping
+	}
+	return nil
 }
 
 // refreshHolders keeps the holder builds beside bonfire current: the

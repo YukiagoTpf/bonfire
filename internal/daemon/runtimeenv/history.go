@@ -2,7 +2,11 @@ package runtimeenv
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -49,11 +53,13 @@ const maxHistoryPages = 10000
 // move, or a page the adapter marks Reset (it would start over: ACP does so
 // at the position of a turn still open, which the pages read already
 // cover). The result is one batch with every page's events and the last
-// cursor; Reset and UnstableAnchors come from the first page.
-func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID, cursor string) *runtime.HistoryBatch {
+// cursor; Reset and UnstableAnchors come from the first page. complete is
+// false when a later page could not be read (or the page bound was hit):
+// the batch then holds only the pages before it.
+func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID, cursor string) (batch *runtime.HistoryBatch, complete bool) {
 	first := e.readNativeHistory(ctx, s, historyID, cursor)
 	if first == nil {
-		return nil
+		return nil, false
 	}
 	out := *first
 	out.Events = slices.Clone(first.Events)
@@ -61,12 +67,22 @@ func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID,
 		historyID = out.HistoryID
 	}
 	last := first
-	for range maxHistoryPages {
+	complete = true
+	for i := 0; ; i++ {
 		if len(last.Events) == 0 || out.Cursor == "" {
 			break
 		}
+		if i == maxHistoryPages {
+			complete = false
+			break
+		}
 		next := e.readNativeHistory(ctx, s, historyID, out.Cursor)
-		if next == nil || next.Reset || next.Cursor == out.Cursor {
+		if next == nil {
+			e.log.Warn("transcript read stopped at a page that could not be read", "session", s.id, "pages", i+1)
+			complete = false
+			break
+		}
+		if next.Reset || next.Cursor == out.Cursor {
 			break
 		}
 		out.Events = append(out.Events, next.Events...)
@@ -76,18 +92,23 @@ func (e *Env) readNativeHistoryAll(ctx context.Context, s *rtSession, historyID,
 		out.UnstableAnchors = out.UnstableAnchors || next.UnstableAnchors
 		last = next
 	}
-	return &out
+	return &out, complete
 }
 
 // importNativeHistory reports the history of a native session just opened
 // for import and records its turns.
 func (e *Env) importNativeHistory(ctx context.Context, s *rtSession) {
-	batch := e.readNativeHistoryAll(ctx, s, "", "")
+	batch, complete := e.readNativeHistoryAll(ctx, s, "", "")
 	if batch == nil {
 		return
 	}
 	e.ingestHistory(ctx, s, batch, false)
+	if !complete {
+		e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryImportPartial, true, e.now())}, nil, nil, false, false)
+	}
 }
+
+const msgHistoryImportPartial = "没能读出全部对话记录，这里只显示了前面一部分；会话可以照常使用"
 
 // catchUpNativeHistory reports what was added to the transcript while the
 // session slept. Caller holds sendMu, before the agent is opened again.
@@ -107,10 +128,18 @@ func (e *Env) catchUpNativeHistory(ctx context.Context, s *rtSession) {
 		e.log.Info("transcript position is stale; not catching up", "session", s.id)
 		return
 	}
-	batch := e.readNativeHistoryAll(ctx, s, histID, cursor)
+	batch, complete := e.readNativeHistoryAll(ctx, s, histID, cursor)
 	if batch == nil {
 		return
 	}
+	if !complete && batch.Reset {
+		// A whole transcript cut short would replace the conversation with
+		// part of it: keep what is shown; the next wake reads again.
+		e.log.Warn("transcript catch-up cut short; not reloading", "session", s.id)
+		return
+	}
+	// Appended page by page: what was read goes on, and the cursor is where
+	// the next wake goes on from.
 	if len(batch.Events) == 0 && !batch.Reset {
 		e.setNativeCursor(s, batch)
 		return
@@ -121,8 +150,9 @@ func (e *Env) catchUpNativeHistory(ctx context.Context, s *rtSession) {
 		e.ingestHistory(ctx, s, batch, true)
 	case batch.UnstableAnchors:
 		// Turns cannot be appended by anchor: reload the whole transcript.
-		full := e.readNativeHistoryAll(ctx, s, histID, "")
-		if full == nil {
+		full, fullComplete := e.readNativeHistoryAll(ctx, s, histID, "")
+		if full == nil || !fullComplete {
+			e.log.Warn("transcript reload for catch-up could not be read in full; not reloading", "session", s.id)
 			return
 		}
 		e.ingestHistory(ctx, s, full, true)
@@ -139,8 +169,18 @@ func (e *Env) syncNativeCursor(ctx context.Context, s *rtSession) {
 	cursor := s.nativeCursor
 	histID := s.nativeHistoryID
 	e.mu.Unlock()
-	if batch := e.readNativeHistoryAll(ctx, s, histID, cursor); batch != nil {
+	batch, complete := e.readNativeHistoryAll(ctx, s, histID, cursor)
+	switch {
+	case batch == nil:
+	case complete:
 		e.setNativeCursor(s, batch)
+	default:
+		// Not read to the end: the rest was reported live, so catching up
+		// from the page reached would report it again.
+		e.mu.Lock()
+		s.nativeCursorStale = true
+		s.urgentPersist = true
+		e.mu.Unlock()
 	}
 }
 
@@ -184,13 +224,23 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 		}
 	}
 
+	var running *pb.Item
 	s.turnsMu.Lock()
 	e.mu.Lock()
 	if rewrite {
+		// The turn running now, if the transcript leaves it out (Codex
+		// lists no turn in progress), stays: its live events go on.
+		if keep, it, ok := runningTurnLeftOutLocked(s, turns); ok {
+			turns = append(turns, keep)
+			if it != nil {
+				running = proto.Clone(it).(*pb.Item)
+			}
+		}
 		s.turns = turns
 		s.itemCursor = 0
 		s.hubCursor = 0
 		s.items = nil
+		s.turnsReloads++
 	} else {
 		s.turns = append(s.turns, turns...)
 	}
@@ -208,4 +258,211 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 
 	e.setNativeCursor(s, batch)
 	e.emitItems(ctx, s, items, nil, nil, false, rewrite)
+	if running != nil {
+		// After the transcript: the running turn's start, so its prompt
+		// shows above what it goes on saying.
+		e.emitItems(ctx, s, []*pb.Item{running}, nil, nil, false, false)
+	}
+	if rewrite {
+		// The hub drops SessionSummary.queued with a rewritten report.
+		e.announceQueue(ctx, s)
+	}
+}
+
+// runningTurnLeftOutLocked is the recorded turn running now, and its start
+// item, when turns (a reloaded transcript) leave it out.
+func runningTurnLeftOutLocked(s *rtSession, turns []recordedTurn) (recordedTurn, *pb.Item, bool) {
+	cur := s.activeTurnRec
+	if !s.turnActive || s.activeTurnID == "" || cur.TurnID != s.activeTurnID {
+		return recordedTurn{}, nil, false
+	}
+	for _, t := range turns {
+		if t.TurnID == cur.TurnID || (cur.Anchor != "" && t.Anchor == cur.Anchor) {
+			return recordedTurn{}, nil, false
+		}
+	}
+	return cur, s.activeTurnStart, true
+}
+
+// skipReloadedEvent drops the live events of a turn a reload already read
+// from the transcript: they were queued behind the reload on the event
+// loop and would show the turn twice. The first live turn the reload did
+// not read ends the skipping. Checkpoints, queue, interaction and session
+// events always go through.
+func (e *Env) skipReloadedEvent(s *rtSession, ev runtime.Event) bool {
+	switch ev.(type) {
+	case runtime.CheckpointEvent, runtime.QueueEvent, runtime.SessionBoundEvent, runtime.SessionMetaEvent,
+		runtime.SessionClosedEvent, runtime.HistoryRewrittenEvent, runtime.InteractionOpenedEvent:
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if ts, ok := ev.(runtime.TurnStartedEvent); ok {
+		if len(s.reloadedTurns) == 0 {
+			return false
+		}
+		if s.reloadedTurns["t:"+ts.TurnID] || (ts.NativeAnchor != "" && s.reloadedTurns["a:"+ts.NativeAnchor]) {
+			if s.skipLiveTurns == nil {
+				s.skipLiveTurns = map[string]bool{}
+			}
+			s.skipLiveTurns[ts.TurnID] = true
+			return true
+		}
+		s.reloadedTurns = nil
+		return false
+	}
+	id := ev.Meta().TurnID
+	if id == "" || !s.skipLiveTurns[id] {
+		return false
+	}
+	if _, ok := ev.(runtime.TurnEndedEvent); ok {
+		delete(s.skipLiveTurns, id)
+	}
+	return true
+}
+
+// reloadedTurnsOf names the turns a reloaded batch holds (skipReloadedEvent).
+func reloadedTurnsOf(batch *runtime.HistoryBatch) map[string]bool {
+	m := map[string]bool{}
+	for _, ev := range batch.Events {
+		switch ev := ev.(type) {
+		case runtime.TurnStartedEvent:
+			m["t:"+ev.TurnID] = true
+			if ev.NativeAnchor != "" {
+				m["a:"+ev.NativeAnchor] = true
+			}
+		case runtime.TurnEndedEvent:
+			if ev.NativeAnchor != "" {
+				m["a:"+ev.NativeAnchor] = true
+			}
+		}
+	}
+	return m
+}
+
+// reloadTimeout bounds a whole reload after a rewrite, every page together,
+// and reloadRetryTimeout the read again after an interrupt.
+var (
+	reloadTimeout      = 20 * time.Second
+	reloadRetryTimeout = 2 * time.Second
+)
+
+var (
+	errReloadInterrupted = errors.New("reload interrupted by the user")
+	errReloadTimedOut    = errors.New("reload out of time")
+)
+
+// readReload reads the whole transcript for a reload, bounded by
+// reloadTimeout and ended by an interrupt (s.reloadCancel). cause says why
+// it stopped early: errReloadInterrupted, errReloadTimedOut, or nil (read,
+// or failed on its own).
+func (e *Env) readReload(ctx context.Context, s *rtSession, hist string, limit time.Duration) (*runtime.HistoryBatch, bool, error) {
+	cctx, cancel := context.WithCancelCause(ctx)
+	tctx, tcancel := context.WithTimeoutCause(cctx, limit, errReloadTimedOut)
+	e.mu.Lock()
+	s.reloadCancel = func() { cancel(errReloadInterrupted) }
+	e.mu.Unlock()
+	batch, complete := e.readNativeHistoryAll(tctx, s, hist, "")
+	e.mu.Lock()
+	s.reloadCancel = nil
+	e.mu.Unlock()
+	cause := context.Cause(tctx)
+	tcancel()
+	cancel(nil)
+	if batch != nil && complete {
+		return batch, true, nil
+	}
+	if cause != nil && ctx.Err() == nil {
+		return nil, false, cause // stopped early: what was read does not count
+	}
+	return batch, complete, nil
+}
+
+const (
+	msgHistoryReloadInterrupted = "对话已经改写，重新读取对话记录被打断，这里显示的可能还是改写前的内容；会话可以照常使用"
+	msgHistoryReloadTimedOut    = "对话已经改写，重新读取对话记录超时，这里显示的可能还是改写前的内容；会话可以照常使用"
+)
+
+const msgHistoryReloadFailed = "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用"
+
+// reloadAfterRewrite answers HistoryRewrittenEvent{FullRewrite: true}: the
+// agent rewrote its transcript in place (Codex after Rewind) and replays
+// nothing live, so the session is reloaded from ReadHistory, every page,
+// as a rewrite: items marked rewritten, turns.jsonl rebuilt with anchors.
+// The reloaded TurnEnded events are history: nothing here drains the queue
+// or ends a live turn. If the transcript cannot be read, the conversation
+// is cleared as rewritten and the user is told; the session stays usable.
+func (e *Env) reloadAfterRewrite(ctx context.Context, s *rtSession, newHistory string) {
+	e.mu.Lock()
+	moved := newHistory != "" && newHistory != s.historyID
+	if moved {
+		s.historyID = newHistory
+		s.urgentPersist = true
+	}
+	hist := newHistory
+	if hist == "" {
+		hist = s.nativeHistoryID
+	}
+	e.mu.Unlock()
+	if moved {
+		defer e.reportSessions(ctx)
+	}
+	// Read on the event loop, so what the agent does after the rewrite
+	// comes after the reload; bounded as a whole, and an interrupt ends it.
+	batch, complete, cause := e.readReload(ctx, s, hist, reloadTimeout)
+	if errors.Is(cause, errReloadInterrupted) {
+		// The user stopped work, not the read: read again, briefly, as the
+		// interrupt's events wait behind it.
+		e.log.Info("transcript reload interrupted; reading again", "session", s.id)
+		batch, complete, cause = e.readReload(ctx, s, hist, reloadRetryTimeout)
+		if cause != nil {
+			cause = errReloadInterrupted // what the user did, not the short retry
+		}
+	}
+	if batch != nil {
+		e.mu.Lock()
+		s.reloadedTurns = reloadedTurnsOf(batch)
+		s.skipLiveTurns = nil
+		e.mu.Unlock()
+		e.ingestHistory(ctx, s, batch, true)
+		if !complete {
+			// Cut short: what was read is shown, and the user is told it
+			// may not be all, so part of it does not pass for the whole.
+			e.log.Warn("transcript reload after a rewrite cut short", "session", s.id)
+			e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadFailed, true, e.now())}, nil, nil, false, false)
+		}
+		return
+	}
+	if cause != nil {
+		// Interrupted (again) or out of time: the transcript is fine, the
+		// read did not finish. The conversation and turns.jsonl stay as
+		// they were (they may still show what the rewrite took back), and
+		// the user is told.
+		msg := msgHistoryReloadInterrupted
+		if errors.Is(cause, errReloadTimedOut) {
+			msg = msgHistoryReloadTimedOut
+		}
+		e.log.Warn("transcript reload after a rewrite did not finish; keeping the conversation", "session", s.id, "cause", cause)
+		e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msg, true, e.now())}, nil, nil, false, false)
+		return
+	}
+	e.log.Warn("cannot reload the transcript after a rewrite; clearing the conversation", "session", s.id)
+	s.turnsMu.Lock()
+	e.mu.Lock()
+	s.itemCursor = 0
+	s.hubCursor = 0
+	s.items = nil
+	s.turns = nil
+	s.legacyTurns = nil
+	s.turnsReloads++
+	clear(s.turnByID)
+	key := s.key
+	s.urgentPersist = true
+	e.mu.Unlock()
+	if err := rewriteSessionTurns(e.stateDir, key, nil); err != nil {
+		e.log.Warn("cannot clear the turn log", "session", s.id, "err", err)
+	}
+	s.turnsMu.Unlock()
+	e.emitItems(ctx, s, []*pb.Item{queueNoticeItem(msgHistoryReloadFailed, true, e.now())}, nil, nil, false, true)
+	e.announceQueue(ctx, s)
 }

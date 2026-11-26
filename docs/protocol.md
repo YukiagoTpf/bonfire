@@ -818,6 +818,11 @@ Codex、Pi（0.166、1.4 实测）：
   - 条目的 `client_msg_id` 是这条排队消息的 id，新 App 撤回、立即发送时填进 `QueueAction.message_id`；老 App 照旧按 `index` 和 `text` 撤回。
   - 队里还有要发的消息时，会话报 `WORKING`：hub 在 `idle`、`done` 时清空 `queued`，这样不会提前清掉。
   - 队头发送失败时会话回到 `done`，daemon 随后把整个队列重报一遍（每条先 `queue_take` 再 `queue_add`），对话里另有一条提示。
+  - 没声明 `runtime` 能力的老 App 会把发给忙着的 Codex、Pi 的话自己显示成「排队中」（见上）。hub 发给它的 `SessionSummary` 里，无界面运行时下 Claude 以外的会话在 `working` 时不带 `queued`、`team_queued`，免得一条显示两次；不在 `working` 时（比如队头发送失败、等用户处理）照常带，好让用户撤回或立即发送；Claude 的照旧带。声明了 `runtime` 的 App 看到全部。
+    - 这样做已知的现象（老 App 不改，先这样）：
+      - 会话忙时，只有发消息的那台设备看得到「排队中」（App 自己记的）；别的老设备看不到这条排队。
+      - App 自己记的那条，等哪一轮的开头出现这句话时消失；在别的设备上撤回、清空的，这台设备上要等会话不忙了才消失。
+      - 会话停下、队列还在（比如队头失败）时，App 自己记的「排队中」已经消失，改由 hub 下发的 `queued` 显示；会话再忙起来，又换回 App 自己记的。
 - **无界面运行时（`runtime` 能力）**：`after_turn` 排队统一由 daemon 运行时本地落盘维护（不再交给各 agent 原生队列），对所有 agent 均开放 `queue_after_turn`、`withdraw_queued`、`clear_queue` 且默认忙时投递为 `after_turn`；当前轮结束（`TurnEndedEvent`）后按顺序发 `now_if_idle`，若 agent 在两轮之间自主启动了唤醒轮则先等其结束再发下一条。`QUEUE_ACTION_KIND_WITHDRAW` 与 `QUEUE_ACTION_KIND_CLEAR` 均为 daemon 本地操作；`QUEUE_ACTION_KIND_SEND_NOW` 将排队消息转为 `steer` 发出（`AgentCaps.steer` 为假时该项不可用）。适配器的队列事件仅跟踪中途 `steer` 的生命周期。
 
 ### 6.6 回到之前某一句
@@ -943,7 +948,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | `form` | `FormDecision{action, content_json}`：`action` 为 `accept`/`decline`/`cancel`，`accept` 时 `content_json` 为表单字段值的 JSON 对象 |
 | `hand_back` | 交回电脑上的终端处理（`via == runtime` 的无界面交互不支持，回 `unsupported`） |
 
-`resolution.cancel`（无界面运行时用，和上面几种并列，可以单独发）：用户关掉卡片、不回答。
+`resolution.cancel`（无界面运行时用，和上面几种并列，可以单独发）：用户关掉卡片、不回答。哪类卡片能关掉由适配器决定，daemon 按适配器的答复回：
 
 - 提问、对话框：daemon 交给 agent 自己的取消。
 - agent 没有取消：回 `unsupported`「这个 agent 不能直接关掉提问，请选一个回答」。

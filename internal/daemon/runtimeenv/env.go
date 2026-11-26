@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,9 +247,29 @@ type rtSession struct {
 	// drain after a restart while a reattached holder replays its frames.
 	queue          []queuedMsg
 	queueVerifying bool
+	// steerInFlight is the queued entry whose steer Send is under way, and
+	// steerHandedBack what the agent said about it meanwhile (steerQueued).
+	steerInFlight   string
+	steerHandedBack runtime.QueueState
+	// settling holds the entries a send just took out of the queue until
+	// the hub is told; a hand-back meanwhile waits there (finishSettled).
+	settling map[string]*runtime.QueueEvent
+	// After a reload (reloadAfterRewrite): reloadedTurns names the turns
+	// it read ("t:" TurnID, "a:" anchor), whose live events, queued behind
+	// the reload, are skipped (skipLiveTurns) so a turn is not shown twice.
+	reloadedTurns map[string]bool
+	skipLiveTurns map[string]bool
+	// activeTurnStart is the running turn's start item, kept through a
+	// reload that does not list it (Codex leaves out a turn in progress).
+	activeTurnStart *pb.Item
+	activeTurnRec   recordedTurn
+	// reloadCancel ends a reload under way (an interrupt does not wait for it).
+	reloadCancel context.CancelFunc
+	// turnsReloads counts reloads of the turns from the agent's transcript.
+	turnsReloads uint64
 	// sentSteers are the ClientMsgIDs of steers this RuntimeEnv wrote, so a
 	// steer the agent hands back is told from the agent's own items.
-	sentSteers map[string]time.Time
+	sentSteers map[string]sentSteer
 
 	// nativeCursor is where the agent's transcript was read up to when the
 	// daemon last stopped writing to it; nativeCursorStale says live turns
@@ -1003,6 +1024,23 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		nativeHistoryID:   rec.NativeHistoryID,
 		nativeCursor:      rec.NativeCursor,
 		nativeCursorStale: rec.NativeCursorStale,
+		sentSteers:        maps.Clone(rec.SentSteers),
+	}
+	for id, at := range rec.LegacySentSteers {
+		if s.sentSteers == nil {
+			s.sentSteers = map[string]sentSteer{}
+		}
+		if _, ok := s.sentSteers[id]; !ok {
+			s.sentSteers[id] = sentSteer{At: at} // an earlier build kept the id only
+		}
+	}
+	if s.sentSteers != nil {
+		capSentSteersLocked(s.sentSteers)
+		// A steer whose hand-back reached the queue file before the stop is
+		// done with: only the forgetting did not land.
+		for _, q := range queue {
+			delete(s.sentSteers, q.ClientMsgID)
+		}
 	}
 	rebuildTurnIndexLocked(s)
 	return s
@@ -2573,9 +2611,20 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		if input.ClientMsgID == "" {
 			input.ClientMsgID = "s-" + randomHex(12)
 		}
-		e.noteSteerSent(s, input.ClientMsgID)
+		e.noteSteerSent(s, input.ClientMsgID, m.GetText(), atts)
 	}
-	sendRes, sendErr := runner.Send(ctx, input)
+	var sendRes *runtime.SendResult
+	var sendErr error
+	if when == runtime.WhenSteer {
+		sendRes, sendErr = runner.Send(ctx, input)
+	} else {
+		// A turn-starting message the agent takes into a running turn
+		// (Steered) is a steer from then on: it carries an id too.
+		if input.ClientMsgID == "" {
+			input.ClientMsgID = "m-" + randomHex(12)
+		}
+		sendRes, sendErr = e.sendNoting(ctx, s, runner, input, m.GetText(), atts)
+	}
 	if sendErr != nil && when == runtime.WhenSteer {
 		e.forgetSteer(s, input.ClientMsgID)
 	}
@@ -2595,8 +2644,9 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	}
 	if sendErr != nil && when == runtime.WhenSteer && errors.Is(sendErr, runtime.ErrTurnBusy) {
 		// The adapter refused the steer unwritten (e.g. a slash command it
-		// only runs between turns): it waits in the queue for the turn end.
-		return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, false, steerRefusedText(m.GetText()))
+		// only runs between turns): it waits for the turn end at the head
+		// of the queue, as the user meant it for now.
+		return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, true, steerRefusedText(m.GetText()))
 	}
 	if sendErr != nil {
 		if isInputQueueOverflow(sendErr) {
@@ -2941,6 +2991,13 @@ func (e *Env) interrupt(ctx context.Context, m *pb.Interrupt) error {
 	if !caps.Interrupt {
 		return protocol.Errorf(protocol.CodeUnsupported, "当前会话不支持中断")
 	}
+	e.mu.Lock()
+	if cancel := s.reloadCancel; cancel != nil {
+		// The user stops work: a transcript reload does not hold up the
+		// events of the interrupt.
+		cancel()
+	}
+	e.mu.Unlock()
 	res, err := runner.Interrupt(ctx)
 	if err != nil {
 		return mapRuntimeErrorLog(e.log, err)
@@ -3198,6 +3255,7 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 	target := runtime.TurnRef{TurnID: m.GetTurnId(), Anchor: m.GetAnchor()}
 	e.mu.Lock()
 	resolved, matchedIdx, resolveErr := e.resolveTurnRefLocked(s, target, m.GetPrompt(), m.GetSkip(), "回退")
+	reloads := s.turnsReloads
 	e.mu.Unlock()
 	if resolveErr != nil {
 		return nil, resolveErr
@@ -3216,7 +3274,9 @@ func (e *Env) rewind(ctx context.Context, m *pb.Rewind) (*pb.Rewound, error) {
 		var trimmed []recordedTurn
 		var skey string
 		e.mu.Lock()
-		if matchedIdx <= len(s.turns) {
+		// A FullRewrite reload (history.go) already replaced the turns from
+		// the agent's transcript: the index no longer names the same turn.
+		if s.turnsReloads == reloads && matchedIdx <= len(s.turns) {
 			s.turns = slices.Clone(s.turns[:matchedIdx])
 			rebuildTurnIndexLocked(s)
 			trimmed = slices.Clone(s.turns)
@@ -4155,6 +4215,13 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 		e.mu.Unlock()
 		return
 	}
+	if heldHandBackLocked(s) {
+		// A hand-back waits for its entry's send to settle (finishSettled):
+		// no checkpoint past it is saved or acked until it is queued, so a
+		// crash meanwhile replays it. It stays pending for the next flush.
+		e.mu.Unlock()
+		return
+	}
 	cp := cloneRunnerState(s.lastCheckpoint)
 	pending := s.pendingPersist || s.urgentPersist
 	// R4 #1 & #2: NEVER clear s.attachAttempts or s.faulted in memory before
@@ -4214,6 +4281,17 @@ func (e *Env) flushPendingCheckpoint(s *rtSession, dt *durableTransport, force b
 
 func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runner, dt *durableTransport, ev runtime.Event) {
 	now := e.now()
+	if e.skipReloadedEvent(s, ev) {
+		// A turn the reload already showed: no items again, but its start
+		// and end still move the session (status, the queue's drain).
+		switch ev := ev.(type) {
+		case runtime.TurnStartedEvent:
+			e.reloadedTurnStarted(ctx, s, ev, now)
+		case runtime.TurnEndedEvent:
+			e.handleTurnEndedItems(ctx, s, ev, now, false)
+		}
+		return
+	}
 	switch ev := ev.(type) {
 	case runtime.SessionBoundEvent:
 		e.handleSessionBound(ctx, s, runner, ev, now)
@@ -4232,6 +4310,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		// concurrent Rewind rewrites cannot race with TurnStarted appends.
 		s.turnsMu.Lock()
 		e.mu.Lock()
+		s.activeTurnStart = proto.Clone(it).(*pb.Item)
 		s.lastActivityAt = now
 		s.updatedAt = now
 		s.turnActive = true
@@ -4241,6 +4320,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			s.nativeCursorStale = true
 		}
 		dupTurnID, existingPromptLen, recTurn := e.recordTurnLocked(s, ev)
+		s.activeTurnRec = recTurn
 		sid := s.id
 		skey := s.key
 		var allTurns []recordedTurn
@@ -4340,23 +4420,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 
 	case runtime.HistoryRewrittenEvent:
 		if ev.FullRewrite {
-			s.turnsMu.Lock()
-			e.mu.Lock()
-			if ev.NewHistory != "" {
-				s.historyID = ev.NewHistory
-			}
-			s.itemCursor = 0
-			s.hubCursor = 0
-			s.items = nil
-			s.turns = nil
-			s.legacyTurns = nil
-			clear(s.turnByID)
-			skey := s.key
-			s.urgentPersist = true
-			e.mu.Unlock()
-			_ = rewriteSessionTurns(e.stateDir, skey, nil)
-			s.turnsMu.Unlock()
-			e.emitItems(ctx, s, nil, nil, nil, false, true)
+			e.reloadAfterRewrite(ctx, s, ev.NewHistory)
 		} else {
 			it := &pb.Item{
 				Kind:       pb.ItemKind_ITEM_KIND_MARKER,
@@ -4580,6 +4644,34 @@ func (e *Env) handleSessionMeta(ctx context.Context, s *rtSession, ev runtime.Se
 }
 
 func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.TurnEndedEvent, now time.Time) {
+	e.handleTurnEndedItems(ctx, s, ev, now, true)
+}
+
+// reloadedTurnStarted is the live start of a turn a reload already read from
+// the transcript (skipReloadedEvent): the session works and a queued message
+// the turn took leaves the queue, but the turn is neither recorded nor shown
+// again.
+func (e *Env) reloadedTurnStarted(ctx context.Context, s *rtSession, ev runtime.TurnStartedEvent, now time.Time) {
+	e.mu.Lock()
+	s.activeTurnStart = nil
+	s.activeTurnRec = recordedTurn{TurnID: ev.TurnID, Anchor: ev.NativeAnchor}
+	s.lastActivityAt = now
+	s.updatedAt = now
+	s.turnActive = true
+	s.activeTurnID = ev.TurnID
+	s.live = liveTailState{turnID: ev.TurnID}
+	if !e.hasOpenInteractionLocked(s.id) {
+		s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
+	}
+	e.mu.Unlock()
+	e.dequeue(ctx, s, ev.ClientMsgID)
+	e.reportSessions(ctx)
+}
+
+// handleTurnEndedItems is handleTurnEnded; without items (a turn a reload
+// already showed) it reports no turn-end item and binds no anchor, and
+// moves the session on as usual.
+func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime.TurnEndedEvent, now time.Time, items bool) {
 	// 1. Clear LiveTail before ending turn.
 	e.clearLiveTail(ctx, s, now)
 
@@ -4609,13 +4701,17 @@ func (e *Env) handleTurnEnded(ctx context.Context, s *rtSession, ev runtime.Turn
 		e.notifyEnvelope(ctx, ce)
 	}
 
-	// 3. A native anchor known only now is bound to the turn (contract v4).
-	e.bindLateAnchor(s, ev)
+	if items {
+		// 3. A native anchor known only now is bound to the turn (contract v4).
+		e.bindLateAnchor(s, ev)
 
-	// 4. Emit ItemsReport (turn-end item + usage meta) STRICTLY BEFORE SessionsReport!
-	it := translateTurnEnded(ev, now)
-	meta := buildUsageMeta(ev.Usage)
-	e.emitItems(ctx, s, []*pb.Item{it}, meta, nil, false, false)
+		// 4. Emit ItemsReport (turn-end item + usage meta) STRICTLY BEFORE SessionsReport!
+		it := translateTurnEnded(ev, now)
+		meta := buildUsageMeta(ev.Usage)
+		e.emitItems(ctx, s, []*pb.Item{it}, meta, nil, false, false)
+	} else if meta := buildUsageMeta(ev.Usage); meta != nil {
+		e.emitItems(ctx, s, nil, meta, nil, false, false) // its usage still counts
+	}
 
 	// 5. Transition HostStatus and send SessionsReport AFTER ItemsReport.
 	e.mu.Lock()
@@ -4829,6 +4925,10 @@ func (e *Env) handleSessionClosed(ctx context.Context, s *rtSession, runner runt
 			e.mu.Unlock()
 			e.persistSessionState(s, st)
 			e.reportSessions(ctx)
+			// No TurnEnded comes for the turn the holder died in: a queued
+			// message goes now (waking the session), or the queue stops
+			// holding WORKING for a session that cannot take it.
+			e.kickDrain(s)
 			return
 		}
 		s.hostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
@@ -5490,6 +5590,7 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		NativeHistoryID:     s.nativeHistoryID,
 		NativeCursor:        s.nativeCursor,
 		NativeCursorStale:   s.nativeCursorStale,
+		SentSteers:          maps.Clone(s.sentSteers),
 	}
 	e.mu.Unlock()
 	if err := saveSessionRecord(e.stateDir, rec); err != nil {
@@ -5707,6 +5808,7 @@ func (e *Env) reconnectHolder(s *rtSession, holderID string) {
 		s.sendMu.Unlock()
 		if err == nil {
 			e.log.Info("reconnected to surviving holder", "session", s.id, "holder", holderID, "attempt", attemptIdx+1)
+			e.verifyQueueAfterReattach(context.Background(), s)
 			return
 		}
 		e.log.Warn("holder reconnect attempt failed", "session", s.id, "holder", holderID, "attempt", attemptIdx+1, "err", err)
@@ -5834,6 +5936,10 @@ func (e *Env) finishDeadHolderSpoolLocked(ctx context.Context, s *rtSession, hol
 		}
 	}
 	e.reportSessions(ctx)
+	if restoreSleeping {
+		// The dead holder's turn is over: a queued message goes now.
+		e.kickDrain(s)
+	}
 	return restoreSleeping
 }
 

@@ -1115,3 +1115,85 @@ func TestQueueClearedWhenIdle(t *testing.T) {
 		return s.HostStatus == pb.HostStatus_HOST_STATUS_DONE && len(s.Queued) == 0
 	})
 }
+
+// R7 low 12: an App without CapRuntime shows what it sent to a working
+// Codex or Pi as queued by itself; a headless runtime session also reports
+// that queue, so the App showed it twice. For such an App a runtime session
+// of an agent other than Claude carries no queue; Claude's stays, and an
+// App with CapRuntime sees every queue.
+func TestLegacyAppSeesNoRuntimeQueueOfOtherAgents(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connectWith(t, func(h *pb.DaemonHello) {
+		h.Capabilities = append(h.Capabilities, protocol.CapRuntime)
+		h.Envs[0].HostKind = "herdr"
+		h.Envs = append(h.Envs, &pb.EnvInfo{EnvId: "runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: "runtime"})
+	})
+	cLegacy, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)
+	cRuntime, _ := th.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, func(h *pb.ClientHello) {
+		h.Capabilities = []string{protocol.CapRuntime}
+	})
+	working := func(sid, agent string) *pb.DaemonSession {
+		return &pb.DaemonSession{SessionId: sid, Agent: agent, HostStatus: pb.HostStatus_HOST_STATUS_WORKING}
+	}
+	// A SessionsReport lists every session of its environment.
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "runtime", Sessions: []*pb.DaemonSession{
+		working("codex:a", "codex"), working("claude:b", "claude"),
+	}}}})
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "native", Sessions: []*pb.DaemonSession{
+		working("pi:c", "pi"),
+	}}}})
+	queue := func(env, sid, text string) {
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+			EnvId: env, SessionId: sid, History: "h1", Cursor: "1", Items: []*pb.Item{
+				{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "go", TurnStart: true},
+				{Kind: pb.ItemKind_ITEM_KIND_MARKER, NoticeKind: "queue_add", Text: text},
+			},
+		}}})
+		<-d.acks
+		key := th.dev.ID + "/" + env + "/" + sid
+		waitFor(t, "queued "+key, func() bool { return len(th.fleet.session(key).GetQueued()) == 1 })
+	}
+	queue("runtime", "codex:a", "codex next")
+	queue("runtime", "claude:b", "claude next")
+	queue("native", "pi:c", "pi under herdr")
+
+	queuedOf := func(c *fakeClient) map[string][]string {
+		if _, err := c.call(t, subscribe("fleet", 0, "")); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string][]string{}
+		for _, s := range c.take(t, 1)[0].GetFleetUpdate().GetSessions() {
+			out[s.GetRef().GetSessionId()] = s.GetQueued()
+		}
+		return out
+	}
+	legacy := queuedOf(cLegacy)
+	if len(legacy["codex:a"]) != 0 {
+		t.Fatalf("legacy App gets the runtime Codex queue: %v", legacy["codex:a"])
+	}
+	if len(legacy["claude:b"]) != 1 || len(legacy["pi:c"]) != 1 {
+		t.Fatalf("legacy App lost a queue it shows: %v", legacy)
+	}
+	rt := queuedOf(cRuntime)
+	if len(rt["codex:a"]) != 1 || len(rt["claude:b"]) != 1 {
+		t.Fatalf("runtime App: %v", rt)
+	}
+	// A live update too: the Codex session changes (a title), its queue
+	// still in the summary.
+	renamed := working("codex:a", "codex")
+	renamed.Title = "renamed"
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: "runtime", Sessions: []*pb.DaemonSession{
+		renamed, working("claude:b", "claude"),
+	}}}})
+	waitFor(t, "renamed", func() bool { return th.fleet.session(th.dev.ID+"/runtime/codex:a").GetTitle() == "renamed" })
+	if q := th.fleet.session(th.dev.ID + "/runtime/codex:a").GetQueued(); len(q) != 1 {
+		t.Fatalf("the hub's own view lost the queue: %v", q)
+	}
+	for _, ev := range cLegacy.take(t, 1) {
+		for _, s := range ev.GetFleetUpdate().GetSessions() {
+			if len(s.GetQueued()) != 0 && s.GetAgent() == "codex" {
+				t.Fatalf("legacy App live update carries the runtime Codex queue: %v", s.GetQueued())
+			}
+		}
+	}
+}

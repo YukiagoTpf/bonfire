@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +21,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -48,6 +51,7 @@ func newV4RigClock(t *testing.T, kind runtime.Kind, clock *fakeClock, mutate fun
 	tmp := t.TempDir()
 	r := &v4Rig{t: t, ctx: context.Background(), tmp: tmp, stateDir: filepath.Join(tmp, "runtime"),
 		holders: newFakeHolderManager(), ad: newFakeAdapter(kind), clock: clock}
+	r.ad.busyUntilTurnStarts = true
 	if mutate != nil {
 		mutate(r.ad)
 	}
@@ -62,12 +66,17 @@ func newV4RigClock(t *testing.T, kind runtime.Kind, clock *fakeClock, mutate fun
 	return r
 }
 
+// v4PersistEvery, when set, is the rig's checkpoint save interval: an
+// hour leaves only the urgent saves (urgentPersist).
+var v4PersistEvery time.Duration
+
 func (r *v4Rig) startEnv() {
 	r.t.Helper()
 	cfg := runtimeenv.Config{HomeDir: r.tmp, StateDir: r.stateDir, Holders: r.holders, Adapters: []runtime.Adapter{r.ad}}
 	if r.clock != nil {
 		cfg.Now = r.clock.Now
 	}
+	cfg.PersistInterval = v4PersistEvery
 	env, err := runtimeenv.New(cfg)
 	if err != nil {
 		r.t.Fatal(err)
@@ -231,14 +240,19 @@ func (r *v4Rig) queueFile() []map[string]any {
 		return nil
 	}
 	b, err := os.ReadFile(m[0])
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // removed since the glob
+	}
 	if err != nil {
-		r.t.Fatal(err)
+		r.t.Error(err) // may run off the test goroutine
+		return nil
 	}
 	var qf struct {
 		Entries []map[string]any `json:"entries"`
 	}
 	if err := json.Unmarshal(b, &qf); err != nil {
-		r.t.Fatal(err)
+		r.t.Error(err)
+		return nil
 	}
 	return qf.Entries
 }
@@ -1289,4 +1303,442 @@ func TestV4OnlyOwnSteersAreRequeued(t *testing.T) {
 	if n := len(r.sendsOf(id)); n != 2 {
 		t.Fatalf("sent %d times", n)
 	}
+}
+
+// A FullRewrite (Codex after Rewind) is followed by no live replay: the
+// session is reloaded from ReadHistory as a rewrite, turns.jsonl rebuilt
+// with anchors, and the reloaded turn ends neither drain the queue nor end
+// the live turn. If the transcript cannot be read, the user is told and the
+// session stays usable.
+func TestV4FullRewriteReloadsFromHistory(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "reloaded"
+		if fail {
+			name = "read_fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+				ad.caps.RewindConversation = true
+				ad.rewindFullRewrite = true
+				ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+					if fail {
+						return nil, errors.New("codex: thread/read failed")
+					}
+					if cursor != "" {
+						return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end"}, nil
+					}
+					// The transcript after rewinding to before t2: t1 only.
+					return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end", Events: historyTurn("t1", "a1", "q1", "answer 1")}, nil
+				}
+			})
+			sid := r.ref.GetSessionId()
+			for _, n := range []string{"1", "2", "3"} {
+				pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "a" + n, Prompt: "q" + n})
+				pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+			}
+			r.up.waitFor(t, "3 turns", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 3 })
+			r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+			// The agent works on and a message waits in the queue.
+			r.turnStart("t4", "", "q4")
+			r.up.waitFor(t, "turn 4", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 4 })
+			r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+			r.mustQueue("A", "qa")
+			r.waitQueued("A")
+			if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t2"}}}); err != nil {
+				t.Fatal(err)
+			}
+			if fail {
+				// The old conversation goes: the notice comes in a rewritten report.
+				r.up.waitFor(t, "rewritten notice", func(evs []*pb.Envelope) bool {
+					for _, ev := range evs {
+						rep := ev.GetItemsReport()
+						if rep.GetSessionId() == sid && rep.GetRewritten() && len(rep.GetItems()) > 0 &&
+							rep.GetItems()[0].GetText() == "对话已经改写，但没能重新读出对话记录，这里显示的内容可能不全；会话可以照常使用" {
+							return true
+						}
+					}
+					return false
+				})
+			} else {
+				r.up.waitFor(t, "reloaded history", func(evs []*pb.Envelope) bool {
+					return slices.Equal(prompts(evs, sid, true), []string{"q1"})
+				})
+			}
+			r.waitQueued("A")
+			time.Sleep(150 * time.Millisecond)
+			if len(r.sendsOf("qa")) != 0 {
+				t.Fatal("a reloaded turn end drained the queue")
+			}
+			_, st, _ := hubView(r.up.snapshot(), sid)
+			if st != pb.HostStatus_HOST_STATUS_WORKING {
+				t.Fatalf("status %v: a reloaded turn end ended the live turn", st)
+			}
+			dry := func(turnID string) (runtime.TurnRef, error) {
+				_, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: turnID, DryRun: true}}})
+				r.ad.mu.Lock()
+				defer r.ad.mu.Unlock()
+				return r.ad.rewindReqs[len(r.ad.rewindReqs)-1].Target, err
+			}
+			if fail {
+				if _, err := dry("t1"); protocol.CodeOf(err) != protocol.CodeNotFound {
+					t.Fatalf("turns kept after a failed reload: %v", err)
+				}
+				// turns.jsonl is cleared too: a restart must not bring the
+				// rewound turns back.
+				tl, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.turns.jsonl"))
+				for _, p := range tl {
+					if b, _ := os.ReadFile(p); strings.Contains(string(b), `"turn_id"`) {
+						t.Fatalf("turns.jsonl after a failed reload: %s", b)
+					}
+				}
+			} else {
+				if got, err := dry("t1"); err != nil || got != (runtime.TurnRef{TurnID: "t1", Anchor: "a1"}) {
+					t.Fatalf("reloaded turn: %+v %v", got, err)
+				}
+				if _, err := dry("t3"); protocol.CodeOf(err) != protocol.CodeNotFound {
+					t.Fatalf("a rewound turn is still known: %v", err)
+				}
+				tl, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.turns.jsonl"))
+				b, _ := os.ReadFile(tl[0])
+				if !strings.Contains(string(b), `"anchor":"a1"`) || strings.Contains(string(b), `"turn_id":"t3"`) {
+					t.Fatalf("turns.jsonl not rebuilt: %s", b)
+				}
+			}
+			// Usable: the queued message goes when the live turn ends.
+			r.turnEnd("t4")
+			r.waitUntil("A sent after the live turn", func() bool { return len(r.sendsOf("qa")) == 1 })
+		})
+	}
+}
+
+// Rewind's own trim of the turns must not cut a reload that already
+// replaced them: the daemon saw only the agent's later turns live, and the
+// reloaded transcript holds earlier ones the live index does not count.
+func TestV4FullRewriteReloadNotTrimmedByRewind(t *testing.T) {
+	var r *v4Rig
+	var mu sync.Mutex
+	var histIDs []string
+	r = newV4Rig(t, runtime.KindCodex, func(ad *fakeAdapter) {
+		ad.caps.RewindConversation = true
+		ad.rewindFullRewrite = true
+		ad.rewindNewHistory = "th2"
+		ad.readHistoryFn = func(historyID, cursor string) (*runtime.HistoryBatch, error) {
+			mu.Lock()
+			histIDs = append(histIDs, historyID)
+			mu.Unlock()
+			if cursor != "" {
+				return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end"}, nil
+			}
+			// Two turns from before the daemon followed the session.
+			evs := append(historyTurn("h:a1", "a1", "q1", "answer 1"), historyTurn("h:a2", "a2", "q2", "answer 2")...)
+			return &runtime.HistoryBatch{HistoryID: "th", Cursor: "end", Events: evs}, nil
+		}
+		ad.afterFullRewrite = func() {
+			// The reload lands before Rewind returns and trims.
+			r.up.waitFor(t, "reloaded history", func(evs []*pb.Envelope) bool {
+				return slices.Equal(prompts(evs, r.ref.GetSessionId(), true), []string{"q1", "q2"})
+			})
+		}
+	})
+	sid := r.ref.GetSessionId()
+	for _, n := range []string{"3", "4"} {
+		pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t" + n, NativeAnchor: "a" + n, Prompt: "q" + n})
+		pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
+	}
+	r.up.waitFor(t, "2 turns", func(evs []*pb.Envelope) bool { return len(prompts(evs, sid, false)) == 2 })
+	if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: "t3"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"h:a1", "h:a2"} {
+		if _, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_Rewind{Rewind: &pb.Rewind{Session: r.ref, TurnId: id, DryRun: true}}}); err != nil {
+			t.Fatalf("reloaded turn %s lost: %v", id, err)
+		}
+	}
+	// The read follows the rewrite's new history, and the session takes it.
+	mu.Lock()
+	first := histIDs[0]
+	mu.Unlock()
+	if first != "th2" {
+		t.Fatalf("read history %q, want th2", first)
+	}
+	r.up.waitFor(t, "session history th2", func(evs []*pb.Envelope) bool {
+		hist := ""
+		for _, ev := range evs {
+			for _, ds := range ev.GetSessionsReport().GetSessions() {
+				if ds.GetSessionId() == sid {
+					hist = ds.GetHistory()
+				}
+			}
+		}
+		return hist == "th2"
+	})
+}
+
+// The daemon stops while the drain's Send is under way and the agent
+// already started the turn, but its TurnStarted carries no ClientMsgID.
+// After the restart the head, still "sending", is known taken from the
+// turn recorded after it was marked with its text: not sent twice.
+func TestV4QueueHeadTakenWithoutClientMsgID(t *testing.T) {
+	defer runtimeenv.SetQueueVerifyGraceForTest(200 * time.Millisecond)()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID != "qa" {
+				return nil, nil, false
+			}
+			once.Do(func() { close(entered) })
+			<-release
+			return nil, context.Canceled, true
+		}
+	})
+	r.turnStart("t0", "", "A") // an earlier turn with the same text
+	r.turnEnd("t0")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+	r.turnStart("t1", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t1")
+	<-entered
+	// The agent takes the message; its turn names no client message.
+	r.turnStart("t2", "", "A")
+	r.up.waitFor(t, "turn t2", func(evs []*pb.Envelope) bool {
+		return len(prompts(evs, r.ref.GetSessionId(), false)) == 3
+	})
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		close(release)
+	}()
+	r.env.Shutdown(r.ctx)
+	if q := r.queueFile(); len(q) != 1 || q[0]["state"] != "sending" {
+		t.Fatalf("queue at the stop: %v", q)
+	}
+	r.ad.mu.Lock()
+	r.ad.sendFn = nil
+	r.ad.mu.Unlock()
+	before := len(r.sendsOf("qa"))
+	r.startEnv()
+	r.waitUntil("queue emptied", func() bool { return r.queueFile() == nil })
+	time.Sleep(400 * time.Millisecond)
+	if n := len(r.sendsOf("qa")) - before; n != 0 {
+		t.Fatalf("a message the agent took was sent again (%d)", n)
+	}
+
+	// Only turns after the mark count: the same text in an earlier turn
+	// does not make a head that was never taken look taken.
+	r2 := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			return nil, runtime.ErrTurnBusy, true
+		}
+	})
+	r2.turnStart("t0", "", "A")
+	r2.turnEnd("t0")
+	r2.waitStatus(pb.HostStatus_HOST_STATUS_DONE)
+	r2.turnStart("t1", "", "work")
+	r2.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r2.mustQueue("A", "qa")
+	r2.env.Shutdown(r2.ctx)
+	r2.ad.mu.Lock()
+	r2.ad.sendFn = nil
+	r2.ad.mu.Unlock()
+	r2.setHeadSending(2)
+	r2.turnEnd("t1")
+	r2.startEnv()
+	r2.waitUntil("A sent again", func() bool { return len(r2.sendsOf("qa")) == 1 })
+}
+
+// setHeadSending marks the queue file's head "sending" with the turn count
+// at the mark.
+func (r *v4Rig) setHeadSending(turnsAtSend int) {
+	r.t.Helper()
+	m, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.queue"))
+	if len(m) != 1 {
+		r.t.Fatalf("queue files: %v", m)
+	}
+	b, _ := os.ReadFile(m[0])
+	var qf map[string]any
+	_ = json.Unmarshal(b, &qf)
+	head := qf["entries"].([]any)[0].(map[string]any)
+	head["state"] = "sending"
+	head["turns_at_send"] = turnsAtSend
+	b, _ = json.Marshal(qf)
+	if err := os.WriteFile(m[0], b, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// A drained message whose delivery is unknown gets a notice of its own,
+// not "was not sent" wrapped around "may have been sent".
+func TestV4QueueUnknownDeliveryNotice(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.ClientMsgID == "qa" {
+				return nil, fmt.Errorf("adapter write: %w", holderclient.ErrAnswerBehindOutput), true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	r.turnEnd("t0")
+	r.waitNotice("排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发")
+	for _, n := range r.notices() {
+		if strings.Contains(n, "没发出去") {
+			t.Fatalf("unknown delivery told as not sent: %q", n)
+		}
+	}
+	if q := r.queueFile(); len(q) != 1 || q[0]["state"] != "failed" {
+		t.Fatalf("queue: %v", q)
+	}
+}
+
+// A steer the App sent that the adapter refused unwritten (a slash command
+// between turns) waits at the head of the queue: the user meant it now.
+func TestV4RefusedAppSteerGoesToTheHead(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+		ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+			if in.When == runtime.WhenSteer && strings.HasPrefix(in.Text, "/") {
+				return nil, runtime.ErrTurnBusy, true
+			}
+			return nil, nil, false
+		}
+	})
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	r.mustQueue("A", "qa")
+	if _, err := r.send("/compact", "steer", "qc"); err != nil {
+		t.Fatal(err)
+	}
+	r.waitQueued("/compact", "A")
+	q := r.queueFile()
+	if len(q) != 2 || q[0]["client_msg_id"] != "qc" {
+		t.Fatalf("queue: %v", q)
+	}
+}
+
+// "Send now" as a steer: the agent hands the steer back (or the user
+// cancels it) while Send is still under way, with the entry still in the
+// queue. Handed back, it stays at the head; cancelled, it leaves.
+func TestV4SteerFromQueueHandedBackDuringTheSend(t *testing.T) {
+	for _, state := range []runtime.QueueState{runtime.QueueDiscarded, runtime.QueueCancelled} {
+		t.Run(string(state), func(t *testing.T) {
+			var r *v4Rig
+			r = newV4Rig(t, runtime.KindClaude, func(ad *fakeAdapter) {
+				ad.sendFn = func(in runtime.TurnInput) (*runtime.SendResult, error, bool) {
+					if in.When == runtime.WhenSteer && in.ClientMsgID == "qa" {
+						pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qa", State: string(state), Text: "A"})
+						time.Sleep(150 * time.Millisecond) // the event loop handles it meanwhile
+					}
+					return nil, nil, false
+				}
+			})
+			r.turnStart("t0", "", "work")
+			r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+			r.mustQueue("B", "qb")
+			r.mustQueue("A", "qa")
+			if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_SEND_NOW, MessageId: "qa"}); err != nil {
+				t.Fatal(err)
+			}
+			if state == runtime.QueueCancelled {
+				r.waitQueued("B")
+				if q := r.queueFile(); len(q) != 1 || q[0]["client_msg_id"] != "qb" {
+					t.Fatalf("queue: %v", q)
+				}
+				return
+			}
+			r.waitQueued("A", "B")
+			r.waitNotice("agent 没有收下这条插话，已排到下一轮开头")
+			if q := r.queueFile(); len(q) != 2 || q[0]["client_msg_id"] != "qa" {
+				t.Fatalf("queue: %v", q)
+			}
+			r.turnEnd("t0")
+			r.waitUntil("A sent as a turn", func() bool {
+				for _, in := range r.sendsOf("qa") {
+					if in.When == runtime.WhenNowIfIdle {
+						return true
+					}
+				}
+				return false
+			})
+		})
+	}
+}
+
+// A steer written before a restart and handed back after it still goes
+// back to the queue: the ids of written steers are in the SessionRecord.
+// One taken before the restart is not taken again by a replayed hand-back.
+func TestV4SentSteersSurviveARestart(t *testing.T) {
+	r := newV4Rig(t, runtime.KindClaude, nil)
+	r.turnStart("t0", "", "work")
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	if _, err := r.send("S", "steer", "qs"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.send("T", "steer", "qt"); err != nil {
+		t.Fatal(err)
+	}
+	// Saved before they are written, not only when the daemon stops.
+	if got := r.savedSentSteers(); !slices.Equal(got, []string{"qs", "qt"}) {
+		t.Fatalf("record sent_steers after the steers: %v", got)
+	}
+	// T is handed back before the restart and goes to the queue; then it is
+	// withdrawn, so a replayed hand-back would show up as a new entry.
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qt", State: string(runtime.QueueDiscarded), Text: "T"})
+	r.waitQueued("T")
+	// Forgotten once queued (after the queue file).
+	r.waitUntil("qt forgotten in the record", func() bool { return slices.Equal(r.savedSentSteers(), []string{"qs"}) })
+	if _, err := r.queueAction(&pb.QueueAction{Action: pb.QueueActionKind_QUEUE_ACTION_KIND_WITHDRAW, MessageId: "qt"}); err != nil {
+		t.Fatal(err)
+	}
+	r.env.Shutdown(r.ctx)
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	found := false
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var rec struct {
+			SentSteers map[string]json.RawMessage `json:"steers_sent"`
+		}
+		if json.Unmarshal(b, &rec) != nil || rec.SentSteers == nil {
+			continue
+		}
+		found = true
+		if _, ok := rec.SentSteers["qs"]; !ok || len(rec.SentSteers) != 1 {
+			t.Fatalf("record sent_steers: %v", rec.SentSteers)
+		}
+	}
+	if !found {
+		t.Fatalf("no sent_steers in the session record (%v)", recs)
+	}
+	r.startEnv()
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qt", State: string(runtime.QueueDiscarded), Text: "T"})
+	// Handed back without its words (as restored on Attach): they come
+	// from the record.
+	pushWire(r.h.tr, wireMsg{Type: "queue", ClientMsgID: "qs", State: string(runtime.QueueDiscarded)})
+	r.waitQueued("S")
+	time.Sleep(150 * time.Millisecond)
+	if q := r.queueFile(); len(q) != 1 || q[0]["client_msg_id"] != "qs" {
+		t.Fatalf("queue after the restart: %v", q)
+	}
+}
+
+// savedSentSteers lists the steer ids in the session record on disk.
+func (r *v4Rig) savedSentSteers() []string {
+	r.t.Helper()
+	recs, _ := filepath.Glob(filepath.Join(r.stateDir, "sessions", "*.json"))
+	var out []string
+	for _, p := range recs {
+		b, _ := os.ReadFile(p)
+		var rec struct {
+			SentSteers map[string]json.RawMessage `json:"steers_sent"`
+		}
+		if json.Unmarshal(b, &rec) == nil {
+			for id := range rec.SentSteers {
+				out = append(out, id)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }

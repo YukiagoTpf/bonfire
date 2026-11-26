@@ -3558,11 +3558,14 @@ public nonisolated struct Bonfire_V1_Resolution: Sendable {
     set {decision = .form(newValue)}
   }
 
-  /// The user closed the card without answering (a question or a dialog).
-  /// The headless runtime passes it to the agent's own cancel; an agent
-  /// without one refuses (unsupported), and a permission card refuses
-  /// (invalid): it is answered by allowing or denying. An empty answer
-  /// never means cancel (docs/protocol.md §7).
+  /// The user closed the card without answering. The headless runtime
+  /// passes it to the agent's own cancel, and which cards can be closed is
+  /// the adapter's call: a question or dialog goes to the agent's cancel
+  /// (an agent without one refuses, unsupported); a permission card closes
+  /// where the agent has a native cancel (ACP) and is refused otherwise
+  /// (invalid: allow or deny it); a form or plan uses its own buttons
+  /// (invalid). Never sent with an answer (invalid). An empty answer never
+  /// means cancel (docs/protocol.md §7).
   public var cancel: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()

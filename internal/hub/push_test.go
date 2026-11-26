@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -314,6 +315,10 @@ func TestPushOneNotificationPerSession(t *testing.T) {
 	r.fs.mu.Lock()
 	got := []string{r.fs.sent[1].Data["kind"] + " " + r.fs.sent[1].Data["ix"], r.fs.sent[2].Data["kind"] + " " + r.fs.sent[2].Data["ix"]}
 	r.fs.mu.Unlock()
+	// Each push goes out on its own goroutine (pusher.send), so the two may
+	// arrive either way round; they are for different cards (collapse keys
+	// i:q1 and i:q2), so the order does not matter on the phone.
+	slices.Sort(got)
 	if got[0] != "dismiss q1" || got[1] != "needs_you q2" {
 		t.Fatalf("pushes %v", got)
 	}

@@ -42,8 +42,8 @@ func TestReadNativeHistoryAllFollowsPages(t *testing.T) {
 		"open:3": {HistoryID: "h", Cursor: "open:3+", Reset: true, Events: []runtime.Event{msgEv("a"), msgEv("b"), msgEv("c")}},
 	}}
 	s := &rtSession{adapter: ad, ref: runtime.SessionRef{Agent: runtime.KindClaude, NativeID: "n1"}}
-	b := e.readNativeHistoryAll(context.Background(), s, "", "")
-	if b == nil || len(b.Events) != 3 || b.Cursor != "open:3" || b.Reset {
+	b, complete := e.readNativeHistoryAll(context.Background(), s, "", "")
+	if b == nil || !complete || len(b.Events) != 3 || b.Cursor != "open:3" || b.Reset {
 		t.Fatalf("batch %+v", b)
 	}
 	if len(ad.reads) != 3 {
@@ -52,8 +52,8 @@ func TestReadNativeHistoryAllFollowsPages(t *testing.T) {
 	// A cursor that does not move is the end too.
 	ad.pages["open:3"] = &runtime.HistoryBatch{HistoryID: "h", Cursor: "open:3", Events: []runtime.Event{msgEv("x")}}
 	ad.reads = nil
-	b = e.readNativeHistoryAll(context.Background(), s, "", "")
-	if b == nil || len(b.Events) != 3 || len(ad.reads) != 3 {
+	b, complete = e.readNativeHistoryAll(context.Background(), s, "", "")
+	if b == nil || !complete || len(b.Events) != 3 || len(ad.reads) != 3 {
 		t.Fatalf("batch %+v reads %v", b, ad.reads)
 	}
 }

@@ -92,3 +92,11 @@ func (e *Env) WaitIdleForRestart(ctx context.Context, maxWait time.Duration) boo
 		}
 	}
 }
+
+// ShuttingDown reports whether Shutdown has begun: a planned restart that
+// waited for this runtime is not arranged then (the daemon is stopping).
+func (e *Env) ShuttingDown() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.shuttingDown
+}

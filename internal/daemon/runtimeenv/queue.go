@@ -63,6 +63,8 @@ const (
 	msgQueueNoRelease      = "还有排队的消息，暂时不能休眠"
 	// msgQueueFailedFmt takes the reason the head was not sent.
 	msgQueueFailedFmt = "排队的消息没发出去：%s。可以撤回，或点立即发送重试；后面排队的消息会等你处理完再发"
+	// msgQueueUnknownNotice stands alone: the message may well have gone.
+	msgQueueUnknownNotice = "排队的消息可能已经发出，先看看对话里有没有收到；没有的话撤回再重发。后面排队的消息会等你处理完再发"
 )
 
 // queuedMsg is one message waiting for the agent.
@@ -74,6 +76,18 @@ type queuedMsg struct {
 	AddedAt     time.Time            `json:"added_at"`
 	// Error is the Chinese reason shown to the user once State is "failed".
 	Error string `json:"error,omitempty"`
+	// TurnsAtSend is how many turns the session had recorded when the
+	// entry was marked "sending": a turn recorded after that with the
+	// entry's text and no ClientMsgID is taken to be its turn on restart.
+	TurnsAtSend *int `json:"turns_at_send,omitempty"`
+	// Steer marks a message the user sent for now that waits for the turn
+	// end (handed back, refused or late as a steer). Such entries wait at
+	// the head, ahead of those queued for after the turn, in the order they
+	// came back (queueAfterSteers).
+	Steer bool `json:"steer,omitempty"`
+	// SentText is what went to the agent when it differs from Text (a
+	// pending system prompt joined in front), while "sending".
+	SentText string `json:"sent_text,omitempty"`
 }
 
 type queueFile struct {
@@ -235,7 +249,46 @@ func (e *Env) persistQueue(s *rtSession) error {
 // enqueue adds q to the session's queue (at the head when atHead) and
 // persists it before the caller reports success. A message whose
 // ClientMsgID is already queued is not added twice (added is false).
+//
+// atHead is for a message sent as a steer that has to wait (q.Steer): it
+// goes behind the steers already waiting at the head and ahead of the rest.
 func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead bool) (added bool, err error) {
+	at := queueTail
+	if atHead {
+		q.Steer = true
+		at = queueAfterSteers
+	}
+	return e.enqueueAt(ctx, s, q, at)
+}
+
+const (
+	// queueTail is the position after the last entry (enqueueAt).
+	queueTail = -1
+	// queueAfterSteers is the position after the steers waiting at the
+	// head: an agent hands back the steers it held one event each, in
+	// their order, and each must not go in front of the one before.
+	queueAfterSteers = -2
+)
+
+// steersAtHeadLocked counts the Steer entries at the head of the queue,
+// leaving out the entry with clientMsgID skip.
+func steersAtHeadLocked(s *rtSession, skip string) int {
+	n := 0
+	for _, q := range s.queue {
+		if q.ClientMsgID == skip {
+			continue
+		}
+		if !q.Steer {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+// enqueueAt is enqueue at position at (clamped to the queue), at the tail
+// with queueTail, or after the steers at the head with queueAfterSteers.
+func (e *Env) enqueueAt(ctx context.Context, s *rtSession, q queuedMsg, at int) (added bool, err error) {
 	now := e.now()
 	q.State = queueStateQueued
 	q.Error = ""
@@ -251,11 +304,13 @@ func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead boo
 		return false, nil
 	}
 	others := len(s.queue)
-	if atHead {
-		s.queue = slices.Insert(s.queue, 0, q)
-	} else {
-		s.queue = append(s.queue, q)
+	if at == queueAfterSteers {
+		at = steersAtHeadLocked(s, "")
 	}
+	if at < 0 || at > others {
+		at = others
+	}
+	s.queue = slices.Insert(s.queue, at, q)
 	s.lastActivityAt = now
 	e.mu.Unlock()
 	if err := e.persistQueue(s); err != nil {
@@ -267,8 +322,8 @@ func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead boo
 		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 		return false, protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
 	}
-	if atHead && others > 0 {
-		// The hub appends; tell it the whole queue to put the head first.
+	if at < others {
+		// The hub appends; tell it the whole queue to put this one in place.
 		e.announceQueue(ctx, s)
 	} else {
 		e.emitItems(ctx, s, []*pb.Item{queueMarkerItem("queue_add", q, now)}, nil, nil, false, false)
@@ -281,20 +336,61 @@ func (e *Env) enqueue(ctx context.Context, s *rtSession, q queuedMsg, atHead boo
 // whether one was there.
 func (e *Env) dequeue(ctx context.Context, s *rtSession, clientMsgID string) bool {
 	e.mu.Lock()
+	q, ok := takeQueuedLocked(s, clientMsgID)
+	e.mu.Unlock()
+	if !ok {
+		return false
+	}
+	e.finishDequeue(ctx, s, q)
+	return true
+}
+
+// takeQueuedLocked removes the entry with clientMsgID from the queue in
+// memory; finishDequeue then saves the queue and tells the hub.
+func takeQueuedLocked(s *rtSession, clientMsgID string) (queuedMsg, bool) {
 	i := queueIndexLocked(s, clientMsgID)
 	if i < 0 {
-		e.mu.Unlock()
-		return false
+		return queuedMsg{}, false
 	}
 	q := s.queue[i]
 	s.queue = slices.Delete(s.queue, i, i+1)
+	return q, true
+}
+
+// takeSettledLocked is takeQueuedLocked for an entry its send settled: until
+// finishSettled told the hub, a hand-back of it waits (settling), so the
+// hub never sees it re-added before it saw it taken.
+func takeSettledLocked(s *rtSession, clientMsgID string) (queuedMsg, bool) {
+	q, ok := takeQueuedLocked(s, clientMsgID)
+	if ok {
+		if s.settling == nil {
+			s.settling = map[string]*runtime.QueueEvent{}
+		}
+		s.settling[clientMsgID] = nil
+	}
+	return q, ok
+}
+
+// finishSettled is finishDequeue for takeSettledLocked, then handles a
+// hand-back that came meanwhile.
+func (e *Env) finishSettled(ctx context.Context, s *rtSession, q queuedMsg) {
+	e.finishDequeue(ctx, s, q)
+	e.mu.Lock()
+	ev := s.settling[q.ClientMsgID]
+	delete(s.settling, q.ClientMsgID)
 	e.mu.Unlock()
+	if ev != nil {
+		e.requeueUntakenSteer(ctx, s, *ev)
+	}
+}
+
+// finishDequeue saves the queue after takeQueuedLocked and tells the hub.
+func (e *Env) finishDequeue(ctx context.Context, s *rtSession, q queuedMsg) {
 	if err := e.persistQueue(s); err != nil {
 		// Restart finds the head's turn in turns.jsonl and drops it then.
 		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 	}
 	e.emitItems(ctx, s, []*pb.Item{queueMarkerItem("queue_take", q, e.now())}, nil, nil, false, false)
-	return true
 }
 
 // setQueueState changes one entry's state and persists it.
@@ -307,6 +403,34 @@ func (e *Env) setQueueState(s *rtSession, clientMsgID, state, reason string) err
 	}
 	s.queue[i].State = state
 	s.queue[i].Error = reason
+	s.queue[i].TurnsAtSend = nil
+	s.queue[i].SentText = ""
+	if state == queueStateSending {
+		n := len(s.turns)
+		s.queue[i].TurnsAtSend = &n
+	}
+	e.mu.Unlock()
+	return e.persistQueue(s)
+}
+
+// setQueueSending marks an entry "sending" with the text that goes to the
+// agent (a pending system prompt joined in front), for the restart's
+// look at the turns (headVerdictLocked).
+func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string) error {
+	e.mu.Lock()
+	i := queueIndexLocked(s, clientMsgID)
+	if i < 0 {
+		e.mu.Unlock()
+		return nil
+	}
+	n := len(s.turns)
+	s.queue[i].State = queueStateSending
+	s.queue[i].Error = ""
+	s.queue[i].TurnsAtSend = &n
+	s.queue[i].SentText = ""
+	if sent != s.queue[i].Text {
+		s.queue[i].SentText = sent
+	}
 	e.mu.Unlock()
 	return e.persistQueue(s)
 }
@@ -399,7 +523,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		if sleeping {
 			if err := e.wakeSessionLocked(ctx, s, runtime.SessionOptions{}); err != nil {
 				e.log.Warn("queue drain: wake failed", "session", s.id, "err", err)
-				e.failQueueHead(ctx, s, head, msgQueueWakeFailed)
+				e.failQueueHead(ctx, s, head, msgQueueWakeFailed, "")
 				return
 			}
 			continue
@@ -414,30 +538,66 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 
 		// Persist "sending" first: a crash after the write is then resolved on
 		// restart from turns.jsonl instead of losing or repeating the message.
-		if err := e.setQueueState(s, head.ClientMsgID, queueStateSending, ""); err != nil {
-			e.log.Warn("queue drain: cannot save the queue; not sending", "session", s.id, "err", err)
-			_ = e.setQueueState(s, head.ClientMsgID, queueStateQueued, "")
-			return
-		}
 		text := head.Text
 		if pendingPrompt != "" {
 			text = joinPendingPrompt(pendingPrompt, text)
 		}
-		res, err := runner.Send(ctx, runtime.TurnInput{
+		if err := e.setQueueSending(s, head.ClientMsgID, text); err != nil {
+			e.log.Warn("queue drain: cannot save the queue; not sending", "session", s.id, "err", err)
+			_ = e.setQueueState(s, head.ClientMsgID, queueStateQueued, "")
+			return
+		}
+		res, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{
 			ClientMsgID: head.ClientMsgID,
 			When:        runtime.WhenNowIfIdle,
 			Text:        text,
 			Attachments: head.Attachments,
-		})
+		}, head)
+		if err != nil {
+			e.mu.Lock()
+			stopping := e.shuttingDown
+			e.mu.Unlock()
+			if stopping || ctx.Err() != nil {
+				// The daemon stops during the send: not a failure. The head
+				// stays saved "sending", and the next start finds out from
+				// turns.jsonl and the holder's replay whether the agent took
+				// it (reconcileQueueOnStart), so it is neither lost nor sent
+				// twice. No notice: the user did nothing wrong.
+				e.log.Info("queue drain: stopped during the send; the next start settles the head", "session", s.id, "err", err)
+				return
+			}
+		}
 		switch {
+		case back == runtime.QueueCancelled:
+			// The user cancelled it during the send: gone, not failed.
+			e.reportSessions(ctx)
+			return
+		case err == nil && handedBack(back):
+			// Taken into a running turn and handed back during the send: it
+			// stays, waiting at the head.
+			if serr := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); serr != nil {
+				e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", serr)
+			}
+			e.keepAtHead(ctx, s, head.ClientMsgID, msgQueueSteerDropped)
+			return
 		case err == nil:
 			e.mu.Lock()
 			s.lastActivityAt = e.now()
 			if pendingPrompt != "" {
 				s.pendingPrompt = ""
 			}
+			// Write the session record soon: a restart must not take the
+			// message for one the agent never saw.
+			s.urgentPersist = true
+			if res == nil || res.Disposition != runtime.DispositionHandled {
+				// Its turn is on the way: the hub is not told DONE in between.
+				s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
+			}
 			e.mu.Unlock()
-			e.dequeue(ctx, s, head.ClientMsgID)
+			// sendQueuedEntry took it out of the queue.
+			// The queue changed: an emptied queue no longer holds WORKING
+			// (a Handled message opens no turn whose end would report).
+			e.reportSessions(ctx)
 			if res != nil && res.Disposition == runtime.DispositionHandled {
 				// Handled locally without a turn: the next one may go now.
 				continue
@@ -452,33 +612,38 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			}
 			return
 		case errors.Is(err, runtime.ErrSessionClosed):
-			// The agent is going away; its session's end decides the queue.
-			e.log.Info("queue drain: session closed; head stays queued", "session", s.id)
-			if serr := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); serr != nil {
-				e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", serr)
-			}
+			// The transport went away under the write: whether the agent got
+			// it is not known. The head stays "sending", and the reconnect
+			// (or the next start) settles it from the replay
+			// (verifyQueueAfterReattach); if the session ends, so does the
+			// queue.
+			e.log.Info("queue drain: session closed during the send; head stays sending", "session", s.id)
 			return
 		case isAnswerBehindOutput(err):
 			e.log.Warn("queue drain: delivery unknown", "session", s.id, "err", err)
-			e.failQueueHead(ctx, s, head, msgQueueUnknownSent)
+			e.failQueueHead(ctx, s, head, msgQueueUnknownSent, msgQueueUnknownNotice)
 			return
 		default:
 			e.log.Warn("queue drain: send failed", "session", s.id, "err", err)
-			e.failQueueHead(ctx, s, head, userMessage(mapRuntimeErrorLog(e.log, err)))
+			e.failQueueHead(ctx, s, head, userMessage(mapRuntimeErrorLog(e.log, err)), "")
 			return
 		}
 	}
 }
 
-// failQueueHead marks the head failed, stops draining and tells the user.
+// failQueueHead marks the head failed (reason is kept on the entry), stops
+// draining and tells the user: notice, or by default that it was not sent.
 // The session then reports its own status again (no longer WORKING for a
 // queue that does not move); the hub clears its queue on that change, so
 // the queue is announced again after the report.
-func (e *Env) failQueueHead(ctx context.Context, s *rtSession, head queuedMsg, reason string) {
+func (e *Env) failQueueHead(ctx context.Context, s *rtSession, head queuedMsg, reason, notice string) {
 	if err := e.setQueueState(s, head.ClientMsgID, queueStateFailed, reason); err != nil {
 		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 	}
-	e.notifyQueue(ctx, s, fmt.Sprintf(msgQueueFailedFmt, strings.TrimRight(reason, "。")), true)
+	if notice == "" {
+		notice = fmt.Sprintf(msgQueueFailedFmt, strings.TrimRight(reason, "。"))
+	}
+	e.notifyQueue(ctx, s, notice, true)
 	e.reportSessions(ctx)
 	e.announceQueue(ctx, s)
 }
@@ -622,8 +787,14 @@ func (e *Env) sendQueuedNow(ctx context.Context, s *rtSession, m *pb.QueueAction
 		return e.sendQueuedAsTurn(ctx, s, ids[0])
 	}
 	for _, id := range ids {
-		if err := e.steerQueued(ctx, s, id); err != nil {
+		taken, err := e.steerQueued(ctx, s, id)
+		if err != nil {
 			return err
+		}
+		if !taken {
+			// It waits at the head for the turn end; the rest stay behind
+			// it, in the user's order.
+			return nil
 		}
 	}
 	return nil
@@ -657,26 +828,35 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	if runner == nil {
 		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
 	}
-	if err := e.setQueueState(s, id, queueStateSending, ""); err != nil {
-		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
-		_ = e.setQueueState(s, id, q.State, q.Error)
-		return protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
-	}
 	text := q.Text
 	if pendingPrompt != "" {
 		text = joinPendingPrompt(pendingPrompt, text)
 	}
-	_, err := runner.Send(ctx, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments})
+	if err := e.setQueueSending(s, id, text); err != nil {
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+		_ = e.setQueueState(s, id, q.State, q.Error)
+		return protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
+	}
+	res, back, err := e.sendQueuedEntry(ctx, s, runner, runtime.TurnInput{ClientMsgID: id, When: runtime.WhenNowIfIdle, Text: text, Attachments: q.Attachments}, q)
 	switch {
+	case back == runtime.QueueCancelled:
+		e.reportSessions(ctx) // cancelled by the user during the send
+		return nil
+	case err == nil && handedBack(back):
+		_ = e.setQueueState(s, id, queueStateQueued, "")
+		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
+		return nil
 	case err == nil:
 		e.mu.Lock()
 		s.lastActivityAt = e.now()
 		if pendingPrompt != "" {
 			s.pendingPrompt = ""
 		}
+		if res == nil || res.Disposition != runtime.DispositionHandled {
+			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING // its turn is on the way
+		}
 		e.mu.Unlock()
-		e.dequeue(ctx, s, id)
-		e.reportSessions(ctx)
+		e.reportSessions(ctx) // sendQueuedEntry took it out of the queue
 		return nil
 	case errors.Is(err, runtime.ErrTurnBusy):
 		_ = e.setQueueState(s, id, queueStateQueued, "")
@@ -688,15 +868,17 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 }
 
 // steerQueued hands one queued entry to the running turn as a steer. An
-// agent without steer cannot take it: unsupported, and the entry stays. A
-// steer the agent did not take goes back to the head of the queue. Caller
-// holds sendMu.
-func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) error {
+// agent without steer cannot take it: unsupported, and the entry stays. The
+// entry leaves the queue (and its file) only once the adapter has it, so a
+// daemon that dies during the send still has it on disk. A steer the agent
+// did not take, refused or handed back during the send, waits at the head
+// of the queue (taken is false). Caller holds sendMu.
+func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken bool, err error) {
 	e.mu.Lock()
 	i := queueIndexLocked(s, id)
 	if i < 0 {
 		e.mu.Unlock()
-		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
+		return false, protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound)
 	}
 	q := s.queue[i]
 	runner := s.runner
@@ -704,51 +886,172 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) error {
 	closed := s.closed || s.ending
 	e.mu.Unlock()
 	if closed {
-		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
+		return false, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
 	}
 	if !caps.Steer {
-		return protocol.Errorf(protocol.CodeUnsupported, msgQueueSendNowNoSteer)
+		return false, protocol.Errorf(protocol.CodeUnsupported, msgQueueSendNowNoSteer)
 	}
 	if len(q.Attachments) > 0 && !caps.SteerWithAttachments {
-		return protocol.Errorf(protocol.CodeUnsupported, msgQueueSteerFiles)
+		return false, protocol.Errorf(protocol.CodeUnsupported, msgQueueSteerFiles)
 	}
 	if runner == nil {
-		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
+		return false, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
 	}
-	// Out of the queue first: the adapter reports the steer's own lifecycle.
-	e.dequeue(ctx, s, id)
 	in := runtime.TurnInput{ClientMsgID: id, When: runtime.WhenSteer, Text: q.Text, Attachments: q.Attachments}
-	e.noteSteerSent(s, id)
+	e.mu.Lock()
+	s.steerInFlight, s.steerHandedBack = id, ""
+	e.mu.Unlock()
+	e.noteSteerSent(s, id, q.Text, q.Attachments)
 	res, err := runner.Send(ctx, in)
 	if err != nil {
 		e.forgetSteer(s, id)
 	}
+	missed := false
 	if err == nil && res != nil && res.Disposition == runtime.DispositionNotThisTurn {
 		// The turn ended first: start one with it instead.
 		in.When = runtime.WhenNowIfIdle
 		_, err = runner.Send(ctx, in)
-		if errors.Is(err, runtime.ErrTurnBusy) {
-			return e.requeueHead(ctx, s, q, msgQueueSteerMissed)
-		}
+		missed = errors.Is(err, runtime.ErrTurnBusy)
+	}
+	// What the agent said about it during the send (requeueUntakenSteer),
+	// and, if it has it, out of the queue under the same lock: a hand-back
+	// right after finds the entry gone and queues it anew.
+	e.mu.Lock()
+	back := s.steerHandedBack
+	s.steerInFlight, s.steerHandedBack = "", ""
+	out, took := queuedMsg{}, false
+	if (err == nil && !handedBack(back)) || back == runtime.QueueCancelled {
+		out, took = takeSettledLocked(s, id)
+	}
+	e.mu.Unlock()
+	if took {
+		e.finishSettled(ctx, s, out)
 	}
 	switch {
+	case back == runtime.QueueCancelled:
+		// The user cancelled it meanwhile (the notice went already), even
+		// if the send then failed: it is not sent again.
+		e.reportSessions(ctx)
+		return true, nil
+	case err == nil && back != "":
+		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
+		return false, nil
 	case err == nil:
 		e.reportSessions(ctx)
-		return nil
+		return true, nil
+	case missed:
+		e.keepAtHead(ctx, s, id, msgQueueSteerMissed)
+		return false, nil
 	case errors.Is(err, runtime.ErrTurnBusy):
 		// Refused unwritten (e.g. a slash command): it waits for the turn end.
-		return e.requeueHead(ctx, s, q, steerRefusedText(q.Text))
+		e.keepAtHead(ctx, s, id, steerRefusedText(q.Text))
+		return false, nil
 	default:
-		if rerr := e.requeueHead(ctx, s, q, ""); rerr != nil {
-			return rerr
-		}
-		return mapRuntimeErrorLog(e.log, err)
+		e.keepAtHead(ctx, s, id, "")
+		return false, mapRuntimeErrorLog(e.log, err)
 	}
 }
 
-// requeueHead puts a message the agent did not take back at the head of the
+// sendNoting sends a turn-starting message, remembered as a steer while
+// Send runs: the agent may take it into a turn already running
+// (DispositionSteered) and hand it back later like any steer. It stays
+// remembered when Steered and is forgotten otherwise. text and atts are
+// the user's words, without a pending system prompt.
+func (e *Env) sendNoting(ctx context.Context, s *rtSession, runner runtime.Runner, in runtime.TurnInput, text string, atts []runtime.Attachment) (*runtime.SendResult, error) {
+	// In memory while Send runs (a hand-back during it finds it); on disk
+	// only once it is Steered: an ordinary send costs no extra write.
+	noted := e.rememberSteer(s, in.ClientMsgID, text, atts)
+	res, err := runner.Send(ctx, in)
+	switch {
+	case !noted:
+	case err != nil || res == nil || res.Disposition != runtime.DispositionSteered:
+		e.dropSteerQuiet(s, in.ClientMsgID)
+	default:
+		e.saveSentSteers(s)
+	}
+	return res, err
+}
+
+// dropSteerQuiet forgets a steer noted only in memory (rememberSteer)
+// without a save of its own.
+func (e *Env) dropSteerQuiet(s *rtSession, id string) {
+	e.mu.Lock()
+	delete(s.sentSteers, id)
+	e.mu.Unlock()
+}
+
+// sendQueuedEntry is sendNoting for an entry still in the queue: a hand-
+// back during the send is noted (noteHandedBackInFlight) and returned as
+// back, for the caller to settle; taken (err nil, not handed back), the
+// entry leaves the queue here.
+func (e *Env) sendQueuedEntry(ctx context.Context, s *rtSession, runner runtime.Runner, in runtime.TurnInput, q queuedMsg) (res *runtime.SendResult, back runtime.QueueState, err error) {
+	e.mu.Lock()
+	s.steerInFlight, s.steerHandedBack = in.ClientMsgID, ""
+	e.mu.Unlock()
+	res, err = e.sendNoting(ctx, s, runner, in, q.Text, q.Attachments)
+	// Out of the queue with the in-flight mark, under one lock: a hand-back
+	// right after finds the entry gone and queues it anew.
+	e.mu.Lock()
+	back = s.steerHandedBack
+	s.steerInFlight, s.steerHandedBack = "", ""
+	taken, took := queuedMsg{}, false
+	if (err == nil && !handedBack(back)) || back == runtime.QueueCancelled {
+		taken, took = takeSettledLocked(s, in.ClientMsgID)
+	}
+	e.mu.Unlock()
+	if took {
+		e.finishSettled(ctx, s, taken)
+	}
+	return res, back, err
+}
+
+// handedBack reports whether the agent handed a message back to be sent
+// again (not cancelled by the user).
+func handedBack(back runtime.QueueState) bool {
+	return back == runtime.QueueDiscarded || back == runtime.QueueRefused
+}
+
+// keepAtHead moves a queued entry the agent did not take to the head of the
 // queue and, with a notice text, tells the user.
-func (e *Env) requeueHead(ctx context.Context, s *rtSession, q queuedMsg, notice string) error {
+func (e *Env) keepAtHead(ctx context.Context, s *rtSession, id, notice string) {
+	e.mu.Lock()
+	i := queueIndexLocked(s, id)
+	if i < 0 {
+		e.mu.Unlock()
+		return
+	}
+	// Sent now and not taken: it waits like a steer, behind those waiting;
+	// one already among the steers at the head keeps its place.
+	inRun := s.queue[i].Steer && steersAtHeadLocked(s, "") > i
+	s.queue[i].Steer = true
+	to := steersAtHeadLocked(s, id)
+	if inRun {
+		to = i
+	}
+	moved := i != to
+	if moved {
+		q := s.queue[i]
+		s.queue = slices.Delete(s.queue, i, i+1)
+		s.queue = slices.Insert(s.queue, to, q)
+	}
+	e.mu.Unlock()
+	if err := e.persistQueue(s); err != nil {
+		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
+	}
+	if moved {
+		e.announceQueue(ctx, s)
+	}
+	if notice != "" {
+		e.notifyQueue(ctx, s, notice, false)
+	}
+	e.reportSessions(ctx)
+	e.kickDrain(s)
+}
+
+// requeueHandBack puts a steer the agent handed back at the head of the
+// queue, behind the steers already waiting there (so hand-backs keep the
+// order they come in), and with a notice text tells the user.
+func (e *Env) requeueHandBack(ctx context.Context, s *rtSession, q queuedMsg, notice string) error {
 	added, err := e.enqueue(ctx, s, q, true)
 	if err != nil {
 		return err
@@ -776,37 +1079,99 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	if ev.When != "" && ev.When != runtime.WhenSteer {
 		return
 	}
+	text, atts := ev.Text, ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
-		// Only a steer this RuntimeEnv wrote goes back; anything else is an
-		// item the agent or an extension queued itself.
-		if !e.takeSentSteer(s, ev.ClientMsgID) {
-			e.log.Info("agent dropped a queued item that is not a steer it was sent; not resending it",
-				"session", s.id, "state", ev.State, "has_client_msg_id", ev.ClientMsgID != "")
-			return
-		}
-	case runtime.QueueCancelled:
+	case runtime.QueueCompleted:
+		// The agent read it: it will not come back.
 		e.forgetSteer(s, ev.ClientMsgID)
-		if text := strings.TrimSpace(ev.Text); text != "" {
+		return
+	case runtime.QueueCancelled:
+		sent, _ := e.takeSentSteer(s, ev.ClientMsgID)
+		e.noteHandedBackInFlight(s, ev)
+		if strings.TrimSpace(sent.Text) != "" {
+			text = sent.Text
+		}
+		if text := strings.TrimSpace(text); text != "" {
 			e.notifyQueue(ctx, s, msgQueueSteerCancelled+"「"+queuePreview(text)+"」", false)
 		}
 		return
 	default:
 		return
 	}
-	if strings.TrimSpace(ev.Text) == "" && len(ev.Attachments) == 0 {
+	// Only a steer this RuntimeEnv wrote goes back; anything else is an
+	// item the agent or an extension queued itself.
+	sent, ok := e.peekSentSteer(s, ev.ClientMsgID)
+	if !ok {
+		e.log.Info("agent dropped a queued item that is not a steer it was sent; not resending it",
+			"session", s.id, "state", ev.State, "has_client_msg_id", ev.ClientMsgID != "")
 		return
+	}
+	if e.noteHandedBackInFlight(s, ev) {
+		// Still in the queue file: its Send settles it.
+		e.takeSentSteer(s, ev.ClientMsgID)
+		return
+	}
+	if e.holdWhileSettling(s, ev) {
+		return // handled again once its send has told the hub it left
+	}
+	if strings.TrimSpace(sent.Text) != "" || len(sent.Attachments) > 0 {
+		// The words it was sent with, whole: an adapter may hand it back
+		// without them, or cut (one restored from its checkpoint).
+		text, atts = sent.Text, sent.Attachments
 	}
 	e.mu.Lock()
 	gone := s.closed || s.removed || s.ending || e.shuttingDown
 	e.mu.Unlock()
-	if gone {
+	if gone || (strings.TrimSpace(text) == "" && len(atts) == 0) {
+		e.takeSentSteer(s, ev.ClientMsgID)
 		return
 	}
-	q := queuedMsg{ClientMsgID: ev.ClientMsgID, Text: ev.Text, Attachments: slices.Clone(ev.Attachments)}
-	if err := e.requeueHead(ctx, s, q, msgQueueSteerDropped); err != nil {
-		e.log.Warn("cannot queue a steer the agent did not take", "session", s.id, "err", err)
+	// The id is forgotten only once the words are safe in the queue file:
+	// a crash in between leaves the id, and the replayed hand-back queues
+	// it (once: enqueue goes by ClientMsgID, and a start drops the ids of
+	// entries already queued).
+	q := queuedMsg{ClientMsgID: ev.ClientMsgID, Text: text, Attachments: slices.Clone(atts)}
+	if err := e.requeueHandBack(ctx, s, q, msgQueueSteerDropped); err != nil {
+		e.log.Warn("cannot queue a steer the agent did not take; keeping it for a replay", "session", s.id, "err", err)
+		return
 	}
+	e.takeSentSteer(s, ev.ClientMsgID)
+}
+
+// noteHandedBackInFlight records the agent's word on a steer from the queue
+// whose Send is still under way: steerQueued settles it once Send returns,
+// as the entry is still in the queue. It reports whether ev was that steer.
+func (e *Env) noteHandedBackInFlight(s *rtSession, ev runtime.QueueEvent) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if ev.ClientMsgID == "" || s.steerInFlight != ev.ClientMsgID {
+		return false
+	}
+	s.steerHandedBack = ev.State
+	return true
+}
+
+// heldHandBackLocked reports whether a hand-back waits in s.settling.
+func heldHandBackLocked(s *rtSession) bool {
+	for _, ev := range s.settling {
+		if ev != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// holdWhileSettling keeps a hand-back of an entry whose send is settling
+// (takeSettledLocked) for finishSettled, and reports whether it did.
+func (e *Env) holdWhileSettling(s *rtSession, ev runtime.QueueEvent) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := s.settling[ev.ClientMsgID]; !ok || ev.ClientMsgID == "" {
+		return false
+	}
+	s.settling[ev.ClientMsgID] = &ev
+	return true
 }
 
 // cancelQueue drops every queued message of a session that is ending and
@@ -848,13 +1213,64 @@ func queuePreview(s string) string {
 	return s
 }
 
-// headTakenLocked reports whether turns.jsonl has a turn started by the
-// queue head's message.
-func headTakenLocked(s *rtSession) (queuedMsg, bool) {
+// What the turns say about a head left "sending" (headVerdictLocked).
+const (
+	headNotTaken = iota
+	headTaken
+	// headUnsure: the turns were reloaded since the mark (a rewrite made
+	// them fewer) and none matches; the agent may have it.
+	headUnsure
+)
+
+// headVerdictLocked says whether turns.jsonl shows the queue head taken: a
+// turn with its ClientMsgID or, for an agent whose TurnStarted carries none,
+// one recorded after the head was marked "sending" with its words (not a
+// replay of an earlier turn); or, after a reload, whether that is unsure.
+func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 	head := s.queue[0]
-	return head, slices.ContainsFunc(s.turns, func(t recordedTurn) bool {
+	if slices.ContainsFunc(s.turns, func(t recordedTurn) bool {
 		return t.ClientMsgID != "" && t.ClientMsgID == head.ClientMsgID
-	})
+	}) {
+		return head, headTaken
+	}
+	if head.TurnsAtSend == nil || *head.TurnsAtSend < 0 {
+		return head, headNotTaken
+	}
+	probes := []recordedTurn{makeRecordedTurn("", "", head.Text)}
+	if head.SentText != "" {
+		probes = append(probes, makeRecordedTurn("", "", head.SentText))
+	}
+	// A pending system prompt joined in front (joinPendingPrompt), also
+	// for an entry saved without SentText.
+	joined := "\n\n---\n\n" + strings.TrimSpace(head.Text)
+	matches := func(t recordedTurn) bool {
+		if !t.isTruncated() && strings.TrimSpace(head.Text) != "" && strings.HasSuffix(t.Prompt, joined) {
+			return true
+		}
+		return slices.ContainsFunc(probes, t.matchesPrompt)
+	}
+	from := *head.TurnsAtSend
+	if from > len(s.turns) {
+		// Fewer turns than at the mark: they were reloaded, and the count
+		// no longer tells the turns after it. Its words decide; with none
+		// to show for it, it may still have reached the agent.
+		if slices.ContainsFunc(s.turns, func(t recordedTurn) bool { return t.ClientMsgID == "" && matches(t) }) {
+			return head, headTaken
+		}
+		return head, headUnsure
+	}
+	older := make(map[string]bool, from)
+	for _, t := range s.turns[:from] {
+		if t.TurnID != "" {
+			older[t.TurnID] = true
+		}
+	}
+	if slices.ContainsFunc(s.turns[from:], func(t recordedTurn) bool {
+		return t.ClientMsgID == "" && !older[t.TurnID] && matches(t)
+	}) {
+		return head, headTaken
+	}
+	return head, headNotTaken
 }
 
 // reconcileQueueOnStart resolves a head left "sending" by a crash: the agent
@@ -867,7 +1283,8 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 		e.mu.Unlock()
 		return
 	}
-	head, taken := headTakenLocked(s)
+	head, verdict := headVerdictLocked(s)
+	taken := verdict == headTaken
 	live := s.runner != nil
 	if !taken && live {
 		s.queueVerifying = true
@@ -898,6 +1315,9 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 			}
 			e.finishQueueVerify(context.Background(), s)
 		}()
+	case verdict == headUnsure:
+		e.log.Warn("queued message may have reached the agent; asking the user", "session", s.id)
+		e.failQueueHead(ctx, s, head, msgQueueUnknownSent, msgQueueUnknownNotice)
 	default:
 		e.log.Info("queued message may not have reached the agent before restart; sending it again", "session", s.id)
 		if err := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); err != nil {
@@ -906,21 +1326,56 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 	}
 }
 
+// verifyQueueAfterReattach runs after a reconnect to a surviving holder:
+// a head left "sending" waits for the replay as on restart; any other
+// pending head is tried once queueVerifyGrace has let the replay in (no
+// TurnEnded may come again: the one that kicked the drain may have been
+// acked before the transport dropped).
+func (e *Env) verifyQueueAfterReattach(ctx context.Context, s *rtSession) {
+	e.reconcileQueueOnStart(ctx, s)
+	e.mu.Lock()
+	wait := queuePendingLocked(s) && !s.queueVerifying && !e.shuttingDown
+	if wait {
+		e.wg.Add(1)
+	}
+	e.mu.Unlock()
+	if !wait {
+		return
+	}
+	grace := queueVerifyGrace
+	go func() {
+		defer e.wg.Done()
+		t := time.NewTimer(grace)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-e.shutdownCh:
+			return
+		}
+		e.kickDrain(s)
+	}()
+}
+
 // finishQueueVerify ends the wait for a replayed turn: a head still marked
 // "sending" whose turn did not show up is queued again and the drain runs.
 func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 	e.mu.Lock()
 	s.queueVerifying = false
 	var head queuedMsg
-	var sending, taken bool
+	var sending bool
+	verdict := headNotTaken
 	if len(s.queue) > 0 && s.queue[0].State == queueStateSending {
 		sending = true
-		head, taken = headTakenLocked(s)
+		head, verdict = headVerdictLocked(s)
 	}
 	e.mu.Unlock()
 	switch {
-	case sending && taken:
+	case sending && verdict == headTaken:
 		e.dequeue(ctx, s, head.ClientMsgID)
+	case sending && verdict == headUnsure:
+		e.log.Warn("queued message may have reached the agent; asking the user", "session", s.id)
+		e.failQueueHead(ctx, s, head, msgQueueUnknownSent, msgQueueUnknownNotice)
+		return
 	case sending:
 		e.log.Info("queued message did not reach the agent before restart; sending it again", "session", s.id)
 		if err := e.setQueueState(s, head.ClientMsgID, queueStateQueued, ""); err != nil {
@@ -931,51 +1386,131 @@ func (e *Env) finishQueueVerify(ctx context.Context, s *rtSession) {
 	e.kickDrain(s)
 }
 
-// maxSentSteers bounds how many steer ids a session remembers.
-const maxSentSteers = 256
+// maxSentSteers bounds how many steers a session remembers, and
+// maxSentSteerBytes the text they keep all together.
+const (
+	maxSentSteers     = 256
+	maxSentSteerBytes = 1 << 20
+)
 
-// noteSteerSent remembers a steer this RuntimeEnv is about to write.
-func (e *Env) noteSteerSent(s *rtSession, id string) {
-	if id == "" {
-		return
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if s.sentSteers == nil {
-		s.sentSteers = map[string]time.Time{}
-	}
-	s.sentSteers[id] = e.now()
-	for len(s.sentSteers) > maxSentSteers {
-		var oldest string
-		var at time.Time
-		for k, t := range s.sentSteers {
-			if oldest == "" || t.Before(at) {
-				oldest, at = k, t
-			}
-		}
-		delete(s.sentSteers, oldest)
+// sentSteer is a steer this RuntimeEnv wrote: when, and what it said, so
+// one handed back without its text (an adapter that restored it on Attach
+// keeps none) still goes back to the queue whole.
+type sentSteer struct {
+	At          time.Time            `json:"at"`
+	Text        string               `json:"text,omitempty"`
+	Attachments []runtime.Attachment `json:"attachments,omitempty"`
+}
+
+// The steers are kept in the SessionRecord (SentSteers), so a steer
+// written before a restart and handed back after it still goes back to the
+// queue. A new one is written before the steer, and a taken one before the
+// requeue it leads to: a replayed hand-back then finds it gone.
+
+// noteSteerSent remembers a steer this RuntimeEnv is about to write (text
+// as the user wrote it) and saves it before the write.
+func (e *Env) noteSteerSent(s *rtSession, id, text string, atts []runtime.Attachment) {
+	if e.rememberSteer(s, id, text, atts) {
+		e.saveSentSteers(s)
 	}
 }
 
-// forgetSteer drops a steer id that was not written or has ended.
-func (e *Env) forgetSteer(s *rtSession, id string) {
-	if id == "" {
-		return
-	}
-	e.mu.Lock()
-	delete(s.sentSteers, id)
-	e.mu.Unlock()
-}
-
-// takeSentSteer reports whether id is a steer this RuntimeEnv wrote, and
-// forgets it: a steer is handed back at most once.
-func (e *Env) takeSentSteer(s *rtSession, id string) bool {
+// rememberSteer is noteSteerSent in memory only (a turn-starting
+// send, saved only if it turns out Steered). It reports whether it noted.
+func (e *Env) rememberSteer(s *rtSession, id, text string, atts []runtime.Attachment) bool {
 	if id == "" {
 		return false
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, ok := s.sentSteers[id]
+	if s.sentSteers == nil {
+		s.sentSteers = map[string]sentSteer{}
+	}
+	s.sentSteers[id] = sentSteer{At: e.now(), Text: text, Attachments: slices.Clone(atts)}
+	capSentSteersLocked(s.sentSteers)
+	return true
+}
+
+// saveSentSteers writes the session record now (with sentSteers).
+func (e *Env) saveSentSteers(s *rtSession) {
+	e.mu.Lock()
+	st := e.buildDurableStateLocked(s)
+	e.mu.Unlock()
+	e.persistSessionState(s, st)
+}
+
+// steerSize is what a kept steer weighs against maxSentSteerBytes: its
+// text and its attachments' names and paths.
+func steerSize(v sentSteer) int {
+	n := len(v.Text)
+	for _, a := range v.Attachments {
+		n += len(a.BlobID) + len(a.Name) + len(a.Mime) + len(a.Path) + 32
+	}
+	return n
+}
+
+// capSentSteersLocked drops the oldest steers beyond maxSentSteers, or
+// while they weigh more than maxSentSteerBytes (steerSize; the newest one
+// stays).
+func capSentSteersLocked(m map[string]sentSteer) {
+	size := 0
+	for _, v := range m {
+		size += steerSize(v)
+	}
+	for len(m) > maxSentSteers || (size > maxSentSteerBytes && len(m) > 1) {
+		var oldest string
+		var at time.Time
+		for k, v := range m {
+			if oldest == "" || v.At.Before(at) || (v.At.Equal(at) && k < oldest) {
+				oldest, at = k, v.At
+			}
+		}
+		size -= steerSize(m[oldest])
+		delete(m, oldest)
+	}
+}
+
+// forgetSteer drops a steer that was not written or has ended. The record
+// follows with the next save.
+func (e *Env) forgetSteer(s *rtSession, id string) {
+	if id == "" {
+		return
+	}
+	e.mu.Lock()
+	if _, ok := s.sentSteers[id]; ok {
+		delete(s.sentSteers, id)
+		s.urgentPersist = true
+	}
+	e.mu.Unlock()
+}
+
+// peekSentSteer is takeSentSteer without forgetting it.
+func (e *Env) peekSentSteer(s *rtSession, id string) (sentSteer, bool) {
+	if id == "" {
+		return sentSteer{}, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	v, ok := s.sentSteers[id]
+	return v, ok
+}
+
+// takeSentSteer reports whether id is a steer this RuntimeEnv wrote, with
+// what it said, and forgets it, saved at once: a steer is handed back at
+// most once, a replayed hand-back included.
+func (e *Env) takeSentSteer(s *rtSession, id string) (sentSteer, bool) {
+	if id == "" {
+		return sentSteer{}, false
+	}
+	e.mu.Lock()
+	v, ok := s.sentSteers[id]
+	if !ok {
+		e.mu.Unlock()
+		return sentSteer{}, false
+	}
 	delete(s.sentSteers, id)
-	return ok
+	st := e.buildDurableStateLocked(s)
+	e.mu.Unlock()
+	e.persistSessionState(s, st)
+	return v, true
 }

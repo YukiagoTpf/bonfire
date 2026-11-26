@@ -478,7 +478,7 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 	for s := range h.fleet {
 		if ra, ok := s.(runtimeAwareSink); ok && !ra.supportsRuntime() {
 			if legacyEv == nil {
-				legacyEv = &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: filterFleetForLegacy(upd)}}
+				legacyEv = &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: filterFleetForLegacy(h.hideRuntimeQueueLocked(upd))}}
 			}
 			s.push(legacyEv)
 			continue
@@ -490,6 +490,40 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 type runtimeAwareSink interface {
 	supportsRuntime() bool
 }
+
+// hideRuntimeQueueLocked is upd for a client without protocol.CapRuntime.
+// Such an App shows what it sent to a working agent other than Claude as
+// queued by itself, as under herdr only Claude's queue reached the hub. A
+// headless runtime session reports its queue for every agent, so that App
+// would show each message twice: for it, a working runtime session of
+// another agent carries no queue, as under herdr. Only while working: the
+// App shows its own "queued" only then, and a queue left when the session
+// stopped (a failed head waiting for the user) is the hub's to show, so
+// the user can withdraw it or send it now.
+func (h *Hub) hideRuntimeQueueLocked(upd *pb.FleetUpdate) *pb.FleetUpdate {
+	var hide []int
+	for i, s := range upd.GetSessions() {
+		if len(s.GetQueued()) == 0 || s.GetAgent() == "claude" || s.GetHostStatus() != pb.HostStatus_HOST_STATUS_WORKING {
+			continue
+		}
+		r := s.GetRef()
+		if h.envs[r.GetMachineId()+"/"+r.GetEnvId()].GetHostKind() == runtimeHostKind {
+			hide = append(hide, i)
+		}
+	}
+	if len(hide) == 0 {
+		return upd
+	}
+	cp := proto.Clone(upd).(*pb.FleetUpdate)
+	for _, i := range hide {
+		cp.Sessions[i].Queued = nil
+		cp.Sessions[i].TeamQueued = nil
+	}
+	return cp
+}
+
+// runtimeHostKind is EnvInfo.host_kind of a daemon's headless runtime.
+const runtimeHostKind = "runtime"
 
 // filterFleetForLegacy removes runtime-only oneof variants (FormRequest /
 // FormDecision) before sending a FleetUpdate to a peer that did not negotiate
@@ -602,7 +636,7 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 		}
 	}
 	if ra, ok := s.(runtimeAwareSink); ok && !ra.supportsRuntime() {
-		upd = filterFleetForLegacy(upd)
+		upd = filterFleetForLegacy(h.hideRuntimeQueueLocked(upd))
 	}
 	s.push(&pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}})
 	h.fleet[s] = true

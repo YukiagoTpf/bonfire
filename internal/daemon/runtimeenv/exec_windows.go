@@ -97,6 +97,10 @@ func resumeExecMainThread(pid uint32) error {
 	return fmt.Errorf("runtimeenv: cannot find main thread for process %d", pid)
 }
 
+// BeforeReap does nothing: closing the job (Close) ends what is left of it
+// (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE).
+func (p *windowsExecProcess) BeforeReap() {}
+
 func (p *windowsExecProcess) KillGroup() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

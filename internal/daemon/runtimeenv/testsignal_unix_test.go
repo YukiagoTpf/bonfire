@@ -3,6 +3,7 @@
 package runtimeenv
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent/proc"
 	"github.com/YukiagoTpf/bonfire/internal/holder/discovery"
 )
 
@@ -77,6 +79,111 @@ func SignalTestGroup(t testing.TB, pgid int, sig syscall.Signal) error {
 		return err
 	}
 	return syscall.Kill(-pgid, sig)
+}
+
+// recordedIdentity compares pid's start record now with the one holder.json
+// recorded for it. known is false when nothing was recorded (an older
+// holder, or the agent's record not written yet); the time check of
+// checkTestSignalTarget is all there is then.
+func recordedIdentity(pid int, startID string, startedAt time.Time) (same, known bool) {
+	if startID != "" {
+		if got := discovery.ProcessStartID(pid); got != "" {
+			return proc.SameStartID(startID, got), true
+		}
+	}
+	if startedAt.IsZero() {
+		return false, false
+	}
+	got := discovery.ProcessStartedAt(pid)
+	if got.IsZero() {
+		return false, true
+	}
+	d := got.Sub(startedAt)
+	if d < 0 {
+		d = -d
+	}
+	return d <= 2*time.Second, true // ps reports whole seconds on macOS
+}
+
+// checkRecorded refuses a pid from holder.json that no longer is the
+// process recorded there: the pid may have been handed to another one.
+func checkRecorded(t testing.TB, what string, pid int, startID string, startedAt time.Time, sig syscall.Signal) error {
+	same, known := recordedIdentity(pid, startID, startedAt)
+	if !known || same {
+		return nil
+	}
+	if sig == 0 {
+		return syscall.ESRCH // not the process recorded: that one is gone
+	}
+	if t != nil {
+		t.Logf("not sending signal %d to %s %d: not the process holder.json recorded", sig, what, pid)
+	}
+	return fmt.Errorf("%w: %d (%s is another process now)", errTestSignalRefused, pid, what)
+}
+
+// SignalTestRecorded sends sig to pid only while it is still the process
+// whose start record (startID, startedAt) the test took earlier.
+func SignalTestRecorded(t testing.TB, pid int, startID string, startedAt time.Time, sig syscall.Signal) error {
+	if err := checkRecorded(t, "process", pid, startID, startedAt, sig); err != nil {
+		return err
+	}
+	return SignalTestProcess(t, pid, sig)
+}
+
+// SignalTestHolder sends sig to the holder holder.json describes, only
+// while meta.PID is still that holder (its recorded start identity).
+func SignalTestHolder(t testing.TB, meta discovery.Metadata, sig syscall.Signal) error {
+	if err := checkRecorded(t, "holder", meta.PID, meta.ProcessStartID, meta.ProcessStartedAt, sig); err != nil {
+		return err
+	}
+	return SignalTestProcess(t, meta.PID, sig)
+}
+
+// SignalTestAgent sends sig to the agent holder.json describes (its
+// process group with group), only while meta.AgentPID is still that agent.
+func SignalTestAgent(t testing.TB, meta discovery.Metadata, group bool, sig syscall.Signal) error {
+	if err := checkRecorded(t, "agent", meta.AgentPID, meta.AgentProcessStartID, meta.AgentProcessStartedAt, sig); err != nil {
+		return err
+	}
+	if group {
+		return SignalTestGroup(t, meta.AgentPID, sig)
+	}
+	return SignalTestProcess(t, meta.AgentPID, sig)
+}
+
+func TestSignalTestHelperChecksTheRecordedIdentity(t *testing.T) {
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	pid := cmd.Process.Pid
+	started := discovery.ProcessStartedAt(pid)
+	id := discovery.ProcessStartID(pid)
+	meta := discovery.Metadata{PID: pid, ProcessStartedAt: started, ProcessStartID: id,
+		AgentPID: pid, AgentProcessStartedAt: started, AgentProcessStartID: id}
+	if err := SignalTestHolder(t, meta, syscall.SIGCONT); err != nil {
+		t.Fatalf("refused the recorded holder: %v", err)
+	}
+	if err := SignalTestAgent(t, meta, false, syscall.SIGCONT); err != nil {
+		t.Fatalf("refused the recorded agent: %v", err)
+	}
+	// The pid now belongs to another process: recorded an hour earlier.
+	old := started.Add(-time.Hour)
+	stale := discovery.Metadata{PID: pid, ProcessStartedAt: old, AgentPID: pid, AgentProcessStartedAt: old}
+	if id != "" {
+		stale.ProcessStartID = id + "0"
+		stale.AgentProcessStartID = id + "0"
+	}
+	if err := SignalTestHolder(t, stale, syscall.SIGCONT); err == nil {
+		t.Error("signaled a holder pid that is another process now")
+	}
+	if err := SignalTestAgent(t, stale, true, syscall.SIGCONT); err == nil {
+		t.Error("signaled an agent group whose leader is another process now")
+	}
+	if err := SignalTestAgent(t, stale, false, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("probe of a recycled agent pid: %v, want ESRCH", err)
+	}
 }
 
 func TestSignalTestHelperRefusesUnsafeTargets(t *testing.T) {

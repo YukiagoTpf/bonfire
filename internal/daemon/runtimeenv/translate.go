@@ -142,12 +142,18 @@ func toProtoToolKind(k runtime.ToolKind) pb.ToolKind {
 	}
 }
 
+// toProtoAttachments lists the attachments the App can open. One with no
+// blob (a transcript's image read back as a path on the computer, Codex's
+// localImage) is left out: the App would offer a file it cannot fetch.
 func toProtoAttachments(atts []runtime.Attachment) []*pb.Attachment {
 	if len(atts) == 0 {
 		return nil
 	}
 	out := make([]*pb.Attachment, 0, len(atts))
 	for _, a := range atts {
+		if a.BlobID == "" {
+			continue
+		}
 		out = append(out, &pb.Attachment{
 			BlobId: a.BlobID,
 			Name:   a.Name,
@@ -156,6 +162,9 @@ func toProtoAttachments(atts []runtime.Attachment) []*pb.Attachment {
 			Width:  a.Width,
 			Height: a.Height,
 		})
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

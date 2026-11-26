@@ -109,7 +109,7 @@ export function SuperAgentPage({
       teamTab={false}
       onBack={onBack}
       headerActions={headerActions}
-      aboveComposer={line}
+      composerAccessory={line}
     />
   );
 }

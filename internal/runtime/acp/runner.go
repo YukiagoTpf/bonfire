@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
@@ -55,28 +57,61 @@ type pendingInteraction struct {
 }
 
 // pendingInterjectSend is a Grok steer (_x.ai/interject) written but not echoed back
-// as an interjection yet. One still here when its turn ends was never consumed.
+// as an interjection yet.
+//
+// Every steer ends exactly once (recorded with grok 1.0.77: Grok answers the
+// interject and echoes it as an interjection together, as it takes it, and then
+// honors it in the running turn, even from the turn's final answer):
+//   - echoed: the agent took it (MessageEvent Interjection with its ClientMsgID);
+//   - refused: the interject failed (QueueEvent QueueRefused);
+//   - handed back (QueueEvent QueueDiscarded): accepted without an echo by the end
+//     of its turn, or, when accepted after its turn had ended, by the next frame
+//     that is not its echo; or the process exited first.
+//
+// A steer not answered yet when its turn ends stays pending: its answer and echo
+// may still come, and handing it back then would deliver it twice.
 type pendingInterjectSend struct {
 	RPCID       int64  `json:"rpc_id"`
 	ClientMsgID string `json:"client_msg_id"`
 	Text        string `json:"text,omitempty"`
+	Accepted    bool   `json:"accepted,omitempty"` // the interject was answered without an error
 }
 
-// discardedSteerEvents reports steers the agent accepted but never consumed: the
-// turn ended (or the process exited) first. RuntimeEnv puts each back at the head
-// of its queue (contract v4: a steer is never silently lost).
+// steerHandback is the QueueEvent that gives a steer the agent did not take back
+// to RuntimeEnv, which puts it at the head of its queue (contract v4: a steer is
+// never silently lost).
+func steerHandback(s pendingInterjectSend, state runtime.QueueState, reason string) runtime.QueueEvent {
+	return runtime.QueueEvent{
+		MessageID:   s.ClientMsgID,
+		ClientMsgID: s.ClientMsgID,
+		When:        runtime.WhenSteer,
+		State:       state,
+		Text:        s.Text,
+		Reason:      reason,
+	}
+}
+
+// discardedSteerEvents hands back steers the agent never took.
 func discardedSteerEvents(steers []pendingInterjectSend) []runtime.QueueEvent {
 	out := make([]runtime.QueueEvent, 0, len(steers))
 	for _, s := range steers {
-		out = append(out, runtime.QueueEvent{
-			MessageID:   s.ClientMsgID,
-			ClientMsgID: s.ClientMsgID,
-			When:        runtime.WhenSteer,
-			State:       runtime.QueueDiscarded,
-			Text:        s.Text,
-		})
+		out = append(out, steerHandback(s, runtime.QueueDiscarded, ""))
 	}
 	return out
+}
+
+// takeAcceptedSteersLocked removes the steers the agent accepted but did not echo
+// and returns their handback events (r.mu held). Steers not answered yet stay.
+func (r *acpRunner) takeAcceptedSteersLocked() []runtime.QueueEvent {
+	var taken []pendingInterjectSend
+	r.pendingInterjects = slices.DeleteFunc(r.pendingInterjects, func(pi pendingInterjectSend) bool {
+		if pi.Accepted {
+			taken = append(taken, pi)
+			return true
+		}
+		return false
+	})
+	return discardedSteerEvents(taken)
 }
 
 // trackedQueueItem is an entry seen in Grok's own prompt queue (agent-generated
@@ -283,6 +318,8 @@ type acpRunner struct {
 	ignoredRPCIDs             map[int64]bool
 	pendingInterjects         []pendingInterjectSend
 	trackedQueue              map[string]trackedQueueItem
+	sendRefusedForAgentQueue  bool         // a Send was ErrTurnBusy only for trackedQueue (see handleQueueChanged)
+	heldForPendingNext        []heldUpdate // output of the wake in pendingNext (holdForPendingNext); not persisted
 	pendingNext               *pendingNextTurn
 	rpcWaiters                map[string]chan rpcMessage
 	openTools                 map[string]openToolState
@@ -1072,7 +1109,10 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 		// A wake waiting in Grok's own queue (trackedQueue) runs before any new
 		// prompt: a user prompt sent now would be queued behind it and could not be
 		// told from it. Busy until the wake has run (RuntimeEnv retries after its
-		// TurnEnded).
+		// TurnEnded) or has left the queue without running (Idle SessionMetaEvent).
+		if !r.inTurn && r.pendingUserTurn == nil {
+			r.sendRefusedForAgentQueue = true
+		}
 		r.mu.Unlock()
 		return nil, runtime.ErrTurnBusy
 	}
@@ -1121,20 +1161,32 @@ func (r *acpRunner) Send(ctx context.Context, in runtime.TurnInput) (*runtime.Se
 }
 
 // steerIsCommandLocked reports a steer the agent cannot take mid-turn: a slash
-// command, i.e. text whose first word is "/" plus the name of a command the agent
-// advertised (r.commands), with no attachments. A slash command is not read at a
-// tool or model boundary: written as a steer the agent would run it as a later
-// turn of its own (a queued turn in disguise), so SendSteer refuses it unwritten
-// with ErrTurnBusy and RuntimeEnv queues it after the turn. Text that merely
-// starts with "/" ("/home/me is wrong") is an ordinary steer. r.mu held.
+// command, with no attachments. A slash command is not read at a tool or model
+// boundary: written as a steer the agent would run it as a later turn of its own
+// (a queued turn in disguise), so SendSteer refuses it unwritten with ErrTurnBusy
+// and RuntimeEnv queues it after the turn. r.mu held.
+//
+// The first word (split at any whitespace) is a command when it is "/" plus the
+// name of a command the agent advertised (r.commands). Before the agent has
+// advertised any, a first word of "/" and a letter with no further "/" counts as
+// one (refusing an ordinary steer only delays it; writing a command would run
+// it later as a turn). A first word with another "/" ("/home/me is wrong") is an
+// ordinary steer.
 func (r *acpRunner) steerIsCommandLocked(in runtime.TurnInput) bool {
 	if len(in.Attachments) > 0 {
 		return false
 	}
-	word, _, _ := strings.Cut(strings.TrimSpace(in.Text), " ")
-	name, ok := strings.CutPrefix(word, "/")
+	words := strings.FieldsFunc(in.Text, unicode.IsSpace)
+	if len(words) == 0 {
+		return false
+	}
+	name, ok := strings.CutPrefix(words[0], "/")
 	if !ok || name == "" {
 		return false
+	}
+	if len(r.commands) == 0 {
+		first, _ := utf8.DecodeRuneInString(name)
+		return unicode.IsLetter(first) && !strings.Contains(name, "/")
 	}
 	for _, c := range r.commands {
 		if c.Name == name {
@@ -1160,15 +1212,72 @@ func (r *acpRunner) rollbackPendingInterject(rpcID int64) {
 	r.emitStateCheckpointIfIdleFrame()
 }
 
-func (r *acpRunner) popPendingInterjectClientID() string {
+// popPendingInterjectForEcho removes the steer an interjection echo with text
+// stands for and returns its ClientMsgID ("" when none is pending). Grok echoes a
+// steer right after answering its interject, so an accepted steer comes first;
+// within a group the text decides, then the order of sending.
+func (r *acpRunner) popPendingInterjectForEcho(text string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.pendingInterjects) == 0 {
+	idx := -1
+	for _, accepted := range []bool{true, false} {
+		first := -1
+		for i, pi := range r.pendingInterjects {
+			if pi.Accepted != accepted {
+				continue
+			}
+			if first < 0 {
+				first = i
+			}
+			if pi.Text == text {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			idx = first
+		}
+		if idx >= 0 {
+			break
+		}
+	}
+	if idx < 0 {
 		return ""
 	}
-	id := r.pendingInterjects[0].ClientMsgID
-	r.pendingInterjects = r.pendingInterjects[1:]
+	id := r.pendingInterjects[idx].ClientMsgID
+	r.pendingInterjects = slices.Delete(r.pendingInterjects, idx, idx+1)
 	return id
+}
+
+// handBackAcceptedSteersIfIdle hands back steers accepted after their turn ended
+// and not echoed right away: an echo always follows the interject's answer
+// directly, so a frame that is not the echo means none is coming. Called for
+// every inbound frame before it is handled.
+func (r *acpRunner) handBackAcceptedSteersIfIdle(msg rpcMessage) {
+	r.mu.Lock()
+	if r.inTurn || !slices.ContainsFunc(r.pendingInterjects, func(pi pendingInterjectSend) bool { return pi.Accepted }) ||
+		msg.Method == grokInterjectionEcho {
+		r.mu.Unlock()
+		return
+	}
+	if msg.hasID() && msg.Method == "" {
+		var numID int64
+		_, _ = fmt.Sscanf(msg.idKey(), "%d", &numID)
+		if r.ignoredRPCIDs[numID] {
+			// The answer to another steer: its own echo follows it.
+			r.mu.Unlock()
+			return
+		}
+	}
+	handback := r.takeAcceptedSteersLocked()
+	r.mu.Unlock()
+	for _, qe := range handback {
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			qe.EventMeta = m
+			return qe
+		})
+	}
+	r.emitStateCheckpointIfIdleFrame()
 }
 
 func (r *acpRunner) buildPromptBlocks(in runtime.TurnInput) ([]any, error) {
@@ -1342,6 +1451,11 @@ func (r *acpRunner) collectQueuedIDsLocked() []string {
 }
 
 func (r *acpRunner) Respond(ctx context.Context, interactionID string, res runtime.Resolution) error {
+	// Cancel with an answer or decision is refused before anything else: nothing
+	// is written and the card stays open (contract: Resolution.CheckCancel).
+	if err := res.CheckCancel(); err != nil {
+		return err
+	}
 	switch res.Kind {
 	case runtime.InteractionPermission,
 		runtime.InteractionQuestion,
@@ -1386,14 +1500,8 @@ func (r *acpRunner) Respond(ctx context.Context, interactionID string, res runti
 	)
 	if res.Cancel {
 		// The user dismissed the card: answer with the agent's native cancel
-		// (contract: runtime.Resolution.Cancel). Forms and plans carry their own
-		// cancel action instead, and Cancel never comes with an answer.
-		chk := res
-		chk.Kind = ix.Kind
-		if err := chk.CheckCancel(); err != nil {
-			rollback()
-			return err
-		}
+		// (contract: runtime.Resolution.Cancel; CheckCancel passed above, and
+		// res.Kind is ix.Kind here). Forms and plans carry their own cancel action.
 		b, ok := r.flavor.CancelInteraction(ix)
 		if !ok {
 			rollback()
@@ -2070,6 +2178,37 @@ type pendingStart struct {
 	status       runtime.TurnStatus
 	usage        *runtime.TurnUsage
 	apiErr       *runtime.APIError
+	held         []heldUpdate // output that arrived while the turn waited in pendingNext
+}
+
+// heldUpdate is a session/update kept back for a turn that has not opened yet.
+type heldUpdate struct {
+	params json.RawMessage
+	raw    []byte
+}
+
+// maxHeldForPendingNext bounds heldForPendingNext; past it, output is handled as
+// it arrives (in the running turn), as before round 9.
+const maxHeldForPendingNext = 4096
+
+// holdForPendingNext keeps a session/update of the wake waiting in pendingNext
+// until that wake's turn opens. Grok can run a wake while the user's prompt is
+// still the active turn here (both entered its queue within milliseconds), and
+// the wake's output carries the wake's promptId. Held output is not persisted: a
+// runner reattached meanwhile handles later frames as they come.
+func (r *acpRunner) holdForPendingNext(promptID string, params json.RawMessage, raw []byte) bool {
+	if promptID == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pendingNext == nil || promptID != r.pendingNext.PromptID ||
+		(r.inTurn && promptID == r.activeNativePromptID) ||
+		len(r.heldForPendingNext) >= maxHeldForPendingNext {
+		return false
+	}
+	r.heldForPendingNext = append(r.heldForPendingNext, heldUpdate{params: slices.Clone(params), raw: slices.Clone(raw)})
+	return true
 }
 
 // startPendingTurn opens next now, or, when the slot was taken meanwhile (a turn
@@ -2120,6 +2259,10 @@ func (r *acpRunner) beginPendingTurnLocked(next *pendingNextTurn) *pendingStart 
 	r.activePromptRPCID = 0
 	r.pendingText = ""
 	r.pendingThought = ""
+	// Output held while the turn waited (a superseded wake's too: it never gets a
+	// turn of its own, and the newer wake is what Grok ran next).
+	ps.held = r.heldForPendingNext
+	r.heldForPendingNext = nil
 
 	// The turn's terminal signal may have arrived before the previous turn settled
 	// (X1/X7): settle it right after its TurnStarted.
@@ -2161,6 +2304,9 @@ func (r *acpRunner) emitPendingTurnStartLocked(ps *pendingStart) {
 // arrived. Callers hold no locks.
 func (r *acpRunner) finishPendingTurnStart(ps *pendingStart) {
 	r.resetWatchdog()
+	for _, u := range ps.held {
+		r.handleSessionUpdate(u.params, u.raw)
+	}
 	if ps.preDone {
 		r.settleTurn(ps.status, ps.usage, ps.apiErr)
 	}
@@ -2404,6 +2550,7 @@ func (r *acpRunner) processLoadReplayFrames(frames []rpcMessage) {
 }
 
 func (r *acpRunner) dispatchMessage(msg rpcMessage, rawLine []byte) {
+	r.handBackAcceptedSteersIfIdle(msg)
 	hasID := msg.hasID()
 	hasMethod := msg.Method != ""
 
@@ -2441,14 +2588,31 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 
 	if r.ignoredRPCIDs[numID] {
 		delete(r.ignoredRPCIDs, numID)
+		var refused []runtime.QueueEvent
 		if msg.Error != nil {
-			// Remove failed interject entry so the next interjection echo is not
-			// misattributed to the failed steer's ClientMsgID (X2).
+			// The agent did not take the steer: hand it back (round 9), and drop its
+			// entry so the next interjection echo is not attributed to it (X2).
 			r.pendingInterjects = slices.DeleteFunc(r.pendingInterjects, func(pi pendingInterjectSend) bool {
-				return pi.RPCID == numID
+				if pi.RPCID == numID {
+					refused = append(refused, steerHandback(pi, runtime.QueueRefused, msg.Error.Message))
+					return true
+				}
+				return false
 			})
+		} else {
+			for i := range r.pendingInterjects {
+				if r.pendingInterjects[i].RPCID == numID {
+					r.pendingInterjects[i].Accepted = true
+				}
+			}
 		}
 		r.mu.Unlock()
+		for _, qe := range refused {
+			r.emit(func(m runtime.EventMeta) runtime.Event {
+				qe.EventMeta = m
+				return qe
+			})
+		}
 		if msg.Error != nil {
 			errMsg := msg.Error.Message
 			r.emit(func(m runtime.EventMeta) runtime.Event {
@@ -2761,6 +2925,9 @@ func (r *acpRunner) handleSessionUpdate(params json.RawMessage, rawLine []byte) 
 	}
 
 	isChild := env.SessionID != "" && env.SessionID != r.ref.NativeID
+	if !isChild && r.holdForPendingNext(extractEnvelopePromptID(env), params, rawLine) {
+		return
+	}
 
 	switch hdr.SessionUpdate {
 	case "agent_thought_chunk":
@@ -3544,8 +3711,9 @@ func (r *acpRunner) settleTurnInternal(wantTurnID string, requireNoRPC bool, sta
 	r.activeNativePromptID = ""
 	r.ignoredPreTurnWakeID = ""
 	r.steerPromptRPCIDs = nil
-	unconsumedSteers := discardedSteerEvents(r.pendingInterjects)
-	r.pendingInterjects = nil
+	// Steers accepted but not echoed were not taken; ones still unanswered keep
+	// waiting for their answer (see pendingInterjectSend).
+	unconsumedSteers := r.takeAcceptedSteersLocked()
 
 	// Settle ONLY unclosed tools belonging to THIS turn; out-of-turn idle tools
 	// (TurnID == "") survive unrelated turns (rev4 #4, #5).
@@ -3796,6 +3964,7 @@ func (r *acpRunner) handleExit(ep runtime.ExitPayload, exitSeq uint64) {
 	// Agent-side queue entries and a deferred wake die with the process; steers it
 	// never consumed are handed back.
 	r.pendingNext = nil
+	r.heldForPendingNext = nil
 	clear(r.trackedQueue)
 	unconsumedSteers := discardedSteerEvents(r.pendingInterjects)
 	r.pendingInterjects = nil

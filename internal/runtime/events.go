@@ -79,6 +79,11 @@ type SessionMetaEvent struct {
 	Compacting        *bool             // non-nil toggles "compacting" indicator
 	StatusUncertain   *bool             // non-nil toggles watchdog uncertain state
 	Caps              *Caps             // non-nil if effective capabilities changed post-handshake
+	// Idle, when non-nil and true, says the session became idle without a
+	// TurnEndedEvent: work the agent had queued on its own, which made a drain
+	// Send return ErrTurnBusy, left its queue without running. RuntimeEnv retries
+	// draining its queue (see TurnWhen).
+	Idle *bool
 }
 
 func (SessionMetaEvent) runtimeEvent() {}
@@ -511,7 +516,7 @@ const (
 	QueueQueued    QueueState = "queued"    // steer accepted by agent, waiting for next tool/model boundary
 	QueueStarted   QueueState = "started"   // agent started processing the steer injection
 	QueueCompleted QueueState = "completed" // steer injection completed
-	QueueCancelled QueueState = "cancelled" // steer cancelled before consumption
+	QueueCancelled QueueState = "cancelled" // the user cancelled the steer (Interrupt, clear); not handed back
 	QueueDiscarded QueueState = "discarded" // steer dropped by agent (e.g. turn ended first)
 	QueueRefused   QueueState = "refused"   // steer refused by agent
 )

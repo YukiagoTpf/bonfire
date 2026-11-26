@@ -13,21 +13,28 @@ import (
 )
 
 // The place of the mark's last turn decides even at the first turn: the
-// same turn there means the count holds, another one there may be the
-// head's.
+// same turn there means the count holds; another one there leaves it
+// unsure, and one after it with the head's words is the head's.
 func TestJ11FixHeadAfterOneTurn(t *testing.T) {
 	one := 1
 	for _, c := range []struct {
-		name, last, prompt string
-		want               int
+		name, last string
+		prompts    []string
+		want       int
 	}{
-		{"same turn", "t1", "A", headNotTaken},
-		{"another turn", "t0", "A", headTaken},
-		{"another turn, other words", "t0", "B", headUnsure},
+		{"same turn", "t1", []string{"A"}, headNotTaken},
+		{"another turn with its words", "t0", []string{"A"}, headUnsure},
+		{"another turn, other words", "t0", []string{"B"}, headUnsure},
+		{"its words after another turn", "t0", []string{"B", "A"}, headTaken},
 	} {
+		var turns []recordedTurn
+		for i, p := range c.prompts {
+			id := "t" + string(rune('1'+i))
+			turns = append(turns, makeRecordedTurn(id, id, p))
+		}
 		s := &rtSession{
 			queue: []queuedMsg{{ClientMsgID: "qa", Text: "A", State: queueStateSending, TurnsAtSend: &one, LastTurnAtSend: c.last}},
-			turns: []recordedTurn{makeRecordedTurn("t1", "t1", c.prompt)},
+			turns: turns,
 		}
 		if _, v := headVerdictLocked(s); v != c.want {
 			t.Fatalf("%s: verdict %d, want %d", c.name, v, c.want)

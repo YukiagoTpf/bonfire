@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -64,8 +65,14 @@ func (h *fakeHost) Ping(context.Context) (*herdr.Pong, error) {
 func (h *fakeHost) Snapshot(context.Context) (*herdr.Snapshot, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// A copy the caller may read while the fake changes its own (herdr
+	// answers with a fresh snapshot each time).
 	s := h.snap
-	s.Panes = append([]herdr.Pane(nil), h.snap.Panes...)
+	s.Workspaces = slices.Clone(h.snap.Workspaces)
+	s.Tabs = slices.Clone(h.snap.Tabs)
+	s.Panes = slices.Clone(h.snap.Panes)
+	s.Layouts = slices.Clone(h.snap.Layouts)
+	s.Agents = slices.Clone(h.snap.Agents)
 	return &s, nil
 }
 func (h *fakeHost) Watch(ctx context.Context, _ []herdr.Subscription) (<-chan herdr.Event, error) {

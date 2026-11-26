@@ -429,15 +429,28 @@ func markTurnsAtSendLocked(s *rtSession, i int) {
 	}
 }
 
+// sendStartsWorkLocked says whether a send that started a turn, back now,
+// still has to say WORKING: not if its turn already started (the start
+// set the status) or already ended (ends was turnEnds before the send).
+func sendStartsWorkLocked(s *rtSession, ends uint64) bool {
+	return !s.turnActive && s.turnEnds == ends
+}
+
+// errQueueHeadGone: the entry about to be sent left the queue, or for the
+// drain is no longer its head (setQueueSending).
+var errQueueHeadGone = errors.New("queue head changed before its send")
+
 // setQueueSending marks an entry "sending" with the text that goes to the
 // agent (a pending system prompt joined in front), for the restart's
 // look at the turns (headVerdictLocked).
-func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string) error {
+func (e *Env) setQueueSending(s *rtSession, clientMsgID, sent string, atHead bool) error {
 	e.mu.Lock()
 	i := queueIndexLocked(s, clientMsgID)
-	if i < 0 {
+	if i < 0 || (atHead && i != 0) {
+		// Taken out (takeLateSteer) or, for the drain, no longer the
+		// head since the caller looked: it is not sent.
 		e.mu.Unlock()
-		return nil
+		return errQueueHeadGone
 	}
 	s.queue[i].State = queueStateSending
 	s.queue[i].Error = ""
@@ -546,6 +559,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		e.mu.Lock()
 		runner := s.runner
 		pendingPrompt := s.pendingPrompt
+		ends := s.turnEnds
 		e.mu.Unlock()
 		if runner == nil {
 			return
@@ -557,7 +571,9 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		if pendingPrompt != "" {
 			text = joinPendingPrompt(pendingPrompt, text)
 		}
-		if err := e.setQueueSending(s, head.ClientMsgID, text); err != nil {
+		if err := e.setQueueSending(s, head.ClientMsgID, text, true); errors.Is(err, errQueueHeadGone) {
+			continue // look at the queue again
+		} else if err != nil {
 			e.log.Warn("queue drain: cannot save the queue; not sending", "session", s.id, "err", err)
 			_ = e.setQueueState(s, head.ClientMsgID, queueStateQueued, "")
 			return
@@ -604,7 +620,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			// Write the session record soon: a restart must not take the
 			// message for one the agent never saw.
 			s.urgentPersist = true
-			if res == nil || res.Disposition != runtime.DispositionHandled {
+			if (res == nil || res.Disposition != runtime.DispositionHandled) && sendStartsWorkLocked(s, ends) {
 				// Its turn is on the way: the hub is not told DONE in between.
 				s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
 			}
@@ -839,6 +855,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	e.mu.Lock()
 	runner := s.runner
 	pendingPrompt := s.pendingPrompt
+	ends := s.turnEnds
 	e.mu.Unlock()
 	if runner == nil {
 		return refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
@@ -847,7 +864,9 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	if pendingPrompt != "" {
 		text = joinPendingPrompt(pendingPrompt, text)
 	}
-	if err := e.setQueueSending(s, id, text); err != nil {
+	if err := e.setQueueSending(s, id, text, false); errors.Is(err, errQueueHeadGone) {
+		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound) // taken meanwhile
+	} else if err != nil {
 		e.log.Warn("cannot save the after-turn queue", "session", s.id, "err", err)
 		_ = e.setQueueState(s, id, q.State, q.Error)
 		return protocol.Errorf(protocol.CodeInternal, msgQueueSaveFailed)
@@ -867,7 +886,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 		if pendingPrompt != "" {
 			s.pendingPrompt = ""
 		}
-		if res == nil || res.Disposition != runtime.DispositionHandled {
+		if (res == nil || res.Disposition != runtime.DispositionHandled) && sendStartsWorkLocked(s, ends) {
 			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING // its turn is on the way
 		}
 		e.mu.Unlock()
@@ -898,24 +917,26 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 	q := s.queue[i]
 	runner := s.runner
 	caps := s.caps
-	closed := s.closed || s.ending
+	var stop error
+	switch {
+	case s.closed || s.ending:
+		stop = refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
+	case !caps.Steer:
+		stop = protocol.Errorf(protocol.CodeUnsupported, msgQueueSendNowNoSteer)
+	case len(q.Attachments) > 0 && !caps.SteerWithAttachments:
+		stop = protocol.Errorf(protocol.CodeUnsupported, msgQueueSteerFiles)
+	case runner == nil:
+		stop = refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
+	default:
+		// In flight from where it was found: a late take of it
+		// (takeLateSteer) leaves it to this send.
+		s.steerInFlight, s.steerHandedBack = id, ""
+	}
 	e.mu.Unlock()
-	if closed {
-		return false, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionGone)
-	}
-	if !caps.Steer {
-		return false, protocol.Errorf(protocol.CodeUnsupported, msgQueueSendNowNoSteer)
-	}
-	if len(q.Attachments) > 0 && !caps.SteerWithAttachments {
-		return false, protocol.Errorf(protocol.CodeUnsupported, msgQueueSteerFiles)
-	}
-	if runner == nil {
-		return false, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, msgQueueSessionOff)
+	if stop != nil {
+		return false, stop
 	}
 	in := runtime.TurnInput{ClientMsgID: id, When: runtime.WhenSteer, Text: q.Text, Attachments: q.Attachments}
-	e.mu.Lock()
-	s.steerInFlight, s.steerHandedBack = id, ""
-	e.mu.Unlock()
 	e.noteSteerSent(s, id, q.Text, q.Attachments)
 	res, err := runner.Send(ctx, in)
 	if err != nil {
@@ -1103,6 +1124,12 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 		e.forgetSteer(s, ev.ClientMsgID)
 		return
 	case runtime.QueueCancelled:
+		if ev.ClientMsgID == "" {
+			// An item the agent or an extension queued itself (Pi's settle
+			// clear): not the user's words, so no notice; its queue item
+			// above already ends it.
+			return
+		}
 		sent, _ := e.takeSentSteer(s, ev.ClientMsgID)
 		e.noteHandedBackInFlight(s, ev)
 		if strings.TrimSpace(sent.Text) != "" {
@@ -1309,12 +1336,14 @@ func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 		}
 		return head, headUnsure
 	case head.LastTurnAtSend != "" && from > 0 && s.turns[from-1].TurnID != head.LastTurnAtSend:
-		// Another turn where its last one was (a reload): the turns from
-		// that place on may be the ones after the mark, the head's among
-		// them; an earlier one with its words is an earlier message. With
-		// none, it may still have reached the agent. (An entry saved
+		// Another turn where its last one was (a reload): one after that
+		// place with its words is the head's. The turn in that place may be
+		// the head's (the mark's last rewound away) or the mark's last
+		// under a new id (a reload that renamed every turn) with the same
+		// words, an earlier message: it cannot tell, so neither can this.
+		// With none, it may still have reached the agent. (An entry saved
 		// without LastTurnAtSend goes by the count, as it did.)
-		if slices.ContainsFunc(s.turns[from-1:], untagged) {
+		if slices.ContainsFunc(s.turns[from:], untagged) {
 			return head, headTaken
 		}
 		return head, headUnsure

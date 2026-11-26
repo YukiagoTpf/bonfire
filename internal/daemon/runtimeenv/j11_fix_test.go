@@ -158,9 +158,10 @@ func TestJ11FixReloadBacklogBounded(t *testing.T) {
 		pushWire(r.h.tr, wireMsg{Type: "text_delta", TurnID: "t5", Delta: d})
 	}
 	r.waitNotice(runtimeenv.UserTextsForTest()["history_reload_partial"])
-	if p := prompts(r.up.snapshot(), sid, false); !slices.Equal(p, []string{"q1", "q2", "q5"}) {
-		t.Fatalf("conversation %v", p)
-	}
+	// The conversation stays, and t5 comes once the loop reads on.
+	r.up.waitFor(t, "the conversation kept, then t5", func(evs []*pb.Envelope) bool {
+		return slices.Equal(prompts(evs, sid, false), []string{"q1", "q2", "q5"})
+	})
 	tail := func() string {
 		last := ""
 		for _, ev := range r.up.snapshot() {

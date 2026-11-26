@@ -251,6 +251,9 @@ type rtSession struct {
 	// steerHandedBack what the agent said about it meanwhile (steerQueued).
 	steerInFlight   string
 	steerHandedBack runtime.QueueState
+	// turnEnds counts the turn ends seen: a send that started a turn says
+	// WORKING after it returned only if its turn has not ended meanwhile.
+	turnEnds uint64
 	// settling holds the entries a send just took out of the queue until
 	// the hub is told; a hand-back meanwhile waits there (finishSettled).
 	settling map[string]*runtime.QueueEvent
@@ -4784,6 +4787,7 @@ func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime
 
 	// 5. Transition HostStatus and send SessionsReport AFTER ItemsReport.
 	e.mu.Lock()
+	s.turnEnds++
 	s.turnActive = false
 	s.activeTurnID = ""
 	s.lastActivityAt = now

@@ -16,6 +16,9 @@ struct SessionView: View {
     let onUp: (String) -> Void
     /// Opens the welcome page with this session's machine, project and agent.
     let onNewSession: ((NewSessionSeed) -> Void)?
+    /// Above the conversation, scrolling with it: a page's own header
+    /// (layout H's Fire Keeper).
+    let lead: AnyView?
 
     @State private var model: SessionModel
     /// Set when the page first appears; the model follows while it lives.
@@ -65,7 +68,7 @@ struct SessionView: View {
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
          onDown: ((String) -> Void)? = nil, onUp: ((String) -> Void)? = nil,
-         onNewSession: ((NewSessionSeed) -> Void)? = nil) {
+         onNewSession: ((NewSessionSeed) -> Void)? = nil, lead: AnyView? = nil) {
         self.hubs = hubs
         self.hub = hub
         self.key = key
@@ -73,6 +76,7 @@ struct SessionView: View {
         self.onDown = onDown ?? onOpen
         self.onUp = onUp ?? onOpen
         self.onNewSession = onNewSession
+        self.lead = lead
         let handed = SessionModel.handed(key)
         _model = State(initialValue: handed?.model ?? SessionModel(link: hub.link, key: key))
         _following = State(initialValue: handed?.following)
@@ -126,6 +130,7 @@ struct SessionView: View {
             // 12 between things, a rule between events (docs/ui-guidelines.md 2.4).
             LazyVStack(alignment: .leading, spacing: 12) {
                 top
+                if let lead { lead }
                 if !rail, let it = item, showsBrief(it) {
                     BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
                                 onAnswer: { await answerUserCard(it, $0) }, onOpen: {})

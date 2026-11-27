@@ -30,6 +30,9 @@ enum HNames {
     /// The user's own agent: in English in the Chinese UI too.
     static let fireKeeper = "Fire Keeper"
 
+    /// The home page: in English in every language, like the Fire Keeper.
+    static let agents = "Agents"
+
     /// A project's keeper: "acme-api Smith".
     static func smith(_ project: String) -> String { "\(projectTitle(project)) Smith" }
 

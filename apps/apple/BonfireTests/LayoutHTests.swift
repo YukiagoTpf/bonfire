@@ -36,6 +36,7 @@ struct LayoutHTests {
         #expect(HNames.smith("acme-api") == "acme-api Smith")
         #expect(HNames.of(item(session("k", role: .keeper))) == "acme-api Smith")
         #expect(HNames.of(item(session(fireKeeperSessionID))) == "Fire Keeper")
+        #expect(HNames.agents == "Agents")
     }
 
     @Test func aPermissionIsAllowedOnceFromItsRow() {

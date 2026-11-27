@@ -55,7 +55,7 @@ struct HShell: View {
         NavigationStack(path: $nav.path) {
             strip
                 .toolbar(.hidden, for: .navigationBar)
-                .navigationTitle(page == .home ? "首页" : HNames.fireKeeper)
+                .navigationTitle(page == .home ? HNames.agents : HNames.fireKeeper)
                 .navigationDestination(for: Route.self) { RouteView(hubs: hubs, route: $0, wide: false, starting: starting) }
         }
         .environment(nav)
@@ -178,7 +178,7 @@ extension View {
 }
 
 /// The strip's one bar over both pages (discussion 20): the avatar that
-/// brings the sidebar in, 「Fire Keeper | 首页」 whose selection follows the
+/// brings the sidebar in, 「Fire Keeper | Agents」 whose selection follows the
 /// finger, and one button that turns from 「新建会话」 into 「派活」 as the
 /// pages move. Glass, in one container, so the pieces read as one bar;
 /// solid with Reduce Transparency (ui-guidelines 4.7).
@@ -261,7 +261,7 @@ private struct BarBackdrop: View {
     }
 }
 
-/// 「Fire Keeper | 首页」 on glass: the selection a lens that sits where the
+/// 「Fire Keeper | Agents」 on glass: the selection a lens that sits where the
 /// strip is, between the two while it slides. Two buttons to VoiceOver,
 /// the one shown selected.
 struct HSegment: View {
@@ -283,7 +283,7 @@ struct HSegment: View {
                 .accessibilityHidden(true)
             HStack(spacing: 0) {
                 item(HNames.fireKeeper, page: .fireKeeper, on: selected == .fireKeeper, dot: false)
-                item("首页", page: .home, on: selected == .home, dot: dot)
+                item(HNames.agents, page: .home, on: selected == .home, dot: dot)
             }
         }
         .padding(4)

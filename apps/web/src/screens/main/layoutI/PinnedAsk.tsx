@@ -23,7 +23,9 @@ export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): I
   if (session.ended) return [];
   const own: Item[] = pendingOf(hub, session.id).map((interaction) => ({ kind: "own", key: `own:${interaction.id}`, interaction }));
   const workers: Item[] = workerAsks(hub, session).map(({ worker, interaction }) => ({ kind: "worker", key: `w:${worker.id}:${interaction.id}`, worker, interaction }));
-  const message: Item[] = session.attention === "waiting" && !session.escalation?.card && (session.escalation || session.brief?.ask) ? [{ kind: "message", key: "message" }] : [];
+  // Keyed by the question itself: a new one while the Leader stays waiting starts fresh, not on 「已回答：<the old answer>」.
+  const asked = session.escalation ? `${session.escalation.at}:${session.escalation.text}` : `brief:${session.brief?.ask ?? ""}`;
+  const message: Item[] = session.attention === "waiting" && !session.escalation?.card && (session.escalation || session.brief?.ask) ? [{ kind: "message", key: `message:${asked}` }] : [];
   return [...own, ...workers, ...message];
 }
 

@@ -191,6 +191,7 @@ export class FakeTransport implements Transport {
 
   async resumeSession(sessionId: string): Promise<void> {
     await this.pause(500);
+    this.failIfAsked("连不上 Firelink");
     this.update(sessionId, (s) => {
       s.ended = false;
       s.sleeping = false;

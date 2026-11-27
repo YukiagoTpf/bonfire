@@ -239,25 +239,43 @@ function BriefHead({ session }: { session: Session }) {
   );
 }
 
+/** An ended session's foot: 恢复, a spinner while it goes (1.8); a failure stays under it, not retried (5.7, 5.10). */
 function EndedBar({ session }: { session: Session }) {
   const transport = useTransport();
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (!session.caps.resume) return <Notice tone="info">已结束</Notice>;
   return (
-    <div className="flex items-center gap-2">
-      <span className="min-w-0 flex-1 text-sm text-secondary">已结束。对话记录还在。</span>
-      <Button
-        size="sm"
-        busy={busy}
-        onClick={() => {
-          setBusy(true);
-          transport.resumeSession(session.id).finally(() => setBusy(false));
-        }}
-      >
-        恢复
-      </Button>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 text-sm text-secondary">已结束。对话记录还在。</span>
+        <Button
+          size="sm"
+          busy={busy}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            transport
+              .resumeSession(session.id)
+              .catch((e: unknown) => setError(resumeFailed(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          恢复
+        </Button>
+      </div>
+      {error ? (
+        <Notice tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </Notice>
+      ) : null}
     </div>
   );
+}
+
+/** What a failed 恢复 says: what did not happen, then why (5.4). */
+function resumeFailed(e: unknown): string {
+  return `没恢复成：${e instanceof Error ? e.message : String(e)}，再点一次`;
 }
 
 /**

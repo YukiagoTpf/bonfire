@@ -6,12 +6,15 @@ import type { HubSnapshot, SessionView as Session } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
+import { ProjectAvatar } from "@/ui/Avatar";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { ConnectionLine, type OpenSession } from "../parts";
 import { fleetBranches } from "../layoutE/FleetTree";
 import { AskDot, LeaderRow, SmithRow, type AskControls } from "./rows";
+import { Rise, useArrived } from "./Rise";
+import { HOME_PAGE } from "./TopBar";
 import { askSpoken, asksUser } from "./useAsks";
 
 /** A project's Leaders shown before 「还有 N 个」 (layout E's phone). */
@@ -52,10 +55,18 @@ export function SoloEntry({ onSolo }: { onSolo: () => void }) {
   if (solo.length === 0) return null;
   const asks = solo.filter(asksUser).length;
   return (
-    <Card padding="none">
+    <Card padding="none" elevated>
       <ListRow
-        title={`独行 · ${solo.length} 个会话`}
-        meta={asks ? <AskDot /> : undefined}
+        title={
+          <>
+            {`独行 · ${solo.length} 个会话`}
+            {asks ? (
+              <span className="ml-1.5">
+                <AskDot inline />
+              </span>
+            ) : null}
+          </>
+        }
         chevron
         label={`独行，${solo.length} 个会话${asks ? `，${askSpoken(asks)}` : ""}`}
         onOpen={onSolo}
@@ -77,6 +88,9 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const empty = nothingAtAll(hub);
+  const arrived = useArrived(HOME_PAGE);
+  // The groups' order on the page, for their rise one after another.
+  const first = keepers.length ? 1 : 0;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
@@ -84,18 +98,20 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
       <div className="min-h-0 flex-1 overflow-y-auto pt-2 pb-6">
         <div className="flex flex-col gap-3 px-3">
           {keepers.length ? (
-            <section aria-label="Smith" className="flex flex-col gap-2">
-              <SectionHeader inset title="Smith" />
-              <Card padding="none">
-                <ul className="divide-y divide-border">
-                  {keepers.map((k) => (
-                    <li key={k.id}>
-                      <SmithRow keeper={k} asks={asks} onOpen={onOpen} dispatching={dispatchTo === k.id} onDispatch={(on) => setDispatchTo(on ? k.id : null)} />
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            </section>
+            <Rise arrived={arrived} index={0}>
+              <section aria-label="Smith" className="flex flex-col gap-2">
+                <SectionHeader inset title="Smith" />
+                <Card padding="none" elevated>
+                  <ul className="divide-y divide-border">
+                    {keepers.map((k) => (
+                      <li key={k.id}>
+                        <SmithRow keeper={k} asks={asks} onOpen={onOpen} dispatching={dispatchTo === k.id} onDispatch={(on) => setDispatchTo(on ? k.id : null)} />
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              </section>
+            </Rise>
           ) : null}
 
           {groups.map((group, index) => {
@@ -104,38 +120,54 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
             const shown = all ? group.leaders : group.leaders.filter((l, i) => i < FOLD_AFTER || asksUser(l));
             const more = group.leaders.length - shown.length;
             return (
-              <section key={group.project} aria-label={`${group.project} 的 Leader`} className="flex flex-col gap-2">
-                <SectionHeader inset title={group.project} trailing={index === 0 ? "在跑的 Leader" : undefined} />
-                <Card padding="none">
-                  <ul className="divide-y divide-border">
-                    {shown.map((l) => (
-                      <li key={l.id}>
-                        <LeaderRow leader={l} asks={asks} onOpen={onOpen} />
-                      </li>
-                    ))}
-                    {more > 0 ? (
-                      <li>
-                        <ListRow
-                          title={`还有 ${more} 个`}
-                          chevron
-                          label={`${group.project} 还有 ${more} 个 Leader`}
-                          onOpen={() => setUnfolded((now) => new Set(now).add(group.project))}
-                        />
-                      </li>
-                    ) : null}
-                  </ul>
-                </Card>
-              </section>
+              <Rise key={group.project} arrived={arrived} index={first + index}>
+                <section aria-label={`${group.project} 的 Leader`} className="flex flex-col gap-2">
+                  <ProjectHeading project={group.project} trailing={index === 0 ? "在跑的 Leader" : undefined} />
+                  <Card padding="none" elevated>
+                    <ul className="divide-y divide-border">
+                      {shown.map((l) => (
+                        <li key={l.id}>
+                          <LeaderRow leader={l} asks={asks} onOpen={onOpen} />
+                        </li>
+                      ))}
+                      {more > 0 ? (
+                        <li>
+                          <ListRow title={`还有 ${more} 个`} chevron label={`${group.project} 还有 ${more} 个 Leader`} onOpen={() => setUnfolded((now) => new Set(now).add(group.project))} />
+                        </li>
+                      ) : null}
+                    </ul>
+                  </Card>
+                </section>
+              </Rise>
             );
           })}
 
           {empty ? <NoSessionsH onDispatch={onDispatch} /> : null}
 
-          <div className="pt-1">
-            <SoloEntry onSolo={onSolo} />
-          </div>
+          <Rise arrived={arrived} index={first + groups.length}>
+            <div className="pt-1">
+              <SoloEntry onSolo={onSolo} />
+            </div>
+          </Rise>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * A project's group title on the home: the project's colour as a small
+ * tile, then its name; otherwise as SectionHeader (small, secondary, one
+ * colour for every group, 7.3).
+ */
+function ProjectHeading({ project, trailing }: { project: string; trailing?: string }) {
+  return (
+    <div className="flex min-h-8 items-center gap-2 px-1 pt-3">
+      <ProjectAvatar project={project} size="xs" />
+      <h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-xs text-secondary outline-none">
+        {project}
+      </h2>
+      {trailing ? <span className="shrink-0 text-xs text-secondary">{trailing}</span> : null}
     </div>
   );
 }

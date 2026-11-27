@@ -1,21 +1,34 @@
 import { useHub } from "@/model/hub";
+import { keeperHome } from "@/model/selectors";
+import type { HubSnapshot } from "@/model/types";
+import { BonfireMark } from "@/ui/BonfireMark";
 import { EmptyState } from "@/ui/EmptyState";
 import { Notice } from "@/ui/Notice";
 
 import { SessionView } from "../../session/SessionView";
+import { leaderGroups } from "./Home";
 import { H_NAMES } from "./names";
 
 /**
  * The Fire Keeper's page (layout H; the SuperAgent of docs/redesign.md
  * section 8): its conversation, full width, without a header of its own,
- * since the shell's bar above already says whose page this is.
+ * since the shell's bar above already says whose page this is. Above the
+ * conversation, scrolling with it, the app's bonfire in a soft glow, the
+ * name and one line on the fleet: what greets a quiet page, and what the
+ * top of a long one ends in.
  * `newChat`: the bar's 「新建会话」 was pressed; the demo cannot start one
  * and says so above the input.
  */
 export function FireKeeperPage({ newChat, onDismissNewChat }: { newChat: boolean; onDismissNewChat: () => void }) {
   const hub = useHub();
   const agent = hub.sessions.find((s) => s.role === "super");
-  if (!agent) return <EmptyState title={`没有 ${H_NAMES.superAgent}`} detail={`在 Firelink 上配好以后，${H_NAMES.superAgent} 在这里记想法、答问题。`} />;
+  if (!agent)
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2">
+        <BonfireMark size="xl" ember />
+        <EmptyState title={`没有 ${H_NAMES.superAgent}`} detail={`在 Firelink 上配好以后，${H_NAMES.superAgent} 在这里记想法、答问题。`} />
+      </div>
+    );
   return (
     <SessionView
       sessionId={agent.id}
@@ -23,6 +36,7 @@ export function FireKeeperPage({ newChat, onDismissNewChat }: { newChat: boolean
       showConnection={false}
       compactControls="auto"
       teamTab={false}
+      intro={<FireKeeperIntro />}
       composerAccessory={
         newChat ? (
           <Notice tone="info" onDismiss={onDismissNewChat}>
@@ -31,5 +45,26 @@ export function FireKeeperPage({ newChat, onDismissNewChat }: { newChat: boolean
         ) : undefined
       }
     />
+  );
+}
+
+/** 「3 个 Smith · 6 个 Leader 在跑」 (ui-guidelines 11.8, with layout H's names); nothing when there is nothing. */
+export function fleetLine(hub: HubSnapshot): string {
+  const smiths = keeperHome(hub).keepers.length;
+  const leaders = leaderGroups(hub).reduce((n, g) => n + g.leaders.filter((l) => !l.ended).length, 0);
+  return [smiths ? `${smiths} 个 ${H_NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 在跑` : ""].filter(Boolean).join(" · ");
+}
+
+function FireKeeperIntro() {
+  const hub = useHub();
+  const line = fleetLine(hub);
+  return (
+    <div className="flex flex-col items-center gap-3 pt-6 pb-4 text-center">
+      <BonfireMark size="xl" ember />
+      <div className="flex flex-col items-center gap-1">
+        <p className="text-lg font-medium text-text">{H_NAMES.superAgent}</p>
+        {line ? <p className="text-sm text-secondary tabular-nums">{line}</p> : null}
+      </div>
+    </div>
   );
 }

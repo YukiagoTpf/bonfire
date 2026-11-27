@@ -1,4 +1,5 @@
 import { AddIcon, AskKeeperIcon, NowIcon } from "@/ui/icons";
+import { cn } from "@/ui/cn";
 import { IconButton } from "@/ui/IconButton";
 import { ShellMorph, ShellSegment } from "@/ui/ShellPager";
 import { DECK_SHORTCUT_HINT } from "@/ui/SwipeDeck";
@@ -27,6 +28,7 @@ export function TopBar({
   homeDot,
   short,
   sidebarOpen = false,
+  edge = false,
 }: {
   page: number;
   onPage: (page: number) => void;
@@ -38,10 +40,13 @@ export function TopBar({
   homeDot: boolean;
   short: boolean;
   sidebarOpen?: boolean;
+  /** The page under it has scrolled: a hairline shows where the bar ends (useScrollEdge). */
+  edge?: boolean;
 }) {
   return (
     // Large text on a phone (under 20 rem of it): the switch takes a line of its own under the buttons (3.5).
-    <header className={short ? "@container shrink-0 border-b border-border bg-surface px-2 py-1" : "@container shrink-0 border-b border-border bg-surface px-2 py-2"}>
+    // The page's own colour: at rest the bar and the page read as one surface.
+    <header className={cn("@container shrink-0 border-b bg-bg px-2 transition-colors duration-base", short ? "py-1" : "py-2", edge ? "border-border" : "border-transparent")}>
       <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1">
         {onSidebar ? (
           <IconButton icon={NowIcon} variant="secondary" shape="round" label="打开侧边栏：项目、电脑和管理" aria-expanded={sidebarOpen} onClick={onSidebar} />

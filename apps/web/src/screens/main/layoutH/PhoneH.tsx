@@ -14,6 +14,7 @@ import { RoutePage } from "./Pages";
 import { NavSidebar, type Route } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
 import { asking, useAsks } from "./useAsks";
+import { useScrollEdge } from "./useScrollEdge";
 
 /**
  * Layout H on a phone and a Fold's cover (discussion 20): one strip,
@@ -42,6 +43,7 @@ export function PhoneH({ initialSession }: { initialSession?: string }) {
     if (next >= 0) setLastPage(next);
   };
   const asks = useAsks({ announce: true });
+  const { edge, onScrollCapture } = useScrollEdge(lastPage);
   const session = sessionById(hub, sessionId);
   const pushed = Boolean(route) || Boolean(session);
 
@@ -77,6 +79,7 @@ export function PhoneH({ initialSession }: { initialSession?: string }) {
           onNewChat={() => setNewChat(true)}
           onDispatch={() => setDispatching(true)}
           homeDot={asking(hub).length > 0}
+          edge={edge}
         />
       }
       pages={[
@@ -92,7 +95,11 @@ export function PhoneH({ initialSession }: { initialSession?: string }) {
 
   return (
     <div className="relative h-dvh bg-bg">
-      <Layer hidden={pushed}>{shell}</Layer>
+      <Layer hidden={pushed}>
+        <div className="h-full" onScrollCapture={onScrollCapture}>
+          {shell}
+        </div>
+      </Layer>
       {route ? (
         <Layer over hidden={Boolean(session)}>
           <RoutePage route={route} asks={asks} onOpen={open} onBack={() => setRoute(null)} short={short} />

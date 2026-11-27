@@ -9,7 +9,8 @@ export interface ProjectBranch {
 }
 
 const running = (s: Session) => !s.ended && s.attention !== "archived";
-const started = (s: Session) => s.turnStartedAt ?? s.startedAt;
+// When the Leader started, not its turn: a new turn must not move the row (ui-guidelines 7.10), as layout I's model.ts.
+const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 
 /**
  * Project → Smith → its running Leaders. The order never follows state,
@@ -19,7 +20,7 @@ const started = (s: Session) => s.turnStartedAt ?? s.startedAt;
  */
 export function fleetBranches(snapshot: HubSnapshot): ProjectBranch[] {
   const keepers = keeperHome(snapshot).keepers;
-  const leaders = snapshot.sessions.filter((s) => s.role === "leader" && running(s)).sort((a, b) => started(a) - started(b));
+  const leaders = snapshot.sessions.filter((s) => s.role === "leader" && running(s)).sort(byStart);
   const order = [...new Set([...keepers.map((k) => k.project), ...leaders.map((l) => l.project).sort()])];
   return order.map((project) => {
     const own = keepers.filter((k) => k.project === project);

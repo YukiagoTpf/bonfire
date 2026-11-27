@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { FoldH } from "./layoutH/FoldH";
 import { PhoneH } from "./layoutH/PhoneH";
 import { PcI } from "./layoutI/PcI";
 import type { Place } from "./parts";
-import { DispatchDraft } from "./place";
+import { DispatchDraftProvider } from "./place";
 import { useForm } from "./useForm";
 
 /**
@@ -25,8 +25,6 @@ import { useForm } from "./useForm";
 export function MainScreen({ initial }: { initial?: Place }) {
   const form = useForm();
   const [place, setPlace] = useState<Place>(initial ?? { page: "fire-keeper" });
-  const [draft, setDraft] = useState("");
-  const dispatchDraft = useMemo(() => [draft, setDraft] as const, [draft]);
   const screen = form === "pc" ? <PcI key="pc" initial={place} onPlace={setPlace} /> : form === "fold" ? <FoldH key="fold" initial={place} onPlace={setPlace} /> : <PhoneH key="phone" initial={place} onPlace={setPlace} />;
-  return <DispatchDraft value={dispatchDraft}>{screen}</DispatchDraft>;
+  return <DispatchDraftProvider>{screen}</DispatchDraftProvider>;
 }

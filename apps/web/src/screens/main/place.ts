@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useState } from "react";
+import { createContext, createElement, use, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { Place } from "./parts";
 
@@ -26,8 +26,19 @@ export function useReportPlace(own: Place, initial: Place | undefined, onPlace: 
   useEffect(() => onPlace?.({ page, session }), [page, session, onPlace]);
 }
 
-/** The 「派活」 sheet's draft, kept by MainScreen so it survives the window crossing a breakpoint. */
-export const DispatchDraft = createContext<readonly [string, (draft: string) => void] | null>(null);
+const DispatchDraft = createContext<readonly [string, (draft: string) => void] | null>(null);
+
+/**
+ * Keeps the 「派活」 sheet's draft above the forms, so it survives the
+ * window crossing a breakpoint. Its own component: a keystroke re-renders
+ * only the sheet that reads it, not the form around it (`children` are
+ * the same elements each time).
+ */
+export function DispatchDraftProvider({ children }: { children: ReactNode }) {
+  const [draft, setDraft] = useState("");
+  const value = useMemo(() => [draft, setDraft] as const, [draft]);
+  return createElement(DispatchDraft, { value }, children);
+}
 
 /** The dispatch draft: MainScreen's when there is one, else the sheet's own. */
 export function useDispatchDraft(): readonly [string, (draft: string) => void] {

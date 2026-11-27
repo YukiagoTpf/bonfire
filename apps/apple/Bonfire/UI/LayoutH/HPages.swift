@@ -124,7 +124,8 @@ struct HSidebar: View {
             if !projects.isEmpty {
                 Section {
                     ForEach(projects) { p in
-                        let asks = p.sessions.filter(asksUser).count
+                        // A Leader whose Worker asks counts, as its row on the home shows (askingWorker).
+                        let asks = p.sessions.filter { s in asksUser(s, children: p.sessions.filter { $0.parentID == s.id }) }.count
                         Button { nav.open(.project(p.name)) } label: {
                             HStack(spacing: 10) {
                                 ProjectFace(project: p, size: 28)

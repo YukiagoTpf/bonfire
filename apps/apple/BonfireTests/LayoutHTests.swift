@@ -108,14 +108,40 @@ struct LayoutHTests {
             item(session("k", role: .keeper)),
             item(session("l", .working, role: .leader, attention: .running, parent: "k")),
             item(taken),
-            // Not taken over: asks through its Leader, no row and no dot of its own.
-            item(session("w2", .needsYou, role: .worker, attention: .waitingOnYou, parent: "l")),
         ])
         #expect(home.asking == 1)
         #expect(home.solo.map(\.session.ref.sessionID) == ["w"])
+        // Not on its Leader's row: it is the user's now.
+        let leader = home.sections.leaders.flatMap(\.leaders)[0]
+        #expect(askingWorker(leader, children: home.sections.children[leader.id] ?? []) == nil)
+    }
+
+    @Test func aWorkerThatAsksUnderARunningLeaderPutsItsQuestionOnTheLeadersRow() {
+        var w = session("w2", .needsYou, role: .worker, attention: .waitingOnYou, parent: "l")
+        w.brief.goal = "查慢查询"
+        w.escalation = .with { $0.text = "要不要加索引？" }
+        let home = HHome([
+            item(session("k", role: .keeper)),
+            item(session("l", .working, role: .leader, attention: .running, parent: "k")),
+            item(w),
+        ])
+        let leader = home.sections.leaders.flatMap(\.leaders)[0]
+        let children = home.sections.children[leader.id] ?? []
+        // The dot on the Leader's row, as web layout H; the Worker has no row of its own.
+        #expect(asksUser(leader, children: children))
+        #expect(home.asking == 1)
+        #expect(home.solo.isEmpty)
+        let worker = askingWorker(leader, children: children)
+        #expect(worker?.session.ref.sessionID == "w2")
+        let ask = HAsk(item: leader, card: nil, worker: worker)
+        #expect(ask.line == "查慢查询（Worker）：要不要加索引？")
+        // A folded group keeps that Leader shown.
+        let others = (0..<4).map { item(session("o\($0)", .working, role: .leader, attention: .running)) }
+        let g = LeaderGroup(project: "acme-api", leaders: others + [leader])
+        #expect(HHome.shown(g, unfolded: false, children: home.sections.children).contains(leader))
         // Every row that lights the 「Agents」 dot is on the page.
         let rows = home.sections.keepers + home.sections.leaders.flatMap(\.leaders) + home.solo
-        #expect(rows.filter(asksUser).count == home.asking)
+        #expect(rows.filter { asksUser($0, children: home.sections.children[$0.id] ?? []) }.count == home.asking)
     }
 
     @Test func leadersStayWhereTheyFirstCame() {
@@ -177,7 +203,7 @@ struct LayoutHTests {
         let home = HHome(listed)
         #expect(Set(home.sections.keepers.map(\.project)).count >= 3)
         #expect(home.sections.leaders.reduce(0) { $0 + $1.leaders.count } >= 6)
-        let asks = home.sections.leaders.flatMap(\.leaders).filter(asksUser).map { HAsk(item: $0, card: f.userCard($0.session)) }
+        let asks = home.sections.leaders.flatMap(\.leaders).filter { asksUser($0) }.map { HAsk(item: $0, card: f.userCard($0.session)) }
         let allows = asks.filter { if case .allow = $0.answer { true } else { false } }.count
         let chooses = asks.filter { if case .choose = $0.answer { true } else { false } }.count
         let destructive = asks.filter(\.destructive).count

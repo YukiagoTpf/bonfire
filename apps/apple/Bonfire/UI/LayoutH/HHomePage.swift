@@ -37,9 +37,10 @@ struct HHomePage: View {
             ForEach(Array(HHome.stable(home.sections.leaders, seen: seen).enumerated()), id: \.element.id) { i, g in
                 Section {
                     let all = unfolded.contains(g.id)
-                    let shown = HHome.shown(g, unfolded: all)
+                    let shown = HHome.shown(g, unfolded: all, children: home.sections.children)
                     ForEach(shown) { l in
-                        HLeaderRow(hubs: hubs, item: l, team: home.sections.team(l), card: card(l), onOpen: { open(l) })
+                        HLeaderRow(hubs: hubs, item: l, team: home.sections.team(l), card: card(l),
+                                   children: home.sections.children[l.id] ?? [], onOpen: { open(l) })
                             .sessionActions(l, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
                     if shown.count < g.leaders.count {

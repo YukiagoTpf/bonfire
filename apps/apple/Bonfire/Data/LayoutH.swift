@@ -76,6 +76,9 @@ struct HAsk {
     let item: HubSession
     /// The card the user answers; nil when the hub says it waits but has none.
     let card: Interaction?
+    /// The Worker it comes from, on its Leader's row (askingWorker): the
+    /// card is that Worker's.
+    var worker: HubSession? = nil
 
     /// A permission, when that is what it asks.
     var permission: Bonfire_V1_PermissionRequest? {
@@ -104,12 +107,18 @@ struct HAsk {
     /// What it asks, in one line: the question, or 「要运行 npm test」.
     /// On the asker's own row, without 「Leader 求助：」 (ui-guidelines 0.4).
     var line: String {
+        // Whose it is, on its Leader's row, as on the web.
+        if let worker { return "\(worker.goal)（Worker）：" + ownLine(worker) }
+        return ownLine(item)
+    }
+
+    private func ownLine(_ who: HubSession) -> String {
         if let p = permission { return "\(permissionVerb(p)) \(p.summary)" }
-        let s = item.session
+        let s = who.session
         if let e = s.escalation.text.trimmed.nonEmpty { return firstLine(e) }
         if let a = s.brief.ask.trimmed.nonEmpty { return firstLine(a) }
         if let card { return firstLine(cardText(card)) }
-        return item.nowLine
+        return who.nowLine
     }
 
     /// What the row says once answered (ui-guidelines 5.11, 6.4).
@@ -135,10 +144,20 @@ func isDestructive(_ p: Bonfire_V1_PermissionRequest) -> Bool {
     p.options.contains(where: \.destructive)
 }
 
-/// Whether a row has a red dot: it waits on the user. Workers ask through
-/// their Leader, unless taken over; the Fire Keeper has a page of its own.
-func asksUser(_ s: HubSession) -> Bool {
-    s.waitsOnYou && (s.role != .worker || s.session.takenOver) && !s.session.isFireKeeper
+/// A Worker of `leader` (not taken over) waiting on the user while the
+/// Leader itself does not: its question goes on the Leader's row, as web
+/// layout H's askTarget does. `children`: the sessions under the Leader.
+func askingWorker(_ leader: HubSession, children: [HubSession]) -> HubSession? {
+    guard leader.role == .leader, !leader.waitsOnYou, !leader.finished else { return nil }
+    return children.first { $0.role == .worker && !$0.session.takenOver && $0.running && $0.waitsOnYou }
+}
+
+/// Whether a row has a red dot: it waits on the user, or (a Leader) one of
+/// its Workers does. Workers ask through their Leader, unless taken over;
+/// the Fire Keeper has a page of its own.
+func asksUser(_ s: HubSession, children: [HubSession] = []) -> Bool {
+    (s.waitsOnYou && (s.role != .worker || s.session.takenOver) && !s.session.isFireKeeper)
+        || askingWorker(s, children: children) != nil
 }
 
 /// What a red dot says to VoiceOver: 「有 1 件要你回答」.
@@ -206,8 +225,9 @@ struct HHome: Equatable {
     /// Rows with a red dot: every one of them is a row on the page (a
     /// Smith, a Leader, or one on its own in `solo`).
     var asking: Int {
-        sections.keepers.filter(asksUser).count + sections.leaders.reduce(0) { $0 + $1.leaders.filter(asksUser).count }
-            + sections.waiting.filter(asksUser).count
+        sections.keepers.filter { asksUser($0) }.count
+            + sections.leaders.reduce(0) { n, g in n + g.leaders.filter { asksUser($0, children: sections.children[$0.id] ?? []) }.count }
+            + sections.waiting.filter { asksUser($0) }.count
     }
 
     /// Nothing but the Fire Keeper anywhere.
@@ -232,8 +252,8 @@ struct HHome: Equatable {
             .sorted { $0.project.localizedStandardCompare($1.project) == .orderedAscending }
     }
 
-    static func shown(_ g: LeaderGroup, unfolded: Bool) -> [HubSession] {
-        unfolded ? g.leaders : g.leaders.enumerated().filter { $0.offset < foldAfter || asksUser($0.element) }.map(\.element)
+    static func shown(_ g: LeaderGroup, unfolded: Bool, children: [String: [HubSession]] = [:]) -> [HubSession] {
+        unfolded ? g.leaders : g.leaders.enumerated().filter { $0.offset < foldAfter || asksUser($0.element, children: children[$0.element.id] ?? []) }.map(\.element)
     }
 }
 

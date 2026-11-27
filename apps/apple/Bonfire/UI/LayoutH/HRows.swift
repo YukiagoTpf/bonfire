@@ -67,9 +67,10 @@ final class HAsks {
         }
     }
 
-    /// Whether a row's question shows under it.
-    func isOpen(_ s: HubSession) -> Bool {
-        expanded == s.id && (asksUser(s) || held[s.id] != nil)
+    /// Whether a row's question shows under it; `asking`: what the row
+    /// worked out (a Leader asks for its Worker too), else its own.
+    func isOpen(_ s: HubSession, asking: Bool? = nil) -> Bool {
+        expanded == s.id && ((asking ?? asksUser(s)) || held[s.id] != nil)
     }
 }
 
@@ -195,13 +196,23 @@ struct HLeaderRow: View {
     let item: HubSession
     let team: TeamLine
     let card: Interaction?
+    /// The sessions under it: a Worker of its waiting on the user puts its
+    /// question on this row (askingWorker).
+    var children: [HubSession] = []
     let onOpen: () -> Void
 
     @Environment(HAsks.self) private var asks
+    @Environment(Navigator.self) private var nav: Navigator?
     @Environment(\.dynamicTypeSize) private var size
 
+    /// The Worker that asks here, and its card.
+    private var worker: (session: HubSession, card: Interaction?)? {
+        askingWorker(item, children: children).map { w in (w, hubs.hub(w.hubId)?.fleet.userCard(w.session)) }
+    }
+
     var body: some View {
-        let ask = asksUser(item) ? HAsk(item: item, card: card) : nil
+        let w = worker
+        let ask = asksUser(item, children: children) ? HAsk(item: item, card: w?.card ?? card, worker: w?.session) : nil
         let status = LeaderStatus(item, team: team)
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
@@ -231,14 +242,20 @@ struct HLeaderRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken(ask, status))
             .accessibilityAddTraits(.isButton)
-            .accessibilityHint(ask != nil ? (asks.isOpen(item) ? "收起" : "在这里回答") : "打开 Leader")
-            if asks.isOpen(item) {
-                HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
+            .accessibilityHint(ask != nil ? (asks.isOpen(item, asking: true) ? "收起" : "在这里回答") : "打开 Leader")
+            if asks.isOpen(item, asking: ask != nil) {
+                // 「打开会话」 on a Worker's question opens that Worker, where its whole card is.
+                HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: { openAsker(w?.session) })
                     .padding(.leading, 44)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private func openAsker(_ worker: HubSession?) {
+        guard let worker, let nav else { return onOpen() }
+        nav.open(.session(hub: worker.hubId, key: worker.session.ref.key))
     }
 
     private func spoken(_ ask: HAsk?, _ status: LeaderStatus) -> String {

@@ -11,13 +11,13 @@ import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { ConnectionLine, type OpenSession } from "../parts";
-import { fleetBranches } from "../layoutE/FleetTree";
+import { fleetBranches } from "./fleet";
 import { AskDot, LeaderRow, SmithRow, type AskControls } from "./rows";
 import { Rise, useArrived } from "./Rise";
 import { HOME_PAGE } from "./TopBar";
 import { askSpoken, asksUser } from "./useAsks";
 
-/** A project's Leaders shown before 「还有 N 个」 (layout E's phone). */
+/** A project's Leaders shown before 「还有 N 个」. */
 const FOLD_AFTER = 3;
 
 /** Each project's live Leaders, by when they started, so a row stays where it first was (7.10); waiting ones stay in place too. */
@@ -76,8 +76,8 @@ export function SoloEntry({ onSolo }: { onSolo: () => void }) {
 }
 
 /**
- * Layout H's home on a phone (discussion 20; layout E's phone without its
- * 等你 strip and tabs): every Smith with its 「派活」, then the running
+ * Layout H's Agents page on a phone (docs/layout.md section 12): every
+ * Smith with its 「派活」, then the running
  * Leaders by project in two lines, then 独行 in one row. What asks has a
  * red dot on its own row and opens right there; nothing is listed twice.
  */

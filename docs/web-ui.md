@@ -13,8 +13,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `src/styles/` | `tokens.css`（颜色、圆角、动效、字重，浅深两套）；`index.css` 只引入 |
 | `src/ui/` | 原语。页面只用它们拼 |
 | `src/model/` | 视图类型、`Transport` 接口、排序分组、格式化。项目、任务、账本是临时类型，以后从 proto 来 |
-| `src/screens/cards/` | 可复用的卡片（SuperAgent、Keeper 行、Leader 简报、等你）：一个文件一个，props 只收数据和回调，不读 hub |
-| `src/screens/` | 页面：会话页、主界面的布局候选；把 hub 的状态经 `src/model/cards.ts` 算成卡片要的数据 |
+| `src/screens/cards/` | 可复用的卡片（Leader 简报、要你回答的卡、Leader 状态行）：一个文件一个，props 只收数据和回调，不读 hub |
+| `src/screens/` | 页面：会话页（`session/`）、主界面（`main/`：`MainScreen` 按宽度挑布局 H 的 `layoutH/` 或布局 I 的 `layoutI/`，`layout.md` 第 12 节）；把 hub 的状态经 `src/model/` 算成页面要的数据 |
 | `src/dev/` | fixtures、`FakeTransport`、gallery。生产构建里没有 |
 
 ## 2. 原语
@@ -43,9 +43,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `Composer` | 输入栏 | 组字的回车不发送（3.6）；发送不禁用输入框（8.6） |
 | `Markdown` | agent 的回答 | 不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
 | `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；带复制 |
-| `SwipeDeck`、`useDeckPaneVisible` | SuperAgent 和当前页（首页或会话页）左右两页 | SuperAgent 在右边，左滑进、右滑回；`mode="pager"` 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼），能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回；`mode="drawer"` 是右边 420px 抽屉，`pinned` 钉在旁边。两页一直挂着，藏起来的那页 `inert` + `aria-hidden`；拖动时收键盘；⌘J（Ctrl+J）、`ref` 的 `open`/`close`/`toggle` 给按钮用。判定逻辑在 `swipe.ts`，有单测 |
-| `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | 布局 H 的 Fire Keeper：`SessionView` 的 `chat` 模式 | 对话画成聊天（讨论 21）：你的话在右、Fire Keeper 的在左，气泡 `bg-bubble-out`、`bg-bubble-in`，圆角 `rounded-bubble`，一组最后一个留尾角、旁边是篝火；有代码、表格、图片的气泡撑满，里面横滚。不画轮次块、时间段、思考；工具收成气泡下面一行（「查了 3 个文件 · 记了 1 条」），点开列每一步，有出错时前面红三角。日期线、隔 15 分钟以上的时间线，气泡上不写时间。还没出字时是一个带转圈的空气泡（9.7），出字后转圈挪到下面一行。转交是单独的卡，点「发给 X Smith」才发，发完收成「已交给 … ›」。输入栏不放模型、强度胶囊，换成最多两个建议回复（点了填进框）和 `@项目`（「交给 X Smith ×」）。Smith、Leader 的会话照旧用 `Timeline` |
-| `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 各布局的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 用红色；读屏念成一句话 |
+| `ShellPager`、`usePaneVisible` | 布局 H 的带子：侧边栏、Fire Keeper、Agents | 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼，`swipe.ts`、`shellSwipe.ts`，有单测），一次最多翻一步；能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回。几页一直挂着，藏起来的 `inert` + `aria-hidden`，页面经 `usePaneVisible` 知道自己看不看得见；拖动时收键盘。`ShellSegment` 是跟着手指走的分段，`ShellMorph` 是翻页时渐变的按钮。`ref` 的 `go` 给按钮用 |
+| `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper：`SessionView` 的 `chat` 模式 | 对话画成聊天（`layout.md` 第 12.4 节）：你的话在右、Fire Keeper 的在左，气泡 `bg-bubble-out`、`bg-bubble-in`，圆角 `rounded-bubble`，一组最后一个留尾角、旁边是篝火；有代码、表格、图片的气泡撑满，里面横滚。不画轮次块、时间段、思考；工具收成气泡下面一行（「查了 3 个文件 · 记了 1 条」），点开列每一步，有出错时前面红三角。日期线、隔 15 分钟以上的时间线，气泡上不写时间。还没出字时是一个带转圈的空气泡（9.7），出字后转圈挪到下面一行。转交是单独的卡，点「发给 X Smith」才发，发完收成「已交给 … ›」。输入栏不放模型、强度胶囊，换成最多两个建议回复（点了填进框）和 `@项目`（「交给 X Smith ×」）。Smith、Leader 的会话照旧用 `Timeline` |
+| `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
 | `icons.tsx` | 图标 | 一个意思一个图标，照 1.9；页面不直接引 `lucide-react` |
 
 缺参数时不在页面里改样子，在原语上加 variant；原语和 token 由维护者统一改，别的分支提出来再加。
@@ -75,10 +75,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 页面只认 `Transport`（`src/model/transport.ts`），经 `useHub()`、`useTransport()` 拿。真的连接以后实现同一个接口。
 - `FakeTransport` 按场景演：发消息会流式回答；忙时按投递方式排队、中途补充或等这一轮结束；回答卡片会改状态；`failActions` 让一次性操作失败（5.7）。
 - 场景在 `src/dev/fixtures/scenarios.ts`，数据只用占位值（`my-mac`、`dev-box`、`acme-api`、`/home/me/…`）。
-- gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、布局候选、字号。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。
+- gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、字号。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。主界面只有一套，按 frame 的宽度自己挑形态：窄于 1100 是布局 H，1100 起是布局 I；要看哪一种就把 frame 开成那么宽（`?open=<会话>` 先开一个会话）。会话页的状态也是在主界面里开着那个会话。
 - 加一个状态：在 `scenarios.ts` 加场景（或在 `dev/gallery/primitives.tsx`、`cards.tsx` 加一个展示），再在 `dev/gallery/registry.tsx` 列出来。卡片只收数据，展示里直接写数据，不用假 hub。
-- 列表不跳（7.10）：`src/app/useSteadyList.ts`，把 `bind` 放在滚动的元素上。
-- 主界面的布局候选挂在 `?variant=A…G`（`screens/main/`），不带参数时是 D（Keeper 优先，照 `layout.md` 第 11.2 节）。A–D 共用 `screens/session/SessionView`；E、F、G 各在自己的 `LayoutX.tsx` 里另带会话页（`LayoutXSession`），会话页的 gallery 也能切 E–G，没做完时是「建造中」的占位。E–G 不进扫描和截图基线。定了以后删掉落选的，`layout.md` 记决定。
+- gallery 里不再放布局候选（2026-11-27 定成布局 H、I，`layout.md` 第 12 节）。要试新的排法，在分支上改，不在 gallery 里并排放几套。
 
 ## 6. 三种构建
 
@@ -104,16 +103,16 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、按事分组、项目色。
 - `make web-check`：类型检查、lint、单测、两种构建、生产包检查。改了 `apps/web` 合并前要过。
 - `npm run scan`（`make web-scan`，`e2e/`）：无头 Chromium 走一遍 gallery。改了界面合并前要过。
-  - 范围：gallery 列出的每个状态（主界面每个场景，A–D 四个布局）× 390、768、1280 三种宽度 × 浅色、深色。
+  - 范围：gallery 列出的每个状态 × 设备预览的五种尺寸（402×874 手机、416×657 折叠屏外屏、816×616 折叠屏展开，这三种是布局 H；1440×900、1920×1080 电脑，是布局 I）× 浅色、深色。
   - 先构建预览包，在 4319 端口起服务，跑完自己停；不碰开发用的端口。时间定在 fixtures 的「现在」，时钟不走。
   - 报错的情况：控制台报错；页面比窗口宽；同级元素互相压住（图标里的形状、文字里的行内元素不算）；字被裁掉又没有省略号；能聚焦的元素没有读屏名字；用户看得到的英文不在 `e2e/english.ts` 的名单里（agent、模型名这类，加上 fixtures 里 agent 和用户写的字）。
   - gallery 自己的说明文字带 `data-dev-note`，不算用户看得到的字。
   - `e2e/checks.spec.ts` 用故意出错的页面确认每种检查会报。
-  - `e2e/caps.spec.ts` 按能力点一遍输入栏和排队（8.13）：不能中途插话的 agent 没有「忙时」胶囊，排队的消息只能撤回；能插话的有胶囊，排队的消息能立即发送、撤回；权限模式按适配器的 id 传（`acceptEdits`），屏上显示 agent 自己的叫法（「accept edits」），对照表只在 `model/words.ts` 一处。
+  - `e2e/caps.spec.ts` 在 390 宽的手机上（会话页盖在带子上，胶囊都在一排）按能力点一遍输入栏和排队（8.13）：不能中途插话的 agent 没有「忙时」胶囊，排队的消息只能撤回；能插话的有胶囊，排队的消息能立即发送、撤回；权限模式按适配器的 id 传（`acceptEdits`），屏上显示 agent 自己的叫法（「accept edits」），对照表只在 `model/words.ts` 一处。
 
 ### 截图基线
 
-- 布局 D 的每个状态、三种宽度、浅深两套各一张截图。和基线差超过 20 个像素就失败（同一台机器上两次截图逐字节一样；按比例算的话，1280 宽的图上多一个胶囊都不报）。
+- 每个状态、五种尺寸、浅深两套各一张截图。和基线差超过 20 个像素就失败（同一台机器上两次截图逐字节一样；按比例算的话，1280 宽的图上多一个胶囊都不报）。
 - 基线不进 git，只放在协调的人的 Mac 上：默认 `apps/web/e2e/baselines/<系统>/`（已 gitignore），`SCAN_BASELINES=<目录>` 可以换地方（几个 worktree 共用一份时用）。
 - 有基线的机器才比截图；没有的（CI 的 Linux、别人的电脑）只跑上面的检查，日志里写「checks only」。字体渲染跟系统走，基线只和做它的系统比。
 - 界面有意改了样子时，`UPDATE_BASELINES=1 npm run scan` 重写基线。要先经协调的人同意；改样子的那个提交里写清哪些状态变了、为什么。

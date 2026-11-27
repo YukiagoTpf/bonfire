@@ -5,6 +5,7 @@ import { leaderStatus } from "@/model/leaderStatus";
 import { workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { AGENT_NAME } from "@/model/words";
+import { NAMES } from "@/model/names";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
@@ -18,7 +19,7 @@ import { CardTimeText } from "../../cards/StateText";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
-import { H_NAMES, nameOf } from "../layoutH/names";
+import { nameOf } from "../layoutH/names";
 import { LeaderBoard } from "./LeaderBoard";
 import { sessionState, type Repo } from "./model";
 import { PinnedAsk } from "./PinnedAsk";
@@ -73,7 +74,7 @@ function StateWords({ session }: { session: Session }) {
 
 /**
  * A Leader's tab, or a solo session's (discussion 22, 方案一): a 44 px
- * header (title · agent · model · state · time, 插话, 停), the Worker
+ * header (title · agent · model · state · time, 插话, 中断), the Worker
  * strip, the conversation at most 720 wide in the middle, the question
  * pinned above the input. A Worker opens beside it, read only.
  */
@@ -160,7 +161,7 @@ export function SessionPane({
                       .finally(() => setStopping(false));
                   }}
                 >
-                  <StopIcon aria-hidden />停
+                  <StopIcon aria-hidden />中断
                 </Button>
               ) : null}
             </>
@@ -305,7 +306,7 @@ function WorkerStrip({ workers, open, folded, onFold, onOpen }: { workers: Sessi
   );
 }
 
-/** A Worker beside its Leader: read only (no input), its cards answerable where they are, 停 for its turn. */
+/** A Worker beside its Leader: read only (no input), its cards answerable where they are, 中断 for its turn (ui-guidelines 11.8). */
 export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () => void }) {
   const hub = useHub();
   const transport = useTransport();
@@ -338,11 +339,11 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
               setError(null);
               transport
                 .interrupt(worker.id)
-                .catch((e: unknown) => setError(`没停下：${e instanceof Error ? e.message : String(e)}`))
+                .catch((e: unknown) => setError(`没中断成：${e instanceof Error ? e.message : String(e)}`))
                 .finally(() => setStopping(false));
             }}
           >
-            <StopIcon aria-hidden />停
+            <StopIcon aria-hidden />中断
           </Button>
         ) : null}
         <IconButton icon={CloseIcon} size="sm" label={`关掉 Worker ${name}`} onClick={onClose} />
@@ -394,7 +395,7 @@ export function SmithPane({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; as
 function NoSmith({ project }: { project: string }) {
   return (
     <div className="flex h-full items-center justify-center p-6">
-      <EmptyState title={`${project} 还没有 ${H_NAMES.keeperWord}`} detail={`跟 ${H_NAMES.superAgent} 说「交给 ${project}」，会在这台电脑上开一个 ${H_NAMES.keeper(project)}。`} />
+      <EmptyState title={`${project} 还没有 ${NAMES.keeperWord}`} detail={`跟 ${NAMES.superAgent} 说「交给 ${project}」，会在这台电脑上开一个 ${NAMES.keeper(project)}。`} />
     </div>
   );
 }

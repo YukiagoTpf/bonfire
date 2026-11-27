@@ -13,9 +13,9 @@ function useMedia(query: string): boolean {
 }
 
 /**
- * Layout E's three forms, by the window's width (ui-guidelines 8.7):
- * a phone under 600 px, a Fold's inner screen from 600 to 1100, a
- * desktop from 1100.
+ * The main screen's three forms, by the window's width (ui-guidelines
+ * 8.7, docs/layout.md section 12): a phone under 600 px, a Fold's inner
+ * screen from 600 to 1100 (both layout H), a desktop from 1100 (layout I).
  */
 export type Form = "phone" | "fold" | "pc";
 

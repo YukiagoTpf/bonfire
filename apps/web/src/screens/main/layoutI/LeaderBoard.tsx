@@ -22,7 +22,7 @@ import type { IAskControls } from "./useIAsks";
 
 /**
  * The Smith tab's right side (discussion 22, 方案一): the repo's Leaders,
- * one row each with its state, title and last line; 插话 and 停 on the
+ * one row each with its state, title and last line; 插话 and 中断 on the
  * row. A row with a red dot opens its question right under it (a
  * Worker's comes up through its Leader, named); otherwise the row opens
  * the Leader's tab, reopening a closed one. Then the ended Leaders and
@@ -125,12 +125,12 @@ function BoardRow({
         {session.ended ? null : (
           <span className="relative z-10 flex shrink-0 items-center">
             <IconButton icon={InterjectIcon} size="sm" label={`插话给「${name}」`} aria-expanded={talking} variant={talking ? "secondary" : "ghost"} onClick={() => onTalk(!talking)} />
-            {/* 停 only while it works; the place stays so the rows line up (7.10). */}
+            {/* 中断 only while it works; the place stays so the rows line up (7.10). */}
             {session.caps.interrupt && working ? (
               <IconButton
                 icon={StopIcon}
                 size="sm"
-                label={`停下「${name}」这一轮`}
+                label={`中断「${name}」这一轮`}
                 busy={stopping}
                 onClick={() => {
                   setStopping(true);
@@ -138,7 +138,7 @@ function BoardRow({
                   transport
                     .interrupt(session.id)
                     .then(() => setSaid("stopped"))
-                    .catch((e: unknown) => setError(`没停下：${e instanceof Error ? e.message : String(e)}`))
+                    .catch((e: unknown) => setError(`没中断成：${e instanceof Error ? e.message : String(e)}`))
                     .finally(() => setStopping(false));
                 }}
               />
@@ -172,7 +172,7 @@ function BoardRow({
               }}
             />
           ) : null}
-          {said && !talking ? <Notice tone="done">{said === "stopped" ? `已停下「${name}」这一轮` : `${SENT_WORDS[said]}：${name}`}</Notice> : null}
+          {said && !talking ? <Notice tone="done">{said === "stopped" ? `已中断「${name}」这一轮` : `${SENT_WORDS[said]}：${name}`}</Notice> : null}
           {error ? (
             <Notice tone="error" onDismiss={() => setError(null)}>
               {error}

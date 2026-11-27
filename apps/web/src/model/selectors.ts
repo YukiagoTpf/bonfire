@@ -2,58 +2,17 @@
 // computes most of this (docs/redesign.md section 11.2); these stand in for
 // it on fixtures and stay pure so they can be tested.
 
-import { ATTENTION_RANK, AGENT_NAME, ATTENTION_WORD, SUPERAGENT_NAME } from "./words";
+import { NAMES } from "./names";
+import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
 import type { HubSnapshot, SessionView, TaskView } from "./types";
 
 export function byAttention(a: SessionView, b: SessionView): number {
   return ATTENTION_RANK[a.attention] - ATTENTION_RANK[b.attention] || b.updatedAt - a.updatedAt;
 }
 
-/** On the home lists: not ended, not archived, not a worker its Leader looks after, not the SuperAgent. */
+/** On the lists: not ended, not archived, not a worker its Leader looks after, not the Fire Keeper. */
 export function isListed(s: SessionView): boolean {
   return !s.ended && s.attention !== "archived" && s.role !== "worker" && s.role !== "super";
-}
-
-export interface NowGroups {
-  waiting: SessionView[];
-  fresh: SessionView[];
-  working: SessionView[];
-  keepers: SessionView[];
-  quiet: SessionView[];
-}
-
-/** 「现在」: what needs you, what moved, what runs (docs/layout.md 11.2). */
-export function nowGroups(snapshot: HubSnapshot): NowGroups {
-  const listed = snapshot.sessions.filter(isListed).sort(byAttention);
-  return {
-    waiting: listed.filter((s) => s.attention === "waiting"),
-    fresh: listed.filter((s) => s.attention === "new"),
-    working: listed.filter((s) => s.attention === "working"),
-    keepers: listed.filter((s) => s.role === "keeper"),
-    quiet: listed.filter((s) => s.attention === "quiet"),
-  };
-}
-
-/**
- * 「2 个 Keeper · 3 个 Leader 在跑 · 4 件等你」 (ui-guidelines 11.8).
- * `waiting`: the number the page's 等你 list shows, when it holds rows
- * for a moment (an answered card, a list held still), so the two agree.
- */
-export function nowSummary(snapshot: HubSnapshot, shown: { waiting?: number } = {}): string {
-  const listed = snapshot.sessions.filter(isListed);
-  const keepers = listed.filter((s) => s.role === "keeper").length;
-  const leaders = listed.filter((s) => s.role === "leader").length;
-  const waiting = shown.waiting ?? listed.filter((s) => s.attention === "waiting").length;
-  const working = listed.filter((s) => s.attention === "working").length;
-  const parts: string[] = [];
-  if (keepers || leaders) {
-    if (keepers) parts.push(`${keepers} 个 Keeper`);
-    if (leaders) parts.push(`${leaders} 个 Leader 在跑`);
-  } else if (working) {
-    parts.push(`${working} 个工作中`);
-  }
-  if (waiting) parts.push(`${waiting} 件等你`);
-  return parts.join(" · ");
 }
 
 export function sessionById(snapshot: HubSnapshot, id: string | undefined): SessionView | undefined {
@@ -68,56 +27,16 @@ export function projectKeepers(snapshot: HubSnapshot, project: string): SessionV
   return snapshot.sessions.filter((s) => s.project === project && s.role === "keeper" && !s.ended);
 }
 
-export function projectTasks(snapshot: HubSnapshot, project: string): TaskView[] {
-  return snapshot.tasks
-    .filter((t) => t.projectId === project)
-    .sort((a, b) => Number(a.state === "done") - Number(b.state === "done") || b.updatedAt - a.updatedAt);
-}
-
-/** 独行: sessions with no team role. */
-export function projectSolo(snapshot: HubSnapshot, project: string): SessionView[] {
-  return snapshot.sessions.filter((s) => s.project === project && s.role === "solo").sort(byAttention);
-}
-
 export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[] {
   return snapshot.sessions.filter((s) => s.parentId === leaderId && s.role === "worker").sort(byAttention);
 }
 
-/** Counts per state for a project row (Workers left to their Leader, layout 11.7). */
-export function projectCounts(snapshot: HubSnapshot, project: string) {
-  const listed = snapshot.sessions.filter((s) => s.project === project && isListed(s));
-  return {
-    waiting: listed.filter((s) => s.attention === "waiting").length,
-    working: listed.filter((s) => s.attention === "working").length,
-    fresh: listed.filter((s) => s.attention === "new").length,
-    total: snapshot.sessions.filter((s) => s.project === project && !s.ended).length,
-  };
-}
-
-/**
- * The second line of a session row (ui-guidelines 7.1): project · agent ·
- * computer · what it does; 「等你」 first when waiting. Leave out what the
- * group title already says (0.4).
- */
-export function sessionSubtitle(s: SessionView, omit: { project?: boolean } = {}, doing?: string): string {
-  const parts: string[] = [];
-  if (s.attention === "waiting") parts.push(s.brief?.ask ? `等你：${s.brief.ask}` : ATTENTION_WORD.waiting);
-  if (!omit.project) parts.push(s.project);
-  parts.push(AGENT_NAME[s.agent], s.machine);
-  // Working: what it does right now, as the session page's last line says it (ui-guidelines 9.7).
-  const now = s.attention === "working" ? (doing ?? s.brief?.now) : s.attention !== "waiting" ? s.brief?.now : undefined;
-  if (now) parts.push(now);
-  return parts.join(" · ");
-}
-
 /** A session's name on lists: the brief's goal, else its title (docs/layout.md 11.1). */
 export function sessionName(s: SessionView): string {
-  if (s.role === "super") return SUPERAGENT_NAME;
-  if (s.role === "keeper") return `${s.project} Keeper`;
+  if (s.role === "super") return NAMES.superAgent;
+  if (s.role === "keeper") return NAMES.keeper(s.project);
   return s.brief?.goal || s.title;
 }
-
-// --- The Keeper-first home (layout D, docs/layout.md 11.2) -------------
 
 export interface LeaderGroup {
   project: string;
@@ -142,7 +61,7 @@ const since = (a: SessionView, b: SessionView) => (a.escalation?.at ?? a.updated
 /**
  * The home page from top to bottom. Workers never appear: what they need
  * from the user comes up through their Leader. A waiting Leader is listed
- * once, under 等你, not again in its project's group (ui-guidelines 0.4).
+ * once, among those that ask, not again in its project's group (ui-guidelines 0.4).
  */
 export function keeperHome(snapshot: HubSnapshot): KeeperHome {
   const sessions = snapshot.sessions.filter(live);
@@ -178,15 +97,6 @@ export function leadersOf(snapshot: HubSnapshot, keeperId: string): SessionView[
   return snapshot.sessions.filter((s) => s.parentId === keeperId && s.role === "leader" && live(s)).sort(byAttention);
 }
 
-/**
- * 「acme-api Keeper」, with where it runs when the project has more than
- * one (「· my-mac」, docs/layout.md 11.2).
- */
-export function keeperName(snapshot: HubSnapshot, keeper: SessionView): string {
-  const where = keeperWhere(snapshot, keeper);
-  return where ? `${keeper.project} Keeper · ${where}` : `${keeper.project} Keeper`;
-}
-
 /** Where a Keeper runs, when its project has more than one: the words that tell them apart (ui-guidelines 7.7). */
 export function keeperWhere(snapshot: HubSnapshot, keeper: SessionView): string | undefined {
   const same = snapshot.sessions.filter((s) => s.role === "keeper" && s.project === keeper.project && live(s));
@@ -195,7 +105,7 @@ export function keeperWhere(snapshot: HubSnapshot, keeper: SessionView): string 
 
 /**
  * A Keeper's state in one sentence, the most pressing first (docs/layout.md
- * 11.2): 等你 (with how many Leaders work), then Leaders at work, then
+ * 11.2): 要你回答 (with how many Leaders work), then Leaders at work, then
  * itself at work, else 空闲. Will come from the hub (redesign 11.2).
  */
 export function keeperState(snapshot: HubSnapshot, keeper: SessionView): { tone: "waiting" | "working" | "idle"; text: string } {

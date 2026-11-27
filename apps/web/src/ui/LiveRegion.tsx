@@ -4,7 +4,7 @@ const Announce = createContext<(text: string) => void>(() => {});
 
 /**
  * One hidden region for the whole app that screen readers read out
- * (ui-guidelines 10.5): a new 「等你」, an answer that went through. Say a
+ * (ui-guidelines 10.5): a new 「要你回答」, an answer that went through. Say a
  * thing once (5.9); the callers decide what is new. Two regions take turns
  * so the same words said twice are read twice.
  */

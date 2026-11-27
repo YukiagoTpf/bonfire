@@ -2,17 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { applyTheme, type ThemeChoice } from "@/app/theme";
 import { Disclosure } from "@/ui/Disclosure";
-import type { LayoutVariant } from "@/screens/main/MainScreen";
 import { Tabs } from "@/ui/Tabs";
 
 import { GALLERY } from "./registry";
 
-export type Variant = LayoutVariant;
-
 export interface GalleryQuery {
   theme: ThemeChoice;
   width: "360" | "768" | "1280" | "fill";
-  variant: Variant;
   text: "100" | "200";
 }
 
@@ -25,19 +21,18 @@ export function readQuery(search: string): GalleryQuery {
   return {
     theme: pick("theme", ["light", "dark", "system"], "light"),
     width: pick("width", ["360", "768", "1280", "fill"], "1280"),
-    variant: pick("variant", ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"], "D"),
     text: pick("text", ["100", "200"], "100"),
   };
 }
 
 function frameUrl(screen: string, state: string, query: GalleryQuery): string {
-  const q = new URLSearchParams({ theme: query.theme, variant: query.variant, text: query.text });
+  const q = new URLSearchParams({ theme: query.theme, text: query.text });
   return `/dev/frame/${screen}/${state}?${q}`;
 }
 
 /**
  * /dev/gallery: every screen in every state, each at a fixed address, in
- * a frame of the chosen width, theme and layout variant (docs/web-ui.md section 5).
+ * a frame of the chosen width and theme (docs/web-ui.md section 5).
  */
 export function Gallery({ screen, state, navigate }: { screen: string; state: string; navigate: (path: string) => void }) {
   const [query, setQuery] = useState(() => readQuery(window.location.search));
@@ -121,11 +116,6 @@ export function Gallery({ screen, state, navigate }: { screen: string; state: st
             ]}
           />
         </div>
-        {screenInfo?.variants ? (
-          <div className="shrink-0">
-            <Tabs label="布局候选" value={query.variant} onChange={(variant) => update({ variant })} items={screenInfo.variants} />
-          </div>
-        ) : null}
         <div className="shrink-0">
           <Tabs
             label="字号"

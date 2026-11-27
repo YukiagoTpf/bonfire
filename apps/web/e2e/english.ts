@@ -28,14 +28,15 @@ export const ALLOWED_WORDS = new Set(
     "pdf",
     // Bonfire's names and the team (11.8).
     "firelink",
-    "superagent",
     "keeper",
     "leader",
     "worker",
     "code",
-    // Layout H's names: the Fire Keeper, 「acme-api Smith」 (discussion 20).
+    // The UI's names (11.8, docs/layout.md section 12): the Fire Keeper,
+    // 「acme-api Smith」, the Agents page and its 「Agents 规则」.
     "fire",
     "smith",
+    "agents",
     // The agents' own words (11.2).
     "token",
     "low",
@@ -63,7 +64,7 @@ export const ALLOWED_WORDS = new Set(
     "enter",
     "alt",
     "shift",
-    // The SuperAgent's shortcut: ⌘J, Ctrl+J (SwipeDeck).
+    // The Fire Keeper's shortcut: ⌘J, Ctrl+J (ShellPager).
     "ctrl",
     "j",
     // What agents and users wrote in the gallery's own samples

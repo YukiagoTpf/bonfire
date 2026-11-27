@@ -36,7 +36,7 @@ function Frame({ screen, state }: { screen: string; state: string }) {
   }, [query.text]);
   const entry = GALLERY[screen]?.states[state];
   if (!entry) return <p className="p-4 text-sm">没有这个状态：{screen}/{state}</p>;
-  return <>{entry.render({ variant: query.variant, open, wide: window.innerWidth >= 768 })}</>;
+  return <>{entry.render({ open, wide: window.innerWidth >= 768 })}</>;
 }
 
 function DevRoutes() {

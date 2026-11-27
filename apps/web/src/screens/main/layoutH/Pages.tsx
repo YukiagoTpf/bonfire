@@ -4,6 +4,7 @@ import { useHub } from "@/model/hub";
 import { isListed, projectKeepers } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ATTENTION_WORD } from "@/model/words";
+import { NAMES } from "@/model/names";
 import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
 import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, TerminalIcon, type Icon } from "@/ui/icons";
@@ -14,7 +15,6 @@ import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
 import type { OpenSession } from "../parts";
-import { H_NAMES } from "./names";
 import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
 import { Glyph, type Route } from "./Sidebar";
 
@@ -71,7 +71,7 @@ function ProjectPage({ project, asks, onOpen, onBack, short }: { project: string
   return (
     <SubPage title={project} onBack={onBack} short={short}>
       <div className="flex flex-col gap-3">
-        {keepers.length ? <Group sessions={keepers} {...shared} /> : <p className="px-1 text-sm text-secondary">{`还没有 ${H_NAMES.keeper(project)}。派活给它时会开一个。`}</p>}
+        {keepers.length ? <Group sessions={keepers} {...shared} /> : <p className="px-1 text-sm text-secondary">{`还没有 ${NAMES.keeper(project)}。派活给它时会开一个。`}</p>}
         <Group title="Leader" sessions={leaders} {...shared} />
         <Group title="独行" sessions={solo} {...shared} />
       </div>

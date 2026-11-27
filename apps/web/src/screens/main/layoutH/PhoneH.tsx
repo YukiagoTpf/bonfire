@@ -1,15 +1,16 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
 import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 
 import { SessionView } from "../../session/SessionView";
-import { useShort } from "../layoutE/useForm";
-import { Layer } from "../layoutF/Phone";
+import type { Place } from "../parts";
+import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage } from "./FireKeeperPage";
 import { PhoneHome } from "./Home";
+import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
 import { NavSidebar, type Route } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
@@ -25,19 +26,21 @@ import { useScrollEdge } from "./useScrollEdge";
  * was underneath (scroll, drafts); the system's own edge swipe takes it
  * back. Short windows (680 px high or less) get 48 px headers.
  */
-export function PhoneH({ initialSession }: { initialSession?: string }) {
+export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const short = useShort();
   const pager = useRef<ShellPagerHandle>(null);
-  // The Fire Keeper lives on its page, not in the stack.
-  const startsOnSuper = sessionById(hub, initialSession)?.role === "super";
-  const [page, setPage] = useState(FIRE_KEEPER_PAGE);
+  // On the phone a session covers the strip, so one given opens only on the Agents side; the Fire Keeper lives on its page, not in the stack.
+  const startPage = initial?.page === "agents" ? HOME_PAGE : FIRE_KEEPER_PAGE;
+  const given = initial?.page === "agents" && sessionById(hub, initial.session)?.role !== "super" ? initial.session : undefined;
+  const [page, setPage] = useState(startPage);
   const [route, setRoute] = useState<Route | null>(null);
-  const [sessionId, setSessionId] = useState(startsOnSuper ? undefined : initialSession);
+  const [sessionId, setSessionId] = useState(given);
   const [dispatching, setDispatching] = useState(false);
   const [newChat, setNewChat] = useState(false);
   // The page under the sidebar: where the bar stays while the sidebar is in.
-  const [lastPage, setLastPage] = useState(FIRE_KEEPER_PAGE);
+  const [lastPage, setLastPage] = useState(startPage);
+  useEffect(() => onPlace?.({ page: lastPage === HOME_PAGE || sessionId ? "agents" : "fire-keeper", session: sessionId }), [lastPage, sessionId, onPlace]);
   const turn = (next: number) => {
     setPage(next);
     if (next >= 0) setLastPage(next);

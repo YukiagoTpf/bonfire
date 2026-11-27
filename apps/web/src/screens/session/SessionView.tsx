@@ -28,8 +28,8 @@ import { Menu, MenuChoices, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { Sheet } from "@/ui/Sheet";
-import { useDeckPaneVisible } from "@/ui/SwipeDeck";
 import { Tabs } from "@/ui/Tabs";
+import { usePaneVisible } from "@/ui/ShellPager";
 
 import { composerIsCompact } from "./compactControls";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
@@ -105,8 +105,8 @@ export function SessionView({
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
 
-  // Seen once open (新进展 → quiet); not while it sits on a SwipeDeck's hidden page.
-  const visible = useDeckPaneVisible();
+  // Seen once open (新进展 → quiet); not while it sits on the strip's hidden page.
+  const visible = usePaneVisible();
   useEffect(() => {
     if (visible && session?.attention === "new") transport.markSeen(sessionId);
   }, [visible, session?.attention, sessionId, transport]);
@@ -352,7 +352,7 @@ function SessionComposer({
   onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
   /** The pills as one line that opens them in a sheet. */
   compact: boolean;
-  /** 「有一个提问等你回答 ›」 when that card is out of view. */
+  /** 「有一个提问要你回答 ›」 when that card is out of view. */
   pointer?: ReactNode;
 }) {
   const transport = useTransport();

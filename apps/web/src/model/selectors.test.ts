@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { baseSnapshot } from "@/dev/fixtures/base";
 
 import { middleTruncate } from "./format";
-import { isListed, keeperHome, keeperName, keeperState, lastWords, leadersOf, nowSummary } from "./selectors";
+import { isListed, keeperHome, keeperState, lastWords, leadersOf } from "./selectors";
 
 // The Keeper-first home (docs/layout.md 11.2): Workers never show, a waiting
 // Leader is listed once, the SuperAgent is its own card.
@@ -16,7 +16,7 @@ describe("keeperHome", () => {
     expect(everyone.some((s) => s.role === "worker")).toBe(false);
   });
 
-  it("lists a waiting Leader under 等你 only", () => {
+  it("lists a waiting Leader among those that ask only", () => {
     const ids = everyone.map((s) => s.id).filter((id) => id !== "codex:k-shop");
     expect(new Set(ids).size).toBe(ids.length);
     expect(home.waiting.map((s) => s.id)).toContain("claude:l-index");
@@ -49,22 +49,16 @@ describe("keeperHome", () => {
   });
 });
 
-describe("Keeper helpers", () => {
+describe("Smith helpers", () => {
   const snapshot = baseSnapshot();
   it("lists a Keeper's live Leaders, waiting first", () => {
     const leaders = leadersOf(snapshot, "claude:k-acme");
     expect(leaders.map((l) => l.role)).toEqual(leaders.map(() => "leader"));
     expect(leaders[0]?.attention).toBe("waiting");
   });
-  it("adds the computer only when a project has two Keepers", () => {
-    const keeper = snapshot.sessions.find((s) => s.id === "claude:k-acme")!;
-    expect(keeperName(snapshot, keeper)).toBe("acme-api Keeper");
-    snapshot.sessions.push({ ...keeper, id: "claude:k-acme-2", machine: "dev-box" });
-    expect(keeperName(snapshot, keeper)).toBe("acme-api Keeper · my-mac");
-  });
   it("says a Keeper's state, the most pressing first (layout 11.2)", () => {
     const get = (id: string) => snapshot.sessions.find((s) => s.id === id)!;
-    expect(keeperState(snapshot, get("codex:k-shop"))).toEqual({ tone: "waiting", text: "等你 · 1 个 Leader 在干" });
+    expect(keeperState(snapshot, get("codex:k-shop"))).toEqual({ tone: "waiting", text: "要你回答 · 1 个 Leader 在干" });
     expect(keeperState(snapshot, get("claude:k-acme"))).toEqual({ tone: "working", text: "1 个 Leader 在干" });
     expect(keeperState(snapshot, { ...get("claude:k-notes"), attention: "working" })).toEqual({ tone: "working", text: "工作中" });
     expect(keeperState(snapshot, get("claude:k-notes"))).toEqual({ tone: "idle", text: "空闲" });
@@ -72,10 +66,6 @@ describe("Keeper helpers", () => {
   it("cuts a path in the middle so its end stays", () => {
     expect(middleTruncate("src/server/auth/session/refresh.ts", 24)).toBe("src/…/session/refresh.ts");
     expect(middleTruncate("short.ts", 24)).toBe("short.ts");
-  });
-  it("counts 等你 as the page's list shows it, so the title and the group agree", () => {
-    expect(nowSummary(snapshot)).toMatch(/· 6 件等你$/u);
-    expect(nowSummary(snapshot, { waiting: 7 })).toMatch(/· 7 件等你$/u);
   });
   it("reads a session's latest words without Markdown", () => {
     expect(lastWords(snapshot, "claude:super")).toBe("记下了，周五 10:00 提醒你。");

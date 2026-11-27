@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canScrollFurther, dragOffset, lockAxis, settle, velocityOf } from "./swipe";
+import { canScrollFurther, lockAxis, velocityOf } from "./swipe";
 
 describe("lockAxis", () => {
   it("waits inside the 12 px dead zone", () => {
@@ -18,43 +18,6 @@ describe("lockAxis", () => {
   it("leaves a vertical drag to the scroll", () => {
     expect(lockAxis(3, 20)).toBe("vertical");
     expect(lockAxis(-10, -10)).toBe("vertical");
-  });
-});
-
-describe("dragOffset", () => {
-  const width = 400;
-  it("follows the finger between the pages", () => {
-    expect(dragOffset(-150, false, width)).toBe(-150);
-    expect(dragOffset(150, true, width)).toBe(-250);
-  });
-  it("moves a third as far past the ends", () => {
-    expect(dragOffset(90, false, width)).toBe(30);
-    expect(dragOffset(-90, true, width)).toBe(-430);
-    expect(dragOffset(-460, false, width)).toBe(-420);
-  });
-});
-
-describe("settle", () => {
-  const width = 400;
-  it("springs back under half the width when slow", () => {
-    expect(settle({ open: false, dx: -199, velocity: -100, width })).toBe(false);
-    expect(settle({ open: true, dx: 199, velocity: 100, width })).toBe(true);
-  });
-  it("commits past half the width", () => {
-    expect(settle({ open: false, dx: -200, velocity: 0, width })).toBe(true);
-    expect(settle({ open: true, dx: 200, velocity: 0, width })).toBe(false);
-  });
-  it("commits on a fling of 300 px/s however short", () => {
-    expect(settle({ open: false, dx: -30, velocity: -300, width })).toBe(true);
-    expect(settle({ open: true, dx: 30, velocity: 320, width })).toBe(false);
-  });
-  it("a fling back undoes a long drag", () => {
-    expect(settle({ open: false, dx: -300, velocity: 400, width })).toBe(false);
-    expect(settle({ open: true, dx: 300, velocity: -400, width })).toBe(true);
-  });
-  it("a swipe the wrong way at an end stays put", () => {
-    expect(settle({ open: false, dx: 250, velocity: 50, width })).toBe(false);
-    expect(settle({ open: true, dx: -250, velocity: -50, width })).toBe(true);
   });
 });
 

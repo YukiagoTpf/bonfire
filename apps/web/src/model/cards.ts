@@ -8,10 +8,11 @@ import type { StateTone } from "@/ui/StatusDot";
 import { failedLine, resolutionLine } from "./answered";
 import { choicesOf } from "./choices";
 import { middleTruncate, rowTime } from "./format";
+import { NAMES } from "./names";
 import { keeperState, keeperWhere, lastWords, leadersOf, sessionById, sessionName } from "./selectors";
 import type { Resolution, Transport } from "./transport";
 import type { AgentKind, HubSnapshot, InteractionView, SessionView } from "./types";
-import { ATTENTION_TONE, ATTENTION_WORD, SUPERAGENT_NAME } from "./words";
+import { ATTENTION_TONE, ATTENTION_WORD } from "./words";
 
 /** A time on a card: never cut (ui-guidelines 7.8); one that runs goes by the minute. */
 export type CardTime = { text: string } | { since: number; now: number; style: "for" | "ago" };
@@ -31,15 +32,6 @@ export interface CardState {
 export interface FileData {
   name: string;
   kind: "image" | "file";
-}
-
-export interface SuperAgentCardData {
-  name: string;
-  /** Its latest words. */
-  words: string;
-  time: string;
-  /** While it answers: what the user just said, shown as 「你：…」. */
-  yours?: string;
 }
 
 export interface FaceData {
@@ -106,17 +98,6 @@ export interface WaitingCardData {
   answer: AnswerData;
 }
 
-export function superAgentCard(snapshot: HubSnapshot, agent: SessionView): SuperAgentCardData {
-  const last = snapshot.details[agent.id]?.turns.at(-1);
-  const answering = agent.attention === "working" && last?.cause === "you" && last.state === "running";
-  return {
-    name: SUPERAGENT_NAME,
-    words: lastWords(snapshot, agent.id) || agent.brief?.now || "",
-    time: rowTime(agent.updatedAt, snapshot.now),
-    yours: answering ? last.prompt : undefined,
-  };
-}
-
 const filesOf = (session: SessionView): FileData[] => session.escalation?.files ?? [];
 
 export function keeperRow(snapshot: HubSnapshot, keeper: SessionView): KeeperRowData {
@@ -124,7 +105,7 @@ export function keeperRow(snapshot: HubSnapshot, keeper: SessionView): KeeperRow
   const from = keeper.attention === "waiting" ? sessionById(snapshot, keeper.escalation?.fromId) : undefined;
   return {
     project: keeper.project,
-    name: `${keeper.project} Keeper`,
+    name: NAMES.keeper(keeper.project),
     where: keeperWhere(snapshot, keeper),
     state: { ...keeperState(snapshot, keeper), detail: from ? `来自 Leader ${sessionName(from)}` : undefined },
     words: keeper.attention === "waiting" && keeper.escalation ? keeper.escalation.text : keeper.brief?.now || lastWords(snapshot, keeper.id),
@@ -194,7 +175,7 @@ export function answerData(snapshot: HubSnapshot, session: SessionView): AnswerD
 }
 
 /**
- * A session waiting on the user. `home`: under 等你, whose title already
+ * A session waiting on the user. `home`: in a list of those that ask, whose title already
  * says the state, so the third line says where it is (ui-guidelines 0.4).
  * `beside`: anywhere else (a Keeper's conversation, its Leaders' column),
  * with the state's dot and words. A Worker is never named.
@@ -211,7 +192,7 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
     emoji: session.emoji,
     subject: permission?.summary,
     card: card?.state === "pending" ? card.kind : undefined,
-    title: isKeeper ? `${session.project} Keeper${where ? ` · ${where}` : ""}` : sessionName(session),
+    title: isKeeper ? `${NAMES.keeper(session.project)}${where ? ` · ${where}` : ""}` : sessionName(session),
     // A permission says what it would run, in monospace (Android 11.7); a path keeps its end.
     ask: permission ? (permission.tool === "edit" ? "要改" : "要运行") : `${session.role === "leader" ? "Leader 求助：" : ""}${session.escalation?.text ?? session.brief?.ask ?? ""}`,
     code: permission ? (permission.tool === "edit" ? middleTruncate(permission.summary, 40) : permission.summary) : undefined,

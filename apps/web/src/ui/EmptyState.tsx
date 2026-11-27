@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 /**
  * A page with nothing to show says how things are and what to do next
- * (ui-guidelines 5.1): 「都在自己跑，没有等你的」 and a button. Never
+ * (ui-guidelines 5.1): 「都在自己跑，没有要你回答的」 and a button. Never
  * 「暂无数据」.
  */
 export function EmptyState({ title, detail, action }: { title: string; detail?: string; action?: ReactNode }) {

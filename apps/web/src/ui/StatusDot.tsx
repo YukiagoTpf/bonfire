@@ -33,7 +33,7 @@ export function StatusDot({ tone }: { tone: StateTone }) {
   return <span aria-hidden className={dot({ tone })} />;
 }
 
-/** Dot and word: 「● 等你」. */
+/** Dot and word: 「● 要你回答」. */
 export function StateLabel({ tone, children }: { tone: StateTone; children: ReactNode }) {
   return (
     <span className={text({ tone })}>

@@ -8,7 +8,7 @@ import { IconButton } from "./IconButton";
  * A panel over the page: from the bottom on narrow windows, from the right
  * on wide ones (ui-guidelines 8.7: by width, not by device). One at a
  * time (8.3). `side="start"`: from the left at every width, for a
- * navigation drawer (layout F's 项目 / 电脑 / 管理).
+ * navigation drawer (项目 / 电脑 / 管理).
  */
 export function Sheet({
   open,

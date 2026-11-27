@@ -6,6 +6,7 @@ import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderS
 import { keeperState, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { AGENT_NAME, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
+import { NAMES } from "@/model/names";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { AskKeeperIcon, CloseIcon } from "@/ui/icons";
@@ -19,7 +20,7 @@ import { StateLabel, StatusDot } from "@/ui/StatusDot";
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
 import type { OpenSession } from "../parts";
 import { AskPanel } from "./AskPanel";
-import { H_NAMES, nameOf, smithName } from "./names";
+import { nameOf, smithName } from "./names";
 import { ANSWERED_MS, askLine, askSpoken, type Ask } from "./useAsks";
 
 /** What the rows of one list share: who has something to answer, which one is open. */
@@ -72,7 +73,7 @@ export function SmithRow({
   const hub = useHub();
   const data = keeperRow(hub, keeper);
   const ask = asks.askOf(keeper);
-  const name = H_NAMES.keeper(keeper.project);
+  const name = NAMES.keeper(keeper.project);
   const state = keeperState(hub, keeper);
   const open = asks.expanded === keeper.id && ask;
   const [sent, setSent] = useState<string | null>(null);
@@ -153,7 +154,7 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
   const transport = useTransport();
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const name = H_NAMES.keeper(keeper.project);
+  const name = NAMES.keeper(keeper.project);
   const live = sessionById(hub, keeper.id) ?? keeper;
   const where = `${live.machine} · ${live.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}`;
   return (

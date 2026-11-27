@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { baseSnapshot } from "@/dev/fixtures/base";
 
-import { answer, answerData, answeredWords, failedWords, keeperRow, leaderCard, superAgentCard, waitingCard } from "./cards";
+import { answer, answerData, answeredWords, failedWords, keeperRow, leaderCard, waitingCard } from "./cards";
 import type { Transport } from "./transport";
 import type { SessionView } from "./types";
 
@@ -44,7 +44,7 @@ describe("card data", () => {
   });
 
   it("beside the home page the state shows with its dot", () => {
-    expect(waitingCard(snapshot, get("grok:l-ci"), "beside").meta).toMatchObject({ tone: "waiting", text: "等你", time: { style: "ago" } });
+    expect(waitingCard(snapshot, get("grok:l-ci"), "beside").meta).toMatchObject({ tone: "waiting", text: "要你回答", time: { style: "ago" } });
     expect(waitingCard(snapshot, get("grok:l-ci"), "home").ask.startsWith("Leader 求助：")).toBe(true);
     expect(waitingCard(snapshot, get("grok:l-ci"), "home").files.map((f) => f.name)).toEqual(["ci-timing.png", "ci.yml"]);
   });
@@ -63,15 +63,11 @@ describe("card data", () => {
 
   it("a Keeper that waits shows its question and which Leader it came from (layout 11.2)", () => {
     const data = keeperRow(snapshot, get("codex:k-shop"));
-    expect(data.state).toMatchObject({ tone: "waiting", text: "等你 · 1 个 Leader 在干", detail: "来自 Leader 理清优惠券叠加规则" });
+    expect(data.state).toMatchObject({ tone: "waiting", text: "要你回答 · 1 个 Leader 在干", detail: "来自 Leader 理清优惠券叠加规则" });
     expect(data.words).toBe("满减和折扣券能不能叠加？代码里都能，产品文档没写。");
-    expect(data.name).toBe("web-shop Keeper");
+    expect(data.name).toBe("web-shop Smith");
   });
 
-  it("the SuperAgent's card shows its latest words", () => {
-    expect(superAgentCard(snapshot, get("claude:super")).words).toBe("记下了，周五 10:00 提醒你。");
-    expect(superAgentCard(snapshot, get("claude:super")).yours).toBeUndefined();
-  });
 });
 
 describe("answer feedback", () => {

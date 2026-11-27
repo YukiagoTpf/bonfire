@@ -1,5 +1,5 @@
-// The decisions behind SwipeDeck's gesture, as pure functions so they can
-// be tested without a DOM. The rules are the SuperAgent swipe's: a drag
+// The decisions behind the strip's gesture (ShellPager), as pure functions, so they can
+// be tested without a DOM. A drag
 // locks to one axis past a dead zone, follows the finger with a rubber
 // band past the ends, and on release commits on a fling or past half the
 // width, else springs back. Content that scrolls sideways scrolls first.
@@ -24,30 +24,6 @@ export function lockAxis(dx: number, dy: number, deadZone = DEAD_ZONE_PX, maxAng
   if (Math.hypot(dx, dy) < deadZone) return "pending";
   const angle = (Math.atan2(Math.abs(dy), Math.abs(dx)) * 180) / Math.PI;
   return angle < maxAngleDeg ? "horizontal" : "vertical";
-}
-
-/**
- * Where the moving track sits, in px from the main page's resting place
- * (0: main shown; -width: the aside shown), for a finger `dx` px from
- * where it went down. Past either end it moves a third as far.
- */
-export function dragOffset(dx: number, open: boolean, width: number, rubber = RUBBER_BAND): number {
-  const raw = (open ? -width : 0) + dx;
-  if (raw > 0) return raw * rubber;
-  if (raw < -width) return -width + (raw + width) * rubber;
-  return raw;
-}
-
-/**
- * On release: open the aside or not. A fling (|velocity| ≥ 300 px/s)
- * decides by its direction; otherwise past half the width commits; else
- * it goes back where it was. `dx` and `velocity` are negative leftwards.
- */
-export function settle({ open, dx, velocity, width, fling = FLING_PX_PER_S }: { open: boolean; dx: number; velocity: number; width: number; fling?: number }): boolean {
-  if (Math.abs(velocity) >= fling) return velocity < 0;
-  if (!open && -dx >= width / 2) return true;
-  if (open && dx >= width / 2) return false;
-  return open;
 }
 
 export interface Sample {

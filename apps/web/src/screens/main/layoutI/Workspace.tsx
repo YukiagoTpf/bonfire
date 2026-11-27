@@ -2,12 +2,13 @@ import { useState, type DragEvent, type ReactNode } from "react";
 
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
+import { NAMES } from "@/model/names";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { AddIcon, CloseIcon, InspectorIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 
-import { H_NAMES, nameOf } from "../layoutH/names";
+import { nameOf } from "../layoutH/names";
 import { askSpoken } from "../layoutH/useAsks";
 import { CTRL, MOD } from "./keys";
 import { canSplit, closePane, closeTab, focusedTab, MAX_COLUMNS, paneCount, showTab, SMITH_TAB, splitWith, tabsOf, type PaneAt, type RepoLayout } from "./layout";
@@ -58,7 +59,7 @@ export function Workspace({
     return s ? sessionState(hub, s) : "idle";
   };
   const tabName = (key: string) => {
-    if (key === SMITH_TAB) return H_NAMES.keeperWord;
+    if (key === SMITH_TAB) return NAMES.keeperWord;
     const s = sessionById(hub, key);
     return s ? nameOf(s) : "不在了";
   };
@@ -152,7 +153,7 @@ export function Workspace({
                 type="button"
                 role="tab"
                 aria-selected={current}
-                aria-label={`${key === SMITH_TAB ? H_NAMES.keeper(repo.project) : name}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${shown && !current ? "，在另一格" : ""}`}
+                aria-label={`${key === SMITH_TAB ? NAMES.keeper(repo.project) : name}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${shown && !current ? "，在另一格" : ""}`}
                 onClick={() => onLayout((l) => showTab(l, key))}
                 className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 pr-2 pl-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
               >
@@ -176,7 +177,7 @@ export function Workspace({
           <IconButton
             icon={AddIcon}
             size="sm"
-            label={`派活：跟 ${H_NAMES.keeper(repo.project)} 说要做什么`}
+            label={`派活：跟 ${NAMES.keeper(repo.project)} 说要做什么`}
             onClick={() => {
               onLayout((l) => showTab(l, SMITH_TAB));
               requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-smith-pane] textarea")?.focus());
@@ -201,7 +202,7 @@ export function Workspace({
                   onFocus={() => {
                     if (!isFocused) onLayout((l) => ({ ...l, focus: at, workerFocused: false }));
                   }}
-                  title={panes > 1 ? <PaneTitle title={key === SMITH_TAB ? H_NAMES.keeper(repo.project) : tabName(key)} state={tabState(key)} onClose={() => onLayout((l) => closePane(l, at))} /> : null}
+                  title={panes > 1 ? <PaneTitle title={key === SMITH_TAB ? NAMES.keeper(repo.project) : tabName(key)} state={tabState(key)} onClose={() => onLayout((l) => closePane(l, at))} /> : null}
                   dropZone={dragging ? zone({ kind: "pane", at }, "inset-8", "放在这一格") : null}
                 >
                   {key === SMITH_TAB ? (

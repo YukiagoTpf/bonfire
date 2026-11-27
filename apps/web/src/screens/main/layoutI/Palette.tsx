@@ -1,10 +1,11 @@
 import { useState } from "react";
 
 import { useHub } from "@/model/hub";
+import { NAMES } from "@/model/names";
 import { LineInput } from "@/ui/LineInput";
 import { Sheet } from "@/ui/Sheet";
 
-import { H_NAMES, nameOf } from "../layoutH/names";
+import { nameOf } from "../layoutH/names";
 import { sessionState, type Repo } from "./model";
 import { StateMark, STATE_WORDS } from "./StateMark";
 
@@ -43,7 +44,7 @@ export function Palette({
     setQuery("");
   };
   const entries: Entry[] = [
-    { key: "fire-keeper", label: H_NAMES.superAgent, where: "", go: onFireKeeper },
+    { key: "fire-keeper", label: NAMES.superAgent, where: "", go: onFireKeeper },
     ...repos.map((r) => ({ key: `repo:${r.key}`, label: r.project, where: r.machine, go: () => onRepo(r.key) })),
     ...repos.flatMap((r) =>
       [...r.leaders.filter((l) => !l.ended), ...r.solo.filter((s) => !s.ended)].map((s) => ({ key: s.id, label: nameOf(s), where: r.project, state: sessionState(hub, s), go: () => onSession(s.id) })),

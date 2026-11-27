@@ -15,7 +15,7 @@ export interface Scenario {
     streamInto?: string;
     /** And this one, a while later, with these words (the Fire Keeper's reply in a chat). */
     alsoStream?: { sessionId: string; afterMs: number; text: string };
-    /** A while after it opens, this session starts asking (a new 等你). */
+    /** A while after it opens, this session starts asking (a new red dot). */
     arrive?: { sessionId: string; afterMs: number; text: string; options: string[] };
   };
 }
@@ -263,8 +263,8 @@ export const SCENARIOS = {
     snapshot: fireKeeperAsked,
     fake: { streamInto: "claude:l-login", alsoStream: { sessionId: "claude:super", afterMs: 2000, text: FIRE_KEEPER_STREAM } },
   },
-  waiting: { title: "很多等你", snapshot: waitingEverywhere },
-  calm: { title: "没有等你的", snapshot: nothingWaiting },
+  waiting: { title: "很多要你回答的", snapshot: waitingEverywhere },
+  calm: { title: "没有要你回答的", snapshot: nothingWaiting },
   empty: { title: "没有会话", snapshot: emptyHub },
   disconnected: { title: "没连上 Firelink（显示缓存）", snapshot: disconnected },
   "long-titles": { title: "很长的标题（中英各一）", snapshot: withLongTitles },
@@ -272,7 +272,7 @@ export const SCENARIOS = {
   "actions-fail": { title: "回答、中断都失败", snapshot: baseSnapshot, fake: { failActions: true } },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   arrives: {
-    title: "过 4 秒来一件等你（读屏念一次；按着、滚着时先不进来）",
+    title: "过 4 秒来一件要你回答的（读屏念一次；按着、滚着时先不进来）",
     snapshot: baseSnapshot,
     fake: { arrive: { sessionId: "grok:l-reading", afterMs: 4000, text: "Leader 求助：闲书那组要不要拆成小说和散文？", options: ["拆开", "不拆"] } },
   },

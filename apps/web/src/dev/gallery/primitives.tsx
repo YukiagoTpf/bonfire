@@ -119,7 +119,7 @@ export function AgentPrimitivesShowcase() {
       </Shelf>
       <Shelf title="LineInput：带加文件（onAttach）、不带">
         <div className="flex w-full max-w-md flex-col gap-2">
-          <LineInput placeholder="随手记一句…" sendLabel="记给 SuperAgent" onSend={() => {}} onAttach={() => {}} />
+          <LineInput placeholder="随手记一句…" sendLabel="记给 Fire Keeper" onSend={() => {}} onAttach={() => {}} />
           <LineInput placeholder="为什么拒绝，让它怎么做" sendLabel="拒绝并发出说明" onSend={() => {}} />
         </div>
       </Shelf>
@@ -156,7 +156,7 @@ export function ButtonsShowcase() {
   return (
     <Page>
       <Shelf title="Button：variant × size（一屏最多一个 primary，1.6）">
-        <Button variant="primary">跟 Keeper 说</Button>
+        <Button variant="primary">跟 Fire Keeper 说</Button>
         <Button>允许</Button>
         <Button variant="ghost">打回</Button>
         <Button variant="danger">结束</Button>
@@ -243,7 +243,7 @@ export function RowsShowcase() {
   const [selected, setSelected] = useState("2");
   const rows = [
     { id: "1", agent: "claude", emoji: "🚨", title: "修登录超时", sub: "acme-api · Claude Code · my-mac · 压测通过", time: "25 分钟", tone: "working" },
-    { id: "2", agent: "codex", emoji: "🔍", title: "查 session 查询为什么慢", sub: "等你：允许运行 npm run bench:login？ · acme-api · Codex · my-mac", time: "3 分钟前", tone: "waiting" },
+    { id: "2", agent: "codex", emoji: "🔍", title: "查 session 查询为什么慢", sub: "要你回答：允许运行 npm run bench:login？ · acme-api · Codex · my-mac", time: "3 分钟前", tone: "waiting" },
     { id: "3", agent: "pi", emoji: undefined, title: "整理本周读书笔记", sub: "notes · Pi · my-mac · 找到 3 篇重复的草稿", time: "14:28", tone: "new" },
     {
       id: "4",
@@ -286,14 +286,14 @@ export function RowsShowcase() {
       </ul>
       <Note title="状态：点 + 字（4.3）" />
       <div className="flex flex-wrap gap-4 px-4 py-2 text-sm">
-        <StateLabel tone="waiting">等你</StateLabel>
+        <StateLabel tone="waiting">要你回答</StateLabel>
         <StateLabel tone="working">工作中</StateLabel>
         <StateLabel tone="new">新进展</StateLabel>
         <StateLabel tone="idle">空闲</StateLabel>
         <StateLabel tone="offline">离线</StateLabel>
-        <CountBadge count={3} label="3 件等你" />
+        <CountBadge count={3} label="3 件要你回答" />
       </div>
-      <Note title="卡片（等你的左边红竖条）" />
+      <Note title="卡片（要你回答的左边红竖条）" />
       <div className="grid max-w-xl gap-3 px-4 pb-6">
         <Card accent="waiting">
           <p className="text-sm">Leader 求助：缓存放哪？</p>
@@ -523,7 +523,7 @@ export function LoadingShowcase() {
         <Spinner /> 正在压缩上下文…
       </p>
       <Note title="空：说现在的情况，给下一步（5.1）" />
-      <EmptyState title="都在自己跑，没有等你的" detail="新的进展和要你定的事会出现在这里。" action={<Button variant="primary">跟 Keeper 说</Button>} />
+      <EmptyState title="都在自己跑，没有要你回答的" detail="新的进展和要你定的事会出现在这里。" action={<Button variant="primary">跟 Fire Keeper 说</Button>} />
     </Page>
   );
 }

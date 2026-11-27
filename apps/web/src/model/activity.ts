@@ -2,7 +2,7 @@
 // 「跑 `npm test` · 12 秒」「读 3 个文件」「思考中」「正在写」. The source is
 // the turn's latest step that is still going. Pure; tests in activity.test.ts.
 
-import type { Block, SessionDetail, SessionView, ToolCall, ToolKind, TurnView } from "./types";
+import type { Block, ToolCall, ToolKind, TurnView } from "./types";
 
 export interface Activity {
   /** 「跑」「思考中」「子 agent Explore：…」. */
@@ -71,10 +71,4 @@ export function currentActivity(turn: TurnView): Activity {
 /** The same sentence as plain text, for a list row's subtitle (U1). */
 export function activityText(activity: Activity): string {
   return activity.subject ? `${activity.verb} ${activity.subject}` : activity.verb;
-}
-
-/** A working session's running turn, if it has one. */
-export function runningTurn(session: SessionView, detail: SessionDetail | undefined): TurnView | undefined {
-  if (session.attention !== "working") return undefined;
-  return detail?.turns.findLast((t) => t.state === "running");
 }

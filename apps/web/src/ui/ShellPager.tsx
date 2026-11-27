@@ -16,7 +16,26 @@ import {
 import { cn } from "./cn";
 import { pageProgress, settleStrip, stripOffsets, stripPosition, type Strip } from "./shellSwipe";
 import { EDGE_GUARD_PX, childTakesDrag, lockAxis, velocityOf, type AxisLock, type Sample } from "./swipe";
-import { DeckPane } from "./SwipeDeck";
+
+/** Whether the page this is in shows: false on the strip's hidden pages, true outside any strip. */
+const PaneVisible = createContext(true);
+
+/**
+ * Inside a strip's page: false while the page is hidden. Pages hold back
+ * what only counts when seen (marking a session seen) until it is true.
+ */
+export function usePaneVisible(): boolean {
+  return use(PaneVisible);
+}
+
+function Pane({ visible, children }: { visible: boolean; children: ReactNode }) {
+  return <PaneVisible value={visible}>{children}</PaneVisible>;
+}
+
+const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform);
+
+/** ⌘J on a Mac, Ctrl+J elsewhere: between the Fire Keeper and the Agents side (ui-guidelines 8.11). */
+export const SHELL_SHORTCUT_HINT = MAC ? "⌘J" : "Ctrl+J";
 
 export interface ShellPagerHandle {
   /** -1: the drawer; 0 … the pages. From a button: the focus follows into the drawer and back. */
@@ -59,8 +78,6 @@ export function useShellProgress(listener: Listener) {
   }, [progress]);
 }
 
-const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform);
-
 /** Wheel events further apart than this end a trackpad swipe, in ms. */
 const WHEEL_IDLE_MS = 140;
 
@@ -93,7 +110,7 @@ interface WheelGesture {
  * - `gestures="touch"` (phones, a Fold): a sideways drag on a page moves
  *   the strip with the finger, one step at most; on release a fling or
  *   half a step commits, else it springs back, with a rubber band at the
- *   ends (shellSwipe.ts, the same rules and spring as SwipeDeck). A drag
+ *   ends (shellSwipe.ts). A drag
  *   locks within 30° of the horizontal past 12 px, so lists still scroll;
  *   content that scrolls sideways scrolls first; `data-swipe-ignore`
  *   keeps a drag to its content; touches at the window's left edge are
@@ -104,7 +121,7 @@ interface WheelGesture {
  *
  * Every page stays mounted, so scroll positions and drafts survive; at
  * rest the ones not shown are inert and out of the reading order (10.3),
- * and pages hear it through useDeckPaneVisible. With the drawer in, a
+ * and pages hear it through usePaneVisible. With the drawer in, a
  * press on the pages' edge or Esc puts it away. Movement follows the
  * system's reduced motion through the tokens (9.2).
  */
@@ -419,7 +436,7 @@ export function ShellPager({
             aria-hidden={drawerShown ? undefined : true}
             className="absolute inset-y-0 left-0 z-10 w-80 max-w-[85%] bg-surface outline-none transition-transform duration-base ease-standard"
           >
-            <DeckPane visible={drawerShown}>{drawer}</DeckPane>
+            <Pane visible={drawerShown}>{drawer}</Pane>
           </section>
         ) : null}
         <div ref={stage} className="absolute inset-0 flex flex-col transition-transform duration-base ease-standard">
@@ -438,7 +455,7 @@ export function ShellPager({
                       aria-hidden={shown ? undefined : true}
                       className="h-full min-h-0 w-full min-w-0 shrink-0"
                     >
-                      <DeckPane visible={shown}>{page.node}</DeckPane>
+                      <Pane visible={shown}>{page.node}</Pane>
                     </section>
                   );
                 })}

@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 
-import { useShellProgress } from "@/ui/ShellPager";
-import { useDeckPaneVisible } from "@/ui/SwipeDeck";
+import { usePaneVisible, useShellProgress } from "@/ui/ShellPager";
 
 /**
  * Whether the strip has started to bring `page` in, once: true from the
@@ -9,7 +8,7 @@ import { useDeckPaneVisible } from "@/ui/SwipeDeck";
  * after. Outside a strip, or already on screen, it is true at once.
  */
 export function useArrived(page: number): boolean {
-  const visible = useDeckPaneVisible();
+  const visible = usePaneVisible();
   const [arrived, setArrived] = useState(visible);
   if (visible && !arrived) setArrived(true);
   useShellProgress((p) => {

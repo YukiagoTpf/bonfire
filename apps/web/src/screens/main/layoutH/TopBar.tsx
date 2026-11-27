@@ -1,15 +1,15 @@
+import { NAMES } from "@/model/names";
 import { AddIcon, AskKeeperIcon, NowIcon } from "@/ui/icons";
 import { cn } from "@/ui/cn";
 import { IconButton } from "@/ui/IconButton";
-import { ShellMorph, ShellSegment } from "@/ui/ShellPager";
-import { DECK_SHORTCUT_HINT } from "@/ui/SwipeDeck";
+import { SHELL_SHORTCUT_HINT, ShellMorph, ShellSegment } from "@/ui/ShellPager";
 
-import { AGENTS_PAGE, H_NAMES } from "./names";
+import { AGENTS_PAGE } from "./names";
 
 /** The pages of layout H's strip, in order: the Fire Keeper, then the home. */
 export const FIRE_KEEPER_PAGE = 0;
 export const HOME_PAGE = 1;
-export const PAGE_LABELS = [H_NAMES.superAgent, AGENTS_PAGE] as const;
+export const PAGE_LABELS = [NAMES.superAgent, AGENTS_PAGE] as const;
 
 /**
  * Layout H's shared bar over its two pages (discussion 20): the avatar
@@ -56,7 +56,7 @@ export function TopBar({
         <div className="flex min-w-0 flex-1 justify-center @max-xs:order-last @max-xs:basis-full">
           <div className="w-full max-w-60 @max-xs:max-w-none">
             <ShellSegment
-              label={`切换 ${H_NAMES.superAgent} 和 ${AGENTS_PAGE}（${DECK_SHORTCUT_HINT}）`}
+              label={`切换 ${NAMES.superAgent} 和 ${AGENTS_PAGE}（${SHELL_SHORTCUT_HINT}）`}
               value={page}
               onSelect={onPage}
               items={[{ label: PAGE_LABELS[0] }, { label: PAGE_LABELS[1], dot: homeDot, dotLabel: "有事要你回答" }]}
@@ -67,7 +67,7 @@ export function TopBar({
           <ShellMorph
             value={page}
             items={[
-              <IconButton key="new" icon={AddIcon} label={`跟 ${H_NAMES.superAgent} 新建会话`} onClick={onNewChat} />,
+              <IconButton key="new" icon={AddIcon} label={`跟 ${NAMES.superAgent} 新建会话`} onClick={onNewChat} />,
               <IconButton key="dispatch" icon={AskKeeperIcon} label="派活给一个 Smith" onClick={onDispatch} />,
             ]}
           />

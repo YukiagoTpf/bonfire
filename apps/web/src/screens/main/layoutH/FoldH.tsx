@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
@@ -7,13 +7,13 @@ import { EmptyState } from "@/ui/EmptyState";
 import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 
 import { SessionView } from "../../session/SessionView";
-import { ConnectionLine, type OpenSession } from "../parts";
-import { fleetBranches } from "../layoutE/FleetTree";
-import { useShort } from "../layoutE/useForm";
-import { Layer } from "../layoutF/Phone";
+import { ConnectionLine, type OpenSession, type Place } from "../parts";
+import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage } from "./FireKeeperPage";
+import { fleetBranches } from "./fleet";
 import { NoSessionsH, nothingAtAll, SoloEntry } from "./Home";
+import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
 import { LeaderRow, SmithRow, type AskControls } from "./rows";
 import { NavSidebar, type Route } from "./Sidebar";
@@ -22,22 +22,23 @@ import { asking, useAsks } from "./useAsks";
 import { useScrollEdge } from "./useScrollEdge";
 
 /**
- * Layout H on a Fold's inner screen (discussion 20): the same strip as
- * the phone, sidebar | Fire Keeper | home. The Fire Keeper takes the
- * whole screen; the home is layout E's Fold without its rail: a 264 px
- * tree (each Smith, its Leaders one step in, red dots on the rows that
- * ask) and the selected session in the rest. The sidebar does what the
- * rail did.
+ * Layout H on a Fold's inner screen (docs/layout.md section 12): the
+ * same strip as the phone, sidebar | Fire Keeper | Agents. The Fire
+ * Keeper takes the whole screen; Agents is a 264 px tree (each Smith,
+ * its Leaders one step in, red dots on the rows that ask) and the
+ * selected session in the rest.
  */
-export function FoldH({ initialSession }: { initialSession?: string }) {
+export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const short = useShort();
   const pager = useRef<ShellPagerHandle>(null);
-  const startsOnSuper = sessionById(hub, initialSession)?.role === "super";
-  const [page, setPage] = useState(FIRE_KEEPER_PAGE);
-  const [lastPage, setLastPage] = useState(FIRE_KEEPER_PAGE);
+  // A session given is selected on the Agents side even when the strip opens on the Fire Keeper (the gallery's wide frames).
+  const startPage = initial?.page === "agents" ? HOME_PAGE : FIRE_KEEPER_PAGE;
+  const [page, setPage] = useState(startPage);
+  const [lastPage, setLastPage] = useState(startPage);
   const [route, setRoute] = useState<Route | null>(null);
-  const [selected, setSelected] = useState(startsOnSuper ? undefined : initialSession);
+  const [selected, setSelected] = useState(sessionById(hub, initial?.session)?.role === "super" ? undefined : initial?.session);
+  useEffect(() => onPlace?.({ page: lastPage === HOME_PAGE ? "agents" : "fire-keeper", session: selected }), [lastPage, selected, onPlace]);
   const [dispatching, setDispatching] = useState(false);
   const [newChat, setNewChat] = useState(false);
   const asks = useAsks({ announce: true });
@@ -120,7 +121,7 @@ export function FoldH({ initialSession }: { initialSession?: string }) {
   );
 }
 
-/** Each project's Smith with its Leaders one step in (layout E's tree, without 等你 on top); 独行 in one row at the foot. */
+/** Each project's Smith with its Leaders one step in, a red dot on a row that asks; 独行 in one row at the foot. */
 function FoldTree({ asks, selectedId, onOpen, onSolo }: { asks: AskControls; selectedId?: string; onOpen: OpenSession; onSolo: () => void }) {
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);

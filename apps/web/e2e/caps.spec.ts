@@ -5,6 +5,10 @@ import { expect, test, type Page } from "@playwright/test";
 // daemon's queue); only one that steers gets the 「忙时」 pill and
 // 「立即发送」 on a queued message. Permission modes travel as the
 // adapter's ids and read as the agent's names (src/model/words.ts).
+// On a phone narrower than 400 px the session page covers the strip with
+// every pill on its row (docs/layout.md section 12; compactControls).
+
+test.use({ viewport: { width: 390, height: 844 } });
 
 async function queueOne(page: Page, text: string) {
   const box = page.getByRole("textbox", { name: "等这轮结束再发" });

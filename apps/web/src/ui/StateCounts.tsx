@@ -7,7 +7,7 @@ import { StatusDot } from "./StatusDot";
  */
 export function StateCounts({ waiting, working, fresh }: { waiting: number; working: number; fresh: number }) {
   const items = [
-    ["waiting", waiting, "件等你"],
+    ["waiting", waiting, "件要你回答"],
     ["working", working, "个工作中"],
     ["new", fresh, "个新进展"],
   ] as const;

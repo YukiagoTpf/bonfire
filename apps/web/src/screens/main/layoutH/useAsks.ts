@@ -4,10 +4,11 @@ import { escalationCard, waitingCard, type AnswerPick, type WaitingCardData } fr
 import { useHub } from "@/model/hub";
 import { keeperWhere } from "@/model/selectors";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
+import { NAMES } from "@/model/names";
 import { useAnnounce } from "@/ui/LiveRegion";
 
 import { useAnswer } from "../../session/useAnswer";
-import { H_NAMES, nameOf } from "./names";
+import { nameOf } from "./names";
 
 /** An answer stays on its row, saying how it went, about this long before the row closes (5.11). */
 export const ANSWERED_MS = 2000;
@@ -44,7 +45,7 @@ function pendingPermission(hub: HubSnapshot, s: Session): PendingPermission | un
 export function askData(hub: HubSnapshot, s: Session): WaitingCardData {
   const data = waitingCard(hub, s, "beside");
   const where = s.role === "keeper" ? keeperWhere(hub, s) : undefined;
-  const title = s.role === "keeper" ? `${H_NAMES.keeper(s.project)}${where ? ` · ${where}` : ""}` : nameOf(s);
+  const title = s.role === "keeper" ? `${NAMES.keeper(s.project)}${where ? ` · ${where}` : ""}` : nameOf(s);
   const permission = pendingPermission(hub, s);
   // On the Leader's own row 「Leader 求助：」 says what the row already says (0.4).
   const ask = permission ? data.ask : (s.escalation?.text ?? s.brief?.ask ?? data.ask);

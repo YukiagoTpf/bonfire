@@ -1,11 +1,11 @@
 import { useHub } from "@/model/hub";
+import { NAMES } from "@/model/names";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { cn } from "@/ui/cn";
 import { ComputerIcon, SettingsIcon } from "@/ui/icons";
 import { StatusDot } from "@/ui/StatusDot";
 import { Tooltip } from "@/ui/Tooltip";
 
-import { H_NAMES } from "../layoutH/names";
 import { askSpoken } from "../layoutH/useAsks";
 import { repoAskCount, repoState, reposByMachine, runningLeaders } from "./model";
 import { StateMark, STATE_WORDS } from "./StateMark";
@@ -24,9 +24,9 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
   const hub = useHub();
   const groups = reposByMachine(hub);
   return (
-    <nav aria-label={`${H_NAMES.superAgent}、仓库和设置`} className="flex w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
+    <nav aria-label={`${NAMES.superAgent}、仓库和设置`} className="flex w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
       <div className="flex h-10 shrink-0 items-center px-2">
-        <Tooltip label={`${H_NAMES.superAgent}（${MOD}J 来回切）`}>
+        <Tooltip label={`${NAMES.superAgent}（${MOD}J 来回切）`}>
           <button
             type="button"
             aria-current={view.kind === "fire-keeper" ? "page" : undefined}
@@ -37,7 +37,7 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
             )}
           >
             <BonfireMark ember />
-            <span className="min-w-0 flex-1 truncate">{H_NAMES.superAgent}</span>
+            <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
           </button>
         </Tooltip>
       </div>

@@ -3,12 +3,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
+import { NAMES } from "@/model/names";
 import { EmptyState } from "@/ui/EmptyState";
 
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
-import { H_NAMES } from "../layoutH/names";
 import { RoutePage } from "../layoutH/Pages";
-import { ConnectionLine } from "../parts";
+import { ConnectionLine, type Place } from "../parts";
 import { IInspector } from "./Inspector";
 import { keyAction } from "./keys";
 import { findPane, focusedTab, initialLayout, moveFocus, showTab, SMITH_TAB, splitWith, tabsOf, type RepoLayout } from "./layout";
@@ -37,14 +37,15 @@ function placeFor(hub: ReturnType<typeof useHub>, repos: Repo[], session: Sessio
  * splits while the page is open. ⌘J goes between the Fire Keeper and
  * the last repo. Keys: keys.ts.
  */
-export function PcI({ initialSession }: { initialSession?: string }) {
+export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const groups = reposByMachine(hub);
   const repos = groups.flatMap((g) => g.repos);
-  const given = sessionById(hub, initialSession);
+  const given = sessionById(hub, initial?.session);
   const start = given && given.role !== "super" ? placeFor(hub, repos, given) : undefined;
-  // The page opens on the Fire Keeper (layout H); a session given (the gallery's session frames) opens in its repo.
-  const [view, setView] = useState<View>(start ? { kind: "repo", key: start.repo.key } : { kind: "fire-keeper" });
+  // The page opens on the Fire Keeper; a session given on the Agents side (the gallery's session frames, a window
+  // widened past 1100 px) opens in its repo. One given on the Fire Keeper side waits in its repo for ⌘J.
+  const [view, setView] = useState<View>(start && initial?.page === "agents" ? { kind: "repo", key: start.repo.key } : { kind: "fire-keeper" });
   const [lastRepo, setLastRepo] = useState<string | undefined>(start?.repo.key ?? repos[0]?.key);
   const [layouts, setLayouts] = useState<Record<string, RepoLayout>>(() => (start ? { [start.repo.key]: start.apply(initialLayout()) } : {}));
   const [inspector, setInspector] = useState(false);
@@ -83,6 +84,8 @@ export function PcI({ initialSession }: { initialSession?: string }) {
     const worker = layout.workerFocused ? layout.worker[tab] : undefined;
     return sessionById(hub, worker) ?? sessionById(hub, tab);
   })();
+
+  useEffect(() => onPlace?.({ page: view.kind === "fire-keeper" ? "fire-keeper" : "agents", session: view.kind === "repo" ? focusedSession?.id : undefined }), [view.kind, focusedSession?.id, onPlace]);
 
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const onKey = (e: KeyboardEvent) => {
@@ -182,7 +185,7 @@ export function PcI({ initialSession }: { initialSession?: string }) {
     main = (
       <div className="flex h-full min-h-0 flex-col">
         <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface px-4">
-          <h1 className="text-sm font-medium text-text">{H_NAMES.superAgent}</h1>
+          <h1 className="text-sm font-medium text-text">{NAMES.superAgent}</h1>
           {line ? <span className="min-w-0 truncate text-xs text-secondary tabular-nums">· {line}</span> : null}
         </header>
         <div className="min-h-0 flex-1">

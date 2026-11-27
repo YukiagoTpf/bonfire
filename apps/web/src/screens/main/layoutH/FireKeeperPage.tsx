@@ -1,22 +1,22 @@
 import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
+import { NAMES } from "@/model/names";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { EmptyState } from "@/ui/EmptyState";
 import { Notice } from "@/ui/Notice";
 
 import { SessionView } from "../../session/SessionView";
 import { leaderGroups } from "./Home";
-import { H_NAMES } from "./names";
 
 /**
- * The Fire Keeper's page (layout H; the SuperAgent of docs/redesign.md
- * section 8): its conversation, full width, without a header of its own,
+ * The Fire Keeper's page (docs/layout.md section 12; the SuperAgent of
+ * docs/redesign.md section 8): its conversation, full width, without a header of its own,
  * since the shell's bar above already says whose page this is. Above the
  * conversation, scrolling with it, the app's bonfire in a soft glow, the
  * name and one line on the fleet: what greets a quiet page, and what the
  * top of a long one ends in.
- * The conversation reads as a chat (discussion 21): SessionView's chat
+ * The conversation reads as a chat (docs/layout.md 12.4): SessionView's chat
  * mode, bubbles on both sides, handoffs as cards.
  * `newChat`: the bar's 「新建会话」 was pressed; the demo cannot start one
  * and says so above the input. `onOpen`: a sent handoff's line opens that
@@ -29,7 +29,7 @@ export function FireKeeperPage({ newChat, onDismissNewChat, onOpen }: { newChat:
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2">
         <BonfireMark size="xl" ember />
-        <EmptyState title={`没有 ${H_NAMES.superAgent}`} detail={`在 Firelink 上配好以后，${H_NAMES.superAgent} 在这里记想法、答问题。`} />
+        <EmptyState title={`没有 ${NAMES.superAgent}`} detail={`在 Firelink 上配好以后，${NAMES.superAgent} 在这里记想法、答问题。`} />
       </div>
     );
   return (
@@ -57,7 +57,7 @@ export function FireKeeperPage({ newChat, onDismissNewChat, onOpen }: { newChat:
 export function fleetLine(hub: HubSnapshot): string {
   const smiths = keeperHome(hub).keepers.length;
   const leaders = leaderGroups(hub).reduce((n, g) => n + g.leaders.filter((l) => !l.ended).length, 0);
-  return [smiths ? `${smiths} 个 ${H_NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 在跑` : ""].filter(Boolean).join(" · ");
+  return [smiths ? `${smiths} 个 ${NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 在跑` : ""].filter(Boolean).join(" · ");
 }
 
 function FireKeeperIntro({ empty }: { empty: boolean }) {
@@ -67,10 +67,10 @@ function FireKeeperIntro({ empty }: { empty: boolean }) {
     <div className="flex flex-col items-center gap-3 pt-8 pb-4 text-center">
       <BonfireMark size="xl" ember />
       <div className="flex flex-col items-center gap-1">
-        <p className="text-lg font-medium text-text">{H_NAMES.superAgent}</p>
+        <p className="text-lg font-medium text-text">{NAMES.superAgent}</p>
         {line ? <p className="text-sm text-secondary tabular-nums">{line}</p> : null}
         {/* Nothing said yet: what it is for, not 「暂无消息」 (5.1). */}
-        {empty ? <p className="pt-2 text-sm text-secondary">随手记、问问题；说「交给某个项目」，我会转给它的 {H_NAMES.keeperWord}</p> : null}
+        {empty ? <p className="pt-2 text-sm text-secondary">随手记、问问题；说「交给某个项目」，我会转给它的 {NAMES.keeperWord}</p> : null}
       </div>
     </div>
   );

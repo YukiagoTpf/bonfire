@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 
 import { TransportProvider } from "@/model/hub";
-import { SessionView } from "@/screens/session/SessionView";
 
 import { FakeTransport } from "../FakeTransport";
 import type { Scenario } from "../fixtures/scenarios";
@@ -14,24 +13,4 @@ import type { Scenario } from "../fixtures/scenarios";
 export function Demo({ scenario, children }: { scenario: Scenario; children: ReactNode }) {
   const [transport] = useState(() => new FakeTransport(scenario));
   return <TransportProvider transport={transport}>{children}</TransportProvider>;
-}
-
-/**
- * The session page on its own, as layout D shows it (no Workers, no
- * 「队伍」); links to other sessions open in place.
- */
-export function SessionDemo({ initial }: { initial: string }) {
-  const [stack, setStack] = useState<string[]>([initial]);
-  const current = stack.at(-1) ?? initial;
-  return (
-    <div className="h-dvh">
-      <SessionView
-        key={current}
-        sessionId={current}
-        teamTab={false}
-        onOpenSession={(id) => setStack((s) => [...s, id])}
-        onBack={stack.length > 1 ? () => setStack((s) => s.slice(0, -1)) : undefined}
-      />
-    </div>
-  );
 }

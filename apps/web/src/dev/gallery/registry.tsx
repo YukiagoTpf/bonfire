@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
 
-import { LAYOUT_VARIANTS, layoutSessionScreen, MainScreen, SESSION_VARIANTS } from "@/screens/main/MainScreen";
+import { MainScreen } from "@/screens/main/MainScreen";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { SCENARIOS, type Scenario, type ScenarioName } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
-import { Demo, SessionDemo } from "./Demo";
-import type { Variant } from "./Gallery";
+import { Demo } from "./Demo";
 import {
   AgentPrimitivesShowcase,
   AvatarsShowcase,
@@ -24,7 +23,6 @@ import {
 // fixture scenario or a showcase and list it here.
 
 export interface FrameParams {
-  variant: Variant;
   /** A session to open first (?open=). */
   open?: string;
   /** The frame is at least 768 px wide. */
@@ -38,44 +36,48 @@ export interface GalleryState {
 
 export interface GalleryScreen {
   title: string;
-  /** Layout candidates (?variant=): the toolbar shows them. */
-  variants?: ReadonlyArray<{ value: Variant; label: string }>;
   states: Record<string, GalleryState>;
 }
 
-/** On wide frames, open the first waiting session so the session page shows. */
+/** On wide frames, the first waiting session, selected on the Agents side (a Fold shows it beside the tree). */
 function firstWaiting(name: ScenarioName): string | undefined {
   const snapshot = SCENARIOS[name].snapshot();
   return snapshot.sessions.find((s) => s.attention === "waiting" && s.role !== "worker")?.id ?? snapshot.sessions[0]?.id;
 }
 
-/** D opens a Keeper first, so its Leaders' column shows on wide frames. */
-function firstKeeper(name: ScenarioName): string | undefined {
-  return SCENARIOS[name].snapshot().sessions.find((s) => s.role === "keeper" && !s.ended)?.id;
-}
-
+/**
+ * The main screen (docs/layout.md section 12): the window's width picks
+ * the form, so one state serves the phone, the Fold and the desktop. It
+ * opens on the Fire Keeper, as the app does; ?open= opens a session.
+ */
 function mainState(name: ScenarioName): GalleryState {
   const scenario: Scenario = SCENARIOS[name];
-  const first = (variant: Variant) =>
-    scenario.fake?.streamInto ?? (variant === "D" ? (firstKeeper(name) ?? firstWaiting(name)) : firstWaiting(name));
   return {
     title: scenario.title,
-    render: ({ variant, open, wide }) => (
-      <Demo scenario={scenario}>
-        <MainScreen key={variant} variant={variant} initialSession={open ?? (wide ? first(variant) : undefined)} />
-      </Demo>
-    ),
+    render: ({ open, wide }) => {
+      const selected = scenario.fake?.streamInto ?? firstWaiting(name);
+      return (
+        <Demo scenario={scenario}>
+          <MainScreen initial={open ? { page: "agents", session: open } : { page: "fire-keeper", session: wide ? selected : undefined }} />
+        </Demo>
+      );
+    },
   };
 }
 
+/** The main screen with this session open: the Fire Keeper's on its page, any other on the Agents side. */
 function sessionState(title: string, name: ScenarioName, sessionId: string): GalleryState {
   return {
     title,
-    render: ({ open, variant }) => (
-      <Demo scenario={SCENARIOS[name]}>
-        {layoutSessionScreen({ variant, sessionId: open ?? sessionId }) ?? <SessionDemo initial={open ?? sessionId} />}
-      </Demo>
-    ),
+    render: ({ open }) => {
+      const id = open ?? sessionId;
+      const page = SCENARIOS[name].snapshot().sessions.find((s) => s.id === id)?.role === "super" ? "fire-keeper" : "agents";
+      return (
+        <Demo scenario={SCENARIOS[name]}>
+          <MainScreen initial={{ page, session: id }} />
+        </Demo>
+      );
+    },
   };
 }
 
@@ -83,13 +85,11 @@ const showcase = (title: string, node: () => ReactNode): GalleryState => ({ titl
 
 export const GALLERY: Record<string, GalleryScreen> = {
   main: {
-    title: "主界面（布局候选）",
-    variants: LAYOUT_VARIANTS,
+    title: "主界面",
     states: Object.fromEntries((Object.keys(SCENARIOS) as ScenarioName[]).map((name) => [name, mainState(name)])),
   },
   session: {
     title: "会话页",
-    variants: SESSION_VARIANTS,
     states: {
       claude: sessionState("Claude Code：Leader，排队、工作流、子 agent、后台任务", "default", AGENT_SHOWCASE.claude),
       codex: sessionState("Codex：Worker，中途补充、权限卡（范围胶囊、拒绝并说明）", "default", AGENT_SHOWCASE.codex),
@@ -100,12 +100,12 @@ export const GALLERY: Record<string, GalleryScreen> = {
       agy: sessionState("Agy：只能等这轮结束再发（没有胶囊），定时唤醒", "default", AGENT_SHOWCASE.agy),
       plan: sessionState("计划卡", "default", "claude:s-plan"),
       questions: sessionState("提问卡：三道题一次一题，推荐项在前，「自己写…」", "default", "claude:s-onboard"),
-      keeper: sessionState("Keeper", "default", "claude:k-acme"),
+      keeper: sessionState("Smith", "default", "claude:k-acme"),
       fresh: sessionState("新进展", "default", "claude:s-slog"),
       ended: sessionState("已结束（恢复会话）", "default", "codex:s-old"),
       interrupted: sessionState("中断过的一轮（末尾「已中断 · 时间」）", "default", "grok:s-research"),
-      superagent: sessionState("SuperAgent（H 里是聊天：气泡、工具行、转交卡）", "default", "claude:super"),
-      "superagent-streaming": sessionState("SuperAgent 正在回答（H：先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
+      superagent: sessionState("Fire Keeper：聊天（气泡、工具行、转交卡）", "default", "claude:super"),
+      "superagent-streaming": sessionState("Fire Keeper 正在回答（先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
       "leader-asks": sessionState("Leader：Worker 的请求经它转上来", "default", "claude:l-index"),
       streaming: sessionState("正在流式输出", "streaming", "claude:l-login"),
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
@@ -114,9 +114,9 @@ export const GALLERY: Record<string, GalleryScreen> = {
     },
   },
   cards: {
-    title: "首页卡片（只收数据）",
+    title: "卡片（只收数据）",
     states: {
-      home: showcase("SuperAgent、Keeper、Leader、等你", () => <HomeCardsShowcase />),
+      home: showcase("Leader、要你回答", () => <HomeCardsShowcase />),
     },
   },
   primitives: {

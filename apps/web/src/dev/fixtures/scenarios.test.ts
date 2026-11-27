@@ -6,7 +6,7 @@ import { SCENARIOS } from "./scenarios";
 
 const leaders = (snap: HubSnapshot) => snap.sessions.filter((s) => s.role === "leader");
 
-/** The pending cards the home page's 等你 points at, by kind. */
+/** The pending cards the home page's red dots point at, by kind. */
 function waitingKinds(snap: HubSnapshot): Set<InteractionView["kind"]> {
   const kinds = new Set<InteractionView["kind"]>();
   for (const s of snap.sessions) {

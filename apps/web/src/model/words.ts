@@ -3,8 +3,8 @@ import type { StateTone } from "@/ui/StatusDot";
 
 // The words the screens use for states and agents (ui-guidelines 11.8).
 
-/** The user's own agent (docs/redesign.md section 8). The name is not settled yet. */
-export const SUPERAGENT_NAME = "SuperAgent";
+/** The user's own agent (docs/redesign.md section 8): 「Fire Keeper」 on screen in every language (docs/layout.md section 12). */
+export const SUPERAGENT_NAME = "Fire Keeper";
 
 export const AGENT_NAME: Record<AgentKind, string> = {
   claude: "Claude Code",
@@ -15,7 +15,7 @@ export const AGENT_NAME: Record<AgentKind, string> = {
 };
 
 export const ATTENTION_WORD: Record<Attention, string> = {
-  waiting: "等你",
+  waiting: "要你回答",
   new: "新进展",
   working: "工作中",
   quiet: "空闲",
@@ -33,7 +33,7 @@ export const ATTENTION_TONE: Record<Attention, StateTone> = {
 export const TASK_STATE_WORD: Record<TaskState, string> = {
   planning: "定计划",
   working: "工作中",
-  waiting: "等你",
+  waiting: "要你回答",
   review: "待验收",
   done: "完成",
   failed: "没做成",
@@ -81,5 +81,5 @@ export const SEND_WHILE_WORKING: Record<Delivery, string> = {
   steer: "立即发送",
 };
 
-/** Attention order on lists: 等你 → 新进展 → 工作中 → 空闲 (docs/layout.md 3.3). */
+/** Attention order on lists: 要你回答 → 新进展 → 工作中 → 空闲 (docs/layout.md 3.3). */
 export const ATTENTION_RANK: Record<Attention, number> = { waiting: 0, new: 1, working: 2, quiet: 3, archived: 4 };

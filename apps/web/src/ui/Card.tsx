@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 const card = cva("relative overflow-hidden rounded-xl border bg-surface", {
   variants: {
     padding: { none: "", md: "p-4", sm: "p-3" },
-    // 等你: a 3 px red bar on the left (docs/layout.md 11.2).
+    // 要你回答: a 3 px red bar on the left (docs/layout.md 11.2).
     // oxlint-disable-next-line bonfire/spacing-scale -- 20 px left inside a waiting card (16 plus the red bar): off the 2.4 scale; moving it changes the layout, so it waits for a decision
     accent: { none: "", waiting: "pl-5 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-waiting" },
     selected: { true: "border-border-strong bg-selected", false: "border-border" },

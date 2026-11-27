@@ -2,13 +2,13 @@ import { useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
 import { projectKeepers } from "@/model/selectors";
+import { NAMES } from "@/model/names";
 import { LineInput } from "@/ui/LineInput";
 import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
 
 import type { OpenSession } from "../parts";
-import { H_NAMES } from "./names";
 
 /**
  * 「派活」 from the bar (layout H): pick the project, write one line, and
@@ -22,7 +22,7 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
   const [result, setResult] = useState<{ tone: "done" | "error"; text: string } | null>(null);
   const [draft, setDraft] = useState("");
   const keeper = project ? projectKeepers(hub, project)[0] : undefined;
-  const name = H_NAMES.keeper(project);
+  const name = NAMES.keeper(project);
   return (
     <Sheet
       open={open}

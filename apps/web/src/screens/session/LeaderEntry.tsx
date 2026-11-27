@@ -30,7 +30,7 @@ export function LeaderEntry({ leader, selected = false, onOpen }: { leader: Sess
   }, [answered]);
   if (answered || leader.attention === "waiting") {
     const card = answered ?? waitingCard(hub, leader, "beside");
-    // The state's word as the layout says it (「等你」, or layout H's 「要你回答」).
+    // The state's word: 「要你回答」 and the others (model/names.ts).
     const data = card.meta.tone === "waiting" ? { ...card, meta: { ...card.meta, text: names.waiting } } : card;
     return (
       <WaitingCard

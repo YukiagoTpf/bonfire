@@ -60,23 +60,18 @@ export {
   CircleHelp as QuestionIcon,
   ShieldQuestion as PermissionIcon,
   Paperclip as AttachIcon,
-  PanelLeft as SidebarIcon,
   PanelRight as InspectorIcon,
   Workflow as WorkflowIcon,
   BookOpen as LedgerIcon,
   ListChecks as TaskIcon,
   GitCommitHorizontal as CommitIcon,
-  ExternalLink as OpenIcon,
-  // The user's SuperAgent (docs/redesign.md section 8): it keeps ideas.
+  // The user's Fire Keeper (docs/redesign.md section 8): it keeps ideas.
   Lightbulb as SuperAgentIcon,
   // The 「现在」 tab (the apps' flame: iOS `flame`, Android `LocalFireDepartment`).
   Flame as NowIcon,
-  // 插话: a line to a working agent from a list row, without opening it (layout E's Leader table).
+  // 插话: a line to a working agent from a list row, without opening it (layout I's Leader board).
   MessageSquarePlus as InterjectIcon,
-  // Layout J's wall: a tile filling the wall, and back to its place.
-  Maximize2 as EnlargeIcon,
-  Minimize2 as RestoreIcon,
-  // Layouts I and J's desktop sidebars: 设置 at the foot.
+  // Layout I's desktop sidebar: 设置 at the foot.
   Settings as SettingsIcon,
 } from "lucide-react";
 

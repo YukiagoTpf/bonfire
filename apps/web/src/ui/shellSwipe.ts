@@ -2,8 +2,7 @@
 // pages with an optional drawer at the start. Positions are numbers: -1
 // is the drawer, 0 the first page, `last` the last one; in between while
 // a finger drags. One gesture moves at most one step from where it began,
-// with the same rubber band, fling and half-way rules as SwipeDeck
-// (swipe.ts).
+// with the rubber band, fling and half-way rules of swipe.ts.
 
 import { FLING_PX_PER_S, RUBBER_BAND } from "./swipe";
 

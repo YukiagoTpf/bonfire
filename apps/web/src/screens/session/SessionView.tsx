@@ -76,10 +76,10 @@ export function SessionView({
   compactControls?: boolean | "auto";
   /**
    * A line above the input when nothing else is said there: the
-   * SuperAgent's 「交给 acme-api ›」 (the swipe's rule 6). Notices win.
+   * SuperAgent's 「交给 acme-api ›」 (docs/layout.md 12.4). Notices win.
    */
   composerAccessory?: ReactNode;
-  /** A 48 px header instead of 56, for short windows (agy note 3: at most 680 px high). */
+  /** A 48 px header instead of 56, for short windows (680 px high or less, docs/layout.md 12.2). */
   shortHeader?: boolean;
   /** The header with its name and 「⋯」; off where the page's own bar already says whose it is (layout H's Fire Keeper page). */
   header?: boolean;

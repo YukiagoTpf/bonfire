@@ -110,7 +110,7 @@ const ADAPTERS: Record<AgentKind, AdapterCaps> = {
     images: true,
     liveModelSwitch: true,
     liveEffortSwitch: true,
-    // Pi has no permission system: no pill, no cards (runtime rule 2).
+    // Pi has no permission system: no pill, no cards (docs/architecture.md 5.3).
     permissionModes: [],
     compact: true,
     rewindConversation: true,

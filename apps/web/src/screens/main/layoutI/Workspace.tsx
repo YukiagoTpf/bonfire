@@ -24,7 +24,7 @@ type Drop = { kind: "right" } | { kind: "down"; col: number } | { kind: "pane"; 
 const sameDrop = (a: Drop | null, b: Drop) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * A repo in the main area (docs/layout.md 12.5, after herdr): a 40 px
+ * A repo in the main area (docs/layout.md 12.5): a 40 px
  * bar with repo · computer; a 32 px strip of tabs, the Smith first, then
  * one per Leader (an ended one with a check; closing a tab never stops
  * it); under it up to 2×2 panes. Drag a tab to the right or bottom edge

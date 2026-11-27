@@ -102,7 +102,7 @@ export function sessionState(hub: HubSnapshot, s: Session, own = false): IState 
   return "idle";
 }
 
-/** Everything in the repo rolled up: its Smith, its Leaders and their Workers, its solo sessions (herdr's workspace dot). */
+/** Everything in the repo rolled up: its Smith, its Leaders and their Workers, its solo sessions: the most pressing state of them all (docs/layout.md 12.5). */
 export function repoState(hub: HubSnapshot, repo: Repo): IState {
   const all = [...(repo.smith ? [repo.smith] : []), ...repo.leaders.filter((l) => !l.ended), ...repo.solo.filter((s) => !s.ended)];
   const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));

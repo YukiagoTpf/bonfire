@@ -31,8 +31,7 @@ function placeFor(hub: ReturnType<typeof useHub>, repos: Repo[], session: Sessio
 }
 
 /**
- * Layout I on a desktop (docs/layout.md 12.5, after
- * herdr): the 224 px sidebar of repos by computer; the main area shows
+ * Layout I on a desktop (docs/layout.md 12.5): the 224 px sidebar of repos by computer; the main area shows
  * the Fire Keeper, a repo's tabs and panes, or settings; the 332 px
  * inspector beside a repo with ⌘I. Each repo keeps its own tabs and
  * splits while the page is open. ⌘J goes between the Fire Keeper and

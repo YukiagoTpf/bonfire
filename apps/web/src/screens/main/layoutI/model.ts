@@ -67,6 +67,30 @@ export function asks(hub: HubSnapshot, s: Session): boolean {
   return s.role === "leader" && workerAsks(hub, s).length > 0;
 }
 
+/**
+ * The rule for who asks, shared by layouts H and I: the session to answer
+ * for `s`, as the waiting card reads it. `s` when it asks itself; for a
+ * Leader that does not but whose Worker does, the Leader with that
+ * Worker's card as its escalation, so the answer goes to the card where it
+ * lives (model/cards answer()) and the red dot is on the Leader's row
+ * (Workers have no rows of their own).
+ */
+export function askTarget(hub: HubSnapshot, s: Session): { session: Session; worker?: Session } | undefined {
+  if (s.ended || s.role === "super" || s.role === "worker") return undefined;
+  if (s.attention === "waiting") {
+    const from = s.escalation?.card ? hub.sessions.find((x) => x.id === s.escalation?.card?.sessionId && x.role === "worker") : undefined;
+    return { session: s, worker: from };
+  }
+  const first = workerAsks(hub, s)[0];
+  if (!first) return undefined;
+  const { worker, interaction } = first;
+  const text = interaction.kind === "permission" ? (worker.brief?.ask ?? "要你允许") : (worker.brief?.ask ?? worker.brief?.now ?? "要你回答");
+  return {
+    session: { ...s, attention: "waiting", escalation: { text, card: { sessionId: worker.id, interactionId: interaction.id }, at: worker.updatedAt } },
+    worker,
+  };
+}
+
 /** A session's state; `own`: its own only, without a Worker's question rolled up (a Leader's header says what the Leader itself does). */
 export function sessionState(hub: HubSnapshot, s: Session, own = false): IState {
   if (s.ended) return "ended";

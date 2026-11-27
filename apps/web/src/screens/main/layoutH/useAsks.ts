@@ -8,6 +8,7 @@ import { NAMES } from "@/model/names";
 import { useAnnounce } from "@/ui/LiveRegion";
 
 import { useAnswer } from "../../session/useAnswer";
+import { askTarget } from "../layoutI/model";
 import { nameOf } from "./names";
 
 /** An answer stays on its row, saying how it went, about this long before the row closes (5.11). */
@@ -17,7 +18,10 @@ export type PendingPermission = Extract<InteractionView, { kind: "permission" }>
 
 /** What a row has to ask the user, worked out for layout H's in-place answer. */
 export interface Ask {
+  /** The session the answer goes to: the row's, or for a Leader whose Worker asks, the Leader with that Worker's card (askTarget). */
   session: Session;
+  /** The Worker it comes from, when a Leader passes one up. */
+  worker?: Session;
   data: WaitingCardData;
   /** The pending permission, when that is what it asks. */
   permission?: PendingPermission;
@@ -26,14 +30,23 @@ export interface Ask {
   onAnswer: (pick: AnswerPick) => Promise<void>;
 }
 
-/** Waiting on the user, as layout H marks it: a red dot on the Smith's or the Leader's row (Workers ask through their Leader). */
-export function asksUser(s: Session): boolean {
-  return s.attention === "waiting" && s.role !== "worker" && s.role !== "super" && !s.ended;
+/**
+ * Waiting on the user, as layouts H and I mark it: a red dot on the
+ * Smith's, the Leader's or the solo session's row. A Worker asks through
+ * its Leader's row, whether or not the Leader itself waits (askTarget).
+ */
+export function asksUser(hub: HubSnapshot, s: Session): boolean {
+  return askTarget(hub, s) !== undefined;
 }
 
-/** Every session the user has something to answer for, the longest waiting first. */
+/** Every row the user has something to answer on, as the answer reads it (askTarget), the longest waiting first. */
 export function asking(hub: HubSnapshot): Session[] {
-  return hub.sessions.filter(asksUser).sort((a, b) => (a.escalation?.at ?? a.updatedAt) - (b.escalation?.at ?? b.updatedAt));
+  return hub.sessions
+    .flatMap((s) => {
+      const target = askTarget(hub, s);
+      return target ? [target.session] : [];
+    })
+    .sort((a, b) => (a.escalation?.at ?? a.updatedAt) - (b.escalation?.at ?? b.updatedAt));
 }
 
 function pendingPermission(hub: HubSnapshot, s: Session): PendingPermission | undefined {
@@ -62,19 +75,25 @@ export function askSpoken(count = 1): string {
   return `有 ${count} 件要你回答`;
 }
 
+export interface AskOptions {
+  /** Read a new question out once (10.5); one place per screen does, so it is not read twice. */
+  announce: boolean;
+  /** The button of a permission that cannot be undone, which only opens (6.4). */
+  openLabel?: string;
+}
+
 /**
- * Layout H's answers in place: which row is open (one at a time), what
- * each waiting row asks, and an answer kept on its row while it is sent
- * and for 2 s after, saying how it went (5.11), then the row closes.
- * `announce`: read a new question out once (10.5); one place per screen
- * does, so it is not read twice.
+ * Answers in place on layouts H and I: which row is open (one at a time),
+ * what each waiting row asks (askTarget: a Worker's card on its Leader's
+ * row), and an answer kept on its row while it is sent and for 2 s after,
+ * saying how it went (5.11), then the row closes.
  */
-export function useAsks({ announce: speaks }: { announce: boolean }) {
+export function useAsks({ announce: speaks, openLabel }: AskOptions) {
   const hub = useHub();
   const answerFor = useAnswer();
   const announce = useAnnounce();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [answering, setAnswering] = useState<ReadonlyMap<string, WaitingCardData>>(new Map());
+  const [answering, setAnswering] = useState<ReadonlyMap<string, { data: WaitingCardData; worker?: Session }>>(new Map());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const pending = timers.current;
@@ -107,17 +126,23 @@ export function useAsks({ announce: speaks }: { announce: boolean }) {
 
   const askOf = (s: Session): Ask | undefined => {
     const held = answering.get(s.id);
-    if (!held && !asksUser(s)) return undefined;
-    const data = held ?? askData(hub, s);
-    const permission = pendingPermission(hub, s);
+    const target = askTarget(hub, s);
+    if (!held && !target) return undefined;
+    const session = target?.session ?? s;
+    const permission = target ? pendingPermission(hub, session) : undefined;
+    const fresh = askData(hub, session);
+    // One that cannot be undone is never one click from a row (6.4): it only opens where the whole card is.
+    const data = held?.data ?? (permission?.destructive && openLabel ? { ...fresh, answer: { kind: "open" as const, label: openLabel } } : fresh);
+    const worker = held?.worker ?? target?.worker;
     return {
-      session: s,
+      session,
+      worker,
       data,
       permission,
       destructive: Boolean(permission?.destructive),
       onAnswer: (pick) => {
-        setAnswering((now) => new Map(now).set(s.id, data));
-        return answerFor(s)(pick).then(
+        setAnswering((now) => new Map(now).set(s.id, { data, worker }));
+        return answerFor(session)(pick).then(
           () => {
             const timer = setTimeout(() => {
               timers.current.delete(timer);
@@ -136,7 +161,7 @@ export function useAsks({ announce: speaks }: { announce: boolean }) {
   };
 
   // A row whose question went away by other means (answered on another device) closes.
-  const open = expanded && sessionAsks(hub, expanded, answering) ? expanded : null;
+  const open = expanded && stillAsks(hub, expanded, answering) ? expanded : null;
 
   return {
     askOf,
@@ -146,8 +171,8 @@ export function useAsks({ announce: speaks }: { announce: boolean }) {
   };
 }
 
-function sessionAsks(hub: HubSnapshot, id: string, answering: ReadonlyMap<string, WaitingCardData>): boolean {
+function stillAsks(hub: HubSnapshot, id: string, answering: ReadonlyMap<string, unknown>): boolean {
   if (answering.has(id)) return true;
   const s = hub.sessions.find((x) => x.id === id);
-  return Boolean(s && asksUser(s));
+  return Boolean(s && asksUser(hub, s));
 }

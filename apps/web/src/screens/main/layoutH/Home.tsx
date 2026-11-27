@@ -53,7 +53,7 @@ export function SoloEntry({ onSolo }: { onSolo: () => void }) {
   const hub = useHub();
   const solo = hub.sessions.filter((s) => s.role === "solo" && !s.ended && s.attention !== "archived");
   if (solo.length === 0) return null;
-  const asks = solo.filter(asksUser).length;
+  const asks = solo.filter((s) => asksUser(hub, s)).length;
   return (
     <Card padding="none" elevated>
       <ListRow
@@ -117,7 +117,7 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
           {groups.map((group, index) => {
             const all = unfolded.has(group.project);
             // A Leader that asks is never folded away: its red dot must show.
-            const shown = all ? group.leaders : group.leaders.filter((l, i) => i < FOLD_AFTER || asksUser(l));
+            const shown = all ? group.leaders : group.leaders.filter((l, i) => i < FOLD_AFTER || asksUser(hub, l));
             const more = group.leaders.length - shown.length;
             return (
               <Rise key={group.project} arrived={arrived} index={first + index}>

@@ -216,6 +216,8 @@ export function LeaderRow({
   const name = nameOf(leader);
   const ask = asks.askOf(leader);
   const open = asks.expanded === leader.id && ask;
+  // A Worker's question on its Leader's row says whose it is, as layout I's Leader table does.
+  const line = ask ? `${ask.worker ? `${nameOf(ask.worker)}（Worker）：` : ""}${askLine(ask.data)}` : "";
   const word = leader.ended ? "熄火" : ATTENTION_WORD[leader.attention];
   const spoken = leaderStatusSpoken(status, new Set(parts));
   return (
@@ -223,7 +225,7 @@ export function LeaderRow({
       <div className={cn("relative flex min-w-0 items-start gap-3 py-2 pr-4 transition-colors duration-fast", depth ? "pl-8" : "pl-4", selected ? "bg-selected" : "hover:bg-hover")}>
         <button
           type="button"
-          aria-label={`${name}${project ? `，${leader.project}` : ""}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : `${word}${spoken ? `，${spoken}` : ""}`}`}
+          aria-label={`${name}${project ? `，${leader.project}` : ""}，${ask ? `${askSpoken()}：${line}` : `${word}${spoken ? `，${spoken}` : ""}`}`}
           aria-current={selected ? "true" : undefined}
           aria-expanded={ask ? Boolean(open) : undefined}
           onClick={() => (ask ? asks.toggle(leader.id) : onOpen(leader.id))}
@@ -243,7 +245,7 @@ export function LeaderRow({
               <span className="mr-1.5">
                 <AskDot inline />
               </span>
-              {askLine(ask.data)}
+              {line}
             </span>
           ) : (
             <span className="flex min-w-0 items-center gap-1 text-xs tabular-nums">
@@ -260,7 +262,7 @@ export function LeaderRow({
           )}
         </span>
       </div>
-      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(leader.id)} onClose={asks.collapse} /> : null}</Reveal>
+      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(ask.worker?.id ?? leader.id)} onClose={asks.collapse} /> : null}</Reveal>
     </div>
   );
 }

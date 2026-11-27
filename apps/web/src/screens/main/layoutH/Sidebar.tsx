@@ -15,7 +15,7 @@ export type Route = { kind: "project"; id: string } | { kind: "machine"; name: s
 
 /** How many things a project has for the user to answer. */
 export function projectAsks(hub: HubSnapshot, project: string): number {
-  return hub.sessions.filter((s) => s.project === project && asksUser(s)).length;
+  return hub.sessions.filter((s) => s.project === project && asksUser(hub, s)).length;
 }
 
 /**

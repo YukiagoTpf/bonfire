@@ -78,6 +78,6 @@ describe("Keeper helpers", () => {
     expect(nowSummary(snapshot, { waiting: 7 })).toMatch(/· 7 件等你$/u);
   });
   it("reads a session's latest words without Markdown", () => {
-    expect(lastWords(snapshot, "claude:super")).toBe("记下了，放进「想看的」。");
+    expect(lastWords(snapshot, "claude:super")).toBe("记下了，周五 10:00 提醒你。");
   });
 });

@@ -13,6 +13,8 @@ export interface Scenario {
     failActions?: boolean;
     /** Keep streaming into this session's running turn after it opens. */
     streamInto?: string;
+    /** And this one, a while later, with these words (the Fire Keeper's reply in a chat). */
+    alsoStream?: { sessionId: string; afterMs: number; text: string };
     /** A while after it opens, this session starts asking (a new 等你). */
     arrive?: { sessionId: string; afterMs: number; text: string; options: string[] };
   };
@@ -47,6 +49,32 @@ function waitingEverywhere(): HubSnapshot {
       s.brief = { goal: s.brief?.goal ?? s.title, now: "停下来了", ask: "要继续吗？" };
     }
   }
+  return snap;
+}
+
+const FIRE_KEEPER_STREAM =
+  "三个项目都在动：\n\n- **acme-api**：登录超时在修，CI 和索引两件等你定；\n- **web-shop**：优惠券规则问到一半；\n- **notes**：读书清单整理好了。\n\n要先看哪个？";
+
+/** The Fire Keeper was just asked something and is about to answer (a chat's spinner bubble, then the words). */
+function fireKeeperAsked(): HubSnapshot {
+  const snap = baseSnapshot();
+  const fk = snap.sessions.find((s) => s.role === "super");
+  const detail = fk ? snap.details[fk.id] : undefined;
+  if (!fk || !detail) return snap;
+  fk.attention = "working";
+  fk.turnStartedAt = NOW;
+  detail.suggestions = [];
+  detail.turns.push({
+    id: "fk-asked",
+    cause: "you",
+    prompt: "今天各个项目怎么样？",
+    startedAt: NOW,
+    state: "running",
+    blocks: [
+      { kind: "thinking", id: "fk-th", text: "看一下各个 Smith 的账本。", seconds: 1, streaming: true },
+      { kind: "tools", id: "fk-tools", calls: [{ id: "fk-read", kind: "read", summary: "ledger/acme-api.md", running: true, startedAt: NOW }] },
+    ],
+  });
   return snap;
 }
 
@@ -230,7 +258,11 @@ function codexAtWork(): HubSnapshot {
 
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
-  streaming: { title: "正在流式输出", snapshot: baseSnapshot, fake: { streamInto: "claude:l-login" } },
+  streaming: {
+    title: "正在流式输出（Fire Keeper 先转圈 2 秒再出字）",
+    snapshot: fireKeeperAsked,
+    fake: { streamInto: "claude:l-login", alsoStream: { sessionId: "claude:super", afterMs: 2000, text: FIRE_KEEPER_STREAM } },
+  },
   waiting: { title: "很多等你", snapshot: waitingEverywhere },
   calm: { title: "没有等你的", snapshot: nothingWaiting },
   empty: { title: "没有会话", snapshot: emptyHub },

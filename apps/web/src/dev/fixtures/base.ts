@@ -408,7 +408,7 @@ const sessions: SessionView[] = [
     agent: "claude",
     role: "super",
     attention: "quiet",
-    brief: { goal: "SuperAgent", now: "记下了，放进「想看的」。" },
+    brief: { goal: "SuperAgent", now: "记下了，周五 10:00 提醒你。" },
     startedAt: minutesAgo(60 * 24 * 30),
     updatedAt: minutesAgo(35),
   }),
@@ -853,36 +853,111 @@ const details: Record<string, SessionDetail> = {
     queued: [],
     background: [],
   },
+  // Layout H draws this as a chat (discussion 21): a note, a long answer
+  // with code, handoffs sent and still to send, tool lines (one with a
+  // failed step), a day line and time lines.
   "claude:super": {
     turns: [
       turn({
         cause: "you",
         prompt: "想到一个：登录页可以加「记住我」。",
         digest: "登录页加「记住我」 → 记下了",
-        startedAt: minutesAgo(60 * 7),
-        endedAt: minutesAgo(60 * 7 - 1),
+        startedAt: minutesAgo(60 * 22),
+        endedAt: minutesAgo(60 * 22 - 1),
         state: "done",
-        blocks: [text("记下了，放在「产品想法」里。要交给哪个项目时说一声。")],
+        blocks: [tools(edit("notes/ideas.md", "@@ -3,0 +4 @@\n+- 登录页加「记住我」", 1, 0)), text("记下了，放在「产品想法」里。")],
       }),
       turn({
         cause: "you",
-        prompt: "交给 acme-api。",
-        digest: "交给 acme-api → 已交给 acme-api Keeper",
-        startedAt: minutesAgo(60 * 6),
-        endedAt: minutesAgo(60 * 6 - 1),
+        prompt: "Rust 的 async drop 现在什么进展？给个能跑的例子。",
+        digest: "async drop 进展 → 还在实验",
+        startedAt: minutesAgo(60 * 5 + 20),
+        endedAt: minutesAgo(60 * 5 + 18),
         state: "done",
-        blocks: [text("已交给 acme-api Keeper，连同你上周说的「登录太慢」一起。账本里记了一条，做不做由 Keeper 定。")],
+        blocks: [
+          tools(
+            { id: "fk-web-1", kind: "web", summary: "rust async drop tracking issue" },
+            { id: "fk-web-2", kind: "web", summary: "https://blog.example.com/async-drop", failed: true, output: "403 Forbidden" },
+            search("async drop"),
+            read("notes/rust.md"),
+          ),
+          text(
+            "还在实验阶段，稳定版里没有。要点：\n\n" +
+              "- 夜间版有 `async_drop` 特性开关，接口还会变；\n" +
+              "- 现在常见的做法是显式写一个 `async fn close(self)`，用完自己调；\n" +
+              "- 有人用 `Drop` 里 `spawn` 一个任务兜底，但拿不到结果，出错也没人知道。\n\n" +
+              "能跑的例子（稳定版）：\n\n" +
+              "```rust\n" +
+              "struct Conn { inner: tokio::net::TcpStream }\n\n" +
+              "impl Conn {\n" +
+              "    async fn close(mut self) -> std::io::Result<()> {\n" +
+              "        use tokio::io::AsyncWriteExt;\n" +
+              "        self.inner.shutdown().await // flush and say goodbye before it goes\n" +
+              "    }\n" +
+              "}\n" +
+              "```\n\n" +
+              "| 做法 | 能拿到错误 | 要记得调 |\n| --- | --- | --- |\n| 显式 `close()` | 能 | 要 |\n| `Drop` 里 `spawn` | 不能 | 不用 |\n\n" +
+              "放进「想看的」了，周末可以对着例子试。",
+          ),
+        ],
       }),
       turn({
         cause: "you",
-        prompt: "周末想看看 Rust 的 async drop 现在什么进展。",
-        digest: "看 async drop 进展 → 记下了",
+        prompt: "首页的红点太小，手机上看不清。交给 web-shop。",
+        digest: "首页红点太小 → 已交给 web-shop",
+        startedAt: minutesAgo(70),
+        endedAt: minutesAgo(69),
+        state: "done",
+        blocks: [
+          tools(read("ledger/web-shop.md")),
+          text("写好了，你看一下再发："),
+          {
+            kind: "handoff",
+            id: "fk-handoff-sent",
+            project: "web-shop",
+            keeperId: "codex:k-shop",
+            machine: "dev-box",
+            text: "首页红点在手机上太小、看不清。请把它放大到和状态点一样，并在 360 宽的屏幕上截一张图给我看。",
+            files: [{ name: "home-red-dot.png", kind: "image" }],
+            sentAt: minutesAgo(68),
+          },
+        ],
+      }),
+      turn({
+        cause: "you",
+        prompt: "交给 acme-api：登录页加「记住我」，连同上周说的登录太慢一起看。",
+        digest: "交给 acme-api → 写好了，等你发",
         startedAt: minutesAgo(36),
         endedAt: minutesAgo(35),
         state: "done",
-        blocks: [text("记下了，放进「想看的」。")],
+        blocks: [
+          tools(read("notes/ideas.md"), read("ledger/acme-api.md")),
+          text("写好了，你看一下再发："),
+          {
+            kind: "handoff",
+            id: "fk-handoff-draft",
+            project: "acme-api",
+            keeperId: "claude:k-acme",
+            machine: "my-mac",
+            text:
+              "两件和登录有关的事，一起看：\n" +
+              "1. 登录页加「记住我」：勾上以后 30 天内不用再登录；没勾的照旧关浏览器就退出。\n" +
+              "2. 上周说的登录太慢：手机上从点「登录」到进首页要 4 秒多，先查是哪一步慢。\n" +
+              "做不做、先做哪件由你定；拆好了在账本里记一条，我会转告。",
+          },
+        ],
+      }),
+      turn({
+        cause: "you",
+        prompt: "提醒我周五把发票交了。",
+        digest: "周五交发票 → 记下了",
+        startedAt: minutesAgo(12),
+        endedAt: minutesAgo(12),
+        state: "done",
+        blocks: [tools(edit("notes/reminders.md", "@@ -1,0 +2 @@\n+- 周五 10:00 交发票", 1, 0)), text("记下了，周五 10:00 提醒你。")],
       }),
     ],
+    suggestions: ["这周还有什么没做完？", "周五的提醒改到 9 点"],
     queued: [],
     background: [],
   },

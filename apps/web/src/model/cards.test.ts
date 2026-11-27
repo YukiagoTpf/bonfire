@@ -68,7 +68,7 @@ describe("card data", () => {
   });
 
   it("the SuperAgent's card shows its latest words", () => {
-    expect(superAgentCard(snapshot, get("claude:super")).words).toBe("记下了，放进「想看的」。");
+    expect(superAgentCard(snapshot, get("claude:super")).words).toBe("记下了，周五 10:00 提醒你。");
     expect(superAgentCard(snapshot, get("claude:super")).yours).toBeUndefined();
   });
 });

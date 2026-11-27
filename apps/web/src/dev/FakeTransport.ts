@@ -1,5 +1,5 @@
 import type { Resolution, SessionOption, Transport } from "@/model/transport";
-import type { Delivery, HubSnapshot, SessionDetail, SessionView, TurnView } from "@/model/types";
+import type { Block, Delivery, HubSnapshot, SessionDetail, SessionView, TurnView } from "@/model/types";
 
 import type { Scenario } from "./fixtures/scenarios";
 
@@ -43,6 +43,8 @@ export class FakeTransport implements Transport {
     if (!this.started) {
       this.started = true;
       if (this.options.streamInto) this.streamInto(this.options.streamInto, STREAM_TAIL);
+      const also = this.options.alsoStream;
+      if (also) this.later(also.afterMs, () => this.streamInto(also.sessionId, also.text));
       const arrive = this.options.arrive;
       if (arrive) {
         this.later(arrive.afterMs, () =>
@@ -232,11 +234,24 @@ export class FakeTransport implements Transport {
       s.turnStartedAt = this.state.now;
       s.updatedAt = this.state.now;
     });
-    this.later(700, () => this.streamInto(sessionId, role === "super" ? SUPER_REPLY : REPLY));
+    if (role === "super") {
+      // 「交给 acme-api：…」: like the Fire Keeper, write the handoff for the user to send (discussion 21, 4.5).
+      const handoff = this.handoffFor(prompt);
+      this.later(700, () => this.streamInto(sessionId, handoff ? "写好了，你看一下再发：" : SUPER_REPLY, handoff));
+    } else this.later(700, () => this.streamInto(sessionId, REPLY));
   }
 
-  /** Streams `text` into the running turn's last text block, then ends the turn. */
-  private streamInto(sessionId: string, text: string) {
+  private handoffFor(prompt: string): Block | undefined {
+    const match = /^交给\s*([^：:\s]+)\s*[：:]\s*([\s\S]+)$/u.exec(prompt);
+    if (!match) return undefined;
+    const [, project = "", words = ""] = match;
+    const keeper = this.state.sessions.find((s) => s.role === "keeper" && s.project === project);
+    const machine = keeper?.machine ?? this.state.projects.find((p) => p.name === project)?.machines[0] ?? "my-mac";
+    return { kind: "handoff", id: this.id("handoff"), project, keeperId: keeper?.id, machine, text: words.trim() };
+  }
+
+  /** Streams `text` into the running turn's last text block, then ends the turn; `after` is added at the end. */
+  private streamInto(sessionId: string, text: string, after?: Block) {
     const chunks = text.match(/.{1,6}/gsu) ?? [];
     let index = 0;
     const tick = () => {
@@ -254,7 +269,11 @@ export class FakeTransport implements Transport {
       });
       index++;
       if (index < chunks.length) this.later(60, tick);
-      else this.later(200, () => this.finishTurn(sessionId));
+      else
+        this.later(200, () => {
+          if (after) this.update(sessionId, (_s, d) => this.running(d)?.blocks.push(after));
+          this.finishTurn(sessionId);
+        });
     };
     this.later(60, tick);
   }

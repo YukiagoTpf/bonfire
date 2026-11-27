@@ -57,6 +57,19 @@ describe("stripOffsets", () => {
   });
 });
 
+describe("the drawer over the page it came in from", () => {
+  it("keeps that page under the drawer while it slides", () => {
+    expect(stripOffsets(-1, phone, 1)).toEqual({ outer: 0, inner: -400 });
+    expect(stripOffsets(-0.5, phone, 1)).toEqual({ outer: -160, inner: -400 });
+    // Put away: the same place as resting on that page.
+    expect(stripOffsets(0, phone, 1)).toEqual(stripOffsets(1, phone));
+  });
+  it("keeps the switch on that page", () => {
+    expect(pageProgress(-1, phone, 1)).toBe(1);
+    expect(pageProgress(-0.3, phone, 1)).toBe(1);
+  });
+});
+
 describe("pageProgress and firstStop", () => {
   it("keeps the switch on the pages", () => {
     expect(pageProgress(-0.7, phone)).toBe(0);

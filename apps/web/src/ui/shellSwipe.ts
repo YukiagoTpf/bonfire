@@ -61,16 +61,20 @@ export function settleStrip({ rest, position, velocity, strip, fling = FLING_PX_
  * drawer in from the left (it moves the drawer and the pages together),
  * `inner` moves between pages. Past the ends they keep going, so the
  * rubber band shows.
+ *
+ * `under`: the page the drawer came in over (a button opens it from any
+ * page). It stays under the drawer, so -1 … 0 slide the drawer over that
+ * page and putting the drawer away goes back to it.
  */
-export function stripOffsets(position: number, strip: Strip): { outer: number; inner: number } {
+export function stripOffsets(position: number, strip: Strip, under = 0): { outer: number; inner: number } {
   if (strip.drawer > 0) {
     const reveal = Math.max(0, -position);
-    return { outer: -strip.drawer + reveal * strip.drawer, inner: -Math.max(0, position) * strip.page };
+    return { outer: -strip.drawer + reveal * strip.drawer, inner: -(under + Math.max(0, position)) * strip.page };
   }
   return { outer: 0, inner: -position * strip.page };
 }
 
-/** The pages' share of a position, for a switch that follows the finger: 0 … last, never the drawer. */
-export function pageProgress(position: number, strip: Strip): number {
-  return Math.min(strip.last, Math.max(0, position));
+/** The pages' share of a position, for a switch that follows the finger: 0 … last, never the drawer; `under` as in stripOffsets. */
+export function pageProgress(position: number, strip: Strip, under = 0): number {
+  return Math.min(strip.last, Math.max(0, under + Math.max(0, position)));
 }

@@ -104,8 +104,8 @@ interface WheelGesture {
  * full pages side by side, `header` a bar over the pages that moves with
  * them when the drawer comes in. Index -1 is the drawer.
  *
- * - `gestures="touch"` (phones, a Fold): a sideways drag on a page moves
- *   the strip with the finger, one step at most; on release a fling or
+ * - `gestures="touch"` (phones, a Fold): a sideways drag on a page by a
+ *   finger or a pen (never a mouse) moves the strip, one step at most; on release a fling or
  *   half a step commits, else it springs back, with a rubber band at the
  *   ends (shellSwipe.ts). A drag
  *   locks within 30° of the horizontal past 12 px, so lists still scroll;
@@ -118,8 +118,9 @@ interface WheelGesture {
  *
  * Every page stays mounted, so scroll positions and drafts survive; at
  * rest the ones not shown are inert and out of the reading order (10.3),
- * and pages hear it through usePaneVisible. With the drawer in, a
- * press on the pages' edge or Esc puts it away. Movement follows the
+ * and pages hear it through usePaneVisible. The drawer comes in over the
+ * page it was opened from; a press on the pages' edge, Esc or a swipe
+ * puts it away, back to that page. Movement follows the
  * system's reduced motion through the tokens (9.2).
  */
 export function ShellPager({
@@ -161,6 +162,8 @@ export function ShellPager({
   const returnFocus = useRef<HTMLElement | null>(null);
   const indexRef = useRef(index);
   const position = useRef(index);
+  // The page the drawer came in over: it stays under the drawer and is where putting the drawer away goes.
+  const under = useRef(Math.max(0, index));
   const listeners = useRef(new Set<Listener>());
   const hasDrawer = drawer !== undefined;
   const last = pages.length - 1;
@@ -175,7 +178,9 @@ export function ShellPager({
     (p: number, animate: boolean) => {
       position.current = p;
       const strip = measure();
-      const { outer, inner } = stripOffsets(p, strip);
+      // While the drawer is in, or a drag that began there runs: the page under it.
+      const below = indexRef.current === -1 || gesture.current?.rest === -1 ? under.current : 0;
+      const { outer, inner } = stripOffsets(p, strip, below);
       const transition = animate ? "" : "none";
       for (const [element, x] of [
         [drawerPane.current, outer],
@@ -190,7 +195,7 @@ export function ShellPager({
         shade.current.style.transition = transition;
         shade.current.style.opacity = String(Math.min(1, Math.max(0, -p)));
       }
-      const progress = pageProgress(p, strip);
+      const progress = pageProgress(p, strip, below);
       for (const listener of listeners.current) listener(progress, animate);
     },
     [measure],
@@ -206,13 +211,14 @@ export function ShellPager({
       listeners.current.add(listener);
       return () => listeners.current.delete(listener);
     },
-    current: () => pageProgress(position.current, measured.current()),
+    current: () => pageProgress(position.current, measured.current(), indexRef.current === -1 ? under.current : 0),
   }));
 
   // At rest where `index` says; again whenever the window changes size.
   useLayoutEffect(() => {
     const was = indexRef.current;
     indexRef.current = index;
+    if (index === -1 && was >= 0) under.current = was;
     if (gesture.current?.lock === "horizontal") return;
     apply(index, was !== index);
   }, [index, apply]);
@@ -272,7 +278,7 @@ export function ShellPager({
       }
       if (event.key === "Escape" && !event.defaultPrevented && indexRef.current === -1) {
         event.preventDefault();
-        go(0);
+        go(under.current);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -349,7 +355,8 @@ export function ShellPager({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     swallowClick.current = false;
-    if (!swipes || !event.isPrimary || event.button !== 0 || !root.current) return;
+    // Only a finger or a pen drags the strip: a mouse drag selects text (a desktop window 600 to 1100 wide).
+    if (!swipes || event.pointerType === "mouse" || !event.isPrimary || event.button !== 0 || !root.current) return;
     // The window's left edge belongs to the system's back gesture, except to put the drawer away.
     if (event.clientX < EDGE_GUARD_PX && indexRef.current !== -1) return;
     gesture.current = {
@@ -403,7 +410,8 @@ export function ShellPager({
     apply(next, true);
     if (next !== g.rest) {
       if ("vibrate" in navigator) navigator.vibrate(8);
-      change(next);
+      // Swiping the drawer away goes back to the page it came in over.
+      change(g.rest === -1 && next === 0 ? under.current : next);
     }
   };
 
@@ -466,7 +474,7 @@ export function ShellPager({
             <button
               type="button"
               aria-label={closeDrawerLabel}
-              onClick={() => go(0)}
+              onClick={() => go(under.current)}
               className="absolute inset-0 cursor-default outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
             />
           ) : null}

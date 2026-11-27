@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+
+import { baseSnapshot } from "@/dev/fixtures/base";
+
+import { keyAction } from "./keys";
+import { canSplit, closeTab, findPane, initialLayout, moveFocus, paneCount, showTab, SMITH_TAB, splitWith, tabsOf } from "./layout";
+import { repoAskCount, repoState, reposOf, sessionState } from "./model";
+
+const hub = baseSnapshot();
+const acme = reposOf(hub).find((r) => r.project === "acme-api");
+
+describe("layout I: repos", () => {
+  it("lists a project once per computer its Smith runs on, with that Smith's Leaders", () => {
+    expect(acme?.machine).toBe("my-mac");
+    expect(acme?.smith?.id).toBe("claude:k-acme");
+    // grok:l-ci runs on dev-box but its Smith is on my-mac: it stays with its Smith.
+    expect(acme?.leaders.map((l) => l.id)).toEqual(expect.arrayContaining(["claude:l-login", "grok:l-ci", "claude:l-index"]));
+  });
+
+  it("rolls a Worker's question up to its Leader and the repo", () => {
+    const login = hub.sessions.find((s) => s.id === "claude:l-login");
+    expect(login?.attention).toBe("working");
+    expect(login && sessionState(hub, login)).toBe("asks");
+    expect(login && sessionState(hub, login, true)).toBe("working");
+    expect(acme && repoState(hub, acme)).toBe("asks");
+    expect(acme && repoAskCount(hub, acme)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("layout I: tabs and splits", () => {
+  const repo = acme;
+  if (!repo) throw new Error("fixture changed: no acme-api");
+
+  it("puts the Smith first, then the Leaders", () => {
+    expect(tabsOf(initialLayout(), repo)[0]).toBe(SMITH_TAB);
+    expect(tabsOf(initialLayout(), repo)).toContain("claude:l-login");
+  });
+
+  it("closing a tab hides it without touching the Leader; showing it again brings it back", () => {
+    const closed = closeTab(initialLayout(), "claude:l-login");
+    expect(tabsOf(closed, repo)).not.toContain("claude:l-login");
+    expect(tabsOf(showTab(closed, "claude:l-login"), repo)).toContain("claude:l-login");
+  });
+
+  it("splits up to 2×2 and no further", () => {
+    let l = initialLayout();
+    l = splitWith(l, "claude:l-login", "right") ?? l;
+    expect(l.grid).toEqual([[SMITH_TAB], ["claude:l-login"]]);
+    l = splitWith(l, "grok:l-ci", "down", 0) ?? l;
+    l = splitWith(l, "claude:l-index", "down", 1) ?? l;
+    expect(paneCount(l)).toBe(4);
+    expect(canSplit(l, "right")).toBe(false);
+    expect(canSplit(l, "down", 0)).toBe(false);
+    expect(splitWith(l, "claude:s-plan", "right")).toBeNull();
+  });
+
+  it("moves a tab that is already showing instead of showing it twice", () => {
+    let l = splitWith(initialLayout(), "claude:l-login", "right") ?? initialLayout();
+    l = splitWith(l, "claude:l-login", "down", 0) ?? l;
+    expect(l.grid).toEqual([[SMITH_TAB, "claude:l-login"]]);
+    expect(findPane(l, "claude:l-login")).toEqual({ col: 0, row: 1 });
+  });
+
+  it("closing a tab shown in a split removes its pane", () => {
+    const l = splitWith(initialLayout(), "claude:l-login", "right");
+    expect(l && paneCount(closeTab(l, "claude:l-login"))).toBe(1);
+  });
+
+  it("moves the focus between panes", () => {
+    const l = splitWith(initialLayout(), "claude:l-login", "right");
+    expect(l && moveFocus(l, "left").focus).toEqual({ col: 0, row: 0 });
+  });
+});
+
+const key = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}, k = "") => ({
+  key: k,
+  code,
+  metaKey: false,
+  ctrlKey: false,
+  altKey: false,
+  shiftKey: false,
+  ...mods,
+});
+
+describe("layout I: keys", () => {
+  it("reads the table of discussion 22 on a Mac", () => {
+    expect(keyAction(key("KeyJ", { metaKey: true }), true)).toEqual({ kind: "fire-keeper" });
+    expect(keyAction(key("KeyI", { metaKey: true }), true)).toEqual({ kind: "inspector" });
+    expect(keyAction(key("Digit3", { ctrlKey: true }), true)).toEqual({ kind: "tab", index: 2 });
+    expect(keyAction(key("BracketRight", { ctrlKey: true, shiftKey: true }), true)).toEqual({ kind: "repo-step", by: 1 });
+    expect(keyAction(key("Backslash", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "split", to: "down" });
+    expect(keyAction(key("ArrowLeft", { ctrlKey: true, altKey: true }, "ArrowLeft"), true)).toEqual({ kind: "focus", to: "left" });
+  });
+
+  it("has no single-letter key, and nothing while the input method composes", () => {
+    expect(keyAction(key("KeyJ"), true)).toBeNull();
+    expect(keyAction(key("KeyO"), true)).toBeNull();
+    expect(keyAction({ ...key("KeyJ", { metaKey: true }), isComposing: true }, true)).toBeNull();
+  });
+
+  it("uses Ctrl for ⌘ elsewhere", () => {
+    expect(keyAction(key("KeyJ", { ctrlKey: true }), false)).toEqual({ kind: "fire-keeper" });
+    expect(keyAction(key("KeyJ", { metaKey: true }), false)).toBeNull();
+  });
+});

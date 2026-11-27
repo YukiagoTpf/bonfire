@@ -1,0 +1,212 @@
+import Foundation
+
+// Layout H (the user's pick of 2026-11-27): the sidebar, the Fire Keeper
+// and the home in one strip; no 「等你」 sections, a red dot on the row
+// that asks, answered in place. Only the words on screen change: code,
+// fields and the protocol keep keeper.
+
+/// Which shell the app shows: the tabs, or layout H. BONFIRE_LAYOUT=h in
+/// the environment (SIMCTL_CHILD_BONFIRE_LAYOUT=h), or `-BONFIRE_LAYOUT h`
+/// as launch arguments.
+enum AppLayout: Equatable {
+    case tabs, h
+
+    static let current: AppLayout = {
+        let v = ProcessInfo.processInfo.environment["BONFIRE_LAYOUT"] ?? UserDefaults.standard.string(forKey: "BONFIRE_LAYOUT")
+        return v?.lowercased() == "h" ? .h : .tabs
+    }()
+}
+
+/// The Fire Keeper's session, until the protocol has a role for the
+/// user's own agent: the demo's.
+let fireKeeperSessionID = "claude:fire-keeper"
+
+extension SessionSummary {
+    var isFireKeeper: Bool { ref.sessionID == fireKeeperSessionID }
+}
+
+/// Layout H's names on screen.
+enum HNames {
+    /// The user's own agent: in English in the Chinese UI too.
+    static let fireKeeper = "Fire Keeper"
+
+    /// A project's keeper: "acme-api Smith".
+    static func smith(_ project: String) -> String { "\(projectTitle(project)) Smith" }
+
+    /// A session's name on a row: a keeper's "… Smith", else its goal.
+    static func of(_ s: HubSession) -> String {
+        if s.session.isFireKeeper { return fireKeeper }
+        return s.role == .keeper ? smith(s.project) : s.goal
+    }
+}
+
+/// What a row on layout H's home has the user answer, worked out from its
+/// card.
+enum HAnswer {
+    /// A permission: 「允许这一次」 right on the row.
+    case allow(Resolution)
+    /// One question, a few answers: each a button, the recommended first.
+    case choose([QuickAnswer])
+    /// Anything else, and a permission that cannot be undone: the session.
+    case open
+}
+
+/// A row's question, as layout H shows it.
+struct HAsk {
+    let item: HubSession
+    /// The card the user answers; nil when the hub says it waits but has none.
+    let card: Interaction?
+
+    /// A permission, when that is what it asks.
+    var permission: Bonfire_V1_PermissionRequest? {
+        if case .permission(let p)? = card?.content { return p }
+        return nil
+    }
+
+    /// Cannot be undone: never one tap from a row (ui-guidelines 6.4).
+    var destructive: Bool { permission.map(isDestructive) ?? false }
+
+    var answer: HAnswer {
+        guard let card else { return .open }
+        if let p = permission {
+            if isDestructive(p) { return .open }
+            return .allow(.with { $0.permission = .with { $0.allow = true; $0.scope = .once } })
+        }
+        if case .question = card.content {
+            let quick = quickAnswers(card)
+            guard !quick.isEmpty else { return .open }
+            // The recommended first (ui-guidelines 8.12).
+            return .choose(quick.filter(\.primary) + quick.filter { !$0.primary })
+        }
+        return .open
+    }
+
+    /// What it asks, in one line: the question, or 「要运行 npm test」.
+    /// On the asker's own row, without 「Leader 求助：」 (ui-guidelines 0.4).
+    var line: String {
+        if let p = permission { return "\(permissionVerb(p)) \(p.summary)" }
+        let s = item.session
+        if let e = s.escalation.text.trimmed.nonEmpty { return firstLine(e) }
+        if let a = s.brief.ask.trimmed.nonEmpty { return firstLine(a) }
+        if let card { return firstLine(cardText(card)) }
+        return item.nowLine
+    }
+
+    /// What the row says once answered (ui-guidelines 5.11, 6.4).
+    func answered(_ picked: String? = nil) -> String {
+        if let p = permission { return "已允许这一次：\(p.summary)" }
+        return "已回答：\(picked ?? "")"
+    }
+}
+
+/// 「要运行」 a command, 「要改」 a file.
+func permissionVerb(_ p: Bonfire_V1_PermissionRequest) -> String {
+    ["edit", "write", "multiedit"].contains(p.toolName.lowercased()) ? "要改" : "要运行"
+}
+
+/// A permission whose action cannot be undone (PermissionOption.destructive).
+func isDestructive(_ p: Bonfire_V1_PermissionRequest) -> Bool {
+    p.options.contains(where: \.destructive)
+}
+
+/// Whether a row has a red dot: it waits on the user. Workers ask through
+/// their Leader, unless taken over; the Fire Keeper has a page of its own.
+func asksUser(_ s: HubSession) -> Bool {
+    s.waitsOnYou && (s.role != .worker || s.session.takenOver) && !s.session.isFireKeeper
+}
+
+/// What a red dot says to VoiceOver: 「有 1 件要你回答」.
+func askSpoken(_ count: Int = 1) -> String { "有 \(count) 件要你回答" }
+
+/// What a Leader is on, for its second line: 「在比对两种去重办法 · 3/5 ·
+/// +58 −12 · 2W」. The words are cut first; numbers and time never are
+/// (ui-guidelines 7.8).
+struct LeaderStatus: Equatable {
+    /// The running step while it works, else its brief's now; its latest
+    /// step when nothing else says.
+    var doing = ""
+    var todoDone = 0
+    var todoTotal = 0
+    var added = 0
+    var removed = 0
+    var workers = 0
+    var failed = 0
+
+    init(_ s: HubSession, team: TeamLine) {
+        let x = s.session
+        let working = s.state == .working
+        let brief = x.brief.now.trimmed
+        doing = (working ? x.activity.trimmed.nonEmpty ?? brief.nonEmpty : brief.nonEmpty)
+            ?? x.recent.last?.trimmed.nonEmpty ?? s.nowLine
+        todoTotal = x.todos.count
+        todoDone = x.todos.filter { $0.status == .done }.count
+        added = Int(x.linesAdded)
+        removed = Int(x.linesRemoved)
+        workers = team.workers
+        failed = team.failed
+    }
+
+    /// The numbers read out as words (the line itself is mostly numbers).
+    var spoken: String {
+        var out: [String] = []
+        if !doing.isEmpty { out.append(doing) }
+        if todoTotal > 0 { out.append("待办做完 \(todoDone) 项，共 \(todoTotal) 项") }
+        if added + removed > 0 { out.append("加了 \(added) 行，删了 \(removed) 行") }
+        if workers > 0 { out.append("\(workers) 个 Worker" + (failed > 0 ? "，\(failed) 个出错" : "")) }
+        return out.joined(separator: "，")
+    }
+}
+
+/// Layout H's home (discussion 20, the phone): every Smith, the running
+/// Leaders by project, then the sessions on their own that ask or have
+/// news, and a row to the rest. The Fire Keeper is on its own page.
+struct HHome: Equatable {
+    var sections: HomeSections
+    /// On their own, asking or with news: rows of their own.
+    var solo: [HubSession]
+    /// All on their own, behind 「独行 · N 个会话 ›」.
+    var soloCount: Int
+
+    init(_ listed: [HubSession]) {
+        let mine = listed.filter { !$0.session.isFireKeeper }
+        sections = HomeSections(mine)
+        solo = sections.waiting.filter { $0.role != .worker } + sections.fresh
+        soloCount = sections.solo.count + sections.fresh.count + sections.waiting.filter { $0.role != .worker }.count
+    }
+
+    /// Rows with a red dot.
+    var asking: Int {
+        sections.keepers.filter(asksUser).count + sections.leaders.reduce(0) { $0 + $1.leaders.filter(asksUser).count }
+            + sections.waiting.filter(asksUser).count
+    }
+
+    /// Nothing but the Fire Keeper anywhere.
+    var isEmpty: Bool { sections.keepers.isEmpty && sections.leaders.isEmpty && soloCount == 0 }
+
+    /// A project's Leaders shown before 「还有 N 个」; one that asks is never
+    /// folded away, its red dot must show.
+    static let foldAfter = 3
+
+    /// The Leaders' groups as the home keeps them (ui-guidelines 7.10):
+    /// projects A–Z, as the Smiths; in a group, each where it first came
+    /// (`seen`, first come first), so a row answered or newly asking does
+    /// not move under the finger.
+    static func stable(_ groups: [LeaderGroup], seen: [String: Int]) -> [LeaderGroup] {
+        groups
+            .map { g in
+                let order = Dictionary(uniqueKeysWithValues: g.leaders.enumerated().map { ($0.element.id, $0.offset) })
+                return LeaderGroup(project: g.project, leaders: g.leaders.sorted {
+                    (seen[$0.id] ?? Int.max, order[$0.id] ?? 0) < (seen[$1.id] ?? Int.max, order[$1.id] ?? 0)
+                })
+            }
+            .sorted { $0.project.localizedStandardCompare($1.project) == .orderedAscending }
+    }
+
+    static func shown(_ g: LeaderGroup, unfolded: Bool) -> [HubSession] {
+        unfolded ? g.leaders : g.leaders.enumerated().filter { $0.offset < foldAfter || asksUser($0.element) }.map(\.element)
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}

@@ -103,6 +103,36 @@ final class SessionModel {
     func showDemo(_ turns: [Turn], suggestion: String = "") {
         self.turns = turns
         self.suggestion = suggestion
+        demo = true
+        loaded = true
+        hasEarlier = false
+    }
+
+    /// A made-up session (the demo): a message sent is answered here.
+    private(set) var demo = false
+
+    /// The demo's reply to a message: a turn that runs a moment, then says
+    /// it took it (DemoFleet.fireKeeperReply).
+    private func demoSend(_ text: String) {
+        let from = (turns.map(\.seqTo).max() ?? 0) + 10
+        let id = "demo-\(from)"
+        turns.append(.with {
+            $0.turnID = id
+            $0.seqFrom = from
+            $0.seqTo = from + 9
+            $0.prompt = text
+            $0.state = .running
+            $0.startedAtMs = nowMs()
+        })
+        Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            guard let i = turns.firstIndex(where: { $0.turnID == id }) else { return }
+            let answer = DemoFleet.fireKeeperReply(text)
+            turns[i].answer = answer
+            turns[i].steps = [.with { $0.kind = .text; $0.text = answer; $0.seqFrom = from + 5; $0.seqTo = from + 5 }]
+            turns[i].state = .done
+            turns[i].endedAtMs = nowMs()
+        }
     }
 
     /// A turn the demo adds later, as if the user had replied.
@@ -291,6 +321,12 @@ final class SessionModel {
     }
 
     func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "") async -> SendOutcome {
+        #if DEBUG
+        if demo {
+            demoSend(text)
+            return .sent
+        }
+        #endif
         let unsure = "不确定有没有发出去，看看电脑上的终端"
         do {
             let r = try await link.call(.with {

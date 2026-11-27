@@ -391,6 +391,7 @@ enum DemoFleet {
             t.interjections.append(text)
             t.interjectionSeqs.append(t.seqFrom + 4)
         }
+        if key.hasSuffix(fireKeeperSessionID) { return fireKeeperTurns(now: now) }
         if key.hasSuffix("claude:csv") { return events(now: now) }
         if key.hasSuffix("claude:kb") {
             // A keeper: the user's asks, two leaders' questions in a row,

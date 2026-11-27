@@ -24,6 +24,11 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 需要时都走配置文件或环境变量。示例和测试里用占位值，比如 `hub.example.com`、`my-mac`、`/home/me/project`。
 个人和本机环境写在 `*.local.md`（已被 gitignore）。
 
+脱敏检查用的词表本身也是个人信息：
+- 词表只放在本机 `~/.config/bonfire/secrets/sanitize-deny`，不进仓库。
+- 提交说明、给 agent 的任务说明、命令里都不写表里的词，只写「用本机词表查过」。
+- 本机装了 git 钩子（`commit-msg`、`pre-commit`），提交说明或改动里出现表里的词就拒绝提交。不要用 `--no-verify` 绕过。
+
 ## 第三方代码
 
 - 只复用 MIT、Apache-2.0 这类宽松许可证的代码。复用时在文件头注明来源和许可证，并登记到 `THIRD_PARTY_NOTICES.md`。

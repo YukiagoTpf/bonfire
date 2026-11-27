@@ -14,6 +14,24 @@ import { FilesRow } from "../cards/FilesRow";
 
 export type HandoffBlock = Extract<Block, { kind: "handoff" }>;
 
+/**
+ * When each card was sent from this page, by the card's identity: it
+ * outlives the component, so a remount (the window crossing 1100 px,
+ * another repo and back) shows the sent line, not the button again. The
+ * protocol has no handoff yet to say it; until then this is the record.
+ */
+const sentHandoffs = new Map<string, number>();
+const handoffKey = (block: HandoffBlock) => `${block.project}:${block.id}`;
+
+/** When the card was sent: from the block, else from this page. */
+export function handoffSentAt(block: HandoffBlock): number | undefined {
+  return block.sentAt ?? sentHandoffs.get(handoffKey(block));
+}
+
+export function rememberHandoffSent(block: HandoffBlock, at: number) {
+  sentHandoffs.set(handoffKey(block), at);
+}
+
 /** A sent card says 「已发出」 this long before it folds into its one line (ui-guidelines 1.12, 5.11). */
 const SENT_MS = 2000;
 /** Longer words than this fold behind 「显示全部」 (3.8: about six lines). */
@@ -35,7 +53,7 @@ export function HandoffCard({ block, onOpenSession }: { block: HandoffBlock; onO
   const names = useNames();
   const announce = useAnnounce();
   const [state, setState] = useState<{ kind: "idle" } | { kind: "busy" } | { kind: "done"; at: number } | { kind: "failed"; text: string }>({ kind: "idle" });
-  const [sentAt, setSentAt] = useState(block.sentAt);
+  const [sentAt, setSentAt] = useState(() => handoffSentAt(block));
   const [all, setAll] = useState(false);
   useEffect(() => {
     if (state.kind !== "done") return;
@@ -69,6 +87,7 @@ export function HandoffCard({ block, onOpenSession }: { block: HandoffBlock; onO
     sent.then(
       () => {
         setState({ kind: "done", at: hub.now });
+        rememberHandoffSent(block, hub.now);
         announce(`已交给 ${smith}`);
       },
       (e: unknown) => setState({ kind: "failed", text: `没发出去：${e instanceof Error ? e.message : String(e)}，再点一次` }),

@@ -5,14 +5,15 @@ import { LayoutD } from "./LayoutD";
 import { LayoutE, LayoutESession } from "./LayoutE";
 import { LayoutF, LayoutFSession } from "./LayoutF";
 import { LayoutG, LayoutGSession } from "./LayoutG";
+import { LayoutH, LayoutHSession } from "./LayoutH";
 
 /**
  * The main screen's layout candidates (docs/web-ui.md section 5): the user clicks
- * through them in the gallery (?variant=A…G, D by default). When one is chosen, the
+ * through them in the gallery (?variant=A…H, D by default). When one is chosen, the
  * others are deleted and docs/layout.md records the choice. A–D share the session
- * page (screens/session/SessionView); E–G each bring their own session screen too.
+ * page (screens/session/SessionView); E–H each bring their own session screen too.
  */
-export type LayoutVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G";
+export type LayoutVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
 
 /** D first: it is the default. */
 export const LAYOUT_VARIANTS: ReadonlyArray<{ value: LayoutVariant; label: string }> = [
@@ -23,6 +24,7 @@ export const LAYOUT_VARIANTS: ReadonlyArray<{ value: LayoutVariant; label: strin
   { value: "E", label: "E 稳" },
   { value: "F", label: "F 快" },
   { value: "G", label: "G 微操" },
+  { value: "H", label: "H（E+F）" },
 ];
 
 /** The session screen's candidates: A–D share one page, shown as D. */
@@ -31,6 +33,7 @@ export const SESSION_VARIANTS: ReadonlyArray<{ value: LayoutVariant; label: stri
   { value: "E", label: "E 稳" },
   { value: "F", label: "F 快" },
   { value: "G", label: "G 微操" },
+  { value: "H", label: "H（E+F）" },
 ];
 
 export function MainScreen({ variant, initialSession }: { variant: LayoutVariant; initialSession?: string }) {
@@ -49,6 +52,8 @@ export function MainScreen({ variant, initialSession }: { variant: LayoutVariant
       return <LayoutF initialSession={initialSession} />;
     case "G":
       return <LayoutG initialSession={initialSession} />;
+    case "H":
+      return <LayoutH initialSession={initialSession} />;
   }
 }
 
@@ -61,6 +66,8 @@ export function layoutSessionScreen({ variant, sessionId }: { variant: LayoutVar
       return <LayoutFSession sessionId={sessionId} />;
     case "G":
       return <LayoutGSession sessionId={sessionId} />;
+    case "H":
+      return <LayoutHSession sessionId={sessionId} />;
     default:
       return null;
   }

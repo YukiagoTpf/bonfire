@@ -1,0 +1,117 @@
+import { useRef, useState } from "react";
+
+import { useHub } from "@/model/hub";
+import { sessionById } from "@/model/selectors";
+import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
+
+import { SessionView } from "../../session/SessionView";
+import { useShort } from "../layoutE/useForm";
+import { Layer } from "../layoutF/Phone";
+import { DispatchSheet } from "./DispatchSheet";
+import { FireKeeperPage } from "./FireKeeperPage";
+import { PhoneHome } from "./Home";
+import { RoutePage } from "./Pages";
+import { NavSidebar, type Route } from "./Sidebar";
+import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
+import { asking, useAsks } from "./useAsks";
+
+/**
+ * Layout H on a phone and a Fold's cover (discussion 20): one strip,
+ * sidebar | Fire Keeper | home, opening on the Fire Keeper. A left swipe
+ * there goes home, a right swipe brings the sidebar in; from home a right
+ * swipe comes back. The bar's switch and buttons do the same. A session,
+ * or a page from the sidebar, is pushed over the strip, which stays as it
+ * was underneath (scroll, drafts); the system's own edge swipe takes it
+ * back. Short windows (680 px high or less) get 48 px headers.
+ */
+export function PhoneH({ initialSession }: { initialSession?: string }) {
+  const hub = useHub();
+  const short = useShort();
+  const pager = useRef<ShellPagerHandle>(null);
+  // The Fire Keeper lives on its page, not in the stack.
+  const startsOnSuper = sessionById(hub, initialSession)?.role === "super";
+  const [page, setPage] = useState(FIRE_KEEPER_PAGE);
+  const [route, setRoute] = useState<Route | null>(null);
+  const [sessionId, setSessionId] = useState(startsOnSuper ? undefined : initialSession);
+  const [dispatching, setDispatching] = useState(false);
+  const [newChat, setNewChat] = useState(false);
+  // The page under the sidebar: where the bar stays while the sidebar is in.
+  const [lastPage, setLastPage] = useState(FIRE_KEEPER_PAGE);
+  const turn = (next: number) => {
+    setPage(next);
+    if (next >= 0) setLastPage(next);
+  };
+  const asks = useAsks({ announce: true });
+  const session = sessionById(hub, sessionId);
+  const pushed = Boolean(route) || Boolean(session);
+
+  const open = (id: string) => {
+    if (sessionById(hub, id)?.role === "super") {
+      setSessionId(undefined);
+      setRoute(null);
+      pager.current?.go(FIRE_KEEPER_PAGE);
+    } else setSessionId(id);
+  };
+
+  const shell = (
+    <ShellPager
+      ref={pager}
+      index={page}
+      onIndexChange={turn}
+      disabled={pushed || dispatching}
+      drawer={
+        <NavSidebar
+          onRoute={(next) => {
+            setRoute(next);
+            turn(lastPage);
+          }}
+        />
+      }
+      header={
+        <TopBar
+          page={lastPage}
+          short={short}
+          sidebarOpen={page === -1}
+          onPage={(next) => pager.current?.go(next)}
+          onSidebar={() => pager.current?.go(-1)}
+          onNewChat={() => setNewChat(true)}
+          onDispatch={() => setDispatching(true)}
+          homeDot={asking(hub).length > 0}
+        />
+      }
+      pages={[
+        { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} /> },
+        {
+          key: "home",
+          label: PAGE_LABELS[HOME_PAGE],
+          node: <PhoneHome asks={asks} onOpen={open} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => setDispatching(true)} />,
+        },
+      ]}
+    />
+  );
+
+  return (
+    <div className="relative h-dvh bg-bg">
+      <Layer hidden={pushed}>{shell}</Layer>
+      {route ? (
+        <Layer over hidden={Boolean(session)}>
+          <RoutePage route={route} asks={asks} onOpen={open} onBack={() => setRoute(null)} short={short} />
+        </Layer>
+      ) : null}
+      {session ? (
+        <Layer over>
+          <SessionView
+            key={session.id}
+            sessionId={session.id}
+            teamTab={false}
+            compactControls="auto"
+            shortHeader={short}
+            onBack={() => setSessionId(undefined)}
+            onOpenSession={open}
+          />
+        </Layer>
+      ) : null}
+      <DispatchSheet open={dispatching} onOpenChange={setDispatching} onOpen={open} />
+    </div>
+  );
+}

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 
 import { meterLevel, percent, tokens } from "@/model/format";
 import { useHub, useTransport } from "@/model/hub";
+import { useNames } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
 import type { SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
@@ -48,6 +49,7 @@ export function SessionView({
   compactControls = false,
   composerAccessory,
   shortHeader = false,
+  header = true,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
@@ -75,6 +77,8 @@ export function SessionView({
   composerAccessory?: ReactNode;
   /** A 48 px header instead of 56, for short windows (agy note 3: at most 680 px high). */
   shortHeader?: boolean;
+  /** The header with its name and 「⋯」; off where the page's own bar already says whose it is (layout H's Fire Keeper page). */
+  header?: boolean;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -112,7 +116,7 @@ export function SessionView({
 
   return (
     <div ref={page} className="flex h-full min-h-0 flex-col bg-bg">
-      <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} short={shortHeader} />
+      {header ? <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} short={shortHeader} /> : null}
       {showConnection && !hub.hub.connected ? (
         <div className="border-b border-border bg-surface px-4 py-1.5">
           <Notice tone="warning">连不上 Firelink，正在重连</Notice>
@@ -254,6 +258,8 @@ function SessionHeader({
   short?: boolean;
 }) {
   const transport = useTransport();
+  const names = useNames();
+  const name = names.session(session);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const isLeader = session.role === "leader";
   return (
@@ -265,11 +271,11 @@ function SessionHeader({
         <SessionAvatar project={session.project} agent={session.agent} emoji={session.emoji} size="sm" />
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <h1 className="truncate text-sm font-medium text-text">{sessionName(session)}</h1>
+        <h1 className="truncate text-sm font-medium text-text">{name}</h1>
         <SessionStateLine session={session} />
       </div>
       {actions}
-      <Menu trigger={<IconButton icon={MoreIcon} label={`${sessionName(session)}的更多操作`} noTooltip />}>
+      <Menu trigger={<IconButton icon={MoreIcon} label={`${name}的更多操作`} noTooltip />}>
         <MenuItem icon={RenameIcon}>改名字</MenuItem>
         <MenuItem icon={FaceIcon}>换头像</MenuItem>
         <MenuItem icon={MuteIcon}>静音</MenuItem>
@@ -291,7 +297,7 @@ function SessionHeader({
       <ConfirmDialog
         open={confirmEnd}
         onOpenChange={setConfirmEnd}
-        title={isLeader ? `解散「${sessionName(session)}」的队伍？` : `结束「${sessionName(session)}」？`}
+        title={isLeader ? `解散「${name}」的队伍？` : `结束「${name}」？`}
         description={
           isLeader
             ? "Leader 和它的 Worker 都会停下。对话记录还在，能恢复。"
@@ -324,6 +330,7 @@ function SessionComposer({
   pointer?: ReactNode;
 }) {
   const transport = useTransport();
+  const names = useNames();
   const [draft, setDraft] = useState("");
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -458,7 +465,7 @@ function SessionComposer({
       value={draft}
       onChange={setDraft}
       placeholder={
-        working ? sendLabel(session, way) : session.role === "keeper" ? `跟 ${session.project} Keeper 说` : session.role === "super" ? "随手记一句…" : "发消息"
+        working ? sendLabel(session, way) : session.role === "keeper" ? `跟 ${names.keeper(session.project)} 说` : session.role === "super" ? "随手记一句…" : "发消息"
       }
       sendLabel={sendLabel(session, way)}
       otherLabel={both ? SEND_WHILE_WORKING[otherWay] : undefined}

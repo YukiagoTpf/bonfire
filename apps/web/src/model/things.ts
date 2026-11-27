@@ -32,8 +32,8 @@ function digestParts(digest: string | undefined): { asked?: string; result?: str
   return { asked: digest.slice(0, at).trim(), result: digest.slice(at + 1).trim() };
 }
 
-function teamTitle(role: Role, turns: TurnView[]): string {
-  if (role === "leader") return "Keeper 派的任务";
+function teamTitle(role: Role, turns: TurnView[], keeperWord: string): string {
+  if (role === "leader") return `${keeperWord} 派的任务`;
   if (role === "worker") return "Leader 派的任务";
   return resultOf(turns[0]) || "开头";
 }
@@ -49,7 +49,7 @@ export function resultOf(turn: TurnView | undefined): string {
   return sentence.replace(/[*`#>]/gu, "").trim();
 }
 
-export function groupThings(turns: TurnView[], role: Role): Thing[] {
+export function groupThings(turns: TurnView[], role: Role, keeperWord = "Keeper"): Thing[] {
   const things: Thing[] = [];
   for (const turn of turns) {
     const current = things.at(-1);
@@ -72,7 +72,7 @@ export function groupThings(turns: TurnView[], role: Role): Thing[] {
     thing.running = thing.turns.some((t) => t.state === "running");
     thing.endedAt = thing.running ? undefined : last.endedAt;
     if (first.cause === "you") thing.title = digestParts(first.digest).asked || firstLine(first.prompt);
-    else if (first.cause === "team") thing.title = teamTitle(role, thing.turns);
+    else if (first.cause === "team") thing.title = teamTitle(role, thing.turns, keeperWord);
     else thing.title = firstLine(first.prompt);
   }
   return things;

@@ -1,0 +1,84 @@
+import { useState } from "react";
+
+import { useHub, useTransport } from "@/model/hub";
+import { projectKeepers } from "@/model/selectors";
+import { LineInput } from "@/ui/LineInput";
+import { Notice } from "@/ui/Notice";
+import { Sheet } from "@/ui/Sheet";
+import { Tabs } from "@/ui/Tabs";
+
+import type { OpenSession } from "../parts";
+import { H_NAMES } from "./names";
+
+/**
+ * 「派活」 from the bar (layout H): pick the project, write one line, and
+ * it goes to that project's Smith (one is opened when it has none). The
+ * project starts at `project`, else the first. What happened is said here.
+ */
+export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { open: boolean; onOpenChange: (open: boolean) => void; onOpen: OpenSession; project?: string }) {
+  const hub = useHub();
+  const transport = useTransport();
+  const [project, setProject] = useState(given ?? hub.projects[0]?.id ?? "");
+  const [result, setResult] = useState<{ tone: "done" | "error"; text: string } | null>(null);
+  const [draft, setDraft] = useState("");
+  const keeper = project ? projectKeepers(hub, project)[0] : undefined;
+  const name = H_NAMES.keeper(project);
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setResult(null);
+        onOpenChange(next);
+      }}
+      title="派活"
+    >
+      <div className="flex flex-col gap-4">
+        {hub.projects.length > 1 ? (
+          <Tabs label="项目" value={project} onChange={setProject} items={hub.projects.map((p) => ({ value: p.id, label: p.name }))} />
+        ) : null}
+        {project ? (
+          <div className="flex flex-col gap-2">
+            <LineInput
+              value={draft}
+              onChange={setDraft}
+              focusOnMount
+              placeholder={`派活给 ${name}`}
+              sendLabel={`发给 ${name}`}
+              onSend={(text) => {
+                setResult(null);
+                transport.askKeeper(project, text).then(
+                  () => setResult({ tone: "done", text: `已发给 ${name}` }),
+                  (e: unknown) => {
+                    setDraft(text);
+                    setResult({ tone: "error", text: `没发出去：${e instanceof Error ? e.message : String(e)}` });
+                  },
+                );
+              }}
+            />
+            <p className="text-xs text-secondary">
+              {keeper ? `${keeper.machine} · ${keeper.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}` : `还没有 ${name}，会在 ${hub.machines[0]?.name ?? "这台电脑"} 上开一个`}
+            </p>
+            {result ? (
+              <Notice
+                tone={result.tone}
+                onOpen={
+                  result.tone === "done" && keeper
+                    ? () => {
+                        onOpenChange(false);
+                        onOpen(keeper.id);
+                      }
+                    : undefined
+                }
+                onDismiss={() => setResult(null)}
+              >
+                {result.text}
+              </Notice>
+            ) : null}
+          </div>
+        ) : (
+          <p className="text-sm text-secondary">还没有项目。先在电脑上开一个会话。</p>
+        )}
+      </div>
+    </Sheet>
+  );
+}

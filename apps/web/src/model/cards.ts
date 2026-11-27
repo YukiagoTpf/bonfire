@@ -233,16 +233,25 @@ export function failedWords(data: Pick<WaitingCardData, "answer" | "subject" | "
   return failedLine(picked(data, pick).resolution, reason);
 }
 
+/** Why answer() refuses to allow from a row: a permission that cannot be undone is answered on the session page's whole card (6.4). */
+export const DESTRUCTIVE_FROM_ROW = "这一步改不回来，要在会话里的权限卡上答";
+
 /**
  * Sends what was picked on a waiting card: allows the card once, answers
  * it, or, for a question with no card, sends the answer as a message.
  * Rejects as the transport does; nothing is retried (ui-guidelines 5.7).
+ * Never allows a permission that cannot be undone (6.4), whatever the
+ * row shows: the session page's permission card answers those itself
+ * (transport.respond), not through here.
  */
 export function answer(transport: Transport, snapshot: HubSnapshot, session: SessionView, pick: AnswerPick): Promise<void> {
   const card = session.escalation?.card;
   const interaction = escalationCard(snapshot, session);
   const respond = (resolution: Resolution) => transport.respond(card?.sessionId ?? session.id, card?.interactionId ?? "", resolution);
-  if (pick.kind === "allow") return respond({ kind: "permission", allow: true, scope: "once" });
+  if (pick.kind === "allow") {
+    if (interaction?.kind === "permission" && interaction.destructive) return Promise.reject(new Error(DESTRUCTIVE_FROM_ROW));
+    return respond({ kind: "permission", allow: true, scope: "once" });
+  }
   const choice = answerData(snapshot, session);
   const text = choice.kind === "choose" ? choice.choices[pick.index]?.label : undefined;
   if (text === undefined) return Promise.reject(new Error("没有这个选项"));

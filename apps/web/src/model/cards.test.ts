@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { baseSnapshot } from "@/dev/fixtures/base";
 
-import { answer, answerData, answeredWords, failedWords, keeperRow, leaderCard, waitingCard } from "./cards";
+import { answer, answerData, DESTRUCTIVE_FROM_ROW, answeredWords, failedWords, keeperRow, leaderCard, waitingCard } from "./cards";
 import type { Transport } from "./transport";
 import type { SessionView } from "./types";
 
@@ -93,8 +93,19 @@ describe("answer()", () => {
 
   it("allows a passed-up card in the session that holds it", async () => {
     const t = transport();
-    await answer(t, snapshot, get("claude:l-index"), { kind: "allow" });
+    // The fixture's card changes a database; the same card made undoable.
+    const undoable = structuredClone(snapshot);
+    for (const turn of undoable.details["codex:w-index"]?.turns ?? []) {
+      for (const block of turn.blocks) if (block.kind === "interaction" && block.interaction.kind === "permission") block.interaction.destructive = false;
+    }
+    await answer(t, undoable, get("claude:l-index"), { kind: "allow" });
     expect(t.respond).toHaveBeenCalledWith("codex:w-index", "ix-index-staging", { kind: "permission", allow: true, scope: "once" });
+  });
+
+  it("never allows a permission that cannot be undone (6.4), whatever a row shows", async () => {
+    const t = transport();
+    await expect(answer(t, snapshot, get("claude:l-index"), { kind: "allow" })).rejects.toThrow(DESTRUCTIVE_FROM_ROW);
+    expect(t.respond).not.toHaveBeenCalled();
   });
 
   it("answers a question, a dialog by key, a cardless question by message", async () => {

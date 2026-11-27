@@ -32,7 +32,8 @@ describe("card data", () => {
     expect(data.ask).toBe("要运行");
     expect(data.code).toContain("CREATE INDEX CONCURRENTLY");
     expect(data.meta).toMatchObject({ text: "acme-api", time: { style: "ago" } });
-    expect(data.answer).toEqual({ kind: "allow" });
+    // It changes a database: never allowed from a card, only opened (ui-guidelines 6.4).
+    expect(data.answer).toEqual({ kind: "open", label: "打开会话" });
     expect(JSON.stringify(data)).not.toContain("w-index");
   });
 

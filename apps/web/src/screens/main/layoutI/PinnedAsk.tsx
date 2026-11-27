@@ -1,0 +1,145 @@
+import { useState } from "react";
+
+import { useHub, useTransport } from "@/model/hub";
+import type { SessionView as Session } from "@/model/types";
+import { Button } from "@/ui/Button";
+import { CodeBlock } from "@/ui/CodeBlock";
+import { BackIcon, ForwardIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+import { Notice } from "@/ui/Notice";
+import { StatusDot } from "@/ui/StatusDot";
+
+import { InteractionCard } from "../../session/InteractionCard";
+import { nameOf } from "../layoutH/names";
+import { pendingOf, workerAsks, type PendingInteraction } from "./model";
+
+type Item =
+  | { kind: "own"; key: string; interaction: PendingInteraction }
+  | { kind: "worker"; key: string; worker: Session; interaction: PendingInteraction }
+  | { kind: "message"; key: string };
+
+/** What a Leader (or a solo session) has to ask, for the card above its input: its own cards, its Workers', a question sent as words. */
+export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): Item[] {
+  if (session.ended) return [];
+  const own: Item[] = pendingOf(hub, session.id).map((interaction) => ({ kind: "own", key: `own:${interaction.id}`, interaction }));
+  const workers: Item[] = workerAsks(hub, session).map(({ worker, interaction }) => ({ kind: "worker", key: `w:${worker.id}:${interaction.id}`, worker, interaction }));
+  const message: Item[] = session.attention === "waiting" && !session.escalation?.card && (session.escalation || session.brief?.ask) ? [{ kind: "message", key: "message" }] : [];
+  return [...own, ...workers, ...message];
+}
+
+/**
+ * The question pinned above a Leader's input (discussion 22, 方案一; the
+ * Worker approvals of a coordinator's chat): one at a time, 「1 / 2」 to
+ * step when there are more.
+ *
+ * - The Leader's own card: the whole card (scope, 拒绝 and all), not in
+ *   the conversation again (0.4).
+ * - A Worker's card: the same, under the Worker's name, with 「去 Worker
+ *   里看」. One that cannot be undone shows what it would run and only
+ *   「进去看」, which opens the Worker beside (6.4).
+ * - A question asked in words: its quick answers, sent as a message; or
+ *   the input below.
+ */
+export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenWorker: (workerId: string) => void }) {
+  const hub = useHub();
+  const transport = useTransport();
+  const items = pinnedItems(hub, session);
+  const [index, setIndex] = useState(0);
+  if (items.length === 0) return null;
+  const at = Math.min(index, items.length - 1);
+  const item = items[at];
+  if (!item) return null;
+  return (
+    <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="flex max-h-80 flex-col gap-1.5 overflow-y-auto">
+      <div className="flex items-center gap-2 text-xs text-secondary">
+        <StatusDot tone="waiting" />
+        <span className="min-w-0 flex-1 truncate">
+          {item.kind === "worker" ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "要权限" : "要你回答"}` : `${nameOf(session)} 要你回答`}
+        </span>
+        {items.length > 1 ? (
+          <span className="flex shrink-0 items-center gap-0.5 tabular-nums">
+            <IconButton icon={BackIcon} size="sm" label="上一件" disabled={at === 0} onClick={() => setIndex(at - 1)} />
+            {at + 1} / {items.length}
+            <IconButton icon={ForwardIcon} size="sm" label="下一件" disabled={at === items.length - 1} onClick={() => setIndex(at + 1)} />
+          </span>
+        ) : null}
+      </div>
+      {item.kind === "own" ? (
+        <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(session.id, item.interaction.id, r)} />
+      ) : item.kind === "worker" ? (
+        item.interaction.kind === "permission" && item.interaction.destructive ? (
+          <div key={item.key} className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+            <CodeBlock code={item.interaction.summary} label="要运行的命令" lines={4} />
+            <Notice tone="warning" live={false}>
+              这一步改不回来，进去看清楚再定
+            </Notice>
+            <div>
+              <Button size="sm" data-answer="" onClick={() => onOpenWorker(item.worker.id)}>
+                进去看
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div key={item.key} className="flex flex-col gap-1.5">
+            <InteractionCard interaction={item.interaction} onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)} />
+            <div>
+              <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
+                去 Worker 里看
+              </Button>
+            </div>
+          </div>
+        )
+      ) : (
+        <MessageAsk key={item.key} session={session} />
+      )}
+    </section>
+  );
+}
+
+/** A question with no card: the words, and its quick answers as light buttons (1.6), sent as a message; else the input below answers. */
+function MessageAsk({ session }: { session: Session }) {
+  const transport = useTransport();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState<string | null>(null);
+  const text = session.escalation?.text ?? session.brief?.ask ?? "";
+  const options = session.escalation?.options ?? [];
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+      <p className="text-sm whitespace-pre-wrap text-text select-text">{text}</p>
+      {sent ? (
+        <Notice tone="done">{`已回答：${sent}`}</Notice>
+      ) : options.length ? (
+        <div className="flex flex-wrap gap-2">
+          {options.map((label, i) => (
+            <Button
+              key={label}
+              size="sm"
+              data-answer={i === 0 ? "" : undefined}
+              busy={busy === label}
+              disabled={busy !== null && busy !== label}
+              onClick={() => {
+                setBusy(label);
+                setError(null);
+                transport
+                  .send(session.id, label)
+                  .then(() => setSent(label))
+                  .catch((e: unknown) => setError(`没回答成：${e instanceof Error ? e.message : String(e)}`))
+                  .finally(() => setBusy(null));
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs text-secondary">在下面的输入框里回答</p>
+      )}
+      {error ? (
+        <Notice tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </Notice>
+      ) : null}
+    </div>
+  );
+}

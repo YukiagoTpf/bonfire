@@ -1,0 +1,159 @@
+import { workersOf } from "@/model/selectors";
+import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
+
+/**
+ * Where a session or a repo stands in layout I's desktop (discussion 22,
+ * section 7), the most pressing first: something to answer (a red dot),
+ * an error (a red 「!」), at work (a breathing dot), done and not seen yet
+ * (an ink dot, the name in bold), idle (nothing), ended (a check, tabs only).
+ */
+export type IState = "asks" | "error" | "working" | "unseen" | "idle" | "ended";
+
+const RANK: Record<IState, number> = { asks: 0, error: 1, working: 2, unseen: 3, idle: 4, ended: 5 };
+
+export function mostPressing(states: Iterable<IState>): IState {
+  let best: IState = "idle";
+  for (const s of states) if (s !== "ended" && RANK[s] < RANK[best]) best = s;
+  return best;
+}
+
+/** A repo: a project on the computer its Smith runs on, with the Smith's Leaders and the project's solo sessions there. */
+export interface Repo {
+  key: string;
+  project: string;
+  machine: string;
+  smith?: Session;
+  /** Its Leaders in the order they started, the ended ones too (their tabs show a check). */
+  leaders: Session[];
+  solo: Session[];
+}
+
+export type PendingInteraction = InteractionView & { state: "pending" };
+
+/** A session's cards still waiting on the user, in order. */
+export function pendingOf(hub: HubSnapshot, sessionId: string): PendingInteraction[] {
+  const out: PendingInteraction[] = [];
+  for (const turn of hub.details[sessionId]?.turns ?? []) {
+    for (const block of turn.blocks) {
+      if (block.kind === "interaction" && block.interaction.state === "pending") out.push(block.interaction as PendingInteraction);
+    }
+  }
+  return out;
+}
+
+/** A Worker's card waiting on the user, which comes up to its Leader (Workers never ask anyone else). */
+export interface WorkerAsk {
+  worker: Session;
+  interaction: PendingInteraction;
+}
+
+export function workerAsks(hub: HubSnapshot, leader: Session): WorkerAsk[] {
+  if (leader.role !== "leader") return [];
+  return workersOf(hub, leader.id)
+    .filter((w) => !w.ended)
+    .flatMap((worker) => pendingOf(hub, worker.id).map((interaction) => ({ worker, interaction })));
+}
+
+function lastTurnFailed(hub: HubSnapshot, s: Session): boolean {
+  const last = hub.details[s.id]?.turns.at(-1);
+  return Boolean(last?.blocks.some((b) => b.kind === "notice" && b.tone === "error"));
+}
+
+/** Waiting on the user: its own question, or for a Leader one of its Workers'. */
+export function asks(hub: HubSnapshot, s: Session): boolean {
+  if (s.ended || s.role === "super") return false;
+  if (s.attention === "waiting") return true;
+  return s.role === "leader" && workerAsks(hub, s).length > 0;
+}
+
+/** A session's state; `own`: its own only, without a Worker's question rolled up (a Leader's header says what the Leader itself does). */
+export function sessionState(hub: HubSnapshot, s: Session, own = false): IState {
+  if (s.ended) return "ended";
+  if (own ? s.attention === "waiting" : asks(hub, s)) return "asks";
+  if ((s.workers?.failed ?? 0) > 0 || lastTurnFailed(hub, s)) return "error";
+  if (s.attention === "working") return "working";
+  if (s.attention === "new") return "unseen";
+  return "idle";
+}
+
+/** Everything in the repo rolled up: its Smith, its Leaders and their Workers, its solo sessions (herdr's workspace dot). */
+export function repoState(hub: HubSnapshot, repo: Repo): IState {
+  const all = [...(repo.smith ? [repo.smith] : []), ...repo.leaders.filter((l) => !l.ended), ...repo.solo.filter((s) => !s.ended)];
+  const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
+  return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
+}
+
+/** Things in the repo to answer, for the screen reader's 「有 2 件要你回答」. */
+export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
+  const own = [...(repo.smith ? [repo.smith] : []), ...repo.leaders, ...repo.solo].filter((s) => !s.ended && s.attention === "waiting").length;
+  // A Worker's card that its Leader does not pass up itself still counts once.
+  const fromWorkers = repo.leaders
+    .filter((l) => !l.ended && l.attention !== "waiting")
+    .reduce((n, l) => n + workerAsks(hub, l).length, 0);
+  return own + fromWorkers;
+}
+
+const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
+
+/**
+ * The repos, as the sidebar lists them: a project once per computer its
+ * Smith runs on; a project with no Smith once, on the computer its
+ * sessions (or the project) say. Leaders go to the Smith that opened
+ * them; solo sessions to the repo on their computer, else the first.
+ */
+export function reposOf(hub: HubSnapshot): Repo[] {
+  const sessions = hub.sessions.filter((s) => s.attention !== "archived" && s.role !== "super");
+  const projects = [...new Set([...hub.projects.map((p) => p.id), ...sessions.map((s) => s.project).filter(Boolean)])];
+  const out: Repo[] = [];
+  for (const project of projects) {
+    const mine = sessions.filter((s) => s.project === project);
+    const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(byStart);
+    const leaders = mine.filter((s) => s.role === "leader").sort(byStart);
+    const solo = mine.filter((s) => s.role === "solo").sort(byStart);
+    if (smiths.length === 0) {
+      const machine = mine[0]?.machine ?? hub.projects.find((p) => p.id === project)?.machines[0] ?? "";
+      out.push({ key: `${project}@${machine}`, project, machine, leaders, solo });
+      continue;
+    }
+    const smithIds = new Set(smiths.map((k) => k.id));
+    for (const [i, smith] of smiths.entries()) {
+      const first = i === 0;
+      const owns = (s: Session) => (s.parentId && smithIds.has(s.parentId) ? s.parentId === smith.id : s.machine === smith.machine || (first && !smiths.some((k) => k.machine === s.machine)));
+      out.push({
+        key: `${project}@${smith.machine}`,
+        project,
+        machine: smith.machine,
+        smith,
+        leaders: leaders.filter(owns),
+        solo: solo.filter((s) => s.machine === smith.machine || (first && !smiths.some((k) => k.machine === s.machine))),
+      });
+    }
+  }
+  return out;
+}
+
+/** The repos by computer, the computers in the hub's order, then any only the sessions name. */
+export function reposByMachine(hub: HubSnapshot): Array<{ machine: string; online: boolean; repos: Repo[] }> {
+  const repos = reposOf(hub);
+  const names = [...new Set([...hub.machines.map((m) => m.name), ...repos.map((r) => r.machine)])];
+  return names
+    .map((machine) => ({
+      machine,
+      online: hub.machines.find((m) => m.name === machine)?.online ?? false,
+      repos: repos.filter((r) => r.machine === machine).sort((a, b) => a.project.localeCompare(b.project)),
+    }))
+    .filter((g) => g.repos.length > 0);
+}
+
+/** The repo a session belongs to: a Worker through its Leader. */
+export function repoOfSession(hub: HubSnapshot, repos: Repo[], id: string | undefined): Repo | undefined {
+  const s = hub.sessions.find((x) => x.id === id);
+  if (!s) return undefined;
+  const target = s.role === "worker" ? (hub.sessions.find((x) => x.id === s.parentId) ?? s) : s;
+  return repos.find((r) => r.smith?.id === target.id || r.leaders.some((l) => l.id === target.id) || r.solo.some((x) => x.id === target.id));
+}
+
+/** Live Leaders: the count beside a repo's name. */
+export function runningLeaders(repo: Repo): number {
+  return repo.leaders.filter((l) => !l.ended).length;
+}

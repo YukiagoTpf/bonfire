@@ -18,7 +18,7 @@ import { useScrollEdge } from "./useScrollEdge";
 /**
  * Layout H on a desktop (discussion 20): layout F's 184 px sidebar stays
  * on the left (the Fire Keeper, the home by project, computers); the rest
- * is two pages side by side, 「Fire Keeper | 首页」, switched from the bar,
+ * is two pages side by side, 「Fire Keeper | Agents」, switched from the bar,
  * with ⌘J, or with a two-finger swipe on a trackpad. It opens on the Fire
  * Keeper. The home is the Smith cards and the Leader monitor; a Smith or
  * a Leader opens on the home page as its session and the inspector (队伍与
@@ -89,7 +89,7 @@ export function PcH({ initialSession }: { initialSession?: string }) {
               page={page}
               short={false}
               onPage={(next) => {
-                // 首页 again from a session: back to the board.
+                // Agents again from a session: back to the board.
                 if (next === HOME_PAGE && page === HOME_PAGE) setOpenId(undefined);
                 pager.current?.go(next);
               }}

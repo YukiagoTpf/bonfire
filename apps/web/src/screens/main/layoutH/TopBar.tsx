@@ -4,17 +4,17 @@ import { IconButton } from "@/ui/IconButton";
 import { ShellMorph, ShellSegment } from "@/ui/ShellPager";
 import { DECK_SHORTCUT_HINT } from "@/ui/SwipeDeck";
 
-import { H_NAMES } from "./names";
+import { AGENTS_PAGE, H_NAMES } from "./names";
 
 /** The pages of layout H's strip, in order: the Fire Keeper, then the home. */
 export const FIRE_KEEPER_PAGE = 0;
 export const HOME_PAGE = 1;
-export const PAGE_LABELS = [H_NAMES.superAgent, "首页"] as const;
+export const PAGE_LABELS = [H_NAMES.superAgent, AGENTS_PAGE] as const;
 
 /**
  * Layout H's shared bar over its two pages (discussion 20): the avatar
  * that opens the sidebar on the left (none on a desktop, where the
- * sidebar stays); in the middle 「Fire Keeper | 首页」, its thumb following
+ * sidebar stays); in the middle 「Fire Keeper | Agents」, its thumb following
  * the finger; on the right one button that turns from 「新建会话」 (11.8) into
  * 「派活」 as the pages move. One bar for both pages, so nothing overlaps
  * while they slide. ⌘J switches pages: named only in the hover label (8.11).
@@ -36,7 +36,7 @@ export function TopBar({
   onSidebar?: () => void;
   onNewChat: () => void;
   onDispatch: () => void;
-  /** Something on the home page waits for an answer: a red dot on 「首页」. */
+  /** Something on the home page waits for an answer: a red dot on 「Agents」. */
   homeDot: boolean;
   short: boolean;
   sidebarOpen?: boolean;
@@ -56,7 +56,7 @@ export function TopBar({
         <div className="flex min-w-0 flex-1 justify-center @max-xs:order-last @max-xs:basis-full">
           <div className="w-full max-w-60 @max-xs:max-w-none">
             <ShellSegment
-              label={`切换 ${H_NAMES.superAgent} 和首页（${DECK_SHORTCUT_HINT}）`}
+              label={`切换 ${H_NAMES.superAgent} 和 ${AGENTS_PAGE}（${DECK_SHORTCUT_HINT}）`}
               value={page}
               onSelect={onPage}
               items={[{ label: PAGE_LABELS[0] }, { label: PAGE_LABELS[1], dot: homeDot, dotLabel: "有事要你回答" }]}

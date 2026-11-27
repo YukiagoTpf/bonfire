@@ -23,6 +23,9 @@ export const H_NAMES: Names = {
   },
 };
 
+/** The page with the Smiths and Leaders: 「Agents」 in every language, not 「首页」 (the user, 2026-11-27). */
+export const AGENTS_PAGE = "Agents";
+
 /** 「acme-api Smith」, with where it runs when the project has more than one (「· my-mac」, 7.7). */
 export function smithName(hub: HubSnapshot, keeper: SessionView): string {
   const where = keeperWhere(hub, keeper);

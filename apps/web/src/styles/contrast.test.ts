@@ -47,6 +47,10 @@ const PAIRS: Array<[string, string[], number]> = [
   ["danger", ["bg", "surface", "surface-raised"], 4.5],
   ["warning", ["bg", "surface", "surface-raised"], 4.5],
   ["link", ["bg", "surface", "surface-sunken"], 4.5],
+  // Chat bubbles: the agent's words, its secondary lines and links read on both.
+  ["text", ["bubble-out", "bubble-in"], 4.5],
+  ["text-secondary", ["bubble-out", "bubble-in"], 4.5],
+  ["link", ["bubble-out", "bubble-in"], 4.5],
   ["diff-added", ["surface"], 4.5],
   ["diff-removed", ["surface"], 4.5],
   ["text", ["diff-added-bg", "diff-removed-bg", "waiting-tint", "working-tint", "new-tint"], 4.5],

@@ -247,7 +247,23 @@ export type Block =
   /** Words the team passed between its members (docs/layout.md 11.3). */
   | { kind: "team"; id: string; texts: string[] }
   /** A Keeper opened this Leader here: shown as its brief card (docs/layout.md 11.3). */
-  | { kind: "leader"; id: string; sessionId: string };
+  | { kind: "leader"; id: string; sessionId: string }
+  /**
+   * The SuperAgent's words for a project's Keeper, written for the user to
+   * send with one tap (discussion 21, 4.5): it never sends them itself.
+   * `draft` until sent; `sentAt` once the user sent it. No proto yet.
+   */
+  | {
+      kind: "handoff";
+      id: string;
+      project: string;
+      /** The Keeper it goes to; none when the project has none yet (one is started on `machine`). */
+      keeperId?: string;
+      machine: string;
+      text: string;
+      files?: Array<{ name: string; kind: "image" | "file" }>;
+      sentAt?: number;
+    };
 
 /** What started a turn (docs/layout.md 11.3, 按事分组). */
 export type TurnCause = "you" | "background" | "wake" | "continue" | "team";
@@ -283,6 +299,8 @@ export interface BackgroundTaskView {
 
 export interface SessionDetail {
   turns: TurnView[];
+  /** While it waits: what it suggests saying next (LiveTail.suggestion); two at most are shown. */
+  suggestions?: string[];
   queued: QueuedMessage[];
   background: BackgroundTaskView[];
 }

@@ -44,6 +44,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `Markdown` | agent 的回答 | 不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
 | `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；带复制 |
 | `SwipeDeck`、`useDeckPaneVisible` | SuperAgent 和当前页（首页或会话页）左右两页 | SuperAgent 在右边，左滑进、右滑回；`mode="pager"` 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼），能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回；`mode="drawer"` 是右边 420px 抽屉，`pinned` 钉在旁边。两页一直挂着，藏起来的那页 `inert` + `aria-hidden`；拖动时收键盘；⌘J（Ctrl+J）、`ref` 的 `open`/`close`/`toggle` 给按钮用。判定逻辑在 `swipe.ts`，有单测 |
+| `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | 布局 H 的 Fire Keeper：`SessionView` 的 `chat` 模式 | 对话画成聊天（讨论 21）：你的话在右、Fire Keeper 的在左，气泡 `bg-bubble-out`、`bg-bubble-in`，圆角 `rounded-bubble`，一组最后一个留尾角、旁边是篝火；有代码、表格、图片的气泡撑满，里面横滚。不画轮次块、时间段、思考；工具收成气泡下面一行（「查了 3 个文件 · 记了 1 条」），点开列每一步，有出错时前面红三角。日期线、隔 15 分钟以上的时间线，气泡上不写时间。还没出字时是一个带转圈的空气泡（9.7），出字后转圈挪到下面一行。转交是单独的卡，点「发给 X Smith」才发，发完收成「已交给 … ›」。输入栏不放模型、强度胶囊，换成最多两个建议回复（点了填进框）和 `@项目`（「交给 X Smith ×」）。Smith、Leader 的会话照旧用 `Timeline` |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 各布局的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 用红色；读屏念成一句话 |
 | `icons.tsx` | 图标 | 一个意思一个图标，照 1.9；页面不直接引 `lucide-react` |
 

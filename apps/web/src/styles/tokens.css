@@ -85,6 +85,11 @@
   --project-9: #5b6cc8;
   --on-project: #ffffff;
 
+  /* Chat bubbles (layout H's Fire Keeper, ui-guidelines 4.1): yours, and
+     the agent's at the cards' level. Not ember, not a state colour. */
+  --bubble-out: #e3e9f6;
+  --bubble-in: #ffffff;
+
   /* Elevation: a card over the page, the switch's thumb over its track.
      Dark leans on the surface step and the border instead. */
   --card-shadow: 0 1px 2px rgb(24 24 27 / 0.05), 0 4px 14px -4px rgb(24 24 27 / 0.08);
@@ -148,6 +153,9 @@
   --offline-text: #8e9199;
   --offline-tint: #232427;
 
+  --bubble-out: #26324a;
+  --bubble-in: #1c1c20;
+
   --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 6px 16px -6px rgb(0 0 0 / 0.6);
   --thumb-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
   --halo-strength: 30%;
@@ -182,6 +190,8 @@
   --color-focus: var(--focus);
   --color-link: var(--link);
   --color-ember: var(--ember);
+  --color-bubble-out: var(--bubble-out);
+  --color-bubble-in: var(--bubble-in);
 
   --color-danger: var(--danger);
   --color-on-danger: var(--on-danger);
@@ -241,6 +251,8 @@
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
+  /* A chat bubble: 18, its tail corner rounded-sm (discussion 21, 4.2). */
+  --radius-bubble: 1.125rem;
 
   --shadow-*: initial;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);

@@ -133,19 +133,26 @@ export function ProcessGroup({ blocks }: { blocks: ProcessBlock[] }) {
         </>
       }
     >
-      <ul className="ml-2 border-l border-border py-1 pl-4">
-        {blocks.map((block) => {
-          switch (block.kind) {
-            case "thinking":
-              return <ThinkingStep key={block.id} block={block} />;
-            case "subagent":
-              return <SubagentStep key={block.id} block={block} />;
-            case "tools":
-              return block.calls.map((call) => <CallRow key={call.id} call={call} />);
-          }
-        })}
-      </ul>
+      <ProcessSteps blocks={blocks} />
     </Disclosure>
+  );
+}
+
+/** The steps of a process line, one row each, behind a thin line (7.9); also under a chat's tool line. */
+export function ProcessSteps({ blocks }: { blocks: ProcessBlock[] }) {
+  return (
+    <ul className="ml-2 border-l border-border py-1 pl-4">
+      {blocks.map((block) => {
+        switch (block.kind) {
+          case "thinking":
+            return <ThinkingStep key={block.id} block={block} />;
+          case "subagent":
+            return <SubagentStep key={block.id} block={block} />;
+          case "tools":
+            return block.calls.map((call) => <CallRow key={call.id} call={call} />);
+        }
+      })}
+    </ul>
   );
 }
 

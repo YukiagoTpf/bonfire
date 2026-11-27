@@ -1,0 +1,407 @@
+import SwiftUI
+import UIKit
+
+/// Handoffs sent from this device and drafted from a bubble's menu, kept
+/// while the app runs: the page is made again each time it shows.
+@Observable
+final class ChatHandoffs {
+    static let shared = ChatHandoffs()
+    /// Sent, by handoff id: when.
+    var sent: [String: Int64] = [:]
+    /// The Smith each went to, by handoff id: its session's key.
+    var smith: [String: String] = [:]
+    /// Drafted from a bubble's menu, after the conversation, by session.
+    var drafts: [String: [ChatHandoff]] = [:]
+}
+
+/// The Fire Keeper's conversation as a chat (discussion 21): your words in
+/// bubbles on the right, its in bubbles on the left with the bonfire on the
+/// first of a run; a turn's tools in one quiet line after its replies; a
+/// handoff as a card of its own; day and time lines, no times on bubbles.
+struct ChatTimeline: View {
+    let hubs: Hubs
+    let hub: Hub
+    let key: String
+    let turns: [Turn]
+    let live: String
+    /// Opens another session of the hub (a Smith), by key.
+    let onOpen: (String) -> Void
+
+    @State private var store = ChatHandoffs.shared
+    @State private var openTools: Set<String> = []
+
+    var body: some View {
+        let items = ChatItems.build(turns, live: live, sent: store.sent) + (store.drafts[key] ?? []).map(ChatItem.handoff)
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                row(item)
+                    .padding(.top, i == 0 ? 0 : spacing(items[i - 1], item))
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+            }
+        }
+        .animation(.smooth, value: items.map(\.id))
+    }
+
+    /// 4 within a run, 16 between runs and around cards and lines.
+    private func spacing(_ a: ChatItem, _ b: ChatItem) -> CGFloat {
+        if case .bubble(let x) = a, case .bubble(let y) = b, !y.first, x.side == y.side { return 4 }
+        if case .bubble = a, case .tools = b { return 6 }
+        return 16
+    }
+
+    @ViewBuilder private func row(_ item: ChatItem) -> some View {
+        switch item {
+        case .separator(_, let text):
+            Text(text)
+                .font(.caption).foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .accessibilityAddTraits(.isHeader)
+        case .bubble(let b):
+            ChatBubbleRow(bubble: b, smiths: smiths) { draft($0, text: b.text) }
+        case .tools(let id, let t):
+            ChatToolsLine(tools: t, open: openTools.contains(id)) {
+                withAnimation(.smooth) { openTools.formSymmetricDifference([id]) }
+            }
+            .padding(.leading, ChatBubbleRow.inset)
+        case .handoff(let h):
+            HandoffCard(hubs: hubs, hub: hub, handoff: h, smithKey: smithKey(h), onOpen: onOpen)
+                .padding(.leading, ChatBubbleRow.inset)
+        case .streaming(_, let doing, let text):
+            StreamingBubble(doing: doing, text: text)
+        }
+    }
+
+    /// The Smiths there are to hand to: one a project, the running ones.
+    private var smiths: [HubSession] {
+        let home = HomeSections(hubs.listed())
+        var seen = Set<String>()
+        return home.keepers.filter { seen.insert($0.project).inserted }
+    }
+
+    /// The Smith a handoff goes to: the project's on that machine, else
+    /// any of the project's; nil: one is to start.
+    private func smithKey(_ h: ChatHandoff) -> String? {
+        if let k = store.smith[h.id] { return k }
+        let keepers = hub.fleet.sessions.values.filter { $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == h.project }
+        let here = keepers.first { hub.fleet.machines[$0.ref.machineID]?.name == h.machine }
+        return (here ?? keepers.first)?.ref.key
+    }
+
+    /// A bubble's 「交给 X Smith」: a draft card after the conversation.
+    private func draft(_ smith: HubSession, text: String) {
+        let h = ChatHandoff(id: "draft-\(UUID().uuidString)", project: smith.project, machine: smith.machine, text: text)
+        withAnimation(.smooth) { store.drafts[key, default: []].append(h) }
+    }
+}
+
+/// A bubble, on its side. Yours on the right, at most the row less 56;
+/// the Fire Keeper's on the left after the bonfire's room, as wide as its
+/// words on one line, else the whole row (code and tables scroll inside).
+struct ChatBubbleRow: View {
+    let bubble: ChatBubble
+    let smiths: [HubSession]
+    let onHandOff: (HubSession) -> Void
+
+    /// The Fire Keeper's room on the left: the avatar and the space after it.
+    static let inset: CGFloat = 36
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if bubble.side == .keeper {
+                Group {
+                    if bubble.first { BonfireMark(size: 28) } else { Color.clear }
+                }
+                .frame(width: 28, height: 28)
+                bubbleView.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 56)
+                bubbleView
+            }
+        }
+    }
+
+    private var shape: UnevenRoundedRectangle {
+        // The corner by the avatar, or the run's own side, is the tail.
+        let tail: CGFloat = 6, r: CGFloat = 18
+        return bubble.side == .keeper
+            ? UnevenRoundedRectangle(topLeadingRadius: bubble.first ? tail : r, bottomLeadingRadius: r,
+                                     bottomTrailingRadius: r, topTrailingRadius: r, style: .continuous)
+            : UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r,
+                                     bottomTrailingRadius: bubble.last ? tail : r, topTrailingRadius: r, style: .continuous)
+    }
+
+    private var bubbleView: some View {
+        content
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(bubble.side == .me ? Color.bubbleOut : Color.bubbleIn, in: shape)
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu {
+                Section(ChatItems.stamp(bubble.at)) {
+                    Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = bubble.text }
+                    if !smiths.isEmpty {
+                        Menu("交给 Smith", systemImage: "bubble.left") {
+                            ForEach(smiths) { s in
+                                Button(HNames.smith(s.project)) { onHandOff(s) }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        if bubble.side == .me {
+            Text(bubble.text).textSelection(.enabled)
+        } else if bubble.rich {
+            Markdown(text: bubble.text).textSelection(.enabled)
+        } else {
+            // One line: as wide as the words; more: the whole row, so it
+            // does not jump as it grows (discussion 21, 4.2).
+            ViewThatFits(in: .horizontal) {
+                Text(LocalizedStringKey(bubble.text)).fixedSize()
+                Markdown(text: bubble.text)
+            }
+            .textSelection(.enabled)
+        }
+    }
+}
+
+/// The reply being written: one bubble, the page's one spinner and what
+/// it does, then the words as they come (ui-guidelines 9.4, 9.7). No dots.
+struct StreamingBubble: View {
+    let doing: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            BonfireMark(size: 28)
+            VStack(alignment: .leading, spacing: 8) {
+                if !text.isEmpty {
+                    Markdown(text: text)
+                }
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(doing).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .frame(maxWidth: text.isEmpty ? nil : .infinity, alignment: .leading)
+            .background(Color.bubbleIn, in: UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 18,
+                                                                    bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous))
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(HNames.fireKeeper) 正在回答：\(doing)")
+    }
+}
+
+/// 「查了 3 个文件 · 记了 1 条 ›」: small and quiet after a turn's replies;
+/// a tap lists each kind, and what failed (ui-guidelines 7.9).
+struct ChatToolsLine: View {
+    let tools: ChatTools
+    let open: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: toggle) {
+                HStack(spacing: 4) {
+                    if !tools.errors.isEmpty {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.danger)
+                    }
+                    Text(tools.line)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(minHeight: 28)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tools.line)
+            .accessibilityHint(open ? "收起" : "展开每一步")
+            if open {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(tools.tallies.enumerated()), id: \.offset) { _, t in
+                        HStack(spacing: 6) {
+                            Image(systemName: toolSymbol(t.kind)).frame(width: 16)
+                            Text(chatToolWords(t.kind, t.count))
+                        }
+                    }
+                    ForEach(Array(tools.errors.enumerated()), id: \.offset) { _, e in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.danger).frame(width: 16)
+                            Text(e).textSelection(.enabled)
+                        }
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 1) }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
+/// 「交给 acme-api Smith」 as a card of its own, not in a bubble: where it
+/// goes, the words the Fire Keeper wrote, and one light 「发给 … Smith」
+/// (ui-guidelines 1.6). Sent: a tick for a moment, then one line
+/// 「已交给 … ›」 to the Smith (5.11). A failure stays on the card (5.7).
+struct HandoffCard: View {
+    let hubs: Hubs
+    let hub: Hub
+    let handoff: ChatHandoff
+    let smithKey: String?
+    let onOpen: (String) -> Void
+
+    @State private var store = ChatHandoffs.shared
+    @State private var busy = false
+    @State private var justSent = false
+    @State private var error: String?
+    @State private var sent = 0
+    @State private var failed = 0
+    @State private var more = false
+
+    private var name: String { HNames.smith(handoff.project) }
+
+    var body: some View {
+        Group {
+            if handoff.sentAt > 0 && !justSent {
+                collapsed
+            } else {
+                card
+            }
+        }
+        .animation(.smooth, value: handoff.sentAt > 0 && !justSent)
+        .sensoryFeedback(.success, trigger: sent)
+        .sensoryFeedback(.error, trigger: failed)
+    }
+
+    private var collapsed: some View {
+        Button {
+            if let k = smithKey { onOpen(k) }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").foregroundStyle(StateTone.unread.text)
+                Text("已交给 \(name) · \(ChatItems.clockLabel(Date(timeIntervalSince1970: Double(handoff.sentAt) / 1000), calendar: .current))")
+                    .lineLimit(1)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(Color.bubbleIn, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("打开 \(name)")
+        .transition(.blurReplace)
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.turn.up.right").foregroundStyle(.secondary)
+                // Where it goes is never cut (7.7).
+                Text(smithKey == nil ? "交给 \(projectTitle(handoff.project))（会在 \(handoff.machine) 上开一个 Smith）"
+                                     : "交给 \(name) · \(handoff.machine)")
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(handoff.text)
+                .font(.subheadline)
+                .lineLimit(more ? nil : 6)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("出处：这段对话").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button(action: send) {
+                    HStack(spacing: 6) {
+                        if justSent { Image(systemName: "checkmark") }
+                        Text(justSent ? "已发出" : "发给 \(name)").lineLimit(1)
+                    }
+                    .opacity(busy ? 0 : 1)
+                    .overlay { if busy { ProgressView().controlSize(.small) } }
+                }
+                .answerStyle(primary: false)
+                .disabled(busy || justSent)
+                Spacer(minLength: 0)
+                Menu {
+                    Button(more ? "收起" : "看全部", systemImage: "text.alignleft") { withAnimation(.smooth) { more.toggle() } }
+                    Button("复制这段话", systemImage: "doc.on.doc") { UIPasteboard.general.string = handoff.text }
+                    Button("不发了", systemImage: "xmark", role: .destructive) { drop() }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3)
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .accessibilityLabel("交给 \(name) 的更多操作")
+            }
+            if let error {
+                NoticeLine(kind: .error, text: error, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil })
+                    .font(.footnote)
+            }
+        }
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("交给 \(name)")
+    }
+
+    /// One go: a failure stays here, never sent again by itself (5.7).
+    private func send() {
+        busy = true
+        error = nil
+        Task {
+            let place = target
+            switch await hubs.askKeeper(hub.id, project: handoff.project, machineId: place.machine, envId: place.env,
+                                        cwd: place.cwd, text: handoff.text) {
+            case .success(let k):
+                store.smith[handoff.id] = k
+                justSent = true
+                busy = false
+                sent += 1
+                AccessibilityNotification.Announcement("已交给 \(name)").post()
+                try? await Task.sleep(for: .seconds(2))
+                store.sent[handoff.id] = nowMs()
+                if handoff.id.hasPrefix("draft-") { markDraft() }
+                withAnimation(.smooth) { justSent = false }
+            case .failure(let e):
+                error = "没交出去：\(e.text)"
+                failed += 1
+                busy = false
+            }
+        }
+    }
+
+    /// Where the Smith runs, or is to start: its machine, environment and
+    /// directory.
+    private var target: (machine: String, env: String, cwd: String) {
+        if let k = smithKey, let s = hub.fleet.sessions[k] { return (s.ref.machineID, s.ref.envID, s.cwd) }
+        let machine = hub.fleet.machines.values.first { $0.name == handoff.machine }?.machineID ?? handoff.machine
+        let latest = hub.fleet.sessions.values.filter { projectName($0) == handoff.project && $0.ref.machineID == machine }
+            .max { $0.updatedAtMs < $1.updatedAtMs }
+        return (machine, latest?.ref.envID ?? "native", latest?.cwd ?? "")
+    }
+
+    private func markDraft() {
+        for (k, list) in store.drafts {
+            store.drafts[k] = list.map { var h = $0; if h.id == handoff.id { h.sentAt = store.sent[h.id] ?? nowMs() }; return h }
+        }
+    }
+
+    private func drop() {
+        withAnimation(.smooth) {
+            for (k, list) in store.drafts { store.drafts[k] = list.filter { $0.id != handoff.id } }
+            // One from the conversation: put away as if sent nowhere.
+            if !handoff.id.hasPrefix("draft-") { store.sent[handoff.id] = -1 }
+        }
+    }
+}

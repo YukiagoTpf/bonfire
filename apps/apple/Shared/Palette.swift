@@ -28,6 +28,10 @@ nonisolated extension Color {
     static let diffAdded = Color(light: 0x1A7F37, dark: 0x3FB950)
     /// A diff's removed lines.
     static let diffRemoved = Color(light: 0xCF222E, dark: 0xF85149)
+    /// A chat's bubbles (the Fire Keeper's page): yours, and the agent's.
+    /// Neither the ember nor a state's colour (ui-guidelines 4.1, 4.3).
+    static let bubbleOut = Color(light: 0xE6E8EE, dark: 0x34363D)
+    static let bubbleIn = Color(light: 0xF3F3F5, dark: 0x222326)
 }
 
 nonisolated extension UIColor {

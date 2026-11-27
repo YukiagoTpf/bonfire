@@ -111,25 +111,42 @@ final class SessionModel {
     /// A made-up session (the demo): a message sent is answered here.
     private(set) var demo = false
 
-    /// The demo's reply to a message: a turn that runs a moment, then says
-    /// it took it (DemoFleet.fireKeeperReply).
+    /// The demo's reply to a message: a turn that says what it does, writes
+    /// its words a few at a time as they come, then ends with its tools
+    /// (DemoFleet.fireKeeperReply).
     private func demoSend(_ text: String) {
-        let from = (turns.map(\.seqTo).max() ?? 0) + 10
+        let from = (turns.map(\.seqTo).max() ?? 0) + 100
         let id = "demo-\(from)"
+        let reply = DemoFleet.fireKeeperReply(text)
         turns.append(.with {
             $0.turnID = id
             $0.seqFrom = from
-            $0.seqTo = from + 9
+            $0.seqTo = from + 99
             $0.prompt = text
             $0.state = .running
             $0.startedAtMs = nowMs()
+            $0.activity = reply.doing
+            $0.activityKind = reply.kind
         })
         Task {
-            try? await Task.sleep(for: .seconds(1.8))
+            try? await Task.sleep(for: .seconds(1.4))
+            let chars = Array(reply.words)
+            var shown = 0
+            while shown < chars.count {
+                shown = min(chars.count, shown + 3)
+                guard let i = turns.firstIndex(where: { $0.turnID == id }) else { return }
+                turns[i].activity = ""
+                turns[i].steps = [.with { $0.kind = .text; $0.text = String(chars[..<shown]); $0.seqFrom = from + 10; $0.seqTo = from + 10 }]
+                try? await Task.sleep(for: .milliseconds(70))
+            }
             guard let i = turns.firstIndex(where: { $0.turnID == id }) else { return }
-            let answer = DemoFleet.fireKeeperReply(text)
-            turns[i].answer = answer
-            turns[i].steps = [.with { $0.kind = .text; $0.text = answer; $0.seqFrom = from + 5; $0.seqTo = from + 5 }]
+            turns[i].steps += reply.after.enumerated().map { n, s in
+                var s = s
+                s.seqFrom = from + 20 + UInt64(n)
+                s.seqTo = s.seqFrom
+                return s
+            }
+            turns[i].answer = reply.words
             turns[i].state = .done
             turns[i].endedAtMs = nowMs()
         }

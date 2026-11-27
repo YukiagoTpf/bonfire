@@ -130,36 +130,104 @@ extension DemoFleet {
         return f
     }
 
-    /// The Fire Keeper's conversation: ideas kept, a look round the fires.
+    /// The Fire Keeper's conversation as a chat shows it (discussion 21):
+    /// a note kept yesterday; today a long answer with code and a table, a
+    /// handoff to send, one sent, and a look round with a tool that failed.
     static func fireKeeperTurns(now: Int64 = nowMs()) -> [Turn] {
         let min: Int64 = 60_000
-        func turn(_ n: Int, _ prompt: String, _ answer: String, at: Int64) -> Turn {
-            .with {
+        func turn(_ n: Int, _ prompt: String, _ words: [String], at: Int64, tools: [(ToolKind, UInt32)] = [],
+                  notices: [(String, String)] = []) -> Turn {
+            let from = UInt64(n * 100)
+            var steps: [Step] = []
+            if !tools.isEmpty {
+                steps.append(.with {
+                    $0.kind = .tools; $0.seqFrom = from + 1; $0.seqTo = from + 9
+                    $0.count = tools.reduce(0) { $0 + $1.1 }
+                    $0.tools = tools.map { t in .with { $0.kind = t.0; $0.count = t.1 } }
+                })
+            }
+            for (i, w) in words.enumerated() {
+                let seq = from + 10 + UInt64(i)
+                steps.append(.with { $0.kind = .text; $0.text = w; $0.seqFrom = seq; $0.seqTo = seq; $0.startedAtMs = now - at * min + 20_000 })
+            }
+            for (i, n) in notices.enumerated() {
+                let seq = from + 50 + UInt64(i)
+                steps.append(.with { $0.kind = .notice; $0.label = n.0; $0.text = n.1; $0.seqFrom = seq; $0.seqTo = seq })
+            }
+            return .with {
                 $0.turnID = "fk\(n)"
-                $0.seqFrom = UInt64(n * 10)
-                $0.seqTo = UInt64(n * 10 + 9)
+                $0.seqFrom = from
+                $0.seqTo = from + 99
                 $0.prompt = prompt
-                $0.answer = answer
-                $0.steps = [.with { $0.kind = .text; $0.text = answer; $0.seqFrom = UInt64(n * 10 + 5); $0.seqTo = UInt64(n * 10 + 5) }]
+                $0.answer = words.last ?? ""
+                $0.steps = steps
                 $0.state = .done
                 $0.startedAtMs = now - at * min
                 $0.endedAtMs = now - at * min + min
             }
         }
+        let draft = ChatHandoff(id: "", project: "bonfire", machine: "my-mac",
+                                text: "首页的红点太小，手机上看不清。把 Smith、Leader 行上的红点从 9 点放大到 11 点，深色模式下也要看得清；改完截一张浅色、一张深色的图给我。")
+        let sent = ChatHandoff(id: "", project: "quiz-plugin", machine: "my-mac",
+                               text: "港股题型排进 backlog，等 #22 日股题型合并以后再开。", sentAt: now - 49 * min)
+        let go = """
+        Go 1.27 里，迭代器就是一个函数：它接一个 `yield`，每给出一个值就调用一次，`yield` 返回 `false` 时停下。
+
+        ### 一个最小的例子
+
+        ```go
+        func Countdown(n int) iter.Seq[int] {
+            return func(yield func(int) bool) {
+                for i := n; i > 0; i-- {
+                    if !yield(i) { return } // the loop broke early: stop here
+                }
+            }
+        }
+
+        for i := range Countdown(3) { fmt.Println(i) }
+        ```
+
+        ### 三种写法比一比
+
+        | 写法 | 什么时候用 | 能提前停 |
+        | --- | --- | --- |
+        | `iter.Seq[V]` | 只给值 | 能 |
+        | `iter.Seq2[K, V]` | 给键和值，像 map | 能 |
+        | 返回切片 | 数据本来就小 | 不用停 |
+
+        要我把这段记进 blog 的「Go 1.27 迭代器」那篇草稿吗？
+        """
         return [
-            turn(1, "记一下：quiz-plugin 以后要支持港股题，先不急",
-                 "记下了，放在 quiz-plugin 的想法里。#22 的 Leader 正好在问港股要不要一起做，要我把这条转给它吗？", at: 50),
-            turn(2, "先别转，让它只做日股",
-                 "好，没转。等 #22 合并以后，我再提醒你港股这件事。", at: 48),
-            turn(3, "今天各处怎么样？",
-                 "三个 Smith 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。",
-                 at: 12),
+            turn(1, "记一下：首页红点太小，手机上看不清", ["记下了，放在 bonfire 的想法里。", "要不要顺便交给 bonfire Smith？"],
+                 at: 26 * 60, tools: [(.edit, 1)]),
+            turn(2, "Go 1.27 的迭代器怎么写？给个例子", [go], at: 3 * 60, tools: [(.web, 2), (.read, 3)]),
+            turn(3, "交给 bonfire Smith 吧", ["好，写好了，你看一眼再发："], at: 80,
+                 notices: [(ChatHandoff.label, draft.encoded())]),
+            turn(4, "quiz-plugin 那边把港股题也排进 backlog", ["交给 quiz-plugin Smith 了，等 #22 合并以后它再开。"], at: 50,
+                 tools: [(.read, 1)], notices: [(ChatHandoff.label, sent.encoded())]),
+            turn(5, "今天各处怎么样？",
+                 ["三个 Smith 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。"],
+                 at: 12, tools: [(.read, 4), (.search, 2), (.edit, 1)],
+                 notices: [("tool_error", "读 gateway 的账本超时，用的是 20 分钟前的缓存")]),
         ]
     }
 
-    /// What the Fire Keeper says back to a line sent in the demo.
-    static func fireKeeperReply(_ text: String) -> String {
-        "记下了：「\(text)」。要派给哪个 Smith，跟我说一声。"
+    /// What the Fire Keeper suggests saying next (two at most).
+    static let fireKeeperSuggestions = ["交给 gateway Smith", "今天还有什么要我定的？"]
+
+    /// The Fire Keeper's demo reply to a line: what it does first, its
+    /// words, and what comes after them (its tools, a handoff to send).
+    static func fireKeeperReply(_ text: String) -> (doing: String, kind: ToolKind, words: String, after: [Step]) {
+        let projects = ["bonfire", "gateway", "quiz-plugin"]
+        if text.contains("交给"), let p = projects.first(where: { text.contains($0) }) ?? projects.first {
+            let h = ChatHandoff(id: "", project: p, machine: p == "gateway" ? "my-pc" : "my-mac",
+                                text: "用户说：「\(text)」。之前在对话里提过的相关想法一起带上了，按你那边的安排来。")
+            return ("看 \(p) 的账本", .read, "好，写好了，你看一眼再发：",
+                    [.with { $0.kind = .tools; $0.tools = [.with { $0.kind = .read; $0.count = 2 }] },
+                     .with { $0.kind = .notice; $0.label = ChatHandoff.label; $0.text = h.encoded() }])
+        }
+        return ("翻之前的笔记", .search, "记下了：「\(text)」。\n\n要交给哪个 Smith，跟我说一声，我把前后的想法一起写给它。",
+                [.with { $0.kind = .tools; $0.tools = [.with { $0.kind = .search; $0.count = 1 }, .with { $0.kind = .edit; $0.count = 1 }] }])
     }
 }
 

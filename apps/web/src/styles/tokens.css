@@ -272,12 +272,26 @@
   /* Only the spinner loops: it shows real work in progress (9.1). */
   --animate-*: initial;
   --animate-spin: spin 0.8s linear infinite;
+  /* Layout J's working dot (discussion 22, section 7): it breathes while
+     the agent works, and stands still under reduced motion (the rule
+     below ends it at full strength). */
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
 
   @keyframes spin {
     to {
       transform: rotate(360deg);
     }
   }
+
+  @keyframes breathe {
+    50% {
+      opacity: 0.4;
+    }
+  }
+
+  /* Layout J's dense desktop text (discussion 22, section 7): 13 px rows. */
+  --text-row: 0.8125rem;
+  --text-row--line-height: 1.125rem;
 }
 
 @utility duration-fast {

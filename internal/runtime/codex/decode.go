@@ -521,23 +521,20 @@ func httpStatus(raw json.RawMessage) int {
 }
 
 func quotaFrom(raw json.RawMessage) []runtime.Quota {
+	type window struct {
+		UsedPercent        float64 `json:"usedPercent"`
+		WindowDurationMins int     `json:"windowDurationMins"`
+		ResetsAt           int64   `json:"resetsAt"`
+	}
+	type limits struct {
+		LimitID   string  `json:"limitId"`
+		PlanType  string  `json:"planType"`
+		Primary   *window `json:"primary"`
+		Secondary *window `json:"secondary"`
+	}
 	var body struct {
-		RateLimits struct {
-			PlanType string `json:"planType"`
-		} `json:"rateLimits"`
-		RateLimitsByLimitID map[string]struct {
-			PlanType string `json:"planType"`
-			Primary  struct {
-				UsedPercent        float64 `json:"usedPercent"`
-				WindowDurationMins int     `json:"windowDurationMins"`
-				ResetsAt           int64   `json:"resetsAt"`
-			} `json:"primary"`
-			Secondary struct {
-				UsedPercent        float64 `json:"usedPercent"`
-				WindowDurationMins int     `json:"windowDurationMins"`
-				ResetsAt           int64   `json:"resetsAt"`
-			} `json:"secondary"`
-		} `json:"rateLimitsByLimitId"`
+		RateLimits          limits            `json:"rateLimits"`
+		RateLimitsByLimitID map[string]limits `json:"rateLimitsByLimitId"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil
@@ -548,16 +545,35 @@ func quotaFrom(raw json.RawMessage) []runtime.Quota {
 		if plan == "" {
 			plan = body.RateLimits.PlanType
 		}
-		if lim.Primary.WindowDurationMins != 0 || lim.Primary.UsedPercent != 0 {
+		if w := lim.Primary; w != nil && (w.WindowDurationMins != 0 || w.UsedPercent != 0) {
 			out = append(out, runtime.Quota{
 				Agent:         "codex",
 				Model:         name,
 				Plan:          plan,
-				UsedPercent:   lim.Primary.UsedPercent,
-				WindowMinutes: uint32(lim.Primary.WindowDurationMins),
-				ResetsAt:      unixMaybe(lim.Primary.ResetsAt),
+				UsedPercent:   w.UsedPercent,
+				WindowMinutes: uint32(w.WindowDurationMins),
+				ResetsAt:      unixMaybe(w.ResetsAt),
 			})
 		}
+	}
+	if len(body.RateLimitsByLimitID) > 0 {
+		return out
+	}
+	// account/rateLimits/updated (0.172) carries one snapshot, not the map:
+	// both of its windows, like the transcript's token_count events.
+	lim := body.RateLimits
+	for _, w := range []*window{lim.Primary, lim.Secondary} {
+		if w == nil || (w.WindowDurationMins == 0 && w.UsedPercent == 0) {
+			continue
+		}
+		out = append(out, runtime.Quota{
+			Agent:         "codex",
+			Model:         lim.LimitID,
+			Plan:          lim.PlanType,
+			UsedPercent:   w.UsedPercent,
+			WindowMinutes: uint32(w.WindowDurationMins),
+			ResetsAt:      unixMaybe(w.ResetsAt),
+		})
 	}
 	return out
 }

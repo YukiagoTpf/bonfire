@@ -1,0 +1,44 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
+import { StateMark } from "./StateMark";
+
+// How states look (docs/layout.md 12.1): the red dot means 要你回答 and
+// nothing else; an error is the danger triangle (ui-guidelines 5.10); the
+// working dot is amber and still (4.3, 9.1).
+
+const mark = (state: Parameters<typeof StateMark>[0]["state"]) => renderToStaticMarkup(<StateMark state={state} />);
+
+describe("StateMark", () => {
+  it("draws an error as the danger triangle, never as a dot or a 「!」", () => {
+    const html = mark("error");
+    expect(html).toContain("text-danger");
+    expect(html).toContain("<svg");
+    expect(html).not.toContain("rounded-full");
+    expect(html).not.toContain("!");
+  });
+
+  it("keeps the red dot for 要你回答 only", () => {
+    expect(mark("asks")).toContain("bg-waiting");
+    for (const state of ["error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).not.toContain("bg-waiting");
+  });
+
+  it("draws work as a still amber dot", () => {
+    const html = mark("working");
+    expect(html).toContain("bg-working");
+    expect(html).not.toMatch(/animate-|bg-new/u);
+  });
+
+  it("gives every mark the same slot, so names line up", () => {
+    for (const state of ["asks", "error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).toContain("w-3");
+  });
+});
+
+describe("LeaderStatusLine", () => {
+  it("puts the danger triangle before failed Workers", () => {
+    const html = renderToStaticMarkup(<LeaderStatusLine status={{ doing: "", time: { text: "5 分钟" }, workers: { total: 2, failed: 1 } }} parts={["workers"]} />);
+    expect(html).toMatch(/text-danger[^>]*><svg/u);
+    expect(html).toContain("1 错");
+  });
+});

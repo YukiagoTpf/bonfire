@@ -20,6 +20,7 @@ export function mostPressing(states: Iterable<IState>): IState {
 
 /** A repo: a project on the computer its Smith runs on, with the Smith's Leaders and the project's solo sessions there. */
 export interface Repo {
+  /** Unique among the repos: project@computer, and the Smith's id when there is one. */
   key: string;
   project: string;
   machine: string;
@@ -145,7 +146,8 @@ export function reposOf(hub: HubSnapshot): Repo[] {
       const first = i === 0;
       const owns = (s: Session) => (s.parentId && smithIds.has(s.parentId) ? s.parentId === smith.id : s.machine === smith.machine || (first && !smiths.some((k) => k.machine === s.machine)));
       out.push({
-        key: `${project}@${smith.machine}`,
+        // The Smith's own id: one project can have two Smiths on one computer (two checkouts).
+        key: `${project}@${smith.machine}@${smith.id}`,
         project,
         machine: smith.machine,
         smith,

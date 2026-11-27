@@ -17,6 +17,15 @@ describe("layout I: repos", () => {
     expect(acme?.leaders.map((l) => l.id)).toEqual(expect.arrayContaining(["claude:l-login", "grok:l-ci", "claude:l-index"]));
   });
 
+  it("gives two Smiths of one project on one computer a repo each, with different keys", () => {
+    const smith = hub.sessions.find((s) => s.id === "claude:k-acme");
+    if (!smith) throw new Error("fixture changed: no claude:k-acme");
+    const twin = { ...smith, id: "claude:k-acme-2", startedAt: smith.startedAt + 1 };
+    const repos = reposOf({ ...hub, sessions: [...hub.sessions, twin] }).filter((r) => r.project === "acme-api" && r.machine === smith.machine);
+    expect(repos.map((r) => r.smith?.id)).toEqual(["claude:k-acme", "claude:k-acme-2"]);
+    expect(new Set(repos.map((r) => r.key)).size).toBe(2);
+  });
+
   it("rolls a Worker's question up to its Leader and the repo", () => {
     const login = hub.sessions.find((s) => s.id === "claude:l-login");
     expect(login?.attention).toBe("working");

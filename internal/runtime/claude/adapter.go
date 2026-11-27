@@ -213,17 +213,43 @@ func (ad *Adapter) plan(host runtime.Host, req runtime.OpenReq) (launchPlan, err
 	return launchPlan{nativeID: ad.newID()}, nil
 }
 
+// protocolFlags are the flags the stream-json protocol needs, each with the
+// names it may already appear under in a launcher's command.
+var protocolFlags = []struct {
+	names []string
+	args  []string
+}{
+	{[]string{"-p", "--print"}, []string{"-p"}},
+	{[]string{"--input-format"}, []string{"--input-format", "stream-json"}},
+	{[]string{"--output-format"}, []string{"--output-format", "stream-json"}},
+	{[]string{"--verbose"}, []string{"--verbose"}},
+	{[]string{"--include-partial-messages"}, []string{"--include-partial-messages"}},
+	{[]string{"--replay-user-messages"}, []string{"--replay-user-messages"}},
+	{[]string{"--permission-prompt-tool"}, []string{"--permission-prompt-tool=stdio"}},
+}
+
+// hasFlag reports whether args already has one of names, alone or as name=value.
+func hasFlag(args, names []string) bool {
+	for _, a := range args {
+		for _, n := range names {
+			if a == n || strings.HasPrefix(a, n+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func buildArgs(base []string, req runtime.OpenReq, p launchPlan, thinking bool) []string {
 	// Clip: Open reuses base for the fallback launch, so never append into its spare capacity.
-	args := append(slices.Clip(base),
-		"-p",
-		"--input-format", "stream-json",
-		"--output-format", "stream-json",
-		"--verbose",
-		"--include-partial-messages",
-		"--replay-user-messages",
-		"--permission-prompt-tool=stdio",
-	)
+	args := slices.Clip(base)
+	// The default launcher's command already has them (docs/architecture.md
+	// §5.9); a bare "claude" gets them here. Once each.
+	for _, f := range protocolFlags {
+		if !hasFlag(base, f.names) {
+			args = append(args, f.args...)
+		}
+	}
 	if p.resume != "" {
 		args = append(args, "--resume", p.resume)
 		if p.resumeAt != "" {

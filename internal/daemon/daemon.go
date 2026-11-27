@@ -15,12 +15,25 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	agentrt "github.com/YukiagoTpf/bonfire/internal/runtime"
+	rtacp "github.com/YukiagoTpf/bonfire/internal/runtime/acp"
+	rtclaude "github.com/YukiagoTpf/bonfire/internal/runtime/claude"
+	rtcodex "github.com/YukiagoTpf/bonfire/internal/runtime/codex"
+	rtpi "github.com/YukiagoTpf/bonfire/internal/runtime/pi"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
 
-// DefaultRuntimeAdapters returns the built-in headless runtime adapters.
-// Adapter packages hook in here as they land; empty until registered.
-var DefaultRuntimeAdapters = func() []agentrt.Adapter { return nil }
+// DefaultRuntimeAdapters returns the built-in headless runtime adapters, one
+// per agent kind of the default launchers (docs/redesign.md §4.2). A var so
+// tests can swap in fakes.
+var DefaultRuntimeAdapters = func() []agentrt.Adapter {
+	return []agentrt.Adapter{
+		rtclaude.New(),
+		rtcodex.New(),
+		rtpi.New(),
+		rtacp.NewAgyAdapter(),
+		rtacp.NewGrokAdapter(),
+	}
+}
 
 // DefaultHolderManager constructs the production HolderManager rooted at homeDir,
 // backed by internal/holder/client and the bonfire-holder helper binary.

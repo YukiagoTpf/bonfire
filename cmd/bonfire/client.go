@@ -34,6 +34,7 @@ const clientUsage = `client commands (after "bonfire kindle -device"):
   bonfire fleet [-watch]                          machines, sessions and open cards
   bonfire watch <session>                         follow a session's turns and items
   bonfire send [-file path]... <session> <text...> type a message, with files
+    [-delivery steer|after_turn|now_if_idle]       when a busy agent gets it
   bonfire answer <card> <answer...>               answer a card (see below)
   bonfire keys <session> <key...>                 press keys: esc, enter, up, ctrl+c, ...
   bonfire interrupt <session>
@@ -503,9 +504,15 @@ func sendCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []stri
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
 	var files fileList
 	fs.Var(&files, "file", "send a file with the message (repeatable)")
+	delivery := fs.String("delivery", "", "when a busy agent gets it: after_turn (the default), steer, now_if_idle")
 	pos, err := parseArgs(fs, args)
 	if err != nil || len(pos) < 1 || (len(pos) < 2 && len(files) == 0) {
-		return errors.New("usage: bonfire send [-file path]... <session> <text...>")
+		return errors.New("usage: bonfire send [-file path]... [-delivery after_turn|steer|now_if_idle] <session> <text...>")
+	}
+	switch *delivery {
+	case "", "after_turn", "steer", "now_if_idle":
+	default:
+		return fmt.Errorf("-delivery %q: want after_turn, steer or now_if_idle", *delivery)
 	}
 	ref, err := sessionArg(f, pos[0])
 	if err != nil {
@@ -519,7 +526,7 @@ func sendCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []stri
 		}
 		atts = append(atts, a)
 	}
-	msg := &pb.SendMessage{Session: ref, Text: strings.Join(pos[1:], " "), ClientMsgId: uuid(), Attachments: atts}
+	msg := &pb.SendMessage{Session: ref, Text: strings.Join(pos[1:], " "), ClientMsgId: uuid(), Attachments: atts, Delivery: *delivery}
 	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: msg}})
 	if err != nil {
 		var pe *protocol.Error
@@ -684,6 +691,11 @@ func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 	s := reply.GetSessionSummary()
 	if s.GetRef().GetSessionId() == "" {
 		fmt.Printf("started %s in pane %s; the session shows up in `bonfire fleet` once the agent is running\n", s.Agent, s.PaneId)
+		return nil
+	}
+	if s.PaneId == "" {
+		// Headless runtime sessions have no pane.
+		fmt.Printf("started %s\n", client.Key(s.Ref))
 		return nil
 	}
 	fmt.Printf("started %s in pane %s\n", client.Key(s.Ref), s.PaneId)

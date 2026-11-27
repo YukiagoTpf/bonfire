@@ -76,7 +76,7 @@ export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
         <SectionHeader title="管理" />
         <ul>
           <li>
-            <ListRow avatar={<Glyph icon={HomeRulesIcon} />} title="管理" subtitle="首页规则、添加电脑、添加设备" chevron label="管理" onOpen={() => onRoute({ kind: "manage" })} />
+            <ListRow avatar={<Glyph icon={HomeRulesIcon} />} title="管理" subtitle="Agents 规则、添加电脑、添加设备" chevron label="管理" onOpen={() => onRoute({ kind: "manage" })} />
           </li>
         </ul>
       </div>

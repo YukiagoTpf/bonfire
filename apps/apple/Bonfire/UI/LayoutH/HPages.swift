@@ -161,7 +161,7 @@ struct HSidebar: View {
             }
             Section {
                 if hubs.hubs.contains(where: \.hasBriefs) {
-                    row("首页规则", "line.3.horizontal.decrease") { nav.open(.homeRules) }
+                    row(HNames.agentsRules, "line.3.horizontal.decrease") { nav.open(.homeRules) }
                 }
                 if let h = hubs.hubs.first(where: \.canInvite) {
                     row("添加电脑", "desktopcomputer.and.arrow.down") { nav.open(.addMachine(hub: h.id)) }

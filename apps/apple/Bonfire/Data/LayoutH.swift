@@ -33,6 +33,12 @@ enum HNames {
     /// The home page: in English in every language, like the Fire Keeper.
     static let agents = "Agents"
 
+    /// The rules for what the Agents page shows (「首页规则」 in the tabs).
+    static let agentsRules = "Agents 规则"
+
+    /// The rules page's name as the shown layout calls it.
+    static var rules: String { AppLayout.current == .h ? agentsRules : "首页规则" }
+
     /// A project's keeper: "acme-api Smith".
     static func smith(_ project: String) -> String { "\(projectTitle(project)) Smith" }
 

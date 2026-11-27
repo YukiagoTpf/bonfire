@@ -141,12 +141,12 @@ struct HomeRulesView: View {
         Form {
             if ruled.isEmpty {
                 Section {
-                    NoticeLine(kind: .info, text: "Firelink 的版本还没有首页规则，升级 Firelink 再来").font(.subheadline)
+                    NoticeLine(kind: .info, text: "Firelink 的版本还没有\(HNames.rules)，升级 Firelink 再来").font(.subheadline)
                 }
             }
             ForEach(ruled) { h in HubRules(hubs: hubs, hub: h, named: ruled.count > 1) }
         }
-        .navigationTitle("首页规则")
+        .navigationTitle(HNames.rules)
     }
 }
 

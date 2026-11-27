@@ -133,7 +133,7 @@ function SoloPage({ asks, onOpen, onBack, short }: { asks: AskControls; onOpen: 
 
 const MANAGE: ReadonlyArray<{ title: string; icon: Icon }> = [
   { title: "自己开一个会话", icon: TerminalIcon },
-  { title: "首页规则", icon: HomeRulesIcon },
+  { title: "Agents 规则", icon: HomeRulesIcon },
   { title: "添加电脑", icon: ComputerIcon },
   { title: "添加设备", icon: AddIcon },
 ];

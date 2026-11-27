@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Layout H's home on a phone (discussion 20): every Smith with its
+/// Layout H's home on a phone (docs/layout.md 12.3): every Smith with its
 /// 「派活」, then the running Leaders by project in two lines, then the
 /// sessions on their own that ask or have news and a row to the rest. No
 /// 「等你」 sections or counts: what asks has a red dot on its own row and

@@ -130,7 +130,7 @@ extension DemoFleet {
         return f
     }
 
-    /// The Fire Keeper's conversation as a chat shows it (discussion 21):
+    /// The Fire Keeper's conversation as a chat shows it (docs/layout.md 12.4):
     /// a note kept yesterday; today a long answer with code and a table, a
     /// handoff to send, one sent, and a look round with a tool that failed.
     static func fireKeeperTurns(now: Int64 = nowMs()) -> [Turn] {

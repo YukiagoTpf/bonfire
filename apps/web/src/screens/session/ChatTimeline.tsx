@@ -19,7 +19,7 @@ import { InteractionCard } from "./InteractionCard";
 import { ProcessSteps } from "./ToolCalls";
 
 /**
- * The conversation as a chat (layout H's Fire Keeper, discussion 21): the
+ * The conversation as a chat (layout H's Fire Keeper, docs/layout.md 12.4): the
  * user's words in bubbles on the right, the agent's in bubbles on the left
  * with the bonfire beside the last of each reply; a day line, or a time
  * line after a long gap, instead of times on the bubbles. No turn blocks,
@@ -46,7 +46,7 @@ export function ChatTimeline({
 }) {
   const items = chatItems(turns, now);
   return (
-    // A size container: on a wide column bubbles stop at 80% of it (discussion 21, 4.2).
+    // A size container: on a wide column bubbles stop at 80% of it (docs/layout.md 12.4).
     <ol aria-label="对话" className="@container flex flex-col gap-4">
       {items.map((item) => (
         <li key={item.id} className="flex flex-col">

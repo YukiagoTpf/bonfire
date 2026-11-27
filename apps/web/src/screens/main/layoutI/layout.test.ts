@@ -83,7 +83,7 @@ const key = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; a
 });
 
 describe("layout I: keys", () => {
-  it("reads the table of discussion 22 on a Mac", () => {
+  it("reads the keys table of docs/layout.md 12.5 on a Mac", () => {
     expect(keyAction(key("KeyJ", { metaKey: true }), true)).toEqual({ kind: "fire-keeper" });
     expect(keyAction(key("KeyI", { metaKey: true }), true)).toEqual({ kind: "inspector" });
     expect(keyAction(key("Digit3", { ctrlKey: true }), true)).toEqual({ kind: "tab", index: 2 });

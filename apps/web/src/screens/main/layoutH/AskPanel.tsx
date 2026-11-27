@@ -12,7 +12,7 @@ import { useCardAnswer } from "../../cards/useCardAnswer";
 import type { Ask } from "./useAsks";
 
 /**
- * A row's question opened in place (layout H, discussion 20): the whole
+ * A row's question opened in place (layout H, docs/layout.md 12.3): the whole
  * question or command first, then the answer, so nothing is allowed from
  * a red dot unseen.
  *

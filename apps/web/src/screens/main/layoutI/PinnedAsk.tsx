@@ -28,8 +28,8 @@ export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): I
 }
 
 /**
- * The question pinned above a Leader's input (discussion 22, 方案一; the
- * Worker approvals of a coordinator's chat): one at a time, 「1 / 2」 to
+ * The question pinned above a Leader's input (docs/layout.md 12.5), its
+ * Workers' too: one at a time, 「1 / 2」 to
  * step when there are more.
  *
  * - The Leader's own card: the whole card (scope, 拒绝 and all), not in

@@ -18,7 +18,7 @@ import { asking, useAsks } from "./useAsks";
 import { useScrollEdge } from "./useScrollEdge";
 
 /**
- * Layout H on a phone and a Fold's cover (discussion 20): one strip,
+ * Layout H on a phone and a Fold's cover (docs/layout.md 12.3): one strip,
  * sidebar | Fire Keeper | home, opening on the Fire Keeper. A left swipe
  * there goes home, a right swipe brings the sidebar in; from home a right
  * swipe comes back. The bar's switch and buttons do the same. A session,

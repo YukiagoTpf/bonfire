@@ -12,7 +12,7 @@ export const HOME_PAGE = 1;
 export const PAGE_LABELS = [NAMES.superAgent, AGENTS_PAGE] as const;
 
 /**
- * Layout H's shared bar over its two pages (discussion 20): the avatar
+ * Layout H's shared bar over its two pages (docs/layout.md 12.3): the avatar
  * that opens the sidebar on the left (none on a desktop, where the
  * sidebar stays); in the middle 「Fire Keeper | Agents」, its thumb following
  * the finger; on the right one button that turns from 「新建会话」 (11.8) into

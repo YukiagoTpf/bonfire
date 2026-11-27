@@ -27,7 +27,7 @@ final class StripMotion {
     }
 }
 
-/// Layout H on a phone (discussion 20): one strip, sidebar | Fire Keeper |
+/// Layout H on a phone (docs/layout.md 12.3): one strip, sidebar | Fire Keeper |
 /// home, opening on the Fire Keeper. It follows the finger: a fling or past
 /// half turns the page, else it springs back; the bar's switch and buttons
 /// do the same. Sessions and the sidebar's pages are pushed over the
@@ -177,7 +177,7 @@ extension View {
     }
 }
 
-/// The strip's one bar over both pages (discussion 20): the avatar that
+/// The strip's one bar over both pages (docs/layout.md 12.3): the avatar that
 /// brings the sidebar in, 「Fire Keeper | Agents」 whose selection follows the
 /// finger, and one button that turns from 「新建会话」 into 「派活」 as the
 /// pages move. Glass, in one container, so the pieces read as one bar;

@@ -25,7 +25,7 @@ export interface SendBoxHandle {
 }
 
 /**
- * Layout I's input to a Leader (discussion 22, section 7): ↩ queues the
+ * Layout I's input to a Leader (docs/layout.md 12.5): ↩ queues the
  * words for the turn's end, ⌘↩ steers them into the running turn (when
  * the agent can), Esc while it runs interrupts and keeps the words in the
  * field. `steer`: the header's 「插话」 is on, so ↩ steers too. The keys

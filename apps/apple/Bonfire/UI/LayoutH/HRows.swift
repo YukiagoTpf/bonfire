@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Layout H's rows (discussion 20): a Smith with its 「派活」, a Leader in
+// Layout H's rows (docs/layout.md 12.3): a Smith with its 「派活」, a Leader in
 // two lines, a session on its own. What asks has a red dot on its own row
 // and opens right under it; nothing is listed twice.
 

@@ -15,7 +15,7 @@ import { MOD } from "./keys";
 export type View = { kind: "fire-keeper" } | { kind: "repo"; key: string } | { kind: "settings" };
 
 /**
- * Layout I's sidebar, 224 px (discussion 22, 方案一): the Fire Keeper
+ * Layout I's sidebar, 224 px (docs/layout.md 12.5): the Fire Keeper
  * first; the repos by computer, one 28 px row each with the state rolled
  * up from its Smith, Leaders and Workers, the name, and how many Leaders
  * run; settings at the bottom. No list of agents: they are the repo's tabs.

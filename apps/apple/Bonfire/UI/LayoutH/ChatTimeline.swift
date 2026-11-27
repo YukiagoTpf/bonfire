@@ -14,7 +14,7 @@ final class ChatHandoffs {
     var drafts: [String: [ChatHandoff]] = [:]
 }
 
-/// The Fire Keeper's conversation as a chat (discussion 21): your words in
+/// The Fire Keeper's conversation as a chat (docs/layout.md 12.4): your words in
 /// bubbles on the right, its in bubbles on the left with the bonfire on the
 /// first of a run; a turn's tools in one quiet line after its replies; a
 /// handoff as a card of its own; day and time lines, no times on bubbles.
@@ -157,7 +157,7 @@ struct ChatBubbleRow: View {
             Markdown(text: bubble.text).textSelection(.enabled)
         } else {
             // One line: as wide as the words; more: the whole row, so it
-            // does not jump as it grows (discussion 21, 4.2).
+            // does not jump as it grows (docs/layout.md 12.4).
             ViewThatFits(in: .horizontal) {
                 Text(LocalizedStringKey(bubble.text)).fixedSize()
                 Markdown(text: bubble.text)

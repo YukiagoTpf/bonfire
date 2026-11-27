@@ -57,7 +57,7 @@ export function askLine(data: WaitingCardData): string {
   return data.code ? `${data.ask} ${data.code}` : data.ask;
 }
 
-/** What a red dot says to screen readers (discussion 20): 「acme-api Smith，有 1 件要你回答」. */
+/** What a red dot says to screen readers (docs/layout.md 12.3): 「acme-api Smith，有 1 件要你回答」. */
 export function askSpoken(count = 1): string {
   return `有 ${count} 件要你回答`;
 }

@@ -21,7 +21,7 @@ import { StateMark, STATE_WORDS } from "./StateMark";
 import type { IAskControls } from "./useIAsks";
 
 /**
- * The Smith tab's right side (discussion 22, 方案一): the repo's Leaders,
+ * The Smith tab's right side (docs/layout.md 12.5): the repo's Leaders,
  * one row each with its state, title and last line; 插话 and 中断 on the
  * row. A row with a red dot opens its question right under it (a
  * Worker's comes up through its Leader, named); otherwise the row opens

@@ -88,7 +88,7 @@ export function SessionView({
   /**
    * Draw the conversation as a chat (ChatTimeline: bubbles, a tool line,
    * handoff cards) and leave the model and effort pills off the input:
-   * layout H's Fire Keeper (discussion 21). Others keep the agent timeline.
+   * layout H's Fire Keeper (docs/layout.md 12.4). Others keep the agent timeline.
    */
   chat?: boolean;
 }) {

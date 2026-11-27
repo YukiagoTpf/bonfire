@@ -73,7 +73,7 @@ function StateWords({ session }: { session: Session }) {
 }
 
 /**
- * A Leader's tab, or a solo session's (discussion 22, 方案一): a 44 px
+ * A Leader's tab, or a solo session's (docs/layout.md 12.5): a 44 px
  * header (title · agent · model · state · time, 插话, 中断), the Worker
  * strip, the conversation at most 720 wide in the middle, the question
  * pinned above the input. A Worker opens beside it, read only.
@@ -261,7 +261,7 @@ function EndedBar({ session }: { session: Session }) {
 }
 
 /**
- * The Workers under a Leader's header, 28 px, foldable (discussion 22):
+ * The Workers under a Leader's header, 28 px, foldable (docs/layout.md 12.5):
  * each a state mark and its name; a click opens it beside the
  * conversation, again closes it. Workers have no tabs of their own.
  */
@@ -369,7 +369,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
 }
 
 /**
- * The Smith's tab (discussion 22, 方案一): the Smith's conversation on
+ * The Smith's tab (docs/layout.md 12.5): the Smith's conversation on
  * the left, to dispatch; the repo's Leaders on the right. Narrow, the
  * Leaders go on top.
  */

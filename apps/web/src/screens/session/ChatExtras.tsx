@@ -4,7 +4,7 @@ import { Button } from "@/ui/Button";
 import { CloseIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 
-/** Quick replies shown at most (discussion 21, 4.6). */
+/** Quick replies shown at most (docs/layout.md 12.4). */
 const MAX_SUGGESTIONS = 2;
 /** Projects offered after 「@」. */
 const MAX_PROJECTS = 4;
@@ -15,14 +15,14 @@ export function mentionIn(draft: string): string | null {
   return match ? (match[1] ?? "") : null;
 }
 
-/** The draft as sent with a handoff target: the Fire Keeper reads 「交给 acme-api：…」 and drafts the card (discussion 21, 4.8). */
+/** The draft as sent with a handoff target: the Fire Keeper reads 「交给 acme-api：…」 and drafts the card (docs/layout.md 12.4). */
 export function withTarget(text: string, project: string | null): string {
   return project ? `交给 ${project}：${text}` : text;
 }
 
 /**
  * What sits over a chat's input instead of the model and effort pills
- * (discussion 21, 4.6, 4.8):
+ * (docs/layout.md 12.4):
  * - after 「@」, the projects that match; picking one sets where the next
  *   message is to be handed, shown as 「交给 acme-api Smith ×」;
  * - while it is idle and the field is empty, up to two quick replies,
@@ -76,7 +76,7 @@ export function ChatExtras({
         </p>
       ) : null}
       {quick.length ? (
-        // Two side by side when they fit; in a narrow column at large text only the first (discussion 21, 4.6).
+        // Two side by side when they fit; in a narrow column at large text only the first (docs/layout.md 12.4).
         <ul aria-label="建议回复" className="@container flex min-w-0 flex-wrap justify-center gap-1.5">
           {quick.map((text, index) => (
             <li key={text} className={index > 0 ? "min-w-0 max-w-full @max-xs:hidden" : "min-w-0 max-w-full"}>

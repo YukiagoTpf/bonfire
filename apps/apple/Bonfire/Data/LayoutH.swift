@@ -178,7 +178,7 @@ struct LeaderStatus: Equatable {
     }
 }
 
-/// Layout H's home (discussion 20, the phone): every Smith, the running
+/// Layout H's home (docs/layout.md 12.3, the phone): every Smith, the running
 /// Leaders by project, then the sessions on their own that ask or have
 /// news, and a row to the rest. The Fire Keeper is on its own page.
 struct HHome: Equatable {

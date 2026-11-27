@@ -1,4 +1,4 @@
-// A repo's tabs and panes in layout I (discussion 22, 方案一): pure, so the
+// A repo's tabs and panes in layout I (docs/layout.md 12.5): pure, so the
 // split rules are tested on their own (layout.test.ts).
 
 import type { Repo } from "./model";

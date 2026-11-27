@@ -853,7 +853,7 @@ const details: Record<string, SessionDetail> = {
     queued: [],
     background: [],
   },
-  // Layout H draws this as a chat (discussion 21): a note, a long answer
+  // Layout H draws this as a chat (docs/layout.md 12.4): a note, a long answer
   // with code, handoffs sent and still to send, tool lines (one with a
   // failed step), a day line and time lines.
   "claude:super": {

@@ -250,7 +250,7 @@ export type Block =
   | { kind: "leader"; id: string; sessionId: string }
   /**
    * The SuperAgent's words for a project's Keeper, written for the user to
-   * send with one tap (discussion 21, 4.5): it never sends them itself.
+   * send with one tap (docs/layout.md 12.4): it never sends them itself.
    * `draft` until sent; `sentAt` once the user sent it. No proto yet.
    */
   | {

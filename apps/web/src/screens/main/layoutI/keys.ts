@@ -1,5 +1,5 @@
 /**
- * Layout I's desktop keys (discussion 22, section 7). None is a single
+ * Layout I's desktop keys (docs/layout.md 12.5). None is a single
  * letter, so typing in an input never fires one; none answers a card or
  * runs anything that cannot be undone. Keys the browser keeps for itself
  * (⌘W, ⌘T, ⌘N, ⌘1–9, ⌘L) are left alone. Which ones a browser really

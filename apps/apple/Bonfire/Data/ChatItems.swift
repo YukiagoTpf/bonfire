@@ -1,6 +1,6 @@
 import Foundation
 
-// The Fire Keeper's page as a chat (discussion 21): the same turns as any
+// The Fire Keeper's page as a chat (docs/layout.md 12.4): the same turns as any
 // session, drawn as bubbles. No turn blocks, time ranges or thinking; a
 // turn's tools fold into one quiet line after its replies; a 「交给 X Smith」
 // is a card of its own. What the page shows is worked out here, pure.

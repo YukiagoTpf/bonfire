@@ -22,7 +22,7 @@ const FOLD_LINES = 6;
 
 /**
  * The Fire Keeper's words for a project's Smith, as their own card, never
- * inside a bubble (discussion 21, 4.5; 2.5): where they go, the words,
+ * inside a bubble (docs/layout.md 12.4): where they go, the words,
  * what goes with them, and one light button to send them (1.6). It never
  * sends by itself. Pressed: a spinner (1.8), then 「已发出」 (1.12), then
  * about 2 s later the card folds into 「已交给 acme-api Smith · 14:32 ›」,

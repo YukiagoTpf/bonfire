@@ -235,7 +235,7 @@ export class FakeTransport implements Transport {
       s.updatedAt = this.state.now;
     });
     if (role === "super") {
-      // 「交给 acme-api：…」: like the Fire Keeper, write the handoff for the user to send (discussion 21, 4.5).
+      // 「交给 acme-api：…」: like the Fire Keeper, write the handoff for the user to send (docs/layout.md 12.4).
       const handoff = this.handoffFor(prompt);
       this.later(700, () => this.streamInto(sessionId, handoff ? "写好了，你看一下再发：" : SUPER_REPLY, handoff));
     } else this.later(700, () => this.streamInto(sessionId, REPLY));

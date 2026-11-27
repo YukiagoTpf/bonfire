@@ -100,7 +100,7 @@ struct SessionView: View {
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
-    /// The user's own agent reads as a chat (discussion 21); the others as agents.
+    /// The user's own agent reads as a chat (docs/layout.md 12.4); the others as agents.
     private var chat: Bool { summary?.isFireKeeper == true }
 
     /// What the Fire Keeper suggests saying next: two at most.
@@ -149,7 +149,7 @@ struct SessionView: View {
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
                 if chat {
-                    // The Fire Keeper: a chat, not an agent's turns (discussion 21).
+                    // The Fire Keeper: a chat, not an agent's turns (docs/layout.md 12.4).
                     ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, live: live ? model.liveTail : "", onOpen: onOpen)
                 } else {
                     // By what the user asked for, earlier conversations a line
@@ -858,7 +858,7 @@ private struct Composer: View {
     /// (docs/layout.md §11.3).
     var interrupts = false
     /// The Fire Keeper's chat: no model or effort pills, its own words in
-    /// the box, and up to two quick replies (discussion 21, 4.6 and 4.8).
+    /// the box, and up to two quick replies (docs/layout.md 12.4).
     var chat = false
     var quick: [String] = []
 

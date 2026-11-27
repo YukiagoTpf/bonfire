@@ -1,4 +1,4 @@
-// A conversation drawn as a chat (layout H's Fire Keeper, discussion 21):
+// A conversation drawn as a chat (layout H's Fire Keeper, docs/layout.md 12.4):
 // the user's words and the agent's replies as bubbles, a day or time line
 // between them, the agent's tools folded into one line under its reply.
 // The data is the same TurnView the agent timeline reads; only the
@@ -7,7 +7,7 @@
 import type { ProcessBlock } from "./process";
 import type { Block, ToolCall, ToolKind, TurnView } from "./types";
 
-/** Above this gap inside one day, a time line: 「14:32」 (discussion 21, 4.7). */
+/** Above this gap inside one day, a time line: 「14:32」 (docs/layout.md 12.4). */
 export const TIME_LINE_GAP_MS = 15 * 60_000;
 
 /** What the agent's side of one turn holds, in order: bubbles and cards. */
@@ -55,7 +55,7 @@ function clockOf(ms: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** Code, a table or an image: the bubble takes the full width and scrolls them inside (discussion 21, 4.2). */
+/** Code, a table or an image: the bubble takes the full width and scrolls them inside (docs/layout.md 12.4). */
 export function isWide(markdown: string): boolean {
   return /^\s*(```|~~~)/mu.test(markdown) || /^\s*\|?.*\|\s*:?-{3,}/mu.test(markdown) || /!\[[^\]]*\]\(/u.test(markdown);
 }
@@ -99,7 +99,7 @@ export function chatItems(turns: TurnView[], now: number): ChatItem[] {
   return items;
 }
 
-/** The kinds of thing a Fire Keeper does, in its own words (discussion 21, 4.3). */
+/** The kinds of thing a Fire Keeper does, in its own words (docs/layout.md 12.4). */
 const DID: Record<ToolKind, (n: number) => string> = {
   read: (n) => `查了 ${n} 个文件`,
   search: (n) => `搜了 ${n} 次`,
@@ -144,8 +144,8 @@ const DOING: Record<ToolKind, string> = {
 };
 
 /**
- * What a running reply is doing, in the Fire Keeper's words (discussion 21,
- * 4.4): 「在想」「在查」「正在写」, and since when, for its one spinner line.
+ * What a running reply is doing, in the Fire Keeper's words (docs/layout.md 12.4):
+ * 「在想」「在查」「正在写」, and since when, for its one spinner line.
  */
 export function doingNow(turn: TurnView): { text: string; since?: number } {
   for (let i = turn.blocks.length - 1; i >= 0; i--) {

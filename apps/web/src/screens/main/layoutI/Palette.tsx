@@ -18,7 +18,7 @@ interface Entry {
 }
 
 /**
- * ⌘K: jump to a repo or a Leader by name (discussion 22, section 7). It
+ * ⌘K: jump to a repo or a Leader by name (docs/layout.md 12.5). It
  * only moves: nothing here answers or runs anything. Enter takes the
  * first match.
  */

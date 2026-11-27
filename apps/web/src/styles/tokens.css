@@ -251,7 +251,7 @@
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
-  /* A chat bubble: 18, its tail corner rounded-sm (discussion 21, 4.2). */
+  /* A chat bubble: 18, its tail corner rounded-sm (docs/layout.md 12.4). */
   --radius-bubble: 1.125rem;
 
   --shadow-*: initial;

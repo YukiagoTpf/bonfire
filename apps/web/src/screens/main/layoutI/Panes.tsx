@@ -1,0 +1,412 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from "react";
+
+import { useHub, useTransport } from "@/model/hub";
+import { leaderStatus } from "@/model/leaderStatus";
+import { workersOf } from "@/model/selectors";
+import type { SessionView as Session, TurnView } from "@/model/types";
+import { AGENT_NAME } from "@/model/words";
+import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { EmptyState } from "@/ui/EmptyState";
+import { CloseIcon, DisbandIcon, EndSessionIcon, ExpandIcon, ForwardIcon, InterjectIcon, MoreIcon, ReadOnlyIcon, StopIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+import { Menu, MenuItem } from "@/ui/Menu";
+import { Notice } from "@/ui/Notice";
+
+import { CardTimeText } from "../../cards/StateText";
+import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
+import { SessionView } from "../../session/SessionView";
+import { Timeline } from "../../session/Timeline";
+import { H_NAMES, nameOf } from "../layoutH/names";
+import { LeaderBoard } from "./LeaderBoard";
+import { sessionState, type Repo } from "./model";
+import { PinnedAsk } from "./PinnedAsk";
+import { SendBox, type SendBoxHandle } from "./SendBox";
+import { StateMark, STATE_WORDS } from "./StateMark";
+import type { IAskControls } from "./useIAsks";
+
+/** Turns without the cards that wait on the user: those are pinned above the input instead (0.4). */
+function withoutPending(turns: TurnView[]): TurnView[] {
+  return turns.map((t) => ({ ...t, blocks: t.blocks.filter((b) => !(b.kind === "interaction" && b.interaction.state === "pending")) }));
+}
+
+/** Seen once it shows (新进展 → quiet), as SessionView does. */
+function useMarkSeen(session: Session | undefined) {
+  const transport = useTransport();
+  useEffect(() => {
+    if (session?.attention === "new") transport.markSeen(session.id);
+  }, [session?.attention, session?.id, transport]);
+}
+
+/** A scroller that follows the end while the user is there and leaves them alone after they scroll up. */
+function useFollow() {
+  const scroller = useRef<HTMLDivElement>(null);
+  const near = useRef(true);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element && near.current) element.scrollTop = element.scrollHeight;
+  });
+  const onScroll = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+  return { scroller, onScroll };
+}
+
+function StateWords({ session }: { session: Session }) {
+  const hub = useHub();
+  const state = sessionState(hub, session, true);
+  const status = leaderStatus(session, hub.now);
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5">
+      <StateMark state={state} />
+      <span className="shrink-0">{STATE_WORDS[state]}</span>
+      {session.ended ? null : (
+        <span className="shrink-0 tabular-nums">
+          · <CardTimeText time={status.time} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A Leader's tab, or a solo session's (discussion 22, 方案一): a 44 px
+ * header (title · agent · model · state · time, 插话, 停), the Worker
+ * strip, the conversation at most 720 wide in the middle, the question
+ * pinned above the input. A Worker opens beside it, read only.
+ */
+export function SessionPane({
+  session,
+  worker,
+  workerFocused,
+  folded,
+  onFold,
+  onWorker,
+  onWorkerFocus,
+  onOpen,
+}: {
+  session: Session;
+  /** The Worker open beside it. */
+  worker?: string;
+  workerFocused: boolean;
+  folded: boolean;
+  onFold: (folded: boolean) => void;
+  onWorker: (id: string | undefined) => void;
+  onWorkerFocus: (inWorker: boolean) => void;
+  onOpen: (id: string) => void;
+}) {
+  const hub = useHub();
+  const transport = useTransport();
+  const detail = hub.details[session.id];
+  const name = nameOf(session);
+  const [steer, setSteer] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const box = useRef<SendBoxHandle>(null);
+  const { scroller, onScroll } = useFollow();
+  useMarkSeen(session);
+  const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
+  const shownWorker = workers.find((w) => w.id === worker);
+  const working = session.attention === "working";
+  const isLeader = session.role === "leader";
+  const fail = (e: unknown) => setNotice(e instanceof Error ? e.message : String(e));
+
+  if (!detail) return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
+
+  return (
+    <div className="@container relative flex h-full min-h-0">
+      <div className="@container/talk flex min-w-0 flex-1 flex-col" onFocusCapture={() => onWorkerFocus(false)} onPointerDownCapture={() => onWorkerFocus(false)}>
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
+          <h2 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-secondary">
+            <span className="min-w-0 truncate text-sm font-medium text-text">{name}</span>
+            {/* A narrow pane keeps the name and the state; the role, agent and model give way first. */}
+            <span className="shrink-0 @max-xl/talk:hidden">· {isLeader ? "Leader" : "独行"}</span>
+            <span className="shrink-0 @max-2xl/talk:hidden">· {AGENT_NAME[session.agent]}</span>
+            <span className="max-w-32 shrink truncate @max-2xl/talk:hidden">· {session.model}</span>
+            <span className="shrink-0">·</span>
+            <StateWords session={session} />
+          </h2>
+          {session.ended ? null : (
+            <>
+              {session.caps.steer ? (
+                <Button
+                  size="sm"
+                  variant={steer ? "secondary" : "ghost"}
+                  aria-pressed={steer}
+                  disabled={!working}
+                  onClick={() => {
+                    setSteer((v) => !v);
+                    box.current?.focus();
+                  }}
+                >
+                  <InterjectIcon aria-hidden />
+                  插话
+                </Button>
+              ) : null}
+              {session.caps.interrupt ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!working}
+                  busy={stopping}
+                  onClick={() => {
+                    setStopping(true);
+                    transport
+                      .interrupt(session.id)
+                      .catch(fail)
+                      .finally(() => setStopping(false));
+                  }}
+                >
+                  <StopIcon aria-hidden />停
+                </Button>
+              ) : null}
+            </>
+          )}
+          <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${name}的更多操作`} noTooltip />}>
+            {!session.ended ? (
+              <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
+                {isLeader ? "解散队伍" : "结束会话"}
+              </MenuItem>
+            ) : (
+              <MenuItem disabled>已结束</MenuItem>
+            )}
+          </Menu>
+        </header>
+        {workers.length ? <WorkerStrip workers={workers} open={worker} folded={folded} onFold={onFold} onOpen={(id) => onWorker(id === worker ? undefined : id)} /> : null}
+        <div ref={scroller} onScroll={onScroll} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex max-w-180 flex-col gap-3 px-4 py-4">
+            <BriefHead session={session} />
+            <Timeline
+              turns={withoutPending(detail.turns)}
+              role={session.role}
+              live={working}
+              now={hub.now}
+              onOpenSession={(id) => (workers.some((w) => w.id === id) ? onWorker(id) : onOpen(id))}
+              onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
+            />
+            <BackgroundTasks session={session} tasks={detail.background} onError={setNotice} />
+            <QueuedList session={session} queued={detail.queued} onError={setNotice} />
+          </div>
+        </div>
+        <div className="shrink-0 border-t border-border bg-bg">
+          <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
+            {notice ? (
+              <Notice tone="error" onDismiss={() => setNotice(null)}>
+                {notice}
+              </Notice>
+            ) : null}
+            <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
+            {session.ended ? <EndedBar session={session} /> : <SendBox ref={box} session={session} name={name} steer={steer && working} onSteerOff={() => setSteer(false)} />}
+          </div>
+        </div>
+      </div>
+      {shownWorker ? (
+        // Beside the conversation; in a narrow pane over it, closed with its 「×」.
+        <div
+          className={cn(
+            "flex shrink-0 flex-col border-l bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120",
+            workerFocused ? "border-focus" : "border-border",
+          )} onFocusCapture={() => onWorkerFocus(true)} onPointerDownCapture={() => onWorkerFocus(true)}>
+          <WorkerPane worker={shownWorker} onClose={() => onWorker(undefined)} />
+        </div>
+      ) : null}
+      <ConfirmDialog
+        open={confirmEnd}
+        onOpenChange={setConfirmEnd}
+        title={isLeader ? `解散「${name}」的队伍？` : `结束「${name}」？`}
+        description={isLeader ? "Leader 和它的 Worker 都会停下。对话记录还在，能恢复。" : "agent 会停下。对话记录还在，之后能恢复会话。"}
+        confirmLabel={isLeader ? "解散" : "结束"}
+        onConfirm={() => transport.endSession(session.id).catch(fail)}
+      />
+    </div>
+  );
+}
+
+/** The brief on top of the conversation: goal, now, outcome. What it asks is pinned above the input, not here again (0.4). */
+function BriefHead({ session }: { session: Session }) {
+  const brief = session.brief;
+  if (!brief) return null;
+  return (
+    <section aria-label="简报" className="flex flex-col gap-1 pb-2">
+      <p className="text-base font-medium text-text">{brief.goal}</p>
+      {brief.now ? <p className="text-sm text-secondary">{brief.now}</p> : null}
+      {brief.outcome ? <p className="text-sm text-text">结果：{brief.outcome}</p> : null}
+    </section>
+  );
+}
+
+function EndedBar({ session }: { session: Session }) {
+  const transport = useTransport();
+  const [busy, setBusy] = useState(false);
+  if (!session.caps.resume) return <Notice tone="info">已结束</Notice>;
+  return (
+    <div className="flex items-center gap-2">
+      <span className="min-w-0 flex-1 text-sm text-secondary">已结束。对话记录还在。</span>
+      <Button
+        size="sm"
+        busy={busy}
+        onClick={() => {
+          setBusy(true);
+          transport.resumeSession(session.id).finally(() => setBusy(false));
+        }}
+      >
+        恢复
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * The Workers under a Leader's header, 28 px, foldable (discussion 22):
+ * each a state mark and its name; a click opens it beside the
+ * conversation, again closes it. Workers have no tabs of their own.
+ */
+function WorkerStrip({ workers, open, folded, onFold, onOpen }: { workers: Session[]; open?: string; folded: boolean; onFold: (folded: boolean) => void; onOpen: (id: string) => void }) {
+  const hub = useHub();
+  return (
+    <div className="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-surface pr-1 pl-3 text-xs">
+      <span className="shrink-0 text-secondary">Worker {workers.length}</span>
+      {folded ? (
+        <span className="flex min-w-0 flex-1 items-center gap-1" aria-hidden>
+          {workers.map((w) => (
+            <StateMark key={w.id} state={sessionState(hub, w)} slot={false} />
+          ))}
+        </span>
+      ) : (
+        <ul aria-label="Worker" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+          {workers.map((w) => {
+            const state = sessionState(hub, w);
+            return (
+              <li key={w.id} className="shrink-0">
+                <button
+                  type="button"
+                  data-worker={w.id}
+                  aria-pressed={open === w.id}
+                  aria-label={`Worker ${nameOf(w)}，${STATE_WORDS[state]}`}
+                  onClick={() => onOpen(w.id)}
+                  className={cn(
+                    "inline-flex h-6 max-w-44 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-text transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-focus",
+                    open === w.id ? "bg-selected" : "hover:bg-hover",
+                  )}
+                >
+                  <StateMark state={state} slot={false} />
+                  <span className={cn("truncate", state === "unseen" && "font-medium")}>{nameOf(w)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <IconButton icon={folded ? ForwardIcon : ExpandIcon} size="sm" label={folded ? "展开 Worker" : "收起 Worker"} aria-expanded={!folded} onClick={() => onFold(!folded)} />
+    </div>
+  );
+}
+
+/** A Worker beside its Leader: read only (no input), its cards answerable where they are, 停 for its turn. */
+export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () => void }) {
+  const hub = useHub();
+  const transport = useTransport();
+  const detail = hub.details[worker.id];
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { scroller, onScroll } = useFollow();
+  useMarkSeen(worker);
+  const working = worker.attention === "working";
+  const name = nameOf(worker);
+  return (
+    <section aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h3 className="truncate text-sm font-medium text-text">{name}</h3>
+          <span className="flex min-w-0 items-center gap-1 text-xs text-secondary">
+            <ReadOnlyIcon aria-hidden className="size-3 shrink-0" />
+            <span className="shrink-0">Worker · 只读 ·</span>
+            <StateWords session={worker} />
+          </span>
+        </div>
+        {worker.caps.interrupt && !worker.ended ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!working}
+            busy={stopping}
+            onClick={() => {
+              setStopping(true);
+              setError(null);
+              transport
+                .interrupt(worker.id)
+                .catch((e: unknown) => setError(`没停下：${e instanceof Error ? e.message : String(e)}`))
+                .finally(() => setStopping(false));
+            }}
+          >
+            <StopIcon aria-hidden />停
+          </Button>
+        ) : null}
+        <IconButton icon={CloseIcon} size="sm" label={`关掉 Worker ${name}`} onClick={onClose} />
+      </header>
+      {error ? (
+        <div className="px-3 pt-2">
+          <Notice tone="error" onDismiss={() => setError(null)}>
+            {error}
+          </Notice>
+        </div>
+      ) : null}
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-3 px-3 py-3">
+          {detail ? (
+            <Timeline turns={detail.turns} role={worker.role} live={working} now={hub.now} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
+          ) : (
+            <EmptyState title="Worker 不在了" detail="它可能已经结束。" />
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The Smith's tab (discussion 22, 方案一): the Smith's conversation on
+ * the left, to dispatch; the repo's Leaders on the right. Narrow, the
+ * Leaders go on top.
+ */
+export function SmithPane({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; asks: IAskControls; onOpen: (id: string) => void; onOpenWorker: (leaderId: string, workerId: string) => void }) {
+  return (
+    <div className="@container flex h-full min-h-0">
+      <div className="flex h-full min-h-0 w-full flex-col-reverse @3xl:flex-row">
+        <div className="min-h-0 min-w-0 flex-1">
+          {repo.smith ? (
+            <SessionView sessionId={repo.smith.id} header={false} showConnection={false} teamTab={false} compactControls="auto" onOpenSession={onOpen} />
+          ) : (
+            <NoSmith project={repo.project} />
+          )}
+        </div>
+        <div className="max-h-1/2 min-h-0 shrink-0 border-b border-border bg-surface @3xl:max-h-none @3xl:w-2/5 @3xl:max-w-120 @3xl:border-b-0 @3xl:border-l">
+          <LeaderBoard repo={repo} asks={asks} onOpen={onOpen} onOpenWorker={onOpenWorker} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NoSmith({ project }: { project: string }) {
+  return (
+    <div className="flex h-full items-center justify-center p-6">
+      <EmptyState title={`${project} 还没有 ${H_NAMES.keeperWord}`} detail={`跟 ${H_NAMES.superAgent} 说「交给 ${project}」，会在这台电脑上开一个 ${H_NAMES.keeper(project)}。`} />
+    </div>
+  );
+}
+
+/** A pane's own 28 px title when the main area is split: what it shows, and closing the pane (the session keeps running). */
+export function PaneTitle({ title, state, onClose, children }: { title: string; state?: Parameters<typeof StateMark>[0]["state"]; onClose?: () => void; children?: ReactNode }) {
+  return (
+    <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-surface-sunken pr-0.5 pl-3 text-xs text-secondary">
+      {state ? <StateMark state={state} /> : null}
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      {children}
+      {onClose ? <IconButton icon={CloseIcon} size="sm" label={`关掉这一格：${title}`} onClick={onClose} /> : null}
+    </div>
+  );
+}

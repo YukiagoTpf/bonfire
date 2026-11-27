@@ -73,6 +73,8 @@ export {
   Flame as NowIcon,
   // 插话: a line to a working agent from a list row, without opening it (layout E's Leader table).
   MessageSquarePlus as InterjectIcon,
+  // Layout I's desktop sidebar: 设置 at its foot.
+  Settings as SettingsIcon,
 } from "lucide-react";
 
 export type { LucideIcon as Icon } from "lucide-react";

@@ -16,14 +16,14 @@ import { TreeRow } from "./FleetTree";
 
 type InspectorTab = "team" | "changes" | "ledger";
 
-interface FileEdit {
+export interface FileEdit {
   path: string;
   added: number;
   removed: number;
 }
 
 /** The files a session changed, through its task, or for a Keeper through its Leaders' tasks. */
-function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdit[] {
+export function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdit[] {
   const taskOf = (s: Session | undefined) => taskById(snapshot, s?.taskId);
   const found =
     session.role === "keeper"
@@ -86,7 +86,7 @@ function Heading({ children }: { children: string }) {
   return <h3 className="px-4 pt-4 pb-1 text-xs text-secondary">{children}</h3>;
 }
 
-function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSession }) {
+export function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSession }) {
   const names = useNames();
   const hub = useHub();
   if (session.role === "keeper") {
@@ -201,7 +201,7 @@ function Todos({ todos }: { todos: TodoView[] }) {
   );
 }
 
-function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
+export function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
   const added = edits.length ? edits.reduce((n, e) => n + e.added, 0) : (session.linesAdded ?? 0);
   const removed = edits.length ? edits.reduce((n, e) => n + e.removed, 0) : (session.linesRemoved ?? 0);
   const files = edits.length || session.editedFiles || 0;

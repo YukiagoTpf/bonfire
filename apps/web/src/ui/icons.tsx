@@ -73,6 +73,10 @@ export {
   Flame as NowIcon,
   // 插话: a line to a working agent from a list row, without opening it (layout E's Leader table).
   MessageSquarePlus as InterjectIcon,
+  // Layout J's wall: a tile filling the wall, and back to its place.
+  Maximize2 as EnlargeIcon,
+  Minimize2 as RestoreIcon,
+  Settings as SettingsIcon,
 } from "lucide-react";
 
 export type { LucideIcon as Icon } from "lucide-react";

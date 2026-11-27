@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { currentActivity } from "@/model/activity";
 import { clock, duration, elapsed } from "@/model/format";
+import { useNames } from "@/model/names";
 import { segments } from "@/model/process";
 import { groupThings, openByDefault, resultLines, type Thing } from "@/model/things";
 import type { Resolution } from "@/model/transport";
@@ -60,7 +61,8 @@ export function Timeline({
   onRespond: (interactionId: string, resolution: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
 }) {
-  const things = groupThings(turns, role);
+  const names = useNames();
+  const things = groupThings(turns, role, names.keeperWord);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const defaults = openByDefault(things);
   // A Keeper's Leaders show where it opened them; keep those things open.

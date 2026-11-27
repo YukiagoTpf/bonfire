@@ -45,3 +45,17 @@ func TestE2ERateLimitsMapStillRead(t *testing.T) {
 		t.Fatalf("quotas = %+v", qs)
 	}
 }
+
+// Found running the real Codex 0.172: every resume of a released session
+// put a visible "thread/goal/cleared" notice in the conversation.
+func TestE2EGoalClearedIsNoise(t *testing.T) {
+	r, tr := openFixture(t, "turn.jsonl")
+	tr.PushStdoutLine(`{"method":"thread/goal/cleared","params":{"threadId":"thr"}}`)
+	evs := drainUntil(t, r, func(ev runtime.Event) bool {
+		raw, ok := ev.(runtime.RawEvent)
+		return ok && raw.RawType == "codex:thread/goal/cleared"
+	})
+	if raw := evs[len(evs)-1].(runtime.RawEvent); raw.Visible {
+		t.Fatalf("goal cleared is visible: %+v", raw)
+	}
+}

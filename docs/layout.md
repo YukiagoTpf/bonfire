@@ -689,7 +689,7 @@ iOS 的布局 H 还在开关后面（`BONFIRE_LAYOUT=h`），Android 没动；�
 | 「等你」 | 不再有「等你」的区块、卡带、胶囊、计数。要用户答的事，在它那一行（Smith、Leader、独行、仓库、标签页、Worker）上一个红点；要写字时写「要你回答」 |
 | 在哪答 | 有红点的行点了在原地展开回答：权限、一道单选题。计划、几道题、对话框进会话答 |
 | 危险的权限 | 改不回来的命令（`destructive`）在行上、卡上都没有「允许」：只说要跑什么，按钮是「打开会话」「进去看」，在会话页的完整权限卡上答（`ui-guidelines.md` 6.4） |
-| 名字 | 用户自己的 agent 叫 **Fire Keeper**，项目的 Keeper 叫 **「<项目> Smith」**，Smith 和 Leader 那一页叫 **Agents**，原来的「首页规则」叫「Agents 规则」。中文界面也写英文。Leader、Worker 不变。代码、字段、协议照旧叫 `super`、`keeper`（`ui-guidelines.md` 11.10） |
+| 名字 | 用户自己的 agent 叫 **Fire Keeper**，项目的 Keeper 叫 **「<项目> Smith」**，Smith 和 Leader 那一页叫 **Agents**，原来的「首页规则」叫「Agents 规则」。中文界面也写英文。Leader、Worker 不变。代码、字段、协议照旧叫 `keeper`；用户自己的 agent 在协议里还没有角色（`ui-guidelines.md` 11.10） |
 | 状态的样子 | 要你回答：红点。工作中：琥珀色的点，不动。做完没看：墨色点、名字加粗（只在布局 I）。出错：`danger` 色三角，和红点形状不同。空闲：不画 |
 
 ### 12.2 宽度和形态

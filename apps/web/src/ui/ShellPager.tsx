@@ -34,9 +34,6 @@ function Pane({ visible, children }: { visible: boolean; children: ReactNode }) 
 
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform);
 
-/** ⌘J on a Mac, Ctrl+J elsewhere: between the Fire Keeper and the Agents side (ui-guidelines 8.11). */
-export const SHELL_SHORTCUT_HINT = MAC ? "⌘J" : "Ctrl+J";
-
 export interface ShellPagerHandle {
   /** -1: the drawer; 0 … the pages. From a button: the focus follows into the drawer and back. */
   go: (index: number) => void;

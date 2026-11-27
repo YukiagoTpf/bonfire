@@ -2,7 +2,7 @@ import { NAMES } from "@/model/names";
 import { AddIcon, AskKeeperIcon, NowIcon } from "@/ui/icons";
 import { cn } from "@/ui/cn";
 import { IconButton } from "@/ui/IconButton";
-import { SHELL_SHORTCUT_HINT, ShellMorph, ShellSegment } from "@/ui/ShellPager";
+import { ShellMorph, ShellSegment } from "@/ui/ShellPager";
 
 import { AGENTS_PAGE } from "./names";
 
@@ -56,7 +56,7 @@ export function TopBar({
         <div className="flex min-w-0 flex-1 justify-center @max-xs:order-last @max-xs:basis-full">
           <div className="w-full max-w-60 @max-xs:max-w-none">
             <ShellSegment
-              label={`切换 ${NAMES.superAgent} 和 ${AGENTS_PAGE}（${SHELL_SHORTCUT_HINT}）`}
+              label={`切换 ${NAMES.superAgent} 和 ${AGENTS_PAGE}`}
               value={page}
               onSelect={onPage}
               items={[{ label: PAGE_LABELS[0] }, { label: PAGE_LABELS[1], dot: homeDot, dotLabel: "有事要你回答" }]}

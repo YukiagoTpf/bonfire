@@ -100,9 +100,9 @@ export const SendBox = forwardRef<SendBoxHandle, {
   const placeholder = !working
     ? `跟「${name}」说…`
     : steer && canSteer
-      ? `插进这一轮… ↩ 发出，Esc 中断`
+      ? "插进这一轮…"
       : canSteer
-        ? `等这轮做完再发… ${MOD}↩ 插话，Esc 中断`
+        ? "等这轮做完再发…"
         : `等这轮做完再发…（它不能中途插话）`;
   const sendWords = !working ? `发给「${name}」` : steer && canSteer ? "插进这一轮" : "等这轮结束再发";
   const showStop = canStop && value.trim() === "";

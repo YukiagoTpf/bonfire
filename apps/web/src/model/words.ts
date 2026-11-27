@@ -45,7 +45,8 @@ export const TASK_STATE_TONE: Record<TaskState, StateTone> = {
   waiting: "waiting",
   review: "new",
   done: "idle",
-  failed: "waiting",
+  // Never shown as a dot: a failed task is the danger triangle (ui-guidelines 5.10), not the red dot of 要你回答.
+  failed: "offline",
 };
 
 /**

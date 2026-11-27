@@ -1,7 +1,5 @@
-import { useEffect, useRef } from "react";
-
 import { cn } from "@/ui/cn";
-import { DoneIcon } from "@/ui/icons";
+import { AlertIcon, DoneIcon } from "@/ui/icons";
 
 import type { IState } from "./model";
 
@@ -15,30 +13,16 @@ export const STATE_WORDS: Record<IState, string> = {
   ended: "已结束",
 };
 
-const BREATH_MS = 2400;
-
 /**
- * Layout I's state marks (discussion 22, section 7), in an 8 px slot so
- * names line up: a red dot to answer; a red 「!」 for an error, a different
- * shape from the dot on purpose; a green dot at work that breathes; an
- * ink dot for done and not yet seen (the row puts its name in bold);
- * nothing when idle; a check on an ended Leader's tab.
- *
- * The breathing is the one loop besides the spinner: discussion 22 asks
- * for it to tell running from waiting at a glance, which departs from
- * ui-guidelines 9.1 for this candidate only. It stops for 「减弱动态效果」
- * (9.2): the dot then stays still.
+ * Layout I's state marks (docs/layout.md section 12), in a 12 px slot so
+ * names line up: a red dot to answer; the `danger` triangle for an error
+ * (ui-guidelines 5.10), a different shape from the red dot so the two are
+ * never confused; an amber dot at work, still (4.3, 9.1: no loop); an ink
+ * dot for done and not yet seen (the row puts its name in bold); nothing
+ * when idle; a check on an ended Leader's tab.
  */
 export function StateMark({ state, slot = true }: { state: IState; slot?: boolean }) {
-  const dot = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const element = dot.current;
-    if (state !== "working" || !element || typeof element.animate !== "function") return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const breath = element.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: BREATH_MS, iterations: Number.POSITIVE_INFINITY, easing: "ease-in-out" });
-    return () => breath.cancel();
-  }, [state]);
-  const box = cn("inline-flex shrink-0 items-center justify-center", slot && "w-2");
+  const box = cn("inline-flex shrink-0 items-center justify-center", slot && "w-3");
   switch (state) {
     case "asks":
       return (
@@ -48,14 +32,14 @@ export function StateMark({ state, slot = true }: { state: IState; slot?: boolea
       );
     case "error":
       return (
-        <span aria-hidden data-mark="error" className={cn(box, "text-xs leading-none font-medium text-danger")}>
-          !
+        <span aria-hidden data-mark="error" className={cn(box, "text-danger")}>
+          <AlertIcon className="size-3" />
         </span>
       );
     case "working":
       return (
         <span aria-hidden data-mark="working" className={box}>
-          <span ref={dot} className="size-2 rounded-full bg-new" />
+          <span className="size-2 rounded-full bg-working" />
         </span>
       );
     case "unseen":
@@ -66,7 +50,7 @@ export function StateMark({ state, slot = true }: { state: IState; slot?: boolea
       );
     case "ended":
       return (
-        <span aria-hidden data-mark="ended" className={cn("inline-flex shrink-0 items-center justify-center text-secondary", slot && "w-3")}>
+        <span aria-hidden data-mark="ended" className={cn(box, "text-secondary")}>
           <DoneIcon className="size-3" />
         </span>
       );

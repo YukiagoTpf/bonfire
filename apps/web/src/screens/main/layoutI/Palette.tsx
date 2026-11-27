@@ -81,7 +81,7 @@ export function Palette({
                 aria-label={[e.label, e.where, e.state && e.state !== "idle" ? STATE_WORDS[e.state] : ""].filter(Boolean).join("，")}
                 className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text transition-colors duration-fast outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
               >
-                {e.state ? <StateMark state={e.state} /> : <span className="w-2" />}
+                {e.state ? <StateMark state={e.state} /> : <span className="w-3" />}
                 <span className="min-w-0 flex-1 truncate">{e.label}</span>
                 {e.where ? <span className="shrink-0 text-xs text-secondary">{e.where}</span> : null}
               </button>

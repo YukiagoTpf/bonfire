@@ -2,18 +2,19 @@ import type { ReactNode } from "react";
 
 import { ALL_LEADER_STATUS_PARTS, leaderStatusSpoken, type LeaderStatus, type LeaderStatusPart } from "@/model/leaderStatus";
 import { cn } from "@/ui/cn";
-import { TodoIcon } from "@/ui/icons";
+import { AlertIcon, TodoIcon } from "@/ui/icons";
 
 import { CardTimeText } from "./StateText";
 
 /**
- * What a Leader is doing now, in one line (docs/layout.md 11; the new
- * layouts' rows): 「正在跑 npm test · (to-do icon) 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」.
+ * What a Leader is doing now, in one line (docs/layout.md 12: the rows of
+ * layouts H and I): 「正在跑 npm test · (to-do icon) 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」.
  * Built by `leaderStatus()` from the session, so it only draws. The
  * words are cut first; the numbers and the time never are (ui-guidelines
  * 7.8). `parts` picks which show, in this order, for narrow rows or a
  * second line (`doing="recent"` shows the latest step instead). Only a
- * failed Worker takes a colour (danger); lines use the diff colours.
+ * failed Worker takes a colour: the danger triangle and its count
+ * (ui-guidelines 5.10); lines use the diff colours.
  */
 export function LeaderStatusLine({
   status,
@@ -55,8 +56,18 @@ export function LeaderStatusLine({
     items.push({
       key: "workers",
       node: (
-        <span className="tabular-nums">
-          {status.workers.total}W{status.workers.failed ? <span className="text-danger"> · {status.workers.failed} 错</span> : null}
+        <span className="inline-flex items-center gap-1 tabular-nums">
+          {status.workers.total}W
+          {status.workers.failed ? (
+            <>
+              <span aria-hidden>·</span>
+              {/* An error is the danger triangle (ui-guidelines 5.10), never a red dot: the red dot means 要你回答. */}
+              <span className="inline-flex items-center gap-0.5 text-danger">
+                <AlertIcon aria-hidden className="size-3.5 shrink-0" />
+                {status.workers.failed} 错
+              </span>
+            </>
+          ) : null}
         </span>
       ),
     });

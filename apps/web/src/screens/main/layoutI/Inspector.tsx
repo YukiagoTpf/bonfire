@@ -5,18 +5,20 @@ import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderS
 import { useNames } from "@/model/names";
 import { leadersOf, sessionById, sessionName, taskById, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TaskView, TodoView } from "@/model/types";
-import { ATTENTION_TONE, ATTENTION_WORD, TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
+import { ATTENTION_TONE, TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
-import { CloseIcon, DoneIcon } from "@/ui/icons";
+import { AlertIcon, CloseIcon, DoneIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { StateLabel, StatusDot } from "@/ui/StatusDot";
+import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
 
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
 import { nameOf } from "../layoutH/names";
 import { LedgerView, type OpenSession } from "../parts";
 import { MOD } from "./keys";
+import { sessionState } from "./model";
+import { StateMark, STATE_WORDS } from "./StateMark";
 
 type InspectorTab = "team" | "changes" | "ledger";
 
@@ -123,7 +125,15 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
           <span className="text-xs text-secondary">任务</span>
           <p className="text-sm text-text">{task.goal}</p>
           <span className="text-xs">
-            <StateLabel tone={TASK_STATE_TONE[task.state]}>{TASK_STATE_WORD[task.state]}</StateLabel>
+            {task.state === "failed" ? (
+              // An error is the danger triangle (5.10), not the red dot that means 要你回答.
+              <span className="inline-flex items-center gap-1.5 text-danger">
+                <AlertIcon aria-hidden className="size-3.5 shrink-0" />
+                {TASK_STATE_WORD.failed}
+              </span>
+            ) : (
+              <StateLabel tone={TASK_STATE_TONE[task.state]}>{TASK_STATE_WORD[task.state]}</StateLabel>
+            )}
           </span>
           <ul aria-label="验收" className="flex flex-col gap-1.5 pt-1">
             {task.acceptance.criteria.map((c) => (
@@ -151,18 +161,22 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
           <Heading>{`Worker ${workers.length}`}</Heading>
           {workers.length ? (
             <ul>
-              {workers.map((w) => (
-                <li key={w.id}>
-                  <TreeRow selected={w.id === session.id} label={`Worker ${sessionName(w)}，${ATTENTION_WORD[w.attention]}`} onOpen={() => onOpen(w.id)}>
-                    <StatusDot tone={ATTENTION_TONE[w.attention]} />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-sm text-text">{sessionName(w)}</span>
-                      {w.brief?.now ? <span className="truncate text-xs text-secondary">{w.brief.now}</span> : null}
-                    </span>
-                    <span className="shrink-0 text-xs text-secondary">{ATTENTION_WORD[w.attention]}</span>
-                  </TreeRow>
-                </li>
-              ))}
+              {workers.map((w) => {
+                // The same marks as the Worker strip: an error is the danger triangle, not a red dot (5.10).
+                const state = sessionState(hub, w);
+                return (
+                  <li key={w.id}>
+                    <TreeRow selected={w.id === session.id} label={`Worker ${sessionName(w)}，${STATE_WORDS[state]}`} onOpen={() => onOpen(w.id)}>
+                      <StateMark state={state} />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-sm text-text">{sessionName(w)}</span>
+                        {w.brief?.now ? <span className="truncate text-xs text-secondary">{w.brief.now}</span> : null}
+                      </span>
+                      <span className="shrink-0 text-xs text-secondary">{STATE_WORDS[state]}</span>
+                    </TreeRow>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="px-4 py-2 text-sm text-secondary">还没有 Worker</p>

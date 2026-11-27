@@ -2,10 +2,11 @@ import { workersOf } from "@/model/selectors";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
 
 /**
- * Where a session or a repo stands in layout I's desktop (discussion 22,
- * section 7), the most pressing first: something to answer (a red dot),
- * an error (a red 「!」), at work (a breathing dot), done and not seen yet
- * (an ink dot, the name in bold), idle (nothing), ended (a check, tabs only).
+ * Where a session or a repo stands in layout I's desktop (docs/layout.md
+ * section 12), the most pressing first: something to answer (a red dot),
+ * an error (the danger triangle), at work (a still amber dot), done and
+ * not seen yet (an ink dot, the name in bold), idle (nothing), ended (a
+ * check, tabs only).
  */
 export type IState = "asks" | "error" | "working" | "unseen" | "idle" | "ended";
 

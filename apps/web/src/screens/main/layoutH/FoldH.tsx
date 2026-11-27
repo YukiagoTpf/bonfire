@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
@@ -8,6 +8,7 @@ import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 
 import { SessionView } from "../../session/SessionView";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
+import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage } from "./FireKeeperPage";
@@ -38,7 +39,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const [lastPage, setLastPage] = useState(startPage);
   const [route, setRoute] = useState<Route | null>(null);
   const [selected, setSelected] = useState(sessionById(hub, initial?.session)?.role === "super" ? undefined : initial?.session);
-  useEffect(() => onPlace?.({ page: lastPage === HOME_PAGE ? "agents" : "fire-keeper", session: selected }), [lastPage, selected, onPlace]);
+  useReportPlace({ page: lastPage === HOME_PAGE ? "agents" : "fire-keeper", session: selected }, initial, onPlace);
   const [dispatching, setDispatching] = useState(false);
   const [newChat, setNewChat] = useState(false);
   const asks = useAsks({ announce: true });

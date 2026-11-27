@@ -9,6 +9,7 @@ import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
 
 import type { OpenSession } from "../parts";
+import { useDispatchDraft } from "../place";
 
 /**
  * 「派活」 from the bar (layout H): pick the project, write one line, and
@@ -20,7 +21,8 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
   const transport = useTransport();
   const [project, setProject] = useState(given ?? hub.projects[0]?.id ?? "");
   const [result, setResult] = useState<{ tone: "done" | "error"; text: string } | null>(null);
-  const [draft, setDraft] = useState("");
+  // Kept by MainScreen: crossing 600 px (a Fold opened or closed) keeps what was written.
+  const [draft, setDraft] = useDispatchDraft();
   const keeper = project ? projectKeepers(hub, project)[0] : undefined;
   const name = NAMES.keeper(project);
   return (

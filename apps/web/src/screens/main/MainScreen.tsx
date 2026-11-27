@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { FoldH } from "./layoutH/FoldH";
 import { PhoneH } from "./layoutH/PhoneH";
 import { PcI } from "./layoutI/PcI";
 import type { Place } from "./parts";
+import { DispatchDraft } from "./place";
 import { useForm } from "./useForm";
 
 /**
@@ -18,12 +19,14 @@ import { useForm } from "./useForm";
  *
  * Each form keeps its own state; the place (which page, which session)
  * goes along when the window crosses a breakpoint, so the open session
- * stays open.
+ * stays open, and so does the 「派活」 draft (place.ts). The rest (an open
+ * sidebar page, expanded answers, splits) starts over in the new form.
  */
 export function MainScreen({ initial }: { initial?: Place }) {
   const form = useForm();
   const [place, setPlace] = useState<Place>(initial ?? { page: "fire-keeper" });
-  if (form === "pc") return <PcI key="pc" initial={place} onPlace={setPlace} />;
-  if (form === "fold") return <FoldH key="fold" initial={place} onPlace={setPlace} />;
-  return <PhoneH key="phone" initial={place} onPlace={setPlace} />;
+  const [draft, setDraft] = useState("");
+  const dispatchDraft = useMemo(() => [draft, setDraft] as const, [draft]);
+  const screen = form === "pc" ? <PcI key="pc" initial={place} onPlace={setPlace} /> : form === "fold" ? <FoldH key="fold" initial={place} onPlace={setPlace} /> : <PhoneH key="phone" initial={place} onPlace={setPlace} />;
+  return <DispatchDraft value={dispatchDraft}>{screen}</DispatchDraft>;
 }

@@ -9,6 +9,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { RoutePage } from "../layoutH/Pages";
 import { ConnectionLine, type Place } from "../parts";
+import { useReportPlace } from "../place";
 import { IInspector } from "./Inspector";
 import { keyAction } from "./keys";
 import { findPane, focusedTab, initialLayout, moveFocus, showTab, SMITH_TAB, splitWith, tabsOf, type RepoLayout } from "./layout";
@@ -85,7 +86,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     return sessionById(hub, worker) ?? sessionById(hub, tab);
   })();
 
-  useEffect(() => onPlace?.({ page: view.kind === "fire-keeper" ? "fire-keeper" : "agents", session: view.kind === "repo" ? focusedSession?.id : undefined }), [view.kind, focusedSession?.id, onPlace]);
+  useReportPlace({ page: view.kind === "fire-keeper" ? "fire-keeper" : "agents", session: view.kind === "repo" ? focusedSession?.id : undefined }, initial, onPlace);
 
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const onKey = (e: KeyboardEvent) => {

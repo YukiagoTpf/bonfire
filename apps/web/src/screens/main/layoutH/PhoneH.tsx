@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
@@ -6,6 +6,7 @@ import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 
 import { SessionView } from "../../session/SessionView";
 import type { Place } from "../parts";
+import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage } from "./FireKeeperPage";
@@ -40,7 +41,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const [newChat, setNewChat] = useState(false);
   // The page under the sidebar: where the bar stays while the sidebar is in.
   const [lastPage, setLastPage] = useState(startPage);
-  useEffect(() => onPlace?.({ page: lastPage === HOME_PAGE || sessionId ? "agents" : "fire-keeper", session: sessionId }), [lastPage, sessionId, onPlace]);
+  useReportPlace({ page: lastPage === HOME_PAGE || sessionId ? "agents" : "fire-keeper", session: sessionId }, initial, onPlace);
   const turn = (next: number) => {
     setPage(next);
     if (next >= 0) setLastPage(next);

@@ -29,6 +29,7 @@ struct ChatTimeline: View {
 
     @State private var store = ChatHandoffs.shared
     @State private var openTools: Set<String> = []
+    @Environment(Navigator.self) private var nav: Navigator?
 
     var body: some View {
         let items = ChatItems.build(turns, live: live, sent: store.sent) + (store.drafts[key] ?? []).map(ChatItem.handoff)
@@ -65,7 +66,8 @@ struct ChatTimeline: View {
             }
             .padding(.leading, ChatBubbleRow.inset)
         case .handoff(let h):
-            HandoffCard(hubs: hubs, hub: hub, handoff: h, smithKey: smithKey(h), onOpen: onOpen)
+            let there = hubOf(h)
+            HandoffCard(hubs: hubs, hub: there, handoff: h, smithKey: smithKey(h, in: there), onOpen: { open($0, in: there) })
                 .padding(.leading, ChatBubbleRow.inset)
         case .streaming(_, let doing, let text):
             StreamingBubble(doing: doing, text: text)
@@ -79,18 +81,30 @@ struct ChatTimeline: View {
         return home.keepers.filter { seen.insert($0.project).inserted }
     }
 
-    /// The Smith a handoff goes to: the project's on that machine, else
-    /// any of the project's; nil: one is to start.
-    private func smithKey(_ h: ChatHandoff) -> String? {
-        if let k = store.smith[h.id] { return k }
-        let keepers = hub.fleet.sessions.values.filter { $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == h.project }
-        let here = keepers.first { hub.fleet.machines[$0.ref.machineID]?.name == h.machine }
-        return (here ?? keepers.first)?.ref.key
+    /// The Firelink a handoff goes to: the Smith's own when it was drafted
+    /// for one (the menu lists the Smiths of every Firelink), else the
+    /// Fire Keeper's.
+    private func hubOf(_ h: ChatHandoff) -> Hub {
+        h.hubId.flatMap { hubs.hub($0) } ?? hub
     }
 
-    /// A bubble's 「交给 X Smith」: a draft card after the conversation.
+    /// The Smith a handoff goes to, on `there`: the project's on that
+    /// machine (by id, else by name), else any of the project's; nil: one
+    /// is to start.
+    private func smithKey(_ h: ChatHandoff, in there: Hub) -> String? {
+        store.smith[h.id] ?? h.smithKey(in: there.fleet)
+    }
+
+    /// Opens a Smith: on the Fire Keeper's Firelink as its page does, on another through the navigator.
+    private func open(_ key: String, in there: Hub) {
+        if there.id == hub.id { onOpen(key) } else { nav?.open(.session(hub: there.id, key: key)) }
+    }
+
+    /// A bubble's 「交给 X Smith」: a draft card after the conversation, for that Smith where it runs.
     private func draft(_ smith: HubSession, text: String) {
-        let h = ChatHandoff(id: "draft-\(UUID().uuidString)", project: smith.project, machine: smith.machine, text: text)
+        var h = ChatHandoff(id: "draft-\(UUID().uuidString)", project: smith.project, machine: smith.machine, text: text)
+        h.hubId = smith.hubId
+        h.machineId = smith.session.ref.machineID
         withAnimation(.smooth) { store.drafts[key, default: []].append(h) }
     }
 }
@@ -385,7 +399,7 @@ struct HandoffCard: View {
     /// directory.
     private var target: (machine: String, env: String, cwd: String) {
         if let k = smithKey, let s = hub.fleet.sessions[k] { return (s.ref.machineID, s.ref.envID, s.cwd) }
-        let machine = hub.fleet.machines.values.first { $0.name == handoff.machine }?.machineID ?? handoff.machine
+        let machine = handoff.machineId ?? hub.fleet.machines.values.first { $0.name == handoff.machine }?.machineID ?? handoff.machine
         let latest = hub.fleet.sessions.values.filter { projectName($0) == handoff.project && $0.ref.machineID == machine }
             .max { $0.updatedAtMs < $1.updatedAtMs }
         return (machine, latest?.ref.envID ?? "native", latest?.cwd ?? "")

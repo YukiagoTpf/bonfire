@@ -19,8 +19,24 @@ struct ChatHandoff: Codable, Equatable, Identifiable {
     var text: String
     /// Sent already, when (a hub's record); 0: a draft for the user to send.
     var sentAt: Int64 = 0
+    /// Drafted for a Smith from a bubble's menu: the Firelink and machine
+    /// id it runs on, so it goes there with several Firelinks. Nil: one
+    /// the Fire Keeper wrote, on its own Firelink, the machine by name.
+    var hubId: String? = nil
+    var machineId: String? = nil
 
     static let label = "handoff"
+
+    /// The running Smith it goes to in `fleet` (its Firelink's): the
+    /// project's on its machine, by id when drafted for one, else by name;
+    /// else any of the project's. Nil: one is to start.
+    func smithKey(in fleet: Fleet) -> String? {
+        let keepers = fleet.sessions.values
+            .filter { $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == project }
+            .sorted { $0.ref.key < $1.ref.key }
+        let here = keepers.first { s in machineId.map { s.ref.machineID == $0 } ?? (fleet.machines[s.ref.machineID]?.name == machine) }
+        return (here ?? keepers.first)?.ref.key
+    }
 
     static func decode(_ step: Step, id: String) -> ChatHandoff? {
         guard step.kind == .notice, step.label == label, let data = step.text.data(using: .utf8),

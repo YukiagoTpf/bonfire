@@ -75,6 +75,31 @@ struct ChatItemsTests {
         #expect(!ChatItems.build([t], sent: [d.id: -1], now: noon, calendar: utc).contains { if case .handoff = $0 { true } else { false } })
     }
 
+    @Test func aHandoffDraftedForASmithGoesToThatSmithsMachine() {
+        func smith(_ id: String, machine: String) -> SessionSummary {
+            .with {
+                $0.ref = .with { $0.machineID = machine; $0.envID = "native"; $0.sessionID = id }
+                $0.role = .keeper
+                $0.hostStatus = .idle
+                $0.workspaceName = "acme-api"
+            }
+        }
+        var fleet = Fleet()
+        // Two computers of one Firelink both called "my-mac", each with an acme-api Smith.
+        fleet.machines = ["m1": .with { $0.machineID = "m1"; $0.name = "my-mac" }, "m2": .with { $0.machineID = "m2"; $0.name = "my-mac" }]
+        for s in [smith("k1", machine: "m1"), smith("k2", machine: "m2")] { fleet.sessions[s.ref.key] = s }
+        var h = ChatHandoff(id: "draft-1", project: "acme-api", machine: "my-mac", text: "加索引")
+        h.machineId = "m2"
+        #expect(h.smithKey(in: fleet) == "m2/native/k2")
+        // One the Fire Keeper wrote has only the name: the first by key there.
+        h.machineId = nil
+        #expect(h.smithKey(in: fleet) == "m1/native/k1")
+        // A hub's record without the new fields still decodes.
+        let old = #"{"id":"x","project":"acme-api","machine":"my-mac","text":"t","sentAt":0}"#
+        let decoded = try? JSONDecoder().decode(ChatHandoff.self, from: Data(old.utf8))
+        #expect(decoded?.hubId == nil && decoded?.machineId == nil && decoded?.project == "acme-api")
+    }
+
     @Test func aRunningTurnIsOneStreamingBubble() {
         var t = turn("t", "问", ["已经写了"], at: noon, running: true, tools: [(.read, 1)])
         t.activity = ""

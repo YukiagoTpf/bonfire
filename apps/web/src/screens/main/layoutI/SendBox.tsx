@@ -29,8 +29,7 @@ export interface SendBoxHandle {
  * words for the turn's end, ⌘↩ steers them into the running turn (when
  * the agent can), Esc while it runs interrupts and keeps the words in the
  * field; not the Esc that closes the input method's candidates (3.6). `steer`: the header's 「插话」 is on, so ↩ steers too. The keys
- * are in the placeholder and the send button's hover label, not always
- * on screen (8.11). Never while the input method composes (3.6). The
+ * are only in the buttons' hover labels, not on screen (8.11). Never while the input method composes (3.6). The
  * field stays enabled while sending (8.6); a failure keeps the words and
  * says why (5.10). One send button, filled (1.6).
  *

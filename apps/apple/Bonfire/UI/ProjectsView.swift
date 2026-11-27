@@ -283,7 +283,7 @@ struct ProjectPage: View {
             if keepers.isEmpty || at.map({ !KeeperTargets.has(keepers, at: $0) }) == true,
                actions.newSession != nil, project.sessions.contains(where: { hubs.hub($0.hubId)?.canSteer == true }) {
                 Section {
-                    Button("跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
+                    Button(AppLayout.current == .h ? "派活" : "跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
                 }
             }
             if let new = actions.newSession, let seed = newSessionSeed(project) {

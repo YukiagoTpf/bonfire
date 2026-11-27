@@ -36,6 +36,12 @@ enum HNames {
     /// A project's keeper: "acme-api Smith".
     static func smith(_ project: String) -> String { "\(projectTitle(project)) Smith" }
 
+    /// A project's keeper as the shown layout calls it: 「… Smith」 in
+    /// layout H, 「… Keeper」 in the tabs.
+    static func keeper(_ project: String) -> String {
+        AppLayout.current == .h ? smith(project) : "\(projectTitle(project)) Keeper"
+    }
+
     /// A session's name on a row: a keeper's "… Smith", else its goal.
     static func of(_ s: HubSession) -> String {
         if s.session.isFireKeeper { return fireKeeper }

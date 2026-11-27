@@ -322,6 +322,10 @@ type acpRunner struct {
 	// containing it can precede its TurnStartedEvent.
 	owedTurnStart *runtime.TurnStartedEvent
 
+	// mcpServers is the MCP servers' status as Grok last told it (r.mu), for
+	// _x.ai/mcp/server_status, which names one server at a time.
+	mcpServers []runtime.McpServerStatus
+
 	// schedulerDeletes maps a Grok scheduler_delete tool call to its task_id (r.mu;
 	// in memory only: scheduled_task_deleted ends the task anyway).
 	schedulerDeletes map[string]string

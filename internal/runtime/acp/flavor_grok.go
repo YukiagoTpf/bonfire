@@ -558,6 +558,9 @@ var grokNoiseMethods = map[string]bool{
 	"_x.ai/models/update":        true,
 	"_x.ai/mcp_initialized":      true,
 	"_x.ai/session/update":       true,
+	// Connected-of-total while MCP servers start; each server's own
+	// status comes as _x.ai/mcp/server_status.
+	"_x.ai/mcp/init_progress": true,
 }
 
 var grokNoiseSessionNotifUpdates = map[string]bool{
@@ -613,6 +616,9 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 				}
 				servers[i] = runtime.McpServerStatus{Name: s.Name, Status: st, Error: s.Error}
 			}
+			r.mu.Lock()
+			r.mcpServers = slices.Clone(servers)
+			r.mu.Unlock()
 			r.emit(func(m runtime.EventMeta) runtime.Event {
 				return runtime.SessionMetaEvent{
 					EventMeta:  m,
@@ -620,6 +626,38 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 				}
 			})
 		}
+		return true
+
+	case "_x.ai/mcp/server_status":
+		// One server's status (grok 1.0.77): merged into the list, which
+		// SessionMetaEvent replaces whole.
+		var p struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+			Error  string `json:"error"`
+		}
+		if json.Unmarshal(params, &p) != nil || p.Name == "" {
+			return false
+		}
+		st := runtime.McpServerStatus{Name: p.Name, Status: p.Status, Error: p.Error}
+		if st.Status == "" {
+			st.Status = "connected"
+		}
+		if st.Error == "" && st.Status != "ready" && st.Status != "connected" {
+			st.Error = p.Reason
+		}
+		r.mu.Lock()
+		if i := slices.IndexFunc(r.mcpServers, func(s runtime.McpServerStatus) bool { return s.Name == st.Name }); i >= 0 {
+			r.mcpServers[i] = st
+		} else {
+			r.mcpServers = append(r.mcpServers, st)
+		}
+		servers := slices.Clone(r.mcpServers)
+		r.mu.Unlock()
+		r.emit(func(m runtime.EventMeta) runtime.Event {
+			return runtime.SessionMetaEvent{EventMeta: m, McpServers: servers}
+		})
 		return true
 
 	case "_x.ai/sessions/changed":

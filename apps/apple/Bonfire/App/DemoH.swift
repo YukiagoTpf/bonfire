@@ -102,6 +102,11 @@ extension DemoFleet {
                 ]
             }
         }
+        // The question passed up to #22's Leader: its recommended answer first.
+        if var q = f.interactions["i-esc"]?.question.questions.first, !q.options.isEmpty {
+            q.options[0].label += " (Recommended)"
+            f.interactions["i-esc"]?.question.questions = [q]
+        }
         // The certificate's restart: a plain permission, allowed from its row.
         f.interactions["i-cert"]?.permission.reason = "新证书放好了，重启后生效"
 

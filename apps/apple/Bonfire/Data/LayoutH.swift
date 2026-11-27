@@ -99,6 +99,12 @@ struct HAsk {
     }
 }
 
+/// An option's words without the 「（推荐）」 displayLabel adds: the row
+/// says 「推荐」 its own way (ui-guidelines 8.12).
+func optionLabel(_ q: QuickAnswer) -> String {
+    q.label.replacingOccurrences(of: "（推荐）", with: "").trimmed
+}
+
 /// 「要运行」 a command, 「要改」 a file.
 func permissionVerb(_ p: Bonfire_V1_PermissionRequest) -> String {
     ["edit", "write", "multiedit"].contains(p.toolName.lowercased()) ? "要改" : "要运行"

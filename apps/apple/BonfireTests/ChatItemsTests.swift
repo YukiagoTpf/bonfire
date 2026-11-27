@@ -94,10 +94,23 @@ struct ChatItemsTests {
         // One the Fire Keeper wrote has only the name: the first by key there.
         h.machineId = nil
         #expect(h.smithKey(in: fleet) == "m1/native/k1")
+        // Drafted for a Smith on a computer that has none now: one is to start there, never the other computer's.
+        h.machineId = "m3"
+        #expect(h.smithKey(in: fleet) == nil)
         // A hub's record without the new fields still decodes.
         let old = #"{"id":"x","project":"acme-api","machine":"my-mac","text":"t","sentAt":0}"#
         let decoded = try? JSONDecoder().decode(ChatHandoff.self, from: Data(old.utf8))
         #expect(decoded?.hubId == nil && decoded?.machineId == nil && decoded?.project == "acme-api")
+    }
+
+    @Test func aHandoffForAFirelinkThatIsGoneIsNotSentElsewhere() {
+        var h = ChatHandoff(id: "draft-2", project: "acme-api", machine: "my-mac", text: "加索引")
+        // The Fire Keeper's own: its Firelink.
+        #expect(h.hubId(among: ["home"], fireKeeper: "home") == "home")
+        h.hubId = "work"
+        #expect(h.hubId(among: ["home", "work"], fireKeeper: "home") == "work")
+        // Removed from this device: nowhere, not the Fire Keeper's.
+        #expect(h.hubId(among: ["home"], fireKeeper: "home") == nil)
     }
 
     @Test func aRunningTurnIsOneStreamingBubble() {

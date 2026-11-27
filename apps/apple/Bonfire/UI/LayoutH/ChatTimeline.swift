@@ -67,7 +67,8 @@ struct ChatTimeline: View {
             .padding(.leading, ChatBubbleRow.inset)
         case .handoff(let h):
             let there = hubOf(h)
-            HandoffCard(hubs: hubs, hub: there, handoff: h, smithKey: smithKey(h, in: there), onOpen: { open($0, in: there) })
+            HandoffCard(hubs: hubs, hub: there ?? hub, handoff: h, smithKey: there.flatMap { smithKey(h, in: $0) },
+                        hubGone: there == nil, onOpen: { open($0, in: there ?? hub) })
                 .padding(.leading, ChatBubbleRow.inset)
         case .streaming(_, let doing, let text):
             StreamingBubble(doing: doing, text: text)
@@ -83,9 +84,9 @@ struct ChatTimeline: View {
 
     /// The Firelink a handoff goes to: the Smith's own when it was drafted
     /// for one (the menu lists the Smiths of every Firelink), else the
-    /// Fire Keeper's.
-    private func hubOf(_ h: ChatHandoff) -> Hub {
-        h.hubId.flatMap { hubs.hub($0) } ?? hub
+    /// Fire Keeper's. Nil: the Smith's Firelink is gone from this device.
+    private func hubOf(_ h: ChatHandoff) -> Hub? {
+        h.hubId(among: hubs.hubs.map(\.id), fireKeeper: hub.id).flatMap { hubs.hub($0) }
     }
 
     /// The Smith a handoff goes to, on `there`: the project's on that
@@ -272,6 +273,8 @@ struct HandoffCard: View {
     let hub: Hub
     let handoff: ChatHandoff
     let smithKey: String?
+    /// The Firelink it was drafted for is no longer on this device: it is not sent (5.10).
+    var hubGone = false
     let onOpen: (String) -> Void
 
     @State private var store = ChatHandoffs.shared
@@ -371,6 +374,11 @@ struct HandoffCard: View {
 
     /// One go: a failure stays here, never sent again by itself (5.7).
     private func send() {
+        guard !hubGone else {
+            error = "没交出去：\(name) 所在的 Firelink 已经不在这台设备上了"
+            failed += 1
+            return
+        }
         busy = true
         error = nil
         Task {

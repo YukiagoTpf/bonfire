@@ -28,14 +28,25 @@ struct ChatHandoff: Codable, Equatable, Identifiable {
     static let label = "handoff"
 
     /// The running Smith it goes to in `fleet` (its Firelink's): the
-    /// project's on its machine, by id when drafted for one, else by name;
-    /// else any of the project's. Nil: one is to start.
+    /// project's on its machine, by id when drafted for one, else by name.
+    /// One the Fire Keeper wrote may go to the project's Smith on another
+    /// computer; one drafted for a Smith never does. Nil: one is to start
+    /// there.
     func smithKey(in fleet: Fleet) -> String? {
         let keepers = fleet.sessions.values
             .filter { $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == project }
             .sorted { $0.ref.key < $1.ref.key }
         let here = keepers.first { s in machineId.map { s.ref.machineID == $0 } ?? (fleet.machines[s.ref.machineID]?.name == machine) }
+        if machineId != nil { return here?.ref.key }
         return (here ?? keepers.first)?.ref.key
+    }
+
+    /// The Firelink it goes to, among the ones on this device: the one it
+    /// was drafted for, else the Fire Keeper's. Nil: that Firelink is gone
+    /// from this device; it is not sent anywhere else.
+    func hubId(among ids: [String], fireKeeper: String) -> String? {
+        guard let hubId else { return fireKeeper }
+        return ids.contains(hubId) ? hubId : nil
     }
 
     static func decode(_ step: Step, id: String) -> ChatHandoff? {

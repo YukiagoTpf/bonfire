@@ -60,6 +60,8 @@ struct HShell: View {
         }
         .environment(nav)
         .environment(asks)
+        // The answered rows' delayed clears die with the shell.
+        .onDisappear { asks.cancelClears() }
     }
 
     private var strip: some View {

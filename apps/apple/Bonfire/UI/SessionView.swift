@@ -143,7 +143,7 @@ struct SessionView: View {
                 if let lead { lead }
                 if !rail, let it = item, showsBrief(it) {
                     BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
-                                onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
+                                onAnswer: { await answerUserCard(it, $0) }, onOpen: { openCard(it) })
                         .padding(.bottom, 4)
                 }
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
@@ -275,7 +275,7 @@ struct SessionView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if showsBrief(l) {
                         BriefHeader(item: l, card: hub.fleet.userCard(l.session), toCard: nil,
-                                    onAnswer: { await answerUserCard(l, $0) }, onOpen: {})
+                                    onAnswer: { await answerUserCard(l, $0) }, onOpen: { openCard(l) })
                     }
                     TeamList(hubs: hubs, leader: l, onOpen: onDown, onStop: { confirmStopTeam = true })
                 }
@@ -294,7 +294,7 @@ struct SessionView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
-                                onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
+                                onAnswer: { await answerUserCard(it, $0) }, onOpen: { openCard(it) })
                     if it.role == .leader && hub.hasTeams {
                         Text("队伍").font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
                         TeamList(hubs: hubs, leader: it, onOpen: onDown, onStop: { confirmStopTeam = true })
@@ -440,6 +440,20 @@ struct SessionView: View {
 
     /// The brief's way down to the card it asks about, when that card is on
     /// this page; nil: it is answered in the brief.
+    /// The brief's 「回答」 for a card it cannot answer itself (one that
+    /// cannot be undone, ui-guidelines 6.4): to the whole card. A Worker's,
+    /// passed up: that Worker's page. Its own: the conversation, scrolled
+    /// to the card.
+    private func openCard(_ s: HubSession) {
+        guard let card = hub.fleet.userCard(s.session) else { return }
+        if card.session.key != s.session.ref.key {
+            onDown(card.session.key)
+            return
+        }
+        tab = .chat
+        cardShown = card.id
+    }
+
     private func toCard(_ cards: [Interaction]) -> (() -> Void)? {
         guard let it = item, let card = hub.fleet.userCard(it.session), cards.contains(where: { $0.id == card.id }) else { return nil }
         return { cardShown = card.id }

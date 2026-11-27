@@ -16,6 +16,9 @@ final class HAsks {
     private(set) var held: [String: String] = [:]
     /// 「已发给 … Smith」 under a row, for about two seconds.
     private(set) var sent: [String: String] = [:]
+    /// The delayed clears, by "held:"/"sent:" and the row: a new one for
+    /// the same row replaces the old, and leaving the page cancels them.
+    @ObservationIgnored private var clears: [String: Task<Void, Never>] = [:]
 
     func toggle(_ id: String) {
         dispatching = nil
@@ -29,11 +32,10 @@ final class HAsks {
 
     func hold(_ id: String, _ line: String) {
         held[id] = line
-        Task {
-            try? await Task.sleep(for: .seconds(2))
+        later("held:" + id) { [weak self] in
             withAnimation(.smooth) {
-                held[id] = nil
-                if expanded == id { expanded = nil }
+                self?.held[id] = nil
+                if self?.expanded == id { self?.expanded = nil }
             }
         }
     }
@@ -43,9 +45,25 @@ final class HAsks {
             dispatching = nil
             sent[id] = line
         }
-        Task {
+        later("sent:" + id) { [weak self] in
+            withAnimation(.smooth) { self?.sent[id] = nil }
+        }
+    }
+
+    /// Leaving the page: nothing left to clear later.
+    func cancelClears() {
+        clears.values.forEach { $0.cancel() }
+        clears = [:]
+    }
+
+    /// Runs `clear` about two seconds from now, replacing one pending for `key`.
+    private func later(_ key: String, _ clear: @escaping () -> Void) {
+        clears[key]?.cancel()
+        clears[key] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            withAnimation(.smooth) { sent[id] = nil }
+            guard !Task.isCancelled else { return }
+            clear()
+            self?.clears[key] = nil
         }
     }
 

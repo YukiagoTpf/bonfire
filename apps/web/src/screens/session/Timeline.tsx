@@ -256,5 +256,12 @@ function BlockView({
       return <TeamWords texts={block.texts} />;
     case "leader":
       return <InlineLeader sessionId={block.sessionId} onOpen={onOpenSession} />;
+    // Drawn as a card in a chat (ChatTimeline); here, where it went, in one line.
+    case "handoff":
+      return (
+        <p className="text-xs text-secondary">
+          {block.sentAt ? "已交给" : "要交给"} {block.project}：{block.text}
+        </p>
+      );
   }
 }

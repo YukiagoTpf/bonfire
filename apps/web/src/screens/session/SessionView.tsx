@@ -33,6 +33,8 @@ import { Tabs } from "@/ui/Tabs";
 
 import { composerIsCompact } from "./compactControls";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
+import { ChatExtras, withTarget } from "./ChatExtras";
+import { ChatTimeline } from "./ChatTimeline";
 import { Timeline } from "./Timeline";
 
 /**
@@ -51,6 +53,7 @@ export function SessionView({
   shortHeader = false,
   header = true,
   intro,
+  chat = false,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
@@ -82,6 +85,12 @@ export function SessionView({
   header?: boolean;
   /** Above the conversation, scrolling with it: layout H's Fire Keeper says who it is there. */
   intro?: ReactNode;
+  /**
+   * Draw the conversation as a chat (ChatTimeline: bubbles, a tool line,
+   * handoff cards) and leave the model and effort pills off the input:
+   * layout H's Fire Keeper (discussion 21). Others keep the agent timeline.
+   */
+  chat?: boolean;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -135,7 +144,7 @@ export function SessionView({
         }}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4">
+        <div className={chat ? "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4" : "mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4"}>
           {intro}
           {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
           <BriefLines session={session} onOpenSession={onOpenSession} />
@@ -154,15 +163,25 @@ export function SessionView({
             <TeamList workers={workers} onOpenSession={onOpenSession} />
           ) : (
             <>
-              <Timeline
-                turns={detail.turns}
-                role={session.role}
-                live={session.attention === "working"}
-                now={hub.now}
-                onOpenSession={onOpenSession}
-                // A failure is said under the card that failed (ui-guidelines 5.11).
-                onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
-              />
+              {chat ? (
+                <ChatTimeline
+                  turns={detail.turns}
+                  live={session.attention === "working"}
+                  now={hub.now}
+                  onOpenSession={onOpenSession}
+                  onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
+                />
+              ) : (
+                <Timeline
+                  turns={detail.turns}
+                  role={session.role}
+                  live={session.attention === "working"}
+                  now={hub.now}
+                  onOpenSession={onOpenSession}
+                  // A failure is said under the card that failed (ui-guidelines 5.11).
+                  onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
+                />
+              )}
               <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
               <QueuedList session={session} queued={detail.queued} onError={fail} />
             </>
@@ -170,8 +189,10 @@ export function SessionView({
         </div>
       </div>
       <div className="border-t border-border bg-bg">
-        <div className="mx-auto max-w-3xl px-4 pt-2 pb-3">
+        <div className={chat ? "mx-auto max-w-180 px-4 pt-2 pb-3" : "mx-auto max-w-3xl px-4 pt-2 pb-3"}>
           <SessionComposer
+            chat={chat}
+            suggestions={detail.suggestions ?? []}
             session={session}
             notice={notice}
             onNotice={setNotice}
@@ -320,8 +341,13 @@ function SessionComposer({
   onNotice,
   pointer,
   compact,
+  chat,
+  suggestions,
 }: {
   session: Session;
+  /** A chat's input: no pills; quick replies and 「@项目」 over it instead (ChatExtras). */
+  chat: boolean;
+  suggestions: readonly string[];
   notice: { tone: NoticeTone; text: string } | null;
   onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
   /** The pills as one line that opens them in a sheet. */
@@ -332,6 +358,7 @@ function SessionComposer({
   const transport = useTransport();
   const names = useNames();
   const [draft, setDraft] = useState("");
+  const [target, setTarget] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const working = session.attention === "working";
@@ -465,24 +492,37 @@ function SessionComposer({
       value={draft}
       onChange={setDraft}
       placeholder={
-        working ? sendLabel(session, way) : session.role === "keeper" ? `跟 ${names.keeper(session.project)} 说` : session.role === "super" ? "随手记一句…" : "发消息"
+        working
+          ? sendLabel(session, way)
+          : chat
+            ? `跟 ${names.superAgent} 说…`
+            : session.role === "keeper"
+              ? `跟 ${names.keeper(session.project)} 说`
+              : session.role === "super"
+                ? "随手记一句…"
+                : "发消息"
       }
       sendLabel={sendLabel(session, way)}
       otherLabel={both ? SEND_WHILE_WORKING[otherWay] : undefined}
       working={working}
-      onSend={(text, other) =>
-        transport.send(session.id, text, working ? (other ? otherWay : way) : undefined).catch((e: unknown) => {
+      onSend={(text, other) => {
+        const handTo = chat ? target : null;
+        setTarget(null);
+        transport.send(session.id, withTarget(text, handTo), working ? (other ? otherWay : way) : undefined).catch((e: unknown) => {
           setDraft(text);
+          setTarget(handTo);
           onNotice({ tone: "error", text: `没发出去：${e instanceof Error ? e.message : String(e)}` });
-        })
-      }
+        });
+      }}
       onInterrupt={
         caps.interrupt
           ? () => transport.interrupt(session.id).catch((e: unknown) => onNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) }))
           : undefined
       }
       onAttach={caps.images || caps.files ? () => onNotice({ tone: "info", text: "演示里还不能加文件" }) : undefined}
-      toolbar={controls}
+      toolbar={
+        chat ? <ChatExtras draft={draft} onDraft={setDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : controls
+      }
       notice={noticeLine}
     />
   );

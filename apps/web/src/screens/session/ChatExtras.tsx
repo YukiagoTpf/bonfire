@@ -1,0 +1,92 @@
+import { useHub } from "@/model/hub";
+import { useNames } from "@/model/names";
+import { Button } from "@/ui/Button";
+import { CloseIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+
+/** Quick replies shown at most (discussion 21, 4.6). */
+const MAX_SUGGESTIONS = 2;
+/** Projects offered after 「@」. */
+const MAX_PROJECTS = 4;
+
+/** 「@acm」 at the end of the draft: the part after the @, else null. */
+export function mentionIn(draft: string): string | null {
+  const match = /(?:^|\s)@([\p{L}\p{N}._-]*)$/u.exec(draft);
+  return match ? (match[1] ?? "") : null;
+}
+
+/** The draft as sent with a handoff target: the Fire Keeper reads 「交给 acme-api：…」 and drafts the card (discussion 21, 4.8). */
+export function withTarget(text: string, project: string | null): string {
+  return project ? `交给 ${project}：${text}` : text;
+}
+
+/**
+ * What sits over a chat's input instead of the model and effort pills
+ * (discussion 21, 4.6, 4.8):
+ * - after 「@」, the projects that match; picking one sets where the next
+ *   message is to be handed, shown as 「交给 acme-api Smith ×」;
+ * - while it is idle and the field is empty, up to two quick replies,
+ *   centred, which fill the field and are not sent (F18).
+ */
+export function ChatExtras({
+  draft,
+  onDraft,
+  target,
+  onTarget,
+  suggestions,
+  idle,
+}: {
+  draft: string;
+  onDraft: (text: string) => void;
+  target: string | null;
+  onTarget: (project: string | null) => void;
+  suggestions: readonly string[];
+  idle: boolean;
+}) {
+  const hub = useHub();
+  const names = useNames();
+  const mention = mentionIn(draft);
+  const projects =
+    mention === null ? [] : hub.projects.filter((p) => p.name.toLowerCase().includes(mention.toLowerCase())).slice(0, MAX_PROJECTS);
+  const quick = idle && draft.trim() === "" && !target ? suggestions.slice(0, MAX_SUGGESTIONS) : [];
+  if (!target && projects.length === 0 && quick.length === 0) return null;
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-1.5">
+      {projects.length ? (
+        <ul aria-label="交给哪个项目" className="flex flex-wrap gap-1.5">
+          {projects.map((p) => (
+            <li key={p.id}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  onTarget(p.name);
+                  onDraft(draft.replace(/@[\p{L}\p{N}._-]*$/u, "").trimEnd());
+                }}
+              >
+                {`@${p.name}`}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {target ? (
+        <p className="flex min-w-0 items-center gap-1 text-xs text-secondary">
+          <span className="min-w-0 truncate">{`交给 ${names.keeper(target)}`}</span>
+          <IconButton icon={CloseIcon} size="sm" label={`不交给 ${names.keeper(target)}`} onClick={() => onTarget(null)} />
+        </p>
+      ) : null}
+      {quick.length ? (
+        // Two side by side when they fit; in a narrow column at large text only the first (discussion 21, 4.6).
+        <ul aria-label="建议回复" className="@container flex min-w-0 flex-wrap justify-center gap-1.5">
+          {quick.map((text, index) => (
+            <li key={text} className={index > 0 ? "min-w-0 max-w-full @max-xs:hidden" : "min-w-0 max-w-full"}>
+              <Button size="sm" onClick={() => onDraft(text)}>
+                <span className="min-w-0 truncate">{text}</span>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

@@ -104,7 +104,7 @@ export function FoldH({ initialSession }: { initialSession?: string }) {
             />
           }
           pages={[
-            { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} /> },
+            { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} /> },
             { key: "home", label: PAGE_LABELS[HOME_PAGE], node: home },
           ]}
         />

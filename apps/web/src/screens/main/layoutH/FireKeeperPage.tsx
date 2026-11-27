@@ -16,10 +16,13 @@ import { H_NAMES } from "./names";
  * conversation, scrolling with it, the app's bonfire in a soft glow, the
  * name and one line on the fleet: what greets a quiet page, and what the
  * top of a long one ends in.
+ * The conversation reads as a chat (discussion 21): SessionView's chat
+ * mode, bubbles on both sides, handoffs as cards.
  * `newChat`: the bar's 「新建会话」 was pressed; the demo cannot start one
- * and says so above the input.
+ * and says so above the input. `onOpen`: a sent handoff's line opens that
+ * Smith.
  */
-export function FireKeeperPage({ newChat, onDismissNewChat }: { newChat: boolean; onDismissNewChat: () => void }) {
+export function FireKeeperPage({ newChat, onDismissNewChat, onOpen }: { newChat: boolean; onDismissNewChat: () => void; onOpen?: (id: string) => void }) {
   const hub = useHub();
   const agent = hub.sessions.find((s) => s.role === "super");
   if (!agent)
@@ -36,7 +39,9 @@ export function FireKeeperPage({ newChat, onDismissNewChat }: { newChat: boolean
       showConnection={false}
       compactControls="auto"
       teamTab={false}
-      intro={<FireKeeperIntro />}
+      chat
+      onOpenSession={onOpen}
+      intro={<FireKeeperIntro empty={!hub.details[agent.id]?.turns.length} />}
       composerAccessory={
         newChat ? (
           <Notice tone="info" onDismiss={onDismissNewChat}>
@@ -55,7 +60,7 @@ export function fleetLine(hub: HubSnapshot): string {
   return [smiths ? `${smiths} 个 ${H_NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 在跑` : ""].filter(Boolean).join(" · ");
 }
 
-function FireKeeperIntro() {
+function FireKeeperIntro({ empty }: { empty: boolean }) {
   const hub = useHub();
   const line = fleetLine(hub);
   return (
@@ -64,6 +69,8 @@ function FireKeeperIntro() {
       <div className="flex flex-col items-center gap-1">
         <p className="text-lg font-medium text-text">{H_NAMES.superAgent}</p>
         {line ? <p className="text-sm text-secondary tabular-nums">{line}</p> : null}
+        {/* Nothing said yet: what it is for, not 「暂无消息」 (5.1). */}
+        {empty ? <p className="pt-2 text-sm text-secondary">随手记、问问题；说「交给某个项目」，我会转给它的 {H_NAMES.keeperWord}</p> : null}
       </div>
     </div>
   );

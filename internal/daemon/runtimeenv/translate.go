@@ -383,6 +383,43 @@ func translateTurnStarted(ev runtime.TurnStartedEvent, now time.Time) *pb.Item {
 	return it
 }
 
+// promptEcho is the prompt a user turn opened with, until the agent's own
+// copy of it arrives. Codex, Pi and the ACP agents echo the prompt as the
+// turn's first user message; the turn's start item already shows it, so the
+// copy would show the same words twice.
+type promptEcho struct {
+	turnID, clientMsgID, text string
+}
+
+// newPromptEcho is the echo to wait for after ev; nil when ev shows no
+// prompt (translateTurnStarted).
+func newPromptEcho(ev runtime.TurnStartedEvent) *promptEcho {
+	switch ev.Trigger {
+	case runtime.TriggerScheduled, runtime.TriggerBackgroundWake, runtime.TriggerCompaction, runtime.TriggerContinuation:
+		return nil
+	}
+	if ev.Prompt == "" && ev.ClientMsgID == "" {
+		return nil
+	}
+	return &promptEcho{turnID: ev.TurnID, clientMsgID: ev.ClientMsgID, text: ev.Prompt}
+}
+
+// swallows reports whether m is the agent's copy of the prompt: the turn's
+// user message, not an interjection, with the prompt's ClientMsgID (Pi
+// expands templates, so the words may differ) or, without ids, its words.
+func (p *promptEcho) swallows(m runtime.MessageEvent) bool {
+	if p == nil || m.Role != runtime.RoleUser || m.Interjection {
+		return false
+	}
+	if m.TurnID != "" && p.turnID != "" && m.TurnID != p.turnID {
+		return false
+	}
+	if p.clientMsgID != "" && m.ClientMsgID != "" {
+		return m.ClientMsgID == p.clientMsgID
+	}
+	return strings.TrimSpace(m.Text) == strings.TrimSpace(p.text)
+}
+
 // translateTurnEnded maps TurnEndedEvent to the turn-closing proto Item.
 func translateTurnEnded(ev runtime.TurnEndedEvent, now time.Time) *pb.Item {
 	it := &pb.Item{

@@ -266,6 +266,9 @@ type rtSession struct {
 	// reload that does not list it (Codex leaves out a turn in progress).
 	activeTurnStart *pb.Item
 	activeTurnRec   recordedTurn
+	// echo is the running turn's prompt until the agent's copy of it
+	// arrives (promptEcho).
+	echo *promptEcho
 	// reloadCancel ends a reload under way (an interrupt does not wait for it).
 	reloadCancel context.CancelFunc
 	// turnsReloads counts reloads of the turns from the agent's transcript.
@@ -1785,13 +1788,19 @@ func (e *Env) handleItemsAck(ctx context.Context, ack *pb.ItemsAck) {
 		e.mu.Unlock()
 		return
 	}
-	// Ignore stale ItemsAck from a prior history namespace (e.g. before a full rewrite).
-	if ackHist != "" && s.historyID != "" && ackHist != s.historyID {
+	// Ignore stale ItemsAck from a prior history namespace (e.g. before a full
+	// rewrite). A resync from one is not stale: the hub still keeps the
+	// stream under a history this session has since left (a report went out
+	// before the agent named its session, which renames the history without
+	// a rewrite). No report would ever follow it again, so replace it.
+	foreign := ackHist != "" && s.historyID != "" && ackHist != s.historyID
+	if foreign && !ack.GetResync() {
 		e.mu.Unlock()
 		return
 	}
-	// B3: prune buffered items <= acknowledged hub cursor.
-	if ack.GetResync() || cur > s.hubCursor {
+	// B3: prune buffered items <= acknowledged hub cursor. A foreign
+	// stream's cursor says nothing about this history.
+	if !foreign && (ack.GetResync() || cur > s.hubCursor) {
 		s.hubCursor = cur
 		pruneSessionItemsLocked(s)
 	}
@@ -1816,6 +1825,15 @@ func (e *Env) handleItemsAck(ctx context.Context, ack *pb.ItemsAck) {
 	up := e.uplink
 	e.mu.Unlock()
 	if up == nil {
+		return
+	}
+	if foreign {
+		if rep := e.buildReplayReport(ctx, s, 0); rep != nil {
+			if ir := rep.GetItemsReport(); ir != nil {
+				ir.Rewritten, ir.PrevCursor = true, ""
+			}
+			_ = up.Notify(ctx, rep)
+		}
 		return
 	}
 	if rep := e.buildReplayReport(ctx, s, cur); rep != nil {
@@ -4383,6 +4401,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		s.turnsMu.Lock()
 		e.mu.Lock()
 		s.activeTurnStart = proto.Clone(it).(*pb.Item)
+		s.echo = newPromptEcho(ev)
 		s.lastActivityAt = now
 		s.updatedAt = now
 		s.turnActive = true
@@ -4434,6 +4453,9 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		e.reportSessions(ctx)
 
 	case runtime.TurnEndedEvent:
+		e.mu.Lock()
+		s.echo = nil
+		e.mu.Unlock()
 		e.handleTurnEnded(ctx, s, ev, now)
 
 	case runtime.TextDeltaEvent:
@@ -4541,6 +4563,17 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		if raw, ok := ev.(runtime.RawEvent); ok && !raw.Visible {
 			e.log.Debug("suppressed known-noise raw event", "session", s.id, "raw_type", raw.RawType)
 			return
+		}
+		if msg, ok := ev.(runtime.MessageEvent); ok {
+			e.mu.Lock()
+			echoed := s.echo.swallows(msg)
+			if echoed {
+				s.echo = nil
+			}
+			e.mu.Unlock()
+			if echoed {
+				return
+			}
 		}
 		if it := translateCanonicalItem(ev, e.files, now); it != nil {
 			e.mu.Lock()

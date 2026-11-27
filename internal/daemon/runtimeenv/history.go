@@ -204,14 +204,21 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 	now := e.now()
 	var items []*pb.Item
 	var turns []recordedTurn
+	var echo *promptEcho
 	for _, ev := range batch.Events {
+		if m, ok := ev.(runtime.MessageEvent); ok && echo.swallows(m) {
+			echo = nil
+			continue
+		}
 		switch ev := ev.(type) {
 		case runtime.TurnStartedEvent:
+			echo = newPromptEcho(ev)
 			items = append(items, translateTurnStarted(ev, now))
 			t := makeRecordedTurn(ev.TurnID, ev.NativeAnchor, ev.Prompt)
 			t.ClientMsgID = ev.ClientMsgID
 			turns = append(turns, t)
 		case runtime.TurnEndedEvent:
+			echo = nil
 			items = append(items, translateTurnEnded(ev, now))
 			bindTurnAnchor(turns, ev.TurnID, ev.NativeAnchor)
 		case runtime.SessionMetaEvent, runtime.HistoryRewrittenEvent, runtime.CheckpointEvent,

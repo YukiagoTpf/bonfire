@@ -6,6 +6,7 @@ import { LayoutE, LayoutESession } from "./LayoutE";
 import { LayoutF, LayoutFSession } from "./LayoutF";
 import { LayoutG, LayoutGSession } from "./LayoutG";
 import { LayoutH, LayoutHSession } from "./LayoutH";
+import { LayoutJ, LayoutJSession } from "./LayoutJ";
 
 /**
  * The main screen's layout candidates (docs/web-ui.md section 5): the user clicks
@@ -13,7 +14,7 @@ import { LayoutH, LayoutHSession } from "./LayoutH";
  * others are deleted and docs/layout.md records the choice. A–D share the session
  * page (screens/session/SessionView); E–H each bring their own session screen too.
  */
-export type LayoutVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
+export type LayoutVariant = "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "J";
 
 /** D first: it is the default. */
 export const LAYOUT_VARIANTS: ReadonlyArray<{ value: LayoutVariant; label: string }> = [
@@ -25,6 +26,7 @@ export const LAYOUT_VARIANTS: ReadonlyArray<{ value: LayoutVariant; label: strin
   { value: "F", label: "F 快" },
   { value: "G", label: "G 微操" },
   { value: "H", label: "H（E+F）" },
+  { value: "J", label: "J（H + PC 监看墙）" },
 ];
 
 /** The session screen's candidates: A–D share one page, shown as D. */
@@ -34,6 +36,7 @@ export const SESSION_VARIANTS: ReadonlyArray<{ value: LayoutVariant; label: stri
   { value: "F", label: "F 快" },
   { value: "G", label: "G 微操" },
   { value: "H", label: "H（E+F）" },
+  { value: "J", label: "J（H + PC 监看墙）" },
 ];
 
 export function MainScreen({ variant, initialSession }: { variant: LayoutVariant; initialSession?: string }) {
@@ -54,6 +57,8 @@ export function MainScreen({ variant, initialSession }: { variant: LayoutVariant
       return <LayoutG initialSession={initialSession} />;
     case "H":
       return <LayoutH initialSession={initialSession} />;
+    case "J":
+      return <LayoutJ initialSession={initialSession} />;
   }
 }
 
@@ -68,6 +73,8 @@ export function layoutSessionScreen({ variant, sessionId }: { variant: LayoutVar
       return <LayoutGSession sessionId={sessionId} />;
     case "H":
       return <LayoutHSession sessionId={sessionId} />;
+    case "J":
+      return <LayoutJSession sessionId={sessionId} />;
     default:
       return null;
   }

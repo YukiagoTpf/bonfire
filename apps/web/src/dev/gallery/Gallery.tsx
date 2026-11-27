@@ -25,7 +25,7 @@ export function readQuery(search: string): GalleryQuery {
   return {
     theme: pick("theme", ["light", "dark", "system"], "light"),
     width: pick("width", ["360", "768", "1280", "fill"], "1280"),
-    variant: pick("variant", ["A", "B", "C", "D", "E", "F", "G", "H"], "D"),
+    variant: pick("variant", ["A", "B", "C", "D", "E", "F", "G", "H", "J"], "D"),
     text: pick("text", ["100", "200"], "100"),
   };
 }

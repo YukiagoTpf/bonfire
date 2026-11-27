@@ -59,7 +59,7 @@ function FireKeeperIntro() {
   const hub = useHub();
   const line = fleetLine(hub);
   return (
-    <div className="flex flex-col items-center gap-3 pt-6 pb-4 text-center">
+    <div className="flex flex-col items-center gap-3 pt-8 pb-4 text-center">
       <BonfireMark size="xl" ember />
       <div className="flex flex-col items-center gap-1">
         <p className="text-lg font-medium text-text">{H_NAMES.superAgent}</p>

@@ -12,7 +12,7 @@ export function BonfireMark({ size = "md", ember = false }: { size?: "sm" | "md"
   if (!ember) return <span className="inline-flex shrink-0 items-center justify-center text-text">{glyph}</span>;
   return (
     <span aria-hidden className={cn("relative isolate inline-flex shrink-0 items-center justify-center rounded-full bg-ember/15 text-text dark:bg-ember/20", tile[size])}>
-      {size === "xl" ? <span className="ember-halo pointer-events-none absolute -inset-16 -z-10" /> : null}
+      {size === "xl" ? <span className="ember-halo pointer-events-none absolute -inset-12 -z-10" /> : null}
       {glyph}
     </span>
   );

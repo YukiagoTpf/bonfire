@@ -20,10 +20,19 @@ export function mostPressing(states: Iterable<IState>): IState {
 
 /** A repo: a project on the computer its Smith runs on, with the Smith's Leaders and the project's solo sessions there. */
 export interface Repo {
-  /** Unique among the repos: project@computer, and the Smith's id when there is one. */
+  /**
+   * Unique among the repos and steady while it is open: project@computer
+   * (`base`); a second Smith of the project on that computer adds its
+   * directory (its id when it has none). So a Smith that stops or comes
+   * back with a new id leaves the key as it was.
+   */
   key: string;
+  /** project@computer. */
+  base: string;
   project: string;
   machine: string;
+  /** Tells it from another repo of the project on the same computer (ui-guidelines 7.7): its directory's last part. */
+  where?: string;
   smith?: Session;
   /** Its Leaders in the order they started, the ended ones too (their tabs show a check). */
   leaders: Session[];
@@ -137,17 +146,25 @@ export function reposOf(hub: HubSnapshot): Repo[] {
     const leaders = mine.filter((s) => s.role === "leader").sort(byStart);
     const solo = mine.filter((s) => s.role === "solo").sort(byStart);
     if (smiths.length === 0) {
-      const machine = mine[0]?.machine ?? hub.projects.find((p) => p.id === project)?.machines[0] ?? "";
-      out.push({ key: `${project}@${machine}`, project, machine, leaders, solo });
+      // Where its last Smith ran, so the repo that Smith had open keeps its key.
+      const lastSmith = mine.filter((s) => s.role === "keeper").sort(byStart).at(-1);
+      const machine = lastSmith?.machine ?? mine[0]?.machine ?? hub.projects.find((p) => p.id === project)?.machines[0] ?? "";
+      const base = `${project}@${machine}`;
+      out.push({ key: base, base, project, machine, leaders, solo });
       continue;
     }
     const smithIds = new Set(smiths.map((k) => k.id));
     for (const [i, smith] of smiths.entries()) {
       const first = i === 0;
       const owns = (s: Session) => (s.parentId && smithIds.has(s.parentId) ? s.parentId === smith.id : s.machine === smith.machine || (first && !smiths.some((k) => k.machine === s.machine)));
+      const base = `${project}@${smith.machine}`;
+      const twins = smiths.filter((k) => k.machine === smith.machine);
+      const nth = twins.indexOf(smith);
       out.push({
-        // The Smith's own id: one project can have two Smiths on one computer (two checkouts).
-        key: `${project}@${smith.machine}@${smith.id}`,
+        // The first Smith on a computer keeps project@computer; a second (another checkout) adds its directory.
+        key: nth === 0 ? base : `${base}@${smith.cwd ?? smith.id}`,
+        base,
+        where: twins.length > 1 ? dirTail(smith.cwd) ?? `#${nth + 1}` : undefined,
         project,
         machine: smith.machine,
         smith,
@@ -157,6 +174,25 @@ export function reposOf(hub: HubSnapshot): Repo[] {
     }
   }
   return out;
+}
+
+/** A directory's last part: "/home/me/acme-api-2" → "acme-api-2". */
+function dirTail(dir: string | undefined): string | undefined {
+  return dir?.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || undefined;
+}
+
+/**
+ * The repo `key` names, also when its key moved (a second Smith became
+ * the first, the repo lost its last Smith): one with the same
+ * project@computer, the one holding `sessions` (the open tabs) first.
+ */
+export function findRepo(repos: Repo[], key: string | undefined, sessions: readonly string[] = []): Repo | undefined {
+  if (!key) return undefined;
+  const exact = repos.find((r) => r.key === key);
+  if (exact) return exact;
+  const same = repos.filter((r) => key === r.base || key.startsWith(`${r.base}@`));
+  const holds = (r: Repo) => sessions.some((id) => r.smith?.id === id || r.leaders.some((l) => l.id === id) || r.solo.some((x) => x.id === id));
+  return same.find(holds) ?? same[0];
 }
 
 /** The repos by computer, the computers in the hub's order, then any only the sessions name. */

@@ -120,6 +120,8 @@ export interface SessionView {
   parentId?: string;
   /** What it is doing right now, while working: 「正在跑 npm test」. */
   activity?: string;
+  /** The directory it runs in (proto SessionSummary.cwd); tells two checkouts of one project apart. */
+  cwd?: string;
   startedAt: number;
   turnStartedAt?: number;
   updatedAt: number;

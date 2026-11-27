@@ -13,7 +13,7 @@ import { useReportPlace } from "../place";
 import { IInspector } from "./Inspector";
 import { keyAction } from "./keys";
 import { findPane, focusedTab, initialLayout, moveFocus, showTab, SMITH_TAB, splitWith, tabsOf, type RepoLayout } from "./layout";
-import { asks as asksUser, repoOfSession, reposByMachine, type Repo } from "./model";
+import { asks as asksUser, findRepo, repoOfSession, reposByMachine, type Repo } from "./model";
 import { Palette } from "./Palette";
 import { RepoSidebar, type View } from "./Sidebar";
 import { useIAsks } from "./useIAsks";
@@ -53,7 +53,19 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [palette, setPalette] = useState(false);
   const asks = useIAsks();
 
-  const repo = view.kind === "repo" ? repos.find((r) => r.key === view.key) : undefined;
+  // The open repo, also when its key moved (its Smith stopped, a second one became the first): found again by
+  // project@computer and the tabs it had, its layout carried over to the new key.
+  const viewKey = view.kind === "repo" ? view.key : undefined;
+  const repo = findRepo(repos, viewKey, viewKey ? (layouts[viewKey]?.grid.flat() ?? []) : []);
+  if (viewKey && repo && repo.key !== viewKey) {
+    const moved = layouts[viewKey];
+    setLayouts((all) => {
+      const { [viewKey]: _old, ...rest } = all;
+      return moved && !all[repo.key] ? { ...rest, [repo.key]: moved } : rest;
+    });
+    setView({ kind: "repo", key: repo.key });
+    if (lastRepo === viewKey) setLastRepo(repo.key);
+  }
   const layoutOf = useCallback((key: string) => layouts[key] ?? initialLayout(), [layouts]);
   const update = useCallback(
     (key: string, change: (l: RepoLayout) => RepoLayout) =>

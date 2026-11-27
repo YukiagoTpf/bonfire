@@ -67,7 +67,7 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
                       data-repo={repo.key}
                       aria-current={current ? "page" : undefined}
                       aria-label={[
-                        repo.project,
+                        repo.where ? `${repo.project} · ${repo.where}` : repo.project,
                         state === "asks" ? askSpoken(Math.max(asking, 1)) : state === "idle" ? "" : STATE_WORDS[state],
                         count ? `${count} 个 Leader` : "",
                       ]
@@ -80,7 +80,11 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
                       )}
                     >
                       <StateMark state={state} />
-                      <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{repo.project}</span>
+                      <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>
+                        {repo.project}
+                      </span>
+                      {/* What tells two checkouts of one project apart is never cut (7.7): the name gives way first. */}
+                      {repo.where ? <span className="shrink-0 text-xs text-secondary">{repo.where}</span> : null}
                       {count ? <span className="shrink-0 text-xs text-secondary tabular-nums">{count}</span> : null}
                     </button>
                   </li>

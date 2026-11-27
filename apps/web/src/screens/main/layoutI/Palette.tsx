@@ -45,7 +45,7 @@ export function Palette({
   };
   const entries: Entry[] = [
     { key: "fire-keeper", label: NAMES.superAgent, where: "", go: onFireKeeper },
-    ...repos.map((r) => ({ key: `repo:${r.key}`, label: r.project, where: r.machine, go: () => onRepo(r.key) })),
+    ...repos.map((r) => ({ key: `repo:${r.key}`, label: r.where ? `${r.project} · ${r.where}` : r.project, where: r.machine, go: () => onRepo(r.key) })),
     ...repos.flatMap((r) =>
       [...r.leaders.filter((l) => !l.ended), ...r.solo.filter((s) => !s.ended)].map((s) => ({ key: s.id, label: nameOf(s), where: r.project, state: sessionState(hub, s), go: () => onSession(s.id) })),
     ),

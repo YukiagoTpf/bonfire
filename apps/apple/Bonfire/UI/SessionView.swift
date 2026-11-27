@@ -16,6 +16,9 @@ struct SessionView: View {
     let onUp: (String) -> Void
     /// Opens the welcome page with this session's machine, project and agent.
     let onNewSession: ((NewSessionSeed) -> Void)?
+    /// Above the conversation, scrolling with it: a page's own header
+    /// (layout H's Fire Keeper).
+    let lead: AnyView?
 
     @State private var model: SessionModel
     /// Set when the page first appears; the model follows while it lives.
@@ -65,7 +68,7 @@ struct SessionView: View {
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
          onDown: ((String) -> Void)? = nil, onUp: ((String) -> Void)? = nil,
-         onNewSession: ((NewSessionSeed) -> Void)? = nil) {
+         onNewSession: ((NewSessionSeed) -> Void)? = nil, lead: AnyView? = nil) {
         self.hubs = hubs
         self.hub = hub
         self.key = key
@@ -73,6 +76,7 @@ struct SessionView: View {
         self.onDown = onDown ?? onOpen
         self.onUp = onUp ?? onOpen
         self.onNewSession = onNewSession
+        self.lead = lead
         let handed = SessionModel.handed(key)
         _model = State(initialValue: handed?.model ?? SessionModel(link: hub.link, key: key))
         _following = State(initialValue: handed?.following)
@@ -96,6 +100,16 @@ struct SessionView: View {
     }
 
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
+    /// The user's own agent reads as a chat (discussion 21); the others as agents.
+    private var chat: Bool { summary?.isFireKeeper == true }
+
+    /// What the Fire Keeper suggests saying next: two at most.
+    private var chatSuggestions: [String] {
+        #if DEBUG
+        if hub.demo { return DemoFleet.fireKeeperSuggestions }
+        #endif
+        return model.suggestion.isEmpty ? [] : [model.suggestion]
+    }
     /// What its environment does: herdr all of it, a plugin what it says (docs/protocol.md §11.11).
     private var caps: EnvCaps { summary.map { hub.fleet.caps($0) } ?? .all }
     /// The agent's own command works only where it runs in a terminal.
@@ -126,6 +140,7 @@ struct SessionView: View {
             // 12 between things, a rule between events (docs/ui-guidelines.md 2.4).
             LazyVStack(alignment: .leading, spacing: 12) {
                 top
+                if let lead { lead }
                 if !rail, let it = item, showsBrief(it) {
                     BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
                                 onAnswer: { await answerUserCard(it, $0) }, onOpen: {})
@@ -133,41 +148,46 @@ struct SessionView: View {
                 }
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
-                // By what the user asked for, earlier conversations a line
-                // each, the last two events open (docs/layout.md §11.3).
-                let talks = TurnFold.conversations(shown)
-                let now = talks[talks.count - 1]
-                ForEach(talks.dropLast()) { c in
-                    EarlierConversation(conversation: c, open: openEarlier.contains(c.id), team: teamTitle) {
-                        withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
+                if chat {
+                    // The Fire Keeper: a chat, not an agent's turns (discussion 21).
+                    ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, live: live ? model.liveTail : "", onOpen: onOpen)
+                } else {
+                    // By what the user asked for, earlier conversations a line
+                    // each, the last two events open (docs/layout.md §11.3).
+                    let talks = TurnFold.conversations(shown)
+                    let now = talks[talks.count - 1]
+                    ForEach(talks.dropLast()) { c in
+                        EarlierConversation(conversation: c, open: openEarlier.contains(c.id), team: teamTitle) {
+                            withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
+                        }
+                        if openEarlier.contains(c.id) {
+                            events(c.events, current: nil, live: false)
+                                .padding(.leading, 12)
+                        }
                     }
-                    if openEarlier.contains(c.id) {
-                        events(c.events, current: nil, live: false)
-                            .padding(.leading, 12)
+                    if now.id != "" { ConversationHeader(conversation: now).padding(.top, 4) }
+                    ForEach(Array(now.events.enumerated()), id: \.element.id) { i, e in
+                        VStack(alignment: .leading, spacing: 12) {
+                            if i > 0 { Divider() }
+                            event(e, current: now, live: live)
+                        }
                     }
-                }
-                if now.id != "" { ConversationHeader(conversation: now).padding(.top, 4) }
-                ForEach(Array(now.events.enumerated()), id: \.element.id) { i, e in
-                    VStack(alignment: .leading, spacing: 12) {
-                        if i > 0 { Divider() }
-                        event(e, current: now, live: live)
-                    }
-                }
-                // A keeper's leaders, as their briefs (§11.3).
-                if let k = item, k.role == .keeper {
-                    let home = HomeSections(hubs.listed())
-                    let leaders = home.leaders(of: k)
-                    if !leaders.isEmpty {
-                        Text("它开的 Leader").font(.footnote).foregroundStyle(.secondary)
-                        ForEach(leaders) { l in
-                            Button { onDown(l.session.ref.key) } label: {
-                                BriefCard(item: l, team: home.team(l), card: hub.fleet.userCard(l.session),
-                                          onAnswer: { r in await answerUserCard(l, r) }, onOpen: { onDown(l.session.ref.key) })
-                                    .padding(16)
-                                    .background { BriefBackground(waits: l.waitsOnYou) }
-                                    .clipShape(.rect(cornerRadius: 16))
+                    // A keeper's leaders, as their briefs (§11.3).
+                    if let k = item, k.role == .keeper {
+                        let home = HomeSections(hubs.listed())
+                        let leaders = home.leaders(of: k)
+                        if !leaders.isEmpty {
+                            Text("它开的 Leader").font(.footnote).foregroundStyle(.secondary)
+                            ForEach(leaders) { l in
+                                Button { onDown(l.session.ref.key) } label: {
+                                    BriefCard(item: l, team: home.team(l), card: hub.fleet.userCard(l.session),
+                                              onAnswer: { r in await answerUserCard(l, r) }, onOpen: { onDown(l.session.ref.key) })
+                                        .padding(16)
+                                        .background { BriefBackground(waits: l.waitsOnYou) }
+                                        .clipShape(.rect(cornerRadius: 16))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -241,7 +261,8 @@ struct SessionView: View {
                      asking: cards.contains { if case .question = $0.content { true } else { false } },
                      session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
                      focusFirst: focusFirst, caps: caps,
-                     interrupts: item.map { $0.role == .worker && !$0.session.takenOver } ?? false)
+                     interrupts: item.map { $0.role == .worker && !$0.session.takenOver } ?? false,
+                     chat: chat, quick: chat ? chatSuggestions : [])
                 .background { BarFade() }
         }
         }
@@ -836,6 +857,10 @@ private struct Composer: View {
     /// A worker its leader steers: the first message here asks first
     /// (docs/layout.md §11.3).
     var interrupts = false
+    /// The Fire Keeper's chat: no model or effort pills, its own words in
+    /// the box, and up to two quick replies (discussion 21, 4.6 and 4.8).
+    var chat = false
+    var quick: [String] = []
 
     @State private var focusedFirst = false
     @State private var askInterrupt = false
@@ -876,7 +901,17 @@ private struct Composer: View {
         VStack(alignment: .leading, spacing: 6) {
             // What the agent suggests sending next, over the bar; a tap puts
             // it in the box to edit and send (docs/ui-polish.md U7, F18, F25).
-            if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
+            if chat {
+                if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !sending && !quick.isEmpty {
+                    // Two side by side when they fit, else the first (F25).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { ForEach(quick.prefix(2), id: \.self) { quickReply($0) } }
+                        quick.first.map { quickReply($0) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .transition(.blurReplace)
+                }
+            } else if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
                 Button {
                     text = model.suggestion
                     focused = true
@@ -899,7 +934,7 @@ private struct Composer: View {
                         // Run again where its environment can (docs/protocol.md §11.11).
                         if caps.start { resumeButton }
                     } else {
-                        if let session { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop, canChange: caps.options) }
+                        if let session, !chat { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop, canChange: caps.options) }
                         // Nothing can be typed here: at most the key that stops the agent.
                         if !caps.send, stop {
                             HStack {
@@ -933,7 +968,7 @@ private struct Composer: View {
                             HStack(alignment: .bottom, spacing: 10) {
                                 AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos, disabled: sending)
                                 // While it works, what is sent waits its turn (docs/ui-research.md R20).
-                                TextField(working ? "补充说明（会排队发送）" : "发给 agent", text: $text, axis: .vertical)
+                                TextField(working ? "补充说明（会排队发送）" : chat ? "跟 \(HNames.fireKeeper) 说…" : "发给 agent", text: $text, axis: .vertical)
                                     .lineLimit(1...8)
                                     // Not disabled while sending: that took the
                                     // keyboard away and brought it back (F5, F6).
@@ -1067,6 +1102,23 @@ private struct Composer: View {
         .tint(.ink)
         .disabled(resuming || session == nil)
         .accessibilityLabel("恢复会话")
+    }
+
+    /// A quick reply: a tap puts it in the box to edit and send (F18).
+    private func quickReply(_ words: String) -> some View {
+        Button {
+            text = words
+            focused = true
+        } label: {
+            Text(words)
+                .font(.subheadline).lineLimit(1)
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .frame(minHeight: 40)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityHint("填进输入框")
+        .fixedSize()
     }
 
     private func tapKey() {

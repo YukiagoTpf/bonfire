@@ -1,0 +1,535 @@
+import SwiftUI
+
+// Layout H's rows (discussion 20): a Smith with its 「派活」, a Leader in
+// two lines, a session on its own. What asks has a red dot on its own row
+// and opens right under it; nothing is listed twice.
+
+/// Which row is open on the home, and the answers kept on their rows
+/// while they are said (ui-guidelines 5.11): one open at a time.
+@Observable
+final class HAsks {
+    /// The row whose question is open (HubSession.id).
+    var expanded: String?
+    /// The Smith whose 「派活」 line is open.
+    var dispatching: String?
+    /// What an answered row says for about two seconds, then it closes.
+    private(set) var held: [String: String] = [:]
+    /// 「已发给 … Smith」 under a row, for about two seconds.
+    private(set) var sent: [String: String] = [:]
+
+    func toggle(_ id: String) {
+        dispatching = nil
+        expanded = expanded == id ? nil : id
+    }
+
+    func toggleDispatch(_ id: String) {
+        expanded = nil
+        dispatching = dispatching == id ? nil : id
+    }
+
+    func hold(_ id: String, _ line: String) {
+        held[id] = line
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            withAnimation(.smooth) {
+                held[id] = nil
+                if expanded == id { expanded = nil }
+            }
+        }
+    }
+
+    func didSend(_ id: String, _ line: String) {
+        withAnimation(.smooth) {
+            dispatching = nil
+            sent[id] = line
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            withAnimation(.smooth) { sent[id] = nil }
+        }
+    }
+
+    /// Whether a row's question shows under it.
+    func isOpen(_ s: HubSession) -> Bool {
+        expanded == s.id && (asksUser(s) || held[s.id] != nil)
+    }
+}
+
+/// The red dot: something there waits for the user's answer. It bounces
+/// once as it comes, never in a loop (ui-guidelines 9.1); never alone, the
+/// row's words say what (4.3).
+struct HAskDot: View {
+    var size: CGFloat = 9
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var came = 0
+
+    var body: some View {
+        Image(systemName: "circle.fill")
+            .font(.system(size: size))
+            .foregroundStyle(StateTone.needsYou.dot)
+            .symbolEffect(.bounce.up, options: .nonRepeating, value: came)
+            .frame(width: 16, height: 16)
+            .onAppear { if !still { came += 1 } }
+            .accessibilityHidden(true)
+    }
+}
+
+/// A Smith's row: the project's face, 「acme-api Smith」 and where it runs
+/// when there are more; then its state, or what it asks beside a red dot.
+/// The row opens its conversation, or with a red dot the question under
+/// it. Its one trailing control (ui-guidelines 1.4) is 「派活」.
+struct HSmithRow: View {
+    let hubs: Hubs
+    let item: HubSession
+    let team: TeamLine
+    let card: Interaction?
+    /// Where it runs, when its project has Smiths in more than one place.
+    var place: String?
+    let onOpen: () -> Void
+
+    @Environment(HAsks.self) private var asks
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let ask = asksUser(item) ? HAsk(item: item, card: card) : nil
+        let name = [HNames.smith(item.project), place].compactMap { $0 }.joined(separator: " · ")
+        let dispatching = asks.dispatching == item.id
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
+                    HStack(spacing: 12) {
+                        ProjectFace(project: Project(name: item.project, sessions: [item]), size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(name).font(.headline).lineLimit(place == nil ? 1 : 2)
+                                if ask != nil { HAskDot().transition(.symbolEffect(.disappear)) }
+                            }
+                            if let ask {
+                                Text(ask.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
+                            } else {
+                                stateLine.font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 3 : 1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken(name, ask))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(ask != nil ? (asks.isOpen(item) ? "收起" : "在这里回答") : "打开对话")
+
+                Button {
+                    withAnimation(.smooth) { asks.toggleDispatch(item.id) }
+                } label: {
+                    Image(systemName: dispatching ? "xmark" : "bubble.left")
+                        .contentTransition(.symbolEffect(.replace))
+                        .font(.body.weight(.medium))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(dispatching ? "收起派活给 \(HNames.smith(item.project)) 的输入框" : "派活给 \(HNames.smith(item.project))")
+            }
+            if asks.isOpen(item) {
+                HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if dispatching {
+                HDispatchLine(hubs: hubs, keeper: item)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if let line = asks.sent[item.id] {
+                Button(action: onOpen) {
+                    NoticeLine(kind: .success, text: line, goes: true).font(.footnote).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("打开对话")
+                .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// 「2 个 Leader 在干 · 团队页的 hub 快好了」, after the state's dot.
+    private var stateLine: Text {
+        let tone: SessionState = team.leaders > 0 || item.state == .working ? .working : .idle
+        let state = team.leaders > 0 ? "\(team.leaders) 个 Leader 在干" : item.state == .working ? "工作中" : "空闲"
+        let now = item.nowLine
+        let dot = Text("\(Image(systemName: "circle.fill"))").font(.system(size: 7)).foregroundStyle(StateTone.of(tone).dot)
+        return Text("\(dot) \(state + (now.isEmpty ? "" : " · " + now))")
+    }
+
+    private func spoken(_ name: String, _ ask: HAsk?) -> String {
+        if let ask { return "\(name)，\(askSpoken())：\(ask.line)" }
+        let state = team.leaders > 0 ? "\(team.leaders) 个 Leader 在干" : item.state == .working ? "工作中" : "空闲"
+        return "\(name)，\(state)"
+    }
+}
+
+/// A Leader in two lines: its task's face and goal, the time on the right;
+/// then its state in words and what it is on (LeaderStatus), or, when it
+/// asks, a red dot and its question. One element for VoiceOver; a waiting
+/// one opens its question in place.
+struct HLeaderRow: View {
+    let hubs: Hubs
+    let item: HubSession
+    let team: TeamLine
+    let card: Interaction?
+    let onOpen: () -> Void
+
+    @Environment(HAsks.self) private var asks
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let ask = asksUser(item) ? HAsk(item: item, card: card) : nil
+        let status = LeaderStatus(item, team: team)
+        VStack(alignment: .leading, spacing: 10) {
+            Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 32)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(item.goal).font(.body).lineLimit(size.isAccessibilitySize ? 3 : 1)
+                            Spacer(minLength: 4)
+                            if ask != nil {
+                                HAskDot().transition(.symbolEffect(.disappear))
+                            } else {
+                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        if let ask {
+                            Text(ask.line).font(.footnote).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
+                        } else {
+                            HStatusLine(item: item, status: status)
+                        }
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken(ask, status))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(ask != nil ? (asks.isOpen(item) ? "收起" : "在这里回答") : "打开 Leader")
+            if asks.isOpen(item) {
+                HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
+                    .padding(.leading, 44)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func spoken(_ ask: HAsk?, _ status: LeaderStatus) -> String {
+        if let ask { return "\(item.goal)，\(askSpoken())：\(ask.line)" }
+        return [item.goal, attentionLabel(item), status.spoken].filter { !$0.isEmpty }.joined(separator: "，")
+    }
+}
+
+/// 「工作中 · 在比对两种去重办法 · ☑ 1/3 · +58 −12 · 2W · 1 错」: the words
+/// cut first, the numbers never (ui-guidelines 7.8); only a failed Worker
+/// takes a colour, the lines the diff's.
+struct HStatusLine: View {
+    let item: HubSession
+    let status: LeaderStatus
+
+    var body: some View {
+        HStack(spacing: 4) {
+            StateDot(state: attentionState(item), size: 6).accessibilityHidden(true)
+            Text(attentionLabel(item) + (status.doing.isEmpty ? "" : " · " + status.doing))
+                .lineLimit(1)
+                .layoutPriority(0)
+            Group {
+                if status.todoTotal > 0 {
+                    Text("· \(Image(systemName: "checklist")) \(status.todoDone)/\(status.todoTotal)")
+                }
+                if status.added + status.removed > 0 {
+                    let added = Text("+\(status.added)").foregroundStyle(Color.diffAdded)
+                    let removed = Text("−\(status.removed)").foregroundStyle(Color.diffRemoved)
+                    Text("· \(added) \(removed)")
+                }
+                if status.workers > 0 {
+                    let failed = Text(status.failed > 0 ? " · \(status.failed) 错" : "").foregroundStyle(Color.danger)
+                    Text("· \(status.workers)W\(failed)")
+                }
+            }
+            .fixedSize()
+            .layoutPriority(1)
+        }
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// How long it has worked this turn, else since it last changed; a minute
+/// at a time, redrawing only itself (ui-guidelines 7.8).
+struct HTime: View {
+    let item: HubSession
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            Text(briefTime(item)).monospacedDigit().lineLimit(1).fixedSize()
+        }
+    }
+}
+
+/// A session on its own: its face and goal, what it asks beside a red dot,
+/// else its state, project and agent.
+struct HSoloRow: View {
+    let hubs: Hubs
+    let item: HubSession
+    let card: Interaction?
+    let onOpen: () -> Void
+
+    @Environment(HAsks.self) private var asks
+
+    var body: some View {
+        let ask = asksUser(item) ? HAsk(item: item, card: card) : nil
+        VStack(alignment: .leading, spacing: 10) {
+            Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
+                HStack(spacing: 12) {
+                    SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 32)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(item.goal).lineLimit(1)
+                            Spacer(minLength: 4)
+                            if ask != nil {
+                                HAskDot().transition(.symbolEffect(.disappear))
+                            } else {
+                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(ask?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ask.map { "\(item.goal)，\(askSpoken())：\($0.line)" } ?? "\(item.goal)，\(where_)")
+            .accessibilityAddTraits(.isButton)
+            if asks.isOpen(item) {
+                HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
+                    .padding(.leading, 44)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// 「新进展 · payments-api · Codex」.
+    private var where_: String {
+        [attentionLabel(item), projectTitle(item.project), agentLabel(item.session.agent)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// A row's question opened in place: the whole command or question first,
+/// then the answers, so nothing is allowed from a red dot unseen.
+/// - A permission: the command and 「允许这一次」; one that cannot be undone
+///   has no allow here, it says so and opens the session (6.4).
+/// - One question with a few answers: each a button, the recommended first.
+/// - The rest: the session.
+/// The outcome is said right here (5.11); a failure stays under it. Answers
+/// are light buttons (1.6).
+struct HAskPanel: View {
+    let hubs: Hubs
+    let ask: HAsk
+    let onOpen: () -> Void
+
+    @Environment(HAsks.self) private var asks
+    @State private var busy: String?
+    @State private var error: String?
+    @State private var answered = 0
+    @State private var failed = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let done = asks.held[ask.item.id] {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark").foregroundStyle(StateTone.unread.text)
+                        .symbolEffect(.bounce, value: answered)
+                    Text(done).lineLimit(2)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+                .transition(.blurReplace)
+            } else {
+                question
+                answers
+            }
+            if let error {
+                NoticeLine(kind: .error, text: error, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil })
+                    .font(.footnote)
+                    .transition(.opacity)
+            }
+        }
+        .padding(12)
+        .background(Color(uiColor: .tertiarySystemFill).opacity(0.6), in: .rect(cornerRadius: 14, style: .continuous))
+        .animation(.smooth, value: asks.held[ask.item.id])
+        .animation(.smooth, value: error)
+        .sensoryFeedback(.success, trigger: answered)
+        .sensoryFeedback(.error, trigger: failed)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(HNames.of(ask.item)) 要你回答的事")
+    }
+
+    @ViewBuilder private var question: some View {
+        if let p = ask.permission {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(permissionVerb(p) + (p.reason.trimmed.isEmpty ? "" : "：\(p.reason.trimmed)"))
+                    .font(.subheadline)
+                Text(p.summary)
+                    .font(.mono)
+                    .lineLimit(6)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 10))
+                    .accessibilityLabel(permissionVerb(p) == "要改" ? "要改的文件：\(p.summary)" : "要运行的命令：\(p.summary)")
+                if ask.destructive {
+                    NoticeLine(kind: .warning, text: "这一步改不回来，打开会话看清楚再定").font(.footnote)
+                }
+            }
+        } else if let card = ask.card {
+            Text(cardText(card)).font(.subheadline).lineLimit(5).textSelection(.enabled)
+        } else {
+            Text(ask.line).font(.subheadline)
+        }
+    }
+
+    @ViewBuilder private var answers: some View {
+        FlowLayout(spacing: 8) {
+            switch ask.answer {
+            case .allow(let r):
+                answerButton("允许这一次", r, result: ask.answered())
+                openButton(prominent: false)
+            case .choose(let options):
+                ForEach(options) { o in
+                    answerButton(optionLabel(o), o.resolution, result: ask.answered(optionLabel(o)), recommended: o.primary)
+                }
+                openButton(prominent: false)
+            case .open:
+                openButton(prominent: true)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private func answerButton(_ label: String, _ r: Resolution, result: String, recommended: Bool = false) -> some View {
+        Button { answer(label, r, result: result) } label: {
+            Text(recommended ? "\(label) \(Text("· 推荐").foregroundStyle(.secondary))" : "\(label)").lineLimit(1)
+                .opacity(busy == label ? 0 : 1)
+                .overlay { if busy == label { ProgressView().controlSize(.small) } }
+        }
+        .answerStyle(primary: false)
+        .disabled(busy != nil)
+    }
+
+    /// 「打开会话」: plain beside the answers; the one way on otherwise.
+    private func openButton(prominent: Bool) -> some View {
+        Button("打开会话", action: onOpen)
+            .buttonStyle(.borderless)
+            .tint(.primary)
+            .font(prominent ? .subheadline.weight(.medium) : .subheadline)
+            .frame(minHeight: 32)
+            .disabled(busy != nil)
+    }
+
+    /// One go: a failure stays on the row, never sent again by itself (5.7).
+    private func answer(_ label: String, _ r: Resolution, result: String) {
+        guard let card = ask.card else { return onOpen() }
+        busy = label
+        error = nil
+        Task {
+            if let e = await answerCard(hubs, hub: ask.item.hubId, interaction: card.id, r) {
+                error = (ask.permission != nil ? "没允许成：" : "") + e
+                failed += 1
+            } else {
+                answered += 1
+                asks.hold(ask.item.id, result)
+                AccessibilityNotification.Announcement(result).post()
+            }
+            busy = nil
+        }
+    }
+}
+
+/// 「派活」 in place: one line under the Smith's row, for that Smith. It
+/// says where the Smith runs and how a line lands while it works; return
+/// sends (not while the input method composes, 3.6); a failure keeps the
+/// words and says why, right here.
+struct HDispatchLine: View {
+    let hubs: Hubs
+    let keeper: HubSession
+
+    @Environment(HAsks.self) private var asks
+    @State private var text = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var failed = 0
+    @State private var sent = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let name = HNames.smith(keeper.project)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(keeper.machine.isEmpty ? "" : keeper.machine + " · ")\(keeper.state == .working ? "工作中，等这轮结束再发" : "空闲")")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                TextField("派活给 \(name)", text: $text, axis: .vertical)
+                    .lineLimit(1...4)
+                    .focused($focused)
+                    .submitLabel(.send)
+                    .onSubmit(send)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18, style: .continuous))
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 22, height: 22)
+                        .opacity(busy ? 0 : 1)
+                        .overlay { if busy { ProgressView().controlSize(.small) } }
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.circle)
+                .tint(.ember)
+                .disabled(text.trimmed.isEmpty || busy)
+                .accessibilityLabel("发给 \(name)")
+            }
+            if let error {
+                NoticeLine(kind: .error, text: error, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil })
+                    .font(.footnote)
+            }
+        }
+        .sensoryFeedback(.success, trigger: sent)
+        .sensoryFeedback(.error, trigger: failed)
+        .onAppear { focused = true }
+    }
+
+    private func send() {
+        let words = text.trimmed
+        guard !words.isEmpty, !busy else { return }
+        busy = true
+        error = nil
+        let s = keeper.session
+        Task {
+            switch await hubs.askKeeper(keeper.hubId, project: keeper.project, machineId: s.ref.machineID,
+                                        envId: s.ref.envID, cwd: s.cwd, text: words) {
+            case .success:
+                sent += 1
+                text = ""
+                focused = false
+                asks.didSend(keeper.id, "已发给 \(HNames.smith(keeper.project))")
+                AccessibilityNotification.Announcement("已发给 \(HNames.smith(keeper.project))").post()
+            case .failure(let e):
+                error = "没发出去：\(e.text)"
+                failed += 1
+            }
+            busy = false
+        }
+    }
+}

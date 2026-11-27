@@ -189,8 +189,20 @@ struct TabPage<Root: View>: View {
         }
     }
 
-    @ViewBuilder private func page(_ r: Route) -> some View {
-        switch r {
+    private func page(_ r: Route) -> some View {
+        RouteView(hubs: hubs, route: r, wide: wide, starting: starting)
+    }
+}
+
+/// The page a route shows, in any stack: a tab's, or layout H's.
+struct RouteView: View {
+    let hubs: Hubs
+    let route: Route
+    let wide: Bool
+    let starting: (String) -> Starting?
+
+    var body: some View {
+        switch route {
         case .project(let name, let at):
             ProjectPage(hubs: hubs, name: name, at: at)
         case .machine(let hub, let machine):

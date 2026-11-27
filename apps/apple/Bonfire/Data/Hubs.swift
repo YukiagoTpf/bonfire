@@ -291,7 +291,9 @@ final class Hubs {
         if let mode, ["1", "old", "nomachines", "twohubs"].contains(mode) {
             let hub = Hub(account: HubAccount(url: "wss://hub.example.com", hubId: "demo", hubName: "Firelink",
                                               deviceId: "demo", role: "owner", token: ""),
-                          fleet: mode == "old" ? DemoFleet.old() : mode == "nomachines" ? Fleet() : DemoFleet.make())
+                          fleet: mode == "old" ? DemoFleet.old() : mode == "nomachines" ? Fleet()
+                              // Layout H's: a third Smith, Leaders' status, the Fire Keeper.
+                              : AppLayout.current == .h ? DemoFleet.h() : DemoFleet.make())
             hub.demo = true
             hub.demoTeams = mode != "old"
             hub.fleetLoaded = true
@@ -482,6 +484,14 @@ final class Hubs {
     }
 
     func resolve(_ hubId: String, interaction: String, _ r: Bonfire_V1_Resolution) async throws {
+        #if DEBUG
+        // The demo's hub takes the answer itself, a moment later.
+        if let h = hub(hubId), h.demo {
+            try? await Task.sleep(for: .milliseconds(600))
+            h.fleet.resolveDemo(interaction, r)
+            return
+        }
+        #endif
         guard let l = hub(hubId)?.link else { throw HubError.disconnected }
         _ = try await l.call(.with {
             $0.resolveInteraction = .with {
@@ -614,7 +624,16 @@ extension Hubs {
             if let k = h.fleet.sessions.values.first(where: {
                 $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == project
                     && $0.ref.machineID == machineId && $0.ref.envID == envId
-            }) { return .success(k.ref.key) }
+            }) {
+                // At work on the words now.
+                try? await Task.sleep(for: .milliseconds(500))
+                h.fleet.sessions[k.ref.key]?.brief.now = text
+                h.fleet.sessions[k.ref.key]?.state = .working
+                h.fleet.sessions[k.ref.key]?.hostStatus = .working
+                h.fleet.sessions[k.ref.key]?.turnStartedAtMs = nowMs()
+                h.fleet.rev += 1
+                return .success(k.ref.key)
+            }
             let k = DemoFleet.keeper(project: project, machineId: machineId, envId: envId, cwd: cwd, text: text)
             h.fleet.sessions[k.ref.key] = k
             h.fleet.rev += 1

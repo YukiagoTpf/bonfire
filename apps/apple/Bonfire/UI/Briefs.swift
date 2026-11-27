@@ -137,7 +137,11 @@ struct CardAnswer: View {
 
     var body: some View {
         Group {
-            if let card, case .permission = card.content, let allow = quickAnswers(card).first {
+            if let card, case .permission(let p) = card.content, isDestructive(p) {
+                // Cannot be undone: never one tap from a card (ui-guidelines 6.4).
+                Button(action: onOpen) { label("回答") }
+                    .accessibilityLabel("回答，打开会话：\(cardText(card))")
+            } else if let card, case .permission = card.content, let allow = quickAnswers(card).first {
                 Button { run(allow.resolution) } label: { label("允许") }
                     .accessibilityLabel("允许：\(cardText(card))")
             } else if let card, case let quick = quickAnswers(card), !quick.isEmpty {
@@ -204,7 +208,7 @@ struct KeeperRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 // Where it runs wraps onto a second line, not cut: it is what
                 // tells two apart.
-                Text(["\(projectTitle(item.project)) Keeper", place].compactMap { $0 }.joined(separator: " · "))
+                Text([HNames.keeper(item.project), place].compactMap { $0 }.joined(separator: " · "))
                     .font(.headline).lineLimit(place == nil ? (big ? 2 : 1) : (big ? 4 : 2))
                 HStack(spacing: 6) {
                     StateDot(state: dotState, size: 7).accessibilityHidden(true)

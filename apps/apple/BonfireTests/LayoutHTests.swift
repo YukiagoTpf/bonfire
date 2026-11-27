@@ -1,0 +1,169 @@
+import Foundation
+import Testing
+@testable import Bonfire
+
+struct LayoutHTests {
+    private func session(_ id: String, _ state: SessionState = .idle, project: String = "acme-api",
+                         role: SessionRole = .unspecified, attention: Attention = .quiet,
+                         parent: String? = nil) -> SessionSummary {
+        .with {
+            $0.ref = .with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = id }
+            $0.state = state
+            $0.hostStatus = state == .working ? .working : .idle
+            $0.workspaceName = project
+            $0.role = role
+            $0.attention = attention
+            $0.updatedAtMs = 1
+            if let parent { $0.parent = .with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = parent } }
+        }
+    }
+
+    private func item(_ s: SessionSummary) -> HubSession { HubSession(hubId: "home", session: s, machine: "my-mac") }
+
+    private func permission(_ summary: String, destructive: Bool = false) -> Interaction {
+        .with {
+            $0.id = "i"
+            $0.state = .pending
+            $0.permission = .with {
+                $0.toolName = "Bash"
+                $0.summary = summary
+                if destructive { $0.options = [.with { $0.id = "y"; $0.kind = "allow_once"; $0.destructive = true }] }
+            }
+        }
+    }
+
+    @Test func namesOnScreen() {
+        #expect(HNames.smith("acme-api") == "acme-api Smith")
+        #expect(HNames.of(item(session("k", role: .keeper))) == "acme-api Smith")
+        #expect(HNames.of(item(session(fireKeeperSessionID))) == "Fire Keeper")
+        #expect(HNames.agents == "Agents")
+    }
+
+    @Test func aPermissionIsAllowedOnceFromItsRow() {
+        let ask = HAsk(item: item(session("l", .needsYou, role: .leader, attention: .waitingOnYou)), card: permission("npm test"))
+        guard case .allow(let r) = ask.answer else { Issue.record("not allow"); return }
+        #expect(r.permission.allow && r.permission.scope == .once)
+        #expect(ask.line == "要运行 npm test")
+        #expect(ask.answered() == "已允许这一次：npm test")
+        #expect(!ask.destructive)
+    }
+
+    @Test func aDestructivePermissionOnlyOpensTheSession() {
+        let ask = HAsk(item: item(session("l", .needsYou, role: .leader, attention: .waitingOnYou)),
+                       card: permission("rm -rf build", destructive: true))
+        #expect(ask.destructive)
+        guard case .open = ask.answer else { Issue.record("a destructive permission was answerable from a row"); return }
+    }
+
+    @Test func aSingleChoiceOffersItsOptionsRecommendedFirst() {
+        let card = Interaction.with {
+            $0.id = "q"
+            $0.state = .pending
+            $0.question = .with {
+                $0.questions = [.with {
+                    $0.question = "要不要连港股一起支持？"
+                    $0.options = ["只做日股", "一起做 (Recommended)"].map { l in .with { $0.label = l } }
+                }]
+            }
+        }
+        var s = session("l", .needsYou, role: .leader, attention: .waitingOnYou)
+        s.escalation = .with { $0.text = "要不要连港股一起支持？"; $0.interactionID = "q" }
+        let ask = HAsk(item: item(s), card: card)
+        guard case .choose(let options) = ask.answer else { Issue.record("not choose"); return }
+        #expect(options.first?.primary == true)
+        #expect(options.first.map(optionLabel) == "一起做")
+        #expect(options.count == 2)
+        // Its own question, without 「Leader 求助：」 on its own row (0.4).
+        #expect(ask.line == "要不要连港股一起支持？")
+    }
+
+    @Test func redDotsAreOnSmithsLeadersAndSoloNotWorkersOrTheFireKeeper() {
+        #expect(asksUser(item(session("l", .needsYou, role: .leader, attention: .waitingOnYou))))
+        #expect(asksUser(item(session("k", .needsYou, role: .keeper, attention: .waitingOnYou))))
+        #expect(!asksUser(item(session("w", .needsYou, role: .worker, attention: .waitingOnYou))))
+        #expect(!asksUser(item(session(fireKeeperSessionID, .needsYou, attention: .waitingOnYou))))
+        #expect(!asksUser(item(session("l2", .working, role: .leader, attention: .running))))
+    }
+
+    @Test func theHomeLeavesOutTheFireKeeperAndCountsAsks() {
+        let home = HHome([
+            item(session(fireKeeperSessionID)),
+            item(session("k", role: .keeper)),
+            item(session("l1", .working, role: .leader, attention: .running, parent: "k")),
+            item(session("l2", .needsYou, role: .leader, attention: .waitingOnYou, parent: "k")),
+            item(session("s1", .needsYou, project: "blog", attention: .waitingOnYou)),
+            item(session("s2", .working, project: "blog", attention: .running)),
+        ])
+        #expect(home.sections.keepers.map(\.session.ref.sessionID) == ["k"])
+        #expect(home.asking == 2)
+        #expect(home.solo.map(\.session.ref.sessionID) == ["s1"])
+        #expect(home.soloCount == 2)
+        #expect(!home.isEmpty)
+    }
+
+    @Test func leadersStayWhereTheyFirstCame() {
+        let a = item(session("a", .working, role: .leader, attention: .running))
+        let b = item(session("b", .needsYou, project: "zeta", role: .leader, attention: .waitingOnYou))
+        let c = item(session("c", .needsYou, role: .leader, attention: .waitingOnYou))
+        // HomeSections puts the waiting first, and their group first.
+        let groups = [LeaderGroup(project: "zeta", leaders: [b]), LeaderGroup(project: "acme-api", leaders: [c, a])]
+        // a came before c: answered or not, it stays first; groups A–Z.
+        let seen = [a.id: 0, b.id: 1, c.id: 2]
+        let stable = HHome.stable(groups, seen: seen)
+        #expect(stable.map(\.project) == ["acme-api", "zeta"])
+        #expect(stable[0].leaders.map(\.session.ref.sessionID) == ["a", "c"])
+    }
+
+    @Test func aFoldedGroupKeepsItsAskingLeader() {
+        let leaders = (0..<5).map { i in
+            item(session("l\(i)", i == 4 ? .needsYou : .working, role: .leader, attention: i == 4 ? .waitingOnYou : .running))
+        }
+        let g = LeaderGroup(project: "acme-api", leaders: leaders)
+        #expect(HHome.shown(g, unfolded: false).map(\.session.ref.sessionID) == ["l0", "l1", "l2", "l4"])
+        #expect(HHome.shown(g, unfolded: true).count == 5)
+    }
+
+    @Test func aLeadersStatusLine() {
+        var s = session("l", .working, role: .leader, attention: .running)
+        s.activity = "跑 npm test"
+        s.brief.now = "在写测试"
+        s.todos = [.with { $0.status = .done }, .with { $0.status = .inProgress }, .with { $0.status = .pending }]
+        s.linesAdded = 58
+        s.linesRemoved = 12
+        var team = TeamLine()
+        team.workers = 2
+        team.failed = 1
+        let st = LeaderStatus(item(s), team: team)
+        #expect(st.doing == "跑 npm test")
+        #expect(st.todoDone == 1 && st.todoTotal == 3)
+        #expect(st.spoken == "跑 npm test，待办做完 1 项，共 3 项，加了 58 行，删了 12 行，2 个 Worker，1 个出错")
+        // Not working: the brief's now.
+        s.state = .idle
+        #expect(LeaderStatus(item(s), team: TeamLine()).doing == "在写测试")
+    }
+
+    @Test func theDemoHubResolvesACard() {
+        var f = DemoFleet.h(now: 1_000_000)
+        let lg = "my-pc/native/claude:lg"
+        #expect(f.sessions[lg]?.attention == .waitingOnYou)
+        f.resolveDemo("i-cert", .with { $0.permission = .with { $0.allow = true; $0.scope = .once } })
+        #expect(f.interactions["i-cert"]?.state == .resolved)
+        #expect(f.sessions[lg]?.attention == .running)
+        // The escalated question clears the leader that passed it up.
+        f.resolveDemo("i-esc", .with { $0.answers = .with { $0.answers = [.with { $0.selected = ["日股、港股一起做"] }] } })
+        #expect(f.sessions["my-mac/native/claude:l22"]?.hasEscalation == false)
+    }
+
+    @Test func theDemoFleetHasWhatLayoutHShows() {
+        let f = DemoFleet.h(now: 1_000_000)
+        let listed = f.sessions.values.map { HubSession(hubId: "demo", session: $0, machine: $0.ref.machineID) }
+        let home = HHome(listed)
+        #expect(Set(home.sections.keepers.map(\.project)).count >= 3)
+        #expect(home.sections.leaders.reduce(0) { $0 + $1.leaders.count } >= 6)
+        let asks = home.sections.leaders.flatMap(\.leaders).filter(asksUser).map { HAsk(item: $0, card: f.userCard($0.session)) }
+        let allows = asks.filter { if case .allow = $0.answer { true } else { false } }.count
+        let chooses = asks.filter { if case .choose = $0.answer { true } else { false } }.count
+        let destructive = asks.filter(\.destructive).count
+        #expect(allows >= 1 && chooses >= 1 && destructive >= 1)
+    }
+}

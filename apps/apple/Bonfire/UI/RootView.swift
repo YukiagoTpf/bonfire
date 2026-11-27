@@ -108,6 +108,11 @@ struct RootView: View {
                     AddMachineView(hubs: hubs, hubId: id, first: true) { finishFirst(id, $0) }
                 }
                 .environment(Navigator())
+            } else if AppLayout.current == .h && sizeClass != .regular {
+                // Layout H on a phone (BONFIRE_LAYOUT=h): the strip, not the tabs.
+                HShell(hubs: hubs, updates: updates, nav: navs(.now), starting: { startings[$0] })
+                    .environment(pins)
+                    .environment(\.appActions, actions)
             } else {
                 tabs
             }

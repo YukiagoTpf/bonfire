@@ -1,0 +1,101 @@
+import Foundation
+import Testing
+@testable import Bonfire
+
+struct ChatItemsTests {
+    private let min: Int64 = 60_000
+    private var utc: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }
+    /// 2026-11-27 12:00 UTC.
+    private let noon: Int64 = 1_795_780_800_000
+
+    private func turn(_ id: String, _ prompt: String, _ words: [String], at: Int64, running: Bool = false,
+                      tools: [(ToolKind, UInt32)] = [], notices: [(String, String)] = []) -> Turn {
+        .with {
+            $0.turnID = id
+            $0.prompt = prompt
+            $0.startedAtMs = at
+            $0.state = running ? .running : .done
+            $0.steps = (tools.isEmpty ? [] : [Step.with { s in
+                s.kind = .tools
+                s.tools = tools.map { t in .with { $0.kind = t.0; $0.count = t.1 } }
+            }]) + words.map { w in .with { $0.kind = .text; $0.text = w } }
+                + notices.map { n in .with { $0.kind = .notice; $0.label = n.0; $0.text = n.1 } }
+                + [.with { $0.kind = .thinking; $0.text = "hidden" }]
+        }
+    }
+
+    @Test func bubblesRunTogetherAndThinkingIsHidden() {
+        let items = ChatItems.build([turn("t1", "记一下", ["记下了。", "要交给谁？"], at: noon, tools: [(.edit, 1)])],
+                                    now: noon, calendar: utc)
+        #expect(items.map(\.id) == ["sep-t1", "t1-me", "t1-k1", "t1-k2", "t1-tools"])
+        guard case .bubble(let a) = items[2], case .bubble(let b) = items[3] else { Issue.record("not bubbles"); return }
+        #expect(a.first && !a.last && !b.first && b.last)
+        guard case .separator(_, let day) = items[0], case .tools(_, let t) = items[4] else { Issue.record("no day or tools"); return }
+        #expect(day == "今天")
+        #expect(t.line == "记了 1 条")
+    }
+
+    @Test func dayAndTimeLines() {
+        let items = ChatItems.build([
+            turn("a", "昨天的话", [], at: noon - 24 * 60 * min),
+            turn("b", "今天", [], at: noon),
+            turn("c", "过了 10 分钟", [], at: noon + 10 * min),
+            turn("d", "过了 20 分钟", [], at: noon + 30 * min),
+        ], now: noon, calendar: utc)
+        let lines = items.compactMap { if case .separator(_, let t) = $0 { t } else { nil } }
+        #expect(lines == ["昨天", "今天", "12:30"])
+        #expect(ChatItems.dayLabel(Date(timeIntervalSince1970: Double(noon - 3 * 24 * 60 * min) / 1000),
+                                   now: Date(timeIntervalSince1970: Double(noon) / 1000), calendar: utc) == "11/24 周二")
+    }
+
+    @Test func toolsSayAtMostThreeKindsAndErrors() {
+        var t = ChatTools()
+        t.add(.read, 3); t.add(.search, 2); t.add(.edit, 1); t.add(.web, 1); t.add(.run, 4)
+        t.errors = ["超时"]
+        #expect(t.line == "查了 3 个文件 · 搜了 2 次 · 记了 1 条 · 等 5 件 · 1 个出错")
+        let items = ChatItems.build([turn("t", "看看", ["好"], at: noon, notices: [("tool_error", "读账本超时")])], now: noon, calendar: utc)
+        guard case .tools(_, let tools)? = items.last else { Issue.record("no tools line"); return }
+        #expect(tools.errors == ["读账本超时"])
+    }
+
+    @Test func aHandoffIsACardAndSentOnesSaySo() {
+        let h = ChatHandoff(id: "", project: "acme-api", machine: "my-mac", text: "把红点放大")
+        let t = turn("t", "交给 acme-api Smith", ["写好了："], at: noon, notices: [(ChatHandoff.label, h.encoded())])
+        let draft = ChatItems.build([t], now: noon, calendar: utc)
+        guard case .handoff(let d)? = draft.last else { Issue.record("no card"); return }
+        #expect(d.sentAt == 0 && d.project == "acme-api" && d.id == "t-h1")
+        let sent = ChatItems.build([t], sent: [d.id: noon + min], now: noon, calendar: utc)
+        guard case .handoff(let s)? = sent.last else { Issue.record("no card"); return }
+        #expect(s.sentAt == noon + min)
+        // Put away: gone.
+        #expect(!ChatItems.build([t], sent: [d.id: -1], now: noon, calendar: utc).contains { if case .handoff = $0 { true } else { false } })
+    }
+
+    @Test func aRunningTurnIsOneStreamingBubble() {
+        var t = turn("t", "问", ["已经写了"], at: noon, running: true, tools: [(.read, 1)])
+        t.activity = ""
+        let items = ChatItems.build([t], live: "还在写", now: noon, calendar: utc)
+        #expect(items.count == 3)
+        guard case .streaming(_, let doing, let text)? = items.last else { Issue.record("not streaming"); return }
+        #expect(doing == "正在写")
+        #expect(text == "已经写了\n\n还在写")
+        // Nothing yet: what it does.
+        let quiet = ChatItems.build([turn("q", "问", [], at: noon, running: true)], now: noon, calendar: utc)
+        guard case .streaming(_, let d, _)? = quiet.last else { Issue.record("not streaming"); return }
+        #expect(d == "在想")
+    }
+
+    @Test func aDestructivePermissionNeverAllowsAlways() {
+        let p = Bonfire_V1_PermissionRequest.with {
+            $0.toolName = "Bash"; $0.summary = "rm -rf old"
+            $0.grants = [.with { $0.scope = .session }, .with { $0.scope = .always }]
+            $0.options = [.with { $0.destructive = true }]
+        }
+        let ix = Interaction.with { $0.id = "i"; $0.permission = p }
+        #expect(!quickAnswers(ix).contains { $0.resolution.permission.scope == .always })
+    }
+}

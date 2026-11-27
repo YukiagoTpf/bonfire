@@ -418,10 +418,14 @@ private struct PermissionForm: View {
     let submit: (Resolution) -> Void
 
     @State private var reason = ""
+    /// A way to allow what cannot be undone, waiting for a yes (6.1, 6.4).
+    @State private var confirming: Bonfire_V1_PermissionScope?
 
     var body: some View {
         let p = request
-        let grants = permissionGrants(p)
+        let destructive = isDestructive(p)
+        // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
+        let grants = permissionGrants(p).filter { !(destructive && $0.scope == .always) }
         VStack(alignment: .leading, spacing: 6) {
             Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)
@@ -437,9 +441,22 @@ private struct PermissionForm: View {
             }
         }
         // Each way to allow on its own row, with what it lets through.
+        if destructive {
+            NoticeLine(kind: .warning, text: "这一步改不回来，允许前会再问一次").font(.footnote)
+        }
         OptionBox(options: [.init(label: "允许")] + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
             let scope: Bonfire_V1_PermissionScope = i == 0 ? .once : grants[i - 1].scope
-            submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } })
+            // Cannot be undone: not one tap; a yes first.
+            if destructive { confirming = scope } else { submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } }) }
+        }
+        .confirmationDialog("允许这一步？", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible, presenting: confirming) { scope in
+            Button(scope == .once ? "允许这一次" : grantLabel(scope), role: .destructive) {
+                submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } })
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("「\(p.summary.isEmpty ? p.toolName : p.summary)」做了就改不回来")
         }
         // One field for the reason; the button says whether it goes along.
         HStack(spacing: 8) {

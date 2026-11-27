@@ -17,7 +17,8 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     switch ix.content {
     case .permission(let p):
         var out = [QuickAnswer(label: "允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .once } }, primary: true)]
-        for g in permissionGrants(p) {
+        // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
+        for g in permissionGrants(p) where !(isDestructive(p) && g.scope == .always) {
             out.append(QuickAnswer(label: grantLabel(g.scope), resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = g.scope } }))
         }
         out.append(QuickAnswer(label: "拒绝", resolution: .with { $0.permission = .with { $0.allow = false } }))

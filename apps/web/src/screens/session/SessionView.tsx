@@ -50,6 +50,7 @@ export function SessionView({
   composerAccessory,
   shortHeader = false,
   header = true,
+  intro,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
@@ -79,6 +80,8 @@ export function SessionView({
   shortHeader?: boolean;
   /** The header with its name and 「⋯」; off where the page's own bar already says whose it is (layout H's Fire Keeper page). */
   header?: boolean;
+  /** Above the conversation, scrolling with it: layout H's Fire Keeper says who it is there. */
+  intro?: ReactNode;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -133,6 +136,7 @@ export function SessionView({
         className="min-h-0 flex-1 overflow-y-auto"
       >
         <div className="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4">
+          {intro}
           {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
           <BriefLines session={session} onOpenSession={onOpenSession} />
           {teamTab && session.role === "leader" ? (

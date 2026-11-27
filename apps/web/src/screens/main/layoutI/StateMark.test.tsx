@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
 import { StateMark } from "./StateMark";
 
-// How states look (docs/layout.md 12.1): the red dot means 要你回答 and
+// How states look (docs/layout.md 12.1): the red ring means 要你回答 and
 // nothing else; an error is the danger triangle (ui-guidelines 5.10); the
 // working dot is amber and still (4.3, 9.1).
 
@@ -19,15 +19,21 @@ describe("StateMark", () => {
     expect(html).not.toContain("!");
   });
 
-  it("keeps the red dot for 要你回答 only", () => {
-    expect(mark("asks")).toContain("bg-waiting");
-    for (const state of ["error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).not.toContain("bg-waiting");
+  it("keeps red for 要你回答 only, as a ring: a shape of its own, not one more filled dot (4.3)", () => {
+    const html = mark("asks");
+    expect(html).toContain("border-waiting");
+    expect(html).not.toMatch(/bg-waiting|bg-working|bg-ink/u);
+    for (const state of ["error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).not.toMatch(/(bg|border)-waiting/u);
   });
 
   it("draws work as a still amber dot", () => {
     const html = mark("working");
     expect(html).toContain("bg-working");
     expect(html).not.toMatch(/animate-|bg-new/u);
+  });
+
+  it("says every mark's words on hover (a tooltip; the row's label says them to screen readers)", () => {
+    for (const state of ["asks", "error", "working", "unseen", "ended"] as const) expect(mark(state)).toContain("data-base-ui-tooltip-trigger");
   });
 
   it("gives every mark the same slot, so names line up", () => {

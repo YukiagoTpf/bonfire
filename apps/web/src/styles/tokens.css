@@ -85,6 +85,13 @@
   --project-9: #5b6cc8;
   --on-project: #ffffff;
 
+  /* Elevation: a card over the page, the switch's thumb over its track.
+     Dark leans on the surface step and the border instead. */
+  --card-shadow: 0 1px 2px rgb(24 24 27 / 0.05), 0 4px 14px -4px rgb(24 24 27 / 0.08);
+  --thumb-shadow: 0 1px 2px rgb(24 24 27 / 0.12), 0 2px 8px -2px rgb(24 24 27 / 0.1);
+  /* The bonfire's warmth around the app's mark (ui-guidelines 4.1: the mark only). */
+  --halo-strength: 22%;
+
   /* Motion (ui-guidelines 9.3) */
   --duration-fast: 120ms;
   --duration-base: 200ms;
@@ -140,6 +147,10 @@
   --offline-dot: #c1c2c9;
   --offline-text: #8e9199;
   --offline-tint: #232427;
+
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 6px 16px -6px rgb(0 0 0 / 0.6);
+  --thumb-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+  --halo-strength: 30%;
 }
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -235,10 +246,16 @@
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
   --shadow-md: 0 4px 16px rgb(0 0 0 / 0.12);
   --shadow-lg: 0 12px 40px rgb(0 0 0 / 0.2);
+  --shadow-card: var(--card-shadow);
+  --shadow-thumb: var(--thumb-shadow);
 
   --ease-*: initial;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  /* A damped spring, about 3% past the end and back: something that moved
+     settling, not a bounce (ui-guidelines 9.1). Older engines that do not
+     know linear() fall back to ease. */
+  --ease-spring: linear(0, 0.041, 0.14, 0.267, 0.403, 0.534, 0.651, 0.752, 0.834, 0.898, 0.946, 0.98, 1.004, 1.018, 1.025, 1.028, 1.028, 1.026, 1.022, 1.018, 1.014, 1.011, 1.008, 1.005, 1.003, 1.002, 1.001, 1);
 
   /* Only the spinner loops: it shows real work in progress (9.1). */
   --animate-*: initial;
@@ -259,6 +276,24 @@
 }
 @utility duration-slow {
   transition-duration: var(--duration-slow);
+}
+
+/* The app's mark (the bonfire of the app icon), in the current text
+   colour: <BonfireMark/>. */
+@utility bonfire-mark {
+  background-color: currentColor;
+  mask: url("../assets/bonfire-mark.png") center / contain no-repeat;
+}
+
+/* A soft ember glow behind the app's mark; a plain gradient, no blur, so
+   it costs nothing to draw. */
+@utility ember-halo {
+  background-image: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--ember) var(--halo-strength), transparent),
+    color-mix(in srgb, var(--ember) calc(var(--halo-strength) / 3), transparent) 55%,
+    transparent
+  );
 }
 
 @layer base {

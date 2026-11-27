@@ -15,6 +15,7 @@ import { ForwardIcon, InterjectIcon, StopIcon, TodoIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { Notice } from "@/ui/Notice";
+import { Reveal } from "@/ui/Reveal";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { CardTimeText, StateText } from "../../cards/StateText";
@@ -23,7 +24,9 @@ import { ConnectionLine, type OpenSession } from "../parts";
 import { AskPanel } from "./AskPanel";
 import { leaderGroups, NoSessionsH, nothingAtAll } from "./Home";
 import { H_NAMES, nameOf, smithName } from "./names";
+import { Rise, useArrived } from "./Rise";
 import { AskDot, SoloRow, type AskControls } from "./rows";
+import { HOME_PAGE } from "./TopBar";
 import { ANSWERED_MS, askLine, askSpoken, asksUser } from "./useAsks";
 
 /** Smith cards shown before 「显示全部」: one row. */
@@ -46,6 +49,7 @@ export function PcBoard({ asks, filter, onOpen, onDispatch }: { asks: AskControl
   const [allSmiths, setAllSmiths] = useState(false);
   // A Smith that asks is never folded away: its red dot must show.
   const shownSmiths = allSmiths ? keepers : keepers.filter((k, i) => i < SMITHS_FOLD_AFTER || asksUser(k));
+  const arrived = useArrived(HOME_PAGE);
 
   return (
     <div className="h-full min-h-0 overflow-y-auto">
@@ -53,30 +57,34 @@ export function PcBoard({ asks, filter, onOpen, onDispatch }: { asks: AskControl
       <div className="@container mx-auto flex max-w-7xl flex-col gap-6 px-6 pt-4 pb-8">
         {nothingAtAll(hub) ? <NoSessionsH onDispatch={onDispatch} /> : null}
         {keepers.length ? (
-          <section aria-label="Smith" className="flex flex-col gap-2">
-            <SectionHeader
-              inset
-              title="Smith"
-              trailing={
-                keepers.length > SMITHS_FOLD_AFTER ? (
-                  <Button size="sm" variant="ghost" onClick={() => setAllSmiths((v) => !v)}>
-                    {allSmiths ? "收起 Smith" : `显示全部 ${keepers.length} 个`}
-                  </Button>
-                ) : undefined
-              }
-            />
-            <div className="grid items-start gap-3 @3xl:grid-cols-2 @5xl:grid-cols-3">
-              {shownSmiths.map((k) => (
-                <SmithCard key={k.id} keeper={k} asks={asks} onOpen={onOpen} />
-              ))}
-            </div>
-          </section>
+          <Rise arrived={arrived} index={0}>
+            <section aria-label="Smith" className="flex flex-col gap-2">
+              <SectionHeader
+                inset
+                title="Smith"
+                trailing={
+                  keepers.length > SMITHS_FOLD_AFTER ? (
+                    <Button size="sm" variant="ghost" onClick={() => setAllSmiths((v) => !v)}>
+                      {allSmiths ? "收起 Smith" : `显示全部 ${keepers.length} 个`}
+                    </Button>
+                  ) : undefined
+                }
+              />
+              <div className="grid items-start gap-3 @3xl:grid-cols-2 @5xl:grid-cols-3">
+                {shownSmiths.map((k) => (
+                  <SmithCard key={k.id} keeper={k} asks={asks} onOpen={onOpen} />
+                ))}
+              </div>
+            </section>
+          </Rise>
         ) : null}
 
-        <LeaderTable leaders={leaders} asks={asks} onOpen={onOpen} />
+        <Rise arrived={arrived} index={1}>
+          <LeaderTable leaders={leaders} asks={asks} onOpen={onOpen} />
+        </Rise>
 
         {solo.length || soloAll.length ? (
-          <Card padding="none">
+          <Card padding="none" elevated>
             <div className="px-2 py-1">
               <Disclosure
                 defaultOpen={soloAll.length > 0}
@@ -121,15 +129,18 @@ function SmithCard({ keeper, asks, onOpen }: { keeper: Session; asks: AskControl
   const [result, setResult] = useState<{ tone: "done" | "error"; text: string } | null>(null);
   return (
     <Card
+      elevated
       onOpen={() => (ask ? asks.toggle(keeper.id) : onOpen(keeper.id))}
       label={`${smithName(hub, keeper)}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}`}
       footer={
         <div className="flex flex-col gap-2">
-          {open ? (
-            <div className="-mx-4 border-y border-border">
-              <AskPanel ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} />
-            </div>
-          ) : null}
+          <Reveal open={Boolean(open)}>
+            {open ? (
+              <div className="-mx-4 border-y border-border">
+                <AskPanel ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} />
+              </div>
+            ) : null}
+          </Reveal>
           <LineInput
             value={draft}
             onChange={setDraft}
@@ -160,10 +171,15 @@ function SmithCard({ keeper, asks, onOpen }: { keeper: Session; asks: AskControl
           <p className="flex min-w-0 flex-wrap items-center gap-x-1.5">
             <span className="min-w-0 truncate text-base font-medium text-text">{name}</span>
             {data.where ? <span className="shrink-0 text-sm text-secondary">· {data.where}</span> : null}
-            {ask ? <AskDot /> : null}
           </p>
           {ask ? (
-            <p className="line-clamp-2 text-sm text-secondary">{askLine(ask.data)}</p>
+            // The red dot leads the question, as on the rows.
+            <p className="line-clamp-2 text-sm text-secondary">
+              <span className="mr-1.5">
+                <AskDot inline />
+              </span>
+              {askLine(ask.data)}
+            </p>
           ) : (
             <>
               <StateText state={{ tone: state.tone === "working" ? "working" : "idle", text: state.text }} />
@@ -198,7 +214,7 @@ function LeaderTable({ leaders, asks, onOpen }: { leaders: Session[]; asks: AskC
   return (
     <section aria-label="在跑的 Leader" className="flex flex-col gap-2">
       <SectionHeader inset title="在跑的 Leader" count={leaders.length} />
-      <div className="@container overflow-hidden rounded-xl border border-border bg-surface">
+      <div className="@container overflow-hidden rounded-xl border border-border bg-surface shadow-card">
         <div aria-hidden className="flex items-center gap-3 border-b border-border px-4 py-2 text-xs text-secondary">
           <span className="w-32 shrink-0">项目</span>
           <span className="min-w-0 flex-1">目标</span>
@@ -252,8 +268,8 @@ function LeaderTableRow({ leader, asks, talking, onTalk, onOpen }: { leader: Ses
           <ProjectAvatar project={leader.project} size="xs" />
           <span className="min-w-0 truncate text-xs text-secondary">{leader.project}</span>
         </span>
-        <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 items-center gap-1.5">
-          {leader.emoji ? <span className="shrink-0 text-sm">{leader.emoji}</span> : null}
+        <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 items-center gap-2">
+          <SessionAvatar project={leader.project} agent={leader.agent} emoji={leader.emoji} size="sm" />
           <span className="min-w-0 truncate text-sm text-text">{name}</span>
         </span>
         <span aria-hidden className="pointer-events-none min-w-0 flex-1 truncate text-xs text-secondary">
@@ -315,7 +331,7 @@ function LeaderTableRow({ leader, asks, talking, onTalk, onOpen }: { leader: Ses
           <IconButton icon={ForwardIcon} label={`打开「${name}」`} onClick={() => onOpen(leader.id)} />
         </span>
       </div>
-      {open ? <AskPanel ask={ask} onOpen={() => onOpen(leader.id)} onClose={asks.collapse} /> : null}
+      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} onOpen={() => onOpen(leader.id)} onClose={asks.collapse} /> : null}</Reveal>
       {talking || said || error ? (
         <div className="flex gap-3 px-4 pb-3">
           <span aria-hidden className="w-32 shrink-0" />

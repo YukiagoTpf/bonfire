@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { leaderCard, waitingCard, type WaitingCardData } from "@/model/cards";
 import { useHub } from "@/model/hub";
+import { useNames } from "@/model/names";
 import { sessionById } from "@/model/selectors";
 import type { SessionView } from "@/model/types";
 
@@ -19,6 +20,7 @@ const ANSWERED_MS = 2000;
  */
 export function LeaderEntry({ leader, selected = false, onOpen }: { leader: SessionView; selected?: boolean; onOpen: (id: string) => void }) {
   const hub = useHub();
+  const names = useNames();
   const answerFor = useAnswer();
   const [answered, setAnswered] = useState<WaitingCardData | null>(null);
   useEffect(() => {
@@ -27,7 +29,9 @@ export function LeaderEntry({ leader, selected = false, onOpen }: { leader: Sess
     return () => clearTimeout(timer);
   }, [answered]);
   if (answered || leader.attention === "waiting") {
-    const data = answered ?? waitingCard(hub, leader, "beside");
+    const card = answered ?? waitingCard(hub, leader, "beside");
+    // The state's word as the layout says it (「等你」, or layout H's 「要你回答」).
+    const data = card.meta.tone === "waiting" ? { ...card, meta: { ...card.meta, text: names.waiting } } : card;
     return (
       <WaitingCard
         data={data}

@@ -432,6 +432,7 @@ export function ShellPager({
                   return (
                     <section
                       key={page.key}
+                      data-shell-page={i}
                       aria-label={page.label}
                       inert={!shown}
                       aria-hidden={shown ? undefined : true}
@@ -503,8 +504,9 @@ export function ShellSegment({
       onKeyDown={onKeyDown}
       className="relative grid min-w-0 auto-cols-fr grid-flow-col rounded-lg bg-surface-sunken p-0.5 outline-none"
     >
-      <span aria-hidden className="pointer-events-none absolute inset-y-0.5 left-0.5 flex w-[calc((100%-0.25rem)/var(--segments))] transition-transform duration-base ease-standard" ref={thumb} style={{ ["--segments" as string]: items.length }}>
-        <span className="flex-1 rounded-md bg-surface shadow-sm" />
+      {/* The thumb settles with a small spring when let go or pressed (9.1: it shows the move). */}
+      <span aria-hidden className="pointer-events-none absolute inset-y-0.5 left-0.5 flex w-[calc((100%-0.25rem)/var(--segments))] transition-transform duration-slow ease-spring" ref={thumb} style={{ ["--segments" as string]: items.length }}>
+        <span className="flex-1 rounded-md bg-surface shadow-thumb dark:bg-surface-raised" />
       </span>
       {items.map((item, i) => {
         const selected = i === value;
@@ -523,7 +525,8 @@ export function ShellSegment({
             )}
           >
             <span className="truncate">{item.label}</span>
-            {item.dot ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-waiting" /> : null}
+            {/* Pops in once when it comes (@starting-style), then stays still. */}
+            {item.dot ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-waiting transition duration-slow ease-spring starting:scale-0 starting:opacity-0" /> : null}
           </button>
         );
       })}
@@ -533,7 +536,7 @@ export function ShellSegment({
 
 /**
  * One place in a ShellPager's bar that shows a different control per page
- * (「新对话」 on one, 「派活」 on the other): they cross-fade as the pages
+ * (「新建会话」 on one, 「派活」 on the other): they cross-fade as the pages
  * move. Only the current page's control can be pressed or read.
  */
 export function ShellMorph({ items, value }: { items: readonly ReactNode[]; value: number }) {

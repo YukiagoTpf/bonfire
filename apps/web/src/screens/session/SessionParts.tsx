@@ -7,7 +7,8 @@ import { answerData, escalationCard } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { sessionById, sessionName, taskById } from "@/model/selectors";
 import type { BackgroundTaskView, Delivery, QueuedMessage, SessionView } from "@/model/types";
-import { ATTENTION_TONE, ATTENTION_WORD, SEND_WHILE_WORKING } from "@/model/words";
+import { useNames } from "@/model/names";
+import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { Disclosure } from "@/ui/Disclosure";
 import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MonitorTaskIcon, MoreIcon, SendIcon, StopIcon } from "@/ui/icons";
@@ -273,6 +274,7 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
 /** Title line under the header: state word and where it runs. */
 export function SessionStateLine({ session }: { session: SessionView }) {
   const hub = useHub();
+  const names = useNames();
   const task = taskById(hub, session.taskId);
   // Working: its time runs by the minute (ui-guidelines 7.8).
   const state =
@@ -283,7 +285,7 @@ export function SessionStateLine({ session }: { session: SessionView }) {
     ) : session.ended ? (
       "已结束"
     ) : (
-      ATTENTION_WORD[session.attention]
+      names.attention(session.attention)
     );
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs text-secondary">

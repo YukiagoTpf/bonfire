@@ -13,10 +13,10 @@ import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { ListRow } from "@/ui/ListRow";
 import { Notice } from "@/ui/Notice";
+import { Reveal } from "@/ui/Reveal";
 import { StateLabel, StatusDot } from "@/ui/StatusDot";
 
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
-import { StateText } from "../../cards/StateText";
 import type { OpenSession } from "../parts";
 import { AskPanel } from "./AskPanel";
 import { H_NAMES, nameOf, smithName } from "./names";
@@ -30,9 +30,17 @@ export interface AskControls {
   collapse: () => void;
 }
 
-/** The red dot: something there waits for the user's answer. Never alone: the row's words say what (4.3). */
-export function AskDot() {
-  return <StatusDot tone="waiting" />;
+/**
+ * The red dot: something there waits for the user's answer. Never alone:
+ * the row's words say what (4.3). It pops in once when the question
+ * comes (@starting-style), then stays still (9.1).
+ */
+export function AskDot({ inline = false }: { inline?: boolean }) {
+  return (
+    <span aria-hidden className={cn("inline-flex shrink-0 transition duration-slow ease-spring starting:scale-0 starting:opacity-0", inline && "align-middle")}>
+      <StatusDot tone="waiting" />
+    </span>
+  );
 }
 
 /**
@@ -80,8 +88,25 @@ export function SmithRow({
         avatar={<ProjectAvatar project={keeper.project} size={compact ? "sm" : undefined} />}
         title={name}
         qualifier={data.where}
-        tone={ask ? "waiting" : undefined}
-        subtitle={ask ? <span className="text-secondary">{askLine(ask.data)}</span> : <StateText state={{ tone: state.tone === "working" ? "working" : "idle", text: state.text }} />}
+        subtitle={
+          ask ? (
+            // The dot leads the question, as a state's dot leads its word; never alone on a line of its own in a narrow tree.
+            <span className="text-secondary">
+              <span className="mr-1.5">
+                <AskDot inline />
+              </span>
+              {askLine(ask.data)}
+            </span>
+          ) : (
+            <span className={state.tone === "working" ? "text-working-text" : "text-idle-text"}>
+              <span className="mr-1.5 inline-flex align-middle">
+                <StatusDot tone={state.tone === "working" ? "working" : "idle"} />
+              </span>
+              {/* Wraps rather than cuts in a narrow tree at large text (3.5). */}
+              {state.text}
+            </span>
+          )
+        }
         trailing={
           <IconButton
             icon={dispatching ? CloseIcon : AskKeeperIcon}
@@ -94,16 +119,18 @@ export function SmithRow({
         label={`${smithName(hub, keeper)}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}`}
         onOpen={() => (ask ? asks.toggle(keeper.id) : onOpen(keeper.id))}
       />
-      {open ? <AskPanel ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} /> : null}
-      {dispatching ? (
-        <DispatchLine
-          keeper={keeper}
-          onSent={(text) => {
-            onDispatch(false);
-            setSent(text);
-          }}
-        />
-      ) : null}
+      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} /> : null}</Reveal>
+      <Reveal open={dispatching}>
+        {dispatching ? (
+          <DispatchLine
+            keeper={keeper}
+            onSent={(text) => {
+              onDispatch(false);
+              setSent(text);
+            }}
+          />
+        ) : null}
+      </Reveal>
       {sent ? (
         <div className="px-4 pb-3">
           <Notice tone="done" onOpen={() => onOpen(keeper.id)}>
@@ -202,19 +229,23 @@ export function LeaderRow({
           className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
         <span className="pointer-events-none pt-0.5">
-          <SessionAvatar project={leader.project} agent={leader.agent} emoji={leader.emoji} size="sm" />
+          <SessionAvatar project={leader.project} agent={leader.agent} emoji={leader.emoji} size={depth ? "sm" : "md"} />
         </span>
         <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="min-w-0 truncate text-sm text-text">{name}</span>
             {project ? <span className="shrink-0 text-xs text-secondary">· {leader.project}</span> : null}
-            <span className="flex-1" />
-            {ask ? <AskDot /> : null}
           </span>
           {ask ? (
-            <span className="min-w-0 truncate text-xs text-secondary">{askLine(ask.data)}</span>
+            // The red dot leads the question as a state's dot leads its word (the line below, otherwise).
+            <span className="min-w-0 truncate text-xs text-secondary">
+              <span className="mr-1.5">
+                <AskDot inline />
+              </span>
+              {askLine(ask.data)}
+            </span>
           ) : (
-            <span className="flex min-w-0 items-center gap-1 text-xs">
+            <span className="flex min-w-0 items-center gap-1 text-xs tabular-nums">
               <span className="shrink-0">
                 <StateLabel tone={leader.ended ? "offline" : ATTENTION_TONE[leader.attention]}>{word}</StateLabel>
               </span>
@@ -228,7 +259,7 @@ export function LeaderRow({
           )}
         </span>
       </div>
-      {open ? <AskPanel ask={ask} inset onOpen={() => onOpen(leader.id)} onClose={asks.collapse} /> : null}
+      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(leader.id)} onClose={asks.collapse} /> : null}</Reveal>
     </div>
   );
 }
@@ -251,7 +282,7 @@ export function SoloRow({ session, asks, onOpen, selected = false }: { session: 
         label={`${name}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : word}`}
         onOpen={() => (ask ? asks.toggle(session.id) : onOpen(session.id))}
       />
-      {open ? <AskPanel ask={ask} inset onOpen={() => onOpen(session.id)} onClose={asks.collapse} /> : null}
+      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(session.id)} onClose={asks.collapse} /> : null}</Reveal>
     </div>
   );
 }

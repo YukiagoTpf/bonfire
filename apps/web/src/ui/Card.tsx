@@ -13,8 +13,10 @@ const card = cva("relative overflow-hidden rounded-xl border bg-surface", {
     accent: { none: "", waiting: "pl-5 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-waiting" },
     selected: { true: "border-border-strong bg-selected", false: "border-border" },
     openable: { true: "transition-colors duration-fast hover:bg-hover", false: "" },
+    // Lifted off the page by a soft shadow (layout H); flat by default.
+    elevated: { true: "shadow-card", false: "" },
   },
-  defaultVariants: { padding: "md", accent: "none", selected: false, openable: false },
+  defaultVariants: { padding: "md", accent: "none", selected: false, openable: false, elevated: false },
 });
 
 /**
@@ -32,6 +34,7 @@ export function Card({
   padding,
   accent,
   selected,
+  elevated,
 }: Omit<VariantProps<typeof card>, "openable"> & {
   children: ReactNode;
   trailing?: ReactNode;
@@ -40,7 +43,7 @@ export function Card({
   label?: string;
 }) {
   return (
-    <div className={card({ padding, accent, selected, openable: Boolean(onOpen) })}>
+    <div className={card({ padding, accent, selected, elevated, openable: Boolean(onOpen) })}>
       {onOpen ? (
         <button
           type="button"

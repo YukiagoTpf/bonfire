@@ -13,6 +13,7 @@ import { PcBoard } from "./PcBoard";
 import { PcSidebar } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
 import { asking, useAsks } from "./useAsks";
+import { useScrollEdge } from "./useScrollEdge";
 
 /**
  * Layout H on a desktop (discussion 20): layout F's 184 px sidebar stays
@@ -33,6 +34,7 @@ export function PcH({ initialSession }: { initialSession?: string }) {
   const [dispatching, setDispatching] = useState(false);
   const [newChat, setNewChat] = useState(false);
   const asks = useAsks({ announce: true });
+  const { edge, onScrollCapture } = useScrollEdge(page);
   const session = sessionById(hub, openId);
 
   const open = (id: string) => {
@@ -74,7 +76,7 @@ export function PcH({ initialSession }: { initialSession?: string }) {
           pager.current?.go(HOME_PAGE);
         }}
       />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" onScrollCapture={onScrollCapture}>
         <ShellPager
           ref={pager}
           index={page}
@@ -94,6 +96,7 @@ export function PcH({ initialSession }: { initialSession?: string }) {
               onNewChat={() => setNewChat(true)}
               onDispatch={() => setDispatching(true)}
               homeDot={asking(hub).length > 0}
+              edge={edge}
             />
           }
           pages={[

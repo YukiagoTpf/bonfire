@@ -19,6 +19,7 @@ import { LeaderRow, SmithRow, type AskControls } from "./rows";
 import { NavSidebar, type Route } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
 import { asking, useAsks } from "./useAsks";
+import { useScrollEdge } from "./useScrollEdge";
 
 /**
  * Layout H on a Fold's inner screen (discussion 20): the same strip as
@@ -40,6 +41,7 @@ export function FoldH({ initialSession }: { initialSession?: string }) {
   const [dispatching, setDispatching] = useState(false);
   const [newChat, setNewChat] = useState(false);
   const asks = useAsks({ announce: true });
+  const { edge, onScrollCapture } = useScrollEdge(lastPage);
   const session = sessionById(hub, selected);
   const turn = (next: number) => {
     setPage(next);
@@ -74,6 +76,7 @@ export function FoldH({ initialSession }: { initialSession?: string }) {
   return (
     <div className="relative h-dvh bg-bg">
       <Layer hidden={Boolean(route)}>
+        <div className="h-full" onScrollCapture={onScrollCapture}>
         <ShellPager
           ref={pager}
           index={page}
@@ -97,6 +100,7 @@ export function FoldH({ initialSession }: { initialSession?: string }) {
               onNewChat={() => setNewChat(true)}
               onDispatch={() => setDispatching(true)}
               homeDot={asking(hub).length > 0}
+              edge={edge}
             />
           }
           pages={[
@@ -104,6 +108,7 @@ export function FoldH({ initialSession }: { initialSession?: string }) {
             { key: "home", label: PAGE_LABELS[HOME_PAGE], node: home },
           ]}
         />
+        </div>
       </Layer>
       {route ? (
         <Layer over>

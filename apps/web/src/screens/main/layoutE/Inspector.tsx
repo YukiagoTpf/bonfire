@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useHub } from "@/model/hub";
 import { leadersOf, sessionById, sessionName, taskById, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TaskView, TodoView } from "@/model/types";
-import { ATTENTION_TONE, ATTENTION_WORD, TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
+import { useNames } from "@/model/names";
+import { ATTENTION_TONE, TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
 import { cn } from "@/ui/cn";
 import { DoneIcon } from "@/ui/icons";
 import { StateLabel, StatusDot } from "@/ui/StatusDot";
@@ -86,6 +87,7 @@ function Heading({ children }: { children: string }) {
 }
 
 function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSession }) {
+  const names = useNames();
   const hub = useHub();
   if (session.role === "keeper") {
     const leaders = leadersOf(hub, session.id);
@@ -122,7 +124,7 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
           <span className="text-xs text-secondary">任务</span>
           <p className="text-sm text-text">{task.goal}</p>
           <span className="text-xs">
-            <StateLabel tone={TASK_STATE_TONE[task.state]}>{TASK_STATE_WORD[task.state]}</StateLabel>
+            <StateLabel tone={TASK_STATE_TONE[task.state]}>{task.state === "waiting" ? names.waiting : TASK_STATE_WORD[task.state]}</StateLabel>
           </span>
           <ul aria-label="验收" className="flex flex-col gap-1.5 pt-1">
             {task.acceptance.criteria.map((c) => (
@@ -152,13 +154,13 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
             <ul>
               {workers.map((w) => (
                 <li key={w.id}>
-                  <TreeRow selected={w.id === session.id} label={`Worker ${sessionName(w)}，${ATTENTION_WORD[w.attention]}`} onOpen={() => onOpen(w.id)}>
+                  <TreeRow selected={w.id === session.id} label={`Worker ${sessionName(w)}，${names.attention(w.attention)}`} onOpen={() => onOpen(w.id)}>
                     <StatusDot tone={ATTENTION_TONE[w.attention]} />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-sm text-text">{sessionName(w)}</span>
                       {w.brief?.now ? <span className="truncate text-xs text-secondary">{w.brief.now}</span> : null}
                     </span>
-                    <span className="shrink-0 text-xs text-secondary">{ATTENTION_WORD[w.attention]}</span>
+                    <span className="shrink-0 text-xs text-secondary">{names.attention(w.attention)}</span>
                   </TreeRow>
                 </li>
               ))}

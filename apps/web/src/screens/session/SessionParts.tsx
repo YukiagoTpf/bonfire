@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { ago, duration } from "@/model/format";
 import { Elapsed } from "@/ui/Elapsed";
+import { resolutionLine } from "@/model/answered";
 import { answerData, escalationCard } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { sessionById, sessionName, taskById } from "@/model/selectors";
@@ -18,6 +19,7 @@ import { StateLabel, StatusDot } from "@/ui/StatusDot";
 import { AnsweredLine } from "../cards/AnsweredLine";
 import { AnswerButtons } from "../cards/AnswerButtons";
 import { useCardAnswer } from "../cards/useCardAnswer";
+import { InteractionCard } from "./InteractionCard";
 import { useAnswer } from "./useAnswer";
 
 /** An answer given in the brief shows this long before the line goes (ui-guidelines 5.11). */
@@ -68,9 +70,45 @@ export function BriefLines({ session, onOpenSession }: { session: SessionView; o
 
 /**
  * The answer to a request passed up (a Worker's, through this Leader),
- * right in the brief (layout 11.3); a failure shows under it (5.11).
+ * right in the brief (layout 11.3); a failure shows under it (5.11). A
+ * permission that cannot be undone is never one click here: the whole
+ * card shows instead, the command in full, its scope and 「拒绝」 (6.4).
  */
 function PassedUpAnswer({ session, onOpen, onAnswered }: { session: SessionView; onOpen: () => void; onAnswered: (line: string) => void }) {
+  const hub = useHub();
+  const card = escalationCard(hub, session);
+  if (card?.kind === "permission" && card.state === "pending" && card.destructive) {
+    return <PassedUpCard session={session} card={card} onAnswered={onAnswered} />;
+  }
+  return <PassedUpButtons session={session} onOpen={onOpen} onAnswered={onAnswered} />;
+}
+
+/** A destructive permission passed up: the Worker's own card, read in full before anything is allowed. */
+function PassedUpCard({
+  session,
+  card,
+  onAnswered,
+}: {
+  session: SessionView;
+  card: Extract<NonNullable<ReturnType<typeof escalationCard>>, { kind: "permission" }>;
+  onAnswered: (line: string) => void;
+}) {
+  const transport = useTransport();
+  const where = session.escalation?.card?.sessionId ?? session.id;
+  return (
+    <div className="flex flex-col gap-2">
+      <Notice tone="warning" live={false}>
+        这一步改不回来，看清楚再允许
+      </Notice>
+      <InteractionCard
+        interaction={card}
+        onRespond={(resolution) => transport.respond(where, card.id, resolution).then(() => onAnswered(resolutionLine(card, resolution)))}
+      />
+    </div>
+  );
+}
+
+function PassedUpButtons({ session, onOpen, onAnswered }: { session: SessionView; onOpen: () => void; onAnswered: (line: string) => void }) {
   const hub = useHub();
   const answerFor = useAnswer();
   const card = escalationCard(hub, session);

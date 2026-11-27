@@ -33,6 +33,9 @@ export const ALLOWED_WORDS = new Set(
     "leader",
     "worker",
     "code",
+    // Layout H's names: the Fire Keeper, 「acme-api Smith」 (discussion 20).
+    "fire",
+    "smith",
     // The agents' own words (11.2).
     "token",
     "low",

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { answerText, answerWords, answered, choicesOf, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
+import { useNames } from "@/model/names";
 import { SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import type { Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
@@ -352,11 +353,12 @@ function PlanCard({
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
+  const names = useNames();
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
   return (
     <Card padding="sm" accent="waiting">
-      <CardTitle icon={PlanIcon}>计划等你批</CardTitle>
+      <CardTitle icon={PlanIcon}>{names.pending.plan}</CardTitle>
       <PlanBody markdown={interaction.markdown} />
       {rejecting ? (
         <div className="mt-3 flex flex-col gap-2">

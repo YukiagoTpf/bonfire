@@ -5,6 +5,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
 import { keeperHome, keeperName, sessionName } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
+import { useNames } from "@/model/names";
 import { ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
@@ -137,9 +138,10 @@ export function LeaderTwoLine({
   parts?: readonly LeaderStatusPart[];
 }) {
   const hub = useHub();
+  const names = useNames();
   const status = leaderStatus(leader, hub.now);
   const name = sessionName(leader);
-  const word = leader.ended ? "熄火" : ATTENTION_WORD[leader.attention];
+  const word = leader.ended ? "熄火" : names.attention(leader.attention);
   const spoken = leaderStatusSpoken(status, new Set(parts));
   return (
     <div className={cn("relative flex min-w-0 items-start gap-3 px-4 py-2 transition-colors duration-fast", selected ? "bg-selected" : "hover:bg-hover")}>

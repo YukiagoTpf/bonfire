@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 
 import { meterLevel, percent, tokens } from "@/model/format";
 import { useHub, useTransport } from "@/model/hub";
-import { useNames } from "@/model/names";
+import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
 import type { SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
-import { ATTENTION_TONE, ATTENTION_WORD, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
+import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { Composer } from "@/ui/Composer";
@@ -82,6 +82,7 @@ export function SessionView({
 }) {
   const hub = useHub();
   const transport = useTransport();
+  const names = useNames();
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
@@ -175,7 +176,7 @@ export function SessionView({
               pendingOut ? (
                 // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
                 <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
-                  {PENDING_WORDS[pendingOut]}
+                  {names.pending[pendingOut]}
                 </Notice>
               ) : (
                 (composerAccessory ?? null)
@@ -187,13 +188,6 @@ export function SessionView({
     </div>
   );
 }
-
-const PENDING_WORDS: Record<string, string> = {
-  permission: "有一个权限要你定",
-  question: "有一个提问等你回答",
-  plan: "计划等你批",
-  dialog: "有一个选择等你定",
-};
 
 /** The element's size while `watch`, else 0 × 0. */
 function useSize(ref: RefObject<HTMLElement | null>, watch: boolean): { width: number; height: number } {
@@ -210,8 +204,10 @@ function useSize(ref: RefObject<HTMLElement | null>, watch: boolean): { width: n
   return watch ? size : { width: 0, height: 0 };
 }
 
+type PendingKind = keyof Names["pending"];
+
 /** The session's card waiting on the user, if any. */
-function pendingCard(detail: { turns: Array<{ blocks: Block[] }> } | undefined): { id: string; kind: string } | undefined {
+function pendingCard(detail: { turns: Array<{ blocks: Block[] }> } | undefined): { id: string; kind: PendingKind } | undefined {
   for (const turn of detail?.turns ?? []) {
     for (const block of turn.blocks) {
       if (block.kind === "interaction" && block.interaction.state === "pending") return { id: block.interaction.id, kind: block.interaction.kind };
@@ -221,7 +217,7 @@ function pendingCard(detail: { turns: Array<{ blocks: Block[] }> } | undefined):
 }
 
 /** The waiting card's kind when neither it nor the brief's ask line can be seen. */
-function usePendingOutOfView(scroller: RefObject<HTMLDivElement | null>, pending: { id: string; kind: string } | undefined): string | null {
+function usePendingOutOfView(scroller: RefObject<HTMLDivElement | null>, pending: { id: string; kind: PendingKind } | undefined): PendingKind | null {
   const [hidden, setHidden] = useState(false);
   const id = pending?.id;
   useEffect(() => {
@@ -490,6 +486,7 @@ function SessionComposer({
 
 /** A Leader's Workers (11.3 「队伍」): small brief rows. */
 function TeamList({ workers, onOpenSession }: { workers: Session[]; onOpenSession?: (id: string) => void }) {
+  const names = useNames();
   if (workers.length === 0) return <EmptyState title="还没有 Worker" detail="Leader 开了 Worker 以后列在这里。" />;
   return (
     <ul className="-mx-4 flex flex-col">
@@ -498,9 +495,9 @@ function TeamList({ workers, onOpenSession }: { workers: Session[]; onOpenSessio
           <ListRow
             avatar={<SessionAvatar project={w.project} agent={w.agent} emoji={w.emoji} />}
             title={sessionName(w)}
-            subtitle={`${ATTENTION_WORD[w.attention]} · ${w.brief?.now ?? ""}`}
+            subtitle={`${names.attention(w.attention)} · ${w.brief?.now ?? ""}`}
             tone={ATTENTION_TONE[w.attention]}
-            label={`Worker ${sessionName(w)}，${ATTENTION_WORD[w.attention]}`}
+            label={`Worker ${sessionName(w)}，${names.attention(w.attention)}`}
             onOpen={() => onOpenSession?.(w.id)}
           />
         </li>

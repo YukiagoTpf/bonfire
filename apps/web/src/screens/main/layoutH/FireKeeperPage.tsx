@@ -9,7 +9,7 @@ import { H_NAMES } from "./names";
  * The Fire Keeper's page (layout H; the SuperAgent of docs/redesign.md
  * section 8): its conversation, full width, without a header of its own,
  * since the shell's bar above already says whose page this is.
- * `newChat`: the bar's 「新对话」 was pressed; the demo cannot start one
+ * `newChat`: the bar's 「新建会话」 was pressed; the demo cannot start one
  * and says so above the input.
  */
 export function FireKeeperPage({ newChat, onDismissNewChat }: { newChat: boolean; onDismissNewChat: () => void }) {
@@ -26,7 +26,7 @@ export function FireKeeperPage({ newChat, onDismissNewChat }: { newChat: boolean
       composerAccessory={
         newChat ? (
           <Notice tone="info" onDismiss={onDismissNewChat}>
-            演示里还不能开新对话
+            演示里还不能新建会话
           </Notice>
         ) : undefined
       }

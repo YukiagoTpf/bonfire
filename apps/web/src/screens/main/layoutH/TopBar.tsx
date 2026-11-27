@@ -14,7 +14,7 @@ export const PAGE_LABELS = [H_NAMES.superAgent, "首页"] as const;
  * Layout H's shared bar over its two pages (discussion 20): the avatar
  * that opens the sidebar on the left (none on a desktop, where the
  * sidebar stays); in the middle 「Fire Keeper | 首页」, its thumb following
- * the finger; on the right one button that turns from 「新对话」 into
+ * the finger; on the right one button that turns from 「新建会话」 (11.8) into
  * 「派活」 as the pages move. One bar for both pages, so nothing overlaps
  * while they slide. ⌘J switches pages: named only in the hover label (8.11).
  */
@@ -62,7 +62,7 @@ export function TopBar({
           <ShellMorph
             value={page}
             items={[
-              <IconButton key="new" icon={AddIcon} label={`跟 ${H_NAMES.superAgent} 开新对话`} onClick={onNewChat} />,
+              <IconButton key="new" icon={AddIcon} label={`跟 ${H_NAMES.superAgent} 新建会话`} onClick={onNewChat} />,
               <IconButton key="dispatch" icon={AskKeeperIcon} label="派活给一个 Smith" onClick={onDispatch} />,
             ]}
           />

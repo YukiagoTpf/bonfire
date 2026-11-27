@@ -533,7 +533,7 @@ export function ShellSegment({
 
 /**
  * One place in a ShellPager's bar that shows a different control per page
- * (「新对话」 on one, 「派活」 on the other): they cross-fade as the pages
+ * (「新建会话」 on one, 「派活」 on the other): they cross-fade as the pages
  * move. Only the current page's control can be pressed or read.
  */
 export function ShellMorph({ items, value }: { items: readonly ReactNode[]; value: number }) {

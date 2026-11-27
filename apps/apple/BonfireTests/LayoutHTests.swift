@@ -101,6 +101,23 @@ struct LayoutHTests {
         #expect(!home.isEmpty)
     }
 
+    @Test func aTakenOverWorkerThatAsksHasARowToAnswerOn() {
+        var taken = session("w", .needsYou, role: .worker, attention: .waitingOnYou, parent: "l")
+        taken.takenOver = true
+        let home = HHome([
+            item(session("k", role: .keeper)),
+            item(session("l", .working, role: .leader, attention: .running, parent: "k")),
+            item(taken),
+            // Not taken over: asks through its Leader, no row and no dot of its own.
+            item(session("w2", .needsYou, role: .worker, attention: .waitingOnYou, parent: "l")),
+        ])
+        #expect(home.asking == 1)
+        #expect(home.solo.map(\.session.ref.sessionID) == ["w"])
+        // Every row that lights the 「Agents」 dot is on the page.
+        let rows = home.sections.keepers + home.sections.leaders.flatMap(\.leaders) + home.solo
+        #expect(rows.filter(asksUser).count == home.asking)
+    }
+
     @Test func leadersStayWhereTheyFirstCame() {
         let a = item(session("a", .working, role: .leader, attention: .running))
         let b = item(session("b", .needsYou, project: "zeta", role: .leader, attention: .waitingOnYou))

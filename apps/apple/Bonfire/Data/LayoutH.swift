@@ -5,15 +5,20 @@ import Foundation
 // that asks, answered in place. Only the words on screen change: code,
 // fields and the protocol keep keeper.
 
-/// Which shell the app shows: the tabs, or layout H. BONFIRE_LAYOUT=h in
-/// the environment (SIMCTL_CHILD_BONFIRE_LAYOUT=h), or `-BONFIRE_LAYOUT h`
-/// as launch arguments.
+/// Which shell the app shows: the tabs, or layout H. Layout H is only in
+/// debug builds, behind BONFIRE_LAYOUT=h in the environment
+/// (SIMCTL_CHILD_BONFIRE_LAYOUT=h) or `-BONFIRE_LAYOUT h` as launch
+/// arguments; a release build always shows the tabs (docs/layout.md 12).
 enum AppLayout: Equatable {
     case tabs, h
 
     static let current: AppLayout = {
+        #if DEBUG
         let v = ProcessInfo.processInfo.environment["BONFIRE_LAYOUT"] ?? UserDefaults.standard.string(forKey: "BONFIRE_LAYOUT")
         return v?.lowercased() == "h" ? .h : .tabs
+        #else
+        return .tabs
+        #endif
     }()
 }
 
@@ -183,7 +188,9 @@ struct LeaderStatus: Equatable {
 /// news, and a row to the rest. The Fire Keeper is on its own page.
 struct HHome: Equatable {
     var sections: HomeSections
-    /// On their own, asking or with news: rows of their own.
+    /// On their own, asking or with news: rows of their own. A Worker the
+    /// user took over is on its own too: when it asks, it lights the
+    /// 「Agents」 dot (`asking`), so it needs a row to answer on.
     var solo: [HubSession]
     /// All on their own, behind 「独行 · N 个会话 ›」.
     var soloCount: Int
@@ -191,11 +198,13 @@ struct HHome: Equatable {
     init(_ listed: [HubSession]) {
         let mine = listed.filter { !$0.session.isFireKeeper }
         sections = HomeSections(mine)
-        solo = sections.waiting.filter { $0.role != .worker } + sections.fresh
-        soloCount = sections.solo.count + sections.fresh.count + sections.waiting.filter { $0.role != .worker }.count
+        // `waiting` holds Workers only when taken over (HomeSections), so every one there that asks has a row.
+        solo = sections.waiting + sections.fresh
+        soloCount = sections.solo.count + sections.fresh.count + sections.waiting.count
     }
 
-    /// Rows with a red dot.
+    /// Rows with a red dot: every one of them is a row on the page (a
+    /// Smith, a Leader, or one on its own in `solo`).
     var asking: Int {
         sections.keepers.filter(asksUser).count + sections.leaders.reduce(0) { $0 + $1.leaders.filter(asksUser).count }
             + sections.waiting.filter(asksUser).count

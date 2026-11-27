@@ -438,8 +438,6 @@ struct SessionView: View {
         hasBrief(it) || it.waitsOnYou || it.role != .unspecified
     }
 
-    /// The brief's way down to the card it asks about, when that card is on
-    /// this page; nil: it is answered in the brief.
     /// The brief's 「回答」 for a card it cannot answer itself (one that
     /// cannot be undone, ui-guidelines 6.4): to the whole card. A Worker's,
     /// passed up: that Worker's page. Its own: the conversation, scrolled
@@ -454,6 +452,8 @@ struct SessionView: View {
         cardShown = card.id
     }
 
+    /// The brief's way down to the card it asks about, when that card is on
+    /// this page; nil: it is answered in the brief.
     private func toCard(_ cards: [Interaction]) -> (() -> Void)? {
         guard let it = item, let card = hub.fleet.userCard(it.session), cards.contains(where: { $0.id == card.id }) else { return nil }
         return { cardShown = card.id }

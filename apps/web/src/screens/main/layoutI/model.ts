@@ -56,13 +56,21 @@ export function pendingOf(hub: HubSnapshot, sessionId: string): PendingInteracti
 export interface WorkerAsk {
   worker: Session;
   interaction: PendingInteraction;
+  /** Since when it waits: the start of the turn that holds the card, fixed while the card is open (cards carry no time of their own). */
+  since: number;
 }
 
 export function workerAsks(hub: HubSnapshot, leader: Session): WorkerAsk[] {
   if (leader.role !== "leader") return [];
   return workersOf(hub, leader.id)
     .filter((w) => !w.ended)
-    .flatMap((worker) => pendingOf(hub, worker.id).map((interaction) => ({ worker, interaction })));
+    .flatMap((worker) =>
+      (hub.details[worker.id]?.turns ?? []).flatMap((turn) =>
+        turn.blocks.flatMap((block) =>
+          block.kind === "interaction" && block.interaction.state === "pending" ? [{ worker, interaction: block.interaction as PendingInteraction, since: turn.startedAt }] : [],
+        ),
+      ),
+    );
 }
 
 function lastTurnFailed(hub: HubSnapshot, s: Session): boolean {
@@ -93,10 +101,10 @@ export function askTarget(hub: HubSnapshot, s: Session): { session: Session; wor
   }
   const first = workerAsks(hub, s)[0];
   if (!first) return undefined;
-  const { worker, interaction } = first;
+  const { worker, interaction, since } = first;
   const text = interaction.kind === "permission" ? (worker.brief?.ask ?? "要你允许") : (worker.brief?.ask ?? worker.brief?.now ?? "要你回答");
   return {
-    session: { ...s, attention: "waiting", escalation: { text, card: { sessionId: worker.id, interactionId: interaction.id }, at: worker.updatedAt } },
+    session: { ...s, attention: "waiting", escalation: { text, card: { sessionId: worker.id, interactionId: interaction.id }, at: since } },
     worker,
   };
 }

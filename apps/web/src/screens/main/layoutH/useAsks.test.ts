@@ -28,6 +28,14 @@ describe("who asks, in layouts H and I", () => {
     expect(target?.session.escalation?.card?.sessionId).toBe(target?.worker?.id);
   });
 
+  it("keeps the time it asks from while the Worker goes on updating, so it is not read out or sorted again", () => {
+    const at = askTarget(hub, login)?.session.escalation?.at;
+    const worker = askTarget(hub, login)?.worker;
+    expect(at).toBeDefined();
+    const later = { ...hub, sessions: hub.sessions.map((s) => (s.id === worker?.id ? { ...s, updatedAt: s.updatedAt + 60_000 } : s)) };
+    expect(askTarget(later, login)?.session.escalation?.at).toBe(at);
+  });
+
   it("lists that Leader once, as the answer reads it, and never a Worker", () => {
     const rows = asking(hub);
     expect(rows.filter((s) => s.id === login.id)).toHaveLength(1);

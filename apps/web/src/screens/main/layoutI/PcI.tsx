@@ -8,8 +8,9 @@ import { EmptyState } from "@/ui/EmptyState";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { H_NAMES } from "../layoutH/names";
 import { RoutePage } from "../layoutH/Pages";
+import { ConnectionLine } from "../parts";
 import { IInspector } from "./Inspector";
-import { keyAction, MOD } from "./keys";
+import { keyAction } from "./keys";
 import { findPane, focusedTab, initialLayout, moveFocus, showTab, SMITH_TAB, splitWith, tabsOf, type RepoLayout } from "./layout";
 import { asks as asksUser, repoOfSession, reposByMachine, type Repo } from "./model";
 import { Palette } from "./Palette";
@@ -183,7 +184,6 @@ export function PcI({ initialSession }: { initialSession?: string }) {
         <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface px-4">
           <h1 className="text-sm font-medium text-text">{H_NAMES.superAgent}</h1>
           {line ? <span className="min-w-0 truncate text-xs text-secondary tabular-nums">· {line}</span> : null}
-          <span className="ml-auto shrink-0 text-xs text-tertiary">{`${MOD}J 回到上一个仓库`}</span>
         </header>
         <div className="min-h-0 flex-1">
           <FireKeeperPage newChat={false} onDismissNewChat={() => undefined} onOpen={openSession} />
@@ -201,7 +201,10 @@ export function PcI({ initialSession }: { initialSession?: string }) {
   return (
     <div className="flex h-dvh min-h-0 bg-bg">
       {sidebar ? <RepoSidebar view={view} onView={onView} /> : null}
-      <main className="min-w-0 flex-1">{main}</main>
+      <main className="flex min-w-0 flex-1 flex-col">
+        <ConnectionLine />
+        <div className="min-h-0 flex-1">{main}</div>
+      </main>
       {inspector && view.kind === "repo" && focusedSession ? <IInspector session={focusedSession} onOpen={openSession} onClose={() => setInspector(false)} /> : null}
       <Palette open={palette} onOpenChange={setPalette} repos={repos} onRepo={(key) => goRepo(key)} onSession={openSession} onFireKeeper={() => setView({ kind: "fire-keeper" })} />
     </div>

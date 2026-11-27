@@ -51,7 +51,7 @@ export function LeaderBoard({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; 
         <span className="tabular-nums">{live.length}</span>
       </h2>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {live.length ? <ul className="divide-y divide-border">{live.map(row)}</ul> : <p className="px-3 py-3 text-sm text-secondary">没有在跑的 Leader。在左边跟 Smith 说要做什么，它会开 Leader。</p>}
+        {live.length ? <ul className="divide-y divide-border">{live.map(row)}</ul> : <p className="px-3 py-3 text-sm text-secondary">{repo.smith ? "没有在跑的 Leader。在左边跟 Smith 说要做什么，它会开 Leader。" : "没有在跑的 Leader。"}</p>}
         {ended.length ? (
           <>
             <h3 className="border-y border-border px-3 py-1.5 text-xs text-secondary">做完的</h3>

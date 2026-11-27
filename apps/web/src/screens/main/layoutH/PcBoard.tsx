@@ -171,10 +171,15 @@ function SmithCard({ keeper, asks, onOpen }: { keeper: Session; asks: AskControl
           <p className="flex min-w-0 flex-wrap items-center gap-x-1.5">
             <span className="min-w-0 truncate text-base font-medium text-text">{name}</span>
             {data.where ? <span className="shrink-0 text-sm text-secondary">· {data.where}</span> : null}
-            {ask ? <AskDot /> : null}
           </p>
           {ask ? (
-            <p className="line-clamp-2 text-sm text-secondary">{askLine(ask.data)}</p>
+            // The red dot leads the question, as on the rows.
+            <p className="line-clamp-2 text-sm text-secondary">
+              <span className="mr-1.5">
+                <AskDot inline />
+              </span>
+              {askLine(ask.data)}
+            </p>
           ) : (
             <>
               <StateText state={{ tone: state.tone === "working" ? "working" : "idle", text: state.text }} />

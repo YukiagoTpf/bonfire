@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
@@ -18,6 +18,28 @@ import { wallTiles } from "./model";
 import { Review } from "./Review";
 import { Sidebar } from "./Sidebar";
 import { Wall } from "./Wall";
+
+/**
+ * Whether the wall would be too narrow beside a docked Fire Keeper: less
+ * than 26 rem left once the sidebar (15 rem) and the column (22.5 rem)
+ * are taken, as with 200% text.
+ */
+function useSqueezed(root: RefObject<HTMLDivElement | null>, sidebar: boolean): boolean {
+  const [squeezed, setSqueezed] = useState(false);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const measure = () => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setSqueezed(el.clientWidth - (sidebar ? 15 : 0) * rem - 22.5 * rem < 26 * rem);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [root, sidebar]);
+  return squeezed;
+}
 
 /** A tab is a view (discussion 22, section 6): the wall of everything, one repo's wall, or the review. */
 type TabKey = "all" | "review" | `repo:${string}`;
@@ -56,8 +78,16 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
   const [newChat, setNewChat] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const main = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const squeezed = useSqueezed(root, sidebar);
   const lastJump = useRef<string | undefined>(undefined);
 
+  // With large text the docked column would leave the wall a sliver: open, it takes the main area instead.
+  const shown = keeper === "open" && squeezed ? "full" : keeper;
+  /** Something on the wall was asked for: the Fire Keeper moves aside (back to its column, or folded when there is no room). */
+  const showWall = () => {
+    if (shown === "full") setKeeper(squeezed ? "closed" : "open");
+  };
   const activeRepo = repoOf(active);
   const big = enlarged[active];
 
@@ -65,7 +95,7 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
     const key: TabKey = `repo:${project}`;
     setTabs((was) => (was.includes(key) ? was : [...was.filter((k) => k !== "review"), key, ...(was.includes("review") ? (["review"] as const) : [])]));
     setActive(key);
-    if (keeper === "full") setKeeper("open");
+    showWall();
   };
 
   /** A session fills the wall: in its repo's tab when that one shows, else in 「全部」. The Fire Keeper opens on the right. */
@@ -79,7 +109,7 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
     const target: TabKey = activeRepo === s.project ? active : "all";
     setActive(target);
     setEnlarged((was) => ({ ...was, [target]: id }));
-    if (keeper === "full") setKeeper("open");
+    showWall();
   };
 
   const closeTab = (key: TabKey) => {
@@ -147,7 +177,7 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
     const s = list[(at + 1) % list.length];
     if (!s) return;
     lastJump.current = s.id;
-    if (keeper === "full") setKeeper("open");
+    showWall();
     if (wallTiles(hub, pinned).some((t) => t.id === s.id)) {
       setActive("all");
       setEnlarged((was) => ({ ...was, all: undefined }));
@@ -158,9 +188,9 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
       // Filling the wall: its pending card, else the input, takes the focus.
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          const big = main.current?.querySelector<HTMLElement>("[data-enlarged]");
-          const card = big?.querySelector<HTMLElement>("[data-pending-card] button");
-          (card ?? big?.querySelector<HTMLElement>("textarea"))?.focus();
+          const filled = main.current?.querySelector<HTMLElement>("[data-enlarged]");
+          const card = filled?.querySelector<HTMLElement>("[data-pending-card] button");
+          (card ?? filled?.querySelector<HTMLElement>("textarea"))?.focus();
           card?.scrollIntoView({ block: "nearest" });
         }),
       );
@@ -252,7 +282,7 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
   const closedTabs = hub.projects.filter((p) => !tabs.includes(`repo:${p.id}`));
 
   return (
-    <div className="flex h-dvh min-h-0 bg-bg">
+    <div ref={root} className="flex h-dvh min-h-0 bg-bg">
       {sidebar ? (
         <Sidebar
           searchRef={search}
@@ -266,7 +296,7 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
         />
       ) : null}
 
-      <div ref={main} hidden={keeper === "full"} className="flex min-w-0 flex-1 flex-col">
+      <div ref={main} hidden={shown === "full"} className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border bg-surface px-2">
           {sidebar ? null : <IconButton icon={SidebarIcon} size="sm" label="展开侧栏" hint={`${MOD_HINT}B`} onClick={() => setSidebar(true)} />}
           <div role="tablist" aria-label="视图" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
@@ -362,21 +392,21 @@ export function PcJ({ initialSession }: { initialSession?: string }) {
 
       <aside
         aria-label={H_NAMES.superAgent}
-        hidden={keeper === "closed"}
-        className={cn("flex min-h-0 flex-col border-l border-border bg-bg", keeper === "full" ? "min-w-0 flex-1" : "w-90 shrink-0")}
+        hidden={shown === "closed"}
+        className={cn("flex min-h-0 flex-col border-l border-border bg-bg", shown === "full" ? "min-w-0 flex-1" : "w-90 shrink-0")}
       >
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
           <BonfireMark size="sm" />
           <h2 className="min-w-0 flex-1 truncate text-row font-medium text-text">{H_NAMES.superAgent}</h2>
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${H_NAMES.superAgent} 的更多操作`} noTooltip />}>
             <MenuItem onSelect={() => setNewChat(true)}>新对话</MenuItem>
-            <MenuItem onSelect={() => setKeeper(keeper === "full" ? "open" : "full")}>{keeper === "full" ? "放回右边" : "铺满主区"}</MenuItem>
+            {squeezed ? null : <MenuItem onSelect={() => setKeeper(keeper === "full" ? "open" : "full")}>{keeper === "full" ? "放回右边" : "铺满主区"}</MenuItem>}
             <MenuItem detail={`${MOD_HINT}J`} onSelect={() => setKeeper("closed")}>
               收起
             </MenuItem>
           </Menu>
         </div>
-        <div className={cn("min-h-0 flex-1", keeper === "full" && "mx-auto w-full max-w-3xl")}>
+        <div className={cn("min-h-0 flex-1", shown === "full" && "mx-auto w-full max-w-3xl")}>
           <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} />
         </div>
       </aside>

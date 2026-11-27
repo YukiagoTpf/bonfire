@@ -77,18 +77,18 @@ export function Wall({
   const scroller = useRef<HTMLDivElement>(null);
   const box = useBox(scroller);
   // What has shown stays shown while this wall is open (7.10); it is tidied the next time the tab opens.
-  const kept = useRef(new Set<string>());
-  const tiles = wallTiles(hub, pinned, project, kept.current);
-  useEffect(() => {
-    for (const t of tiles) kept.current.add(t.id);
-  });
+  const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
+  const tiles = wallTiles(hub, pinned, project, kept);
+  const shownKey = tiles.map((t) => t.id).join("\n");
+  // Remembered during render (React's "storing information from previous renders"), not in an effect.
+  const fresh = tiles.filter((t) => !kept.has(t.id));
+  if (fresh.length) setKept(new Set([...kept, ...fresh.map((t) => t.id)]));
   const big = sessionById(hub, enlarged);
   const [dropping, setDropping] = useState(false);
   const pins = new Set(pinned);
 
   // Which tiles with a question are out of sight: the tab's dot lights only then (section 6).
   const asking = tiles.filter((t) => asks.askOf(t)).map((t) => t.id);
-  const tileKey = tiles.map((t) => t.id).join("\n");
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const root = scroller.current;
@@ -106,12 +106,12 @@ export function Wall({
         }),
       { root, threshold: [0, 0.5, 1] },
     );
-    for (const id of tileKey.split("\n")) {
+    for (const id of shownKey.split("\n")) {
       const el = id ? root.querySelector(`[data-tile="${CSS.escape(id)}"]`) : null;
       if (el) observer.observe(el);
     }
     return () => observer.disconnect();
-  }, [tileKey, big]);
+  }, [shownKey, big]);
   const hidden = big ? asking.filter((id) => id !== big.id).length : asking.filter((id) => !seen.has(id)).length;
   useEffect(() => onHiddenAsks(hidden), [hidden, onHiddenAsks]);
 

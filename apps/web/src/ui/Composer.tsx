@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-import { enterAction } from "./enterToSend";
+import { enterAction, escapeAction } from "./enterToSend";
 import { AttachIcon, SendIcon, StopIcon } from "./icons";
 import { IconButton } from "./IconButton";
 
@@ -96,24 +96,22 @@ export function Composer({
             compositionEndedAt.current = performance.now();
           }}
           onKeyDown={(event) => {
-            // Esc in the empty field while it works: interrupt (the stop button's shortcut).
-            if (event.key === "Escape" && showStop && !composing.current && !event.nativeEvent.isComposing) {
+            const key = {
+              key: event.key,
+              shiftKey: event.shiftKey,
+              altKey: event.altKey,
+              isComposing: event.nativeEvent.isComposing,
+              keyCode: event.keyCode,
+              composing: composing.current,
+              msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
+            };
+            // Esc in the empty field while it works: interrupt (the stop button's shortcut), not the input method's Esc.
+            if (escapeAction(key, { line: false, canStop: showStop, canFold: false }) === "interrupt") {
               event.preventDefault();
               onInterrupt?.();
               return;
             }
-            const action = enterAction(
-              {
-                key: event.key,
-                shiftKey: event.shiftKey,
-                altKey: event.altKey,
-                isComposing: event.nativeEvent.isComposing,
-                keyCode: event.keyCode,
-                composing: composing.current,
-                msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-              },
-              twoWays,
-            );
+            const action = enterAction(key, twoWays);
             // Otherwise the Enter is a new line, or the input method's.
             if (action) {
               event.preventDefault();

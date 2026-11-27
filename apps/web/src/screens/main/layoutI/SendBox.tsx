@@ -3,7 +3,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 import { useTransport } from "@/model/hub";
 import type { Delivery, SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
-import { enterAction } from "@/ui/enterToSend";
+import { enterAction, escapeAction } from "@/ui/enterToSend";
 import { CloseIcon, SendIcon, StopIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
@@ -28,13 +28,14 @@ export interface SendBoxHandle {
  * Layout I's input to a Leader (docs/layout.md 12.5): ↩ queues the
  * words for the turn's end, ⌘↩ steers them into the running turn (when
  * the agent can), Esc while it runs interrupts and keeps the words in the
- * field. `steer`: the header's 「插话」 is on, so ↩ steers too. The keys
+ * field; not the Esc that closes the input method's candidates (3.6). `steer`: the header's 「插话」 is on, so ↩ steers too. The keys
  * are in the placeholder and the send button's hover label, not always
  * on screen (8.11). Never while the input method composes (3.6). The
  * field stays enabled while sending (8.6); a failure keeps the words and
  * says why (5.10). One send button, filled (1.6).
  *
- * `line`: one row, for a row's 插话; Esc with nothing to interrupt folds it.
+ * `line`: one row, for a row's 插话; Esc only folds it (interrupting there
+ * is the button alone, so closing the box never stops the turn).
  */
 export const SendBox = forwardRef<SendBoxHandle, {
   session: Session;
@@ -139,32 +140,24 @@ export const SendBox = forwardRef<SendBoxHandle, {
           }}
           onKeyDown={(event) => {
             const native = event.nativeEvent;
-            const typing = composing.current || native.isComposing;
-            if (event.key === "Escape" && !typing) {
-              if (canStop) {
-                event.preventDefault();
-                void interrupt();
-                return;
-              }
-              if (onCancel) {
-                event.preventDefault();
-                onCancel();
-              }
+            const key = {
+              key: event.key,
+              shiftKey: event.shiftKey,
+              // ⌘↩ (Ctrl+Enter elsewhere) and ⌥↩ both steer.
+              altKey: event.altKey || event.metaKey || event.ctrlKey,
+              isComposing: native.isComposing,
+              keyCode: event.keyCode,
+              composing: composing.current,
+              msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
+            };
+            if (event.key === "Escape") {
+              const esc = escapeAction(key, { line, canStop, canFold: onCancel !== undefined });
+              if (esc) event.preventDefault();
+              if (esc === "interrupt") void interrupt();
+              else if (esc === "fold") onCancel?.();
               return;
             }
-            const action = enterAction(
-              {
-                key: event.key,
-                shiftKey: event.shiftKey,
-                // ⌘↩ (Ctrl+Enter elsewhere) and ⌥↩ both steer.
-                altKey: event.altKey || event.metaKey || event.ctrlKey,
-                isComposing: native.isComposing,
-                keyCode: event.keyCode,
-                composing: composing.current,
-                msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-              },
-              true,
-            );
+            const action = enterAction(key, true);
             if (!action) return;
             event.preventDefault();
             send(action === "send-other" || steer);

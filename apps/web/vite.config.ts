@@ -8,14 +8,18 @@ import { defineConfig } from "vitest/config";
 // Agent output must never run in the page (docs/redesign.md section 13 #9):
 // Markdown has no raw HTML, and the built page allows only its own scripts.
 // Agent HTML goes into a sandboxed iframe from a blob: URL. Dev mode skips
-// this because Vite's hot reload needs inline scripts.
+// this because Vite's hot reload needs inline scripts. Kept the same as the
+// header the hub serves the page with (internal/hub/web.go), less
+// frame-ancestors, which a <meta> cannot set: a page under both gets what
+// both allow. 'self' covers the WebSocket to the page's own host.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  "connect-src 'self' ws: wss:",
+  "media-src 'self' blob:",
+  "connect-src 'self'",
   "frame-src blob:",
   "object-src 'none'",
   "base-uri 'none'",

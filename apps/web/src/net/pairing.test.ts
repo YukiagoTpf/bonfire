@@ -25,6 +25,8 @@ describe("pairing", () => {
 
   it("says why a pairing failed", async () => {
     await expect(pair("c", reply(401, { error: "bad code" }))).rejects.toThrow("配对码不对");
+    await expect(pair("c", reply(403, { error: "this code is not for a browser; make a device code" }))).rejects.toThrow("firelink kindle device");
+    await expect(pair("c", reply(403, { error: "cross-origin request" }))).rejects.toThrow("从 Firelink 自己的地址打开");
     await expect(pair("c", reply(429, { error: "too many attempts" }))).rejects.toThrow("10 分钟后再试");
     await expect(pair("c", (async () => Promise.reject(new TypeError("offline"))) as unknown as typeof fetch)).rejects.toThrow("连不上 Firelink");
   });

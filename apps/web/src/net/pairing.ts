@@ -74,6 +74,12 @@ export async function pair(code: string, fetcher: typeof fetch = fetch): Promise
   }
   if (res.status === 401) throw new PairError("配对码不对、过期了或者用过了，在服务器上再生成一个");
   if (res.status === 429) throw new PairError("试错太多次了，10 分钟后再试");
+  if (res.status === 403) {
+    // A machine's code (the hub pairs a browser only with `firelink kindle device`'s), or a page not from the hub itself.
+    const said = await res.text().catch(() => "");
+    if (said.includes("not for a browser")) throw new PairError("这是电脑的配对码，要用 firelink kindle device 生成的码");
+    throw new PairError("Firelink 不收这个页面的请求，从 Firelink 自己的地址打开");
+  }
   if (res.status === 400) throw new PairError("这不是配对码，照服务器上打出来的原样贴进来");
   if (!res.ok) throw new PairError("Firelink 出错了，过一会儿再试");
   let body: unknown;

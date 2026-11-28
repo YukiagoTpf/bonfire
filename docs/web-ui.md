@@ -128,8 +128,11 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 - 网页由 Firelink 自己发，和 `/v1` 同源。token 在 hub 设的 HttpOnly cookie 里，JS 拿不到（hub 那边的做法见 `protocol.md`）。
 - 配对页：贴 `firelink kindle device <名字>` 打出来的码或链接，`POST /v1/pair`（`platform` 是 `web`）。localStorage 只存 `{hub_id, hub_name, device_id, role}`，老 hub 回了 token 也不存。
-- 401、429、连不上各一句话（ui-guidelines 5.4）。被 hub 拒绝（4401、4410）回配对页，说为什么；4400、4409 停在一页说明上，不再连。
-- 「管理」页最后一行「移除这个 Firelink」：确认后 `POST /v1/web/logout`，成了回配对页；没成在下面一行说（ui-guidelines 1.5、6.1、5.10）。只有真的 App 有（`AccountContext`），gallery 里没有。
+- 401、429、连不上各一句话（ui-guidelines 5.4）；403 分两种：电脑的码（要 `firelink kindle device` 的码），或者页面不是 Firelink 自己发的。被 hub 拒绝（4401、4410）回配对页，说为什么；4400、4409 停在一页说明上，不再连。
+- 「管理」页最后一行「移除这个 Firelink」：确认后 `POST /v1/web/logout`，成了回配对页；没成在下面一行说（ui-guidelines 1.5、6.1、5.10）。hub 撤销时用 4410 关掉这个浏览器的所有连接：发起移除的标签页不提示，别的标签页回配对页、说「被移除了」。只有真的 App 有（`AccountContext`），gallery 里没有。
+- `platform` 是 `web` 时，同一台设备可以开几个标签页，hub 不挤掉旧的。
+- 页面的 CSP：构建时写进 `<meta>`（`vite.config.ts`），和 hub 发页面时的响应头一样（少 `frame-ancestors`，`<meta>` 设不了）；两份都生效，取交集。WebSocket 连本页的 host，`connect-src 'self'` 就够。
+- 端到端（cookie、配对、两个标签页、移除）要 HTTPS：`__Host-` cookie 在 http 上存不下。用 hub 的 `[web] dir` 指向 `dist/`，`tls.mode = "self"`，浏览器忽略证书错误；开发服务器的 token 方式（8.4）不受影响。
 
 ### 8.2 连接
 

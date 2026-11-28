@@ -87,6 +87,8 @@ function Connected({ pairing, onSignedOut, onTurnedAway }: { pairing: Pairing; o
   const [transport, setTransport] = useState<HubTransport | null>(null);
   const turnedAwayRef = useRef(onTurnedAway);
   const signedOutRef = useRef(onSignedOut);
+  /** Signing out: the hub closes this browser's sockets with 4410 as it revokes it, which is not news here. */
+  const leaving = useRef(false);
   useEffect(() => {
     turnedAwayRef.current = onTurnedAway;
     signedOutRef.current = onSignedOut;
@@ -99,7 +101,7 @@ function Connected({ pairing, onSignedOut, onTurnedAway }: { pairing: Pairing; o
       deviceId: pairing.device_id,
       hubName: pairing.hub_name || "Firelink",
       appVersion: BONFIRE_APP_VERSION,
-      onRejected: (code) => queueMicrotask(() => turnedAwayRef.current(code)),
+      onRejected: (code) => queueMicrotask(() => (leaving.current ? undefined : turnedAwayRef.current(code))),
     });
     t.start();
     setTransport(t);
@@ -110,7 +112,13 @@ function Connected({ pairing, onSignedOut, onTurnedAway }: { pairing: Pairing; o
     () =>
       transport && {
         signOut: async () => {
-          await logout();
+          leaving.current = true;
+          try {
+            await logout();
+          } catch (e) {
+            leaving.current = false;
+            throw e;
+          }
           transport.stop();
           signedOutRef.current();
         },

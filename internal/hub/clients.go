@@ -431,16 +431,17 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 
 // replaceOlder closes the app's other connections: it keeps one, so those
 // are dead ones the hub has not noticed yet, still counted as in front
-// (docs/protocol.md §3.2). Command lines may run side by side.
+// (docs/protocol.md §3.2). Command lines may run side by side, and so may
+// a browser's tabs, which share its cookie.
 func (c *clientConn) replaceOlder() {
-	if strings.HasPrefix(c.platform, "cli") {
+	if sideBySide(c.platform) {
 		return
 	}
 	h := c.hub
 	var old []*clientConn
 	h.mu.Lock()
 	for o := range h.clients {
-		if o != c && o.dev.ID == c.dev.ID && o.platform != "" && !strings.HasPrefix(o.platform, "cli") {
+		if o != c && o.dev.ID == c.dev.ID && o.platform != "" && !sideBySide(o.platform) {
 			old = append(old, o)
 		}
 	}
@@ -448,6 +449,12 @@ func (c *clientConn) replaceOlder() {
 	for _, o := range old {
 		go o.close(websocket.StatusGoingAway, "replaced by a newer connection")
 	}
+}
+
+// sideBySide reports whether a platform's connections from one device may
+// stay open together.
+func sideBySide(platform string) bool {
+	return strings.HasPrefix(platform, "cli") || platform == webPlatform
 }
 
 func okReply(err error) (*pb.Envelope, error) {

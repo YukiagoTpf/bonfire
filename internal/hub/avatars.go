@@ -173,7 +173,7 @@ func (h *Hub) deletePersona(family string) (bool, error) {
 // personaPut takes a family's image from an owner device: the raw body,
 // PNG, JPEG or WebP, whatever Content-Type says.
 func (s *server) personaPut(w http.ResponseWriter, r *http.Request) {
-	dev := s.authenticate(w, r)
+	dev := s.authenticateClient(w, r)
 	if dev == nil {
 		return
 	}
@@ -218,7 +218,7 @@ func (s *server) personaPut(w http.ResponseWriter, r *http.Request) {
 
 // personaDelete drops a family's image, for owner devices.
 func (s *server) personaDelete(w http.ResponseWriter, r *http.Request) {
-	dev := s.authenticate(w, r)
+	dev := s.authenticateClient(w, r)
 	if dev == nil {
 		return
 	}
@@ -243,7 +243,7 @@ func (s *server) personaDelete(w http.ResponseWriter, r *http.Request) {
 // personaGet serves a family's image to any client device. Its ETag is
 // the image id, which the fleet names too.
 func (s *server) personaGet(w http.ResponseWriter, r *http.Request) {
-	dev := s.authenticate(w, r)
+	dev := s.authenticateClient(w, r)
 	if dev == nil {
 		return
 	}

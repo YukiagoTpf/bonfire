@@ -29,7 +29,7 @@ type Response struct {
 	HubName  string `json:"hub_name"`
 	DeviceID string `json:"device_id"`
 	Role     string `json:"role"`
-	Token    string `json:"token"`
+	Token    string `json:"token,omitempty"` // not for browsers: they get a cookie
 }
 
 // RoleName is the JSON name of a device role.

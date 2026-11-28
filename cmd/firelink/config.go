@@ -42,6 +42,15 @@ type Config struct {
 	// Remote hubs whose machines this hub shows its clients: hub chaining
 	// (docs/architecture.md §11.2).
 	Links []LinkConfig `toml:"links"`
+	Web   WebConfig    `toml:"web"`
+}
+
+// WebConfig is the web client the hub serves to browsers
+// (docs/deploy.md §1.6).
+type WebConfig struct {
+	// Dir is apps/web's build (its dist/); relative to the config file.
+	// Empty serves nothing at the hub's root.
+	Dir string `toml:"dir"`
 }
 
 // LinkConfig is a remote hub to chain ([[links]]). Its token comes from
@@ -192,6 +201,9 @@ func loadConfig(path string) (*Config, error) {
 	}
 	if !filepath.IsAbs(cfg.DataDir) {
 		cfg.DataDir = filepath.Join(filepath.Dir(path), cfg.DataDir)
+	}
+	if cfg.Web.Dir != "" && !filepath.IsAbs(cfg.Web.Dir) {
+		cfg.Web.Dir = filepath.Join(filepath.Dir(path), cfg.Web.Dir)
 	}
 	if cfg.TLS.Mode == "" {
 		cfg.TLS.Mode = "acme"

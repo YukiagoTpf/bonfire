@@ -102,6 +102,9 @@ type Hub struct {
 	// puts the client's address in (proxy.go).
 	proxied     bool
 	proxyHeader string
+	// The built web client served at the root; nil serves nothing there
+	// (web.go).
+	web *Web
 
 	// Files between phones and machines; nil turns them off.
 	blobs *Blobs

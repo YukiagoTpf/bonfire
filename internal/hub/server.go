@@ -60,6 +60,10 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/install/{code}", s.installScript)
 	mux.HandleFunc("GET /v1/install/{code}/bonfire/{platform}", s.installPackage)
 	mux.HandleFunc("GET /v1/install/{code}/holder/{platform}", s.installHolderPackage)
+	mux.HandleFunc("POST /v1/web/logout", s.webLogout)
+	if h.web != nil {
+		mux.HandleFunc("GET /", s.webFile)
+	}
 	return mux
 }
 
@@ -93,7 +97,18 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	dev, token, err := s.hub.store.RedeemPairCode(strings.TrimSpace(req.Code), req.Platform)
+	web := req.Platform == webPlatform
+	if web && !s.webRequestOK(r, true) {
+		s.fails.fail(ip)
+		jsonError(w, http.StatusForbidden, "cross-origin request")
+		return
+	}
+	dev, token, err := s.hub.store.RedeemPairCodeAs(strings.TrimSpace(req.Code), req.Platform, pairAllows(req.Platform))
+	if errors.Is(err, ErrWrongRole) {
+		s.fails.fail(ip)
+		jsonError(w, http.StatusForbidden, "this code is not for a browser; make a device code")
+		return
+	}
 	if errors.Is(err, ErrBadCode) {
 		s.fails.fail(ip)
 		s.hub.log.Info("pairing refused", "ip", ip)
@@ -106,10 +121,15 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", pairing.RoleName(dev.Role), "platform", req.Platform)
+	resp := pairing.Response{HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: pairing.RoleName(dev.Role), Token: token}
+	if web {
+		// The page never sees the token: scripts cannot read the cookie.
+		setWebCookie(w, token, webCookieAge)
+		resp.Token = ""
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(pairing.Response{
-		HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: pairing.RoleName(dev.Role), Token: token,
-	})
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(resp)
 }
 
 func jsonError(w http.ResponseWriter, status int, msg string) {
@@ -149,8 +169,21 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	}
 	var dev *Device
 	var err error
+	var opts *websocket.AcceptOptions
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire "); ok && token != "" {
 		dev, err = s.hub.store.DeviceByToken(strings.TrimSpace(token))
+	} else if token, ok := webToken(r); ok && kind == connClient {
+		// A browser: the upgrade must come from this hub's page. That
+		// check is stricter than websocket.Accept's (it compares the
+		// scheme too) and also takes the configured url, so it replaces
+		// it.
+		if !s.webRequestOK(r, true) {
+			s.fails.fail(ip)
+			http.Error(w, "cross-origin request", http.StatusForbidden)
+			return
+		}
+		dev, err = s.webDevice(token)
+		opts = &websocket.AcceptOptions{InsecureSkipVerify: true}
 	}
 	var reject websocket.StatusCode
 	switch {
@@ -163,7 +196,7 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	case dev == nil || !kind.accepts(dev.Role):
 		reject = protocol.CloseAuth
 	}
-	ws, err := websocket.Accept(w, r, nil)
+	ws, err := websocket.Accept(w, r, opts)
 	if err != nil {
 		return
 	}

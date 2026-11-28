@@ -632,13 +632,17 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 		// One server's status (grok 1.0.77): merged into the list, which
 		// SessionMetaEvent replaces whole.
 		var p struct {
-			Name   string `json:"name"`
-			Status string `json:"status"`
-			Reason string `json:"reason"`
-			Error  string `json:"error"`
+			SessionID string `json:"sessionId"`
+			Name      string `json:"name"`
+			Status    string `json:"status"`
+			Reason    string `json:"reason"`
+			Error     string `json:"error"`
 		}
 		if json.Unmarshal(params, &p) != nil || p.Name == "" {
 			return false
+		}
+		if p.SessionID != "" && p.SessionID != r.nativeSessionID() {
+			return true // another session's server: not this list
 		}
 		st := runtime.McpServerStatus{Name: p.Name, Status: p.Status, Error: p.Error}
 		if st.Status == "" {

@@ -454,7 +454,13 @@ func TestGrokScheduledTaskRecorded(t *testing.T) {
 			bt, ok := ev.(runtime.BackgroundTaskEvent)
 			return ok && bt.Task.Kind == runtime.BgSchedule && bt.Task.State == "running"
 		})
-		collectForWindow(r.Events(), 200*time.Millisecond)
+		// The recording goes on with the ticks the process ran after the load; wait for
+		// the last one to end instead of a fixed window, which a slow machine outruns.
+		runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
+			te, ok := ev.(runtime.TurnEndedEvent)
+			return ok && strings.Contains(te.NativeAnchor, "subagent-completed-01a20f6d-f9ce")
+		})
+		collectForWindow(r.Events(), 100*time.Millisecond)
 		tasks, _ := r.BackgroundTasks(ctx)
 		var schedules int
 		for _, task := range tasks {

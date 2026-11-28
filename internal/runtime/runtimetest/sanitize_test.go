@@ -110,9 +110,15 @@ func TestScanBytesCapsDecodedForms(t *testing.T) {
 		pct = strings.ReplaceAll(pct, "%", "%25")
 	}
 	line := strings.Repeat(jsonEsc+"x"+pct+"y", 4)
+	// Fast because the forms are capped, not because the machine is: check the cap.
+	if variants, complete := normalizedScanVariants(line); complete || len(variants) > maxScanVariants {
+		t.Errorf("normalizedScanVariants: %d forms, complete=%v; want at most %d and incomplete", len(variants), complete, maxScanVariants)
+	}
 	start := time.Now()
 	findings := ScanBytes("adversarial.jsonl", []byte(line+"\n"))
-	if d := time.Since(start); d > 2*time.Second {
+	// Only a backstop against scanning form by form (minutes); about 1 s under -race
+	// on a laptop, a few on a loaded CI runner.
+	if d := time.Since(start); d > 60*time.Second {
 		t.Errorf("scan took %v", d)
 	}
 	var undecidable bool

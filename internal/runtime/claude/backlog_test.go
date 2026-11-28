@@ -105,8 +105,8 @@ func backlogged(t *testing.T, ctx context.Context) runtime.Runner {
 func runBehindBacklog(t *testing.T, ctx context.Context, r runtime.Runner, op func(context.Context) error) {
 	t.Helper()
 	// Generous: Interrupt returns once the CLI's reply, behind the whole flood, is read
-	// (about 5 s under -race); a deadlock runs into this bound.
-	octx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	// (about 5 s under -race on a laptop, 15 s on a CI runner); a deadlock runs into this bound.
+	octx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	type res struct {
 		err error
@@ -132,10 +132,21 @@ func runBehindBacklog(t *testing.T, ctx context.Context, r runtime.Runner, op fu
 	if out.err != nil {
 		t.Errorf("call behind a backlog of output: %v after %v", out.err, out.d)
 	}
-	// The whole flood (5000 lines) is delivered: the read loop did not stall.
-	for deadline := time.Now().Add(20 * time.Second); raws.Load() < 5000; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("event stream stalled at %d of 5000 raw events", raws.Load())
+	// The whole flood (5000 lines) is delivered: the read loop did not stall. A stall is
+	// no new event for stallAfter; a slow machine (about 100 events/s on a CI runner
+	// under -race, ten times slower than a laptop) still makes progress.
+	const stallAfter = 15 * time.Second
+	last, lastAt := raws.Load(), time.Now()
+	for n := last; n < 5000; n = raws.Load() {
+		if n != last {
+			last, lastAt = n, time.Now()
+		} else if time.Since(lastAt) > stallAfter {
+			t.Fatalf("event stream stalled at %d of 5000 raw events (none for %v)", n, stallAfter)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("event stream at %d of 5000 raw events when the test ran out of time", n)
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }
@@ -143,7 +154,7 @@ func runBehindBacklog(t *testing.T, ctx context.Context, r runtime.Runner, op fu
 // Interrupt holds emitMu across a holder Write that waits for write_accepted; the
 // answer lies behind more output than the client's usual frame bound.
 func TestR4InterruptDeadlockBehindFullFrameQueue(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	r := backlogged(t, ctx)
 	runBehindBacklog(t, ctx, r, func(ctx context.Context) error {
@@ -154,7 +165,7 @@ func TestR4InterruptDeadlockBehindFullFrameQueue(t *testing.T) {
 
 // Same for a steer: Send holds emitMu across its Write.
 func TestR4SteerDeadlockBehindFullFrameQueue(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	r := backlogged(t, ctx)
 	runBehindBacklog(t, ctx, r, func(ctx context.Context) error {

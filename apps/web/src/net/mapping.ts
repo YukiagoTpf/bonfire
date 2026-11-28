@@ -739,13 +739,19 @@ export function parseQueuedId(id: string): { index: number; text: string } {
 /** A card made this long after its turn's end still belongs to it (the daemon's and the hub's clocks, the end written after). */
 const CARD_SLACK = 2_000;
 
-/** The turn a card came up in, by its time: the last that started before it and had not ended long before. */
-function turnAt(turns: TurnView[], at: number): string | undefined {
+/**
+ * The turn a card came up in, by its time: the last that started before
+ * it. `within`: and had not ended long before (a waiting card that came
+ * after the turns here goes in the latest instead). An answered card takes
+ * the nearest earlier turn anyway: a turn's end is its last item, and a
+ * dialog can come up after it, between turns.
+ */
+function turnAt(turns: TurnView[], at: number, within: boolean): string | undefined {
   if (at <= 0) return undefined;
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];
     if (!t || t.startedAt > at) continue;
-    if (t.state === "running" || t.endedAt === undefined || at <= t.endedAt + CARD_SLACK) return t.id;
+    if (!within || t.state === "running" || t.endedAt === undefined || at <= t.endedAt + CARD_SLACK) return t.id;
     return undefined;
   }
   return undefined;
@@ -791,7 +797,7 @@ function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<st
   for (const { ix, view } of cards) {
     let at = placed.get(view.id);
     if (!at || !byId.has(at)) {
-      at = turnAt(turns, ms(ix.createdAtMs)) ?? (view.state === "pending" ? last : undefined);
+      at = view.state === "pending" ? (turnAt(turns, ms(ix.createdAtMs), true) ?? last) : turnAt(turns, ms(ix.createdAtMs), false);
       if (!at) continue;
       placed.set(view.id, at);
     }

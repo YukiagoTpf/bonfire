@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 
 import { useTransport } from "@/model/hub";
 import type { Delivery, SessionView as Session } from "@/model/types";
-import { failureText } from "@/model/transport";
+import { failureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
 import { cn } from "@/ui/cn";
 import { enterAction, escapeAction } from "@/ui/enterToSend";
@@ -93,7 +93,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
         onSent?.(how);
       },
       (e: unknown) => {
-        setValue(text);
+        if (putBack(e)) setValue(text);
         setError(failureText("没发出去", e));
       },
     );

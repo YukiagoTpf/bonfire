@@ -81,13 +81,14 @@ export class FakeTransport implements Transport {
   async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void> {
     await this.pause(150);
     if (messageId && this.sentIds.has(messageId)) return;
-    if (messageId) this.sentIds.add(messageId);
     const session = this.session(sessionId);
     if (!session) throw new Error("会话不在了");
+    const way = delivery ?? session.busyDefault;
+    // Like the daemon: steering needs the agent to steer (contract v4).
+    if (session.attention === "working" && way === "steer" && !session.caps.steer) throw new Error("这个 agent 不能中途插话，消息没发出去");
+    // Only now does it count as typed: a refused one may be sent again under its id.
+    if (messageId) this.sentIds.add(messageId);
     if (session.attention === "working") {
-      const way = delivery ?? session.busyDefault;
-      // Like the daemon: steering needs the agent to steer (contract v4).
-      if (way === "steer" && !session.caps.steer) throw new Error("这个 agent 不能中途插话，消息没发出去");
       if (way === "steer") {
         this.update(sessionId, (_s, d) => {
           this.running(d)?.blocks.push({ kind: "interjection", id: this.id("int"), text });

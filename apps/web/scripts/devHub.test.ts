@@ -24,4 +24,13 @@ describe("devProxyAllows", () => {
     expect(devProxyAllows({ ...own, origin: undefined, method: "POST" })).toBe(false);
     expect(devProxyAllows({ ...own, origin: undefined, upgrade: true })).toBe(false);
   });
+
+  // Round 2, 6: a no-Origin GET from another site's <img> or <script> says so in Sec-Fetch-Site.
+  it("turns away a read another site set off", () => {
+    expect(devProxyAllows({ ...own, origin: undefined, fetchSite: "cross-site" })).toBe(false);
+    expect(devProxyAllows({ ...own, origin: undefined, fetchSite: "same-site" })).toBe(false);
+    expect(devProxyAllows({ ...own, origin: undefined, fetchSite: "same-origin" })).toBe(true);
+    expect(devProxyAllows({ ...own, origin: undefined, fetchSite: "none" })).toBe(true);
+    expect(devProxyAllows({ ...own, origin: "http://localhost:5173", fetchSite: "cross-site" })).toBe(false);
+  });
 });

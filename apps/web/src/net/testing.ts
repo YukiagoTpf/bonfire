@@ -1,7 +1,7 @@
 // A WebSocket and a hub's side of it, for the tests of link.ts and
 // HubTransport.ts. Not used by the app.
 
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, toBinary, type MessageInitShape } from "@bufbuild/protobuf";
 
 import { OkSchema, WelcomeSchema } from "@/protocol/bonfire/v1/client_pb";
 import { EnvelopeSchema, type Envelope } from "@/protocol/bonfire/v1/envelope_pb";
@@ -60,8 +60,8 @@ export class FakeSocket implements SocketLike {
   }
 
   /** An error reply: no body, an Error (docs/protocol.md §2.2). */
-  replyError(id: bigint, code: string, message = code): void {
-    const env = create(EnvelopeSchema, { v: 1, replyTo: id, error: create(ErrorSchema, { code, message }) });
+  replyError(id: bigint, code: string, message = code, fields: Omit<MessageInitShape<typeof ErrorSchema>, "code" | "message"> = {}): void {
+    const env = create(EnvelopeSchema, { v: 1, replyTo: id, error: create(ErrorSchema, { ...fields, code, message } as MessageInitShape<typeof ErrorSchema>) });
     this.emit("message", { data: toBuffer(toBinary(EnvelopeSchema, env)) });
   }
 

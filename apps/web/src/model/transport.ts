@@ -65,3 +65,12 @@ export function failureText(what: string, e: unknown, after = ""): string {
   if (e instanceof MaybeDoneError) return e.message;
   return `${what}：${e instanceof Error ? e.message : String(e)}${after}`;
 }
+
+/**
+ * After a failed send: put the words back in the box only when they surely
+ * did not go. Ones that may have reached the agent (MaybeDoneError) are
+ * not offered for sending again (ui-guidelines 5.7).
+ */
+export function putBack(e: unknown): boolean {
+  return !(e instanceof MaybeDoneError);
+}

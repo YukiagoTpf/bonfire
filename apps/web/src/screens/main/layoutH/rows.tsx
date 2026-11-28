@@ -7,7 +7,7 @@ import { keeperState, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { failureText } from "@/model/transport";
+import { failureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
@@ -177,7 +177,7 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
               onSent(text);
             },
             (e: unknown) => {
-              setDraft(text);
+              if (putBack(e)) setDraft(text);
               setError(failureText("没发出去", e));
             },
           );

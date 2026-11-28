@@ -94,7 +94,7 @@ function reasonOf(e: unknown, maybe: string = MAYBE.done): string {
   if (!(e instanceof HubError)) return e instanceof Error ? e.message : String(e);
   const refusal = e.detail?.detail.case === "refusal" ? e.detail.detail.value : undefined;
   if (refusal) {
-    if (refusal.delivery === PDelivery.UNKNOWN) return "不确定有没有发出去，看看电脑上的终端";
+    if (refusal.delivery === PDelivery.UNKNOWN) return MAYBE.sent;
     return REFUSAL[refusal.refusal] ?? "没发出去";
   }
   if (e.code === "already_resolved") {
@@ -137,7 +137,9 @@ async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
     return await p;
   } catch (e) {
     const said = reasonOf(e, maybe);
-    if (e instanceof HubError && e.inFlight && !(e.detail?.detail.case === "refusal")) throw new MaybeDoneError(said, { cause: e });
+    // Typed halfway (a refusal with delivery unknown) is a maybe too: the words may be in the agent's box.
+    const typedHalfway = e instanceof HubError && e.detail?.detail.case === "refusal" && e.detail.detail.value.delivery === PDelivery.UNKNOWN;
+    if (typedHalfway || (e instanceof HubError && e.inFlight && e.detail?.detail.case !== "refusal")) throw new MaybeDoneError(said, { cause: e });
     throw new Error(said, { cause: e });
   }
 }
@@ -271,7 +273,7 @@ export class HubTransport implements Transport {
       MAYBE.sent,
     );
     if (reply.body.case === "sendResult" && reply.body.value.delivery === PDelivery.UNKNOWN) {
-      throw new Error("不确定有没有发出去，看看电脑上的终端");
+      throw new MaybeDoneError(MAYBE.sent);
     }
   }
 

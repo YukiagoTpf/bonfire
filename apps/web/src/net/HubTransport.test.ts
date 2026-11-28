@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DeletedSchema, FleetUpdateSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
-import { Delivery, ItemSchema, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema, TurnState } from "@/protocol/bonfire/v1/types_pb";
+import { Delivery, ItemSchema, Refusal, SendRefusalSchema, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema, TurnState } from "@/protocol/bonfire/v1/types_pb";
 
 import { MaybeDoneError } from "@/model/transport";
 
@@ -211,5 +211,22 @@ describe("HubTransport", () => {
     t.watch(KEY);
     await flush();
     expect(lastBody(last(), "subscribe")).toMatchObject({ topic: `session/${KEY}`, since: 3n, history: "h1" });
+  });
+
+  // Round 2, 1: typed halfway is not 「没发出去」: the box must not invite a resend.
+  it("a send that may have been typed (delivery unknown) is a MaybeDoneError, refused or answered", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const refused = t.send(KEY, "one", undefined, "d1");
+    await flush();
+    last().replyError(last().requests("sendMessage")[0]!.id, "refused", "typing failed", {
+      inFlight: true,
+      detail: { case: "refusal", value: create(SendRefusalSchema, { delivery: Delivery.UNKNOWN, refusal: Refusal.UNSPECIFIED }) },
+    });
+    await expect(refused.catch((e: unknown) => e instanceof MaybeDoneError && e.message)).resolves.toMatch(/可能已经发出去/u);
+    const answered = t.send(KEY, "two", undefined, "d2");
+    await flush();
+    last().reply(last().requests("sendMessage")[1]!.id, { case: "sendResult", value: create(SendResultSchema, { delivery: Delivery.UNKNOWN }) });
+    await expect(answered.catch((e: unknown) => e instanceof MaybeDoneError && e.message)).resolves.toMatch(/可能已经发出去/u);
   });
 });

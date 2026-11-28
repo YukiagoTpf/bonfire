@@ -5,7 +5,7 @@ import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
 import { useDraftId } from "@/model/messageId";
-import { failureText, type SessionOption } from "@/model/transport";
+import { failureText, putBack, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
@@ -518,8 +518,10 @@ function SessionComposer({
         transport.send(session.id, words, working ? (other ? otherWay : way) : undefined, draftId.for(words)).then(
           () => draftId.sent(),
           (e: unknown) => {
-            setDraft(text);
-            setTarget(handTo);
+            if (putBack(e)) {
+              setDraft(text);
+              setTarget(handTo);
+            }
             onNotice({ tone: "error", text: failureText("没发出去", e) });
           },
         );

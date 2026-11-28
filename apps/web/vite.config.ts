@@ -65,7 +65,8 @@ function devHub(): UserConfig["server"] {
         headers: { origin, ...(token ? { authorization: `Bonfire ${token}` } : {}) },
         // Only the dev server's own page (scripts/devHub.ts): 403 for a request, 404 for a WebSocket (Vite's only answer there).
         bypass: (req, res) => {
-          const ok = devProxyAllows({ host: req.headers.host, origin: req.headers.origin, method: req.method, upgrade: !res });
+          const site = req.headers["sec-fetch-site"];
+          const ok = devProxyAllows({ host: req.headers.host, origin: req.headers.origin, method: req.method, upgrade: !res, fetchSite: Array.isArray(site) ? site[0] : site });
           if (ok) return undefined;
           if (!res) return false;
           res.statusCode = 403;

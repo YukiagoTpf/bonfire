@@ -415,4 +415,15 @@ describe("end-to-end fixes", () => {
     expect(tools?.kind === "tools" && tools.calls[0]).toMatchObject({ summary: "a.txt", diff: "+x", running: true });
     expect(tools?.kind === "tools" && tools.calls[0]?.added).toBeUndefined();
   });
+
+  // Round 2, 4: a card raised after its turn's last item (a dialog between turns) stays with the turn before it.
+  it("an answered card after a turn's end goes in the nearest earlier turn", () => {
+    const s = summary("claude:a");
+    const t1 = turn({ turnId: "t1", seqFrom: 1n, seqTo: 5n, startedAtMs: 1_000n, endedAtMs: 9_000n });
+    const t2 = turn({ turnId: "t2", seqFrom: 6n, seqTo: 9n, startedAtMs: 60_000n, endedAtMs: 70_000n });
+    const fleet = fleetOf({ sessions: [s], interactions: [card("late", 30_000n), card("early", 500n)] });
+    const turns = toSnapshot({ fleet, sessions: new Map([[sessionKey(s.ref), loaded([t1, t2])]]), open: new Set([sessionKey(s.ref)]), placed: new Map(), hubName: "", connected: true, now: 0 })
+      .details["m1/native/claude:a"]!.turns;
+    expect(turns.map(blocksOf)).toEqual([["ix-late"], []]);
+  });
 });

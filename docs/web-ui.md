@@ -138,7 +138,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 - `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（拿结构化的 `AgentCaps` 和整个排队，`protocol.md` 第 2.4 节）。
 - 重连、关闭码、请求等连接、不重发写出去的请求：照 `protocol.md` 第 3.2、3.3 节，`link.ts` 有单测。退避在握手成功 10 秒后才重置（从拨号算的话，握手卡住的连接也会重置）。断线不到 5 秒 `hub.connected` 不变，界面不提示。
-- 写出去了、没等到回复的请求可能已经生效：错误是 `MaybeDoneError`，界面照它的原话说（「可能已经发出去了，先看看对话里有没有」），前面不加「没…成」，后面不加「再点一次」（`failureText`，ui-guidelines 5.4、5.7）。
+- 写出去了、没等到回复的请求可能已经生效：错误是 `MaybeDoneError`，界面照它的原话说（「可能已经发出去了，先看看对话里有没有」），前面不加「没…成」，后面不加「再点一次」（`failureText`，ui-guidelines 5.4、5.7）。发消息打到一半出错（`delivery` 是 `unknown`，拒绝里的、应答里的都算）也是它；这时字不放回输入框（`putBack`），免得像没发出去一样再发一遍。
 - 发消息带 `client_msg_id`：输入框、派活框各自一个 `DraftId`（`model/messageId.ts`），同一段字失败后再发用同一个 id，hub 和 daemon 只打一次；字改了、发成了才换新的。转交卡用自己的 id。跟 Keeper 说（`AskKeeper`）没有这个字段，等 60 秒（同 iOS）。
 - 浏览器发不了 WebSocket ping，也看不到 hub 的 ping（浏览器自己回 pong）。所以：
   - 收到任何帧都算活着；安静 20 秒发一个 `GetAttentionRules`（hub 从内存回，任何角色都能发），60 秒什么都没收到就当断了，马上重拨；
@@ -151,7 +151,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | --- | --- |
 | 会话（`SessionView`） | `fleet` 的会话摘要。id 是 `<机器>/<环境>/<会话>`。能力从这个环境的 `AgentInfo.caps`，老 daemon 没有时按 `actions` 推 |
 | 轮次（`TurnView`） | 订阅了的会话：`SessionSnapshot`、`TurnUpdate`、`SessionItems`、`LiveTail`。有条目时按条目画（工具和结果配对、插话放在它进来的位置），没有时按 `Turn.steps` 画。快照里缺条目的轮次另外取，从新到旧，最多 6 页。不再有人看的会话不画轮次（留着只为续传），免得停在「在跑」 |
-| 卡片 | `fleet` 的交互。协议里卡片不带轮次，按它的时间放进它出现时的那一轮（那一轮开始以后、结束 2 秒以内），之后不挪；还在等的找不到那一轮就放最后一轮，答过的找不到（比这里的轮次还早）就不显示，不堆到最后一轮。没订阅的会话没有轮次时，只把还在等的放进一个只装卡片的轮次，首页的卡才找得到。会话自己的卡在等你、又没有求助（求助是队伍的）时，用这张卡当它的求助（同 iOS `Home.userCard`），行上点开就是这张卡。Leader 管着的 Worker 卡片（`handled_by`）只在打开那个 Worker 时出现 |
+| 卡片 | `fleet` 的交互。协议里卡片不带轮次，按它的时间放进它出现时的那一轮（那一轮开始以后、结束 2 秒以内），之后不挪；还在等的找不到那一轮就放最后一轮；答过的放进它之前最近的一轮（一轮的结束是它最后一条条目的时间，对话框可能在那之后、两轮之间才出来），比这里所有轮次都早的不显示，不堆到最后一轮。没订阅的会话没有轮次时，只把还在等的放进一个只装卡片的轮次，首页的卡才找得到。会话自己的卡在等你、又没有求助（求助是队伍的）时，用这张卡当它的求助（同 iOS `Home.userCard`），行上点开就是这张卡。Leader 管着的 Worker 卡片（`handled_by`）只在打开那个 Worker 时出现 |
 | 权限卡的范围 | 无界面运行时的卡带 agent 自己的选项：只给有 `allow_*` 选项的范围（可能没有「只这一次」），回答总带那个选项的 id，没有就在本地拒绝；拒绝依次用 `deny_once`、`cancel`、`deny_always`。没有选项的卡同 iOS：只这一次，再加 agent 说明了的 `grants`，没有 `grants` 时 `scopes` 里有才给「这个会话里」；不凭 `scopes` 给「以后都允许」。首页行上的「允许」是只这一次：没有这一项、或者改不回来的，改成「打开会话」。会话页上改不回来的先确认（ui-guidelines 6.1、6.4） |
 | 模型名 | 只在显示时换：去掉 `/` 前面的服务商（网关、Pi 的），Claude 的 id 照 iOS 写成「Opus 5.5 · 1M」（`modelName`）；请求里照旧用 agent 的 id |
 | 改动的行数 | 改文件的工具调用要有结果、没出错才算（等着权限的 Write 还没改） |
@@ -173,5 +173,5 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `BONFIRE_DEV_DEVICE_ID` | 这个 token 的设备 id；设了就跳过配对页 |
 
 - 转发时把 `Origin` 换成 hub 自己的：hub 只收同源的 WebSocket。
-- 带着 token 的代理等于一台 owner 设备，所以只放开发服务器自己的页面过去（`scripts/devHub.ts`）：Host 要是本机的名字（防 DNS 重绑定），Origin 要是同一个 host。没有 Origin 的只放读（GET、HEAD），不放写和 WebSocket。别的页面的请求回 403，WebSocket 回 404（Vite 在那里只能回 404）。
+- 带着 token 的代理等于一台 owner 设备，所以只放开发服务器自己的页面过去（`scripts/devHub.ts`）：Host 要是本机的名字（防 DNS 重绑定），Origin 要是同一个 host。没有 Origin 的只放读（GET、HEAD），不放写和 WebSocket；`Sec-Fetch-Site` 是 `cross-site`、`same-site` 的（别的网站的 `<img>`、`<script>` 引起的）一律不放。别的页面的请求回 403，WebSocket 回 404（Vite 在那里只能回 404）。
 - 这些只在开发服务器里，两种构建里都没有（`check-bundle.ts` 查）。

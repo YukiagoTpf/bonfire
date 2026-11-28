@@ -255,9 +255,32 @@ function fileKind(mime: string): "image" | "file" {
   return mime.startsWith("image/") ? "image" : "file";
 }
 
+/** What a card asks, in a line: its question (as iOS's cardText), else its title. */
+function cardAsk(ix: Interaction): string {
+  const c = ix.content;
+  const words =
+    c.case === "question" ? c.value.questions[0]?.question : c.case === "dialog" ? c.value.question || c.value.header : c.case === "permission" ? c.value.summary : c.case === "plan" ? "计划要你批" : "";
+  return (words || ix.title || "").trim();
+}
+
+/**
+ * A session that waits on the user through its own card (no escalation:
+ * those are the team's) asks with that card, as iOS's Home.userCard does,
+ * so its row and home card can show and answer it.
+ */
+function ownCard(s: SessionSummary, fleet: Fleet): EscalationView | undefined {
+  const key = sessionKey(s.ref);
+  const waiting = [...fleet.interactions.values()]
+    .filter((ix) => ix.state === InteractionState.PENDING && !ix.handledBy?.sessionId && sessionKey(ix.session) === key && interactionView(ix))
+    .sort((a, b) => Number(a.createdAtMs - b.createdAtMs));
+  const ix = waiting[0];
+  if (!ix) return undefined;
+  return { text: cardAsk(ix), card: { sessionId: key, interactionId: ix.id }, at: ms(ix.createdAtMs) || ms(s.updatedAtMs) };
+}
+
 function escalationOf(s: SessionSummary, fleet: Fleet): EscalationView | undefined {
   const e = s.escalation;
-  if (!e || (!e.text.trim() && !e.interactionId)) return undefined;
+  if (!e || (!e.text.trim() && !e.interactionId)) return attentionOf(s) === "waiting" ? ownCard(s, fleet) : undefined;
   const key = sessionKey(s.ref);
   const from = e.from ? sessionKey(e.from) : "";
   // Passed up from a Leader is named; a Worker never is.
@@ -550,8 +573,9 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
       kind: toolKind(item.toolKind),
       summary: item.toolSummary || item.filePath || item.toolName,
       ...(item.diff ? { diff: item.diff } : {}),
-      ...(item.linesAdded ? { added: item.linesAdded } : {}),
-      ...(item.linesRemoved ? { removed: item.linesRemoved } : {}),
+      // Lines changed only once the edit went through (a Write waiting for permission changed nothing yet).
+      ...(result && !result.isError && item.linesAdded ? { added: item.linesAdded } : {}),
+      ...(result && !result.isError && item.linesRemoved ? { removed: item.linesRemoved } : {}),
       ...(result?.text || live ? { output: result?.text || live } : {}),
       ...(result?.isError ? { failed: true } : {}),
       ...(!result && running ? { running: true } : {}),
@@ -712,11 +736,30 @@ export function parseQueuedId(id: string): { index: number; text: string } {
   return { index: Number(id.slice(0, at)), text: id.slice(at + 1) };
 }
 
+/** A card made this long after its turn's end still belongs to it (the daemon's and the hub's clocks, the end written after). */
+const CARD_SLACK = 2_000;
+
+/** The turn a card came up in, by its time: the last that started before it and had not ended long before. */
+function turnAt(turns: TurnView[], at: number): string | undefined {
+  if (at <= 0) return undefined;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (!t || t.startedAt > at) continue;
+    if (t.state === "running" || t.endedAt === undefined || at <= t.endedAt + CARD_SLACK) return t.id;
+    return undefined;
+  }
+  return undefined;
+}
+
 /**
- * The cards of a session, in the turn they first showed in (so an answered
- * one stays where it was), else the latest turn. `placed` remembers where,
- * across snapshots. A card its Leader handles (handled_by) shows only on
- * its own open page: the home page leaves it to the Leader (docs/protocol.md §5.7).
+ * The cards of a session, each in the turn it came up in (by its time; the
+ * protocol gives a card no turn). One still waiting with no such turn goes
+ * in the latest: it is what the agent waits on now. One answered with no
+ * such turn (older than the turns here) is left out, not piled into the
+ * latest. `placed` keeps where each went, so an answered card stays where
+ * it was. iOS shows only the waiting ones. A card its Leader handles
+ * (handled_by) shows only on its own open page: the home page leaves it to
+ * the Leader (docs/protocol.md §5.7).
  */
 function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<string, string>, open: boolean): TurnView[] {
   const cards: Array<{ ix: Interaction; view: InteractionView }> = [];
@@ -729,24 +772,27 @@ function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<st
   if (cards.length === 0) return turns;
   cards.sort((a, b) => Number(a.ix.createdAtMs - b.ix.createdAtMs));
   if (turns.length === 0) {
-    const first = cards[0]?.ix;
+    // Nobody follows the session: its waiting cards, for the home page.
+    const waiting = cards.filter(({ view }) => view.state === "pending");
+    if (waiting.length === 0) return turns;
     return [
       {
         id: `cards-${key}`,
         cause: "continue",
         prompt: "",
-        startedAt: ms(first?.createdAtMs),
+        startedAt: ms(waiting[0]?.ix.createdAtMs),
         state: "done",
-        blocks: cards.map(({ view }) => ({ kind: "interaction", id: `ix-${view.id}`, interaction: view })),
+        blocks: waiting.map(({ view }) => ({ kind: "interaction", id: `ix-${view.id}`, interaction: view })),
       },
     ];
   }
   const byId = new Map(turns.map((t) => [t.id, { ...t, blocks: [...t.blocks] }]));
   const last = turns.at(-1)?.id ?? "";
-  for (const { view } of cards) {
+  for (const { ix, view } of cards) {
     let at = placed.get(view.id);
     if (!at || !byId.has(at)) {
-      at = last;
+      at = turnAt(turns, ms(ix.createdAtMs)) ?? (view.state === "pending" ? last : undefined);
+      if (!at) continue;
       placed.set(view.id, at);
     }
     byId.get(at)?.blocks.push({ kind: "interaction", id: `ix-${view.id}`, interaction: view });

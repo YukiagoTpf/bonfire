@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from "react";
 
 import { useHub, useTransport, useWatch } from "@/model/hub";
+import { modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
 import { workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
@@ -56,13 +57,25 @@ function useFollow() {
   return { scroller, onScroll };
 }
 
+/** One part of a pane's header line: 「· 」 and its words, which shorten with an ellipsis; the dot never stays alone. */
+function HeaderPart({ className, children }: { className: string; children: ReactNode }) {
+  return (
+    <span className={cn("flex items-center gap-1.5", className)}>
+      <span aria-hidden className="shrink-0">
+        ·
+      </span>
+      <span className="min-w-0 truncate">{children}</span>
+    </span>
+  );
+}
+
 function StateWords({ session }: { session: Session }) {
   const hub = useHub();
   const state = sessionState(hub, session, true);
   const status = leaderStatus(session, hub.now);
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
-      <StateMark state={state} />
+      <StateMark state={state} slot={false} />
       <span className="shrink-0">{STATE_WORDS[state]}</span>
       {session.ended ? null : (
         <span className="shrink-0 tabular-nums">
@@ -126,12 +139,14 @@ export function SessionPane({
           <h2 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-secondary">
             <span className="min-w-0 truncate text-sm font-medium text-text">{name}</span>
             {/* A narrow pane keeps the name and the state; the role, agent and model give way first. */}
-            <span className="shrink-0 @max-xl/talk:hidden">· {isLeader ? "Leader" : "独行"}</span>
-            <span className="shrink-0 @max-2xl/talk:hidden">· {agentName(session.agent)}</span>
-            {/* A new session, or a plugin's agent, may not have said its model yet (ui-guidelines 11.1). */}
-            {session.model ? <span className="max-w-32 shrink truncate @max-2xl/talk:hidden">· {session.model}</span> : null}
-            <span className="shrink-0">·</span>
-            <StateWords session={session} />
+            {/* Each part carries its own 「·」, so a part that gives way or is empty leaves none behind (ui-guidelines 11.1). */}
+            <HeaderPart className="shrink-0 @max-xl/talk:hidden">{isLeader ? "Leader" : "独行"}</HeaderPart>
+            <HeaderPart className="shrink-0 @max-2xl/talk:hidden">{agentName(session.agent)}</HeaderPart>
+            {/* A new session, or a plugin's agent, may not have said its model yet. */}
+            {session.model ? <HeaderPart className="max-w-40 min-w-0 shrink @max-2xl/talk:hidden">{modelName(session.model)}</HeaderPart> : null}
+            <HeaderPart className="shrink-0">
+              <StateWords session={session} />
+            </HeaderPart>
           </h2>
           {session.ended ? null : (
             <>

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { meterLevel, percent, tokens } from "@/model/format";
+import { meterLevel, modelName, percent, tokens } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
@@ -417,9 +417,9 @@ function SessionComposer({
       <Pill
         label="模型"
         disabled={working}
-        menu={caps.liveModelSwitch ? <MenuChoices label="模型" value={session.model} options={session.models.map((m) => ({ value: m, label: m }))} onChange={change("model")} /> : undefined}
+        menu={caps.liveModelSwitch ? <MenuChoices label="模型" value={session.model} options={session.models.map((m) => ({ value: m, label: modelName(m) }))} onChange={change("model")} /> : undefined}
       >
-        {session.model}
+        {modelName(session.model)}
       </Pill>
       {session.effort && session.efforts.length > 0 ? (
         <Pill
@@ -474,7 +474,7 @@ function SessionComposer({
     </>
   );
 
-  const summary: Array<{ key: string; text: string; tone?: "default" | "warning" | "danger" }> = [{ key: "model", text: session.model }];
+  const summary: Array<{ key: string; text: string; tone?: "default" | "warning" | "danger" }> = session.model ? [{ key: "model", text: modelName(session.model) }] : [];
   if (session.effort && session.efforts.length > 0) summary.push({ key: "effort", text: session.effort });
   if (caps.permissionModes.length > 0 && session.permissionMode) {
     summary.push({ key: "mode", text: permissionModeName(session.permissionMode), tone: DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default" });

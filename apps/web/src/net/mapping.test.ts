@@ -46,6 +46,8 @@ import {
 
 import { applyFleet, EMPTY_FLEET, sessionKey, type Fleet } from "./fleet";
 import { capsOf, interactionView, parseQueuedId, sessionView, toSnapshot, turnView } from "./mapping";
+import { answerData, waitingCard } from "@/model/cards";
+
 import { resolutionOf } from "./resolution";
 import { addItems, applySnapshot, EMPTY_SESSION, type SessionData } from "./sessionData";
 
@@ -199,7 +201,8 @@ describe("turns", () => {
     const tools = v.blocks[0];
     expect(tools?.kind === "tools" && tools.calls).toEqual([
       { id: "u1", kind: "run", summary: "npm test", output: "1 failed", failed: true, startedAt: 2000, endedAt: 3000 },
-      { id: "u2", kind: "edit", summary: "src/login.ts", diff: "+a", added: 1, startedAt: 4000 },
+      // No result: it never went through, so no lines are counted.
+      { id: "u2", kind: "edit", summary: "src/login.ts", diff: "+a", startedAt: 4000 },
     ]);
   });
 
@@ -375,5 +378,41 @@ describe("review fixes: plans and permissions", () => {
       scopes: ["once", "always"],
       alwaysNote: "以 npm 开头的命令",
     });
+  });
+});
+
+const card = (id: string, createdAtMs: bigint, state = InteractionState.RESOLVED) =>
+  permission({ id, createdAtMs, state, ...(state === InteractionState.RESOLVED ? { resolution: { decision: { case: "permission", value: { allow: true, scope: PermissionScope.ONCE } } } as Interaction["resolution"] } : {}) });
+const blocksOf = (t: { blocks: Array<{ kind: string; id: string }> }) => t.blocks.filter((b) => b.kind === "interaction").map((b) => b.id);
+
+describe("end-to-end fixes", () => {
+  // E1: on a fresh page every answered card was piled into the newest turn.
+  it("puts each card in the turn it came up in; an answered one with no such turn is left out", () => {
+    const s = summary("claude:a");
+    const t1 = turn({ turnId: "t1", seqFrom: 1n, seqTo: 5n, startedAtMs: 1_000n, endedAtMs: 9_000n });
+    const t2 = turn({ turnId: "t2", seqFrom: 6n, seqTo: 9n, startedAtMs: 10_000n, endedAtMs: 0n, state: TurnState.RUNNING });
+    const fleet = fleetOf({ sessions: [s], interactions: [card("old", 500n), card("a", 5_000n), card("now", 12_000n, InteractionState.PENDING)] });
+    const turns = toSnapshot({ fleet, sessions: new Map([[sessionKey(s.ref), loaded([t1, t2])]]), open: new Set([sessionKey(s.ref)]), placed: new Map(), hubName: "", connected: true, now: 0 })
+      .details["m1/native/claude:a"]!.turns;
+    expect(turns.map(blocksOf)).toEqual([["ix-a"], ["ix-now"]]);
+  });
+
+  // E2: a solo session asking through a card had nothing to show on its row.
+  it("a session waiting on its own card names it, so its row can show and answer it", () => {
+    const s = summary("claude:a", { attention: Attention.WAITING_ON_YOU, state: SessionState.NEEDS_YOU });
+    const snap = toSnapshot({ fleet: fleetOf({ sessions: [s], interactions: [card("ix1", 3_000n, InteractionState.PENDING)] }), sessions: new Map(), open: new Set(), placed: new Map(), hubName: "", connected: true, now: 0 });
+    const v = snap.sessions[0]!;
+    expect(v.escalation).toMatchObject({ card: { sessionId: "m1/native/claude:a", interactionId: "ix1" }, at: 3_000 });
+    expect(answerData(snap, v)).toEqual({ kind: "allow" });
+    expect(waitingCard(snap, v, "home").code).toBe("rm -rf build");
+  });
+
+  // Minor: an edit waiting for permission has not changed anything yet.
+  it("counts an edit's lines only once it went through", () => {
+    const t = turn({ prompt: "write it", state: TurnState.RUNNING, endedAtMs: 0n, seqTo: 2n });
+    const items = [item(1, { kind: ItemKind.TEXT, role: Role.USER, text: "write it" }), item(2, { kind: ItemKind.TOOL_USE, toolUseId: "w1", toolKind: ToolKind.EDIT, filePath: "a.txt", linesAdded: 1, diff: "+x" })];
+    const tools = turnView(t, loaded([t], items), 0).blocks.find((b) => b.kind === "tools");
+    expect(tools?.kind === "tools" && tools.calls[0]).toMatchObject({ summary: "a.txt", diff: "+x", running: true });
+    expect(tools?.kind === "tools" && tools.calls[0]?.added).toBeUndefined();
   });
 });

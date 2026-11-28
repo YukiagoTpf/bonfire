@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -343,7 +344,7 @@ func TestWebCookieFailuresCount(t *testing.T) {
 	s := newAppTestServer(t)
 	cookie, _ := pairedCookie(t, s.hub, s.url, pb.DeviceRole_DEVICE_ROLE_OWNER)
 	for i := 0; i < failsPerIP/2; i++ {
-		webReq(t, "GET", s.url+"/v1/personas/claude", "nonsense", "", nil, nil)
+		webReq(t, "GET", s.url+"/v1/personas/claude", fmt.Sprintf("guess%d", i), "", nil, nil)
 		webReq(t, "GET", s.url+"/v1/personas/claude", cookie, "https://evil.example.com", nil, nil)
 	}
 	if resp, _ := webReq(t, "GET", s.url+"/v1/personas/claude", cookie, "", nil, nil); resp.StatusCode != http.StatusTooManyRequests {
@@ -384,6 +385,9 @@ func TestWebLogout(t *testing.T) {
 	resp := logout(cookie, srv.URL)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("logout: %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Clear-Site-Data"); got != `"cache", "storage"` {
+		t.Fatalf("Clear-Site-Data %q", got)
 	}
 	if c := resp.Cookies(); len(c) != 1 || c[0].Name != webCookie || c[0].Value != "" || c[0].MaxAge != -1 ||
 		!strings.Contains(resp.Header.Get("Set-Cookie"), "Max-Age=0") {
@@ -475,7 +479,8 @@ func TestWebFiles(t *testing.T) {
 			t.Fatalf("%s headers: %v", path, h)
 		}
 	}
-	if !strings.Contains(webCSP, "frame-ancestors 'none'") || !strings.Contains(webCSP, "connect-src 'self';") {
+	if !strings.Contains(webCSP, "frame-ancestors 'none'") || !strings.Contains(webCSP, "connect-src 'self';") ||
+		!strings.Contains(webCSP, "worker-src 'none'") || !strings.Contains(webCSP, "manifest-src 'self'") {
 		t.Fatalf("csp %q", webCSP)
 	}
 	resp, body := get("GET", "/assets/index-abc.js")
@@ -490,7 +495,9 @@ func TestWebFiles(t *testing.T) {
 		t.Fatalf("favicon: %d %v", resp.StatusCode, resp.Header)
 	}
 	// Not there, dotfiles, outside: 404, not the page.
-	refused := []string{"/missing.js", "/assets/missing.css", "/.env", "/.hidden/x.js", "/.hidden/route", "/assets/.map", "/%2e%2e/outside.txt", "/a%5c..%5c..%5coutside.txt"}
+	// ENV~1 is how Windows' short names may spell .env.
+	refused := []string{"/missing.js", "/assets/missing.css", "/.env", "/.hidden/x.js", "/.hidden/route", "/assets/.map", "/%2e%2e/outside.txt",
+		"/a%5c..%5c..%5coutside.txt", "/ENV~1", "/HIDDEN~1/x.js", "/assets/~map"}
 	if links {
 		refused = append(refused, "/out.txt", "/up/outside.txt")
 	}
@@ -543,5 +550,134 @@ func TestParseOrigin(t *testing.T) {
 		if _, ok := parseOrigin(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}
+	}
+}
+
+// A cookie gone stale (revoked, or the hub's database restored) is
+// cleared, and the page's many images do not lock the address out.
+func TestWebStaleCookie(t *testing.T) {
+	s := newAppTestServer(t)
+	th := s.hub
+	cleared := func(resp *http.Response) bool {
+		for _, c := range resp.Cookies() {
+			if c.Name == webCookie && c.MaxAge < 0 {
+				return true
+			}
+		}
+		return false
+	}
+	revoked, out := pairedCookie(t, th, s.url, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	th.store.RevokeDevice(out.DeviceID)
+	for i := 0; i < 2*failsPerIP; i++ {
+		path := "/v1/personas/claude"
+		if i%2 == 1 {
+			path = "/v1/blobs/" + strings.Repeat("a", 32)
+		}
+		resp, _ := webReq(t, "GET", s.url+path, revoked, "", nil, nil)
+		if resp.StatusCode != http.StatusUnauthorized || !cleared(resp) {
+			t.Fatalf("revoked cookie %d: %d %q", i, resp.StatusCode, resp.Header.Get("Set-Cookie"))
+		}
+	}
+	// Unknown: counted once, however many images ask.
+	for i := 0; i < 2*failsPerIP; i++ {
+		resp, _ := webReq(t, "GET", s.url+"/v1/personas/claude", "restored-away", "", nil, nil)
+		if resp.StatusCode != http.StatusUnauthorized || !cleared(resp) {
+			t.Fatalf("unknown cookie %d: %d", i, resp.StatusCode)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for i := 0; i < failsPerIP; i++ {
+		for _, c := range []struct {
+			cookie string
+			code   websocket.StatusCode
+		}{{revoked, protocol.CloseRevoked}, {"restored-away", protocol.CloseAuth}} {
+			ws, resp, err := dialWeb(ctx, s.url, "/v1/client", c.cookie, s.url)
+			if err != nil || !cleared(resp) || closeCode(ws) != c.code {
+				t.Fatalf("stale cookie on the socket: %v %v", resp, err)
+			}
+		}
+	}
+	if resp, _ := s.do(t, "GET", "/v1/personas/claude", s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER], nil, nil); resp.StatusCode == http.StatusTooManyRequests {
+		t.Fatal("stale cookies locked the address out")
+	}
+	// Guesses still count, one each.
+	for i := 0; i < failsPerIP; i++ {
+		webReq(t, "GET", s.url+"/v1/personas/claude", fmt.Sprintf("guess%d", i), "", nil, nil)
+	}
+	if resp, _ := s.do(t, "GET", "/v1/personas/claude", s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER], nil, nil); resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("after %d guesses: %d", failsPerIP, resp.StatusCode)
+	}
+}
+
+// Whether connections stay side by side is the device's, not what its
+// hello says.
+func TestWebSideBySideIsTheDevices(t *testing.T) {
+	th := newTestHub(t)
+	srv := httptest.NewServer(th.Handler())
+	defer srv.Close()
+	code, _ := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "phone", time.Minute)
+	phone, _ := pairHTTP(t, srv.URL, code)
+	hello := func() <-chan error {
+		ws := dialWS(t, srv.URL, "/v1/client", phone.Token)
+		conn := protocol.NewConn(protocol.NewWebSocket(ws), &fakeDaemon{}, nil)
+		done := make(chan error, 1)
+		go func() { done <- conn.Run(context.Background()) }()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{ProtocolVersion: protocol.Version, Platform: "web"}}}); err != nil {
+			t.Fatal(err)
+		}
+		return done
+	}
+	first := hello()
+	hello()
+	select {
+	case err := <-first:
+		if c := websocket.CloseStatus(err); c != websocket.StatusGoingAway {
+			t.Fatalf("first: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an app saying it is a browser kept two connections")
+	}
+}
+
+// Pairing again in the same browser retires the device its cookie had.
+func TestWebPairAgain(t *testing.T) {
+	th := newTestHub(t)
+	srv := httptest.NewServer(th.Handler())
+	defer srv.Close()
+	old, oldOut := pairedCookie(t, th, srv.URL, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	_, done := webHello(t, srv.URL, old, srv.URL)
+	code, _ := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_LIMITED, "browser", time.Minute)
+	body, _ := json.Marshal(pairing.Request{Code: code, Platform: "web"})
+	resp, b := webReq(t, "POST", srv.URL+"/v1/pair", old, srv.URL, bytes.NewReader(body), http.Header{"Content-Type": {"application/json"}})
+	var out pairing.Response
+	json.Unmarshal(b, &out)
+	if resp.StatusCode != http.StatusOK || out.DeviceID == oldOut.DeviceID || len(resp.Cookies()) != 1 {
+		t.Fatalf("pair again: %d %s", resp.StatusCode, b)
+	}
+	if _, err := th.store.DeviceByToken(old); err != ErrRevoked {
+		t.Fatalf("old device: %v", err)
+	}
+	if d, err := th.store.DeviceByToken(resp.Cookies()[0].Value); err != nil || d == nil || d.ID != out.DeviceID {
+		t.Fatalf("new device: %v %v", d, err)
+	}
+	select {
+	case err := <-done:
+		if c := websocket.CloseStatus(err); c != protocol.CloseRevoked {
+			t.Fatalf("old connection: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old device's connection stays")
+	}
+	// A failed pairing leaves the cookie's device alone.
+	cur := resp.Cookies()[0].Value
+	body, _ = json.Marshal(pairing.Request{Code: "wrong", Platform: "web"})
+	if resp, _ := webReq(t, "POST", srv.URL+"/v1/pair", cur, srv.URL, bytes.NewReader(body), nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad code: %d", resp.StatusCode)
+	}
+	if d, err := th.store.DeviceByToken(cur); err != nil || d == nil {
+		t.Fatalf("device after a failed pairing: %v", err)
 	}
 }

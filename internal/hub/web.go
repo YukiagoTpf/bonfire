@@ -31,14 +31,17 @@ const (
 	webCookieAge = 400 * 24 * 60 * 60
 )
 
-// webCSP is the policy of the pages the hub serves. It matches what the
-// build puts in index.html (apps/web/vite.config.ts), narrowed to this
-// hub's own origin for connections, and not framable. Inline styles are
-// the bundle's (style-src 'unsafe-inline'); agent HTML is shown in a
-// sandboxed frame from a blob: URL.
+// webCSP is the policy of the pages the hub serves. The build puts its
+// own policy in index.html (apps/web/vite.config.ts), and browsers enforce
+// both: only what each allows passes. This one allows what the bundle
+// needs (inline styles, agent HTML in a sandboxed frame from a blob: URL),
+// connects only to this hub, cannot be framed, and runs no workers. It
+// also allows blob: media, which the meta policy as of this writing does
+// not (its media-src falls back to default-src 'self').
 const webCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; " +
-	"frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"frame-src blob:; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'none'; " +
+	"form-action 'none'; frame-ancestors 'none'"
 
 func setWebCookie(w http.ResponseWriter, token string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
@@ -160,8 +163,16 @@ func (s *server) authenticateClient(w http.ResponseWriter, r *http.Request) *Dev
 	}
 	dev, err := s.webDevice(token)
 	switch {
-	case errors.Is(err, ErrRevoked), err == nil && dev == nil:
-		s.fails.fail(ip)
+	// A stale cookie comes with every image of the page: clear it so
+	// that the browser stops sending it. A revoked device's token is no
+	// guess and is not counted; an unknown one counts once.
+	case errors.Is(err, ErrRevoked):
+		setWebCookie(w, "", -1)
+		jsonError(w, http.StatusUnauthorized, "not authorized")
+		return nil
+	case err == nil && dev == nil:
+		s.fails.failOnce(ip, token)
+		setWebCookie(w, "", -1)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return nil
 	case err != nil:
@@ -195,15 +206,14 @@ func (s *server) webLogout(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrRevoked):
 		// Already out: only the cookie is left to clear.
-		setWebCookie(w, "", -1)
-		w.WriteHeader(http.StatusNoContent)
+		loggedOut(w)
 		return
 	case err != nil:
 		s.hub.log.Error("token lookup failed", "err", err)
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return
 	case dev == nil:
-		s.fails.fail(ip)
+		s.fails.failOnce(ip, token)
 		setWebCookie(w, "", -1)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return
@@ -215,8 +225,35 @@ func (s *server) webLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.closeDevice(dev.ID)
 	s.hub.log.Info("browser logged out", "device", dev.ID, "name", dev.Name)
+	loggedOut(w)
+}
+
+// loggedOut clears the cookie and what the browser kept of the hub's:
+// files are cached private and immutable.
+func loggedOut(w http.ResponseWriter) {
 	setWebCookie(w, "", -1)
+	w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// retireOldCookie revokes the device of the web cookie a pairing came
+// with: the browser now has a new one, and the old token would be left
+// with nobody holding it.
+func (s *server) retireOldCookie(r *http.Request) {
+	token, ok := webToken(r)
+	if !ok {
+		return
+	}
+	dev, err := s.webDevice(token)
+	if err != nil || dev == nil {
+		return
+	}
+	if err := s.hub.store.RevokeDevice(dev.ID); err != nil {
+		s.hub.log.Error("revoking a browser's old device failed", "device", dev.ID, "err", err)
+		return
+	}
+	s.hub.closeDevice(dev.ID)
+	s.hub.log.Info("browser paired again; old device revoked", "device", dev.ID)
 }
 
 // closeDevice ends a device's client connections now, as a revocation
@@ -329,9 +366,10 @@ func (s *server) webFile(w http.ResponseWriter, r *http.Request) {
 
 // webPath reports whether a cleaned path may name a file of the web
 // client: no part starts with a dot (dotfiles, ".."), and nothing a
-// Windows path would read differently.
+// Windows path would read differently, short names like ENV~1 for .env
+// included.
 func webPath(name string) bool {
-	if strings.ContainsAny(name, "\\:\x00") {
+	if strings.ContainsAny(name, "\\:~\x00") {
 		return false
 	}
 	for part := range strings.SplitSeq(name, "/") {

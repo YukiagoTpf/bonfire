@@ -305,6 +305,7 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 - `Max-Age` 是 400 天，浏览器的上限。
 - `HttpOnly`：页面的脚本读不到 token。`__Host-`：浏览器只在 `Secure`、`Path=/`、不带 `Domain` 时收它，别的子域名设不了、也盖不掉。
 - 设备在 hub 上记成 `platform = web`。`firelink devices`、`firelink revoke` 照常用。
+- 浏览器已经带着一个有效的 cookie 又配对：新的配好以后，吊销 cookie 原来那台设备（它开着的连接 4410）。不然旧 token 没人拿着、却一直有效。配对失败时不动旧的。
 
 **哪里认 cookie**：
 
@@ -319,8 +320,14 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 - 别的接口（`/v1/daemon`、`/v1/hublink`、App 更新、发版）不认 cookie。
 - 浏览器带了 `Sec-Fetch-Site` 时，只收 `same-origin`、`none`。`same-site` 也拒：同一个主域名下别的子域名的页面，cookie 照样会带上（SameSite 只看主域名），但不能拿 hub 的图。
 - `Origin` 不对回 403；WebSocket 在升级前就回。cookie 里的 token 不对：HTTP 回 401；WebSocket 先升级再用关闭码（4401，吊销了是 4410，第 3.3 节）。
-- 这些 403、401 都计入第 3.4 节的失败限频。
-- 连上以后和 App 一样，`ClientHello` 的 `platform` 写 `web`。几个标签页可以同时连着，不互相挤掉（第 3.2 节）。
+- 403 计入第 3.4 节的失败限频；401 怎么算见下面。
+- cookie 里的 token 不对、已吊销时，回应里同时清掉 cookie（`Max-Age=0`，WebSocket 在 101 的回应里），浏览器就不再带它。
+- 失败限频（第 3.4 节）：
+  - 已吊销的 token 不算失败：它不是猜的；
+  - 不认识的 token（比如 hub 的数据库换回了旧的）同一个 10 分钟里只算一次：一页上的十几张图会同时带着它来；
+  - 每次换一个值来猜的，照样每次都算。
+  - App 用的 `Authorization` 头不变：吊销的、不对的都照旧每次算一次。
+- 连上以后和 App 一样，`ClientHello` 的 `platform` 写 `web`。几个标签页可以同时连着，不互相挤掉（第 3.2 节）。看的是配对时记下的 `platform = web`，不是 `ClientHello` 里写的。
 
 **同源**：`Origin` 的协议、主机、端口（默认端口不算）等于下面任意一个，才算同源：
 
@@ -338,23 +345,26 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 
 - 只认 cookie，要同源的 `Origin`。
 - 吊销这台设备（和 `firelink revoke` 一样）、清掉 cookie（`Max-Age=0`），回 204。
+- 204 带 `Clear-Site-Data: "cache", "storage"`：文件是 `private, immutable` 缓存的，退出后不该留在浏览器里；网页存的东西也一起清掉。
 - 这台设备开着的 WebSocket 马上以 4410 关掉，不等 30 秒一次的扫描。恰好同时在握手的连接，下一次扫描时关。
-- 已经吊销的 cookie 也回 204，照样清掉 cookie。没有 cookie、不是浏览器的 token 回 401。
+- 已经吊销的 cookie 也回 204，照样清掉 cookie 和缓存。没有 cookie、不是浏览器的 token 回 401。
 
 **网页本身**：hub 配置里写了 `[web] dir` 时，`/v1` 以外的路径由 hub 发这个目录里的文件（`deploy.md` 第 1.6 节）。这样网页和 hub 同源，cookie 才用得上。
 
 - 有这个文件就发它。
 - 没有这个文件、路径最后一段又没有扩展名（像是网页里的路由，比如 `/session/…`）：发 `index.html`，刷新深链接也能打开。
 - 别的回 404。`/v1/` 下没有的路径回 JSON 的 404。
-- 以 `.` 开头的文件和目录不发；目录以外的文件拿不到，经符号链接也不行（`os.Root`）。
+- 以 `.` 开头的文件和目录不发；路径里带 `~` 的也不发（Windows 的短文件名，比如 `ENV~1`，可能就是 `.env`）；目录以外的文件拿不到，经符号链接也不行（`os.Root`）。
 - 只有 GET、HEAD。
 - 每个回应都带：
-  - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`；
+  - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src blob:; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`；
   - `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。
 - 这份 CSP 和 `index.html` 里 meta 的那份（`apps/web/vite.config.ts`）同时生效，浏览器只放行两份都允许的：
   - `style-src 'unsafe-inline'` 是页面要的，`frame-src blob:` 给沙盒里的 agent HTML；
   - `connect-src` 收窄到 `'self'`，只连这个 hub（CSP 3 的 `'self'` 包括同一主机的 `wss:`）；
-  - `frame-ancestors` 在 meta 里不生效，只能放在头里。
+  - `frame-ancestors` 在 meta 里不生效，只能放在头里；
+  - 网页不用 worker，`worker-src 'none'`；
+  - 头里放行 `blob:` 的音视频，meta 那份现在没写 `media-src`（退回 `default-src 'self'`），所以 `blob:` 的音视频还是被挡；要用时两份都得放行。
 - 缓存：`assets/` 下的文件名带内容哈希，`Cache-Control: public, max-age=31536000, immutable`；`index.html` 和别的文件 `no-cache`。
 - 没写 `dir` 时和以前一样，`/` 回 404。
 

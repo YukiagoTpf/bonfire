@@ -126,6 +126,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		// The page never sees the token: scripts cannot read the cookie.
 		setWebCookie(w, token, webCookieAge)
 		resp.Token = ""
+		s.retireOldCookie(r)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -170,6 +171,7 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	var dev *Device
 	var err error
 	var opts *websocket.AcceptOptions
+	cookie := ""
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire "); ok && token != "" {
 		dev, err = s.hub.store.DeviceByToken(strings.TrimSpace(token))
 	} else if token, ok := webToken(r); ok && kind == connClient {
@@ -184,6 +186,7 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 		}
 		dev, err = s.webDevice(token)
 		opts = &websocket.AcceptOptions{InsecureSkipVerify: true}
+		cookie = token
 	}
 	var reject websocket.StatusCode
 	switch {
@@ -196,12 +199,21 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	case dev == nil || !kind.accepts(dev.Role):
 		reject = protocol.CloseAuth
 	}
+	if cookie != "" && reject != 0 {
+		setWebCookie(w, "", -1)
+	}
 	ws, err := websocket.Accept(w, r, opts)
 	if err != nil {
 		return
 	}
 	if reject != 0 {
-		s.fails.fail(ip)
+		switch {
+		case cookie == "":
+			s.fails.fail(ip)
+		case reject == protocol.CloseAuth:
+			s.fails.failOnce(ip, cookie)
+		}
+		// A revoked device's token is no guess: not counted.
 		ws.Close(reject, "not authorized")
 		return
 	}
@@ -264,13 +276,19 @@ type limiter struct {
 	start  time.Time
 	byIP   map[string]int
 	global int
+	// Hashes of the bad secrets counted this window (failOnce).
+	seen map[string]bool
 }
 
-func newLimiter() *limiter { return &limiter{byIP: map[string]int{}} }
+// maxSeen bounds the secrets failOnce remembers; past it they count each
+// time again.
+const maxSeen = 4096
+
+func newLimiter() *limiter { return &limiter{byIP: map[string]int{}, seen: map[string]bool{}} }
 
 func (l *limiter) roll() {
 	if time.Since(l.start) > failWindow {
-		l.start, l.byIP, l.global = time.Now(), map[string]int{}, 0
+		l.start, l.byIP, l.global, l.seen = time.Now(), map[string]int{}, 0, map[string]bool{}
 	}
 }
 
@@ -285,6 +303,24 @@ func (l *limiter) fail(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.roll()
+	l.byIP[ip]++
+	l.global++
+}
+
+// failOnce counts a bad secret once per window however often it comes
+// back: a browser sends a stale cookie with every image of a page, while
+// a guesser tries new ones.
+func (l *limiter) failOnce(ip, secret string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.roll()
+	key := string(hashSecret(secret))
+	if l.seen[key] {
+		return
+	}
+	if len(l.seen) < maxSeen {
+		l.seen[key] = true
+	}
 	l.byIP[ip]++
 	l.global++
 }

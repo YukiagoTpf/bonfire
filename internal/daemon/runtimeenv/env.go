@@ -1633,8 +1633,13 @@ func (e *Env) Detach(_ context.Context) {
 }
 
 // pruneSessionItemsLocked discards buffered items already acknowledged by hub (B3).
+// Items stay while the session has its provisional id: when the agent names
+// its session the history can change without a rewrite, the hub then still
+// keeps the stream under the old history, and the rewrite that replaces it
+// (handleItemsAck) is built from this buffer, so it must still hold the
+// start of the conversation.
 func pruneSessionItemsLocked(s *rtSession) {
-	if s.hubCursor == 0 || len(s.items) == 0 {
+	if s.hubCursor == 0 || len(s.items) == 0 || isProvisionalID(s.ref.NativeID) {
 		return
 	}
 	keep := 0

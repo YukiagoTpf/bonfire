@@ -34,9 +34,11 @@ const clientUsage = `client commands (after "bonfire kindle -device"):
   bonfire fleet [-watch]                          machines, sessions and open cards
   bonfire watch <session>                         follow a session's turns and items
   bonfire send [-file path]... <session> <text...> type a message, with files
+    [-delivery steer|after_turn|now_if_idle]       when a busy agent gets it
   bonfire answer <card> <answer...>               answer a card (see below)
   bonfire keys <session> <key...>                 press keys: esc, enter, up, ctrl+c, ...
   bonfire interrupt <session>
+  bonfire end [-close] <session>                  end a session (-close: its pane too)
   bonfire screen <session> [-lines N]
   bonfire term <session> [-control] [-force]      show the terminal; Ctrl-] quits
   bonfire launchers <machine>[/<env>]
@@ -160,6 +162,8 @@ func clientCmd(name string, args []string) error {
 		return answerCmd(ctx, c, fleet, args)
 	case "keys", "interrupt":
 		return keysCmd(ctx, c, fleet, name, args)
+	case "end":
+		return endCmd(ctx, c, fleet, args)
 	case "screen":
 		return screenCmd(ctx, c, fleet, args)
 	case "term":
@@ -503,9 +507,15 @@ func sendCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []stri
 	fs := flag.NewFlagSet("send", flag.ContinueOnError)
 	var files fileList
 	fs.Var(&files, "file", "send a file with the message (repeatable)")
+	delivery := fs.String("delivery", "", "when a busy agent gets it: after_turn (the default), steer, now_if_idle")
 	pos, err := parseArgs(fs, args)
 	if err != nil || len(pos) < 1 || (len(pos) < 2 && len(files) == 0) {
-		return errors.New("usage: bonfire send [-file path]... <session> <text...>")
+		return errors.New("usage: bonfire send [-file path]... [-delivery after_turn|steer|now_if_idle] <session> <text...>")
+	}
+	switch *delivery {
+	case "", "after_turn", "steer", "now_if_idle":
+	default:
+		return fmt.Errorf("-delivery %q: want after_turn, steer or now_if_idle", *delivery)
 	}
 	ref, err := sessionArg(f, pos[0])
 	if err != nil {
@@ -519,7 +529,7 @@ func sendCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []stri
 		}
 		atts = append(atts, a)
 	}
-	msg := &pb.SendMessage{Session: ref, Text: strings.Join(pos[1:], " "), ClientMsgId: uuid(), Attachments: atts}
+	msg := &pb.SendMessage{Session: ref, Text: strings.Join(pos[1:], " "), ClientMsgId: uuid(), Attachments: atts, Delivery: *delivery}
 	reply, err := call(ctx, c, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: msg}})
 	if err != nil {
 		var pe *protocol.Error
@@ -588,6 +598,23 @@ func keysCmd(ctx context.Context, c *client.Client, f *client.Fleet, name string
 		body = &pb.Envelope{Body: &pb.Envelope_SendKeys{SendKeys: &pb.SendKeys{Session: ref, Keys: args[1:]}}}
 	}
 	_, err = call(ctx, c, body)
+	return err
+}
+
+// endCmd ends a session as the apps do (docs/protocol.md EndSession): the
+// agent is asked to exit; a headless session's process ends with it.
+func endCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []string) error {
+	fs := flag.NewFlagSet("end", flag.ContinueOnError)
+	closePane := fs.Bool("close", false, "close the session's pane too")
+	pos, err := parseArgs(fs, args)
+	if err != nil || len(pos) != 1 {
+		return errors.New("usage: bonfire end [-close] <session>")
+	}
+	ref, err := sessionArg(f, pos[0])
+	if err != nil {
+		return err
+	}
+	_, err = call(ctx, c, &pb.Envelope{Body: &pb.Envelope_EndSession{EndSession: &pb.EndSession{Session: ref, ClosePane: *closePane}}})
 	return err
 }
 
@@ -684,6 +711,11 @@ func startCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 	s := reply.GetSessionSummary()
 	if s.GetRef().GetSessionId() == "" {
 		fmt.Printf("started %s in pane %s; the session shows up in `bonfire fleet` once the agent is running\n", s.Agent, s.PaneId)
+		return nil
+	}
+	if s.PaneId == "" {
+		// Headless runtime sessions have no pane.
+		fmt.Printf("started %s\n", client.Key(s.Ref))
 		return nil
 	}
 	fmt.Printf("started %s in pane %s\n", client.Key(s.Ref), s.PaneId)

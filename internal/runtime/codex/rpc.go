@@ -25,6 +25,9 @@ var noiseMethods = map[string]struct{}{
 	// active / idle / notLoaded around every turn and reload; the turn
 	// events already say it (0.172 sends it about three times a turn).
 	"thread/status/changed": {},
+	// 0.172 sends it on every thread/resume, with only the thread id, also
+	// when the thread never had a goal; Bonfire has no goals to clear.
+	"thread/goal/cleared": {},
 }
 
 type rpcError struct {

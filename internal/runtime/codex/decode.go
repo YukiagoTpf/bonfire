@@ -2,7 +2,9 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"maps"
 	"mime"
 	"path/filepath"
 	"slices"
@@ -521,44 +523,59 @@ func httpStatus(raw json.RawMessage) int {
 }
 
 func quotaFrom(raw json.RawMessage) []runtime.Quota {
+	type window struct {
+		UsedPercent        float64 `json:"usedPercent"`
+		WindowDurationMins int     `json:"windowDurationMins"`
+		ResetsAt           int64   `json:"resetsAt"`
+	}
+	type limits struct {
+		LimitID         string  `json:"limitId"`
+		LimitName       string  `json:"limitName"`
+		NormalModelSlug string  `json:"normalModelSlug"`
+		PlanType        string  `json:"planType"`
+		Primary         *window `json:"primary"`
+		Secondary       *window `json:"secondary"`
+	}
 	var body struct {
-		RateLimits struct {
-			PlanType string `json:"planType"`
-		} `json:"rateLimits"`
-		RateLimitsByLimitID map[string]struct {
-			PlanType string `json:"planType"`
-			Primary  struct {
-				UsedPercent        float64 `json:"usedPercent"`
-				WindowDurationMins int     `json:"windowDurationMins"`
-				ResetsAt           int64   `json:"resetsAt"`
-			} `json:"primary"`
-			Secondary struct {
-				UsedPercent        float64 `json:"usedPercent"`
-				WindowDurationMins int     `json:"windowDurationMins"`
-				ResetsAt           int64   `json:"resetsAt"`
-			} `json:"secondary"`
-		} `json:"rateLimitsByLimitId"`
+		RateLimits          limits            `json:"rateLimits"`
+		RateLimitsByLimitID map[string]limits `json:"rateLimitsByLimitId"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil
 	}
 	var out []runtime.Quota
-	for name, lim := range body.RateLimitsByLimitID {
-		plan := lim.PlanType
-		if plan == "" {
-			plan = body.RateLimits.PlanType
+	add := func(id string, lim limits, plan string) {
+		// Quota.Model is a window for one model only. The limit "codex"
+		// (or none) is the account's: no model, like the herdr transcript's
+		// quotas, so the hub keeps one entry per window.
+		model := ""
+		if id != "" && id != "codex" {
+			model = cmp.Or(lim.LimitName, lim.NormalModelSlug, id)
 		}
-		if lim.Primary.WindowDurationMins != 0 || lim.Primary.UsedPercent != 0 {
+		for _, w := range []*window{lim.Primary, lim.Secondary} {
+			if w == nil || (w.WindowDurationMins == 0 && w.UsedPercent == 0) {
+				continue
+			}
 			out = append(out, runtime.Quota{
 				Agent:         "codex",
-				Model:         name,
+				Model:         model,
 				Plan:          plan,
-				UsedPercent:   lim.Primary.UsedPercent,
-				WindowMinutes: uint32(lim.Primary.WindowDurationMins),
-				ResetsAt:      unixMaybe(lim.Primary.ResetsAt),
+				UsedPercent:   w.UsedPercent,
+				WindowMinutes: uint32(w.WindowDurationMins),
+				ResetsAt:      unixMaybe(w.ResetsAt),
 			})
 		}
 	}
+	if len(body.RateLimitsByLimitID) > 0 {
+		for _, id := range slices.Sorted(maps.Keys(body.RateLimitsByLimitID)) {
+			lim := body.RateLimitsByLimitID[id]
+			add(cmp.Or(lim.LimitID, id), lim, cmp.Or(lim.PlanType, body.RateLimits.PlanType))
+		}
+		return out
+	}
+	// account/rateLimits/updated (0.172) carries one snapshot, not the map:
+	// both of its windows, like the transcript's token_count events.
+	add(body.RateLimits.LimitID, body.RateLimits, body.RateLimits.PlanType)
 	return out
 }
 

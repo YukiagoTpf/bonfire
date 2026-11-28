@@ -79,7 +79,7 @@ func main() {
 		exit(teamCmd(os.Args[2:]))
 	case "help", "-h", "--help":
 		fmt.Print(usage)
-	case "fleet", "watch", "send", "answer", "keys", "interrupt", "screen", "term", "launchers", "models", "start", "keeper":
+	case "fleet", "watch", "send", "answer", "keys", "interrupt", "end", "screen", "term", "launchers", "models", "start", "keeper":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:
 		fmt.Fprint(os.Stderr, usage)

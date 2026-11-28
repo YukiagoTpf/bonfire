@@ -4,7 +4,7 @@ import { AccountContext, type Account } from "@/model/account";
 import { TransportProvider } from "@/model/hub";
 import { HubTransport } from "@/net/HubTransport";
 import { CLOSE } from "@/net/link";
-import { clearPairing, clientUrl, loadPairing, logout, savePairing, type Pairing } from "@/net/pairing";
+import { clientUrl, forgetPairing, loadPairing, logout, savePairing, type Pairing } from "@/net/pairing";
 import { MainScreen } from "@/screens/main/MainScreen";
 import { EmptyState } from "@/ui/EmptyState";
 import { TooltipProvider } from "@/ui/Tooltip";
@@ -66,7 +66,7 @@ export function App() {
       key={pairing.device_id}
       pairing={pairing}
       onSignedOut={() => {
-        clearPairing();
+        forgetPairing(pairing.device_id);
         setPairing(undefined);
       }}
       onTurnedAway={(code) => {
@@ -75,7 +75,7 @@ export function App() {
           setStuck(why);
           return;
         }
-        clearPairing();
+        forgetPairing(pairing.device_id);
         setSaid(why);
         setPairing(undefined);
       }}

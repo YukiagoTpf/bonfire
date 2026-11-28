@@ -98,6 +98,24 @@ describe("HubLink", () => {
     expect(sockets).toHaveLength(before + 1);
   });
 
+  // L2: stable means 10 s after welcome, not after the dial: a hello that hangs is no sign of health.
+  it("does not start the backoff over for a connection that never said welcome", async () => {
+    const { link, sockets, last } = setup(() => 0);
+    link.start();
+    for (let i = 0; i < 2; i++) {
+      last().serverClose(1006);
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    last().open();
+    await vi.advanceTimersByTimeAsync(TIMING.stableAfter + 1_000);
+    const before = sockets.length;
+    last().serverClose(1006);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sockets).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(before + 1);
+  });
+
   it("waits at least 5 s after 1013", async () => {
     const { link, sockets, last } = setup(() => 0);
     link.start();

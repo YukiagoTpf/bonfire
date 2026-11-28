@@ -21,15 +21,24 @@ export interface ScopeChoice {
   warning: boolean;
 }
 
-/** The scopes the card offers, once first; never 「以后都允许」 for a destructive action. */
+/**
+ * The scopes the card offers, narrowest first: only those it has (a
+ * runtime agent may not allow just this once); never 「以后都允许」 for a
+ * destructive action.
+ */
 export function scopesOffered(permission: Permission): ScopeChoice[] {
   const order: PermissionScope[] = ["once", "session", "always"];
   return order
-    .filter((scope) => scope === "once" || permission.scopes.includes(scope))
+    .filter((scope) => permission.scopes.includes(scope))
     .filter((scope) => !(scope === "always" && permission.destructive))
     .map((scope) => ({
       scope,
       detail: scope === "always" ? permission.alwaysNote : scope === "session" ? "这个会话里同样的操作不再问" : undefined,
       warning: scope === "always",
     }));
+}
+
+/** Allowing what cannot be undone takes a yes first (ui-guidelines 6.1, 6.4; iOS PermissionForm). */
+export function allowNeedsConfirm(permission: Permission): boolean {
+  return Boolean(permission.destructive);
 }

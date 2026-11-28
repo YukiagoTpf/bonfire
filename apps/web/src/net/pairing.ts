@@ -42,6 +42,15 @@ export function clearPairing(storage: Pick<Storage, "removeItem"> = localStorage
 }
 
 /**
+ * Forgets the stored pairing if it is this tab's device. An older tab
+ * turned away (its device revoked when the browser paired again in a newer
+ * one) must not wipe the newer pairing all tabs share.
+ */
+export function forgetPairing(deviceId: string, storage: Pick<Storage, "getItem" | "removeItem"> = localStorage): void {
+  if (loadPairing(storage)?.device_id === deviceId) clearPairing(storage);
+}
+
+/**
  * The code in what was pasted: the code itself, or the pairing link
  * `bonfire://kindle?hub=…&code=…` that `firelink kindle device` prints.
  */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clientUrl, codeOf, loadPairing, logout, pair, savePairing } from "./pairing";
+import { clientUrl, codeOf, forgetPairing, loadPairing, logout, pair, savePairing } from "./pairing";
 
 function memory() {
   const m = new Map<string, string>();
@@ -40,5 +40,15 @@ describe("pairing", () => {
   it("connects to this page's own host", () => {
     expect(clientUrl({ protocol: "https:", host: "hub.example.com" })).toBe("wss://hub.example.com/v1/client");
     expect(clientUrl({ protocol: "http:", host: "127.0.0.1:8080" })).toBe("ws://127.0.0.1:8080/v1/client");
+  });
+
+  // M2: an old tab turned away must not forget the pairing a newer tab saved.
+  it("forgets the stored pairing only when it is this tab's own", () => {
+    const store = memory();
+    savePairing({ hub_id: "h", hub_name: "Firelink", device_id: "new", role: "owner" }, store);
+    forgetPairing("old", store);
+    expect(loadPairing(store)?.device_id).toBe("new");
+    forgetPairing("new", store);
+    expect(loadPairing(store)).toBeUndefined();
   });
 });

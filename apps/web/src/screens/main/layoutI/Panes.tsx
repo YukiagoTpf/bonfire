@@ -6,6 +6,7 @@ import { workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
+import { failureText } from "@/model/transport";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
@@ -277,7 +278,7 @@ function EndedBar({ session }: { session: Session }) {
 
 /** What a failed 恢复 says: what did not happen, then why (5.4). */
 function resumeFailed(e: unknown): string {
-  return `没恢复成：${e instanceof Error ? e.message : String(e)}，再点一次`;
+  return failureText("没恢复成", e, "，再点一次");
 }
 
 /**
@@ -360,7 +361,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
               setError(null);
               transport
                 .interrupt(worker.id)
-                .catch((e: unknown) => setError(`没中断成：${e instanceof Error ? e.message : String(e)}`))
+                .catch((e: unknown) => setError(failureText("没中断成", e)))
                 .finally(() => setStopping(false));
             }}
           >

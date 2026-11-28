@@ -7,6 +7,8 @@ import { keeperState, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
+import { failureText } from "@/model/transport";
+import { useDraftId } from "@/model/messageId";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { AskKeeperIcon, CloseIcon } from "@/ui/icons";
@@ -153,6 +155,7 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
   const hub = useHub();
   const transport = useTransport();
   const [draft, setDraft] = useState("");
+  const draftId = useDraftId();
   const [error, setError] = useState<string | null>(null);
   const name = NAMES.keeper(keeper.project);
   const live = sessionById(hub, keeper.id) ?? keeper;
@@ -168,11 +171,14 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
         sendLabel={`发给 ${name}`}
         onSend={(text) => {
           setError(null);
-          transport.send(keeper.id, text).then(
-            () => onSent(text),
+          transport.send(keeper.id, text, undefined, draftId.for(text)).then(
+            () => {
+              draftId.sent();
+              onSent(text);
+            },
             (e: unknown) => {
               setDraft(text);
-              setError(`没发出去：${e instanceof Error ? e.message : String(e)}`);
+              setError(failureText("没发出去", e));
             },
           );
         }}

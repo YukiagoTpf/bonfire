@@ -75,8 +75,13 @@ export class FakeTransport implements Transport {
 
   // --- actions ---------------------------------------------------------
 
-  async send(sessionId: string, text: string, delivery?: Delivery): Promise<void> {
+  /** Message ids that went through: the same id again is not typed twice (docs/protocol.md §8.1). */
+  private readonly sentIds = new Set<string>();
+
+  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void> {
     await this.pause(150);
+    if (messageId && this.sentIds.has(messageId)) return;
+    if (messageId) this.sentIds.add(messageId);
     const session = this.session(sessionId);
     if (!session) throw new Error("会话不在了");
     if (session.attention === "working") {

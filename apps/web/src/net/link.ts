@@ -32,7 +32,7 @@ export const FINAL_CLOSE: ReadonlySet<number> = new Set([CLOSE.version, CLOSE.au
 export const TIMING = {
   backoffMin: 1_000,
   backoffMax: 30_000,
-  /** A connection that lasted this long resets the backoff. */
+  /** A connection welcomed this long before it ended resets the backoff. */
   stableAfter: 10_000,
   /** At least this long after the hub said it is overloaded (1013). */
   overloadedWait: 5_000,
@@ -102,6 +102,8 @@ interface Conn {
   n: number;
   socket: SocketLike;
   openedAt: number;
+  /** When the hub said welcome; 0 until then. */
+  welcomedAt: number;
   lastHeard: number;
   /** Frames heard, to tell whether any came since a moment. */
   heard: number;
@@ -263,12 +265,12 @@ export class HubLink {
     try {
       socket = make(this.opts.url);
     } catch {
-      this.schedule(false, 0, Date.now());
+      this.schedule(false, 0, 0);
       return;
     }
     socket.binaryType = "arraybuffer";
     const now = Date.now();
-    const c: Conn = { n: ++this.count, socket, openedAt: now, lastHeard: now, heard: 0, welcomed: false, hurry: false, probing: false };
+    const c: Conn = { n: ++this.count, socket, openedAt: now, welcomedAt: 0, lastHeard: now, heard: 0, welcomed: false, hurry: false, probing: false };
     this.conn = c;
     // Each handler checks that its connection is still the one: an old one's late words are not heard.
     socket.addEventListener("open", () => {
@@ -302,6 +304,7 @@ export class HubLink {
       return;
     }
     c.welcomed = true;
+    c.welcomedAt = Date.now();
     this.drops = this.drops.slice(told.length);
     this.downSince = undefined;
     clearTimeout(this.offlineTimer);
@@ -406,15 +409,16 @@ export class HubLink {
       return;
     }
     this.markDown(code ? `closed ${code}` : reason);
-    this.schedule(c.hurry, code, c.openedAt);
+    this.schedule(c.hurry, code, c.welcomedAt);
   }
 
-  private schedule(hurry: boolean, code: number, openedAt: number) {
+  /** `welcomedAt`: a connection the hub welcomed 10 s before it ended was a good one, and the backoff starts over. */
+  private schedule(hurry: boolean, code: number, welcomedAt: number) {
     const now = Date.now();
     let wait = 0;
     if (hurry) this.backoff = TIMING.backoffMin;
     else {
-      if (now - openedAt > TIMING.stableAfter) this.backoff = TIMING.backoffMin;
+      if (welcomedAt > 0 && now - welcomedAt > TIMING.stableAfter) this.backoff = TIMING.backoffMin;
       const random = this.opts.random ?? Math.random;
       wait = this.backoff * (0.7 + 0.3 * random());
       if (code === CLOSE.overloaded) wait = Math.max(wait, TIMING.overloadedWait);

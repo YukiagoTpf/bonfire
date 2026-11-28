@@ -5,6 +5,8 @@ import react from "@vitejs/plugin-react";
 import type { Plugin, UserConfig } from "vite";
 import { defineConfig } from "vitest/config";
 
+import { devProxyAllows } from "./scripts/devHub";
+
 // Agent output must never run in the page (docs/redesign.md section 13 #9):
 // Markdown has no raw HTML, and the built page allows only its own scripts.
 // Agent HTML goes into a sandboxed iframe from a blob: URL. Dev mode skips
@@ -46,6 +48,7 @@ function contentSecurityPolicy(): Plugin {
  * signs the requests as that device (`firelink kindle device`), and
  * BONFIRE_DEV_DEVICE_ID says who to the page, so there is nothing to pair.
  * Origin is the hub's own: it takes a WebSocket only from its own origin.
+ * Requests from any page but the dev server's own are turned away first.
  * None of this is in a build.
  */
 function devHub(): UserConfig["server"] {
@@ -60,6 +63,15 @@ function devHub(): UserConfig["server"] {
         changeOrigin: true,
         ws: true,
         headers: { origin, ...(token ? { authorization: `Bonfire ${token}` } : {}) },
+        // Only the dev server's own page (scripts/devHub.ts): 403 for a request, 404 for a WebSocket (Vite's only answer there).
+        bypass: (req, res) => {
+          const ok = devProxyAllows({ host: req.headers.host, origin: req.headers.origin, method: req.method, upgrade: !res });
+          if (ok) return undefined;
+          if (!res) return false;
+          res.statusCode = 403;
+          res.end("not from this dev server's page");
+          return req.url ?? "/";
+        },
       },
     },
   };
@@ -91,7 +103,7 @@ export default defineConfig(({ mode, command }) => ({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.{ts,tsx}", "lint/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}", "lint/**/*.test.ts", "scripts/**/*.test.ts"],
     testTimeout: 30_000,
   },
 }));

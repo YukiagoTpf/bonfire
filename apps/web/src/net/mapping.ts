@@ -31,6 +31,7 @@ import {
   type Env,
   type Interaction,
   type Item,
+  type PermissionRequest,
   type SessionSummary,
   type Step,
   type Turn,
@@ -345,6 +346,28 @@ const OPTION_SCOPE: Record<string, PermissionScope> = { allow_once: "once", allo
 
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "apply_patch"]);
 
+/**
+ * The ways a card can be allowed. A runtime agent's own options say it
+ * all: only the scopes that have an allow_* option, perhaps not even once
+ * (resolution.ts then names that option). Without options, as iOS
+ * (Cards.swift permissionGrants): once, then the grants the agent
+ * described, else 「这个会话里」 when its scopes have it; never
+ * 「以后都允许」 from the scopes alone, as nothing says what it lets through.
+ */
+export function permissionScopes(p: PermissionRequest): Set<PermissionScope> {
+  if (p.options.length > 0) {
+    return new Set(p.options.flatMap((o) => (OPTION_SCOPE[o.kind] ? [OPTION_SCOPE[o.kind] as PermissionScope] : [])));
+  }
+  const scopes = new Set<PermissionScope>(["once"]);
+  if (p.grants.length > 0) {
+    for (const g of p.grants) {
+      const v = SCOPE[g.scope];
+      if (v) scopes.add(v);
+    }
+  } else if (p.scopes.includes(PScope.SESSION)) scopes.add("session");
+  return scopes;
+}
+
 /** Whether a card still waits, and if not whether it ended with an answer the screens show. */
 function settled(ix: Interaction): "pending" | "resolved" | undefined {
   if (ix.state === InteractionState.PENDING) return "pending";
@@ -361,16 +384,9 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
   switch (c.case) {
     case "permission": {
       const p = c.value;
-      const scopes = new Set<PermissionScope>(["once"]);
-      for (const s of p.scopes) {
-        const v = SCOPE[s];
-        if (v) scopes.add(v);
-      }
-      for (const o of p.options) {
-        const v = OPTION_SCOPE[o.kind];
-        if (v) scopes.add(v);
-      }
+      const scopes = permissionScopes(p);
       const order: PermissionScope[] = ["once", "session", "always"];
+      const alwaysNote = p.grants.find((g) => g.scope === PScope.ALWAYS)?.note || p.options.find((o) => o.kind === "allow_always")?.scopeNote;
       const answer = decision?.case === "permission" ? decision.value : undefined;
       return {
         kind: "permission",
@@ -379,7 +395,7 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
         summary: p.summary || p.toolName,
         ...(p.reason ? { reason: p.reason } : {}),
         scopes: order.filter((s) => scopes.has(s)),
-        ...(p.grants.find((g) => g.scope === PScope.ALWAYS)?.note ? { alwaysNote: p.grants.find((g) => g.scope === PScope.ALWAYS)?.note } : {}),
+        ...(alwaysNote ? { alwaysNote } : {}),
         ...(p.options.some((o) => o.destructive) ? { destructive: true } : {}),
         ...(p.allowRejectMessage ? { rejectWithMessage: true } : {}),
         state: state === "pending" ? "pending" : answer?.allow ? "allowed" : "denied",
@@ -794,7 +810,9 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
   const details: Record<string, SessionDetail> = {};
   for (const s of summaries) {
     const key = sessionKey(s.ref);
-    details[key] = sessionDetail(s, input.sessions.get(key), fleet, input.placed, input.open.has(key));
+    // A session nobody watches any more is not drawn from turns that stopped updating.
+    const data = input.sessions.get(key);
+    details[key] = sessionDetail(s, data?.stale ? undefined : data, fleet, input.placed, input.open.has(key));
   }
   const machines: MachineView[] = [...fleet.machines.values()]
     .map((m) => ({ id: m.machineId, name: m.name || m.machineId, online: m.online }))

@@ -102,6 +102,19 @@ describe("answer()", () => {
     expect(t.respond).toHaveBeenCalledWith("codex:w-index", "ix-index-staging", { kind: "permission", allow: true, scope: "once" });
   });
 
+  it("a card that cannot be allowed just this once opens the session instead of 「允许」", () => {
+    const noOnce = structuredClone(snapshot);
+    for (const turn of noOnce.details["codex:w-index"]?.turns ?? []) {
+      for (const block of turn.blocks) {
+        if (block.kind === "interaction" && block.interaction.kind === "permission") {
+          block.interaction.destructive = false;
+          block.interaction.scopes = ["session"];
+        }
+      }
+    }
+    expect(answerData(noOnce, get("claude:l-index"))).toEqual({ kind: "open", label: "打开会话" });
+  });
+
   it("never allows a permission that cannot be undone (6.4), whatever a row shows", async () => {
     const t = transport();
     await expect(answer(t, snapshot, get("claude:l-index"), { kind: "allow" })).rejects.toThrow(DESTRUCTIVE_FROM_ROW);

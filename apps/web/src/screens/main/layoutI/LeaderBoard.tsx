@@ -5,6 +5,7 @@ import { leaderStatus } from "@/model/leaderStatus";
 import { lastWords } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { agentName } from "@/model/words";
+import { failureText } from "@/model/transport";
 import { cn } from "@/ui/cn";
 import { InterjectIcon, StopIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -138,7 +139,7 @@ function BoardRow({
                   transport
                     .interrupt(session.id)
                     .then(() => setSaid("stopped"))
-                    .catch((e: unknown) => setError(`没中断成：${e instanceof Error ? e.message : String(e)}`))
+                    .catch((e: unknown) => setError(failureText("没中断成", e)))
                     .finally(() => setStopping(false));
                 }}
               />

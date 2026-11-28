@@ -42,10 +42,10 @@ describe("session data", () => {
   it("earlier turns' items do not move the frontier", () => {
     let d = applySnapshot(EMPTY_SESSION, snapshot([turn("a", 1, 4), turn("b", 5, 9)]));
     d = addItems(d, items(5, 9));
-    expect(missingItems(d)).toEqual({ from: 1, to: 4 });
+    expect(missingItems(d)).toEqual([{ from: 1, to: 4 }]);
     d = addItems(d, items(1, 4), false);
     expect(d.itemsTo).toBe(9);
-    expect(missingItems(d)).toBeUndefined();
+    expect(missingItems(d)).toEqual([]);
   });
 
   it("an empty live tail clears what was being written", () => {

@@ -5,6 +5,7 @@ import { create } from "@bufbuild/protobuf";
 
 import type { Resolution } from "@/model/transport";
 import { choicesOf, type QuestionAnswer } from "@/model/choices";
+import { SCOPE_WORDS } from "@/model/permission";
 import {
   AnswerSchema,
   AnswersSchema,
@@ -12,6 +13,7 @@ import {
   PermissionDecisionSchema,
   PermissionScope,
   PlanDecisionSchema,
+  PlanMode,
   ResolutionSchema,
   type Interaction,
   type Question,
@@ -19,6 +21,9 @@ import {
 } from "@/protocol/bonfire/v1/types_pb";
 
 const SCOPE = { once: PermissionScope.ONCE, session: PermissionScope.SESSION, always: PermissionScope.ALWAYS } as const;
+
+/** A denial, narrowest first: this once, else close the card, else for good. */
+const DENY_ORDER = ["deny_once", "cancel", "deny_always"];
 
 /** The label the card shows for an option: its 「(Recommended)」 taken out (model/choices.ts). */
 const shownLabel = (label: string) => choicesOf([{ label }])[0]?.label ?? label;
@@ -54,9 +59,13 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
     case "permission": {
       const p = ix.content.case === "permission" ? ix.content.value : undefined;
       const scope = r.allow ? (r.scope ?? "once") : undefined;
-      // A runtime agent's own options: the one that means this (docs/protocol.md §7.2).
-      const want = r.allow ? `allow_${scope}` : "deny_once";
-      const option = p?.options.find((o) => o.kind === want) ?? (r.allow ? undefined : p?.options.find((o) => o.kind.startsWith("deny") || o.kind.startsWith("reject")));
+      // A runtime agent's own options: every answer names one, and never a wider one than asked (docs/protocol.md §7.2).
+      let optionId = "";
+      if (p && p.options.length > 0) {
+        const option = r.allow ? p.options.find((o) => o.kind === `allow_${scope}`) : DENY_ORDER.map((kind) => p.options.find((o) => o.kind === kind)).find(Boolean);
+        if (!option) throw new Error(r.allow ? `这个 agent 不能「${SCOPE_WORDS[scope ?? "once"].allow}」` : "这个 agent 不能在这里拒绝，去电脑上处理");
+        optionId = option.id;
+      }
       return create(ResolutionSchema, {
         decision: {
           case: "permission",
@@ -64,7 +73,7 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
             allow: r.allow,
             scope: scope ? SCOPE[scope] : PermissionScope.UNSPECIFIED,
             message: r.message ?? "",
-            optionId: option?.id ?? "",
+            optionId,
           }),
         },
       });
@@ -88,7 +97,13 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
       return create(ResolutionSchema, {
         decision: {
           case: "plan",
-          value: create(PlanDecisionSchema, { approve: r.approve, action: r.approve ? "approve" : "revise", feedback: r.feedback ?? "" }),
+          // Always a mode: none read as auto on herdr Claude. Asking each step is the default (iOS PlanForm).
+          value: create(PlanDecisionSchema, {
+            approve: r.approve,
+            action: r.approve ? "approve" : "revise",
+            mode: r.approve ? (r.mode === "acceptEdits" ? PlanMode.ACCEPT_EDITS : PlanMode.DEFAULT) : PlanMode.UNSPECIFIED,
+            feedback: r.feedback ?? "",
+          }),
         },
       });
     case "dialog": {

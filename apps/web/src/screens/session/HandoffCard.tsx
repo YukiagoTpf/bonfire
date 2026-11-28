@@ -4,6 +4,7 @@ import { clock } from "@/model/format";
 import { useHub, useTransport } from "@/model/hub";
 import { useNames } from "@/model/names";
 import type { Block } from "@/model/types";
+import { failureText } from "@/model/transport";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ForwardIcon } from "@/ui/icons";
@@ -83,14 +84,15 @@ export function HandoffCard({ block, onOpenSession }: { block: HandoffBlock; onO
   const long = block.text.length > FOLD_CHARS || block.text.split("\n").length > FOLD_LINES;
   const send = () => {
     setState({ kind: "busy" });
-    const sent = block.keeperId ? transport.send(block.keeperId, block.text) : transport.askKeeper(block.project, block.text);
+    // The handoff's id: tapped again after a failure, its words are not typed twice (docs/protocol.md §8.1).
+    const sent = block.keeperId ? transport.send(block.keeperId, block.text, undefined, block.id) : transport.askKeeper(block.project, block.text);
     sent.then(
       () => {
         setState({ kind: "done", at: hub.now });
         rememberHandoffSent(block, hub.now);
         announce(`已交给 ${smith}`);
       },
-      (e: unknown) => setState({ kind: "failed", text: `没发出去：${e instanceof Error ? e.message : String(e)}，再点一次` }),
+      (e: unknown) => setState({ kind: "failed", text: failureText("没发出去", e, "，再点一次") }),
     );
   };
 

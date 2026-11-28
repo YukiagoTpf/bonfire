@@ -5,7 +5,7 @@
 
 import { create } from "@bufbuild/protobuf";
 
-import type { Resolution, SessionOption, Transport } from "@/model/transport";
+import { MaybeDoneError, type Resolution, type SessionOption, type Transport } from "@/model/transport";
 import type { Delivery, HubSnapshot } from "@/model/types";
 import {
   AskKeeperSchema,
@@ -48,6 +48,8 @@ export const CAPABILITIES = ["runtime"];
 const ITEM_PAGES = 6;
 /** How long a subscription may go without its snapshot before it is made again (iOS SessionModel). */
 const SNAPSHOT_WAIT = 5_000;
+/** The hub may start a Keeper before it passes the words on: as long as iOS waits. */
+const KEEPER_TIMEOUT = 60_000;
 /** The clock on the screens moves on by itself this often (their own timers do seconds). */
 const TICK = 30_000;
 
@@ -76,7 +78,19 @@ interface Follow {
 
 const refOf = (key: string) => create(SessionRefSchema, refParts(key));
 
-function reasonOf(e: unknown): string {
+/**
+ * What may already have happened when a written request got no answer
+ * (the connection dropped, the hub took too long): said instead of
+ * 「再点一次」, so the user looks before doing it twice (docs/protocol.md §3.2).
+ */
+const MAYBE = {
+  done: "可能已经生效了，先看看会话里的情况",
+  sent: "可能已经发出去了，先看看对话里有没有，再决定要不要重发",
+  keeper: "可能已经交给 Keeper 了，先看看它的会话，再决定要不要重说",
+  resume: "可能已经在恢复了，等一会儿看看会话",
+} as const;
+
+function reasonOf(e: unknown, maybe: string = MAYBE.done): string {
   if (!(e instanceof HubError)) return e instanceof Error ? e.message : String(e);
   const refusal = e.detail?.detail.case === "refusal" ? e.detail.detail.value : undefined;
   if (refusal) {
@@ -87,6 +101,7 @@ function reasonOf(e: unknown): string {
     const who = e.detail?.detail.case === "alreadyResolved" ? e.detail.detail.value.resolvedBy?.deviceName : "";
     return who ? `已经在 ${who} 上答过了` : "别处已经答过了";
   }
+  if (e.inFlight) return maybe;
   return CODE[e.code] ?? (e.message || e.code);
 }
 
@@ -117,11 +132,13 @@ const CODE: Record<string, string> = {
 };
 
 /** Rejects with the reason in the user's words (ui-guidelines 5.4, 11.4). */
-async function plain<T>(p: Promise<T>): Promise<T> {
+async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
   try {
     return await p;
   } catch (e) {
-    throw new Error(reasonOf(e), { cause: e });
+    const said = reasonOf(e, maybe);
+    if (e instanceof HubError && e.inFlight && !(e.detail?.detail.case === "refusal")) throw new MaybeDoneError(said, { cause: e });
+    throw new Error(said, { cause: e });
   }
 }
 
@@ -218,9 +235,10 @@ export class HubTransport implements Transport {
       follow.count--;
       if (follow.count > 0) return;
       this.follows.delete(sessionId);
-      // Keep what came: opened again, it picks up from there (§6.2).
+      // Keep what came, to pick up from there when opened again (§6.2), but stop
+      // drawing it: nothing updates it now, and a running turn would stay running.
       const data = this.data.get(sessionId);
-      if (data) this.data.set(sessionId, { ...data, live: undefined });
+      if (data) this.data.set(sessionId, { ...data, live: undefined, stale: true });
       this.link.notify({ case: "unsubscribe", value: create(UnsubscribeSchema, { topic: `session/${sessionId}` }) });
       this.changed();
     };
@@ -232,7 +250,12 @@ export class HubTransport implements Transport {
 
   // --- Transport: actions ------------------------------------------------------
 
-  async send(sessionId: string, text: string, delivery?: Delivery): Promise<void> {
+  /**
+   * `messageId`: the draft's, kept by the caller across retries of the same
+   * words, so the hub and the daemon type it once (docs/protocol.md §8.1);
+   * none: a fresh one, for words sent once.
+   */
+  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void> {
     const s = this.summary(sessionId);
     const busy = s?.state === SessionState.WORKING;
     const reply = await plain(
@@ -241,11 +264,11 @@ export class HubTransport implements Transport {
         value: create(SendMessageSchema, {
           session: refOf(sessionId),
           text,
-          // The hub and the daemon keep it 10 minutes: sent again, it is not typed twice (§8.1).
-          clientMsgId: crypto.randomUUID(),
+          clientMsgId: messageId ?? crypto.randomUUID(),
           delivery: busy && delivery ? delivery : "",
         }),
       }),
+      MAYBE.sent,
     );
     if (reply.body.case === "sendResult" && reply.body.value.delivery === PDelivery.UNKNOWN) {
       throw new Error("不确定有没有发出去，看看电脑上的终端");
@@ -325,6 +348,7 @@ export class HubTransport implements Transport {
           resumeAgentSessionId: s.ref.sessionId,
         }),
       }),
+      MAYBE.resume,
     );
   }
 
@@ -352,7 +376,8 @@ export class HubTransport implements Transport {
           cwd: keeper ? "" : (last?.cwd ?? ""),
           text,
         }),
-      }),
+      }, KEEPER_TIMEOUT),
+      MAYBE.keeper,
     );
   }
 
@@ -432,29 +457,35 @@ export class HubTransport implements Transport {
     return false;
   }
 
-  /** The items of the turns shown, for their steps' details; a few pages at most. */
+  /**
+   * The items of the turns shown, for their steps' details: the newest turns
+   * first (those are on screen), a few pages at most.
+   */
   private async fetchItems(key: string) {
-    const range = missingItems(this.data.get(key) ?? EMPTY_SESSION);
-    if (!range) return;
-    let from = range.from;
-    for (let page = 0; page < ITEM_PAGES && from <= range.to; page++) {
-      let reply: Envelope;
-      try {
-        reply = await this.link.call({
-          case: "itemsRequest",
-          value: create(ItemsRequestSchema, { session: refOf(key), seqFrom: BigInt(from), seqTo: BigInt(range.to), lazyImages: true }),
-        });
-      } catch {
-        return;
+    let pages = ITEM_PAGES;
+    for (const range of missingItems(this.data.get(key) ?? EMPTY_SESSION)) {
+      let from = range.from;
+      while (pages > 0 && from <= range.to) {
+        pages--;
+        let reply: Envelope;
+        try {
+          reply = await this.link.call({
+            case: "itemsRequest",
+            value: create(ItemsRequestSchema, { session: refOf(key), seqFrom: BigInt(from), seqTo: BigInt(range.to), lazyImages: true }),
+          });
+        } catch {
+          return;
+        }
+        if (reply.body.case !== "itemsPage" || !this.follows.has(key)) return;
+        const items = reply.body.value.items;
+        const last = items.at(-1);
+        if (!last) break;
+        this.data.set(key, addItems(this.data.get(key) ?? EMPTY_SESSION, items, false));
+        this.changed();
+        if (!reply.body.value.moreAfter) break;
+        from = Number(last.seq) + 1;
       }
-      if (reply.body.case !== "itemsPage") return;
-      const items = reply.body.value.items;
-      const last = items.at(-1);
-      if (!last) return;
-      this.data.set(key, addItems(this.data.get(key) ?? EMPTY_SESSION, items, false));
-      this.changed();
-      if (!reply.body.value.moreAfter) return;
-      from = Number(last.seq) + 1;
+      if (pages === 0) return;
     }
   }
 

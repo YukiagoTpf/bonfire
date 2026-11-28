@@ -6,7 +6,8 @@ export type Resolution =
   | { kind: "permission"; allow: boolean; scope?: PermissionScope; message?: string }
   /** `text` as the card says it; `answers`, one per question, when the card has the parts (the real hub keys answers by question). */
   | { kind: "answer"; text: string; answers?: QuestionAnswer[] }
-  | { kind: "plan"; approve: boolean; feedback?: string }
+  /** Approved: how the agent goes on, `default` (asks each step) unless said; never left to the agent (it may take auto). */
+  | { kind: "plan"; approve: boolean; mode?: "acceptEdits" | "default"; feedback?: string }
   | { kind: "dialog"; key: string };
 
 export type SessionOption = "model" | "effort" | "permissionMode";
@@ -32,8 +33,11 @@ export interface Transport {
   watch(sessionId: string): () => void;
   /** 「重新连接 Firelink」: dial now rather than wait out the backoff. */
   reconnect(): void;
-  /** While the agent works, `delivery` picks how it lands, among those its caps allow; default: the session's. */
-  send(sessionId: string, text: string, delivery?: Delivery): Promise<void>;
+  /**
+   * While the agent works, `delivery` picks how it lands, among those its caps allow; default: the session's.
+   * `messageId`: the draft's (model/messageId.ts), the same while the same words are retried, so they are typed once.
+   */
+  send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void>;
   interrupt(sessionId: string): Promise<void>;
   respond(sessionId: string, interactionId: string, resolution: Resolution): Promise<void>;
   setOption(sessionId: string, option: SessionOption, value: string): Promise<void>;
@@ -44,4 +48,20 @@ export interface Transport {
   resumeSession(sessionId: string): Promise<void>;
   markSeen(sessionId: string): void;
   askKeeper(projectId: string, text: string): Promise<void>;
+}
+
+/**
+ * A request that went out and got no answer (the connection dropped, the
+ * Firelink took too long): it may have taken effect. Its message says so
+ * whole, and what to look at; never 「没…成」 before it nor 「再点一次」 after,
+ * or a retry does it twice (ui-guidelines 5.4, 5.7).
+ */
+export class MaybeDoneError extends Error {
+  override name = "MaybeDoneError";
+}
+
+/** What to say under an action that failed: 「没发出去：<why>」, or a MaybeDoneError's own words. */
+export function failureText(what: string, e: unknown, after = ""): string {
+  if (e instanceof MaybeDoneError) return e.message;
+  return `${what}：${e instanceof Error ? e.message : String(e)}${after}`;
 }

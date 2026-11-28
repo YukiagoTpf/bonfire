@@ -1,8 +1,10 @@
 import { create } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DeletedSchema, FleetUpdateSchema, SendResultSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
-import { Delivery, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema } from "@/protocol/bonfire/v1/types_pb";
+import { DeletedSchema, FleetUpdateSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
+import { Delivery, ItemSchema, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema, TurnState } from "@/protocol/bonfire/v1/types_pb";
+
+import { MaybeDoneError } from "@/model/transport";
 
 import { HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
@@ -146,5 +148,68 @@ describe("HubTransport", () => {
     last().push({ case: "fleetUpdate", value: create(FleetUpdateSchema, { rev: 6n, deleted: [create(DeletedSchema, { kind: "session", key: KEY })] }) });
     await flush();
     expect(t.getSnapshot().sessions).toEqual([]);
+  });
+
+  // H3: one id per draft, so a retry is not typed twice; a written request that got no answer may have gone through.
+  it("sends with the caller's message id, and a lost answer says it may have gone through", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const sent = t.send(KEY, "hello", undefined, "draft-1");
+    await flush();
+    expect(lastBody(last(), "sendMessage")).toMatchObject({ clientMsgId: "draft-1" });
+    const seen = expect(sent).rejects.toThrow(/可能已经发出去/u);
+    last().serverClose(1006);
+    await seen;
+    await expect(sent.catch((e: unknown) => e instanceof MaybeDoneError)).resolves.toBe(true);
+    await expect(sent.catch((e: Error) => e.message)).resolves.not.toMatch(/再点一次/u);
+  });
+
+  // M3: the hub may start a Keeper first; iOS waits 60 s. H3: a lost answer is not 「再点一次」.
+  it("waits 60 s for a Keeper, and a lost answer says to look before asking again", async () => {
+    const { t, last } = setup();
+    const keeper = create(SessionSummarySchema, { ref: ref("claude:k"), agent: "claude", role: SessionRole.KEEPER, workspaceName: "acme-api" });
+    await online(last(), [keeper]);
+    let settled = false;
+    const asked = t.askKeeper("acme-api", "ship it").finally(() => {
+      settled = true;
+    });
+    const said = asked.catch((e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(41_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await said).toMatch(/可能已经交给/u);
+  });
+
+  // L1: the newest turns' details first: those are on screen.
+  it("fetches the items of the newest turns first", async () => {
+    const { t, last } = setup();
+    await online(last());
+    t.watch(KEY);
+    await flush();
+    last().okAll("subscribe");
+    const turns = [create(TurnSchema, { turnId: "a", seqFrom: 1n, seqTo: 4n }), create(TurnSchema, { turnId: "b", seqFrom: 5n, seqTo: 9n }), create(TurnSchema, { turnId: "c", seqFrom: 10n, seqTo: 12n })];
+    last().push({ case: "sessionSnapshot", value: create(SessionSnapshotSchema, { session: ref("claude:a"), history: "h1", turns, toSeq: 12n }) });
+    last().push({ case: "sessionItems", value: create(SessionItemsSchema, { session: ref("claude:a"), fromSeq: 10n, toSeq: 12n, backlog: true, items: [10n, 11n, 12n].map((seq) => create(ItemSchema, { seq })) }) });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(last().requests("itemsRequest")[0]?.body.value).toMatchObject({ seqFrom: 5n, seqTo: 9n });
+  });
+
+  // L7: a session nobody shows any more is not drawn from turns that stopped updating.
+  it("shows no stale turns for a session no longer watched", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const unwatch = t.watch(KEY);
+    await flush();
+    last().okAll("subscribe");
+    last().push({ case: "sessionSnapshot", value: create(SessionSnapshotSchema, { session: ref("claude:a"), history: "h1", turns: [create(TurnSchema, { turnId: "t1", seqFrom: 1n, seqTo: 3n, state: TurnState.RUNNING })] }) });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.getSnapshot().details[KEY]!.turns.map((x) => x.state)).toEqual(["running"]);
+    unwatch();
+    await flush();
+    expect(t.getSnapshot().details[KEY]!.turns).toEqual([]);
+    // Watched again, it still picks up from where it was.
+    t.watch(KEY);
+    await flush();
+    expect(lastBody(last(), "subscribe")).toMatchObject({ topic: `session/${KEY}`, since: 3n, history: "h1" });
   });
 });

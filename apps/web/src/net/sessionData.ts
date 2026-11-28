@@ -19,6 +19,8 @@ export interface SessionData {
   itemsTo: number;
   /** What the agent is writing now; cleared by an empty one (§6.4). */
   live?: LiveTail;
+  /** Nobody watches it now, so nothing updates it: kept to resume from, not drawn. A snapshot makes it fresh. */
+  stale?: boolean;
 }
 
 export const EMPTY_SESSION: SessionData = { loaded: false, history: "", turns: [], items: new Map(), itemsTo: 0 };
@@ -43,6 +45,7 @@ export function applySnapshot(data: SessionData, snap: SessionSnapshot): Session
     itemsTo: snap.rewritten ? 0 : data.itemsTo,
     // What is being written comes after the snapshot.
     live: undefined,
+    stale: false,
   };
 }
 
@@ -92,18 +95,16 @@ export function resumePoint(data: SessionData): { since: bigint; history: string
   return last > 0n ? { since: last, history: data.history } : undefined;
 }
 
-/** The seqs of turns whose items are not here yet, as one range; undefined when all are. */
-export function missingItems(data: SessionData): { from: number; to: number } | undefined {
-  let from = Infinity;
-  let to = 0;
-  for (const t of data.turns) {
+/** The turns whose items are not here yet, newest first, as seq ranges. */
+export function missingItems(data: SessionData): Array<{ from: number; to: number }> {
+  const out: Array<{ from: number; to: number }> = [];
+  for (const t of [...data.turns].reverse()) {
     if (t.abandoned) continue;
     const a = Number(t.seqFrom);
     const b = Number(t.seqTo);
     if (a === 0 || b < a) continue;
     if (data.items.has(a) && data.items.has(b)) continue;
-    from = Math.min(from, a);
-    to = Math.max(to, b);
+    out.push({ from: a, to: b });
   }
-  return to > 0 ? { from, to } : undefined;
+  return out;
 }

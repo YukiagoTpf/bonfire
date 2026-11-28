@@ -17,8 +17,11 @@ import {
   ItemKind,
   ItemSchema,
   MachineSchema,
+  PermissionGrantSchema,
   PermissionOptionSchema,
   PermissionRequestSchema,
+  PlanMode,
+  PlanReviewSchema,
   PermissionScope,
   QuestionOptionSchema,
   QuestionSchema,
@@ -248,7 +251,7 @@ const permission = (fields: Partial<MessageInitShape<typeof InteractionSchema>> 
 
 describe("cards", () => {
   it("a permission card, pending and answered", () => {
-    expect(interactionView(permission())).toMatchObject({ kind: "permission", tool: "Bash", summary: "rm -rf build", scopes: ["once", "session"], state: "pending" });
+    expect(interactionView(permission())).toMatchObject({ kind: "permission", tool: "Bash", summary: "rm -rf build", scopes: ["once"], state: "pending" });
     const done = permission({
       state: InteractionState.RESOLVED,
       resolution: { decision: { case: "permission", value: { allow: true, scope: PermissionScope.SESSION } } } as Interaction["resolution"],
@@ -317,5 +320,60 @@ describe("cards", () => {
     const dialog = create(InteractionSchema, { id: "d1", content: { case: "dialog", value: create(DialogSchema, { rev: "r9", options: [create(DialogOptionSchema, { key: "1", label: "Yes" })] }) } });
     expect(resolutionOf(dialog, { kind: "dialog", key: "1" }).decision).toMatchObject({ case: "dialog", value: { optionKey: "1", rev: "r9" } });
     expect(resolutionOf(dialog, { kind: "plan", approve: false, feedback: "smaller" }).decision).toMatchObject({ case: "plan", value: { approve: false, action: "revise", feedback: "smaller" } });
+  });
+});
+
+const runtime = (kinds: Array<[string, string]>) =>
+  permission({
+    content: {
+      case: "permission",
+      value: create(PermissionRequestSchema, {
+        toolName: "Bash",
+        summary: "npm test",
+        scopes: [PermissionScope.ONCE, PermissionScope.SESSION, PermissionScope.ALWAYS],
+        options: kinds.map(([id, kind]) => create(PermissionOptionSchema, { id, kind })),
+      }),
+    },
+  });
+
+const legacy = (fields: Partial<MessageInitShape<typeof PermissionRequestSchema>>) =>
+  permission({ content: { case: "permission", value: create(PermissionRequestSchema, { toolName: "Bash", summary: "npm test", ...fields } as MessageInitShape<typeof PermissionRequestSchema>) } });
+
+const deny = (card: Interaction) => resolutionOf(card, { kind: "permission", allow: false }).decision;
+
+describe("review fixes: plans and permissions", () => {
+  const plan = create(InteractionSchema, { id: "p1", content: { case: "plan", value: create(PlanReviewSchema, { planMarkdown: "1. do it" }) } });
+
+  // H1: an approval without a mode turned into auto mode on herdr Claude.
+  it("approves a plan with a mode, never unspecified", () => {
+    expect(resolutionOf(plan, { kind: "plan", approve: true }).decision).toMatchObject({ case: "plan", value: { approve: true, mode: PlanMode.DEFAULT } });
+    expect(resolutionOf(plan, { kind: "plan", approve: true, mode: "acceptEdits" }).decision).toMatchObject({ case: "plan", value: { mode: PlanMode.ACCEPT_EDITS } });
+    expect(resolutionOf(plan, { kind: "plan", approve: false, feedback: "no" }).decision).toMatchObject({ case: "plan", value: { approve: false } });
+  });
+
+
+  // H2: a runtime card offers only what its options allow, and every answer names an option.
+  it("a runtime card offers only the scopes its options have", () => {
+    const card = runtime([["s1", "allow_session"], ["d1", "deny_once"]]);
+    expect(interactionView(card)).toMatchObject({ scopes: ["session"] });
+    expect(() => resolutionOf(card, { kind: "permission", allow: true, scope: "once" })).toThrow();
+    expect(resolutionOf(card, { kind: "permission", allow: true, scope: "session" }).decision).toMatchObject({ value: { optionId: "s1" } });
+  });
+
+  // L3: deny with deny_once, else cancel, else deny_always; none: refused here.
+  it("denies with the narrowest option there is", () => {
+    expect(deny(runtime([["a", "allow_once"], ["c1", "cancel"], ["da", "deny_always"], ["d1", "deny_once"]]))).toMatchObject({ value: { optionId: "d1" } });
+    expect(deny(runtime([["a", "allow_once"], ["da", "deny_always"], ["c1", "cancel"]]))).toMatchObject({ value: { optionId: "c1" } });
+    expect(deny(runtime([["a", "allow_once"], ["da", "deny_always"]]))).toMatchObject({ value: { optionId: "da" } });
+    expect(() => deny(runtime([["a", "allow_once"]]))).toThrow();
+  });
+
+  // L4: 「以后都允许」 only when the agent says what it lets through (grants); session from scopes, as iOS.
+  it("a card without runtime options: once, then the grants, else session from its scopes", () => {
+    expect(interactionView(legacy({ scopes: [PermissionScope.ONCE, PermissionScope.SESSION, PermissionScope.ALWAYS] }))).toMatchObject({ scopes: ["once", "session"] });
+    expect(interactionView(legacy({ scopes: [PermissionScope.ONCE], grants: [create(PermissionGrantSchema, { scope: PermissionScope.ALWAYS, note: "以 npm 开头的命令" })] }))).toMatchObject({
+      scopes: ["once", "always"],
+      alwaysNote: "以 npm 开头的命令",
+    });
   });
 });

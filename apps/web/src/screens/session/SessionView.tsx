@@ -4,7 +4,8 @@ import { meterLevel, percent, tokens } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
-import type { SessionOption } from "@/model/transport";
+import { useDraftId } from "@/model/messageId";
+import { failureText, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
@@ -359,6 +360,8 @@ function SessionComposer({
   const transport = useTransport();
   const names = useNames();
   const [draft, setDraft] = useState("");
+  // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
+  const draftId = useDraftId();
   const [target, setTarget] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -391,6 +394,8 @@ function SessionComposer({
             setResuming(true);
             try {
               await transport.resumeSession(session.id);
+            } catch (e) {
+              onNotice({ tone: "error", text: failureText("没恢复成", e) });
             } finally {
               setResuming(false);
             }
@@ -509,11 +514,15 @@ function SessionComposer({
       onSend={(text, other) => {
         const handTo = chat ? target : null;
         setTarget(null);
-        transport.send(session.id, withTarget(text, handTo), working ? (other ? otherWay : way) : undefined).catch((e: unknown) => {
-          setDraft(text);
-          setTarget(handTo);
-          onNotice({ tone: "error", text: `没发出去：${e instanceof Error ? e.message : String(e)}` });
-        });
+        const words = withTarget(text, handTo);
+        transport.send(session.id, words, working ? (other ? otherWay : way) : undefined, draftId.for(words)).then(
+          () => draftId.sent(),
+          (e: unknown) => {
+            setDraft(text);
+            setTarget(handTo);
+            onNotice({ tone: "error", text: failureText("没发出去", e) });
+          },
+        );
       }}
       onInterrupt={
         caps.interrupt

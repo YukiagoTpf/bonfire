@@ -13,8 +13,10 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `src/styles/` | `tokens.css`（颜色、圆角、动效、字重，浅深两套）；`index.css` 只引入 |
 | `src/ui/` | 原语。页面只用它们拼 |
 | `src/model/` | 视图类型、`Transport` 接口、排序分组、格式化。项目、任务、账本是临时类型，以后从 proto 来 |
+| `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`）、fleet 和会话的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
 | `src/screens/cards/` | 可复用的卡片（Leader 简报、要你回答的卡、Leader 状态行）：一个文件一个，props 只收数据和回调，不读 hub |
 | `src/screens/` | 页面：会话页（`session/`）、主界面（`main/`：`MainScreen` 按宽度挑布局 H 的 `layoutH/` 或布局 I 的 `layoutI/`，`layout.md` 第 12 节）；把 hub 的状态经 `src/model/` 算成页面要的数据 |
+| `src/app/` | 生产的 App：配对页、连上以后的主界面 |
 | `src/dev/` | fixtures、`FakeTransport`、gallery。生产构建里没有 |
 
 ## 2. 原语
@@ -72,7 +74,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ## 5. 数据、fixtures、gallery
 
-- 页面只认 `Transport`（`src/model/transport.ts`），经 `useHub()`、`useTransport()` 拿。真的连接以后实现同一个接口。
+- 页面只认 `Transport`（`src/model/transport.ts`），经 `useHub()`、`useTransport()` 拿。真的连接是 `src/net/HubTransport.ts`（第 8 节），gallery 和演示用 `FakeTransport`。
+- 显示一个会话的轮次的页面调 `useWatch(id)`（会话页、布局 I 的会话格和 Worker 格）：真的连接这时才订阅它（`protocol.md` 第 6.2 节）；没人看的会话只有摘要和卡片。
 - `FakeTransport` 按场景演：发消息会流式回答；忙时按投递方式排队、中途补充或等这一轮结束；回答卡片会改状态；`failActions` 让一次性操作失败（5.7）。
 - 场景在 `src/dev/fixtures/scenarios.ts`，数据只用占位值（`my-mac`、`dev-box`、`acme-api`、`/home/me/…`）。
 - gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、字号。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。主界面只有一套，按 frame 的宽度自己挑形态：窄于 1100 是布局 H，1100 起是布局 I；要看哪一种就把 frame 开成那么宽（`?open=<会话>` 先开一个会话）。会话页的状态也是在主界面里开着那个会话。
@@ -83,11 +86,11 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 | 命令 | 结果 |
 | --- | --- |
-| `npm run dev` | 开发：App、gallery、fixtures 都在 |
+| `npm run dev` | 开发：gallery、fixtures；`/app` 是真的 App，连 `BONFIRE_DEV_HUB`（第 8.4 节） |
 | `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP |
 | `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；`npm run preview` 起服务 |
 
-`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP。
+`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的东西（`BONFIRE_DEV_`、加 token 的请求头）。
 
 ## 7. 检查
 
@@ -116,3 +119,49 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 基线不进 git，只放在协调的人的 Mac 上：默认 `apps/web/e2e/baselines/<系统>/`（已 gitignore），`SCAN_BASELINES=<目录>` 可以换地方（几个 worktree 共用一份时用）。
 - 有基线的机器才比截图；没有的（CI 的 Linux、别人的电脑）只跑上面的检查，日志里写「checks only」。字体渲染跟系统走，基线只和做它的系统比。
 - 界面有意改了样子时，`UPDATE_BASELINES=1 npm run scan` 重写基线。要先经协调的人同意；改样子的那个提交里写清哪些状态变了、为什么。
+
+## 8. 真的连接（`src/net/`）
+
+生产的 App（`src/app/App.tsx`）：没配对时是配对页，配对以后在主界面上用 `HubTransport`。逻辑照 iOS 的 `HubLink.swift`、`Fleet.swift`、`SessionModel.swift`。
+
+### 8.1 配对和登录
+
+- 网页由 Firelink 自己发，和 `/v1` 同源。token 在 hub 设的 HttpOnly cookie 里，JS 拿不到（hub 那边的做法见 `protocol.md`）。
+- 配对页：贴 `firelink kindle device <名字>` 打出来的码或链接，`POST /v1/pair`（`platform` 是 `web`）。localStorage 只存 `{hub_id, hub_name, device_id, role}`，老 hub 回了 token 也不存。
+- 401、429、连不上各一句话（ui-guidelines 5.4）。被 hub 拒绝（4401、4410）回配对页，说为什么；4400、4409 停在一页说明上，不再连。
+- 「管理」页最后一行「移除这个 Firelink」：确认后 `POST /v1/web/logout`，成了回配对页；没成在下面一行说（ui-guidelines 1.5、6.1、5.10）。只有真的 App 有（`AccountContext`），gallery 里没有。
+
+### 8.2 连接
+
+- `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（拿结构化的 `AgentCaps` 和整个排队，`protocol.md` 第 2.4 节）。
+- 重连、关闭码、请求等连接、不重发写出去的请求：照 `protocol.md` 第 3.2、3.3 节，`link.ts` 有单测。断线不到 5 秒 `hub.connected` 不变，界面不提示。
+- 浏览器发不了 WebSocket ping，也看不到 hub 的 ping（浏览器自己回 pong）。所以：
+  - 收到任何帧都算活着；安静 20 秒发一个 `GetAttentionRules`（hub 从内存回，任何角色都能发），60 秒什么都没收到就当断了，马上重拨；
+  - 页面回到前台（`visibilitychange`）、点「重新连接 Firelink」：先发一个，3 秒没有任何帧就重拨，不等退避。
+- 页面前后台随 `ClientState{foreground}` 告诉 hub（握手后一次，之后每次变）。不报的话，藏在后台的标签页也算「有人开着会话页」，hub 就扣着手机的推送（`protocol.md` 第 13 节）。
+
+### 8.3 数据怎么来
+
+| 视图 | 从哪来 |
+| --- | --- |
+| 会话（`SessionView`） | `fleet` 的会话摘要。id 是 `<机器>/<环境>/<会话>`。能力从这个环境的 `AgentInfo.caps`，老 daemon 没有时按 `actions` 推 |
+| 轮次（`TurnView`） | 订阅了的会话：`SessionSnapshot`、`TurnUpdate`、`SessionItems`、`LiveTail`。有条目时按条目画（工具和结果配对、插话放在它进来的位置），没有时按 `Turn.steps` 画。快照里较早几轮的条目另外取，最多 6 页 |
+| 卡片 | `fleet` 的交互，放进它第一次出现时那个会话的最后一轮，之后不挪。没订阅的会话没有轮次时，放在一个只装卡片的轮次里，首页的卡才找得到。Leader 管着的 Worker 卡片（`handled_by`）只在打开那个 Worker 时出现 |
+| 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上 |
+| 项目 | 没有 proto：按会话的 herdr 工作区名（没有就用目录最后一段）分组 |
+| 任务、账本 | 没有 proto，是空的 |
+
+还没接上的：轮次里的图片和文件（没有对应的块）、表单卡片（`FormRequest`）、会话的模型列表（只有当前模型；完整的要 `ListModels`，它会在电脑上打开 agent 的选择器，不能每次打开会话都问）、撤回的消息放回输入框、人设图和仓库头像。
+
+### 8.4 开发时连真的 hub
+
+`npm run dev` 的 `/app`：开发服务器把 `/v1`（HTTP 和 WebSocket）转给 `BONFIRE_DEV_HUB`。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `BONFIRE_DEV_HUB` | hub 的地址，比如 `http://127.0.0.1:8443` |
+| `BONFIRE_DEV_TOKEN` | 设了就给转过去的请求加 `Authorization: Bonfire <token>`（`firelink kindle device` 的码换来的 token），不用 cookie |
+| `BONFIRE_DEV_DEVICE_ID` | 这个 token 的设备 id；设了就跳过配对页 |
+
+- 转发时把 `Origin` 换成 hub 自己的：hub 只收同源的 WebSocket。
+- 这些只在开发服务器里，两种构建里都没有（`check-bundle.ts` 查）。

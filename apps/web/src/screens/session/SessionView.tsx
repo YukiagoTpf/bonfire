@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { meterLevel, percent, tokens } from "@/model/format";
-import { useHub, useTransport } from "@/model/hub";
+import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
 import type { SessionOption } from "@/model/transport";
@@ -105,6 +105,7 @@ export function SessionView({
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
 
+  useWatch(sessionId);
   // Seen once open (新进展 → quiet); not while it sits on the strip's hidden page.
   const visible = usePaneVisible();
   useEffect(() => {

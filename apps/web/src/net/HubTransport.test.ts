@@ -1,0 +1,150 @@
+import { create } from "@bufbuild/protobuf";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DeletedSchema, FleetUpdateSchema, SendResultSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
+import { Delivery, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema } from "@/protocol/bonfire/v1/types_pb";
+
+import { HubTransport } from "./HubTransport";
+import { socketFactory, type FakeSocket } from "./testing";
+
+const ref = (sessionId: string) => create(SessionRefSchema, { machineId: "m1", envId: "native", sessionId });
+const KEY = "m1/native/claude:a";
+
+function setup() {
+  const { sockets, make } = socketFactory();
+  const rejected: number[] = [];
+  const t = new HubTransport({ url: "wss://hub.example.com/v1/client", deviceId: "dev1", hubName: "Firelink", appVersion: "dev", socket: make, random: () => 0, visible: () => true, onRejected: (c) => rejected.push(c) });
+  t.start();
+  return { t, sockets, rejected, last: () => sockets.at(-1)! };
+}
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+/** Says welcome, answers the fleet subscription and pushes one session. */
+async function online(s: FakeSocket, sessions = [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", title: "Fix it", workspaceName: "acme-api" })], rev = 5n) {
+  await s.welcome();
+  await flush();
+  s.okAll("subscribe");
+  s.push({ case: "fleetUpdate", value: create(FleetUpdateSchema, { rev, full: true, sessions }) });
+  await flush();
+}
+
+const lastBody = (s: FakeSocket, kind: Parameters<FakeSocket["requests"]>[0]) => s.requests(kind).at(-1)!.body.value as never;
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("HubTransport", () => {
+  it("subscribes to the fleet after hello, says it is in front, and shows the sessions", async () => {
+    const { t, last } = setup();
+    await online(last());
+    expect(last().requests("clientState")).toHaveLength(1);
+    expect(lastBody(last(), "subscribe")).toMatchObject({ topic: "fleet", since: 0n });
+    expect(t.getSnapshot().sessions.map((s) => s.id)).toEqual([KEY]);
+    expect(t.getSnapshot().hub).toMatchObject({ name: "Firelink", connected: true });
+  });
+
+  it("follows a watched session and picks up from where it was after a drop", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const unwatch = t.watch(KEY);
+    await flush();
+    expect(lastBody(last(), "subscribe")).toMatchObject({ topic: `session/${KEY}`, since: 0n, history: "", lazyImages: true });
+    last().okAll("subscribe");
+    last().push({ case: "sessionSnapshot", value: create(SessionSnapshotSchema, { session: ref("claude:a"), history: "h1", turns: [create(TurnSchema, { turnId: "t1", seqFrom: 1n, seqTo: 7n, prompt: "go" })] }) });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.getSnapshot().details[KEY]!.turns.map((x) => x.id)).toEqual(["t1"]);
+
+    last().serverClose(1006);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await last().welcome();
+    await flush();
+    const subs = last().requests("subscribe").map((r) => r.body.value as { topic: string; since: bigint; history: string });
+    expect(subs).toEqual(expect.arrayContaining([expect.objectContaining({ topic: "fleet", since: 5n }), expect.objectContaining({ topic: `session/${KEY}`, since: 7n, history: "h1" })]));
+
+    unwatch();
+    expect(lastBody(last(), "unsubscribe")).toMatchObject({ topic: `session/${KEY}` });
+  });
+
+  it("sends a message once, with an id to keep it from being typed twice", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const sent = t.send(KEY, "hello", "steer");
+    await flush();
+    const req = last().requests("sendMessage")[0]!;
+    // Idle: a new turn; how it lands while busy does not apply.
+    expect(req.body.value).toMatchObject({ text: "hello", delivery: "" });
+    expect((req.body.value as { clientMsgId: string }).clientMsgId).toMatch(/^[0-9a-f-]{36}$/u);
+    last().reply(req.id, { case: "sendResult", value: create(SendResultSchema, { delivery: Delivery.YES }) });
+    await expect(sent).resolves.toBeUndefined();
+  });
+
+  it("while it works, the delivery the user picked goes along", async () => {
+    const { t, last } = setup();
+    await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", state: SessionState.WORKING })]);
+    void t.send(KEY, "also this", "steer").catch(() => undefined);
+    await flush();
+    expect(lastBody(last(), "sendMessage")).toMatchObject({ delivery: "steer" });
+  });
+
+  it("rejects with the reason in the user's words", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const sent = t.interrupt(KEY);
+    await flush();
+    last().replyError(last().requests("interrupt")[0]!.id, "env_offline");
+    await expect(sent).rejects.toThrow("那台电脑离线了");
+  });
+
+  it("maps the queue, the stop and ending a Leader to their requests", async () => {
+    const { t, last } = setup();
+    await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", role: SessionRole.LEADER, queued: ["one", "two"] })]);
+    const queuedId = t.getSnapshot().details[KEY]!.queued[1]!.id;
+    void t.withdrawQueued(KEY, queuedId).catch(() => undefined);
+    void t.stopTask(KEY, "toolu_1").catch(() => undefined);
+    void t.endSession(KEY).catch(() => undefined);
+    await flush();
+    expect(lastBody(last(), "queueAction")).toMatchObject({ index: 1, text: "two", action: 2 });
+    expect(lastBody(last(), "stopBackgroundTask")).toMatchObject({ toolUseId: "toolu_1", all: false });
+    expect(last().requests("stopTeam")).toHaveLength(1);
+    expect(last().requests("endSession")).toHaveLength(0);
+  });
+
+  it("asks a project's Keeper on the computer where it runs", async () => {
+    const { t, last } = setup();
+    const keeper = create(SessionSummarySchema, { ref: ref("claude:k"), agent: "claude", role: SessionRole.KEEPER, workspaceName: "acme-api" });
+    await online(last(), [keeper]);
+    void t.askKeeper("acme-api", "ship it").catch(() => undefined);
+    await flush();
+    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", machineId: "m1", envId: "native", text: "ship it" });
+  });
+
+  it("says connected through a short drop, and not after 5 s", async () => {
+    const { t, last } = setup();
+    await online(last());
+    last().serverClose(1006);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(t.getSnapshot().hub.connected).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Dialled again by now, still no welcome: what shows is from when the hub last spoke.
+    expect(t.getSnapshot().hub.connected).toBe(false);
+    expect(t.getSnapshot().hub.cachedAt).toBeGreaterThan(0);
+  });
+
+  it("hands a final close code on, and stops", async () => {
+    const { last, rejected, sockets } = setup();
+    await online(last());
+    last().serverClose(4410);
+    expect(rejected).toEqual([4410]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("a session ended elsewhere leaves the snapshot", async () => {
+    const { t, last } = setup();
+    await online(last());
+    last().push({ case: "fleetUpdate", value: create(FleetUpdateSchema, { rev: 6n, deleted: [create(DeletedSchema, { kind: "session", key: KEY })] }) });
+    await flush();
+    expect(t.getSnapshot().sessions).toEqual([]);
+  });
+});

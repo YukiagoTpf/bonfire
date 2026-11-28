@@ -1,0 +1,321 @@
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
+import { describe, expect, it } from "vitest";
+
+import { DeletedSchema, FleetUpdateSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
+import {
+  AgentCapsSchema,
+  AgentInfoSchema,
+  Attention,
+  BriefSchema,
+  DialogOptionSchema,
+  DialogSchema,
+  EnvSchema,
+  EscalationSchema,
+  HostStatus,
+  InteractionSchema,
+  InteractionState,
+  ItemKind,
+  ItemSchema,
+  MachineSchema,
+  PermissionOptionSchema,
+  PermissionRequestSchema,
+  PermissionScope,
+  QuestionOptionSchema,
+  QuestionSchema,
+  QuestionsSchema,
+  Role,
+  SessionRefSchema,
+  SessionRole,
+  SessionState,
+  SessionSummarySchema,
+  StepKind,
+  StepSchema,
+  TeamCountsSchema,
+  ToolKind,
+  ToolTallySchema,
+  TurnSchema,
+  TurnState,
+  type Interaction,
+  type Item,
+  type SessionSummary,
+  type Turn,
+} from "@/protocol/bonfire/v1/types_pb";
+
+import { applyFleet, EMPTY_FLEET, sessionKey, type Fleet } from "./fleet";
+import { capsOf, interactionView, parseQueuedId, sessionView, toSnapshot, turnView } from "./mapping";
+import { resolutionOf } from "./resolution";
+import { addItems, applySnapshot, EMPTY_SESSION, type SessionData } from "./sessionData";
+
+const ref = (sessionId: string, machineId = "m1", envId = "native") => create(SessionRefSchema, { machineId, envId, sessionId });
+
+function summary(sessionId: string, fields: Partial<MessageInitShape<typeof SessionSummarySchema>> = {}): SessionSummary {
+  return create(SessionSummarySchema, {
+    ref: ref(sessionId),
+    agent: "claude",
+    title: "Fix the login timeout",
+    cwd: "/home/me/acme-api",
+    workspaceName: "acme-api",
+    updatedAtMs: 1_000n,
+    ...fields,
+  } as MessageInitShape<typeof SessionSummarySchema>);
+}
+
+function fleetOf(fields: Partial<MessageInitShape<typeof FleetUpdateSchema>>): Fleet {
+  return applyFleet(EMPTY_FLEET, create(FleetUpdateSchema, { rev: 1n, full: true, machines: [create(MachineSchema, { machineId: "m1", name: "my-mac", online: true })], ...fields } as MessageInitShape<typeof FleetUpdateSchema>));
+}
+
+const item = (seq: number, fields: Partial<MessageInitShape<typeof ItemSchema>>): Item => create(ItemSchema, { seq: BigInt(seq), tsMs: BigInt(seq * 1000), ...fields } as MessageInitShape<typeof ItemSchema>);
+
+const turn = (fields: Partial<MessageInitShape<typeof TurnSchema>>): Turn => create(TurnSchema, { turnId: "t1", seqFrom: 1n, seqTo: 5n, state: TurnState.DONE, startedAtMs: 1_000n, endedAtMs: 9_000n, ...fields } as MessageInitShape<typeof TurnSchema>);
+
+const loaded = (turns: Turn[], items: Item[] = []): SessionData => addItems(applySnapshot(EMPTY_SESSION, create(SessionSnapshotSchema, { history: "h1", turns })), items);
+
+describe("fleet", () => {
+  it("applies changes in order, deletions and a full update that starts over", () => {
+    let f = fleetOf({ sessions: [summary("claude:a"), summary("claude:b")] });
+    expect([...f.sessions.keys()]).toEqual(["m1/native/claude:a", "m1/native/claude:b"]);
+    f = applyFleet(f, create(FleetUpdateSchema, { rev: 2n, deleted: [create(DeletedSchema, { kind: "session", key: "m1/native/claude:a" })] }));
+    expect([...f.sessions.keys()]).toEqual(["m1/native/claude:b"]);
+    expect(f.rev).toBe(2n);
+    f = applyFleet(f, create(FleetUpdateSchema, { rev: 1n, full: true, sessions: [summary("claude:c")] }));
+    expect([...f.sessions.keys()]).toEqual(["m1/native/claude:c"]);
+    expect(f.machines.size).toBe(0);
+    expect(f.rev).toBe(1n);
+  });
+});
+
+describe("sessions", () => {
+  it("reads a summary: key, project, machine, role, attention, brief, team", () => {
+    const leader = summary("claude:l", {
+      role: SessionRole.LEADER,
+      attention: Attention.RUNNING,
+      state: SessionState.WORKING,
+      activityKind: ToolKind.RUN,
+      activity: "npm test",
+      brief: create(BriefSchema, { goal: "Fix the login", now: "Running the tests" }),
+      team: create(TeamCountsSchema, { workers: 2, working: 1, failed: 1 }),
+      parent: ref("claude:k"),
+      contextTokens: 64_000n,
+      contextWindow: 200_000n,
+      queued: ["after this, the docs"],
+    });
+    const f = fleetOf({ sessions: [leader] });
+    const v = sessionView(leader, f);
+    expect(v).toMatchObject({
+      id: "m1/native/claude:l",
+      project: "acme-api",
+      machine: "my-mac",
+      role: "leader",
+      attention: "working",
+      activity: "正在跑 npm test",
+      brief: { goal: "Fix the login", now: "Running the tests" },
+      workers: { total: 2, working: 1, waiting: 0, failed: 1 },
+      parentId: "m1/native/claude:k",
+      context: { used: 64_000, window: 200_000 },
+    });
+    expect(v.ended).toBeUndefined();
+  });
+
+  it("a project without a workspace is its directory's last part", () => {
+    expect(sessionView(summary("pi:a", { workspaceName: "", cwd: "/home/me/notes/" }), fleetOf({})).project).toBe("notes");
+  });
+
+  it("an ended session, and a hub from before briefs: attention from the state", () => {
+    const s = summary("codex:a", { hostStatus: HostStatus.NOT_RUNNING, state: SessionState.UNREAD });
+    expect(sessionView(s, fleetOf({}))).toMatchObject({ ended: true, attention: "new" });
+    expect(sessionView(summary("x", { state: SessionState.NEEDS_YOU }), fleetOf({})).attention).toBe("waiting");
+  });
+
+  it("an escalation names the card where it lives and never a Worker", () => {
+    const worker = summary("claude:w", { role: SessionRole.WORKER });
+    const card = create(InteractionSchema, { id: "ix1", session: ref("claude:w"), state: InteractionState.PENDING });
+    const leader = summary("claude:l", {
+      role: SessionRole.LEADER,
+      attention: Attention.WAITING_ON_YOU,
+      escalation: create(EscalationSchema, { text: "Delete the old API?", from: ref("claude:w"), interactionId: "ix1", atMs: 5_000n }),
+    });
+    const v = sessionView(leader, fleetOf({ sessions: [worker, leader], interactions: [card] }));
+    expect(v.escalation).toEqual({ text: "Delete the old API?", card: { sessionId: "m1/native/claude:w", interactionId: "ix1" }, at: 5_000 });
+  });
+
+  it("takes the agent's own capabilities, and works out a herdr session's from its actions", () => {
+    const env = create(EnvSchema, {
+      machineId: "m1",
+      envId: "native",
+      hostKind: "herdr",
+      agents: [
+        create(AgentInfoSchema, { kind: "codex", caps: create(AgentCapsSchema, { steer: true, queueSendNow: true, interrupt: true, permissionModes: ["a", "b"] }) }),
+        create(AgentInfoSchema, { kind: "claude", actions: ["queue.withdraw", "background.stop"] }),
+      ],
+    });
+    expect(capsOf(summary("codex:a", { agent: "codex" }), env)).toMatchObject({ steer: true, queueSendNow: true, interrupt: true, permissionModes: ["a", "b"] });
+    expect(capsOf(summary("claude:a"), env)).toMatchObject({ steer: false, withdrawQueued: true, stopSingleTask: true, rewindConversation: false, interrupt: true });
+  });
+
+  it("derives projects from the sessions; no tasks or ledger yet", () => {
+    const snap = toSnapshot({
+      fleet: fleetOf({ sessions: [summary("a"), summary("b", { workspaceName: "web" })] }),
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 0,
+    });
+    expect(snap.projects.map((p) => p.id)).toEqual(["acme-api", "web"]);
+    expect(snap.projects[0]).toMatchObject({ machines: ["my-mac"], dirs: ["/home/me/acme-api"] });
+    expect(snap.tasks).toEqual([]);
+    expect(snap.details["m1/native/a"]).toEqual({ turns: [], queued: [], background: [] });
+  });
+
+  it("queued messages carry their place and words, which QueueAction names", () => {
+    const snap = toSnapshot({ fleet: fleetOf({ sessions: [summary("a", { queued: ["one", "two: more"] })] }), sessions: new Map(), open: new Set(), placed: new Map(), hubName: "", connected: true, now: 0 });
+    const queued = snap.details["m1/native/a"]!.queued;
+    expect(queued.map((q) => parseQueuedId(q.id))).toEqual([
+      { index: 0, text: "one" },
+      { index: 1, text: "two: more" },
+    ]);
+  });
+});
+
+describe("turns", () => {
+  it("from items: words, tools with their results, a failed one, an interjection where it came", () => {
+    const t = turn({ prompt: "Fix it", seqTo: 7n, interjections: ["also the docs"], interjectionSeqs: [5n], digest: "你：Fix it → fixed" });
+    const items = [
+      item(1, { kind: ItemKind.TEXT, role: Role.USER, text: "Fix it", turnStart: true }),
+      item(2, { kind: ItemKind.TOOL_USE, toolUseId: "u1", toolKind: ToolKind.RUN, toolSummary: "npm test" }),
+      item(3, { kind: ItemKind.TOOL_RESULT, toolUseId: "u1", text: "1 failed", isError: true }),
+      item(4, { kind: ItemKind.TOOL_USE, toolUseId: "u2", toolKind: ToolKind.EDIT, filePath: "src/login.ts", diff: "+a", linesAdded: 1 }),
+      item(5, { kind: ItemKind.TEXT, role: Role.USER, text: "also the docs", queued: true }),
+      item(6, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "Done." }),
+      item(7, { kind: ItemKind.MARKER, noticeKind: "queue_take" }),
+    ];
+    const v = turnView(t, loaded([t], items), 0);
+    expect(v).toMatchObject({ id: "t1", cause: "you", prompt: "Fix it", digest: "Fix it → fixed", state: "done", unseen: true });
+    expect(v.blocks.map((b) => b.kind)).toEqual(["tools", "interjection", "text"]);
+    const tools = v.blocks[0];
+    expect(tools?.kind === "tools" && tools.calls).toEqual([
+      { id: "u1", kind: "run", summary: "npm test", output: "1 failed", failed: true, startedAt: 2000, endedAt: 3000 },
+      { id: "u2", kind: "edit", summary: "src/login.ts", diff: "+a", added: 1, startedAt: 4000 },
+    ]);
+  });
+
+  it("from steps while the items are not here; seen ones are not new", () => {
+    const t = turn({
+      prompt: "",
+      steps: [
+        create(StepSchema, { kind: StepKind.NOTICE, label: "wakeup", text: "check CI" }),
+        create(StepSchema, { kind: StepKind.TOOLS, label: "Bash", tools: [create(ToolTallySchema, { kind: ToolKind.RUN, count: 2 })] }),
+        create(StepSchema, { kind: StepKind.TEXT, text: "CI is green" }),
+      ],
+    });
+    const v = turnView(t, loaded([t]), 10_000);
+    expect(v).toMatchObject({ cause: "wake", prompt: "check CI" });
+    expect(v.unseen).toBeUndefined();
+    expect(v.blocks.map((b) => b.kind)).toEqual(["tools", "text"]);
+  });
+
+  it("a running turn shows what is being written", () => {
+    const t = turn({ state: TurnState.RUNNING, endedAtMs: 0n, prompt: "go" });
+    const data = { ...loaded([t]), live: { turnId: "t1", text: "Halfway" } as SessionData["live"] };
+    const v = turnView(t, data, 0);
+    expect(v.state).toBe("running");
+    expect(v.blocks.at(-1)).toMatchObject({ kind: "text", text: "Halfway", streaming: true });
+  });
+
+  it("the team's words are not the user's", () => {
+    expect(turnView(turn({ prompt: "Do part 2", fromTeam: true }), loaded([]), 0).cause).toBe("team");
+  });
+});
+
+const permission = (fields: Partial<MessageInitShape<typeof InteractionSchema>> = {}): Interaction =>
+  create(InteractionSchema, {
+    id: "ix1",
+    session: ref("claude:a"),
+    state: InteractionState.PENDING,
+    createdAtMs: 3_000n,
+    content: {
+      case: "permission",
+      value: create(PermissionRequestSchema, {
+        toolName: "Bash",
+        summary: "rm -rf build",
+        scopes: [PermissionScope.ONCE, PermissionScope.SESSION],
+        options: [create(PermissionOptionSchema, { id: "o1", kind: "allow_once" }), create(PermissionOptionSchema, { id: "o2", kind: "deny_once", destructive: false })],
+      }),
+    },
+    ...fields,
+  } as MessageInitShape<typeof InteractionSchema>);
+
+describe("cards", () => {
+  it("a permission card, pending and answered", () => {
+    expect(interactionView(permission())).toMatchObject({ kind: "permission", tool: "Bash", summary: "rm -rf build", scopes: ["once", "session"], state: "pending" });
+    const done = permission({
+      state: InteractionState.RESOLVED,
+      resolution: { decision: { case: "permission", value: { allow: true, scope: PermissionScope.SESSION } } } as Interaction["resolution"],
+    });
+    expect(interactionView(done)).toMatchObject({ state: "allowed", scope: "session" });
+    expect(interactionView(permission({ state: InteractionState.EXPIRED }))).toBeUndefined();
+  });
+
+  it("shows a session's cards in its latest turn, and keeps them there", () => {
+    const s = summary("claude:a");
+    const t1 = turn({ turnId: "t1" });
+    const placed = new Map<string, string>();
+    const input = (turns: Turn[]) => ({
+      fleet: fleetOf({ sessions: [s], interactions: [permission()] }),
+      sessions: new Map([[sessionKey(s.ref), loaded(turns)]]),
+      open: new Set([sessionKey(s.ref)]),
+      placed,
+      hubName: "",
+      connected: true,
+      now: 0,
+    });
+    let turns = toSnapshot(input([t1])).details["m1/native/claude:a"]!.turns;
+    expect(turns[0]!.blocks.at(-1)).toMatchObject({ kind: "interaction", interaction: { id: "ix1" } });
+    turns = toSnapshot(input([t1, turn({ turnId: "t2", seqFrom: 6n, seqTo: 9n })])).details["m1/native/claude:a"]!.turns;
+    expect(turns[0]!.blocks.at(-1)).toMatchObject({ kind: "interaction" });
+    expect(turns[1]!.blocks).toEqual([]);
+  });
+
+  it("a session nobody opened still has its card, for the home page", () => {
+    const s = summary("claude:a");
+    const turns = toSnapshot({ fleet: fleetOf({ sessions: [s], interactions: [permission()] }), sessions: new Map(), open: new Set(), placed: new Map(), hubName: "", connected: true, now: 0 })
+      .details["m1/native/claude:a"]!.turns;
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ startedAt: 3_000, blocks: [{ kind: "interaction" }] });
+  });
+
+  it("answers in the protocol's words", () => {
+    const allow = resolutionOf(permission(), { kind: "permission", allow: true, scope: "once" });
+    expect(allow.decision).toMatchObject({ case: "permission", value: { allow: true, scope: PermissionScope.ONCE, optionId: "o1" } });
+    const deny = resolutionOf(permission(), { kind: "permission", allow: false, message: "not now" });
+    expect(deny.decision).toMatchObject({ case: "permission", value: { allow: false, message: "not now", optionId: "o2" } });
+
+    const question = create(InteractionSchema, {
+      id: "q1",
+      content: {
+        case: "question",
+        value: create(QuestionsSchema, {
+          questions: [
+            create(QuestionSchema, { id: "a", question: "Where?", options: [create(QuestionOptionSchema, { label: "S3 (Recommended)", value: "s3" }), create(QuestionOptionSchema, { label: "Disk" })] }),
+            create(QuestionSchema, { question: "Why?", multiSelect: true, options: [create(QuestionOptionSchema, { label: "Cost" }), create(QuestionOptionSchema, { label: "Speed" })] }),
+          ],
+        }),
+      },
+    });
+    const parsed = resolutionOf(question, { kind: "answer", text: "S3；Cost、Speed、and habit" });
+    expect(parsed.decision.case === "answers" && parsed.decision.value.answers.map((a) => ({ id: a.questionId, selected: a.selected, text: a.text }))).toEqual([
+      { id: "a", selected: ["s3"], text: "" },
+      { id: "", selected: ["Cost", "Speed"], text: "and habit" },
+    ]);
+    const given = resolutionOf(question, { kind: "answer", text: "", answers: [{ picked: ["Disk"], own: "" }, { picked: [], own: "speed" }] });
+    expect(given.decision.case === "answers" && given.decision.value.answers.map((a) => [a.selected, a.text])).toEqual([
+      [["Disk"], ""],
+      [[], "speed"],
+    ]);
+
+    const dialog = create(InteractionSchema, { id: "d1", content: { case: "dialog", value: create(DialogSchema, { rev: "r9", options: [create(DialogOptionSchema, { key: "1", label: "Yes" })] }) } });
+    expect(resolutionOf(dialog, { kind: "dialog", key: "1" }).decision).toMatchObject({ case: "dialog", value: { optionKey: "1", rev: "r9" } });
+    expect(resolutionOf(dialog, { kind: "plan", approve: false, feedback: "smaller" }).decision).toMatchObject({ case: "plan", value: { approve: false, action: "revise", feedback: "smaller" } });
+  });
+});

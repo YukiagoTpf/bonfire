@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from "react";
 
-import { useHub, useTransport } from "@/model/hub";
+import { useHub, useTransport, useWatch } from "@/model/hub";
 import { leaderStatus } from "@/model/leaderStatus";
 import { workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
-import { AGENT_NAME } from "@/model/words";
+import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
@@ -109,6 +109,7 @@ export function SessionPane({
   const box = useRef<SendBoxHandle>(null);
   const { scroller, onScroll } = useFollow();
   useMarkSeen(session);
+  useWatch(session.id);
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
   const shownWorker = workers.find((w) => w.id === worker);
   const working = session.attention === "working";
@@ -125,8 +126,9 @@ export function SessionPane({
             <span className="min-w-0 truncate text-sm font-medium text-text">{name}</span>
             {/* A narrow pane keeps the name and the state; the role, agent and model give way first. */}
             <span className="shrink-0 @max-xl/talk:hidden">· {isLeader ? "Leader" : "独行"}</span>
-            <span className="shrink-0 @max-2xl/talk:hidden">· {AGENT_NAME[session.agent]}</span>
-            <span className="max-w-32 shrink truncate @max-2xl/talk:hidden">· {session.model}</span>
+            <span className="shrink-0 @max-2xl/talk:hidden">· {agentName(session.agent)}</span>
+            {/* A new session, or a plugin's agent, may not have said its model yet (ui-guidelines 11.1). */}
+            {session.model ? <span className="max-w-32 shrink truncate @max-2xl/talk:hidden">· {session.model}</span> : null}
             <span className="shrink-0">·</span>
             <StateWords session={session} />
           </h2>
@@ -333,6 +335,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   const [error, setError] = useState<string | null>(null);
   const { scroller, onScroll } = useFollow();
   useMarkSeen(worker);
+  useWatch(worker.id);
   const working = worker.attention === "working";
   const name = nameOf(worker);
   return (

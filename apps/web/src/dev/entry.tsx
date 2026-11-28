@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 
+import { App } from "@/app/App";
 import { applyTheme } from "@/app/theme";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
@@ -11,6 +12,7 @@ import { GALLERY } from "./gallery/registry";
 // Development and preview builds only (src/main.tsx). Routes:
 //   /dev/gallery/<screen>/<state>  the gallery around a frame
 //   /dev/frame/<screen>/<state>    one state, full window (also the demo)
+//   /app                           the real app, dev server only (BONFIRE_DEV_HUB)
 //   anything else                  → /dev/gallery
 
 function usePath(): [string, (path: string) => void] {
@@ -43,6 +45,8 @@ function DevRoutes() {
   const [path, navigate] = usePath();
   const [pathname] = path.split("?");
   const parts = (pathname ?? "").split("/").filter(Boolean);
+  // The real app on the dev server, against BONFIRE_DEV_HUB (vite.config.ts); not in the preview build.
+  if (import.meta.env.DEV && parts[0] === "app") return <App />;
   if (parts[0] === "dev" && parts[1] === "frame") return <Frame screen={parts[2] ?? ""} state={parts[3] ?? ""} />;
   return <Gallery key={pathname} screen={parts[2] ?? "main"} state={parts[3] ?? "default"} navigate={navigate} />;
 }

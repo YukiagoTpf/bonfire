@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { clock, rowTime } from "@/model/format";
-import { useHub } from "@/model/hub";
+import { useHub, useTransport } from "@/model/hub";
 import type { LedgerEntry, LedgerNote } from "@/model/types";
 import { AlertIcon, AskKeeperIcon, CommitIcon, LedgerIcon, TaskIcon, TerminalIcon, type Icon } from "@/ui/icons";
 import { Notice } from "@/ui/Notice";
@@ -14,11 +14,19 @@ export type OpenSession = (id: string) => void;
 /** One line under the title when the Firelink is out of reach (ui-guidelines 5.6). */
 export function ConnectionLine() {
   const hub = useHub();
+  const transport = useTransport();
   const [retried, setRetried] = useState(false);
   if (hub.hub.connected) return null;
   return (
     <div className="px-3 pb-2">
-      <Notice tone="warning" onRetry={() => setRetried(true)} retryLabel="重新连接 Firelink">
+      <Notice
+        tone="warning"
+        onRetry={() => {
+          setRetried(true);
+          transport.reconnect();
+        }}
+        retryLabel="重新连接 Firelink"
+      >
         {retried ? "还是连不上 Firelink，过一会儿自己再试" : `没连上 Firelink，显示的是 ${hub.hub.cachedAt ? clock(hub.hub.cachedAt) : "之前"} 的缓存`}
       </Notice>
     </div>

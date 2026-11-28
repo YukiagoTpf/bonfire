@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import type { Plugin } from "vite";
+import type { Plugin, UserConfig } from "vite";
 import { defineConfig } from "vitest/config";
 
 // Agent output must never run in the page (docs/redesign.md section 13 #9):
@@ -35,19 +35,48 @@ function contentSecurityPolicy(): Plugin {
   };
 }
 
+/**
+ * The development server only (docs/web-ui.md 8): passes /v1 (HTTP and
+ * the WebSocket) to the Firelink in BONFIRE_DEV_HUB, so the app runs
+ * against a real hub before it is served by one. With BONFIRE_DEV_TOKEN it
+ * signs the requests as that device (`firelink kindle device`), and
+ * BONFIRE_DEV_DEVICE_ID says who to the page, so there is nothing to pair.
+ * Origin is the hub's own: it takes a WebSocket only from its own origin.
+ * None of this is in a build.
+ */
+function devHub(): UserConfig["server"] {
+  const target = process.env.BONFIRE_DEV_HUB;
+  if (!target) return undefined;
+  const token = process.env.BONFIRE_DEV_TOKEN;
+  const origin = new URL(target).origin;
+  return {
+    proxy: {
+      "/v1": {
+        target,
+        changeOrigin: true,
+        ws: true,
+        headers: { origin, ...(token ? { authorization: `Bonfire ${token}` } : {}) },
+      },
+    },
+  };
+}
+
 // Three builds (docs/web-ui.md):
 // - `vite` (development): the app, the gallery and the fixtures;
 // - `vite build` (production): the app only; the gallery and fixtures are
 //   left out (scripts/check-bundle.ts proves it);
 // - `vite build --mode preview`: the gallery and demo for the user to click
 //   through, in dist-preview/.
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => ({
   plugins: [react(), tailwindcss(), contentSecurityPolicy()],
+  server: command === "serve" ? devHub() : undefined,
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
   define: {
     BONFIRE_GALLERY: JSON.stringify(mode !== "production"),
+    BONFIRE_DEV_DEVICE_ID: JSON.stringify(command === "serve" ? (process.env.BONFIRE_DEV_DEVICE_ID ?? "") : ""),
+    BONFIRE_APP_VERSION: JSON.stringify(process.env.BONFIRE_VERSION ?? "dev"),
   },
   build: {
     outDir: mode === "preview" ? "dist-preview" : "dist",

@@ -79,7 +79,7 @@ function PendingCard({
     case "permission":
       return <PermissionCard interaction={interaction} busy={busy} act={act} />;
     case "question":
-      return <QuestionCard interaction={interaction} busy={busy !== null} onAnswer={(text) => act("answer", { kind: "answer", text })()} />;
+      return <QuestionCard interaction={interaction} busy={busy !== null} onAnswer={(text, answers) => act("answer", { kind: "answer", text, answers })()} />;
     case "plan":
       return <PlanCard interaction={interaction} busy={busy} act={act} />;
     case "dialog":
@@ -215,7 +215,7 @@ function QuestionCard({
 }: {
   interaction: Extract<InteractionView, { kind: "question" }>;
   busy: boolean;
-  onAnswer: (text: string) => Promise<void>;
+  onAnswer: (text: string, answers: QuestionAnswer[]) => Promise<void>;
 }) {
   const questions = interaction.questions.map((q) => ({ ...q, choices: choicesOf(q.options) }));
   const count = questions.length;
@@ -239,7 +239,7 @@ function QuestionCard({
   };
   const set = (index: number, change: Partial<QuestionAnswer>) =>
     setAnswers((all) => all.map((a, i) => (i === index ? { ...a, ...change } : a)));
-  const submit = (final = answers) => onAnswer(answerText(final));
+  const submit = (final = answers) => onAnswer(answerText(final), final);
 
   const onlyOne = count === 1;
   const q = questions[step];

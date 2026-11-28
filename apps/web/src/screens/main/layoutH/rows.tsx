@@ -5,7 +5,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
 import { keeperState, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
-import { AGENT_NAME, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
+import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
@@ -273,7 +273,7 @@ export function SoloRow({ session, asks, onOpen, selected = false }: { session: 
   const name = nameOf(session);
   const open = asks.expanded === session.id && ask;
   const word = ATTENTION_WORD[session.attention];
-  const where = [session.project, AGENT_NAME[session.agent], session.machine].filter(Boolean).join(" · ");
+  const where = [session.project, agentName(session.agent), session.machine].filter(Boolean).join(" · ");
   return (
     <div data-row={session.id}>
       <ListRow

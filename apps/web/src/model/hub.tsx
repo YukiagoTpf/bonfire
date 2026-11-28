@@ -1,4 +1,4 @@
-import { createContext, use, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, use, useEffect, useSyncExternalStore, type ReactNode } from "react";
 
 import type { Transport } from "./transport";
 import type { HubSnapshot } from "./types";
@@ -22,4 +22,10 @@ export function useHub(): HubSnapshot {
     (listener) => transport.subscribe(listener),
     () => transport.getSnapshot(),
   );
+}
+
+/** This page shows the session: its turns come while it is mounted (Transport.watch). */
+export function useWatch(sessionId: string | undefined): void {
+  const transport = useTransport();
+  useEffect(() => (sessionId ? transport.watch(sessionId) : undefined), [transport, sessionId]);
 }

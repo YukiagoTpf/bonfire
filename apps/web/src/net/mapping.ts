@@ -1,0 +1,812 @@
+// The hub's messages turned into what the screens draw (src/model/types.ts),
+// in one place. Pure; tests in mapping.test.ts. The iOS client reads the
+// same fields in apps/apple/Bonfire/Data (Fleet, Home, SessionModel,
+// ChatItems); where the two differ, this file says why.
+//
+// Not mapped yet, for want of a source or a view type:
+// - projects come from the sessions (their herdr workspace, else the last
+//   part of their directory, as iOS's projectName); tasks and the ledger
+//   have no proto and stay empty (docs/redesign.md 6, 7);
+// - images in a turn (Turn.images, shared files, a prompt's attachments)
+//   and form interactions (FormRequest) have no block type;
+// - a session's model list: the hub sends only the current model; the full
+//   list is ListModels, which drives the agent's own picker on the computer,
+//   so it is not asked for on every open.
+
+import {
+  Attention as PAttention,
+  HostStatus,
+  InteractionState,
+  ItemKind,
+  PermissionScope as PScope,
+  Role as PRole,
+  SessionRole,
+  SessionState,
+  StepKind,
+  TodoStatus,
+  ToolKind as PToolKind,
+  TurnState,
+  type AgentCaps as PAgentCaps,
+  type ApiError,
+  type Env,
+  type Interaction,
+  type Item,
+  type SessionSummary,
+  type Step,
+  type Turn,
+} from "@/protocol/bonfire/v1/types_pb";
+
+import type {
+  AgentCaps,
+  AgentKind,
+  Attention,
+  BackgroundTaskView,
+  Block,
+  Brief,
+  EscalationView,
+  HubSnapshot,
+  InteractionView,
+  MachineView,
+  PermissionScope,
+  ProjectView,
+  Role,
+  SessionDetail,
+  SessionView,
+  ToolCall,
+  ToolKind,
+  TurnCause,
+  TurnView,
+} from "@/model/types";
+
+import { sessionKey, type Fleet } from "./fleet";
+import type { SessionData } from "./sessionData";
+
+const ms = (v: bigint | number | undefined): number => Number(v ?? 0);
+
+const KNOWN_AGENTS = new Set<string>(["claude", "codex", "pi", "grok", "agy"]);
+
+const TOOL_KIND: Partial<Record<PToolKind, ToolKind>> = {
+  [PToolKind.READ]: "read",
+  [PToolKind.EDIT]: "edit",
+  [PToolKind.RUN]: "run",
+  [PToolKind.SEARCH]: "search",
+  [PToolKind.WEB]: "web",
+  [PToolKind.AGENT]: "agent",
+  [PToolKind.TASKS]: "tasks",
+};
+const toolKind = (k: PToolKind): ToolKind => TOOL_KIND[k] ?? "other";
+
+/** 「正在跑 npm test」: what the summary says it is doing (SessionSummary.activity). */
+const DOING: Record<ToolKind, string> = {
+  run: "正在跑",
+  read: "正在读",
+  edit: "正在改",
+  search: "正在搜",
+  web: "正在查网页",
+  agent: "正在开子 agent",
+  tasks: "正在更新待办",
+  other: "正在用",
+};
+
+export function activityLine(s: SessionSummary): string | undefined {
+  if (s.activityKind === PToolKind.UNSPECIFIED) return undefined;
+  const kind = toolKind(s.activityKind);
+  const subject = kind === "agent" || kind === "tasks" ? "" : s.activity.trim();
+  return subject ? `${DOING[kind]} ${subject}` : DOING[kind];
+}
+
+// --- capabilities ------------------------------------------------------------
+
+/** The efforts each agent offers when the summary does not say (iOS Controls.swift effortLevels). */
+function effortLevels(agent: string): string[] {
+  if (agent === "pi") return ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  return ["low", "medium", "high", "xhigh", "max"];
+}
+
+/** Claude's and Codex's modes a herdr session can switch to (docs/protocol.md §8.3). */
+const LEGACY_MODES: Record<string, string[]> = {
+  claude: ["default", "acceptEdits", "plan", "auto"],
+  codex: ["on-request:workspace-write", "on-request:workspace-write:auto_review", "on-request:read-only"],
+};
+
+function fromAgentCaps(c: PAgentCaps): AgentCaps {
+  return {
+    resume: c.resume,
+    fork: c.fork,
+    interrupt: c.interrupt,
+    steer: c.steer,
+    queueAfterTurn: c.queueAfterTurn,
+    withdrawQueued: c.withdrawQueued,
+    clearQueue: c.clearQueue,
+    queueSendNow: c.queueSendNow && c.steer,
+    images: c.images,
+    files: c.files,
+    slashCommands: c.slashCommands,
+    liveModelSwitch: c.liveModelSwitch,
+    liveEffortSwitch: c.liveEffortSwitch,
+    livePermissionSwitch: c.livePermissionSwitch,
+    permissionModes: [...c.permissionModes],
+    compact: c.compact,
+    rewindConversation: c.rewindConversation,
+    contextWindow: c.contextWindow || c.tokenUsage,
+    approval: c.approval,
+    // The scopes a card offers come with the card (PermissionRequest.scopes).
+    approvalSessionScope: c.approval,
+    approvalAlwaysScope: c.approval,
+    questions: c.questions,
+    planReview: c.planReview,
+    customDialog: c.customDialog,
+    subagents: c.subagents,
+    backgroundTasks: c.backgroundTasks,
+    stopSingleTask: c.stopSingleTask,
+    workflows: c.workflows,
+    scheduledWake: c.scheduledWake,
+  };
+}
+
+/**
+ * A daemon from before the runtime says no AgentCaps: what a herdr
+ * session could do then, from AgentInfo.actions (docs/protocol.md §6.5–6.7;
+ * no actions at all: Claude had the queue and going back, iOS Fleet.actions).
+ * A plugin's environment (not herdr) only what it says.
+ */
+function legacyCaps(agent: string, env: Env | undefined, actions: readonly string[]): AgentCaps {
+  const herdr = !env || env.hostKind === "" || env.hostKind === "herdr";
+  const said = new Set(actions.length > 0 ? actions : herdr && agent === "claude" ? ["queue.send_now", "queue.withdraw", "rewind", "rewind.code"] : []);
+  const known = herdr && KNOWN_AGENTS.has(agent);
+  const modes = known ? (LEGACY_MODES[agent] ?? []) : [];
+  return {
+    resume: known,
+    fork: false,
+    interrupt: herdr,
+    steer: false,
+    queueAfterTurn: herdr,
+    withdrawQueued: said.has("queue.withdraw"),
+    clearQueue: false,
+    queueSendNow: false,
+    images: known,
+    files: known,
+    slashCommands: known,
+    liveModelSwitch: known,
+    liveEffortSwitch: known,
+    livePermissionSwitch: modes.length > 0,
+    permissionModes: modes,
+    compact: known,
+    rewindConversation: said.has("rewind"),
+    contextWindow: known,
+    approval: herdr,
+    approvalSessionScope: herdr,
+    approvalAlwaysScope: herdr,
+    questions: herdr,
+    planReview: agent === "claude",
+    customDialog: herdr,
+    subagents: agent === "claude",
+    backgroundTasks: said.has("background.stop") || said.has("background.stop_all"),
+    stopSingleTask: said.has("background.stop"),
+    workflows: false,
+    scheduledWake: agent === "claude",
+  };
+}
+
+export function capsOf(s: SessionSummary, env: Env | undefined): AgentCaps {
+  const info = env?.agents.find((a) => a.kind === s.agent);
+  return info?.caps ? fromAgentCaps(info.caps) : legacyCaps(s.agent, env, info?.actions ?? []);
+}
+
+// --- sessions ----------------------------------------------------------------
+
+/** The project a session belongs to: its herdr workspace, else the last part of its directory (iOS projectName). */
+export function projectOf(s: SessionSummary): string {
+  const ws = s.workspaceName.trim();
+  if (ws) return ws;
+  return s.cwd.split(/[/\\]/u).findLast(Boolean) ?? "";
+}
+
+const ROLE: Partial<Record<SessionRole, Role>> = {
+  [SessionRole.KEEPER]: "keeper",
+  [SessionRole.LEADER]: "leader",
+  [SessionRole.WORKER]: "worker",
+};
+
+/**
+ * Where the home page puts it, as the hub says; a hub from before briefs
+ * says nothing, and then it follows the state (iOS Home.swift). A worker's
+ * 「队伍里」 has no place of its own on the screens, which leave workers to
+ * their Leader: it shows as working or quiet.
+ */
+export function attentionOf(s: SessionSummary): Attention {
+  switch (s.attention) {
+    case PAttention.WAITING_ON_YOU:
+      return "waiting";
+    case PAttention.NEW:
+      return "new";
+    case PAttention.RUNNING:
+      return "working";
+    case PAttention.QUIET:
+      return "quiet";
+    case PAttention.ARCHIVED:
+      return "archived";
+    case PAttention.TEAM:
+      return s.state === SessionState.WORKING ? "working" : "quiet";
+    default:
+      break;
+  }
+  if (s.archivedAtMs > 0n || s.doneAtMs > 0n) return "archived";
+  if (s.state === SessionState.NEEDS_YOU) return "waiting";
+  if (s.muted) return "quiet";
+  if (s.state === SessionState.WORKING) return "working";
+  if (s.state === SessionState.UNREAD) return "new";
+  return "quiet";
+}
+
+function briefOf(s: SessionSummary): Brief | undefined {
+  const b = s.brief;
+  if (!b) return undefined;
+  const goal = b.goal.trim();
+  const now = b.now.trim();
+  const outcome = b.outcome.trim();
+  const ask = b.ask.trim();
+  if (!goal && !now && !outcome && !ask) return undefined;
+  return { goal, now, ...(outcome ? { outcome } : {}), ...(ask ? { ask } : {}) };
+}
+
+function fileKind(mime: string): "image" | "file" {
+  return mime.startsWith("image/") ? "image" : "file";
+}
+
+function escalationOf(s: SessionSummary, fleet: Fleet): EscalationView | undefined {
+  const e = s.escalation;
+  if (!e || (!e.text.trim() && !e.interactionId)) return undefined;
+  const key = sessionKey(s.ref);
+  const from = e.from ? sessionKey(e.from) : "";
+  // Passed up from a Leader is named; a Worker never is.
+  const fromRole = fleet.sessions.get(from)?.role;
+  const card = e.interactionId
+    ? { sessionId: sessionKey(fleet.interactions.get(e.interactionId)?.session) || from || key, interactionId: e.interactionId }
+    : undefined;
+  return {
+    text: e.text.trim(),
+    ...(from && from !== key && fromRole !== SessionRole.WORKER ? { fromId: from } : {}),
+    ...(card ? { card } : {}),
+    ...(e.attachments.length ? { files: e.attachments.map((a) => ({ name: a.name, kind: fileKind(a.mime) })) } : {}),
+    at: ms(e.atMs) || ms(s.updatedAtMs),
+  };
+}
+
+const TODO: Record<TodoStatus, "pending" | "in_progress" | "done"> = {
+  [TodoStatus.UNSPECIFIED]: "pending",
+  [TodoStatus.PENDING]: "pending",
+  [TodoStatus.IN_PROGRESS]: "in_progress",
+  [TodoStatus.DONE]: "done",
+};
+
+/**
+ * `now`: when nothing says when it last changed (a plugin may leave
+ * updated_at_ms unset), the time it was seen, rather than 1970.
+ */
+export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now()): SessionView {
+  const ref = s.ref;
+  const env = ref ? fleet.envs.get(`${ref.machineId}/${ref.envId}`) : undefined;
+  const machine = ref ? fleet.machines.get(ref.machineId) : undefined;
+  const caps = capsOf(s, env);
+  const efforts = s.efforts.length > 0 ? [...s.efforts] : caps.liveEffortSwitch ? effortLevels(s.agent) : [];
+  const updatedAt = Math.max(ms(s.updatedAtMs), ms(s.lastTurnEndedAtMs), ms(s.turnStartedAtMs), ms(s.activitySinceMs)) || now;
+  const team = s.team;
+  const parent = s.parent && s.parent.sessionId ? sessionKey(s.parent) : undefined;
+  const activity = s.state === SessionState.WORKING ? activityLine(s) : undefined;
+  const view: SessionView = {
+    id: sessionKey(ref),
+    title: s.title.trim() || s.agentTitle.trim() || projectOf(s),
+    project: projectOf(s),
+    machine: machine?.name || ref?.machineId || "",
+    // An agent the screens have no name for keeps its own (the avatar shows its first letters).
+    agent: s.agent as AgentKind,
+    model: s.model,
+    effort: s.effort || undefined,
+    permissionMode: s.permissionMode || undefined,
+    // The current model only: the list is ListModels (see the top of this file).
+    models: s.model ? [s.model] : [],
+    efforts,
+    role: ROLE[s.role] ?? "solo",
+    attention: attentionOf(s),
+    emoji: s.emoji || undefined,
+    brief: briefOf(s),
+    escalation: escalationOf(s, fleet),
+    parentId: parent,
+    activity,
+    cwd: s.cwd || undefined,
+    startedAt: ms(s.turnStartedAtMs) || updatedAt,
+    turnStartedAt: ms(s.turnStartedAtMs) || undefined,
+    updatedAt,
+    context: s.contextWindow > 0n ? { used: Number(s.contextTokens), window: Number(s.contextWindow) } : undefined,
+    busyDefault: s.busyDefault === "steer" ? "steer" : "after_turn",
+    caps,
+    sleeping: s.sleeping || undefined,
+    ended: s.hostStatus === HostStatus.NOT_RUNNING || s.doneAtMs > 0n || undefined,
+    muted: s.muted || undefined,
+    workers: team && s.role === SessionRole.LEADER ? { total: team.workers, working: team.working, waiting: team.waiting, failed: team.failed } : undefined,
+    todos: s.todos.length ? s.todos.map((t) => ({ text: t.text, status: TODO[t.status] ?? "pending", ...(t.id ? { id: t.id } : {}) })) : undefined,
+    editedFiles: s.editedFiles || undefined,
+    linesAdded: s.linesAdded || undefined,
+    linesRemoved: s.linesRemoved || undefined,
+    recent: s.recent.length ? [...s.recent] : undefined,
+  };
+  return view;
+}
+
+// --- interactions --------------------------------------------------------------
+
+const SCOPE: Partial<Record<PScope, PermissionScope>> = {
+  [PScope.ONCE]: "once",
+  [PScope.SESSION]: "session",
+  [PScope.ALWAYS]: "always",
+};
+const OPTION_SCOPE: Record<string, PermissionScope> = { allow_once: "once", allow_session: "session", allow_always: "always" };
+
+const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "apply_patch"]);
+
+/** Whether a card still waits, and if not whether it ended with an answer the screens show. */
+function settled(ix: Interaction): "pending" | "resolved" | undefined {
+  if (ix.state === InteractionState.PENDING) return "pending";
+  if (ix.state === InteractionState.RESOLVED) return "resolved";
+  return undefined; // expired, cancelled, handed back: gone from the page
+}
+
+/** A card as the screens draw it; undefined for one they cannot (a form) or one no longer there. */
+export function interactionView(ix: Interaction): InteractionView | undefined {
+  const state = settled(ix);
+  if (!state) return undefined;
+  const decision = ix.resolution?.decision;
+  const c = ix.content;
+  switch (c.case) {
+    case "permission": {
+      const p = c.value;
+      const scopes = new Set<PermissionScope>(["once"]);
+      for (const s of p.scopes) {
+        const v = SCOPE[s];
+        if (v) scopes.add(v);
+      }
+      for (const o of p.options) {
+        const v = OPTION_SCOPE[o.kind];
+        if (v) scopes.add(v);
+      }
+      const order: PermissionScope[] = ["once", "session", "always"];
+      const answer = decision?.case === "permission" ? decision.value : undefined;
+      return {
+        kind: "permission",
+        id: ix.id,
+        tool: EDIT_TOOLS.has(p.toolName.toLowerCase()) ? "edit" : p.toolName,
+        summary: p.summary || p.toolName,
+        ...(p.reason ? { reason: p.reason } : {}),
+        scopes: order.filter((s) => scopes.has(s)),
+        ...(p.grants.find((g) => g.scope === PScope.ALWAYS)?.note ? { alwaysNote: p.grants.find((g) => g.scope === PScope.ALWAYS)?.note } : {}),
+        ...(p.options.some((o) => o.destructive) ? { destructive: true } : {}),
+        ...(p.allowRejectMessage ? { rejectWithMessage: true } : {}),
+        state: state === "pending" ? "pending" : answer?.allow ? "allowed" : "denied",
+        ...(answer?.allow ? { scope: SCOPE[answer.scope] ?? "once" } : {}),
+        ...(answer?.message ? { message: answer.message } : {}),
+      };
+    }
+    case "question": {
+      const answers = decision?.case === "answers" ? decision.value.answers : [];
+      return {
+        kind: "question",
+        id: ix.id,
+        questions: c.value.questions.map((q) => ({
+          header: q.header,
+          question: q.question,
+          multiSelect: q.multiSelect,
+          options: q.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })),
+        })),
+        state: state === "pending" ? "pending" : "answered",
+        ...(state === "resolved" ? { answer: answers.map((a) => [...a.selected, ...(a.text.trim() ? [a.text.trim()] : [])].join("、")).join("；") } : {}),
+      };
+    }
+    case "plan": {
+      const answer = decision?.case === "plan" ? decision.value : undefined;
+      const approved = answer ? answer.action === "approve" || (answer.action === "" && answer.approve) : false;
+      return { kind: "plan", id: ix.id, markdown: c.value.planMarkdown, state: state === "pending" ? "pending" : approved ? "approved" : "rejected" };
+    }
+    case "dialog": {
+      const d = c.value;
+      const answer = decision?.case === "dialog" ? decision.value : undefined;
+      return {
+        kind: "dialog",
+        id: ix.id,
+        title: d.question || d.header || ix.title,
+        ...(d.detail ? { detail: d.detail } : {}),
+        options: d.options.map((o) => ({ key: o.key, label: o.label })),
+        state: state === "pending" ? "pending" : "chosen",
+        ...(answer ? { chosen: d.options.find((o) => o.key === answer.optionKey)?.label ?? answer.text ?? answer.optionKey } : {}),
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
+// --- turns -----------------------------------------------------------------------
+
+const API_REASON: Record<string, string> = {
+  auth: "登录过期或密钥不对",
+  billing: "余额或额度不够",
+  rate_limit: "被限流了",
+  overloaded: "模型那边过载",
+  server: "模型服务出错",
+  network: "连不上模型服务",
+  context: "上下文太长",
+  request: "请求被拒",
+};
+
+function apiErrorText(e: ApiError | undefined, text: string): string {
+  const reason = (e && API_REASON[e.kind]) || text.split("\n", 1)[0]?.trim() || "出错了";
+  return `模型 API 出错：${reason}`;
+}
+
+/** A notice in a turn, by what happened (Item.notice_kind, Step.label); undefined: not shown. */
+function noticeBlock(id: string, kind: string, text: string, apiError: ApiError | undefined): Block | undefined {
+  const t = text.trim();
+  switch (kind) {
+    case "interrupted": // the turn's own state says it (ui-guidelines 9.7)
+    case "unchanged":
+    case "wakeup": // the turn's prompt
+    case "queue_add":
+    case "queue_take":
+    case "branch":
+      return undefined;
+    case "api_error":
+      return { kind: "notice", id, tone: "error", text: apiErrorText(apiError, t) };
+    case "compacted":
+      return { kind: "notice", id, tone: "info", text: "上下文压缩过了" };
+    default:
+      return t ? { kind: "notice", id, tone: "info", text: t } : undefined;
+  }
+}
+
+const seconds = (from: number, to: number) => (from > 0 && to > from ? Math.round((to - from) / 1000) : 0);
+
+/** What started a turn (docs/layout.md 11.3): you, the team, or nobody (a wake-up, a background task, the agent going on). */
+function causeOf(t: Turn, items: ReadonlyMap<number, Item>): { cause: TurnCause; prompt: string } {
+  if (t.fromTeam) return { cause: "team", prompt: t.prompt };
+  if (t.prompt.trim()) return { cause: "you", prompt: t.prompt };
+  let kind = "";
+  let text = "";
+  const first = items.get(Number(t.seqFrom));
+  if (first?.kind === ItemKind.NOTICE) {
+    kind = first.noticeKind;
+    text = first.text;
+  } else {
+    const step = t.steps[0];
+    if (step?.kind === StepKind.NOTICE) {
+      kind = step.label;
+      text = step.text;
+    }
+  }
+  if (kind === "wakeup") return { cause: "wake", prompt: text.trim() };
+  if (kind === "task_notification") return { cause: "background", prompt: text.trim() };
+  return { cause: "continue", prompt: text.trim() };
+}
+
+/** The items cover the turn: its first and last are here. */
+function covered(t: Turn, items: ReadonlyMap<number, Item>): boolean {
+  return items.has(Number(t.seqFrom)) && items.has(Number(t.seqTo));
+}
+
+function inputDescription(json: string): string {
+  try {
+    const v = JSON.parse(json) as Record<string, unknown>;
+    const d = v.description ?? v.prompt ?? "";
+    return typeof d === "string" ? d.split("\n", 1)[0] ?? "" : "";
+  } catch {
+    return "";
+  }
+}
+
+/** The steps that hold a seq: thinking times come from them. */
+function stepAt(t: Turn, seq: number): Step | undefined {
+  return t.steps.find((s) => Number(s.seqFrom) <= seq && seq <= Number(s.seqTo));
+}
+
+function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boolean, toolOutput?: { id: string; text: string }): Block[] {
+  const from = Number(t.seqFrom);
+  const to = Number(t.seqTo);
+  const list: Item[] = [];
+  for (let seq = from; seq <= to; seq++) {
+    const item = items.get(seq);
+    if (item) list.push(item);
+  }
+  const results = new Map<string, Item>();
+  const children = new Map<string, Item[]>();
+  for (const item of list) {
+    if (item.kind === ItemKind.TOOL_RESULT && item.toolUseId) results.set(item.toolUseId, item);
+    if (item.parentToolUseId && item.kind === ItemKind.TOOL_USE) children.set(item.parentToolUseId, [...(children.get(item.parentToolUseId) ?? []), item]);
+  }
+  const interjectionAt = new Map<number, number[]>();
+  t.interjectionSeqs.forEach((seq, i) => interjectionAt.set(Number(seq), [...(interjectionAt.get(Number(seq)) ?? []), i]));
+  const fromTeam = new Set(t.teamInterjections);
+
+  const call = (item: Item): ToolCall => {
+    const result = results.get(item.toolUseId);
+    const id = item.toolUseId || `seq-${item.seq}`;
+    const live = toolOutput && toolOutput.id === item.toolUseId ? toolOutput.text : undefined;
+    return {
+      id,
+      kind: toolKind(item.toolKind),
+      summary: item.toolSummary || item.filePath || item.toolName,
+      ...(item.diff ? { diff: item.diff } : {}),
+      ...(item.linesAdded ? { added: item.linesAdded } : {}),
+      ...(item.linesRemoved ? { removed: item.linesRemoved } : {}),
+      ...(result?.text || live ? { output: result?.text || live } : {}),
+      ...(result?.isError ? { failed: true } : {}),
+      ...(!result && running ? { running: true } : {}),
+      ...(item.tsMs ? { startedAt: ms(item.tsMs) } : {}),
+      ...(result?.tsMs ? { endedAt: ms(result.tsMs) } : {}),
+    };
+  };
+
+  const blocks: Block[] = [];
+  let tools: ToolCall[] | undefined;
+  const close = () => {
+    tools = undefined;
+  };
+  for (const item of list) {
+    const seq = Number(item.seq);
+    for (const i of interjectionAt.get(seq) ?? []) {
+      close();
+      const text = t.interjections[i] ?? "";
+      if (fromTeam.has(i)) blocks.push({ kind: "team", id: `${t.turnId}-j${i}`, texts: [text] });
+      else blocks.push({ kind: "interjection", id: `${t.turnId}-j${i}`, text });
+    }
+    if (item.parentToolUseId) continue; // in its subagent's block
+    switch (item.kind) {
+      case ItemKind.TEXT: {
+        if (item.role !== PRole.ASSISTANT || !item.text.trim()) break;
+        close();
+        const last = blocks.at(-1);
+        if (last?.kind === "text") last.text = `${last.text}\n\n${item.text}`;
+        else blocks.push({ kind: "text", id: `${t.turnId}-t${seq}`, text: item.text });
+        break;
+      }
+      case ItemKind.THINKING: {
+        close();
+        const step = stepAt(t, seq);
+        const secs = step ? Math.round(seconds(ms(step.startedAtMs), ms(step.endedAtMs)) / Math.max(1, step.count)) : 0;
+        blocks.push({ kind: "thinking", id: `${t.turnId}-th${seq}`, text: item.text, seconds: secs });
+        break;
+      }
+      case ItemKind.TOOL_USE: {
+        const kids = children.get(item.toolUseId);
+        if (item.toolKind === PToolKind.AGENT && kids) {
+          close();
+          const result = results.get(item.toolUseId);
+          blocks.push({
+            kind: "subagent",
+            id: `${t.turnId}-a${seq}`,
+            name: item.toolSummary || item.toolName,
+            task: inputDescription(item.toolInput),
+            state: result ? (result.isError ? "failed" : "done") : running ? "running" : "done",
+            calls: kids.map(call),
+            ...(result?.text ? { result: result.text } : {}),
+          });
+          break;
+        }
+        if (!tools) {
+          tools = [];
+          blocks.push({ kind: "tools", id: `${t.turnId}-tools${seq}`, calls: tools });
+        }
+        tools.push(call(item));
+        break;
+      }
+      case ItemKind.NOTICE: {
+        if (seq === from && !t.prompt.trim()) break; // what started it: the turn's prompt
+        const block = noticeBlock(`${t.turnId}-n${seq}`, item.noticeKind, item.text, item.apiError);
+        if (block) {
+          close();
+          blocks.push(block);
+        }
+        break;
+      }
+      default:
+        break; // user words (the prompt, interjections), results, images, markers
+    }
+  }
+  return blocks;
+}
+
+function blocksFromSteps(t: Turn): Block[] {
+  const blocks: Block[] = [];
+  const pending = t.interjectionSeqs.map((seq, i) => ({ seq: Number(seq), i }));
+  const fromTeam = new Set(t.teamInterjections);
+  const putInterjections = (before: number) => {
+    while (pending.length && (pending[0]?.seq ?? Infinity) <= before) {
+      const { i } = pending.shift() ?? { i: 0 };
+      const text = t.interjections[i] ?? "";
+      blocks.push(fromTeam.has(i) ? { kind: "team", id: `${t.turnId}-j${i}`, texts: [text] } : { kind: "interjection", id: `${t.turnId}-j${i}`, text });
+    }
+  };
+  t.steps.forEach((step, n) => {
+    putInterjections(Number(step.seqFrom));
+    const id = `${t.turnId}-s${n}`;
+    switch (step.kind) {
+      case StepKind.TEXT:
+        if (step.text.trim()) blocks.push({ kind: "text", id, text: step.text });
+        break;
+      case StepKind.THINKING:
+        blocks.push({ kind: "thinking", id, text: "", seconds: seconds(ms(step.startedAtMs), ms(step.endedAtMs)) });
+        break;
+      case StepKind.TOOLS: {
+        const calls: ToolCall[] = [];
+        for (const tally of step.tools) {
+          for (let k = 0; k < tally.count; k++) calls.push({ id: `${id}-${tally.kind}-${k}`, kind: toolKind(tally.kind), summary: step.label });
+        }
+        if (calls.length) blocks.push({ kind: "tools", id, calls });
+        break;
+      }
+      case StepKind.NOTICE: {
+        if (n === 0 && !t.prompt.trim()) break;
+        const block = noticeBlock(id, step.label, step.text, step.apiError);
+        if (block) blocks.push(block);
+        break;
+      }
+      default:
+        break;
+    }
+  });
+  putInterjections(Infinity);
+  // A turn from before steps: its answer, whole (iOS ChatItems).
+  if (!blocks.some((b) => b.kind === "text") && t.answer.trim()) blocks.push({ kind: "text", id: `${t.turnId}-answer`, text: t.answer });
+  return blocks;
+}
+
+export function turnView(t: Turn, data: SessionData, seenAt: number): TurnView {
+  const running = t.state === TurnState.RUNNING;
+  const live = running && data.live && (!data.live.turnId || data.live.turnId === t.turnId) ? data.live : undefined;
+  const toolOutput = live?.toolUseId && live.toolOutput ? { id: live.toolUseId, text: live.toolOutput } : undefined;
+  const blocks = covered(t, data.items) ? blocksFromItems(t, data.items, running, toolOutput) : blocksFromSteps(t);
+  if (live?.thinking) blocks.push({ kind: "thinking", id: `${t.turnId}-live-th`, text: live.thinking, seconds: 0, streaming: true });
+  if (live?.text) blocks.push({ kind: "text", id: `${t.turnId}-live`, text: live.text, streaming: true });
+  const { cause, prompt } = causeOf(t, data.items);
+  const endedAt = ms(t.endedAtMs) || undefined;
+  const digest = t.digest.replace(/^你：/u, "").trim();
+  return {
+    id: t.turnId,
+    cause,
+    prompt,
+    ...(digest ? { digest } : {}),
+    startedAt: ms(t.startedAtMs) || ms(t.steps[0]?.startedAtMs),
+    ...(endedAt ? { endedAt } : {}),
+    state: running ? "running" : t.state === TurnState.INTERRUPTED ? "interrupted" : "done",
+    blocks,
+    ...(!running && endedAt && endedAt > seenAt ? { unseen: true } : {}),
+  };
+}
+
+// --- details and the snapshot -----------------------------------------------------
+
+const TASK_KIND: Record<string, BackgroundTaskView["kind"]> = { agent: "agent", monitor: "monitor" };
+const TASK_STATE: Record<string, BackgroundTaskView["state"]> = { running: "running", completed: "completed", failed: "failed", stopped: "stopped" };
+
+/** A queued message's id on the screens: its place and words, which QueueAction names (docs/protocol.md §6.5). */
+export function queuedId(index: number, text: string): string {
+  return `${index}:${text}`;
+}
+
+export function parseQueuedId(id: string): { index: number; text: string } {
+  const at = id.indexOf(":");
+  return { index: Number(id.slice(0, at)), text: id.slice(at + 1) };
+}
+
+/**
+ * The cards of a session, in the turn they first showed in (so an answered
+ * one stays where it was), else the latest turn. `placed` remembers where,
+ * across snapshots. A card its Leader handles (handled_by) shows only on
+ * its own open page: the home page leaves it to the Leader (docs/protocol.md §5.7).
+ */
+function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<string, string>, open: boolean): TurnView[] {
+  const cards: Array<{ ix: Interaction; view: InteractionView }> = [];
+  for (const ix of fleet.interactions.values()) {
+    if (sessionKey(ix.session) !== key) continue;
+    if (ix.handledBy?.sessionId && !open && ix.state === InteractionState.PENDING) continue;
+    const view = interactionView(ix);
+    if (view) cards.push({ ix, view });
+  }
+  if (cards.length === 0) return turns;
+  cards.sort((a, b) => Number(a.ix.createdAtMs - b.ix.createdAtMs));
+  if (turns.length === 0) {
+    const first = cards[0]?.ix;
+    return [
+      {
+        id: `cards-${key}`,
+        cause: "continue",
+        prompt: "",
+        startedAt: ms(first?.createdAtMs),
+        state: "done",
+        blocks: cards.map(({ view }) => ({ kind: "interaction", id: `ix-${view.id}`, interaction: view })),
+      },
+    ];
+  }
+  const byId = new Map(turns.map((t) => [t.id, { ...t, blocks: [...t.blocks] }]));
+  const last = turns.at(-1)?.id ?? "";
+  for (const { view } of cards) {
+    let at = placed.get(view.id);
+    if (!at || !byId.has(at)) {
+      at = last;
+      placed.set(view.id, at);
+    }
+    byId.get(at)?.blocks.push({ kind: "interaction", id: `ix-${view.id}`, interaction: view });
+  }
+  return turns.map((t) => byId.get(t.id) ?? t);
+}
+
+export function sessionDetail(s: SessionSummary, data: SessionData | undefined, fleet: Fleet, placed: Map<string, string>, open: boolean): SessionDetail {
+  const key = sessionKey(s.ref);
+  const seenAt = ms(s.seenAtMs);
+  const turns = (data?.turns ?? []).filter((t) => !t.abandoned).map((t) => turnView(t, data ?? { loaded: false, history: "", turns: [], items: new Map(), itemsTo: 0 }, seenAt));
+  const suggestion = data?.live?.suggestion?.trim();
+  return {
+    turns: placeCards(key, turns, fleet, placed, open),
+    ...(suggestion ? { suggestions: [suggestion] } : {}),
+    queued: s.queued.map((text, i) => ({ id: queuedId(i, text), text })),
+    background: s.background.map((b) => ({
+      id: b.toolUseId,
+      kind: TASK_KIND[b.kind] ?? "shell",
+      description: b.description || b.summary,
+      state: TASK_STATE[b.state] ?? "completed",
+      startedAt: ms(b.startedAtMs),
+      ...(b.endedAtMs ? { endedAt: ms(b.endedAtMs) } : {}),
+    })),
+  };
+}
+
+export interface SnapshotInput {
+  fleet: Fleet;
+  sessions: ReadonlyMap<string, SessionData>;
+  /** Sessions with a page open. */
+  open: ReadonlySet<string>;
+  /** Where each card was first shown; kept by the caller. */
+  placed: Map<string, string>;
+  hubName: string;
+  connected: boolean;
+  /** While not connected: when what is shown last came from the hub. */
+  cachedAt?: number;
+  now: number;
+}
+
+/** Projects from the sessions: by name, with where they run (no proto yet, docs/redesign.md 6). */
+function projectsOf(sessions: SessionView[]): ProjectView[] {
+  const byName = new Map<string, { machines: Set<string>; dirs: Set<string> }>();
+  for (const s of sessions) {
+    if (!s.project || s.role === "super") continue;
+    const p = byName.get(s.project) ?? { machines: new Set(), dirs: new Set() };
+    if (s.machine) p.machines.add(s.machine);
+    if (s.cwd) p.dirs.add(s.cwd);
+    byName.set(s.project, p);
+  }
+  return [...byName]
+    .map(([name, p]) => ({ id: name, name, machines: [...p.machines].sort(), dirs: [...p.dirs].sort() }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function toSnapshot(input: SnapshotInput): HubSnapshot {
+  const { fleet } = input;
+  const summaries = [...fleet.sessions.values()];
+  const sessions = summaries.map((s) => sessionView(s, fleet, input.now));
+  const details: Record<string, SessionDetail> = {};
+  for (const s of summaries) {
+    const key = sessionKey(s.ref);
+    details[key] = sessionDetail(s, input.sessions.get(key), fleet, input.placed, input.open.has(key));
+  }
+  const machines: MachineView[] = [...fleet.machines.values()]
+    .map((m) => ({ id: m.machineId, name: m.name || m.machineId, online: m.online }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    hub: { name: input.hubName, connected: input.connected, ...(!input.connected && input.cachedAt ? { cachedAt: input.cachedAt } : {}) },
+    now: input.now,
+    machines,
+    projects: projectsOf(sessions),
+    tasks: [],
+    sessions,
+    details,
+    ledger: { entries: [], notes: [] },
+  };
+}

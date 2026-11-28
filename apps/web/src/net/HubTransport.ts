@@ -1,0 +1,550 @@
+// The real Transport: the screens' actions as protocol requests, and the
+// hub's fleet and sessions as the snapshot they draw (docs/web-ui.md 5,
+// docs/protocol.md §3–8). The connection itself is link.ts; turning the
+// hub's messages into view data is mapping.ts.
+
+import { create } from "@bufbuild/protobuf";
+
+import type { Resolution, SessionOption, Transport } from "@/model/transport";
+import type { Delivery, HubSnapshot } from "@/model/types";
+import {
+  AskKeeperSchema,
+  ClientStateSchema,
+  EndSessionSchema,
+  InterruptSchema,
+  ItemsRequestSchema,
+  MarkSeenSchema,
+  QueueActionKind,
+  QueueActionSchema,
+  ResolveInteractionSchema,
+  SendMessageSchema,
+  SetSessionOptionsSchema,
+  StartSessionSchema,
+  StopBackgroundTaskSchema,
+  StopTeamSchema,
+  SubscribeSchema,
+  UnsubscribeSchema,
+} from "@/protocol/bonfire/v1/client_pb";
+import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
+import { Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
+
+import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
+import { HubError, HubLink, type LinkStatus, type SocketLike } from "./link";
+import { parseQueuedId, projectOf, toSnapshot } from "./mapping";
+import { resolutionOf } from "./resolution";
+import { addItems, applyItems, applyLive, applySnapshot, applyTurns, EMPTY_SESSION, missingItems, resumePoint, type SessionData } from "./sessionData";
+
+/** What the page reports itself as (docs/protocol.md §3.1). */
+export const PLATFORM = "web";
+
+/**
+ * What it can take (docs/protocol.md §2.4): `runtime`, for the agents'
+ * structured capabilities and the whole queue. No terminal yet, and no
+ * page for a newer Firelink.
+ */
+export const CAPABILITIES = ["runtime"];
+
+/** Older turns' items fetched for show, at most this many pages of 500. */
+const ITEM_PAGES = 6;
+/** How long a subscription may go without its snapshot before it is made again (iOS SessionModel). */
+const SNAPSHOT_WAIT = 5_000;
+/** The clock on the screens moves on by itself this often (their own timers do seconds). */
+const TICK = 30_000;
+
+export interface HubTransportOptions {
+  /** wss://<host>/v1/client. */
+  url: string;
+  deviceId: string;
+  /** Until the hub says its own in Welcome. */
+  hubName: string;
+  appVersion: string;
+  /** The hub turned this device away for good (docs/protocol.md §3.3). */
+  onRejected?: (code: number) => void;
+  /** Tests. */
+  socket?: (url: string) => SocketLike;
+  random?: () => number;
+  /** The page's visibility; document's by default. */
+  visible?: () => boolean;
+}
+
+interface Follow {
+  /** Pages that show it. */
+  count: number;
+  /** Snapshots taken in, so a subscription can tell whether its came. */
+  snapshots: number;
+}
+
+const refOf = (key: string) => create(SessionRefSchema, refParts(key));
+
+function reasonOf(e: unknown): string {
+  if (!(e instanceof HubError)) return e instanceof Error ? e.message : String(e);
+  const refusal = e.detail?.detail.case === "refusal" ? e.detail.detail.value : undefined;
+  if (refusal) {
+    if (refusal.delivery === PDelivery.UNKNOWN) return "不确定有没有发出去，看看电脑上的终端";
+    return REFUSAL[refusal.refusal] ?? "没发出去";
+  }
+  if (e.code === "already_resolved") {
+    const who = e.detail?.detail.case === "alreadyResolved" ? e.detail.detail.value.resolvedBy?.deviceName : "";
+    return who ? `已经在 ${who} 上答过了` : "别处已经答过了";
+  }
+  return CODE[e.code] ?? (e.message || e.code);
+}
+
+const REFUSAL: Partial<Record<Refusal, string>> = {
+  [Refusal.DIALOG_OPEN]: "终端里有对话框挡着，先处理它",
+  [Refusal.INPUT_DRAFT]: "电脑上的输入框里有没发出去的字",
+  [Refusal.PANE_CHANGED]: "那个窗格里已经换成别的程序或会话了",
+  [Refusal.SESSION_OFFLINE]: "agent 没在运行，恢复会话再发",
+  [Refusal.ENV_OFFLINE]: "那台电脑离线了",
+  [Refusal.BUSY]: "Agent 正在工作，等这一轮做完",
+  [Refusal.NOT_CONFIRMED]: "没改成，去终端看看",
+  [Refusal.PINNED]: "电脑上用环境变量定了强度，在这里改不了",
+  [Refusal.OPEN_ELSEWHERE]: "这个会话已经在电脑上的窗格里开着",
+};
+
+const CODE: Record<string, string> = {
+  disconnected: "连不上 Firelink，再点一次",
+  timeout: "Firelink 没有回应，再点一次",
+  forbidden: "这台设备不能做这件事",
+  unsupported: "这个 agent 还不能在这里做这件事",
+  invalid: "这个会话没有这个选项",
+  not_found: "已经不在了",
+  env_offline: "那台电脑离线了",
+  expired: "这件事已经不在等了",
+  prompt_changed: "电脑上的对话框变了，看看新的",
+  too_large: "内容太大，发不出去",
+  internal: "Firelink 出错了，再试一次",
+};
+
+/** Rejects with the reason in the user's words (ui-guidelines 5.4, 11.4). */
+async function plain<T>(p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    throw new Error(reasonOf(e), { cause: e });
+  }
+}
+
+export class HubTransport implements Transport {
+  private readonly link: HubLink;
+  private readonly opts: HubTransportOptions;
+  private fleet: Fleet = EMPTY_FLEET;
+  private readonly data = new Map<string, SessionData>();
+  private readonly follows = new Map<string, Follow>();
+  private readonly placed = new Map<string, string>();
+  private hubName: string;
+  private connected = true;
+  /** When the hub last said something: what the screens show is from then (ui-guidelines 5.2). */
+  private heardAt: number | undefined;
+  private snapshot: HubSnapshot;
+  private readonly listeners = new Set<() => void>();
+  private dirty = false;
+  private ticker: ReturnType<typeof setInterval> | undefined;
+  private readonly offs: Array<() => void> = [];
+
+  constructor(opts: HubTransportOptions) {
+    this.opts = opts;
+    this.hubName = opts.hubName;
+    this.link = new HubLink({
+      url: opts.url,
+      socket: opts.socket,
+      random: opts.random,
+      foreground: () => this.visible(),
+      hello: () => ({ appVersion: opts.appVersion, platform: PLATFORM, deviceId: opts.deviceId, capabilities: CAPABILITIES }),
+    });
+    this.snapshot = this.build();
+    this.offs.push(
+      this.link.onEvent((env) => this.event(env)),
+      this.link.onStatus((status) => this.status(status)),
+      this.link.onOnline((welcome) => {
+        if (welcome.hubName) this.hubName = welcome.hubName;
+        this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
+        void this.subscribeFleet();
+        for (const key of this.follows.keys()) void this.subscribeSession(key);
+        this.changed();
+      }),
+    );
+  }
+
+  /** Dials, and keeps the page's clock and visibility in step. */
+  start(): void {
+    this.link.start();
+    this.ticker = setInterval(() => this.changed(), TICK);
+    if (typeof document !== "undefined") {
+      const onVisibility = () => {
+        const visible = this.visible();
+        this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: visible }) });
+        // Back to the page: the connection may have died while it was away (docs/protocol.md §3.2).
+        if (visible) this.link.kick();
+      };
+      document.addEventListener("visibilitychange", onVisibility);
+      this.offs.push(() => document.removeEventListener("visibilitychange", onVisibility));
+    }
+  }
+
+  /** For good: signed out, or turned away. */
+  stop(): void {
+    clearInterval(this.ticker);
+    for (const off of this.offs) off();
+    this.offs.length = 0;
+    this.link.stop();
+  }
+
+  getStatus(): LinkStatus {
+    return this.link.getStatus();
+  }
+
+  // --- Transport: state ------------------------------------------------------
+
+  getSnapshot = (): HubSnapshot => this.snapshot;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  watch(sessionId: string): () => void {
+    const follow = this.follows.get(sessionId) ?? { count: 0, snapshots: 0 };
+    follow.count++;
+    this.follows.set(sessionId, follow);
+    if (follow.count === 1) {
+      if (this.link.getStatus().kind === "online") void this.subscribeSession(sessionId);
+      this.changed();
+    }
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      follow.count--;
+      if (follow.count > 0) return;
+      this.follows.delete(sessionId);
+      // Keep what came: opened again, it picks up from there (§6.2).
+      const data = this.data.get(sessionId);
+      if (data) this.data.set(sessionId, { ...data, live: undefined });
+      this.link.notify({ case: "unsubscribe", value: create(UnsubscribeSchema, { topic: `session/${sessionId}` }) });
+      this.changed();
+    };
+  }
+
+  reconnect(): void {
+    this.link.kick();
+  }
+
+  // --- Transport: actions ------------------------------------------------------
+
+  async send(sessionId: string, text: string, delivery?: Delivery): Promise<void> {
+    const s = this.summary(sessionId);
+    const busy = s?.state === SessionState.WORKING;
+    const reply = await plain(
+      this.link.call({
+        case: "sendMessage",
+        value: create(SendMessageSchema, {
+          session: refOf(sessionId),
+          text,
+          // The hub and the daemon keep it 10 minutes: sent again, it is not typed twice (§8.1).
+          clientMsgId: crypto.randomUUID(),
+          delivery: busy && delivery ? delivery : "",
+        }),
+      }),
+    );
+    if (reply.body.case === "sendResult" && reply.body.value.delivery === PDelivery.UNKNOWN) {
+      throw new Error("不确定有没有发出去，看看电脑上的终端");
+    }
+  }
+
+  async interrupt(sessionId: string): Promise<void> {
+    await plain(this.link.call({ case: "interrupt", value: create(InterruptSchema, { session: refOf(sessionId) }) }));
+  }
+
+  async respond(_sessionId: string, interactionId: string, resolution: Resolution): Promise<void> {
+    const ix: Interaction | undefined = this.fleet.interactions.get(interactionId);
+    if (!ix) throw new Error("已经不在了");
+    await plain(
+      this.link.call({
+        case: "resolveInteraction",
+        value: create(ResolveInteractionSchema, { interactionId, resolution: resolutionOf(ix, resolution), requestId: crypto.randomUUID() }),
+      }),
+    );
+  }
+
+  async setOption(sessionId: string, option: SessionOption, value: string): Promise<void> {
+    const field = option === "permissionMode" ? { permissionMode: value } : option === "model" ? { model: value } : { effort: value };
+    await plain(this.link.call({ case: "setSessionOptions", value: create(SetSessionOptionsSchema, { session: refOf(sessionId), ...field }) }));
+  }
+
+  async withdrawQueued(sessionId: string, queuedId: string): Promise<void> {
+    await this.queue(sessionId, queuedId, QueueActionKind.WITHDRAW);
+  }
+
+  async sendQueuedNow(sessionId: string, queuedId: string): Promise<void> {
+    await this.queue(sessionId, queuedId, QueueActionKind.SEND_NOW);
+  }
+
+  private async queue(sessionId: string, queuedId: string, action: QueueActionKind) {
+    const { index, text } = parseQueuedId(queuedId);
+    try {
+      await this.link.call({ case: "queueAction", value: create(QueueActionSchema, { session: refOf(sessionId), action, index, text }) });
+    } catch (e) {
+      if (e instanceof HubError && e.code === "not_found") throw new Error("那条已经不在排队了", { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+  }
+
+  async stopTask(sessionId: string, taskId: string): Promise<void> {
+    try {
+      await this.link.call({ case: "stopBackgroundTask", value: create(StopBackgroundTaskSchema, { session: refOf(sessionId), toolUseId: taskId }) });
+    } catch (e) {
+      if (e instanceof HubError && e.code === "not_found") throw new Error("已经不在跑了", { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+  }
+
+  /** A Leader ends with its team (解散队伍, docs/protocol.md §5.7); any other session by itself. */
+  async endSession(sessionId: string): Promise<void> {
+    const s = this.summary(sessionId);
+    if (s?.role === SessionRole.LEADER) {
+      await plain(this.link.call({ case: "stopTeam", value: create(StopTeamSchema, { leader: refOf(sessionId) }) }));
+      return;
+    }
+    await plain(this.link.call({ case: "endSession", value: create(EndSessionSchema, { session: refOf(sessionId) }) }));
+  }
+
+  /** The same conversation in a new pane, under the same key (docs/protocol.md §8.3). */
+  async resumeSession(sessionId: string): Promise<void> {
+    const s = this.summary(sessionId);
+    if (!s?.ref) throw new Error("已经不在了");
+    await plain(
+      this.link.call({
+        case: "startSession",
+        value: create(StartSessionSchema, {
+          machineId: s.ref.machineId,
+          envId: s.ref.envId,
+          cwd: s.cwd,
+          launcher: s.launcher,
+          workspace: s.workspaceName,
+          resumeAgentSessionId: s.ref.sessionId,
+        }),
+      }),
+    );
+  }
+
+  markSeen(sessionId: string): void {
+    this.link.call({ case: "markSeen", value: create(MarkSeenSchema, { session: refOf(sessionId) }) }).catch(() => undefined);
+  }
+
+  /**
+   * Tells a project's Keeper; the hub starts one when it has none
+   * (docs/protocol.md §5.7). Always on a computer, as the apps do: the
+   * Keeper's, else where the project last ran (docs/layout.md 11.2).
+   */
+  async askKeeper(projectId: string, text: string): Promise<void> {
+    const inProject = [...this.fleet.sessions.values()].filter((s) => projectOf(s) === projectId);
+    const keeper = inProject.find((s) => s.role === SessionRole.KEEPER && s.hostStatus !== HostStatus.NOT_RUNNING);
+    const last = [...inProject].sort((a, b) => Number(b.updatedAtMs - a.updatedAtMs))[0];
+    const where = keeper ?? last;
+    await plain(
+      this.link.call({
+        case: "askKeeper",
+        value: create(AskKeeperSchema, {
+          project: projectId,
+          machineId: where?.ref?.machineId ?? "",
+          envId: where?.ref?.envId ?? "",
+          cwd: keeper ? "" : (last?.cwd ?? ""),
+          text,
+        }),
+      }),
+    );
+  }
+
+  // --- the hub's side ------------------------------------------------------------
+
+  private summary(key: string): SessionSummary | undefined {
+    return this.fleet.sessions.get(key);
+  }
+
+  private visible(): boolean {
+    if (this.opts.visible) return this.opts.visible();
+    return typeof document === "undefined" || document.visibilityState === "visible";
+  }
+
+  private status(status: LinkStatus) {
+    // Under 5 s the link says connecting, and the screens keep quiet (docs/protocol.md §3.2).
+    const connected = status.kind === "online" || status.kind === "connecting";
+    if (status.kind === "rejected") this.opts.onRejected?.(status.code);
+    if (connected !== this.connected) {
+      this.connected = connected;
+      this.changed();
+    }
+  }
+
+  private async subscribeFleet() {
+    try {
+      const reply = await this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "fleet", since: this.fleet.rev }) });
+      if (reply.body.case === "fleetUpdate") this.applyFleet(reply.body.value);
+    } catch {
+      // The next connection subscribes again.
+    }
+  }
+
+  private applyFleet(u: Parameters<typeof applyFleet>[1]) {
+    this.fleet = applyFleet(this.fleet, u);
+    for (const d of u.deleted) if (d.kind === "session") this.data.delete(d.key);
+    this.changed();
+  }
+
+  /** Subscribes, from where the page is; a session just started may not be at the hub yet (iOS SessionModel). */
+  private async subscribeSession(key: string) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const follow = this.follows.get(key);
+      if (!follow) return;
+      try {
+        for (let tries = 0; tries < 2; tries++) {
+          const before = follow.snapshots;
+          const from = resumePoint(this.data.get(key) ?? EMPTY_SESSION);
+          await this.link.call({
+            case: "subscribe",
+            value: create(SubscribeSchema, { topic: `session/${key}`, lazyImages: true, since: from?.since ?? 0n, history: from?.history ?? "" }),
+          });
+          if (await this.snapshotCame(key, before)) {
+            void this.fetchItems(key);
+            return;
+          }
+        }
+        return;
+      } catch (e) {
+        if (e instanceof HubError && e.code === "not_found" && attempt < 19) {
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+          continue;
+        }
+        return;
+      }
+    }
+  }
+
+  private async snapshotCame(key: string, before: number): Promise<boolean> {
+    const deadline = Date.now() + SNAPSHOT_WAIT;
+    while (Date.now() < deadline) {
+      const follow = this.follows.get(key);
+      if (!follow) return false;
+      if (follow.snapshots > before) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  }
+
+  /** The items of the turns shown, for their steps' details; a few pages at most. */
+  private async fetchItems(key: string) {
+    const range = missingItems(this.data.get(key) ?? EMPTY_SESSION);
+    if (!range) return;
+    let from = range.from;
+    for (let page = 0; page < ITEM_PAGES && from <= range.to; page++) {
+      let reply: Envelope;
+      try {
+        reply = await this.link.call({
+          case: "itemsRequest",
+          value: create(ItemsRequestSchema, { session: refOf(key), seqFrom: BigInt(from), seqTo: BigInt(range.to), lazyImages: true }),
+        });
+      } catch {
+        return;
+      }
+      if (reply.body.case !== "itemsPage") return;
+      const items = reply.body.value.items;
+      const last = items.at(-1);
+      if (!last) return;
+      this.data.set(key, addItems(this.data.get(key) ?? EMPTY_SESSION, items, false));
+      this.changed();
+      if (!reply.body.value.moreAfter) return;
+      from = Number(last.seq) + 1;
+    }
+  }
+
+  /** Fills a hole in the items: everything after `after` (§6.2, §6.3). */
+  private async fillGap(key: string, after: number) {
+    try {
+      const reply = await this.link.call({
+        case: "itemsRequest",
+        value: create(ItemsRequestSchema, { session: refOf(key), afterSeq: BigInt(after), limit: 500, lazyImages: true }),
+      });
+      if (reply.body.case !== "itemsPage") return;
+      const page = reply.body.value;
+      this.data.set(key, addItems(this.data.get(key) ?? EMPTY_SESSION, page.items));
+      this.changed();
+      const last = page.items.at(-1);
+      if (page.moreAfter && last) void this.fillGap(key, Number(last.seq));
+    } catch {
+      // The next subscription picks up from the turns.
+    }
+  }
+
+  private event(env: Envelope) {
+    this.heardAt = Date.now();
+    const b = env.body;
+    switch (b.case) {
+      case "fleetUpdate":
+        this.applyFleet(b.value);
+        return;
+      case "sessionSnapshot": {
+        const key = sessionKey(b.value.session);
+        const follow = this.follows.get(key);
+        if (!follow) return;
+        // A rewritten transcript has new turns: its cards find their place again.
+        if (b.value.rewritten) for (const ix of this.fleet.interactions.values()) if (sessionKey(ix.session) === key) this.placed.delete(ix.id);
+        this.data.set(key, applySnapshot(this.data.get(key) ?? EMPTY_SESSION, b.value));
+        follow.snapshots++;
+        this.changed();
+        return;
+      }
+      case "sessionItems": {
+        const key = sessionKey(b.value.session);
+        if (!this.follows.has(key)) return;
+        const { data, gapAfter } = applyItems(this.data.get(key) ?? EMPTY_SESSION, b.value);
+        this.data.set(key, data);
+        if (gapAfter !== undefined) void this.fillGap(key, gapAfter);
+        this.changed();
+        return;
+      }
+      case "turnUpdate": {
+        const key = sessionKey(b.value.session);
+        if (!this.follows.has(key)) return;
+        this.data.set(key, applyTurns(this.data.get(key) ?? EMPTY_SESSION, b.value.turns));
+        this.changed();
+        return;
+      }
+      case "liveTail": {
+        const key = sessionKey(b.value.session);
+        if (!this.follows.has(key)) return;
+        this.data.set(key, applyLive(this.data.get(key) ?? EMPTY_SESSION, b.value));
+        this.changed();
+        return;
+      }
+      default:
+        return; // not shown here yet (hub updates, terminal, tunnels)
+    }
+  }
+
+  // --- the snapshot ------------------------------------------------------------------
+
+  private build(): HubSnapshot {
+    return toSnapshot({
+      fleet: this.fleet,
+      sessions: this.data,
+      open: new Set(this.follows.keys()),
+      placed: this.placed,
+      hubName: this.hubName,
+      connected: this.connected,
+      cachedAt: this.heardAt,
+      now: Date.now(),
+    });
+  }
+
+  /** A burst of frames makes one new snapshot. */
+  private changed() {
+    if (this.dirty) return;
+    this.dirty = true;
+    queueMicrotask(() => {
+      this.dirty = false;
+      this.snapshot = this.build();
+      for (const listener of this.listeners) listener();
+    });
+  }
+}

@@ -59,6 +59,14 @@ export class FakeTransport implements Transport {
     return () => this.listeners.delete(listener);
   };
 
+  /** Every session's turns are in the fixtures already. */
+  watch(_sessionId: string): () => void {
+    return () => undefined;
+  }
+
+  /** Always connected, or never: the scenario says. */
+  reconnect(): void {}
+
   /** Stops every pending timer (tests). */
   dispose(): void {
     for (const timer of this.timers) clearTimeout(timer);

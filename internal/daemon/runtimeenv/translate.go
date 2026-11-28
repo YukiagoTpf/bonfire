@@ -407,8 +407,13 @@ func newPromptEcho(ev runtime.TurnStartedEvent) *promptEcho {
 // swallows reports whether m is the agent's copy of the prompt: the turn's
 // user message, not an interjection, with the prompt's ClientMsgID (Pi
 // expands templates, so the words may differ) or, without ids, its words.
+// A subagent's message (a Claude sidechain, a Codex or Grok child) is never
+// the echo, even with the prompt's words.
 func (p *promptEcho) swallows(m runtime.MessageEvent) bool {
 	if p == nil || m.Role != runtime.RoleUser || m.Interjection {
+		return false
+	}
+	if m.ParentToolUseID != "" || m.ChildSessionID != "" {
 		return false
 	}
 	if m.TurnID != "" && p.turnID != "" && m.TurnID != p.turnID {

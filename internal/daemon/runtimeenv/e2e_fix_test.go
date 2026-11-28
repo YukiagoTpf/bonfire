@@ -2,6 +2,7 @@ package runtimeenv_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -296,5 +297,82 @@ func TestE2EResyncFromForeignHistoryAfterAckKeepsFirstTurn(t *testing.T) {
 		if !ir.Items[0].TurnStart || ir.Items[0].Text != "hi" || ir.Items[1].Text != "ok" || !ir.Items[2].TurnEnd {
 			t.Fatalf("rewrite lost the first turn: %v", ir.Items)
 		}
+	}
+}
+
+// Review of the prompt echo: a Claude subagent's user message with the
+// turn's prompt as its words was taken for the echo and dropped. A message
+// from a subagent (a parent tool use) is never the echo.
+func TestE2EPromptEchoKeepsSubagentMessage(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	holders := newFakeHolderManager()
+	ad := newFakeAdapter(runtime.KindClaude)
+	env, err := runtimeenv.New(runtimeenv.Config{
+		HomeDir:  tmp,
+		StateDir: tmp + "/runtime",
+		Holders:  holders,
+		Adapters: []runtime.Adapter{ad},
+		Files:    daemon.NewFiles(tmp),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer env.Shutdown(ctx)
+	up := newRecordingUplink()
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "claude"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := rep.GetSessionSummary().GetRef().GetSessionId()
+	h := holders.latest()
+	ad.mu.Lock()
+	r := ad.activeRunner
+	ad.mu.Unlock()
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "check it"})
+	up.waitFor(t, "turn started", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			for _, it := range ev.GetItemsReport().GetItems() {
+				if it.TurnStart {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	sub := r.nextMeta("t1")
+	sub.ParentToolUseID = "task-1"
+	r.emit(runtime.MessageEvent{EventMeta: sub, Role: runtime.RoleUser, Text: "check it"})
+	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "assistant", Text: "done"})
+	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
+	evs := up.waitFor(t, "turn ended", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			for _, it := range ev.GetItemsReport().GetItems() {
+				if it.TurnEnd {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	var got []string
+	for _, ev := range evs {
+		if ir := ev.GetItemsReport(); ir != nil && ir.SessionId == sid {
+			for _, it := range ir.Items {
+				if it.Kind == pb.ItemKind_ITEM_KIND_TEXT {
+					got = append(got, it.Role.String()+":"+it.ParentToolUseId+":"+it.Text)
+				}
+			}
+		}
+	}
+	want := []string{"ROLE_USER::check it", "ROLE_USER:task-1:check it", "ROLE_ASSISTANT::done"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("texts = %q, want %q", got, want)
 	}
 }

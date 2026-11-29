@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -552,6 +553,14 @@ func TestSettlingTurnIsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForState(t, r, func(st adapterState) bool { return st.Settling != nil })
+	// The anchor lookup is written after Settling is set: let it land first.
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.ContainsFunc(tr.WriteLines(), func(l string) bool { return strings.Contains(l, `"type":"`+cmdGetEntries+`"`) }) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s lookup written: %v", cmdGetEntries, tr.WriteLines())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	tr.ResetWrites()
 	if _, err := r.Send(context.Background(), runtime.TurnInput{Text: "next"}); !errors.Is(err, runtime.ErrTurnBusy) {
 		t.Fatalf("Send while settling = %v, want ErrTurnBusy", err)

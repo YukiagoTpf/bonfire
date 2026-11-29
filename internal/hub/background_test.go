@@ -29,6 +29,9 @@ func TestBackgroundTasks(t *testing.T) {
 		result("t4", "\"Monitor started (task\",\n// a task notification names it"),
 		call("t5", "Grep", `{"pattern":"Command running in background with ID:"}`),
 		result("t5", "cmd.go:12: Command running in background with ID: x."),
+		// A shell command whose output prints such source is not one either.
+		call("t6", "Bash", `{"command":"sed -n 14,30p background.go"}`),
+		result("t6", "// Background tasks\nvar backgroundStarts = []string{\n\t\"Command running in background with ID:\",\n\t\"Monitor started (task\","),
 	}, "", "1")
 	bg := func() []*pb.BackgroundTask {
 		th.mu.Lock()

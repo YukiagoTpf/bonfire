@@ -22,9 +22,9 @@ type Transcript = jsonl.Reader
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
 	// The prefix changes when the hub must re-read every transcript: c2 for
-	// background tasks ended by task id, c3 for starts only from tools that
-	// can leave one running.
-	r := jsonl.Open(path, "c3", history, cursor, parseLine)
+	// background tasks ended by task id, c4 for starts read only from the
+	// first line of a result of a tool that can leave one running.
+	r := jsonl.Open(path, "c4", history, cursor, parseLine)
 	r.Images = lineImages
 	r.Branches = newBranches()
 	return r

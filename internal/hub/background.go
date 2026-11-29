@@ -61,8 +61,11 @@ func startsBackground(tool string) bool {
 
 // backgroundStart reads a tool call's result for a task it left running.
 func backgroundStart(call, result *pb.Item) *pb.BackgroundTask {
+	// The start phrase is the result's first line; later lines can be
+	// command output that merely quotes it.
+	first, _, _ := strings.Cut(strings.TrimSpace(result.Text), "\n")
 	if result.IsError || !startsBackground(call.ToolName) ||
-		!slices.ContainsFunc(backgroundStarts, func(p string) bool { return strings.Contains(result.Text, p) }) {
+		!slices.ContainsFunc(backgroundStarts, func(p string) bool { return strings.Contains(first, p) }) {
 		return nil
 	}
 	var in struct {

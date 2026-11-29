@@ -39,6 +39,7 @@ import {
 } from "@/protocol/bonfire/v1/types_pb";
 
 import { blobUrl } from "@/model/attachments";
+import { FIRE_KEEPER_FAMILY, fireKeeperAvatarUrl } from "@/model/avatarImage";
 import type {
   AgentCaps,
   AgentKind,
@@ -50,6 +51,7 @@ import type {
   DeviceRole,
   EnvView,
   EscalationView,
+  FireKeeperAvatarView,
   HandoffState,
   HandoffView,
   HubCapabilities,
@@ -1203,6 +1205,15 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
   if (input.ledgers) {
     for (const [id, state] of input.ledgers) ledgers[id] = state;
   }
+  const fkPersona = fleet.personas.get(FIRE_KEEPER_FAMILY);
+  const fireKeeperAvatar: FireKeeperAvatarView | undefined = fkPersona?.imageId
+    ? {
+        imageId: fkPersona.imageId,
+        url: fireKeeperAvatarUrl(fkPersona.imageId),
+        ...(fkPersona.size > 0n ? { size: Number(fkPersona.size) } : {}),
+        ...(ms(fkPersona.updatedAtMs) ? { updatedAt: ms(fkPersona.updatedAtMs) } : {}),
+      }
+    : undefined;
   return {
     hub: {
       name: input.hubName,
@@ -1212,6 +1223,7 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
       caps,
     },
     now: input.now,
+    ...(fireKeeperAvatar ? { fireKeeperAvatar } : {}),
     machines,
     envs,
     projects,

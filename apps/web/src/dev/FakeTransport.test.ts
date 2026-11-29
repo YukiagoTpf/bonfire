@@ -125,4 +125,32 @@ describe("FakeTransport", () => {
       maybe.dispose();
     }
   });
+
+  it("uploads and deletes the Fire Keeper avatar and enforces owner role", async () => {
+    const owner = new FakeTransport({ title: "owner", snapshot: baseSnapshot });
+    try {
+      expect(owner.getSnapshot().fireKeeperAvatar).toBeUndefined();
+      await owner.uploadFireKeeperAvatar(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }));
+      expect(owner.getSnapshot().fireKeeperAvatar?.url).toMatch(/^data:image\/png;base64,/u);
+      await owner.deleteFireKeeperAvatar();
+      expect(owner.getSnapshot().fireKeeperAvatar).toBeUndefined();
+    } finally {
+      owner.dispose();
+    }
+
+    const limited = new FakeTransport({
+      title: "limited",
+      snapshot: () => {
+        const s = baseSnapshot();
+        s.hub = { ...s.hub, role: "limited" };
+        return s;
+      },
+    });
+    try {
+      await expect(limited.uploadFireKeeperAvatar(new Blob([new Uint8Array([1])], { type: "image/png" }))).rejects.toThrow("owner");
+      await expect(limited.deleteFireKeeperAvatar()).rejects.toThrow("owner");
+    } finally {
+      limited.dispose();
+    }
+  });
 });

@@ -4,9 +4,9 @@ import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
 import { NAMES } from "@/model/names";
-import { BonfireMark } from "@/ui/BonfireMark";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { BackIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
@@ -110,7 +110,7 @@ export function FireKeeperPage({
 
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 px-4">
-      <BonfireMark size="xl" ember />
+      <FireKeeperAvatar size="xl" halo />
       <EmptyState
         title={NAMES.superAgent}
         detail={detail}
@@ -156,7 +156,7 @@ function FireKeeperIntro({ empty }: { empty: boolean }) {
   const line = fleetLine(hub);
   return (
     <div className="flex flex-col items-center gap-3 pt-8 pb-4 text-center">
-      <BonfireMark size="xl" ember />
+      <FireKeeperAvatar size="xl" halo />
       <div className="flex flex-col items-center gap-1">
         <p className="text-lg font-medium text-text">{NAMES.superAgent}</p>
         {line ? <p className="text-sm text-secondary tabular-nums">{line}</p> : null}

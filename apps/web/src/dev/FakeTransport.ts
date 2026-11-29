@@ -11,7 +11,7 @@ import {
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type { Block, Delivery, HandoffView, HubSnapshot, LedgerEntry, LedgerNote, ProjectLedgerState, ProjectView, SessionDetail, SessionView, TurnView } from "@/model/types";
 
-import { AGENT_SHOWCASE, minutesAgo } from "./fixtures/base";
+import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
 import type { Scenario } from "./fixtures/scenarios";
 
@@ -612,6 +612,30 @@ export class FakeTransport implements Transport {
     return result;
   }
 
+  async uploadFireKeeperAvatar(blob: Blob): Promise<void> {
+    await this.pause(150);
+    if (this.state.hub.role !== "owner") throw new Error("只有 owner 设备可以换头像");
+    this.failIfAsked("连不上 Firelink，再试一次");
+    const url = await blobToDataUrl(blob);
+    this.mutate((next) => {
+      next.fireKeeperAvatar = {
+        imageId: this.id("fk-avatar"),
+        url,
+        size: blob.size,
+        updatedAt: next.now,
+      };
+    });
+  }
+
+  async deleteFireKeeperAvatar(): Promise<void> {
+    await this.pause(150);
+    if (this.state.hub.role !== "owner") throw new Error("只有 owner 设备可以换头像");
+    this.failIfAsked("连不上 Firelink，再试一次");
+    this.mutate((next) => {
+      delete next.fireKeeperAvatar;
+    });
+  }
+
   // --- simulation ------------------------------------------------------
 
   private startTurn(sessionId: string, prompt: string) {
@@ -759,4 +783,25 @@ export class FakeTransport implements Transport {
   private id(prefix: string): string {
     return `${prefix}-live-${++this.seq}`;
   }
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  if (typeof FileReader !== "undefined") {
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener("load", () => resolve(typeof reader.result === "string" ? reader.result : SAMPLE_PNG_WARM), { once: true });
+        reader.addEventListener("error", () => reject(new Error("read failed")), { once: true });
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return SAMPLE_PNG_WARM;
+    }
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (bytes.length === 0) return SAMPLE_PNG_WARM;
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  const mime = blob.type || "image/png";
+  return `data:${mime};base64,${btoa(binary)}`;
 }

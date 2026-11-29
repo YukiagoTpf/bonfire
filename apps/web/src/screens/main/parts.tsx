@@ -120,4 +120,5 @@ export interface Place {
   projectConflictNoteId?: string;
   projectSheet?: "rename" | "merge";
   startFireKeeperSheet?: boolean;
+  manage?: boolean;
 }

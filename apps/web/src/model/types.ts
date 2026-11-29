@@ -489,6 +489,15 @@ export interface MachineView {
   online: boolean;
 }
 
+/** Synced custom avatar for the Fire Keeper (hub persona family `fire_keeper`). */
+export interface FireKeeperAvatarView {
+  imageId: string;
+  /** Same-origin `/v1/personas/fire_keeper?v=<imageId>` or a `data:` URL in fixtures. */
+  url: string;
+  size?: number;
+  updatedAt?: number;
+}
+
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
   hub: {
@@ -499,6 +508,8 @@ export interface HubSnapshot {
     caps: HubCapabilities;
   };
   now: number;
+  /** Custom Fire Keeper avatar when set on the hub; omitted when using the default app icon. */
+  fireKeeperAvatar?: FireKeeperAvatarView;
   machines: MachineView[];
   envs: EnvView[];
   projects: ProjectView[];

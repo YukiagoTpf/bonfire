@@ -128,6 +128,10 @@ export interface Transport {
   startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView>;
   /** Confirms a draft Fire Keeper handoff (owner only, ConfirmHandoff). Throws MaybeDoneError if in-flight on drop/timeout. */
   confirmHandoff(handoffId: string): Promise<HandoffView>;
+  /** Uploads a custom Fire Keeper avatar (owner only, PUT /v1/personas/fire_keeper). */
+  uploadFireKeeperAvatar(blob: Blob): Promise<void>;
+  /** Restores the default Fire Keeper avatar (owner only, DELETE /v1/personas/fire_keeper). */
+  deleteFireKeeperAvatar(): Promise<void>;
 }
 
 /**

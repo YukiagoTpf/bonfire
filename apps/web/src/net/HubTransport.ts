@@ -5,6 +5,7 @@
 
 import { create } from "@bufbuild/protobuf";
 
+import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
 import {
   ConflictError,
   MaybeDoneError,
@@ -38,6 +39,7 @@ import {
   ListLaunchersSchema,
   ListModelsSchema,
   MarkSeenSchema,
+  PersonaSchema,
   QueueActionKind,
   QueueActionSchema,
   ResolveInteractionSchema,
@@ -142,6 +144,7 @@ export interface HubTransportOptions {
   onRejected?: (code: number) => void;
   /** Tests. */
   socket?: (url: string) => SocketLike;
+  fetch?: typeof fetch;
   random?: () => number;
   /** The page's visibility; document's by default. */
   visible?: () => boolean;
@@ -210,6 +213,21 @@ const CODE: Record<string, string> = {
   too_large: "内容太大，发不出去",
   internal: "Firelink 出错了，再试一次",
 };
+
+function personaHttpError(status: number): string {
+  switch (status) {
+    case 401:
+      return "登录已失效，重新配对后再试";
+    case 403:
+      return "只有 owner 设备可以换头像";
+    case 413:
+      return "图片太大，不能超过 512 KB";
+    case 415:
+      return "只支持 PNG、JPEG 或 WebP 图片";
+    default:
+      return `Firelink 出错了（${status}），再试一次`;
+  }
+}
 
 /** Rejects with the reason in the user's words (ui-guidelines 5.4, 11.4). */
 async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
@@ -835,6 +853,63 @@ export class HubTransport implements Transport {
       this.changed();
     }
     return handoffView(updated);
+  }
+
+  async uploadFireKeeperAvatar(blob: Blob): Promise<void> {
+    const http = this.opts.fetch ?? globalThis.fetch;
+    let res: Response;
+    try {
+      res = await http(`/v1/personas/${FIRE_KEEPER_FAMILY}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": blob.type || "image/jpeg" },
+        body: blob,
+      });
+    } catch (e) {
+      throw new Error("连不上 Firelink，再试一次", { cause: e });
+    }
+    if (!res.ok) throw new Error(personaHttpError(res.status));
+    let body: { image_id?: string; mime?: string; size?: number; updated_at_ms?: number } | null = null;
+    try {
+      body = (await res.json()) as { image_id?: string; mime?: string; size?: number; updated_at_ms?: number };
+    } catch {
+      body = null;
+    }
+    if (body?.image_id) {
+      const personas = new Map(this.fleet.personas);
+      personas.set(
+        FIRE_KEEPER_FAMILY,
+        create(PersonaSchema, {
+          family: FIRE_KEEPER_FAMILY,
+          imageId: body.image_id,
+          mime: body.mime ?? (blob.type || "image/jpeg"),
+          size: BigInt(body.size ?? blob.size),
+          updatedAtMs: BigInt(body.updated_at_ms ?? Date.now()),
+        }),
+      );
+      this.fleet = { ...this.fleet, personas };
+      this.changed();
+    }
+  }
+
+  async deleteFireKeeperAvatar(): Promise<void> {
+    const http = this.opts.fetch ?? globalThis.fetch;
+    let res: Response;
+    try {
+      res = await http(`/v1/personas/${FIRE_KEEPER_FAMILY}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+    } catch (e) {
+      throw new Error("连不上 Firelink，再试一次", { cause: e });
+    }
+    if (!res.ok && res.status !== 404) throw new Error(personaHttpError(res.status));
+    if (this.fleet.personas.has(FIRE_KEEPER_FAMILY)) {
+      const personas = new Map(this.fleet.personas);
+      personas.delete(FIRE_KEEPER_FAMILY);
+      this.fleet = { ...this.fleet, personas };
+      this.changed();
+    }
   }
 
   // --- the hub's side ------------------------------------------------------------

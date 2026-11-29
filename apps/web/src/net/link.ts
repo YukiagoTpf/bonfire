@@ -14,20 +14,10 @@ import { ClientHelloSchema, GetAttentionRulesSchema, LinkDropSchema, type LinkDr
 import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
 import type { Error as ProtoError } from "@/protocol/bonfire/v1/types_pb";
 
+import { CLOSE, FINAL_CLOSE } from "./closeCodes";
 import { decode, encode, MAX_FRAME, PROTOCOL_VERSION, type Body } from "./envelope";
 
-/** Close codes (docs/protocol.md §3.3). */
-export const CLOSE = {
-  version: 4400,
-  auth: 4401,
-  replaced: 4409,
-  revoked: 4410,
-  tooMany: 4429,
-  overloaded: 1013,
-} as const;
-
-/** After these the link never dials again. */
-export const FINAL_CLOSE: ReadonlySet<number> = new Set([CLOSE.version, CLOSE.auth, CLOSE.replaced, CLOSE.revoked]);
+export { CLOSE, FINAL_CLOSE };
 
 export const TIMING = {
   backoffMin: 1_000,

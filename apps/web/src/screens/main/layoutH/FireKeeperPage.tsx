@@ -8,7 +8,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { Notice } from "@/ui/Notice";
 
 import { SessionView } from "../../session/SessionView";
-import { leaderGroups } from "./Home";
+import { leaderGroups } from "./fleet";
 
 /**
  * The Fire Keeper's page (docs/layout.md section 12; the SuperAgent of

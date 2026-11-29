@@ -3,6 +3,8 @@ import type { Root } from "react-dom/client";
 
 import { App } from "@/app/App";
 import { applyTheme } from "@/app/theme";
+import { preloadMainLayouts } from "@/screens/main/MainScreen";
+import { preloadMarkdown } from "@/ui/LazyMarkdown";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
 
@@ -51,11 +53,16 @@ function DevRoutes() {
   return <Gallery key={pathname} screen={parts[2] ?? "main"} state={parts[3] ?? "default"} navigate={navigate} />;
 }
 
-export function mountDev(root: Root) {
+export async function mountDev(root: Root) {
   // Before the first paint, so nothing flashes or transitions from light.
   const query = readQuery(window.location.search);
   applyTheme(query.theme);
   if (query.text === "200" && window.location.pathname.startsWith("/dev/frame/")) document.documentElement.style.fontSize = "200%";
+  if (window.location.pathname.startsWith("/dev/frame/")) {
+    // Preload lazy layout and markdown chunks before mounting frames so paused-clock
+    // gallery scans never stall on React's Suspense fallback reveal timer.
+    await Promise.all([preloadMainLayouts(), preloadMarkdown()]);
+  }
   root.render(
     <StrictMode>
       <TooltipProvider>

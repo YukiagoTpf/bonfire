@@ -13,6 +13,9 @@ const MARKERS = ["Bonfire gallery", "这是演示数据", "acme-api", "/home/me/
 /** Only ever on the development server (vite.config.ts devHub). */
 const DEV_ONLY = [/BONFIRE_DEV_/u, /authorization/iu, /Bonfire [A-Za-z0-9_-]{16,}/u];
 
+/** Matches Vite's default 500 kB chunk budget (1 kB = 1000 bytes in Vite's reporter). */
+const MAX_CHUNK_BYTES = 500_000;
+
 function readAll(dir: string): string {
   let text = "";
   for (const name of readdirSync(dir)) {
@@ -46,10 +49,41 @@ if (failures.length === 0) {
   if (!html.includes('http-equiv="Content-Security-Policy"') || !html.includes("script-src 'self'")) {
     failures.push("dist/index.html has no Content-Security-Policy with script-src 'self'");
   }
+  // Under script-src 'self', every <script> in index.html must be an external same-origin module with no inline code.
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/giu)];
+  if (scripts.length === 0) failures.push("dist/index.html has no <script> tag");
+  const entryPaths: string[] = [];
+  for (const [, attrs = "", body = ""] of scripts) {
+    if (body.trim() !== "") failures.push("dist/index.html contains an inline <script>, which CSP script-src 'self' blocks");
+    const src = /\bsrc="([^"]+)"/iu.exec(attrs)?.[1];
+    if (!src || !src.startsWith("/assets/")) failures.push(`dist/index.html <script> src must be same-origin /assets/..., got "${src ?? ""}"`);
+    else entryPaths.push(src.replace(/^\//u, ""));
+  }
+  // Every production JS chunk stays under the 500 kB limit, and the entry script stays free of lazy hub/markdown/terminal stacks.
+  const assetsDir = join("dist", "assets");
+  const jsFiles = existsSync(assetsDir) ? readdirSync(assetsDir).filter((n) => n.endsWith(".js")) : [];
+  if (jsFiles.length < 3) failures.push(`expected code-split production JS chunks, found only ${jsFiles.length}`);
+  for (const name of jsFiles) {
+    const size = statSync(join(assetsDir, name)).size;
+    if (size > MAX_CHUNK_BYTES) {
+      failures.push(`production chunk dist/assets/${name} is ${(size / 1000).toFixed(2)} kB (> 500 kB)`);
+    }
+  }
+  const entryCode = entryPaths.map((p) => (existsSync(join("dist", p)) ? readFileSync(join("dist", p), "utf8") : "")).join("\n");
+  // Heavy lazy-loaded stacks must live in separate async chunks, not in the initial entry script.
+  const LAZY_STACKS: ReadonlyArray<[string, string]> = [
+    ["sessionSnapshot", "hub transport / protobuf"],
+    ["gfmAutolinkLiteral", "markdown parser"],
+    ["xterm-screen", "terminal emulator"],
+  ];
+  for (const [marker, label] of LAZY_STACKS) {
+    if (!production.includes(marker)) failures.push(`production build lacks "${marker}" (${label}): lazy-chunk check cannot verify it`);
+    if (entryCode.includes(marker)) failures.push(`initial entry chunk bundles "${marker}" (${label}): should load lazily`);
+  }
 }
 
 if (failures.length > 0) {
   for (const failure of failures) console.error(`check-bundle: ${failure}`);
   process.exit(1);
 }
-console.log("check-bundle: production build has no gallery, fixtures or dev hub access, has the real connection and keeps its CSP");
+console.log("check-bundle: production build is split under 500 kB/chunk, has no inline scripts, gallery, fixtures or dev hub access, has the real connection and keeps its CSP");

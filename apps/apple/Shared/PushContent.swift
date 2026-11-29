@@ -46,6 +46,8 @@ enum PushContent {
             return [("allow", "允许"), ("deny", "拒绝")]
         case "permission_destructive":
             return [("deny", "拒绝")]
+        case "permission_open":
+            return [] // cannot be allowed just once: answered in the app
         case "question", "dialog":
             guard let b = d["options"]?.data(using: .utf8),
                   let arr = try? JSONSerialization.jsonObject(with: b) as? [[String: String]]

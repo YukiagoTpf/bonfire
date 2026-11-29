@@ -35,6 +35,15 @@ struct PushTests {
         #expect(fixed["permission"] == ["允许", "拒绝"])
     }
 
+    /// A card that cannot be allowed just once has no buttons at all.
+    @Test func permissionOpenHasNoButtons() {
+        #expect(PushContent.options(["ix_kind": "permission_open"]).isEmpty)
+        #expect(PushContent.cardCategory(["ix": "ix4", "ix_kind": "permission_open"]) == nil)
+        let c = UNMutableNotificationContent()
+        PushContent.dress(c, ["kind": "needs_you", "ix_kind": "permission_open", "agent": "claude", "machine": "my-mac"])
+        #expect(c.subtitle == "Claude 请求授权 · my-mac")
+    }
+
     /// What cannot be undone has no allow button on a notification.
     @Test func destructivePermissionOnlyDenies() {
         #expect(PushContent.options(["ix_kind": "permission_destructive"]).map(\.key) == ["deny"])

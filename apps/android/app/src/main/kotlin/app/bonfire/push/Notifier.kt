@@ -36,7 +36,10 @@ data class CardAnswer(
     val hub: String,
     val session: String,
     val ix: String,
-    /** question, permission, permission_destructive or dialog (docs/protocol.md §13.3). */
+    /**
+     * question, permission, permission_destructive, permission_open or
+     * dialog (docs/protocol.md §13.3).
+     */
     val kind: String,
     val key: String,
     val label: String,
@@ -157,6 +160,8 @@ object Notifier {
     internal fun options(kind: String, json: String?): List<Pair<String, String>> = when (kind) {
         "permission" -> listOf("allow" to "允许", "deny" to "拒绝")
         "permission_destructive" -> listOf("deny" to "拒绝")
+        // Cannot be allowed just once: answered in the app.
+        "permission_open" -> emptyList()
         "question", "dialog" -> runCatching {
             val arr = JSONArray(json ?: "[]")
             (0 until arr.length()).map { arr.getJSONObject(it).let { o -> o.getString("key") to displayLabel(o.getString("label")) } }

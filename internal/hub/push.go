@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -512,9 +513,13 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		data["text"] = clip(plain(d.Plan.GetPlanMarkdown()))
 	case *pb.Interaction_Permission:
 		data["ix_kind"] = "permission"
-		// No allow button on a notification for what cannot be undone
-		// (docs/protocol.md §13.3): a kind old apps give no buttons at all.
-		if danger.Of(d.Permission) {
+		// No allow button on a notification for what cannot be undone, nor
+		// for a card the daemon would not allow just once (docs/protocol.md
+		// §13.3): kinds old apps give no buttons at all.
+		switch {
+		case !allowsOnce(d.Permission):
+			data["ix_kind"] = "permission_open"
+		case danger.Of(d.Permission):
 			data["ix_kind"] = "permission_destructive"
 		}
 		data["text"] = clip(d.Permission.GetToolName() + ": " + d.Permission.GetSummary())
@@ -540,6 +545,21 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		prefs := t.Prefs
 		return !prefs.GetMuteNeedsYou()
 	})
+}
+
+// allowsOnce: the card can be allowed just this once, which is what a
+// notification's 「允许」 sends. A runtime card says so with an allow_once
+// option (none without options); the others with the ONCE scope.
+func allowsOnce(p *pb.PermissionRequest) bool {
+	if len(p.GetOptions()) > 0 {
+		for _, o := range p.GetOptions() {
+			if o.GetKind() == "allow_once" {
+				return true
+			}
+		}
+		return false
+	}
+	return slices.Contains(p.GetScopes(), pb.PermissionScope_PERMISSION_SCOPE_ONCE)
 }
 
 // dismiss tells phones to take a card's notification down. Its collapse

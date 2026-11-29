@@ -1,4 +1,5 @@
 import { useHub } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
@@ -23,6 +24,7 @@ export type View = { kind: "fire-keeper" } | { kind: "repo"; key: string } | { k
  */
 export function RepoSidebar({ view, onView }: { view: View; onView: (view: View) => void }) {
   const hub = useHub();
+  const local = useLocalMachine();
   const hasLedger = hub.hub.caps.ledger;
 
   const renderRepoRow = (repo: Repo) => {
@@ -61,13 +63,20 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
     );
   };
 
-  const canonical = hasLedger ? reposOf(hub) : [];
+  const canonical = hasLedger ? reposOf(hub, local?.machineId) : [];
   const projectRepos = canonical.filter((r) => !r.isSolo);
   const soloRepo = canonical.find((r) => r.isSolo);
-  const legacyGroups = hasLedger ? [] : reposByMachine(hub);
+  const legacyGroups = hasLedger ? [] : reposByMachine(hub, local?.machineId);
 
   return (
     <nav aria-label={hasLedger ? `${NAMES.superAgent}、项目和设置` : `${NAMES.superAgent}、仓库和设置`} className="flex w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
+      {local && <div data-desktop-local-sidebar="" className="shrink-0 px-2 pt-2">
+        <button type="button" onClick={local.open}
+          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus">
+          <ComputerIcon aria-hidden className="size-4 shrink-0 text-secondary" />
+          <span className="flex-1">本机</span><span className="text-xs text-secondary">{local.label}</span>
+        </button>
+      </div>}
       <div className="flex h-10 shrink-0 items-center px-2">
         <Tooltip label={`${NAMES.superAgent}（${MOD}J 来回切）`}>
           <button

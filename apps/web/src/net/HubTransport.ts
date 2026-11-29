@@ -842,7 +842,15 @@ export class HubTransport implements Transport {
     }));
   }
 
-  async startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
+  startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
+    return this.launchSession(input, SessionRole.FIRE_KEEPER);
+  }
+
+  startDesktopSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
+    return this.launchSession(input, SessionRole.UNSPECIFIED);
+  }
+
+  private async launchSession(input: { machineId: string; envId: string; launcher: string; cwd?: string }, role: SessionRole): Promise<SessionView> {
     let reply: Envelope;
     try {
       reply = await this.link.call(
@@ -853,13 +861,13 @@ export class HubTransport implements Transport {
             envId: input.envId,
             launcher: input.launcher,
             cwd: input.cwd ?? "",
-            role: SessionRole.FIRE_KEEPER,
+            role,
           }),
         },
         KEEPER_TIMEOUT,
       );
     } catch (e) {
-      if (e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });
+      if (role === SessionRole.FIRE_KEEPER && e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });
       if (e instanceof HubError && e.inFlight) throw new MaybeDoneError("可能已经在开启了，稍等看看对话", { cause: e });
       throw new Error(reasonOf(e), { cause: e });
     }

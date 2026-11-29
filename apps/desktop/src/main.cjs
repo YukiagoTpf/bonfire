@@ -1,6 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, Tray } = require('electron');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
+const { defaultSpace, LocalDaemon } = require('./local-daemon.cjs');
 const { clientSocket, maxFrame, redeem, verifiedAgent } = require('./network.cjs');
 const { page, serveUI } = require('./protocol.cjs');
 const { Spaces } = require('./spaces.cjs');
@@ -12,7 +13,10 @@ protocol.registerSchemesAsPrivileged([{
 const contexts = new Map();
 let visible = null;
 let spaces;
+let daemon;
+let localPoll;
 let quitting = false;
+let ready = false;
 let pairing = false;
 let locked = false;
 let sleeping = false;
@@ -31,6 +35,7 @@ function withSender(event) {
 function state(context) {
   const view = spaces.view();
   return { ...view, current: view.spaces.find((space) => space.id === context.record?.id) ?? null,
+    homeHub: daemon.status.machineId ? daemon.status.hubId : null, local: daemon.view(),
     route: context.route, focused: visible === context && available() && context.win.isFocused() };
 }
 
@@ -56,6 +61,7 @@ function retire(context) {
 function stopWire(context) {
   const wire = context.wire;
   context.wire = null;
+  context.connected = false;
   if (wire?.socket) wire.socket.terminate();
 }
 
@@ -204,6 +210,10 @@ function registerBridge() {
     showSpace(id);
   });
   handle('forget', forget);
+  handle('local-action', async (context, action) => {
+    if (visible !== context || !available() || !context.win.isFocused()) throw new Error('请从当前窗口操作本机');
+    try { await daemon.perform(action); } catch { throw new Error('操作未确认，请查看当前本机状态'); }
+  });
   handle('connect', startWire);
   ipcMain.on('desktop:disconnect', (event, id) => {
     try {
@@ -221,13 +231,15 @@ function registerBridge() {
       else wire.socket.send(data);
     } catch {}
   });
-  ipcMain.on('desktop:connection', (event, connected, count) => {
+  ipcMain.on('desktop:connection', (event, connected, count, localWorking, localWaiting) => {
     try {
       const context = withSender(event);
       if (typeof connected !== 'boolean' || !Number.isSafeInteger(count) || count < 0 || count > 100_000) return;
       context.connected = connected;
       context.waiting = count;
-      if (context === visible) refreshTray();
+      context.localAgents = [localWorking, localWaiting].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 100_000)
+        ? { working: localWorking, waiting: localWaiting } : null;
+      refreshTray();
     } catch {}
   });
 }
@@ -236,12 +248,24 @@ function refreshTray() {
   if (!tray) return;
   const display = visible?.record?.label || 'Bonfire';
   const connected = available() && visible.connected;
-  const count = connected ? visible.waiting : 0;
-  const status = connected ? (count ? `${count} 项等你` : '已连接') : '未连接';
-  tray.setToolTip(`${display} · ${status}`);
+  const count = visible?.waiting ?? 0;
+  const status = connected ? (count ? `${count} 项等你` : '已连接') : (count ? `未连接 · 上次 ${count} 项等你` : '未连接');
+  const local = daemon?.view();
+  const machineState = { running: '运行中', stopped: '已停止', missing: '未安装', unknown: '状态待确认' }[local?.state] ?? '状态待确认';
+  const localContext = [...contexts.values()].find((context) => !context.retired && context.connected && context.record?.id === local?.hubId);
+  const agents = localContext?.localAgents ?? local?.agents;
+  const localLine = `本机 · ${machineState}${agents ? ` · ${agents.working} 个工作中，${agents.waiting} 个等你` : ''}`;
+  tray.setToolTip(`${localLine}\n${display} · ${status}`);
+  const login = app.isPackaged ? app.getLoginItemSettings() : null;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Bonfire', click: () => showSpace(spaces.active) },
+    { label: localLine, enabled: false },
     { label: `${display} · ${status}`, enabled: false },
+    ...(login ? [{ label: '登录时打开桌面端', type: 'checkbox', checked: login.openAtLogin, click: (item) => {
+      try { app.setLoginItemSettings({ openAtLogin: item.checked }); }
+      catch { dialog.showErrorBox('Bonfire', '无法更新桌面端登录项'); }
+      refreshTray();
+    } }] : []),
     { type: 'separator' },
     { label: '退出 Bonfire', click: () => app.quit() },
   ]));
@@ -255,7 +279,7 @@ function route(raw) {
     const parts = url.pathname.slice(1).split('/').map(decodeURIComponent);
     if (parts.length !== 4 || parts.some((p) => !p || p.length > 200 || /[/\\\x00-\x1f\x7f]/.test(p))) return;
     const [hub, ...key] = parts;
-    if (!spaces) { incoming = raw; return; }
+    if (!ready) { incoming = raw; return; }
     if (!spaces.find(hub)) return;
     void spaces.activate(hub).then(() => {
       const target = showSpace(hub);
@@ -274,15 +298,26 @@ else {
   app.on('open-url', (event, url) => { event.preventDefault(); route(url); });
   app.on('second-instance', (_event, argv) => {
     const url = argv.find((arg) => arg.startsWith('bonfire://'));
-    if (url) route(url); else if (spaces) showSpace(spaces.active);
+    if (url) route(url); else if (ready) showSpace(spaces.active);
   });
-  app.on('activate', () => { if (spaces) showSpace(spaces.active); });
-  app.on('before-quit', () => { quitting = true; for (const context of contexts.values()) stopWire(context); });
+  app.on('activate', () => { if (ready) showSpace(spaces.active); });
+  app.on('before-quit', () => {
+    quitting = true;
+    clearInterval(localPoll);
+    for (const context of contexts.values()) stopWire(context);
+  });
   app.on('window-all-closed', () => { if (!tray) app.quit(); });
   void app.whenReady().then(async () => {
     const store = new Spaces(app.getPath('userData'), safeStorage);
     await store.load();
     spaces = store;
+    const daemonDir = app.isPackaged ? path.join(process.resourcesPath, 'daemon')
+      : path.join(__dirname, '../resources', process.platform === 'win32' ? 'daemon-win' : 'daemon-mac');
+    daemon = new LocalDaemon(path.join(daemonDir, process.platform === 'win32' ? 'bonfire.exe' : 'bonfire'), publishState);
+    await daemon.refresh();
+    const initial = defaultSpace(spaces.view(), daemon.status);
+    if (initial && initial !== spaces.active) await spaces.activate(initial);
+    localPoll = setInterval(() => void daemon.refresh(), 8_000);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
       { role: 'editMenu' }, { role: 'windowMenu' },
@@ -301,6 +336,7 @@ else {
       tray.on('click', () => showSpace(spaces.active));
       refreshTray();
     }
+    ready = true;
     showSpace(spaces.active);
     route(incoming ?? process.argv.find((arg) => arg.startsWith('bonfire://')));
   }).catch(() => {

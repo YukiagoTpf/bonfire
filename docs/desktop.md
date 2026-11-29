@@ -2,7 +2,7 @@
 
 首发 macOS arm64 和 Windows x64。Linux 后做。桌面是 Electron 和 `apps/web` 的同一套 React 界面。每个 Firelink 是独立空间。Daemon、holder 和 agent 由本机服务管理，关窗口或退出桌面都不停止它们。
 
-0.1.0 已打包两平台。支持配对、独立空间和托盘。受理 `bonfire://warp` 链接。本机 daemon 安装、登录自启、系统通知和 `bonfire warp` 的命令行接入后续补齐。
+0.2.0 支持独立空间、托盘和 `bonfire://warp`。桌面先看本机，能检查、启动已识别的 daemon，也能在空白环境首次安装。系统通知和 `bonfire warp` 的命令行接入后续补齐。
 
 ## 1. 进程与安全
 
@@ -35,15 +35,18 @@
 | 首启发现 | 处理 |
 | --- | --- |
 | 服务和本机 IPC 都可用 | 接入。保持现有服务、版本和配对 |
-| 有文件、凭据或服务，但状态不明 | 显示状态，给修复入口。确认过来源的现有程序才可由既有 CLI 修复 |
-| 当前用户全新 | 用随包程序和 holder 复用 `bonfire install`，装到 `~/.bonfire/bin`。macOS 用 LaunchAgent，Windows 用登录任务 |
+| 服务已安装、未运行 | 校验服务所指的程序与配置，显示「启动 daemon」。启动不会重启已运行的服务 |
+| 有文件、凭据或服务，但状态不明 | 显示查到的原因，保留现有安装 |
+| 当前用户全新 | 用户点「安装 daemon」才运行随包的 `bonfire install --fresh`。macOS 新建 LaunchAgent，Windows 注册当前用户的登录任务 |
 
-- D1 给 Go 安装入口加机器可读检查和只在无冲突时安装的保护。以服务定义和真实 IPC 握手判断。安装前复核 `BONFIRE_HOME`、用户、启动路径和现有版本。机器配对与桌面账户分开。
+- `bonfire status --json` 返回状态、`BONFIRE_HOME`、版本和 build、已配对的 `hub_id`、`machine_id`、IPC 可达性及可用的本机 agent 数量。返回里没有 token 或 hub 地址。旧 daemon 可继续用本机 IPC 和已有配对资料识别。自定义 `BONFIRE_HOME` 只探测自己的 IPC；系统服务标签由默认安装占用。
+- 安装前再次确认系统服务名和数据目录空闲，排他创建文件。Windows 用 Task Scheduler 的仅创建模式。Mac 只创建并加载新 plist。Windows 随包带 GUI 启动所需的程序、holder 和 WSL 二进制。机器配对单独用 `bonfire kindle`。
 - Daemon 自更继续由其已配对的 Firelink 管。更新桌面或关窗口时不动服务。卸载桌面默认留服务。另行确认且能核实服务仍归桌面安装时才调用 `bonfire uninstall`，留配置、凭据、文件和 WSL。
 
 ## 5. 桌面行为
 
-- 托盘/菜单栏显示当前空间、连接状态、「等你」数量和打开/退出。关窗收起，退出只结束桌面。桌面开机自启单独可选。首次默认关。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
+- 启动时优先打开本机 daemon 配对的空间。宽窗的侧栏顶部有「本机」，窄窗用工具栏入口。该空间的本机会话和可用的启动环境排在前面。其它空间仍可浏览和操作。见 [布局 I](layout.md#125-布局-i电脑)。
+- 托盘显示本机 daemon 状态、工作中和等你数量，以及当前空间的连接和待处理数量。关窗后继续读本机 IPC。没有 Firelink 连接时，数量只含 daemon 进程内环境，WSL 等外部环境等连上再汇总。开机自启在托盘单独可选，首次默认关。关窗或退出桌面不会停止 daemon 或 agent。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
 - 只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。Hub 已在用前台订阅判断有人在看。旧 hub 上隐藏时断开连接，避免后台桌面成为唯一回答端。
 - 本机通知由 hub 按事件选一路。桌面在线、解锁并就绪时，经协商可优先使用桌面。发出桌面投递决定前失去桌面才走手机。默认手机。旧 hub 没有这项能力时，桌面显示徽标。通知点击打开会话，回答仍在卡上。没有待显示内容的重连不补发通知。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
 - `bonfire://warp/<hub>/<machine>/<env>/<session>` 只打开已配对空间的会话。macOS 捕获 `open-url`，Windows 用首个进程参数和 `second-instance`。按单实例处理，校验完整路径和每段。运行时的 `bonfire warp` 由本机 daemon 返回确切会话链接再交系统打开。Herdr 的 `warp` 继续聚焦窗格。[Electron 深链](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)

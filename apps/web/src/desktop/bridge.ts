@@ -11,8 +11,26 @@ export interface DesktopState {
   spaces: Space[];
   current: Space | null;
   focused: boolean;
+  homeHub: string | null;
+  local: LocalStatus;
   route?: string;
 }
+
+export interface LocalStatus {
+  state: "running" | "stopped" | "missing" | "unknown";
+  version?: string;
+  build?: number;
+  machineId?: string;
+  installed: boolean;
+  running: boolean;
+  ipcReachable: boolean;
+  finding?: string;
+  busy: boolean;
+  action: LocalAction | null;
+  agents?: { working: number; waiting: number };
+}
+
+export type LocalAction = "start" | "install";
 
 export interface PairInput { address: string; code: string; pin: string }
 
@@ -27,7 +45,8 @@ export interface DesktopBridge {
   pair(input: PairInput): Promise<unknown>;
   switchSpace(id: string): Promise<void>;
   forget(): Promise<void>;
-  connection(connected: boolean, waiting: number): void;
+  connection(connected: boolean, waiting: number, localWorking?: number, localWaiting?: number): void;
+  localAction(action: LocalAction): Promise<void>;
   onState(listener: (state: DesktopState) => void): () => void;
   onRoute(listener: (route: string) => void): () => void;
   connect(id: string): Promise<boolean>;

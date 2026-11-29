@@ -288,12 +288,15 @@ func TestPushNeedsYouRedactsSecrets(t *testing.T) {
 		if d["text"] != "Use GITHUB_TOKEN=•••?" {
 			t.Fatalf("question text = %q", d["text"])
 		}
-		var opts []pushOption
-		if err := json.Unmarshal([]byte(d["options"]), &opts); err != nil {
-			t.Fatal(err)
+		// L4: if any question option would be modified by redactSecrets, inline
+		// quick-reply options must be omitted rather than leaking raw Key values.
+		if d["options"] != "" {
+			t.Fatalf("question options = %q, want empty", d["options"])
 		}
-		if opts[0].Key != "Use sk-1234567890abcdefghij" || opts[0].Label != "Use •••" {
-			t.Fatalf("question options = %+v", opts)
+		for k, v := range d {
+			if strings.Contains(v, "sk-1234567890") {
+				t.Fatalf("push field %q leaked raw secret: %q", k, v)
+			}
 		}
 
 		// Close q-sec so the next card pushes.
@@ -443,4 +446,307 @@ func TestPushSummaryAndGlanceRedactSecrets(t *testing.T) {
 	if sum.Top[0].Text != "Created token •••" {
 		t.Fatalf("summary unread text = %q", sum.Top[0].Text)
 	}
+}
+
+func TestRedactSecretsSecurityFixes(t *testing.T) {
+	t.Run("table cases H4 and M7", func(t *testing.T) {
+		tests := []struct {
+			name string
+			in   string
+			want string
+		}{
+			// H4: scheme-less Authorization / Proxy-Authorization with trailing text.
+			{
+				name: "H4 unquoted scheme-less Authorization with URL",
+				in:   `curl -H Authorization:my_raw_secret_999 https://api.example.com`,
+				want: `curl -H Authorization:•••`,
+			},
+			{
+				name: "H4 unquoted scheme-less Proxy-Authorization with URL",
+				in:   `curl -x https://p:8443 -H Proxy-Authorization:raw_proxy_secret_77 https://api.example.com`,
+				want: `curl -x https://p:8443 -H Proxy-Authorization:•••`,
+			},
+			{
+				name: "H4 non-allowlisted word before secret must mask whole value",
+				in:   `Authorization: my_raw_secret_987654 Deployed successfully`,
+				want: `Authorization: •••`,
+			},
+			// M7.1: quoted-value early termination in unquoted/non-JSON headers.
+			{
+				name: "M7 Cookie quoted prefix before session secret",
+				in:   `Cookie: "a=1"; session=REAL_COOKIE_SECRET_999`,
+				want: `Cookie: •••`,
+			},
+			{
+				name: "M7 Authorization quoted word before secret",
+				in:   `Authorization: "Bearer" REAL_BEARER_SECRET_999`,
+				want: `Authorization: •••`,
+			},
+			// M7.2: asymmetric whitespace around =.
+			{
+				name: "M7 key= value",
+				in:   `API_KEY= my_leaked_key_123`,
+				want: `API_KEY= •••`,
+			},
+			{
+				name: "M7 key =value",
+				in:   `API_KEY =my_leaked_key_456`,
+				want: `API_KEY =•••`,
+			},
+			// M7.3: single-dash flags and -u / --user.
+			{
+				name: "M7 single-dash CLI flags",
+				in:   `tool -password sec1 -token sec2 -api-key sec3 -secret sec4`,
+				want: `tool -password ••• -token ••• -api-key ••• -secret •••`,
+			},
+			{
+				name: "M7 curl -u and --user user:pass",
+				in:   `curl -u alice:super_secret_pw --user=bob:"pass word" --user carol:sec_3 https://api.example.com`,
+				want: `curl -u alice:••• --user=bob:"•••" --user carol:••• https://api.example.com`,
+			},
+			{
+				name: "M7 sudo -u username without colon unchanged",
+				in:   `sudo -u firelink firelink link list`,
+				want: `sudo -u firelink firelink link list`,
+			},
+			// M7.4: missing token shapes & standalone Bonfire scheme.
+			{
+				name: "M7 stripe keys",
+				in:   `sk_live_1234567890abcdef sk_test_1234567890abcdef rk_live_1234567890abcdef`,
+				want: `••• ••• •••`,
+			},
+			{
+				name: "M7 AWS STS ASIA key exact 20 chars",
+				in:   `ASIAIOSFODNN7EXAMPLE and ASIAIOSFODNN7EXAMPLE12`,
+				want: `••• and ASIAIOSFODNN7EXAMPLE12`,
+			},
+			{
+				name: "M7 Google API key and GitLab PAT",
+				in:   `AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGt123 and glpat-1234567890abcdefghij`,
+				want: `••• and •••`,
+			},
+			{
+				name: "M7 standalone Bonfire scheme vs ordinary Bonfire prose",
+				in:   `header Bonfire abc123def456 and Bonfire "tok_123456" in Bonfire 桌面端`,
+				want: `header Bonfire ••• and Bonfire "•••" in Bonfire 桌面端`,
+			},
+			{
+				name: "M7 PEM private key block",
+				in:   "key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAnotsosafe\n-----END RSA PRIVATE KEY-----\ndone",
+				want: "key:\n•••\ndone",
+			},
+			{
+				name: "M7 truncated PEM private key header and base64",
+				in:   "key:\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n",
+				want: "key:\n•••\n",
+			},
+		}
+
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				got := redactSecrets(tc.in)
+				if got != tc.want {
+					t.Fatalf("redactSecrets(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+				}
+				if again := redactSecrets(got); again != got {
+					t.Fatalf("redactSecrets not idempotent: %q -> %q", got, again)
+				}
+			})
+		}
+	})
+
+	t.Run("H4 multiline markdown flattened across turn_done, plan, summary, and glance", func(t *testing.T) {
+		md := "Authorization: raw_api_secret_987654\nDeployed successfully"
+		r := newPushRig(t, nil)
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native",
+			Interaction: &pb.Interaction{
+				Id:      "plan-h4",
+				Session: &pb.SessionRef{SessionId: "claude:a"},
+				Via:     pb.InteractionVia_INTERACTION_VIA_HOOK,
+				Content: &pb.Interaction_Plan{Plan: &pb.PlanReview{PlanMarkdown: md}},
+			},
+		}}})
+		waitFor(t, "plan h4 push", func() bool { return len(r.fs.kinds()) == 1 })
+		gotPlan := r.fs.last().Data["text"]
+		if strings.Contains(gotPlan, "raw_api_secret_987654") || gotPlan != "Authorization: ••• Deployed successfully" {
+			t.Fatalf("plan leaked or over-redacted = %q", gotPlan)
+		}
+
+		// Close plan card so turn_done push fires without quiet interference.
+		if err := r.resolve(r.phone, &pb.ResolveInteraction{InteractionId: "plan-h4", Resolution: answer("OK")}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "plan h4 dismiss", func() bool { return len(r.fs.kinds()) == 2 })
+
+		r.d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Title: "fix login", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_DONE}))
+		feedSession(t, r.d, []*pb.Item{
+			{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "go", TurnStart: true, TsMs: 2_000_000},
+			{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: md, TsMs: 2_150_000},
+			{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true, TsMs: 2_150_000},
+		}, "", "1")
+		waitFor(t, "turn_done h4 push", func() bool { return len(r.fs.kinds()) == 3 })
+		if gotTurn := r.fs.last().Data["text"]; gotTurn != "Authorization: ••• Deployed successfully" {
+			t.Fatalf("turn_done text = %q", gotTurn)
+		}
+
+		sum := BuildFleetSummary([]*pb.SessionSummary{{
+			Ref:               &pb.SessionRef{MachineId: "m1", EnvId: "native", SessionId: "s1"},
+			State:             pb.SessionState_SESSION_STATE_UNREAD,
+			Title:             "done",
+			LastTurnEndedAtMs: 500,
+			LastText:          md,
+		}}, nil, map[string]string{"m1": "my-mac"}, 5)
+		if sum.Top[0].Text != "Authorization: ••• Deployed successfully" {
+			t.Fatalf("summary unread = %q", sum.Top[0].Text)
+		}
+
+		// Summary needs_you plan also uses plainRedacted.
+		pendingPlan := &pb.Interaction{
+			Id:      "plan-sum-h4",
+			Session: &pb.SessionRef{MachineId: "m1", EnvId: "native", SessionId: "s1"},
+			State:   pb.InteractionState_INTERACTION_STATE_PENDING,
+			Content: &pb.Interaction_Plan{Plan: &pb.PlanReview{PlanMarkdown: md}},
+		}
+		sumPlan := BuildFleetSummary([]*pb.SessionSummary{{
+			Ref:   &pb.SessionRef{MachineId: "m1", EnvId: "native", SessionId: "s1"},
+			State: pb.SessionState_SESSION_STATE_NEEDS_YOU,
+			Title: "plan",
+		}}, []*pb.Interaction{pendingPlan}, map[string]string{"m1": "my-mac"}, 5)
+		if sumPlan.Top[0].Text != "Authorization: ••• Deployed successfully" {
+			t.Fatalf("summary needs_you plan = %q", sumPlan.Top[0].Text)
+		}
+
+		g := glanceOf("h1", map[string]*pb.SessionSummary{
+			"m1/native/s1": {
+				Ref:               &pb.SessionRef{MachineId: "m1", EnvId: "native", SessionId: "s1"},
+				State:             pb.SessionState_SESSION_STATE_UNREAD,
+				Title:             "done",
+				LastTurnEndedAtMs: 500,
+				LastText:          md,
+			},
+		}, nil, map[string]string{"m1": "my-mac"})
+		if g.Sessions[0].Text != "Authorization: ••• Deployed successfully" {
+			t.Fatalf("glance unread = %q", g.Sessions[0].Text)
+		}
+
+		gPlan := glanceOf("h1", map[string]*pb.SessionSummary{
+			"m1/native/s1": {
+				Ref:   &pb.SessionRef{MachineId: "m1", EnvId: "native", SessionId: "s1"},
+				State: pb.SessionState_SESSION_STATE_NEEDS_YOU,
+				Title: "plan",
+			},
+		}, map[string]*pb.Interaction{"m1/native/s1": pendingPlan}, map[string]string{"m1": "my-mac"})
+		if gPlan.Sessions[0].Text != "Authorization: ••• Deployed successfully" {
+			t.Fatalf("glance needs_you plan = %q", gPlan.Sessions[0].Text)
+		}
+	})
+
+	t.Run("L4 omits inline options when any question option contains a secret", func(t *testing.T) {
+		r := newPushRig(t, nil)
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native",
+			Interaction: &pb.Interaction{
+				Id:      "q-l4",
+				Session: &pb.SessionRef{SessionId: "claude:a"},
+				Via:     pb.InteractionVia_INTERACTION_VIA_SCREEN,
+				Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{
+					Question: "Which key?",
+					Options: []*pb.QuestionOption{
+						{Label: "Use sk-1234567890abcdefghij"},
+						{Label: "Cancel"},
+					},
+				}}}},
+			},
+		}}})
+		waitFor(t, "question l4 push", func() bool { return len(r.fs.kinds()) == 1 })
+		d := r.fs.last().Data
+		if d["options"] != "" {
+			t.Fatalf("expected inline options to be omitted, got %q", d["options"])
+		}
+		for k, v := range d {
+			if strings.Contains(v, "sk-1234567890abcdefghij") {
+				t.Fatalf("raw secret leaked in push field %q = %q", k, v)
+			}
+		}
+
+		// Dismiss q-l4 and check safe options still emit inline quick replies.
+		if err := r.resolve(r.phone, &pb.ResolveInteraction{InteractionId: "q-l4", Resolution: answer("Cancel")}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "question l4 dismiss", func() bool { return len(r.fs.kinds()) == 2 })
+
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native",
+			Interaction: &pb.Interaction{
+				Id:      "q-safe",
+				Session: &pb.SessionRef{SessionId: "claude:a"},
+				Via:     pb.InteractionVia_INTERACTION_VIA_SCREEN,
+				Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{
+					Question: "Which layout?",
+					Options:  []*pb.QuestionOption{{Label: "Tabs"}, {Label: "One page"}},
+				}}}},
+			},
+		}}})
+		waitFor(t, "safe question push", func() bool { return len(r.fs.kinds()) == 3 })
+		var opts []pushOption
+		if err := json.Unmarshal([]byte(r.fs.last().Data["options"]), &opts); err != nil {
+			t.Fatal(err)
+		}
+		if len(opts) != 2 || opts[0].Key != "Tabs" || opts[1].Key != "One page" {
+			t.Fatalf("safe options = %+v", opts)
+		}
+
+		// Secret beyond pushOptions limit (option #5) still suppresses inline options,
+		// and a Dialog whose Key triggers redaction also omits inline options.
+		if err := r.resolve(r.phone, &pb.ResolveInteraction{InteractionId: "q-safe", Resolution: answer("Tabs")}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "q-safe dismiss", func() bool { return len(r.fs.kinds()) == 4 })
+
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native",
+			Interaction: &pb.Interaction{
+				Id:      "q-l4-5th",
+				Session: &pb.SessionRef{SessionId: "claude:a"},
+				Via:     pb.InteractionVia_INTERACTION_VIA_SCREEN,
+				Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{
+					Question: "Pick?",
+					Options: []*pb.QuestionOption{
+						{Label: "A"}, {Label: "B"}, {Label: "C"}, {Label: "D"},
+						{Label: "Use sk-1234567890abcdefghij"},
+					},
+				}}}},
+			},
+		}}})
+		waitFor(t, "q-l4-5th push", func() bool { return len(r.fs.kinds()) == 5 })
+		if got := r.fs.last().Data["options"]; got != "" {
+			t.Fatalf("5th-option secret did not suppress inline options: %q", got)
+		}
+
+		if err := r.resolve(r.phone, &pb.ResolveInteraction{InteractionId: "q-l4-5th", Resolution: answer("A")}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "q-l4-5th dismiss", func() bool { return len(r.fs.kinds()) == 6 })
+
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native",
+			Interaction: &pb.Interaction{
+				Id:      "d-l4-key",
+				Session: &pb.SessionRef{SessionId: "claude:a"},
+				Via:     pb.InteractionVia_INTERACTION_VIA_SCREEN,
+				Content: &pb.Interaction_Dialog{Dialog: &pb.Dialog{
+					Question: "Confirm?",
+					Rev:      "r2",
+					Options: []*pb.DialogOption{
+						{Key: "sk-1234567890abcdefghij", Label: "Allow"},
+					},
+				}},
+			},
+		}}})
+		waitFor(t, "d-l4-key push", func() bool { return len(r.fs.kinds()) == 7 })
+		if got := r.fs.last().Data["options"]; got != "" {
+			t.Fatalf("dialog secret Key did not suppress inline options: %q", got)
+		}
+	})
 }

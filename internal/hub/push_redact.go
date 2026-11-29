@@ -21,14 +21,19 @@ const secretKeySuffix = `(?:token|secret|password|passwd|pwd|api[_-]?key|access[
 var (
 	reAuthHeader = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(Proxy-Authorization|Authorization|X-Api-Key|X-Auth-Token|Set-Cookie|Cookie)(["']?)[ \t]*:[ \t]*`)
 	reURLUser    = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^:/?#\s"'@]*):([^/?#\s"'@]+)@`)
-	reKeyValue   = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.-])(?:([A-Za-z0-9_.-]*` + secretKeySuffix + `)(["']?)(?:[ \t]*:[ \t]*|[ \t]+=[ \t]+|=)|(--[A-Za-z0-9_-]*` + secretKeySuffix + `)([ \t]+))`)
-	reAuthWord   = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(Bearer|Basic|token)([ \t]+)`)
+	rePEMHeader  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+	reKeyValue   = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.-])(?:([A-Za-z0-9_.-]*` + secretKeySuffix + `)(["']?)[ \t]*[:=][ \t]*|(--?[A-Za-z0-9_-]*` + secretKeySuffix + `)([ \t]+))`)
+	reUserFlag   = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.-])(?:-u|--user)(?:[ \t]*=[ \t]*|[ \t]+)`)
+	reAuthWord   = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_-])(Bearer|Basic|Bonfire|token)([ \t]+)`)
 	reTokenShape = regexp.MustCompile(
 		`(?:^|[^A-Za-z0-9_-])(` +
 			`(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}` +
+			`|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{12,}` +
 			`|sk-[A-Za-z0-9_-]{20,}` +
 			`|xox[abpr]-[A-Za-z0-9_-]{8,}` +
-			`|AKIA[0-9A-Z]{16}` +
+			`|(?:AKIA|ASIA)[0-9A-Z]{16}` +
+			`|AIza[0-9A-Za-z_-]{35}` +
+			`|glpat-[A-Za-z0-9_-]{20,}` +
 			`|eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+` +
 			`)`,
 	)
@@ -43,6 +48,8 @@ func redactSecrets(s string) string {
 	s = capRedactInput(s)
 	s = redactHeaders(s)
 	s = redactURLUserinfo(s)
+	s = redactPEMBlocks(s)
+	s = redactUserFlags(s)
 	s = redactKeyValues(s)
 	s = redactAuthKeywords(s)
 	s = redactTokenShapes(s)
@@ -125,7 +132,7 @@ func extractHeaderSpan(s string, valStart int, keyQuote bool, outerQuote byte) (
 		end := scanToQuoteOrEOL(s, valStart, outerQuote)
 		return valStart, end, end, 0
 	}
-	if s[valStart] == '"' || s[valStart] == '\'' {
+	if keyQuote && (s[valStart] == '"' || s[valStart] == '\'') {
 		q := s[valStart]
 		end := scanToQuoteOrEOL(s, valStart+1, q)
 		next := end
@@ -150,6 +157,9 @@ func maskAuthHeaderValue(raw string) string {
 	for i := 0; i < len(trimmed); i++ {
 		c := trimmed[i]
 		if c == ' ' || c == '\t' {
+			if !isAllowedAuthScheme(trimmed[:i]) {
+				return redactMask
+			}
 			j := i
 			for j < len(trimmed) && (trimmed[j] == ' ' || trimmed[j] == '\t') {
 				j++
@@ -166,12 +176,184 @@ func maskAuthHeaderValue(raw string) string {
 	return redactMask
 }
 
+func isAllowedAuthScheme(s string) bool {
+	switch strings.ToLower(s) {
+	case "bearer", "basic", "bonfire", "digest", "token", "apikey", "api-key",
+		"oauth", "bot", "negotiate", "ntlm", "hoba", "mutual",
+		"aws4-hmac-sha256", "scram-sha-256", "scram-sha-1":
+		return true
+	}
+	return false
+}
+
 func isSchemeChar(c byte) bool {
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
 }
 
 func redactURLUserinfo(s string) string {
 	return reURLUser.ReplaceAllString(s, `${1}:`+redactMask+`@`)
+}
+
+// redactPEMBlocks masks complete PEM/PGP private key blocks, and falls back
+// to masking trailing header/base64 lines when a pasted key is truncated
+// before its closing footer.
+func redactPEMBlocks(s string) string {
+	var b strings.Builder
+	pos, last := 0, 0
+	for pos < len(s) {
+		loc := rePEMHeader.FindStringIndex(s[pos:])
+		if loc == nil {
+			break
+		}
+		start, afterHdr := pos+loc[0], pos+loc[1]
+		endTag := "-----END " + s[start+len("-----BEGIN "):afterHdr]
+		var end int
+		if rel := strings.Index(s[afterHdr:], endTag); rel >= 0 {
+			end = afterHdr + rel + len(endTag)
+		} else {
+			end = scanTruncatedPEMEnd(s, afterHdr)
+		}
+		last = writeMasked(&b, s, last, start, redactMask, 0, end)
+		pos = end
+	}
+	if b.Len() == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func scanTruncatedPEMEnd(s string, afterHdr int) int {
+	end := afterHdr
+	i := afterHdr
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i < len(s) && s[i] != '\r' && s[i] != '\n' {
+		// Same-line flattened base64 tokens after header.
+		for i < len(s) && s[i] != '\r' && s[i] != '\n' {
+			tokStart := i
+			for i < len(s) && !isSpace(s[i]) {
+				i++
+			}
+			if !isPEMBodyToken(s[tokStart:i]) {
+				break
+			}
+			end = i
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+				i++
+			}
+		}
+		return end
+	}
+	for i < len(s) {
+		for i < len(s) && (s[i] == '\r' || s[i] == '\n') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		lineEnd := i
+		for lineEnd < len(s) && s[lineEnd] != '\r' && s[lineEnd] != '\n' {
+			lineEnd++
+		}
+		line := strings.TrimSpace(s[i:lineEnd])
+		if line == "" {
+			i = lineEnd
+			continue
+		}
+		if !isPEMMetaLine(line) && !isPEMBodyToken(line) {
+			break
+		}
+		end = lineEnd
+		i = lineEnd
+	}
+	return end
+}
+
+func isPEMMetaLine(line string) bool {
+	return strings.HasPrefix(line, "Proc-Type:") ||
+		strings.HasPrefix(line, "DEK-Info:") ||
+		strings.HasPrefix(line, "Version:") ||
+		strings.HasPrefix(line, "Comment:") ||
+		strings.HasPrefix(line, "Hash:")
+}
+
+func isPEMBodyToken(tok string) bool {
+	if len(tok) < 4 {
+		return false
+	}
+	hasAlphaNum := false
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		switch {
+		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'):
+			hasAlphaNum = true
+		case c == '+' || c == '/' || c == '=':
+		default:
+			return false
+		}
+	}
+	return hasAlphaNum
+}
+
+// redactUserFlags masks passwords in `-u user:pass` / `--user user:pass` flags
+// while leaving bare usernames like `sudo -u firelink` intact.
+func redactUserFlags(s string) string {
+	var b strings.Builder
+	pos, last := 0, 0
+	for pos < len(s) {
+		loc := reUserFlag.FindStringSubmatchIndex(s[pos:])
+		if loc == nil {
+			break
+		}
+		valStart := pos + loc[1]
+		if valStart >= len(s) || s[valStart] == '\r' || s[valStart] == '\n' {
+			pos = valStart
+			continue
+		}
+		if s[valStart] == '"' || s[valStart] == '\'' {
+			innerStart, innerEnd, nextPos, quoteVal := extractValueSpan(s, valStart)
+			inner := s[innerStart:innerEnd]
+			colon := strings.IndexByte(inner, ':')
+			if colon < 0 || colon+1 >= len(inner) || inner[colon+1:] == redactMask {
+				pos = nextPos
+				continue
+			}
+			last = writeMasked(&b, s, last, innerStart+colon+1, redactMask, quoteVal, innerEnd)
+			pos = nextPos
+			continue
+		}
+		colon := -1
+		scanEnd := valStart
+		for scanEnd < len(s) && !isSpace(s[scanEnd]) && s[scanEnd] != '"' && s[scanEnd] != '\'' {
+			if s[scanEnd] == ':' {
+				colon = scanEnd
+				break
+			}
+			scanEnd++
+		}
+		if colon < 0 || colon+1 >= len(s) || isSpace(s[colon+1]) {
+			pos = scanEnd
+			if pos == valStart {
+				pos++
+			}
+			continue
+		}
+		innerStart, innerEnd, nextPos, quoteVal := extractValueSpan(s, colon+1)
+		val := s[innerStart:innerEnd]
+		if val == "" || val == redactMask {
+			pos = nextPos
+			continue
+		}
+		last = writeMasked(&b, s, last, innerStart, redactMask, quoteVal, innerEnd)
+		pos = nextPos
+	}
+	if b.Len() == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 func redactKeyValues(s string) string {
@@ -271,7 +453,7 @@ func redactAuthKeywords(s string) string {
 
 func shouldRedactAuthKeyword(kw, val string, quoted bool) bool {
 	switch kw {
-	case "token":
+	case "token", "bonfire":
 		return isTokenValue(val)
 	case "basic":
 		if quoted || utf8.RuneCountInString(val) >= 16 || hasLetterAndDigit(val) {
@@ -339,7 +521,7 @@ func redactTokenShapes(s string) string {
 		}
 		tokStart, tokEnd := pos+loc[2], pos+loc[3]
 		tok := s[tokStart:tokEnd]
-		if strings.HasPrefix(tok, "AKIA") && tokEnd < len(s) && isASCIIWord(s[tokEnd]) {
+		if (strings.HasPrefix(tok, "AKIA") || strings.HasPrefix(tok, "ASIA")) && tokEnd < len(s) && isASCIIWord(s[tokEnd]) {
 			pos = tokEnd
 			continue
 		}

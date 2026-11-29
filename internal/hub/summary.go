@@ -93,14 +93,14 @@ func BuildFleetSummary(sessions []*pb.SessionSummary, pending []*pb.Interaction,
 		case pb.SessionState_SESSION_STATE_NEEDS_YOU:
 			sum.NeedsYou++
 			if c := cards[k]; c != nil {
-				e.Since, e.Text = c.GetCreatedAtMs(), clipTo(redactSecrets(cardText(c)), summaryText)
+				e.Since, e.Text = c.GetCreatedAtMs(), clipTo(summaryCardText(c), summaryText)
 			}
 		case pb.SessionState_SESSION_STATE_WORKING:
 			sum.Working++
 			e.Since = s.GetTurnStartedAtMs()
 		case pb.SessionState_SESSION_STATE_UNREAD:
 			sum.Unread++
-			e.Since, e.Text = s.GetLastTurnEndedAtMs(), clipTo(redactSecrets(plain(s.GetLastText())), summaryText)
+			e.Since, e.Text = s.GetLastTurnEndedAtMs(), clipTo(plainRedacted(s.GetLastText()), summaryText)
 		}
 		rank[k] = r
 		all = append(all, e)
@@ -135,6 +135,13 @@ func sessionTitle(s *pb.SessionSummary) string {
 		return t
 	}
 	return path.Base(s.GetCwd())
+}
+
+func summaryCardText(ix *pb.Interaction) string {
+	if p, ok := ix.Content.(*pb.Interaction_Plan); ok {
+		return plainRedacted(p.Plan.GetPlanMarkdown())
+	}
+	return redactSecrets(cardText(ix))
 }
 
 // cardText is what a card asks, in one line.

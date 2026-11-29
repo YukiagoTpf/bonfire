@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { baseSnapshot, minutesAgo } from "@/dev/fixtures/base";
 
-import { fleetBranches, soloSplit, steadySplit } from "./fleet";
+import { fleetBranches, soloCount, soloSplit, steadySplit } from "./fleet";
 
 const ids = (list: ReadonlyArray<{ id: string }>) => list.map((s) => s.id);
 
@@ -68,5 +68,18 @@ describe("steadySplit", () => {
     const next = { ...hub, sessions: hub.sessions.map((s) => (s.id === keep[1] ? { ...s, ended: true } : s)) };
     expect(ids(steadySplit(asksNow(next), keep).asking)).not.toContain(keep[1]);
     expect(steadySplit(asksNow(hub), null)).toEqual(asksNow(hub));
+  });
+});
+
+// docs/layout.md 12.3: 「独行 · N 个会话 ›」 counts every solo session (it opens the whole list), asking ones too.
+describe("soloCount", () => {
+  it("counts the asking rows and the folded ones", () => {
+    const split = soloSplit(baseSnapshot());
+    expect(split.asking.length).toBeGreaterThan(0);
+    expect(soloCount(split)).toBe(split.asking.length + split.folded.length);
+  });
+
+  it("is there while only asking ones are left", () => {
+    expect(soloCount({ asking: soloSplit(baseSnapshot()).asking, folded: [] })).toBeGreaterThan(0);
   });
 });

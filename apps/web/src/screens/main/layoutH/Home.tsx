@@ -11,7 +11,7 @@ import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { ConnectionLine, type OpenSession } from "../parts";
-import { fleetBranches, soloSplit, steadySplit } from "./fleet";
+import { fleetBranches, soloCount, soloSplit, steadySplit } from "./fleet";
 import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
 import { Rise, useArrived } from "./Rise";
 import { HOME_PAGE } from "./TopBar";
@@ -52,8 +52,9 @@ export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
 /**
  * 独行 (docs/layout.md 12.3): a solo session that waits on the user has a
  * row of its own, with its red dot, answered right there like the
- * Smiths' and the Leaders'; every other one, new or unread ones too, is
- * counted in the one row 「独行 · N 个会话 ›」. Nothing when there is none.
+ * Smiths' and the Leaders'; every other one, new or unread ones too, stays
+ * folded in the one row 「独行 · N 个会话 ›」, which opens the whole list:
+ * N counts them all, and it has no red dot. Nothing when there is none.
  * A row the user is on stays (held), and while the pointer or the focus
  * is in the group the rows keep the order they had (7.10).
  */
@@ -67,7 +68,8 @@ export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskContr
   if (inside && !keep) setKeep(live.asking.map((s) => s.id));
   if (!inside && keep) setKeep(null);
   const { asking, folded } = steadySplit(live, inside ? keep : null);
-  if (asking.length === 0 && folded.length === 0) return null;
+  const count = soloCount({ asking, folded });
+  if (count === 0) return null;
   return (
     <section ref={group} aria-label="独行">
       <Card padding="none" elevated>
@@ -77,11 +79,10 @@ export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskContr
               <SoloRow session={s} asks={asks} onOpen={onOpen} selected={s.id === selectedId} />
             </li>
           ))}
-          {folded.length ? (
-            <li>
-              <ListRow title={`独行 · ${folded.length} 个会话`} chevron label={`独行，${folded.length} 个会话`} onOpen={onSolo} />
-            </li>
-          ) : null}
+          {/* The whole list, the asking ones too; no red dot of its own: those rows above have theirs. */}
+          <li>
+            <ListRow title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={onSolo} />
+          </li>
         </ul>
       </Card>
     </section>

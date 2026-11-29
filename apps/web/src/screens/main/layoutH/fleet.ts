@@ -53,6 +53,11 @@ export function soloSplit(snapshot: HubSnapshot, asks: (s: Session) => boolean =
   return { asking: solo.filter(asks), folded: solo.filter((s) => !asks(s)) };
 }
 
+/** The N of 「独行 · N 个会话 ›」 (docs/layout.md 12.3): every live solo session, the asking ones too, since the row opens the whole list. */
+export function soloCount(split: SoloSplit): number {
+  return split.asking.length + split.folded.length;
+}
+
 /**
  * The split while the pointer or the focus is in the group (7.10): the
  * rows that asked stay where they were, also one that stopped asking; one

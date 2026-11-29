@@ -33,7 +33,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const given = initial?.page === "agents" && sessionById(hub, initial.session)?.role !== "super" ? initial.session : undefined;
   const [page, setPage] = useState(startPage);
   const [route, setRoute] = useState<Route | null>(() => {
-    if (initial?.manage) return { kind: "manage" };
+    if (initial?.manage || initial?.plugins) return { kind: "manage", plugins: initial.plugins };
     if (initial?.project) {
       return {
         kind: "project",

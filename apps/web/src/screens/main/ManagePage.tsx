@@ -5,14 +5,18 @@ import { prepareSquareAvatar, resolveFireKeeperAvatar } from "@/model/avatarImag
 import { useHub, useTransport } from "@/model/hub";
 import { NAMES } from "@/model/names";
 import { failureText } from "@/model/transport";
+import { canManagePlugins } from "@/net/pluginData";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, TerminalIcon, type Icon } from "@/ui/icons";
+import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIcon, type Icon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
 import { Notice, type NoticeTone } from "@/ui/Notice";
+
+import { LazyPluginsPage } from "../plugins/LazyPluginsPage";
+import type { PluginsInitial } from "../plugins/PluginsPage";
 
 /** Small icon badge for sidebar and management list rows. */
 export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
@@ -43,15 +47,48 @@ const MANAGE: ReadonlyArray<{ title: string; icon: Icon }> = [
   { title: "添加设备", icon: AddIcon },
 ];
 
-/** 管理: Fire Keeper avatar settings plus management rows and sign-out. */
-export function ManagePage({ onBack, short }: { onBack: () => void; short: boolean }) {
+/** 管理: Fire Keeper avatar settings, owner-only Plugins entry (1.11), management rows and sign-out. */
+export function ManagePage({
+  onBack,
+  short,
+  initialPlugins,
+}: {
+  onBack: () => void;
+  short: boolean;
+  initialPlugins?: PluginsInitial | true;
+}) {
+  const hub = useHub();
+  const showPlugins = canManagePlugins(hub.hub);
+  const [pluginsOpen, setPluginsOpen] = useState(() => Boolean(initialPlugins) && showPlugins);
   const [said, setSaid] = useState<string | null>(null);
+
+  if (pluginsOpen && showPlugins) {
+    return (
+      <LazyPluginsPage
+        short={short}
+        initial={typeof initialPlugins === "object" ? initialPlugins : undefined}
+        onBack={() => setPluginsOpen(false)}
+      />
+    );
+  }
+
   return (
     <SubPage title="管理" onBack={onBack} short={short}>
       <div className="flex flex-col gap-3">
         <FireKeeperAvatarCard />
         <Card padding="none">
           <ul className="divide-y divide-border">
+            {showPlugins ? (
+              <li>
+                <ListRow
+                  avatar={<Glyph icon={PluginIcon} />}
+                  title="插件"
+                  chevron
+                  label="插件"
+                  onOpen={() => setPluginsOpen(true)}
+                />
+              </li>
+            ) : null}
             {MANAGE.map((item) => (
               <li key={item.title}>
                 <ListRow avatar={<Glyph icon={item.icon} />} title={item.title} chevron label={item.title} onOpen={() => setSaid(item.title)} />

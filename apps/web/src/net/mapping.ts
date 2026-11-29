@@ -59,6 +59,7 @@ import type {
   InteractionView,
   MachineView,
   PermissionScope,
+  PluginMachineStateView,
   ProjectLedgerState,
   ProjectView,
   Role,
@@ -1057,9 +1058,10 @@ export interface SnapshotInput {
   caps?: Partial<HubCapabilities>;
   ledgers?: ReadonlyMap<string, ProjectLedgerState>;
   pinnedOverrides?: ReadonlyMap<string, boolean>;
+  plugins?: Readonly<Record<string, PluginMachineStateView>>;
 }
 
-const DEFAULT_CAPS: HubCapabilities = { ledger: false, teams: true, runtime: false, terminal: false };
+const DEFAULT_CAPS: HubCapabilities = { ledger: false, teams: true, runtime: false, terminal: false, plugins: false };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
   [PTaskState.PLANNING]: "planning",
@@ -1190,7 +1192,7 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
     details[key] = sessionDetail(s, data?.stale ? undefined : data, fleet, input.placed, input.open.has(key));
   }
   const machines: MachineView[] = [...fleet.machines.values()]
-    .map((m) => ({ id: m.machineId, name: m.name || m.machineId, online: m.online }))
+    .map((m) => ({ id: m.machineId, name: m.name || m.machineId, online: m.online, ...(m.hubId ? { chained: true } : {}) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const envs: EnvView[] = [...fleet.envs.values()]
     .map((e) => envView(e, fleet))
@@ -1231,5 +1233,6 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
     sessions,
     details,
     ledgers,
+    plugins: input.plugins ? { ...input.plugins } : {},
   };
 }

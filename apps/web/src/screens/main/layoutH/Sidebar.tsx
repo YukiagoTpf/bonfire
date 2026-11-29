@@ -1,6 +1,7 @@
 import { useHub } from "@/model/hub";
 import { sessionProjectKey } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
+import { canManagePlugins } from "@/net/pluginData";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { ComputerIcon, HomeRulesIcon } from "@/ui/icons";
@@ -8,6 +9,7 @@ import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
+import type { PluginsInitial } from "../../plugins/PluginsPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { Glyph } from "../ManagePage";
 import { AskDot } from "./rows";
@@ -18,7 +20,7 @@ export type Route =
   | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
   | { kind: "machine"; name: string }
   | { kind: "solo" }
-  | { kind: "manage" };
+  | { kind: "manage"; plugins?: PluginsInitial | true };
 
 /** How many things a project has for the user to answer. Unreviewed notes/evidence never raise a red dot (4.3). */
 export function projectAsks(hub: HubSnapshot, projectId: string): number {
@@ -82,7 +84,14 @@ export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
         <SectionHeader title="管理" />
         <ul>
           <li>
-            <ListRow avatar={<Glyph icon={HomeRulesIcon} />} title="管理" subtitle="Agents 规则、添加电脑、添加设备" chevron label="管理" onOpen={() => onRoute({ kind: "manage" })} />
+            <ListRow
+              avatar={<Glyph icon={HomeRulesIcon} />}
+              title="管理"
+              subtitle={canManagePlugins(hub.hub) ? "插件、Agents 规则、添加电脑、添加设备" : "Agents 规则、添加电脑、添加设备"}
+              chevron
+              label="管理"
+              onOpen={() => onRoute({ kind: "manage" })}
+            />
           </li>
         </ul>
       </div>

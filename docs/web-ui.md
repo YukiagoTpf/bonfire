@@ -136,6 +136,13 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - WebKit 端到端检查在 `apps/web` 运行 `npx playwright install webkit`（首次）和 `npm run test:webkit`。它构建生产网页和 Firelink，在回环地址的随机端口启动临时 HTTPS hub，退出时关闭进程并清理数据。不进默认的 `npm run scan`。
 - 这个检查验证响应头和页面内两份 CSP 同时生效时，WebKit 能保存 `__Host-bonfire` cookie、通过同源 WSS 连接、让两个标签页同时在线，并在移除配对后返回配对页。
 
+**扫码登录（2026-11-29 用户提，没做，等开工）**：网页现在要手输 `firelink kindle device` 或 App「添加设备」的码。用户想要网页上出一个二维码，手机扫一下就进去，像别的应用的网页版。想法：
+- 网页向 hub 要一个登录请求（几分钟内有效、只能用一次），画成二维码，自己等着结果；
+- 已配对的 App（owner）扫码，弹「让这个浏览器登录吗」，写清楚浏览器、系统、大致在哪（hub 看到的 IP），选角色，确认；
+- hub 收到 App 的确认，给等着的网页发 cookie（同现在的配对），网页直接进主界面；
+- 要防的：别人拿自己网页上的码骗你扫（确认页写清楚是谁、在哪，默认 limited，过期快）；码要和发起请求的浏览器绑在一起（只有那个浏览器能拿到 cookie）；
+- 协议、hub、两个 App 的扫码入口都要加，属于新的登录方式，开工前先给用户看方案。
+
 ### 8.2 连接
 
 - `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（结构化的 `AgentCaps` 和完整队列）、`terminal`（herdr 终端流）和 `ledger`（规范项目、任务、账本与 Fire Keeper），见 `protocol.md` 第 2.4、5.9 节。

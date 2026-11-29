@@ -29,7 +29,10 @@ func TestEncodeFailureIsNotNotSent(t *testing.T) {
 		t.Fatalf("hello %+v, %v", hello, err)
 	}
 	// The holder reads nothing more: a large input fills the socket buffers.
-	short, stop := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// The deadline must come after the write started (Write copies the 32
+	// MiB first, slow under -race on a CI runner); 32 MiB never fits the
+	// buffers, so a later deadline still cuts the write off part way.
+	short, stop := context.WithTimeout(context.Background(), 2*time.Second)
 	defer stop()
 	err = c.Write(short, bytes.Repeat([]byte("x"), 32<<20))
 	if err == nil {

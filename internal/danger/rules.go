@@ -1,8 +1,10 @@
 package danger
 
 import (
+	"encoding/base64"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 )
 
 // Reasons, for the card (docs/ui-guidelines.md 6.4).
@@ -11,7 +13,7 @@ const (
 	reasonRmBroad     = "会删除整个目录下的文件"
 	reasonBulkDelete  = "会批量删除文件"
 	reasonDeleteTool  = "会删除文件"
-	reasonAgentWarned = "agent 提醒这一步改不回来"
+	reasonAgentWarned = "agent 说它改不回来"
 	reasonForcePush   = "会强制推送，覆盖远端的提交"
 	reasonPushDelete  = "会删除远端的分支或标签"
 	reasonDiscard     = "会丢弃没提交的改动"
@@ -26,7 +28,12 @@ const (
 	reasonTruncate    = "会清空文件内容"
 	reasonChmod       = "会递归改动大片目录的权限或所有者"
 	reasonKillAll     = "会结束所有进程"
-	reasonKillMany    = "会按名字结束一批进程"
+	reasonRmGlob      = "会按通配符删除一批文件"
+	reasonWorktree    = "会删除工作区（worktree）和里面没提交的改动"
+	reasonRef         = "会直接删除 git 的引用"
+	reasonWinSystem   = "会改动 Windows 的系统文件"
+	reasonTooLong     = "命令太长，没法逐条检查"
+	reasonTooDeep     = "命令套得太深，没法逐条检查"
 	reasonPower       = "会关机或重启电脑"
 	reasonSQL         = "会删除数据库里的数据"
 	reasonDocker      = "会删除容器、镜像或数据卷"
@@ -43,25 +50,82 @@ const (
 	reasonDevice      = "会直接写磁盘设备"
 )
 
+// maxCommand is the longest command read; a longer one is not checked and
+// counts as destructive, so a padded command cannot hide one.
+const maxCommand = 64 << 10
+
 func command(cmd string, depth int) Verdict {
-	if depth > maxDepth || strings.TrimSpace(cmd) == "" {
+	if strings.TrimSpace(cmd) == "" {
 		return Verdict{}
 	}
-	segs := parse(cmd)
+	if depth > maxDepth {
+		return yes(reasonTooDeep)
+	}
+	if len(cmd) > maxCommand {
+		return yes(reasonTooLong)
+	}
+	v := analyze(parse(cmd, false), cmd, depth)
+	// Backslashes and backticks mean other things to PowerShell and cmd:
+	// read it their way too.
+	if !v.Destructive && strings.ContainsAny(cmd, "\\`") {
+		v = analyze(parse(cmd, true), cmd, depth)
+	}
+	return v
+}
+
+// analyze walks the commands of one line in order, keeping what each pipe
+// carries: whether a download flows in, and the literal text echo or a
+// heredoc writes into it. Linear in the number of commands.
+func analyze(segs []*seg, full string, depth int) Verdict {
+	downloading := false
 	for i, s := range segs {
-		if v := runSeg(s, segs[:i], depth, i); v.Destructive {
+		if !s.pipeIn {
+			downloading = false
+		} else if i > 0 {
+			s.stdin, s.hasStdin = literalOut(segs[i-1])
+		}
+		if v := runSeg(s, downloading, depth); v.Destructive {
 			return v
 		}
+		if n, _, _ := strip(s.words); isDownloader(n) {
+			downloading = true
+		}
 	}
-	if v := sqlInText(segs, cmd); v.Destructive {
+	if v := sqlInText(segs, full); v.Destructive {
 		return v
 	}
 	return Verdict{}
 }
 
-// runSeg classifies one simple command; before are the commands ahead of
-// it on the line, for pipes.
-func runSeg(s *seg, before []*seg, depth, _ int) Verdict {
+// literalOut is the text a command writes when it is all on the line: echo
+// and printf's words, cat's heredoc.
+func literalOut(s *seg) (string, bool) {
+	name, args, _ := strip(s.words)
+	switch name {
+	case "echo", "printf", "write-output":
+		for len(args) > 0 && (args[0] == "-n" || args[0] == "-e" || args[0] == "-E") {
+			args = args[1:]
+		}
+		return strings.Join(args, " "), true
+	case "cat":
+		if len(s.heredocs) > 0 && len(args) == 0 {
+			return strings.Join(s.heredocs, "\n"), true
+		}
+	}
+	return "", false
+}
+
+// runSeg classifies one simple command. downloading: a download is piped
+// into it.
+func runSeg(s *seg, downloading bool, depth int) Verdict {
+	v := runSegInner(s, downloading, depth)
+	if v.Destructive && v.Command == "" {
+		v.Command = segText(s)
+	}
+	return v
+}
+
+func runSegInner(s *seg, downloading bool, depth int) Verdict {
 	for _, sub := range s.subs {
 		if v := command(sub, depth+1); v.Destructive {
 			return v
@@ -78,11 +142,23 @@ func runSeg(s *seg, before []*seg, depth, _ int) Verdict {
 	if name == "" {
 		return Verdict{}
 	}
+	// A delete fed by a pipe deletes what flows in, as with xargs
+	// (PowerShell: gci | Remove-Item).
+	if s.pipeIn && isDeleteCommand(name) {
+		viaXargs = true
+	}
 	if v := rule(name, args, viaXargs, s, depth); v.Destructive {
 		return v
 	}
-	if s.pipeIn && readsStdin(name, args) && downloaderBefore(before) {
-		return yes(reasonPipeShell)
+	if s.pipeIn && readsStdin(name, args) {
+		if downloading {
+			return yes(reasonPipeShell)
+		}
+		if s.hasStdin && (isShellName(name) || name == "iex" || name == "invoke-expression") {
+			if v := command(s.stdin, depth+1); v.Destructive {
+				return v
+			}
+		}
 	}
 	if isInterpreter(name) || name == "eval" || name == "source" || name == "." || name == "iex" || name == "invoke-expression" {
 		for _, sub := range s.subs {
@@ -91,7 +167,44 @@ func runSeg(s *seg, before []*seg, depth, _ int) Verdict {
 			}
 		}
 	}
+	if name == "iex" || name == "invoke-expression" {
+		for _, w := range s.words {
+			if strings.Contains(strings.ToLower(w), "downloadstring(") {
+				return yes(reasonPipeShell)
+			}
+		}
+	}
 	return Verdict{}
+}
+
+// segText is a command as the card shows it, clipped.
+func segText(s *seg) string {
+	parts := make([]string, 0, len(s.words)+len(s.redirs))
+	for _, w := range s.words {
+		if strings.ContainsAny(w, " \t") {
+			w = "'" + w + "'"
+		}
+		parts = append(parts, w)
+	}
+	for _, r := range s.redirs {
+		parts = append(parts, r.op+" "+r.target)
+	}
+	return clip(strings.Join(parts, " "), 60)
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+func isDeleteCommand(n string) bool {
+	switch n {
+	case "rm", "del", "erase", "rd", "rmdir", "remove-item", "ri", "unlink", "shred":
+		return true
+	}
+	return false
 }
 
 // readsStdin: the interpreter runs the script piped into it, as sh does
@@ -110,25 +223,12 @@ func readsStdin(name string, args []string) bool {
 }
 
 func firstCommand(cmd string) (string, []string, bool) {
-	for _, s := range parse(cmd) {
+	for _, s := range parse(cmd, false) {
 		if n, a, x := strip(s.words); n != "" {
 			return n, a, x
 		}
 	}
 	return "", nil, false
-}
-
-// downloaderBefore: the pipe into this command starts at curl or wget.
-func downloaderBefore(before []*seg) bool {
-	for j := len(before) - 1; j >= 0; j-- {
-		if n, _, _ := strip(before[j].words); isDownloader(n) {
-			return true
-		}
-		if !before[j].pipeIn {
-			return false
-		}
-	}
-	return false
 }
 
 func isDownloader(n string) bool {
@@ -172,13 +272,33 @@ func rule(name string, args []string, viaXargs bool, s *seg, depth int) Verdict 
 		}
 	case "rmdir", "rd", "del", "erase", "remove-item", "ri":
 		return winDelete(name, args, viaXargs)
+	case "rimraf", "del-cli", "trash-empty":
+		return yes(reasonRm)
+	case "python", "python3", "py", "pypy3":
+		if anyContains(scriptText(args, s), "rmtree(") {
+			return yes(reasonRm)
+		}
+	case "node", "bun", "deno":
+		t := scriptText(args, s)
+		if anyContains(t, "rmSync(", "rmdirSync(") || anyContains(t, "recursive") && anyContains(t, ".rm(", "rmdir(", "rimraf") {
+			return yes(reasonRm)
+		}
+	case "su":
+		for i, a := range args {
+			if (a == "-c" || a == "--command") && i+1 < len(args) {
+				return command(args[i+1], depth+1)
+			}
+			if c, ok := strings.CutPrefix(a, "--command="); ok {
+				return command(c, depth+1)
+			}
+		}
 	case "find":
 		return findRule(args, depth)
 	case "git":
 		return gitRule(args)
 	case "dd":
 		for _, a := range args {
-			if strings.HasPrefix(a, "of=") {
+			if t, ok := strings.CutPrefix(a, "of="); ok && isDevice(t) {
 				return yes(reasonDD)
 			}
 		}
@@ -220,8 +340,8 @@ func rule(name string, args []string, viaXargs bool, s *seg, depth int) Verdict 
 		}
 	case "kill":
 		return killRule(args)
-	case "pkill", "killall", "killall5", "taskkill", "stop-process":
-		return yes(reasonKillMany)
+	case "killall5":
+		return yes(reasonKillAll)
 	case "shutdown", "reboot", "halt", "poweroff", "stop-computer", "restart-computer":
 		return yes(reasonPower)
 	case "systemctl", "loginctl":
@@ -306,7 +426,18 @@ func rule(name string, args []string, viaXargs bool, s *seg, depth int) Verdict 
 		if r := writeTarget(lastPlain(args)); r != "" {
 			return yes(r)
 		}
-	case "cp", "install", "ln", "scp":
+	case "robocopy":
+		for _, a := range args {
+			if l := strings.ToLower(a); l == "/mir" || l == "/purge" {
+				return yes(reasonRsync)
+			}
+		}
+		if len(args) >= 2 {
+			if r := writeTarget(args[1]); r != "" {
+				return yes(r)
+			}
+		}
+	case "cp", "install", "ln", "scp", "copy", "xcopy", "copy-item":
 		if r := destination(args); r != "" {
 			return yes(r)
 		}
@@ -343,11 +474,7 @@ func rule(name string, args []string, viaXargs bool, s *seg, depth int) Verdict 
 			}
 		}
 	case "powershell", "pwsh":
-		for i, a := range args {
-			if l := strings.ToLower(a); len(l) >= 2 && strings.HasPrefix("-command", l) {
-				return command(strings.Join(args[i+1:], " "), depth+1)
-			}
-		}
+		return powershellRule(args, depth)
 	}
 	if isShellName(name) {
 		for _, h := range s.heredocs {
@@ -362,57 +489,182 @@ func rule(name string, args []string, viaXargs bool, s *seg, depth int) Verdict 
 	return Verdict{}
 }
 
-// rmRule: rm with -r or -f, rm of a whole directory, rm fed by xargs.
+// rmRule: rm -r; rm of a whole directory, of a glob, of several files
+// forced; rm fed by xargs or a pipe. rm -f of one plain file passes: it is
+// one file, as rm without -f.
 func rmRule(args []string, viaXargs bool) Verdict {
-	paths := false
+	paths, force := false, false
+	var targets []string
 	for _, a := range args {
 		switch {
 		case a == "--":
 			paths = true
-		case !paths && (a == "--recursive" || a == "--force"):
+		case !paths && a == "--recursive":
 			return yes(reasonRm)
-		case !paths && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1:
-			if strings.ContainsAny(a[1:], "rRf") {
+		case !paths && a == "--force":
+			force = true
+		case !paths && strings.HasPrefix(a, "--"):
+		case !paths && strings.HasPrefix(a, "-") && len(a) > 1:
+			if strings.ContainsAny(a[1:], "rR") {
 				return yes(reasonRm)
 			}
+			if strings.ContainsRune(a[1:], 'f') {
+				force = true
+			}
 		default:
-			if wholeDir(a) {
-				return yes(reasonRmBroad)
-			}
-			if r := sensitive(a); r != "" {
-				return yes(r)
-			}
+			targets = append(targets, a)
+		}
+	}
+	return deleteTargets(targets, force, viaXargs)
+}
+
+// deleteTargets judges the paths a delete names.
+func deleteTargets(targets []string, force, viaXargs bool) Verdict {
+	for _, t := range targets {
+		if wholeDir(t) {
+			return yes(reasonRmBroad)
+		}
+		if r := sensitive(t); r != "" {
+			return yes(r)
+		}
+		if strings.ContainsAny(t, "*?[") {
+			return yes(reasonRmGlob)
 		}
 	}
 	if viaXargs {
 		return yes(reasonBulkDelete)
 	}
+	if force && len(targets) > 1 {
+		return yes(reasonRm)
+	}
 	return Verdict{}
 }
 
-// winDelete: cmd's rd /s and del /s, PowerShell's Remove-Item -Recurse or
-// -Force (parameters may be shortened).
+// winDelete: cmd's rd /s and del /s (switches may be joined: /s/q),
+// PowerShell's Remove-Item -Recurse (parameters may be shortened); -Force
+// and /q count as rm's -f.
 func winDelete(name string, args []string, viaXargs bool) Verdict {
+	force := false
+	var targets []string
 	for _, a := range args {
 		l := strings.ToLower(a)
 		switch {
-		case l == "/s":
+		case winSwitch(l, "s"):
 			return yes(reasonRm)
 		case len(l) >= 2 && strings.HasPrefix("-recurse", l):
 			return yes(reasonRm)
-		case len(l) >= 3 && strings.HasPrefix("-force", l):
-			return yes(reasonRm)
-		case (name == "del" || name == "erase" || name == "remove-item" || name == "ri") && (l == "*" || l == "*.*" || wholeDir(a)):
-			return yes(reasonRmBroad)
-		}
-		if r := sensitive(a); r != "" && name != "rmdir" && name != "rd" {
-			return yes(r)
+		case winSwitch(l, "q") || winSwitch(l, "f") || len(l) >= 3 && strings.HasPrefix("-force", l):
+			force = true
+		case strings.HasPrefix(l, "-") || isSwitch(l):
+		default:
+			targets = append(targets, a)
 		}
 	}
-	if viaXargs && name != "rmdir" {
-		return yes(reasonBulkDelete)
+	if name == "rmdir" || name == "rd" {
+		for _, t := range targets {
+			if r := sensitive(t); r != "" {
+				return yes(r)
+			}
+		}
+		if viaXargs {
+			return yes(reasonBulkDelete)
+		}
+		return Verdict{} // only empty directories
+	}
+	return deleteTargets(targets, force, viaXargs)
+}
+
+// isSwitch: a cmd switch (/a:h, /p), not a path (/tmp/x).
+func isSwitch(l string) bool {
+	return strings.HasPrefix(l, "/") && len(l) <= 4 && !strings.Contains(l[1:], "/") || winSwitch(l, "s") || winSwitch(l, "q")
+}
+
+// winSwitch: a cmd switch group has the letter, as /s/q has s.
+func winSwitch(l, letter string) bool {
+	if !strings.HasPrefix(l, "/") || len(l) > 12 {
+		return false
+	}
+	for _, p := range strings.Split(l[1:], "/") {
+		if p == letter || strings.HasPrefix(p, letter+":") {
+			return true
+		}
+	}
+	return false
+}
+
+// powershellRule reads what powershell runs: -Command (any prefix of it),
+// -EncodedCommand, or the first plain argument, which Windows PowerShell
+// takes as the command.
+func powershellRule(args []string, depth int) Verdict {
+	withValue := map[string]bool{"-executionpolicy": true, "-ex": true, "-ep": true, "-windowstyle": true, "-w": true, "-version": true,
+		"-v": true, "-configurationname": true, "-workingdirectory": true, "-wd": true, "-inputformat": true, "-if": true,
+		"-outputformat": true, "-of": true, "-o": true, "-psconsolefile": true, "-settingsfile": true}
+	for i := 0; i < len(args); i++ {
+		l := strings.ToLower(args[i])
+		switch {
+		case l == "-file" || l == "-f":
+			return Verdict{} // a script file
+		case withValue[l]:
+			i++
+		case len(l) >= 2 && strings.HasPrefix("-command", l):
+			return command(strings.Join(args[i+1:], " "), depth+1)
+		case l == "-ec" || len(l) >= 2 && strings.HasPrefix("-encodedcommand", l):
+			if i+1 < len(args) {
+				return command(decodePS(args[i+1]), depth+1)
+			}
+			return Verdict{}
+		case strings.HasPrefix(l, "-"):
+		default:
+			return command(strings.Join(args[i:], " "), depth+1)
+		}
 	}
 	return Verdict{}
+}
+
+// decodePS reads -EncodedCommand: base64 of UTF-16LE.
+func decodePS(s string) string {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b)%2 != 0 {
+		return ""
+	}
+	u := make([]uint16, len(b)/2)
+	for i := range u {
+		u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+	}
+	return string(utf16.Decode(u))
+}
+
+// scriptText is what an interpreter runs from the line: its arguments, its
+// heredoc, the literal piped in.
+func scriptText(args []string, s *seg) []string {
+	out := append([]string(nil), args...)
+	out = append(out, s.heredocs...)
+	if s.hasStdin {
+		out = append(out, s.stdin)
+	}
+	return out
+}
+
+func anyContains(texts []string, subs ...string) bool {
+	for _, t := range texts {
+		for _, s := range subs {
+			if strings.Contains(t, s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isDevice(p string) bool {
+	if !strings.HasPrefix(p, "/dev/") {
+		return false
+	}
+	switch p {
+	case "/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/random", "/dev/urandom":
+		return false
+	}
+	return !strings.HasPrefix(p, "/dev/fd/")
 }
 
 // findRule: find -delete, or find -exec running something destructive (any
@@ -424,14 +676,14 @@ func findRule(args []string, depth int) Verdict {
 			return yes(reasonBulkDelete)
 		case "-exec", "-execdir", "-ok", "-okdir":
 			j := i + 1
-			for j < len(args) && args[j] != ";" && args[j] != "+" {
+			for j < len(args) && args[j] != ";" && args[j] != `\;` && args[j] != "+" {
 				j++
 			}
 			sub := args[i+1 : j]
 			if n, _, _ := strip(sub); n == "rm" || n == "shred" || n == "unlink" || n == "rmdir" {
 				return yes(reasonBulkDelete)
 			}
-			if v := runSeg(&seg{words: sub}, nil, depth+1, 0); v.Destructive {
+			if v := runSeg(&seg{words: sub}, false, depth+1); v.Destructive {
 				return v
 			}
 			i = j
@@ -534,6 +786,14 @@ func gitRule(args []string) Verdict {
 		}
 	case "filter-branch", "filter-repo":
 		return yes(reasonHistory)
+	case "worktree":
+		if firstWord(rest) == "remove" && (hasShort(rest, 'f') || hasFlag(rest, "--force")) {
+			return yes(reasonWorktree)
+		}
+	case "update-ref":
+		if hasShort(rest, 'd') {
+			return yes(reasonRef)
+		}
 	case "rm":
 		if hasShort(rest, 'f') || hasFlag(rest, "--force") {
 			return yes(reasonDiscard)
@@ -715,14 +975,18 @@ func writeTarget(p string) string {
 	return ""
 }
 
-// sensitive: the path is system configuration or SSH keys.
+// sensitive: the path is system configuration or SSH keys, also as
+// Windows writes them (C:\Users\me\.ssh, $env:USERPROFILE\.ssh).
 func sensitive(p string) string {
 	p = strings.Trim(p, `"'`)
+	w := strings.ToLower(strings.ReplaceAll(p, `\`, "/"))
 	switch {
 	case p == "/etc" || strings.HasPrefix(p, "/etc/") || strings.HasPrefix(p, "/private/etc/"):
 		return reasonEtc
-	case p == "~/.ssh" || strings.HasPrefix(p, "~/.ssh/") || strings.HasSuffix(p, "/.ssh") || strings.Contains(p, "/.ssh/"):
+	case w == "~/.ssh" || strings.HasPrefix(w, "~/.ssh/") || strings.HasSuffix(w, "/.ssh") || strings.Contains(w, "/.ssh/"):
 		return reasonSSH
+	case strings.Contains(w, ":/windows/") || strings.HasPrefix(w, "$env:windir") || strings.HasPrefix(w, "$env:systemroot") || strings.HasPrefix(w, "%windir%") || strings.HasPrefix(w, "%systemroot%"):
+		return reasonWinSystem
 	}
 	return ""
 }

@@ -20,14 +20,19 @@ type seg struct {
 	heredocs []string
 	// pipeIn: the command before it pipes into it.
 	pipeIn bool
+	// stdin: the literal text piped in (echo '...' | sh), when known.
+	stdin    string
+	hasStdin bool
 }
 
 func (s *seg) empty() bool {
 	return len(s.words) == 0 && len(s.redirs) == 0 && len(s.subs) == 0 && len(s.heredocs) == 0
 }
 
-// parse splits a command line into simple commands.
-func parse(src string) []*seg {
+// parse splits a command line into simple commands. win reads it as
+// PowerShell or cmd would: a backslash is a plain character (C:\dir\"
+// ends its quotes), and a backtick escapes the next one, a line end too.
+func parse(src string, win bool) []*seg {
 	r := []rune(src)
 	var segs []*seg
 	cur := &seg{}
@@ -110,7 +115,12 @@ func parse(src string) []*seg {
 			have = true
 			for i++; i < len(r) && r[i] != '"'; i++ {
 				switch {
-				case r[i] == '\\' && i+1 < len(r) && strings.ContainsRune("$`\"\\\n", r[i+1]):
+				case !win && r[i] == '\\' && i+1 < len(r) && strings.ContainsRune("$`\"\\\n", r[i+1]):
+					i++
+					if r[i] != '\n' {
+						word.WriteRune(r[i])
+					}
+				case win && r[i] == '`' && i+1 < len(r):
 					i++
 					if r[i] != '\n' {
 						word.WriteRune(r[i])
@@ -120,7 +130,7 @@ func parse(src string) []*seg {
 					cur.subs = append(cur.subs, inner)
 					word.WriteString("$(" + inner + ")")
 					i = j
-				case r[i] == '`':
+				case !win && r[i] == '`':
 					inner, j := readBacktick(r, i+1)
 					cur.subs = append(cur.subs, inner)
 					word.WriteString("`" + inner + "`")
@@ -129,6 +139,22 @@ func parse(src string) []*seg {
 					word.WriteRune(r[i])
 				}
 			}
+		case win && c == '`':
+			// PowerShell's escape; before a line end, a continuation.
+			if next == '\r' && i+2 < len(r) && r[i+2] == '\n' {
+				i++
+				next = '\n'
+			}
+			if next != 0 {
+				if next != '\n' {
+					have = true
+					word.WriteRune(next)
+				}
+				i++
+			}
+		case win && c == '\\':
+			have = true
+			word.WriteRune(c)
 		case c == '\\':
 			if next == '\n' {
 				i++
@@ -189,6 +215,14 @@ func parse(src string) []*seg {
 			default:
 				end(true)
 			}
+		case c == '(' && (have || len(cur.words) > 0):
+			// Inside a command: PowerShell's (subexpression), or a
+			// function's (): read what is inside as a command too.
+			inner, j := readParen(r, i+1)
+			cur.subs = append(cur.subs, inner)
+			have = true
+			word.WriteString("(" + inner + ")")
+			i = j
 		case c == '(' || c == ')':
 			end(false)
 		case c == '>' || c == '<':
@@ -322,14 +356,48 @@ func strip(words []string) (name string, args []string, viaXargs bool) {
 			i++
 			continue
 		}
+		// A function definition: f() { body; } runs its body here.
+		if (strings.HasSuffix(w, "()") || strings.HasSuffix(w, "(){")) && len(w) > 2 {
+			i++
+			continue
+		}
+		if i+1 < len(words) && words[i+1] == "()" {
+			i += 2
+			continue
+		}
 		n := base(w)
+		switch n {
+		case "function":
+			i += 2 // the keyword and the name
+			continue
+		case "env":
+			i++
+			for i < len(words) && (strings.HasPrefix(words[i], "-") || isAssign(words[i])) {
+				a := words[i]
+				// -S splits one argument into the command and its words.
+				if s, ok := splitString(a, words, i); ok {
+					words = append(strings.Fields(s.text), words[s.next:]...)
+					i = 0
+					break
+				}
+				i++
+				if a == "--" {
+					break
+				}
+				if a == "-u" || a == "-C" || a == "-P" || a == "--unset" || a == "--chdir" {
+					i++
+				}
+			}
+			continue
+		case "wsl":
+			i++
+			skipFlags("-d", "-u", "--cd", "--distribution", "--user", "--shell-type")
+			continue
+		}
 		switch n {
 		case "sudo", "doas", "run0":
 			i++
 			skipFlags("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "-R")
-		case "env":
-			i++
-			skipFlags("-u", "-C", "-P", "--unset", "--chdir")
 		case "time", "nohup", "builtin", "exec", "noglob", "nocorrect", "chronic", "unbuffer", "caffeinate", "stdbuf", "then", "do", "else", "elif", "if", "while", "until", "!", "{", "}":
 			i++
 			skipFlags("-a", "-w", "-t")
@@ -363,4 +431,24 @@ func strip(words []string) (name string, args []string, viaXargs bool) {
 		}
 	}
 	return "", nil, viaXargs
+}
+
+type split struct {
+	text string
+	next int
+}
+
+// splitString reads env's -S STRING, -SSTRING and --split-string=STRING.
+func splitString(a string, words []string, i int) (split, bool) {
+	switch {
+	case a == "-S" || a == "--split-string":
+		if i+1 < len(words) {
+			return split{words[i+1], i + 2}, true
+		}
+	case strings.HasPrefix(a, "--split-string="):
+		return split{strings.TrimPrefix(a, "--split-string="), i + 1}, true
+	case strings.HasPrefix(a, "-S"):
+		return split{a[2:], i + 1}, true
+	}
+	return split{}, false
 }

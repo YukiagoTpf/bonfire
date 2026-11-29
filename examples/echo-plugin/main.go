@@ -10,12 +10,7 @@
 // It imports Bonfire's own packages for brevity. A plugin outside this
 // repository generates its code from proto/bonfire/v1 instead.
 //
-// Try it: build it, then add to ~/.bonfire/config.toml and restart the
-// daemon:
-//
-//	[[plugins]]
-//	name = "echo"
-//	command = ["/home/me/bin/echo-plugin"]
+// To install the example from its manifest, see docs/deploy.md §2.5.
 package main
 
 import (

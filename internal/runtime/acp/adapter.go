@@ -389,6 +389,7 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		startupFrames        []rpcMessage
 		startupNotifications int
 		nextID               int64 = 1
+		peerRejected         bool
 	)
 
 	failHandshake := func(err error) (runtime.Runner, error) {
@@ -402,6 +403,7 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	// callSync sends one JSON-RPC request during handshake and waits for its response,
 	// buffering any notifications or incoming messages that arrive in the meantime.
 	callSync := func(method string, params any) (json.RawMessage, error) {
+		peerRejected = false
 		id := nextID
 		nextID++
 		idKey := fmt.Sprintf("%d", id)
@@ -426,6 +428,7 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 				}
 				if msg.hasID() && msg.Method == "" && msg.idKey() == idKey {
 					if msg.Error != nil {
+						peerRejected = true
 						return nil, classifyRPCError(msg.Error)
 					}
 					return msg.Result, nil
@@ -523,6 +526,14 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		"cwd":        req.Cwd,
 		"mcpServers": []any{},
 	}
+	if req.MCP != nil && len(req.MCP.Servers) > 0 {
+		servers := make([]map[string]any, 0, len(req.MCP.Servers))
+		for _, server := range req.MCP.Servers {
+			servers = append(servers, map[string]any{"name": server.Name, "command": server.Command,
+				"args": append([]string{}, server.Args...), "env": []any{}})
+		}
+		sessParams["mcpServers"] = servers
+	}
 	if sessMeta != nil {
 		sessParams["_meta"] = sessMeta
 	}
@@ -543,6 +554,12 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	}
 
 	sessRaw, err := callSync(sessMethod, sessParams)
+	if req.MCP != nil && len(req.MCP.Servers) > 0 && peerRejected {
+		// The peer explicitly refused setup. Retry without optional MCP
+		// servers. A transport error is ambiguous and must not be retried.
+		sessParams["mcpServers"] = []any{}
+		sessRaw, err = callSync(sessMethod, sessParams)
+	}
 	if err != nil {
 		return failHandshake(err)
 	}

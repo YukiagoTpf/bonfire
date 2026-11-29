@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -75,6 +76,17 @@ func NewRemotes(home string, wsl bool, cfg *Config, log *slog.Logger) *Remotes {
 			continue
 		}
 		w.plugins = append(w.plugins, p)
+	}
+	if store, err := pluginstore.New(home); err == nil {
+		installed, err := store.Installed()
+		if err != nil {
+			log.Warn("some installed environment plugins could not be loaded")
+		}
+		for _, p := range installed {
+			if p.Manifest.ProvidesPoint("environment") && !slices.ContainsFunc(w.plugins, func(q Plugin) bool { return q.Name == p.ID }) {
+				w.plugins = append(w.plugins, Plugin{Name: p.ID, installed: true})
+			}
+		}
 	}
 	return w
 }
@@ -263,6 +275,13 @@ func (w *Remotes) start(cmd *exec.Cmd, who string) (*envProcess, error) {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
+	}
+	if who == "" {
+		cmd.Stderr = io.Discard
+		if err := cmd.Start(); err != nil {
+			return nil, err
+		}
+		return &envProcess{stdout: stdout, stdin: stdin, wait: cmd.Wait}, nil
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 
+	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
@@ -34,7 +35,25 @@ type Plugin struct {
 	// The program and its arguments, run without a shell.
 	Command []string `toml:"command"`
 	// Added to its environment variables.
-	Env map[string]string `toml:"env"`
+	Env       map[string]string `toml:"env"`
+	installed bool
+}
+
+func pluginRole(role pb.SessionRole) string {
+	switch role {
+	case pb.SessionRole_SESSION_ROLE_FIRE_KEEPER:
+		return "fire_keeper"
+	case pb.SessionRole_SESSION_ROLE_KEEPER:
+		return "keeper"
+	case pb.SessionRole_SESSION_ROLE_LEADER:
+		return "leader"
+	case pb.SessionRole_SESSION_ROLE_WORKER:
+		return "worker"
+	case pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
+		return "solo"
+	default:
+		return ""
+	}
 }
 
 var pluginName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -65,6 +84,9 @@ func (p Plugin) title() string {
 // spawnPlugin starts a plugin in its directory. It learns its environment
 // id and directory from BONFIRE_ENV_ID and BONFIRE_PLUGIN_DIR.
 func (w *Remotes) spawnPlugin(ctx context.Context, p *Plugin, envID string) (*envProcess, error) {
+	if p.installed {
+		return w.spawnInstalledPlugin(ctx, p.Name, envID)
+	}
 	dir := PluginDir(w.home, p.Name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -79,6 +101,33 @@ func (w *Remotes) spawnPlugin(ctx context.Context, p *Plugin, envID string) (*en
 	cmd.Env = append(cmd.Env, "BONFIRE_ENV_ID="+envID, "BONFIRE_PLUGIN_DIR="+dir)
 	sysproc.HideWindow(cmd)
 	return w.start(cmd, "plugin "+p.Name)
+}
+
+func (w *Remotes) spawnInstalledPlugin(ctx context.Context, id, envID string) (*envProcess, error) {
+	store, err := pluginstore.New(w.home)
+	if err != nil {
+		return nil, err
+	}
+	p, err := store.Get(id)
+	if err != nil || p.Manifest.Run == nil || !p.Manifest.ProvidesPoint("environment") {
+		return nil, errors.New("installed environment plugin is unavailable")
+	}
+	launch, err := p.Resolve(*p.Manifest.Run, false)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, launch.Path, launch.Args...)
+	cmd.Dir, cmd.Env = launch.Dir, os.Environ()
+	for _, key := range slices.Sorted(maps.Keys(launch.Env)) {
+		cmd.Env = append(cmd.Env, key+"="+launch.Env[key])
+	}
+	cmd.Env = append(cmd.Env, "BONFIRE_ENV_ID="+envID, "BONFIRE_PLUGIN_DIR="+p.Data)
+	sysproc.HideWindow(cmd)
+	proc, err := w.start(cmd, "")
+	if err != nil {
+		return nil, errors.New("could not start installed environment plugin")
+	}
+	return proc, nil
 }
 
 // allows applies this machine's policy to a request for a plugin's

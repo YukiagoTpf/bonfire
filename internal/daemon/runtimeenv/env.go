@@ -154,6 +154,7 @@ type Config struct {
 	ListFiles         func(ctx context.Context, cwd, query string) (*pb.FileList, error)
 	ResolveWorkspace  func(ctx context.Context, cwd string) (workspaceName, repo string)
 	TeamGuide         func(role pb.SessionRole) string
+	PrepareMCP        func(context.Context, pb.SessionRole, string) *runtime.MCPConfig
 	Now               func() time.Time
 	Environ           func() []string
 	LookPath          func(string) (string, error)
@@ -333,6 +334,7 @@ type Env struct {
 	listFiles         func(ctx context.Context, cwd, query string) (*pb.FileList, error)
 	resolveWorkspace  func(ctx context.Context, cwd string) (string, string)
 	teamGuide         func(role pb.SessionRole) string
+	prepareMCP        func(context.Context, pb.SessionRole, string) *runtime.MCPConfig
 	now               func() time.Time
 	log               *slog.Logger
 
@@ -486,6 +488,7 @@ func New(cfg Config) (*Env, error) {
 		listFiles:         cfg.ListFiles,
 		resolveWorkspace:  resolveWS,
 		teamGuide:         cfg.TeamGuide,
+		prepareMCP:        cfg.PrepareMCP,
 		now:               cfg.Now,
 		log:               cfg.Log.With("env", id),
 		adapters:          adapters,
@@ -2208,6 +2211,9 @@ func (e *Env) openNewSession(
 	})
 	defer e.host.clearSpawnContext(sessionKey)
 
+	mcp := e.sessionMCP(ctx, ad.Kind(), m.GetRole(), sessionKey)
+	registered := false
+	defer func() { removeUnregisteredMCP(mcp, registered) }()
 	req := runtime.OpenReq{
 		SessionKey:             sessionKey,
 		Launcher:               l,
@@ -2218,6 +2224,7 @@ func (e *Env) openNewSession(
 		AppendSystemPrompt:     guide,
 		ExtraReadDirs:          extraDirs,
 		AllowBypassPermissions: opts.PermissionMode == "bypassPermissions",
+		MCP:                    mcp,
 	}
 	runner, err := ad.Open(ctx, e.host, req)
 	if err != nil {
@@ -2326,6 +2333,7 @@ func (e *Env) openNewSession(
 	e.byKey[s.key] = s
 	e.tokens[s.token] = s
 	e.wg.Add(1)
+	registered = true
 	e.mu.Unlock()
 
 	// B1: persist initial session metadata at LastSeq 0 without calling
@@ -2399,6 +2407,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	key := s.key
 	sid := s.id
 	tok := s.token
+	role := s.role
 	if tok == "" {
 		tok = randomHex(16)
 		s.token = tok
@@ -2428,6 +2437,9 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 	})
 	defer e.host.clearSpawnContext(key)
 
+	mcp := e.sessionMCP(ctx, ad.Kind(), role, key)
+	registered := false
+	defer func() { removeUnregisteredMCP(mcp, registered) }()
 	runner, err := ad.Open(ctx, e.host, runtime.OpenReq{
 		SessionKey:             key,
 		Launcher:               l,
@@ -2436,6 +2448,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 		Options:                opts,
 		ExtraReadDirs:          extraDirs,
 		AllowBypassPermissions: opts.PermissionMode == "bypassPermissions",
+		MCP:                    mcp,
 	})
 	if err != nil {
 		e.mu.Lock()
@@ -2465,6 +2478,7 @@ func (e *Env) wakeSessionLocked(ctx context.Context, s *rtSession, overrideOpts 
 		return refused(pb.Refusal_REFUSAL_ENV_OFFLINE, msgEnvShuttingDown)
 	}
 	s.runner = runner
+	registered = true
 	s.transport = capturedDT
 	s.holderID = holderID
 	s.caps = runner.Caps()

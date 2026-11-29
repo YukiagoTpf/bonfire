@@ -14,6 +14,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/secret"
 )
@@ -37,7 +38,8 @@ type Config struct {
 	// Programs that each serve one more environment of this machine
 	// (docs/architecture.md §5.7). Only this file adds them; the hub
 	// cannot.
-	Plugins []Plugin `toml:"plugins"`
+	Plugins       []Plugin             `toml:"plugins"`
+	PluginSources []pluginstore.Source `toml:"plugin_sources"`
 	// Limits on agent teams started here (docs/architecture.md §5.8).
 	Team TeamConfig `toml:"team"`
 	// Headless runtime environment settings (docs/architecture.md §5.9).

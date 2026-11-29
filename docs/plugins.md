@@ -79,6 +79,8 @@
 
 - 源登记在宿主的本机配置里：电脑在 `~/.bonfire/config.toml` 的 `[[plugin_sources]]`，hub 在 `/etc/firelink/config.toml`。命令行 `bonfire plugin source add|list|remove`、`firelink plugin source …`。
 - 源的格式：仓库根目录下每个插件一个目录，目录里一份 `bonfire-plugin.toml`（第 4 节）。根目录可以有一份 `bonfire-plugins.toml` 列出来、写说明，没有就扫一层目录。
+- P1a 的源索引使用 `[[plugins]]`。每项写 `path`（根目录的一层子目录）与可选 `description`。`pinned` 源用 `commits` 写完整提交号。目录源没有提交号，使用 `ask`。
+- Git 快照和安装包只接受目录及普通文件。卸载后保留的数据仍归原来源；同名插件换源重装前须清除旧数据。
 - 同一个插件 id 在两个源里都有：装的时候要说从哪个源装，记下来，以后只从那个源升级。
 - 装下来的东西放在 `~/.bonfire/plugins/<id>/`（hub 上 `/var/lib/firelink/plugins/<id>/`），记下源、提交号、清单的哈希。升级是把新提交拿下来，比较权限，权限变多就等 owner 确认。
 - 第一版不做签名；`trust = pinned` 和仓库本身的访问权限就是边界。以后要从不信任的地方装再加签名。
@@ -142,8 +144,10 @@ cwd = "${config.client_dir}"
 env = { CLIENT_AGENT_TOKEN = "${secret.AGENT_TOKEN}" }
 ```
 
-- 宿主开会话时，只给 `roles` 里的角色接上：Claude 用 `--mcp-config`（生成一份只有这些服务的配置），Codex 用它的 MCP 配置覆盖，ACP（agy、Grok）在 `session/new` 里带 `mcpServers`。不支持 MCP 的 agent（Pi）不接，会话照开，日志里记一句。
+- 宿主开会话时，只给 `roles` 里的角色接上。Claude 用 `--mcp-config`（生成一份只有这些服务的配置），Codex 用它的 MCP 配置覆盖，ACP（agy、Grok）在 `session/new` 里带 `mcpServers`。
 - `${secret.*}` 只在起 MCP 服务时代进环境变量，不出现在命令行参数、日志、会话记录里。
+- P1a 的角色名为 `fire_keeper`、`keeper`、`leader`、`worker` 和 `solo`。ACP 恢复会话也带上对应工具。Pi 会照常开会话并记录一条跳过 MCP 注入的日志。
+- `run.platform` 可以用 `darwin-arm64` 等键替换该平台的命令。相对命令和工作目录以插件目录为根，`path` 类型的设置可以指向外部绝对路径。MCP 的裸程序名也可以从 PATH 查找。
 
 **权限**：封闭的词表，按名字申请，hub 发给插件一个只认这些权限的令牌，插件退出就作废。
 

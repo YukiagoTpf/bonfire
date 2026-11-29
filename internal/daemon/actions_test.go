@@ -127,7 +127,11 @@ func TestSendMessageUnknownNotRetyped(t *testing.T) {
 func TestSendMessagePaneChanged(t *testing.T) {
 	r := newActionRig(t)
 	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
+	release := holdEnv(t, r.env, r.ctx)
+	defer release()
 	// The pane now runs another Claude process with another session.
+	// Hold the reconciler so it cannot mark s1 offline before we send
+	// (watch's Kick after subscribe raced with this swap).
 	r.host.mu.Lock()
 	r.host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 9999, Argv0: "claude"}}}
 	r.host.mu.Unlock()
@@ -137,6 +141,26 @@ func TestSendMessagePaneChanged(t *testing.T) {
 	}
 	if countPrefix(r.host.sentLog(), "prompt") != 0 {
 		t.Fatal("nothing may be typed into a changed pane")
+	}
+}
+
+func TestSendMessageOfflineAfterPaneReconcile(t *testing.T) {
+	r := newActionRig(t)
+	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
+	r.host.mu.Lock()
+	r.host.procs["w1:p1"] = &herdr.ProcessInfo{Foreground: []herdr.Process{{PID: 9999, Argv0: "claude"}}}
+	r.host.mu.Unlock()
+	r.env.Kick()
+	waitFor(t, "reconciler dropped s1", func() bool {
+		_, _, _, live := r.env.lookup("claude:s1")
+		return !live
+	})
+	_, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "hi", ClientMsgId: "m1"})
+	if refusalOf(err) != pb.Refusal_REFUSAL_SESSION_OFFLINE {
+		t.Fatalf("got %v, want session_offline", err)
+	}
+	if countPrefix(r.host.sentLog(), "prompt") != 0 {
+		t.Fatal("nothing may be typed into an offline session")
 	}
 }
 

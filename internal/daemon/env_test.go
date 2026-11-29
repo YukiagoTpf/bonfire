@@ -285,6 +285,35 @@ func runEnv(t *testing.T, env *Env) context.Context {
 	return ctx
 }
 
+// holdEnv parks Env.Run so a test can change host state without a
+// concurrent reconcile. Release from a cleanup or defer.
+func holdEnv(t *testing.T, env *Env, ctx context.Context) func() {
+	t.Helper()
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	errc := make(chan error, 1)
+	go func() {
+		errc <- env.do(ctx, func() {
+			close(started)
+			<-gate
+		})
+	}()
+	waitFor(t, "env held", func() bool {
+		select {
+		case <-started:
+			return true
+		default:
+			return false
+		}
+	})
+	return func() {
+		close(gate)
+		if err := <-errc; err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func countFixtureItems(t *testing.T, data []byte) int {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "x.jsonl")

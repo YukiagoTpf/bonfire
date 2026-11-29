@@ -261,6 +261,7 @@ type Adapter interface {
   - `meta`：键值对，放 `hub_id`、hub 的名字、全局 `rev`、首页规则（`attention_rules`）这些；
   - 设备和 token（只存哈希）、一次性配对码。hublink 的 token 和码另带授权范围（`scope`）；
   - fleet 对象：机器、环境、会话、交互、人设图的说明，每个带最后一次变化的 `rev`；删掉的留墓碑，给还在追赶的客户端；
+  - L1 的项目、仓库 key 和任务有各自的表。项目和任务与 fleet 对象同一事务写入。流水和沉淀单独查询，沉淀保留旧版本。转交在 hub 里持久化（`ledger.md` 第 4、6 节）；
   - 条目、轮，和每个会话的副本读到对话记录的哪里；
   - 推送设备和偏好、iPhone 实时活动的 token；
   - 人设图本身，每个模型家族一张（`persona_images`，`protocol.md` 第 5.3 节）；
@@ -508,6 +509,10 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 **简报**（`SessionSummary.brief`，`protocol.md` 第 5.7 节）：目标、现在、结果、要你定的，App 的简报卡就画这几行。Keeper、Leader 自己用 `bonfire team brief` 写；没写的，daemon 每轮结束后让电脑上的 Claude 写（第 5.4 节）。
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker，忙着的也结束（直接关窗格）；到了本机上限，`spawn` 报错，Leader 自己求助。
+
+**项目与任务**（`ledger.md`）：hub 按 daemon 报的仓库 key 认项目。队伍开 Leader 时创建任务，终止时收尾，显式失败保留。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
+
+**Fire Keeper**：owner 可在运行时环境开一个，hub 保留它的身份。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时就用项目最近的在线位置开一个。daemon 侧的记忆目录和客户端操作留给各自的阶段。
 
 ### 5.9 无界面运行时环境（`runtimeenv`）
 

@@ -692,7 +692,7 @@ iOS 的布局 H 还在开关后面（`BONFIRE_LAYOUT=h`，只在调试版里认�
 | 「等你」 | 不再有「等你」的区块、卡带、胶囊、计数。要用户答的事，在它那一行（Smith、Leader、独行、仓库、标签页、Worker）上一个红点；要写字时写「要你回答」 |
 | 在哪答 | 有红点的行点了在原地展开回答：权限、一道单选题；Smith、Leader、独行会话自己只用一句话问、没有卡的（会话里也没有挂着的卡）展开一行输入，回车把这句话当消息发给它（2026-11-29 用户定）；Worker 转到 Leader 行上的问题进会话答。计划、几道题、对话框进会话答 |
 | 危险的权限 | 改不回来的命令（`destructive`）在行上、卡上都没有「允许」：只说要跑什么，按钮是「打开会话」「进去看」，在会话页的完整权限卡上答（`ui-guidelines.md` 6.4） |
-| 名字 | 用户自己的 agent 叫 **Fire Keeper**，项目的 Keeper 叫 **「<项目> Smith」**，Smith 和 Leader 那一页叫 **Agents**，原来的「首页规则」叫「Agents 规则」。中文界面也写英文。Leader、Worker 不变。代码、字段、协议照旧叫 `keeper`；用户自己的 agent 在协议里还没有角色（`ui-guidelines.md` 11.10） |
+| 名字 | 用户自己的 agent 叫 **Fire Keeper**，项目的 Keeper 叫 **「<项目> Smith」**，Smith 和 Leader 那一页叫 **Agents**，原来的「首页规则」叫「Agents 规则」。中文界面也写英文。Leader、Worker 不变。协议里项目的角色叫 `keeper`，个人的角色叫 `fire_keeper`（`ui-guidelines.md` 11.10） |
 | 状态的样子 | 要你回答：红点；布局 I 的侧栏、标签页、Worker 条上旁边没有字，画成红色圆环（中间空心），和实心的点形状不同。工作中：琥珀色的点，不动。做完没看：墨色点、名字加粗（只在布局 I）。出错：`danger` 色三角，和红点形状不同。空闲：不画。布局 I 的标记鼠标停上去出它的字（`ui-guidelines.md` 4.3） |
 
 ### 12.2 宽度和形态
@@ -747,7 +747,7 @@ Fire Keeper 页是一个聊天，整页宽，没有自己的页头（顶栏已�
 - 转交给 Smith 是单独一张卡，不在气泡里：写好的话、带过去的东西、一个浅色按钮「发给 <项目> Smith」。一定要你点这一下才发；发完收成一行「已交给 … ›」，点了进那个 Smith。失败时卡不动，下面一行出错提示（5.7、5.10）。
 - 输入栏不放模型、思考强度、权限模式的胶囊。上面最多两个建议回复，点了填进输入框，不直接发；只在 Fire Keeper 空闲、输入框空时出。`@项目` 选了出一行「交给 <项目> Smith ×」。
 - 页顶（随对话滚走）：篝火、「Fire Keeper」、一行「3 个 Smith · 6 个 Leader 在跑」；没说过话时多一句它是干什么的。
-- 还没有 Fire Keeper 时（协议里还没有这个角色，真的 Firelink 上总是这样）：篝火、「Fire Keeper」、一句「还没有 Fire Keeper。派活找各项目的 Smith，在 Agents 页。」和一个浅色按钮「去 Agents」。不写「在 Firelink 上配好」：没有可配的（iOS 2026-11-29；Web 还是旧的说法）。
+- 还没有 Fire Keeper 时：篝火、「Fire Keeper」、一句「还没有 Fire Keeper。派活找各项目的 Smith，在 Agents 页。」和一个浅色按钮「去 Agents」。F1 的客户端启动入口和转交操作接入后，使用 hub 的 Fire Keeper 角色和转交记录（`ledger.md` 第 6 节）。
 
 ### 12.5 布局 I：电脑
 

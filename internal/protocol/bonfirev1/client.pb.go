@@ -865,6 +865,8 @@ type FleetUpdate struct {
 	Deleted      []*Deleted        `protobuf:"bytes,7,rep,name=deleted,proto3" json:"deleted,omitempty"`
 	// The hub's persona images (docs/protocol.md §5.3).
 	Personas      []*Persona `protobuf:"bytes,8,rep,name=personas,proto3" json:"personas,omitempty"`
+	Projects      []*Project `protobuf:"bytes,9,rep,name=projects,proto3" json:"projects,omitempty"`
+	Tasks         []*Task    `protobuf:"bytes,10,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -951,6 +953,20 @@ func (x *FleetUpdate) GetDeleted() []*Deleted {
 func (x *FleetUpdate) GetPersonas() []*Persona {
 	if x != nil {
 		return x.Personas
+	}
+	return nil
+}
+
+func (x *FleetUpdate) GetProjects() []*Project {
+	if x != nil {
+		return x.Projects
+	}
+	return nil
+}
+
+func (x *FleetUpdate) GetTasks() []*Task {
+	if x != nil {
+		return x.Tasks
 	}
 	return nil
 }
@@ -5641,7 +5657,7 @@ var File_bonfire_v1_client_proto protoreflect.FileDescriptor
 const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\n" +
 	"\x17bonfire/v1/client.proto\x12\n" +
-	"bonfire.v1\x1a\x19bonfire/v1/terminal.proto\x1a\x16bonfire/v1/types.proto\"\xe2\x01\n" +
+	"bonfire.v1\x1a\x19bonfire/v1/terminal.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\"\xe2\x01\n" +
 	"\vClientHello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x1f\n" +
 	"\vapp_version\x18\x02 \x01(\tR\n" +
@@ -5685,7 +5701,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x05topic\x18\x01 \x01(\tR\x05topic\"/\n" +
 	"\aDeleted\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"\xde\x02\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\xb7\x03\n" +
 	"\vFleetUpdate\x12\x10\n" +
 	"\x03rev\x18\x01 \x01(\x04R\x03rev\x12\x12\n" +
 	"\x04full\x18\x02 \x01(\bR\x04full\x12/\n" +
@@ -5694,7 +5710,10 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\bsessions\x18\x05 \x03(\v2\x1a.bonfire.v1.SessionSummaryR\bsessions\x12;\n" +
 	"\finteractions\x18\x06 \x03(\v2\x17.bonfire.v1.InteractionR\finteractions\x12-\n" +
 	"\adeleted\x18\a \x03(\v2\x13.bonfire.v1.DeletedR\adeleted\x12/\n" +
-	"\bpersonas\x18\b \x03(\v2\x13.bonfire.v1.PersonaR\bpersonas\"\x9a\x01\n" +
+	"\bpersonas\x18\b \x03(\v2\x13.bonfire.v1.PersonaR\bpersonas\x12/\n" +
+	"\bprojects\x18\t \x03(\v2\x13.bonfire.v1.ProjectR\bprojects\x12&\n" +
+	"\x05tasks\x18\n" +
+	" \x03(\v2\x10.bonfire.v1.TaskR\x05tasks\"\x9a\x01\n" +
 	"\aPersona\x12\x16\n" +
 	"\x06family\x18\x01 \x01(\tR\x06family\x12\x19\n" +
 	"\bimage_id\x18\x02 \x01(\tR\aimageId\x12\x12\n" +
@@ -6172,15 +6191,17 @@ var file_bonfire_v1_client_proto_goTypes = []any{
 	(*Env)(nil),                    // 89: bonfire.v1.Env
 	(*SessionSummary)(nil),         // 90: bonfire.v1.SessionSummary
 	(*Interaction)(nil),            // 91: bonfire.v1.Interaction
-	(*SessionRef)(nil),             // 92: bonfire.v1.SessionRef
-	(*Turn)(nil),                   // 93: bonfire.v1.Turn
-	(*Item)(nil),                   // 94: bonfire.v1.Item
-	(*Attachment)(nil),             // 95: bonfire.v1.Attachment
-	(SessionRole)(0),               // 96: bonfire.v1.SessionRole
-	(Delivery)(0),                  // 97: bonfire.v1.Delivery
-	(*Resolution)(nil),             // 98: bonfire.v1.Resolution
-	(HostStatus)(0),                // 99: bonfire.v1.HostStatus
-	(*Launcher)(nil),               // 100: bonfire.v1.Launcher
+	(*Project)(nil),                // 92: bonfire.v1.Project
+	(*Task)(nil),                   // 93: bonfire.v1.Task
+	(*SessionRef)(nil),             // 94: bonfire.v1.SessionRef
+	(*Turn)(nil),                   // 95: bonfire.v1.Turn
+	(*Item)(nil),                   // 96: bonfire.v1.Item
+	(*Attachment)(nil),             // 97: bonfire.v1.Attachment
+	(SessionRole)(0),               // 98: bonfire.v1.SessionRole
+	(Delivery)(0),                  // 99: bonfire.v1.Delivery
+	(*Resolution)(nil),             // 100: bonfire.v1.Resolution
+	(HostStatus)(0),                // 101: bonfire.v1.HostStatus
+	(*Launcher)(nil),               // 102: bonfire.v1.Launcher
 }
 var file_bonfire_v1_client_proto_depIdxs = []int32{
 	6,   // 0: bonfire.v1.ClientHello.drops:type_name -> bonfire.v1.LinkDrop
@@ -6193,72 +6214,74 @@ var file_bonfire_v1_client_proto_depIdxs = []int32{
 	91,  // 7: bonfire.v1.FleetUpdate.interactions:type_name -> bonfire.v1.Interaction
 	12,  // 8: bonfire.v1.FleetUpdate.deleted:type_name -> bonfire.v1.Deleted
 	14,  // 9: bonfire.v1.FleetUpdate.personas:type_name -> bonfire.v1.Persona
-	92,  // 10: bonfire.v1.SessionSnapshot.session:type_name -> bonfire.v1.SessionRef
-	93,  // 11: bonfire.v1.SessionSnapshot.turns:type_name -> bonfire.v1.Turn
-	92,  // 12: bonfire.v1.SessionItems.session:type_name -> bonfire.v1.SessionRef
-	94,  // 13: bonfire.v1.SessionItems.items:type_name -> bonfire.v1.Item
-	92,  // 14: bonfire.v1.TurnUpdate.session:type_name -> bonfire.v1.SessionRef
-	93,  // 15: bonfire.v1.TurnUpdate.turns:type_name -> bonfire.v1.Turn
-	92,  // 16: bonfire.v1.LiveTail.session:type_name -> bonfire.v1.SessionRef
-	92,  // 17: bonfire.v1.TurnsPageRequest.session:type_name -> bonfire.v1.SessionRef
-	93,  // 18: bonfire.v1.TurnsPage.turns:type_name -> bonfire.v1.Turn
-	92,  // 19: bonfire.v1.ItemsRequest.session:type_name -> bonfire.v1.SessionRef
-	94,  // 20: bonfire.v1.ItemsPage.items:type_name -> bonfire.v1.Item
-	92,  // 21: bonfire.v1.ItemFullRequest.session:type_name -> bonfire.v1.SessionRef
-	95,  // 22: bonfire.v1.StartSession.attachments:type_name -> bonfire.v1.Attachment
-	96,  // 23: bonfire.v1.StartSession.role:type_name -> bonfire.v1.SessionRole
-	92,  // 24: bonfire.v1.SendMessage.session:type_name -> bonfire.v1.SessionRef
-	25,  // 25: bonfire.v1.SendMessage.images:type_name -> bonfire.v1.ImageUpload
-	95,  // 26: bonfire.v1.SendMessage.attachments:type_name -> bonfire.v1.Attachment
-	92,  // 27: bonfire.v1.FetchFile.session:type_name -> bonfire.v1.SessionRef
-	97,  // 28: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
-	92,  // 29: bonfire.v1.QueueAction.session:type_name -> bonfire.v1.SessionRef
-	1,   // 30: bonfire.v1.QueueAction.action:type_name -> bonfire.v1.QueueActionKind
-	92,  // 31: bonfire.v1.Rewind.session:type_name -> bonfire.v1.SessionRef
-	92,  // 32: bonfire.v1.StopBackgroundTask.session:type_name -> bonfire.v1.SessionRef
-	92,  // 33: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
-	92,  // 34: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
-	98,  // 35: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
-	92,  // 36: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
-	92,  // 37: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
-	99,  // 38: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
-	100, // 39: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
-	92,  // 40: bonfire.v1.SetSessionOptions.session:type_name -> bonfire.v1.SessionRef
-	92,  // 41: bonfire.v1.Compact.session:type_name -> bonfire.v1.SessionRef
-	92,  // 42: bonfire.v1.NewConversation.session:type_name -> bonfire.v1.SessionRef
-	92,  // 43: bonfire.v1.EndSession.session:type_name -> bonfire.v1.SessionRef
-	92,  // 44: bonfire.v1.ListModels.session:type_name -> bonfire.v1.SessionRef
-	48,  // 45: bonfire.v1.ModelList.models:type_name -> bonfire.v1.ModelOption
-	92,  // 46: bonfire.v1.ListCommands.session:type_name -> bonfire.v1.SessionRef
-	51,  // 47: bonfire.v1.CommandList.commands:type_name -> bonfire.v1.CommandOption
-	92,  // 48: bonfire.v1.ListChanges.session:type_name -> bonfire.v1.SessionRef
-	54,  // 49: bonfire.v1.ChangeList.files:type_name -> bonfire.v1.ChangedFile
-	92,  // 50: bonfire.v1.ListFiles.session:type_name -> bonfire.v1.SessionRef
-	92,  // 51: bonfire.v1.SaveDraft.session:type_name -> bonfire.v1.SessionRef
-	92,  // 52: bonfire.v1.SetSessionEmoji.session:type_name -> bonfire.v1.SessionRef
-	92,  // 53: bonfire.v1.SetSessionTitle.session:type_name -> bonfire.v1.SessionRef
-	92,  // 54: bonfire.v1.ReturnToComputer.session:type_name -> bonfire.v1.SessionRef
-	3,   // 55: bonfire.v1.PushPrefs.turn_done:type_name -> bonfire.v1.TurnDonePush
-	2,   // 56: bonfire.v1.RegisterPush.platform:type_name -> bonfire.v1.PushPlatform
-	64,  // 57: bonfire.v1.RegisterPush.prefs:type_name -> bonfire.v1.PushPrefs
-	92,  // 58: bonfire.v1.SetSessionMuted.session:type_name -> bonfire.v1.SessionRef
-	92,  // 59: bonfire.v1.MoveCard.session:type_name -> bonfire.v1.SessionRef
-	92,  // 60: bonfire.v1.ArchiveSession.session:type_name -> bonfire.v1.SessionRef
-	92,  // 61: bonfire.v1.StopTeam.leader:type_name -> bonfire.v1.SessionRef
-	95,  // 62: bonfire.v1.AskKeeper.attachments:type_name -> bonfire.v1.Attachment
-	90,  // 63: bonfire.v1.KeeperReply.keeper:type_name -> bonfire.v1.SessionSummary
-	92,  // 64: bonfire.v1.TakeOver.session:type_name -> bonfire.v1.SessionRef
-	4,   // 65: bonfire.v1.CreateInvite.kind:type_name -> bonfire.v1.InviteKind
-	92,  // 66: bonfire.v1.ForkSession.session:type_name -> bonfire.v1.SessionRef
-	81,  // 67: bonfire.v1.ImportableSessionList.sessions:type_name -> bonfire.v1.ImportableSession
-	92,  // 68: bonfire.v1.SideQuestion.session:type_name -> bonfire.v1.SessionRef
-	83,  // 69: bonfire.v1.SideQuestion.history:type_name -> bonfire.v1.SideQA
-	92,  // 70: bonfire.v1.ReleaseSession.session:type_name -> bonfire.v1.SessionRef
-	71,  // [71:71] is the sub-list for method output_type
-	71,  // [71:71] is the sub-list for method input_type
-	71,  // [71:71] is the sub-list for extension type_name
-	71,  // [71:71] is the sub-list for extension extendee
-	0,   // [0:71] is the sub-list for field type_name
+	92,  // 10: bonfire.v1.FleetUpdate.projects:type_name -> bonfire.v1.Project
+	93,  // 11: bonfire.v1.FleetUpdate.tasks:type_name -> bonfire.v1.Task
+	94,  // 12: bonfire.v1.SessionSnapshot.session:type_name -> bonfire.v1.SessionRef
+	95,  // 13: bonfire.v1.SessionSnapshot.turns:type_name -> bonfire.v1.Turn
+	94,  // 14: bonfire.v1.SessionItems.session:type_name -> bonfire.v1.SessionRef
+	96,  // 15: bonfire.v1.SessionItems.items:type_name -> bonfire.v1.Item
+	94,  // 16: bonfire.v1.TurnUpdate.session:type_name -> bonfire.v1.SessionRef
+	95,  // 17: bonfire.v1.TurnUpdate.turns:type_name -> bonfire.v1.Turn
+	94,  // 18: bonfire.v1.LiveTail.session:type_name -> bonfire.v1.SessionRef
+	94,  // 19: bonfire.v1.TurnsPageRequest.session:type_name -> bonfire.v1.SessionRef
+	95,  // 20: bonfire.v1.TurnsPage.turns:type_name -> bonfire.v1.Turn
+	94,  // 21: bonfire.v1.ItemsRequest.session:type_name -> bonfire.v1.SessionRef
+	96,  // 22: bonfire.v1.ItemsPage.items:type_name -> bonfire.v1.Item
+	94,  // 23: bonfire.v1.ItemFullRequest.session:type_name -> bonfire.v1.SessionRef
+	97,  // 24: bonfire.v1.StartSession.attachments:type_name -> bonfire.v1.Attachment
+	98,  // 25: bonfire.v1.StartSession.role:type_name -> bonfire.v1.SessionRole
+	94,  // 26: bonfire.v1.SendMessage.session:type_name -> bonfire.v1.SessionRef
+	25,  // 27: bonfire.v1.SendMessage.images:type_name -> bonfire.v1.ImageUpload
+	97,  // 28: bonfire.v1.SendMessage.attachments:type_name -> bonfire.v1.Attachment
+	94,  // 29: bonfire.v1.FetchFile.session:type_name -> bonfire.v1.SessionRef
+	99,  // 30: bonfire.v1.SendResult.delivery:type_name -> bonfire.v1.Delivery
+	94,  // 31: bonfire.v1.QueueAction.session:type_name -> bonfire.v1.SessionRef
+	1,   // 32: bonfire.v1.QueueAction.action:type_name -> bonfire.v1.QueueActionKind
+	94,  // 33: bonfire.v1.Rewind.session:type_name -> bonfire.v1.SessionRef
+	94,  // 34: bonfire.v1.StopBackgroundTask.session:type_name -> bonfire.v1.SessionRef
+	94,  // 35: bonfire.v1.SendKeys.session:type_name -> bonfire.v1.SessionRef
+	94,  // 36: bonfire.v1.Interrupt.session:type_name -> bonfire.v1.SessionRef
+	100, // 37: bonfire.v1.ResolveInteraction.resolution:type_name -> bonfire.v1.Resolution
+	94,  // 38: bonfire.v1.MarkSeen.session:type_name -> bonfire.v1.SessionRef
+	94,  // 39: bonfire.v1.ReadScreen.session:type_name -> bonfire.v1.SessionRef
+	101, // 40: bonfire.v1.Screen.host_status:type_name -> bonfire.v1.HostStatus
+	102, // 41: bonfire.v1.LauncherList.launchers:type_name -> bonfire.v1.Launcher
+	94,  // 42: bonfire.v1.SetSessionOptions.session:type_name -> bonfire.v1.SessionRef
+	94,  // 43: bonfire.v1.Compact.session:type_name -> bonfire.v1.SessionRef
+	94,  // 44: bonfire.v1.NewConversation.session:type_name -> bonfire.v1.SessionRef
+	94,  // 45: bonfire.v1.EndSession.session:type_name -> bonfire.v1.SessionRef
+	94,  // 46: bonfire.v1.ListModels.session:type_name -> bonfire.v1.SessionRef
+	48,  // 47: bonfire.v1.ModelList.models:type_name -> bonfire.v1.ModelOption
+	94,  // 48: bonfire.v1.ListCommands.session:type_name -> bonfire.v1.SessionRef
+	51,  // 49: bonfire.v1.CommandList.commands:type_name -> bonfire.v1.CommandOption
+	94,  // 50: bonfire.v1.ListChanges.session:type_name -> bonfire.v1.SessionRef
+	54,  // 51: bonfire.v1.ChangeList.files:type_name -> bonfire.v1.ChangedFile
+	94,  // 52: bonfire.v1.ListFiles.session:type_name -> bonfire.v1.SessionRef
+	94,  // 53: bonfire.v1.SaveDraft.session:type_name -> bonfire.v1.SessionRef
+	94,  // 54: bonfire.v1.SetSessionEmoji.session:type_name -> bonfire.v1.SessionRef
+	94,  // 55: bonfire.v1.SetSessionTitle.session:type_name -> bonfire.v1.SessionRef
+	94,  // 56: bonfire.v1.ReturnToComputer.session:type_name -> bonfire.v1.SessionRef
+	3,   // 57: bonfire.v1.PushPrefs.turn_done:type_name -> bonfire.v1.TurnDonePush
+	2,   // 58: bonfire.v1.RegisterPush.platform:type_name -> bonfire.v1.PushPlatform
+	64,  // 59: bonfire.v1.RegisterPush.prefs:type_name -> bonfire.v1.PushPrefs
+	94,  // 60: bonfire.v1.SetSessionMuted.session:type_name -> bonfire.v1.SessionRef
+	94,  // 61: bonfire.v1.MoveCard.session:type_name -> bonfire.v1.SessionRef
+	94,  // 62: bonfire.v1.ArchiveSession.session:type_name -> bonfire.v1.SessionRef
+	94,  // 63: bonfire.v1.StopTeam.leader:type_name -> bonfire.v1.SessionRef
+	97,  // 64: bonfire.v1.AskKeeper.attachments:type_name -> bonfire.v1.Attachment
+	90,  // 65: bonfire.v1.KeeperReply.keeper:type_name -> bonfire.v1.SessionSummary
+	94,  // 66: bonfire.v1.TakeOver.session:type_name -> bonfire.v1.SessionRef
+	4,   // 67: bonfire.v1.CreateInvite.kind:type_name -> bonfire.v1.InviteKind
+	94,  // 68: bonfire.v1.ForkSession.session:type_name -> bonfire.v1.SessionRef
+	81,  // 69: bonfire.v1.ImportableSessionList.sessions:type_name -> bonfire.v1.ImportableSession
+	94,  // 70: bonfire.v1.SideQuestion.session:type_name -> bonfire.v1.SessionRef
+	83,  // 71: bonfire.v1.SideQuestion.history:type_name -> bonfire.v1.SideQA
+	94,  // 72: bonfire.v1.ReleaseSession.session:type_name -> bonfire.v1.SessionRef
+	73,  // [73:73] is the sub-list for method output_type
+	73,  // [73:73] is the sub-list for method input_type
+	73,  // [73:73] is the sub-list for extension type_name
+	73,  // [73:73] is the sub-list for extension extendee
+	0,   // [0:73] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_client_proto_init() }
@@ -6268,6 +6291,7 @@ func file_bonfire_v1_client_proto_init() {
 	}
 	file_bonfire_v1_terminal_proto_init()
 	file_bonfire_v1_types_proto_init()
+	file_bonfire_v1_ledger_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

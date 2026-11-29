@@ -39,6 +39,8 @@ const (
 	// Headless runtime environment support (§2.4): structured AgentCaps,
 	// INTERACTION_VIA_RUNTIME, FormRequest, and 800–849 runtime requests.
 	CapRuntime = "runtime"
+	// Projects, tasks, ledger, and Fire Keeper (docs/protocol.md §5.9).
+	CapLedger = "ledger"
 )
 
 // What clients may do in an environment whose host is not herdr: a

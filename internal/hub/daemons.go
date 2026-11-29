@@ -242,7 +242,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	h.mu.Unlock()
 	h.renewLiveWatches(m)
 
-	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime}}
+	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger}}
 	for skey, st := range cursors {
 		ref := splitKey(skey)
 		w.Cursors = append(w.Cursors, &pb.ItemCursor{EnvId: ref.EnvId, SessionId: ref.SessionId, History: st.History, Cursor: st.Cursor, NextSeq: max(st.NextSeq, 1)})
@@ -375,6 +375,8 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if renamed != nil {
 			// And its place in its team.
 			changed = append(changed, h.teamRenamedLocked(renamed, sum)...)
+			sum.RepoKey, sum.ProjectId = renamed.RepoKey, renamed.ProjectId
+			h.moveTaskLocked(sessionKey(renamed.Ref), skey)
 		}
 		prevAt, prevStatus := sum.UpdatedAtMs, sum.HostStatus
 		sum.Agent, sum.Cwd, sum.Launcher = ds.Agent, ds.Cwd, ds.Launcher
@@ -395,6 +397,11 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedEmoji(sum, ds, d.link != nil)
 		applyReportedBrief(sum, ds, d.link != nil)
 		if d.link == nil {
+			if ds.RepoKey != nil {
+				if err := h.assignProjectLocked(sum, ds.GetRepoKey()); err != nil {
+					h.log.Warn("repository identity rejected", "session", skey, "err", err)
+				}
+			}
 			h.applyTurnDigestLocked(skey, s, ds)
 		}
 		// A restarted daemon meets every session anew and reports it as
@@ -444,6 +451,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		// Gone for good: no ended row, no transcript (docs/protocol.md §11.11).
 		if forget[skey] {
+			h.finishTaskLocked(s.sum)
 			dels = append(dels, h.forgetLocked(skey)...)
 			continue
 		}
@@ -471,12 +479,21 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		changed = append(changed, s.sum)
 	}
 	for _, c := range continued {
-		changed = append(changed, h.teamContinuedLocked(c[0], &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: c[1]})...)
+		ref := &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: c[1]}
+		changed = append(changed, h.teamContinuedLocked(c[0], ref)...)
+		if next := h.sessions[sessionKey(ref)]; next != nil && next.sum.Role == pb.SessionRole_SESSION_ROLE_LEADER {
+			h.moveTaskLocked(c[0], sessionKey(ref))
+		}
 	}
 	if d.link == nil {
 		changed = append(changed, h.teamHintsLocked(present, at)...)
 	}
 	h.publishLocked(changed, dels)
+	for _, change := range changed {
+		if s, ok := change.(*pb.SessionSummary); ok {
+			h.taskAfterReportLocked(s)
+		}
+	}
 }
 
 // emptyLocked reports whether the hub holds no items for a session.
@@ -565,6 +582,12 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		changed = append(changed, m)
 	}
 	for _, t := range turns {
+		if d.link == nil {
+			if err := h.recordTurnLedgerLocked(sum, t); err != nil {
+				h.log.Error("writing finished turn to ledger failed", "err", err)
+				h.attnLocked(skey).digestSeq = 0
+			}
+		}
 		if t.Answer != "" && !t.Abandoned {
 			sum.LastText = lastText(t.Answer)
 		}

@@ -28,7 +28,7 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 
 - hub 上的对象 `Task`：`id`、`project_id`、`goal`、`state`（planning、working、waiting、review、done、failed）、`leader_session_id`、`dir`、`acceptance`（`criteria[]`：文字和是否满足；`tools[]`；`evidence[]`：blob、种类、一句说明、看没看过）、`created_at_ms`、`updated_at_ms`、`rev`。
 - 来源：现在的队伍。开 Leader 的时候（`bonfire team` 起 Leader）hub 建一个任务，`goal` 取派活的那句话，Leader 是它的 `leader_session_id`。Leader 结束、熄火时任务进 done 或 failed（Leader 用 `bonfire task state` 自己定；没定的，Leader 结束算 done）。
-- Leader 用命令维护：`bonfire task state <state>`、`bonfire task criteria add|met <n>`、`bonfire task evidence <文件> <说明>`（文件走现有的 share 流程变 blob）。只能改自己的任务。
+- Leader 用命令维护：`bonfire task state <state>`、`bonfire task criteria add <文字>`、`bonfire task criteria met <序号>`、`bonfire task criteria tools [工具…]`、`bonfire task evidence <文件> <说明>`（文件走现有的 share 流程变 blob）。只能改自己的任务。
 - 不经队伍开的会话不建任务。
 
 ## 4. 账本
@@ -79,13 +79,13 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 ## 6. Fire Keeper（F1）
 
 - **角色**：`SessionRole` 加 `SESSION_ROLE_FIRE_KEEPER`。一个用户一个（一个 hub 一个），在 owner 指定的电脑上用运行时跑。
-- **怎么开**：客户端在没有 Fire Keeper 时，「开一个 Fire Keeper」选电脑和 agent（默认 Claude），hub 记下这台电脑，`StartSession` 带角色。会话结束后再开就是新的会话，旧的留着可看。
+- **怎么开**：客户端在没有 Fire Keeper 时，「开一个 Fire Keeper」选电脑和 agent（默认 Claude），hub 记下这台电脑，`StartSession` 带角色。会话结束后再开就是新的会话，旧的留着可看。F1 的 hub 部分允许已有运行时启动普通会话，并由 hub 保存 Fire Keeper 角色；等 daemon 支持该角色和记忆目录后再把角色发给它。
 - **它的记忆**：daemon 给它一个目录（`~/.bonfire/fire-keeper/`），开会话时作为工作目录，它自己维护里面的文本文件。
-- **看**：它能用 `bonfire project log|notes`（所有项目，只读）、`bonfire fleet`。
+- **看**：它能用 `bonfire project log|notes <项目>` 查询本 hub 的任一项目，用 `bonfire fleet` 看本 hub 的状态快照。会话 token 只给这些查询和起草转交授权；配对后的设备命令照旧。
 - **交给项目**：只有用户明确说「交给 X」时才做（`redesign.md` 第 8 节）。客户端的转交卡由 Fire Keeper 用 `bonfire handoff <项目> <内容>` 起草（这时不发），用户点「发给 X Smith」才发：
   - hub 在 X 的流水里记一条 `user` 来源的条目（L1 之前没有账本，就跳过这一步）；
   - 给 X 的 Smith 发一条带出处的消息：「来自 Fire Keeper（用户确认过）：…」；X 没有 Smith 就像 `bonfire keeper` 那样开一个。
-  - 转交卡的状态（起草、已发、失败）放在 Fire Keeper 会话里，客户端照 `layout.md` 第 12.4 节画。
+  - 最近 20 张转交卡的状态（起草、发送中、已发、失败）随 Fire Keeper 会话摘要走，客户端照 `layout.md` 第 12.4 节画。hub 在开始投递前把确认和流水一起持久化，重启后报告结果不明，不自动补发。
 - **不做**：不派活、不拆任务、不开 Leader。agent 侧的命令对 Fire Keeper 只开放读和起草转交。
 
 ## 7. 没定、先按默认做的

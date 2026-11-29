@@ -34,10 +34,17 @@ func (h *Hub) teamRequest(ctx context.Context, d *daemonConn, r *pb.TeamRequest)
 	}
 	caller := sessionKey(&pb.SessionRef{MachineId: d.dev.ID, EnvId: r.EnvId, SessionId: r.SessionId})
 	h.mu.Lock()
-	known := h.sessions[caller] != nil
+	s := h.sessions[caller]
+	fireKeeper := s != nil && s.sum.Role == fireKeeperRole
 	h.mu.Unlock()
-	if !known {
+	if s == nil {
 		return nil, errNotFound("this session on the hub")
+	}
+	if op, ok := r.Op.(*pb.TeamRequest_Ledger); ok {
+		return h.agentLedger(caller, op.Ledger)
+	}
+	if fireKeeper {
+		return nil, forbiddenf("Fire Keeper may not operate agent teams")
 	}
 	switch op := r.Op.(type) {
 	case *pb.TeamRequest_Spawn:
@@ -207,8 +214,17 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 		s.teamStarted = h.now()
 	}
 	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
+	if p := h.sessions[sessionKey(parent)]; p != nil && s.sum.ProjectId == "" {
+		s.sum.ProjectId = p.sum.ProjectId
+	}
 	s.sum.State = h.stateLocked(s.sum)
-	h.publishLocked([]proto.Message{s.sum}, nil)
+	if m.Role == pb.SessionRole_SESSION_ROLE_LEADER && parent != nil {
+		if err := h.createTaskLocked(s.sum, m.Prompt); err != nil {
+			return nil, err
+		}
+	} else {
+		h.publishLocked([]proto.Message{s.sum}, nil)
+	}
 	return s, nil
 }
 
@@ -230,7 +246,7 @@ func (h *Hub) resumedPlaceLocked(m *pb.StartSession) {
 		return
 	}
 	s := h.sessions[sessionKey(&pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: id})]
-	if s == nil || s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+	if s == nil || s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || s.sum.Role == fireKeeperRole {
 		return
 	}
 	m.Role = s.sum.Role

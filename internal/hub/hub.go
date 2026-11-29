@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -112,7 +113,8 @@ type Hub struct {
 	pulls map[string]*blobPull // fetches from machines in flight, by id
 
 	// Agent teams beyond the summaries (team.go). Under mu.
-	team teamState
+	team   teamState
+	ledger ledgerState
 	// The home page (attention.go), under mu: per session, the rules, and
 	// the sessions brought back from the archive; nil until needed.
 	attn  map[string]*attnState
@@ -193,6 +195,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		tunnels:   map[string]*tunnel{},
 		tunnelIDs: map[tunnelKey]string{},
 		team:      newTeamState(),
+		ledger:    newLedgerState(),
 	}
 	h.team.escalateAfter = h.escalateAfterRuleLocked
 	if h.rev, err = store.Rev(); err != nil {
@@ -205,7 +208,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 }
 
 func (h *Hub) load() error {
-	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction, kindPersona} {
+	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction, kindPersona, kindProject, kindTask} {
 		objs, err := h.store.Load(kind)
 		if err != nil {
 			return err
@@ -241,11 +244,23 @@ func (h *Hub) load() error {
 		}
 	}
 	h.publishLocked(changed, nil)
-	return nil
+	return h.recoverHandoffsLocked()
 }
 
 func (h *Hub) loadObject(o Object) error {
 	switch o.Kind {
+	case kindProject:
+		p := &pb.Project{}
+		if err := proto.Unmarshal(o.Data, p); err != nil {
+			return err
+		}
+		h.ledger.retainProject(p)
+	case kindTask:
+		t := &pb.Task{}
+		if err := proto.Unmarshal(o.Data, t); err != nil {
+			return err
+		}
+		h.ledger.retainTask(t)
 	case kindMachine:
 		m := &pb.Machine{}
 		if err := proto.Unmarshal(o.Data, m); err != nil {
@@ -426,8 +441,14 @@ func (h *Hub) lostLocked(it *interaction, now time.Time) bool {
 // publishLocked writes changed fleet objects under one new revision and
 // pushes them to fleet subscribers.
 func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
+	if err := h.publishWithLocked(objs, dels, nil); err != nil {
+		h.log.Error("writing fleet changes failed", "err", err)
+	}
+}
+
+func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write func(*sql.Tx) error) error {
 	if len(objs) == 0 && len(dels) == 0 {
-		return
+		return nil
 	}
 	objs = h.teamPublishLocked(objs)
 	defer h.team.kickLocked()
@@ -462,33 +483,39 @@ func (h *Hub) publishLocked(objs []proto.Message, dels []*pb.Deleted) {
 			m.Rev = rev
 			changes = append(changes, Change{kindPersona, m.Family, m})
 			upd.Personas = append(upd.Personas, proto.Clone(m).(*pb.Persona))
+		case *pb.Project:
+			m.Rev = rev
+			changes = append(changes, Change{kindProject, m.Id, m})
+			upd.Projects = append(upd.Projects, proto.CloneOf(m))
+		case *pb.Task:
+			m.Rev = rev
+			changes = append(changes, Change{kindTask, m.Id, m})
+			upd.Tasks = append(upd.Tasks, proto.CloneOf(m))
 		}
 	}
 	for _, d := range dels {
 		changes = append(changes, Change{Kind: d.Kind, Key: d.Key})
 		upd.Deleted = append(upd.Deleted, d)
 	}
-	got, err := h.store.Put(changes)
+	got, err := h.store.put(changes, write)
 	if err != nil {
-		h.log.Error("writing fleet changes failed", "err", err)
-		return
+		return err
 	}
 	if got != rev {
 		h.log.Error("fleet revision out of step", "want", rev, "got", got)
 	}
 	h.rev = got
-	ev := &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}}
-	var legacyEv *pb.Envelope
+	events := map[[2]bool]*pb.Envelope{}
 	for s := range h.fleet {
-		if ra, ok := s.(runtimeAwareSink); ok && !ra.supportsRuntime() {
-			if legacyEv == nil {
-				legacyEv = &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: filterFleetForLegacy(h.hideRuntimeQueueLocked(upd))}}
-			}
-			s.push(legacyEv)
-			continue
+		features := fleetFeatures(s)
+		ev := events[features]
+		if ev == nil {
+			ev = &pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: h.fleetViewLocked(upd, features)}}
+			events[features] = ev
 		}
 		s.push(ev)
 	}
+	return nil
 }
 
 type runtimeAwareSink interface {
@@ -634,14 +661,20 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 			m := &pb.Persona{}
 			err = proto.Unmarshal(o.Data, m)
 			upd.Personas = append(upd.Personas, m)
+		case kindProject:
+			m := &pb.Project{}
+			err = proto.Unmarshal(o.Data, m)
+			upd.Projects = append(upd.Projects, m)
+		case kindTask:
+			m := &pb.Task{}
+			err = proto.Unmarshal(o.Data, m)
+			upd.Tasks = append(upd.Tasks, m)
 		}
 		if err != nil {
 			return err
 		}
 	}
-	if ra, ok := s.(runtimeAwareSink); ok && !ra.supportsRuntime() {
-		upd = filterFleetForLegacy(h.hideRuntimeQueueLocked(upd))
-	}
+	upd = h.fleetViewLocked(upd, fleetFeatures(s))
 	s.push(&pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}})
 	h.fleet[s] = true
 	return nil
@@ -651,6 +684,12 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 func (h *Hub) drop(s sink) {
 	h.mu.Lock()
 	delete(h.fleet, s)
+	for project, subs := range h.ledger.subscribers {
+		delete(subs, s)
+		if len(subs) == 0 {
+			delete(h.ledger.subscribers, project)
+		}
+	}
 	if c, ok := s.(*clientConn); ok {
 		delete(h.clients, c)
 	}

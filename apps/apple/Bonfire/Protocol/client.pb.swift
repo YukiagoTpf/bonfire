@@ -459,6 +459,10 @@ public nonisolated struct Bonfire_V1_FleetUpdate: Sendable {
   /// The hub's persona images (docs/protocol.md §5.3).
   public var personas: [Bonfire_V1_Persona] = []
 
+  public var projects: [Bonfire_V1_Project] = []
+
+  public var tasks: [Bonfire_V1_Task] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2589,7 +2593,7 @@ nonisolated extension Bonfire_V1_Deleted: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".FleetUpdate"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0\u{1}personas\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0\u{1}personas\0\u{1}projects\0\u{1}tasks\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2605,6 +2609,8 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.interactions) }()
       case 7: try { try decoder.decodeRepeatedMessageField(value: &self.deleted) }()
       case 8: try { try decoder.decodeRepeatedMessageField(value: &self.personas) }()
+      case 9: try { try decoder.decodeRepeatedMessageField(value: &self.projects) }()
+      case 10: try { try decoder.decodeRepeatedMessageField(value: &self.tasks) }()
       default: break
       }
     }
@@ -2635,6 +2641,12 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
     if !self.personas.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.personas, fieldNumber: 8)
     }
+    if !self.projects.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.projects, fieldNumber: 9)
+    }
+    if !self.tasks.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.tasks, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2647,6 +2659,8 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
     if lhs.interactions != rhs.interactions {return false}
     if lhs.deleted != rhs.deleted {return false}
     if lhs.personas != rhs.personas {return false}
+    if lhs.projects != rhs.projects {return false}
+    if lhs.tasks != rhs.tasks {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

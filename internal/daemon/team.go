@@ -394,6 +394,9 @@ func (a *Actions) Team(ctx context.Context, req TeamLocalRequest) TeamLocalRespo
 	if err := protojson.Unmarshal(req.Op, &tr); err != nil || tr.Op == nil {
 		return fail("bad team request")
 	}
+	if tr.GetLedger() != nil && req.SessionToken == "" {
+		return fail("ledger commands require a session token")
+	}
 	envID, sid := "", ""
 	if req.SessionToken != "" {
 		if caller := a.getRuntimeCaller(); caller != nil {

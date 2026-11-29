@@ -35,7 +35,7 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
 ///   760–779 presence (input idle)
 ///   780–799 agent actions (background tasks)
 ///   800–849 headless runtime
-///   850–899 reserved for projects, tasks and ledger
+///   850–899 projects, tasks, ledger and Fire Keeper
 ///   900–949 reserved for mailbox and agent teams v2
 public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -1019,6 +1019,118 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .releaseSession(newValue)}
   }
 
+  public var ledgerPage: Bonfire_V1_LedgerPage {
+    get {
+      if case .ledgerPage(let v)? = _storage._body {return v}
+      return Bonfire_V1_LedgerPage()
+    }
+    set {_uniqueStorage()._body = .ledgerPage(newValue)}
+  }
+
+  public var ledgerPageReply: Bonfire_V1_LedgerPageReply {
+    get {
+      if case .ledgerPageReply(let v)? = _storage._body {return v}
+      return Bonfire_V1_LedgerPageReply()
+    }
+    set {_uniqueStorage()._body = .ledgerPageReply(newValue)}
+  }
+
+  public var ledgerNotes: Bonfire_V1_LedgerNotes {
+    get {
+      if case .ledgerNotes(let v)? = _storage._body {return v}
+      return Bonfire_V1_LedgerNotes()
+    }
+    set {_uniqueStorage()._body = .ledgerNotes(newValue)}
+  }
+
+  public var ledgerNotesReply: Bonfire_V1_LedgerNotesReply {
+    get {
+      if case .ledgerNotesReply(let v)? = _storage._body {return v}
+      return Bonfire_V1_LedgerNotesReply()
+    }
+    set {_uniqueStorage()._body = .ledgerNotesReply(newValue)}
+  }
+
+  public var addLedgerEntry: Bonfire_V1_AddLedgerEntry {
+    get {
+      if case .addLedgerEntry(let v)? = _storage._body {return v}
+      return Bonfire_V1_AddLedgerEntry()
+    }
+    set {_uniqueStorage()._body = .addLedgerEntry(newValue)}
+  }
+
+  public var ledgerEntry: Bonfire_V1_LedgerEntry {
+    get {
+      if case .ledgerEntry(let v)? = _storage._body {return v}
+      return Bonfire_V1_LedgerEntry()
+    }
+    set {_uniqueStorage()._body = .ledgerEntry(newValue)}
+  }
+
+  public var saveLedgerNote: Bonfire_V1_SaveLedgerNote {
+    get {
+      if case .saveLedgerNote(let v)? = _storage._body {return v}
+      return Bonfire_V1_SaveLedgerNote()
+    }
+    set {_uniqueStorage()._body = .saveLedgerNote(newValue)}
+  }
+
+  public var ledgerNote: Bonfire_V1_LedgerNote {
+    get {
+      if case .ledgerNote(let v)? = _storage._body {return v}
+      return Bonfire_V1_LedgerNote()
+    }
+    set {_uniqueStorage()._body = .ledgerNote(newValue)}
+  }
+
+  public var renameProject: Bonfire_V1_RenameProject {
+    get {
+      if case .renameProject(let v)? = _storage._body {return v}
+      return Bonfire_V1_RenameProject()
+    }
+    set {_uniqueStorage()._body = .renameProject(newValue)}
+  }
+
+  public var mergeProjects: Bonfire_V1_MergeProjects {
+    get {
+      if case .mergeProjects(let v)? = _storage._body {return v}
+      return Bonfire_V1_MergeProjects()
+    }
+    set {_uniqueStorage()._body = .mergeProjects(newValue)}
+  }
+
+  public var project: Bonfire_V1_Project {
+    get {
+      if case .project(let v)? = _storage._body {return v}
+      return Bonfire_V1_Project()
+    }
+    set {_uniqueStorage()._body = .project(newValue)}
+  }
+
+  public var ledgerUpdate: Bonfire_V1_LedgerUpdate {
+    get {
+      if case .ledgerUpdate(let v)? = _storage._body {return v}
+      return Bonfire_V1_LedgerUpdate()
+    }
+    set {_uniqueStorage()._body = .ledgerUpdate(newValue)}
+  }
+
+  public var confirmHandoff: Bonfire_V1_ConfirmHandoff {
+    get {
+      if case .confirmHandoff(let v)? = _storage._body {return v}
+      return Bonfire_V1_ConfirmHandoff()
+    }
+    set {_uniqueStorage()._body = .confirmHandoff(newValue)}
+  }
+
+  public var handoff: Bonfire_V1_Handoff {
+    get {
+      if case .handoff(let v)? = _storage._body {return v}
+      return Bonfire_V1_Handoff()
+    }
+    set {_uniqueStorage()._body = .handoff(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -1143,6 +1255,20 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case sideQuestion(Bonfire_V1_SideQuestion)
     case sideQuestionReply(Bonfire_V1_SideQuestionReply)
     case releaseSession(Bonfire_V1_ReleaseSession)
+    case ledgerPage(Bonfire_V1_LedgerPage)
+    case ledgerPageReply(Bonfire_V1_LedgerPageReply)
+    case ledgerNotes(Bonfire_V1_LedgerNotes)
+    case ledgerNotesReply(Bonfire_V1_LedgerNotesReply)
+    case addLedgerEntry(Bonfire_V1_AddLedgerEntry)
+    case ledgerEntry(Bonfire_V1_LedgerEntry)
+    case saveLedgerNote(Bonfire_V1_SaveLedgerNote)
+    case ledgerNote(Bonfire_V1_LedgerNote)
+    case renameProject(Bonfire_V1_RenameProject)
+    case mergeProjects(Bonfire_V1_MergeProjects)
+    case project(Bonfire_V1_Project)
+    case ledgerUpdate(Bonfire_V1_LedgerUpdate)
+    case confirmHandoff(Bonfire_V1_ConfirmHandoff)
+    case handoff(Bonfire_V1_Handoff)
 
   }
 
@@ -1157,7 +1283,7 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{3}set_session_emoji\0\u{3}set_session_title\0\u{3}set_session_muted\0\u{3}archive_session\0\u{3}stop_team\0\u{3}ask_keeper\0\u{3}keeper_reply\0\u{3}take_over\0\u{3}attention_rules\0\u{3}get_attention_rules\0\u{3}create_invite\0\u{1}invite\0\u{3}move_card\0\u{3}hub_update\0\u{4}m\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{3}team_request\0\u{3}team_reply\0\u{4}i\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}L\u{1}link_hello\0\u{3}link_machine\0\u{3}link_state\0\u{4}\u{12}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0\u{4}\u{13}stop_background_task\0\u{4}\u{14}fork_session\0\u{4}\u{2}list_importable_sessions\0\u{3}importable_session_list\0\u{3}side_question\0\u{3}side_question_reply\0\u{3}release_session\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{3}set_session_emoji\0\u{3}set_session_title\0\u{3}set_session_muted\0\u{3}archive_session\0\u{3}stop_team\0\u{3}ask_keeper\0\u{3}keeper_reply\0\u{3}take_over\0\u{3}attention_rules\0\u{3}get_attention_rules\0\u{3}create_invite\0\u{1}invite\0\u{3}move_card\0\u{3}hub_update\0\u{4}m\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{3}team_request\0\u{3}team_reply\0\u{4}i\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}L\u{1}link_hello\0\u{3}link_machine\0\u{3}link_state\0\u{4}\u{12}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0\u{4}\u{13}stop_background_task\0\u{4}\u{14}fork_session\0\u{4}\u{2}list_importable_sessions\0\u{3}importable_session_list\0\u{3}side_question\0\u{3}side_question_reply\0\u{3}release_session\0\u{4},ledger_page\0\u{3}ledger_page_reply\0\u{3}ledger_notes\0\u{3}ledger_notes_reply\0\u{3}add_ledger_entry\0\u{3}ledger_entry\0\u{3}save_ledger_note\0\u{3}ledger_note\0\u{3}rename_project\0\u{3}merge_projects\0\u{1}project\0\u{3}ledger_update\0\u{3}confirm_handoff\0\u{1}handoff\0")
 
   fileprivate class _StorageClass {
     var _v: UInt32 = 0
@@ -2736,6 +2862,188 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
             _storage._body = .releaseSession(v)
           }
         }()
+        case 850: try {
+          var v: Bonfire_V1_LedgerPage?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .ledgerPage(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .ledgerPage(v)
+          }
+        }()
+        case 851: try {
+          var v: Bonfire_V1_LedgerPageReply?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .ledgerPageReply(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .ledgerPageReply(v)
+          }
+        }()
+        case 852: try {
+          var v: Bonfire_V1_LedgerNotes?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .ledgerNotes(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .ledgerNotes(v)
+          }
+        }()
+        case 853: try {
+          var v: Bonfire_V1_LedgerNotesReply?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .ledgerNotesReply(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .ledgerNotesReply(v)
+          }
+        }()
+        case 854: try {
+          var v: Bonfire_V1_AddLedgerEntry?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .addLedgerEntry(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .addLedgerEntry(v)
+          }
+        }()
+        case 855: try {
+          var v: Bonfire_V1_LedgerEntry?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .ledgerEntry(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .ledgerEntry(v)
+          }
+        }()
+        case 856: try {
+          var v: Bonfire_V1_SaveLedgerNote?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .saveLedgerNote(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .saveLedgerNote(v)
+          }
+        }()
+        case 857: try {
+          var v: Bonfire_V1_LedgerNote?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .ledgerNote(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .ledgerNote(v)
+          }
+        }()
+        case 858: try {
+          var v: Bonfire_V1_RenameProject?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .renameProject(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .renameProject(v)
+          }
+        }()
+        case 859: try {
+          var v: Bonfire_V1_MergeProjects?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .mergeProjects(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .mergeProjects(v)
+          }
+        }()
+        case 860: try {
+          var v: Bonfire_V1_Project?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .project(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .project(v)
+          }
+        }()
+        case 861: try {
+          var v: Bonfire_V1_LedgerUpdate?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .ledgerUpdate(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .ledgerUpdate(v)
+          }
+        }()
+        case 862: try {
+          var v: Bonfire_V1_ConfirmHandoff?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .confirmHandoff(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .confirmHandoff(v)
+          }
+        }()
+        case 863: try {
+          var v: Bonfire_V1_Handoff?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .handoff(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .handoff(v)
+          }
+        }()
         default: break
         }
       }
@@ -3232,6 +3540,62 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       case .releaseSession?: try {
         guard case .releaseSession(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 806)
+      }()
+      case .ledgerPage?: try {
+        guard case .ledgerPage(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 850)
+      }()
+      case .ledgerPageReply?: try {
+        guard case .ledgerPageReply(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 851)
+      }()
+      case .ledgerNotes?: try {
+        guard case .ledgerNotes(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 852)
+      }()
+      case .ledgerNotesReply?: try {
+        guard case .ledgerNotesReply(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 853)
+      }()
+      case .addLedgerEntry?: try {
+        guard case .addLedgerEntry(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 854)
+      }()
+      case .ledgerEntry?: try {
+        guard case .ledgerEntry(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 855)
+      }()
+      case .saveLedgerNote?: try {
+        guard case .saveLedgerNote(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 856)
+      }()
+      case .ledgerNote?: try {
+        guard case .ledgerNote(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 857)
+      }()
+      case .renameProject?: try {
+        guard case .renameProject(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 858)
+      }()
+      case .mergeProjects?: try {
+        guard case .mergeProjects(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 859)
+      }()
+      case .project?: try {
+        guard case .project(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 860)
+      }()
+      case .ledgerUpdate?: try {
+        guard case .ledgerUpdate(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 861)
+      }()
+      case .confirmHandoff?: try {
+        guard case .confirmHandoff(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 862)
+      }()
+      case .handoff?: try {
+        guard case .handoff(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 863)
       }()
       case nil: break
       }

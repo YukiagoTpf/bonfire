@@ -115,6 +115,8 @@ export interface SessionView {
   brief?: Brief;
   /** Set while it waits on the user for something. */
   escalation?: EscalationView;
+  /** Cards waiting on the user for it, as the Firelink counts them: also ones not here yet, or that its Leader handles. */
+  pendingCards?: number;
   taskId?: string;
   /** Leader of a worker, keeper of a leader. */
   parentId?: string;

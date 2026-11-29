@@ -143,6 +143,12 @@ describe("sessions", () => {
     expect(v.escalation).toEqual({ text: "Delete the old API?", card: { sessionId: "m1/native/claude:w", interactionId: "ix1" }, at: 5_000 });
   });
 
+  // A card the Firelink counts but that is not here yet (or a Leader handles) still means 「not a question in words」.
+  it("keeps how many cards wait on a session, as the Firelink counts them", () => {
+    expect(sessionView(summary("claude:a", { pendingInteractions: 2 }), fleetOf({})).pendingCards).toBe(2);
+    expect(sessionView(summary("claude:b"), fleetOf({})).pendingCards).toBeUndefined();
+  });
+
   it("takes the agent's own capabilities, and works out a herdr session's from its actions", () => {
     const env = create(EnvSchema, {
       machineId: "m1",

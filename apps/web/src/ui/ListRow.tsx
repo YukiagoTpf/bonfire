@@ -45,6 +45,7 @@ export function ListRow({
   onOpen,
   label,
   trailing,
+  expanded,
 }: {
   avatar?: ReactNode;
   title: ReactNode;
@@ -67,6 +68,8 @@ export function ListRow({
   /** The row's name for screen readers; defaults to the title. */
   label: string;
   trailing?: ReactNode;
+  /** The row opens something right under it (a question answered in place): whether that is open now. */
+  expanded?: boolean;
 }) {
   const lg = size === "lg";
   return (
@@ -75,6 +78,7 @@ export function ListRow({
         type="button"
         aria-label={label}
         aria-current={selected ? "true" : undefined}
+        aria-expanded={expanded}
         onClick={onOpen}
         className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       />

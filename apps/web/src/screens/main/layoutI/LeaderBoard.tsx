@@ -152,6 +152,7 @@ function BoardRow({
       <Reveal open={open}>
         {open && ask ? (
           <AskPanel
+            key={ask.question}
             ask={ask}
             onOpen={() => (ask.worker ? onOpenWorker(session.id, ask.worker.id) : onOpen(session.id))}
             onClose={asks.collapse}

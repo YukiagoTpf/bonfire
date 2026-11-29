@@ -15,7 +15,7 @@ import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
 import { NavSidebar, type Route } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
-import { asking, useAsks } from "./useAsks";
+import { useAsks } from "./useAsks";
 import { useScrollEdge } from "./useScrollEdge";
 
 /**
@@ -82,7 +82,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onSidebar={() => pager.current?.go(-1)}
           onNewChat={() => setNewChat(true)}
           onDispatch={() => setDispatching(true)}
-          homeDot={asking(hub).length > 0}
+          homeDot={asks.anyAsks}
           edge={edge}
         />
       }

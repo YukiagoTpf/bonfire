@@ -25,11 +25,16 @@ import { AskPanel } from "./AskPanel";
 import { nameOf, smithName } from "./names";
 import { ANSWERED_MS, askLine, askSpoken, type Ask } from "./useAsks";
 
+/** A row answered in words while the Firelink still shows it waiting (5.11). */
+const ANSWERED_WORD = "已回答";
+
 /** What the rows of one list share: who has something to answer, which one is open. */
 export interface AskControls {
   askOf: (s: Session) => Ask | undefined;
-  /** A row still saying how its answer went (5.11): it keeps its place for those 2 s. */
+  /** A row the user is on: an answer on its way or still said (5.11), or words in its line. It keeps its place. */
   held: (id: string) => boolean;
+  /** Answered in words, while the Firelink still shows the question: no red dot, 「已回答」. */
+  answered: (id: string) => boolean;
   expanded: string | null;
   toggle: (id: string) => void;
   collapse: () => void;
@@ -78,7 +83,7 @@ export function SmithRow({
   const data = keeperRow(hub, keeper);
   const ask = asks.askOf(keeper);
   const name = NAMES.keeper(keeper.project);
-  const state = keeperState(hub, keeper);
+  const state = asks.answered(keeper.id) ? { tone: "idle" as const, text: ANSWERED_WORD } : keeperState(hub, keeper);
   const open = asks.expanded === keeper.id && ask;
   const [sent, setSent] = useState<string | null>(null);
   useEffect(() => {
@@ -121,10 +126,11 @@ export function SmithRow({
           />
         }
         selected={selected}
+        expanded={ask ? Boolean(open) : undefined}
         label={`${smithName(hub, keeper)}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}`}
         onOpen={() => (ask ? asks.toggle(keeper.id) : onOpen(keeper.id))}
       />
-      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} /> : null}</Reveal>
+      <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} /> : null}</Reveal>
       <Reveal open={dispatching}>
         {dispatching ? (
           <DispatchLine
@@ -226,7 +232,8 @@ export function LeaderRow({
   const open = asks.expanded === leader.id && ask;
   // A Worker's question on its Leader's row says whose it is, as layout I's Leader table does.
   const line = ask ? `${ask.worker ? `${nameOf(ask.worker)}（Worker）：` : ""}${askLine(ask.data)}` : "";
-  const word = leader.ended ? "熄火" : ATTENTION_WORD[leader.attention];
+  const answered = asks.answered(leader.id);
+  const word = leader.ended ? "熄火" : answered ? ANSWERED_WORD : ATTENTION_WORD[leader.attention];
   const spoken = leaderStatusSpoken(status, new Set(parts));
   return (
     <div data-row={leader.id}>
@@ -258,7 +265,7 @@ export function LeaderRow({
           ) : (
             <span className="flex min-w-0 items-center gap-1 text-xs tabular-nums">
               <span className="shrink-0">
-                <StateLabel tone={leader.ended ? "offline" : ATTENTION_TONE[leader.attention]}>{word}</StateLabel>
+                <StateLabel tone={leader.ended ? "offline" : answered ? "idle" : ATTENTION_TONE[leader.attention]}>{word}</StateLabel>
               </span>
               <span aria-hidden className="shrink-0 text-secondary">
                 ·
@@ -270,7 +277,7 @@ export function LeaderRow({
           )}
         </span>
       </div>
-      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(ask.worker?.id ?? leader.id)} onClose={asks.collapse} /> : null}</Reveal>
+      <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(ask.worker?.id ?? leader.id)} onClose={asks.collapse} /> : null}</Reveal>
     </div>
   );
 }
@@ -280,7 +287,8 @@ export function SoloRow({ session, asks, onOpen, selected = false }: { session: 
   const ask = asks.askOf(session);
   const name = nameOf(session);
   const open = asks.expanded === session.id && ask;
-  const word = ATTENTION_WORD[session.attention];
+  const answered = asks.answered(session.id);
+  const word = answered ? ANSWERED_WORD : ATTENTION_WORD[session.attention];
   const where = [session.project, agentName(session.agent), session.machine].filter(Boolean).join(" · ");
   return (
     <div data-row={session.id}>
@@ -288,12 +296,13 @@ export function SoloRow({ session, asks, onOpen, selected = false }: { session: 
         avatar={<SessionAvatar project={session.project} agent={session.agent} emoji={session.emoji} />}
         title={name}
         subtitle={ask ? askLine(ask.data) : `${word} · ${where}`}
-        tone={ask ? "waiting" : ATTENTION_TONE[session.attention]}
+        tone={ask ? "waiting" : answered ? "idle" : ATTENTION_TONE[session.attention]}
         selected={selected}
+        expanded={ask ? Boolean(open) : undefined}
         label={`${name}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : word}`}
         onOpen={() => (ask ? asks.toggle(session.id) : onOpen(session.id))}
       />
-      <Reveal open={Boolean(open)}>{open ? <AskPanel ask={ask} inset onOpen={() => onOpen(session.id)} onClose={asks.collapse} /> : null}</Reveal>
+      <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(session.id)} onClose={asks.collapse} /> : null}</Reveal>
     </div>
   );
 }

@@ -336,6 +336,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now()): 
     emoji: s.emoji || undefined,
     brief: briefOf(s),
     escalation: escalationOf(s, fleet),
+    pendingCards: s.pendingInteractions || undefined,
     parentId: parent,
     activity,
     cwd: s.cwd || undefined,

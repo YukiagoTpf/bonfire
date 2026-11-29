@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
@@ -11,11 +11,12 @@ import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { ConnectionLine, type OpenSession } from "../parts";
-import { fleetBranches, soloSplit } from "./fleet";
+import { fleetBranches, soloSplit, steadySplit } from "./fleet";
 import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
 import { Rise, useArrived } from "./Rise";
 import { HOME_PAGE } from "./TopBar";
 import { asksUser } from "./useAsks";
+import { useInside } from "./useInside";
 
 /** A project's Leaders shown before 「还有 N 个」. */
 const FOLD_AFTER = 3;
@@ -53,13 +54,22 @@ export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
  * row of its own, with its red dot, answered right there like the
  * Smiths' and the Leaders'; every other one, new or unread ones too, is
  * counted in the one row 「独行 · N 个会话 ›」. Nothing when there is none.
+ * A row the user is on stays (held), and while the pointer or the focus
+ * is in the group the rows keep the order they had (7.10).
  */
 export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskControls; onOpen: OpenSession; onSolo: () => void; selectedId?: string }) {
   const hub = useHub();
-  const { asking, folded } = soloSplit(hub, asks.held);
+  const live = soloSplit(hub, (s) => asks.askOf(s) !== undefined || asks.held(s.id));
+  // While the pointer or the focus is in the group its rows stay put (7.10): the order they had then.
+  const group = useRef<HTMLElement>(null);
+  const inside = useInside(group);
+  const [keep, setKeep] = useState<string[] | null>(null);
+  if (inside && !keep) setKeep(live.asking.map((s) => s.id));
+  if (!inside && keep) setKeep(null);
+  const { asking, folded } = steadySplit(live, inside ? keep : null);
   if (asking.length === 0 && folded.length === 0) return null;
   return (
-    <section aria-label="独行">
+    <section ref={group} aria-label="独行">
       <Card padding="none" elevated>
         <ul className="divide-y divide-border">
           {asking.map((s) => (

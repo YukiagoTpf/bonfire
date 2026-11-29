@@ -53,7 +53,7 @@ function Desktop() {
     id: space.id,
     name: space.label,
     icon: space.id === state.homeHub ? "laptop" : "globe",
-    color: SPACE_COLORS[projectColorIndex(space.id) % SPACE_COLORS.length].id,
+    color: SPACE_COLORS[projectColorIndex(space.id) % SPACE_COLORS.length]?.id ?? "slate",
     hasWaiting: state.attention.includes(space.id),
   }));
   const active = visible.find((space) => space.id === state.current?.id);

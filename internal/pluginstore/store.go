@@ -21,7 +21,10 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/secret"
 )
 
-type Store struct{ Home string }
+type Store struct {
+	Home      string
+	hubConfig string
+}
 
 func New(home string) (*Store, error) {
 	dir, err := filepath.Abs(home)
@@ -29,6 +32,22 @@ func New(home string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{Home: dir}, nil
+}
+
+func NewHub(home, config string) (*Store, error) {
+	s, err := New(home)
+	if err != nil {
+		return nil, err
+	}
+	s.hubConfig, err = filepath.Abs(config)
+	return s, err
+}
+
+func (s *Store) host() string {
+	if s.hubConfig != "" {
+		return "hub"
+	}
+	return "machine"
 }
 
 type Record struct {
@@ -97,7 +116,7 @@ func (s *Store) Get(id string) (*Installed, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.ID != id || m.Host != "machine" || hashManifest(raw) != record.ManifestHash ||
+	if m.ID != id || m.Host != s.host() || hashManifest(raw) != record.ManifestHash ||
 		!slices.Equal(m.Permissions, record.Permissions) {
 		return nil, errors.New("installed manifest does not match the approved record")
 	}
@@ -146,6 +165,9 @@ func (s *Store) Available(ctx context.Context, sources []Source, from string) ([
 	var problems []error
 	for _, source := range sources {
 		if err := s.scan(ctx, source, func(c Candidate) error {
+			if c.Manifest.Host != s.host() {
+				return nil
+			}
 			c.dir = ""
 			out = append(out, c)
 			return nil
@@ -265,12 +287,14 @@ func (s *Store) change(ctx context.Context, id, from string, upgrade bool, revie
 }
 
 func (s *Store) checkInstallData(id, sourceHash string) error {
-	legacy, err := s.legacyPlugin(id)
-	if err != nil {
-		return err
-	}
-	if legacy {
-		return errors.New("plugin id is already used by a legacy environment")
+	if s.hubConfig == "" {
+		legacy, err := s.legacyPlugin(id)
+		if err != nil {
+			return err
+		}
+		if legacy {
+			return errors.New("plugin id is already used by a legacy environment")
+		}
 	}
 	dir := s.plugin(id)
 	b, err := readRegular(filepath.Join(dir, removedFile), maxManifest)
@@ -328,8 +352,8 @@ func (s *Store) activate(ctx context.Context, c Candidate, source Source, old *I
 	if err != nil {
 		return nil, err
 	}
-	if id != m.ID || m.Host != "machine" {
-		return nil, errors.New("only the selected machine plugin can be installed")
+	if id != m.ID || m.Host != s.host() {
+		return nil, errors.New("only the selected plugin for this host can be installed")
 	}
 	required := old == nil || requiresReview(old.Manifest, m)
 	if review == nil && required {
@@ -373,6 +397,14 @@ func requiresReview(old, updated *Manifest) bool {
 		for _, server := range m.AgentTools.MCP {
 			for _, role := range server.Roles {
 				out["role:"+server.Name+":"+role] = true
+			}
+		}
+		for _, tool := range m.Tools {
+			for _, role := range tool.Roles {
+				out["tool:"+tool.Name+":"+role] = true
+				if !tool.Write {
+					out["tool-without-confirmation:"+tool.Name+":"+role] = true
+				}
 			}
 		}
 		return out
@@ -528,7 +560,7 @@ func (s *Store) SetConfig(id, name, value string) error {
 		return err
 	}
 	values[name] = value
-	return s.changed(writeJSON(filepath.Join(p.Data, "config.json"), values))
+	return s.settingChanged(p, writeJSON(filepath.Join(p.Data, "config.json"), values))
 }
 
 const MaxSecret = 64 << 10
@@ -558,7 +590,23 @@ func (s *Store) SetSecret(id, name string, in io.Reader) error {
 	if err != nil {
 		return err
 	}
-	return s.changed(secret.WriteFile(p.secretPath(name), encoded))
+	return s.settingChanged(p, secret.WriteFile(p.secretPath(name), encoded))
+}
+
+func (s *Store) settingChanged(p *Installed, err error) error {
+	if err == nil && s.hubConfig != "" {
+		_ = atomicWrite(filepath.Join(p.Data, ".revision"), []byte(rand.Text()))
+	}
+	return s.changed(err)
+}
+
+func (p *Installed) RuntimeRevision() string {
+	change, _ := readRegular(filepath.Join(p.Data, ".revision"), 128)
+	stamp := p.Revision + "/" + string(change)
+	if st, err := os.Stat(filepath.Join(p.Data, "config.json")); err == nil {
+		stamp += fmt.Sprintf("/%d/%d", st.ModTime().UnixNano(), st.Size())
+	}
+	return stamp
 }
 
 func (s *Store) changed(err error) error {
@@ -577,7 +625,7 @@ func (s *Store) recordChange() {
 func (s *Store) Revision() string {
 	b, _ := readRegular(filepath.Join(s.Home, ".plugins-revision"), 128)
 	// Also notice manual edits to the source configuration.
-	if st, err := os.Stat(filepath.Join(s.Home, "config.toml")); err == nil {
+	if st, err := os.Stat(s.configPath()); err == nil {
 		return fmt.Sprintf("%s/%d/%d", b, st.ModTime().UnixNano(), st.Size())
 	}
 	return string(b)

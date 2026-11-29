@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	"github.com/YukiagoTpf/bonfire/internal/pluginmanage"
 	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	agentrt "github.com/YukiagoTpf/bonfire/internal/runtime"
 	rtacp "github.com/YukiagoTpf/bonfire/internal/runtime/acp"
@@ -74,7 +76,7 @@ func BuildRuntimeEnv(home string, cfg *Config, files *Files, adapters []agentrt.
 		},
 		TeamGuide: teamGuide,
 		PrepareMCP: func(ctx context.Context, role pb.SessionRole, dir string) *agentrt.MCPConfig {
-			return plugins.PrepareMCP(ctx, pluginRole(role), dir, log)
+			return plugins.PrepareMCP(ctx, protocol.PluginRole(role), dir, log)
 		},
 		Log: log,
 	})
@@ -148,8 +150,8 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	st.local.update = upd.CheckNow
 	link := newHubLink(creds, st, log)
 	link.ledger = st.ledger
-	if manager, err := newMachinePlugins(home); err == nil {
-		link.plugins = manager
+	if store, err := pluginstore.New(home); err == nil {
+		link.plugins = pluginmanage.New(store, nil)
 	} else {
 		log.Warn("machine plugin management is unavailable")
 	}

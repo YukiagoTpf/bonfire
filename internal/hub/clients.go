@@ -49,11 +49,13 @@ type clientConn struct {
 	// under the hub's lock.
 	hubUpdates bool
 	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
-	runtime   atomic.Bool
-	ledger    atomic.Bool
-	plugins   atomic.Bool
-	pluginSub bool // guarded by hub.mu
-	secure    bool
+	runtime           atomic.Bool
+	ledger            atomic.Bool
+	plugins           atomic.Bool
+	hubPlugins        atomic.Bool
+	pluginSub         bool // guarded by hub.mu
+	pluginApprovalSub bool // guarded by hub.mu
+	secure            bool
 }
 
 // inFront reports whether the app is in the foreground.
@@ -190,6 +192,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return c.pluginRequest(ctx, b.PluginRequest)
 	case *pb.Envelope_PluginAudit:
 		return c.pluginAudit(b.PluginAudit)
+	case *pb.Envelope_HubPluginApprovals:
+		return c.hubPluginApprovals()
+	case *pb.Envelope_HubPluginDecide:
+		return nil, c.decideHubPlugin(b.HubPluginDecide)
 	case *pb.Envelope_LedgerPage, *pb.Envelope_LedgerNotes, *pb.Envelope_AddLedgerEntry, *pb.Envelope_SaveLedgerNote,
 		*pb.Envelope_RenameProject, *pb.Envelope_MergeProjects, *pb.Envelope_ConfirmHandoff:
 		return c.ledgerRequest(req)
@@ -434,6 +440,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
 	c.ledger.Store(protocol.HasCap(hello.Capabilities, protocol.CapLedger))
 	c.plugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapPlugins))
+	c.hubPlugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapHubPlugins))
 	if canAnswer(c.dev.Role) {
 		h.answerers++
 	}
@@ -448,6 +455,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.plugins.Load() {
 		caps = append(caps, protocol.CapPlugins)
+		if h.hubPlugins.host != nil && c.hubPlugins.Load() {
+			caps = append(caps, protocol.CapHubPlugins)
+		}
 	}
 	if h.address() != nil {
 		caps = append(caps, protocol.CapInvites)
@@ -511,6 +521,8 @@ func (c *clientConn) subscribe(s *pb.Subscribe) error {
 		return c.hub.subscribeFleet(c, s.Since)
 	case topic == "plugins":
 		return c.subscribePlugins()
+	case topic == "plugin_approvals":
+		return c.subscribeHubPluginApprovals()
 	case strings.HasPrefix(topic, ledgerTopic):
 		if !c.supportsLedger() {
 			return ledgerUnsupported()
@@ -546,6 +558,10 @@ func (c *clientConn) unsubscribe(topic string) {
 	}
 	if topic == "plugins" {
 		c.pluginSub = false
+		return
+	}
+	if topic == "plugin_approvals" {
+		c.pluginApprovalSub = false
 		return
 	}
 	if project, ok := strings.CutPrefix(topic, ledgerTopic); ok {

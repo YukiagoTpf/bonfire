@@ -111,6 +111,12 @@ func (d *daemonConn) callCtx(ctx context.Context, req *pb.Envelope) (*pb.Envelop
 }
 
 func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if call := req.GetHubPluginAgentCall(); call != nil {
+		if !d.hello.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnauthenticated, "say hello first")
+		}
+		return d.hub.invokeHubPlugin(ctx, d, call)
+	}
 	if req.GetProjectContextRequest() != nil || req.GetReportGitCommits() != nil {
 		return d.ledgerSync(req)
 	}
@@ -263,6 +269,9 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync}}
 	if d.supportsPlugins() {
 		w.Capabilities = append(w.Capabilities, protocol.CapPlugins)
+	}
+	if h.hubPlugins.host != nil && protocol.HasCap(d.caps, protocol.CapHubPlugins) {
+		w.Capabilities = append(w.Capabilities, protocol.CapHubPlugins)
 	}
 	for skey, st := range cursors {
 		ref := splitKey(skey)
@@ -642,6 +651,9 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		for _, t := range turns {
 			if t.State != pb.TurnState_TURN_STATE_RUNNING {
 				sum.LastTurnDurationMs = t.GetStats().GetDurationMs()
+				if !r.Rewritten && !t.Abandoned {
+					h.queuePluginTurnLocked(ref, t)
+				}
 			}
 		}
 	}

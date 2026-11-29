@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private val kindle = mutableStateOf<KindleLink?>(null)
     /** A session to open ("hubId|machine/env/session"), from a notification. */
     private val warp = mutableStateOf<String?>(null)
+    private val project = mutableStateOf<String?>(null)
     /** The 现在 tab, from the widget or the tile. */
     private val home = mutableStateOf<HomeLink?>(null)
     private val posture = mutableStateOf(Posture())
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
                     app.hubs, app.updater, kindle.value, posture.value, warp.value,
                     onKindleHandled = { kindle.value = null }, onWarpHandled = { warp.value = null },
                     home = home.value, onHomeHandled = { home.value = null },
+                    project = project.value, onProjectHandled = { project.value = null },
                 )
             }
         }
@@ -105,6 +107,9 @@ class MainActivity : ComponentActivity() {
         val seg = data.pathSegments
         if (data.scheme == "bonfire" && data.host == "warp" && seg.size == 4) {
             warp.value = seg[0] + "|" + seg.drop(1).joinToString("/")
+        }
+        if (data.scheme == "bonfire" && data.host == "project" && seg.size == 1) {
+            project.value = seg[0]
         }
         // bonfire://home, bonfire://home/needs_you
         if (data.scheme == "bonfire" && data.host == "home") {

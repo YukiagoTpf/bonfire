@@ -2,17 +2,46 @@ package pluginstore
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 )
 
+func (s *Store) configPath() string {
+	if s.hubConfig != "" {
+		return s.hubConfig
+	}
+	return filepath.Join(s.Home, "config.toml")
+}
+
 func (s *Store) Sources() ([]Source, error) {
-	b, err := readRegular(filepath.Join(s.Home, "config.toml"), maxManifest)
+	base, err := readSources(s.configPath())
+	if err != nil || s.hubConfig == "" {
+		return base, err
+	}
+	edits, err := s.readSourceEdits()
+	if err != nil {
+		return nil, err
+	}
+	hidden := make(map[string]bool)
+	for _, name := range edits.Removed {
+		hidden[name] = true
+	}
+	for _, s := range edits.Added {
+		hidden[s.Name] = true
+	}
+	base = slices.DeleteFunc(base, func(s Source) bool { return hidden[s.Name] })
+	return append(base, edits.Added...), nil
+}
+
+func readSources(path string) ([]Source, error) {
+	b, err := readRegular(path, maxManifest)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -24,7 +53,7 @@ func (s *Store) Sources() ([]Source, error) {
 	}
 	metadata, err := toml.Decode(string(b), &cfg)
 	if err != nil {
-		return nil, errors.New("could not parse the machine configuration")
+		return nil, errors.New("could not parse the plugin sources")
 	}
 	for _, key := range metadata.Undecoded() {
 		if len(key) > 0 && key[0] == "plugin_sources" {
@@ -64,6 +93,14 @@ func (s *Store) AddSource(src Source) error {
 		if known.Name == src.Name {
 			return fmt.Errorf("source %s is already registered", src.Name)
 		}
+	}
+	if s.hubConfig != "" {
+		edits, err := s.readSourceEdits()
+		if err != nil {
+			return err
+		}
+		edits.Added = append(edits.Added, src)
+		return s.changed(writeJSON(s.sourceEditsPath(), edits))
 	}
 	path := filepath.Join(s.Home, "config.toml")
 	data, err := readRegular(path, maxManifest)
@@ -105,6 +142,17 @@ func (s *Store) RemoveSource(name string) error {
 		if src.Name != name {
 			continue
 		}
+		if s.hubConfig != "" {
+			edits, err := s.readSourceEdits()
+			if err != nil {
+				return err
+			}
+			edits.Added = slices.DeleteFunc(edits.Added, func(s Source) bool { return s.Name == name })
+			if !slices.Contains(edits.Removed, name) {
+				edits.Removed = append(edits.Removed, name)
+			}
+			return s.changed(writeJSON(s.sourceEditsPath(), edits))
+		}
 		b, err := readRegular(path, maxManifest)
 		if err != nil {
 			return err
@@ -112,6 +160,37 @@ func (s *Store) RemoveSource(name string) error {
 		return s.changed(writeSources(path, b, append(sources[:i:i], sources[i+1:]...)))
 	}
 	return fmt.Errorf("unknown source %q", name)
+}
+
+// The service account can manage sources without replacing the root-owned
+// firelink config. Explicit removals hide sources from the base config.
+type sourceEdits struct {
+	Added   []Source
+	Removed []string
+}
+
+func (s *Store) sourceEditsPath() string { return filepath.Join(s.Home, "plugin-sources.json") }
+
+func (s *Store) readSourceEdits() (sourceEdits, error) {
+	var edits sourceEdits
+	b, err := readRegular(s.sourceEditsPath(), maxManifest)
+	if errors.Is(err, fs.ErrNotExist) {
+		return edits, nil
+	}
+	if err != nil {
+		return edits, err
+	}
+	if err := json.Unmarshal(b, &edits); err != nil {
+		return edits, errors.New("could not parse hub plugin source edits")
+	}
+	for i, s := range edits.Added {
+		valid, err := s.Validated()
+		if err != nil {
+			return edits, err
+		}
+		edits.Added[i] = valid
+	}
+	return edits, nil
 }
 
 func writeSources(path string, old []byte, sources []Source) error {

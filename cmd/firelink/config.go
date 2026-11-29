@@ -14,6 +14,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/hub"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
+	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 )
 
 // defaultConfigPath is where a packaged hub keeps its configuration
@@ -41,8 +42,10 @@ type Config struct {
 	Update UpdateConfig `toml:"update"`
 	// Remote hubs whose machines this hub shows its clients: hub chaining
 	// (docs/architecture.md §11.2).
-	Links []LinkConfig `toml:"links"`
-	Web   WebConfig    `toml:"web"`
+	Links         []LinkConfig         `toml:"links"`
+	Web           WebConfig            `toml:"web"`
+	PluginSources []pluginstore.Source `toml:"plugin_sources"`
+	path          string
 }
 
 // WebConfig is the web client the hub serves to browsers
@@ -191,7 +194,7 @@ type TLSConfig struct {
 }
 
 func loadConfig(path string) (*Config, error) {
-	cfg := &Config{Listen: ":8443", DataDir: "/var/lib/firelink", Update: UpdateConfig{Check: true}}
+	cfg := &Config{Listen: ":8443", DataDir: "/var/lib/firelink", Update: UpdateConfig{Check: true}, path: path}
 	md, err := toml.DecodeFile(path, cfg)
 	if err != nil {
 		return nil, err

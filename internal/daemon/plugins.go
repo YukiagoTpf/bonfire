@@ -39,23 +39,6 @@ type Plugin struct {
 	installed bool
 }
 
-func pluginRole(role pb.SessionRole) string {
-	switch role {
-	case pb.SessionRole_SESSION_ROLE_FIRE_KEEPER:
-		return "fire_keeper"
-	case pb.SessionRole_SESSION_ROLE_KEEPER:
-		return "keeper"
-	case pb.SessionRole_SESSION_ROLE_LEADER:
-		return "leader"
-	case pb.SessionRole_SESSION_ROLE_WORKER:
-		return "worker"
-	case pb.SessionRole_SESSION_ROLE_UNSPECIFIED:
-		return "solo"
-	default:
-		return ""
-	}
-}
-
 var pluginName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 // PluginEnvID is the environment id of a plugin.

@@ -40,6 +40,7 @@ const (
 //	850–899 projects, tasks, ledger and Fire Keeper
 //	900–949 reserved for mailbox and agent teams v2
 //	950–969 machine plugin management
+//	970–989 hub plugin runtime and tool approvals
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Protocol major version; bumped only for incompatible changes.
@@ -190,6 +191,18 @@ type Envelope struct {
 	//	*Envelope_PluginReply
 	//	*Envelope_PluginAudit
 	//	*Envelope_PluginAuditPage
+	//	*Envelope_HubPluginHello
+	//	*Envelope_HubPluginWelcome
+	//	*Envelope_HubPluginPing
+	//	*Envelope_HubPluginEvent
+	//	*Envelope_HubPluginNotify
+	//	*Envelope_HubPluginAgentCall
+	//	*Envelope_HubPluginInvoke
+	//	*Envelope_HubPluginToolResult
+	//	*Envelope_HubPluginApprovals
+	//	*Envelope_HubPluginApprovalPage
+	//	*Envelope_HubPluginToolApproval
+	//	*Envelope_HubPluginDecide
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1529,6 +1542,114 @@ func (x *Envelope) GetPluginAuditPage() *PluginAuditPage {
 	return nil
 }
 
+func (x *Envelope) GetHubPluginHello() *HubPluginHello {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginHello); ok {
+			return x.HubPluginHello
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginWelcome() *HubPluginWelcome {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginWelcome); ok {
+			return x.HubPluginWelcome
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginPing() *HubPluginPing {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginPing); ok {
+			return x.HubPluginPing
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginEvent() *HubPluginEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginEvent); ok {
+			return x.HubPluginEvent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginNotify() *HubPluginNotify {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginNotify); ok {
+			return x.HubPluginNotify
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginAgentCall() *HubPluginAgentCall {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginAgentCall); ok {
+			return x.HubPluginAgentCall
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginInvoke() *HubPluginInvoke {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginInvoke); ok {
+			return x.HubPluginInvoke
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginToolResult() *HubPluginToolResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginToolResult); ok {
+			return x.HubPluginToolResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginApprovals() *HubPluginApprovals {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginApprovals); ok {
+			return x.HubPluginApprovals
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginApprovalPage() *HubPluginApprovalPage {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginApprovalPage); ok {
+			return x.HubPluginApprovalPage
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginToolApproval() *HubPluginToolApproval {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginToolApproval); ok {
+			return x.HubPluginToolApproval
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHubPluginDecide() *HubPluginDecide {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_HubPluginDecide); ok {
+			return x.HubPluginDecide
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2100,6 +2221,54 @@ type Envelope_PluginAuditPage struct {
 	PluginAuditPage *PluginAuditPage `protobuf:"bytes,955,opt,name=plugin_audit_page,json=pluginAuditPage,proto3,oneof"`
 }
 
+type Envelope_HubPluginHello struct {
+	HubPluginHello *HubPluginHello `protobuf:"bytes,970,opt,name=hub_plugin_hello,json=hubPluginHello,proto3,oneof"`
+}
+
+type Envelope_HubPluginWelcome struct {
+	HubPluginWelcome *HubPluginWelcome `protobuf:"bytes,971,opt,name=hub_plugin_welcome,json=hubPluginWelcome,proto3,oneof"`
+}
+
+type Envelope_HubPluginPing struct {
+	HubPluginPing *HubPluginPing `protobuf:"bytes,972,opt,name=hub_plugin_ping,json=hubPluginPing,proto3,oneof"`
+}
+
+type Envelope_HubPluginEvent struct {
+	HubPluginEvent *HubPluginEvent `protobuf:"bytes,973,opt,name=hub_plugin_event,json=hubPluginEvent,proto3,oneof"`
+}
+
+type Envelope_HubPluginNotify struct {
+	HubPluginNotify *HubPluginNotify `protobuf:"bytes,974,opt,name=hub_plugin_notify,json=hubPluginNotify,proto3,oneof"`
+}
+
+type Envelope_HubPluginAgentCall struct {
+	HubPluginAgentCall *HubPluginAgentCall `protobuf:"bytes,975,opt,name=hub_plugin_agent_call,json=hubPluginAgentCall,proto3,oneof"`
+}
+
+type Envelope_HubPluginInvoke struct {
+	HubPluginInvoke *HubPluginInvoke `protobuf:"bytes,976,opt,name=hub_plugin_invoke,json=hubPluginInvoke,proto3,oneof"`
+}
+
+type Envelope_HubPluginToolResult struct {
+	HubPluginToolResult *HubPluginToolResult `protobuf:"bytes,977,opt,name=hub_plugin_tool_result,json=hubPluginToolResult,proto3,oneof"`
+}
+
+type Envelope_HubPluginApprovals struct {
+	HubPluginApprovals *HubPluginApprovals `protobuf:"bytes,978,opt,name=hub_plugin_approvals,json=hubPluginApprovals,proto3,oneof"`
+}
+
+type Envelope_HubPluginApprovalPage struct {
+	HubPluginApprovalPage *HubPluginApprovalPage `protobuf:"bytes,979,opt,name=hub_plugin_approval_page,json=hubPluginApprovalPage,proto3,oneof"`
+}
+
+type Envelope_HubPluginToolApproval struct {
+	HubPluginToolApproval *HubPluginToolApproval `protobuf:"bytes,980,opt,name=hub_plugin_tool_approval,json=hubPluginToolApproval,proto3,oneof"`
+}
+
+type Envelope_HubPluginDecide struct {
+	HubPluginDecide *HubPluginDecide `protobuf:"bytes,981,opt,name=hub_plugin_decide,json=hubPluginDecide,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2382,12 +2551,36 @@ func (*Envelope_PluginAudit) isEnvelope_Body() {}
 
 func (*Envelope_PluginAuditPage) isEnvelope_Body() {}
 
+func (*Envelope_HubPluginHello) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginWelcome) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginPing) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginEvent) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginNotify) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginAgentCall) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginInvoke) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginToolResult) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginApprovals) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginApprovalPage) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginToolApproval) isEnvelope_Body() {}
+
+func (*Envelope_HubPluginDecide) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x18bonfire/v1/plugins.proto\"\xbcI\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x18bonfire/v1/plugins.proto\x1a\x1cbonfire/v1/hub_plugins.proto\"\x89Q\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -2561,7 +2754,19 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\x16plugin_machine_request\x18\xb8\a \x01(\v2 .bonfire.v1.PluginMachineRequestH\x00R\x14pluginMachineRequest\x12=\n" +
 	"\fplugin_reply\x18\xb9\a \x01(\v2\x17.bonfire.v1.PluginReplyH\x00R\vpluginReply\x12=\n" +
 	"\fplugin_audit\x18\xba\a \x01(\v2\x17.bonfire.v1.PluginAuditH\x00R\vpluginAudit\x12J\n" +
-	"\x11plugin_audit_page\x18\xbb\a \x01(\v2\x1b.bonfire.v1.PluginAuditPageH\x00R\x0fpluginAuditPageB\x06\n" +
+	"\x11plugin_audit_page\x18\xbb\a \x01(\v2\x1b.bonfire.v1.PluginAuditPageH\x00R\x0fpluginAuditPage\x12G\n" +
+	"\x10hub_plugin_hello\x18\xca\a \x01(\v2\x1a.bonfire.v1.HubPluginHelloH\x00R\x0ehubPluginHello\x12M\n" +
+	"\x12hub_plugin_welcome\x18\xcb\a \x01(\v2\x1c.bonfire.v1.HubPluginWelcomeH\x00R\x10hubPluginWelcome\x12D\n" +
+	"\x0fhub_plugin_ping\x18\xcc\a \x01(\v2\x19.bonfire.v1.HubPluginPingH\x00R\rhubPluginPing\x12G\n" +
+	"\x10hub_plugin_event\x18\xcd\a \x01(\v2\x1a.bonfire.v1.HubPluginEventH\x00R\x0ehubPluginEvent\x12J\n" +
+	"\x11hub_plugin_notify\x18\xce\a \x01(\v2\x1b.bonfire.v1.HubPluginNotifyH\x00R\x0fhubPluginNotify\x12T\n" +
+	"\x15hub_plugin_agent_call\x18\xcf\a \x01(\v2\x1e.bonfire.v1.HubPluginAgentCallH\x00R\x12hubPluginAgentCall\x12J\n" +
+	"\x11hub_plugin_invoke\x18\xd0\a \x01(\v2\x1b.bonfire.v1.HubPluginInvokeH\x00R\x0fhubPluginInvoke\x12W\n" +
+	"\x16hub_plugin_tool_result\x18\xd1\a \x01(\v2\x1f.bonfire.v1.HubPluginToolResultH\x00R\x13hubPluginToolResult\x12S\n" +
+	"\x14hub_plugin_approvals\x18\xd2\a \x01(\v2\x1e.bonfire.v1.HubPluginApprovalsH\x00R\x12hubPluginApprovals\x12]\n" +
+	"\x18hub_plugin_approval_page\x18\xd3\a \x01(\v2!.bonfire.v1.HubPluginApprovalPageH\x00R\x15hubPluginApprovalPage\x12]\n" +
+	"\x18hub_plugin_tool_approval\x18\xd4\a \x01(\v2!.bonfire.v1.HubPluginToolApprovalH\x00R\x15hubPluginToolApproval\x12J\n" +
+	"\x11hub_plugin_decide\x18\xd5\a \x01(\v2\x1b.bonfire.v1.HubPluginDecideH\x00R\x0fhubPluginDecideB\x06\n" +
 	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
@@ -2721,6 +2926,18 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*PluginReply)(nil),            // 140: bonfire.v1.PluginReply
 	(*PluginAudit)(nil),            // 141: bonfire.v1.PluginAudit
 	(*PluginAuditPage)(nil),        // 142: bonfire.v1.PluginAuditPage
+	(*HubPluginHello)(nil),         // 143: bonfire.v1.HubPluginHello
+	(*HubPluginWelcome)(nil),       // 144: bonfire.v1.HubPluginWelcome
+	(*HubPluginPing)(nil),          // 145: bonfire.v1.HubPluginPing
+	(*HubPluginEvent)(nil),         // 146: bonfire.v1.HubPluginEvent
+	(*HubPluginNotify)(nil),        // 147: bonfire.v1.HubPluginNotify
+	(*HubPluginAgentCall)(nil),     // 148: bonfire.v1.HubPluginAgentCall
+	(*HubPluginInvoke)(nil),        // 149: bonfire.v1.HubPluginInvoke
+	(*HubPluginToolResult)(nil),    // 150: bonfire.v1.HubPluginToolResult
+	(*HubPluginApprovals)(nil),     // 151: bonfire.v1.HubPluginApprovals
+	(*HubPluginApprovalPage)(nil),  // 152: bonfire.v1.HubPluginApprovalPage
+	(*HubPluginToolApproval)(nil),  // 153: bonfire.v1.HubPluginToolApproval
+	(*HubPluginDecide)(nil),        // 154: bonfire.v1.HubPluginDecide
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,   // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -2865,11 +3082,23 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	140, // 139: bonfire.v1.Envelope.plugin_reply:type_name -> bonfire.v1.PluginReply
 	141, // 140: bonfire.v1.Envelope.plugin_audit:type_name -> bonfire.v1.PluginAudit
 	142, // 141: bonfire.v1.Envelope.plugin_audit_page:type_name -> bonfire.v1.PluginAuditPage
-	142, // [142:142] is the sub-list for method output_type
-	142, // [142:142] is the sub-list for method input_type
-	142, // [142:142] is the sub-list for extension type_name
-	142, // [142:142] is the sub-list for extension extendee
-	0,   // [0:142] is the sub-list for field type_name
+	143, // 142: bonfire.v1.Envelope.hub_plugin_hello:type_name -> bonfire.v1.HubPluginHello
+	144, // 143: bonfire.v1.Envelope.hub_plugin_welcome:type_name -> bonfire.v1.HubPluginWelcome
+	145, // 144: bonfire.v1.Envelope.hub_plugin_ping:type_name -> bonfire.v1.HubPluginPing
+	146, // 145: bonfire.v1.Envelope.hub_plugin_event:type_name -> bonfire.v1.HubPluginEvent
+	147, // 146: bonfire.v1.Envelope.hub_plugin_notify:type_name -> bonfire.v1.HubPluginNotify
+	148, // 147: bonfire.v1.Envelope.hub_plugin_agent_call:type_name -> bonfire.v1.HubPluginAgentCall
+	149, // 148: bonfire.v1.Envelope.hub_plugin_invoke:type_name -> bonfire.v1.HubPluginInvoke
+	150, // 149: bonfire.v1.Envelope.hub_plugin_tool_result:type_name -> bonfire.v1.HubPluginToolResult
+	151, // 150: bonfire.v1.Envelope.hub_plugin_approvals:type_name -> bonfire.v1.HubPluginApprovals
+	152, // 151: bonfire.v1.Envelope.hub_plugin_approval_page:type_name -> bonfire.v1.HubPluginApprovalPage
+	153, // 152: bonfire.v1.Envelope.hub_plugin_tool_approval:type_name -> bonfire.v1.HubPluginToolApproval
+	154, // 153: bonfire.v1.Envelope.hub_plugin_decide:type_name -> bonfire.v1.HubPluginDecide
+	154, // [154:154] is the sub-list for method output_type
+	154, // [154:154] is the sub-list for method input_type
+	154, // [154:154] is the sub-list for extension type_name
+	154, // [154:154] is the sub-list for extension extendee
+	0,   // [0:154] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -2886,6 +3115,7 @@ func file_bonfire_v1_envelope_proto_init() {
 	file_bonfire_v1_types_proto_init()
 	file_bonfire_v1_ledger_proto_init()
 	file_bonfire_v1_plugins_proto_init()
+	file_bonfire_v1_hub_plugins_proto_init()
 	file_bonfire_v1_envelope_proto_msgTypes[0].OneofWrappers = []any{
 		(*Envelope_ClientHello)(nil),
 		(*Envelope_Welcome)(nil),
@@ -3028,6 +3258,18 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_PluginReply)(nil),
 		(*Envelope_PluginAudit)(nil),
 		(*Envelope_PluginAuditPage)(nil),
+		(*Envelope_HubPluginHello)(nil),
+		(*Envelope_HubPluginWelcome)(nil),
+		(*Envelope_HubPluginPing)(nil),
+		(*Envelope_HubPluginEvent)(nil),
+		(*Envelope_HubPluginNotify)(nil),
+		(*Envelope_HubPluginAgentCall)(nil),
+		(*Envelope_HubPluginInvoke)(nil),
+		(*Envelope_HubPluginToolResult)(nil),
+		(*Envelope_HubPluginApprovals)(nil),
+		(*Envelope_HubPluginApprovalPage)(nil),
+		(*Envelope_HubPluginToolApproval)(nil),
+		(*Envelope_HubPluginDecide)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

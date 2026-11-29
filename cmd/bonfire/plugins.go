@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/YukiagoTpf/bonfire/internal/client"
+	"github.com/YukiagoTpf/bonfire/internal/plugincli"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -35,12 +36,20 @@ const pluginsUsage = `usage:
   bonfire plugins source add <machine-id> <name> --kind git --url <url> [--ref <ref>] [--trust ask|pinned] [--commit <hash>]...
   bonfire plugins source add <machine-id> <name> --kind dir --path <absolute path>
   bonfire plugins source remove <machine-id> <name>
-  bonfire plugins audit [--before <row-id>] [--limit <count>]`
+  bonfire plugins audit [--before <row-id>] [--limit <count>]
+  bonfire plugins approvals
+  bonfire plugins approve <approval-id> [--yes]
+  bonfire plugins deny <approval-id>
+Use hub in place of <machine-id> to manage plugins running on Firelink.`
 
 func pluginsCmd(args []string) error {
 	if len(args) == 0 || len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		fmt.Println(pluginsUsage)
 		return nil
+	}
+	switch args[0] {
+	case "approvals", "approve", "deny":
+		return pluginApprovalCmd(args)
 	}
 	request, err := parsePluginCommand(args)
 	if err != nil {
@@ -59,6 +68,9 @@ func pluginsCmd(args []string) error {
 	}
 	if !protocol.HasCap(c.Welcome.GetCapabilities(), protocol.CapPlugins) {
 		return errors.New("hub does not support plugin management")
+	}
+	if request.request.GetHub() && !protocol.HasCap(c.Welcome.GetCapabilities(), protocol.CapHubPlugins) {
+		return errors.New("hub-side plugin management is unavailable")
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	if secret != nil {
@@ -85,18 +97,18 @@ func parsePluginCommand(args []string) (pluginCommand, error) {
 	usageErr := errors.New(pluginsUsage)
 	switch args[0] {
 	case "audit":
-		pos, opt, err := pluginOptions(args[1:], "before limit", "")
+		pos, opt, err := plugincli.Options(args[1:], "before limit", "")
 		if err != nil || len(pos) != 0 {
 			return command, usageErr
 		}
 		before, limit := int64(0), uint64(0)
-		if v := one(opt, "before"); v != "" {
+		if v := plugincli.One(opt, "before"); v != "" {
 			before, err = strconv.ParseInt(v, 10, 64)
 			if err != nil || before < 0 {
 				return command, usageErr
 			}
 		}
-		if v := one(opt, "limit"); v != "" {
+		if v := plugincli.One(opt, "limit"); v != "" {
 			limit, err = strconv.ParseUint(v, 10, 32)
 			if err != nil || limit == 0 || limit > 100 {
 				return command, usageErr
@@ -127,7 +139,7 @@ func parsePluginCommand(args []string) (pluginCommand, error) {
 		case "remove":
 			toggles = "purge"
 		}
-		pos, opt, err := pluginOptions(args[1:], values, toggles)
+		pos, opt, err := plugincli.Options(args[1:], values, toggles)
 		if err != nil {
 			return command, usageErr
 		}
@@ -136,20 +148,20 @@ func parsePluginCommand(args []string) (pluginCommand, error) {
 				return command, usageErr
 			}
 			req.MachineId = pos[0]
-			req.Action = &pb.PluginRequest_Available{Available: &pb.PluginListAvailable{Source: one(opt, "from")}}
+			req.Action = &pb.PluginRequest_Available{Available: &pb.PluginListAvailable{Source: plugincli.One(opt, "from")}}
 			break
 		}
 		if len(pos) != 2 {
 			return command, usageErr
 		}
-		req.MachineId, command.yes = pos[0], one(opt, "yes") != ""
+		req.MachineId, command.yes = pos[0], plugincli.One(opt, "yes") != ""
 		switch args[0] {
 		case "install":
-			req.Action = &pb.PluginRequest_Install{Install: &pb.PluginInstall{PluginId: pos[1], Source: one(opt, "from")}}
+			req.Action = &pb.PluginRequest_Install{Install: &pb.PluginInstall{PluginId: pos[1], Source: plugincli.One(opt, "from")}}
 		case "upgrade":
 			req.Action = &pb.PluginRequest_Upgrade{Upgrade: &pb.PluginUpgrade{PluginId: pos[1]}}
 		case "remove":
-			req.Action = &pb.PluginRequest_Remove{Remove: &pb.PluginRemove{PluginId: pos[1], Purge: one(opt, "purge") != ""}}
+			req.Action = &pb.PluginRequest_Remove{Remove: &pb.PluginRemove{PluginId: pos[1], Purge: plugincli.One(opt, "purge") != ""}}
 		}
 	case "config":
 		if len(args) != 6 || args[1] != "set" {
@@ -175,14 +187,14 @@ func parsePluginCommand(args []string) (pluginCommand, error) {
 			command.sources, req.MachineId = true, args[2]
 			req.Action = &pb.PluginRequest_State{State: &pb.PluginGetState{}}
 		case "add":
-			pos, opt, err := pluginOptions(args[2:], "kind url path ref trust commit", "")
+			pos, opt, err := plugincli.Options(args[2:], "kind url path ref trust commit", "")
 			if err != nil || len(pos) != 2 {
 				return command, usageErr
 			}
 			req.MachineId = pos[0]
 			req.Action = &pb.PluginRequest_AddSource{AddSource: &pb.PluginAddSource{Source: &pb.PluginSource{
-				Name: pos[1], Kind: one(opt, "kind"), Url: one(opt, "url"), Path: one(opt, "path"),
-				Ref: one(opt, "ref"), Trust: one(opt, "trust"), Commits: opt["commit"],
+				Name: pos[1], Kind: plugincli.One(opt, "kind"), Url: plugincli.One(opt, "url"), Path: plugincli.One(opt, "path"),
+				Ref: plugincli.One(opt, "ref"), Trust: plugincli.One(opt, "trust"), Commits: opt["commit"],
 			}}}
 		case "remove":
 			if len(args) != 4 {
@@ -195,6 +207,9 @@ func parsePluginCommand(args []string) (pluginCommand, error) {
 		}
 	default:
 		return command, usageErr
+	}
+	if req.MachineId == "hub" {
+		req.MachineId, req.Hub = "", true
 	}
 	return command, nil
 }
@@ -329,7 +344,8 @@ func printRemotePluginState(out io.Writer, command pluginCommand, state *pb.Plug
 	}
 	if command.sources {
 		state = &pb.PluginState{MachineId: state.GetMachineId(), Revision: state.GetRevision(),
-			Online: state.GetOnline(), Supported: state.GetSupported(), Sources: state.GetSources(), Problems: state.GetProblems()}
+			Hub: state.GetHub(), Online: state.GetOnline(), Supported: state.GetSupported(),
+			Sources: state.GetSources(), Problems: state.GetProblems()}
 	}
 	if command.showID != "" {
 		for _, installed := range state.GetInstalled() {
@@ -340,6 +356,60 @@ func printRemotePluginState(out io.Writer, command pluginCommand, state *pb.Plug
 		return errors.New("plugin is missing from the machine catalog")
 	}
 	return printPluginJSON(out, state)
+}
+
+func pluginApprovalCmd(args []string) error {
+	pos, opt, err := plugincli.Options(args[1:], "", "yes")
+	list, approve := args[0] == "approvals", args[0] == "approve"
+	yes := plugincli.One(opt, "yes") != ""
+	if err != nil || list && len(pos) != 0 || !list && len(pos) != 1 || yes && !approve {
+		return errors.New(pluginsUsage)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if c.Welcome.GetRole() != pb.DeviceRole_DEVICE_ROLE_OWNER ||
+		!protocol.HasCap(c.Welcome.GetCapabilities(), protocol.CapHubPlugins) {
+		return errors.New("hub plugin approvals require a supported hub and an owner device")
+	}
+	if list || approve {
+		reply, err := pluginCall(ctx, c, &pb.Envelope{Body: &pb.Envelope_HubPluginApprovals{
+			HubPluginApprovals: &pb.HubPluginApprovals{},
+		}})
+		if err != nil {
+			return err
+		}
+		page := reply.GetHubPluginApprovalPage()
+		if list {
+			return printPluginJSON(os.Stdout, page)
+		}
+		var pending *pb.HubPluginToolApproval
+		for _, item := range page.GetApprovals() {
+			if item.GetId() == pos[0] {
+				pending = item
+				break
+			}
+		}
+		if pending == nil {
+			return errors.New("tool approval expired")
+		}
+		if err := printPluginJSON(os.Stdout, pending); err != nil {
+			return err
+		}
+		if !yes {
+			if err := approveRemotePlugin(ctx, os.Stdin, os.Stderr, term.IsTerminal(int(os.Stdin.Fd()))); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = pluginCall(ctx, c, &pb.Envelope{Body: &pb.Envelope_HubPluginDecide{
+		HubPluginDecide: &pb.HubPluginDecide{Id: pos[0], Approve: approve},
+	}})
+	return err
 }
 
 func printPluginJSON(out io.Writer, message proto.Message) error {

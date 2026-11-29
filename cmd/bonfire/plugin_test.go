@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/plugincli"
 	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 )
 
@@ -43,7 +44,7 @@ env = { API_TOKEN = "${secret.TOKEN}" }
 	}
 	run := func(in string, terminal bool, args ...string) (string, error) {
 		var out bytes.Buffer
-		err := runPlugin(t.Context(), s, args, strings.NewReader(in), &out, &out, terminal)
+		err := plugincli.Run(t.Context(), s, "bonfire", args, strings.NewReader(in), &out, &out, terminal)
 		return out.String(), err
 	}
 	if _, err := run("", false, "source", "add", "local", "--kind", "dir", "--path", repo); err != nil {

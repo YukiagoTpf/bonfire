@@ -101,7 +101,7 @@ func dial(ctx context.Context, c *Credentials, secure bool) (*Client, error) {
 	go cl.conn.Run(context.WithoutCancel(ctx))
 	reply, err := cl.Call(dctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
 		ProtocolVersion: protocol.Version, AppVersion: version.Version, Platform: "cli/" + runtime.GOOS, DeviceId: c.DeviceID,
-		Capabilities: []string{protocol.CapPlugins},
+		Capabilities: []string{protocol.CapPlugins, protocol.CapHubPlugins},
 	}}})
 	if err != nil {
 		cl.Close()

@@ -18,12 +18,20 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
+	"github.com/YukiagoTpf/bonfire/internal/hubplugin"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == hubplugin.BootstrapCommand {
+		if err := hubplugin.SandboxExec(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	// The test binary stands in for tailcat (TestHubLinkThroughTailcat).
 	if target := os.Getenv("BONFIRE_FAKE_TAILCAT"); target != "" {
 		os.Exit(fakeTailcat(target, os.Args[1:]))

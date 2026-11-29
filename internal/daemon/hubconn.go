@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
+	"github.com/YukiagoTpf/bonfire/internal/pluginmanage"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/repogit"
@@ -65,7 +66,7 @@ type HubLink struct {
 	extra   []Environment
 	remotes *Remotes
 	ledger  *repogit.Tracker
-	plugins *machinePlugins
+	plugins *pluginmanage.Manager
 	log     *slog.Logger
 	// update answers UpdateDaemon; nil when this daemon does not update
 	// itself, and then it does not say it can.
@@ -220,7 +221,7 @@ func (h *HubLink) session(ctx context.Context) error {
 	locals := h.localEnvs()
 	up := newLedgerUplink(conn, welcome, h.ledger)
 	if h.plugins != nil && protocol.HasCap(welcome.GetCapabilities(), protocol.CapPlugins) {
-		defer h.plugins.publish(ctx, conn)()
+		defer h.plugins.Publish(ctx, conn)()
 	}
 	for _, env := range locals {
 		up.local[env.ID()] = true
@@ -315,6 +316,7 @@ func (h *HubLink) hello() *pb.DaemonHello {
 	if h.plugins != nil {
 		addCap(protocol.CapPlugins)
 	}
+	addCap(protocol.CapHubPlugins)
 	envs = append(envs, h.remotes.infos()...)
 	return &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,
@@ -330,10 +332,10 @@ func (h *HubLink) hello() *pb.DaemonHello {
 // (docs/protocol.md §11).
 func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
 	if r := req.GetPluginMachineRequest(); r != nil {
-		if h.plugins == nil {
+		if h.plugins == nil || r.GetRequest().GetHub() {
 			return nil, protocol.Errorf(protocol.CodeUnsupported, "machine plugin management is unavailable")
 		}
-		return h.plugins.handle(ctx, r)
+		return h.plugins.Handle(ctx, r.GetRequesterId(), r.GetRequest())
 	}
 	if req.GetUpdateDaemon() != nil {
 		// The machine's, not an environment's.

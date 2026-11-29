@@ -83,6 +83,14 @@ func (m PushMessage) ForAPNs(now time.Time) APNsPush {
 		"thread-id":       data["hub"] + "/" + data["session"],
 		"category":        category,
 	}
+	priority := 10
+	if category == "plugin" && m.Normal {
+		delete(aps, "sound")
+		priority = 5
+	}
+	if project := data["project"]; project != "" {
+		aps["thread-id"] = data["hub"] + "/project/" + project
+	}
 	b, _ := json.Marshal(map[string]any{"aps": aps, "bonfire": data})
-	return APNsPush{Payload: b, Type: "alert", Priority: 10, CollapseID: collapse, Expiration: now.Add(m.TTL)}
+	return APNsPush{Payload: b, Type: "alert", Priority: priority, CollapseID: collapse, Expiration: now.Add(m.TTL)}
 }

@@ -584,7 +584,10 @@ func (p *pusher) dismiss(ix *pb.Interaction) {
 // send delivers a push to every device that wants it and is not looking at
 // the app, returning to how many.
 func (p *pusher) send(m PushMessage, wants func(t PushTarget) bool) int {
-	h := p.h
+	return p.h.sendPush(m, wants)
+}
+
+func (h *Hub) sendPush(m PushMessage, wants func(t PushTarget) bool) int {
 	targets, err := h.store.PushTargets()
 	if err != nil {
 		h.log.Warn("listing push targets failed", "err", err)
@@ -621,7 +624,11 @@ func (h *Hub) deliverPush(s PushSender, t PushTarget, m PushMessage) {
 			h.refreshPushable()
 			return
 		}
-		h.log.Info("push failed", "device", t.DeviceID, "kind", m.Data["kind"], "err", err)
+		if m.Data["kind"] == "plugin" {
+			h.log.Info("plugin push failed", "device", t.DeviceID)
+		} else {
+			h.log.Info("push failed", "device", t.DeviceID, "kind", m.Data["kind"], "err", err)
+		}
 		time.Sleep(backoff)
 		backoff *= 4
 	}

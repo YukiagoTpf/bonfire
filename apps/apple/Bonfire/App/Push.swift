@@ -155,7 +155,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// A tap opens the session; a button answers the card.
     fileprivate func respond(_ d: [String: String], action: String, title: String, subtitle: String, thread: String) async {
-        guard let hub = d["hub"], let session = d["session"] else { return }
+        guard let hub = d["hub"] else { return }
+        if action == UNNotificationDefaultActionIdentifier, d["kind"] == "plugin", let project = d["project"] {
+            var link = URLComponents()
+            link.scheme = "bonfire"
+            link.host = "project"
+            link.path = "/\(hub)/\(project)"
+            if let url = link.url { inbox.take(url) }
+            return
+        }
+        guard let session = d["session"] else { return }
         if action == UNNotificationDefaultActionIdentifier {
             let path = ([hub] + session.split(separator: "/", maxSplits: 2).map(String.init))
                 .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }

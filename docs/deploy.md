@@ -300,6 +300,30 @@ location / {
 }
 ```
 
+### Firelink 插件（可选）
+
+在 Firelink 的配置中加目录源。源放在 hub 数据目录之外，由 firelink 用户读取。
+
+```toml
+[[plugin_sources]]
+name = "examples"
+kind = "dir"
+path = "/srv/bonfire/examples"
+```
+
+在目标 Linux 上构建示例，再用服务用户管理插件。
+
+```sh
+go build -o /srv/bonfire/hub-echo-plugin ./examples/hub-echo-plugin
+sudo -u firelink firelink plugin available --from examples
+sudo -u firelink firelink plugin install hub-echo --from examples
+sudo -u firelink firelink plugin config set hub-echo binary /srv/bonfire/hub-echo-plugin
+```
+
+- 配对的 owner 可用 `bonfire plugins list hub` 查看状态，用同一套命令管理来源、安装和设置。运行中修改的来源写进数据目录，系统配置的权限照常。
+- 插件要求 Linux Landlock ABI 3 或更高。插件以服务用户启动，隔离成功后才执行插件代码。启用检查失败只影响该插件。配置和密钥改动由 Firelink 检测并重启对应进程。[Linux Landlock](https://docs.kernel.org/userspace-api/landlock.html)
+- 在 runtime 会话运行 `bonfire tool hub-echo echo hello`。示例也会为已结束的轮次请求普通通知，是否收到取决于设备推送设置。开发时用 `go test ./examples/hub-echo-plugin` 自检合同。
+
 ### 1.6 网页客户端（可选）
 
 hub 可以把网页客户端（`apps/web`）一起发出去，浏览器打开 hub 的地址就能用（`protocol.md` 第 3.7 节）。

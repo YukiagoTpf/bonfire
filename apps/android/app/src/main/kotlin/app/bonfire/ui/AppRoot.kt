@@ -69,6 +69,7 @@ fun AppRoot(
     hubs: Hubs, updater: Updater, kindle: KindleLink?, posture: Posture, warp: String?,
     onKindleHandled: () -> Unit, onWarpHandled: () -> Unit,
     home: HomeLink? = null, onHomeHandled: () -> Unit = {},
+    project: String? = null, onProjectHandled: () -> Unit = {},
 ) {
     val real by hubs.hubs.collectAsStateWithLifecycle()
     // Debug builds: the made-up hub instead, for screenshots (data/Demo.kt).
@@ -143,6 +144,14 @@ fun AppRoot(
         nav = nav.root(Tab.NOW)
         nowToTop++
         onHomeHandled()
+    }
+    LaunchedEffect(project) {
+        if (project == null) return@LaunchedEffect
+        open = null
+        terminal = false
+        creating = null
+        nav = nav.root(Tab.PROJECTS).push(PROJECT + project)
+        onProjectHandled()
     }
 
     if (states.isEmpty() || adding || kindle != null) {

@@ -17,6 +17,8 @@ message PluginSource {
 message PluginTool {
   string name = 1;
   repeated string roles = 2;
+  string description = 3;
+  bool write = 4;
 }
 
 message PluginManifest {
@@ -28,6 +30,7 @@ message PluginManifest {
   repeated string permissions = 6;
   repeated PluginTool mcp_servers = 7;
   string description = 8;
+  repeated PluginTool tools = 9;
 }
 
 message PluginSetting {
@@ -49,6 +52,8 @@ message InstalledPlugin {
   repeated PluginSetting config = 2;
   repeated PluginSecret secrets = 3;
   repeated string problems = 4;
+  string runtime_status = 5;
+  uint64 dropped_events = 6;
 }
 
 // Machine snapshots live on the owner-only plugins topic and are also
@@ -61,6 +66,7 @@ message PluginState {
   repeated PluginSource sources = 5;
   repeated InstalledPlugin installed = 6;
   repeated string problems = 7;
+  bool hub = 8;
 }
 
 message PluginGetState {}
@@ -107,6 +113,7 @@ message PluginRemoveSource {
 
 message PluginRequest {
   string machine_id = 1;
+  bool hub = 2;
   oneof action {
     PluginGetState state = 10;
     PluginListAvailable available = 11;
@@ -166,6 +173,7 @@ message PluginAuditEntry {
   string plugin_id = 5;
   string action = 6;
   string result = 7;
+  bool hub = 8;
 }
 
 message PluginAuditPage {

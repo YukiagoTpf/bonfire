@@ -65,6 +65,7 @@ type Hub struct {
 	fleet        map[sink]bool
 	pluginStates map[string]*pb.PluginState
 	pluginRev    uint64
+	hubPlugins   hubPluginState
 	// Connected clients that can answer interactions.
 	answerers int
 	sent      map[string]sentEntry   // session + client_msg_id → outcome
@@ -507,6 +508,7 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		h.log.Error("fleet revision out of step", "want", rev, "got", got)
 	}
 	h.rev = got
+	h.pluginFleetLocked(upd)
 	events := map[[2]bool]*pb.Envelope{}
 	for s := range h.fleet {
 		features := fleetFeatures(s)

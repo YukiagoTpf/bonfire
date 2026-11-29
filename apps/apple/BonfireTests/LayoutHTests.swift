@@ -452,12 +452,15 @@ struct LayoutHTests {
         guard case .reply(let to) = smith.answer else { Issue.record("no reply line for a question in words"); return }
         #expect(to.session.ref.sessionID == "k")
         #expect(smith.line == "greeting.txt 写 hello 还是 hi？")
-        // A Worker's, on its Leader's row: the reply goes to the Worker.
+        // A Worker's, on its Leader's row: not answered there, the session opens.
         var w = session("w", .needsYou, role: .worker, attention: .waitingOnYou, parent: "l")
         w.escalation = .with { $0.text = "要不要加索引？" }
         let leader = HAsk(item: item(session("l", .working, role: .leader, attention: .running)), card: nil, worker: item(w))
-        guard case .reply(let worker) = leader.answer else { Issue.record("no reply line for a Worker's question"); return }
-        #expect(worker.session.ref.sessionID == "w")
+        guard case .open = leader.answer else { Issue.record("a reply line for a Worker's question on its Leader's row"); return }
+        // A card pending in the session, not here yet: the session, no typing into its menu.
+        var busy = k
+        busy.pendingInteractions = 1
+        guard case .open = HAsk(item: item(busy), card: nil).answer else { Issue.record("a reply line while a card is pending"); return }
         // A question passed up with its card, the card not here yet: the session.
         k.escalation.interactionID = "ix-1"
         guard case .open = HAsk(item: item(k), card: nil).answer else { Issue.record("replied to a card by message"); return }
@@ -487,7 +490,7 @@ struct LayoutHTests {
         let asks = HAsks()
         asks.saying = .milliseconds(40)
         asks.longest = .seconds(5)
-        asks.hold("k", "已回答：spaces", line: "Tabs or spaces?", until: "Tabs or spaces?")
+        asks.hold("k", "已回答：spaces", line: "Tabs or spaces?", until: "Tabs or spaces?", now: "Tabs or spaces?")
         try await Task.sleep(for: .milliseconds(150))
         // Said, but the hub is slow: still held.
         asks.question("k", now: "Tabs or spaces?")
@@ -497,14 +500,14 @@ struct LayoutHTests {
         #expect(asks.held["k"] == nil)
 
         // Taken back at once: said for its two seconds all the same.
-        asks.hold("k", "已回答：tabs", line: "Q", until: "Q")
+        asks.hold("k", "已回答：tabs", line: "Q", until: "Q", now: "Q")
         asks.question("k", now: nil)
         #expect(asks.held["k"] != nil)
         try await Task.sleep(for: .milliseconds(150))
         #expect(asks.held["k"] == nil)
 
         // Another question in its place lets go too.
-        asks.hold("k", "已回答：hi", line: "Q", until: "Q")
+        asks.hold("k", "已回答：hi", line: "Q", until: "Q", now: "Q")
         try await Task.sleep(for: .milliseconds(150))
         asks.question("k", now: "Another question?")
         #expect(asks.held["k"] == nil)
@@ -515,7 +518,7 @@ struct LayoutHTests {
         let asks = HAsks()
         asks.saying = .milliseconds(20)
         asks.longest = .milliseconds(120)
-        asks.hold("k", "已回答：hi", line: "Q", until: "Q")
+        asks.hold("k", "已回答：hi", line: "Q", until: "Q", now: "Q")
         try await Task.sleep(for: .milliseconds(60))
         #expect(asks.held["k"] != nil)
         try await Task.sleep(for: .milliseconds(250))
@@ -543,5 +546,87 @@ struct LayoutHTests {
         #expect(asks.reply("k", question: "Q2").text.isEmpty)
         asks.dropReply("k")
         #expect(asks.reply("k", question: "Q").text.isEmpty)
+    }
+
+    // The hub takes the question back and says so before the reply's own
+    // answer comes: the row must not then hold 「已回答」 for a minute.
+    @MainActor @Test func aReplyTakenBackBeforeItsAnswerCameLetsGo() async throws {
+        let asks = HAsks()
+        asks.saying = .milliseconds(30)
+        asks.longest = .seconds(5)
+        // Taken back already: what the row asks is nothing.
+        asks.hold("k", "已回答：hi", line: "Q", until: "words:|Q", now: nil)
+        #expect(asks.held["k"] != nil)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] == nil)
+        // A card came in its place: let go too.
+        asks.hold("k", "已回答：hi", line: "Q", until: "words:|Q", now: "card:ix-2")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] == nil)
+        // Still asked: held on.
+        asks.hold("k", "已回答：hi", line: "Q", until: "words:|Q", now: "words:|Q")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] != nil)
+        asks.question("k", now: "card:ix-3")
+        #expect(asks.held["k"] == nil)
+        asks.cancelClears()
+    }
+
+    @Test func whatARowAsksChangesWithItsCard() {
+        var k = session("k", .needsYou, role: .keeper, attention: .waitingOnYou)
+        k.escalation = .with { $0.text = "Q" }
+        let words = HAsk(item: item(k), card: nil).key
+        #expect(words == "words:|Q")
+        #expect(HAsk(item: item(k), card: permission("ls")).key == "card:i")
+        k.escalation.text = "Q2"
+        #expect(HAsk(item: item(k), card: nil).key != words)
+    }
+
+    @MainActor @Test func wordsTypedWhileAReplyWentStay() {
+        let asks = HAsks()
+        var r = asks.reply("k", question: "Q")
+        r.text = "spaces"
+        let id = r.draft.id(for: "spaces")
+        asks.setReply("k", r)
+        // Sent as typed: gone.
+        asks.replySent("k", question: "Q", words: "spaces")
+        #expect(asks.reply("k", question: "Q").text.isEmpty)
+        // More typed while it went: kept, as a new message.
+        r = asks.reply("k", question: "Q")
+        r.text = "spaces, 4 wide"
+        _ = r.draft.id(for: "spaces")
+        asks.setReply("k", r)
+        asks.replySent("k", question: "Q", words: "spaces")
+        var left = asks.reply("k", question: "Q")
+        #expect(left.text == "spaces, 4 wide")
+        #expect(left.draft.id(for: "spaces") != id)
+    }
+
+    // While a line is typed in, rows keep their places (ids only); the
+    // sessions are the live ones: a new red dot shows, an ended one goes.
+    @Test func steadyRowsKeepPlacesWithLiveSessions() {
+        let a = item(session("a", .needsYou, project: "blog", attention: .waitingOnYou))
+        let b = item(session("b", .needsYou, project: "blog", attention: .waitingOnYou))
+        let steady = SteadyRows(smiths: [], groups: [], solo: [a, b])
+        // a stopped asking and is busy; b ended; c started asking.
+        let a2 = item(session("a", .working, project: "blog", attention: .running))
+        let c = item(session("c", .needsYou, project: "blog", attention: .waitingOnYou))
+        let live = SteadyRows.live([a2, c])
+        let rows = SteadyRows.rows([c], kept: steady.solo, live: live)
+        #expect(rows.map(\.session.ref.sessionID) == ["a", "c"])
+        // The live a: its state now, not as it was.
+        #expect(rows.first?.session.state == .working)
+        // Not typing: the live rows as they are.
+        #expect(SteadyRows.rows([c], kept: nil, live: live).map(\.session.ref.sessionID) == ["c"])
+
+        // Leaders: a kept group first, its kept leader first; a new group after.
+        let l1 = item(session("l1", .working, project: "zeta", role: .leader, attention: .running))
+        let l2 = item(session("l2", .needsYou, project: "zeta", role: .leader, attention: .waitingOnYou))
+        let n1 = item(session("n1", .needsYou, project: "acme-api", role: .leader, attention: .waitingOnYou))
+        let s2 = SteadyRows(smiths: [], groups: [LeaderGroup(project: "zeta", leaders: [l1])], solo: [])
+        let now = [LeaderGroup(project: "acme-api", leaders: [n1]), LeaderGroup(project: "zeta", leaders: [l2, l1])]
+        let g = s2.groups(now, live: SteadyRows.live([l1, l2, n1]))
+        #expect(g.map(\.project) == ["zeta", "acme-api"])
+        #expect(g[0].leaders.map(\.session.ref.sessionID) == ["l1", "l2"])
     }
 }

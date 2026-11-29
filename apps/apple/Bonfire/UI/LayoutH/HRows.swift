@@ -65,10 +65,12 @@ final class HAsks {
     }
 
     /// Says an answer on its row for about two seconds (5.11). `until`: a
-    /// question in words answered by a message, held on beyond that until
-    /// the hub takes it back (`question(_:now:)`), at most `longest`.
-    func hold(_ id: String, _ result: String, line: String, until question: String? = nil) {
-        held[id] = Held(result: result, line: line, waitsFor: question)
+    /// question in words answered by a message (its HAsk.key), held on
+    /// beyond that until the hub takes it back (`question(_:now:)`), at
+    /// most `longest`. `now`: what the row asks as this is said; the hub
+    /// may have taken the question back before the reply's answer came.
+    func hold(_ id: String, _ result: String, line: String, until question: String? = nil, now: String? = nil) {
+        held[id] = Held(result: result, line: line, waitsFor: question, gone: question != nil && now != question)
         later("held:" + id, after: saying) { [weak self] in
             guard let self, var h = self.held[id] else { return }
             if h.waitsFor == nil || h.gone { return self.release(id) }
@@ -106,6 +108,15 @@ final class HAsks {
     func setReply(_ id: String, _ r: Reply) { replies[id] = r }
 
     func dropReply(_ id: String) { replies[id] = nil }
+
+    /// A reply went: gone from the row, unless words were typed while it
+    /// went; those stay, as a new message.
+    func replySent(_ id: String, question: String, words: String) {
+        var left = reply(id, question: question)
+        guard left.text.trimmed != words else { return dropReply(id) }
+        left.draft.sent()
+        setReply(id, left)
+    }
 
     func didSend(_ id: String, _ line: String) {
         withAnimation(.smooth) {
@@ -194,8 +205,8 @@ struct HSmithRow: View {
     var body: some View {
         let asking = asksUser(item)
         let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: card) }
-        // The question it asks in words now: a reply held for it lets go once it changes.
-        let now = asking ? shown?.ask.replyTo.map { $0.session.escalation.text.trimmed } : nil
+        // What it asks now (card or words): a reply held for its question lets go once that changes.
+        let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
         let name = [HNames.smith(item.project), place].compactMap { $0 }.joined(separator: " · ")
         let dispatching = asks.dispatching == item.id
@@ -307,8 +318,8 @@ struct HLeaderRow: View {
         let w = worker
         let asking = asksUser(item, children: children)
         let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: w?.card ?? card, worker: w?.session) }
-        // The question it asks in words now: a reply held for it lets go once it changes.
-        let now = asking ? shown?.ask.replyTo.map { $0.session.escalation.text.trimmed } : nil
+        // What it asks now (card or words): a reply held for its question lets go once that changes.
+        let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
         let status = LeaderStatus(item, team: team)
         VStack(alignment: .leading, spacing: 10) {
@@ -422,8 +433,8 @@ struct HSoloRow: View {
     var body: some View {
         let asking = asksUser(item)
         let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: card) }
-        // The question it asks in words now: a reply held for it lets go once it changes.
-        let now = asking ? shown?.ask.replyTo.map { $0.session.escalation.text.trimmed } : nil
+        // What it asks now (card or words): a reply held for its question lets go once that changes.
+        let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
@@ -559,10 +570,10 @@ struct HAskPanel: View {
     @ViewBuilder private var answers: some View {
         if case .reply(let who) = ask.answer {
             VStack(alignment: .leading, spacing: 6) {
-                HReplyLine(hubs: hubs, to: who, row: ask.item.id) { words, question in
+                HReplyLine(hubs: hubs, to: who, row: ask.item.id, asked: ask.key) { words, asked, now in
                     let result = "已回答：\(words)"
                     // Held until the hub takes the question back (layout 12.1).
-                    asks.hold(ask.item.id, result, line: ask.line, until: question)
+                    asks.hold(ask.item.id, result, line: ask.line, until: asked, now: now)
                     AccessibilityNotification.Announcement(result).post()
                 }
                 openButton(prominent: false)
@@ -645,8 +656,11 @@ struct HReplyLine: View {
     let to: HubSession
     /// The row it is on (HubSession.id): its reply and typing are kept there.
     let row: String
-    /// Sent: the words, and the question they answer.
-    let onSent: (String, String) -> Void
+    /// What the row asks (HAsk.key) as the reply is typed.
+    let asked: String
+    /// Sent: the words, what they answer, and what the row asks now (nil:
+    /// nothing; the hub may have taken the question back already).
+    let onSent: (String, String, String?) -> Void
 
     @Environment(HAsks.self) private var asks
     @State private var busy = false
@@ -699,14 +713,28 @@ struct HReplyLine: View {
         Binding(get: { reply.text }, set: { var r = reply; r.text = $0; asks.setReply(row, r) })
     }
 
+    /// The session as the fleet has it now, and what it asks (HAsk.key);
+    /// nil when it asks nothing.
+    private func live() -> (session: HubSession, key: String?)? {
+        guard let s = hubs.listed().first(where: { $0.id == to.id }) else { return nil }
+        let card = hubs.hub(s.hubId)?.fleet.userCard(s.session)
+        return (s, asksUser(s) ? HAsk(item: s, card: card).key : nil)
+    }
+
     private func send() {
         var r = reply
         let words = r.text.trimmed
         guard !words.isEmpty, !busy else { return }
+        // Still the question typed for, in words only: else not into its agent.
+        guard let now = live(), now.key == asked, HAsk.repliable(now.session) else {
+            error = "问题变了，打开会话看看"
+            failed += 1
+            return
+        }
         // The same words again (a retry) keep their message id: taken once (5.7).
         let id = r.draft.id(for: words)
         asks.setReply(row, r)
-        let asked = question
+        let q = question
         busy = true
         error = nil
         Task {
@@ -714,9 +742,9 @@ struct HReplyLine: View {
                 error = "没发出去：\(e)"
                 failed += 1
             } else {
-                asks.dropReply(row)
+                asks.replySent(row, question: q, words: words)
                 focused = false
-                onSent(words, asked)
+                onSent(words, asked, live()?.key)
             }
             busy = false
         }

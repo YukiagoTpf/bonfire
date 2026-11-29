@@ -103,6 +103,51 @@ struct RowOrder: Equatable {
     }
 }
 
+/// The Agents page's rows while a line on one of them is typed in
+/// (ui-guidelines 7.10, as the web's steadySplit): which rows there were
+/// and in what order, ids only. The sessions themselves are always the
+/// live ones, so a new red dot shows and an ended session goes; a row that
+/// stops asking stays where it was, one that starts comes in after the
+/// rest of its group, a new group after the others.
+struct SteadyRows: Equatable {
+    var smiths: [String]
+    var groups: [String]
+    var leaders: [String: [String]]
+    var solo: [String]
+
+    init(smiths: [HubSession], groups: [LeaderGroup], solo: [HubSession]) {
+        self.smiths = smiths.map(\.id)
+        self.groups = groups.map(\.project)
+        leaders = Dictionary(uniqueKeysWithValues: groups.map { ($0.project, $0.leaders.map(\.id)) })
+        self.solo = solo.map(\.id)
+    }
+
+    /// The live sessions on the page, by id: running, not done, not the
+    /// Fire Keeper.
+    static func live(_ listed: [HubSession]) -> [String: HubSession] {
+        Dictionary(listed.filter { $0.running && !$0.finished && !$0.stale && !$0.session.isFireKeeper }.map { ($0.id, $0) },
+                   uniquingKeysWith: { a, _ in a })
+    }
+
+    /// `rows` (live, in their order) as they were: the kept ones still
+    /// live first, in their order, then the new ones.
+    static func rows(_ rows: [HubSession], kept: [String]?, live: [String: HubSession]) -> [HubSession] {
+        guard let kept else { return rows }
+        let stay = kept.compactMap { live[$0] }
+        let ids = Set(stay.map(\.id))
+        return stay + rows.filter { !ids.contains($0.id) }
+    }
+
+    func groups(_ now: [LeaderGroup], live: [String: HubSession]) -> [LeaderGroup] {
+        var out: [LeaderGroup] = []
+        for p in groups {
+            let rows = Self.rows(now.first { $0.project == p }?.leaders ?? [], kept: leaders[p], live: live)
+            if !rows.isEmpty { out.append(LeaderGroup(project: p, leaders: rows)) }
+        }
+        return out + now.filter { !groups.contains($0.project) }
+    }
+}
+
 /// What a row on layout H's home has the user answer, worked out from its
 /// card.
 enum HAnswer {
@@ -138,13 +183,26 @@ struct HAsk {
     /// Cannot be undone: never one tap from a row (ui-guidelines 6.4).
     var destructive: Bool { permission.map(isDestructive) ?? false }
 
-    /// The session whose question in words this is (its escalation has no
-    /// card): a reply goes there as a message, and the hub takes the
-    /// question back when it does.
-    var replyTo: HubSession? {
-        let who = worker ?? item
-        let e = who.session.escalation
-        return card == nil && !e.text.trimmed.isEmpty && e.interactionID.isEmpty ? who : nil
+    /// The session whose question in words this is: its own escalation,
+    /// with no card on it and none pending in the session (one not here yet
+    /// is no time to type into an agent showing a menu). A reply goes there
+    /// as a message and the hub takes the question back. A Worker's
+    /// question on its Leader's row is not answered there: the session
+    /// opens (docs/layout.md 12.1).
+    var replyTo: HubSession? { HAsk.repliable(item) && card == nil && worker == nil ? item : nil }
+
+    /// Whether a session asks in words only, nothing pending in it.
+    static func repliable(_ s: HubSession) -> Bool {
+        let e = s.session.escalation
+        return !e.text.trimmed.isEmpty && e.interactionID.isEmpty && s.session.pendingInteractions == 0
+    }
+
+    /// What the row asks, to tell when that changes: its card, else the
+    /// asker's question in words.
+    var key: String {
+        if let card { return "card:" + card.id }
+        let e = (worker ?? item).session.escalation
+        return "words:\(e.interactionID)|\(e.text.trimmed)"
     }
 
     var answer: HAnswer {

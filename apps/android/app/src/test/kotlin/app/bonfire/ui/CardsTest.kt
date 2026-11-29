@@ -45,6 +45,8 @@ class CardsTest {
         }
         assertEquals("这一步改不回来：会递归或强制删除文件", destructiveLine(byRequest))
         assertEquals("这一步改不回来", destructiveLine(byOption))
+        assertEquals("会递归或强制删除文件，做了就改不回来。", destructiveConfirm(byRequest))
+        assertEquals("「rm x」做了就改不回来。", destructiveConfirm(PermissionRequest(summary = "rm x")))
         assertTrue(cardTitle(Interaction(permission = byRequest), "claude").endsWith("改不回来"))
         assertFalse(isDestructive(PermissionRequest(tool_name = "Bash", summary = "ls")))
     }

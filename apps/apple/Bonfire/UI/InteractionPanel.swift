@@ -424,8 +424,9 @@ private struct PermissionForm: View {
     var body: some View {
         let p = request
         let destructive = isDestructive(p)
-        // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
-        let grants = permissionGrants(p).filter { !(destructive && $0.scope == .always) }
+        // What cannot be undone is allowed once at most (ui-guidelines 6.4):
+        // a session rule would let the next one through without a card.
+        let grants = destructive ? [] : permissionGrants(p)
         VStack(alignment: .leading, spacing: 6) {
             Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)
@@ -456,7 +457,7 @@ private struct PermissionForm: View {
             }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("「\(p.summary.isEmpty ? p.toolName : p.summary)」" + (p.destructiveReason.isEmpty ? "" : p.destructiveReason + "，") + "做了就改不回来")
+            Text(destructiveConfirm(p))
         }
         // One field for the reason; the button says whether it goes along.
         HStack(spacing: 8) {

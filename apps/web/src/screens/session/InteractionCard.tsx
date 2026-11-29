@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { answerText, answerWords, answered, choicesOf, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
 import { useNames } from "@/model/names";
-import { allowNeedsConfirm, destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
+import { allowNeedsConfirm, destructiveConfirm, destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import { MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { Button } from "@/ui/Button";
@@ -204,7 +204,7 @@ function PermissionCard({
         open={confirming}
         onOpenChange={setConfirming}
         title="允许这一步？"
-        description={`「${interaction.summary}」${interaction.destructiveReason ? `${interaction.destructiveReason}，` : ""}做了就改不回来。`}
+        description={destructiveConfirm(interaction)}
         confirmLabel={SCOPE_WORDS[scope].allow}
         onConfirm={allow}
       />

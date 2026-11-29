@@ -130,10 +130,11 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                     )
                 }
                 // Each way to allow on its own row, with what it lets through. What
-                // cannot be undone is never allowed for good, and takes a yes first
+                // cannot be undone is allowed once at most (a session rule would let
+                // the next one through without a card), and takes a yes first
                 // (docs/ui-guidelines.md 6.1, 6.4).
                 val destructive = isDestructive(pm)
-                val grants = permissionGrants(pm).filter { !(destructive && it.scope == PermissionScope.PERMISSION_SCOPE_ALWAYS) }
+                val grants = if (destructive) emptyList() else permissionGrants(pm)
                 var confirming by remember(ix.id) { mutableStateOf<PermissionScope?>(null) }
                 if (destructive) NoticeLine(destructiveLine(pm) + "。允许前会再问一次", NoticeKind.WARNING, filled = false)
                 OptionBox(listOf(OptionRow("允许", "")) + grants.map { OptionRow(grantLabel(it.scope), it.note) }, picked = emptySet(), enabled = !busy, pick = Pick.ACTION) { i ->
@@ -145,7 +146,7 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                         onDismissRequest = { confirming = null },
                         title = { Text("允许这一步？") },
                         text = {
-                            Text("「${pm.summary.ifBlank { pm.tool_name }}」" + pm.destructive_reason.trim().let { if (it.isEmpty()) "" else "$it，" } + "做了就改不回来。")
+                            Text(destructiveConfirm(pm))
                         },
                         confirmButton = {
                             DangerButton(if (scope == PermissionScope.PERMISSION_SCOPE_ONCE) "允许这一次" else grantLabel(scope), {

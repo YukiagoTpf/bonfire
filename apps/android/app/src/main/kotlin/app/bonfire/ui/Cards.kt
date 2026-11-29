@@ -118,6 +118,13 @@ fun permissionGrants(p: PermissionRequest): List<PermissionGrant> = p.grants.ifE
  */
 fun isDestructive(p: PermissionRequest): Boolean = p.destructive || p.options.any { it.destructive }
 
+/**
+ * The confirm before allowing it: the daemon's reason names the command
+ * that counts, which may not be the summary's first line.
+ */
+fun destructiveConfirm(p: PermissionRequest): String =
+    p.destructive_reason.trim().let { if (it.isEmpty()) "「${p.summary.ifBlank { p.tool_name }}」做了就改不回来。" else "$it，做了就改不回来。" }
+
 /** What a destructive permission's card says, with why when the daemon says. */
 fun destructiveLine(p: PermissionRequest): String =
     p.destructive_reason.trim().let { if (it.isEmpty()) "这一步改不回来" else "这一步改不回来：$it" }

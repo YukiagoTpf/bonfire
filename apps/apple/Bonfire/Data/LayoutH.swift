@@ -145,8 +145,15 @@ func isDestructive(_ p: Bonfire_V1_PermissionRequest) -> Bool {
     p.destructive || p.options.contains(where: \.destructive)
 }
 
+/// The confirm before allowing it: the daemon's reason names the command
+/// that counts, which may not be the summary's first line.
+func destructiveConfirm(_ p: Bonfire_V1_PermissionRequest) -> String {
+    let why = p.destructiveReason.trimmingCharacters(in: .whitespaces)
+    return why.isEmpty ? "「\(p.summary.isEmpty ? p.toolName : p.summary)」做了就改不回来" : "\(why)，做了就改不回来"
+}
+
 /// What a destructive permission's card says, with why when the daemon
-/// says (「这一步改不回来：会递归或强制删除文件」).
+/// says (「这一步改不回来：「rm -rf out」会递归或强制删除文件」).
 func destructiveLine(_ p: Bonfire_V1_PermissionRequest) -> String {
     let why = p.destructiveReason.trimmingCharacters(in: .whitespaces)
     return why.isEmpty ? "这一步改不回来" : "这一步改不回来：\(why)"

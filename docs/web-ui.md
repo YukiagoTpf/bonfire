@@ -133,6 +133,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - `platform` 是 `web` 时，同一台设备可以开几个标签页，hub 不挤掉旧的。
 - 页面的 CSP：构建时写进 `<meta>`（`vite.config.ts`），和 hub 发页面时的响应头一样（少 `frame-ancestors`，`<meta>` 设不了）；两份都生效，取交集。WebSocket 连本页的 host，`connect-src 'self'` 就够。
 - 端到端（cookie、配对、两个标签页、移除）要 HTTPS：`__Host-` cookie 在 http 上存不下。用 hub 的 `[web] dir` 指向 `dist/`，`tls.mode = "self"`，浏览器忽略证书错误；开发服务器的 token 方式（8.4）不受影响。
+- WebKit 端到端检查在 `apps/web` 运行 `npx playwright install webkit`（首次）和 `npm run test:webkit`。它构建生产网页和 Firelink，在回环地址的随机端口启动临时 HTTPS hub，退出时关闭进程并清理数据。不进默认的 `npm run scan`。
+- 这个检查验证响应头和页面内两份 CSP 同时生效时，WebKit 能保存 `__Host-bonfire` cookie、通过同源 WSS 连接、让两个标签页同时在线，并在移除配对后返回配对页。
 
 ### 8.2 连接
 

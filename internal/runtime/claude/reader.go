@@ -1164,6 +1164,10 @@ func (r *runner) handleAssistant(l line, raw []byte, at time.Time) []runtime.Eve
 	}
 	if parent == "" {
 		if msg.Model != "" && msg.Model != r.s.Model {
+			// The CLI names the model that produced this message. Plan mode
+			// runs that turn on Opus even when the session was started with
+			// another model (testdata/plan_approve.jsonl); after ExitPlanMode
+			// it goes back to the session model.
 			r.s.Model = msg.Model
 			evs = append(evs, runtime.SessionMetaEvent{EventMeta: r.meta(at, ""), Model: msg.Model})
 		}

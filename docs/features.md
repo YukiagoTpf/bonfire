@@ -332,7 +332,7 @@ Android：
   - 顺手修了一个旧问题：Codex 0.166 把审批策略写成了对象，原来整条设置都读不出来，控制条上没有模型和强度。
   - 2026-11-01 补上：Codex 的权限（`/permissions` 选择器，名字照 Codex 0.166 的预设：ask for approval、approve for me、read only、full access）；电脑上切的模式，有人在手机上开着这个会话时，daemon 读屏发现就报（`protocol.md` 第 6.4 节）。
 - **和上面「放在哪」不一样、没做的**（2026-11-03 核对）：
-  - 计划模式就是权限胶囊里的 plan，没有单独的「计划 ×」；
+  - 计划模式就是权限胶囊里的 plan，没有单独的「计划 ×」。Claude Code 写计划的那一轮会用 Opus，即使开会话时选了 Haiku；批准后才回到会话模型。会话页的模型胶囊跟 assistant 消息，批准前会显示 opus（`protocol.md` 第 5.1 节）；
   - 会话行的「额度用完 · 14:00 恢复」没做；
   - 没有网关的 Claude 订阅用户的额度（`bonfire statusline`）没做；
   - 2026-11-03 起，环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 定住了强度时，换强度如实说「在这里改不了」，不假装换成（`ui-research.md` R18）。

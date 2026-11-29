@@ -64,7 +64,13 @@ func (h *Hub) Handler() http.Handler {
 	if h.web != nil {
 		mux.HandleFunc("GET /", s.webFile)
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			s.relay(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type server struct {

@@ -730,6 +730,8 @@ sudo -u firelink firelink release .
 
 ## 7. hub 串联（传火）：在外面也能看内网 hub 的电脑
 
+2026-11-29 起新部署用空间中转（第 7.4 节，`spaces.md`）：个人 hub 只转发加密连接，公司的对话记录不存到个人 hub。下面 7.1–7.3 的「把远端电脑并进汇聚 hub」过时，协议还认。
+
 第 6 节的公司 hub 只在公司网络里连得上。串联以后，个人 VPS 上的 hub（第 1 节，下面叫「汇聚 hub」）把公司 hub（「远端 hub」）的电脑接过来，手机在哪都能看、能操作（`architecture.md` 第 11.2 节）。
 
 先想清楚：
@@ -746,7 +748,7 @@ sudo -u firelink firelink release .
 sudo -u firelink firelink link token work -env my-mac -env my-pc/wsl:Ubuntu -config /etc/firelink/config.toml
 ```
 
-- `-env` 写电脑的名字或 id（`firelink devices` 里的），整台电脑；`<电脑>/<环境>` 只给一个环境。可以写好几个。
+- `-env` 写电脑的名字或 id（`firelink devices` 里的），整台电脑；`<电脑>/<环境>` 只给一个环境。可以写好几个。这会把对话记录存到个人 hub，过时；新部署用 `-relay`（第 7.4 节）。
 - `-all`：全部电脑，以后配对的也算。`-limited`：只能看、答卡片、发消息，不能新建会话、接管终端、转发端口。
 - 打出来的是一个一次性码（10 分钟），和要填进汇聚 hub 配置的 `url`、`pin`。token 本身不打印。
 - 以后在这里 `firelink devices` 能看到它（角色 `hublink`，最后一列是它能到哪）；`firelink revoke <设备 id>` 吊销，链路一分钟内断开，汇聚 hub 上的这些电脑随之消失。要改范围就再签一个、吊销旧的。
@@ -848,11 +850,48 @@ systemctl edit firelink
 - tailcat 不在 `PATH` 里时，`[[links]]` 里写 `tailcat_bin = "/opt/tailcat/tailcat"`。
 - 不想让 firelink 自己运行 tailcat，也可以像远端那样写一个 systemd 服务常驻 `tailcat forward <地址> 18443:8443`，再按第 7.2 节直连 `url = "https://127.0.0.1:18443"`（带 `pin`）。
 
-### 7.4 日常
+### 7.4 空间中转（relay，新部署）
+
+个人 hub 只转发加密连接，公司的代码和对话不经过、不存到个人 hub（`spaces.md`）。网页不做中转。
+
+**公司 hub**上签只给中转和代推提醒的 token：
+
+```sh
+sudo -u firelink firelink link token work -relay -config /etc/firelink/config.toml
+```
+
+打出来的码 10 分钟有效一次。把 `url`、`pin` 填进个人 hub 的配置。
+
+**个人 hub**的 `/etc/firelink/config.toml`：
+
+```toml
+[[links]]
+name = "work"
+url = "https://work-hub.example.com:8443"
+relay = true
+# 公司 hub 是自签证书时：
+pin = "sha256:…"
+```
+
+公司 hub 没有公网地址时，和 7.3 一样走 tailcat，同样写 `relay = true`。
+
+```sh
+sudo -u firelink firelink link add work <一次性码> -config /etc/firelink/config.toml
+systemctl restart firelink
+sudo -u firelink firelink link list -config /etc/firelink/config.toml
+```
+
+`link list` 的 RELAY 是 yes，WAITING 是公司空间等你回答的件数（没有内容）。STATE 是 connected 就可以中转。
+
+手机、桌面端：先直连公司 hub；连不上再把个人 hub 当 HTTPS 代理，`CONNECT <公司 hub_id>:443`，隧道里对公司 hub 做 TLS。公司 hub 不必放推送密钥：有事时个人 hub 推「公司有 N 件事要你回答」。
+
+旧的 `-env` / `-all` 并表 token 仍能用，新部署不要签。
+
+### 7.5 日常
 
 | 想做什么 | 在哪 | 命令 |
 | --- | --- | --- |
-| 看链路连没连上 | 汇聚 hub | `firelink link list`（STATE：connected、offline、dropped、no token、revoked、rejected；ERROR 是最近的错误） |
+| 看链路连没连上 | 汇聚 hub | `firelink link list`（STATE：connected、offline、dropped、no token、revoked、rejected；RELAY / WAITING 见第 7.4 节；ERROR 是最近的错误） |
 | 暂时断开，远端电脑从 App 里消失 | 汇聚 hub | `firelink link drop work`，几秒内生效 |
 | 恢复 | 汇聚 hub | `firelink link up work` |
 | 永久去掉 | 汇聚 hub | 删掉 `[[links]]` 那段、重启 firelink：它的电脑和对话记录一起删掉。再到远端 hub 吊销 token |

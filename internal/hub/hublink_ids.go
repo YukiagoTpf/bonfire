@@ -26,6 +26,9 @@ type LinkScope struct {
 	// messages, but not start sessions, take over terminals or forward
 	// ports.
 	Limited bool `json:"limited,omitempty"`
+	// Relay-only (docs/spaces.md): CONNECT to this hub and a content-free
+	// attention summary. No environments, sessions or items.
+	Relay bool `json:"relay,omitempty"`
 }
 
 // ParseLinkScope reads a device's scope; an empty one reaches nothing.

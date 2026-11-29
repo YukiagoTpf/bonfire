@@ -111,7 +111,8 @@ CREATE TABLE IF NOT EXISTS links (
   remote_hub_name TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
-  since_ms INTEGER NOT NULL DEFAULT 0
+  since_ms INTEGER NOT NULL DEFAULT 0,
+  waiting INTEGER NOT NULL DEFAULT 0
 );
 `
 
@@ -121,6 +122,7 @@ var columns = [][3]string{
 	// What a hublink token may reach (LinkScope, JSON).
 	{"devices", "scope", "TEXT NOT NULL DEFAULT ''"},
 	{"pair_codes", "scope", "TEXT NOT NULL DEFAULT ''"},
+	{"links", "waiting", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 // Object kinds in the fleet feed.
@@ -837,25 +839,27 @@ type LinkRow struct {
 	Status string
 	Error  string
 	Since  time.Time
+	// Last content-free attention count from the remote hub.
+	Waiting uint32
 }
 
 // Link returns a link's row; a zero row (with the name) if it has none.
 func (s *Store) Link(name string) (LinkRow, error) {
 	r := LinkRow{Name: name}
 	var off int
-	var since int64
-	err := s.db.QueryRow(`SELECT off, remote_hub_id, remote_hub_name, status, error, since_ms FROM links WHERE name = ?`, name).
-		Scan(&off, &r.RemoteID, &r.RemoteName, &r.Status, &r.Error, &since)
+	var since, waiting int64
+	err := s.db.QueryRow(`SELECT off, remote_hub_id, remote_hub_name, status, error, since_ms, waiting FROM links WHERE name = ?`, name).
+		Scan(&off, &r.RemoteID, &r.RemoteName, &r.Status, &r.Error, &since, &waiting)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil
 	}
-	r.Off, r.Since = off != 0, time.UnixMilli(since)
+	r.Off, r.Since, r.Waiting = off != 0, time.UnixMilli(since), uint32(waiting)
 	return r, err
 }
 
 // Links lists the links the store knows of.
 func (s *Store) Links() ([]LinkRow, error) {
-	rows, err := s.db.Query(`SELECT name, off, remote_hub_id, remote_hub_name, status, error, since_ms FROM links ORDER BY name`)
+	rows, err := s.db.Query(`SELECT name, off, remote_hub_id, remote_hub_name, status, error, since_ms, waiting FROM links ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -864,11 +868,11 @@ func (s *Store) Links() ([]LinkRow, error) {
 	for rows.Next() {
 		var r LinkRow
 		var off int
-		var since int64
-		if err := rows.Scan(&r.Name, &off, &r.RemoteID, &r.RemoteName, &r.Status, &r.Error, &since); err != nil {
+		var since, waiting int64
+		if err := rows.Scan(&r.Name, &off, &r.RemoteID, &r.RemoteName, &r.Status, &r.Error, &since, &waiting); err != nil {
 			return nil, err
 		}
-		r.Off, r.Since = off != 0, time.UnixMilli(since)
+		r.Off, r.Since, r.Waiting = off != 0, time.UnixMilli(since), uint32(waiting)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -899,5 +903,12 @@ func (s *Store) SetLinkRemote(name, hubID, hubName string) error {
 	_, err := s.db.Exec(`INSERT INTO links (name, remote_hub_id, remote_hub_name) VALUES (?, ?, ?)
 		ON CONFLICT (name) DO UPDATE SET remote_hub_id = excluded.remote_hub_id, remote_hub_name = excluded.remote_hub_name`,
 		name, hubID, hubName)
+	return err
+}
+
+// SetLinkWaiting records the last attention count from the remote hub.
+func (s *Store) SetLinkWaiting(name string, n uint32) error {
+	_, err := s.db.Exec(`INSERT INTO links (name, waiting) VALUES (?, ?)
+		ON CONFLICT (name) DO UPDATE SET waiting = excluded.waiting`, name, n)
 	return err
 }

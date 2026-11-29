@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bonfire/v1/client.proto.
  */
 export const file_bonfire_v1_client: GenFile = /*@__PURE__*/
-  fileDesc("Chdib25maXJlL3YxL2NsaWVudC5wcm90bxIKYm9uZmlyZS52MSKcAQoLQ2xpZW50SGVsbG8SGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoDRITCgthcHBfdmVyc2lvbhgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIRCglkZXZpY2VfaWQYBCABKAkSFAoMY2FwYWJpbGl0aWVzGAUgAygJEiMKBWRyb3BzGAYgAygLMhQuYm9uZmlyZS52MS5MaW5rRHJvcCKZAQoITGlua0Ryb3ASDAoEY29ubhgBIAEoDRIRCglvcGVuZWRfYXQYAiABKAMSEQoJY2xvc2VkX2F0GAMgASgDEg4KBnJlYXNvbhgEIAEoCRISCgpjbG9zZV9jb2RlGAUgASgFEg8KB25ldHdvcmsYBiABKAkSEgoKZm9yZWdyb3VuZBgHIAEoCBIQCgh3ZWxjb21lZBgIIAEoCCK5AQoHV2VsY29tZRIOCgZodWJfaWQYASABKAkSEAoIaHViX25hbWUYAiABKAkSFgoOc2VydmVyX3ZlcnNpb24YAyABKAkSFAoMY2FwYWJpbGl0aWVzGAQgAygJEiQKBHJvbGUYBSABKA4yFi5ib25maXJlLnYxLkRldmljZVJvbGUSEQoJZGV2aWNlX2lkGAYgASgJEiUKBnVwZGF0ZRgHIAEoCzIVLmJvbmZpcmUudjEuSHViVXBkYXRlIisKCUh1YlVwZGF0ZRIPCgd2ZXJzaW9uGAEgASgJEg0KBWJ1aWxkGAIgASgDIgQKAk9rIoABCglTdWJzY3JpYmUSDQoFdG9waWMYASABKAkSDQoFc2luY2UYAiABKAQSDwoHaGlzdG9yeRgDIAEoCRITCgtsYXp5X2ltYWdlcxgEIAEoCBIvCgh0ZXJtaW5hbBgFIAEoCzIdLmJvbmZpcmUudjEuVGVybWluYWxTdWJzY3JpYmUiHAoLVW5zdWJzY3JpYmUSDQoFdG9waWMYASABKAkiJAoHRGVsZXRlZBIMCgRraW5kGAEgASgJEgsKA2tleRgCIAEoCSLgAgoLRmxlZXRVcGRhdGUSCwoDcmV2GAEgASgEEgwKBGZ1bGwYAiABKAgSJQoIbWFjaGluZXMYAyADKAsyEy5ib25maXJlLnYxLk1hY2hpbmUSHQoEZW52cxgEIAMoCzIPLmJvbmZpcmUudjEuRW52EiwKCHNlc3Npb25zGAUgAygLMhouYm9uZmlyZS52MS5TZXNzaW9uU3VtbWFyeRItCgxpbnRlcmFjdGlvbnMYBiADKAsyFy5ib25maXJlLnYxLkludGVyYWN0aW9uEiQKB2RlbGV0ZWQYByADKAsyEy5ib25maXJlLnYxLkRlbGV0ZWQSJQoIcGVyc29uYXMYCCADKAsyEy5ib25maXJlLnYxLlBlcnNvbmESJQoIcHJvamVjdHMYCSADKAsyEy5ib25maXJlLnYxLlByb2plY3QSHwoFdGFza3MYCiADKAsyEC5ib25maXJlLnYxLlRhc2siawoHUGVyc29uYRIOCgZmYW1pbHkYASABKAkSEAoIaW1hZ2VfaWQYAiABKAkSDAoEbWltZRgDIAEoCRIMCgRzaXplGAQgASgEEhUKDXVwZGF0ZWRfYXRfbXMYBSABKAMSCwoDcmV2GAYgASgEIo8BCg9TZXNzaW9uU25hcHNob3QSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIPCgdoaXN0b3J5GAIgASgJEhEKCXJld3JpdHRlbhgDIAEoCBIfCgV0dXJucxgEIAMoCzIQLmJvbmZpcmUudjEuVHVybhIOCgZ0b19zZXEYBSABKAQisAEKDFNlc3Npb25JdGVtcxInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg8KB2hpc3RvcnkYAiABKAkSEAoIZnJvbV9zZXEYAyABKAQSDgoGdG9fc2VxGAQgASgEEh8KBWl0ZW1zGAUgAygLMhAuYm9uZmlyZS52MS5JdGVtEg8KB2JhY2tsb2cYBiABKAgSEgoKbW9yZV9hZnRlchgHIAEoCCJWCgpUdXJuVXBkYXRlEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSHwoFdHVybnMYAiADKAsyEC5ib25maXJlLnYxLlR1cm4isQEKCExpdmVUYWlsEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDwoHdHVybl9pZBgCIAEoCRIMCgR0ZXh0GAMgASgJEg0KBXRzX21zGAQgASgDEhIKCnN1Z2dlc3Rpb24YBSABKAkSEAoIdGhpbmtpbmcYBiABKAkSEwoLdG9vbF91c2VfaWQYByABKAkSEwoLdG9vbF9vdXRwdXQYCCABKAkiYgoQVHVybnNQYWdlUmVxdWVzdBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEhYKDmJlZm9yZV90dXJuX2lkGAIgASgJEg0KBWxpbWl0GAMgASgNIk8KCVR1cm5zUGFnZRIPCgdoaXN0b3J5GAEgASgJEh8KBXR1cm5zGAIgAygLMhAuYm9uZmlyZS52MS5UdXJuEhAKCGhhc19tb3JlGAMgASgIIpABCgxJdGVtc1JlcXVlc3QSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIQCghzZXFfZnJvbRgCIAEoBBIOCgZzZXFfdG8YAyABKAQSEQoJYWZ0ZXJfc2VxGAQgASgEEg0KBWxpbWl0GAUgASgNEhMKC2xhenlfaW1hZ2VzGAYgASgIImEKCUl0ZW1zUGFnZRIPCgdoaXN0b3J5GAEgASgJEh8KBWl0ZW1zGAIgAygLMhAuYm9uZmlyZS52MS5JdGVtEg4KBnRvX3NlcRgDIAEoBBISCgptb3JlX2FmdGVyGAQgASgIIkcKD0l0ZW1GdWxsUmVxdWVzdBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEgsKA3NlcRgCIAEoBCLjAgoMU3RhcnRTZXNzaW9uEhIKCm1hY2hpbmVfaWQYASABKAkSDgoGZW52X2lkGAIgASgJEgsKA2N3ZBgDIAEoCRIQCghsYXVuY2hlchgEIAEoCRIOCgZwcm9tcHQYBSABKAkSEQoJd29ya3NwYWNlGAYgASgJEh8KF3Jlc3VtZV9hZ2VudF9zZXNzaW9uX2lkGAcgASgJEg0KBW1vZGVsGAggASgJEg4KBmVmZm9ydBgJIAEoCRIXCg9wZXJtaXNzaW9uX21vZGUYCiABKAkSKwoLYXR0YWNobWVudHMYCyADKAsyFi5ib25maXJlLnYxLkF0dGFjaG1lbnQSJQoEcm9sZRgMIAEoDjIXLmJvbmZpcmUudjEuU2Vzc2lvblJvbGUSFgoOcGFyZW50X3BhbmVfaWQYDSABKAkSEgoKdGFza190aXRsZRgOIAEoCRIUCgxzYW5kYm94X21vZGUYDyABKAkiKQoLSW1hZ2VVcGxvYWQSDAoEbWltZRgBIAEoCRIMCgRkYXRhGAIgASgMItgBCgtTZW5kTWVzc2FnZRInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEgwKBHRleHQYAiABKAkSJwoGaW1hZ2VzGAMgAygLMhcuYm9uZmlyZS52MS5JbWFnZVVwbG9hZBIVCg1jbGllbnRfbXNnX2lkGAQgASgJEhMKC2NsZWFyX2RyYWZ0GAUgASgJEisKC2F0dGFjaG1lbnRzGAYgAygLMhYuYm9uZmlyZS52MS5BdHRhY2htZW50EhAKCGRlbGl2ZXJ5GAcgASgJIkIKCUZldGNoRmlsZRInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEgwKBHBhdGgYAiABKAkiNAoKU2VuZFJlc3VsdBImCghkZWxpdmVyeRgBIAEoDjIULmJvbmZpcmUudjEuRGVsaXZlcnkilAEKC1F1ZXVlQWN0aW9uEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSKwoGYWN0aW9uGAIgASgOMhsuYm9uZmlyZS52MS5RdWV1ZUFjdGlvbktpbmQSDQoFaW5kZXgYAyABKA0SDAoEdGV4dBgEIAEoCRISCgptZXNzYWdlX2lkGAUgASgJIjAKEVF1ZXVlQWN0aW9uUmVzdWx0EgwKBHRleHQYASABKAkSDQoFdGV4dHMYAiADKAkiqwEKBlJld2luZBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg4KBnByb21wdBgCIAEoCRIMCgRza2lwGAMgASgNEhQKDHJlc3RvcmVfY29kZRgEIAEoCBIPCgd0dXJuX2lkGAUgASgJEhIKCnRhcmdldF9zZXEYBiABKAQSDgoGYW5jaG9yGAcgASgJEg8KB2RyeV9ydW4YCCABKAgidAoHUmV3b3VuZBIVCg1jb2RlX3Jlc3RvcmVkGAEgASgIEhQKDGNvbnRpbnVlZF9ieRgCIAEoCRIVCg1maWxlc19jaGFuZ2VkGAMgAygJEhIKCmluc2VydGlvbnMYBCABKA0SEQoJZGVsZXRpb25zGAUgASgNIl8KElN0b3BCYWNrZ3JvdW5kVGFzaxInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEhMKC3Rvb2xfdXNlX2lkGAIgASgJEgsKA2FsbBgDIAEoCCJPCghTZW5kS2V5cxInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEgwKBGtleXMYAiADKAkSDAoEdGV4dBgDIAEoCSI0CglJbnRlcnJ1cHQSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZiJsChJSZXNvbHZlSW50ZXJhY3Rpb24SFgoOaW50ZXJhY3Rpb25faWQYASABKAkSKgoKcmVzb2x1dGlvbhgCIAEoCzIWLmJvbmZpcmUudjEuUmVzb2x1dGlvbhISCgpyZXF1ZXN0X2lkGAMgASgJIjMKCE1hcmtTZWVuEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYiYgoKUmVhZFNjcmVlbhInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBWxpbmVzGAIgASgNEg4KBnJlY2VudBgDIAEoCBIMCgRhbnNpGAQgASgIIkMKBlNjcmVlbhIMCgR0ZXh0GAEgASgJEisKC2hvc3Rfc3RhdHVzGAIgASgOMhYuYm9uZmlyZS52MS5Ib3N0U3RhdHVzIjMKDUxpc3RMYXVuY2hlcnMSEgoKbWFjaGluZV9pZBgBIAEoCRIOCgZlbnZfaWQYAiABKAkiTAoMTGF1bmNoZXJMaXN0EicKCWxhdW5jaGVycxgBIAMoCzIULmJvbmZpcmUudjEuTGF1bmNoZXISEwoLdGFrZXNfZmlsZXMYAiABKAgiigEKEVNldFNlc3Npb25PcHRpb25zEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDQoFbW9kZWwYAiABKAkSDgoGZWZmb3J0GAMgASgJEhcKD3Blcm1pc3Npb25fbW9kZRgEIAEoCRIUCgxzYW5kYm94X21vZGUYBSABKAkiSAoHQ29tcGFjdBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEhQKDGluc3RydWN0aW9ucxgCIAEoCSI6Cg9OZXdDb252ZXJzYXRpb24SJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZiJYCgpFbmRTZXNzaW9uEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSEgoKY2xvc2VfcGFuZRgCIAEoCBINCgVmb3JjZRgDIAEoCCJrCgpMaXN0TW9kZWxzEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSEgoKbWFjaGluZV9pZBgCIAEoCRIOCgZlbnZfaWQYAyABKAkSEAoIbGF1bmNoZXIYBCABKAkiNAoJTW9kZWxMaXN0EicKBm1vZGVscxgBIAMoCzIXLmJvbmZpcmUudjEuTW9kZWxPcHRpb24ilQEKC01vZGVsT3B0aW9uEg0KBWxhYmVsGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEg8KB2N1cnJlbnQYAyABKAgSDwoHZWZmb3J0cxgEIAMoCRIQCghyZWxhdW5jaBgFIAEoCBIWCg5zdXBwb3J0c19pbWFnZRgGIAEoCBIWCg5jb250ZXh0X3dpbmRvdxgHIAEoBCI3CgxMaXN0Q29tbWFuZHMSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZiI6CgtDb21tYW5kTGlzdBIrCghjb21tYW5kcxgBIAMoCzIZLmJvbmZpcmUudjEuQ29tbWFuZE9wdGlvbiJACg1Db21tYW5kT3B0aW9uEgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSDAoEa2luZBgDIAEoCSI2CgtMaXN0Q2hhbmdlcxInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmIlAKCkNoYW5nZUxpc3QSDAoEbm90ZRgBIAEoCRImCgVmaWxlcxgCIAMoCzIXLmJvbmZpcmUudjEuQ2hhbmdlZEZpbGUSDAoEbW9yZRgDIAEoCCJ1CgtDaGFuZ2VkRmlsZRIMCgRwYXRoGAEgASgJEg4KBnN0YXR1cxgCIAEoCRITCgtsaW5lc19hZGRlZBgDIAEoDRIVCg1saW5lc19yZW1vdmVkGAQgASgNEgwKBGRpZmYYBSABKAkSDgoGYmluYXJ5GAYgASgIIkMKCUxpc3RGaWxlcxInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBXF1ZXJ5GAIgASgJIhkKCEZpbGVMaXN0Eg0KBXBhdGhzGAEgAygJIlgKCVNhdmVEcmFmdBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEgwKBHRleHQYAiABKAkSFAoMZWRpdGVkX2F0X21zGAMgASgDIkkKD1NldFNlc3Npb25FbW9qaRInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBWVtb2ppGAIgASgJIkkKD1NldFNlc3Npb25UaXRsZRInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBXRpdGxlGAIgASgJIkoKEFJldHVyblRvQ29tcHV0ZXISJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhINCgVmb2N1cxgCIAEoCCJMChJSZXR1cm5lZFRvQ29tcHV0ZXISEAoIcmVsZWFzZWQYASABKAgSEwoLaGFuZGVkX2JhY2sYAiABKA0SDwoHZm9jdXNlZBgDIAEoCCIjCg1VcGRhdGVNYWNoaW5lEhIKCm1hY2hpbmVfaWQYASABKAkiLwoNVXBkYXRlU3RhcnRlZBINCgVidWlsZBgBIAEoAxIPCgdtZXNzYWdlGAIgASgJIpYBCglQdXNoUHJlZnMSKwoJdHVybl9kb25lGAEgASgOMhguYm9uZmlyZS52MS5UdXJuRG9uZVB1c2gSGQoRbG9uZ190dXJuX3NlY29uZHMYAiABKA0SFgoObXV0ZV9uZWVkc195b3UYAyABKAgSDwoHc3VtbWFyeRhGIAEoCBIYChBwdXNoX2F0X2NvbXB1dGVyGFAgASgIIpABCgxSZWdpc3RlclB1c2gSKgoIcGxhdGZvcm0YASABKA4yGC5ib25maXJlLnYxLlB1c2hQbGF0Zm9ybRINCgV0b2tlbhgCIAEoCRIkCgVwcmVmcxgDIAEoCzIVLmJvbmZpcmUudjEuUHVzaFByZWZzEg4KBmFwcF9pZBgEIAEoCRIPCgdzYW5kYm94GAUgASgIIhAKDlVucmVnaXN0ZXJQdXNoIiEKC0NsaWVudFN0YXRlEhIKCmZvcmVncm91bmQYASABKAgiSQoPU2V0U2Vzc2lvbk11dGVkEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDQoFbXV0ZWQYAiABKAgiQwoITW92ZUNhcmQSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIOCgZjb2x1bW4YAiABKAkiSwoOQXJjaGl2ZVNlc3Npb24SJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIQCghhcmNoaXZlZBgCIAEoCCIyCghTdG9wVGVhbRImCgZsZWFkZXIYASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYiiAEKCUFza0tlZXBlchIPCgdwcm9qZWN0GAEgASgJEhIKCm1hY2hpbmVfaWQYAiABKAkSDgoGZW52X2lkGAMgASgJEgsKA2N3ZBgEIAEoCRIMCgR0ZXh0GAUgASgJEisKC2F0dGFjaG1lbnRzGAYgAygLMhYuYm9uZmlyZS52MS5BdHRhY2htZW50IkoKC0tlZXBlclJlcGx5EioKBmtlZXBlchgBIAEoCzIaLmJvbmZpcmUudjEuU2Vzc2lvblN1bW1hcnkSDwoHc3RhcnRlZBgCIAEoCCIzCghUYWtlT3ZlchInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmImMKDkF0dGVudGlvblJ1bGVzEhoKEmFyY2hpdmVfaWRsZV9ob3VycxgBIAEoDRIVCg1hcmNoaXZlX3Rlc3RzGAIgASgIEh4KFmVzY2FsYXRlX2FmdGVyX21pbnV0ZXMYAyABKA0iEwoRR2V0QXR0ZW50aW9uUnVsZXMiUwoMQ3JlYXRlSW52aXRlEiQKBGtpbmQYASABKA4yFi5ib25maXJlLnYxLkludml0ZUtpbmQSDAoEbmFtZRgCIAEoCRIPCgdsaW1pdGVkGAMgASgIInEKBkludml0ZRIMCgRjb2RlGAEgASgJEhUKDWV4cGlyZXNfYXRfbXMYAiABKAMSDAoEbGluaxgDIAEoCRISCgppbnN0YWxsX3NoGAQgASgJEhMKC2luc3RhbGxfcHMxGAUgASgJEgsKA2NsaRgGIAEoCSJXCgtGb3JrU2Vzc2lvbhInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg8KB3R1cm5faWQYAiABKAkSDgoGYW5jaG9yGAMgASgJImcKFkxpc3RJbXBvcnRhYmxlU2Vzc2lvbnMSEgoKbWFjaGluZV9pZBgBIAEoCRIOCgZlbnZfaWQYAiABKAkSDQoFYWdlbnQYAyABKAkSCwoDY3dkGAQgASgJEg0KBWxpbWl0GAUgASgNIncKEUltcG9ydGFibGVTZXNzaW9uEg0KBWFnZW50GAEgASgJEhEKCW5hdGl2ZV9pZBgCIAEoCRINCgV0aXRsZRgDIAEoCRILCgNjd2QYBCABKAkSFQoNdXBkYXRlZF9hdF9tcxgFIAEoAxINCgVtb2RlbBgGIAEoCSJIChVJbXBvcnRhYmxlU2Vzc2lvbkxpc3QSLwoIc2Vzc2lvbnMYASADKAsyHS5ib25maXJlLnYxLkltcG9ydGFibGVTZXNzaW9uIiwKBlNpZGVRQRIQCghxdWVzdGlvbhgBIAEoCRIQCghyZXNwb25zZRgCIAEoCSJuCgxTaWRlUXVlc3Rpb24SJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIQCghxdWVzdGlvbhgCIAEoCRIjCgdoaXN0b3J5GAMgAygLMhIuYm9uZmlyZS52MS5TaWRlUUEiNgoRU2lkZVF1ZXN0aW9uUmVwbHkSDgoGYW5zd2VyGAEgASgJEhEKCXN5bnRoZXRpYxgCIAEoCCI5Cg5SZWxlYXNlU2Vzc2lvbhInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmKosBCgpEZXZpY2VSb2xlEhsKF0RFVklDRV9ST0xFX1VOU1BFQ0lGSUVEEAASFQoRREVWSUNFX1JPTEVfT1dORVIQARIXChNERVZJQ0VfUk9MRV9MSU1JVEVEEAISFwoTREVWSUNFX1JPTEVfTUFDSElORRADEhcKE0RFVklDRV9ST0xFX0hVQkxJTksQMiqRAQoPUXVldWVBY3Rpb25LaW5kEiEKHVFVRVVFX0FDVElPTl9LSU5EX1VOU1BFQ0lGSUVEEAASHgoaUVVFVUVfQUNUSU9OX0tJTkRfU0VORF9OT1cQARIeChpRVUVVRV9BQ1RJT05fS0lORF9XSVRIRFJBVxACEhsKF1FVRVVFX0FDVElPTl9LSU5EX0NMRUFSEAMqXAoMUHVzaFBsYXRmb3JtEh0KGVBVU0hfUExBVEZPUk1fVU5TUEVDSUZJRUQQABIVChFQVVNIX1BMQVRGT1JNX0ZDTRABEhYKElBVU0hfUExBVEZPUk1fQVBOUxACKnwKDFR1cm5Eb25lUHVzaBIeChpUVVJOX0RPTkVfUFVTSF9VTlNQRUNJRklFRBAAEhkKFVRVUk5fRE9ORV9QVVNIX0FMV0FZUxABEhcKE1RVUk5fRE9ORV9QVVNIX0xPTkcQAhIYChRUVVJOX0RPTkVfUFVTSF9ORVZFUhADKloKCkludml0ZUtpbmQSGwoXSU5WSVRFX0tJTkRfVU5TUEVDSUZJRUQQABIXChNJTlZJVEVfS0lORF9NQUNISU5FEAESFgoSSU5WSVRFX0tJTkRfREVWSUNFEAJCRVpDZ2l0aHViLmNvbS9ZdWtpYWdvVHBmL2JvbmZpcmUvaW50ZXJuYWwvcHJvdG9jb2wvYm9uZmlyZXYxO2JvbmZpcmV2MWIGcHJvdG8z", [file_bonfire_v1_terminal, file_bonfire_v1_types, file_bonfire_v1_ledger]);
+  fileDesc("Chdib25maXJlL3YxL2NsaWVudC5wcm90bxIKYm9uZmlyZS52MSKcAQoLQ2xpZW50SGVsbG8SGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoDRITCgthcHBfdmVyc2lvbhgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIRCglkZXZpY2VfaWQYBCABKAkSFAoMY2FwYWJpbGl0aWVzGAUgAygJEiMKBWRyb3BzGAYgAygLMhQuYm9uZmlyZS52MS5MaW5rRHJvcCKZAQoITGlua0Ryb3ASDAoEY29ubhgBIAEoDRIRCglvcGVuZWRfYXQYAiABKAMSEQoJY2xvc2VkX2F0GAMgASgDEg4KBnJlYXNvbhgEIAEoCRISCgpjbG9zZV9jb2RlGAUgASgFEg8KB25ldHdvcmsYBiABKAkSEgoKZm9yZWdyb3VuZBgHIAEoCBIQCgh3ZWxjb21lZBgIIAEoCCK5AQoHV2VsY29tZRIOCgZodWJfaWQYASABKAkSEAoIaHViX25hbWUYAiABKAkSFgoOc2VydmVyX3ZlcnNpb24YAyABKAkSFAoMY2FwYWJpbGl0aWVzGAQgAygJEiQKBHJvbGUYBSABKA4yFi5ib25maXJlLnYxLkRldmljZVJvbGUSEQoJZGV2aWNlX2lkGAYgASgJEiUKBnVwZGF0ZRgHIAEoCzIVLmJvbmZpcmUudjEuSHViVXBkYXRlIisKCUh1YlVwZGF0ZRIPCgd2ZXJzaW9uGAEgASgJEg0KBWJ1aWxkGAIgASgDIgQKAk9rIoABCglTdWJzY3JpYmUSDQoFdG9waWMYASABKAkSDQoFc2luY2UYAiABKAQSDwoHaGlzdG9yeRgDIAEoCRITCgtsYXp5X2ltYWdlcxgEIAEoCBIvCgh0ZXJtaW5hbBgFIAEoCzIdLmJvbmZpcmUudjEuVGVybWluYWxTdWJzY3JpYmUiHAoLVW5zdWJzY3JpYmUSDQoFdG9waWMYASABKAkiJAoHRGVsZXRlZBIMCgRraW5kGAEgASgJEgsKA2tleRgCIAEoCSKJAwoLRmxlZXRVcGRhdGUSCwoDcmV2GAEgASgEEgwKBGZ1bGwYAiABKAgSJQoIbWFjaGluZXMYAyADKAsyEy5ib25maXJlLnYxLk1hY2hpbmUSHQoEZW52cxgEIAMoCzIPLmJvbmZpcmUudjEuRW52EiwKCHNlc3Npb25zGAUgAygLMhouYm9uZmlyZS52MS5TZXNzaW9uU3VtbWFyeRItCgxpbnRlcmFjdGlvbnMYBiADKAsyFy5ib25maXJlLnYxLkludGVyYWN0aW9uEiQKB2RlbGV0ZWQYByADKAsyEy5ib25maXJlLnYxLkRlbGV0ZWQSJQoIcGVyc29uYXMYCCADKAsyEy5ib25maXJlLnYxLlBlcnNvbmESJQoIcHJvamVjdHMYCSADKAsyEy5ib25maXJlLnYxLlByb2plY3QSHwoFdGFza3MYCiADKAsyEC5ib25maXJlLnYxLlRhc2sSJwoGc3BhY2VzGAsgAygLMhcuYm9uZmlyZS52MS5MaW5rZWRTcGFjZSJeCgtMaW5rZWRTcGFjZRIOCgZodWJfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgd3YWl0aW5nGAMgASgNEhEKCXJlYWNoYWJsZRgEIAEoCBINCgVyZWxheRgFIAEoCCJrCgdQZXJzb25hEg4KBmZhbWlseRgBIAEoCRIQCghpbWFnZV9pZBgCIAEoCRIMCgRtaW1lGAMgASgJEgwKBHNpemUYBCABKAQSFQoNdXBkYXRlZF9hdF9tcxgFIAEoAxILCgNyZXYYBiABKAQijwEKD1Nlc3Npb25TbmFwc2hvdBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg8KB2hpc3RvcnkYAiABKAkSEQoJcmV3cml0dGVuGAMgASgIEh8KBXR1cm5zGAQgAygLMhAuYm9uZmlyZS52MS5UdXJuEg4KBnRvX3NlcRgFIAEoBCKwAQoMU2Vzc2lvbkl0ZW1zEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDwoHaGlzdG9yeRgCIAEoCRIQCghmcm9tX3NlcRgDIAEoBBIOCgZ0b19zZXEYBCABKAQSHwoFaXRlbXMYBSADKAsyEC5ib25maXJlLnYxLkl0ZW0SDwoHYmFja2xvZxgGIAEoCBISCgptb3JlX2FmdGVyGAcgASgIIlYKClR1cm5VcGRhdGUSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIfCgV0dXJucxgCIAMoCzIQLmJvbmZpcmUudjEuVHVybiKxAQoITGl2ZVRhaWwSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIPCgd0dXJuX2lkGAIgASgJEgwKBHRleHQYAyABKAkSDQoFdHNfbXMYBCABKAMSEgoKc3VnZ2VzdGlvbhgFIAEoCRIQCgh0aGlua2luZxgGIAEoCRITCgt0b29sX3VzZV9pZBgHIAEoCRITCgt0b29sX291dHB1dBgIIAEoCSJiChBUdXJuc1BhZ2VSZXF1ZXN0EicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSFgoOYmVmb3JlX3R1cm5faWQYAiABKAkSDQoFbGltaXQYAyABKA0iTwoJVHVybnNQYWdlEg8KB2hpc3RvcnkYASABKAkSHwoFdHVybnMYAiADKAsyEC5ib25maXJlLnYxLlR1cm4SEAoIaGFzX21vcmUYAyABKAgikAEKDEl0ZW1zUmVxdWVzdBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEhAKCHNlcV9mcm9tGAIgASgEEg4KBnNlcV90bxgDIAEoBBIRCglhZnRlcl9zZXEYBCABKAQSDQoFbGltaXQYBSABKA0SEwoLbGF6eV9pbWFnZXMYBiABKAgiYQoJSXRlbXNQYWdlEg8KB2hpc3RvcnkYASABKAkSHwoFaXRlbXMYAiADKAsyEC5ib25maXJlLnYxLkl0ZW0SDgoGdG9fc2VxGAMgASgEEhIKCm1vcmVfYWZ0ZXIYBCABKAgiRwoPSXRlbUZ1bGxSZXF1ZXN0EicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSCwoDc2VxGAIgASgEIuMCCgxTdGFydFNlc3Npb24SEgoKbWFjaGluZV9pZBgBIAEoCRIOCgZlbnZfaWQYAiABKAkSCwoDY3dkGAMgASgJEhAKCGxhdW5jaGVyGAQgASgJEg4KBnByb21wdBgFIAEoCRIRCgl3b3Jrc3BhY2UYBiABKAkSHwoXcmVzdW1lX2FnZW50X3Nlc3Npb25faWQYByABKAkSDQoFbW9kZWwYCCABKAkSDgoGZWZmb3J0GAkgASgJEhcKD3Blcm1pc3Npb25fbW9kZRgKIAEoCRIrCgthdHRhY2htZW50cxgLIAMoCzIWLmJvbmZpcmUudjEuQXR0YWNobWVudBIlCgRyb2xlGAwgASgOMhcuYm9uZmlyZS52MS5TZXNzaW9uUm9sZRIWCg5wYXJlbnRfcGFuZV9pZBgNIAEoCRISCgp0YXNrX3RpdGxlGA4gASgJEhQKDHNhbmRib3hfbW9kZRgPIAEoCSIpCgtJbWFnZVVwbG9hZBIMCgRtaW1lGAEgASgJEgwKBGRhdGEYAiABKAwi2AEKC1NlbmRNZXNzYWdlEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDAoEdGV4dBgCIAEoCRInCgZpbWFnZXMYAyADKAsyFy5ib25maXJlLnYxLkltYWdlVXBsb2FkEhUKDWNsaWVudF9tc2dfaWQYBCABKAkSEwoLY2xlYXJfZHJhZnQYBSABKAkSKwoLYXR0YWNobWVudHMYBiADKAsyFi5ib25maXJlLnYxLkF0dGFjaG1lbnQSEAoIZGVsaXZlcnkYByABKAkiQgoJRmV0Y2hGaWxlEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDAoEcGF0aBgCIAEoCSI0CgpTZW5kUmVzdWx0EiYKCGRlbGl2ZXJ5GAEgASgOMhQuYm9uZmlyZS52MS5EZWxpdmVyeSKUAQoLUXVldWVBY3Rpb24SJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhIrCgZhY3Rpb24YAiABKA4yGy5ib25maXJlLnYxLlF1ZXVlQWN0aW9uS2luZBINCgVpbmRleBgDIAEoDRIMCgR0ZXh0GAQgASgJEhIKCm1lc3NhZ2VfaWQYBSABKAkiMAoRUXVldWVBY3Rpb25SZXN1bHQSDAoEdGV4dBgBIAEoCRINCgV0ZXh0cxgCIAMoCSKrAQoGUmV3aW5kEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDgoGcHJvbXB0GAIgASgJEgwKBHNraXAYAyABKA0SFAoMcmVzdG9yZV9jb2RlGAQgASgIEg8KB3R1cm5faWQYBSABKAkSEgoKdGFyZ2V0X3NlcRgGIAEoBBIOCgZhbmNob3IYByABKAkSDwoHZHJ5X3J1bhgIIAEoCCJ0CgdSZXdvdW5kEhUKDWNvZGVfcmVzdG9yZWQYASABKAgSFAoMY29udGludWVkX2J5GAIgASgJEhUKDWZpbGVzX2NoYW5nZWQYAyADKAkSEgoKaW5zZXJ0aW9ucxgEIAEoDRIRCglkZWxldGlvbnMYBSABKA0iXwoSU3RvcEJhY2tncm91bmRUYXNrEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSEwoLdG9vbF91c2VfaWQYAiABKAkSCwoDYWxsGAMgASgIIk8KCFNlbmRLZXlzEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDAoEa2V5cxgCIAMoCRIMCgR0ZXh0GAMgASgJIjQKCUludGVycnVwdBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmImwKElJlc29sdmVJbnRlcmFjdGlvbhIWCg5pbnRlcmFjdGlvbl9pZBgBIAEoCRIqCgpyZXNvbHV0aW9uGAIgASgLMhYuYm9uZmlyZS52MS5SZXNvbHV0aW9uEhIKCnJlcXVlc3RfaWQYAyABKAkiMwoITWFya1NlZW4SJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZiJiCgpSZWFkU2NyZWVuEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDQoFbGluZXMYAiABKA0SDgoGcmVjZW50GAMgASgIEgwKBGFuc2kYBCABKAgiQwoGU2NyZWVuEgwKBHRleHQYASABKAkSKwoLaG9zdF9zdGF0dXMYAiABKA4yFi5ib25maXJlLnYxLkhvc3RTdGF0dXMiMwoNTGlzdExhdW5jaGVycxISCgptYWNoaW5lX2lkGAEgASgJEg4KBmVudl9pZBgCIAEoCSJMCgxMYXVuY2hlckxpc3QSJwoJbGF1bmNoZXJzGAEgAygLMhQuYm9uZmlyZS52MS5MYXVuY2hlchITCgt0YWtlc19maWxlcxgCIAEoCCKKAQoRU2V0U2Vzc2lvbk9wdGlvbnMSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhINCgVtb2RlbBgCIAEoCRIOCgZlZmZvcnQYAyABKAkSFwoPcGVybWlzc2lvbl9tb2RlGAQgASgJEhQKDHNhbmRib3hfbW9kZRgFIAEoCSJICgdDb21wYWN0EicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSFAoMaW5zdHJ1Y3Rpb25zGAIgASgJIjoKD05ld0NvbnZlcnNhdGlvbhInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmIlgKCkVuZFNlc3Npb24SJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhISCgpjbG9zZV9wYW5lGAIgASgIEg0KBWZvcmNlGAMgASgIImsKCkxpc3RNb2RlbHMSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhISCgptYWNoaW5lX2lkGAIgASgJEg4KBmVudl9pZBgDIAEoCRIQCghsYXVuY2hlchgEIAEoCSI0CglNb2RlbExpc3QSJwoGbW9kZWxzGAEgAygLMhcuYm9uZmlyZS52MS5Nb2RlbE9wdGlvbiKVAQoLTW9kZWxPcHRpb24SDQoFbGFiZWwYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSDwoHY3VycmVudBgDIAEoCBIPCgdlZmZvcnRzGAQgAygJEhAKCHJlbGF1bmNoGAUgASgIEhYKDnN1cHBvcnRzX2ltYWdlGAYgASgIEhYKDmNvbnRleHRfd2luZG93GAcgASgEIjcKDExpc3RDb21tYW5kcxInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmIjoKC0NvbW1hbmRMaXN0EisKCGNvbW1hbmRzGAEgAygLMhkuYm9uZmlyZS52MS5Db21tYW5kT3B0aW9uIkAKDUNvbW1hbmRPcHRpb24SDAoEbmFtZRgBIAEoCRITCgtkZXNjcmlwdGlvbhgCIAEoCRIMCgRraW5kGAMgASgJIjYKC0xpc3RDaGFuZ2VzEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYiUAoKQ2hhbmdlTGlzdBIMCgRub3RlGAEgASgJEiYKBWZpbGVzGAIgAygLMhcuYm9uZmlyZS52MS5DaGFuZ2VkRmlsZRIMCgRtb3JlGAMgASgIInUKC0NoYW5nZWRGaWxlEgwKBHBhdGgYASABKAkSDgoGc3RhdHVzGAIgASgJEhMKC2xpbmVzX2FkZGVkGAMgASgNEhUKDWxpbmVzX3JlbW92ZWQYBCABKA0SDAoEZGlmZhgFIAEoCRIOCgZiaW5hcnkYBiABKAgiQwoJTGlzdEZpbGVzEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDQoFcXVlcnkYAiABKAkiGQoIRmlsZUxpc3QSDQoFcGF0aHMYASADKAkiWAoJU2F2ZURyYWZ0EicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDAoEdGV4dBgCIAEoCRIUCgxlZGl0ZWRfYXRfbXMYAyABKAMiSQoPU2V0U2Vzc2lvbkVtb2ppEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDQoFZW1vamkYAiABKAkiSQoPU2V0U2Vzc2lvblRpdGxlEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDQoFdGl0bGUYAiABKAkiSgoQUmV0dXJuVG9Db21wdXRlchInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBWZvY3VzGAIgASgIIkwKElJldHVybmVkVG9Db21wdXRlchIQCghyZWxlYXNlZBgBIAEoCBITCgtoYW5kZWRfYmFjaxgCIAEoDRIPCgdmb2N1c2VkGAMgASgIIiMKDVVwZGF0ZU1hY2hpbmUSEgoKbWFjaGluZV9pZBgBIAEoCSIvCg1VcGRhdGVTdGFydGVkEg0KBWJ1aWxkGAEgASgDEg8KB21lc3NhZ2UYAiABKAkilgEKCVB1c2hQcmVmcxIrCgl0dXJuX2RvbmUYASABKA4yGC5ib25maXJlLnYxLlR1cm5Eb25lUHVzaBIZChFsb25nX3R1cm5fc2Vjb25kcxgCIAEoDRIWCg5tdXRlX25lZWRzX3lvdRgDIAEoCBIPCgdzdW1tYXJ5GEYgASgIEhgKEHB1c2hfYXRfY29tcHV0ZXIYUCABKAgikAEKDFJlZ2lzdGVyUHVzaBIqCghwbGF0Zm9ybRgBIAEoDjIYLmJvbmZpcmUudjEuUHVzaFBsYXRmb3JtEg0KBXRva2VuGAIgASgJEiQKBXByZWZzGAMgASgLMhUuYm9uZmlyZS52MS5QdXNoUHJlZnMSDgoGYXBwX2lkGAQgASgJEg8KB3NhbmRib3gYBSABKAgiEAoOVW5yZWdpc3RlclB1c2giIQoLQ2xpZW50U3RhdGUSEgoKZm9yZWdyb3VuZBgBIAEoCCJJCg9TZXRTZXNzaW9uTXV0ZWQSJwoHc2Vzc2lvbhgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhINCgVtdXRlZBgCIAEoCCJDCghNb3ZlQ2FyZBInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg4KBmNvbHVtbhgCIAEoCSJLCg5BcmNoaXZlU2Vzc2lvbhInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEhAKCGFyY2hpdmVkGAIgASgIIjIKCFN0b3BUZWFtEiYKBmxlYWRlchgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZiKIAQoJQXNrS2VlcGVyEg8KB3Byb2plY3QYASABKAkSEgoKbWFjaGluZV9pZBgCIAEoCRIOCgZlbnZfaWQYAyABKAkSCwoDY3dkGAQgASgJEgwKBHRleHQYBSABKAkSKwoLYXR0YWNobWVudHMYBiADKAsyFi5ib25maXJlLnYxLkF0dGFjaG1lbnQiSgoLS2VlcGVyUmVwbHkSKgoGa2VlcGVyGAEgASgLMhouYm9uZmlyZS52MS5TZXNzaW9uU3VtbWFyeRIPCgdzdGFydGVkGAIgASgIIjMKCFRha2VPdmVyEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYiYwoOQXR0ZW50aW9uUnVsZXMSGgoSYXJjaGl2ZV9pZGxlX2hvdXJzGAEgASgNEhUKDWFyY2hpdmVfdGVzdHMYAiABKAgSHgoWZXNjYWxhdGVfYWZ0ZXJfbWludXRlcxgDIAEoDSITChFHZXRBdHRlbnRpb25SdWxlcyJTCgxDcmVhdGVJbnZpdGUSJAoEa2luZBgBIAEoDjIWLmJvbmZpcmUudjEuSW52aXRlS2luZBIMCgRuYW1lGAIgASgJEg8KB2xpbWl0ZWQYAyABKAgicQoGSW52aXRlEgwKBGNvZGUYASABKAkSFQoNZXhwaXJlc19hdF9tcxgCIAEoAxIMCgRsaW5rGAMgASgJEhIKCmluc3RhbGxfc2gYBCABKAkSEwoLaW5zdGFsbF9wczEYBSABKAkSCwoDY2xpGAYgASgJIlcKC0ZvcmtTZXNzaW9uEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYSDwoHdHVybl9pZBgCIAEoCRIOCgZhbmNob3IYAyABKAkiZwoWTGlzdEltcG9ydGFibGVTZXNzaW9ucxISCgptYWNoaW5lX2lkGAEgASgJEg4KBmVudl9pZBgCIAEoCRINCgVhZ2VudBgDIAEoCRILCgNjd2QYBCABKAkSDQoFbGltaXQYBSABKA0idwoRSW1wb3J0YWJsZVNlc3Npb24SDQoFYWdlbnQYASABKAkSEQoJbmF0aXZlX2lkGAIgASgJEg0KBXRpdGxlGAMgASgJEgsKA2N3ZBgEIAEoCRIVCg11cGRhdGVkX2F0X21zGAUgASgDEg0KBW1vZGVsGAYgASgJIkgKFUltcG9ydGFibGVTZXNzaW9uTGlzdBIvCghzZXNzaW9ucxgBIAMoCzIdLmJvbmZpcmUudjEuSW1wb3J0YWJsZVNlc3Npb24iLAoGU2lkZVFBEhAKCHF1ZXN0aW9uGAEgASgJEhAKCHJlc3BvbnNlGAIgASgJIm4KDFNpZGVRdWVzdGlvbhInCgdzZXNzaW9uGAEgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEhAKCHF1ZXN0aW9uGAIgASgJEiMKB2hpc3RvcnkYAyADKAsyEi5ib25maXJlLnYxLlNpZGVRQSI2ChFTaWRlUXVlc3Rpb25SZXBseRIOCgZhbnN3ZXIYASABKAkSEQoJc3ludGhldGljGAIgASgIIjkKDlJlbGVhc2VTZXNzaW9uEicKB3Nlc3Npb24YASABKAsyFi5ib25maXJlLnYxLlNlc3Npb25SZWYqiwEKCkRldmljZVJvbGUSGwoXREVWSUNFX1JPTEVfVU5TUEVDSUZJRUQQABIVChFERVZJQ0VfUk9MRV9PV05FUhABEhcKE0RFVklDRV9ST0xFX0xJTUlURUQQAhIXChNERVZJQ0VfUk9MRV9NQUNISU5FEAMSFwoTREVWSUNFX1JPTEVfSFVCTElOSxAyKpEBCg9RdWV1ZUFjdGlvbktpbmQSIQodUVVFVUVfQUNUSU9OX0tJTkRfVU5TUEVDSUZJRUQQABIeChpRVUVVRV9BQ1RJT05fS0lORF9TRU5EX05PVxABEh4KGlFVRVVFX0FDVElPTl9LSU5EX1dJVEhEUkFXEAISGwoXUVVFVUVfQUNUSU9OX0tJTkRfQ0xFQVIQAypcCgxQdXNoUGxhdGZvcm0SHQoZUFVTSF9QTEFURk9STV9VTlNQRUNJRklFRBAAEhUKEVBVU0hfUExBVEZPUk1fRkNNEAESFgoSUFVTSF9QTEFURk9STV9BUE5TEAIqfAoMVHVybkRvbmVQdXNoEh4KGlRVUk5fRE9ORV9QVVNIX1VOU1BFQ0lGSUVEEAASGQoVVFVSTl9ET05FX1BVU0hfQUxXQVlTEAESFwoTVFVSTl9ET05FX1BVU0hfTE9ORxACEhgKFFRVUk5fRE9ORV9QVVNIX05FVkVSEAMqWgoKSW52aXRlS2luZBIbChdJTlZJVEVfS0lORF9VTlNQRUNJRklFRBAAEhcKE0lOVklURV9LSU5EX01BQ0hJTkUQARIWChJJTlZJVEVfS0lORF9ERVZJQ0UQAkJFWkNnaXRodWIuY29tL1l1a2lhZ29UcGYvYm9uZmlyZS9pbnRlcm5hbC9wcm90b2NvbC9ib25maXJldjE7Ym9uZmlyZXYxYgZwcm90bzM", [file_bonfire_v1_terminal, file_bonfire_v1_types, file_bonfire_v1_ledger]);
 
 /**
  * @generated from message bonfire.v1.ClientHello
@@ -378,6 +378,15 @@ export type FleetUpdate = Message<"bonfire.v1.FleetUpdate"> & {
    * @generated from field: repeated bonfire.v1.Task tasks = 10;
    */
   tasks: Task[];
+
+  /**
+   * Linked spaces this hub relays to (capability "spaces", docs/spaces.md).
+   * A non-empty list replaces the client's copy; omitted on an incremental
+   * update means no change. A full snapshot lists every relay space.
+   *
+   * @generated from field: repeated bonfire.v1.LinkedSpace spaces = 11;
+   */
+  spaces: LinkedSpace[];
 };
 
 /**
@@ -386,6 +395,45 @@ export type FleetUpdate = Message<"bonfire.v1.FleetUpdate"> & {
  */
 export const FleetUpdateSchema: GenMessage<FleetUpdate> = /*@__PURE__*/
   messageDesc(file_bonfire_v1_client, 8);
+
+/**
+ * A space this hub can relay to: no machines, sessions or items.
+ *
+ * @generated from message bonfire.v1.LinkedSpace
+ */
+export type LinkedSpace = Message<"bonfire.v1.LinkedSpace"> & {
+  /**
+   * @generated from field: string hub_id = 1;
+   */
+  hubId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: uint32 waiting = 3;
+   */
+  waiting: number;
+
+  /**
+   * @generated from field: bool reachable = 4;
+   */
+  reachable: boolean;
+
+  /**
+   * @generated from field: bool relay = 5;
+   */
+  relay: boolean;
+};
+
+/**
+ * Describes the message bonfire.v1.LinkedSpace.
+ * Use `create(LinkedSpaceSchema)` to create a new message.
+ */
+export const LinkedSpaceSchema: GenMessage<LinkedSpace> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_client, 9);
 
 /**
  * A persona image the owner imported for a family of models
@@ -439,7 +487,7 @@ export type Persona = Message<"bonfire.v1.Persona"> & {
  * Use `create(PersonaSchema)` to create a new message.
  */
 export const PersonaSchema: GenMessage<Persona> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 9);
+  messageDesc(file_bonfire_v1_client, 10);
 
 /**
  * Sent as an event right after the Ok to Subscribe{session/...}. Items after
@@ -483,7 +531,7 @@ export type SessionSnapshot = Message<"bonfire.v1.SessionSnapshot"> & {
  * Use `create(SessionSnapshotSchema)` to create a new message.
  */
 export const SessionSnapshotSchema: GenMessage<SessionSnapshot> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 10);
+  messageDesc(file_bonfire_v1_client, 11);
 
 /**
  * @generated from message bonfire.v1.SessionItems
@@ -532,7 +580,7 @@ export type SessionItems = Message<"bonfire.v1.SessionItems"> & {
  * Use `create(SessionItemsSchema)` to create a new message.
  */
 export const SessionItemsSchema: GenMessage<SessionItems> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 11);
+  messageDesc(file_bonfire_v1_client, 12);
 
 /**
  * @generated from message bonfire.v1.TurnUpdate
@@ -554,7 +602,7 @@ export type TurnUpdate = Message<"bonfire.v1.TurnUpdate"> & {
  * Use `create(TurnUpdateSchema)` to create a new message.
  */
 export const TurnUpdateSchema: GenMessage<TurnUpdate> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 12);
+  messageDesc(file_bonfire_v1_client, 13);
 
 /**
  * Ephemeral, latest wins; empty text clears it.
@@ -615,7 +663,7 @@ export type LiveTail = Message<"bonfire.v1.LiveTail"> & {
  * Use `create(LiveTailSchema)` to create a new message.
  */
 export const LiveTailSchema: GenMessage<LiveTail> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 13);
+  messageDesc(file_bonfire_v1_client, 14);
 
 /**
  * @generated from message bonfire.v1.TurnsPageRequest
@@ -644,7 +692,7 @@ export type TurnsPageRequest = Message<"bonfire.v1.TurnsPageRequest"> & {
  * Use `create(TurnsPageRequestSchema)` to create a new message.
  */
 export const TurnsPageRequestSchema: GenMessage<TurnsPageRequest> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 14);
+  messageDesc(file_bonfire_v1_client, 15);
 
 /**
  * @generated from message bonfire.v1.TurnsPage
@@ -671,7 +719,7 @@ export type TurnsPage = Message<"bonfire.v1.TurnsPage"> & {
  * Use `create(TurnsPageSchema)` to create a new message.
  */
 export const TurnsPageSchema: GenMessage<TurnsPage> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 15);
+  messageDesc(file_bonfire_v1_client, 16);
 
 /**
  * @generated from message bonfire.v1.ItemsRequest
@@ -715,7 +763,7 @@ export type ItemsRequest = Message<"bonfire.v1.ItemsRequest"> & {
  * Use `create(ItemsRequestSchema)` to create a new message.
  */
 export const ItemsRequestSchema: GenMessage<ItemsRequest> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 16);
+  messageDesc(file_bonfire_v1_client, 17);
 
 /**
  * @generated from message bonfire.v1.ItemsPage
@@ -747,7 +795,7 @@ export type ItemsPage = Message<"bonfire.v1.ItemsPage"> & {
  * Use `create(ItemsPageSchema)` to create a new message.
  */
 export const ItemsPageSchema: GenMessage<ItemsPage> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 17);
+  messageDesc(file_bonfire_v1_client, 18);
 
 /**
  * @generated from message bonfire.v1.ItemFullRequest
@@ -769,7 +817,7 @@ export type ItemFullRequest = Message<"bonfire.v1.ItemFullRequest"> & {
  * Use `create(ItemFullRequestSchema)` to create a new message.
  */
 export const ItemFullRequestSchema: GenMessage<ItemFullRequest> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 18);
+  messageDesc(file_bonfire_v1_client, 19);
 
 /**
  * @generated from message bonfire.v1.StartSession
@@ -880,7 +928,7 @@ export type StartSession = Message<"bonfire.v1.StartSession"> & {
  * Use `create(StartSessionSchema)` to create a new message.
  */
 export const StartSessionSchema: GenMessage<StartSession> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 19);
+  messageDesc(file_bonfire_v1_client, 20);
 
 /**
  * Not used: files go up with POST /v1/uploads and are sent as attachments.
@@ -904,7 +952,7 @@ export type ImageUpload = Message<"bonfire.v1.ImageUpload"> & {
  * Use `create(ImageUploadSchema)` to create a new message.
  */
 export const ImageUploadSchema: GenMessage<ImageUpload> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 20);
+  messageDesc(file_bonfire_v1_client, 21);
 
 /**
  * @generated from message bonfire.v1.SendMessage
@@ -962,7 +1010,7 @@ export type SendMessage = Message<"bonfire.v1.SendMessage"> & {
  * Use `create(SendMessageSchema)` to create a new message.
  */
 export const SendMessageSchema: GenMessage<SendMessage> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 21);
+  messageDesc(file_bonfire_v1_client, 22);
 
 /**
  * A file an answer names (an image, a video, a PDF), fetched from the
@@ -990,7 +1038,7 @@ export type FetchFile = Message<"bonfire.v1.FetchFile"> & {
  * Use `create(FetchFileSchema)` to create a new message.
  */
 export const FetchFileSchema: GenMessage<FetchFile> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 22);
+  messageDesc(file_bonfire_v1_client, 23);
 
 /**
  * @generated from message bonfire.v1.SendResult
@@ -1007,7 +1055,7 @@ export type SendResult = Message<"bonfire.v1.SendResult"> & {
  * Use `create(SendResultSchema)` to create a new message.
  */
 export const SendResultSchema: GenMessage<SendResult> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 23);
+  messageDesc(file_bonfire_v1_client, 24);
 
 /**
  * Client → hub → daemon: work a session's queued messages
@@ -1053,7 +1101,7 @@ export type QueueAction = Message<"bonfire.v1.QueueAction"> & {
  * Use `create(QueueActionSchema)` to create a new message.
  */
 export const QueueActionSchema: GenMessage<QueueAction> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 24);
+  messageDesc(file_bonfire_v1_client, 25);
 
 /**
  * @generated from message bonfire.v1.QueueActionResult
@@ -1079,7 +1127,7 @@ export type QueueActionResult = Message<"bonfire.v1.QueueActionResult"> & {
  * Use `create(QueueActionResultSchema)` to create a new message.
  */
 export const QueueActionResultSchema: GenMessage<QueueActionResult> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 25);
+  messageDesc(file_bonfire_v1_client, 26);
 
 /**
  * Client → hub → daemon: go back to before one of the user's messages
@@ -1148,7 +1196,7 @@ export type Rewind = Message<"bonfire.v1.Rewind"> & {
  * Use `create(RewindSchema)` to create a new message.
  */
 export const RewindSchema: GenMessage<Rewind> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 26);
+  messageDesc(file_bonfire_v1_client, 27);
 
 /**
  * @generated from message bonfire.v1.Rewound
@@ -1187,7 +1235,7 @@ export type Rewound = Message<"bonfire.v1.Rewound"> & {
  * Use `create(RewoundSchema)` to create a new message.
  */
 export const RewoundSchema: GenMessage<Rewound> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 27);
+  messageDesc(file_bonfire_v1_client, 28);
 
 /**
  * Client → hub → daemon: stop something the agent runs in the background
@@ -1223,7 +1271,7 @@ export type StopBackgroundTask = Message<"bonfire.v1.StopBackgroundTask"> & {
  * Use `create(StopBackgroundTaskSchema)` to create a new message.
  */
 export const StopBackgroundTaskSchema: GenMessage<StopBackgroundTask> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 28);
+  messageDesc(file_bonfire_v1_client, 29);
 
 /**
  * @generated from message bonfire.v1.SendKeys
@@ -1252,7 +1300,7 @@ export type SendKeys = Message<"bonfire.v1.SendKeys"> & {
  * Use `create(SendKeysSchema)` to create a new message.
  */
 export const SendKeysSchema: GenMessage<SendKeys> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 29);
+  messageDesc(file_bonfire_v1_client, 30);
 
 /**
  * @generated from message bonfire.v1.Interrupt
@@ -1269,7 +1317,7 @@ export type Interrupt = Message<"bonfire.v1.Interrupt"> & {
  * Use `create(InterruptSchema)` to create a new message.
  */
 export const InterruptSchema: GenMessage<Interrupt> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 30);
+  messageDesc(file_bonfire_v1_client, 31);
 
 /**
  * @generated from message bonfire.v1.ResolveInteraction
@@ -1298,7 +1346,7 @@ export type ResolveInteraction = Message<"bonfire.v1.ResolveInteraction"> & {
  * Use `create(ResolveInteractionSchema)` to create a new message.
  */
 export const ResolveInteractionSchema: GenMessage<ResolveInteraction> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 31);
+  messageDesc(file_bonfire_v1_client, 32);
 
 /**
  * @generated from message bonfire.v1.MarkSeen
@@ -1315,7 +1363,7 @@ export type MarkSeen = Message<"bonfire.v1.MarkSeen"> & {
  * Use `create(MarkSeenSchema)` to create a new message.
  */
 export const MarkSeenSchema: GenMessage<MarkSeen> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 32);
+  messageDesc(file_bonfire_v1_client, 33);
 
 /**
  * @generated from message bonfire.v1.ReadScreen
@@ -1349,7 +1397,7 @@ export type ReadScreen = Message<"bonfire.v1.ReadScreen"> & {
  * Use `create(ReadScreenSchema)` to create a new message.
  */
 export const ReadScreenSchema: GenMessage<ReadScreen> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 33);
+  messageDesc(file_bonfire_v1_client, 34);
 
 /**
  * @generated from message bonfire.v1.Screen
@@ -1371,7 +1419,7 @@ export type Screen = Message<"bonfire.v1.Screen"> & {
  * Use `create(ScreenSchema)` to create a new message.
  */
 export const ScreenSchema: GenMessage<Screen> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 34);
+  messageDesc(file_bonfire_v1_client, 35);
 
 /**
  * @generated from message bonfire.v1.ListLaunchers
@@ -1393,7 +1441,7 @@ export type ListLaunchers = Message<"bonfire.v1.ListLaunchers"> & {
  * Use `create(ListLaunchersSchema)` to create a new message.
  */
 export const ListLaunchersSchema: GenMessage<ListLaunchers> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 35);
+  messageDesc(file_bonfire_v1_client, 36);
 
 /**
  * @generated from message bonfire.v1.LauncherList
@@ -1418,7 +1466,7 @@ export type LauncherList = Message<"bonfire.v1.LauncherList"> & {
  * Use `create(LauncherListSchema)` to create a new message.
  */
 export const LauncherListSchema: GenMessage<LauncherList> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 36);
+  messageDesc(file_bonfire_v1_client, 37);
 
 /**
  * Changes what a session runs with, for that session only: the fields set.
@@ -1465,7 +1513,7 @@ export type SetSessionOptions = Message<"bonfire.v1.SetSessionOptions"> & {
  * Use `create(SetSessionOptionsSchema)` to create a new message.
  */
 export const SetSessionOptionsSchema: GenMessage<SetSessionOptions> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 37);
+  messageDesc(file_bonfire_v1_client, 38);
 
 /**
  * Asks the agent to compact its context. Reply: Ok.
@@ -1491,7 +1539,7 @@ export type Compact = Message<"bonfire.v1.Compact"> & {
  * Use `create(CompactSchema)` to create a new message.
  */
 export const CompactSchema: GenMessage<Compact> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 38);
+  messageDesc(file_bonfire_v1_client, 39);
 
 /**
  * Not used: a new conversation starts in a new tab from the welcome page
@@ -1511,7 +1559,7 @@ export type NewConversation = Message<"bonfire.v1.NewConversation"> & {
  * Use `create(NewConversationSchema)` to create a new message.
  */
 export const NewConversationSchema: GenMessage<NewConversation> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 39);
+  messageDesc(file_bonfire_v1_client, 40);
 
 /**
  * Ends a session: the agent exits on its own (Claude /exit, Codex and Pi
@@ -1548,7 +1596,7 @@ export type EndSession = Message<"bonfire.v1.EndSession"> & {
  * Use `create(EndSessionSchema)` to create a new message.
  */
 export const EndSessionSchema: GenMessage<EndSession> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 40);
+  messageDesc(file_bonfire_v1_client, 41);
 
 /**
  * The models the agent offers the session. Reply: ModelList.
@@ -1585,7 +1633,7 @@ export type ListModels = Message<"bonfire.v1.ListModels"> & {
  * Use `create(ListModelsSchema)` to create a new message.
  */
 export const ListModelsSchema: GenMessage<ListModels> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 41);
+  messageDesc(file_bonfire_v1_client, 42);
 
 /**
  * @generated from message bonfire.v1.ModelList
@@ -1602,7 +1650,7 @@ export type ModelList = Message<"bonfire.v1.ModelList"> & {
  * Use `create(ModelListSchema)` to create a new message.
  */
 export const ModelListSchema: GenMessage<ModelList> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 42);
+  messageDesc(file_bonfire_v1_client, 43);
 
 /**
  * @generated from message bonfire.v1.ModelOption
@@ -1655,7 +1703,7 @@ export type ModelOption = Message<"bonfire.v1.ModelOption"> & {
  * Use `create(ModelOptionSchema)` to create a new message.
  */
 export const ModelOptionSchema: GenMessage<ModelOption> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 43);
+  messageDesc(file_bonfire_v1_client, 44);
 
 /**
  * The slash commands to offer for a session: the agent's common ones, its
@@ -1675,7 +1723,7 @@ export type ListCommands = Message<"bonfire.v1.ListCommands"> & {
  * Use `create(ListCommandsSchema)` to create a new message.
  */
 export const ListCommandsSchema: GenMessage<ListCommands> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 44);
+  messageDesc(file_bonfire_v1_client, 45);
 
 /**
  * @generated from message bonfire.v1.CommandList
@@ -1692,7 +1740,7 @@ export type CommandList = Message<"bonfire.v1.CommandList"> & {
  * Use `create(CommandListSchema)` to create a new message.
  */
 export const CommandListSchema: GenMessage<CommandList> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 45);
+  messageDesc(file_bonfire_v1_client, 46);
 
 /**
  * @generated from message bonfire.v1.CommandOption
@@ -1723,7 +1771,7 @@ export type CommandOption = Message<"bonfire.v1.CommandOption"> & {
  * Use `create(CommandOptionSchema)` to create a new message.
  */
 export const CommandOptionSchema: GenMessage<CommandOption> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 46);
+  messageDesc(file_bonfire_v1_client, 47);
 
 /**
  * What the session's directory has changed, as git sees it: against the
@@ -1744,7 +1792,7 @@ export type ListChanges = Message<"bonfire.v1.ListChanges"> & {
  * Use `create(ListChangesSchema)` to create a new message.
  */
 export const ListChangesSchema: GenMessage<ListChanges> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 47);
+  messageDesc(file_bonfire_v1_client, 48);
 
 /**
  * @generated from message bonfire.v1.ChangeList
@@ -1775,7 +1823,7 @@ export type ChangeList = Message<"bonfire.v1.ChangeList"> & {
  * Use `create(ChangeListSchema)` to create a new message.
  */
 export const ChangeListSchema: GenMessage<ChangeList> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 48);
+  messageDesc(file_bonfire_v1_client, 49);
 
 /**
  * @generated from message bonfire.v1.ChangedFile
@@ -1823,7 +1871,7 @@ export type ChangedFile = Message<"bonfire.v1.ChangedFile"> & {
  * Use `create(ChangedFileSchema)` to create a new message.
  */
 export const ChangedFileSchema: GenMessage<ChangedFile> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 49);
+  messageDesc(file_bonfire_v1_client, 50);
 
 /**
  * Files in the session's directory whose path has query, for "@" in the
@@ -1848,7 +1896,7 @@ export type ListFiles = Message<"bonfire.v1.ListFiles"> & {
  * Use `create(ListFilesSchema)` to create a new message.
  */
 export const ListFilesSchema: GenMessage<ListFiles> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 50);
+  messageDesc(file_bonfire_v1_client, 51);
 
 /**
  * @generated from message bonfire.v1.FileList
@@ -1867,7 +1915,7 @@ export type FileList = Message<"bonfire.v1.FileList"> & {
  * Use `create(FileListSchema)` to create a new message.
  */
 export const FileListSchema: GenMessage<FileList> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 51);
+  messageDesc(file_bonfire_v1_client, 52);
 
 /**
  * Saves what is typed in a session's message box, so another device goes
@@ -1900,7 +1948,7 @@ export type SaveDraft = Message<"bonfire.v1.SaveDraft"> & {
  * Use `create(SaveDraftSchema)` to create a new message.
  */
 export const SaveDraftSchema: GenMessage<SaveDraft> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 52);
+  messageDesc(file_bonfire_v1_client, 53);
 
 /**
  * Sets a session's task emoji as the user's own (docs/protocol.md §5.2):
@@ -1926,7 +1974,7 @@ export type SetSessionEmoji = Message<"bonfire.v1.SetSessionEmoji"> & {
  * Use `create(SetSessionEmojiSchema)` to create a new message.
  */
 export const SetSessionEmojiSchema: GenMessage<SetSessionEmoji> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 53);
+  messageDesc(file_bonfire_v1_client, 54);
 
 /**
  * Names a session as the user wants (docs/protocol.md §5.5): the agent's
@@ -1952,7 +2000,7 @@ export type SetSessionTitle = Message<"bonfire.v1.SetSessionTitle"> & {
  * Use `create(SetSessionTitleSchema)` to create a new message.
  */
 export const SetSessionTitleSchema: GenMessage<SetSessionTitle> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 54);
+  messageDesc(file_bonfire_v1_client, 55);
 
 /**
  * "Back to the computer" (docs/protocol.md §9.4): gives the terminal back
@@ -1979,7 +2027,7 @@ export type ReturnToComputer = Message<"bonfire.v1.ReturnToComputer"> & {
  * Use `create(ReturnToComputerSchema)` to create a new message.
  */
 export const ReturnToComputerSchema: GenMessage<ReturnToComputer> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 55);
+  messageDesc(file_bonfire_v1_client, 56);
 
 /**
  * @generated from message bonfire.v1.ReturnedToComputer
@@ -2012,7 +2060,7 @@ export type ReturnedToComputer = Message<"bonfire.v1.ReturnedToComputer"> & {
  * Use `create(ReturnedToComputerSchema)` to create a new message.
  */
 export const ReturnedToComputerSchema: GenMessage<ReturnedToComputer> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 56);
+  messageDesc(file_bonfire_v1_client, 57);
 
 /**
  * Client → hub request, owner devices only: have a machine update bonfire
@@ -2033,7 +2081,7 @@ export type UpdateMachine = Message<"bonfire.v1.UpdateMachine"> & {
  * Use `create(UpdateMachineSchema)` to create a new message.
  */
 export const UpdateMachineSchema: GenMessage<UpdateMachine> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 57);
+  messageDesc(file_bonfire_v1_client, 58);
 
 /**
  * Reply to UpdateMachine, and the daemon's to UpdateDaemon.
@@ -2061,7 +2109,7 @@ export type UpdateStarted = Message<"bonfire.v1.UpdateStarted"> & {
  * Use `create(UpdateStartedSchema)` to create a new message.
  */
 export const UpdateStartedSchema: GenMessage<UpdateStarted> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 58);
+  messageDesc(file_bonfire_v1_client, 59);
 
 /**
  * @generated from message bonfire.v1.PushPrefs
@@ -2109,7 +2157,7 @@ export type PushPrefs = Message<"bonfire.v1.PushPrefs"> & {
  * Use `create(PushPrefsSchema)` to create a new message.
  */
 export const PushPrefsSchema: GenMessage<PushPrefs> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 59);
+  messageDesc(file_bonfire_v1_client, 60);
 
 /**
  * Registers this device's push token, replacing any earlier one. Replied
@@ -2154,7 +2202,7 @@ export type RegisterPush = Message<"bonfire.v1.RegisterPush"> & {
  * Use `create(RegisterPushSchema)` to create a new message.
  */
 export const RegisterPushSchema: GenMessage<RegisterPush> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 60);
+  messageDesc(file_bonfire_v1_client, 61);
 
 /**
  * Stops pushes to this device. Replied with Ok.
@@ -2169,7 +2217,7 @@ export type UnregisterPush = Message<"bonfire.v1.UnregisterPush"> & {
  * Use `create(UnregisterPushSchema)` to create a new message.
  */
 export const UnregisterPushSchema: GenMessage<UnregisterPush> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 61);
+  messageDesc(file_bonfire_v1_client, 62);
 
 /**
  * Event: whether the app is in the foreground. A device with a connection
@@ -2190,7 +2238,7 @@ export type ClientState = Message<"bonfire.v1.ClientState"> & {
  * Use `create(ClientStateSchema)` to create a new message.
  */
 export const ClientStateSchema: GenMessage<ClientState> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 62);
+  messageDesc(file_bonfire_v1_client, 63);
 
 /**
  * Show the session only when it waits on the user. Reply: Ok.
@@ -2214,7 +2262,7 @@ export type SetSessionMuted = Message<"bonfire.v1.SetSessionMuted"> & {
  * Use `create(SetSessionMutedSchema)` to create a new message.
  */
 export const SetSessionMutedSchema: GenMessage<SetSessionMuted> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 63);
+  messageDesc(file_bonfire_v1_client, 64);
 
 /**
  * Move a session's card on its plugin's board to another column
@@ -2242,7 +2290,7 @@ export type MoveCard = Message<"bonfire.v1.MoveCard"> & {
  * Use `create(MoveCardSchema)` to create a new message.
  */
 export const MoveCardSchema: GenMessage<MoveCard> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 64);
+  messageDesc(file_bonfire_v1_client, 65);
 
 /**
  * Put a session away from the home page, or bring it back. Reply: Ok.
@@ -2266,7 +2314,7 @@ export type ArchiveSession = Message<"bonfire.v1.ArchiveSession"> & {
  * Use `create(ArchiveSessionSchema)` to create a new message.
  */
 export const ArchiveSessionSchema: GenMessage<ArchiveSession> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 65);
+  messageDesc(file_bonfire_v1_client, 66);
 
 /**
  * End a leader and all its workers ("解散队伍"), closing its tab. Reply: Ok.
@@ -2285,7 +2333,7 @@ export type StopTeam = Message<"bonfire.v1.StopTeam"> & {
  * Use `create(StopTeamSchema)` to create a new message.
  */
 export const StopTeamSchema: GenMessage<StopTeam> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 66);
+  messageDesc(file_bonfire_v1_client, 67);
 
 /**
  * Tell a project's keeper something ("跟 Keeper 说"). The hub starts the
@@ -2335,7 +2383,7 @@ export type AskKeeper = Message<"bonfire.v1.AskKeeper"> & {
  * Use `create(AskKeeperSchema)` to create a new message.
  */
 export const AskKeeperSchema: GenMessage<AskKeeper> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 67);
+  messageDesc(file_bonfire_v1_client, 68);
 
 /**
  * @generated from message bonfire.v1.KeeperReply
@@ -2359,7 +2407,7 @@ export type KeeperReply = Message<"bonfire.v1.KeeperReply"> & {
  * Use `create(KeeperReplySchema)` to create a new message.
  */
 export const KeeperReplySchema: GenMessage<KeeperReply> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 68);
+  messageDesc(file_bonfire_v1_client, 69);
 
 /**
  * The user takes a worker over from its leader: its cards come to the
@@ -2379,7 +2427,7 @@ export type TakeOver = Message<"bonfire.v1.TakeOver"> & {
  * Use `create(TakeOverSchema)` to create a new message.
  */
 export const TakeOverSchema: GenMessage<TakeOver> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 69);
+  messageDesc(file_bonfire_v1_client, 70);
 
 /**
  * Hub settings for the home page (docs/protocol.md §5.7).
@@ -2415,7 +2463,7 @@ export type AttentionRules = Message<"bonfire.v1.AttentionRules"> & {
  * Use `create(AttentionRulesSchema)` to create a new message.
  */
 export const AttentionRulesSchema: GenMessage<AttentionRules> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 70);
+  messageDesc(file_bonfire_v1_client, 71);
 
 /**
  * @generated from message bonfire.v1.GetAttentionRules
@@ -2428,7 +2476,7 @@ export type GetAttentionRules = Message<"bonfire.v1.GetAttentionRules"> & {
  * Use `create(GetAttentionRulesSchema)` to create a new message.
  */
 export const GetAttentionRulesSchema: GenMessage<GetAttentionRules> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 71);
+  messageDesc(file_bonfire_v1_client, 72);
 
 /**
  * An owner asks the hub for a one-time pairing code, as `firelink kindle`
@@ -2462,7 +2510,7 @@ export type CreateInvite = Message<"bonfire.v1.CreateInvite"> & {
  * Use `create(CreateInviteSchema)` to create a new message.
  */
 export const CreateInviteSchema: GenMessage<CreateInvite> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 72);
+  messageDesc(file_bonfire_v1_client, 73);
 
 /**
  * @generated from message bonfire.v1.Invite
@@ -2516,7 +2564,7 @@ export type Invite = Message<"bonfire.v1.Invite"> & {
  * Use `create(InviteSchema)` to create a new message.
  */
 export const InviteSchema: GenMessage<Invite> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 73);
+  messageDesc(file_bonfire_v1_client, 74);
 
 /**
  * Fork an existing session from its latest state or a specific turn.
@@ -2546,7 +2594,7 @@ export type ForkSession = Message<"bonfire.v1.ForkSession"> & {
  * Use `create(ForkSessionSchema)` to create a new message.
  */
 export const ForkSessionSchema: GenMessage<ForkSession> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 74);
+  messageDesc(file_bonfire_v1_client, 75);
 
 /**
  * List sessions found in an agent's native store on a machine for import.
@@ -2586,7 +2634,7 @@ export type ListImportableSessions = Message<"bonfire.v1.ListImportableSessions"
  * Use `create(ListImportableSessionsSchema)` to create a new message.
  */
 export const ListImportableSessionsSchema: GenMessage<ListImportableSessions> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 75);
+  messageDesc(file_bonfire_v1_client, 76);
 
 /**
  * @generated from message bonfire.v1.ImportableSession
@@ -2628,7 +2676,7 @@ export type ImportableSession = Message<"bonfire.v1.ImportableSession"> & {
  * Use `create(ImportableSessionSchema)` to create a new message.
  */
 export const ImportableSessionSchema: GenMessage<ImportableSession> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 76);
+  messageDesc(file_bonfire_v1_client, 77);
 
 /**
  * @generated from message bonfire.v1.ImportableSessionList
@@ -2645,7 +2693,7 @@ export type ImportableSessionList = Message<"bonfire.v1.ImportableSessionList"> 
  * Use `create(ImportableSessionListSchema)` to create a new message.
  */
 export const ImportableSessionListSchema: GenMessage<ImportableSessionList> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 77);
+  messageDesc(file_bonfire_v1_client, 78);
 
 /**
  * @generated from message bonfire.v1.SideQA
@@ -2667,7 +2715,7 @@ export type SideQA = Message<"bonfire.v1.SideQA"> & {
  * Use `create(SideQASchema)` to create a new message.
  */
 export const SideQASchema: GenMessage<SideQA> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 78);
+  messageDesc(file_bonfire_v1_client, 79);
 
 /**
  * Ask an ephemeral side question (/btw) without polluting the main session.
@@ -2697,7 +2745,7 @@ export type SideQuestion = Message<"bonfire.v1.SideQuestion"> & {
  * Use `create(SideQuestionSchema)` to create a new message.
  */
 export const SideQuestionSchema: GenMessage<SideQuestion> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 79);
+  messageDesc(file_bonfire_v1_client, 80);
 
 /**
  * @generated from message bonfire.v1.SideQuestionReply
@@ -2719,7 +2767,7 @@ export type SideQuestionReply = Message<"bonfire.v1.SideQuestionReply"> & {
  * Use `create(SideQuestionReplySchema)` to create a new message.
  */
 export const SideQuestionReplySchema: GenMessage<SideQuestionReply> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 80);
+  messageDesc(file_bonfire_v1_client, 81);
 
 /**
  * Explicitly release an idle session's agent process (keeping it IDLE + sleeping)
@@ -2740,7 +2788,7 @@ export type ReleaseSession = Message<"bonfire.v1.ReleaseSession"> & {
  * Use `create(ReleaseSessionSchema)` to create a new message.
  */
 export const ReleaseSessionSchema: GenMessage<ReleaseSession> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_client, 81);
+  messageDesc(file_bonfire_v1_client, 82);
 
 /**
  * @generated from enum bonfire.v1.DeviceRole

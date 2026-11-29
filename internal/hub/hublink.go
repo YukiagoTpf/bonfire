@@ -62,6 +62,8 @@ type LinkConfig struct {
 	TokenFile string
 	// Set to reach the remote hub through a tailcat tunnel (tailcat.go).
 	Tailcat *TailcatConfig
+	// Relay: this hub offers CONNECT to the remote hub (docs/spaces.md).
+	Relay bool
 }
 
 // uplink is this hub's side of a link to a remote hub.
@@ -78,6 +80,9 @@ type uplink struct {
 	caps       []string
 	machines   map[string]*daemonConn // by the remote hub's id
 	welcomed   bool
+	// TCP address of the remote hub's TLS listener, for CONNECT.
+	relayAddr string
+	waiting   uint32
 	// Wakes watch: the remote hub was welcomed.
 	wake chan struct{}
 	// Closed when run returns.
@@ -244,6 +249,11 @@ func (u *uplink) session(ctx context.Context, token string) error {
 			}
 		}()
 	}
+	if addr, err := relayTCPAddr(base); err == nil {
+		u.h.mu.Lock()
+		u.relayAddr = addr
+		u.h.mu.Unlock()
+	}
 	dctx, dcancel := context.WithTimeout(ctx, callTimeout)
 	ws, _, err := websocket.Dial(dctx, linkURL(base), &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bonfire " + token}},
@@ -342,11 +352,15 @@ func (u *uplink) detach() bool {
 	h.mu.Lock()
 	ds := u.machines
 	u.machines = map[string]*daemonConn{}
-	u.t, u.conn, u.welcomed = nil, nil, false
+	u.t, u.conn, u.welcomed, u.relayAddr = nil, nil, false, ""
+	relay := u.cfg.Relay
 	h.mu.Unlock()
 	for _, d := range ds {
 		h.daemonGone(d)
 		h.closeTunnels(nil, d)
+	}
+	if relay {
+		h.publishSpaces()
 	}
 	row, err := h.store.Link(u.cfg.Name)
 	if err == nil && row.Off {
@@ -475,7 +489,10 @@ func (u *uplink) hello(m *pb.LinkHello) (*pb.DaemonWelcome, error) {
 	default:
 	}
 	u.status(LinkConnected, "")
-	u.log.Info("linked", "remote_hub", m.HubId, "name", logText(m.HubName), "machines", len(ds))
+	u.log.Info("linked", "remote_hub", m.HubId, "name", logText(m.HubName), "machines", len(ds), "relay", u.cfg.Relay)
+	if u.cfg.Relay {
+		h.publishSpaces()
+	}
 	return w, nil
 }
 
@@ -633,6 +650,8 @@ func (u *uplink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		if t != nil && t.d.link == u {
 			h.tunnelFromDaemon(t.d, ev)
 		}
+	case *pb.Envelope_LinkAttention:
+		u.applyAttention(b.LinkAttention)
 	default:
 		u.log.Debug("ignoring event", "body", fmt.Sprintf("%T", ev.Body))
 	}

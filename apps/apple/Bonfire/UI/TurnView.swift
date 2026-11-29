@@ -251,6 +251,11 @@ struct TurnView<B: View>: View {
         let t = turn
         let running = t.state == .running
         let segs = Segment.of(t)
+        let hasOpenWork = segs.contains { seg in
+            if case .work = seg { return open.contains(key(seg)) }
+            return false
+        }
+        let tools = TurnTools(hasOpenWork ? (t.seqFrom...max(t.seqFrom, t.seqTo)).compactMap { items[$0] } : [])
         let lastWords = segs.lastIndex { if case .words = $0 { true } else { false } }
         let placed = Segment.placesInterjections(t)
         VStack(alignment: .leading, spacing: 10) {
@@ -270,8 +275,8 @@ struct TurnView<B: View>: View {
                         Task { await loadItems(s.seqFrom, s.seqFrom) }
                     }
                 case .work(let steps):
-                    WorkGroup(steps: steps, cwd: cwd, items: items, expanded: open.contains(key(seg)),
-                              live: running && i == segs.count - 1, open: $open) { toggle(seg, steps) }
+                    WorkGroup(steps: steps, cwd: cwd, items: items, tools: tools, expanded: open.contains(key(seg)),
+                              live: running && i == segs.count - 1, open: $open) { toggle(seg) }
                     // What it sent to the phone, where it sent it.
                     let sent = t.shared.filter { seg.holds($0.seq) }
                     if !sent.isEmpty { AttachmentList(attachments: sent, alignment: .leading) }
@@ -303,7 +308,7 @@ struct TurnView<B: View>: View {
                 Summary(turn: t, cwd: cwd) { kind in
                     // A chip opens the work lines with that kind of call.
                     for seg in segs {
-                        if case .work(let steps) = seg, Tally(steps).has(kind), !open.contains(key(seg)) { toggle(seg, steps) }
+                        if case .work(let steps) = seg, Tally(steps).has(kind), !open.contains(key(seg)) { toggle(seg) }
                     }
                 }
             }
@@ -334,13 +339,13 @@ struct TurnView<B: View>: View {
         }
     }
 
-    private func toggle(_ seg: Segment, _ steps: [Step]) {
+    private func toggle(_ seg: Segment) {
         let k = key(seg)
         withAnimation(.snappy) {
             if open.contains(k) { open.remove(k) } else { open.insert(k) }
         }
-        if open.contains(k), let first = steps.first, let last = steps.last {
-            Task { await loadItems(first.seqFrom, last.seqTo) }
+        if open.contains(k) {
+            Task { await loadItems(turn.seqFrom, turn.seqTo) }
         }
     }
 }
@@ -466,6 +471,7 @@ private struct WorkGroup: View {
     let steps: [Step]
     let cwd: String
     let items: [UInt64: Item]
+    let tools: TurnTools
     let expanded: Bool
     let live: Bool
     /// The page's open lines: its tool calls' too, which an update to the
@@ -519,18 +525,15 @@ private struct WorkGroup: View {
     @ViewBuilder private var calls: some View {
         let from = steps.first?.seqFrom ?? 0, to = max(from, steps.last?.seqTo ?? 0)
         let inGroup = (from...to).compactMap { items[$0] }
-        let results = Dictionary(inGroup.filter { $0.kind == .toolResult && !$0.toolUseID.isEmpty }.map { ($0.toolUseID, $0) },
-                                 uniquingKeysWith: { a, _ in a })
-        let paired = Set(inGroup.filter { $0.kind == .toolUse }.compactMap { results[$0.toolUseID]?.seq })
         // Screenshots it took and images it read: here, not with the answers.
         let images = inGroup.filter { $0.kind == .image && !$0.image.blobID.isEmpty }.map { Attachment($0.image) }
         if inGroup.isEmpty { ProgressView().controlSize(.small) }
-        ForEach(inGroup.filter { !paired.contains($0.seq) }, id: \.seq) { it in
-            if it.kind == .toolUse {
-                ToolCall(use: it, result: results[it.toolUseID], cwd: cwd, open: callOpen(it.seq))
+        ForEach(inGroup, id: \.seq) { it in
+            if let call = tools.calls[it.seq] {
+                ToolCall(use: call, result: tools.results[call.toolUseID], cwd: cwd, open: callOpen(call.seq))
             } else if it.kind == .image && !it.image.blobID.isEmpty {
                 BlobImage(image: Attachment(it.image), height: 100, set: images)
-            } else {
+            } else if it.kind != .toolUse && !(it.kind == .toolResult && tools.results[it.toolUseID]?.seq == it.seq) {
                 StepItem(item: it)
             }
         }
@@ -551,7 +554,7 @@ private struct ToolCall: View {
         // an edit's "updated successfully" under its diff.
         let showResult = failed || (use.toolKind == .run && result != nil) || (open && use.diff.isEmpty)
         let ms = result.map { $0.tsMs > 0 && use.tsMs > 0 ? $0.tsMs - use.tsMs : 0 } ?? 0
-        let about = relPath(use.toolSummary, cwd)
+        let about = relPath(use.toolSummary.isEmpty ? use.filePath : use.toolSummary, cwd)
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {

@@ -534,17 +534,8 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 						Summary:   u.Title,
 					}
 				}
-				if u.Title != "" {
-					prev.Summary = u.Title
-				}
-				if fp != "" {
-					prev.FilePath = fp
-				}
-				if diff != "" {
-					prev.Diff = boundString(diff, maxDiffBytes)
-					prev.Added = added
-					prev.Removed = removed
-				}
+				before := prev
+				prev = prev.withUpdate(u, fp, diff, added, removed)
 				if !exists {
 					events = append(events, runtime.ToolStartedEvent{
 						EventMeta:    nextMeta(pf.at),
@@ -557,6 +548,8 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 						LinesRemoved: prev.Removed,
 						Diff:         prev.Diff,
 					})
+				} else if prev != before {
+					events = append(events, prev.updateEvent(nextMeta(pf.at)))
 				}
 				if u.Status == "completed" || u.Status == "failed" {
 					delete(openTools, u.ToolCallID)

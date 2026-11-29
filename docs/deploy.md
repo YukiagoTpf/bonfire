@@ -406,6 +406,8 @@ bonfire keeper my-project "把 issue #22 做了"   # 跟项目的 Keeper 说；�
 bonfire                 # 不带参数：列出全部命令
 ```
 
+`bonfire watch` 在收到结果后打印一次工具调用，带上最新摘要。没有结果的调用等轮次结束或退出命令时打印。
+
 ### 2.3 更新
 
 装好以后，bonfire 从自己连的 hub 上更新自己（`architecture.md` 第 14.2 节）：

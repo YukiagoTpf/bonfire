@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -23,11 +24,13 @@ const (
 // keeps only the latest turn open; earlier turns are final.
 type folder struct {
 	cur *pb.Turn
-	// In cur: tool calls still running, oldest first, and file edits that
-	// count once their results show they went through. Not stored: after
-	// a hub restart a running turn starts again from nothing here.
-	open    []*pb.Item
-	pending map[string]*pb.FileEdit
+	// Keep first positions for the turn, and the original start order
+	// of open calls. Completed entries on the stack are trimmed at the end.
+	open  []*pb.Item
+	calls map[string]foldedCall
+	// Changes in the latest batch, with amendments keyed to their first item.
+	recent []recentChange
+	todos  []*pb.Item
 	// Background tasks started in the items of the latest apply.
 	started []*pb.BackgroundTask
 	// team, if set, tells a prompt or interjection the team put in
@@ -38,13 +41,18 @@ type folder struct {
 	guessed bool
 }
 
+type foldedCall struct {
+	item *pb.Item
+	step int
+}
+
 // fromTeam asks team about a prompt or interjection.
 func (f *folder) fromTeam(text string, prompt bool) bool {
 	return f.team != nil && f.team(text, prompt)
 }
 
 func (f *folder) clone() *folder {
-	c := &folder{open: slices.Clone(f.open), pending: maps.Clone(f.pending), guessed: f.guessed}
+	c := &folder{open: slices.Clone(f.open), calls: maps.Clone(f.calls), guessed: f.guessed}
 	if f.cur != nil {
 		c.cur = proto.Clone(f.cur).(*pb.Turn)
 	}
@@ -55,6 +63,7 @@ func (f *folder) clone() *folder {
 // changed, oldest first, and whether any turn ended.
 func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 	f.started = nil
+	f.recent, f.todos = nil, nil
 	mark := func(t *pb.Turn) {
 		if len(changed) == 0 || changed[len(changed)-1] != t {
 			changed = append(changed, t)
@@ -94,7 +103,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 				Stats:           &pb.TurnStats{},
 				ActivitySinceMs: it.TsMs,
 			}
-			f.open, f.pending = nil, nil
+			f.open, f.calls = nil, nil
 			// A user prompt opens the turn; a wake-up notice opens it with
 			// no prompt and shows as its first step.
 			if it.TurnStart && it.Kind == pb.ItemKind_ITEM_KIND_TEXT {
@@ -126,18 +135,30 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 				t.Shared = append(t.Shared, a)
 			}
 		}
-		addStep(t, it, lastTS(t))
-		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT && it.ToolUseId != "" {
-			if i := slices.IndexFunc(f.open, func(c *pb.Item) bool { return c.ToolUseId == it.ToolUseId }); i >= 0 {
-				if bg := backgroundStart(f.open[i], it); bg != nil {
-					f.started = append(f.started, bg)
-				}
+		call, known := f.calls[it.ToolUseId]
+		update := it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && known
+		result := it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT && known
+		switch {
+		case update:
+			f.updateCall(t, call, it)
+		case result:
+			// A result may be separated from its call by an answer or
+			// interjection. It belongs to the call's row.
+			if call.step == len(t.Steps)-1 && (len(t.InterjectionSeqs) == 0 ||
+				t.InterjectionSeqs[len(t.InterjectionSeqs)-1] <= t.Steps[call.step].SeqTo) {
+				addStep(t, it, lastTS(t))
 			}
+		default:
+			addStep(t, it, lastTS(t))
 		}
-		f.track(t, it)
+		f.track(t, it, call, update)
+		if !update && (it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE || it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT) {
+			f.todos = append(f.todos, it)
+		}
 		switch {
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_ASSISTANT:
 			t.Answer = it.Text
+			f.recent = append(f.recent, recentChange{item: it})
 		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_USER && it.Queued:
 			// Typed while the agent worked and taken in mid-turn.
 			if f.fromTeam(it.Text, false) {
@@ -158,8 +179,9 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			t.Prompt = it.Text
 			t.PromptAttachments = append(t.PromptAttachments, it.Attachments...)
 			t.FromTeam = f.fromTeam(it.Text, true)
-		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE:
+		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && !update:
 			t.Stats.Tools++
+			f.recent = append(f.recent, recentChange{item: it})
 		case it.Kind == pb.ItemKind_ITEM_KIND_THINKING:
 			t.Stats.Thinking++
 		}
@@ -170,7 +192,7 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 			}
 			t.EndedAtMs = it.TsMs
 			ended = true
-			f.open, f.pending = nil, nil
+			f.open, f.calls = nil, nil
 			setActivity(t, nil, 0)
 		}
 		if it.TsMs > 0 && t.StartedAtMs > 0 {
@@ -183,6 +205,28 @@ func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
 		mark(t)
 	}
 	return changed, ended
+}
+
+func (f *folder) updateCall(t *pb.Turn, call foldedCall, update *pb.Item) {
+	merged := protocol.MergeToolItem(call.item, update)
+	if merged == call.item {
+		return
+	}
+	step := t.Steps[call.step]
+	if tallyKind(merged.ToolKind) != tallyKind(call.item.ToolKind) {
+		kind := tallyKind(call.item.ToolKind)
+		i := slices.IndexFunc(step.Tools, func(c *pb.ToolTally) bool { return c.Kind == kind })
+		if step.Tools[i].Count--; step.Tools[i].Count == 0 {
+			step.Tools = slices.Delete(step.Tools, i, i+1)
+		}
+		tally(step, merged.ToolKind)
+	}
+	if merged.ToolName != call.item.ToolName {
+		addToolLabel(step, merged.ToolName)
+	}
+	call.item = merged
+	f.calls[update.ToolUseId] = call
+	f.recent = append(f.recent, recentChange{item: merged, update: true})
 }
 
 // userImage tells an image the user sent with the prompt: from the user,
@@ -206,45 +250,65 @@ func localCommandDone(t *pb.Turn, it *pb.Item) bool {
 
 // track follows the tool calls in flight, for what the agent is doing now
 // (Turn.activity), and the files it changed (Turn.edits).
-func (f *folder) track(t *pb.Turn, it *pb.Item) {
+func (f *folder) track(t *pb.Turn, it *pb.Item, call foldedCall, update bool) {
 	switch it.Kind {
 	case pb.ItemKind_ITEM_KIND_TOOL_USE:
-		f.open = append(f.open, it)
-		if it.ToolKind == pb.ToolKind_TOOL_KIND_EDIT && it.FilePath != "" {
-			e := &pb.FileEdit{Path: it.FilePath, LinesAdded: it.LinesAdded, LinesRemoved: it.LinesRemoved}
-			if it.ToolUseId == "" {
-				addEdit(t, e)
-			} else {
-				if f.pending == nil {
-					f.pending = map[string]*pb.FileEdit{}
+		if !update {
+			f.open = append(f.open, it)
+			if it.ToolUseId != "" {
+				if f.calls == nil {
+					f.calls = make(map[string]foldedCall)
 				}
-				f.pending[it.ToolUseId] = e
+				f.calls[it.ToolUseId] = foldedCall{item: it, step: len(t.Steps) - 1}
+			} else {
+				addToolEdit(t, it)
 			}
 		}
 	case pb.ItemKind_ITEM_KIND_TOOL_RESULT:
-		// Calls without ids (a command typed into Pi) pair with the
-		// latest such call.
-		for i := len(f.open) - 1; i >= 0; i-- {
-			if f.open[i].ToolUseId == it.ToolUseId {
-				f.open = slices.Delete(f.open, i, i+1)
-				break
+		if it.ToolUseId == "" {
+			// A command typed into Pi pairs with the latest anonymous call.
+			for i := len(f.open) - 1; i >= 0; i-- {
+				if f.open[i].ToolUseId == "" {
+					f.open = slices.Delete(f.open, i, i+1)
+					break
+				}
 			}
-		}
-		if e := f.pending[it.ToolUseId]; e != nil {
-			delete(f.pending, it.ToolUseId)
+		} else if call.item != nil {
+			if bg := backgroundStart(call.item, it); bg != nil {
+				f.started = append(f.started, bg)
+			}
+			merged := protocol.MergeToolItem(call.item, it)
+			if merged.FilePath != call.item.FilePath {
+				f.recent = append(f.recent, recentChange{item: merged, update: true})
+			}
 			if !it.IsError {
-				addEdit(t, e)
+				addToolEdit(t, merged)
 			}
+			delete(f.calls, it.ToolUseId)
 		}
 	case pb.ItemKind_ITEM_KIND_TEXT, pb.ItemKind_ITEM_KIND_THINKING:
 	default:
 		return
 	}
-	if n := len(f.open); n > 0 {
-		setActivity(t, f.open[n-1], f.open[n-1].TsMs)
-	} else {
-		// Thinking or writing since this item.
-		setActivity(t, nil, it.TsMs)
+	for len(f.open) > 0 {
+		last := f.open[len(f.open)-1]
+		if last.ToolUseId != "" {
+			call, ok := f.calls[last.ToolUseId]
+			if !ok {
+				f.open = f.open[:len(f.open)-1]
+				continue
+			}
+			last = call.item
+		}
+		setActivity(t, last, last.TsMs)
+		return
+	}
+	setActivity(t, nil, it.TsMs)
+}
+
+func addToolEdit(t *pb.Turn, it *pb.Item) {
+	if it.ToolKind == pb.ToolKind_TOOL_KIND_EDIT && it.FilePath != "" {
+		addEdit(t, &pb.FileEdit{Path: it.FilePath, LinesAdded: it.LinesAdded, LinesRemoved: it.LinesRemoved})
 	}
 }
 
@@ -330,20 +394,30 @@ func addStep(t *pb.Turn, it *pb.Item, prev int64) {
 		last.Count++
 	}
 	if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && it.ToolName != "" {
-		names := strings.Split(last.Label, ", ")
-		if last.Label == "" {
-			names = nil
-		}
-		if !slices.Contains(names, it.ToolName) {
-			last.Label = strings.Join(append(names, it.ToolName), ", ")
-		}
+		addToolLabel(last, it.ToolName)
 	}
 }
 
-func tally(s *pb.Step, k pb.ToolKind) {
-	if k == pb.ToolKind_TOOL_KIND_UNSPECIFIED {
-		k = pb.ToolKind_TOOL_KIND_OTHER // from daemons that do not say
+func addToolLabel(s *pb.Step, name string) {
+	if name == "" {
+		return
 	}
+	if s.Label == "" {
+		s.Label = name
+	} else if !slices.Contains(strings.Split(s.Label, ", "), name) {
+		s.Label += ", " + name
+	}
+}
+
+func tallyKind(k pb.ToolKind) pb.ToolKind {
+	if k == pb.ToolKind_TOOL_KIND_UNSPECIFIED {
+		return pb.ToolKind_TOOL_KIND_OTHER // from daemons that do not say
+	}
+	return k
+}
+
+func tally(s *pb.Step, k pb.ToolKind) {
+	k = tallyKind(k)
 	for _, c := range s.Tools {
 		if c.Kind == k {
 			c.Count++

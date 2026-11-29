@@ -125,6 +125,13 @@ func TestRecentLines(t *testing.T) {
 		return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: role, Text: s}
 	}
 	cwd := "/home/me/project"
+	applyRecent := func(recent []string, cwd string, items []*pb.Item) []string {
+		f := &folder{}
+		f.apply(items)
+		s := &session{sum: &pb.SessionSummary{Cwd: cwd, Recent: recent}}
+		s.applyRecent(f.recent)
+		return s.sum.Recent
+	}
 	recent := applyRecent(nil, cwd, []*pb.Item{
 		text(pb.Role_ROLE_USER, "fix it"),
 		tool("Read", cwd+"/internal/hub/wall.go", pb.ToolKind_TOOL_KIND_READ),

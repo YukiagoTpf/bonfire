@@ -2160,8 +2160,7 @@ func (r *Runner) toolStarted(rec record) {
 }
 
 // toolUpdated forwards a partial result. Pi's partialResult is the latest
-// snapshot rather than a delta, so a growing snapshot becomes a tool-output
-// delta and anything else becomes a title/summary update.
+// snapshot rather than a delta. A revision replaces the live output.
 func (r *Runner) toolUpdated(rec record) {
 	toolUseID := rec.str("toolCallId")
 	partial := rec.sub("partialResult")
@@ -2172,7 +2171,7 @@ func (r *Runner) toolUpdated(rec record) {
 	r.mu.Lock()
 	t := r.turn
 	var prev toolSnap
-	grows := false
+	reset := true
 	if t != nil {
 		if t.ToolSnapshot == nil {
 			t.ToolSnapshot = map[string]toolSnap{}
@@ -2181,25 +2180,23 @@ func (r *Runner) toolUpdated(rec record) {
 		next := toolSnap{Len: len(text)}
 		if prev.Len <= len(text) {
 			prefixCRC := crc32.Checksum([]byte(text[:prev.Len]), crcTable)
-			grows = prefixCRC == prev.CRC && len(text) > prev.Len
+			reset = prefixCRC != prev.CRC
 			next.CRC = crc32.Update(prefixCRC, crcTable, []byte(text[prev.Len:]))
 		} else {
 			next.CRC = crc32.Checksum([]byte(text), crcTable)
 		}
 		t.ToolSnapshot[toolUseID] = next
-	} else {
-		grows = true
 	}
 	r.mu.Unlock()
-	if grows {
-		delta := text[prev.Len:]
-		r.emit(func(m runtime.EventMeta) runtime.Event {
-			return runtime.ToolOutputDeltaEvent{EventMeta: m, ToolUseID: toolUseID, Stream: runtime.StreamStdout, Delta: delta}
-		})
-		return
+	delta := text
+	if !reset {
+		delta = text[prev.Len:]
+		if delta == "" {
+			return
+		}
 	}
 	r.emit(func(m runtime.EventMeta) runtime.Event {
-		return runtime.ToolUpdatedEvent{EventMeta: m, ToolUseID: toolUseID, Summary: firstLine(text)}
+		return runtime.ToolOutputDeltaEvent{EventMeta: m, ToolUseID: toolUseID, Stream: runtime.StreamStdout, Delta: delta, Reset: reset}
 	})
 }
 

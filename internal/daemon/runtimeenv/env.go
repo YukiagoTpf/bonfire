@@ -4401,7 +4401,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		e.mu.Unlock()
 
 	case runtime.TurnStartedEvent:
-		it := translateTurnStarted(ev, now)
+		it := translateTurnStarted(ev, e.files, now)
 		// R4 #10: hold turnsMu around recording and appending turns.jsonl so
 		// concurrent Rewind rewrites cannot race with TurnStarted appends.
 		s.turnsMu.Lock()

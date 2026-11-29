@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -134,6 +135,7 @@ type runner struct {
 	noSteerTurn    string            // the active turn is a compaction: Codex takes no steer
 	interruptTurn  string            // the turn the user interrupted: its unread steers are cancelled
 	turnUsage      map[string]*runtime.TurnUsage
+	usageOrder     []string // turn ids, oldest first; snapshot keeps the newest
 	turnDone       map[string]struct{}
 	bgTasks        map[string]runtime.BackgroundTask
 	mcpOrder       []string
@@ -254,6 +256,48 @@ func prefixText(s string, n int) string {
 	return s[:n]
 }
 
+// noteUsageLocked records id as the newest usage. Caller holds r.mu.
+func (r *runner) noteUsageLocked(id string) {
+	if id == "" {
+		return
+	}
+	for i, e := range r.usageOrder {
+		if e == id {
+			r.usageOrder = append(r.usageOrder[:i], r.usageOrder[i+1:]...)
+			break
+		}
+	}
+	r.usageOrder = append(r.usageOrder, id)
+}
+
+// newestIDs returns the last n ids from order that are still in m. If order
+// is empty, the map's keys are used (Attach of an older checkpoint).
+func newestIDs[T any](order []string, m map[string]T, n int) []string {
+	if n <= 0 {
+		return nil
+	}
+	var ids []string
+	if len(order) == 0 {
+		for id := range m {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+	} else {
+		seen := map[string]bool{}
+		for _, id := range order {
+			if _, ok := m[id]; !ok || seen[id] {
+				continue
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > n {
+		ids = ids[len(ids)-n:]
+	}
+	return ids
+}
+
 // storeCard is the pending card as the checkpoint keeps it. The command text
 // is kept once: Summary repeats Input for commands and file changes, Input
 // repeats the payload for permission requests, and an amendment option's
@@ -355,9 +399,6 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 			Card:    card,
 			Text:    text,
 		})
-		if len(st.Interactions) >= maxStoredIxs {
-			break
-		}
 	}
 	if s := r.send; s != nil && s.written {
 		// The prompt is kept cut: what Attach needs is who sent it.
@@ -366,7 +407,8 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 			Text: cutText(s.in.Text, maxStoredText), FromTeam: s.in.FromTeam,
 		}
 	}
-	for id, u := range r.turnUsage {
+	for _, id := range newestIDs(r.usageOrder, r.turnUsage, maxStoredUsage) {
+		u := r.turnUsage[id]
 		if u == nil {
 			continue
 		}
@@ -374,9 +416,7 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 			st.Usage = map[string]runtime.TurnUsage{}
 		}
 		st.Usage[id] = *u
-		if len(st.Usage) >= maxStoredUsage {
-			break
-		}
+		st.UsageOrder = append(st.UsageOrder, id)
 	}
 	// A steer's text went out in its QueueEvent; RuntimeEnv keeps it by ClientMsgID.
 	for _, m := range r.steers {
@@ -391,17 +431,18 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 	for _, id := range r.openToolIDsLocked("") {
 		st.Tools = append(st.Tools, storedTool{ID: id, TurnID: r.openTools[id].turnID})
 	}
-	nTasks := 0
+	var tasks []runtime.BackgroundTask
 	for _, t := range r.bgTasks {
 		if t.State == "completed" {
 			continue
 		}
-		st.Tasks = append(st.Tasks, t)
-		nTasks++
-		if nTasks >= 16 {
-			break
-		}
+		tasks = append(tasks, t)
 	}
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].StartedAt.Before(tasks[j].StartedAt) })
+	if len(tasks) > 16 {
+		tasks = tasks[len(tasks)-16:]
+	}
+	st.Tasks = tasks
 	for _, name := range r.mcpOrder {
 		s := r.mcpStatus[name]
 		s.Error = prefixText(s.Error, 256)

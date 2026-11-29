@@ -250,6 +250,7 @@ func (r *runner) restore(st storedState) {
 			r.turnUsage[id] = &u
 		}
 	}
+	r.usageOrder = append([]string(nil), st.UsageOrder...)
 	if s := st.Send; s != nil && s.RPCKey != "" {
 		r.send = &userSend{
 			in:     runtime.TurnInput{ClientMsgID: s.ClientID, Text: s.Text, FromTeam: s.FromTeam},
@@ -542,19 +543,21 @@ type storedState struct {
 	// Settled are tools completed at turn end before Codex completed them.
 	Settled []string `json:"settled,omitempty"`
 	// Usage is token usage of turns not yet ended.
-	Usage        map[string]runtime.TurnUsage `json:"usage,omitempty"`
-	Closing      bool                         `json:"closing,omitempty"`
-	Forced       bool                         `json:"forced,omitempty"`
-	PartialB64   string                       `json:"partial_b64,omitempty"`
-	Exited       bool                         `json:"exited,omitempty"`
-	CloseReason  string                       `json:"close_reason,omitempty"`
-	ExitCode     int                          `json:"exit_code,omitempty"`
-	ExitErr      string                       `json:"exit_err,omitempty"`
-	Interactions []storedIx                   `json:"interactions,omitempty"`
-	Steers       []storedSteer                `json:"steers,omitempty"`
-	Tools        []storedTool                 `json:"tools,omitempty"`
-	Tasks        []runtime.BackgroundTask     `json:"tasks,omitempty"`
-	Mcp          []runtime.McpServerStatus    `json:"mcp,omitempty"`
+	Usage map[string]runtime.TurnUsage `json:"usage,omitempty"`
+	// UsageOrder is turn ids in Usage, oldest first. The snapshot keeps the newest.
+	UsageOrder   []string                  `json:"usage_order,omitempty"`
+	Closing      bool                      `json:"closing,omitempty"`
+	Forced       bool                      `json:"forced,omitempty"`
+	PartialB64   string                    `json:"partial_b64,omitempty"`
+	Exited       bool                      `json:"exited,omitempty"`
+	CloseReason  string                    `json:"close_reason,omitempty"`
+	ExitCode     int                       `json:"exit_code,omitempty"`
+	ExitErr      string                    `json:"exit_err,omitempty"`
+	Interactions []storedIx                `json:"interactions,omitempty"`
+	Steers       []storedSteer             `json:"steers,omitempty"`
+	Tools        []storedTool              `json:"tools,omitempty"`
+	Tasks        []runtime.BackgroundTask  `json:"tasks,omitempty"`
+	Mcp          []runtime.McpServerStatus `json:"mcp,omitempty"`
 }
 
 type storedIx struct {

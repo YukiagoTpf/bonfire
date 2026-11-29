@@ -25,8 +25,17 @@ export function LineInput({
   focusOnMount = false,
   onAttach,
   otherLabel,
+  label,
+  busy = false,
+  onFocusChange,
 }: {
   placeholder: string;
+  /** The field's name for screen readers when the placeholder does not say enough (whom it answers); defaults to the placeholder. */
+  label?: string;
+  /** Sending: the button turns (1.8) and another send waits; the field stays open for writing (8.6). */
+  busy?: boolean;
+  /** The field took or lost the focus. */
+  onFocusChange?: (focused: boolean) => void;
   /** Verb + object for the button (1.2): 「记下这一句」. */
   sendLabel: string;
   onSend: (text: string, other?: boolean) => void;
@@ -56,7 +65,7 @@ export function LineInput({
   const compositionEndedAt = useRef(0);
   const send = (other = false) => {
     const text = value.trim();
-    if (!text) return;
+    if (!text || busy) return;
     onSend(text, other);
     if (clearOnSend) setValue("");
     field.current?.focus();
@@ -68,7 +77,9 @@ export function LineInput({
         ref={field}
         type="text"
         value={value}
-        aria-label={placeholder}
+        aria-label={label ?? placeholder}
+        onFocus={() => onFocusChange?.(true)}
+        onBlur={() => onFocusChange?.(false)}
         placeholder={placeholder}
         onChange={(e) => setValue(e.target.value)}
         onCompositionStart={() => {
@@ -98,7 +109,7 @@ export function LineInput({
         }}
         className="h-9 min-w-0 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-tertiary pointer-coarse:h-11"
       />
-      <IconButton icon={SendIcon} label={sendLabel} hint={otherLabel !== undefined ? `${ALT}Enter ${otherLabel}` : undefined} onClick={() => send()} />
+      <IconButton icon={SendIcon} label={sendLabel} busy={busy} hint={otherLabel !== undefined ? `${ALT}Enter ${otherLabel}` : undefined} onClick={() => send()} />
     </div>
   );
 }

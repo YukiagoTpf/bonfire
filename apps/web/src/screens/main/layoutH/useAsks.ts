@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 
 import { escalationCard, waitingCard, type AnswerPick, type WaitingCardData } from "@/model/cards";
-import { useHub } from "@/model/hub";
-import { keeperWhere } from "@/model/selectors";
+import { useHub, useTransport } from "@/model/hub";
+import { DraftId } from "@/model/messageId";
+import { keeperWhere, sessionById } from "@/model/selectors";
+import { MaybeDoneError } from "@/model/transport";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
 import { NAMES } from "@/model/names";
 import { useAnnounce } from "@/ui/LiveRegion";
 
 import { useAnswer } from "../../session/useAnswer";
-import { askTarget } from "../layoutI/model";
+import { askTarget, pendingOf } from "../layoutI/model";
 import { nameOf } from "./names";
 
 /** An answer stays on its row, saying how it went, about this long before the row closes (5.11). */
@@ -22,12 +24,66 @@ export interface Ask {
   session: Session;
   /** The Worker it comes from, when a Leader passes one up. */
   worker?: Session;
+  /** Tells this question from the next (its time and words): a panel keyed by it starts afresh on a new one. */
+  question: string;
   data: WaitingCardData;
   /** The pending permission, when that is what it asks. */
   permission?: PendingPermission;
   /** A permission that cannot be undone: never one click from a row (6.4); the row opens the session. */
   destructive: boolean;
   onAnswer: (pick: AnswerPick) => Promise<void>;
+  /** An answer that may have gone through (MaybeDoneError) keeps the row until its notice is closed (5.7): close it. */
+  letGo: () => void;
+  /** A question asked in words (repliesInWords): the line under it. Absent for a card. */
+  reply?: ReplyControls;
+}
+
+/**
+ * The line that answers a question asked in words. Its draft lives with
+ * the row, not the panel (a card that comes and goes does not lose it),
+ * under the question it answers: a new question starts empty.
+ */
+export interface ReplyControls {
+  text: string;
+  onText: (text: string) => void;
+  onFocus: (focused: boolean) => void;
+  /** On its way: the send button turns, the quick answers wait (1.8). */
+  sending: boolean;
+  /** The words that went through, while the row says so (5.11). */
+  sent?: string;
+  /** Sends the words as a message to the session that asked, one message id per draft (messageId.ts). */
+  send: (text: string) => Promise<void>;
+}
+
+/** Why words are not sent: a card came up meanwhile, and words would land in its menu. */
+export const CARD_NOW = "它现在在等你答一张卡，打开会话看看";
+
+/** A card waits on it: one placed in its turns, or one the Firelink counts that is not here yet or that its Leader handles. */
+function hasCard(hub: HubSnapshot, s: Session): boolean {
+  return (s.pendingCards ?? 0) > 0 || pendingOf(hub, s.id).length > 0;
+}
+
+/**
+ * A question asked in words, with no card: a Leader or a Smith asking in
+ * its reply, or the row's escalation without an interaction. Its row
+ * answers with a line of text, sent as a message (docs/web-ui.md 9). Never
+ * while any card waits on that session, placed here or not: words typed
+ * into an agent showing a menu would land in the menu.
+ */
+export function repliesInWords(hub: HubSnapshot, s: Session): boolean {
+  return s.attention === "waiting" && !s.escalation?.card && Boolean(s.escalation?.text || s.brief?.ask) && !hasCard(hub, s);
+}
+
+/** Tells one question from the next: its time and words. A new one starts with an empty line; one answered stays answered while the Firelink still shows it. */
+function questionKey(s: Session): string {
+  return `${s.escalation?.at ?? ""}|${s.escalation?.text ?? s.brief?.ask ?? ""}`;
+}
+
+/** The question the row of `id` asks now (askTarget), as questionKey tells it; none when it asks nothing. */
+export function askKey(hub: HubSnapshot, id: string): string | undefined {
+  const s = sessionById(hub, id);
+  const target = s && askTarget(hub, s);
+  return target ? questionKey(target.session) : undefined;
 }
 
 /**
@@ -80,25 +136,125 @@ export interface AskOptions {
   announce: boolean;
   /** The button of a permission that cannot be undone, which only opens (6.4). */
   openLabel?: string;
+  /**
+   * Answer a question asked in words with a line on the row. Layout I
+   * does not: the session's tab pins the question above its own input
+   * (PinnedAsk), and one draft in two places would be two messages.
+   */
+  replyInPlace?: boolean;
+}
+
+/** What a row showed when the user began on it: kept while the answer is sent or the line is written in. */
+interface Kept {
+  session: Session;
+  worker?: Session;
+  data: WaitingCardData;
+  permission?: PendingPermission;
+  words: boolean;
+  key: string;
+}
+
+/** An answer on its way, gone through (said for 2 s), or that may have gone through (said until closed). */
+interface Answering extends Kept {
+  phase: "sending" | "done" | "failed";
+  /** The words, for an answer in words. */
+  text?: string;
+}
+
+interface Draft {
+  key: string;
+  text: string;
+  focused: boolean;
+  ids: DraftId;
+}
+
+/** At most this long a row answered in words goes without its red dot while the Firelink still shows the question (layout.md 12.3). */
+export const ANSWERED_HOLD_MS = 60_000;
+
+/** A row answered in words, by the question answered and when (hub time). */
+interface AnsweredMark {
+  key: string;
+  at: number;
+}
+
+/** Still answered: the same question shows, for at most a minute; a Firelink that never clears it gets its red dot back. */
+export function stillAnswered(mark: AnsweredMark | undefined, liveKey: string | undefined, now: number): boolean {
+  return mark !== undefined && liveKey === mark.key && now - mark.at < ANSWERED_HOLD_MS;
+}
+
+/**
+ * The user is on the row's line (words in it, or the focus) for the
+ * question shown now. A draft for a question that is gone keeps its words
+ * (it comes back if that question does) but holds nothing: no red dot,
+ * nothing to send to a session that no longer asks.
+ */
+export function writingOn(d: Pick<Draft, "key" | "text" | "focused"> | undefined, liveKey: string | undefined): boolean {
+  return Boolean(d && liveKey === d.key && (d.text !== "" || d.focused));
+}
+
+/**
+ * Answers that may have gone through (MaybeDoneError) hold their row only
+ * while it stays open on that question, for the notice to be read: let go
+ * once another row (or none) is open, or a new question shows. One whose
+ * question just went stays while open.
+ */
+export function failedToRelease(entries: ReadonlyArray<{ id: string; key: string; phase: Answering["phase"] }>, expanded: string | null, keyOf: (id: string) => string | undefined): string[] {
+  return entries
+    .filter((e) => {
+      if (e.phase !== "failed") return false;
+      const live = keyOf(e.id);
+      return expanded !== e.id || (live !== undefined && live !== e.key);
+    })
+    .map((e) => e.id);
+}
+
+function without<V>(map: ReadonlyMap<string, V>, ids: readonly string[]): ReadonlyMap<string, V> {
+  const next = new Map(map);
+  for (const id of ids) next.delete(id);
+  return next;
 }
 
 /**
  * Answers in place on layouts H and I: which row is open (one at a time),
  * what each waiting row asks (askTarget: a Worker's card on its Leader's
  * row), and an answer kept on its row while it is sent and for 2 s after,
- * saying how it went (5.11), then the row closes.
+ * saying how it went (5.11), then the row closes. A row stays while the
+ * user writes in its line; one answered in words stays answered while the
+ * Firelink is slow to say so.
  */
-export function useAsks({ announce: speaks, openLabel }: AskOptions) {
+export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: AskOptions) {
   const hub = useHub();
   const answerFor = useAnswer();
+  const transport = useTransport();
   const announce = useAnnounce();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [answering, setAnswering] = useState<ReadonlyMap<string, { data: WaitingCardData; worker?: Session }>>(new Map());
+  const [answering, setAnswering] = useState<ReadonlyMap<string, Answering>>(new Map());
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
+  // Rows answered in words, by the question answered: no red dot while the Firelink still shows it.
+  const [answered, setAnswered] = useState<ReadonlyMap<string, AnsweredMark>>(new Map());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const pending = timers.current;
     return () => pending.forEach(clearTimeout);
   }, []);
+
+  // Once the question changed or went, the answered mark goes; so does a line written for a question in words that another one replaced.
+  const staleAnswered = [...answered].filter(([id, mark]) => !stillAnswered(mark, askKey(hub, id), hub.now)).map(([id]) => id);
+  if (staleAnswered.length) setAnswered((now) => without(now, staleAnswered));
+  const staleFailed = failedToRelease(
+    [...answering].map(([id, a]) => ({ id, key: a.key, phase: a.phase })),
+    expanded,
+    (id) => askKey(hub, id),
+  );
+  if (staleFailed.length) setAnswering((now) => without(now, staleFailed));
+  const staleDrafts = [...drafts]
+    .filter(([id, d]) => {
+      const s = sessionById(hub, id);
+      const target = s && askTarget(hub, s);
+      return target !== undefined && repliesInWords(hub, target.session) && questionKey(target.session) !== d.key;
+    })
+    .map(([id]) => id);
+  if (staleDrafts.length) setDrafts((now) => without(now, staleDrafts));
 
   const list = asking(hub);
   const known = useRef<Set<string> | null>(null);
@@ -117,62 +273,130 @@ export function useAsks({ announce: speaks, openLabel }: AskOptions) {
     });
   });
 
-  const release = (id: string) =>
+  const release = (id: string) => setAnswering((now) => without(now, [id]));
+  const phase = (id: string, next: Answering["phase"]) =>
     setAnswering((now) => {
-      const next = new Map(now);
-      next.delete(id);
-      return next;
+      const at = now.get(id);
+      return at ? new Map(now).set(id, { ...at, phase: next }) : now;
     });
 
-  const askOf = (s: Session): Ask | undefined => {
-    const held = answering.get(s.id);
-    const target = askTarget(hub, s);
-    if (!held && !target) return undefined;
-    const session = target?.session ?? s;
-    const permission = target ? pendingPermission(hub, session) : undefined;
-    const fresh = askData(hub, session);
-    // One that cannot be undone is never one click from a row (6.4): it only opens where the whole card is.
-    const data = held?.data ?? (permission?.destructive && openLabel ? { ...fresh, answer: { kind: "open" as const, label: openLabel } } : fresh);
-    const worker = held?.worker ?? target?.worker;
+  // The row keeps what it showed while the answer is sent and for 2 s after it went through (5.11). A failure lets it
+  // go at once; one that may have gone through keeps it until its notice is closed (5.7).
+  const hold = (id: string, kept: Kept, sending: Promise<void>, text?: string) => {
+    setAnswering((now) => new Map(now).set(id, { ...kept, phase: "sending", text }));
+    return sending.then(
+      () => {
+        phase(id, "done");
+        const timer = setTimeout(() => {
+          timers.current.delete(timer);
+          // Words are taken up by the agent's next turn, which the Firelink may show late: until then, at most a minute,
+          // the row stays answered. Only words that went in (delivery yes; none rejects in the transport).
+          if (text !== undefined) {
+            const mark = { key: kept.key, at: Date.now() };
+            setAnswered((now) => new Map(now).set(id, mark));
+            const expire = setTimeout(() => {
+              timers.current.delete(expire);
+              setAnswered((now) => (now.get(id) === mark ? without(now, [id]) : now));
+            }, ANSWERED_HOLD_MS);
+            timers.current.add(expire);
+          }
+          release(id);
+          setExpanded((open) => (open === id ? null : open));
+        }, ANSWERED_MS);
+        timers.current.add(timer);
+      },
+      (e: unknown) => {
+        if (e instanceof MaybeDoneError) phase(id, "failed");
+        else release(id);
+        throw e;
+      },
+    );
+  };
+
+  const draftChange = (id: string, kept: Kept, change: Partial<Pick<Draft, "text" | "focused">>) =>
+    setDrafts((now) => {
+      const at = now.get(id);
+      const draft = at && at.key === kept.key ? at : { key: kept.key, text: "", focused: false, ids: new DraftId() };
+      return new Map(now).set(id, { ...draft, ...change });
+    });
+
+  const replyFor = (id: string, kept: Kept, held: Answering | undefined): ReplyControls => {
+    const at = drafts.get(id);
+    const draft = at && at.key === kept.key ? at : undefined;
     return {
-      session,
-      worker,
-      data,
-      permission,
-      destructive: Boolean(permission?.destructive),
-      onAnswer: (pick) => {
-        setAnswering((now) => new Map(now).set(s.id, { data, worker }));
-        return answerFor(session)(pick).then(
-          () => {
-            const timer = setTimeout(() => {
-              timers.current.delete(timer);
-              release(s.id);
-              setExpanded((open) => (open === s.id ? null : open));
-            }, ANSWERED_MS);
-            timers.current.add(timer);
-          },
-          (e: unknown) => {
-            release(s.id);
-            throw e;
-          },
-        );
+      text: draft?.text ?? "",
+      onText: (text) => draftChange(id, kept, { text }),
+      onFocus: (focused) => draftChange(id, kept, { focused }),
+      sending: held?.phase === "sending" && held.text !== undefined,
+      sent: held?.phase === "done" ? held.text : undefined,
+      send: (text) => {
+        const live = sessionById(hub, kept.session.id);
+        if (live && hasCard(hub, live)) return Promise.reject(new Error(CARD_NOW));
+        const ids = draft?.ids ?? new DraftId();
+        return hold(id, kept, transport.send(kept.session.id, text, undefined, ids.for(text)), text).then(() => ids.sent());
       },
     };
   };
 
-  // A row whose question went away by other means (answered on another device) closes.
-  const open = expanded && stillAsks(hub, expanded, answering) ? expanded : null;
+  const build = (id: string, kept: Kept, held?: Answering): Ask => ({
+    session: kept.session,
+    worker: kept.worker,
+    question: kept.key,
+    data: kept.data,
+    permission: kept.permission,
+    destructive: Boolean(kept.permission?.destructive),
+    onAnswer: (pick) => hold(id, kept, answerFor(kept.session)(pick)),
+    letGo: () => release(id),
+    reply: kept.words ? replyFor(id, kept, held) : undefined,
+  });
+
+  const fresh = (target: { session: Session; worker?: Session }): Kept => {
+    const session = target.session;
+    const permission = pendingPermission(hub, session);
+    const data = askData(hub, session);
+    return {
+      session,
+      worker: target.worker,
+      // One that cannot be undone is never one click from a row (6.4): it only opens where the whole card is.
+      data: permission?.destructive && openLabel ? { ...data, answer: { kind: "open" as const, label: openLabel } } : data,
+      permission,
+      words: replyInPlace && !permission && repliesInWords(hub, session),
+      key: questionKey(session),
+    };
+  };
+
+  const askOf = (s: Session): Ask | undefined => {
+    const held = answering.get(s.id);
+    if (held) return build(s.id, held, held);
+    const target = askTarget(hub, s);
+    if (target) {
+      const kept = fresh(target);
+      return stillAnswered(answered.get(s.id), kept.key, hub.now) ? undefined : build(s.id, kept);
+    }
+    // The question went (answered elsewhere): no red dot, nothing to send; a draft keeps its words for when it comes back.
+    return undefined;
+  };
+
+  const held = (id: string) => answering.has(id) || writingOn(drafts.get(id), askKey(hub, id));
+  // askOf's rule, without building the answers: has the row something to answer (or is the user on it)?
+  const asksNow = (s: Session): boolean => {
+    if (held(s.id)) return true;
+    const target = askTarget(hub, s);
+    return target !== undefined && !stillAnswered(answered.get(s.id), questionKey(target.session), hub.now);
+  };
+  // A row whose question went away by other means (answered on another device) closes, unless the user is on it.
+  const openRow = expanded ? sessionById(hub, expanded) : undefined;
+  const open = expanded && (held(expanded) || (openRow && asksNow(openRow))) ? expanded : null;
 
   return {
     askOf,
+    held,
+    answered: (id: string) => !answering.has(id) && stillAnswered(answered.get(id), askKey(hub, id), hub.now),
+    /** Something to answer anywhere, for the bar's red dot: not a question just answered in words. */
+    anyAsks: list.some(asksNow),
     expanded: open,
+    // Moving away from a row lets go of an answer there that may have gone through (failedToRelease): its notice was seen.
     toggle: (id: string) => setExpanded((now) => (now === id ? null : id)),
     collapse: () => setExpanded(null),
   };
-}
-
-function stillAsks(hub: HubSnapshot, id: string, answering: ReadonlyMap<string, unknown>): boolean {
-  if (answering.has(id)) return true;
-  const s = hub.sessions.find((x) => x.id === id);
-  return Boolean(s && asksUser(hub, s));
 }

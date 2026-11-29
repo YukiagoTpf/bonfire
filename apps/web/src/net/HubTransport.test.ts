@@ -229,4 +229,19 @@ describe("HubTransport", () => {
     last().reply(last().requests("sendMessage")[1]!.id, { case: "sendResult", value: create(SendResultSchema, { delivery: Delivery.UNKNOWN }) });
     await expect(answered.catch((e: unknown) => e instanceof MaybeDoneError && e.message)).resolves.toMatch(/可能已经发出去/u);
   });
+
+  // Review round 2, L1: 「nothing was typed」 is not a success, so nothing marks the question answered; the words may go again.
+  it("a send answered with delivery none is a plain failure, not a maybe", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const none = t.send(KEY, "one", undefined, "d1");
+    await flush();
+    last().reply(last().requests("sendMessage")[0]!.id, { case: "sendResult", value: create(SendResultSchema, { delivery: Delivery.NONE }) });
+    const e = await none.then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(MaybeDoneError);
+  });
 });

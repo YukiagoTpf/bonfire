@@ -194,6 +194,13 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   let main;
   if (view.kind === "fire-keeper") {
     const line = fleetLine(hub);
+    // With no Fire Keeper, work goes to a repo's Smith: the last repo's, else the first that has one.
+    const smithRepo = repos.find((r) => r.key === lastRepo && r.smith) ?? repos.find((r) => r.smith);
+    const elsewhere = {
+      detail: `还没有 ${NAMES.superAgent}。派活找各仓库的 ${NAMES.keeperWord}，在左边的仓库里。`,
+      label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : "",
+      go: smithRepo ? () => goRepo(smithRepo.key, (l) => showTab(l, SMITH_TAB)) : undefined,
+    };
     main = (
       <div className="flex h-full min-h-0 flex-col">
         <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface px-4">
@@ -201,7 +208,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           {line ? <span className="min-w-0 truncate text-xs text-secondary tabular-nums">· {line}</span> : null}
         </header>
         <div className="min-h-0 flex-1">
-          <FireKeeperPage newChat={false} onDismissNewChat={() => undefined} onOpen={openSession} />
+          <FireKeeperPage newChat={false} onDismissNewChat={() => undefined} onOpen={openSession} elsewhere={elsewhere} />
         </div>
       </div>
     );

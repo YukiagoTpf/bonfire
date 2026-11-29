@@ -3,6 +3,7 @@ import { keeperHome } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
 import { NAMES } from "@/model/names";
 import { BonfireMark } from "@/ui/BonfireMark";
+import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Notice } from "@/ui/Notice";
 
@@ -21,15 +22,39 @@ import { leaderGroups } from "./Home";
  * `newChat`: the bar's 「新建会话」 was pressed; the demo cannot start one
  * and says so above the input. `onOpen`: a sent handoff's line opens that
  * Smith.
+ * With no Fire Keeper (the protocol has no such role yet, so a real
+ * Firelink never has one): where work goes instead, the Smiths, and a
+ * light button there (docs/layout.md 12.4). `elsewhere`: that line and
+ * button; layout H's goes to the Agents page.
  */
-export function FireKeeperPage({ newChat, onDismissNewChat, onOpen }: { newChat: boolean; onDismissNewChat: () => void; onOpen?: (id: string) => void }) {
+export function FireKeeperPage({
+  newChat,
+  onDismissNewChat,
+  onOpen,
+  elsewhere,
+}: {
+  newChat: boolean;
+  onDismissNewChat: () => void;
+  onOpen?: (id: string) => void;
+  elsewhere?: { detail: string; label: string; go?: () => void };
+}) {
   const hub = useHub();
   const agent = hub.sessions.find((s) => s.role === "super");
   if (!agent)
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2">
         <BonfireMark size="xl" ember />
-        <EmptyState title={`没有 ${NAMES.superAgent}`} detail={`在 Firelink 上配好以后，${NAMES.superAgent} 在这里记想法、答问题。`} />
+        <EmptyState
+          title={NAMES.superAgent}
+          detail={elsewhere?.detail ?? `还没有 ${NAMES.superAgent}。`}
+          action={
+            elsewhere?.go ? (
+              <Button size="sm" onClick={elsewhere.go}>
+                {elsewhere.label}
+              </Button>
+            ) : undefined
+          }
+        />
       </div>
     );
   return (
@@ -75,3 +100,6 @@ function FireKeeperIntro({ empty }: { empty: boolean }) {
     </div>
   );
 }
+
+/** Layout H's line and button when there is no Fire Keeper: the Smiths are on the Agents page. */
+export const NO_FIRE_KEEPER_H = { detail: `还没有 ${NAMES.superAgent}。派活找各项目的 ${NAMES.keeperWord}，在 Agents 页。`, label: "去 Agents" };

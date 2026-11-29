@@ -204,32 +204,47 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 	now := e.now()
 	var items []*pb.Item
 	var turns []recordedTurn
-	var echo *promptEcho
+	echo := newEchoGate(sessionKind(s))
+	appendMsg := func(m *runtime.MessageEvent) {
+		if m == nil {
+			return
+		}
+		if it := translateCanonicalItem(*m, e.files, now); it != nil {
+			items = append(items, it)
+		}
+	}
 	for _, ev := range batch.Events {
-		if m, ok := ev.(runtime.MessageEvent); ok && echo.swallows(m) {
-			echo = nil
-			continue
+		if m, ok := ev.(runtime.MessageEvent); ok {
+			drop, leftover := echo.message(m)
+			appendMsg(leftover)
+			if drop {
+				continue
+			}
 		}
 		switch ev := ev.(type) {
 		case runtime.TurnStartedEvent:
-			echo = newPromptEcho(ev)
+			appendMsg(echo.start(ev))
 			items = append(items, translateTurnStarted(ev, e.files, now))
 			t := makeRecordedTurn(ev.TurnID, ev.NativeAnchor, ev.Prompt)
 			t.ClientMsgID = ev.ClientMsgID
 			turns = append(turns, t)
 		case runtime.TurnEndedEvent:
-			echo = nil
+			appendMsg(echo.end())
 			items = append(items, translateTurnEnded(ev, now))
 			bindTurnAnchor(turns, ev.TurnID, ev.NativeAnchor)
 		case runtime.SessionMetaEvent, runtime.HistoryRewrittenEvent, runtime.CheckpointEvent,
 			runtime.SessionBoundEvent, runtime.SessionClosedEvent:
 			// Session state, not conversation items.
 		default:
+			// ACP may have held a user message that arrived before TurnStarted.
+			// A later text/tool/notice must not pass it in the transcript.
+			appendMsg(echo.takeEarly())
 			if it := translateCanonicalItem(ev, e.files, now); it != nil {
 				items = append(items, it)
 			}
 		}
 	}
+	appendMsg(echo.takeEarly())
 
 	var running *pb.Item
 	s.turnsMu.Lock()

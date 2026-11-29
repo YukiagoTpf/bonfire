@@ -177,6 +177,75 @@ func TestE2EPromptEchoShownOnce(t *testing.T) {
 	}
 }
 
+// Attachment placeholders and Pi template expansion are still the prompt,
+// shown once. A different user message is kept.
+func TestE2EPromptEchoFallbacks(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	holders := newFakeHolderManager()
+	env, err := runtimeenv.New(runtimeenv.Config{
+		HomeDir:  tmp,
+		StateDir: tmp + "/runtime",
+		Holders:  holders,
+		Adapters: []runtime.Adapter{newFakeAdapter(runtime.KindCodex)},
+		Files:    daemon.NewFiles(tmp),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer env.Shutdown(ctx)
+	up := newRecordingUplink()
+	if err := env.Attach(ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := env.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{EnvId: "runtime", Cwd: tmp, Launcher: "codex"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := rep.GetSessionSummary().GetRef().GetSessionId()
+	h := holders.latest()
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "look at this"})
+	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t1", Role: "user", Text: "[Image #1] look at this"})
+	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t1", Status: "completed"})
+	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t2", Prompt: "/review the patch"})
+	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t2", Role: "user", Text: "Review the diff carefully. the patch"})
+	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t2", Role: "user", Text: "and also this"})
+	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t2", Status: "completed"})
+	evs := up.waitFor(t, "two turns", func(evs []*pb.Envelope) bool {
+		n := 0
+		for _, ev := range evs {
+			for _, it := range ev.GetItemsReport().GetItems() {
+				if it.TurnEnd {
+					n++
+				}
+			}
+		}
+		return n == 2
+	})
+	var got []string
+	for _, ev := range evs {
+		if ir := ev.GetItemsReport(); ir != nil && ir.SessionId == sid {
+			for _, it := range ir.Items {
+				if it.Kind == pb.ItemKind_ITEM_KIND_TEXT {
+					got = append(got, it.Role.String()+":"+it.Text)
+				}
+			}
+		}
+	}
+	want := []string{"ROLE_USER:look at this", "ROLE_USER:/review the patch", "ROLE_USER:and also this"}
+	if len(got) != len(want) {
+		t.Fatalf("texts = %q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("texts = %q, want %q", got, want)
+		}
+	}
+}
+
 // Review of the foreign-history resync: the hub acked the first report
 // while the session still had its provisional id, so the daemon pruned
 // those items; then the agent named its session, the history changed with

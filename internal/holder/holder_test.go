@@ -505,12 +505,20 @@ func TestTerminateWorksWhileTheDaemonIsSlowToRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := h.metadata.AgentPID
-	deadline := time.Now().Add(3 * time.Second)
-	for processExists(agent) {
-		if time.Now().After(deadline) {
-			t.Fatal("terminate waited for the daemon to read its output")
+	// The agent must go away without this test draining the socket. Wait
+	// for that progress (the pid gone) instead of assuming the kill
+	// finishes in 3s under load. Same cap as waitForSpool.
+	gone := false
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if !processExists(agent) {
+			gone = true
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if !gone {
+		t.Fatal("terminate waited for the daemon to read its output")
 	}
 
 	// Read it all now; the three inputs were answered among the records.

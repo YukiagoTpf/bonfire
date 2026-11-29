@@ -9,6 +9,7 @@ import app.bonfire.net.HubLink
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LinkStatus
 import app.bonfire.net.Pairing
+import app.bonfire.net.RelayClient
 import app.bonfire.live.Live
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
@@ -66,7 +67,12 @@ import java.util.concurrent.TimeUnit
  * newer firelink the hub told this owner device of (docs/protocol.md §3.6), not kept across launches.
  */
 data class HubState(
-    val account: HubAccount, val status: LinkStatus, val fleet: Fleet, val heardAt: Long = 0, val firelinkUpdate: HubUpdate? = null,
+    val account: HubAccount,
+    val status: LinkStatus,
+    val fleet: Fleet,
+    val heardAt: Long = 0,
+    val firelinkUpdate: HubUpdate? = null,
+    val transport: SpaceTransport = SpaceTransport.Direct,
 ) {
     /**
      * Out of reach for over 5 s, or turned away: the fleet is the cache, its states may be long gone
@@ -152,6 +158,18 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         _hubs.value = states.values.toList()
     }
 
+    private fun wakeNewRelays(viaHubId: String, targetIds: Set<String>) {
+        if (targetIds.isEmpty()) return
+        for (targetId in targetIds) {
+            if (targetId == viaHubId) continue
+            val target = open[targetId] ?: continue
+            val st = target.link.status.value
+            if (st !is LinkStatus.Online && st !is LinkStatus.Rejected) {
+                target.link.kick()
+            }
+        }
+    }
+
     private fun start(a: HubAccount, connect: Boolean = true) {
         // The name follows the hub's own (rename).
         val account = MutableStateFlow(a)
@@ -162,7 +180,16 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         val firelink = MutableStateFlow<HubUpdate?>(null)
         // The cache may hold drafts no update will bring again.
         mergeDrafts(a.hubId, fleet.value.sessions.values, send = false)
-        val link = HubLink(a.url, a.token, a.deviceId, BuildConfig.VERSION_NAME, httpFor(a.pin), scope) { l ->
+        val link = HubLink(
+            url = a.url,
+            token = a.token,
+            deviceId = a.deviceId,
+            appVersion = BuildConfig.VERSION_NAME,
+            client = httpFor(a.pin),
+            scope = scope,
+            relayRoute = { Spaces.relayRoute(a.hubId, _hubs.value) },
+            relayClient = { route -> RelayClient.build(httpFor(a.pin), http.hostnameVerifier, route) },
+        ) { l ->
             // A new connection counts as in the foreground (docs/protocol.md §13.1).
             if (!foreground) l.notify(Envelope(client_state = ClientState(foreground = false)))
             scope.launch { registerPush(l, a.hubId) }
@@ -177,9 +204,14 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             link.events.collect { ev ->
                 ev.hub_update?.let { firelink.value = it.offered() }
                 val u = ev.fleet_update ?: return@collect
+                val prevRelayTargets = fleet.value.spaces.values.filter { it.relay }.map { it.hub_id }.toSet()
                 // First, so a page showing a session sees its new draft.
                 mergeDrafts(a.hubId, u.sessions)
                 fleet.value = fleet.value.apply(u)
+                val nextRelayTargets = fleet.value.spaces.values.filter { it.relay }.map { it.hub_id }.toSet()
+                if (link.status.value is LinkStatus.Online) {
+                    wakeNewRelays(a.hubId, nextRelayTargets - prevRelayTargets)
+                }
                 Notifier.sync(context, a.hubId, fleet.value)
                 Live.fromFleet(context, a.hubId, fleet.value, a.hubId in summaryHubs)
                 save?.cancel()
@@ -193,9 +225,14 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             var was = false
             link.status.collect { st ->
                 if (st is LinkStatus.Online) {
+                    val becameOnline = !was
                     was = true
                     rename(account, st.welcome.hub_name)
                     firelink.value = st.welcome.update.offered()
+                    if (becameOnline) {
+                        val targets = fleet.value.spaces.values.filter { it.relay }.map { it.hub_id }.toSet()
+                        wakeNewRelays(a.hubId, targets)
+                    }
                 } else if (was) {
                     heard.value = System.currentTimeMillis()
                     was = false
@@ -205,7 +242,9 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             }
         }
         jobs += scope.launch {
-            combine(link.status, fleet, heard, account, firelink) { st, f, h, acc, up -> HubState(acc, st, f, h, up) }.collect { hs ->
+            combine(combine(link.status, link.transport, ::Pair), fleet, heard, account, firelink) { (st, tr), f, h, acc, up ->
+                HubState(acc, st, f, h, up, tr)
+            }.collect { hs ->
                 states[a.hubId] = hs
                 publish()
                 if ((hs.status as? LinkStatus.Rejected)?.code == CloseCode.REVOKED) {

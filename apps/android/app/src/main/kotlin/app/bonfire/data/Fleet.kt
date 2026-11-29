@@ -4,11 +4,15 @@ import bonfire.v1.Env
 import bonfire.v1.FleetUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
+import bonfire.v1.LinkedSpace
 import bonfire.v1.Machine
 import bonfire.v1.Persona
 import bonfire.v1.SessionRef
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
+
+/** Capability advertised in ClientHello to receive `FleetUpdate.spaces` (`docs/spaces.md`, `docs/protocol.md §11.7`). */
+const val SPACES_CAP = "spaces"
 
 /**
  * Runs an older bonfire than its hub has (docs/architecture.md §14.2). One
@@ -44,6 +48,8 @@ data class Fleet(
     val interactions: Map<String, Interaction> = emptyMap(),
     /** The hub's persona images, by family (docs/protocol.md §5.3). */
     val personas: Map<String, Persona> = emptyMap(),
+    /** Other spaces advertised by this hub over relay links (capability `spaces`, keyed by `hub_id`). */
+    val spaces: Map<String, LinkedSpace> = emptyMap(),
 ) {
     fun apply(u: FleetUpdate): Fleet {
         val base = if (u.full) Fleet() else this
@@ -52,6 +58,8 @@ data class Fleet(
         val sessions = base.sessions.toMutableMap()
         val interactions = base.interactions.toMutableMap()
         val personas = base.personas.toMutableMap()
+        // Proto contract: non-empty `spaces` replaces the map; omitted on incremental means unchanged.
+        val spaces = (if (u.spaces.isNotEmpty()) u.spaces.associateBy { it.hub_id } else base.spaces).toMutableMap()
         u.machines.forEach { machines[it.machine_id] = it }
         u.envs.forEach { envs[it.machine_id + "/" + it.env_id] = it }
         u.sessions.forEach { sessions[it.ref.key()] = it }
@@ -64,9 +72,10 @@ data class Fleet(
                 "session" -> sessions.remove(d.key)
                 "interaction" -> interactions.remove(d.key)
                 "persona" -> personas.remove(d.key)
+                "space", "linked_space" -> spaces.remove(d.key)
             }
         }
-        return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions, personas)
+        return Fleet(maxOf(u.rev, if (u.full) 0 else rev), machines, envs, sessions, interactions, personas, spaces)
     }
 
     companion object {
@@ -89,6 +98,7 @@ data class Fleet(
         machines = machines.values.toList(), envs = envs.values.toList(),
         sessions = sessions.values.toList(), interactions = interactions.values.toList(),
         personas = personas.values.toList(),
+        spaces = spaces.values.toList(),
     )
 
     /**

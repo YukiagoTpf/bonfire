@@ -98,3 +98,44 @@ func ago(_ ms: Int64, now: Int64 = nowMs()) -> String {
     }
 }
 
+/// A queued message's note (docs/ui-guidelines.md 8.13): 「等这轮结束」
+/// alone; 「下一条」「第 2 条」 with more.
+func queuedLabel(at index: Int, count: Int) -> String {
+    if count <= 1 { return "等这轮结束" }
+    return index == 0 ? "下一条" : "第 \(index + 1) 条"
+}
+
+/// The composer's placeholder and send label while the agent works
+/// (docs/ui-guidelines.md 8.13).
+func sendWhileWorking(_ busyDefault: String?) -> String {
+    busyDefault == "steer" ? "立即发送" : "等这轮结束再发"
+}
+
+/// "14:32", 24-hour clock (docs/ui-guidelines.md 11.6).
+func clock24(_ ms: Int64, calendar: Calendar = .current) -> String {
+    guard ms > 0 else { return "" }
+    let c = calendar.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+}
+
+/// End line of a user-interrupted turn (docs/ui-guidelines.md 9.7):
+/// 「已中断 · 14:32」, or 「已中断」 without a time.
+func interruptedLine(at ms: Int64, calendar: Calendar = .current) -> String {
+    ms > 0 ? "已中断 · \(clock24(ms, calendar: calendar))" : "已中断"
+}
+
+func interruptedLine(_ turn: Turn, calendar: Calendar = .current) -> String {
+    interruptedLine(at: turn.endedAtMs > 0 ? turn.endedAtMs : turn.startedAtMs, calendar: calendar)
+}
+
+/// Whether the session waits on the user, not working (docs/ui-guidelines.md 9.7).
+func isWaitingOnUser(_ session: SessionSummary?, pendingCards: Int) -> Bool {
+    pendingCards > 0 || session?.state == .needsYou || (session?.pendingInteractions ?? 0) > 0
+        || session?.attention == .waitingOnYou
+}
+
+/// Whether a turn shows its live activity line and spinner (docs/ui-guidelines.md 9.7).
+func showsActivity(turnState: Bonfire_V1_TurnState, session: SessionSummary?, pendingCards: Int) -> Bool {
+    turnState == .running && !isWaitingOnUser(session, pendingCards: pendingCards)
+}
+

@@ -157,7 +157,7 @@ enum TurnFold {
         if !words.isEmpty { return lastSaid(words) }
         switch t.state {
         case .running: return t.activityKind == .unspecified ? "工作中" : activityLabel(t.activityKind, t.activity)
-        case .interrupted: return "被中断"
+        case .interrupted: return "已中断"
         default: return ""
         }
     }

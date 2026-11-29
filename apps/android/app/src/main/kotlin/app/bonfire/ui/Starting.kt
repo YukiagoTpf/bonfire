@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -129,7 +129,10 @@ fun StartingScreen(starting: Starting, onBack: (() -> Unit)?, onRetry: () -> Uni
             // At the bottom, as on the session's page that takes over.
             verticalArrangement = Arrangement.spacedBy(Space.l, Alignment.Bottom),
         ) {
-            items(starting.extra.reversed()) { Bubble(it, note = "排队中") }
+            itemsIndexed(starting.extra.reversed()) { revIdx, text ->
+                val pos = starting.extra.lastIndex - revIdx
+                Bubble(text, note = queuedLabel(pos, starting.extra.size), queued = true)
+            }
             val first = starting.request
             if (first.prompt.isNotBlank() || first.attachments.isNotEmpty()) item { Bubble(first.prompt, attachments = first.attachments) }
         }

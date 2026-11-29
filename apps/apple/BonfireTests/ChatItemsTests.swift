@@ -125,6 +125,23 @@ struct ChatItemsTests {
         let quiet = ChatItems.build([turn("q", "问", [], at: noon, running: true)], now: noon, calendar: utc)
         guard case .streaming(_, let d, _)? = quiet.last else { Issue.record("not streaming"); return }
         #expect(d == "在想")
+        // Waiting on the user: no spinner, keep words already written (ui-guidelines 9.7).
+        let waitingWithText = ChatItems.build([t], live: "还在写", waiting: true, now: noon, calendar: utc)
+        #expect(!waitingWithText.contains { if case .streaming = $0 { true } else { false } })
+        guard case .bubble(let partial)? = waitingWithText.last else { Issue.record("missing partial bubble"); return }
+        #expect(partial.text == "已经写了\n\n还在写")
+        let waitingEmpty = ChatItems.build([turn("q", "问", [], at: noon, running: true)], waiting: true, now: noon, calendar: utc)
+        #expect(!waitingEmpty.contains { if case .streaming = $0 { true } else { false } })
+    }
+
+    @Test func anInterruptedTurnEmitsInterruptedLine() {
+        var t = turn("i", "问", ["写了一半"], at: noon)
+        t.state = .interrupted
+        t.endedAtMs = noon + 5 * min
+        let items = ChatItems.build([t], now: noon, calendar: utc)
+        guard case .interrupted(_, let at)? = items.last else { Issue.record("missing interrupted item"); return }
+        #expect(at == noon + 5 * min)
+        #expect(interruptedLine(at: at, calendar: utc) == "已中断 · 12:05")
     }
 
     @Test func aDestructivePermissionNeverAllowsAlways() {

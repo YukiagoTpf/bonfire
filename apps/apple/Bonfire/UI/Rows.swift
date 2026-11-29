@@ -262,10 +262,18 @@ struct AddMachineHint: View {
 
 /// An agent's last words as one plain paragraph: no Markdown marks, no breaks.
 func preview(_ markdown: String) -> String {
+    func stripLead(_ line: String) -> String {
+        var s = line
+        while true {
+            let next = s.replacing(/^(#+|[-*+>]|\d+[.)])\s+/, with: "")
+            if next == s { return s }
+            s = next
+        }
+    }
     let lines = markdown.split(whereSeparator: \.isNewline)
         .map { $0.trimmingCharacters(in: .whitespaces) }
         .filter { !$0.isEmpty && !$0.hasPrefix("```") }
-        .map { $0.replacing(/^(#+|[-*+>]|\d+\.)\s+/, with: "") }
+        .map(stripLead)
     let text = lines.joined(separator: " ")
     let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     return (try? AttributedString(markdown: CJKEmphasis.fix(text), options: opts)).map { String($0.characters) } ?? text

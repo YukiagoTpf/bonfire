@@ -109,7 +109,55 @@ struct FoldTests {
         reading.activityKind = .read
         reading.activity = "/home/me/project/a.go"
         #expect(TurnFold.outcome(reading) == "读 a.go")
-        #expect(TurnFold.outcome(turn("i", state: .interrupted)) == "被中断")
+        #expect(TurnFold.outcome(turn("i", state: .interrupted)) == "已中断")
+        #expect(noticeLabel("interrupted") == "已中断")
+        #expect(activityLabel(.other, "# 创建 a.txt") == "调用 创建 a.txt")
+        #expect(activityLabel(.other, "> ## **创建** `a.txt`") == "调用 创建 a.txt")
+        #expect(activityLabel(.other, "") == "调用工具")
+        #expect(activityLabel(.agent, "**审查** [PR](https://example.com)") == "子 agent：审查 PR")
+        #expect(activityLabel(.web, "[文档](https://example.com)") == "上网查 文档")
+        #expect(activityLabel(.run, "ls *.go") == "运行 ls *.go")
+        #expect(activityLabel(.read, "/home/me/foo_bar.go") == "读 foo_bar.go")
+    }
+
+    @Test func queuedAndBusyWordingFollowsGuidelines() {
+        // docs/ui-guidelines.md 8.13.
+        #expect(queuedLabel(at: 0, count: 1) == "等这轮结束")
+        #expect(queuedLabel(at: 0, count: 2) == "下一条")
+        #expect(queuedLabel(at: 1, count: 2) == "第 2 条")
+        #expect(queuedLabel(at: 2, count: 3) == "第 3 条")
+
+        #expect(sendWhileWorking(nil) == "等这轮结束再发")
+        #expect(sendWhileWorking("") == "等这轮结束再发")
+        #expect(sendWhileWorking("after_turn") == "等这轮结束再发")
+        #expect(sendWhileWorking("steer") == "立即发送")
+    }
+
+    @Test func interruptedLineIncludesTime() {
+        // docs/ui-guidelines.md 9.7.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        // 2026-11-27 14:32:00 UTC.
+        let at: Int64 = 1_795_703_520_000
+        #expect(interruptedLine(turn("a", ended: at, state: .interrupted), calendar: utc) == "已中断 · 14:32")
+        #expect(interruptedLine(turn("b", at: at, state: .interrupted), calendar: utc) == "已中断 · 14:32")
+        #expect(interruptedLine(turn("c", state: .interrupted), calendar: utc) == "已中断")
+    }
+
+    @Test func activitySpinnerStopsWhileWaitingOnUser() {
+        // docs/ui-guidelines.md 9.7: waiting on the user is not working.
+        let working = SessionSummary.with { $0.state = .working; $0.attention = .running }
+        let needsYou = SessionSummary.with { $0.state = .needsYou }
+        let waitingAttention = SessionSummary.with { $0.state = .working; $0.attention = .waitingOnYou }
+        let withPending = SessionSummary.with { $0.state = .working; $0.pendingInteractions = 1 }
+
+        #expect(showsActivity(turnState: .running, session: working, pendingCards: 0))
+        #expect(showsActivity(turnState: .running, session: nil, pendingCards: 0))
+        #expect(!showsActivity(turnState: .done, session: working, pendingCards: 0))
+        #expect(!showsActivity(turnState: .running, session: working, pendingCards: 1))
+        #expect(!showsActivity(turnState: .running, session: needsYou, pendingCards: 0))
+        #expect(!showsActivity(turnState: .running, session: waitingAttention, pendingCards: 0))
+        #expect(!showsActivity(turnState: .running, session: withPending, pendingCards: 0))
     }
 
     @Test func spans() {

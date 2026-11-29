@@ -107,8 +107,8 @@ struct StartingView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     if !prompt.isEmpty || !files.isEmpty { Bubble(text: prompt, attachments: files) }
-                    ForEach(Array(starting.extra.enumerated()), id: \.offset) { _, t in
-                        Bubble(text: t, note: "排队中", systemImage: "clock")
+                    ForEach(Array(starting.extra.enumerated()), id: \.offset) { i, t in
+                        Bubble(text: t, note: queuedLabel(at: i, count: starting.extra.count), systemImage: "clock", queued: true)
                     }
                 }
                 .padding()

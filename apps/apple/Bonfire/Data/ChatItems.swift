@@ -113,10 +113,12 @@ enum ChatItem: Identifiable, Equatable {
     case handoff(ChatHandoff)
     /// The reply being written: what it does now, and the words so far.
     case streaming(id: String, doing: String, text: String)
+    /// The user stopped the turn: 「已中断 · 14:32」 (ui-guidelines 9.7).
+    case interrupted(id: String, at: Int64)
 
     var id: String {
         switch self {
-        case .separator(let id, _), .tools(let id, _), .streaming(let id, _, _): id
+        case .separator(let id, _), .tools(let id, _), .streaming(let id, _, _), .interrupted(let id, _): id
         case .bubble(let b): b.id
         case .handoff(let h): h.id
         }
@@ -125,7 +127,7 @@ enum ChatItem: Identifiable, Equatable {
     var side: ChatSide? {
         switch self {
         case .bubble(let b): b.side
-        case .tools, .handoff, .streaming: .keeper
+        case .tools, .handoff, .streaming, .interrupted: .keeper
         case .separator: nil
         }
     }
@@ -157,8 +159,9 @@ enum ChatItems {
 
     /// The turns as chat. `live`: the words being written of the running
     /// turn, when the hub sends them apart. `sent`: handoffs sent from this
-    /// device, by id, when.
-    static func build(_ turns: [Turn], live: String = "", sent: [String: Int64] = [:],
+    /// device, by id, when. `waiting`: the session waits on the user, so no
+    /// streaming spinner shows (ui-guidelines 9.7).
+    static func build(_ turns: [Turn], live: String = "", sent: [String: Int64] = [:], waiting: Bool = false,
                       now: Int64 = nowMs(), calendar: Calendar = .current) -> [ChatItem] {
         var out: [ChatItem] = []
         var lastAt: Int64 = 0
@@ -203,13 +206,20 @@ enum ChatItems {
             }
             if t.state == .running {
                 let text = [words.joined(separator: "\n\n"), live].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                let doing = t.activity.isEmpty ? (text.isEmpty ? "在想" : "正在写") : activityLabel(t.activityKind, t.activity)
-                out.append(.streaming(id: t.turnID + "-live", doing: doing, text: text))
+                if !waiting {
+                    let doing = t.activity.isEmpty ? (text.isEmpty ? "在想" : "正在写") : activityLabel(t.activityKind, t.activity)
+                    out.append(.streaming(id: t.turnID + "-live", doing: doing, text: text))
+                } else if !text.isEmpty {
+                    out.append(.bubble(ChatBubble(id: t.turnID + "-live", side: .keeper, text: text, at: at)))
+                }
                 continue
             }
             // A turn from before steps: its answer, whole.
             if words.isEmpty, !t.answer.trimmed.isEmpty {
                 out.append(.bubble(ChatBubble(id: t.turnID + "-k", side: .keeper, text: t.answer.trimmed, at: at)))
+            }
+            if t.state == .interrupted {
+                out.append(.interrupted(id: t.turnID + "-interrupted", at: t.endedAtMs > 0 ? t.endedAtMs : at))
             }
             if !tools.isEmpty { out.append(.tools(id: t.turnID + "-tools", tools)) }
         }

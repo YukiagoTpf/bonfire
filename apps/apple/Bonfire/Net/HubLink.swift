@@ -324,7 +324,8 @@ final class HubLink {
                         $0.platform = Self.platform
                         $0.deviceID = deviceId
                         // hub_update: a newer firelink comes as an event (docs/protocol.md §3.6).
-                        $0.capabilities = ["terminal", "hub_update"]
+                        // ledger: canonical projects, tasks, ledger and Fire Keeper (docs/protocol.md §5.9).
+                        $0.capabilities = ["terminal", "hub_update", "ledger"]
                         $0.drops = told
                     }
                 })

@@ -65,6 +65,7 @@ struct SessionView: View {
     @State private var focusFirst: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.appActions) private var appActions
+    @Environment(Navigator.self) private var nav: Navigator?
 
     init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
          onDown: ((String) -> Void)? = nil, onUp: ((String) -> Void)? = nil,
@@ -339,6 +340,17 @@ struct SessionView: View {
                         }
                         if hub.canRename && summary != nil {
                             Button("改名字", systemImage: "character.cursor.ibeam") { appActions.rename(hub.id, key) }
+                        }
+                        if let s = summary, !s.isFireKeeper, let nav {
+                            let canonicalName = hub.hasLedger && !s.projectID.isEmpty ? (hub.fleet.projects[s.projectID]?.name ?? "") : ""
+                            let pname = canonicalName.isEmpty ? projectName(s) : canonicalName
+                            if !pname.isEmpty {
+                                let pid = hub.hasLedger && !s.projectID.isEmpty ? s.projectID : nil
+                                Button("打开项目", systemImage: "folder") {
+                                    nav.open(.project(pname, at: KeeperPlace(hubId: hub.id, machineId: s.ref.machineID),
+                                                      hubId: pid != nil ? hub.id : nil, projectId: pid))
+                                }
+                            }
                         }
                         if running && caps.focus {
                             Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }

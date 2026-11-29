@@ -118,6 +118,18 @@ func clock24(_ ms: Int64, calendar: Calendar = .current) -> String {
     return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
 }
 
+/// Ledger timestamp (docs/layout.md §12.7, ui-guidelines.md 11.6):
+/// today "HH:mm", earlier "MM/DD HH:mm" in 24-hour clock.
+func ledgerTimestamp(_ ms: Int64, now: Int64 = nowMs(), calendar: Calendar = .current) -> String {
+    guard ms > 0 else { return "" }
+    let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+    let ref = Date(timeIntervalSince1970: Double(now) / 1000)
+    let c = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
+    let hhmm = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    if calendar.isDate(date, inSameDayAs: ref) { return hhmm }
+    return String(format: "%02d/%02d %@", c.month ?? 1, c.day ?? 1, hhmm)
+}
+
 /// End line of a user-interrupted turn (docs/ui-guidelines.md 9.7):
 /// 「已中断 · 14:32」, or 「已中断」 without a time.
 func interruptedLine(at ms: Int64, calendar: Calendar = .current) -> String {

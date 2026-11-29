@@ -14,9 +14,13 @@ struct HubSession: Identifiable, Equatable {
     /// Its environment shows its sessions as a board (docs/protocol.md
     /// §11.11): off the home page, on the board.
     var onBoard = false
+    /// Canonical project id from a hub with `ledger` capability.
+    var projectId = ""
+    /// Canonical project name resolved from `fleet.projects[projectId]`.
+    var canonicalProjectName = ""
 
     var id: String { hubId + "|" + session.ref.key }
-    var project: String { projectName(session) }
+    var project: String { canonicalProjectName.isEmpty ? projectName(session) : canonicalProjectName }
     /// The state the lists show: none while its hub is out of reach.
     var state: SessionState { stale ? .unknown : session.state }
     /// In the host, not only a transcript.
@@ -34,13 +38,26 @@ func projectName(_ s: SessionSummary) -> String {
     return s.cwd.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
 }
 
-/// Sessions of the same name, merged across machines and hubs.
+/// Sessions of the same name, merged across machines and hubs, or one canonical
+/// `HubProject` when the hub advertises `ledger` (docs/layout.md §12.7).
 struct Project: Identifiable, Equatable {
     let name: String
     /// In list order (listOrder).
     let sessions: [HubSession]
+    /// Canonical hub and project id when backed by `fleet.projects`.
+    var hubId: String? = nil
+    var projectId: String? = nil
+    var hubProject: HubProject? = nil
+    /// Machine names resolved from `hubProject.locations`, when canonical.
+    var locationMachines: [String] = []
+    /// Directories from `hubProject.locations`, when canonical.
+    var locationDirs: [String] = []
 
-    var id: String { name }
+    var id: String {
+        if let hubId, let projectId, !projectId.isEmpty { return "\(hubId)|\(projectId)" }
+        return name
+    }
+    var isCanonical: Bool { projectId != nil && hubProject != nil }
     var running: [HubSession] { sessions.filter(\.running) }
     var ended: [HubSession] { sessions.filter { !$0.running } }
 
@@ -53,8 +70,11 @@ struct Project: Identifiable, Equatable {
     /// Sessions in a state; those of a hub out of reach are in none.
     func count(_ state: SessionState) -> Int { sessions.filter { $0.state == state }.count }
 
-    /// When one of its sessions last changed.
-    var lastActiveMs: Int64 { sessions.map(\.session.updatedAtMs).max() ?? 0 }
+    /// When one of its sessions last changed (or project creation if none yet).
+    var lastActiveMs: Int64 {
+        let s = sessions.map(\.session.updatedAtMs).max() ?? 0
+        return s > 0 ? s : (hubProject?.createdAtMs ?? 0)
+    }
 
     /// The session last active: a new one starts where it runs
     /// (docs/layout.md §3.3).
@@ -67,16 +87,21 @@ struct Project: Identifiable, Equatable {
     }
 
     /// The machines it is on, the latest used first.
-    var machines: [String] { distinct(\.machine) }
+    var machines: [String] { distinctUnique(distinct(\.machine) + locationMachines) }
 
     /// Its directories, the latest used first.
-    var directories: [String] { distinct(\.session.cwd) }
+    var directories: [String] { distinctUnique(locationDirs + distinct(\.session.cwd)) }
 
     private func distinct(_ key: KeyPath<HubSession, String>) -> [String] {
         var seen = Set<String>()
         return sessions.sorted { $0.session.updatedAtMs > $1.session.updatedAtMs }
             .map { $0[keyPath: key] }
             .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private func distinctUnique(_ list: [String]) -> [String] {
+        var seen = Set<String>()
+        return list.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 }
 
@@ -122,6 +147,57 @@ enum Projects {
                 if a.name.isEmpty != b.name.isEmpty { return b.name.isEmpty }
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
             }
+    }
+
+    /// One hub's inputs for `Projects.groupCanonical`.
+    struct HubInput {
+        let hubId: String
+        let hasLedger: Bool
+        let projects: [String: HubProject]
+        let machines: [String: Bonfire_V1_Machine]
+        let sessions: [HubSession]
+    }
+
+    /// Groups projects across hubs: hubs with `ledger` group strictly by
+    /// `SessionSummary.project_id` and `fleet.projects` (no name guessing;
+    /// sessions with empty `project_id` stay solo per docs/layout.md §12.7).
+    /// Hubs without `ledger` fall back to `Projects.group`.
+    static func groupCanonical(_ inputs: [HubInput]) -> [Project] {
+        var canonical: [Project] = []
+        var legacySessions: [HubSession] = []
+        for input in inputs {
+            guard input.hasLedger else {
+                legacySessions.append(contentsOf: input.sessions)
+                continue
+            }
+            let byProjectId = Dictionary(grouping: input.sessions.filter { !$0.session.projectID.isEmpty }, by: \.session.projectID)
+            for p in input.projects.values {
+                let list = listOrder(byProjectId[p.id] ?? [])
+                var seenMachines = Set<String>()
+                let locMachines = p.locations.compactMap { loc -> String? in
+                    let name = input.machines[loc.machineID]?.name ?? loc.machineID
+                    return !name.isEmpty && seenMachines.insert(name).inserted ? name : nil
+                }
+                var seenDirs = Set<String>()
+                let locDirs = p.locations.map(\.dir).filter { !$0.isEmpty && seenDirs.insert($0).inserted }
+                canonical.append(Project(
+                    name: p.name,
+                    sessions: list,
+                    hubId: input.hubId,
+                    projectId: p.id,
+                    hubProject: p,
+                    locationMachines: locMachines,
+                    locationDirs: locDirs
+                ))
+            }
+        }
+        let legacy = legacySessions.isEmpty ? [] : group(legacySessions)
+        return (canonical + legacy).sorted { a, b in
+            if a.name.isEmpty != b.name.isEmpty { return b.name.isEmpty }
+            let cmp = a.name.localizedStandardCompare(b.name)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return a.id < b.id
+        }
     }
 
     /// The projects with the latest activity, newest first.

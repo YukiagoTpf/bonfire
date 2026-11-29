@@ -111,6 +111,7 @@ extension DemoFleet {
         f.interactions["i-cert"]?.permission.reason = "新证书放好了，重启后生效"
 
         // The Fire Keeper: the user's own agent, in no project.
+        let noFK = ProcessInfo.processInfo.environment["BONFIRE_DEMO_NO_FK"] == "1"
         let fk = ref(String(fireKeeperSessionID.dropFirst("claude:".count)))
         f.sessions[fk.key] = .with {
             $0.ref = fk
@@ -118,15 +119,211 @@ extension DemoFleet {
             $0.model = "claude-opus-5-5"
             $0.title = "Fire Keeper"
             $0.cwd = "/home/me"
-            $0.state = .idle
+            $0.role = .fireKeeper
+            $0.state = noFK ? .offline : .idle
             $0.attention = .quiet
-            $0.hostStatus = .idle
+            $0.hostStatus = noFK ? .notRunning : .idle
             $0.updatedAtMs = now - 12 * min
             $0.lastTurnEndedAtMs = now - 12 * min
             $0.seenAtMs = now - 12 * min
             $0.contextTokens = 41_000
             $0.contextWindow = 200_000
+            $0.handoffs = [
+                .with {
+                    $0.id = "ho-draft"
+                    $0.projectID = "proj-bonfire"
+                    $0.text = "首页的红点太小，手机上看不清。把 Smith、Leader 行上的红点从 9 点放大到 11 点，深色模式下也要看得清；改完截一张浅色、一张深色的图给我。"
+                    $0.state = .draft
+                    $0.createdAtMs = now - 79 * min
+                },
+                .with {
+                    $0.id = "ho-sent"
+                    $0.projectID = "proj-quiz"
+                    $0.text = "港股题型排进 backlog，等 #22 日股题型合并以后再开。"
+                    $0.state = .sent
+                    $0.createdAtMs = now - 49 * min
+                    $0.smith = ref("kq")
+                },
+                .with {
+                    $0.id = "ho-sending"
+                    $0.projectID = "proj-bonfire"
+                    $0.text = "iPad 布局 H 的侧边栏补上规范项目分组，合并项目后自动切到目标项目页。"
+                    $0.state = .sending
+                    $0.createdAtMs = now - 25 * min
+                },
+                .with {
+                    $0.id = "ho-failed"
+                    $0.projectID = "proj-gw"
+                    $0.text = "核对新证书链之后清理 certs.old，顺手检查 nginx reload 日志。"
+                    $0.state = .failed
+                    $0.createdAtMs = now - 14 * min
+                    $0.error = "my-pc 上的 gateway Smith 暂时离线"
+                    $0.smith = gk
+                },
+            ]
         }
+
+        // Online local runtime environment on my-mac (without `ledger` cap so Fire Keeper start sheet shows cwd field).
+        let rtEnv = Bonfire_V1_Env.with {
+            $0.machineID = "my-mac"
+            $0.envID = "runtime"
+            $0.hostKind = "runtime"
+            $0.status = .online
+        }
+        f.envs["my-mac/runtime"] = rtEnv
+
+        // Canonical L3 projects (docs/layout.md §12.7).
+        f.projects = [
+            "proj-bonfire": .with {
+                $0.id = "proj-bonfire"
+                $0.name = "bonfire"
+                $0.locations = [
+                    .with { $0.machineID = "my-mac"; $0.envID = "native"; $0.dir = "/home/me/bonfire" },
+                    .with { $0.machineID = "my-pc"; $0.envID = "native"; $0.dir = "/home/me/bonfire" },
+                ]
+                $0.createdAtMs = now - 7 * 24 * 60 * min
+                $0.rev = 3
+            },
+            "proj-quiz": .with {
+                $0.id = "proj-quiz"
+                $0.name = "quiz-plugin"
+                $0.locations = [
+                    .with { $0.machineID = "my-mac"; $0.envID = "native"; $0.dir = "/home/me/quiz-plugin" },
+                ]
+                $0.createdAtMs = now - 5 * 24 * 60 * min
+                $0.rev = 2
+            },
+            "proj-gw": .with {
+                $0.id = "proj-gw"
+                $0.name = "gateway"
+                $0.locations = [
+                    .with { $0.machineID = "my-pc"; $0.envID = "native"; $0.dir = "/home/me/gateway" },
+                ]
+                $0.createdAtMs = now - 3 * 24 * 60 * min
+                $0.rev = 1
+            },
+        ]
+
+        // Bind project sessions by canonical project_id; leave solo non-project sessions empty.
+        let projectIdByName = ["bonfire": "proj-bonfire", "quiz-plugin": "proj-quiz", "gateway": "proj-gw"]
+        for (k, var s) in f.sessions where !s.isFireKeeper {
+            if let pid = projectIdByName[projectName(s)] {
+                s.projectID = pid
+                f.sessions[k] = s
+            }
+        }
+
+        // Canonical L3 tasks with acceptance criteria & evidence (docs/layout.md §12.7).
+        f.tasks = [
+            "task-bf-1": .with {
+                $0.id = "task-bf-1"
+                $0.projectID = "proj-bonfire"
+                $0.goal = "布局 H 项目页与账本（流水、沉淀、任务）"
+                $0.state = .review
+                $0.leaderSessionID = ref("lt").key
+                $0.dir = "/home/me/bonfire/.worktrees/l3ios"
+                $0.createdAtMs = now - 180 * min
+                $0.updatedAtMs = now - 8 * min
+                $0.rev = 4
+                $0.acceptance = .with {
+                    $0.criteria = [
+                        .with { $0.text = "项目页四段切换（会话 | 流水 | 沉淀 | 任务）在大字号下可横向滚动"; $0.met = true },
+                        .with { $0.text = "沉淀支持一键确认与并发冲突重载，不借红点"; $0.met = true },
+                        .with { $0.text = "iPhone 与 iPad 布局 H 截图逐张目视检查通过"; $0.met = false },
+                    ]
+                    $0.tools = ["xcodebuild test", "simctl screenshot"]
+                    $0.evidence = [
+                        .with {
+                            $0.kind = "截图"
+                            $0.note = "iPad 横屏布局 H 项目页沉淀分组预览"
+                            $0.reviewed = false
+                            $0.blob = .with {
+                                $0.blobID = "demo-ev-1"
+                                $0.name = "ipad-project-notes.png"
+                                $0.mime = "image/png"
+                                $0.size = 184_320
+                            }
+                        },
+                        .with {
+                            $0.kind = "测试日志"
+                            $0.note = "BonfireTests 全量通过记录"
+                            $0.reviewed = true
+                            $0.blob = .with {
+                                $0.blobID = "demo-ev-2"
+                                $0.name = "bonfire-tests.log"
+                                $0.mime = "text/plain"
+                                $0.size = 12_480
+                            }
+                        },
+                    ]
+                }
+            },
+            "task-bf-2": .with {
+                $0.id = "task-bf-2"
+                $0.projectID = "proj-bonfire"
+                $0.goal = "herdr 页签布局双栏焦点切换"
+                $0.state = .working
+                $0.leaderSessionID = ref("lh").key
+                $0.dir = "/home/me/bonfire"
+                $0.createdAtMs = now - 90 * min
+                $0.updatedAtMs = now - 15 * min
+                $0.rev = 2
+                $0.acceptance = .with {
+                    $0.criteria = [
+                        .with { $0.text = "双栏切焦点不丢失输入框草稿"; $0.met = true },
+                        .with { $0.text = "键盘快捷键在分屏下全部生效"; $0.met = false },
+                    ]
+                    $0.tools = ["vitest"]
+                }
+            },
+            "task-bf-3": .with {
+                $0.id = "task-bf-3"
+                $0.projectID = "proj-bonfire"
+                $0.goal = "账本推送断线重连防丢单测"
+                $0.state = .planning
+                $0.createdAtMs = now - 50 * min
+                $0.updatedAtMs = now - 45 * min
+                $0.rev = 1
+            },
+            "task-bf-4": .with {
+                $0.id = "task-bf-4"
+                $0.projectID = "proj-bonfire"
+                $0.goal = "协议层新增 ledger.proto 与 Swift 绑定"
+                $0.state = .done
+                $0.createdAtMs = now - 600 * min
+                $0.updatedAtMs = now - 240 * min
+                $0.rev = 5
+            },
+            "task-bf-5": .with {
+                $0.id = "task-bf-5"
+                $0.projectID = "proj-bonfire"
+                $0.goal = "旧版缓存迁移脚本演练"
+                $0.state = .failed
+                $0.createdAtMs = now - 500 * min
+                $0.updatedAtMs = now - 300 * min
+                $0.rev = 2
+            },
+            "task-qz-1": .with {
+                $0.id = "task-qz-1"
+                $0.projectID = "proj-quiz"
+                $0.goal = "#22 日股题型接入与范围确认"
+                $0.state = .waiting
+                $0.leaderSessionID = ref("l22").key
+                $0.createdAtMs = now - 120 * min
+                $0.updatedAtMs = now - 5 * min
+                $0.rev = 3
+            },
+            "task-gw-1": .with {
+                $0.id = "task-gw-1"
+                $0.projectID = "proj-gw"
+                $0.goal = "网关更换新证书并清理旧目录"
+                $0.state = .waiting
+                $0.leaderSessionID = lg.key
+                $0.createdAtMs = now - 60 * min
+                $0.updatedAtMs = now - 2 * min
+                $0.rev = 2
+            },
+        ]
         return f
     }
 
@@ -201,10 +398,9 @@ extension DemoFleet {
             turn(1, "记一下：首页红点太小，手机上看不清", ["记下了，放在 bonfire 的想法里。", "要不要顺便交给 bonfire Smith？"],
                  at: 26 * 60, tools: [(.edit, 1)]),
             turn(2, "Go 1.27 的迭代器怎么写？给个例子", [go], at: 3 * 60, tools: [(.web, 2), (.read, 3)]),
-            turn(3, "交给 bonfire Smith 吧", ["好，写好了，你看一眼再发："], at: 80,
-                 notices: [(ChatHandoff.label, draft.encoded())]),
+            turn(3, "交给 bonfire Smith 吧", ["好，写好了，你看一眼再发："], at: 80),
             turn(4, "quiz-plugin 那边把港股题也排进 backlog", ["交给 quiz-plugin Smith 了，等 #22 合并以后它再开。"], at: 50,
-                 tools: [(.read, 1)], notices: [(ChatHandoff.label, sent.encoded())]),
+                 tools: [(.read, 1)]),
             turn(5, "今天各处怎么样？",
                  ["三个 Smith 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。"],
                  at: 12, tools: [(.read, 4), (.search, 2), (.edit, 1)],

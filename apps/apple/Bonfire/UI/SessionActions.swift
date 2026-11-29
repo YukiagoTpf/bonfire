@@ -80,7 +80,10 @@ private struct SessionActions: ViewModifier {
             }
         }
         if showProject, let nav {
-            Button("打开项目 \(projectTitle(item.project))", systemImage: "folder") { nav.open(.project(item.project, at: KeeperPlace(item))) }
+            let pid = item.projectId.isEmpty ? nil : item.projectId
+            Button("打开项目 \(projectTitle(item.project))", systemImage: "folder") {
+                nav.open(.project(item.project, at: KeeperPlace(item), hubId: pid != nil ? item.hubId : nil, projectId: pid))
+            }
         }
         if !item.session.cwd.isEmpty {
             Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.session.cwd }

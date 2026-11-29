@@ -15,7 +15,7 @@ struct ProjectsView: View {
 
     var body: some View {
         let listed = hubs.listed(hold.fleet)
-        let projects = Projects.group(listed)
+        let projects = hubs.projects(hold.fleet)
         List {
             if query.isEmpty && hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 Section { NoMachinesRow(hubs: hubs) }
@@ -83,7 +83,7 @@ struct ProjectsView: View {
     /// A project's row, opening its page; a long press pins it.
     private func link(_ p: Project) -> some View {
         let pinned = pins.contains(p.name)
-        return NavigationLink(value: Route.project(p.name)) { ProjectRow(project: p) }
+        return NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) { ProjectRow(project: p) }
             .contextMenu { ProjectMenu(project: p) }
             // The long press's main action, named for VoiceOver too (10.2).
             .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { withAnimation(.smooth) { pins.toggle(p.name) } }
@@ -233,6 +233,10 @@ struct ProjectPage: View {
     /// The machine it was opened from: its keeper first, "跟 Keeper 说"
     /// there (docs/layout.md §11.2).
     var at: KeeperPlace?
+    /// Canonical hub and project id when opened from a hub with `ledger`.
+    var hubId: String? = nil
+    var projectId: String? = nil
+    var initialTab: ProjectTab = .sessions
 
     @Environment(PinnedProjects.self) private var pins
     @Environment(\.appActions) private var actions
@@ -248,6 +252,15 @@ struct ProjectPage: View {
     @State private var ending: HubSession?
 
     var body: some View {
+        if let resolved = hubs.resolveCanonicalProject(hubId: hubId, projectId: projectId, name: name, fleet: hold.fleet) {
+            ProjectLedgerPage(hubs: hubs, hub: resolved.hub, initialProjectId: resolved.project.id, at: at, initialTab: initialTab)
+        } else {
+            legacyBody
+        }
+    }
+
+    @ViewBuilder
+    private var legacyBody: some View {
         let project = Projects.group(hubs.listed(hold.fleet)).first { $0.name == name } ?? Project(name: name, sessions: [])
         let home = HomeSections(project.sessions)
         let parts = ProjectParts(project)

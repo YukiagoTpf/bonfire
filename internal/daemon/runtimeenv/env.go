@@ -94,6 +94,9 @@ var defaultReconnectBackoff = []time.Duration{
 // environment. Per Decision R5, "terminal" and "focus" are intentionally
 // omitted so legacy apps hide terminal and back-to-computer controls.
 var runtimeEnvCaps = []string{
+	// Clients read this to start a Fire Keeper without a working directory
+	// (the daemon uses its memory directory, docs/ledger.md §6).
+	protocol.CapLedger,
 	protocol.EnvCapStart,
 	protocol.EnvCapSend,
 	protocol.EnvCapInterrupt,

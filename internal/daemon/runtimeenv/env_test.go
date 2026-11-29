@@ -2127,6 +2127,10 @@ func TestR5CompatRule2HonestyAndR8EnvIsolation(t *testing.T) {
 	if slices.Contains(info.Caps, protocol.EnvCapTerminal) || slices.Contains(info.Caps, protocol.EnvCapFocus) {
 		t.Fatalf("EnvInfo.Caps must omit terminal and focus: %v", info.Caps)
 	}
+	// Clients see this, not the daemon's hello, to start a Fire Keeper without a cwd.
+	if !slices.Contains(info.Caps, protocol.CapLedger) {
+		t.Fatalf("EnvInfo.Caps missing ledger: %v", info.Caps)
+	}
 	if len(info.Agents) != 1 {
 		t.Fatalf("expected 1 agent in EnvInfo, got %d", len(info.Agents))
 	}

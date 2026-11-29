@@ -1771,6 +1771,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 | `commands` | `ListCommands` |
 | `focus` | `FocusSession` |
 | `board` | `MoveCard`（看板，见下面） |
+| `ledger` | `StartSession` 带 `SESSION_ROLE_FIRE_KEEPER` 时可以不给 `cwd`，daemon 用它的 Fire Keeper 记忆目录（`ledger.md` 第 6 节）。只有运行时环境报 |
 
 - 回答卡片不在里面：有卡片就能答。
 - `host_kind` 是 `herdr` 或空（老版本）时不看 `caps`，什么都能做。插件的环境 `caps` 为空表示只能看。

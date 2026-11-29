@@ -7,6 +7,14 @@ final class Inbox {
     var kindle: KindleLink?
     /// A session to show (bonfire://warp): "hubId|machine/env/session".
     var warp: String?
+    /// A canonical project to open (bonfire://project/<hub>/<projectId>?tab=...).
+    var projectLink: ProjectLink?
+
+    struct ProjectLink: Equatable {
+        let hubId: String
+        let projectId: String
+        let tab: ProjectTab
+    }
 
     /// Takes a bonfire:// link; false if it is not one of ours.
     @discardableResult
@@ -20,6 +28,14 @@ final class Inbox {
         let seg = url.pathComponents.filter { $0 != "/" }
         if url.host == "warp", seg.count == 4 {
             warp = seg[0] + "|" + seg.dropFirst().joined(separator: "/")
+            return true
+        }
+        // bonfire://project/<hub>/<projectId>?tab=sessions|log|notes|tasks
+        if url.host == "project", seg.count == 2 {
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let rawTab = comps?.queryItems?.first(where: { $0.name == "tab" })?.value ?? ""
+            let tab = ProjectTab(rawValue: rawTab) ?? .sessions
+            projectLink = ProjectLink(hubId: seg[0], projectId: seg[1], tab: tab)
             return true
         }
         return false
@@ -108,11 +124,17 @@ struct RootView: View {
                     AddMachineView(hubs: hubs, hubId: id, first: true) { finishFirst(id, $0) }
                 }
                 .environment(Navigator())
-            } else if AppLayout.current == .h && sizeClass != .regular {
-                // Layout H on a phone (BONFIRE_LAYOUT=h): the strip, not the tabs.
-                HShell(hubs: hubs, updates: updates, nav: navs(.now), starting: { startings[$0] })
-                    .environment(pins)
-                    .environment(\.appActions, actions)
+            } else if AppLayout.current == .h {
+                // Layout H (BONFIRE_LAYOUT=h): split view on iPad, strip on iPhone (docs/layout.md §12.3, §12.7).
+                Group {
+                    if sizeClass == .regular {
+                        HPadShell(hubs: hubs, updates: updates, nav: navs(.now), starting: { startings[$0] })
+                    } else {
+                        HShell(hubs: hubs, updates: updates, nav: navs(.now), starting: { startings[$0] })
+                    }
+                }
+                .environment(pins)
+                .environment(\.appActions, actions)
             } else {
                 tabs
             }
@@ -164,6 +186,23 @@ struct RootView: View {
                 navs(.now).show(.session(hub: parts[0], key: parts[1]))
             }
             inbox.warp = nil
+        }
+        .onChange(of: inbox.projectLink, initial: true) { _, link in
+            guard let link else { return }
+            sheet = nil
+            let name = hubs.hub(link.hubId)?.fleet.projects[link.projectId]?.name ?? link.projectId
+            let route = Route.project(name, hubId: link.hubId, projectId: link.projectId, tab: link.tab)
+            if AppLayout.current == .h {
+                if sizeClass == .regular {
+                    navs(.now).detail = route
+                } else {
+                    navs(.now).show(route)
+                }
+            } else {
+                tab = .projects
+                navs(.projects).show(route)
+            }
+            inbox.projectLink = nil
         }
         // A project unpinned while its tab was open.
         .onChange(of: pins.names) { _, names in

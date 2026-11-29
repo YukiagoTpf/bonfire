@@ -40,6 +40,7 @@ struct HFireKeeperPage: View {
 
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
+    @State private var startSheet = false
 
     var body: some View {
         if let (hub, key) = hubs.fireKeeper() {
@@ -49,21 +50,69 @@ struct HFireKeeperPage: View {
                         lead: AnyView(FireKeeperHero()))
                 .background { FireKeeperGlow() }
         } else {
-            // No hub has one yet: the protocol has no role for the user's own
-            // agent (ui-guidelines 11.10), so there is nothing to set up. Say
-            // what the page is for and where the work is now (5.1).
-            ContentUnavailableView {
-                VStack(spacing: 12) {
-                    BonfireMark(size: 56)
-                    Text(HNames.fireKeeper).font(.title3.weight(.semibold))
+            emptyState
+                .background { FireKeeperGlow() }
+                .sheet(isPresented: $startSheet) {
+                    HFireKeeperStartSheet(hubs: hubs)
                 }
-            } description: {
+                #if DEBUG
+                .onAppear {
+                    if ProcessInfo.processInfo.environment["BONFIRE_DEMO_FK_SHEET"] == "1" {
+                        startSheet = true
+                    }
+                }
+                #endif
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        let hasLedger = hubs.hasLedger
+        let isOwner = hubs.canStartFireKeeper
+        let places = hubs.fireKeeperPlaces()
+        let ended = hubs.endedFireKeeper()
+
+        ContentUnavailableView {
+            VStack(spacing: 12) {
+                BonfireMark(size: 56)
+                Text(HNames.fireKeeper).font(.title3.weight(.semibold))
+            }
+        } description: {
+            if !hasLedger {
                 Text("还没有 \(HNames.fireKeeper)。派活找各项目的 Smith，在 \(HNames.agents) 页。")
-            } actions: {
+            } else if !isOwner {
+                Text("还没有 \(HNames.fireKeeper)，需由 owner 设备开启。")
+            } else if places.isEmpty {
+                Text("需要一台在线且启用了运行时的电脑才能开启 \(HNames.fireKeeper)。")
+            } else {
+                Text("记想法、存上下文，帮你跨项目协调各处的 Smith。")
+            }
+        } actions: {
+            VStack(spacing: 10) {
+                if hasLedger && isOwner && !places.isEmpty {
+                    Button { startSheet = true } label: {
+                        Text("开一个 \(HNames.fireKeeper)").fixedSize()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.ember)
+                }
                 Button("去 \(HNames.agents)", action: onAgents)
                     .buttonStyle(.glass)
+                if hasLedger, let ended {
+                    Button {
+                        nav.open(.session(hub: ended.hubId, key: ended.session.ref.key))
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("看上次的对话")
+                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
             }
-            .background { FireKeeperGlow() }
         }
     }
 }
@@ -98,10 +147,10 @@ struct FireKeeperGlow: View {
 }
 
 extension Hubs {
-    /// The Fire Keeper's session and its hub, if a hub has one.
+    /// The running Fire Keeper session and its hub, if any (docs/layout.md §12.7).
     func fireKeeper() -> (Hub, String)? {
         for h in hubs {
-            if let s = h.fleet.sessions.values.first(where: \.isFireKeeper) { return (h, s.ref.key) }
+            if let s = h.fleet.sessions.values.first(where: { $0.isFireKeeper && $0.hostStatus != .notRunning }) { return (h, s.ref.key) }
         }
         return nil
     }
@@ -118,8 +167,8 @@ struct HSidebar: View {
     @Environment(\.appActions) private var actions
 
     var body: some View {
-        let listed = hubs.listed().filter { !$0.session.isFireKeeper }
-        let projects = Projects.recent(Projects.group(listed.filter(\.running)), limit: .max)
+        let allProjects = hubs.projects()
+        let projects = Projects.recent(allProjects.filter { $0.isCanonical || !$0.running.isEmpty }, limit: .max)
         List {
             Section {
                 HStack(spacing: 12) {
@@ -137,11 +186,20 @@ struct HSidebar: View {
                 Section {
                     ForEach(projects) { p in
                         // A Leader whose Worker asks counts, as its row on the home shows (askingWorker).
+                        // Unreviewed notes / evidence never get a red dot (ui-guidelines 4.3).
                         let asks = p.sessions.filter { s in asksUser(s, children: p.sessions.filter { $0.parentID == s.id }) }.count
-                        Button { nav.open(.project(p.name)) } label: {
+                        Button { nav.open(.project(p.name, hubId: p.hubId, projectId: p.projectId)) } label: {
                             HStack(spacing: 10) {
                                 ProjectFace(project: p, size: 28)
-                                Text(projectTitle(p.name)).foregroundStyle(Color.primary).lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(projectTitle(p.name)).foregroundStyle(Color.primary).lineLimit(1)
+                                    if p.machines.count > 1 {
+                                        Text(p.machines.joined(separator: " · "))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
                                 Spacer(minLength: 4)
                                 if asks > 0 { HAskDot() }
                             }

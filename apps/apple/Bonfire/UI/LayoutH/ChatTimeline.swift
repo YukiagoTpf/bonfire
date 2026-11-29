@@ -34,7 +34,8 @@ struct ChatTimeline: View {
     @Environment(Navigator.self) private var nav: Navigator?
 
     var body: some View {
-        let items = ChatItems.build(turns, live: live, sent: store.sent, waiting: waiting) + (store.drafts[key] ?? []).map(ChatItem.handoff)
+        let protoHandoffs = (hub.fleet.sessions[key]?.handoffs ?? []).map { ProtocolHandoff($0, projects: hub.fleet.projects) }
+        let items = ChatItems.build(turns, live: live, sent: store.sent, handoffs: protoHandoffs, waiting: waiting) + (store.drafts[key] ?? []).map(ChatItem.handoff)
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 row(item)
@@ -73,6 +74,11 @@ struct ChatTimeline: View {
             HandoffCard(hubs: hubs, hub: there ?? hub, handoff: h, smithKey: there.flatMap { smithKey(h, in: $0) },
                         hubGone: there == nil, onOpen: { open($0, in: there ?? hub) })
                 .padding(.leading, ChatBubbleRow.inset)
+        case .protocolHandoff(let h):
+            ProtocolHandoffCard(hubs: hubs, hub: hub, handoff: h, onOpenSmith: onOpen, onOpenProject: {
+                nav?.open(.project(h.projectName, hubId: hub.id, projectId: h.projectId))
+            })
+            .padding(.leading, ChatBubbleRow.inset)
         case .streaming(_, let doing, let text):
             StreamingBubble(doing: doing, text: text)
         case .interrupted(_, let at):
@@ -431,6 +437,167 @@ struct HandoffCard: View {
             for (k, list) in store.drafts { store.drafts[k] = list.filter { $0.id != handoff.id } }
             // One from the conversation: put away as if sent nowhere.
             if !handoff.id.hasPrefix("draft-") { store.sent[handoff.id] = -1 }
+        }
+    }
+}
+
+/// Protocol handoff card (`SessionSummary.handoffs`, docs/layout.md §12.7) covering
+/// all 4 states: `DRAFT`, `SENDING`, `SENT`, and `FAILED`.
+struct ProtocolHandoffCard: View {
+    let hubs: Hubs
+    let hub: Hub
+    let handoff: ProtocolHandoff
+    let onOpenSmith: (String) -> Void
+    let onOpenProject: () -> Void
+
+    @State private var sending = false
+    @State private var expanded = false
+    @State private var error: String?
+    @State private var maybeSent = false
+    @State private var sentPulse = 0
+    @State private var failedPulse = 0
+
+    private var smithTitle: String { HNames.smith(handoff.projectName) }
+
+    var body: some View {
+        Group {
+            switch handoff.state {
+            case .sent:
+                sentRow
+            case .draft, .sending, .failed, .unspecified, .UNRECOGNIZED:
+                card
+            }
+        }
+        .animation(.smooth, value: handoff.state)
+        .sensoryFeedback(.success, trigger: sentPulse)
+        .sensoryFeedback(.error, trigger: failedPulse)
+    }
+
+    private var sentRow: some View {
+        Button {
+            if let key = handoff.smithKey {
+                onOpenSmith(key)
+            } else {
+                onOpenProject()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").foregroundStyle(StateTone.unread.text)
+                Text("已交给 \(smithTitle)").lineLimit(1)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(Color.bubbleIn, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("已交给 \(smithTitle)")
+        .accessibilityHint(handoff.smithKey != nil ? "打开 \(smithTitle)" : "打开项目 \(handoff.projectName)")
+        .transition(.blurReplace)
+    }
+
+    private var card: some View {
+        let inFlight = handoff.state == .sending || sending
+        let isOwner = hub.canManageProjects
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.turn.up.right").foregroundStyle(.secondary)
+                Text("交给 \(smithTitle)")
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Menu {
+                    Button(expanded ? "收起" : "看全部", systemImage: "text.alignleft") {
+                        withAnimation(.smooth) { expanded.toggle() }
+                    }
+                    Button("复制这段话", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = handoff.text
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel("交给 \(smithTitle) 的更多操作")
+            }
+
+            Text(handoff.text)
+                .font(.subheadline)
+                .lineLimit(expanded ? nil : 6)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            switch handoff.state {
+            case .draft, .sending:
+                if isOwner {
+                    Button(action: confirm) {
+                        ZStack {
+                            Text("发给 \(smithTitle)")
+                                .lineLimit(1)
+                                .opacity(inFlight ? 0 : 1)
+                            if inFlight {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .answerStyle(primary: false)
+                    .disabled(inFlight || (!hub.demo && !hub.status.isOnline))
+                    .accessibilityLabel("发给 \(smithTitle)")
+                } else {
+                    Text("需由 owner 确认发送")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            case .failed:
+                // L1 ConfirmHandoff is idempotent and does NOT retry FAILED; never show a retry button (docs/layout.md §12.7).
+                NoticeLine(kind: .error, text: "没交成：\(handoff.error.isEmpty ? "发送失败" : handoff.error)")
+                    .font(.footnote)
+                if let smithKey = handoff.smithKey {
+                    Button {
+                        onOpenSmith(smithKey)
+                    } label: {
+                        Text("去 \(smithTitle) 看看").lineLimit(1)
+                    }
+                    .answerStyle(primary: false)
+                }
+            default:
+                EmptyView()
+            }
+
+            if let error {
+                NoticeLine(kind: maybeSent ? .warning : .error, text: error,
+                           action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil })
+                    .font(.footnote)
+            }
+        }
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(uiColor: .separator), lineWidth: 0.5) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("交给 \(smithTitle)")
+    }
+
+    private func confirm() {
+        guard !sending, handoff.state == .draft else { return }
+        sending = true
+        error = nil
+        maybeSent = false
+        Task {
+            let res = await hubs.confirmHandoff(hub.id, handoffId: handoff.id)
+            sending = false
+            if let err = res.error {
+                maybeSent = res.maybeSent
+                error = err
+                failedPulse += 1
+            } else {
+                sentPulse += 1
+                AccessibilityNotification.Announcement("已交给 \(smithTitle)").post()
+            }
         }
     }
 }

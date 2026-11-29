@@ -76,7 +76,7 @@ struct HHomePage: View {
                         .accessibilityLabel("\(projectTitle(g.project)) 还有 \(g.leaders.count - shown.count) 个 Leader")
                     }
                 } header: {
-                    header(projectTitle(g.project), trailing: i == 0 ? "在跑的 Leader" : nil)
+                    projectHeader(g, trailing: i == 0 ? "在跑的 Leader" : nil)
                 }
             }
             if home.soloCount > 0 {
@@ -157,7 +157,36 @@ struct HHomePage: View {
         if let hub = hubs.hub(k.hubId), hub.canRename {
             Button("改名字", systemImage: "character.cursor.ibeam") { actions.rename(k.hubId, k.session.ref.key) }
         }
-        Button("打开项目", systemImage: "folder") { nav.open(.project(k.project)) }
+        Button("打开项目", systemImage: "folder") {
+            nav.open(.project(k.project, at: KeeperPlace(k), hubId: k.projectId.isEmpty ? nil : k.hubId, projectId: k.projectId.isEmpty ? nil : k.projectId))
+        }
+    }
+
+    /// Tappable project group header on Agents page (docs/layout.md §12.7).
+    private func projectHeader(_ g: LeaderGroup, trailing: String? = nil) -> some View {
+        let sample = g.leaders.first
+        let pid = sample?.projectId.isEmpty == false ? sample?.projectId : nil
+        let hid = pid != nil ? sample?.hubId : nil
+        return HStack(spacing: 6) {
+            Button {
+                nav.open(.project(g.project, hubId: hid, projectId: pid))
+            } label: {
+                HStack(spacing: 4) {
+                    Text(projectTitle(g.project))
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("打开项目 \(projectTitle(g.project))")
+            Spacer(minLength: 0)
+            if let trailing { Text(trailing) }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .textCase(nil)
     }
 
     /// A group's title, 13 points and quiet (layout.md §11.2).

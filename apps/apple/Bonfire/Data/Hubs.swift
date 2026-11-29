@@ -31,6 +31,9 @@ final class Hub: Identifiable {
     fileprivate(set) var demo = false
     /// The demo plays a hub with briefs and teams (BONFIRE_DEMO=1), or one before them (=old).
     fileprivate(set) var demoTeams = true
+    #if DEBUG
+    @ObservationIgnored lazy var demoLedger = DemoLedgerStore()
+    #endif
 
     @ObservationIgnored fileprivate var tasks: [Task<Void, Never>] = []
     /// Drafts edited here and waiting to go to the hub, by session key.
@@ -554,6 +557,53 @@ extension Hub {
 
     /// Steers teams here: an owner's, on a hub that runs them.
     var canSteer: Bool { account.role == "owner" && hasTeams }
+
+    /// The hub supports canonical projects, tasks, ledger, and Fire Keeper (docs/protocol.md §5.9).
+    var hasLedger: Bool {
+        if demo { return demoTeams }
+        if case .online(let w) = link.status { return w.capabilities.contains("ledger") }
+        return false
+    }
+
+    /// May add ledger entries and save/confirm/delete notes (owner or limited).
+    var canWriteLedger: Bool { hasLedger && (account.role == "owner" || account.role == "limited") }
+
+    /// May rename/merge projects, confirm handoffs, and start Fire Keeper (owner only).
+    var canManageProjects: Bool { hasLedger && account.role == "owner" }
+}
+
+/// An online local runtime environment eligible to host a Fire Keeper (docs/layout.md §12.7).
+struct FireKeeperPlace: Identifiable, Hashable {
+    let hubId: String
+    let machineId: String
+    let envId: String
+    let label: String
+    /// True when the env advertises `ledger` capability (auto `~/.bonfire/fire-keeper/`).
+    let hasLedgerCap: Bool
+
+    var id: String { "\(hubId)|\(machineId)/\(envId)" }
+}
+
+/// Pure filter for eligible Fire Keeper places (tested directly in BonfireTests).
+func eligibleFireKeeperPlaces(hubId: String, isOnline: Bool, role: String, hasLedger: Bool, fleet: Fleet,
+                              showsMachine: (String) -> Bool = { _ in true }) -> [FireKeeperPlace] {
+    guard isOnline, role == "owner", hasLedger else { return [] }
+    return fleet.envs.values
+        .filter { env in
+            guard env.status == .online, env.hostKind == "runtime" else { return false }
+            guard showsMachine(env.machineID) else { return false }
+            // Local machine only (exclude chained hubs where machine.hubID is non-empty).
+            if let m = fleet.machines[env.machineID], !m.hubID.isEmpty { return false }
+            return true
+        }
+        .sorted { ($0.machineID, $0.envID) < ($1.machineID, $1.envID) }
+        .map { env in
+            let machineName = fleet.machines[env.machineID]?.name.trimmingCharacters(in: .whitespaces)
+            let name = (machineName?.isEmpty == false ? machineName! : env.machineID)
+            let label = env.envID == "native" || env.envID == "runtime" ? name : "\(name) · \(env.envID)"
+            return FireKeeperPlace(hubId: hubId, machineId: env.machineID, envId: env.envID,
+                                   label: label, hasLedgerCap: env.caps.contains("ledger"))
+        }
 }
 
 extension Hubs {
@@ -775,4 +825,221 @@ extension Hubs {
 struct KeeperFailure: Error, Equatable {
     let text: String
     init(_ text: String) { self.text = text }
+}
+
+// MARK: - Ledger L3: canonical projects, Fire Keeper, and handoffs (docs/protocol.md §5.9)
+
+extension Hubs {
+    /// Whether any paired hub advertises `ledger`.
+    var hasLedger: Bool { hubs.contains(where: \.hasLedger) }
+
+    /// Whether any paired hub has `ledger` and this device is `owner`.
+    var canStartFireKeeper: Bool { hubs.contains(where: \.canManageProjects) }
+
+    /// Online local runtime environments eligible to start a Fire Keeper.
+    func fireKeeperPlaces() -> [FireKeeperPlace] {
+        hubs.flatMap { h in
+            eligibleFireKeeperPlaces(hubId: h.id, isOnline: h.demo || h.status.isOnline,
+                                     role: h.account.role, hasLedger: h.hasLedger, fleet: h.fleet) {
+                shows(h, machineID: $0)
+            }
+        }
+    }
+
+    /// The most recently updated ended Fire Keeper session across hubs (for read-only history link).
+    func endedFireKeeper(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> HubSession? {
+        listed(fleet)
+            .filter { $0.session.isFireKeeper && !$0.running }
+            .max { $0.session.updatedAtMs < $1.session.updatedAtMs }
+    }
+
+    /// Projects across all hubs: canonical `Project` objects for hubs with `ledger`,
+    /// legacy name-grouped `Project`s for older hubs (docs/layout.md §12.7).
+    func projects(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> [Project] {
+        let allSessions = listed(fleet).filter { !$0.session.isFireKeeper }
+        let byHub = Dictionary(grouping: allSessions, by: \.hubId)
+        let inputs = hubs.map { h -> Projects.HubInput in
+            let f = fleet(h)
+            return Projects.HubInput(
+                hubId: h.id,
+                hasLedger: h.hasLedger,
+                projects: f.projects,
+                machines: f.machines,
+                sessions: byHub[h.id] ?? []
+            )
+        }
+        return Projects.groupCanonical(inputs)
+    }
+
+    /// Resolves a canonical project by explicit `(hubId, projectId)` or falls back by name.
+    func resolveCanonicalProject(hubId: String?, projectId: String?, name: String,
+                                 fleet: (Hub) -> Fleet = { $0.fleet }) -> (hub: Hub, project: HubProject)? {
+        if let hubId, let projectId, !projectId.isEmpty,
+           let h = hub(hubId), h.hasLedger, let p = fleet(h).projects[projectId] {
+            return (h, p)
+        }
+        for h in hubs where h.hasLedger {
+            let f = fleet(h)
+            if let projectId, !projectId.isEmpty, let p = f.projects[projectId] {
+                return (h, p)
+            }
+            if !name.isEmpty, let p = f.projects.values.first(where: { $0.name == name }) {
+                return (h, p)
+            }
+        }
+        return nil
+    }
+
+    /// Renames a canonical project (owner only, `RenameProject`). Returns nil or an error line.
+    func renameProject(_ hubId: String, projectId: String, name raw: String) async -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "项目名不能为空" }
+        guard name.count <= 128 else { return "项目名最多 128 字" }
+        guard let h = hub(hubId) else { return "没连上 Firelink" }
+        #if DEBUG
+        if h.demo {
+            h.fleet.projects[projectId]?.name = name
+            h.fleet.rev += 1
+            return nil
+        }
+        #endif
+        guard h.status.isOnline else { return "没连上 Firelink" }
+        do {
+            _ = try await h.link.call(.with {
+                $0.renameProject = .with { $0.projectID = projectId; $0.name = name }
+            })
+            return nil
+        } catch {
+            return ledgerErrorText(error, fallback: "没改名成，再试一次")
+        }
+    }
+
+    /// Merges `sourceId` into `targetId` (owner only, `MergeProjects`). Returns nil or an error line.
+    func mergeProjects(_ hubId: String, sourceId: String, targetId: String) async -> String? {
+        guard sourceId != targetId else { return "不能合并到同一个项目" }
+        guard let h = hub(hubId) else { return "没连上 Firelink" }
+        #if DEBUG
+        if h.demo {
+            if let src = h.fleet.projects.removeValue(forKey: sourceId),
+               var dst = h.fleet.projects[targetId] {
+                var seen = Set(dst.locations.map { "\($0.machineID)/\($0.envID)/\($0.dir)" })
+                for loc in src.locations where seen.insert("\(loc.machineID)/\(loc.envID)/\(loc.dir)").inserted {
+                    dst.locations.append(loc)
+                }
+                h.fleet.projects[targetId] = dst
+                for (k, var s) in h.fleet.sessions where s.projectID == sourceId {
+                    s.projectID = targetId
+                    h.fleet.sessions[k] = s
+                }
+                for (k, var t) in h.fleet.tasks where t.projectID == sourceId {
+                    t.projectID = targetId
+                    h.fleet.tasks[k] = t
+                }
+                h.demoLedger.merge(sourceId: sourceId, into: targetId)
+                h.fleet.rev += 1
+            }
+            return nil
+        }
+        #endif
+        guard h.status.isOnline else { return "没连上 Firelink" }
+        do {
+            _ = try await h.link.call(.with {
+                $0.mergeProjects = .with { $0.sourceID = sourceId; $0.targetID = targetId }
+            })
+            return nil
+        } catch {
+            return ledgerErrorText(error, fallback: "没合并成，再试一次")
+        }
+    }
+
+    /// Confirms a Fire Keeper `DRAFT` handoff (`ConfirmHandoff`, owner only).
+    /// Returns `(handoff, error, maybeSent)`. On timeout/disconnect, `maybeSent == true`
+    /// so the UI tells the user it may have been delivered without auto-retrying (ui-guidelines 5.7).
+    func confirmHandoff(_ hubId: String, handoffId: String) async -> (handoff: HubHandoff?, error: String?, maybeSent: Bool) {
+        guard let h = hub(hubId) else { return (nil, "没连上 Firelink", false) }
+        #if DEBUG
+        if h.demo {
+            try? await Task.sleep(for: .milliseconds(500))
+            for (k, var s) in h.fleet.sessions where s.isFireKeeper {
+                if let i = s.handoffs.firstIndex(where: { $0.id == handoffId }) {
+                    guard s.handoffs[i].state == .draft else { return (s.handoffs[i], nil, false) }
+                    s.handoffs[i].state = .sent
+                    let pid = s.handoffs[i].projectID
+                    if let smith = h.fleet.sessions.values.first(where: { $0.role == .keeper && $0.projectID == pid && $0.hostStatus != .notRunning }) {
+                        s.handoffs[i].smith = smith.ref
+                    }
+                    let updated = s.handoffs[i]
+                    h.fleet.sessions[k] = s
+                    h.fleet.rev += 1
+                    return (updated, nil, false)
+                }
+            }
+            return (nil, "这条转交不在了", false)
+        }
+        #endif
+        guard h.status.isOnline else { return (nil, "没连上 Firelink", false) }
+        do {
+            let reply = try await h.link.call(.with {
+                $0.confirmHandoff = .with { $0.handoffID = handoffId }
+            }, timeout: .seconds(60))
+            if case .handoff(let handoff) = reply.body {
+                return (handoff, nil, false)
+            }
+            return (nil, nil, false)
+        } catch let e as HubError {
+            if e.code == "timeout" || e.code == "disconnected" {
+                return (nil, "可能已经发出去了，先看看对话里有没有", true)
+            }
+            return (nil, ledgerErrorText(e, fallback: "没交成"), false)
+        } catch {
+            return (nil, plainReason(error) ?? "没交成", false)
+        }
+    }
+
+    /// Starts a new Fire Keeper session (`StartSession` with `role = .fireKeeper`, owner only).
+    func startFireKeeper(_ hubId: String, machineId: String, envId: String, launcher: String, cwd: String) async -> (session: SessionSummary?, error: String?, conflict: Bool) {
+        guard let h = hub(hubId) else { return (nil, "没连上 Firelink", false) }
+        #if DEBUG
+        if h.demo {
+            try? await Task.sleep(for: .milliseconds(450))
+            let ref = SessionRef.with { $0.machineID = machineId; $0.envID = envId; $0.sessionID = fireKeeperSessionID }
+            let fk = SessionSummary.with {
+                $0.ref = ref
+                $0.agent = launcher.contains("codex") ? "codex" : "claude"
+                $0.model = "claude-opus-5-5"
+                $0.title = "Fire Keeper"
+                $0.cwd = cwd.isEmpty ? "/home/me/.bonfire/fire-keeper" : cwd
+                $0.state = .idle
+                $0.attention = .quiet
+                $0.role = .fireKeeper
+                $0.hostStatus = .idle
+                $0.updatedAtMs = nowMs()
+                $0.seenAtMs = nowMs()
+            }
+            h.fleet.sessions[ref.key] = fk
+            h.fleet.rev += 1
+            return (fk, nil, false)
+        }
+        #endif
+        guard h.status.isOnline else { return (nil, "没连上 Firelink", false) }
+        do {
+            let reply = try await h.link.call(.with {
+                $0.startSession = .with {
+                    $0.machineID = machineId
+                    $0.envID = envId
+                    $0.launcher = launcher
+                    $0.cwd = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+                    $0.role = .fireKeeper
+                }
+            }, timeout: .seconds(60))
+            if case .sessionSummary(let s) = reply.body {
+                return (s, nil, false)
+            }
+            return (nil, nil, false)
+        } catch let e as HubError where e.code == "conflict" {
+            return (nil, nil, true)
+        } catch {
+            return (nil, ledgerErrorText(error, fallback: "没开启成，再试一次"), false)
+        }
+    }
 }

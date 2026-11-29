@@ -490,6 +490,20 @@ type OpenReq struct {
 	// EnableFileCheckpointing enables native file rewind tracking from process start
 	// (Claude CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true).
 	EnableFileCheckpointing bool
+	// MCP holds machine-approved stdio launchers for this session. It is
+	// transient and contains no credentials.
+	MCP *MCPConfig
+}
+
+type MCPConfig struct {
+	Dir     string
+	Servers []MCPServer
+}
+
+type MCPServer struct {
+	Name    string
+	Command string
+	Args    []string
 }
 
 // Canonical values for SessionOptions.CollaborationMode and SessionMetaEvent.CollaborationMode.

@@ -1,0 +1,151 @@
+package pluginstore
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+func (s *Store) Sources() ([]Source, error) {
+	b, err := readRegular(filepath.Join(s.Home, "config.toml"), maxManifest)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var cfg struct {
+		Sources []Source `toml:"plugin_sources"`
+	}
+	metadata, err := toml.Decode(string(b), &cfg)
+	if err != nil {
+		return nil, errors.New("could not parse the machine configuration")
+	}
+	for _, key := range metadata.Undecoded() {
+		if len(key) > 0 && key[0] == "plugin_sources" {
+			return nil, fmt.Errorf("unknown source field %s", key)
+		}
+	}
+	seen := make(map[string]bool)
+	for i, src := range cfg.Sources {
+		if seen[src.Name] {
+			return nil, fmt.Errorf("duplicate source %q", src.Name)
+		}
+		valid, err := src.Validated()
+		if err != nil {
+			return nil, fmt.Errorf("source %q: %w", src.Name, err)
+		}
+		seen[src.Name] = true
+		cfg.Sources[i] = valid
+	}
+	return cfg.Sources, nil
+}
+
+func (s *Store) AddSource(src Source) error {
+	src, err := src.Validated()
+	if err != nil {
+		return err
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	sources, err := s.Sources()
+	if err != nil {
+		return err
+	}
+	for _, known := range sources {
+		if known.Name == src.Name {
+			return fmt.Errorf("source %s is already registered", src.Name)
+		}
+	}
+	path := filepath.Join(s.Home, "config.toml")
+	data, err := readRegular(path, maxManifest)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var tail bytes.Buffer
+	tail.WriteString("\n")
+	cfg := struct {
+		Sources []Source `toml:"plugin_sources"`
+	}{[]Source{src}}
+	if err := toml.NewEncoder(&tail).Encode(cfg); err != nil {
+		return err
+	}
+	combined := append(bytes.Clone(data), tail.Bytes()...)
+	if _, err := toml.Decode(string(combined), &cfg); err != nil {
+		// A valid inline array cannot be followed by an array-of-tables
+		// declaration. Preserve its values by rewriting the table.
+		return writeSources(path, data, append(sources, src))
+	}
+	return atomicWrite(path, combined)
+}
+
+func (s *Store) RemoveSource(name string) error {
+	if !ValidID(name) {
+		return errors.New("invalid source name")
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	sources, err := s.Sources()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(s.Home, "config.toml")
+	for i, src := range sources {
+		if src.Name != name {
+			continue
+		}
+		b, err := readRegular(path, maxManifest)
+		if err != nil {
+			return err
+		}
+		return writeSources(path, b, append(sources[:i:i], sources[i+1:]...))
+	}
+	return fmt.Errorf("unknown source %q", name)
+}
+
+func writeSources(path string, old []byte, sources []Source) error {
+	var cfg map[string]any
+	if _, err := toml.Decode(string(old), &cfg); err != nil {
+		return errors.New("could not parse the machine configuration")
+	}
+	if len(sources) == 0 {
+		delete(cfg, "plugin_sources")
+	} else {
+		cfg["plugin_sources"] = sources
+	}
+	var data strings.Builder
+	if err := toml.NewEncoder(&data).Encode(cfg); err != nil {
+		return err
+	}
+	return atomicWrite(path, []byte(data.String()))
+}
+
+func (s *Store) legacyPlugin(id string) (bool, error) {
+	b, err := readRegular(filepath.Join(s.Home, "config.toml"), maxManifest)
+	if err != nil {
+		return false, err
+	}
+	var cfg struct {
+		Plugins []struct{ Name string }
+	}
+	if _, err := toml.Decode(string(b), &cfg); err != nil {
+		return false, errors.New("could not parse the machine configuration")
+	}
+	for _, p := range cfg.Plugins {
+		if p.Name == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}

@@ -478,7 +478,7 @@ command = ["claude"]
 env = { ANTHROPIC_BASE_URL = "https://gw.example.com" }
 description = "Claude 走网关"
 
-# 插件：给这台电脑多报一个环境（architecture.md 第 5.7 节）
+# 旧插件配置：给这台电脑多报一个环境（architecture.md 第 5.7 节）
 [[plugins]]
 name = "echo"                         # 环境是 plugin:echo
 command = ["/home/me/bin/echo-plugin"]
@@ -496,6 +496,26 @@ command = ["/home/me/bin/echo-plugin"]
 - **Agent 队伍**：`[team]` 由开 agent 的这台电脑查，hub 放宽不了。超了 `spawn` 报错，原因写给 agent 看。目录限制同 `[policy] allowed_dirs`。计数和队伍窗格记在 `~/.bonfire/team.json`，一天按本机时间算。
   - 队伍的会话默认不问权限（`ask_permissions = false`）：Leader 读个文件都开卡片，卡片又要 Leader、Keeper、用户一级级转，队伍就走不动。代价是这些 agent 能不经确认改文件、跑命令；要它们照常问，改成 `true`。用户自己开的会话不受影响。
 - `herdr_socket`、`herdr_path`：herdr 的 socket 或程序不在默认位置时写。
+
+### 2.5 电脑上的清单插件
+
+在 Bonfire 仓库根目录可以试装随仓库提供的 Echo 环境：
+
+```sh
+go build -o /home/me/bin/echo-plugin ./examples/echo-plugin
+bonfire plugin source add local --kind dir --path "$PWD/examples"
+bonfire plugin available --from local
+bonfire plugin install echo --from local
+bonfire plugin config set echo binary /home/me/bin/echo-plugin
+bonfire plugin show echo
+```
+
+- Git 源用 `bonfire plugin source add internal --kind git --url <仓库地址>`。可带 `--ref` 选分支或标签。要限制提交，带 `--trust pinned` 和一个或多个 `--commit <完整提交号>`。
+- 安装和扩大权限的升级会列出权限与 MCP 角色，等本机用户确认。无人值守时可以显式给 `--yes`。
+- 清单声明密钥的插件用 `bonfire plugin secret set <id> <NAME>` 从标准输入读取。终端输入不回显。`show` 只显示是否已设。
+- 重启 daemon 后载入环境插件的变更。MCP 工具随下一次无界面会话新建或唤醒载入。`bonfire doctor` 在本机检查源和设置。
+- `bonfire plugin remove <id>` 保留数据。带 `--purge` 才同时删除设置和密钥。
+- 删除源登记时会重排 `config.toml`，保留其余配置值。
 
 ## 3. Android App
 

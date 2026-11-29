@@ -1728,9 +1728,9 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 **拉起**：
 
-- daemon 按本机配置的 `command` 直接运行，不经过 shell。工作目录是 `~/.bonfire/plugins/<名字>/`。
-- 多两个环境变量：`BONFIRE_ENV_ID`（它的环境 id，`plugin:<名字>`）、`BONFIRE_PLUGIN_DIR`（它的目录）。配置里的 `env` 改不了这两个。
-- stdin、stdout 上传信封，每帧前 4 字节大端长度（第 11.4 节）。stderr 是日志，一行一条，daemon 收进自己的日志。
+- daemon 直接运行命令。旧插件用本机配置的 `command` 和 `~/.bonfire/plugins/<名字>/`。清单插件用 `run`，默认在已安装版本的目录运行。
+- 多两个环境变量：`BONFIRE_ENV_ID`（环境 id，`plugin:<名字>`）、`BONFIRE_PLUGIN_DIR`（持久数据目录）。配置里的 `env` 改不了这两个。
+- stdin、stdout 上传信封，每帧前 4 字节大端长度（第 11.4 节）。旧插件的 stderr 收进 daemon 日志。清单插件的 stderr 可能含密钥，daemon 丢弃。
 
 **握手**：
 

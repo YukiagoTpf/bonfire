@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	agentrt "github.com/YukiagoTpf/bonfire/internal/runtime"
 	rtacp "github.com/YukiagoTpf/bonfire/internal/runtime/acp"
@@ -48,6 +49,10 @@ func BuildRuntimeEnv(home string, cfg *Config, files *Files, adapters []agentrt.
 	if holders == nil {
 		holders = DefaultHolderManager(home)
 	}
+	plugins, err := pluginstore.New(home)
+	if err != nil {
+		return nil, err
+	}
 	return runtimeenv.New(runtimeenv.Config{
 		EnvID:      cfg.Runtime.EffectiveEnvID(),
 		HomeDir:    home,
@@ -68,7 +73,10 @@ func BuildRuntimeEnv(home string, cfg *Config, files *Files, adapters []agentrt.
 			return &pb.FileList{Paths: matchFiles(dirFiles.get(ctx, cwd, time.Now()), query)}, nil
 		},
 		TeamGuide: teamGuide,
-		Log:       log,
+		PrepareMCP: func(ctx context.Context, role pb.SessionRole, dir string) *agentrt.MCPConfig {
+			return plugins.PrepareMCP(ctx, pluginRole(role), dir, log)
+		},
+		Log: log,
 	})
 }
 
@@ -177,8 +185,9 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	}
 	// WSL distributions this machine follows (docs/architecture.md §12.2)
 	// and plugins (§5.7).
-	if wsl := runtime.GOOS == "windows"; wsl || len(cfg.Plugins) > 0 {
-		link.remotes = NewRemotes(home, wsl, cfg, log)
+	wsl := runtime.GOOS == "windows"
+	if remotes := NewRemotes(home, wsl, cfg, log); wsl || len(remotes.plugins) > 0 {
+		link.remotes = remotes
 	}
 	err = link.Run(ctx)
 	if errors.Is(err, errFatal) {

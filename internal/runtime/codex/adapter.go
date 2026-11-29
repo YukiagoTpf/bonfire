@@ -150,8 +150,12 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	if err := validOpenApproval(req.Options.PermissionMode); err != nil {
 		return nil, err
 	}
+	argv := launchArgv(req.Launcher.Command)
+	if req.MCP != nil {
+		argv = append(argv, mcpFlags(req.MCP.Servers)...)
+	}
 	spawn, err := host.Spawn(ctx, req.SessionKey, runtime.LaunchSpec{
-		Argv: launchArgv(req.Launcher.Command),
+		Argv: argv,
 		Cwd:  req.Cwd,
 		Env:  req.Launcher.Env,
 	})
@@ -165,6 +169,16 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		return nil, err
 	}
 	return r, nil
+}
+
+func mcpFlags(servers []runtime.MCPServer) []string {
+	var flags []string
+	for _, server := range servers {
+		command, _ := json.Marshal(server.Command)
+		args, _ := json.Marshal(append([]string{}, server.Args...))
+		flags = append(flags, "-c", fmt.Sprintf("mcp_servers.%s={command=%s,args=%s,required=false}", server.Name, command, args))
+	}
+	return flags
 }
 
 // Attach continues a live app-server after the daemon reconnects.

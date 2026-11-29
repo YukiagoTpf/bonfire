@@ -1,0 +1,13 @@
+id = "echo"
+version = "0.1.0"
+protocol = 1
+host = "machine"
+provides = ["environment"]
+permissions = ["fleet.read", "session.send"]
+
+[config.binary]
+type = "path"
+description = "Absolute path to the built echo-plugin executable"
+
+[run]
+command = "${config.binary}"

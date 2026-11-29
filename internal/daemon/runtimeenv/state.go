@@ -478,6 +478,7 @@ func removeSessionRecord(stateDir, sessionKey string) error {
 	}
 	_ = os.Remove(sessionTurnsPath(stateDir, sessionKey))
 	_ = os.Remove(sessionQueuePath(stateDir, sessionKey))
+	_ = os.RemoveAll(sessionToolsPath(stateDir, sessionKey))
 	err := os.Remove(sessionRecordPath(stateDir, sessionKey))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

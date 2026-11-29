@@ -24,6 +24,7 @@ const usage = `usage:
   bonfire install                                 run the daemon at login
   bonfire uninstall
   bonfire doctor                                  check herdr, the agents and their hooks, the hub
+  bonfire plugin <command> ...                    manage machine-local plugins
   bonfire wsl install|remove|list ...             follow WSL distributions (Windows)
   bonfire release [-version v] android|ios <file> publish an app build to the hub (owner)
   bonfire release dist <dir>                      publish bonfire for machines to update to (owner)
@@ -65,6 +66,8 @@ func main() {
 		exit(uninstallCmd(os.Args[2:]))
 	case "doctor":
 		exit(doctorCmd(os.Args[2:]))
+	case "plugin":
+		exit(pluginCmd(os.Args[2:]))
 	case "env":
 		exit(envCmd(os.Args[2:]))
 	case "wsl":

@@ -13,6 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -358,6 +361,13 @@ func (ad *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.Open
 	}
 	base := launcherArgv(req.Launcher)
 	key := strings.Join(base, "\x00")
+	if req.MCP != nil && len(req.MCP.Servers) > 0 {
+		if config, err := writePluginMCP(req.MCP); err == nil {
+			base = append(slices.Clone(base), "--mcp-config", config)
+		} else {
+			slog.Warn("could not write Claude plugin MCP config")
+		}
+	}
 	ad.mu.Lock()
 	offFor, off := ad.noThinkingDisplay[key]
 	ad.mu.Unlock()
@@ -383,6 +393,24 @@ func (ad *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.Open
 		ad.mu.Unlock()
 	}
 	return r, err
+}
+
+func writePluginMCP(mcp *runtime.MCPConfig) (string, error) {
+	type stdio struct {
+		Type    string   `json:"type"`
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+	}
+	servers := make(map[string]stdio, len(mcp.Servers))
+	for _, server := range mcp.Servers {
+		servers[server.Name] = stdio{"stdio", server.Command, append([]string{}, server.Args...)}
+	}
+	path := filepath.Join(mcp.Dir, ".claude-mcp.json")
+	data, err := json.Marshal(map[string]any{"mcpServers": servers})
+	if err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, data, 0o600)
 }
 
 func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.OpenReq, p launchPlan, base []string, thinking bool) (runtime.Runner, error) {

@@ -88,6 +88,30 @@ function waitingEverywhere(): HubSnapshot {
   return snap;
 }
 
+/**
+ * Repo avatar + per-model-family persona images across Layouts H and I:
+ * - `acme-api` has a repo avatar; `web-shop` and `notes` fall back to colour + folder.
+ * - `claude`, `gpt`, `gemini`, `deepseek` personas are set; `grok` stays unset (AgentMark fallback).
+ * - `claude:l-index` has no task emoji so its main tile falls back to the repo avatar while keeping its persona badge.
+ */
+function withAvatarsAndPersonas(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.personas = {
+    claude: { family: "claude", imageId: "demo-claude", url: SAMPLE_PNG_WARM },
+    gpt: { family: "gpt", imageId: "demo-gpt", url: SAMPLE_PNG_BLUE },
+    gemini: { family: "gemini", imageId: "demo-gemini", url: SAMPLE_PNG_WARM },
+    deepseek: { family: "deepseek", imageId: "demo-deepseek", url: SAMPLE_PNG_BLUE },
+  };
+  for (const p of snap.projects) {
+    if (p.id === "acme-api") p.repoAvatar = SAMPLE_PNG_BLUE;
+  }
+  for (const s of snap.sessions) {
+    if (s.projectId === "acme-api") s.repoAvatar = SAMPLE_PNG_BLUE;
+    if (s.id === "claude:l-index") s.emoji = undefined;
+  }
+  return snap;
+}
+
 const FIRE_KEEPER_STREAM =
   "三个项目都在动：\n\n- **acme-api**：登录超时在修，CI 和索引两件等你定；\n- **web-shop**：优惠券规则问到一半；\n- **notes**：读书清单整理好了。\n\n要先看哪个？";
 
@@ -784,6 +808,7 @@ export const SCENARIOS = {
   },
   "custom-avatar": { title: "自定义 Fire Keeper 头像（含 Agents 红点）", snapshot: customFireKeeperAvatar },
   "custom-avatar-non-owner": { title: "自定义 Fire Keeper 头像（非 owner 设备，只看不改）", snapshot: customFireKeeperAvatarNonOwner },
+  "avatars-custom": { title: "仓库头像与模型人设（含无 emoji 与文件夹回退）", snapshot: withAvatarsAndPersonas },
   "non-owner": { title: "非 owner 设备（默认头像）", snapshot: nonOwnerDefault },
   streaming: {
     title: "正在流式输出（Fire Keeper 先转圈 2 秒再出字）",

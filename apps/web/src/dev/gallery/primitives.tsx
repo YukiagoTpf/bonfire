@@ -29,7 +29,7 @@ import { StateCounts } from "@/ui/StateCounts";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
 
-import { SAMPLE_PNG_WARM } from "../fixtures/base";
+import { SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM } from "../fixtures/base";
 
 // The primitives in their states, for the gallery (docs/web-ui.md).
 
@@ -311,9 +311,24 @@ export function RowsShowcase() {
 
 export function AvatarsShowcase() {
   const projects = ["acme-api", "web-shop", "notes", "service-01", "service-02", "service-03", "bonfire", "a", "b", "c"];
+  const personas: ReadonlyArray<{ label: string; agent: "claude" | "codex" | "pi" | "grok"; model: string; persona?: string }> = [
+    { label: "Claude", agent: "claude", model: "claude-opus-5-5", persona: SAMPLE_PNG_WARM },
+    { label: "GPT", agent: "codex", model: "gpt-5.4", persona: SAMPLE_PNG_BLUE },
+    { label: "Gemini", agent: "pi", model: "google/gemini-2.5-pro", persona: SAMPLE_PNG_WARM },
+    { label: "DeepSeek", agent: "pi", model: "deepseek-r1", persona: SAMPLE_PNG_BLUE },
+    { label: "Grok（回退）", agent: "grok", model: "grok-4" },
+  ];
   return (
     <Page>
-      <Shelf title="项目头像：项目色 + 白色文件夹，不写首字（layout 5）">
+      <Shelf title="项目头像：仓库头像（白底细边）与回退色块 + 白色文件夹（layout 5）">
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <ProjectAvatar project="acme-api" repoAvatar={SAMPLE_PNG_BLUE} />
+          仓库头像
+        </span>
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <ProjectAvatar project="acme-api" repoAvatar={SAMPLE_PNG_BLUE} round />
+          圆形仓库头像
+        </span>
         {projects.map((p) => (
           <span key={p} className="flex flex-col items-center gap-1 text-xs text-secondary">
             <ProjectAvatar project={p} />
@@ -321,14 +336,29 @@ export function AvatarsShowcase() {
           </span>
         ))}
       </Shelf>
-      <Shelf title="会话头像：任务 emoji + 角上的 agent 记号（Claude 的 ✳ 是画的，1.10）">
+      <Shelf title="会话头像：模型家族人设圆标 + 家族环，无 emoji 回退仓库头像（layout 5）">
+        {personas.map((item) => (
+          <span key={item.label} className="flex flex-col items-center gap-1 text-xs text-secondary">
+            <SessionAvatar project="acme-api" agent={item.agent} model={item.model} emoji="🧩" persona={item.persona} size="lg" />
+            {item.label}
+          </span>
+        ))}
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <SessionAvatar project="acme-api" agent="claude" model="claude-opus-5-5" repoAvatar={SAMPLE_PNG_BLUE} persona={SAMPLE_PNG_WARM} size="lg" />
+          无 emoji 仓库图
+        </span>
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <SessionAvatar project="web-shop" agent="claude" size="lg" />
+          无 emoji 文件夹
+        </span>
+      </Shelf>
+      <Shelf title="会话头像回退：角上的 agent 记号（Claude 的 ✳ 是画的，1.10）">
         {(["claude", "codex", "pi", "grok", "agy"] as const).map((a) => (
           <span key={a} className="flex flex-col items-center gap-1 text-xs text-secondary">
             <SessionAvatar project="acme-api" agent={a} emoji="🧩" size="lg" />
             {a}
           </span>
         ))}
-        <SessionAvatar project="web-shop" agent="claude" size="lg" />
         <span className="flex size-6 items-center justify-center rounded-full border border-border">
           <AgentMark agent="claude" />
         </span>

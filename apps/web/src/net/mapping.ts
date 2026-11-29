@@ -40,6 +40,7 @@ import {
 
 import { blobUrl } from "@/model/attachments";
 import { FIRE_KEEPER_FAMILY, fireKeeperAvatarUrl } from "@/model/avatarImage";
+import { personaImageUrl, pickProjectRepoAvatar } from "@/model/personas";
 import type {
   AgentCaps,
   AgentKind,
@@ -60,6 +61,7 @@ import type {
   InteractionView,
   MachineView,
   PermissionScope,
+  PersonaView,
   PluginMachineStateView,
   ProjectLedgerState,
   ProjectView,
@@ -372,12 +374,15 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     ? (canonicalProject?.name || (s.projectId ? projectOf(s) : ""))
     : projectOf(s);
   const handoffs = s.handoffs.length > 0 ? s.handoffs.map(handoffView) : undefined;
+  const key = sessionKey(ref);
+  const repoAvatar = s.repoAvatar ? blobUrl(s.repoAvatar, key) : undefined;
   const view: SessionView = {
-    id: sessionKey(ref),
+    id: key,
     title: s.title.trim() || s.agentTitle.trim() || project || projectOf(s),
     project,
     ...(s.projectId ? { projectId: s.projectId } : {}),
     ...(s.repoKey ? { repoKey: s.repoKey } : {}),
+    ...(repoAvatar ? { repoAvatar } : {}),
     ...(handoffs ? { handoffs } : {}),
     machine: machine?.name || ref?.machineId || "",
     // An agent the screens have no name for keeps its own (the avatar shows its first letters).
@@ -1074,7 +1079,7 @@ const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
   [PTaskState.FAILED]: "failed",
 };
 
-export function projectView(p: PProject, fleet: Fleet, pinnedOverride?: boolean): ProjectView {
+export function projectView(p: PProject, fleet: Fleet, pinnedOverride?: boolean, repoAvatar?: string): ProjectView {
   const locations = p.locations.map((loc) => ({
     machineId: loc.machineId,
     machineName: fleet.machines.get(loc.machineId)?.name || loc.machineId,
@@ -1091,6 +1096,7 @@ export function projectView(p: PProject, fleet: Fleet, pinnedOverride?: boolean)
     locations,
     machines,
     dirs,
+    ...(repoAvatar ? { repoAvatar } : {}),
     createdAt: ms(p.createdAtMs),
     ...(pinned ? { pinned: true } : {}),
     rev: Number(p.rev),
@@ -1154,17 +1160,19 @@ function envView(e: Env, fleet: Fleet): EnvView {
 
 /** Legacy projects derived from sessions when hub lacks `ledger` capability. */
 function legacyProjectsOf(sessions: SessionView[], pinnedOverrides?: ReadonlyMap<string, boolean>): ProjectView[] {
-  const byName = new Map<string, { machines: Set<string>; dirs: Set<string> }>();
+  const byName = new Map<string, { machines: Set<string>; dirs: Set<string>; sessions: SessionView[] }>();
   for (const s of sessions) {
     if (!s.project || s.role === "super") continue;
-    const p = byName.get(s.project) ?? { machines: new Set(), dirs: new Set() };
+    const p = byName.get(s.project) ?? { machines: new Set(), dirs: new Set(), sessions: [] };
     if (s.machine) p.machines.add(s.machine);
     if (s.cwd) p.dirs.add(s.cwd);
+    p.sessions.push(s);
     byName.set(s.project, p);
   }
   return [...byName]
     .map(([name, p]): ProjectView => {
       const pinned = pinnedOverrides?.get(name) ?? false;
+      const repoAvatar = pickProjectRepoAvatar(p.sessions);
       return {
         id: name,
         name,
@@ -1172,6 +1180,7 @@ function legacyProjectsOf(sessions: SessionView[], pinnedOverrides?: ReadonlyMap
         locations: [],
         machines: [...p.machines].sort(),
         dirs: [...p.dirs].sort(),
+        ...(repoAvatar ? { repoAvatar } : {}),
         createdAt: 0,
         ...(pinned ? { pinned: true } : {}),
         rev: 0,
@@ -1199,15 +1208,37 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
   const envs: EnvView[] = [...fleet.envs.values()]
     .map((e) => envView(e, fleet))
     .sort((a, b) => a.machineName.localeCompare(b.machineName) || a.envId.localeCompare(b.envId));
+  const sessionsByProjectId = new Map<string, SessionView[]>();
+  if (caps.ledger) {
+    for (const s of sessions) {
+      if (!s.projectId) continue;
+      const list = sessionsByProjectId.get(s.projectId);
+      if (list) list.push(s);
+      else sessionsByProjectId.set(s.projectId, [s]);
+    }
+  }
   const projects: ProjectView[] = caps.ledger
     ? [...fleet.projects.values()]
-        .map((p) => projectView(p, fleet, input.pinnedOverrides?.get(p.id)))
+        .map((p) => projectView(p, fleet, input.pinnedOverrides?.get(p.id), pickProjectRepoAvatar(sessionsByProjectId.get(p.id) ?? [])))
         .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || a.name.localeCompare(b.name))
     : legacyProjectsOf(sessions, input.pinnedOverrides);
   const tasks: TaskView[] = caps.ledger ? [...fleet.tasks.values()].map(taskView) : [];
   const ledgers: Record<string, ProjectLedgerState> = {};
   if (input.ledgers) {
     for (const [id, state] of input.ledgers) ledgers[id] = state;
+  }
+  const personas: Record<string, PersonaView> = {};
+  for (const [family, p] of fleet.personas) {
+    if (!p.imageId) continue;
+    const url = personaImageUrl(family, p.imageId);
+    if (!url) continue;
+    personas[family] = {
+      family,
+      imageId: p.imageId,
+      url,
+      ...(p.size > 0n ? { size: Number(p.size) } : {}),
+      ...(ms(p.updatedAtMs) ? { updatedAt: ms(p.updatedAtMs) } : {}),
+    };
   }
   const fkPersona = fleet.personas.get(FIRE_KEEPER_FAMILY);
   const fireKeeperAvatar: FireKeeperAvatarView | undefined = fkPersona?.imageId
@@ -1228,6 +1259,7 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
     },
     now: input.now,
     ...(fireKeeperAvatar ? { fireKeeperAvatar } : {}),
+    ...(Object.keys(personas).length > 0 ? { personas } : {}),
     machines,
     envs,
     projects,

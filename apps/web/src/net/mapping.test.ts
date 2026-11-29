@@ -802,4 +802,108 @@ describe("L3 ledger, project, task and Fire Keeper mapping", () => {
     });
     expect(snap2.fireKeeperAvatar).toBeUndefined();
   });
+
+  it("maps SessionSummary.repoAvatar onto sessions and projects (newest updatedAt wins) and all model personas", () => {
+    const oldBlob = "11111111111111111111111111111111";
+    const newBlob = "22222222222222222222222222222222";
+    const p1 = create(ProjectSchema, { id: "proj-1", name: "acme-api" });
+    const p2 = create(ProjectSchema, { id: "proj-2", name: "web-shop" });
+    const older = summary("claude:old", {
+      projectId: "proj-1",
+      workspaceName: "acme-api",
+      repoAvatar: oldBlob,
+      updatedAtMs: 1_000n,
+    });
+    const newer = summary("claude:new", {
+      projectId: "proj-1",
+      workspaceName: "acme-api",
+      repoAvatar: newBlob,
+      updatedAtMs: 5_000n,
+    });
+    const bad = summary("claude:bad", {
+      projectId: "proj-2",
+      workspaceName: "web-shop",
+      repoAvatar: "../escape",
+      updatedAtMs: 9_000n,
+    });
+    let fleet = applyFleet(
+      EMPTY_FLEET,
+      create(FleetUpdateSchema, {
+        full: true,
+        rev: 1n,
+        projects: [p1, p2],
+        sessions: [older, newer, bad],
+        personas: [
+          create(PersonaSchema, { family: "claude", imageId: "c111", mime: "image/png", size: 1024n, updatedAtMs: 1_000n }),
+          create(PersonaSchema, { family: "gpt", imageId: "g222", mime: "image/webp", size: 2048n, updatedAtMs: 2_000n }),
+          create(PersonaSchema, { family: "other", imageId: "o333", mime: "image/jpeg", size: 512n, updatedAtMs: 3_000n }),
+          create(PersonaSchema, { family: "INVALID FAMILY", imageId: "x999" }),
+        ],
+      }),
+    );
+
+    // Ledger mode: canonical projects pick newest valid repoAvatar by projectId.
+    const ledgerSnap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 10_000,
+      caps: { ledger: true },
+    });
+    expect(ledgerSnap.sessions.find((s) => s.id === "m1/native/claude:old")?.repoAvatar).toBe(
+      `/v1/blobs/${oldBlob}?session=m1%2Fnative%2Fclaude%3Aold`,
+    );
+    expect(ledgerSnap.sessions.find((s) => s.id === "m1/native/claude:bad")?.repoAvatar).toBeUndefined();
+    expect(ledgerSnap.projects.find((p) => p.id === "proj-1")?.repoAvatar).toBe(
+      `/v1/blobs/${newBlob}?session=m1%2Fnative%2Fclaude%3Anew`,
+    );
+    expect(ledgerSnap.projects.find((p) => p.id === "proj-2")?.repoAvatar).toBeUndefined();
+
+    // Legacy mode (no ledger cap) also derives project repoAvatar from newest session.
+    const legacySnap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 10_000,
+      caps: { ledger: false },
+    });
+    expect(legacySnap.projects.find((p) => p.name === "acme-api")?.repoAvatar).toBe(
+      `/v1/blobs/${newBlob}?session=m1%2Fnative%2Fclaude%3Anew`,
+    );
+    expect(legacySnap.projects.find((p) => p.name === "web-shop")?.repoAvatar).toBeUndefined();
+
+    // All valid persona families map to HubSnapshot.personas; invalid keys are ignored.
+    expect(ledgerSnap.personas).toEqual({
+      claude: { family: "claude", imageId: "c111", url: "/v1/personas/claude?v=c111", size: 1024, updatedAt: 1_000 },
+      gpt: { family: "gpt", imageId: "g222", url: "/v1/personas/gpt?v=g222", size: 2048, updatedAt: 2_000 },
+      other: { family: "other", imageId: "o333", url: "/v1/personas/other?v=o333", size: 512, updatedAt: 3_000 },
+    });
+
+    // Tombstone delete removes only the deleted family.
+    fleet = applyFleet(
+      fleet,
+      create(FleetUpdateSchema, {
+        rev: 2n,
+        deleted: [create(DeletedSchema, { kind: "persona", key: "claude" })],
+      }),
+    );
+    const afterDelete = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 11_000,
+      caps: { ledger: true },
+    });
+    expect(afterDelete.personas?.claude).toBeUndefined();
+    expect(afterDelete.personas?.gpt?.url).toBe("/v1/personas/gpt?v=g222");
+  });
 });

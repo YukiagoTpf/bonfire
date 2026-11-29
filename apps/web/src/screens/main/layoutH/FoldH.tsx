@@ -270,7 +270,7 @@ function FoldTree({
                     projectSelected ? "bg-selected text-text" : "text-secondary hover:bg-hover hover:text-text",
                   )}
                 >
-                  <ProjectAvatar project={b.project} size="xs" />
+                  <ProjectAvatar project={b.project} projectId={b.projectId} size="xs" />
                   <span className="min-w-0 flex-1 truncate font-medium">{b.project}</span>
                   <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                 </button>

@@ -1,5 +1,6 @@
 import { createContext, use, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { isModelPersonaFamily, pickProjectRepoAvatar } from "./personas";
 import type { Transport } from "./transport";
 import type { FireKeeperAvatarView, HubSnapshot } from "./types";
 import { preferMachine, useLocalMachine } from "./localMachine";
@@ -7,6 +8,20 @@ import { preferMachine, useLocalMachine } from "./localMachine";
 const TransportContext = createContext<Transport | null>(null);
 const NOOP_SUBSCRIBE = () => () => undefined;
 const NO_AVATAR = () => undefined;
+
+function findProjectRepoAvatar(snap: HubSnapshot, project: string, projectId?: string): string | undefined {
+  if (projectId) {
+    const byId = snap.projects.find((p) => p.id === projectId);
+    if (byId) {
+      if (byId.repoAvatar) return byId.repoAvatar;
+      return pickProjectRepoAvatar(snap.sessions.filter((s) => s.projectId === projectId));
+    }
+  }
+  if (!project) return undefined;
+  const byName = snap.projects.find((p) => p.id === project || p.name === project);
+  if (byName?.repoAvatar) return byName.repoAvatar;
+  return pickProjectRepoAvatar(snap.sessions.filter((s) => (projectId ? s.projectId === projectId : s.project === project)));
+}
 
 export function TransportProvider({ transport, children }: { transport: Transport; children: ReactNode }) {
   return <TransportContext value={transport}>{children}</TransportContext>;
@@ -37,6 +52,27 @@ export function useFireKeeperAvatar(): FireKeeperAvatarView | undefined {
     transport ? (listener) => transport.subscribe(listener) : NOOP_SUBSCRIBE,
     transport ? () => transport.getSnapshot().fireKeeperAvatar : NO_AVATAR,
     transport ? () => transport.getSnapshot().fireKeeperAvatar : NO_AVATAR,
+  );
+}
+
+/** Synced persona image URL for a model family; undefined outside TransportProvider or for `fire_keeper`. */
+export function usePersonaUrl(family: string | undefined): string | undefined {
+  const transport = use(TransportContext);
+  const validFamily = family && isModelPersonaFamily(family) ? family : undefined;
+  return useSyncExternalStore(
+    transport && validFamily ? (listener) => transport.subscribe(listener) : NOOP_SUBSCRIBE,
+    transport && validFamily ? () => transport.getSnapshot().personas?.[validFamily]?.url : NO_AVATAR,
+    transport && validFamily ? () => transport.getSnapshot().personas?.[validFamily]?.url : NO_AVATAR,
+  );
+}
+
+/** Synced repo avatar URL for a project when inside a TransportProvider; undefined in standalone showcases. */
+export function useProjectRepoAvatar(project: string, projectId?: string): string | undefined {
+  const transport = use(TransportContext);
+  return useSyncExternalStore(
+    transport ? (listener) => transport.subscribe(listener) : NOOP_SUBSCRIBE,
+    transport ? () => findProjectRepoAvatar(transport.getSnapshot(), project, projectId) : NO_AVATAR,
+    transport ? () => findProjectRepoAvatar(transport.getSnapshot(), project, projectId) : NO_AVATAR,
   );
 }
 

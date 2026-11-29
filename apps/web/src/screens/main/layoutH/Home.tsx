@@ -150,6 +150,7 @@ export function PhoneHome({
                 <section aria-label={`${group.project} 的 Leader`} className="flex flex-col gap-2">
                   <ProjectHeading
                     project={group.project}
+                    projectId={group.projectId}
                     trailing={index === 0 ? "在跑的 Leader" : undefined}
                     onOpen={onOpenProject ? () => onOpenProject(group.projectId) : undefined}
                   />
@@ -189,11 +190,11 @@ export function PhoneHome({
  * A project's group title on the home: clickable with 「›」 to open the project page
  * (docs/layout.md §12.7), keeping small secondary styling (7.3).
  */
-function ProjectHeading({ project, trailing, onOpen }: { project: string; trailing?: string; onOpen?: () => void }) {
+function ProjectHeading({ project, projectId, trailing, onOpen }: { project: string; projectId?: string; trailing?: string; onOpen?: () => void }) {
   if (!onOpen) {
     return (
       <div className="flex min-h-8 items-center gap-2 px-1 pt-3">
-        <ProjectAvatar project={project} size="xs" />
+        <ProjectAvatar project={project} projectId={projectId} size="xs" />
         <h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-xs text-secondary outline-none">
           {project}
         </h2>
@@ -209,7 +210,7 @@ function ProjectHeading({ project, trailing, onOpen }: { project: string; traili
         aria-label={`打开项目 ${project}`}
         className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1 text-left text-xs text-secondary transition-colors duration-fast outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
       >
-        <ProjectAvatar project={project} size="xs" />
+        <ProjectAvatar project={project} projectId={projectId} size="xs" />
         <span className="min-w-0 flex-1 truncate">{project}</span>
         {trailing ? <span className="shrink-0 text-xs text-secondary">{trailing}</span> : null}
         <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />

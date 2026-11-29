@@ -82,7 +82,7 @@ function MachinePage({
                 {projectsHere.map((p) => (
                   <li key={p.id}>
                     <ListRow
-                      avatar={<ProjectAvatar project={p.name} size="sm" />}
+                      avatar={<ProjectAvatar project={p.name} projectId={p.id} repoAvatar={p.repoAvatar} size="sm" />}
                       title={p.name}
                       subtitle={p.locations.find((l) => l.machineName === name)?.dir}
                       chevron

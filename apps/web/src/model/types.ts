@@ -102,6 +102,8 @@ export interface SessionView {
   projectId?: string;
   /** Repository identity reported by daemon (proto SessionSummary.repo_key). */
   repoKey?: string;
+  /** Safe `/v1/blobs/{id}?session=...` URL for the session's repo avatar (proto SessionSummary.repo_avatar). */
+  repoAvatar?: string;
   machine: string;
   /** Latest handoffs from a Fire Keeper session (proto SessionSummary.handoffs). */
   handoffs?: HandoffView[];
@@ -390,6 +392,8 @@ export interface ProjectView {
   machines: string[];
   /** Distinct directories across locations (derived from locations). */
   dirs: string[];
+  /** Most recently updated session's repo avatar URL (`/v1/blobs/{id}?session=...`), if any. */
+  repoAvatar?: string;
   createdAt: number;
   pinned?: boolean;
   rev: number;
@@ -606,6 +610,16 @@ export interface FireKeeperAvatarView {
   updatedAt?: number;
 }
 
+/** Synced persona image for a model family or `fire_keeper` (docs/protocol.md §5.3). */
+export interface PersonaView {
+  family: string;
+  imageId: string;
+  /** Same-origin `/v1/personas/{family}?v=<imageId>` or a `data:` URL in fixtures. */
+  url: string;
+  size?: number;
+  updatedAt?: number;
+}
+
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
   hub: {
@@ -618,6 +632,8 @@ export interface HubSnapshot {
   now: number;
   /** Custom Fire Keeper avatar when set on the hub; omitted when using the default app icon. */
   fireKeeperAvatar?: FireKeeperAvatarView;
+  /** All synced persona images on the hub, keyed by family (`claude`, `gpt`, ..., `fire_keeper`). */
+  personas?: Record<string, PersonaView>;
   machines: MachineView[];
   envs: EnvView[];
   projects: ProjectView[];

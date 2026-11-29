@@ -115,6 +115,8 @@ final class HubLink {
     @ObservationIgnored private var drops: [Bonfire_V1_LinkDrop] = []
 
     static let protocolVersion: UInt32 = 1
+    /// Capabilities advertised in `ClientHello` (docs/protocol.md §3.6, §5.9, §11.7, §11.13).
+    static let clientCapabilities: [String] = ["terminal", "hub_update", "ledger", "plugins", "spaces"]
     static let callTimeout: Duration = .seconds(40)
     private static let backoffMin = 1.0
     private static let backoffMax = 30.0
@@ -424,7 +426,8 @@ final class HubLink {
                         // hub_update: a newer firelink comes as an event (docs/protocol.md §3.6).
                         // ledger: canonical projects, tasks, ledger and Fire Keeper (docs/protocol.md §5.9).
                         // plugins: owner-only machine plugin management (docs/protocol.md §11.13).
-                        $0.capabilities = ["terminal", "hub_update", "ledger", "plugins"]
+                        // spaces: LinkedSpace waiting counts and CONNECT relay discovery (docs/protocol.md §11.7).
+                        $0.capabilities = Self.clientCapabilities
                         $0.drops = told
                     }
                 })

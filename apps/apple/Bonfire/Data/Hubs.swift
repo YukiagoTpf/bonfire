@@ -350,9 +350,23 @@ final class Hubs {
             h.debugOffline = entry.offline
             h.heardAt = entry.heardAt
             h.fleetLoaded = true
+            let hubId = h.id
+            h.link.relayProvider = { [weak self] in self?.relayRoute(for: hubId) }
             hubs.append(h)
         }
         reconcileActiveSpace()
+    }
+
+    /// Finds an online relaying hub (another paired space, never `targetHubId` itself)
+    /// whose fleet lists `targetHubId` with `relay == true` (docs/protocol.md §11.7).
+    func relayRoute(for targetHubId: String) -> RelayRoute? {
+        let candidates = hubs.map { h in
+            (hubId: h.id, hubName: h.name, url: h.account.url,
+             deviceId: h.account.deviceId, token: h.account.token, pin: h.account.pin,
+             online: h.demo ? !h.debugOffline : h.status.isOnline,
+             linkedSpaces: h.fleet.linkedSpaces)
+        }
+        return SpaceRules.relayRoute(for: targetHubId, candidates: candidates)
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -511,13 +525,7 @@ final class Hubs {
             }
         })
         link.relayProvider = { [weak self] in
-            guard let self else { return nil }
-            let candidates = self.hubs.map { h in
-                (hubId: h.id, hubName: h.name, url: h.account.url,
-                 deviceId: h.account.deviceId, token: h.account.token, pin: h.account.pin,
-                 online: h.status.isOnline, linkedSpaces: h.fleet.linkedSpaces)
-            }
-            return SpaceRules.relayRoute(for: a.hubId, candidates: candidates)
+            self?.relayRoute(for: a.hubId)
         }
         link.onRejected = { [weak self] code in
             // Revoked on the hub: the credentials are useless now.

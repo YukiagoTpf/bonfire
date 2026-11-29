@@ -101,19 +101,42 @@ struct SpaceStore {
     }
 }
 
-/// Another space advertised by the personal hub over a relay link (docs/spaces.md §2.2).
-/// TODO(spaces-s1): populate `Fleet.linkedSpaces` from S1's `FleetUpdate.linked_spaces` once `wt/spaces-s1` lands.
+/// Another space advertised by a personal hub over a relay link (docs/protocol.md §11.7, docs/spaces.md §2.2).
 struct LinkedSpace: Equatable, Hashable {
     let hubId: String
     var name: String = ""
     /// Whether the advertising hub accepts HTTPS `CONNECT` relay to this space.
     var relay: Bool = false
-    /// Optional explicit relay host/URL; when nil, falls back to the advertising hub's own URL.
-    var relayURL: String? = nil
     /// Number of pending items waiting for the user on that space (content-free).
     var waitingCount: Int = 0
     /// Whether the advertising hub's link to that space is currently reachable.
     var reachable: Bool = true
+
+    init(hubId: String, name: String = "", relay: Bool = false, waitingCount: Int = 0, reachable: Bool = true) {
+        self.hubId = hubId
+        self.name = name
+        self.relay = relay
+        self.waitingCount = waitingCount
+        self.reachable = reachable
+    }
+
+    init(_ pb: Bonfire_V1_LinkedSpace) {
+        self.hubId = pb.hubID
+        self.name = pb.name
+        self.relay = pb.relay
+        self.waitingCount = Int(pb.waiting)
+        self.reachable = pb.reachable
+    }
+
+    var proto: Bonfire_V1_LinkedSpace {
+        .with {
+            $0.hubID = hubId
+            $0.name = name
+            $0.waiting = UInt32(max(0, waitingCount))
+            $0.reachable = reachable
+            $0.relay = relay
+        }
+    }
 }
 
 /// How the active connection to a space is carried (docs/spaces.md §2.3, §3.2).
@@ -238,22 +261,24 @@ enum SpaceRules {
         return unreachableBanner(hubId: hub.id, hubName: hub.name, isUnreachable: unreachable, heardAt: hub.heardAt)
     }
 
-    /// Finds an online relaying hub (typically the personal hub) that advertises `targetHubId` with `relay == true`.
-    /// Transport to the proxy is strictly TLS (never plaintext HTTP/WS).
+    /// Finds an online relaying hub (another paired space, never `targetHubId` itself)
+    /// that advertises `targetHubId` with `relay == true`. Prefers a reachable link when
+    /// multiple hubs relay the same space. Transport to the proxy is strictly TLS
+    /// (never plaintext HTTP/WS), using the relaying hub's own stored address.
     static func relayRoute(
         for targetHubId: String,
         candidates: [(hubId: String, hubName: String, url: String, deviceId: String, token: String, pin: String?, online: Bool, linkedSpaces: [String: LinkedSpace])]
     ) -> RelayRoute? {
+        var fallback: RelayRoute?
         for c in candidates where c.hubId != targetHubId && c.online {
-            guard let linked = c.linkedSpaces[targetHubId], linked.relay, linked.reachable else { continue }
-            let raw = (linked.relayURL?.isEmpty == false ? linked.relayURL! : c.url)
-            guard let comps = URLComponents(string: raw), let host = comps.host, !host.isEmpty else { continue }
+            guard let linked = c.linkedSpaces[targetHubId], linked.relay else { continue }
+            guard let comps = URLComponents(string: c.url), let host = comps.host, !host.isEmpty else { continue }
             let scheme = (comps.scheme ?? "https").lowercased()
             guard scheme == "https" || scheme == "wss" else { continue }
             let port = comps.port ?? 443
             guard (1...Int(UInt16.max)).contains(port) else { continue }
             let pin = (c.pin?.isEmpty == false) ? c.pin : nil
-            return RelayRoute(
+            let route = RelayRoute(
                 viaHubId: c.hubId,
                 viaHubName: c.hubName,
                 proxyHost: host,
@@ -263,8 +288,10 @@ enum SpaceRules {
                 proxyToken: c.token,
                 targetSpaceId: targetHubId
             )
+            if linked.reachable { return route }
+            if fallback == nil { fallback = route }
         }
-        return nil
+        return fallback
     }
 
     /// Filters projects, sessions, and machines strictly within one space.

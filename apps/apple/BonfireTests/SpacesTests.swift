@@ -381,4 +381,151 @@ struct SpacesTests {
         #expect(mixed.pluginHub() == nil)
         #expect(mixed.pluginHub(for: "company") == nil)
     }
+
+    // MARK: - S2b: LinkedSpace proto decode, relayProvider selection, and space_waiting push
+
+    @Test func fleetDecodesLinkedSpacesSnapshotAndDrivesRedDot() {
+        #expect(HubLink.clientCapabilities.contains("spaces"))
+
+        let full = Bonfire_V1_FleetUpdate.with {
+            $0.rev = 10
+            $0.full = true
+            $0.spaces = [
+                .with { $0.hubID = "company"; $0.name = "公司"; $0.waiting = 2; $0.reachable = true; $0.relay = true },
+                .with { $0.hubID = "lab"; $0.name = "实验室"; $0.waiting = 0; $0.reachable = true; $0.relay = true },
+            ]
+        }
+        let f1 = Fleet().applying(full)
+        #expect(f1.linkedSpaces.count == 2)
+        #expect(f1.linkedSpaces["company"]?.waitingCount == 2)
+        #expect(f1.linkedSpaces["company"]?.relay == true)
+        #expect(f1.linkedSpaces["company"]?.reachable == true)
+        #expect(f1.linkedSpaces["lab"]?.waitingCount == 0)
+
+        // Incremental update without spaces leaves linkedSpaces untouched.
+        let noSpaces = Bonfire_V1_FleetUpdate.with { $0.rev = 11; $0.full = false }
+        let f2 = f1.applying(noSpaces)
+        #expect(f2.linkedSpaces == f1.linkedSpaces)
+
+        // Incremental update with non-empty spaces replaces the entire linkedSpaces snapshot.
+        let replaced = Bonfire_V1_FleetUpdate.with {
+            $0.rev = 12
+            $0.full = false
+            $0.spaces = [
+                .with { $0.hubID = "company"; $0.name = "公司"; $0.waiting = 0; $0.reachable = true; $0.relay = true },
+            ]
+        }
+        let f3 = f2.applying(replaced)
+        #expect(f3.linkedSpaces.count == 1)
+        #expect(f3.linkedSpaces["lab"] == nil)
+        #expect(f3.linkedSpaces["company"]?.waitingCount == 0)
+
+        // Cache round-trip preserves linkedSpaces.
+        let roundTrip = Fleet().applying(f1.toUpdate())
+        #expect(roundTrip.linkedSpaces == f1.linkedSpaces)
+
+        // Disconnected space gets its red dot from the personal hub's decoded LinkedSpace.
+        let personalAcc = makeAccount(id: "personal", name: "个人")
+        let companyAcc = makeAccount(id: "company", name: "公司")
+        let hubs = Hubs(testHubs: [
+            (personalAcc, f1, true, false, nil),
+            (companyAcc, Fleet(), true, true, nil),
+        ], defaults: makeDefaults())
+        let companyHub = hubs.hub("company")!
+        #expect(SpaceRules.hasWaiting(hub: companyHub, hubs: hubs) == true)
+
+        let hubsAfter = Hubs(testHubs: [
+            (personalAcc, f3, true, false, nil),
+            (companyAcc, Fleet(), true, true, nil),
+        ], defaults: makeDefaults())
+        #expect(SpaceRules.hasWaiting(hub: hubsAfter.hub("company")!, hubs: hubsAfter) == false)
+    }
+
+    @Test func relayProviderSelectsOnlyListingOnlineOtherHub() {
+        let pin = "sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+        let personalAcc = HubAccount(
+            url: "https://personal.example.com:8443", hubId: "personal", hubName: "个人",
+            deviceId: "dev-personal", role: "owner", token: "tok-personal", pin: pin
+        )
+        let companyAcc = makeAccount(id: "company", name: "公司", url: "https://work.example.com:8443", token: "tok-company")
+        let noRelayAcc = makeAccount(id: "norelay", name: "直连空间", url: "https://direct.example.com:8443")
+        let unlistedAcc = makeAccount(id: "unlisted", name: "未配置空间", url: "https://other.example.com:8443")
+
+        var personalFleet = Fleet()
+        personalFleet.linkedSpaces = [
+            "company": LinkedSpace(hubId: "company", name: "公司", relay: true, waitingCount: 0, reachable: true),
+            "norelay": LinkedSpace(hubId: "norelay", name: "直连空间", relay: false, waitingCount: 0, reachable: true),
+            // Self-listing must never cause a hub to relay through itself.
+            "personal": LinkedSpace(hubId: "personal", name: "个人", relay: true, waitingCount: 0, reachable: true),
+        ]
+        var unlistedFleet = Fleet()
+        unlistedFleet.linkedSpaces = [
+            "unlisted": LinkedSpace(hubId: "unlisted", name: "未配置空间", relay: true, waitingCount: 0, reachable: true),
+        ]
+
+        let hubs = Hubs(testHubs: [
+            (personalAcc, personalFleet, true, false, nil),
+            (companyAcc, Fleet(), true, true, nil),
+            (noRelayAcc, Fleet(), true, true, nil),
+            (unlistedAcc, unlistedFleet, true, false, nil),
+        ], defaults: makeDefaults())
+
+        let companyRoute = hubs.hub("company")!.link.relayProvider?()
+        #expect(companyRoute != nil)
+        #expect(companyRoute?.viaHubId == "personal")
+        #expect(companyRoute?.proxyHost == "personal.example.com")
+        #expect(companyRoute?.proxyPort == 8443)
+        #expect(companyRoute?.proxyDeviceId == "dev-personal")
+        #expect(companyRoute?.proxyToken == "tok-personal")
+        #expect(companyRoute?.proxyPin == pin)
+        #expect(companyRoute?.targetSpaceId == "company")
+
+        // Hub listed with relay=false is not relayed.
+        #expect(hubs.hub("norelay")!.link.relayProvider?() == nil)
+        // Hub never relays through itself, even if its fleet lists its own id.
+        #expect(hubs.hub("personal")!.link.relayProvider?() == nil)
+        #expect(hubs.hub("unlisted")!.link.relayProvider?() == nil)
+
+        // When the relaying personal hub goes offline, no relay route is offered.
+        hubs.hub("personal")!.debugOffline = true
+        #expect(hubs.hub("company")!.link.relayProvider?() == nil)
+    }
+
+    @Test func spaceWaitingNotificationDressesTitleOnlyAndRoutesLink() {
+        let data: [String: String] = [
+            "v": "1",
+            "kind": "space_waiting",
+            "hub": "company",
+            "hub_name": "公司",
+            "title": "公司",
+            "text": "有 2 件事要你回答",
+            "waiting": "2",
+            "link": "bonfire://space/company",
+        ]
+        let content = UNMutableNotificationContent()
+        content.title = "公司"
+        content.subtitle = "不应出现的副标题"
+        content.body = "有 2 件事要你回答"
+        PushContent.dress(content, data)
+        #expect(content.title == "公司")
+        #expect(content.subtitle.isEmpty)
+        #expect(content.body == "有 2 件事要你回答")
+        #expect(PushContent.cardCategory(data) == nil)
+        #expect(PushContent.options(data).isEmpty)
+
+        let url = PushContent.routeURL(data)
+        #expect(url?.absoluteString == "bonfire://space/company")
+        let inbox = Inbox()
+        #expect(inbox.take(url!))
+        #expect(inbox.spaceSwitch == "company")
+
+        // Also routes when only `link` is provided (without `hub`/`hub_id`), and rejects non-space links.
+        let linkOnly: [String: String] = [
+            "kind": "space_waiting",
+            "link": "bonfire://space/company",
+        ]
+        let linkURL = PushContent.routeURL(linkOnly)
+        #expect(linkURL?.absoluteString == "bonfire://space/company")
+        #expect(PushContent.routeURL(["kind": "space_waiting", "link": "https://evil.example.com/x"]) == nil)
+    }
 }

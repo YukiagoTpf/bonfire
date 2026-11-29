@@ -13,9 +13,10 @@ import (
 // LocalServer answers `bonfire hook` and other local commands on the
 // daemon socket (docs/protocol.md §12): one JSON line in, one JSON line out.
 type LocalServer struct {
-	ix  *Interactions
-	log *slog.Logger
-	ln  net.Listener
+	ix     *Interactions
+	log    *slog.Logger
+	ln     net.Listener
+	status func() LocalStatus
 	// `bonfire warp`; nil answers nothing.
 	warp func(ctx context.Context, target string) WarpResponse
 	// `bonfire team`; nil answers nothing.
@@ -77,6 +78,14 @@ func (s *LocalServer) handle(ctx context.Context, c net.Conn) {
 	var req HookRequest
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeJSON(c, HookResponse{})
+		return
+	}
+	if req.Kind == "status" {
+		var status LocalStatus
+		if s.status != nil {
+			status = s.status()
+		}
+		writeJSON(c, status)
 		return
 	}
 	if req.Kind == "update" {

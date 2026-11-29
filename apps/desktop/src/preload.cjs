@@ -17,5 +17,6 @@ contextBridge.exposeInMainWorld('bonfireDesktop', {
   send: (id, data) => ipcRenderer.send('desktop:send', id, data),
   disconnect: (id) => ipcRenderer.send('desktop:disconnect', id),
   onWire: (listener) => listen('desktop:wire', listener),
-  connection: (connected, count) => ipcRenderer.send('desktop:connection', connected, count),
+  connection: (connected, count, working, waiting) => ipcRenderer.send('desktop:connection', connected, count, working, waiting),
+  localAction: (action) => ipcRenderer.invoke('desktop:local-action', action),
 });

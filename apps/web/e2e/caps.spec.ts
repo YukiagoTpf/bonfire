@@ -40,8 +40,7 @@ test("an agent that steers: the pill, and a queued message can be sent now or wi
 test("permission modes travel as ids and read as the agent's names", async ({ page }) => {
   await page.goto("/dev/frame/session/claude?theme=light");
   await page.getByRole("button", { name: "换权限模式，现在是 default" }).click();
-  const names = await page.getByRole("menuitemradio").allInnerTexts();
-  expect(names.map((n) => n.trim())).toEqual(["default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"]);
+  await expect(page.getByRole("menuitemradio")).toHaveText(["default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"]);
 });
 
 test("model menu loads models on demand and shows retryable error on failure", async ({ page }) => {

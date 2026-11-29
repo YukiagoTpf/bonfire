@@ -28,6 +28,12 @@ const (
 )
 
 func installCmd(args []string) error {
+	if len(args) == 1 && args[0] == "--fresh" {
+		return installFreshDaemon()
+	}
+	if len(args) != 0 {
+		return errors.New("usage: bonfire install [--fresh]")
+	}
 	home, err := daemon.Home()
 	if err != nil {
 		return err

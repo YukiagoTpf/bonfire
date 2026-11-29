@@ -8,17 +8,20 @@ import { WorkspaceVisible } from "@/ui/paneVisible";
 import "@/styles/index.css";
 
 import type { DesktopState, PairInput } from "./bridge";
+import LocalPanel from "./LocalPanel";
 import { parseInvite, readInvite } from "./pairing";
 import "./desktop.css";
 
 const ConnectedSpace = lazy(() => import("./ConnectedSpace"));
 const bridge = window.bonfireDesktop;
-const emptyState: DesktopState = { active: null, current: null, spaces: [], focused: false };
+const emptyState: DesktopState = { active: null, current: null, spaces: [], focused: false, homeHub: null,
+  local: { state: "unknown", installed: false, running: false, ipcReachable: false, busy: false, action: null } };
 
 function Desktop() {
   const [state, setState] = useState<DesktopState>(emptyState);
   const [loaded, setLoaded] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -33,6 +36,9 @@ function Desktop() {
   }, []);
 
   if (!loaded) return <main className="p-8 text-secondary">{error || "正在打开 Bonfire"}</main>;
+  const machineId = state.current?.id === state.homeHub ? state.local.machineId : undefined;
+  const otherHome = state.current?.id !== state.homeHub && state.spaces.some((space) => space.id === state.homeHub)
+    ? state.homeHub : null;
   return (
     <div data-desktop-shell="">
       <header data-desktop-toolbar="" className="border-b border-border bg-surface">
@@ -47,27 +53,30 @@ function Desktop() {
             }}
           >
             {!state.current && <option value="" disabled>选择 Firelink</option>}
-            {state.spaces.map((space) => <option key={space.id} value={space.id}>{space.label} · {space.origin.replace("https://", "")}</option>)}
+            {state.spaces.map((space) => <option key={space.id} value={space.id}>{space.label} · {space.origin.replace("https://", "")}{space.id === state.homeHub ? " · 本机" : ""}</option>)}
           </select>
         )}
         {state.current && <button type="button" className="rounded-md px-2 py-1 hover:bg-bg" onClick={() => setAdding((value) => !value)}>
           {adding ? "收起配对" : "添加 Firelink"}
         </button>}
+        <Button variant="ghost" size="sm" data-desktop-local-compact={state.current ? "" : undefined} onClick={() => setLocalOpen(true)}>本机</Button>
         {error && <span role="alert" className="text-danger">{error}</span>}
       </header>
       <div data-desktop-content="">
         {state.current && (
-          <WorkspaceVisible value={state.focused && !adding}>
+          <WorkspaceVisible value={state.focused && !adding && !localOpen}>
             <Suspense fallback={<div className="p-6 text-sm text-secondary">正在打开空间</div>}>
-              <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} />
+              <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
+                machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} />
             </Suspense>
           </WorkspaceVisible>
         )}
         {(adding || !state.current) && (
-          <div data-desktop-pair-area="" className="bg-bg">
+          <div data-desktop-pair-area="" className="bg-bg" inert={localOpen}>
             <PairForm onDone={() => setAdding(false)} />
           </div>
         )}
+        {!state.current && localOpen && <LocalPanel bridge={bridge} local={state.local} homeHub={otherHome} close={() => setLocalOpen(false)} />}
       </div>
     </div>
   );

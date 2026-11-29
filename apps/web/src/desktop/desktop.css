@@ -24,11 +24,20 @@
   min-height: 100%;
 }
 
-[data-desktop-pair-area] {
+[data-desktop-pair-area],
+[data-desktop-local-panel] {
   position: absolute;
   inset: 0;
   z-index: 70;
   overflow: auto;
+}
+
+[data-desktop-local-panel] {
+  z-index: 71;
+}
+
+[data-desktop-shell]:has([data-desktop-local-sidebar]) [data-desktop-local-compact] {
+  display: none;
 }
 
 [data-desktop-input] {

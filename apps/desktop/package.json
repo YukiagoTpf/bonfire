@@ -1,6 +1,6 @@
 {
   "name": "bonfire-desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bonfire desktop client",
   "author": "Bonfire",
   "private": true,
@@ -35,10 +35,14 @@
     "files": ["src/**", "package.json"],
     "extraResources": [{"from": "resources/ui", "to": "ui"}],
     "protocols": [{"name": "Bonfire", "schemes": ["bonfire"]}],
-    "mac": { "category": "public.app-category.developer-tools", "target": "zip", "notarize": false, "icon": "resources/ui/icon.png" },
+    "mac": {
+      "category": "public.app-category.developer-tools", "target": "zip", "notarize": false, "icon": "resources/ui/icon.png",
+      "extraResources": [{"from": "resources/daemon-mac", "to": "daemon"}]
+    },
     "win": {
       "target": "nsis", "executableName": "BonfireDesktop",
-      "signExecutable": false, "icon": "resources/ui/icon.png"
+      "signExecutable": false, "icon": "resources/ui/icon.png",
+      "extraResources": [{"from": "resources/daemon-win", "to": "daemon"}]
     },
     "nsis": {
       "oneClick": true,

@@ -428,7 +428,7 @@ private struct PermissionForm: View {
         // What cannot be undone is allowed once at most (ui-guidelines 6.4):
         // a session rule would let the next one through without a card.
         let grants = destructive ? [] : permissionGrants(p)
-        // 「允许」 is this once, when the agent offers it: one offering only
+        // 「允许这一次」 is this once, when the agent offers it: one offering only
         // wider grants gets those (the daemon refuses once there, protocol 7.2).
         let once = offersOnce(p, via: via)
         VStack(alignment: .leading, spacing: 6) {
@@ -449,14 +449,14 @@ private struct PermissionForm: View {
         if destructive {
             NoticeLine(kind: .warning, text: destructiveLine(p) + (once ? "。允许前会再问一次" : "。这里只能拒绝")).font(.footnote)
         }
-        OptionBox(options: (once ? [.init(label: "允许")] : []) + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
+        OptionBox(options: (once ? [.init(label: grantLabel(.once))] : []) + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
             let scope: Bonfire_V1_PermissionScope = once ? (i == 0 ? .once : grants[i - 1].scope) : grants[i].scope
             // Cannot be undone: not one tap; a yes first.
             if destructive { confirming = scope } else { submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } }) }
         }
         .confirmationDialog("允许这一步？", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible, presenting: confirming) { scope in
-            Button(scope == .once ? "允许这一次" : grantLabel(scope), role: .destructive) {
+            Button(grantLabel(scope), role: .destructive) {
                 submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } })
             }
             Button("取消", role: .cancel) {}

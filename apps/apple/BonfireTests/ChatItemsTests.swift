@@ -168,4 +168,10 @@ struct ChatItemsTests {
         #expect(!quickAnswers(ix).contains { $0.resolution.permission.allow })
         #expect(!isDestructive(.with { $0.toolName = "Bash"; $0.summary = "ls" }))
     }
+
+    @Test func permissionScopeButtonLabelsMatchUiGuidelines() {
+        #expect(grantLabel(.once) == "允许这一次")
+        #expect(grantLabel(.session) == "这个会话里都允许")
+        #expect(grantLabel(.always) == "以后都允许")
+    }
 }

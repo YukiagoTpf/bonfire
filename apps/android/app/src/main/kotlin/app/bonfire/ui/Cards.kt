@@ -161,7 +161,7 @@ data class PermissionChoice(
 )
 
 /**
- * The allow rows on the session page's permission card: 「允许」 (this once)
+ * The allow rows on the session page's permission card: 「允许这一次」 (this once)
  * only when offered, then the agent's wider grants with their notes. What
  * cannot be undone allows once at most (docs/ui-guidelines.md 6.4).
  */
@@ -171,7 +171,7 @@ fun permissionChoices(ix: Interaction): List<PermissionChoice> {
     val once = offersOnce(p, ix.via)
     val grants = if (destructive) emptyList() else permissionGrants(p)
     return buildList {
-        if (once) add(PermissionChoice("允许", "", PermissionScope.PERMISSION_SCOPE_ONCE))
+        if (once) add(PermissionChoice(grantLabel(PermissionScope.PERMISSION_SCOPE_ONCE), "", PermissionScope.PERMISSION_SCOPE_ONCE))
         for (g in grants) {
             add(
                 PermissionChoice(
@@ -202,8 +202,12 @@ fun destructiveConfirm(p: PermissionRequest): String =
 fun destructiveLine(p: PermissionRequest): String =
     p.destructive_reason.trim().let { if (it.isEmpty()) "这一步改不回来" else "这一步改不回来：$it" }
 
-/** A way to allow, in our words; its note says what it lets through. */
-fun grantLabel(scope: PermissionScope) = if (scope == PermissionScope.PERMISSION_SCOPE_ALWAYS) "总是允许" else "本会话都允许"
+/** A way to allow on the session card, in our words (docs/ui-guidelines.md 6.4); its note says what it lets through. */
+fun grantLabel(scope: PermissionScope) = when (scope) {
+    PermissionScope.PERMISSION_SCOPE_ONCE -> "允许这一次"
+    PermissionScope.PERMISSION_SCOPE_ALWAYS -> "以后都允许"
+    else -> "这个会话里都允许"
+}
 
 private const val RECOMMENDED = "(Recommended)"
 

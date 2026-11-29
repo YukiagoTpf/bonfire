@@ -185,8 +185,13 @@ export type InteractionView =
       scopes: PermissionScope[];
       /** What allowing beyond once lets through, in the agent's words. */
       alwaysNote?: string;
-      /** Cannot be undone (proto PermissionOption.destructive): never allowed for good. */
+      /**
+       * Cannot be undone (proto PermissionRequest.destructive, or any
+       * option's): never allowed for good, nor in one tap.
+       */
       destructive?: boolean;
+      /** Why, in a few words for the card (proto destructive_reason). */
+      destructiveReason?: string;
       /** The agent takes a reason with a denial (allow_reject_message). */
       rejectWithMessage?: boolean;
       state: "pending" | "allowed" | "denied";

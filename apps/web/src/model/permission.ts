@@ -42,3 +42,8 @@ export function scopesOffered(permission: Permission): ScopeChoice[] {
 export function allowNeedsConfirm(permission: Permission): boolean {
   return Boolean(permission.destructive);
 }
+
+/** What a destructive permission's card says, with the daemon's reason when it gives one. */
+export function destructiveLine(reason?: string): string {
+  return reason ? `这一步改不回来：${reason}` : "这一步改不回来";
+}

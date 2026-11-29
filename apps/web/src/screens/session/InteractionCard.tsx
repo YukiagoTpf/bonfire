@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { answerText, answerWords, answered, choicesOf, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
 import { useNames } from "@/model/names";
-import { allowNeedsConfirm, SCOPE_WORDS, scopesOffered } from "@/model/permission";
+import { allowNeedsConfirm, destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import { MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { Button } from "@/ui/Button";
@@ -132,6 +132,13 @@ function PermissionCard({
         <CodeBlock code={interaction.summary} lines={6} label={interaction.tool === "edit" ? "要改的文件" : "要运行的命令"} />
       </div>
       {interaction.reason ? <p className="mt-2 text-xs text-secondary">{interaction.reason}</p> : null}
+      {interaction.destructive ? (
+        <div className="mt-2">
+          <Notice tone="warning" live={false}>
+            {destructiveLine(interaction.destructiveReason)}
+          </Notice>
+        </div>
+      ) : null}
       {explaining ? (
         <div className="mt-3 flex flex-col gap-2">
           <LineInput
@@ -197,7 +204,7 @@ function PermissionCard({
         open={confirming}
         onOpenChange={setConfirming}
         title="允许这一步？"
-        description={`「${interaction.summary}」做了就改不回来。`}
+        description={`「${interaction.summary}」${interaction.destructiveReason ? `${interaction.destructiveReason}，` : ""}做了就改不回来。`}
         confirmLabel={SCOPE_WORDS[scope].allow}
         onConfirm={allow}
       />

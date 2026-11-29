@@ -263,6 +263,20 @@ describe("cards", () => {
     expect(interactionView(permission({ state: InteractionState.EXPIRED }))).toBeUndefined();
   });
 
+  it("a destructive permission, by the request's own flag or an option's", () => {
+    expect(interactionView(permission())).not.toHaveProperty("destructive");
+    const flagged = permission();
+    if (flagged.content.case === "permission") {
+      flagged.content.value.destructive = true;
+      flagged.content.value.destructiveReason = "会递归或强制删除文件";
+    }
+    expect(interactionView(flagged)).toMatchObject({ destructive: true, destructiveReason: "会递归或强制删除文件" });
+    const byOption = permission();
+    if (byOption.content.case === "permission") byOption.content.value.options[0]!.destructive = true;
+    expect(interactionView(byOption)).toMatchObject({ destructive: true });
+    expect(interactionView(byOption)).not.toHaveProperty("destructiveReason");
+  });
+
   it("shows a session's cards in its latest turn, and keeps them there", () => {
     const s = summary("claude:a");
     const t1 = turn({ turnId: "t1" });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { destructiveLine } from "@/model/permission";
 import { Button } from "@/ui/Button";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { CloseIcon } from "@/ui/icons";
@@ -58,7 +59,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
           <CodeBlock code={permission.summary} label={permission.tool === "edit" ? "要改的文件" : "要运行的命令"} lines={6} />
           {destructive ? (
             <Notice tone="warning" live={false}>
-              这一步改不回来，打开会话看清楚再定
+              {`${destructiveLine(permission.destructiveReason)}。打开会话看清楚再定`}
             </Notice>
           ) : null}
         </>

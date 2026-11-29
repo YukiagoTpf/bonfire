@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
 import type { SessionView as Session } from "@/model/types";
+import { destructiveLine } from "@/model/permission";
 import { failureText } from "@/model/transport";
 import { Button } from "@/ui/Button";
 import { CodeBlock } from "@/ui/CodeBlock";
@@ -74,7 +75,7 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
           <div key={item.key} className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
             <CodeBlock code={item.interaction.summary} label="要运行的命令" lines={4} />
             <Notice tone="warning" live={false}>
-              这一步改不回来，进去看清楚再定
+              {`${destructiveLine(item.interaction.destructiveReason)}。进去看清楚再定`}
             </Notice>
             <div>
               <Button size="sm" data-answer="" onClick={() => onOpenWorker(item.worker.id)}>

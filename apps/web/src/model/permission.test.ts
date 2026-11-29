@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allowNeedsConfirm, scopesOffered } from "./permission";
+import { allowNeedsConfirm, destructiveLine, scopesOffered } from "./permission";
 import type { InteractionView } from "./types";
 
 type Permission = Extract<InteractionView, { kind: "permission" }>;
@@ -30,5 +30,12 @@ describe("review fixes", () => {
   it("asks before allowing what cannot be undone", () => {
     expect(allowNeedsConfirm({ ...base, destructive: true })).toBe(true);
     expect(allowNeedsConfirm(base)).toBe(false);
+  });
+});
+
+describe("destructiveLine", () => {
+  it("says why when the daemon does", () => {
+    expect(destructiveLine("会递归或强制删除文件")).toBe("这一步改不回来：会递归或强制删除文件");
+    expect(destructiveLine()).toBe("这一步改不回来");
   });
 });

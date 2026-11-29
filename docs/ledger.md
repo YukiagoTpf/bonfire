@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | L1 | 协议和 hub：项目、任务、账本的对象、存储、请求；`bonfire project`、`bonfire task` 命令 | — |
 | L2 | daemon：报仓库身份、收主干提交、新会话带背景、Keeper 每轮读增量 | L1 |
-| L3 | 客户端：项目页（流水、沉淀、任务），用户审沉淀 | L1 |
+| L3 | 客户端：项目页（流水、沉淀、任务），用户审沉淀（界面设计见 `layout.md` 第 12.7 节） | L1 |
 | F1 | Fire Keeper 简化版：角色、会话怎么认、「交给项目」 | 和 L1 并行；转交写账本等 L1 |
 
 SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（不叫 super）。

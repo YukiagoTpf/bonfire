@@ -143,7 +143,7 @@ func (h *Hub) pushSpaceWaiting(spaceID, spaceName string, n uint32) {
 			"hub": spaceID, "hub_name": title,
 			"title": title, "text": spaceWaitingText(n),
 			"waiting": strconv.FormatUint(uint64(n), 10),
-			"link":    "bonfire://" + spaceID + "/",
+			"link":    "bonfire://space/" + spaceID,
 			"ts":      strconv.FormatInt(h.now().UnixMilli(), 10),
 		},
 		CollapseKey: "space:" + spaceID,

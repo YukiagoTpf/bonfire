@@ -1727,7 +1727,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 远端在数目变化时发（防抖约 500 ms），包括变成 0。个人 hub：
 
 - 放进 fleet：`LinkedSpace{hub_id, name, waiting, reachable, relay}`（能力 `spaces`）。`reachable` 是链路是否握着。
-- `waiting` 上升时给 **owner** 设备推一条不带内容的通知：`kind=space_waiting`，标题是空间名，正文「有 N 件事要你回答」，`collapse` 按空间（`space:<hub_id>`），深链 `bonfire://<hub_id>/`。遵守 `mute_needs_you` 和前台不推。limited 设备不发。
+- `waiting` 上升时给 **owner** 设备推一条不带内容的通知：`kind=space_waiting`，标题是空间名，正文「有 N 件事要你回答」，`collapse` 按空间（`space:<hub_id>`），深链 `bonfire://space/<hub_id>`（客户端先切到这个空间）。遵守 `mute_needs_you` 和前台不推。limited 设备不发。
 
 **LinkedSpace**（`FleetUpdate.spaces`，字段 11）：
 

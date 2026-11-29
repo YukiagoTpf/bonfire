@@ -7,8 +7,10 @@ import bonfire.v1.Attention
 import bonfire.v1.Board
 import bonfire.v1.BoardColumn
 import bonfire.v1.Env
+import bonfire.v1.FleetUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
+import bonfire.v1.LinkedSpace
 import bonfire.v1.Machine
 import bonfire.v1.PermissionRequest
 import bonfire.v1.SessionRef
@@ -42,11 +44,14 @@ class SpacesTest {
         envs: List<Env> = emptyList(),
         status: LinkStatus = LinkStatus.Online(Welcome(hub_name = name, capabilities = listOf(BRIEFS_CAP, TEAMS_CAP))),
         heardAt: Long = 10_000L,
+        url: String = "https://$id.example.com",
+        pin: String = "",
+        transport: SpaceTransport = SpaceTransport.Direct,
         machines: Map<String, Machine> = mapOf(
             "m1" to Machine(machine_id = "m1", name = "my-mac", online = true),
         ),
     ) = HubState(
-        account = HubAccount("https://$id.example.com", id, name, "d1", "owner", "tok"),
+        account = HubAccount(url, id, name, "d1", "owner", "tok", pin),
         status = status,
         fleet = Fleet(
             rev = 1,
@@ -56,6 +61,7 @@ class SpacesTest {
             interactions = interactions.associateBy { it.id },
         ),
         heardAt = heardAt,
+        transport = transport,
     )
 
     private fun session(
@@ -274,5 +280,131 @@ class SpacesTest {
             ),
         )
         assertEquals(NotificationRoute(hubId = "work", spaceOnly = true), spaceWaitingExtras)
+    }
+
+    @Test
+    fun linkedSpaceWaitingLightsRedDotAndDecodesIncrementalUpdates() {
+        val now = 20_000L
+        var personalFleet = Fleet().apply(
+            FleetUpdate(
+                rev = 2,
+                full = true,
+                spaces = listOf(
+                    LinkedSpace(hub_id = "work", name = "公司", waiting = 2, reachable = true, relay = true),
+                    LinkedSpace(hub_id = "lab", name = "实验室", waiting = 0, reachable = true, relay = true),
+                ),
+            ),
+        )
+        assertEquals(2, personalFleet.spaces["work"]?.waiting)
+        // Omitting `spaces` in an incremental update preserves the current copy.
+        personalFleet = personalFleet.apply(FleetUpdate(rev = 3))
+        assertEquals(2, personalFleet.spaces["work"]?.waiting)
+
+        val personal = fakeHub("personal", "个人").copy(fleet = personalFleet)
+        val workOffline = fakeHub(
+            "work",
+            "公司",
+            status = LinkStatus.Offline(since = now - 10_000L, reason = "io"),
+        )
+        val labOffline = fakeHub(
+            "lab",
+            "实验室",
+            status = LinkStatus.Offline(since = now - 10_000L, reason = "io"),
+        )
+
+        val items = Spaces.switcher(listOf(personal, workOffline, labOffline), activeHubId = "personal", now = now)
+        assertEquals(listOf("personal", "work", "lab"), items.map { it.hubId })
+        assertTrue(items[1].hasWaiting)
+        assertFalse(items[2].hasWaiting)
+
+        // When target comes online with its own clean fleet, live own fleet wins over stale LinkedSpace waiting.
+        val workCleanOnline = fakeHub("work", "公司", transport = SpaceTransport.Relay("personal", "个人"))
+        val onlineItems = Spaces.switcher(listOf(personal, workCleanOnline), activeHubId = "work", now = now)
+        assertEquals("经个人中转", onlineItems[1].relayDescription)
+        assertFalse(onlineItems[1].hasWaiting)
+
+        // When the relaying hub itself is offline, cached LinkedSpace does not raise a red dot.
+        val personalOffline = personal.copy(status = LinkStatus.Offline(since = now - 10_000L, reason = "io"))
+        val offlineItems = Spaces.switcher(listOf(personalOffline, workOffline), activeHubId = "personal", now = now)
+        assertFalse(offlineItems[1].hasWaiting)
+        assertNull(onlineItems[0].relayDescription)
+
+        // Non-empty `spaces` replaces the table; `full = true` with empty clears it.
+        val updated = personalFleet.apply(
+            FleetUpdate(rev = 4, spaces = listOf(LinkedSpace(hub_id = "work", name = "公司", waiting = 0, reachable = false, relay = false))),
+        )
+        assertEquals(listOf("work"), updated.spaces.keys.toList())
+        assertEquals(0, updated.spaces["work"]?.waiting)
+        assertTrue(updated.apply(FleetUpdate(rev = 5, full = true)).spaces.isEmpty())
+    }
+
+    @Test
+    fun relayRouteRequiresOnlineOtherHubListingTargetWithRelayTrue() {
+        fun withSpaces(h: HubState, vararg spaces: LinkedSpace) = h.copy(
+            fleet = h.fleet.apply(FleetUpdate(rev = 2, full = true, spaces = spaces.toList())),
+        )
+
+        val workSelf = withSpaces(
+            fakeHub("work", "公司"),
+            LinkedSpace(hub_id = "work", relay = true, reachable = true),
+        )
+        val offlineRelay = withSpaces(
+            fakeHub("offline", "离线", status = LinkStatus.Offline(since = 0L, reason = "io")),
+            LinkedSpace(hub_id = "work", relay = true, reachable = true),
+        )
+        val noRelayFlag = withSpaces(
+            fakeHub("norelay", "只推不转"),
+            LinkedSpace(hub_id = "work", relay = false, reachable = true, waiting = 1),
+        )
+        val missingTarget = withSpaces(
+            fakeHub("other", "别的"),
+            LinkedSpace(hub_id = "lab", relay = true, reachable = true),
+        )
+        val plaintextHttp = withSpaces(
+            fakeHub("plain", "明文", url = "http://plain.example.com:8080"),
+            LinkedSpace(hub_id = "work", relay = true, reachable = true),
+        )
+        val alreadyRelayed = withSpaces(
+            fakeHub("hop", "二跳", transport = SpaceTransport.Relay("personal", "个人")),
+            LinkedSpace(hub_id = "work", relay = true, reachable = true),
+        )
+
+        // Rejected: self, offline hub, relay=false, unlisted target, plaintext URL, already relayed.
+        assertNull(
+            Spaces.relayRoute(
+                "work",
+                listOf(workSelf, offlineRelay, noRelayFlag, missingTarget, plaintextHttp, alreadyRelayed),
+            ),
+        )
+
+        // Selects valid online hub listing target with relay=true and prefers reachable=true.
+        val unreachedRelay = withSpaces(
+            fakeHub("p1", "备选", url = "https://p1.example.com:8443", pin = "sha256:" + "ab".repeat(32)),
+            LinkedSpace(hub_id = "work", relay = true, reachable = false),
+        )
+        val reachedRelay = withSpaces(
+            fakeHub("personal", "个人", url = "https://personal.example.com:9443", pin = "sha256:" + "cd".repeat(32)),
+            LinkedSpace(hub_id = "work", relay = true, reachable = true),
+        )
+        val chosen = Spaces.relayRoute(
+            "work",
+            listOf(workSelf, offlineRelay, noRelayFlag, unreachedRelay, reachedRelay),
+        )
+        assertEquals(
+            RelayRoute(
+                viaHubId = "personal",
+                viaHubName = "个人",
+                proxyHost = "personal.example.com",
+                proxyPort = 9443,
+                proxyPin = "sha256:" + "cd".repeat(32),
+                proxyDeviceId = "d1",
+                proxyToken = "tok",
+            ),
+            chosen,
+        )
+
+        // Default TLS port 443 when omitted in proxy hub URL.
+        val defaultPort = Spaces.relayRoute("work", listOf(withSpaces(fakeHub("personal", "个人"), LinkedSpace(hub_id = "work", relay = true))))
+        assertEquals(443, defaultPort?.proxyPort)
     }
 }

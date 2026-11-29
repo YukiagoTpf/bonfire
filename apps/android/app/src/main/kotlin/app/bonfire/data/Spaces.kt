@@ -2,11 +2,39 @@ package app.bonfire.data
 
 import android.content.Context
 import app.bonfire.net.LinkStatus
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** How the active link reaches a space (docs/spaces.md §2.3, §3.2). */
+sealed interface SpaceTransport {
+    data object Direct : SpaceTransport
+
+    data class Relay(val viaHubId: String, val viaHubName: String) : SpaceTransport {
+        /** Accessibility label for the relay mark: 「经<P 名>中转」. */
+        val contentDescription: String
+            get() {
+                val clean = viaHubName.trim()
+                return if (clean.isEmpty()) "经中转连接" else "经${clean}中转"
+            }
+    }
+
+    val isRelayed: Boolean get() = this is Relay
+}
+
+/** Proxy connection details for reaching a space through an online relaying hub (docs/spaces.md §2.2–2.3). */
+data class RelayRoute(
+    val viaHubId: String,
+    val viaHubName: String,
+    val proxyHost: String,
+    val proxyPort: Int,
+    val proxyPin: String?,
+    val proxyDeviceId: String,
+    val proxyToken: String,
+)
 
 /**
  * Per-space isolation and switching (docs/spaces.md §5 S4): Android is
@@ -90,6 +118,7 @@ data class SwitcherSpace(
     val name: String,
     val active: Boolean,
     val hasWaiting: Boolean,
+    val relayDescription: String? = null,
 )
 
 /** Parsed destination from a notification tap or deep-link intent. */
@@ -133,20 +162,87 @@ object Spaces {
     }
 
     /**
+     * Whether [h] has waiting items for the switcher red dot:
+     * uses [h]'s own live fleet when online, else matches `hub_id` against
+     * `LinkedSpace` advertised by other online hubs (`docs/spaces.md`, S4/relay).
+     */
+    fun hasWaiting(h: HubState, allStates: List<HubState>, now: Long): Boolean {
+        if (h.status is LinkStatus.Online && h.fleet.rev > 0) {
+            return waitingCount(h, now) > 0
+        }
+        val targetId = h.account.hubId
+        return allStates.any { other ->
+            other.account.hubId != targetId &&
+                other.status is LinkStatus.Online &&
+                (other.fleet.spaces[targetId]?.waiting ?: 0) > 0
+        }
+    }
+
+    /**
+     * Finds a relay route for [targetHubId]: only an online other hub P whose
+     * own transport is direct and whose `fleet.spaces` lists [targetHubId] with
+     * `relay = true` over a TLS URL (`https://` / `wss://`). Prefers `reachable`.
+     */
+    fun relayRoute(targetHubId: String, candidates: List<HubState>): RelayRoute? {
+        if (targetHubId.isBlank()) return null
+        val ordered = candidates.sortedByDescending { it.fleet.spaces[targetHubId]?.reachable == true }
+        for (c in ordered) {
+            if (c.account.hubId == targetHubId) continue
+            if (c.status !is LinkStatus.Online) continue
+            if (c.transport.isRelayed) continue
+            val linked = c.fleet.spaces[targetHubId] ?: continue
+            if (!linked.relay) continue
+            if (c.account.deviceId.isBlank() || c.account.token.isBlank()) continue
+            val (host, port) = parseTlsHostPort(c.account.url) ?: continue
+            val pin = c.account.pin.trim().ifEmpty { null }
+            return RelayRoute(
+                viaHubId = c.account.hubId,
+                viaHubName = spaceName(c),
+                proxyHost = host,
+                proxyPort = port,
+                proxyPin = pin,
+                proxyDeviceId = c.account.deviceId,
+                proxyToken = c.account.token,
+            )
+        }
+        return null
+    }
+
+    private fun parseTlsHostPort(rawUrl: String): Pair<String, Int>? {
+        val trimmed = rawUrl.trim()
+        val normalized = if (trimmed.startsWith("wss://", ignoreCase = true)) {
+            "https://" + trimmed.substring(6)
+        } else {
+            trimmed
+        }
+        val url = normalized.toHttpUrlOrNull() ?: return null
+        if (!url.isHttps) return null
+        val host = url.host.trim().ifEmpty { return null }
+        val port = url.port
+        if (port !in 1..65535) return null
+        return host to port
+    }
+
+    /**
      * Chips for the top space switcher. Hidden (empty) when at most one hub is
-     * paired; only other spaces show a red dot when their own fleet has
-     * waiting items.
+     * paired; only other spaces show a red dot when they have waiting items.
      */
     fun switcher(states: List<HubState>, activeHubId: String?, now: Long): List<SwitcherSpace> {
         if (states.size <= 1) return emptyList()
         val resolved = resolveActiveHubId(activeHubId, states)
         return states.map { h ->
             val isActive = h.account.hubId == resolved
+            val relayDesc = if (h.status is LinkStatus.Online) {
+                (h.transport as? SpaceTransport.Relay)?.contentDescription
+            } else {
+                null
+            }
             SwitcherSpace(
                 hubId = h.account.hubId,
                 name = spaceName(h),
                 active = isActive,
-                hasWaiting = !isActive && waitingCount(h, now) > 0,
+                hasWaiting = !isActive && hasWaiting(h, states, now),
+                relayDescription = relayDesc,
             )
         }
     }

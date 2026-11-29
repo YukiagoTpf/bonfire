@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import app.bonfire.data.SpaceTransport
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.heightIn
@@ -506,7 +507,10 @@ enum class HubLight { CONNECTED, CONNECTING, AWAY, REJECTED }
  * of reach (with when the cache is from), turned away (docs/ui-polish.md §4, F16).
  */
 fun hubStatus(h: HubState, now: Long): Pair<HubLight, String> = when (h.status) {
-    is LinkStatus.Online -> HubLight.CONNECTED to "已连接"
+    is LinkStatus.Online -> HubLight.CONNECTED to when (val tr = h.transport) {
+        is SpaceTransport.Relay -> "已连接 · ${tr.contentDescription}"
+        SpaceTransport.Direct -> "已连接"
+    }
     is LinkStatus.Rejected -> HubLight.REJECTED to "被 Firelink 拒绝了"
     is LinkStatus.Offline -> if (h.stale(now)) {
         HubLight.AWAY to (if (h.heardAt > 0) "连不上，显示的是 ${cacheTime(h.heardAt, now)} 的缓存" else "连不上")

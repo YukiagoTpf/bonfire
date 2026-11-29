@@ -1,6 +1,9 @@
 package app.bonfire.net
 
 import app.bonfire.data.HUB_UPDATE_CAP
+import app.bonfire.data.RelayRoute
+import app.bonfire.data.SPACES_CAP
+import app.bonfire.data.SpaceTransport
 import bonfire.v1.ClientHello
 import bonfire.v1.Envelope
 import bonfire.v1.Error
@@ -8,7 +11,10 @@ import bonfire.v1.Welcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,11 +69,18 @@ class HubLink(
     private val appVersion: String,
     private val client: OkHttpClient,
     private val scope: CoroutineScope,
+    /** Supplies an HTTPS CONNECT relay route when direct connection fails before Welcome. */
+    private val relayRoute: () -> RelayRoute? = { null },
+    private val relayClient: (RelayRoute) -> OkHttpClient = { route ->
+        RelayClient.build(client, client.hostnameVerifier, route)
+    },
     /** Runs after every hello, e.g. to subscribe. */
     private val onOnline: suspend (HubLink) -> Unit,
 ) {
     private val _status = MutableStateFlow<LinkStatus>(LinkStatus.Connecting)
     val status: StateFlow<LinkStatus> = _status
+    private val _transport = MutableStateFlow<SpaceTransport>(SpaceTransport.Direct)
+    val transport: StateFlow<SpaceTransport> = _transport
 
     private val _events = MutableSharedFlow<Envelope>(extraBufferCapacity = 4096)
     /** The hub's events, in order. */
@@ -76,11 +89,13 @@ class HubLink(
     private val ids = AtomicLong(0)
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<Envelope>>()
     @Volatile private var ws: WebSocket? = null
+    @Volatile private var activeHttp: OkHttpClient = client
+    private var cachedRelay: Pair<RelayRoute, OkHttpClient>? = null
     private var job: Job? = null
     private val kicks = Channel<Unit>(Channel.CONFLATED)
 
-    /** The HTTP client the connection uses, for files. */
-    val http: OkHttpClient get() = client
+    /** The HTTP client matching the active transport (direct or relay proxy), for files. */
+    val http: OkHttpClient get() = activeHttp
 
     /** An HTTP request to the hub with this device's token (docs/protocol.md §3.4), for files. */
     fun httpRequest(path: String, query: Map<String, String> = emptyMap()): Request.Builder {
@@ -101,6 +116,8 @@ class HubLink(
         job = null
         ws?.close(1000, "bye")
         ws = null
+        activeHttp = client
+        _transport.value = SpaceTransport.Direct
         if (_status.value !is LinkStatus.Rejected) _status.value = LinkStatus.Offline(System.currentTimeMillis(), "stopped")
     }
 
@@ -109,17 +126,49 @@ class HubLink(
         kicks.trySend(Unit)
     }
 
+    private fun isRejected(code: Int) = when (code) {
+        CloseCode.VERSION, CloseCode.AUTH, CloseCode.REPLACED, CloseCode.REVOKED -> true
+        else -> false
+    }
+
+    private fun clientFor(route: RelayRoute?): OkHttpClient {
+        if (route == null) return client
+        val prev = cachedRelay
+        if (prev != null && prev.first == route) return prev.second
+        prev?.second?.connectionPool?.evictAll()
+        val built = relayClient(route)
+        cachedRelay = route to built
+        return built
+    }
+
     private suspend fun run() {
         var backoff = BACKOFF_MIN
         while (scope.isActive) {
             val opened = System.currentTimeMillis()
-            val code = session()
-            when (code) {
-                CloseCode.VERSION, CloseCode.AUTH, CloseCode.REPLACED, CloseCode.REVOKED -> {
-                    _status.value = LinkStatus.Rejected(code)
-                    return
+            // Direct first; if it fails before Welcome and a relay route exists, try relay (docs/spaces.md §2.3).
+            val direct = session(via = null)
+            if (isRejected(direct.code)) {
+                _transport.value = SpaceTransport.Direct
+                activeHttp = client
+                _status.value = LinkStatus.Rejected(direct.code)
+                return
+            }
+            var code = direct.code
+            if (!direct.welcomed && scope.isActive) {
+                val route = relayRoute()
+                if (route != null) {
+                    val relayed = session(via = route)
+                    code = relayed.code
+                    if (isRejected(code)) {
+                        _transport.value = SpaceTransport.Direct
+                        activeHttp = client
+                        _status.value = LinkStatus.Rejected(code)
+                        return
+                    }
                 }
             }
+            _transport.value = SpaceTransport.Direct
+            activeHttp = client
             if (_status.value !is LinkStatus.Offline) {
                 _status.value = LinkStatus.Offline(System.currentTimeMillis(), "closed $code")
             }
@@ -131,12 +180,14 @@ class HubLink(
         }
     }
 
-    /** One connection, from dial to close. Returns the close code (0 if none). */
-    private suspend fun session(): Int {
+    private data class AttemptResult(val code: Int, val welcomed: Boolean)
+
+    /** One connection, from dial to close. Returns `(closeCode, welcomed)`. */
+    private suspend fun session(via: RelayRoute?): AttemptResult {
         val closed = CompletableDeferred<Int>()
-        // TODO(spaces-relay): docs/spaces.md §2.3
+        val attemptClient = clientFor(via)
         val req = Request.Builder().url(wsUrl()).header("Authorization", "Bonfire $token").build()
-        val socket = client.newWebSocket(req, object : WebSocketListener() {
+        val socket = attemptClient.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 val env = runCatching { Envelope.ADAPTER.decode(bytes) }.getOrNull() ?: return
                 if (env.reply_to != 0L) {
@@ -160,27 +211,40 @@ class HubLink(
             }
         })
         ws = socket
+        var welcomed = false
         val hello = scope.launch {
             try {
-                val reply = request(
+                // Bind explicitly to this attempt's socket so a slow-starting coroutine can never touch a subsequent attempt's WebSocket.
+                val reply = requestOn(
+                    socket,
                     Envelope(client_hello = ClientHello(
                         protocol_version = PROTOCOL_VERSION, app_version = appVersion, platform = "android",
-                        device_id = deviceId, capabilities = listOf("terminal", HUB_UPDATE_CAP),
-                    ))
+                        device_id = deviceId, capabilities = listOf("terminal", HUB_UPDATE_CAP, SPACES_CAP),
+                    )),
                 )
                 val welcome = reply.welcome ?: throw HubError("internal", "no welcome")
+                welcomed = true
+                activeHttp = attemptClient
+                _transport.value = via?.let { SpaceTransport.Relay(it.viaHubId, it.viaHubName) } ?: SpaceTransport.Direct
                 _status.value = LinkStatus.Online(welcome)
                 onOnline(this@HubLink)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 socket.cancel()
             }
         }
-        val code = closed.await()
-        hello.cancel()
-        ws = null
-        for ((_, d) in pending) d.completeExceptionally(HubError("disconnected", DISCONNECTED))
-        pending.clear()
-        return code
+        val code = try {
+            closed.await()
+        } finally {
+            hello.cancelAndJoin()
+            if (ws === socket) ws = null
+            activeHttp = client
+            _transport.value = SpaceTransport.Direct
+            for ((_, d) in pending) d.completeExceptionally(HubError("disconnected", DISCONNECTED))
+            pending.clear()
+        }
+        return AttemptResult(code, welcomed)
     }
 
     private fun wsUrl(): String {
@@ -223,6 +287,11 @@ class HubLink(
     /** One request on the connection there is now. */
     private suspend fun request(body: Envelope, timeoutMs: Long = CALL_TIMEOUT): Envelope {
         val socket = ws ?: throw NotSent()
+        return requestOn(socket, body, timeoutMs)
+    }
+
+    private suspend fun requestOn(socket: WebSocket, body: Envelope, timeoutMs: Long = CALL_TIMEOUT): Envelope {
+        currentCoroutineContext().ensureActive()
         val id = ids.incrementAndGet()
         val d = CompletableDeferred<Envelope>()
         pending[id] = d

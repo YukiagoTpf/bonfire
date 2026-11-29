@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -83,6 +86,14 @@ fun SpaceSwitcher(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    item.relayDescription?.let { relayDesc ->
+                        Icon(
+                            Icons.AutoMirrored.Rounded.AltRoute,
+                            contentDescription = relayDesc,
+                            modifier = Modifier.size(14.dp),
+                            tint = if (item.active) p.onInk else p.textSecondary,
+                        )
+                    }
                     if (item.hasWaiting) {
                         Box(
                             Modifier

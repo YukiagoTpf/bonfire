@@ -319,7 +319,8 @@ fun AvatarsPage(hubs: Hubs, states: List<HubState>, prefs: AvatarPrefs, onBack: 
                         }
                         continue
                     }
-                    val families = COMMON_FAMILIES + h.fleet.personas.keys.filter { it !in COMMON_FAMILIES }.sorted()
+                    // fire_keeper is the Fire Keeper's own picture (docs/layout.md 12.3), not a model family.
+                    val families = COMMON_FAMILIES + h.fleet.personas.keys.filter { it !in COMMON_FAMILIES && it != "fire_keeper" }.sorted()
                     val rows = families.size + if (owner) 1 else 0
                     itemsIndexed(families, key = { _, f -> "f-$hubId-$f" }) { i, f ->
                         PersonaRow(

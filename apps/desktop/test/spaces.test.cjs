@@ -43,3 +43,14 @@ test('rejects unavailable system storage before pairing', async (t) => {
   const spaces = new Spaces(root, { ...storage, isAsyncEncryptionAvailable: async () => false });
   await assert.rejects(spaces.ready(), /系统凭据存储不可用/);
 });
+
+test('a stale window cannot remove credentials after the same hub is paired again', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bonfire-spaces-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const spaces = new Spaces(root, storage);
+  await spaces.add(sample('same'));
+  const old = spaces.find('same');
+  const replacement = { ...sample('same'), token: 'replacement-token' };
+  await Promise.all([spaces.add(replacement), spaces.forget('same', old)]);
+  assert.equal(await spaces.token(spaces.find('same')), replacement.token);
+});

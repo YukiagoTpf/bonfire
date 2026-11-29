@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, session, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, Tray } = require('electron');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { clientSocket, maxFrame, redeem, verifiedAgent } = require('./network.cjs');
@@ -14,6 +14,8 @@ let visible = null;
 let spaces;
 let quitting = false;
 let pairing = false;
+let locked = false;
+let sleeping = false;
 let tray;
 let incoming;
 const validWireId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
@@ -29,7 +31,11 @@ function withSender(event) {
 function state(context) {
   const view = spaces.view();
   return { ...view, current: view.spaces.find((space) => space.id === context.record?.id) ?? null,
-    route: context.route, focused: visible === context && context.win.isVisible() && context.win.isFocused() };
+    route: context.route, focused: visible === context && available() && context.win.isFocused() };
+}
+
+function available() {
+  return !quitting && !locked && !sleeping && !!visible?.win.isVisible() && !visible.win.isMinimized();
 }
 
 function publishState() {
@@ -53,6 +59,15 @@ function stopWire(context) {
   if (wire?.socket) wire.socket.terminate();
 }
 
+function parkWires() {
+  for (const context of contexts.values()) {
+    const wire = context.wire;
+    stopWire(context);
+    if (wire) emitWire(context, wire, { type: 'close', code: 1001 });
+  }
+  publishState();
+}
+
 function createSpaceWindow(record) {
   const isolated = session.fromPartition(`bonfire-space-${randomUUID()}`);
   isolated.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
@@ -65,7 +80,7 @@ function createSpaceWindow(record) {
       webviewTag: false, navigateOnDragDrop: false, spellcheck: false, devTools: !app.isPackaged,
     },
   });
-  const context = { win, session: isolated, record, agent: record && verifiedAgent(record.pin), wire: null, waiting: 0 };
+  const context = { win, session: isolated, record, agent: record && verifiedAgent(record.pin), wire: null, waiting: 0, connected: false };
   contexts.set(win.webContents.id, context);
   const id = win.webContents.id;
   const uiRoot = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.join(__dirname, '../resources/ui');
@@ -79,18 +94,14 @@ function createSpaceWindow(record) {
   wc.on('will-frame-navigate', (event) => event.preventDefault());
   wc.on('will-attach-webview', (event) => event.preventDefault());
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-  for (const event of ['focus', 'blur', 'minimize', 'restore', 'show']) win.on(event, publishState);
+  for (const event of ['focus', 'blur', 'restore', 'show']) win.on(event, publishState);
+  win.on('minimize', () => { if (visible === context) parkWires(); });
   win.on('hide', publishState);
   win.on('close', (event) => {
     if (!quitting && tray) {
       event.preventDefault();
       win.hide();
-      for (const item of contexts.values()) {
-        const wire = item.wire;
-        stopWire(item);
-        if (wire) emitWire(item, wire, { type: 'close', code: 1001 });
-      }
-      publishState();
+      parkWires();
     }
   });
   win.on('closed', () => {
@@ -129,7 +140,7 @@ function emitWire(context, wire, body) {
 
 async function startWire(context, id) {
   if (!validWireId(id) || !context.record || context.retired || spaces.find(context.record.id) !== context.record) return false;
-  if (!visible?.win.isVisible()) return false;
+  if (!available()) return false;
   stopWire(context);
   const wire = { id };
   context.wire = wire;
@@ -138,7 +149,7 @@ async function startWire(context, id) {
     if (context.wire !== wire || context.retired) return false;
     const socket = clientSocket(context.record, context.agent, token);
     wire.socket = socket;
-    socket.on('open', () => emitWire(context, wire, { type: 'open' }));
+    socket.on('open', () => { if (context.wire === wire) emitWire(context, wire, { type: 'open' }); });
     socket.on('error', () => {}); // close carries the actionable state to HubLink.
     socket.on('message', (data, binary) => {
       if (context.wire === wire && binary) emitWire(context, wire, { type: 'message', data: Uint8Array.from(data).buffer });
@@ -151,6 +162,7 @@ async function startWire(context, id) {
     });
     return true;
   } catch {
+    if (context.wire !== wire || context.retired) return false;
     context.wire = null;
     emitWire(context, wire, { type: 'close', code: 4401 });
     return true;
@@ -158,8 +170,7 @@ async function startWire(context, id) {
 }
 
 async function forget(context) {
-  if (!context.record || spaces.find(context.record.id) !== context.record) return;
-  await spaces.forget(context.record.id);
+  if (!context.record || !(await spaces.forget(context.record.id, context.record)) || context.retired) return;
   const wasVisible = visible === context;
   retire(context);
   if (wasVisible) showSpace(spaces.active);
@@ -210,10 +221,11 @@ function registerBridge() {
       else wire.socket.send(data);
     } catch {}
   });
-  ipcMain.on('desktop:waiting', (event, count) => {
+  ipcMain.on('desktop:connection', (event, connected, count) => {
     try {
       const context = withSender(event);
-      if (!Number.isSafeInteger(count) || count < 0 || count > 100_000) return;
+      if (typeof connected !== 'boolean' || !Number.isSafeInteger(count) || count < 0 || count > 100_000) return;
+      context.connected = connected;
       context.waiting = count;
       if (context === visible) refreshTray();
     } catch {}
@@ -223,11 +235,13 @@ function registerBridge() {
 function refreshTray() {
   if (!tray) return;
   const display = visible?.record?.label || 'Bonfire';
-  const count = visible?.waiting ?? 0;
-  tray.setToolTip(count ? `${display} · ${count} 项等你` : display);
+  const connected = available() && visible.connected;
+  const count = connected ? visible.waiting : 0;
+  const status = connected ? (count ? `${count} 项等你` : '已连接') : '未连接';
+  tray.setToolTip(`${display} · ${status}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Bonfire', click: () => showSpace(spaces.active) },
-    { label: count ? `${count} 项等你` : '暂无待处理项', enabled: false },
+    { label: `${display} · ${status}`, enabled: false },
     { type: 'separator' },
     { label: '退出 Bonfire', click: () => app.quit() },
   ]));
@@ -266,13 +280,18 @@ else {
   app.on('before-quit', () => { quitting = true; for (const context of contexts.values()) stopWire(context); });
   app.on('window-all-closed', () => { if (!tray) app.quit(); });
   void app.whenReady().then(async () => {
-    spaces = new Spaces(app.getPath('userData'), safeStorage);
-    await spaces.load();
+    const store = new Spaces(app.getPath('userData'), safeStorage);
+    await store.load();
+    spaces = store;
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
       { role: 'editMenu' }, { role: 'windowMenu' },
     ]));
     registerBridge();
+    powerMonitor.on('lock-screen', () => { locked = true; parkWires(); });
+    powerMonitor.on('unlock-screen', () => { locked = false; publishState(); });
+    powerMonitor.on('suspend', () => { sleeping = true; parkWires(); });
+    powerMonitor.on('resume', () => { sleeping = false; publishState(); });
     const iconPath = app.isPackaged
       ? path.join(process.resourcesPath, 'ui', 'tray.png')
       : path.join(__dirname, '../resources/ui/tray.png');

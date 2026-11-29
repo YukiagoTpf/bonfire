@@ -2,6 +2,8 @@
 
 首发 macOS arm64 和 Windows x64。Linux 后做。桌面是 Electron 和 `apps/web` 的同一套 React 界面。每个 Firelink 是独立空间。Daemon、holder 和 agent 由本机服务管理，关窗口或退出桌面都不停止它们。
 
+0.1.0 已打包两平台。支持配对、独立空间和托盘。受理 `bonfire://warp` 链接。本机 daemon 安装、登录自启、系统通知和 `bonfire warp` 的命令行接入后续补齐。
+
 ## 1. 进程与安全
 
 | 层 | 做什么 |
@@ -45,14 +47,16 @@
 - 只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。Hub 已在用前台订阅判断有人在看。旧 hub 上隐藏时断开连接，避免后台桌面成为唯一回答端。
 - 本机通知由 hub 按事件选一路。桌面在线、解锁并就绪时，经协商可优先使用桌面。发出桌面投递决定前失去桌面才走手机。默认手机。旧 hub 没有这项能力时，桌面显示徽标。通知点击打开会话，回答仍在卡上。没有待显示内容的重连不补发通知。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
 - `bonfire://warp/<hub>/<machine>/<env>/<session>` 只打开已配对空间的会话。macOS 捕获 `open-url`，Windows 用首个进程参数和 `second-instance`。按单实例处理，校验完整路径和每段。运行时的 `bonfire warp` 由本机 daemon 返回确切会话链接再交系统打开。Herdr 的 `warp` 继续聚焦窗格。[Electron 深链](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)
+- Windows 安装时给当前用户注册链接。已有同名处理器时保留。卸载只移除仍指向当前安装的链接。
 - 复用布局 I 的搜索、标签、分格和键盘规则。保留 xterm 的系统复制粘贴和 Shift+Esc。切空间、关格或退后台先释放终端接管再退订。输入法组字时不把按键当命令。
 
 ## 6. 打包、Windows 和验收
 
 - 用 electron-builder。与 Forge 都是 MIT，选它的 macOS DMG/ZIP 和 Windows NSIS。固定版本并在引入时把许可证和实际打入的第三方组件登记到 `THIRD_PARTY_NOTICES.md`。[builder 许可证](https://github.com/electron-userland/electron-builder/blob/master/LICENSE) · [Forge 许可证](https://github.com/electron/forge/blob/main/LICENSE) · [NSIS 配置](https://www.electron.build/docs/nsis/)
-- Windows 用当前用户安装，登录任务启动 GUI 子系统的 `bonfirew.exe`。终端里仍用 `bonfire.exe`。后台子进程用 `CREATE_NO_WINDOW`，沿用 `020442a` 与 `sysproc.HideWindow`，禁用 `DETACHED_PROCESS`。任务按用户区分并接入该用户原有的 `Bonfire` 任务。WSL 由 daemon 按现有规则管理，桌面照 hub 的环境列表显示。
+- Windows 用当前用户安装。桌面进程名是 `BonfireDesktop.exe`，给 NSIS 安装和升级单独识别。后续 daemon 的登录任务启动 GUI 子系统的 `bonfirew.exe`。终端里仍用 `bonfire.exe`。后台子进程用 `CREATE_NO_WINDOW`，沿用 `020442a` 与 `sysproc.HideWindow`，禁用 `DETACHED_PROCESS`。任务按用户区分并接入该用户原有的 `Bonfire` 任务。WSL 由 daemon 按现有规则管理，桌面照 hub 的环境列表显示。
 - macOS 发布用 Developer ID Application 加固运行时签名，再公证和 staple。首版若缺证书用 ad-hoc，标记为测试包。Windows 有证书时用 Authenticode 并加时间戳。首版可以 unsigned，注明 SmartScreen 可能提示或阻止。Firelink 新目标的发布包也用项目的发布钥匙签名，给公司 Firelink 的包另附在 GitHub prerelease。[Electron 签名](https://www.electronjs.org/docs/latest/tutorial/code-signing) · [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
-- `apps/desktop` 放主进程、preload、桌面入口和打包。共享界面、protobuf、终端和业务状态在 `apps/web`。新建 `make desktop`、`make desktop-check`、`make desktop-package`。CI 跑两平台打包，发布签名钥匙只给受保护的发布步骤。
+- `apps/desktop` 放主进程、preload 和打包。桌面入口、共享界面、protobuf、终端和业务状态在 `apps/web`。Node 24 以上用 `make desktop-check` 检查。在 Mac 上用 `make desktop-package-mac` 打 arm64 ZIP，用 `make desktop-package-win` 交叉打包 x64 NSIS。产物在 `apps/desktop/release/`。打包后可用 `make desktop-smoke-mac` 跑双空间测试。
+- macOS 打包从登录钥匙串找 Developer ID Application，没有就用 ad-hoc。首版两条命令只生成本地包。可在 `apps/desktop/.cache/runtime/` 放官方 Electron ZIP，打包前会核对固定版本的 SHA-256。[Electron Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
 
 | 阶段 | 验收 |
 | --- | --- |

@@ -2,7 +2,6 @@ const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
 const { mkdtemp, readFile, realpath, rm, writeFile } = require('node:fs/promises');
 const { createServer } = require('node:net');
-const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { _electron } = require('../../web/node_modules/playwright');
 
@@ -35,7 +34,7 @@ mode = "self"
 [update]
 check = false
 `);
-  const env = { ...process.env, BONFIRE_HOME: path.join(root, 'unused-bonfire-home') };
+  const env = { ...process.env, BONFIRE_HOME: path.join(root, 'unused-bonfire-home'), FIRELINK_LOG: 'debug' };
   const proc = spawn(firelink, ['serve', '-config', config], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   let log = '';
   proc.stderr.on('data', (chunk) => { log += chunk; });
@@ -51,7 +50,8 @@ check = false
   const invite = new URL(output.match(/bonfire:\/\/kindle\?[^\s]+/u)[0]);
   return {
     pair: { address: invite.searchParams.get('hub'), code: invite.searchParams.get('code'), pin: invite.searchParams.get('pin') },
-    connected: () => /client connected[^\n]*platform=desktop/.test(log),
+    connections: () => (log.match(/client connected[^\n]*platform=desktop/g) ?? []).length,
+    drops: () => (log.match(/msg="link closed"[^\n]*\bkind=client\b/g) ?? []).length,
   };
 }
 
@@ -75,7 +75,7 @@ async function persona(window, color) {
 }
 
 async function smoke() {
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'bonfire-desktop-smoke-')));
+  const root = await realpath(await mkdtemp('/tmp/bonfire-desktop-smoke-'));
   const profile = path.join(root, 'profile');
   const children = [];
   let instance;
@@ -98,6 +98,13 @@ async function smoke() {
     const beta = await startHub(root, 'desktop-beta', children);
     const empty = await open();
     await empty.getByRole('heading', { name: '连接 Firelink' }).waitFor();
+    const shell = await instance.browserWindow(empty);
+    await shell.evaluate((win) => win.setSize(480, 640));
+    for (const theme of ['dark', 'light']) {
+      await empty.emulateMedia({ colorScheme: theme });
+      await empty.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
+      assert.ok(await empty.getByRole('button', { name: '配对', exact: true }).isVisible());
+    }
     assert.deepEqual(await empty.evaluate(() => [typeof require, typeof process, window.open('https://example.invalid')]),
       ['undefined', 'undefined', null]);
     assert.equal(await empty.evaluate(() => fetch('/v1/pair').then((r) => r.status)), 404);
@@ -107,7 +114,7 @@ async function smoke() {
     await a.getByRole('combobox', { name: 'Firelink 空间' }).waitFor();
     const stateA = await bootstrap(a);
     assert.equal(stateA.current.label, 'desktop-alpha');
-    await until(alpha.connected, 'first hub did not receive the desktop Hello');
+    await until(alpha.connections, 'first hub did not receive the desktop Hello');
     const tagA = await persona(a, '#bf3400');
     console.log('First hub paired over pinned HTTPS and received desktop Hello over WSS');
 
@@ -118,18 +125,41 @@ async function smoke() {
     assert.equal(stateB.active, stateB.current.id);
     assert.equal(stateB.current.label, 'desktop-beta');
     assert.deepEqual(stateB.spaces.map((space) => space.label), ['desktop-alpha', 'desktop-beta']);
-    await until(beta.connected, 'second hub did not receive the desktop Hello');
+    await until(beta.connections, 'second hub did not receive the desktop Hello');
     const tagB = await persona(b, '#0010bf');
     assert.notEqual(tagA, tagB);
     assert.equal(await persona(a), tagA);
     const aSession = await instance.browserWindow(a);
     const bSession = await instance.browserWindow(b);
-    assert.notEqual(await aSession.evaluate((win) => win.webContents.session.storagePath ?? win.webContents.id),
-      await bSession.evaluate((win) => win.webContents.session.storagePath ?? win.webContents.id));
+    const ids = await Promise.all([aSession, bSession].map((item) => item.evaluate((win) => win.id)));
+    assert.equal(await instance.evaluate(({ BrowserWindow }, [aId, bId]) =>
+      BrowserWindow.fromId(aId).webContents.session === BrowserWindow.fromId(bId).webContents.session, ids), false);
     await b.getByRole('combobox', { name: 'Firelink 空间' }).selectOption(stateA.current.id);
     await until(async () => (await bootstrap(a)).active === stateA.current.id, 'active space did not switch');
     assert.equal(await persona(a), tagA);
     console.log('Both hubs stay separate, including identical authenticated avatar URLs');
+
+    await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('lock-screen'));
+    await until(() => alpha.drops() && beta.drops(), 'locking did not disconnect both test hubs');
+    assert.equal((await bootstrap(a)).focused, false);
+    await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('unlock-screen'));
+    await until(() => alpha.connections() > 1, 'active space did not reconnect after unlocking');
+    const url = `bonfire://warp/${stateB.current.id}/test-machine/test-env/test-session`;
+    await instance.evaluate(({ app }, url) => app.emit('open-url', { preventDefault() {} }, url), url);
+    await until(async () => (await bootstrap(b)).active === stateB.current.id, 'warp did not activate its hub');
+    assert.equal((await bootstrap(b)).route, 'test-machine/test-env/test-session');
+    await b.getByRole('combobox', { name: 'Firelink 空间' }).selectOption(stateA.current.id);
+    await until(async () => (await bootstrap(a)).active === stateA.current.id, 'active space did not switch back');
+    console.log('Screen lock parked both hub connections, and a warp link selected its own space');
+
+    const beforeHide = alpha.drops();
+    await aSession.evaluate((win) => win.close());
+    await until(() => alpha.drops() > beforeHide, 'closing the window did not park the active connection');
+    assert.equal(await aSession.evaluate((win) => win.isVisible()), false);
+    const beforeOpen = alpha.connections();
+    await instance.evaluate(({ app }) => app.emit('activate'));
+    await until(() => alpha.connections() > beforeOpen, 'activating Bonfire did not reconnect the space');
+    console.log('Closing the window parked Bonfire in the tray, and reopening restored the active connection');
 
     await instance.close();
     instance = undefined;

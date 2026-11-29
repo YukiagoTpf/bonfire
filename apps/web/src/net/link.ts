@@ -308,8 +308,8 @@ export class HubLink {
       return;
     }
     if (this.opts.expectedHubId && reply.body.value.hubId !== this.opts.expectedHubId) {
-      c.socket.close();
       this.ended(c, 4401, "Firelink identity changed", false);
+      c.socket.close();
       return;
     }
     c.welcomed = true;
@@ -346,6 +346,7 @@ export class HubLink {
       return;
     }
     if (env.id !== 0n) return; // the hub does not ask a client anything yet
+    if (this.opts.expectedHubId && !c.welcomed) return;
     for (const listener of this.events) listener(env);
   }
 

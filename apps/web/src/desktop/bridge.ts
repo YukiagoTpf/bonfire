@@ -27,7 +27,7 @@ export interface DesktopBridge {
   pair(input: PairInput): Promise<unknown>;
   switchSpace(id: string): Promise<void>;
   forget(): Promise<void>;
-  waiting(count: number): void;
+  connection(connected: boolean, waiting: number): void;
   onState(listener: (state: DesktopState) => void): () => void;
   onRoute(listener: (route: string) => void): () => void;
   connect(id: string): Promise<boolean>;

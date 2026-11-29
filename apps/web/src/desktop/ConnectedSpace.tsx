@@ -49,7 +49,8 @@ function SpaceScreen({ transport, bridge, initialRoute }: { transport: HubTransp
   const [route, setRoute] = useState(initialRoute);
   useEffect(() => bridge.onRoute(setRoute), [bridge]);
   const waiting = snapshot.sessions.filter((entry) => !entry.ended && entry.attention === "waiting").length;
-  useEffect(() => bridge.waiting(waiting), [bridge, waiting]);
+  const connected = snapshot.hub.connected;
+  useEffect(() => bridge.connection(connected, waiting), [bridge, connected, waiting]);
   const target = route && snapshot.sessions.some((entry) => entry.id === route) ? route : undefined;
   return (
     <TooltipProvider>

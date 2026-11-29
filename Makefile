@@ -2,6 +2,7 @@
 # without buf; run `make proto` after editing proto/.
 
 .PHONY: all build build-linux build-windows dist test lint proto ios ios-test release-android release-ios web-deps web-lint web-check web-scan
+.PHONY: desktop desktop-deps desktop-check desktop-package-mac desktop-package-win desktop-smoke-mac
 
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BUILD ?= $(shell git rev-list --count HEAD 2>/dev/null)
@@ -97,6 +98,33 @@ web-check: web-deps
 # rewrites them.
 web-scan: web-deps
 	cd $(WEB) && npx playwright install chromium && npm run scan
+
+# The desktop packages use the same renderer and independent package locks.
+DESKTOP := apps/desktop
+DESKTOP_VERSION = $(shell node -p "require('./$(DESKTOP)/package.json').version")
+
+desktop: web-deps
+	cd $(WEB) && BONFIRE_VERSION=$(DESKTOP_VERSION) npm run build:desktop
+	cd $(DESKTOP) && npm run prepare:ui
+
+desktop-deps:
+	@cd $(DESKTOP) && if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then \
+		npm ci --no-audit --no-fund; \
+	fi
+
+desktop-check: desktop desktop-deps
+	cd $(DESKTOP) && npm test
+
+desktop-package-mac: desktop desktop-deps
+	cd $(DESKTOP) && ELECTRON_BUILDER_CACHE="$$PWD/.cache/builder-mac" npm run package:mac
+
+desktop-package-win: desktop desktop-deps
+	cd $(DESKTOP) && ELECTRON_BUILDER_CACHE="$$PWD/.cache/builder-win-mac" npm run package:win
+
+# Run after packaging. The smoke test uses its own profile and Firelink stores.
+desktop-smoke-mac: web-deps
+	go build -o $(DESKTOP)/.cache/test/firelink ./cmd/firelink
+	cd $(DESKTOP) && node scripts/smoke-mac.cjs
 
 proto:
 	buf generate

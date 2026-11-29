@@ -69,11 +69,13 @@ class Spaces {
     });
   }
 
-  forget(id) {
+  forget(id, expected) {
     return this.change(async () => {
-      if (!this.find(id)) return;
+      const current = this.find(id);
+      if (!current || (expected && current !== expected)) return false;
       const next = this.records.filter((item) => item.id !== id);
       await this.save(next, this.active === id ? (next[0]?.id ?? null) : this.active);
+      return true;
     });
   }
 

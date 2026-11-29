@@ -10,8 +10,8 @@
     "start": "electron .",
     "test": "node --test",
     "prepare:ui": "node scripts/prepare-ui.cjs",
-    "package:mac": "electron-builder --mac zip --arm64 --publish never",
-    "package:win": "electron-builder --win nsis --x64 --publish never"
+    "package:mac": "node scripts/package.cjs mac",
+    "package:win": "node scripts/package.cjs win"
   },
   "dependencies": { "ws": "8.23.1" },
   "devDependencies": {
@@ -23,12 +23,23 @@
     "productName": "Bonfire",
     "artifactName": "Bonfire-Desktop-${version}-${os}-${arch}.${ext}",
     "directories": { "output": "release", "buildResources": "build" },
+    "toolsets": { "nsis": "1.2.1" },
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
     "files": ["src/**", "package.json"],
     "extraResources": [{"from": "resources/ui", "to": "ui"}],
     "protocols": [{"name": "Bonfire", "schemes": ["bonfire"]}],
     "mac": { "category": "public.app-category.developer-tools", "target": "zip", "notarize": false, "icon": "resources/ui/icon.png" },
-    "win": { "target": "nsis", "signAndEditExecutable": false },
+    "win": {
+      "target": "nsis", "executableName": "BonfireDesktop",
+      "signExecutable": false, "icon": "resources/ui/icon.png"
+    },
     "nsis": {
       "oneClick": true,
       "perMachine": false,

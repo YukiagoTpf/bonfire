@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { applyTheme } from "@/app/theme";
 import { Button } from "@/ui/Button";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
+import { WorkspaceVisible } from "@/ui/paneVisible";
 import "@/styles/index.css";
 
 import type { DesktopState, PairInput } from "./bridge";
@@ -56,9 +57,11 @@ function Desktop() {
       </header>
       <div data-desktop-content="">
         {state.current && (
-          <Suspense fallback={<div className="p-6 text-sm text-secondary">正在打开空间</div>}>
-            <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} />
-          </Suspense>
+          <WorkspaceVisible value={state.focused && !adding}>
+            <Suspense fallback={<div className="p-6 text-sm text-secondary">正在打开空间</div>}>
+              <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} />
+            </Suspense>
+          </WorkspaceVisible>
         )}
         {(adding || !state.current) && (
           <div data-desktop-pair-area="" className="bg-bg">

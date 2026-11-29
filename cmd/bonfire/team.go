@@ -301,6 +301,12 @@ func teamTarget(op []byte) (string, daemon.TeamLocalRequest, error) {
 	}, nil
 }
 
+type teamHubError struct {
+	code, message string
+}
+
+func (e *teamHubError) Error() string { return e.message }
+
 // teamAsk sends one request through the daemon.
 func teamAsk(req *pb.TeamRequest) (*pb.TeamReply, error) {
 	op, err := protojson.Marshal(req)
@@ -316,6 +322,9 @@ func teamAsk(req *pb.TeamRequest) (*pb.TeamReply, error) {
 		return nil, err
 	}
 	if resp.Error != "" {
+		if resp.ErrorCode != "" {
+			return nil, &teamHubError{code: resp.ErrorCode, message: resp.Error}
+		}
 		return nil, errors.New(resp.Error)
 	}
 	var reply pb.TeamReply

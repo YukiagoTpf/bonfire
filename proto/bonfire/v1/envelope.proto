@@ -9,6 +9,7 @@ import "bonfire/v1/hublink.proto";
 import "bonfire/v1/terminal.proto";
 import "bonfire/v1/tunnel.proto";
 import "bonfire/v1/types.proto";
+import "bonfire/v1/ledger.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
 
@@ -27,7 +28,7 @@ option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;b
 //   760–779 presence (input idle)
 //   780–799 agent actions (background tasks)
 //   800–849 headless runtime
-//   850–899 reserved for projects, tasks and ledger
+//   850–899 projects, tasks, ledger and Fire Keeper
 //   900–949 reserved for mailbox and agent teams v2
 message Envelope {
   // Protocol major version; bumped only for incompatible changes.
@@ -167,5 +168,20 @@ message Envelope {
     SideQuestion side_question = 804;
     SideQuestionReply side_question_reply = 805;
     ReleaseSession release_session = 806;
+
+    LedgerPage ledger_page = 850;
+    LedgerPageReply ledger_page_reply = 851;
+    LedgerNotes ledger_notes = 852;
+    LedgerNotesReply ledger_notes_reply = 853;
+    AddLedgerEntry add_ledger_entry = 854;
+    LedgerEntry ledger_entry = 855;
+    SaveLedgerNote save_ledger_note = 856;
+    LedgerNote ledger_note = 857;
+    RenameProject rename_project = 858;
+    MergeProjects merge_projects = 859;
+    Project project = 860;
+    LedgerUpdate ledger_update = 861;
+    ConfirmHandoff confirm_handoff = 862;
+    Handoff handoff = 863;
   }
 }

@@ -67,8 +67,9 @@ type TeamLocalRequest struct {
 
 // TeamLocalResponse carries the hub's TeamReply in protojson, or an error.
 type TeamLocalResponse struct {
-	Reply json.RawMessage `json:"reply,omitempty"`
-	Error string          `json:"error,omitempty"`
+	Reply     json.RawMessage `json:"reply,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	ErrorCode string          `json:"error_code,omitempty"`
 }
 
 const (
@@ -394,6 +395,9 @@ func (a *Actions) Team(ctx context.Context, req TeamLocalRequest) TeamLocalRespo
 	if err := protojson.Unmarshal(req.Op, &tr); err != nil || tr.Op == nil {
 		return fail("bad team request")
 	}
+	if tr.GetLedger() != nil && req.SessionToken == "" {
+		return fail("ledger commands require a session token")
+	}
 	envID, sid := "", ""
 	if req.SessionToken != "" {
 		if caller := a.getRuntimeCaller(); caller != nil {
@@ -421,8 +425,12 @@ func (a *Actions) Team(ctx context.Context, req TeamLocalRequest) TeamLocalRespo
 	resp, err := caller.Call(cctx, &pb.Envelope{Body: &pb.Envelope_TeamRequest{TeamRequest: &tr}})
 	if err != nil {
 		var pe *protocol.Error
-		if errors.As(err, &pe) && pe.Msg.GetMessage() != "" {
-			return fail(pe.Msg.GetMessage())
+		if errors.As(err, &pe) {
+			msg := pe.Msg.GetMessage()
+			if msg == "" {
+				msg = pe.Error()
+			}
+			return TeamLocalResponse{Error: msg, ErrorCode: pe.Code()}
 		}
 		return fail(err.Error())
 	}

@@ -3,6 +3,8 @@ syntax = "proto3";
 package bonfire.v1;
 
 import "bonfire/v1/types.proto";
+import "bonfire/v1/ledger.proto";
+import "bonfire/v1/client.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
 
@@ -154,6 +156,7 @@ message DaemonSession {
   bool sleeping = 61;
   // Default mid-turn delivery mode ("steer", "after_turn", or "").
   string busy_default = 62;
+  optional string repo_key = 63;
 }
 
 // Full list of live sessions in one environment.
@@ -353,6 +356,7 @@ message TeamRequest {
     TeamEscalate escalate = 16;
     TeamDone done = 17;
     TeamStop stop = 18;
+    AgentLedgerRequest ledger = 19;
   }
 }
 
@@ -432,6 +436,8 @@ message TeamReply {
   string message = 2;
   // TeamWait ran out of time.
   bool timed_out = 3;
+  AgentLedgerReply ledger = 4;
+  FleetUpdate ledger_fleet = 5;
 }
 
 message TeamMember {

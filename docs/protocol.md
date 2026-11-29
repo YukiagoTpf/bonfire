@@ -30,6 +30,7 @@ Telegram bot 跑在 hub 进程里，直接调 hub 的内部接口，不走客户
 | `envelope.proto` | 信封 |
 | `types.proto` | 共用的类型：机器、环境（含看板、就绪检查）、会话摘要（含简报、队伍）、条目、轮次、交互、错误 |
 | `client.proto` | 客户端连接（第 3–8 节）、首页和队伍（第 5.7 节）、看板（第 11.11 节）、邀请（第 9.7 节）、推送登记（第 13.1 节） |
+| `ledger.proto` | 项目、任务和账本（第 5.9 节）、Fire Keeper 的转交 |
 | `daemon.proto` | 机器连接（第 11 节），含队伍请求（第 11.12 节） |
 | `terminal.proto` | 终端（第 9.1–9.3 节、第 11.5 节） |
 | `tunnel.proto` | 端口转发（第 9.6 节） |
@@ -91,7 +92,7 @@ message Error {
 | 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
 | 780–799 | agent 的动作：现在只有停掉后台任务 `StopBackgroundTask` 780 |
 | 800–849 | 无界面运行时（能力 `runtime`）：`ForkSession` 800（应答 `SessionSummary` 241）、`ListImportableSessions` 802、`ImportableSessionList` 803、`SideQuestion` 804、`SideQuestionReply` 805、`ReleaseSession` 806（应答 `Ok` 110） |
-| 850–899 | 预留：项目、任务与账本 |
+| 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节） |
 | 900–949 | 预留：信箱与队伍 v2 |
 
 消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`SessionSummary.turn_started_at_ms` 70、`AgentInfo.actions` 90、`AgentInfo.caps` 91、`Env.board` 30。
@@ -126,6 +127,7 @@ message Error {
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
 | `runtime` | daemon、hub、客户端 | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
+| `ledger` | hub（两种 Welcome）、客户端 | 项目和任务的 fleet 字段、账本请求和订阅、Fire Keeper 角色和转交（第 5.9 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -379,13 +381,14 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 
 ## 4. 主题和订阅
 
-客户端用 `Subscribe{topic, since}` 订阅，用 `Unsubscribe{topic}` 退订，都回 `Ok`；数据随后作为事件推过来。主题有三种：
+客户端用 `Subscribe{topic, since}` 订阅，用 `Unsubscribe{topic}` 退订，都回 `Ok`；数据随后作为事件推过来。
 
 | 主题 | 内容 | 谁订阅 |
 | --- | --- | --- |
 | `fleet` | 机器、环境、会话摘要、待处理的交互 | 连上就订阅，一直开着 |
 | `session/<机器>/<环境>/<会话>` | 会话的轮次、条目、实时输出 | 打开会话页时 |
 | `terminal/<机器>/<环境>/<会话>` | 终端帧和接管状态 | 打开终端时 |
+| `ledger/<项目 id>` | 新流水、沉淀改动和项目合并通知 | 打开账本时，先订阅再取页面 |
 
 - 主题格式不对回 `invalid`，不认识的主题回 `unsupported`，会话不存在回 `not_found`。
 - App 进后台时发 `ClientState{false}`（第 13.1 节），连接再留一会儿（iOS 约 20 秒，Android 60 秒）就整个断开，之后靠推送。回到前台重连，重新订阅。
@@ -397,7 +400,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - `Machine`、`Env`（`Env` 带就绪检查 `setup`，第 5.8 节；插件的看板 `board`，第 11.11 节）；
 - `SessionSummary`；
 - `Interaction`；
-- `Persona`：人设图（第 5.3 节），在 `FleetUpdate.personas`。
+- `Persona`：人设图（第 5.3 节），在 `FleetUpdate.personas`；
+- `Project`、`Task`：项目、任务（第 5.9 节），在 `FleetUpdate.projects` 和 `tasks`。
 
 流程：
 
@@ -418,6 +422,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | `session` | `<机器>/<环境>/<会话>` |
 | `interaction` | 交互 id |
 | `persona` | 家族 |
+| `project`、`task` | 项目 id、任务 id |
 
 `fleet` 推的是**算好的结果**，客户端直接画：
 
@@ -731,6 +736,16 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 - daemon 启动时查一次，之后每小时一次，查完放进原生环境的 `EnvInfo.setup` 随 `EnvUpdate` 报（第 11.2 节）。WSL 和插件的环境不带。
 - hub 放在内存里，随 `fleet` 推；`EnvInfo` 里没带 `setup` 时 hub 保留上一次的。旧 daemon 不报，App 就不显示清单。
+
+### 5.9 项目、任务、账本和 Fire Keeper
+
+- 机器在 `DaemonSession.repo_key` 报仓库身份。省略时保留已有信息，明确发送空串表示当前无仓库。hub 按 key 建立 `Project`，在 `SessionSummary` 填 `repo_key` 和 `project_id`。相同工作区名字不影响项目身份。项目和任务共用 fleet 修订号；旧客户端和串联不收账本字段。
+- `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。游标不含边界，必须属于这个项目。默认 20 条，最多 100 条，新条目在前。合并后游标跟随条目迁入目标项目。
+- `LedgerNotes{project_id}` → `LedgerNotesReply`，返回未删除的沉淀。订阅 `ledger/<project_id>` 推 `LedgerUpdate`，无回放，重连时重新取页面和沉淀。合并向源项目推 `merged_into` 后结束订阅，向目标项目推 `refetch`。
+- `AddLedgerEntry` 写一条用户流水。 `SaveLedgerNote` 空 id 新建，带 id 时必须给当前 `rev`，写入旧版本历史后才递增，版本不对回 `conflict`。带 `deleted` 记删除标记。设备能置 `reviewed`，Smith 的写入会清掉它。项目最多 500 条未删除沉淀。
+- `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，搬 keys、目录、会话、任务、流水和沉淀，对源项目发 fleet 墓碑。
+- owner 用 `StartSession{role: FIRE_KEEPER}` 在本 hub 的运行时环境开 Fire Keeper。hub 保证只有一个活着的 Fire Keeper，在会话摘要里记录身份。未报 `ledger` 的 daemon 收到的是普通运行时启动，请求需带该环境允许的工作目录；hub 保存角色。
+- Fire Keeper 用会话 token 发 `DraftHandoff` 只起草。会话摘要带最近的 `Handoff`。owner 明确发 `ConfirmHandoff` 才写用户流水和投递给目标项目的 Smith，没有就开一个。重复确认同一个 id 回已有状态；hub 重启后不补发结果不明的转交。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -1796,6 +1811,8 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
 
+- `bonfire project`、`bonfire task`、`bonfire handoff` 复用这个通道的 `ledger` 操作与回复。daemon 必须先验证会话 token，hub 用 daemon 的机器 id 和已验的环境、会话 id 定权限。普通会话只能读写自己项目的流水；agent 新写的条目来源为 `session`，`ref` 是完整会话标识。只有 Smith 能写沉淀，只有 Leader 能编辑自己的任务。Fire Keeper 能读本 hub 各项目和起草转交。它的 `bonfire fleet` 走同一通道，回 `ledger_fleet` 快照。收到 hub 的 `forbidden` 时，`fleet` 改用配对设备身份。
+
 - hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。Worker 也能要 Worker（在它自己的窗格里分屏），hub 放行，由那台电脑的 `[team] allow_worker_spawn` 决定，没开回 `forbidden`。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
 - `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, workspace, …}`，记下 `parent`。没给的取调用者的：电脑和环境、目录、启动配置、工作区（项目）。`task_title` 是 `title`，没给时取任务第一行，都截到 12 个字。Worker 的 `parent_pane_id` 是 Leader 的窗格。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
@@ -1917,7 +1934,7 @@ daemon 启动 agent 时：
 
 ### 12.4 `bonfire team`
 
-`{"kind":"team","launch":"<BONFIRE_LAUNCH>","pane":"<HERDR_PANE_ID>","op":{ /* TeamRequest 的 op，protojson */ }}`，应答 `{"reply":{ /* TeamReply，protojson */ },"error":"…"}`。
+`{"kind":"team","launch":"<BONFIRE_LAUNCH>","pane":"<HERDR_PANE_ID>","op":{ /* TeamRequest 的 op，protojson */ }}`，成功回 `{"reply":{ /* TeamReply，protojson */ }}`。失败回 `{"error":"…"}`，hub 返回的错误另带 `error_code`。
 
 - daemon 用 `launch` 认 Bonfire 启动的会话，没有时按 `pane` 找那个窗格里的会话；都认不出回 `error`。本机配置 `[team] disable` 时直接回 `error`，不发给 hub。
 - 命令行把应答打成 JSON（`--json`）或几行字（默认），给 agent 读。

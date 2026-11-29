@@ -1,0 +1,202 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+import "bonfire/v1/types.proto";
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+message Project {
+  string id = 1;
+  string name = 2;
+  repeated string keys = 3;
+  repeated ProjectLocation locations = 4;
+  int64 created_at_ms = 5;
+  bool pinned = 6;
+  uint64 rev = 7;
+}
+
+message ProjectLocation {
+  string machine_id = 1;
+  string env_id = 2;
+  string dir = 3;
+}
+
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_PLANNING = 1;
+  TASK_STATE_WORKING = 2;
+  TASK_STATE_WAITING = 3;
+  TASK_STATE_REVIEW = 4;
+  TASK_STATE_DONE = 5;
+  TASK_STATE_FAILED = 6;
+}
+
+message Task {
+  string id = 1;
+  string project_id = 2;
+  string goal = 3;
+  TaskState state = 4;
+  // Full session key: machine/env/session.
+  string leader_session_id = 5;
+  string dir = 6;
+  TaskAcceptance acceptance = 7;
+  int64 created_at_ms = 8;
+  int64 updated_at_ms = 9;
+  uint64 rev = 10;
+}
+
+message TaskAcceptance {
+  repeated TaskCriterion criteria = 1;
+  repeated string tools = 2;
+  repeated TaskEvidence evidence = 3;
+}
+
+message TaskCriterion {
+  string text = 1;
+  bool met = 2;
+}
+
+message TaskEvidence {
+  Attachment blob = 1;
+  string kind = 2;
+  string note = 3;
+  bool reviewed = 4;
+}
+
+enum LedgerSource {
+  LEDGER_SOURCE_UNSPECIFIED = 0;
+  LEDGER_SOURCE_SESSION = 1;
+  LEDGER_SOURCE_TASK = 2;
+  LEDGER_SOURCE_USER = 3;
+  LEDGER_SOURCE_GIT = 4;
+  LEDGER_SOURCE_PLUGIN = 5;
+}
+
+message LedgerEntry {
+  string id = 1;
+  string project_id = 2;
+  int64 at_ms = 3;
+  LedgerSource source = 4;
+  string text = 5;
+  string ref = 6;
+}
+
+enum LedgerNoteKind {
+  LEDGER_NOTE_KIND_UNSPECIFIED = 0;
+  LEDGER_NOTE_KIND_DECISION = 1;
+  LEDGER_NOTE_KIND_CONVENTION = 2;
+  LEDGER_NOTE_KIND_OPEN = 3;
+  LEDGER_NOTE_KIND_PITFALL = 4;
+}
+
+message LedgerNote {
+  string id = 1;
+  string project_id = 2;
+  LedgerNoteKind kind = 3;
+  string title = 4;
+  string body = 5;
+  bool reviewed = 6;
+  int64 updated_at_ms = 7;
+  uint64 rev = 8;
+  bool deleted = 9;
+}
+
+message LedgerPage {
+  string project_id = 1;
+  string before_id = 2;
+  uint32 limit = 3;
+  // An exclusive lower bound for reading new entries.
+  string since_id = 4;
+}
+
+message LedgerPageReply {
+  repeated LedgerEntry entries = 1;
+  bool more_before = 2;
+}
+
+message LedgerNotes {
+  string project_id = 1;
+}
+
+message LedgerNotesReply {
+  repeated LedgerNote notes = 1;
+}
+
+message LedgerUpdate {
+  string project_id = 1;
+  repeated LedgerEntry entries = 2;
+  repeated LedgerNote notes = 3;
+  // If this project was merged, resubscribe with the destination id.
+  string merged_into = 4;
+  // A merge imported history. Refetch pages and notes.
+  bool refetch = 5;
+}
+
+message AddLedgerEntry {
+  string project_id = 1;
+  string text = 2;
+}
+
+message SaveLedgerNote {
+  string project_id = 1;
+  // An empty id creates a note. Updates require the current revision.
+  LedgerNote note = 2;
+}
+
+message RenameProject {
+  string project_id = 1;
+  string name = 2;
+}
+
+message MergeProjects {
+  string source_id = 1;
+  string target_id = 2;
+}
+
+message EditTask {
+  oneof change {
+    TaskState state = 1;
+    string criterion = 2;
+    // One-based position in acceptance.criteria.
+    uint32 met = 3;
+    TaskEvidence evidence = 4;
+    TaskTools tools = 5;
+  }
+}
+
+message TaskTools {
+  repeated string tools = 1;
+}
+
+message DraftHandoff {
+  string project = 1;
+  string text = 2;
+}
+
+message ConfirmHandoff {
+  string handoff_id = 1;
+}
+
+message AgentLedgerRequest {
+  oneof operation {
+    LedgerPage page = 1;
+    LedgerNotes notes = 2;
+    AddLedgerEntry add = 3;
+    SaveLedgerNote save = 4;
+    EditTask task = 5;
+    DraftHandoff draft = 6;
+    bool fleet = 7;
+  }
+}
+
+message AgentLedgerReply {
+  oneof result {
+    LedgerPageReply page = 1;
+    LedgerNotesReply notes = 2;
+    LedgerEntry entry = 3;
+    LedgerNote note = 4;
+    Task task = 5;
+    Handoff handoff = 6;
+  }
+}

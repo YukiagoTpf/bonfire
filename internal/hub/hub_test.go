@@ -832,6 +832,8 @@ func TestFilterFleetForLegacyCopiesAllFields(t *testing.T) {
 		}},
 		Deleted:  []*pb.Deleted{{Kind: "session", Key: "m1/runtime/old"}},
 		Personas: []*pb.Persona{{Family: "claude", ImageId: "img1"}},
+		Projects: []*pb.Project{{Id: "project-one"}},
+		Tasks:    []*pb.Task{{Id: "task-one", ProjectId: "project-one"}},
 	}
 
 	// Ensure our test fixture populates every descriptor field on FleetUpdate so

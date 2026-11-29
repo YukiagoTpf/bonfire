@@ -130,6 +130,8 @@ const (
 	kindSession     = "session"
 	kindInteraction = "interaction"
 	kindPersona     = "persona"
+	kindProject     = "project"
+	kindTask        = "task"
 )
 
 // Store is the hub's SQLite database. Writes are serialized by the caller.
@@ -144,7 +146,7 @@ func OpenStore(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // one writer; reads are short
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + ledgerSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
@@ -238,6 +240,10 @@ func (s *Store) Rev() (uint64, error) {
 // Put writes changed objects under one new revision and returns it.
 // A nil message deletes (tombstones) the object.
 func (s *Store) Put(changes []Change) (uint64, error) {
+	return s.put(changes, nil)
+}
+
+func (s *Store) put(changes []Change, write func(*sql.Tx) error) (uint64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -260,6 +266,14 @@ func (s *Store) Put(changes []Change) (uint64, error) {
 		if _, err := tx.Exec(`INSERT INTO objects (kind, key, rev, data, deleted) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (kind, key) DO UPDATE SET rev = excluded.rev, data = excluded.data, deleted = excluded.deleted`,
 			c.Kind, c.Key, rev, data, deleted); err != nil {
+			return 0, err
+		}
+		if err := storeLedgerFleetObject(tx, c, data, rev); err != nil {
+			return 0, err
+		}
+	}
+	if write != nil {
+		if err := write(tx); err != nil {
 			return 0, err
 		}
 	}

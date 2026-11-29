@@ -1,0 +1,201 @@
+package hub
+
+import (
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+func (h *Hub) findTaskLocked(leader string) *pb.Task {
+	return h.ledger.tasks[h.ledger.byLeader[leader]]
+}
+
+func (h *Hub) writeTaskLocked(t *pb.Task, text, event string, objects ...proto.Message) error {
+	var entry *pb.LedgerEntry
+	var write func(*sql.Tx) error
+	var inserted bool
+	if t.ProjectId != "" && text != "" {
+		entry = h.entry(t.ProjectId, pb.LedgerSource_LEDGER_SOURCE_TASK, ledgerText(text), t.Id)
+		write = func(tx *sql.Tx) (err error) {
+			inserted, err = insertLedgerEntry(tx, entry, "task:"+t.Id+":"+event)
+			return err
+		}
+	}
+	if err := h.publishWithLocked(append(objects, t), nil, write); err != nil {
+		return err
+	}
+	h.ledger.retainTask(t)
+	if inserted {
+		h.pushLedgerLocked(&pb.LedgerUpdate{ProjectId: entry.ProjectId, Entries: []*pb.LedgerEntry{entry}})
+	}
+	return nil
+}
+
+func (h *Hub) createTaskLocked(s *pb.SessionSummary, goal string) error {
+	leader := sessionKey(s.Ref)
+	if h.findTaskLocked(leader) != nil {
+		return nil
+	}
+	now := h.now().UnixMilli()
+	t := &pb.Task{
+		Id: ledgerID(), ProjectId: s.ProjectId, LeaderSessionId: leader, Goal: clipTo(strings.TrimSpace(goal), 4000), Dir: s.Cwd,
+		State: pb.TaskState_TASK_STATE_PLANNING, CreatedAtMs: now, UpdatedAtMs: now, Acceptance: &pb.TaskAcceptance{},
+	}
+	return h.writeTaskLocked(t, "新任务："+t.Goal, "created", s)
+}
+
+func taskFinished(state pb.TaskState) bool {
+	return state == pb.TaskState_TASK_STATE_DONE || state == pb.TaskState_TASK_STATE_FAILED
+}
+
+func taskStateName(state pb.TaskState) string {
+	switch state {
+	case pb.TaskState_TASK_STATE_PLANNING:
+		return "规划中"
+	case pb.TaskState_TASK_STATE_WORKING:
+		return "进行中"
+	case pb.TaskState_TASK_STATE_WAITING:
+		return "等待"
+	case pb.TaskState_TASK_STATE_REVIEW:
+		return "待验收"
+	case pb.TaskState_TASK_STATE_DONE:
+		return "已完成"
+	case pb.TaskState_TASK_STATE_FAILED:
+		return "失败"
+	}
+	return ""
+}
+
+func (h *Hub) taskAfterReportLocked(s *pb.SessionSummary) {
+	old := h.findTaskLocked(sessionKey(s.Ref))
+	if old == nil {
+		return
+	}
+	t := proto.CloneOf(old)
+	if t.ProjectId == "" && s.ProjectId != "" {
+		t.ProjectId = s.ProjectId
+		if err := h.writeTaskLocked(t, "新任务："+t.Goal, "created"); err != nil {
+			h.log.Error("assigning task project failed", "err", err)
+			return
+		}
+	}
+	if s.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+		h.finishTaskLocked(s)
+	}
+}
+
+func (h *Hub) finishTaskLocked(s *pb.SessionSummary) {
+	old := h.findTaskLocked(sessionKey(s.Ref))
+	if old == nil || taskFinished(old.State) {
+		return
+	}
+	t := proto.CloneOf(old)
+	t.State = pb.TaskState_TASK_STATE_DONE
+	t.UpdatedAtMs = h.now().UnixMilli()
+	if err := h.writeTaskLocked(t, "已完成："+t.Goal, fmt.Sprintf("state:%d", h.rev+1)); err != nil {
+		h.log.Error("finishing task failed", "err", err)
+	}
+}
+
+func (h *Hub) moveTaskLocked(from, to string) {
+	old := h.findTaskLocked(from)
+	if old == nil || h.findTaskLocked(to) != nil {
+		return
+	}
+	t := proto.CloneOf(old)
+	t.LeaderSessionId = to
+	if err := h.writeTaskLocked(t, "", ""); err != nil {
+		h.log.Error("moving task to continued session failed", "err", err)
+	}
+}
+
+func (h *Hub) editTaskLocked(s *pb.SessionSummary, op *pb.EditTask) (*pb.Task, error) {
+	if s.Role != pb.SessionRole_SESSION_ROLE_LEADER {
+		return nil, forbiddenf("only a Leader may edit its task")
+	}
+	old := h.findTaskLocked(sessionKey(s.Ref))
+	if old == nil {
+		return nil, errNotFound("your task")
+	}
+	t := proto.CloneOf(old)
+	t.UpdatedAtMs = h.now().UnixMilli()
+	if t.Acceptance == nil {
+		t.Acceptance = &pb.TaskAcceptance{}
+	}
+	var text, event string
+	switch change := op.GetChange().(type) {
+	case *pb.EditTask_State:
+		name := taskStateName(change.State)
+		if name == "" {
+			return nil, invalidf("unknown task state")
+		}
+		if old.State == change.State {
+			return old, nil
+		}
+		t.State = change.State
+		text, event = name+"："+t.Goal, fmt.Sprintf("state:%d", h.rev+1)
+	case *pb.EditTask_Criterion:
+		criterion := strings.TrimSpace(change.Criterion)
+		if criterion == "" || !boundedText(criterion, 500) || len(t.Acceptance.Criteria) >= 100 {
+			return nil, invalidf("invalid criterion or too many criteria")
+		}
+		for _, existing := range t.Acceptance.Criteria {
+			if existing.Text == criterion {
+				return old, nil
+			}
+		}
+		t.Acceptance.Criteria = append(t.Acceptance.Criteria, &pb.TaskCriterion{Text: criterion})
+	case *pb.EditTask_Met:
+		if change.Met < 1 || int(change.Met) > len(t.Acceptance.Criteria) {
+			return nil, invalidf("criterion number is out of range")
+		}
+		criterion := t.Acceptance.Criteria[change.Met-1]
+		if criterion.Met {
+			return old, nil
+		}
+		criterion.Met = true
+		text, event = "已验收："+criterion.Text, fmt.Sprintf("criterion:%d", change.Met)
+	case *pb.EditTask_Evidence:
+		e := change.Evidence
+		id := e.GetBlob().GetBlobId()
+		if !protocol.ValidBlobID(id) || !boundedText(e.GetNote(), 500) || !boundedText(e.GetKind(), 40) ||
+			!boundedText(e.GetBlob().GetName(), 256) || !boundedText(e.GetBlob().GetMime(), 128) || len(t.Acceptance.Evidence) >= 100 {
+			return nil, invalidf("invalid evidence or too much evidence")
+		}
+		for _, prior := range t.Acceptance.Evidence {
+			if prior.GetBlob().GetBlobId() == id {
+				return old, nil
+			}
+		}
+		e = proto.CloneOf(e)
+		e.Reviewed = false
+		t.Acceptance.Evidence = append(t.Acceptance.Evidence, e)
+		text, event = "新证据："+orElse(e.Note, e.Blob.Name), "evidence:"+id
+	case *pb.EditTask_Tools:
+		tools := change.Tools.GetTools()
+		if len(tools) > 20 {
+			return nil, invalidf("too many verification tools")
+		}
+		for _, tool := range tools {
+			if !boundedText(tool, 128) || strings.TrimSpace(tool) == "" {
+				return nil, invalidf("invalid verification tool")
+			}
+		}
+		if slices.Equal(t.Acceptance.Tools, tools) {
+			return old, nil
+		}
+		t.Acceptance.Tools = slices.Clone(tools)
+	default:
+		return nil, invalidf("missing task edit")
+	}
+	if err := h.writeTaskLocked(t, text, event); err != nil {
+		return nil, err
+	}
+	return t, nil
+}

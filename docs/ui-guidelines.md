@@ -293,7 +293,7 @@
   - 项目的 Keeper 叫 **「<项目> Smith」**（「acme-api Smith」），不写「…的 Smith」。只说角色时写「Smith」（「3 个 Smith」「Smith 派的任务」）。
   - Smith 和 Leader 那一页叫 **Agents**，不叫「首页」「现在」。原来的「首页规则」叫「Agents 规则」。
   - 要你回答的状态写「要你回答」（「有 1 件要你回答」「有一个提问要你回答」「计划要你批」），不写「等你」。
-  - Leader、Worker 不变。代码、字段、协议照旧叫 `keeper`（用户自己的 agent 在协议里还没有角色）；这些名字只在界面上，和 bonfire、Firelink 这些魂系的名字一样（`CLAUDE.md` 命名）。
+  - Leader、Worker 不变。项目的角色在协议里叫 `keeper`，用户自己的 agent 叫 `fire_keeper`；界面叫法见 `layout.md` 第 12 节。
 
 ## 12. 两端
 

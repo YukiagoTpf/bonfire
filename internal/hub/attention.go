@@ -464,6 +464,7 @@ func (h *Hub) applyTurnDigestLocked(skey string, s *session, ds *pb.DaemonSessio
 		return
 	}
 	var t *pb.Turn
+	changed := true
 	if s.fold != nil && s.fold.cur != nil && s.fold.cur.SeqFrom == seq {
 		s.fold.cur.Digest = line
 		s.fold.cur.Rev++
@@ -476,19 +477,24 @@ func (h *Hub) applyTurnDigestLocked(skey string, s *session, ds *pb.DaemonSessio
 			}
 			return // not here yet; the next report tries again
 		}
-		if t.Digest == line {
-			a.digestSeq, a.digest = seq, line
+		changed = t.Digest != line
+		if changed {
+			t.Digest = line
+			t.Rev++
+		}
+	}
+	if changed {
+		if err := h.store.PutTurn(skey, t); err != nil {
+			h.log.Warn("storing a turn digest failed", "session", skey, "err", err)
 			return
 		}
-		t.Digest = line
-		t.Rev++
 	}
-	if err := h.store.PutTurn(skey, t); err != nil {
-		h.log.Warn("storing a turn digest failed", "session", skey, "err", err)
-		return
+	if err := h.recordTurnLedgerLocked(s.sum, t); err != nil {
+		h.log.Error("writing turn to ledger failed", "err", err)
+		return // leave the digest cache untouched so the daemon can retry
 	}
 	a.digestSeq, a.digest = seq, line
-	if len(s.subs) > 0 {
+	if changed && len(s.subs) > 0 {
 		s.pushLocked(&pb.Envelope{Body: &pb.Envelope_TurnUpdate{TurnUpdate: &pb.TurnUpdate{Session: splitKey(skey), Turns: []*pb.Turn{proto.Clone(t).(*pb.Turn)}}}})
 	}
 }

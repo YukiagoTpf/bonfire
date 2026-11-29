@@ -81,9 +81,8 @@ func ReattachClosedSessionForTest() error {
 // SetQueueVerifyGraceForTest sets how long a head being sent at a restart
 // waits for the holder's replay, and returns a function restoring it.
 func SetQueueVerifyGraceForTest(d time.Duration) func() {
-	old := queueVerifyGrace
-	queueVerifyGrace = d
-	return func() { queueVerifyGrace = old }
+	old := queueVerifyGrace.Swap(int64(d))
+	return func() { queueVerifyGrace.Store(old) }
 }
 
 // SetIdleWaitPollForTest sets how often WaitIdleForRestart looks again.

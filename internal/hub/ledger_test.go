@@ -438,7 +438,7 @@ func TestLedgerHandoffRecoveryKeepsOneEntry(t *testing.T) {
 	h.mu.Lock()
 	p := h.sessionLocked(&pb.SessionRef{MachineId: h.dev.ID, EnvId: "runtime", SessionId: "work"})
 	p.sum.Cwd = "/home/me/repo"
-	if err := h.assignProjectLocked(p.sum, "example.com/team/repo"); err != nil {
+	if err := h.assignProjectLocked(p.sum, "example.com/team/repo", ""); err != nil {
 		h.mu.Unlock()
 		t.Fatal(err)
 	}

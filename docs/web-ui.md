@@ -162,10 +162,12 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |
 | 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框；输入框已有未发送草稿时换行追加，不覆盖草稿（同 iOS） |
 | 项目 | hub 报了 `ledger` 时直接取 `fleet.projects`（`ProjectView`，按 `SessionSummary.project_id` 归组，`project_id` 为空留在「独行」）；旧 hub 按工作区名或目录名兜底分组。L1 协议暂无服务端置顶写接口，前端用 `localStorage`（`bonfire.pinnedProjects.v1`）叠加在 `Project.pinned` 上 |
-| 任务、账本 | 任务直接读 `fleet.tasks`，随 `FleetUpdate` 和 `Deleted{kind:"task"}` 实时更新，证据经 `GET /v1/blobs/{id}?session=<leader_session_id>` 复用 `MediaBlock`/`Lightbox`。项目页打开时经 `useWatchLedger` 订阅 `ledger/<project_id>` 并拉取 `LedgerPage(20)` 与 `LedgerNotes`，重连时自动重订并重取；收到 `merged_into` 自动切往目标项目，收到 `refetch` 静默重取不覆盖正在编辑的沉淀草稿 |
+| 任务、账本 | 任务直接读 `fleet.tasks`，随 `FleetUpdate` 和 `Deleted{kind:"task"}` 实时更新，证据经 `GET /v1/blobs/{id}?session=<leader_session_id>` 复用 `MediaBlock`/`Lightbox`。Git 流水由 daemon 上报，项目页打开时经 `useWatchLedger` 订阅 `ledger/<project_id>` 并拉取 `LedgerPage(20)` 与 `LedgerNotes`（`protocol.md` 第 5.9 节），重连时自动重订并重取；收到 `merged_into` 自动切往目标项目，收到 `refetch` 静默重取不覆盖正在编辑的沉淀草稿 |
 | Fire Keeper 与转交 | `SessionRole.FIRE_KEEPER` 映为 `role: "super"`；空态按 `hub.role` 与本机在线 `runtime` 环境（`env.host_kind == "runtime"`，检查 `env.caps` 是否报 `ledger` 决定是否显示必填工作目录）提供「开一个 Fire Keeper」面板，默认选中首个 `claude` 启动配置。`SessionSummary.handoffs` 按 `created_at_ms` 混排进聊天时间线，4 种状态（`draft`/`sending`/`sent`/`failed`）经 `ConfirmHandoff` 确认并按 5.4、5.7 处理 `MaybeDoneError` |
 
 还没接上的：人设图和仓库头像。
+
+运行时的实时与历史用户文字由 daemon 清理前置上下文，Web 直接显示收到的条目。排队使用原输入。
 
 ### 8.4 开发时连真的 hub
 

@@ -797,6 +797,8 @@ Fire Keeper 页是一个聊天，整页宽，没有自己的页头（顶栏已�
 
 第 11.3 节的会话页（简报、按事分组、队伍自己的话）照旧，Smith、Leader、Worker 的会话都是它；只有 Fire Keeper 画成聊天（第 12.4 节）。
 
+运行时对话中的用户文字和排队条目都显示原输入。给 agent 的账本流水、团队指南和项目简报由 daemon 从对话数据的用户文字中去掉。
+
 ### 12.7 项目页、账本和 Fire Keeper（L3）
 
 L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keeper 的开启和转交卡接进布局 H、I（协议见 `protocol.md` 第 5.9 节、`ledger.proto`）。
@@ -898,7 +900,7 @@ L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keepe
 - **开启面板**（sheet，8.2、8.7）：
   - **电脑与环境**：只列在线本机 `runtime` 环境，默认选最近用过的一台。
   - **agent（启动配置）**：选定环境后调 `ListLaunchers`，**默认选 Claude**（第一个 `agent == "claude"` 的配置，没有则选第一个）。
-  - **工作目录**：`FleetUpdate` 中 `Machine` 不带能力列表，客户端按所选环境的 `env.caps` 是否报 `ledger` 能力判断——尚未报（当前 daemon，尚未实现 `~/.bonfire/fire-keeper/`）时，显示必填的工作目录输入框（等宽 3.3，占位如 `~/.bonfire/fire-keeper`，记住上次填过的路径）；环境报出 `ledger` 能力后隐藏该项，由 daemon 自动落到 `~/.bonfire/fire-keeper/`。
+  - **工作目录**：所选环境的 `Env.caps` 报了 `ledger`（L2 起的运行时环境）时，省略该项，由 daemon 用它的 Fire Keeper 记忆目录（`ledger.md` 第 6 节）。旧 daemon 的环境没有这项，显示必填的工作目录输入框（等宽 3.3，占位如 `~/.bonfire/fire-keeper`，记住上次填过的路径）。客户端以环境能力为准：`Machine` 不向客户端下发 daemon 的能力。
   - 提交按钮「开启 Fire Keeper」（面板内实心主按钮 1.6，转圈不变宽 1.8）发 `StartSession{machine_id, env_id, launcher, cwd, role: SESSION_ROLE_FIRE_KEEPER}`。遇 `conflict`（已在运行或启动中）关闭面板并切到已有的 Fire Keeper；其他错误留在面板内提示（5.4、5.10）。成功后按 9.5、9.6 过渡到聊天。
 - **转交卡状态映射**（Fire Keeper `SessionSummary.handoffs` 映到第 12.4 节独立卡，按 `created_at_ms` 排入聊天时间线，项目名取 `fleet.projects[project_id].name`）：
 

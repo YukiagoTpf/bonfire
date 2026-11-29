@@ -571,6 +571,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		if pendingPrompt != "" {
 			text = joinPendingPrompt(pendingPrompt, text)
 		}
+		text, ledgerCursor := e.ledgerTurn(ctx, s, head.Text, text, head.Attachments)
 		if err := e.setQueueSending(s, head.ClientMsgID, text, true); errors.Is(err, errQueueHeadGone) {
 			continue // look at the queue again
 		} else if err != nil {
@@ -612,6 +613,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			e.keepAtHead(ctx, s, head.ClientMsgID, msgQueueSteerDropped)
 			return
 		case err == nil:
+			e.keepLedgerCursor(s, ledgerCursor, res)
 			e.mu.Lock()
 			s.lastActivityAt = e.now()
 			if pendingPrompt != "" {
@@ -689,10 +691,7 @@ func userMessage(err error) string {
 }
 
 func joinPendingPrompt(pending, text string) string {
-	if text == "" {
-		return pending
-	}
-	return pending + "\n\n---\n\n" + text
+	return pending + promptSeparator + text
 }
 
 // findQueuedLocked names the entry a QueueAction means: by message_id (the
@@ -864,6 +863,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	if pendingPrompt != "" {
 		text = joinPendingPrompt(pendingPrompt, text)
 	}
+	text, ledgerCursor := e.ledgerTurn(ctx, s, q.Text, text, q.Attachments)
 	if err := e.setQueueSending(s, id, text, false); errors.Is(err, errQueueHeadGone) {
 		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound) // taken meanwhile
 	} else if err != nil {
@@ -881,6 +881,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
 		return nil
 	case err == nil:
+		e.keepLedgerCursor(s, ledgerCursor, res)
 		e.mu.Lock()
 		s.lastActivityAt = e.now()
 		if pendingPrompt != "" {
@@ -946,7 +947,12 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 	if err == nil && res != nil && res.Disposition == runtime.DispositionNotThisTurn {
 		// The turn ended first: start one with it instead.
 		in.When = runtime.WhenNowIfIdle
-		_, err = runner.Send(ctx, in)
+		var cursor string
+		in.Text, cursor = e.ledgerTurn(ctx, s, q.Text, in.Text, q.Attachments)
+		res, err = runner.Send(ctx, in)
+		if err == nil {
+			e.keepLedgerCursor(s, cursor, res)
+		}
 		missed = errors.Is(err, runtime.ErrTurnBusy)
 	}
 	// What the agent said about it during the send (requeueUntakenSteer),
@@ -1115,7 +1121,7 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	if ev.When != "" && ev.When != runtime.WhenSteer {
 		return
 	}
-	text, atts := ev.Text, ev.Attachments
+	text, atts := visibleUserPrompt(ev.Text), ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
 	case runtime.QueueStarted, runtime.QueueCompleted:
@@ -1317,7 +1323,7 @@ func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 	}
 	// A pending system prompt joined in front (joinPendingPrompt), also
 	// for an entry saved without SentText.
-	joined := "\n\n---\n\n" + strings.TrimSpace(head.Text)
+	joined := promptSeparator + strings.TrimSpace(head.Text)
 	matches := func(t recordedTurn) bool {
 		if !t.isTruncated() && strings.TrimSpace(head.Text) != "" && strings.HasSuffix(t.Prompt, joined) {
 			return true

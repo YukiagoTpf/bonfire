@@ -157,6 +157,7 @@ message DaemonSession {
   // Default mid-turn delivery mode ("steer", "after_turn", or "").
   string busy_default = 62;
   optional string repo_key = 63;
+  optional string repo_root = 64;
 }
 
 // Full list of live sessions in one environment.

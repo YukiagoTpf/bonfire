@@ -5,6 +5,11 @@ typealias SessionSummary = Bonfire_V1_SessionSummary
 typealias Interaction = Bonfire_V1_Interaction
 typealias SessionRef = Bonfire_V1_SessionRef
 typealias Persona = Bonfire_V1_Persona
+typealias HubProject = Bonfire_V1_Project
+typealias HubTask = Bonfire_V1_Task
+typealias LedgerEntry = Bonfire_V1_LedgerEntry
+typealias LedgerNote = Bonfire_V1_LedgerNote
+typealias HubHandoff = Bonfire_V1_Handoff
 
 extension Bonfire_V1_SessionRef {
     /// "machine/env/session", the key of a session within one hub.
@@ -23,6 +28,10 @@ struct Fleet: Equatable {
     var interactions: [String: Interaction] = [:]
     /// The hub's persona images, by family (docs/protocol.md §5.3).
     var personas: [String: Persona] = [:]
+    /// Canonical projects, by id (docs/protocol.md §5.9).
+    var projects: [String: HubProject] = [:]
+    /// Tasks across projects, by id (docs/protocol.md §5.9).
+    var tasks: [String: HubTask] = [:]
 
     func applying(_ u: Bonfire_V1_FleetUpdate) -> Fleet {
         var f = u.full ? Fleet() : self
@@ -31,6 +40,8 @@ struct Fleet: Equatable {
         for s in u.sessions { f.sessions[s.ref.key] = s }
         for i in u.interactions { f.interactions[i.id] = i }
         for p in u.personas { f.personas[p.family] = p }
+        for p in u.projects { f.projects[p.id] = p }
+        for t in u.tasks { f.tasks[t.id] = t }
         for d in u.deleted {
             switch d.kind {
             case "machine": f.machines[d.key] = nil
@@ -38,6 +49,8 @@ struct Fleet: Equatable {
             case "session": f.sessions[d.key] = nil
             case "interaction": f.interactions[d.key] = nil
             case "persona": f.personas[d.key] = nil
+            case "project": f.projects[d.key] = nil
+            case "task": f.tasks[d.key] = nil
             default: break
             }
         }
@@ -66,6 +79,8 @@ struct Fleet: Equatable {
             $0.sessions = Array(sessions.values)
             $0.interactions = Array(interactions.values)
             $0.personas = Array(personas.values)
+            $0.projects = Array(projects.values)
+            $0.tasks = Array(tasks.values)
         }
     }
 

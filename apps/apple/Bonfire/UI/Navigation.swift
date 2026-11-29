@@ -7,11 +7,25 @@ enum AppTab: Hashable {
     case project(String)
 }
 
+/// Tabs on the L3 Project Page (docs/layout.md §12.7).
+enum ProjectTab: String, Hashable, CaseIterable {
+    case sessions, log, notes, tasks
+
+    var label: String {
+        switch self {
+        case .sessions: "会话"
+        case .log: "流水"
+        case .notes: "沉淀"
+        case .tasks: "任务"
+        }
+    }
+}
+
 /// A page a tab can show.
 enum Route: Hashable {
     /// A project; opened from a machine or a session, where it runs there:
-    /// "跟 Keeper 说" goes to that machine (docs/layout.md §11.2).
-    case project(String, at: KeeperPlace? = nil)
+    /// "跟 Keeper 说" goes to that machine (docs/layout.md §11.2, §12.7).
+    case project(String, at: KeeperPlace? = nil, hubId: String? = nil, projectId: String? = nil, tab: ProjectTab = .sessions)
     case machine(hub: String, machine: String)
     /// "machine/env/session" of a hub.
     case session(hub: String, key: String)
@@ -203,8 +217,8 @@ struct RouteView: View {
 
     var body: some View {
         switch route {
-        case .project(let name, let at):
-            ProjectPage(hubs: hubs, name: name, at: at)
+        case .project(let name, let at, let hubId, let projectId, let tab):
+            ProjectPage(hubs: hubs, name: name, at: at, hubId: hubId, projectId: projectId, initialTab: tab)
         case .machine(let hub, let machine):
             MachinePage(hubs: hubs, hubId: hub, machineId: machine)
         case .session(let hubId, let key):
@@ -298,9 +312,12 @@ extension Hubs {
     func listed(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> [HubSession] {
         hubs.flatMap { h in
             let f = fleet(h)
-            return f.sessions.values.filter { shows(h, machineID: $0.ref.machineID) }.map {
-                HubSession(hubId: h.id, session: $0, machine: f.machines[$0.ref.machineID]?.name ?? $0.ref.machineID, stale: h.isStale,
-                           canStart: f.caps($0).start, onBoard: f.env(of: $0)?.showsBoard ?? false)
+            let hasLedger = h.hasLedger
+            return f.sessions.values.filter { shows(h, machineID: $0.ref.machineID) }.map { s in
+                let canonicalName = hasLedger && !s.projectID.isEmpty ? (f.projects[s.projectID]?.name ?? "") : ""
+                return HubSession(hubId: h.id, session: s, machine: f.machines[s.ref.machineID]?.name ?? s.ref.machineID, stale: h.isStale,
+                                  canStart: f.caps(s).start, onBoard: f.env(of: s)?.showsBoard ?? false,
+                                  projectId: hasLedger ? s.projectID : "", canonicalProjectName: canonicalName)
             }
         }
     }

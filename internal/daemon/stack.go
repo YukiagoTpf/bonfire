@@ -16,6 +16,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/repogit"
 )
 
 const localRetries = 15
@@ -39,6 +40,7 @@ type stack struct {
 	emojis  *Emojis
 	faces   *RepoFaces
 	digests *Digests
+	ledger  *repogit.Tracker
 }
 
 // buildStack sets up an environment on this computer: id names it to the
@@ -77,6 +79,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 
 	hc := herdr.New(sock)
 	s := &stack{env: NewEnv(id, NewHerdrHost(hc), adapters, log), files: NewFiles(home)}
+	s.ledger = repogit.NewTracker(filepath.Join(home, "ledger-git.json"), log)
 	s.env.files = s.files
 	s.env.KeepLaunches(filepath.Join(home, "launched-panes.json"))
 	s.ix = NewInteractions(s.env, adapters, log)
@@ -186,6 +189,9 @@ func (s *stack) Info() *pb.EnvInfo {
 // Capabilities reports handshake capabilities provided by this stack.
 func (s *stack) Capabilities() []string {
 	var caps []string
+	if s.ledger != nil {
+		caps = append(caps, protocol.CapLedger, protocol.CapLedgerSync)
+	}
 	if s.terms != nil {
 		caps = append(caps, protocol.CapTerminal)
 	}

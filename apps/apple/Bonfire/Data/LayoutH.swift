@@ -22,12 +22,11 @@ enum AppLayout: Equatable {
     }()
 }
 
-/// The Fire Keeper's session, until the protocol has a role for the
-/// user's own agent: the demo's.
+/// Fallback Fire Keeper session id for legacy hubs / demos before SESSION_ROLE_FIRE_KEEPER.
 let fireKeeperSessionID = "claude:fire-keeper"
 
 extension SessionSummary {
-    var isFireKeeper: Bool { ref.sessionID == fireKeeperSessionID }
+    var isFireKeeper: Bool { role == .fireKeeper || ref.sessionID == fireKeeperSessionID }
 }
 
 /// Layout H's names on screen.

@@ -183,5 +183,8 @@ message Envelope {
     LedgerUpdate ledger_update = 861;
     ConfirmHandoff confirm_handoff = 862;
     Handoff handoff = 863;
+    ProjectContextRequest project_context_request = 864;
+    ProjectContextReply project_context_reply = 865;
+    ReportGitCommits report_git_commits = 866;
   }
 }

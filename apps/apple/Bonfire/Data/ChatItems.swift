@@ -61,6 +61,46 @@ struct ChatHandoff: Codable, Equatable, Identifiable {
     }
 }
 
+/// A protocol handoff from `SessionSummary.handoffs` mapped for the Fire Keeper
+/// chat timeline (docs/layout.md §12.7).
+struct ProtocolHandoff: Identifiable, Equatable {
+    let id: String
+    let projectId: String
+    let projectName: String
+    let text: String
+    let state: Bonfire_V1_HandoffState
+    let createdAtMs: Int64
+    let error: String
+    /// Full session key (`machine/env/session`) of the Smith when present.
+    let smithKey: String?
+
+    /// L1 `ConfirmHandoff` is idempotent on non-DRAFT and does not re-deliver FAILED;
+    /// FAILED cards never offer a retry button (docs/layout.md §12.7).
+    var showsRetry: Bool { false }
+
+    /// Whether the user may tap 「发给 <项目> Smith」 on this card.
+    func canConfirm(isOwner: Bool) -> Bool {
+        isOwner && state == .draft
+    }
+
+    /// Whether a FAILED card offers 「去 <项目> Smith 看看」.
+    var canCheckSmith: Bool {
+        state == .failed && smithKey != nil
+    }
+
+    init(_ h: HubHandoff, projects: [String: HubProject]) {
+        id = h.id
+        projectId = h.projectID
+        let resolved = projects[h.projectID]?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        projectName = resolved.isEmpty ? h.projectID : resolved
+        text = h.text
+        state = h.state
+        createdAtMs = h.createdAtMs
+        error = h.error
+        smithKey = h.hasSmith && !h.smith.sessionID.isEmpty ? h.smith.key : nil
+    }
+}
+
 /// A turn's tools as the chat says them, in the Fire Keeper's words.
 struct ChatTools: Equatable {
     /// Calls by kind, in the order first used.
@@ -111,6 +151,8 @@ enum ChatItem: Identifiable, Equatable {
     /// The tools of a finished turn, after its replies.
     case tools(id: String, ChatTools)
     case handoff(ChatHandoff)
+    /// Protocol handoff from `SessionSummary.handoffs` (docs/layout.md §12.7).
+    case protocolHandoff(ProtocolHandoff)
     /// The reply being written: what it does now, and the words so far.
     case streaming(id: String, doing: String, text: String)
     /// The user stopped the turn: 「已中断 · 14:32」 (ui-guidelines 9.7).
@@ -121,13 +163,14 @@ enum ChatItem: Identifiable, Equatable {
         case .separator(let id, _), .tools(let id, _), .streaming(let id, _, _), .interrupted(let id, _): id
         case .bubble(let b): b.id
         case .handoff(let h): h.id
+        case .protocolHandoff(let h): "ph-\(h.id)"
         }
     }
 
     var side: ChatSide? {
         switch self {
         case .bubble(let b): b.side
-        case .tools, .handoff, .streaming, .interrupted: .keeper
+        case .tools, .handoff, .protocolHandoff, .streaming, .interrupted: .keeper
         case .separator: nil
         }
     }
@@ -159,14 +202,33 @@ enum ChatItems {
 
     /// The turns as chat. `live`: the words being written of the running
     /// turn, when the hub sends them apart. `sent`: handoffs sent from this
-    /// device, by id, when. `waiting`: the session waits on the user, so no
+    /// device, by id, when. `handoffs`: protocol handoffs from `SessionSummary.handoffs`
+    /// interleaved by `createdAtMs`. `waiting`: the session waits on the user, so no
     /// streaming spinner shows (ui-guidelines 9.7).
-    static func build(_ turns: [Turn], live: String = "", sent: [String: Int64] = [:], waiting: Bool = false,
+    static func build(_ turns: [Turn], live: String = "", sent: [String: Int64] = [:],
+                      handoffs: [ProtocolHandoff] = [], waiting: Bool = false,
                       now: Int64 = nowMs(), calendar: Calendar = .current) -> [ChatItem] {
         var out: [ChatItem] = []
         var lastAt: Int64 = 0
+        let sortedHandoffs = handoffs.sorted {
+            if $0.createdAtMs != $1.createdAtMs { return $0.createdAtMs < $1.createdAtMs }
+            return $0.id < $1.id
+        }
+        var nextHandoff = 0
+        func emitHandoffs(upTo cutoff: Int64) {
+            while nextHandoff < sortedHandoffs.count && sortedHandoffs[nextHandoff].createdAtMs <= cutoff {
+                let h = sortedHandoffs[nextHandoff]
+                if h.createdAtMs > 0, let s = separator(h.createdAtMs, after: lastAt, now: now, calendar: calendar) {
+                    out.append(.separator(id: "sep-ph-" + h.id, text: s))
+                }
+                if h.createdAtMs > 0 { lastAt = max(lastAt, h.createdAtMs) }
+                out.append(.protocolHandoff(h))
+                nextHandoff += 1
+            }
+        }
         for t in turns {
             let at = t.startedAtMs
+            if at > 0 { emitHandoffs(upTo: at - 1) }
             if let s = separator(at, after: lastAt, now: now, calendar: calendar) {
                 out.append(.separator(id: "sep-" + t.turnID, text: s))
             }
@@ -222,7 +284,10 @@ enum ChatItems {
                 out.append(.interrupted(id: t.turnID + "-interrupted", at: t.endedAtMs > 0 ? t.endedAtMs : at))
             }
             if !tools.isEmpty { out.append(.tools(id: t.turnID + "-tools", tools)) }
+            let endAt = t.endedAtMs > 0 ? t.endedAtMs : at
+            if endAt > 0 { emitHandoffs(upTo: endAt) }
         }
+        emitHandoffs(upTo: Int64.max)
         return grouped(out)
     }
 

@@ -79,6 +79,7 @@ export interface SocketLike {
 export interface LinkOptions {
   /** wss://<host>/v1/client. */
   url: string;
+  expectedHubId?: string;
   /** ClientHello's fields; the link adds the version and the drops. */
   hello: () => { appVersion: string; platform: string; deviceId: string; capabilities: string[] };
   socket?: (url: string) => SocketLike;
@@ -304,6 +305,11 @@ export class HubLink {
     if (this.conn !== c) return;
     if (reply.body.case !== "welcome") {
       this.drop(c, "hello failed: no welcome", false);
+      return;
+    }
+    if (this.opts.expectedHubId && reply.body.value.hubId !== this.opts.expectedHubId) {
+      c.socket.close();
+      this.ended(c, 4401, "Firelink identity changed", false);
       return;
     }
     c.welcomed = true;

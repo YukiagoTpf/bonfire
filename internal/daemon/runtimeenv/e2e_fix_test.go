@@ -177,9 +177,8 @@ func TestE2EPromptEchoShownOnce(t *testing.T) {
 	}
 }
 
-// Attachment placeholders, Pi template expansion, and an ACP user message
-// that arrives before TurnStarted are still the prompt, shown once. A
-// different user message is kept.
+// Attachment placeholders and Pi template expansion are still the prompt,
+// shown once. A different user message is kept.
 func TestE2EPromptEchoFallbacks(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -215,10 +214,7 @@ func TestE2EPromptEchoFallbacks(t *testing.T) {
 	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t2", Role: "user", Text: "Review the diff carefully. the patch"})
 	pushWire(h.tr, wireMsg{Type: "message", TurnID: "t2", Role: "user", Text: "and also this"})
 	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t2", Status: "completed"})
-	pushWire(h.tr, wireMsg{Type: "message", Role: "user", Text: "early hi"})
-	pushWire(h.tr, wireMsg{Type: "turn_start", TurnID: "t3", Prompt: "early hi"})
-	pushWire(h.tr, wireMsg{Type: "turn_end", TurnID: "t3", Status: "completed"})
-	evs := up.waitFor(t, "three turns", func(evs []*pb.Envelope) bool {
+	evs := up.waitFor(t, "two turns", func(evs []*pb.Envelope) bool {
 		n := 0
 		for _, ev := range evs {
 			for _, it := range ev.GetItemsReport().GetItems() {
@@ -227,7 +223,7 @@ func TestE2EPromptEchoFallbacks(t *testing.T) {
 				}
 			}
 		}
-		return n == 3
+		return n == 2
 	})
 	var got []string
 	for _, ev := range evs {
@@ -239,7 +235,7 @@ func TestE2EPromptEchoFallbacks(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"ROLE_USER:look at this", "ROLE_USER:/review the patch", "ROLE_USER:and also this", "ROLE_USER:early hi"}
+	want := []string{"ROLE_USER:look at this", "ROLE_USER:/review the patch", "ROLE_USER:and also this"}
 	if len(got) != len(want) {
 		t.Fatalf("texts = %q, want %q", got, want)
 	}

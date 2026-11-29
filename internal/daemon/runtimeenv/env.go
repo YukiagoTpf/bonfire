@@ -267,8 +267,8 @@ type rtSession struct {
 	// reload that does not list it (Codex leaves out a turn in progress).
 	activeTurnStart *pb.Item
 	activeTurnRec   recordedTurn
-	// echo drops the agent's copy of the prompt, including an ACP user
-	// message that arrived before TurnStarted.
+	// echo drops the agent's copy of the prompt. ACP flavours also buffer
+	// a user message that arrived before TurnStarted.
 	echo echoGate
 	// reloadCancel ends a reload under way (an interrupt does not wait for it).
 	reloadCancel context.CancelFunc
@@ -1036,6 +1036,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		nativeCursor:      rec.NativeCursor,
 		nativeCursorStale: rec.NativeCursorStale,
 		sentSteers:        maps.Clone(rec.SentSteers),
+		echo:              newEchoGate(rec.State.Ref.Agent),
 	}
 	for id, at := range rec.SentSteerIDs {
 		if s.sentSteers == nil {
@@ -2272,6 +2273,7 @@ func (e *Env) openNewSession(
 		bgTasks:        map[string]runtime.BackgroundTask{},
 		turnByID:       map[string]int{},
 		loopDone:       loopDone,
+		echo:           newEchoGate(ref.Agent),
 	}
 
 	e.host.bindSessionKey(s.id, s.key)
@@ -4476,6 +4478,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		e.handleTurnEnded(ctx, s, ev, now)
 
 	case runtime.TextDeltaEvent:
+		e.flushEarlyEcho(ctx, s, now)
 		e.mu.Lock()
 		if ev.Reset {
 			s.live.text = ev.Delta
@@ -4489,6 +4492,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		e.mu.Unlock()
 
 	case runtime.ThinkingDeltaEvent:
+		e.flushEarlyEcho(ctx, s, now)
 		e.mu.Lock()
 		s.live.thinking = truncateTailUTF8(s.live.thinking+ev.Delta, maxLiveTail)
 		if ev.TurnID != "" {
@@ -4498,6 +4502,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		e.mu.Unlock()
 
 	case runtime.ToolOutputDeltaEvent:
+		e.flushEarlyEcho(ctx, s, now)
 		e.mu.Lock()
 		if s.live.toolUseID != ev.ToolUseID || ev.Reset {
 			s.live.toolUseID = ev.ToolUseID
@@ -4546,12 +4551,14 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		}
 
 	case runtime.InteractionOpenedEvent:
+		e.flushEarlyEcho(ctx, s, now)
 		e.handleInteractionOpened(ctx, s, ev, now)
 
 	case runtime.InteractionClosedEvent:
 		e.handleInteractionClosed(ctx, s, ev)
 
 	case runtime.BackgroundTaskEvent:
+		e.flushEarlyEcho(ctx, s, now)
 		e.mu.Lock()
 		id := ev.Task.ToolUseID
 		if id == "" {
@@ -4570,6 +4577,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		e.reportSessions(ctx)
 
 	case runtime.SessionClosedEvent:
+		e.flushEarlyEcho(ctx, s, now)
 		e.handleSessionClosed(ctx, s, runner, dt, ev, now)
 
 	default:
@@ -4593,6 +4601,10 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			if echoed {
 				return
 			}
+		} else {
+			// ACP can emit the user message before TurnStarted; a later tool
+			// start or notice must not pass that line in the item stream.
+			e.flushEarlyEcho(ctx, s, now)
 		}
 		if it := translateCanonicalItem(ev, e.files, now); it != nil {
 			e.mu.Lock()
@@ -4604,6 +4616,18 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 			// A steer the agent did not take goes back to the local queue.
 			e.requeueUntakenSteer(ctx, s, qe)
 		}
+	}
+}
+
+func (e *Env) flushEarlyEcho(ctx context.Context, s *rtSession, now time.Time) {
+	e.mu.Lock()
+	m := s.echo.takeEarly()
+	e.mu.Unlock()
+	if m == nil {
+		return
+	}
+	if it := translateCanonicalItem(*m, e.files, now); it != nil {
+		e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
 	}
 }
 

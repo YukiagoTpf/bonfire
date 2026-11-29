@@ -470,11 +470,32 @@ func piTemplateMatch(prompt, echo string) bool {
 	return strings.HasSuffix(prefix, ". ") && !strings.Contains(prefix, "\n")
 }
 
-// echoGate drops the agent's copy of the prompt, including an ACP user
-// message that arrived before TurnStarted (no TurnID yet).
+// echoGate drops the agent's copy of the prompt. earlyOK is set for ACP
+// flavours whose runner can emit the user message before TurnStarted;
+// others never buffer (Claude's out-of-turn user lines are real messages).
 type echoGate struct {
-	echo  *promptEcho
-	early *runtime.MessageEvent
+	echo    *promptEcho
+	early   *runtime.MessageEvent
+	earlyOK bool
+}
+
+func buffersEarlyUserEcho(kind runtime.Kind) bool {
+	switch kind {
+	case runtime.KindGrok, runtime.KindAgy:
+		return true
+	}
+	return kind == runtime.Kind("acp")
+}
+
+func newEchoGate(kind runtime.Kind) echoGate {
+	return echoGate{earlyOK: buffersEarlyUserEcho(kind)}
+}
+
+func sessionKind(s *rtSession) runtime.Kind {
+	if s == nil {
+		return ""
+	}
+	return s.ref.Agent
 }
 
 func couldBePromptEcho(m runtime.MessageEvent) bool {
@@ -500,8 +521,8 @@ func (g *echoGate) message(m runtime.MessageEvent) (drop bool, leftover *runtime
 		g.echo = nil
 		return true, nil
 	}
-	if g.echo == nil && m.TurnID == "" && couldBePromptEcho(m) {
-		leftover = g.early
+	if g.earlyOK && g.echo == nil && m.TurnID == "" && couldBePromptEcho(m) {
+		leftover = g.takeEarly()
 		cp := m
 		g.early = &cp
 		return true, leftover
@@ -509,11 +530,15 @@ func (g *echoGate) message(m runtime.MessageEvent) (drop bool, leftover *runtime
 	return false, nil
 }
 
-func (g *echoGate) end() (leftover *runtime.MessageEvent) {
-	g.echo = nil
+func (g *echoGate) takeEarly() *runtime.MessageEvent {
 	m := g.early
 	g.early = nil
 	return m
+}
+
+func (g *echoGate) end() (leftover *runtime.MessageEvent) {
+	g.echo = nil
+	return g.takeEarly()
 }
 
 // translateTurnEnded maps TurnEndedEvent to the turn-closing proto Item.

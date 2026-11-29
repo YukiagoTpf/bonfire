@@ -204,7 +204,7 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 	now := e.now()
 	var items []*pb.Item
 	var turns []recordedTurn
-	var echo echoGate
+	echo := newEchoGate(sessionKind(s))
 	appendMsg := func(m *runtime.MessageEvent) {
 		if m == nil {
 			return
@@ -236,11 +236,15 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 			runtime.SessionBoundEvent, runtime.SessionClosedEvent:
 			// Session state, not conversation items.
 		default:
+			// ACP may have held a user message that arrived before TurnStarted.
+			// A later text/tool/notice must not pass it in the transcript.
+			appendMsg(echo.takeEarly())
 			if it := translateCanonicalItem(ev, e.files, now); it != nil {
 				items = append(items, it)
 			}
 		}
 	}
+	appendMsg(echo.takeEarly())
 
 	var running *pb.Item
 	s.turnsMu.Lock()

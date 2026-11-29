@@ -172,7 +172,7 @@ export function ProjectPage({
       {mode === "page" ? (
         <header className={cn("flex shrink-0 items-center gap-2 border-b border-border bg-surface px-2", short ? "h-12" : "h-14")}>
           {onBack ? <IconButton icon={BackIcon} label="返回" onClick={onBack} /> : <span className="w-2" />}
-          <ProjectAvatar project={project.name} size="sm" />
+          <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
           <h1 className="min-w-0 flex-1 truncate text-base font-medium text-text">{project.name}</h1>
           {menu}
         </header>
@@ -195,7 +195,7 @@ export function ProjectPage({
           <section aria-label="项目信息" className="flex flex-col gap-2">
             {mode === "tab" ? (
               <div className="flex items-center gap-2">
-                <ProjectAvatar project={project.name} size="sm" />
+                <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
                 <h2 className="min-w-0 flex-1 truncate text-base font-medium text-text">{project.name}</h2>
                 {project.pinned ? <span className="shrink-0 rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">已置顶</span> : null}
                 {menu}

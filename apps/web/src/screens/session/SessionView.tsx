@@ -314,7 +314,15 @@ function SessionHeader({
       {session.role === "super" ? (
         <FireKeeperAvatar size="sm" />
       ) : (
-        <SessionAvatar project={session.project} agent={session.agent} emoji={session.emoji} size="sm" />
+        <SessionAvatar
+          project={session.project}
+          projectId={session.projectId}
+          agent={session.agent}
+          model={session.model}
+          emoji={session.emoji}
+          repoAvatar={session.repoAvatar}
+          size="sm"
+        />
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <h1 className="truncate text-sm font-medium text-text">{name}</h1>
@@ -697,7 +705,16 @@ function TeamList({ workers, onOpenSession }: { workers: Session[]; onOpenSessio
       {workers.map((w) => (
         <li key={w.id}>
           <ListRow
-            avatar={<SessionAvatar project={w.project} agent={w.agent} emoji={w.emoji} />}
+            avatar={
+              <SessionAvatar
+                project={w.project}
+                projectId={w.projectId}
+                agent={w.agent}
+                model={w.model}
+                emoji={w.emoji}
+                repoAvatar={w.repoAvatar}
+              />
+            }
             title={sessionName(w)}
             subtitle={`${names.attention(w.attention)} · ${w.brief?.now ?? ""}`}
             tone={ATTENTION_TONE[w.attention]}

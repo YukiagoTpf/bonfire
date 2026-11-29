@@ -8,6 +8,7 @@ import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
 import { failureText } from "@/model/transport";
+import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { usePaneVisible } from "@/ui/paneVisible";
 import { cn } from "@/ui/cn";
@@ -132,18 +133,29 @@ export function SessionPane({
     <div className="@container relative flex h-full min-h-0">
       <div className="@container/talk flex min-w-0 flex-1 flex-col" onFocusCapture={() => onWorkerFocus(false)} onPointerDownCapture={() => onWorkerFocus(false)}>
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
-          <h2 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-secondary">
-            <span className="min-w-0 truncate text-sm font-medium text-text">{name}</span>
-            {/* A narrow pane keeps the name and the state; the role, agent and model give way first. */}
-            {/* Each part carries its own 「·」, so a part that gives way or is empty leaves none behind (ui-guidelines 11.1). */}
-            <HeaderPart className="shrink-0 @max-xl/talk:hidden">{isLeader ? "Leader" : "独行"}</HeaderPart>
-            <HeaderPart className="shrink-0 @max-2xl/talk:hidden">{agentName(session.agent)}</HeaderPart>
-            {/* A new session, or a plugin's agent, may not have said its model yet. */}
-            {session.model ? <HeaderPart className="max-w-40 min-w-0 shrink @max-2xl/talk:hidden">{modelName(session.model)}</HeaderPart> : null}
-            <HeaderPart className="shrink-0">
-              <StateWords session={session} />
-            </HeaderPart>
-          </h2>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <SessionAvatar
+              project={session.project}
+              projectId={session.projectId}
+              agent={session.agent}
+              model={session.model}
+              emoji={session.emoji}
+              repoAvatar={session.repoAvatar}
+              size="sm"
+            />
+            <h2 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-secondary">
+              <span className="min-w-0 truncate text-sm font-medium text-text">{name}</span>
+              {/* A narrow pane keeps the name and the state; the role, agent and model give way first. */}
+              {/* Each part carries its own 「·」, so a part that gives way or is empty leaves none behind (ui-guidelines 11.1). */}
+              <HeaderPart className="shrink-0 @max-xl/talk:hidden">{isLeader ? "Leader" : "独行"}</HeaderPart>
+              <HeaderPart className="shrink-0 @max-2xl/talk:hidden">{agentName(session.agent)}</HeaderPart>
+              {/* A new session, or a plugin's agent, may not have said its model yet. */}
+              {session.model ? <HeaderPart className="max-w-40 min-w-0 shrink @max-2xl/talk:hidden">{modelName(session.model)}</HeaderPart> : null}
+              <HeaderPart className="shrink-0">
+                <StateWords session={session} />
+              </HeaderPart>
+            </h2>
+          </div>
           {session.ended ? null : (
             <>
               {session.caps.steer ? (
@@ -374,13 +386,24 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   return (
     <section aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <h3 className="truncate text-sm font-medium text-text">{name}</h3>
-          <span className="flex min-w-0 items-center gap-1 text-xs text-secondary">
-            <ReadOnlyIcon aria-hidden className="size-3 shrink-0" />
-            <span className="shrink-0">Worker · 只读 ·</span>
-            <StateWords session={worker} />
-          </span>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <SessionAvatar
+            project={worker.project}
+            projectId={worker.projectId}
+            agent={worker.agent}
+            model={worker.model}
+            emoji={worker.emoji}
+            repoAvatar={worker.repoAvatar}
+            size="sm"
+          />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h3 className="truncate text-sm font-medium text-text">{name}</h3>
+            <span className="flex min-w-0 items-center gap-1 text-xs text-secondary">
+              <ReadOnlyIcon aria-hidden className="size-3 shrink-0" />
+              <span className="shrink-0">Worker · 只读 ·</span>
+              <StateWords session={worker} />
+            </span>
+          </div>
         </div>
         {worker.caps.interrupt && !worker.ended ? (
           <Button

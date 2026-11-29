@@ -85,6 +85,22 @@
   --project-9: #5b6cc8;
   --on-project: #ffffff;
 
+  /* Repo avatar white backing & persona family rings (docs/layout.md section 5). */
+  --avatar-backing: #ffffff;
+  --family-claude: #d97757;
+  --family-gpt: #10a37f;
+  --family-deepseek: #4d6bfe;
+  --family-gemini: #a8b8ff;
+  --family-kimi: #1b2a55;
+  --family-qwen: #615ced;
+  --family-glm: #dde3ea;
+  --family-grok: #26262a;
+  --family-mistral: #ffb000;
+  --family-llama: #9fd4f5;
+  --family-minimax: #f0447a;
+  --family-doubao: #00c2cc;
+  --family-other: #8c8279;
+
   /* Chat bubbles (layout H's Fire Keeper, ui-guidelines 4.1): yours, and
      the agent's at the cards' level. Not ember, not a state colour. */
   --bubble-out: #e3e9f6;
@@ -230,6 +246,21 @@
   --color-project-8: var(--project-8);
   --color-project-9: var(--project-9);
   --color-on-project: var(--on-project);
+
+  --color-avatar-backing: var(--avatar-backing);
+  --color-family-claude: var(--family-claude);
+  --color-family-gpt: var(--family-gpt);
+  --color-family-deepseek: var(--family-deepseek);
+  --color-family-gemini: var(--family-gemini);
+  --color-family-kimi: var(--family-kimi);
+  --color-family-qwen: var(--family-qwen);
+  --color-family-glm: var(--family-glm);
+  --color-family-grok: var(--family-grok);
+  --color-family-mistral: var(--family-mistral);
+  --color-family-llama: var(--family-llama);
+  --color-family-minimax: var(--family-minimax);
+  --color-family-doubao: var(--family-doubao);
+  --color-family-other: var(--family-other);
 
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",

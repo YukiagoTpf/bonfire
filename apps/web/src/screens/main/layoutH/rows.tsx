@@ -95,7 +95,7 @@ export function SmithRow({
     <div data-row={keeper.id}>
       <ListRow
         size={compact ? "md" : "lg"}
-        avatar={<ProjectAvatar project={keeper.project} size={compact ? "sm" : undefined} />}
+        avatar={<ProjectAvatar project={keeper.project} projectId={keeper.projectId} repoAvatar={keeper.repoAvatar} size={compact ? "sm" : undefined} />}
         title={name}
         qualifier={data.where}
         subtitle={
@@ -247,7 +247,15 @@ export function LeaderRow({
           className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
         <span className="pointer-events-none pt-0.5">
-          <SessionAvatar project={leader.project} agent={leader.agent} emoji={leader.emoji} size={depth ? "sm" : "md"} />
+          <SessionAvatar
+            project={leader.project}
+            projectId={leader.projectId}
+            agent={leader.agent}
+            model={leader.model}
+            emoji={leader.emoji}
+            repoAvatar={leader.repoAvatar}
+            size={depth ? "sm" : "md"}
+          />
         </span>
         <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-1.5">
@@ -293,7 +301,16 @@ export function SoloRow({ session, asks, onOpen, selected = false }: { session: 
   return (
     <div data-row={session.id}>
       <ListRow
-        avatar={<SessionAvatar project={session.project} agent={session.agent} emoji={session.emoji} />}
+        avatar={
+          <SessionAvatar
+            project={session.project}
+            projectId={session.projectId}
+            agent={session.agent}
+            model={session.model}
+            emoji={session.emoji}
+            repoAvatar={session.repoAvatar}
+          />
+        }
         title={name}
         subtitle={ask ? askLine(ask.data) : `${word} · ${where}`}
         tone={ask ? "waiting" : answered ? "idle" : ATTENTION_TONE[session.attention]}

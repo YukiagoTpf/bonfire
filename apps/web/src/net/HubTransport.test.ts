@@ -9,6 +9,7 @@ import {
   LauncherListSchema,
   ModelListSchema,
   ModelOptionSchema,
+  PersonaSchema,
   QueueActionResultSchema,
   SendResultSchema,
   SessionItemsSchema,
@@ -918,6 +919,148 @@ describe("HubTransport", () => {
       // Stopping revokes cached object URLs.
       t.stop();
       expect(revoked).toEqual(["blob:test-1"]);
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  it("revokes object URLs on LRU eviction, persona updates/deletes, session deletes, and guards shared in-flight/stop races", async () => {
+    const { sockets, make } = socketFactory();
+    const created: string[] = [];
+    const revoked: string[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => {
+      const next = `blob:obj-${created.length + 1}`;
+      created.push(next);
+      return next;
+    };
+    URL.revokeObjectURL = (u: string) => {
+      revoked.push(u);
+    };
+
+    try {
+      let releaseSlow!: () => void;
+      const slowGate = new Promise<void>((resolve) => {
+        releaseSlow = resolve;
+      });
+      let slowCalls = 0;
+
+      const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/v1/ws-ticket")) {
+          return new Response(JSON.stringify({ ticket: "tk-cache", expires_at_ms: Date.now() + 30_000 }), { status: 200 });
+        }
+        if (url.includes("slow=1")) {
+          slowCalls++;
+          await slowGate;
+          if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        }
+        return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+      }) as unknown as typeof fetch;
+
+      const t = new HubTransport({
+        spaceId: "space-cache",
+        baseUrl: "https://work.example.com:8443",
+        authToken: "secret-cache-token",
+        url: "wss://work.example.com:8443/v1/client",
+        deviceId: "dev-cache",
+        hubName: "公司",
+        appVersion: "dev",
+        socket: make,
+        fetch: fetcher,
+        random: () => 0,
+      });
+
+      t.start();
+      await flush();
+      await sockets[0]!.welcome("公司", { role: DeviceRole.OWNER });
+      await flush();
+      sockets[0]!.okAll("subscribe");
+      sockets[0]!.push({
+        case: "fleetUpdate",
+        value: create(FleetUpdateSchema, {
+          rev: 1n,
+          full: true,
+          sessions: [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", workspaceName: "acme-api" })],
+          personas: [create(PersonaSchema, { family: "claude", imageId: "v1" })],
+        }),
+      });
+      await flush();
+
+      // 1) Shared in-flight dedup: caller A aborting its own signal does not abort caller B.
+      const ctrlA = new AbortController();
+      const ctrlB = new AbortController();
+      const pA = t.resolveMediaUrl("/v1/personas/gpt?v=g1&slow=1", ctrlA.signal);
+      const pB = t.resolveMediaUrl("/v1/personas/gpt?v=g1&slow=1", ctrlB.signal);
+      ctrlA.abort();
+      releaseSlow();
+      const [uA, uB] = await Promise.all([pA, pB]);
+      expect(slowCalls).toBe(1);
+      expect(uA).toBe("blob:obj-1");
+      expect(uB).toBe("blob:obj-1");
+
+      // 2) Persona update revokes the replaced object URL immediately; delete revokes the new one.
+      const c1 = await t.resolveMediaUrl("/v1/personas/claude?v=v1");
+      expect(c1).toBe("blob:obj-2");
+      sockets[0]!.push({
+        case: "fleetUpdate",
+        value: create(FleetUpdateSchema, {
+          rev: 2n,
+          personas: [create(PersonaSchema, { family: "claude", imageId: "v2" })],
+        }),
+      });
+      await flush();
+      expect(revoked).toContain("blob:obj-2");
+
+      const c2 = await t.resolveMediaUrl("/v1/personas/claude?v=v2");
+      expect(c2).toBe("blob:obj-3");
+      sockets[0]!.push({
+        case: "fleetUpdate",
+        value: create(FleetUpdateSchema, {
+          rev: 3n,
+          deleted: [create(DeletedSchema, { kind: "persona", key: "claude" })],
+        }),
+      });
+      await flush();
+      expect(revoked).toContain("blob:obj-3");
+
+      // 3) Session deletion revokes cached repo-avatar blob URLs belonging to that session.
+      const repoBlob = await t.resolveMediaUrl(`/v1/blobs/${"a".repeat(32)}?session=${encodeURIComponent(KEY)}`);
+      expect(repoBlob).toBe("blob:obj-4");
+      sockets[0]!.push({
+        case: "fleetUpdate",
+        value: create(FleetUpdateSchema, {
+          rev: 4n,
+          deleted: [create(DeletedSchema, { kind: "session", key: KEY })],
+        }),
+      });
+      await flush();
+      expect(revoked).toContain("blob:obj-4");
+
+      // 4) LRU eviction past 128 revokes the least-recently-used entry (and touching refreshes order).
+      const evictedBefore = revoked.length;
+      // Cache currently holds only blob:obj-1 (/v1/personas/gpt?v=g1&slow=1). Add 127 more to reach 128.
+      const blobUrls: string[] = [];
+      for (let i = 0; i < 127; i++) {
+        const hex = i.toString(16).padStart(32, "0");
+        const u = await t.resolveMediaUrl(`/v1/blobs/${hex}?session=m1%2Fnative%2Fclaude%3Ab`);
+        blobUrls.push(u!);
+      }
+      expect(revoked.length).toBe(evictedBefore);
+      // Touch blob:obj-1 so blobUrls[0] becomes the oldest entry.
+      expect(await t.resolveMediaUrl("/v1/personas/gpt?v=g1&slow=1")).toBe("blob:obj-1");
+      // Adding 129th entry evicts blobUrls[0], NOT blob:obj-1.
+      const hex128 = (128).toString(16).padStart(32, "0");
+      await t.resolveMediaUrl(`/v1/blobs/${hex128}?session=m1%2Fnative%2Fclaude%3Ab`);
+      expect(revoked).toContain(blobUrls[0]);
+      expect(revoked).not.toContain("blob:obj-1");
+
+      // 5) Stopping revokes remaining cached URLs and ignores late in-flight resolutions.
+      t.stop();
+      expect(revoked).toContain("blob:obj-1");
+      expect(await t.resolveMediaUrl("/v1/personas/claude?v=after-stop")).toBeUndefined();
     } finally {
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;

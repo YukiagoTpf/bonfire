@@ -180,6 +180,24 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "non-owner": placeState("空态：非 owner 设备", "no-fire-keeper-non-owner", { page: "fire-keeper" }),
     },
   },
+  avatars: {
+    title: "仓库头像与人设",
+    states: {
+      agents: {
+        title: "主界面：仓库头像、模型人设圆标与回退（布局 H / I）",
+        render: ({ open, wide }) => (
+          <Demo scenario={SCENARIOS["avatars-custom"]}>
+            <MainScreen initial={{ page: "agents", session: open ?? (wide ? "claude:l-login" : undefined) }} />
+          </Demo>
+        ),
+      },
+      project: placeState("项目页：仓库头像与会话人设", "avatars-custom", {
+        page: "agents",
+        project: "acme-api",
+        projectTab: "sessions",
+      }),
+    },
+  },
   plugins: {
     title: "插件管理（P1b）",
     states: {

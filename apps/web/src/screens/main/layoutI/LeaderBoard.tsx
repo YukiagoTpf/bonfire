@@ -6,6 +6,7 @@ import { lastWords } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { agentName } from "@/model/words";
 import { failureText } from "@/model/transport";
+import { SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { InterjectIcon, StopIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -105,7 +106,7 @@ function BoardRow({
   const spoken = [name, ask ? askSpoken() : state === "idle" ? "" : STATE_WORDS[state], line].filter(Boolean).join("，");
   return (
     <li data-board-row={session.id}>
-      <div className={cn("relative flex min-h-12 items-center gap-2 py-1.5 pr-1 pl-3 transition-colors duration-fast", open ? "bg-selected" : "hover:bg-hover")}>
+      <div className={cn("relative flex min-h-12 items-center gap-3 py-1.5 pr-1 pl-3 transition-colors duration-fast", open ? "bg-selected" : "hover:bg-hover")}>
         <button
           type="button"
           aria-label={spoken}
@@ -113,15 +114,26 @@ function BoardRow({
           onClick={() => (ask ? asks.toggle(session.id) : onOpen(session.id))}
           className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
+        <span className="pointer-events-none shrink-0">
+          <SessionAvatar
+            project={session.project}
+            projectId={session.projectId}
+            agent={session.agent}
+            model={session.model}
+            emoji={session.emoji}
+            repoAvatar={session.repoAvatar}
+            size="sm"
+          />
+        </span>
         <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <StateMark state={state} />
+          <span className="flex min-w-0 items-center gap-1.5">
+            <StateMark state={state} slot={false} />
             <span className={cn("min-w-0 truncate text-sm text-text", state === "unseen" && "font-medium")}>{name}</span>
             <span className="shrink-0 text-xs text-secondary">
               {agentName(session.agent)} · <CardTimeText time={ask ? { since: session.escalation?.at ?? session.updatedAt, now: hub.now, style: "ago" } : status.time} />
             </span>
           </span>
-          <span className="truncate pl-4 text-xs text-secondary">{line}</span>
+          <span className="truncate text-xs text-secondary">{line}</span>
         </span>
         {session.ended ? null : (
           <span className="relative z-10 flex shrink-0 items-center">

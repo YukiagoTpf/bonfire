@@ -2,6 +2,7 @@ import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { SpaceSwitcher } from "@/spaces";
+import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { ComputerIcon, SettingsIcon } from "@/ui/icons";
@@ -55,6 +56,7 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
           )}
         >
           <StateMark state={state} />
+          {!repo.isSolo ? <ProjectAvatar project={repo.project} projectId={repo.projectId} size="xs" /> : null}
           <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{repo.project}</span>
           {/* What tells two checkouts of one project apart is never cut (7.7): the name gives way first. */}
           {repo.where ? <span className="shrink-0 text-xs text-secondary">{repo.where}</span> : null}

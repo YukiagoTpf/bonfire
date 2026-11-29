@@ -6,6 +6,7 @@
 import { create } from "@bufbuild/protobuf";
 
 import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
+import { personaImageUrl } from "@/model/personas";
 import {
   ConflictError,
   HubPluginDecideLostError,
@@ -141,6 +142,20 @@ const LEDGER_PAGE_LIMIT = 20;
 const PLUGIN_TIMEOUT = 60_000;
 const PINNED_STORAGE_KEY = "bonfire.pinnedProjects.v1";
 const MAX_MEDIA_CACHE = 128;
+
+function personaFamilyFromPath(path: string): string | undefined {
+  if (!path.startsWith("/v1/personas/")) return undefined;
+  const rest = path.slice("/v1/personas/".length);
+  const q = rest.indexOf("?");
+  return q >= 0 ? rest.slice(0, q) : rest;
+}
+
+function blobSessionFromPath(path: string): string | undefined {
+  if (!path.startsWith("/v1/blobs/")) return undefined;
+  const q = path.indexOf("?");
+  if (q < 0) return undefined;
+  return new URLSearchParams(path.slice(q + 1)).get("session") ?? undefined;
+}
 
 export function pinnedStorageKeyForSpace(spaceId?: string): string {
   return spaceId && spaceId !== "serving" ? `${PINNED_STORAGE_KEY}.${spaceId}` : PINNED_STORAGE_KEY;
@@ -309,6 +324,8 @@ export class HubTransport implements Transport {
   private readonly pinnedKey: string;
   private readonly mediaUrls = new Map<string, string>();
   private readonly mediaInFlight = new Map<string, Promise<string | undefined>>();
+  private mediaAbort = new AbortController();
+  private stopped = false;
   private fleet: Fleet = EMPTY_FLEET;
   private readonly data = new Map<string, SessionData>();
   private readonly follows = new Map<string, Follow>();
@@ -405,6 +422,8 @@ export class HubTransport implements Transport {
 
   /** Dials, and keeps the page's clock and visibility in step. */
   start(): void {
+    this.stopped = false;
+    this.mediaAbort = new AbortController();
     this.link.start();
     this.ticker = setInterval(() => this.changed(), TICK);
     const onVisibility = () => {
@@ -428,6 +447,8 @@ export class HubTransport implements Transport {
 
   /** For good: signed out, or turned away. */
   stop(): void {
+    this.stopped = true;
+    this.mediaAbort.abort();
     void this.terminal?.close();
     clearInterval(this.ticker);
     for (const off of this.offs) off();
@@ -442,12 +463,15 @@ export class HubTransport implements Transport {
 
   /**
    * Fetches a cross-origin blob or persona image using Authorization and caches
-   * its local `blob:` object URL until this transport stops.
+   * its local `blob:` object URL until evicted, replaced, or this transport stops.
+   * Shared in-flight requests follow the transport's lifecycle rather than any
+   * single caller's unmount so one unmounting component never aborts another.
    */
-  resolveMediaUrl(path: string, signal?: AbortSignal): Promise<string | undefined> {
+  resolveMediaUrl(path: string, _signal?: AbortSignal): Promise<string | undefined> {
     if (!this.crossOrigin || !this.opts.baseUrl || !this.opts.authToken) {
       return Promise.resolve(path);
     }
+    if (this.stopped) return Promise.resolve(undefined);
     if (!path.startsWith("/v1/blobs/") && !path.startsWith("/v1/personas/")) {
       return Promise.resolve(undefined);
     }
@@ -463,15 +487,16 @@ export class HubTransport implements Transport {
     const baseUrl = this.opts.baseUrl;
     const authToken = this.opts.authToken;
     const http = this.opts.fetch ?? globalThis.fetch;
-    const pending = http(`${baseUrl}${path}`, {
+    const pending: Promise<string | undefined> = http(`${baseUrl}${path}`, {
       method: "GET",
       credentials: "omit",
       headers: { Authorization: `Bonfire ${authToken}` },
-      signal,
+      signal: this.mediaAbort.signal,
     })
       .then(async (res) => {
-        if (!res.ok) return undefined;
+        if (!res.ok || this.stopped || this.mediaInFlight.get(path) !== pending) return undefined;
         const blob = await res.blob();
+        if (this.stopped || this.mediaInFlight.get(path) !== pending) return undefined;
         const objectUrl = URL.createObjectURL(blob);
         if (this.mediaUrls.size >= MAX_MEDIA_CACHE) {
           const oldest = this.mediaUrls.keys().next().value;
@@ -486,10 +511,48 @@ export class HubTransport implements Transport {
       })
       .catch(() => undefined)
       .finally(() => {
-        this.mediaInFlight.delete(path);
+        if (this.mediaInFlight.get(path) === pending) this.mediaInFlight.delete(path);
       });
     this.mediaInFlight.set(path, pending);
     return pending;
+  }
+
+  /** Revokes and drops cached or in-flight persona object URLs that no longer match the hub's current imageId. */
+  private prunePersonaMediaCache(families: ReadonlySet<string>): void {
+    for (const [key, objectUrl] of this.mediaUrls) {
+      const fam = personaFamilyFromPath(key);
+      if (!fam || !families.has(fam)) continue;
+      const current = this.fleet.personas.get(fam);
+      const expected = current?.imageId ? personaImageUrl(fam, current.imageId) : undefined;
+      if (key !== expected) {
+        URL.revokeObjectURL(objectUrl);
+        this.mediaUrls.delete(key);
+      }
+    }
+    for (const key of this.mediaInFlight.keys()) {
+      const fam = personaFamilyFromPath(key);
+      if (!fam || !families.has(fam)) continue;
+      const current = this.fleet.personas.get(fam);
+      const expected = current?.imageId ? personaImageUrl(fam, current.imageId) : undefined;
+      if (key !== expected) {
+        this.mediaInFlight.delete(key);
+      }
+    }
+  }
+
+  /** Revokes and drops cached or in-flight blob object URLs belonging to removed sessions. */
+  private pruneSessionMediaCache(sessionKeys: ReadonlySet<string>): void {
+    for (const [key, objectUrl] of this.mediaUrls) {
+      const session = blobSessionFromPath(key);
+      if (!session || !sessionKeys.has(session)) continue;
+      URL.revokeObjectURL(objectUrl);
+      this.mediaUrls.delete(key);
+    }
+    for (const key of this.mediaInFlight.keys()) {
+      const session = blobSessionFromPath(key);
+      if (!session || !sessionKeys.has(session)) continue;
+      this.mediaInFlight.delete(key);
+    }
   }
 
   getStatus(): LinkStatus {
@@ -1058,6 +1121,7 @@ export class HubTransport implements Transport {
         }),
       );
       this.fleet = { ...this.fleet, personas };
+      this.prunePersonaMediaCache(new Set([FIRE_KEEPER_FAMILY]));
       this.changed();
     }
   }
@@ -1079,6 +1143,7 @@ export class HubTransport implements Transport {
       const personas = new Map(this.fleet.personas);
       personas.delete(FIRE_KEEPER_FAMILY);
       this.fleet = { ...this.fleet, personas };
+      this.prunePersonaMediaCache(new Set([FIRE_KEEPER_FAMILY]));
       this.changed();
     }
   }
@@ -1335,11 +1400,24 @@ export class HubTransport implements Transport {
   }
 
   private applyFleet(u: Parameters<typeof applyFleet>[1]) {
+    const prevPersonas = this.fleet.personas;
     this.fleet = applyFleet(this.fleet, u);
-    for (const d of u.deleted) {
-      if (d.kind === "session") this.data.delete(d.key);
-      if (d.kind === "project") this.ledgerFollows.delete(d.key);
+    const touchedPersonas = new Set<string>();
+    if (u.full) {
+      for (const fam of prevPersonas.keys()) touchedPersonas.add(fam);
     }
+    for (const p of u.personas) touchedPersonas.add(p.family);
+    const deletedSessions = new Set<string>();
+    for (const d of u.deleted) {
+      if (d.kind === "session") {
+        this.data.delete(d.key);
+        deletedSessions.add(d.key);
+      }
+      if (d.kind === "project") this.ledgerFollows.delete(d.key);
+      if (d.kind === "persona") touchedPersonas.add(d.key);
+    }
+    if (touchedPersonas.size > 0) this.prunePersonaMediaCache(touchedPersonas);
+    if (deletedSessions.size > 0) this.pruneSessionMediaCache(deletedSessions);
     this.changed();
   }
 

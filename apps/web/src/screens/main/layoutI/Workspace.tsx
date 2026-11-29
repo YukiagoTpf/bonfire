@@ -4,6 +4,7 @@ import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
 import { sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
+import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { AddIcon, CloseIcon, InspectorIcon, ProjectIcon } from "@/ui/icons";
@@ -178,6 +179,7 @@ export function Workspace({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-4">
+        {!repo.isSolo ? <ProjectAvatar project={repo.project} projectId={repo.projectId} size="xs" /> : null}
         <h1 className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="min-w-0 truncate text-sm font-medium text-text">{repo.project}</span>
           {repo.machine ? <span className="shrink-0 text-xs text-secondary">· {repo.machine}</span> : null}

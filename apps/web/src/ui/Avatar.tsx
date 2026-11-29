@@ -1,5 +1,8 @@
 import { cva } from "class-variance-authority";
+import { useState } from "react";
 
+import { useMediaUrl, usePersonaUrl, useProjectRepoAvatar } from "@/model/hub";
+import { modelFamily, safePersonaUrl, safeRepoAvatarUrl, type PersonaFamily } from "@/model/personas";
 import { projectColorIndex } from "@/model/projectColor";
 
 import { cn } from "./cn";
@@ -31,6 +34,22 @@ const TINT = [
   "bg-project-9/15",
 ] as const;
 
+const FAMILY_BORDER: Record<PersonaFamily, string> = {
+  claude: "border-family-claude",
+  gpt: "border-family-gpt",
+  deepseek: "border-family-deepseek",
+  gemini: "border-family-gemini",
+  kimi: "border-family-kimi",
+  qwen: "border-family-qwen",
+  glm: "border-family-glm",
+  grok: "border-family-grok",
+  mistral: "border-family-mistral",
+  llama: "border-family-llama",
+  minimax: "border-family-minimax",
+  doubao: "border-family-doubao",
+  other: "border-family-other",
+};
+
 const tile = cva("relative inline-flex shrink-0 items-center justify-center rounded-lg", {
   variants: {
     size: {
@@ -43,13 +62,69 @@ const tile = cva("relative inline-flex shrink-0 items-center justify-center roun
   defaultVariants: { size: "md" },
 });
 
+const BADGE_SIZE: Record<AvatarSize, string> = {
+  xs: "-right-0.5 -bottom-0.5 size-3.5",
+  sm: "-right-1 -bottom-1 size-4",
+  md: "-right-1 -bottom-1 size-4.5",
+  lg: "-right-1 -bottom-1 size-5",
+};
+
 export type AvatarSize = "xs" | "sm" | "md" | "lg";
 export type AgentKind = "claude" | "codex" | "pi" | "grok" | "agy" | (string & {});
 
-/** A project: its colour and a white folder (no initials, docs/layout.md section 5). */
-export function ProjectAvatar({ project, size }: { project: string; size?: AvatarSize }) {
+/**
+ * A project: its repo avatar on a white backing with a thin border when the
+ * hub has one, else its colour and a white folder (no initials, docs/layout.md section 5).
+ */
+export function ProjectAvatar({
+  project,
+  projectId,
+  repoAvatar,
+  size,
+  round = false,
+}: {
+  project: string;
+  projectId?: string;
+  /** Explicit repo avatar URL (or null to force folder fallback); undefined uses synced hub data. */
+  repoAvatar?: string | null;
+  size?: AvatarSize;
+  /** Clip to a circle instead of the default rounded square. */
+  round?: boolean;
+}) {
+  const syncedRepoAvatar = useProjectRepoAvatar(project, projectId);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const rawUrl = safeRepoAvatarUrl(repoAvatar === undefined ? syncedRepoAvatar : (repoAvatar ?? undefined));
+  const media = useMediaUrl(rawUrl);
+  const imgUrl = media.url && !media.failed && failedUrl !== media.url ? media.url : undefined;
+
+  if (imgUrl) {
+    return (
+      <span
+        aria-hidden
+        data-project-avatar="repo"
+        className={cn(
+          tile({ size }),
+          round ? "rounded-full" : null,
+          "overflow-hidden border border-border bg-avatar-backing",
+        )}
+      >
+        <img
+          src={imgUrl}
+          alt=""
+          draggable={false}
+          onError={() => setFailedUrl(imgUrl)}
+          className="size-full object-cover"
+        />
+      </span>
+    );
+  }
+
   return (
-    <span aria-hidden className={cn(tile({ size }), SOLID[projectColorIndex(project)], "text-on-project")}>
+    <span
+      aria-hidden
+      data-project-avatar="folder"
+      className={cn(tile({ size }), round ? "rounded-full" : null, SOLID[projectColorIndex(project)], "text-on-project")}
+    >
       <ProjectIcon fill="currentColor" strokeWidth={1.5} />
     </span>
   );
@@ -77,38 +152,85 @@ export function AgentMark({ agent }: { agent: AgentKind }) {
 }
 
 /**
- * A session: its task emoji on the project's light colour, the agent's
- * mark in the corner; before the emoji is chosen, the project's tile
- * (docs/layout.md section 5, task mode). The state is not drawn here.
+ * A session: its task emoji on the project's light colour (or the project's
+ * repo avatar / folder tile when no emoji is set), with the model family's
+ * persona image (ringed in its family colour) or the agent's mark in the
+ * corner (docs/layout.md section 5, task mode). State is never drawn here.
  */
 export function SessionAvatar({
   project,
+  projectId,
   agent,
+  model = "",
   emoji,
+  repoAvatar,
+  persona,
   size,
   badge = true,
 }: {
   project: string;
+  projectId?: string;
   agent: AgentKind;
+  /** Session model string used to pick the persona family (falls back to agent when empty). */
+  model?: string;
   emoji?: string;
+  /** Explicit repo avatar URL (or null); undefined uses synced hub data when emoji is absent. */
+  repoAvatar?: string | null;
+  /** Explicit persona image URL (or null to force AgentMark fallback); undefined uses synced hub data. */
+  persona?: string | null;
   size?: AvatarSize;
-  /** The agent's mark in the corner; off for the small Leader faces on a Keeper row (layout 11.6). */
+  /** Corner badge (persona image or agent mark); off for the small Leader faces on a Keeper row (layout 11.6). */
   badge?: boolean;
 }) {
   const color = projectColorIndex(project);
+  const family = modelFamily(model, agent);
+  const syncedPersona = usePersonaUrl(badge ? family : undefined);
+  const [failedPersonaUrl, setFailedPersonaUrl] = useState<string | null>(null);
+  const rawPersona = badge ? safePersonaUrl(persona === undefined ? syncedPersona : (persona ?? undefined)) : undefined;
+  const personaMedia = useMediaUrl(rawPersona);
+  const personaUrl =
+    badge && personaMedia.url && !personaMedia.failed && failedPersonaUrl !== personaMedia.url
+      ? personaMedia.url
+      : undefined;
+  const badgeSize = BADGE_SIZE[size ?? "md"];
+
   return (
     <span aria-hidden className="relative inline-flex shrink-0">
       {emoji ? (
         <span className={cn(tile({ size }), TINT[color])}>{emoji}</span>
       ) : (
-        <span className={cn(tile({ size }), SOLID[color], "text-on-project")}>
-          <ProjectIcon fill="currentColor" strokeWidth={1.5} />
-        </span>
+        <ProjectAvatar project={project} projectId={projectId} repoAvatar={repoAvatar} size={size} />
       )}
       {badge ? (
-        <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full border border-border bg-surface text-secondary">
-          <AgentMark agent={agent} />
-        </span>
+        personaUrl ? (
+          <span
+            data-session-badge="persona"
+            data-persona-family={family}
+            className={cn(
+              "absolute flex items-center justify-center overflow-hidden rounded-full border-[1.5px] bg-surface",
+              badgeSize,
+              FAMILY_BORDER[family],
+            )}
+          >
+            <img
+              src={personaUrl}
+              alt=""
+              draggable={false}
+              onError={() => setFailedPersonaUrl(personaUrl)}
+              className="size-full rounded-full object-cover"
+            />
+          </span>
+        ) : (
+          <span
+            data-session-badge="mark"
+            className={cn(
+              "absolute flex items-center justify-center rounded-full border border-border bg-surface text-secondary",
+              badgeSize,
+            )}
+          >
+            <AgentMark agent={agent} />
+          </span>
+        )
       ) : null}
     </span>
   );

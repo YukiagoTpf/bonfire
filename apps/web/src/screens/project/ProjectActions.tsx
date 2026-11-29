@@ -148,7 +148,7 @@ export function MergeProjectSheet({
                 {candidates.map((p) => (
                   <li key={p.id}>
                     <ListRow
-                      avatar={<ProjectAvatar project={p.name} size="sm" />}
+                      avatar={<ProjectAvatar project={p.name} projectId={p.id} repoAvatar={p.repoAvatar} size="sm" />}
                       title={p.name}
                       subtitle={p.machines.length > 0 ? p.machines.join(" · ") : undefined}
                       chevron

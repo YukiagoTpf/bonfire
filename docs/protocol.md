@@ -120,6 +120,7 @@ message Error {
 | `update` | daemon | 会自己更新，接 `UpdateDaemon`（第 9.5 节） |
 | `tunnel` | daemon、串联的两个 hub | 端口转发（第 9.6 节） |
 | `summary_push` | hub，配了 FCM 时 | 摘要推送（第 13.4 节） |
+| `desktop_notify` | owner 桌面、接受该能力的 hub | 在线桌面状态与通知投递（第 13.6 节） |
 | `live_activity` | hub，配了 APNs 时 | iPhone 的实时活动，接 `RegisterLiveActivity`（第 13.5 节） |
 | `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
 | `titles` | hub | 会话名字：接 `SetSessionTitle`（第 5.5 节） |
@@ -162,7 +163,7 @@ message Error {
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
-| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）、`spaces`（第 11.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
+| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）、`spaces`（第 11.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节）；接受桌面通知能力时加 `desktop_notify`（第 13.6 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
 | `device_id` | 这台设备在 hub 上的 id |
 | `update` | 有比这台 hub 新的 firelink 时：`HubUpdate{version, build}`。只给 owner 设备，没有时不设。见第 3.6 节 |
@@ -2073,6 +2074,7 @@ daemon 启动 agent 时：
 | `RegisterPush{platform, token, prefs, app_id, sandbox}` | 请求，应答 `Ok`。一台设备一个 token，重新注册就覆盖。同一个 token 只属于一台设备：App 重新配对后，旧设备的登记被删掉。APNs 要带 `app_id`（Bundle ID，也就是推送的 topic）；`sandbox` 说明 token 来自苹果的测试环境（开发版 App），否则是正式环境（Ad Hoc、TestFlight） |
 | `UnregisterPush{}` | 请求，应答 `Ok` |
 | `ClientState{foreground}` | 事件。App 进后台时发 `false`，回到前台发 `true`。新连接算在前台 |
+| `ClientState{desktop_notify}` | 事件。只更新该连接的桌面通知状态，见第 13.6 节 |
 | `RegisterLiveActivity{…}` | 请求，应答 `Ok`。iPhone 实时活动的 token，见第 13.5 节 |
 
 - 有前台连接的设备不推，它从连接上就能看到变化。
@@ -2230,3 +2232,12 @@ FCM data 消息的字段，值都是字符串：
 | --- | --- |
 | 头 | `apns-push-type: liveactivity`；`apns-topic: <app_id>.push-type.liveactivity`；苹果保留 30 分钟 |
 | `aps` | `event`（`start`、`update`、`end`）、`timestamp`、`content-state`。<br>- `start` 另带 `attributes-type: BonfireActivityAttributes`、`attributes: {}`、`input-push-token: 1`、`alert`；<br>- `start`、`update` 带 `stale-date`（30 分钟后，过了显示为可能过时）；<br>- `end` 带 `dismissal-date`（现在） |
+
+### 13.6 桌面通知
+
+- owner 用 `desktop` 平台配对，并在 `ClientHello` 报 `desktop_notify`。`Welcome` 也带这项能力时，桌面发 `ClientState{desktop_notify: {unlocked, ready, foreground}}`。每条连接初始都未就绪。桌面在握手后和状态变动时报告。这个事件只更新通知状态，原来的 `ClientState{foreground}` 继续用于会话可见判断。
+- 每个空间默认走手机。owner 打开托盘内的「优先桌面通知」后，桌面窗口可见、未最小化且可以弹系统通知时报告就绪。锁屏、休眠、关窗时撤回就绪并断开。桌面在前台时显示待答徽标。
+- hub 按第 13.2 节决定事件是否该推。已登记的手机中至少一台的偏好允许该事件时，才可选桌面。没有手机登记时用默认偏好。有多台符合条件的桌面时，hub 只选择一台。
+- 入队前核对连接、解锁、就绪和前台状态。已关闭的连接或满队列不能接单，继续按旧规则推手机。桌面事件入队后即完成本次渠道选择，只有本次连接收到，重连不补发。日志只写种类和渠道。
+- `DesktopNotification{kind, session, title, text}` 是 hub 事件，`kind` 为 `needs_you` 或 `turn_done`。标题和正文采用第 13.3 节的脱敏和长度限制。桌面加本空间名前缀，点通知打开 `session`。桌面投递产生的待答撤销不发给手机。
+- 中转的桌面状态和通知在目标 Firelink 的内层连接中传输。个人 Firelink 的 `space_waiting` 汇总推送照旧。

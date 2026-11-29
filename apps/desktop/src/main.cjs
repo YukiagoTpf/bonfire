@@ -1,12 +1,13 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, session, Tray } = require('electron');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { defaultSpace, LocalDaemon } = require('./local-daemon.cjs');
 const { connectSpace, maxFrame, redeem, verifiedAgent } = require('./network.cjs');
+const { notificationState, notificationDetails } = require('./notifications.cjs');
 const { page, serveUI } = require('./protocol.cjs');
 const { online, relayOffers, updateLinks } = require('./relay.cjs');
 const { Spaces } = require('./spaces.cjs');
-const { relayMessage } = require('../resources/relay/protocol.cjs');
+const { relayMessage, desktopNotifyState } = require('../resources/relay/protocol.cjs');
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'bonfire-app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
@@ -24,6 +25,8 @@ let locked = false;
 let sleeping = false;
 let tray;
 let incoming;
+let notificationFailed = false;
+const notices = new Set();
 const validWireId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
 
 function withSender(event) {
@@ -61,9 +64,47 @@ function available() {
 
 function publishState() {
   for (const context of contexts.values()) {
+    reportNotificationState(context);
     if (!context.retired && !context.win.isDestroyed()) context.win.webContents.send('desktop:state', state(context));
   }
   refreshTray();
+}
+
+function reportNotificationState(context) {
+  const wire = context.wire;
+  if (!wire?.supportsDesktopNotify || !online(context)) return;
+  const win = visible?.win;
+  const report = notificationState({
+    online: true, enabled: spaces.desktopNotify.includes(context.record.id),
+    supported: Notification.isSupported() && !notificationFailed, visible: win?.isVisible(),
+    minimized: win?.isMinimized(), focused: win?.isFocused(), locked, sleeping, quitting,
+  });
+  const state = JSON.stringify(report);
+  if (wire.notificationState !== state) {
+    wire.notificationState = state;
+    wire.socket.send(desktopNotifyState(report));
+  }
+}
+
+function showNotification(context, payload) {
+  if (!available() || visible.win.isFocused() || !spaces.desktopNotify.includes(context.record.id) || notificationFailed) return;
+  const detail = notificationDetails(context.record, payload);
+  if (!detail) return;
+  const notice = new Notification(detail.options);
+  if (notices.size >= 64) {
+    const oldest = notices.values().next().value;
+    notices.delete(oldest);
+    oldest.close();
+  }
+  notices.add(notice);
+  notice.once('click', () => { notices.delete(notice); route(detail.url, context.record); });
+  notice.once('close', () => notices.delete(notice));
+  notice.once('failed', () => {
+    notices.delete(notice);
+    notificationFailed = true;
+    publishState();
+  });
+  notice.show();
 }
 
 function retire(context) {
@@ -85,6 +126,7 @@ function stopWire(context) {
 
 function parkWires() {
   for (const context of contexts.values()) {
+    reportNotificationState(context);
     const wire = stopWire(context);
     if (wire) emitWire(context, wire, { type: 'close', code: 1001 });
   }
@@ -131,6 +173,10 @@ function createSpaceWindow(record) {
   wc.on('will-navigate', (event) => event.preventDefault());
   wc.on('will-frame-navigate', (event) => event.preventDefault());
   wc.on('will-attach-webview', (event) => event.preventDefault());
+  wc.on('render-process-gone', () => {
+    stopWire(context);
+    routeChanged();
+  });
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   for (const event of ['focus', 'blur', 'restore', 'show']) win.on(event, publishState);
   win.on('minimize', () => { if (visible === context) parkWires(); });
@@ -224,9 +270,15 @@ function bindWire(context, wire, socket, route) {
     if (info?.case === 'welcome' && !wire.welcomed && info.value.hubId === context.record.id) {
       wire.welcomed = true;
       wire.supportsSpaces = info.value.capabilities.includes('spaces');
+      wire.supportsDesktopNotify = context.record.role === 'owner' &&
+        info.value.deviceId === context.record.deviceId && info.value.capabilities.includes('desktop_notify');
       publishState();
     }
     if (info?.case === 'fleetUpdate' && wire.supportsSpaces && updateLinks(wire, info.value)) routeChanged();
+    if (info?.case === 'desktopNotification') {
+      if (wire.supportsDesktopNotify) showNotification(context, info.value);
+      return;
+    }
     emitWire(context, wire, { type: 'message', data: Uint8Array.from(data).buffer });
   });
   emitWire(context, wire, { type: 'open' });
@@ -307,6 +359,7 @@ function registerBridge() {
       context.waiting = count;
       context.localAgents = [localWorking, localWaiting].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 100_000)
         ? { working: localWorking, waiting: localWaiting } : null;
+      reportNotificationState(context);
       if (changed) publishState();
       else refreshTray();
     } catch {}
@@ -315,21 +368,45 @@ function registerBridge() {
 
 function refreshTray() {
   if (!tray) return;
-  const display = visible?.record?.label || 'Bonfire';
-  const connected = available() && visible.connected;
-  const count = visible?.waiting ?? 0;
-  const status = connected ? (count ? `${count} 项等你` : '已连接') : (count ? `未连接 · 上次 ${count} 项等你` : '未连接');
+  const entries = spaces.records.map((record) => {
+    const context = spaceContext(record);
+    const connected = online(context);
+    const linked = offersFor(record);
+    const count = connected ? context.waiting : Math.max(0, ...linked.map((offer) => offer.waiting));
+    const status = [connected ? '已连接' : '未连接', count ? `${count} 件要你回答` : null].filter(Boolean).join(' · ');
+    const enabled = spaces.desktopNotify.includes(record.id);
+    return { record, status, count, enabled, supported: context?.wire?.supportsDesktopNotify && Notification.isSupported() };
+  });
   const local = daemon?.view();
   const machineState = { running: '运行中', stopped: '已停止', missing: '未安装', unknown: '状态待确认' }[local?.state] ?? '状态待确认';
   const localContext = [...contexts.values()].find((context) => !context.retired && context.connected && context.record?.id === local?.hubId);
   const agents = localContext?.localAgents ?? local?.agents;
   const localLine = `本机 · ${machineState}${agents ? ` · ${agents.working} 个工作中，${agents.waiting} 个等你` : ''}`;
-  tray.setToolTip(`${localLine}\n${display} · ${status}`);
+  tray.setToolTip([localLine, ...entries.map(({ record, status }) => `${record.label} · ${status}`)].join('\n'));
+  if (process.platform === 'darwin') {
+    const count = entries.reduce((sum, entry) => sum + entry.count, 0);
+    tray.setTitle(count ? ` ${count}` : '');
+  }
   const login = app.isPackaged ? app.getLoginItemSettings() : null;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Bonfire', click: () => showSpace(spaces.active) },
     { label: localLine, enabled: false },
-    { label: `${display} · ${status}`, enabled: false },
+    ...entries.map(({ record, status, enabled, supported }) => ({
+      label: `${record.label} · ${status}`,
+      submenu: [
+        { label: '打开空间', click: () => void spaces.activate(record.id).then(() => showSpace(record.id)).catch(() => {}) },
+        ...(enabled || supported ? [{
+          label: '优先桌面通知', id: `desktop-notify:${record.id}`, type: 'checkbox', checked: enabled,
+          click: (item) => {
+            if (item.checked) notificationFailed = false;
+            void spaces.setDesktopNotify(record, item.checked).then(publishState).catch(() => {
+              refreshTray();
+              dialog.showErrorBox('Bonfire', '无法保存桌面通知设置');
+            });
+          },
+        }] : []),
+      ],
+    })),
     ...(login ? [{ label: '登录时打开桌面端', type: 'checkbox', checked: login.openAtLogin, click: (item) => {
       try { app.setLoginItemSettings({ openAtLogin: item.checked }); }
       catch { dialog.showErrorBox('Bonfire', '无法更新桌面端登录项'); }
@@ -340,7 +417,7 @@ function refreshTray() {
   ]));
 }
 
-function route(raw) {
+function route(raw, expected) {
   try {
     if (typeof raw !== 'string' || raw.length > 4096) return;
     const url = new URL(raw);
@@ -349,8 +426,10 @@ function route(raw) {
     if (parts.length !== 4 || parts.some((p) => !p || p.length > 200 || /[/\\\x00-\x1f\x7f]/.test(p))) return;
     const [hub, ...key] = parts;
     if (!ready) { incoming = raw; return; }
-    if (!spaces.find(hub)) return;
+    const record = spaces.find(hub);
+    if (!record || (expected && record !== expected)) return;
     void spaces.activate(hub).then(() => {
+      if (spaces.find(hub) !== record) return;
       const target = showSpace(hub);
       if (!target) return;
       target.route = key.join('/');
@@ -392,6 +471,7 @@ else {
       { role: 'editMenu' }, { role: 'windowMenu' },
     ]));
     registerBridge();
+    locked = powerMonitor.getSystemIdleState(1) === 'locked';
     powerMonitor.on('lock-screen', () => { locked = true; parkWires(); });
     powerMonitor.on('unlock-screen', () => { locked = false; publishState(); });
     powerMonitor.on('suspend', () => { sleeping = true; parkWires(); });

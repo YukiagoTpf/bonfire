@@ -366,7 +366,7 @@ export class HubTransport implements Transport {
       random: opts.random,
       foreground: () => this.visible(),
       hello: () => ({ appVersion: opts.appVersion, platform: opts.platform ?? PLATFORM, deviceId: opts.deviceId,
-        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces"] : CAPABILITIES }),
+        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces", "desktop_notify"] : CAPABILITIES }),
     });
     this.snapshot = this.build();
     this.offs.push(

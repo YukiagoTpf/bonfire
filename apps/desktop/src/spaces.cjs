@@ -7,6 +7,7 @@ class Spaces {
     this.file = path.join(root, 'spaces.json');
     this.storage = storage;
     this.records = [];
+    this.desktopNotify = [];
     this.active = null;
     this.pending = Promise.resolve();
   }
@@ -18,6 +19,9 @@ class Spaces {
       const doc = JSON.parse(raw);
       if (doc.version !== 1 || !Array.isArray(doc.spaces)) throw new Error('invalid desktop spaces file');
       this.records = doc.spaces.filter((record) => validRecord(record));
+      if (Array.isArray(doc.desktopNotify)) {
+        this.desktopNotify = this.records.filter(({ id, role }) => role === 'owner' && doc.desktopNotify.includes(id)).map(({ id }) => id);
+      }
       this.active = this.find(doc.active)?.id ?? this.records[0]?.id ?? null;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -58,7 +62,7 @@ class Spaces {
       const next = this.find(record.id)
         ? this.records.map((item) => item.id === record.id ? record : item)
         : [...this.records, record];
-      await this.save(next, record.id);
+      await this.save(next, record.id, this.desktopNotify.filter((id) => id !== record.id));
     });
   }
 
@@ -74,8 +78,17 @@ class Spaces {
       const current = this.find(id);
       if (!current || (expected && current !== expected)) return false;
       const next = this.records.filter((item) => item.id !== id);
-      await this.save(next, this.active === id ? (next[0]?.id ?? null) : this.active);
+      await this.save(next, this.active === id ? (next[0]?.id ?? null) : this.active, this.desktopNotify.filter((key) => key !== id));
       return true;
+    });
+  }
+
+  setDesktopNotify(record, enabled) {
+    return this.change(async () => {
+      if (this.find(record.id) !== record || record.role !== 'owner') return;
+      const next = this.desktopNotify.filter((id) => id !== record.id);
+      if (enabled) next.push(record.id);
+      await this.save(this.records, this.active, next);
     });
   }
 
@@ -85,17 +98,18 @@ class Spaces {
     return operation;
   }
 
-  async save(spaces, active) {
+  async save(spaces, active, desktopNotify = this.desktopNotify) {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
     const stage = `${this.file}.${randomUUID()}.tmp`;
     try {
-      await fs.writeFile(stage, JSON.stringify({ version: 1, spaces, active }), { flag: 'wx', mode: 0o600 });
+      await fs.writeFile(stage, JSON.stringify({ version: 1, spaces, active, desktopNotify }), { flag: 'wx', mode: 0o600 });
       await fs.rename(stage, this.file);
     } finally {
       await fs.rm(stage, { force: true });
     }
     this.records = spaces;
     this.active = active;
+    this.desktopNotify = desktopNotify;
   }
 }
 

@@ -2,7 +2,7 @@
 
 首发 macOS arm64 和 Windows x64。Linux 后做。桌面是 Electron 和 `apps/web` 的同一套 React 界面。每个 Firelink 是独立空间。Daemon、holder 和 agent 由本机服务管理，关窗口或退出桌面都不停止它们。
 
-0.3.0 支持独立空间、中转、托盘和 `bonfire://warp`。桌面先看本机，能检查、启动已识别的 daemon，也能在空白环境首次安装。系统通知和 `bonfire warp` 的命令行接入后续补齐。
+0.4.0 支持独立空间、中转、托盘、系统通知和 `bonfire://warp`。桌面先看本机，能检查、启动已识别的 daemon，也能在空白环境首次安装。`bonfire warp` 的命令行接入后续补齐。
 
 ## 1. 进程与安全
 
@@ -49,9 +49,10 @@
 
 - 启动时优先打开本机 daemon 配对的空间。多个已配对空间时，宽窗的布局 I 侧栏与窄窗的布局 H 抽屉顶部复用 Web 的空间切换器。只显示当前空间的名字，其他空间用小图标和待答红点。其他空间掉线时，红点来自在线中转来源的 `LinkedSpace.waiting`。当前经中转连接时，名字旁边有图标，读屏念「经〈来源名〉中转」。见 [空间界面](spaces.md#3-界面)。
 - 宽窗的侧栏有「本机」，窄窗用工具栏入口。本机 daemon 所在空间的本机会话和可用启动环境排在前面。见 [布局 I](layout.md#125-布局-i电脑)。
-- 托盘显示本机 daemon 状态、工作中和等你数量，以及当前空间的连接和待处理数量。关窗后继续读本机 IPC。没有 Firelink 连接时，数量只含 daemon 进程内环境，WSL 等外部环境等连上再汇总。开机自启在托盘单独可选，首次默认关。关窗或退出桌面不会停止 daemon 或 agent。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
+- 托盘显示本机 daemon 状态、工作中和等你数量。每个空间单列连接和「N 件要你回答」，离线空间可用中转来源的数目。macOS 菜单栏图标旁显示各空间的合计。关窗后继续读本机 IPC。没有 Firelink 连接时，本机数量只含 daemon 进程内环境，WSL 等外部环境等连上再汇总。开机自启在托盘单独可选，首次默认关。关窗或退出桌面不会停止 daemon 或 agent。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
 - 窗口显示时，并行连接已配对空间以发现中转。其他空间的窗口隐藏并报告后台。只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。整套界面隐藏、最小化、锁屏或休眠时断开各空间连接。
-- 本机通知由 hub 按事件选一路。桌面在线、解锁并就绪时，经协商可优先使用桌面。发出桌面投递决定前失去桌面才走手机。默认手机。旧 hub 没有这项能力时，桌面显示徽标。通知点击打开会话，回答仍在卡上。没有待显示内容的重连不补发通知。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
+- 默认走手机。owner 可在托盘的空间菜单打开「优先桌面通知」。桌面在已握手的连接上报告解锁、就绪和前台状态。窗口可见、未最小化、空间已连接且系统通知可用时才就绪。切到其他应用后，hub 可为本空间的新事件选择桌面。旧 hub 未协商时，桌面仍显示徽标。系统通知报错后，桌面撤回就绪状态。系统通知需在系统设置中允许。
+- 投递决定发出前桌面失去连接或就绪状态时，按原规则走手机。桌面通知的标题以空间名开头。点通知打开该空间的会话，回答在会话里完成。直连和中转用同一个协议，重连不补发。见 [协议第 13.6 节](protocol.md#136-桌面通知)。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
 - `bonfire://warp/<hub>/<machine>/<env>/<session>` 只打开已配对空间的会话。macOS 捕获 `open-url`，Windows 用首个进程参数和 `second-instance`。按单实例处理，校验完整路径和每段。运行时的 `bonfire warp` 由本机 daemon 返回确切会话链接再交系统打开。Herdr 的 `warp` 继续聚焦窗格。[Electron 深链](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)
 - Windows 安装时给当前用户注册链接。已有同名处理器时保留。卸载只移除仍指向当前安装的链接。
 - 复用布局 I 的搜索、标签、分格和键盘规则。保留 xterm 的系统复制粘贴和 Shift+Esc。切空间、关格或退后台先释放终端接管再退订。输入法组字时不把按键当命令。
@@ -62,6 +63,7 @@
 - Windows 用当前用户安装。桌面进程名是 `BonfireDesktop.exe`，给 NSIS 安装和升级单独识别。后续 daemon 的登录任务启动 GUI 子系统的 `bonfirew.exe`。终端里仍用 `bonfire.exe`。后台子进程用 `CREATE_NO_WINDOW`，沿用 `020442a` 与 `sysproc.HideWindow`，禁用 `DETACHED_PROCESS`。任务按用户区分并接入该用户原有的 `Bonfire` 任务。WSL 由 daemon 按现有规则管理，桌面照 hub 的环境列表显示。
 - macOS 发布用 Developer ID Application 加固运行时签名，再公证和 staple。首版若缺证书用 ad-hoc，标记为测试包。Windows 有证书时用 Authenticode 并加时间戳。首版可以 unsigned，注明 SmartScreen 可能提示或阻止。Firelink 新目标的发布包也用项目的发布钥匙签名，给公司 Firelink 的包另附在 GitHub prerelease。[Electron 签名](https://www.electronjs.org/docs/latest/tutorial/code-signing) · [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
 - `apps/desktop` 放主进程、preload 和打包。桌面入口、共享界面、protobuf、终端和业务状态在 `apps/web`。Node 24 以上用 `make desktop-check` 检查。在 Mac 上用 `make desktop-package-mac` 打 arm64 ZIP，用 `make desktop-package-win` 交叉打包 x64 NSIS。产物在 `apps/desktop/release/`。打包后可用 `make desktop-smoke-mac` 跑双空间测试。
+- 验证 macOS 通知时，先交叉编译 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o apps/desktop/.cache/test/notify-hub ./internal/hub`。把这个测试程序放到 Mac 上相同的相对路径，从 `apps/desktop` 跑 `node scripts/smoke-notify-mac.cjs`。它启动临时 Firelink 和假手机推送器，用打包应用检查系统通知。
 - macOS 打包从登录钥匙串找 Developer ID Application，没有就用 ad-hoc。首版两条命令只生成本地包。可在 `apps/desktop/.cache/runtime/` 放官方 Electron ZIP，打包前会核对固定版本的 SHA-256。[Electron Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
 
 | 阶段 | 验收 |

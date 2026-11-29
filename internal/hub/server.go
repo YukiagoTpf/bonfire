@@ -105,6 +105,14 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusTooManyRequests, "too many attempts")
 		return
 	}
+	origHeader := r.Header.Get("Origin")
+	sameOrigin := s.webRequestOK(r, true)
+	crossOrigin := !sameOrigin && origHeader != "" && s.isAllowedOrigin(origHeader)
+	if origHeader != "" && !sameOrigin && !crossOrigin {
+		s.fails.fail(ip)
+		jsonError(w, http.StatusForbidden, "cross-origin request")
+		return
+	}
 	var req pairing.Request
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPairBody)).Decode(&req); err != nil || req.Code == "" {
 		s.fails.fail(ip)
@@ -112,9 +120,6 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	web := req.Platform == webPlatform
-	origHeader := r.Header.Get("Origin")
-	sameOrigin := s.webRequestOK(r, true)
-	crossOrigin := !sameOrigin && origHeader != "" && s.isAllowedOrigin(origHeader)
 	if web {
 		if !sameOrigin && !crossOrigin {
 			s.fails.fail(ip)

@@ -238,7 +238,7 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。`Cache-Control: no-store`。
 - `platform` 是 `web`（浏览器）时：只收 owner、limited 的码；同源 `Origin` 时体里没有 `token`（放在 `HttpOnly` cookie 里）；来源在 `[web] allowed_origins` 白名单内且跨域时，不写 cookie，把 `token` 放在 JSON 体里供网页本地存为额外空间凭据。见第 3.7 节。
 - `platform` 是 `desktop` 时同样只收 owner、limited 的码。成功在响应体返回 token。用机器码或串联码回 403，原码仍可用。
-- 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（浏览器 `Origin` 不对，或浏览器和桌面提交了非设备码）、429（失败太多）。错误体是 `{"error": "..."}`。
+- 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（请求带了既非本 hub 同源也不在白名单内的 `Origin`，不限 `platform` 且不查码不消耗码；或允许跨域来源提交了非 `web` 平台；或浏览器和桌面提交了非设备码）、429（失败太多）。错误体是 `{"error": "..."}`。
 - 同一个地址 10 分钟内失败 10 次后，这个地址的配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。一个地址的失败不会把别的地址锁掉。
 - 另有一道针对猜凭证的总闸：10 分钟内，带了但配对不上的码、token、cookie、安装票合计 100 次，没在这窗口里认证成功过的地址回 429。空请求、格式不对（400）、没带 token 的，只算进这个地址自己的 10 次，不算总闸。已经认证成功过的地址（比如机主的手机）总闸锁不住。已吊销的 token 仍不算猜；浏览器过期 cookie 同一窗口里同一个值只算一次（第 3.7 节）。
 

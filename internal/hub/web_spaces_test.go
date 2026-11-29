@@ -276,6 +276,63 @@ func TestWebCrossOriginPairAndMedia(t *testing.T) {
 	}
 }
 
+func TestPairRejectsUntrustedOriginForAllPlatforms(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		allowed []string
+	}{
+		{"with_allowlist", []string{"https://hub.example.com:8443"}},
+		{"empty_allowlist", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := newTestHub(t)
+			if len(tc.allowed) > 0 {
+				if err := th.SetAllowedOrigins(tc.allowed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			srv := httptest.NewServer(th.Handler())
+			t.Cleanup(srv.Close)
+
+			for _, role := range []pb.DeviceRole{
+				pb.DeviceRole_DEVICE_ROLE_MACHINE,
+				pb.DeviceRole_DEVICE_ROLE_HUBLINK,
+				pb.DeviceRole_DEVICE_ROLE_OWNER,
+			} {
+				code, err := th.store.CreatePairCode(role, "target", time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, attempt := range []struct{ origin, platform string }{
+					{"https://evil.example.com", "cli"},
+					{"https://evil.example.com", "desktop"},
+					{"null", "darwin"},
+				} {
+					body, _ := json.Marshal(pairing.Request{Code: code, Platform: attempt.platform})
+					req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/pair", bytes.NewReader(body))
+					req.Header.Set("Content-Type", "text/plain")
+					req.Header.Set("Origin", attempt.origin)
+					resp, err := http.DefaultClient.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusForbidden {
+						t.Fatalf("role=%v origin=%q platform=%q: status %d, want 403", role, attempt.origin, attempt.platform, resp.StatusCode)
+					}
+					if resp.Header.Get("Access-Control-Allow-Origin") != "" {
+						t.Fatalf("unexpected ACAO on untrusted origin %q", attempt.origin)
+					}
+				}
+				// Verify the pairing code was never consumed.
+				if _, _, err := th.store.RedeemPairCode(code, "linux"); err != nil {
+					t.Fatalf("role=%v code was consumed by rejected untrusted origin: %v", role, err)
+				}
+			}
+		})
+	}
+}
+
 func newTicketTestServer(t *testing.T, allowed []string) (*testHub, *httptest.Server, func(time.Duration), func(pb.DeviceRole, string) pairing.Response) {
 	t.Helper()
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)

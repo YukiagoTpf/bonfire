@@ -21,6 +21,7 @@ import { Notice } from "@/ui/Notice";
 import { Pill } from "@/ui/Pill";
 
 import { AnsweredLine } from "../cards/AnsweredLine";
+import { FormCard } from "./FormCard";
 
 /**
  * Cards the agent puts in front of the user: a permission, a question, a
@@ -97,6 +98,8 @@ function PendingCard({
           </div>
         </Card>
       );
+    case "form":
+      return <FormCard key={interaction.id} interaction={interaction} busy={busy} act={act} />;
   }
 }
 

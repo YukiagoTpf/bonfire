@@ -8,6 +8,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { sessionById, sessionName, taskById } from "@/model/selectors";
 import type { BackgroundTaskView, Delivery, QueuedMessage, SessionView } from "@/model/types";
 import { useNames } from "@/model/names";
+import { failureText } from "@/model/transport";
 import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { Disclosure } from "@/ui/Disclosure";
@@ -178,11 +179,29 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
  * With two or more, each says its place: 「下一条」「第 2 条」. One action
  * is an icon on the bubble; two go in a 「⋯」 (ui-guidelines 1.4).
  */
-export function QueuedList({ session, queued, onError }: { session: SessionView; queued: QueuedMessage[]; onError: (message: string) => void }) {
+export function QueuedList({
+  session,
+  queued,
+  onWithdrawn,
+  onError,
+}: {
+  session: SessionView;
+  queued: QueuedMessage[];
+  onWithdrawn?: (text: string) => void;
+  onError: (message: string) => void;
+}) {
   const transport = useTransport();
   if (queued.length === 0) return null;
   const label = "等这轮结束";
-  const run = (action: Promise<void>) => action.catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)));
+  const sendNow = (id: string) => {
+    void transport.sendQueuedNow(session.id, id).catch((e: unknown) => onError(failureText("没发出去", e)));
+  };
+  const withdraw = (id: string) => {
+    void transport.withdrawQueued(session.id, id).then(
+      (text) => onWithdrawn?.(text),
+      (e: unknown) => onError(failureText("没撤回", e)),
+    );
+  };
   const { queueSendNow, withdrawQueued } = session.caps;
   return (
     <section aria-label={label} className="flex flex-col items-end gap-1.5">
@@ -191,17 +210,17 @@ export function QueuedList({ session, queued, onError }: { session: SessionView;
         const action =
           queueSendNow && withdrawQueued ? (
             <Menu trigger={<IconButton icon={MoreIcon} label={`排队的消息「${short}」的操作`} size="sm" noTooltip />}>
-              <MenuItem icon={SendIcon} onSelect={() => run(transport.sendQueuedNow(session.id, q.id))}>
+              <MenuItem icon={SendIcon} onSelect={() => sendNow(q.id)}>
                 立即发送
               </MenuItem>
-              <MenuItem icon={DeleteIcon} onSelect={() => run(transport.withdrawQueued(session.id, q.id))}>
+              <MenuItem icon={DeleteIcon} onSelect={() => withdraw(q.id)}>
                 撤回
               </MenuItem>
             </Menu>
           ) : queueSendNow ? (
-            <IconButton icon={SendIcon} label={`立即发送「${short}」`} size="sm" onClick={() => run(transport.sendQueuedNow(session.id, q.id))} />
+            <IconButton icon={SendIcon} label={`立即发送「${short}」`} size="sm" onClick={() => sendNow(q.id)} />
           ) : withdrawQueued ? (
-            <IconButton icon={DeleteIcon} label={`撤回「${short}」`} size="sm" onClick={() => run(transport.withdrawQueued(session.id, q.id))} />
+            <IconButton icon={DeleteIcon} label={`撤回「${short}」`} size="sm" onClick={() => withdraw(q.id)} />
           ) : null;
         return (
           // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of a queued message: off the 2.4 scale; moving it changes the layout, so it waits for a decision

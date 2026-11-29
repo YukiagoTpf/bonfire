@@ -51,3 +51,66 @@ test("runtime sessions have no terminal or computer handoff entry", async ({ pag
   await expect(page.getByRole("button", { name: "打开终端" })).toHaveCount(0);
   await expect(page.getByRole("menuitem", { name: "回到电脑" })).toHaveCount(0);
 });
+
+test("desktop terminal stays inside its session pane and returns to the same draft", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/dev/frame/session/claude");
+  const tabs = page.getByRole("tablist", { name: /的标签页/u });
+  const selected = tabs.getByRole("tab", { selected: true });
+  const tabName = await selected.getAttribute("aria-label");
+  const pane = page.locator("[data-pane]");
+  await pane.locator("textarea").fill("保留这段草稿");
+  await pane.getByRole("button", { name: "打开终端" }).click();
+  await expect(tabs).toBeVisible();
+  await expect(page.getByRole("navigation", { name: /仓库和设置/u })).toBeVisible();
+  await expect(selected).toHaveAttribute("aria-label", tabName!);
+  await expect(pane.getByRole("region", { name: "终端", exact: true })).toBeVisible();
+  await pane.getByRole("button", { name: "接管终端" }).click();
+  await expect(pane.getByText("接管中", { exact: true })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "粘贴", exact: true })).toBeHidden();
+  await page.evaluate(() => navigator.clipboard.writeText("desktop paste"));
+  await pane.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.press("ControlOrMeta+v");
+  await expect(pane.locator(".xterm-rows")).toContainText("desktop paste");
+  await page.keyboard.press("Shift+Escape");
+  await expect(pane.getByRole("button", { name: "回到会话" })).toBeFocused();
+  await pane.getByRole("button", { name: "回到会话" }).click();
+  await expect(pane.locator("textarea")).toHaveValue("保留这段草稿");
+  await expect(pane.getByRole("button", { name: "打开终端" })).toBeFocused();
+  await pane.getByRole("button", { name: "打开终端" }).click();
+  await tabs.getByRole("tab", { name: /Smith/u }).click();
+  await expect(page.getByRole("region", { name: "终端", exact: true })).toHaveCount(0);
+});
+
+test("a narrow viewport with a fine pointer has no on-screen keys", async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  expect(await page.evaluate(() => matchMedia("(pointer: fine)").matches)).toBe(true);
+  await page.goto("/dev/frame/terminal/control");
+  await expect(page.getByText("接管中", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "制表键" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "粘贴", exact: true })).toBeHidden();
+});
+
+test("a touch phone shows the key bar while driving in the full-screen terminal", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await context.newPage();
+    await page.goto("/dev/frame/terminal/control");
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    const dialog = page.getByRole("dialog", { name: "终端", exact: true });
+    await expect(dialog.getByRole("button", { name: "制表键" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "粘贴", exact: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test("preview gallery links embed the phone and desktop terminal layouts", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/dev/gallery/terminal/control?width=360");
+  const frame = page.frameLocator("iframe");
+  await expect(frame.getByRole("dialog", { name: "终端", exact: true })).toBeVisible();
+  await page.goto("/dev/gallery/terminal/control?width=1280");
+  await expect(frame.locator("[data-pane]").getByRole("region", { name: "终端", exact: true })).toBeVisible();
+});

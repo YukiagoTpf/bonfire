@@ -227,11 +227,34 @@ export type InteractionView =
       options: Array<{ key: string; label: string }>;
       state: "pending" | "chosen";
       chosen?: string;
+    }
+  | {
+      kind: "form";
+      id: string;
+      title: string;
+      message?: string;
+      schemaJson: string;
+      state: "pending" | "accepted" | "declined" | "cancelled";
+      contentJson?: string;
     };
 
 export interface WorkflowStep {
   label: string;
   state: "done" | "running" | "pending" | "failed";
+}
+
+/** One image, video or file in a turn (protocol Attachment / Image, §6.1). */
+export interface AttachmentView {
+  id: string;
+  /** Filename when known; empty for raw transcript images. */
+  name: string;
+  mime: string;
+  /** Size in bytes when known. */
+  size?: number;
+  width?: number;
+  height?: number;
+  /** Same-origin /v1/blobs/{id}?session=... URL when bytes are available. */
+  url?: string;
 }
 
 /** One thing in a turn, in order. */
@@ -251,8 +274,10 @@ export type Block =
   | { kind: "interaction"; id: string; interaction: InteractionView }
   | { kind: "notice"; id: string; tone: "info" | "warning" | "error"; text: string }
   | { kind: "workflow"; id: string; name: string; steps: WorkflowStep[] }
+  /** Images, videos or shared files produced during a turn (Turn.images, Turn.shared, Item.image). */
+  | { kind: "files"; id: string; files: AttachmentView[] }
   /** Words the user sent while it worked: a steer, or a queued one taken in. */
-  | { kind: "interjection"; id: string; text: string }
+  | { kind: "interjection"; id: string; text: string; attachments?: AttachmentView[] }
   /** Words the team passed between its members (docs/layout.md 11.3). */
   | { kind: "team"; id: string; texts: string[] }
   /** A Keeper opened this Leader here: shown as its brief card (docs/layout.md 11.3). */
@@ -282,6 +307,8 @@ export interface TurnView {
   cause: TurnCause;
   /** Your words, or what woke it. */
   prompt: string;
+  /** Images and files sent with your prompt (proto Turn.prompt_attachments). */
+  attachments?: AttachmentView[];
   /** "<what you asked> → <what came of it>" (proto Turn.digest). */
   digest?: string;
   startedAt: number;
@@ -308,6 +335,8 @@ export interface BackgroundTaskView {
 
 export interface SessionDetail {
   turns: TurnView[];
+  /** Older turns or turn items can be paged on demand via Transport.loadEarlier (protocol §6.3). */
+  hasEarlier?: boolean;
   /** While it waits: what it suggests saying next (LiveTail.suggestion); two at most are shown. */
   suggestions?: string[];
   queued: QueuedMessage[];

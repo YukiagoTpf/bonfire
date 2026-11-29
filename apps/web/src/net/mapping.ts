@@ -6,12 +6,7 @@
 // Not mapped yet, for want of a source or a view type:
 // - projects come from the sessions (their herdr workspace, else the last
 //   part of their directory, as iOS's projectName); tasks and the ledger
-//   have no proto and stay empty (docs/redesign.md 6, 7);
-// - images in a turn (Turn.images, shared files, a prompt's attachments)
-//   and form interactions (FormRequest) have no block type;
-// - a session's model list: the hub sends only the current model; the full
-//   list is ListModels, which drives the agent's own picker on the computer,
-//   so it is not asked for on every open.
+//   have no proto and stay empty (docs/redesign.md 6, 7).
 
 import {
   Attention as PAttention,
@@ -28,7 +23,9 @@ import {
   TurnState,
   type AgentCaps as PAgentCaps,
   type ApiError,
+  type Attachment,
   type Env,
+  type Image as PImage,
   type Interaction,
   type Item,
   type PermissionRequest,
@@ -37,9 +34,11 @@ import {
   type Turn,
 } from "@/protocol/bonfire/v1/types_pb";
 
+import { blobUrl } from "@/model/attachments";
 import type {
   AgentCaps,
   AgentKind,
+  AttachmentView,
   Attention,
   BackgroundTaskView,
   Block,
@@ -60,7 +59,7 @@ import type {
 } from "@/model/types";
 
 import { sessionKey, type Fleet } from "./fleet";
-import type { SessionData } from "./sessionData";
+import { EMPTY_SESSION, type SessionData } from "./sessionData";
 
 const ms = (v: bigint | number | undefined): number => Number(v ?? 0);
 
@@ -259,8 +258,18 @@ function fileKind(mime: string): "image" | "file" {
 function cardAsk(ix: Interaction): string {
   const c = ix.content;
   const words =
-    c.case === "question" ? c.value.questions[0]?.question : c.case === "dialog" ? c.value.question || c.value.header : c.case === "permission" ? c.value.summary : c.case === "plan" ? "计划要你批" : "";
-  return (words || ix.title || "").trim();
+    c.case === "question"
+      ? c.value.questions[0]?.question
+      : c.case === "dialog"
+        ? c.value.question || c.value.header
+        : c.case === "permission"
+          ? c.value.summary
+          : c.case === "plan"
+            ? "计划要你批"
+            : c.case === "form"
+              ? [c.value.title.trim(), c.value.message.trim()].filter(Boolean).join("：")
+              : "";
+  return (words || ix.title || (c.case === "form" ? "要你填写" : "")).trim();
 }
 
 /**
@@ -399,7 +408,7 @@ function settled(ix: Interaction): "pending" | "resolved" | undefined {
   return undefined; // expired, cancelled, handed back: gone from the page
 }
 
-/** A card as the screens draw it; undefined for one they cannot (a form) or one no longer there. */
+/** A card as the screens draw it; undefined for one no longer there or of an unknown kind. */
 export function interactionView(ix: Interaction): InteractionView | undefined {
   const state = settled(ix);
   if (!state) return undefined;
@@ -461,6 +470,21 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
         ...(answer ? { chosen: d.options.find((o) => o.key === answer.optionKey)?.label ?? answer.text ?? answer.optionKey } : {}),
       };
     }
+    case "form": {
+      const f = c.value;
+      const answer = decision?.case === "form" ? decision.value : undefined;
+      const formState =
+        state === "pending" ? "pending" : answer?.action === "decline" ? "declined" : answer?.action === "cancel" ? "cancelled" : "accepted";
+      return {
+        kind: "form",
+        id: ix.id,
+        title: f.title.trim() || ix.title.trim() || "表单",
+        ...(f.message.trim() ? { message: f.message.trim() } : {}),
+        schemaJson: f.schemaJson,
+        state: formState,
+        ...(formState === "accepted" && answer?.contentJson ? { contentJson: answer.contentJson } : {}),
+      };
+    }
     default:
       return undefined;
   }
@@ -509,7 +533,7 @@ const seconds = (from: number, to: number) => (from > 0 && to > from ? Math.roun
 /** What started a turn (docs/layout.md 11.3): you, the team, or nobody (a wake-up, a background task, the agent going on). */
 function causeOf(t: Turn, items: ReadonlyMap<number, Item>): { cause: TurnCause; prompt: string } {
   if (t.fromTeam) return { cause: "team", prompt: t.prompt };
-  if (t.prompt.trim()) return { cause: "you", prompt: t.prompt };
+  if (t.prompt.trim() || t.promptAttachments.length > 0) return { cause: "you", prompt: t.prompt };
   let kind = "";
   let text = "";
   const first = items.get(Number(t.seqFrom));
@@ -548,6 +572,39 @@ function stepAt(t: Turn, seq: number): Step | undefined {
   return t.steps.find((s) => Number(s.seqFrom) <= seq && seq <= Number(s.seqTo));
 }
 
+function attachmentView(a: Attachment, session: string, fallbackId: string): AttachmentView {
+  const url = a.blobId ? blobUrl(a.blobId, session) : undefined;
+  return {
+    id: a.blobId || fallbackId,
+    name: a.name,
+    mime: a.mime || "application/octet-stream",
+    ...(a.size > 0n ? { size: Number(a.size) } : {}),
+    ...(a.width > 0 ? { width: a.width } : {}),
+    ...(a.height > 0 ? { height: a.height } : {}),
+    ...(url ? { url } : {}),
+  };
+}
+
+function imageItemView(img: PImage, seq: number, session: string): AttachmentView {
+  const url = img.blobId ? blobUrl(img.blobId, session) : undefined;
+  return {
+    id: img.blobId || `img-${seq}`,
+    name: "",
+    mime: img.mime || "image/png",
+    ...(img.size > 0n ? { size: Number(img.size) } : {}),
+    ...(img.width > 0 ? { width: img.width } : {}),
+    ...(img.height > 0 ? { height: img.height } : {}),
+    ...(url ? { url } : {}),
+  };
+}
+
+function pushFiles(blocks: Block[], id: string, files: AttachmentView[]): void {
+  if (files.length === 0) return;
+  const last = blocks.at(-1);
+  if (last?.kind === "files") last.files.push(...files);
+  else blocks.push({ kind: "files", id, files: [...files] });
+}
+
 function mergeToolItem(call: Item, update: Item): Item {
   const result = update.kind === ItemKind.TOOL_RESULT;
   const hasDiff = update.diff || update.linesAdded || update.linesRemoved;
@@ -562,7 +619,7 @@ function mergeToolItem(call: Item, update: Item): Item {
   };
 }
 
-function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boolean, toolOutput?: { id: string; text: string }): Block[] {
+function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boolean, toolOutput?: { id: string; text: string }, session = ""): Block[] {
   const from = Number(t.seqFrom);
   const to = Number(t.seqTo);
   const list: Item[] = [];
@@ -591,6 +648,18 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
   const interjectionAt = new Map<number, number[]>();
   t.interjectionSeqs.forEach((seq, i) => interjectionAt.set(Number(seq), [...(interjectionAt.get(Number(seq)) ?? []), i]));
   const fromTeam = new Set(t.teamInterjections);
+  const promptBlobs = new Set(t.promptAttachments.map((a) => a.blobId).filter(Boolean));
+  const interjFilesAt = new Map<number, AttachmentView[]>();
+  t.interjectionAttachments.forEach((a, i) => {
+    const s = Number(a.seq);
+    interjFilesAt.set(s, [...(interjFilesAt.get(s) ?? []), attachmentView(a, session, `${t.turnId}-ja${i}`)]);
+  });
+  const sharedBySeq = new Map<number, AttachmentView[]>();
+  t.shared.forEach((a, i) => {
+    const s = Number(a.seq);
+    sharedBySeq.set(s, [...(sharedBySeq.get(s) ?? []), attachmentView(a, session, `${t.turnId}-sh${i}`)]);
+  });
+  const seenImageBlobs = new Set<string>();
 
   const call = (item: Item): ToolCall => {
     const result = results.get(item.toolUseId);
@@ -616,8 +685,14 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
 
   const blocks: Block[] = [];
   let tools: ToolCall[] | undefined;
+  let pendingShared: AttachmentView[] = [];
+  let sharedSeq = 0;
   const close = () => {
     tools = undefined;
+    if (pendingShared.length > 0) {
+      pushFiles(blocks, `${t.turnId}-sh${sharedSeq}`, pendingShared);
+      pendingShared = [];
+    }
   };
   for (const raw of list) {
     const item = raw.kind === ItemKind.TOOL_USE ? calls.get(raw.toolUseId) ?? raw : raw;
@@ -626,8 +701,9 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
     for (const i of interjectionAt.get(seq) ?? []) {
       close();
       const text = t.interjections[i] ?? "";
+      const attachments = interjFilesAt.get(seq);
       if (fromTeam.has(i)) blocks.push({ kind: "team", id: `${t.turnId}-j${i}`, texts: [text] });
-      else blocks.push({ kind: "interjection", id: `${t.turnId}-j${i}`, text });
+      else blocks.push({ kind: "interjection", id: `${t.turnId}-j${i}`, text, ...(attachments?.length ? { attachments } : {}) });
     }
     if (item.parentToolUseId) continue; // in its subagent's block
     switch (item.kind) {
@@ -669,6 +745,15 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
         tools.push(call(item));
         break;
       }
+      case ItemKind.IMAGE: {
+        const img = item.image;
+        if (!img) break;
+        if ((img.blobId && promptBlobs.has(img.blobId)) || (item.role === PRole.USER && !item.toolUseId && blocks.length === 0)) break;
+        close();
+        if (img.blobId) seenImageBlobs.add(img.blobId);
+        pushFiles(blocks, `${t.turnId}-img${seq}`, [imageItemView(img, seq, session)]);
+        break;
+      }
       case ItemKind.NOTICE: {
         if (seq === from && !t.prompt.trim()) break; // what started it: the turn's prompt
         const block = noticeBlock(`${t.turnId}-n${seq}`, item.noticeKind, item.text, item.apiError);
@@ -679,21 +764,47 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
         break;
       }
       default:
-        break; // user words (the prompt, interjections), results, images, markers
+        break; // user words (the prompt, interjections), results, markers
+    }
+    const sharedHere = sharedBySeq.get(seq);
+    if (sharedHere) {
+      sharedBySeq.delete(seq);
+      if (pendingShared.length === 0) sharedSeq = seq;
+      pendingShared.push(...sharedHere);
     }
   }
+  close();
+  for (const [seq, files] of sharedBySeq) pushFiles(blocks, `${t.turnId}-sh${seq}`, files);
+  const extraImages = t.images.filter((a) => !a.blobId || !seenImageBlobs.has(a.blobId)).map((a, i) => attachmentView(a, session, `${t.turnId}-ti${i}`));
+  pushFiles(blocks, `${t.turnId}-imgs`, extraImages);
   return blocks;
 }
 
-function blocksFromSteps(t: Turn): Block[] {
+function blocksFromSteps(t: Turn, session = ""): Block[] {
   const blocks: Block[] = [];
   const pending = t.interjectionSeqs.map((seq, i) => ({ seq: Number(seq), i }));
   const fromTeam = new Set(t.teamInterjections);
+  const interjFilesAt = new Map<number, AttachmentView[]>();
+  t.interjectionAttachments.forEach((a, i) => {
+    const s = Number(a.seq);
+    interjFilesAt.set(s, [...(interjFilesAt.get(s) ?? []), attachmentView(a, session, `${t.turnId}-ja${i}`)]);
+  });
+  const unplacedShared = t.shared.map((a, i) => ({ seq: Number(a.seq), file: attachmentView(a, session, `${t.turnId}-sh${i}`) }));
+  const placedShared = new Set<number>();
+  const lastToolsStep = t.steps.findLastIndex((s) => s.kind === StepKind.TOOLS);
+  const turnImages = t.images.map((a, i) => attachmentView(a, session, `${t.turnId}-ti${i}`));
+  let imagesPlaced = false;
+
   const putInterjections = (before: number) => {
     while (pending.length && (pending[0]?.seq ?? Infinity) <= before) {
-      const { i } = pending.shift() ?? { i: 0 };
+      const { seq, i } = pending.shift() ?? { seq: 0, i: 0 };
       const text = t.interjections[i] ?? "";
-      blocks.push(fromTeam.has(i) ? { kind: "team", id: `${t.turnId}-j${i}`, texts: [text] } : { kind: "interjection", id: `${t.turnId}-j${i}`, text });
+      const attachments = interjFilesAt.get(seq);
+      blocks.push(
+        fromTeam.has(i)
+          ? { kind: "team", id: `${t.turnId}-j${i}`, texts: [text] }
+          : { kind: "interjection", id: `${t.turnId}-j${i}`, text, ...(attachments?.length ? { attachments } : {}) },
+      );
     }
   };
   t.steps.forEach((step, n) => {
@@ -723,27 +834,46 @@ function blocksFromSteps(t: Turn): Block[] {
       default:
         break;
     }
+    const stepFrom = Number(step.seqFrom);
+    const stepTo = Number(step.seqTo);
+    const sharedHere: AttachmentView[] = [];
+    unplacedShared.forEach((entry, idx) => {
+      if (!placedShared.has(idx) && entry.seq >= stepFrom && entry.seq <= stepTo) {
+        placedShared.add(idx);
+        sharedHere.push(entry.file);
+      }
+    });
+    if (sharedHere.length) pushFiles(blocks, `${id}-sh`, sharedHere);
+    if (n === lastToolsStep && turnImages.length) {
+      pushFiles(blocks, `${t.turnId}-imgs`, turnImages);
+      imagesPlaced = true;
+    }
   });
   putInterjections(Infinity);
+  const restShared = unplacedShared.filter((_, idx) => !placedShared.has(idx)).map((e) => e.file);
+  if (restShared.length) pushFiles(blocks, `${t.turnId}-sh`, restShared);
+  if (!imagesPlaced && turnImages.length) pushFiles(blocks, `${t.turnId}-imgs`, turnImages);
   // A turn from before steps: its answer, whole (iOS ChatItems).
   if (!blocks.some((b) => b.kind === "text") && t.answer.trim()) blocks.push({ kind: "text", id: `${t.turnId}-answer`, text: t.answer });
   return blocks;
 }
 
-export function turnView(t: Turn, data: SessionData, seenAt: number): TurnView {
+export function turnView(t: Turn, data: SessionData, seenAt: number, session = ""): TurnView {
   const running = t.state === TurnState.RUNNING;
   const live = running && data.live && (!data.live.turnId || data.live.turnId === t.turnId) ? data.live : undefined;
   const toolOutput = live?.toolUseId && live.toolOutput ? { id: live.toolUseId, text: live.toolOutput } : undefined;
-  const blocks = covered(t, data.items) ? blocksFromItems(t, data.items, running, toolOutput) : blocksFromSteps(t);
+  const blocks = covered(t, data.items) ? blocksFromItems(t, data.items, running, toolOutput, session) : blocksFromSteps(t, session);
   if (live?.thinking) blocks.push({ kind: "thinking", id: `${t.turnId}-live-th`, text: live.thinking, seconds: 0, streaming: true });
   if (live?.text) blocks.push({ kind: "text", id: `${t.turnId}-live`, text: live.text, streaming: true });
   const { cause, prompt } = causeOf(t, data.items);
+  const attachments = t.promptAttachments.map((a, i) => attachmentView(a, session, `${t.turnId}-pa${i}`));
   const endedAt = ms(t.endedAtMs) || undefined;
   const digest = t.digest.replace(/^你：/u, "").trim();
   return {
     id: t.turnId,
     cause,
     prompt,
+    ...(attachments.length ? { attachments } : {}),
     ...(digest ? { digest } : {}),
     startedAt: ms(t.startedAtMs) || ms(t.steps[0]?.startedAtMs),
     ...(endedAt ? { endedAt } : {}),
@@ -838,13 +968,20 @@ function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<st
   return turns.map((t) => byId.get(t.id) ?? t);
 }
 
+/** A command that changed nothing (e.g. closing /model after ListModels): left out (protocol §8.3, iOS TurnView.isUnchanged). */
+function isUnchangedTurn(t: Turn): boolean {
+  return t.steps.length > 0 && t.steps.every((s) => s.kind === StepKind.NOTICE && s.label === "unchanged");
+}
+
 export function sessionDetail(s: SessionSummary, data: SessionData | undefined, fleet: Fleet, placed: Map<string, string>, open: boolean): SessionDetail {
   const key = sessionKey(s.ref);
   const seenAt = ms(s.seenAtMs);
-  const turns = (data?.turns ?? []).filter((t) => !t.abandoned).map((t) => turnView(t, data ?? { loaded: false, history: "", turns: [], items: new Map(), itemsTo: 0 }, seenAt));
+  const turns = (data?.turns ?? []).filter((t) => !t.abandoned && !isUnchangedTurn(t)).map((t) => turnView(t, data ?? EMPTY_SESSION, seenAt, key));
   const suggestion = data?.live?.suggestion?.trim();
+  const hasEarlier = Boolean(data && (data.hasEarlier || data.itemsCapped));
   return {
     turns: placeCards(key, turns, fleet, placed, open),
+    ...(hasEarlier ? { hasEarlier: true } : {}),
     ...(suggestion ? { suggestions: [suggestion] } : {}),
     queued: s.queued.map((text, i) => ({ id: queuedId(i, text), text })),
     background: s.background.map((b) => ({

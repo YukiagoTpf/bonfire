@@ -54,9 +54,13 @@ export const ALLOWED_WORDS = new Set(
     "don't",
     "bypass",
     "permissions",
-    // Units after numbers (11.6): 90.00K, 1.00M.
+    // Units after numbers (11.6): 90.00K, 1.00M, file sizes (B, KB, MB, GB).
     "k",
     "m",
+    "b",
+    "kb",
+    "mb",
+    "gb",
     // A Leader's Workers after their count: 3W (LeaderStatusLine).
     "w",
     // Keys, in hover labels.

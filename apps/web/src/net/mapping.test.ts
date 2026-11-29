@@ -5,13 +5,17 @@ import { DeletedSchema, FleetUpdateSchema, SessionSnapshotSchema } from "@/proto
 import {
   AgentCapsSchema,
   AgentInfoSchema,
+  AttachmentSchema,
   Attention,
   BriefSchema,
   DialogOptionSchema,
   DialogSchema,
   EnvSchema,
   EscalationSchema,
+  FormDecisionSchema,
+  FormRequestSchema,
   HostStatus,
+  ImageSchema,
   InteractionSchema,
   InteractionState,
   ItemKind,
@@ -26,6 +30,7 @@ import {
   QuestionOptionSchema,
   QuestionSchema,
   QuestionsSchema,
+  ResolutionSchema,
   Role,
   SessionRefSchema,
   SessionRole,
@@ -256,6 +261,99 @@ describe("turns", () => {
   it("the team's words are not the user's", () => {
     expect(turnView(turn({ prompt: "Do part 2", fromTeam: true }), loaded([]), 0).cause).toBe("team");
   });
+
+  it("leaves out unchanged turns left behind by closing a model picker (§8.3)", () => {
+    const s = summary("claude:a");
+    const real = turn({ turnId: "t1", seqFrom: 1n, seqTo: 2n, prompt: "hello" });
+    const unchanged = turn({
+      turnId: "t2",
+      seqFrom: 3n,
+      seqTo: 4n,
+      prompt: "/model",
+      steps: [create(StepSchema, { kind: StepKind.NOTICE, label: "unchanged", text: "Kept model as Opus" })],
+    });
+    const snap = toSnapshot({
+      fleet: fleetOf({ sessions: [s] }),
+      sessions: new Map([[sessionKey(s.ref), loaded([real, unchanged])]]),
+      open: new Set([sessionKey(s.ref)]),
+      placed: new Map(),
+      hubName: "",
+      connected: true,
+      now: 0,
+    });
+    expect(snap.details["m1/native/claude:a"]!.turns.map((x) => x.id)).toEqual(["t1"]);
+  });
+
+  it("maps prompt attachments, interjection attachments, Turn.images, Item.image, and shared files into timeline blocks", () => {
+    const b1 = "11111111111111111111111111111111";
+    const b2 = "22222222222222222222222222222222";
+    const b3 = "33333333333333333333333333333333";
+    const b4 = "44444444444444444444444444444444";
+    const s = summary("claude:a");
+    const tSteps = turn({
+      turnId: "t1",
+      seqFrom: 1n,
+      seqTo: 8n,
+      prompt: "",
+      promptAttachments: [create(AttachmentSchema, { blobId: b1, name: "ui.png", mime: "image/png", size: 4096n, width: 800, height: 600 })],
+      interjections: ["看看这个"],
+      interjectionSeqs: [5n],
+      interjectionAttachments: [create(AttachmentSchema, { blobId: b2, name: "note.pdf", mime: "application/pdf", size: 2048n, seq: 5n })],
+      images: [create(AttachmentSchema, { blobId: b3, mime: "image/png", size: 8192n })],
+      shared: [create(AttachmentSchema, { blobId: b4, name: "report.html", mime: "text/html", size: 1024n, seq: 3n })],
+      steps: [
+        create(StepSchema, { kind: StepKind.TOOLS, seqFrom: 2n, seqTo: 4n, label: "Bash", tools: [create(ToolTallySchema, { kind: ToolKind.RUN, count: 1 })] }),
+        create(StepSchema, { kind: StepKind.TEXT, seqFrom: 6n, seqTo: 8n, text: "Done." }),
+      ],
+    });
+    const snapSteps = toSnapshot({
+      fleet: fleetOf({ sessions: [s] }),
+      sessions: new Map([[sessionKey(s.ref), loaded([tSteps])]]),
+      open: new Set([sessionKey(s.ref)]),
+      placed: new Map(),
+      hubName: "",
+      connected: true,
+      now: 0,
+    });
+    const tvSteps = snapSteps.details["m1/native/claude:a"]!.turns[0]!;
+    expect(tvSteps.cause).toBe("you");
+    expect(tvSteps.attachments).toEqual([
+      { id: b1, name: "ui.png", mime: "image/png", size: 4096, width: 800, height: 600, url: `/v1/blobs/${b1}?session=m1%2Fnative%2Fclaude%3Aa` },
+    ]);
+    const fileBlocksSteps = tvSteps.blocks.filter((b) => b.kind === "files");
+    expect(fileBlocksSteps.flatMap((b) => b.files.map((f) => f.id))).toEqual([b4, b3]);
+    const interjSteps = tvSteps.blocks.find((b) => b.kind === "interjection");
+    expect(interjSteps?.kind === "interjection" && interjSteps.attachments?.[0]).toMatchObject({
+      id: b2,
+      name: "note.pdf",
+      url: `/v1/blobs/${b2}?session=m1%2Fnative%2Fclaude%3Aa`,
+    });
+
+    // With full items loaded, ItemKind.IMAGE and Turn.shared still become files blocks without duplicating prompt attachments.
+    const items = [
+      item(1, { kind: ItemKind.IMAGE, role: Role.USER, image: create(ImageSchema, { blobId: b1, mime: "image/png", size: 4096n }) }),
+      item(2, { kind: ItemKind.TOOL_USE, toolUseId: "u1", toolKind: ToolKind.RUN, toolSummary: "bonfire share report.html" }),
+      item(3, { kind: ItemKind.TOOL_RESULT, toolUseId: "u1", text: "shared" }),
+      item(4, { kind: ItemKind.IMAGE, role: Role.ASSISTANT, image: create(ImageSchema, { blobId: b3, mime: "image/png", size: 8192n }) }),
+      item(5, { kind: ItemKind.TEXT, role: Role.USER, text: "看看这个", queued: true }),
+      item(6, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "Done." }),
+      item(8, { kind: ItemKind.MARKER }),
+    ];
+    const snapItems = toSnapshot({
+      fleet: fleetOf({ sessions: [s] }),
+      sessions: new Map([[sessionKey(s.ref), loaded([tSteps], items)]]),
+      open: new Set([sessionKey(s.ref)]),
+      placed: new Map(),
+      hubName: "",
+      connected: true,
+      now: 0,
+    });
+    const tvItems = snapItems.details["m1/native/claude:a"]!.turns[0]!;
+    const fileIds = tvItems.blocks.filter((b) => b.kind === "files").flatMap((b) => b.files.map((f) => f.id));
+    expect(fileIds).toContain(b3);
+    expect(fileIds).toContain(b4);
+    expect(fileIds).not.toContain(b1);
+  });
 });
 
 const permission = (fields: Partial<MessageInitShape<typeof InteractionSchema>> = {}): Interaction =>
@@ -361,6 +459,47 @@ describe("cards", () => {
     const dialog = create(InteractionSchema, { id: "d1", content: { case: "dialog", value: create(DialogSchema, { rev: "r9", options: [create(DialogOptionSchema, { key: "1", label: "Yes" })] }) } });
     expect(resolutionOf(dialog, { kind: "dialog", key: "1" }).decision).toMatchObject({ case: "dialog", value: { optionKey: "1", rev: "r9" } });
     expect(resolutionOf(dialog, { kind: "plan", approve: false, feedback: "smaller" }).decision).toMatchObject({ case: "plan", value: { approve: false, action: "revise", feedback: "smaller" } });
+
+    const form = create(InteractionSchema, {
+      id: "f1",
+      title: "部署表单",
+      state: InteractionState.PENDING,
+      content: {
+        case: "form",
+        value: create(FormRequestSchema, {
+          title: "部署参数",
+          message: "选好目标环境再继续",
+          schemaJson: `{"type":"object","properties":{"env":{"type":"string"}}}`,
+        }),
+      },
+    });
+    expect(interactionView(form)).toEqual({
+      kind: "form",
+      id: "f1",
+      title: "部署参数",
+      message: "选好目标环境再继续",
+      schemaJson: `{"type":"object","properties":{"env":{"type":"string"}}}`,
+      state: "pending",
+    });
+    expect(resolutionOf(form, { kind: "form", action: "accept", contentJson: `{"env":"staging"}` }).decision).toMatchObject({
+      case: "form",
+      value: { action: "accept", contentJson: `{"env":"staging"}` },
+    });
+    expect(resolutionOf(form, { kind: "form", action: "decline" }).decision).toMatchObject({
+      case: "form",
+      value: { action: "decline", contentJson: "" },
+    });
+    expect(resolutionOf(form, { kind: "form", action: "cancel" }).decision).toMatchObject({
+      case: "form",
+      value: { action: "cancel", contentJson: "" },
+    });
+
+    const resolvedForm = create(InteractionSchema, {
+      ...form,
+      state: InteractionState.RESOLVED,
+      resolution: create(ResolutionSchema, { decision: { case: "form", value: create(FormDecisionSchema, { action: "accept", contentJson: `{"env":"staging"}` }) } }),
+    });
+    expect(interactionView(resolvedForm)).toMatchObject({ kind: "form", state: "accepted", contentJson: `{"env":"staging"}` });
   });
 });
 

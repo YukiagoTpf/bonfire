@@ -75,12 +75,13 @@ function measure(addon: FitAddon | null): TerminalSize | undefined {
   return { cols: Math.max(2, Math.min(500, size.cols)), rows: Math.max(1, Math.min(200, size.rows)) };
 }
 
-export default function TerminalPage({ session, onBack }: { session: SessionView; onBack: () => void }) {
+export default function TerminalPage({ session, docked, onBack }: { session: SessionView; docked: boolean; onBack: () => void }) {
   useHub(); // Access may change when the connection comes back.
   const transport = useTransport();
   const access = transport.terminalAccess(session.id);
   const name = useNames().session(session);
   const host = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
   const xterm = useRef<Terminal | null>(null);
   const connection = useRef<TerminalConnection | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -113,7 +114,7 @@ export default function TerminalPage({ session, onBack }: { session: SessionView
       if (event.key !== "Escape" || !event.shiftKey) return true;
       if (event.type === "keydown") {
         event.preventDefault();
-        area.closest("dialog")?.querySelector<HTMLButtonElement>("button")?.focus();
+        back.current?.focus();
       }
       return false;
     });
@@ -233,7 +234,7 @@ export default function TerminalPage({ session, onBack }: { session: SessionView
   return (
     <section data-terminal-page="" aria-label="终端" className="flex h-full min-h-0 flex-col bg-bg">
       <header className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-2 py-2 sm:px-4">
-        <IconButton icon={BackIcon} label="回到会话" onClick={onBack} />
+        <IconButton ref={back} icon={BackIcon} label="回到会话" noTooltip={docked} onClick={onBack} />
         <TerminalIcon aria-hidden className="hidden size-4 shrink-0 text-secondary sm:block" />
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-medium text-text">{name}</h1>
@@ -261,7 +262,7 @@ export default function TerminalPage({ session, onBack }: { session: SessionView
         <div ref={host} className="h-full w-full font-mono" />
       </section>
       {driving ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border bg-surface px-2 py-1.5 sm:px-4">
+        <div className="hidden shrink-0 flex-wrap items-center gap-1 border-t border-border bg-surface px-2 py-1.5 pointer-coarse:flex sm:px-4">
           {KEYS.map((key) => <Button key={key.text} size="sm" variant="ghost" aria-label={key.label} onClick={() => connection.current?.input(key.bytes)}>{key.text}</Button>)}
           <Button size="sm" variant="ghost" onClick={() => void paste()}>粘贴</Button>
         </div>

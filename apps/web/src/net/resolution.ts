@@ -10,6 +10,7 @@ import {
   AnswerSchema,
   AnswersSchema,
   DialogChoiceSchema,
+  FormDecisionSchema,
   PermissionDecisionSchema,
   PermissionScope,
   PlanDecisionSchema,
@@ -110,5 +111,15 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
       const rev = ix.content.case === "dialog" ? ix.content.value.rev : "";
       return create(ResolutionSchema, { decision: { case: "dialog", value: create(DialogChoiceSchema, { optionKey: r.key, rev }) } });
     }
+    case "form":
+      return create(ResolutionSchema, {
+        decision: {
+          case: "form",
+          value: create(FormDecisionSchema, {
+            action: r.action,
+            contentJson: r.action === "accept" ? (r.contentJson ?? "{}") : "",
+          }),
+        },
+      });
   }
 }

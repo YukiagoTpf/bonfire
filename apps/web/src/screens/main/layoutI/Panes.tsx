@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { modelName } from "@/model/format";
@@ -18,10 +18,11 @@ import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { CardTimeText } from "../../cards/StateText";
+import { EarlierTurns, useSessionScroll } from "../../session/EarlierTurns";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
-import { useTerminalActions } from "../../terminal/TerminalOverlay";
+import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { LeaderBoard } from "./LeaderBoard";
 import { sessionState, type Repo } from "./model";
@@ -41,21 +42,6 @@ function useMarkSeen(session: Session | undefined) {
   useEffect(() => {
     if (session?.attention === "new") transport.markSeen(session.id);
   }, [session?.attention, session?.id, transport]);
-}
-
-/** A scroller that follows the end while the user is there and leaves them alone after they scroll up. */
-function useFollow() {
-  const scroller = useRef<HTMLDivElement>(null);
-  const near = useRef(true);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && near.current) element.scrollTop = element.scrollHeight;
-  });
-  const onScroll = (e: UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  };
-  return { scroller, onScroll };
 }
 
 /** One part of a pane's header line: 「· 」 and its words, which shorten with an ellipsis; the dot never stays alone. */
@@ -120,18 +106,19 @@ export function SessionPane({
   const [steer, setSteer] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(session, (tone, text) => setTerminalNotice({ tone, text }));
   const box = useRef<SendBoxHandle>(null);
-  const { scroller, onScroll } = useFollow();
+  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(session.id);
   useMarkSeen(session);
   useWatch(session.id);
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
   const shownWorker = workers.find((w) => w.id === worker);
   const working = session.attention === "working";
   const isLeader = session.role === "leader";
-  const fail = (e: unknown) => setNotice(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
+  const failText = (text: string) => setNotice({ tone: "error", text });
 
   if (!detail) return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
 
@@ -203,6 +190,7 @@ export function SessionPane({
         <div ref={scroller} onScroll={onScroll} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-180 flex-col gap-3 px-4 py-4">
             <BriefHead session={session} />
+            <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
             <Timeline
               turns={withoutPending(detail.turns)}
               role={session.role}
@@ -211,16 +199,24 @@ export function SessionPane({
               onOpenSession={(id) => (workers.some((w) => w.id === id) ? onWorker(id) : onOpen(id))}
               onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
             />
-            <BackgroundTasks session={session} tasks={detail.background} onError={setNotice} />
-            <QueuedList session={session} queued={detail.queued} onError={setNotice} />
+            <BackgroundTasks session={session} tasks={detail.background} onError={failText} />
+            <QueuedList
+              session={session}
+              queued={detail.queued}
+              onWithdrawn={(taken) => {
+                box.current?.appendDraft(taken);
+                setNotice({ tone: "done", text: "已撤回，放回输入框了" });
+              }}
+              onError={failText}
+            />
           </div>
         </div>
         <div className="shrink-0 border-t border-border bg-bg">
           <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
             {terminalNotice ? <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice> : null}
             {notice ? (
-              <Notice tone="error" onDismiss={() => setNotice(null)}>
-                {notice}
+              <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
+                {notice.text}
               </Notice>
             ) : null}
             <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
@@ -235,7 +231,9 @@ export function SessionPane({
             "flex shrink-0 flex-col border-l bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120",
             workerFocused ? "border-focus" : "border-border",
           )} onFocusCapture={() => onWorkerFocus(true)} onPointerDownCapture={() => onWorkerFocus(true)}>
-          <WorkerPane worker={shownWorker} onClose={() => onWorker(undefined)} />
+          <TerminalDock key={shownWorker.id} sessionId={shownWorker.id}>
+            <WorkerPane worker={shownWorker} onClose={() => onWorker(undefined)} />
+          </TerminalDock>
         </div>
       ) : null}
       <ConfirmDialog
@@ -357,7 +355,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   const [error, setError] = useState<string | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(worker, (tone, text) => setTerminalNotice({ tone, text }));
-  const { scroller, onScroll } = useFollow();
+  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(worker.id);
   useMarkSeen(worker);
   useWatch(worker.id);
   const working = worker.attention === "working";
@@ -406,7 +404,10 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3 px-3 py-3">
           {detail ? (
-            <Timeline turns={detail.turns} role={worker.role} live={working} now={hub.now} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
+            <>
+              <EarlierTurns key={worker.id} sessionId={worker.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
+              <Timeline turns={detail.turns} role={worker.role} live={working} now={hub.now} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
+            </>
           ) : (
             <EmptyState title="Worker 不在了" detail="它可能已经结束。" />
           )}
@@ -427,7 +428,9 @@ export function SmithPane({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; as
       <div className="flex h-full min-h-0 w-full flex-col-reverse @3xl:flex-row">
         <div className="min-h-0 min-w-0 flex-1">
           {repo.smith ? (
-            <SessionView sessionId={repo.smith.id} header={false} showConnection={false} teamTab={false} compactControls="auto" onOpenSession={onOpen} />
+            <TerminalDock key={repo.smith.id} sessionId={repo.smith.id}>
+              <SessionView sessionId={repo.smith.id} header={false} showConnection={false} teamTab={false} compactControls="auto" onOpenSession={onOpen} />
+            </TerminalDock>
           ) : (
             <NoSmith project={repo.project} />
           )}

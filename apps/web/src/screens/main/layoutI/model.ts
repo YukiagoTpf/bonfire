@@ -102,7 +102,12 @@ export function askTarget(hub: HubSnapshot, s: Session): { session: Session; wor
   const first = workerAsks(hub, s)[0];
   if (!first) return undefined;
   const { worker, interaction, since } = first;
-  const text = interaction.kind === "permission" ? (worker.brief?.ask ?? "要你允许") : (worker.brief?.ask ?? worker.brief?.now ?? "要你回答");
+  const text =
+    interaction.kind === "permission"
+      ? (worker.brief?.ask ?? "要你允许")
+      : interaction.kind === "form"
+        ? (worker.brief?.ask ?? (interaction.title || "要你填写"))
+        : (worker.brief?.ask ?? worker.brief?.now ?? "要你回答");
   return {
     session: { ...s, attention: "waiting", escalation: { text, card: { sessionId: worker.id, interactionId: interaction.id }, at: since } },
     worker,

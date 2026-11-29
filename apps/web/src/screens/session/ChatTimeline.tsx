@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/model/chat";
 import { clock, elapsed } from "@/model/format";
 import type { Resolution } from "@/model/transport";
-import type { TurnView } from "@/model/types";
+import type { AttachmentView, TurnView } from "@/model/types";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
@@ -16,6 +16,7 @@ import { Spinner } from "@/ui/Spinner";
 import { HandoffCard } from "./HandoffCard";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
+import { MediaBlock } from "./MediaBlock";
 import { ProcessSteps } from "./ToolCalls";
 
 /**
@@ -82,18 +83,23 @@ function ChatRow({
     case "cause":
       return <p className="text-center text-xs text-secondary">{item.text}</p>;
     case "you":
-      return <YourBubble text={item.text} />;
+      return <YourBubble text={item.text} attachments={item.attachments} />;
     case "reply":
       return turn ? <Reply item={item} turn={turn} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} /> : null;
   }
 }
 
 /** Yours: on the right; the row's width less 56 at most, 80% on a wide column. */
-function YourBubble({ text, tail = true }: { text: string; tail?: boolean }) {
+function YourBubble({ text, attachments, tail = true }: { text: string; attachments?: AttachmentView[]; tail?: boolean }) {
   return (
     <div className="flex justify-end">
       <span aria-hidden className="w-14 shrink-0 @2xl:w-1/5" />
-      <p className={cn("min-w-0 rounded-bubble bg-bubble-out px-3 py-2 text-sm leading-6 break-words whitespace-pre-wrap text-text select-text", tail && "rounded-br-sm")}>{text}</p>
+      <div className="flex min-w-0 flex-col items-end gap-1.5">
+        {attachments?.length ? <MediaBlock files={attachments} align="end" /> : null}
+        {text ? (
+          <p className={cn("min-w-0 rounded-bubble bg-bubble-out px-3 py-2 text-sm leading-6 break-words whitespace-pre-wrap text-text select-text", tail && "rounded-br-sm")}>{text}</p>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -209,7 +215,7 @@ function Part({
     case "interjection":
       return (
         <div className="py-1.5">
-          <YourBubble text={part.text} />
+          <YourBubble text={part.text} attachments={part.attachments} />
         </div>
       );
     case "card": {
@@ -218,6 +224,7 @@ function Part({
       if (block.kind === "handoff") card = <HandoffCard block={block} onOpenSession={onOpenSession} />;
       else if (block.kind === "interaction") card = <InteractionCard interaction={block.interaction} onRespond={(r) => onRespond(block.interaction.id, r)} />;
       else if (block.kind === "notice") card = <Notice tone={block.tone}>{block.text}</Notice>;
+      else if (block.kind === "files") card = <MediaBlock files={block.files} />;
       else if (block.kind === "leader") card = <InlineLeader sessionId={block.sessionId} onOpen={onOpenSession} />;
       if (!card) return null;
       return (

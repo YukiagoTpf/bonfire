@@ -5,7 +5,7 @@ import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
 import { useDraftId } from "@/model/messageId";
-import { failureText, putBack, type SessionOption } from "@/model/transport";
+import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
@@ -27,15 +27,17 @@ import {
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
-import { Menu, MenuChoices, MenuItem, MenuSeparator } from "@/ui/Menu";
+import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { Sheet } from "@/ui/Sheet";
+import { Spinner } from "@/ui/Spinner";
 import { Tabs } from "@/ui/Tabs";
 import { usePaneVisible } from "@/ui/ShellPager";
 
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { composerIsCompact } from "./compactControls";
+import { EarlierTurns, useSessionScroll } from "./EarlierTurns";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
@@ -102,10 +104,17 @@ export function SessionView({
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
   const [view, setView] = useState<"talk" | "team">("talk");
-  const scroller = useRef<HTMLDivElement>(null);
-  const nearBottom = useRef(true);
+  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(sessionId);
+  const draft = drafts[sessionId] ?? "";
+  const setDraftFor = (id: string, next: string | ((cur: string) => string)) =>
+    setDrafts((all) => {
+      const cur = all[id] ?? "";
+      const val = typeof next === "function" ? next(cur) : next;
+      return val === cur ? all : { ...all, [id]: val };
+    });
   const page = useRef<HTMLDivElement>(null);
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
@@ -119,12 +128,6 @@ export function SessionView({
 
   // A card waiting on the user that is out of view, with the brief's 「要你定」 line out of view too (11.3, ui-guidelines 0.4).
   const pendingOut = usePendingOutOfView(scroller, pendingCard(detail));
-
-  // Follow the end while the user is there; leave them alone after they scroll up.
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
-  });
 
   if (!session || !detail) {
     return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
@@ -146,15 +149,7 @@ export function SessionView({
           <Notice tone="warning">连不上 Firelink，正在重连</Notice>
         </div>
       ) : null}
-      <div
-        ref={scroller}
-        data-session-scroller=""
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
+      <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div className={chat ? "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4" : "mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4"}>
           {intro}
           {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
@@ -174,6 +169,7 @@ export function SessionView({
             <TeamList workers={workers} onOpenSession={onOpenSession} />
           ) : (
             <>
+              <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
               {chat ? (
                 <ChatTimeline
                   turns={detail.turns}
@@ -194,7 +190,15 @@ export function SessionView({
                 />
               )}
               <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
-              <QueuedList session={session} queued={detail.queued} onError={fail} />
+              <QueuedList
+                session={session}
+                queued={detail.queued}
+                onWithdrawn={(taken) => {
+                  setDraftFor(session.id, (cur) => appendWithdrawn(cur, taken));
+                  setNotice({ tone: "done", text: "已撤回，放回输入框了" });
+                }}
+                onError={fail}
+              />
             </>
           )}
         </div>
@@ -203,6 +207,8 @@ export function SessionView({
         <div className={chat ? "mx-auto max-w-180 px-4 pt-2 pb-3" : "mx-auto max-w-3xl px-4 pt-2 pb-3"}>
           <SessionComposer
             chat={chat}
+            draft={draft}
+            onDraft={(next) => setDraftFor(session.id, next)}
             suggestions={detail.suggestions ?? []}
             session={session}
             notice={notice}
@@ -352,6 +358,8 @@ const DANGEROUS_MODES = new Set(["auto", "full access", "bypassPermissions"]);
 /** Input bar and the pills above it, each by caps (1.11). */
 function SessionComposer({
   session,
+  draft,
+  onDraft,
   notice,
   onNotice,
   pointer,
@@ -360,6 +368,8 @@ function SessionComposer({
   suggestions,
 }: {
   session: Session;
+  draft: string;
+  onDraft: (next: string) => void;
   /** A chat's input: no pills; quick replies and 「@项目」 over it instead (ChatExtras). */
   chat: boolean;
   suggestions: readonly string[];
@@ -372,7 +382,6 @@ function SessionComposer({
 }) {
   const transport = useTransport();
   const names = useNames();
-  const [draft, setDraft] = useState("");
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
   const [target, setTarget] = useState<string | null>(null);
@@ -420,20 +429,14 @@ function SessionComposer({
     );
   }
 
-  const change = (option: SessionOption) => (value: string) =>
-    transport.setOption(session.id, option, value).catch((e: unknown) => onNotice({ tone: "error", text: String(e) }));
+  const change = (option: SessionOption) => (value: string, options?: { relaunch?: boolean }) =>
+    transport.setOption(session.id, option, value, options).catch((e: unknown) => onNotice({ tone: "error", text: failureText("没换成功", e) }));
   const context = caps.contextWindow && session.context ? session.context.used / session.context.window : undefined;
   const level = context === undefined ? "normal" : meterLevel(context);
 
   const toolbar = (
     <>
-      <Pill
-        label="模型"
-        disabled={working}
-        menu={caps.liveModelSwitch ? <MenuChoices label="模型" value={session.model} options={session.models.map((m) => ({ value: m, label: modelName(m) }))} onChange={change("model")} /> : undefined}
-      >
-        {modelName(session.model)}
-      </Pill>
+      <ModelPill key={session.id} session={session} working={working} onPick={(value, relaunch) => change("model")(value, relaunch ? { relaunch: true } : undefined)} />
       {session.effort && session.efforts.length > 0 ? (
         <Pill
           label="思考强度"
@@ -509,7 +512,7 @@ function SessionComposer({
   return (
     <Composer
       value={draft}
-      onChange={setDraft}
+      onChange={onDraft}
       placeholder={
         working
           ? sendLabel(session, way)
@@ -532,7 +535,7 @@ function SessionComposer({
           () => draftId.sent(),
           (e: unknown) => {
             if (putBack(e)) {
-              setDraft(text);
+              onDraft(text);
               setTarget(handTo);
             }
             onNotice({ tone: "error", text: failureText("没发出去", e) });
@@ -546,10 +549,131 @@ function SessionComposer({
       }
       onAttach={caps.images || caps.files ? () => onNotice({ tone: "info", text: "演示里还不能加文件" }) : undefined}
       toolbar={
-        chat ? <ChatExtras draft={draft} onDraft={setDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : controls
+        chat ? <ChatExtras draft={draft} onDraft={onDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : controls
       }
       notice={noticeLine}
     />
+  );
+}
+
+/**
+ * The model pill (docs/protocol.md §8.3): lists models via ListModels ONLY
+ * when the user opens the menu (never on session open, because on a computer
+ * it opens the agent's own picker). Shows loading, retryable error, and
+ * confirms before relaunching into a gateway model (ui-guidelines 5.2–5.4, 6.1).
+ */
+function ModelPill({
+  session,
+  working,
+  onPick,
+}: {
+  session: Session;
+  working: boolean;
+  onPick: (value: string, relaunch: boolean) => Promise<void>;
+}) {
+  const transport = useTransport();
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [relaunching, setRelaunching] = useState<ModelOption | null>(null);
+  const reqId = useRef(0);
+
+  useEffect(
+    () => () => {
+      reqId.current++;
+    },
+    [],
+  );
+
+  const load = async () => {
+    const id = ++reqId.current;
+    setStatus("loading");
+    setError(null);
+    try {
+      const list = await transport.listModels(session.id);
+      if (reqId.current !== id) return;
+      setModels(list);
+      setStatus("ready");
+    } catch (e) {
+      if (reqId.current !== id) return;
+      setError(failureText("没读到模型列表", e));
+      setStatus("error");
+    }
+  };
+
+  const canSwitch = session.caps.liveModelSwitch;
+  if (!canSwitch && !session.model) return null;
+
+  const live = models.filter((m) => !m.relaunch);
+  const more = models.filter((m) => m.relaunch);
+  const current =
+    live.find((m) => m.current || (Boolean(session.model) && (m.value === session.model || m.value.endsWith(`/${session.model}`))))?.value ??
+    session.model;
+
+  const menu = canSwitch ? (
+    status === "error" ? (
+      <div className="p-1">
+        <Notice tone="error" onRetry={() => void load()} retryLabel="重试读模型列表">
+          {error}
+        </Notice>
+      </div>
+    ) : status === "ready" ? (
+      models.length === 0 ? (
+        <div className="flex min-h-12 items-center px-2 py-2 text-xs text-secondary">没有可换的模型</div>
+      ) : (
+        <>
+          {live.length > 0 ? (
+            <MenuChoices
+              label="模型"
+              value={current}
+              options={live.map((m) => ({ value: m.value, label: modelName(m.value), detail: m.description }))}
+              onChange={(value) => void onPick(value, false)}
+            />
+          ) : null}
+          {more.length > 0 ? (
+            <>
+              {live.length > 0 ? <MenuSeparator /> : null}
+              <MenuLabel>重开会话才能用</MenuLabel>
+              {more.map((m) => (
+                <MenuItem key={m.value} detail={m.description} onSelect={() => setRelaunching(m)}>
+                  {modelName(m.value)}
+                </MenuItem>
+              ))}
+            </>
+          ) : null}
+        </>
+      )
+    ) : (
+      <output className="flex min-h-12 items-center gap-2 px-2 py-2 text-xs text-secondary">
+        <Spinner size="sm" />
+        <span>正在读模型列表</span>
+      </output>
+    )
+  ) : undefined;
+
+  return (
+    <>
+      <Pill
+        label="模型"
+        disabled={working}
+        onOpenChange={(open) => {
+          if (open) void load();
+        }}
+        menu={menu}
+      >
+        {modelName(session.model) || "模型"}
+      </Pill>
+      <ConfirmDialog
+        open={relaunching !== null}
+        onOpenChange={(open) => {
+          if (!open) setRelaunching(null);
+        }}
+        title={relaunching ? `重开会话换成 ${modelName(relaunching.value)}？` : ""}
+        description="agent 先退出，再带着这个模型接着这段对话。"
+        confirmLabel="重开"
+        onConfirm={() => (relaunching ? onPick(relaunching.value, true) : undefined)}
+      />
+    </>
   );
 }
 

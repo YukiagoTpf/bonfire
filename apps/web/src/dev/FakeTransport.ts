@@ -1,4 +1,4 @@
-import type { Resolution, SessionOption, Transport } from "@/model/transport";
+import type { ModelOption, Resolution, SessionOption, Transport } from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type { Block, Delivery, HubSnapshot, SessionDetail, SessionView, TurnView } from "@/model/types";
 
@@ -29,12 +29,16 @@ export class FakeTransport implements Transport {
   private readonly listeners = new Set<() => void>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly options: NonNullable<Scenario["fake"]>;
+  private readonly earlierPages = new Map<string, TurnView[][]>();
 
   private started = false;
 
   constructor(scenario: Scenario) {
     this.state = scenario.snapshot();
     this.options = scenario.fake ?? {};
+    for (const [id, pages] of Object.entries(this.options.earlier ?? {})) {
+      this.earlierPages.set(id, structuredClone(pages));
+    }
   }
 
   getSnapshot = (): HubSnapshot => this.state;
@@ -64,6 +68,17 @@ export class FakeTransport implements Transport {
   /** Every session's turns are in the fixtures already. */
   watch(_sessionId: string): () => void {
     return () => undefined;
+  }
+
+  async loadEarlier(sessionId: string): Promise<void> {
+    await this.pause(200);
+    if (this.options.failEarlier || this.options.failActions) throw new Error("连不上 Firelink，再点一次");
+    const pages = this.earlierPages.get(sessionId);
+    const page = pages?.shift();
+    this.update(sessionId, (_s, d) => {
+      if (page?.length) d.turns = [...page, ...d.turns];
+      d.hasEarlier = (pages?.length ?? 0) > 0;
+    });
   }
 
   /** Always connected, or never: the scenario says. */
@@ -196,6 +211,18 @@ export class FakeTransport implements Transport {
             ix.state = "chosen";
             ix.chosen = ix.options.find((o) => o.key === resolution.key)?.label ?? resolution.key;
           }
+          if (ix.kind === "form" && resolution.kind === "form") {
+            if (resolution.action === "accept") {
+              ix.state = "accepted";
+              ix.contentJson = resolution.contentJson ?? "{}";
+            } else if (resolution.action === "decline") {
+              ix.state = "declined";
+              delete ix.contentJson;
+            } else {
+              ix.state = "cancelled";
+              delete ix.contentJson;
+            }
+          }
         }
       }
       s.attention = "working";
@@ -215,18 +242,38 @@ export class FakeTransport implements Transport {
     }
   }
 
-  async setOption(sessionId: string, option: SessionOption, value: string): Promise<void> {
+  async listModels(sessionId: string): Promise<ModelOption[]> {
+    await this.pause(200);
+    if (this.options.failModels || this.options.failActions) throw new Error("连不上 Firelink，再点一次");
+    const custom = this.options.models?.[sessionId];
+    if (custom) return structuredClone(custom);
+    const session = this.session(sessionId);
+    if (!session) throw new Error("会话不在了");
+    return session.models.map((m) => ({ value: m, ...(m === session.model ? { current: true } : {}) }));
+  }
+
+  async setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void> {
     await this.pause(300);
     this.update(sessionId, (s) => {
       s[option] = value;
+      if (option === "model" && options?.relaunch) {
+        s.ended = false;
+        s.sleeping = false;
+      }
     });
   }
 
-  async withdrawQueued(sessionId: string, queuedId: string): Promise<void> {
+  async withdrawQueued(sessionId: string, queuedId: string): Promise<string> {
     await this.pause(200);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    let taken = "";
     this.update(sessionId, (_s, d) => {
+      const found = d.queued.find((q) => q.id === queuedId);
+      if (found) taken = found.text;
       d.queued = d.queued.filter((q) => q.id !== queuedId);
     });
+    if (!taken) throw new Error("那条已经不在排队了");
+    return taken;
   }
 
   async sendQueuedNow(sessionId: string, queuedId: string): Promise<void> {

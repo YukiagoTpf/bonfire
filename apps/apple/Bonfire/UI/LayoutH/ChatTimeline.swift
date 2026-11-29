@@ -138,7 +138,7 @@ struct ChatBubbleRow: View {
         HStack(alignment: .top, spacing: 8) {
             if bubble.side == .keeper {
                 Group {
-                    if bubble.first { BonfireMark(size: 28) } else { Color.clear }
+                    if bubble.first { FireKeeperAvatar(size: 28) } else { Color.clear }
                 }
                 .frame(width: 28, height: 28)
                 bubbleView.frame(maxWidth: .infinity, alignment: .leading)
@@ -203,7 +203,7 @@ struct StreamingBubble: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            BonfireMark(size: 28)
+            FireKeeperAvatar(size: 28)
             VStack(alignment: .leading, spacing: 8) {
                 if !text.isEmpty {
                     Markdown(text: text)

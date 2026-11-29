@@ -85,6 +85,7 @@ final class Hub: Identifiable {
 
     /// The hub keeps session avatars: it said so in its last hello.
     var hasAvatars: Bool {
+        if demo { return demoTeams }
         if case .online(let w) = link.status { return w.capabilities.contains("avatars") }
         return false
     }
@@ -292,8 +293,9 @@ final class Hubs {
         let mode = ProcessInfo.processInfo.environment["BONFIRE_DEMO"]
         if mode == nil { for a in AccountStore.load() { add(a, connect: false) } }
         if let mode, ["1", "old", "nomachines", "twohubs"].contains(mode) {
+            let role = ProcessInfo.processInfo.environment["BONFIRE_DEMO_NON_OWNER"] == "1" ? "limited" : "owner"
             let hub = Hub(account: HubAccount(url: "wss://hub.example.com", hubId: "demo", hubName: "Firelink",
-                                              deviceId: "demo", role: "owner", token: ""),
+                                              deviceId: "demo", role: role, token: ""),
                           fleet: mode == "old" ? DemoFleet.old() : mode == "nomachines" ? Fleet()
                               // Layout H's: a third Smith, Leaders' status, the Fire Keeper.
                               : AppLayout.current == .h ? DemoFleet.h() : DemoFleet.make())

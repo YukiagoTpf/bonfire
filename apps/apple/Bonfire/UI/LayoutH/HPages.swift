@@ -6,7 +6,7 @@ import UIKit
 struct BonfireMark: View {
     var size: CGFloat = 28
 
-    private static let icon: UIImage? = {
+    static let icon: UIImage? = {
         let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
         let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
         let files = primary?["CFBundleIconFiles"] as? [String] ?? []
@@ -25,6 +25,37 @@ struct BonfireMark: View {
             }
         }
         .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The Fire Keeper's round avatar (docs/layout.md 12.3): renders the synced
+/// `fire_keeper` persona image when set on the hub, otherwise falls back to the
+/// app icon clipped to a circle.
+struct FireKeeperAvatar: View {
+    var size: CGFloat = 28
+    var hubId: String? = nil
+
+    @Environment(Personas.self) private var personas: Personas?
+
+    var body: some View {
+        let custom = personas?.fireKeeperImage(hubId: hubId)
+        Group {
+            if let custom {
+                Image(uiImage: custom).resizable().scaledToFill()
+            } else if let icon = BonfireMark.icon {
+                Image(uiImage: icon).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(Color.ember.opacity(0.18))
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: size * 0.52))
+                        .foregroundStyle(Color.ember.gradient)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.circle)
         .accessibilityHidden(true)
     }
 }
@@ -74,7 +105,7 @@ struct HFireKeeperPage: View {
 
         ContentUnavailableView {
             VStack(spacing: 12) {
-                BonfireMark(size: 56)
+                FireKeeperAvatar(size: 56)
                 Text(HNames.fireKeeper).font(.title3.weight(.semibold))
             }
         } description: {
@@ -121,7 +152,7 @@ struct HFireKeeperPage: View {
 private struct FireKeeperHero: View {
     var body: some View {
         VStack(spacing: 8) {
-            BonfireMark(size: 56)
+            FireKeeperAvatar(size: 56)
                 .shadow(color: Color.ember.opacity(0.35), radius: 16, y: 4)
             Text(HNames.fireKeeper).font(.title3.weight(.semibold))
             Text("记想法、存上下文，看着各处的火")

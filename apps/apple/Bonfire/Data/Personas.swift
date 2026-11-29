@@ -2,6 +2,12 @@ import ImageIO
 import Observation
 import UIKit
 
+/// Whether the Fire Keeper draws its synced custom image or falls back to the app icon.
+enum FireKeeperAvatarKind: Equatable {
+    case custom
+    case appIcon
+}
+
 /// The persona images of every hub (docs/protocol.md §5.3). An image is
 /// fetched once and kept on this phone under its id, which changes with
 /// the image; the fleet says when it has.
@@ -17,13 +23,82 @@ final class Personas {
 
     /// The largest image a hub takes.
     nonisolated static let maxBytes = 512 << 10
+    /// Target square avatar dimension for Fire Keeper (docs/layout.md 12.3).
+    nonisolated static let squareSize = 512
 
     init(hubs: Hubs) {
         self.hubs = hubs
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "personas")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BONFIRE_DEMO_FK_AVATAR"] == "1", let hub = hubs.hubs.first(where: \.demo) {
+            seedDemoFireKeeperAvatar(on: hub)
+        }
+        #endif
         prune()
     }
+
+    /// Selects which avatar source the Fire Keeper renders.
+    nonisolated static func resolveFireKeeperAvatar(custom: UIImage?) -> FireKeeperAvatarKind {
+        custom != nil ? .custom : .appIcon
+    }
+
+    /// Selects the hub and persona entry for `fire_keeper`, preferring `preferredHubId`.
+    nonisolated static func selectFireKeeperPersona(
+        from entries: [(hubId: String, personas: [String: Persona])],
+        preferredHubId: String? = nil
+    ) -> (hubId: String, persona: Persona)? {
+        let key = PersonaFamilies.fireKeeper
+        if let preferredHubId, let match = entries.first(where: { $0.hubId == preferredHubId }), let p = match.personas[key] {
+            return (match.hubId, p)
+        }
+        for entry in entries {
+            if let p = entry.personas[key] { return (entry.hubId, p) }
+        }
+        return nil
+    }
+
+    /// The synced custom image for the Fire Keeper, if any; fetched on demand.
+    func fireKeeperImage(hubId: String? = nil) -> UIImage? {
+        let entries = hubs.hubs.map { ($0.id, $0.personas) }
+        guard let picked = Self.selectFireKeeperPersona(from: entries, preferredHubId: hubId),
+              let hub = hubs.hub(picked.hubId) else { return nil }
+        return image(picked.persona, of: hub)
+    }
+
+    #if DEBUG
+    private func seedDemoFireKeeperAvatar(on hub: Hub) {
+        let size = CGSize(width: 256, height: 256)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let img = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let rect = CGRect(origin: .zero, size: size)
+            let colors = [UIColor(red: 0.16, green: 0.24, blue: 0.42, alpha: 1).cgColor,
+                          UIColor(red: 0.85, green: 0.42, blue: 0.24, alpha: 1).cgColor] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                ctx.cgContext.drawLinearGradient(grad, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            UIColor(white: 1, alpha: 0.92).setFill()
+            let ring = UIBezierPath(ovalIn: CGRect(x: 56, y: 56, width: 144, height: 144))
+            ring.lineWidth = 14
+            UIColor(white: 1, alpha: 0.9).setStroke()
+            ring.stroke()
+            let dot = UIBezierPath(ovalIn: CGRect(x: 100, y: 100, width: 56, height: 56))
+            dot.fill()
+            _ = rect
+        }
+        let id = "demo-fk-avatar"
+        images[id] = img
+        hub.notePersona(.with {
+            $0.family = PersonaFamilies.fireKeeper
+            $0.imageID = id
+            $0.mime = "image/jpeg"
+            $0.size = 18_432
+            $0.updatedAtMs = nowMs() - 10 * 60_000
+        })
+    }
+    #endif
 
     /// A family's persona for a session of a hub: its own hub's, else
     /// another hub's.
@@ -83,7 +158,24 @@ final class Personas {
 
     /// Imports a family's image to a hub, or replaces it (owner devices).
     func upload(_ picked: Data, family: String, to hub: Hub) async throws {
-        let body = try await Task.detached { try Personas.prepare(picked) }.value
+        let isFireKeeper = family == PersonaFamilies.fireKeeper
+        let body = try await Task.detached {
+            isFireKeeper ? try Personas.prepareSquare(picked) : try Personas.prepare(picked)
+        }.value
+        #if DEBUG
+        if hub.demo {
+            let id = "demo-\(family)-\(UUID().uuidString.prefix(8))"
+            if let img = UIImage(data: body.data) { images[id] = img }
+            hub.notePersona(.with {
+                $0.family = family
+                $0.imageID = id
+                $0.mime = body.mime
+                $0.size = UInt64(body.data.count)
+                $0.updatedAtMs = nowMs()
+            })
+            return
+        }
+        #endif
         guard var req = hub.link.httpRequest("/v1/personas/\(family)", method: "PUT") else {
             throw HubError(code: "invalid", message: "地址不对")
         }
@@ -100,6 +192,7 @@ final class Personas {
         let r = try JSONDecoder().decode(Reply.self, from: data)
         // Here already: the fleet's news of it needs no fetch.
         try? body.data.write(to: dir.appending(path: r.image_id), options: .atomic)
+        if let img = UIImage(data: body.data) { images[r.image_id] = img }
         hub.notePersona(.with {
             $0.family = r.family
             $0.imageID = r.image_id
@@ -111,6 +204,12 @@ final class Personas {
 
     /// Deletes a family's image from a hub (owner devices).
     func delete(_ family: String, on hub: Hub) async throws {
+        #if DEBUG
+        if hub.demo {
+            hub.dropPersona(family)
+            return
+        }
+        #endif
         guard let req = hub.link.httpRequest("/v1/personas/\(family)", method: "DELETE") else {
             throw HubError(code: "invalid", message: "地址不对")
         }
@@ -180,6 +279,68 @@ final class Personas {
             guard let cg = px == sizes[0] ? first : scaled(px) else { continue }
             for q in [0.85, 0.7, 0.5] as [CGFloat] {
                 if let jpg = UIImage(cgImage: cg).jpegData(compressionQuality: q), jpg.count <= maxBytes {
+                    return (jpg, "image/jpeg")
+                }
+            }
+        }
+        throw HubError(code: "too_large", message: "这张图压不到 512 KB 以下")
+    }
+
+    /// Center-crop square source rect inside an image of `width × height`.
+    nonisolated static func squareCropRect(width: Int, height: Int) -> CGRect {
+        let w = max(1, width)
+        let h = max(1, height)
+        let side = min(w, h)
+        return CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side)
+    }
+
+    /// Center-crops a picked image to a square, scales to 512×512 (stepping down
+    /// only if needed), and encodes under the hub's 512 KB limit (docs/layout.md 12.3).
+    nonisolated static func prepareSquare(_ data: Data) throws -> (data: Data, mime: String) {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else {
+            throw HubError(code: "invalid", message: "读不了这张图")
+        }
+        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+        let rawW = max(1, props?[kCGImagePropertyPixelWidth] as? Int ?? squareSize)
+        let rawH = max(1, props?[kCGImagePropertyPixelHeight] as? Int ?? squareSize)
+        let aspect = Double(max(rawW, rawH)) / Double(min(rawW, rawH))
+        let decodeMax = min(4096, max(squareSize, Int(ceil(Double(squareSize) * aspect))))
+        guard let oriented = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: decodeMax,
+        ] as CFDictionary) else {
+            throw HubError(code: "invalid", message: "读不了这张图")
+        }
+        let crop = squareCropRect(width: oriented.width, height: oriented.height)
+        guard let cropped = oriented.cropping(to: crop) else {
+            throw HubError(code: "invalid", message: "读不了这张图")
+        }
+        let alpha = switch cropped.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: false
+        default: true
+        }
+        func render(_ px: Int, opaque: Bool) -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = opaque
+            return UIGraphicsImageRenderer(size: CGSize(width: px, height: px), format: format).image { ctx in
+                ctx.cgContext.interpolationQuality = .high
+                UIImage(cgImage: cropped).draw(in: CGRect(x: 0, y: 0, width: px, height: px))
+            }
+        }
+        let sizes = [squareSize, 384, 256]
+        if alpha {
+            for px in sizes {
+                if let png = render(px, opaque: false).pngData(), png.count <= maxBytes {
+                    return (png, "image/png")
+                }
+            }
+        }
+        for px in sizes {
+            let img = render(px, opaque: true)
+            for q in [0.85, 0.7, 0.5] as [CGFloat] {
+                if let jpg = img.jpegData(compressionQuality: q), jpg.count <= maxBytes {
                     return (jpg, "image/jpeg")
                 }
             }

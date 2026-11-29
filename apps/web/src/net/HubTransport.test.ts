@@ -26,6 +26,11 @@ import {
   ProjectSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
 import {
+  HubPluginAgentCallSchema,
+  HubPluginApprovalPageSchema,
+  HubPluginToolApprovalSchema,
+} from "@/protocol/bonfire/v1/hub_plugins_pb";
+import {
   InstalledPluginSchema,
   PluginApprovalSchema,
   PluginAuditEntrySchema,
@@ -51,7 +56,7 @@ import {
   TurnState,
 } from "@/protocol/bonfire/v1/types_pb";
 
-import { ConflictError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
+import { ConflictError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
 
 import { HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
@@ -727,5 +732,195 @@ describe("HubTransport", () => {
     unwatch();
     await flush();
     expect(last().requests("unsubscribe").some((e) => e.body.case === "unsubscribe" && e.body.value.topic === "plugins")).toBe(true);
+  });
+
+  it("negotiates hub_plugins, stores Firelink catalog at @hub, and refetches approvals on connect", async () => {
+    const { t, last } = setup();
+    await last().welcome("Firelink", {
+      capabilities: ["runtime", "ledger", "plugins", "hub_plugins"],
+      role: DeviceRole.OWNER,
+    });
+    await flush();
+    expect(lastBody(last(), "clientHello")).toMatchObject({ capabilities: expect.arrayContaining(["hub_plugins"]) });
+    expect(t.getSnapshot().hub.caps.hubPlugins).toBe(true);
+    last().okAll("subscribe");
+    await flush();
+
+    const pageReq = last().requests("hubPluginApprovals").at(-1)!;
+    last().reply(pageReq.id, {
+      case: "hubPluginApprovalPage",
+      value: create(HubPluginApprovalPageSchema, {
+        approvals: [
+          create(HubPluginToolApprovalSchema, {
+            id: "appr-1",
+            pending: true,
+            expiresAtMs: 200_000n,
+            call: create(HubPluginAgentCallSchema, {
+              pluginId: "hub-echo",
+              command: "echo",
+              args: ['{"text":"hi"}'],
+              session: ref("claude:super"),
+            }),
+          }),
+        ],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(1);
+    expect(t.getSnapshot().pluginApprovals?.[0]?.pluginId).toBe("hub-echo");
+
+    last().push({
+      case: "pluginState",
+      value: create(PluginStateSchema, {
+        hub: true,
+        revision: 4n,
+        online: true,
+        supported: true,
+        installed: [
+          create(InstalledPluginSchema, {
+            manifest: create(PluginManifestSchema, { pluginId: "hub-echo", version: "0.1.0" }),
+          }),
+        ],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().plugins["@hub"]?.revision).toBe(4);
+    expect(t.getSnapshot().plugins["@hub"]?.hub).toBe(true);
+
+    const stateP = t.refreshPluginState("@hub");
+    await flush();
+    const stateReq = last().requests("pluginRequest").at(-1)!;
+    expect(stateReq.body.case).toBe("pluginRequest");
+    if (stateReq.body.case === "pluginRequest") {
+      expect(stateReq.body.value.hub).toBe(true);
+      expect(stateReq.body.value.machineId).toBe("");
+    }
+    last().reply(stateReq.id, {
+      case: "pluginState",
+      value: create(PluginStateSchema, { hub: true, revision: 5n, online: true, supported: true }),
+    });
+    await expect(stateP).resolves.toMatchObject({ machineId: "@hub", revision: 5 });
+
+    const decideP = t.decideHubPlugin("appr-1", true);
+    await flush();
+    last().okAll("hubPluginDecide");
+    await decideP;
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(0);
+
+    last().push({
+      case: "hubPluginToolApproval",
+      value: create(HubPluginToolApprovalSchema, {
+        id: "appr-2",
+        pending: true,
+        expiresAtMs: 300_000n,
+        call: create(HubPluginAgentCallSchema, { pluginId: "hub-echo", command: "ping", args: [] }),
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().pluginApprovals?.map((a) => a.id)).toEqual(["appr-2"]);
+
+    const lostP = t.decideHubPlugin("appr-2", true);
+    await flush();
+    const lostReq = last().requests("hubPluginDecide").at(-1)!;
+    last().replyError(lostReq.id, "expired", "tool approval expired");
+    await expect(lostP).rejects.toBeInstanceOf(HubPluginDecideLostError);
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(0);
+
+    last().push({
+      case: "hubPluginToolApproval",
+      value: create(HubPluginToolApprovalSchema, {
+        id: "appr-3",
+        pending: true,
+        expiresAtMs: 400_000n,
+        call: create(HubPluginAgentCallSchema, { pluginId: "hub-echo", command: "echo", args: [] }),
+      }),
+    });
+    await flush();
+    last().push({ case: "hubPluginToolApproval", value: create(HubPluginToolApprovalSchema, { id: "appr-3" }) });
+    await flush();
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(0);
+  });
+
+  it("connects a cross-origin extra space via /v1/ws-ticket, loads media with Authorization, and never puts token in URL", async () => {
+    const { sockets, make } = socketFactory();
+    const fetchCalls: Array<{ url: string; auth: string | null; creds: RequestCredentials | undefined }> = [];
+    const created: string[] = [];
+    const revoked: string[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => {
+      const next = `blob:test-${created.length + 1}`;
+      created.push(next);
+      return next;
+    };
+    URL.revokeObjectURL = (u: string) => {
+      revoked.push(u);
+    };
+
+    try {
+      const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const h = new Headers(init?.headers);
+        fetchCalls.push({ url, auth: h.get("Authorization"), creds: init?.credentials });
+        if (url.endsWith("/v1/ws-ticket")) {
+          return new Response(JSON.stringify({ ticket: "single-use-tk", expires_at_ms: Date.now() + 30_000 }), { status: 200 });
+        }
+        return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+      }) as unknown as typeof fetch;
+
+      const t = new HubTransport({
+        spaceId: "space-work",
+        baseUrl: "https://work.example.com:8443",
+        authToken: "secret-work-token",
+        url: "wss://work.example.com:8443/v1/client",
+        deviceId: "dev-work",
+        hubName: "公司",
+        appVersion: "dev",
+        socket: make,
+        fetch: fetcher,
+        random: () => 0,
+      });
+
+      // Cross-origin space starts disconnected until Welcome arrives.
+      expect(t.crossOrigin).toBe(true);
+      expect(t.getSnapshot().hub.connected).toBe(false);
+
+      t.start();
+      await flush();
+      expect(fetchCalls[0]).toEqual({
+        url: "https://work.example.com:8443/v1/ws-ticket",
+        auth: "Bonfire secret-work-token",
+        creds: "omit",
+      });
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0]!.url).toBe("wss://work.example.com:8443/v1/client?ticket=single-use-tk");
+      expect(sockets[0]!.url).not.toContain("secret-work-token");
+
+      await sockets[0]!.welcome("公司", { role: DeviceRole.OWNER });
+      await flush();
+      expect(t.getSnapshot().hub.connected).toBe(true);
+
+      // Media GETs use Authorization header and return a cached local blob: URL.
+      const blob1 = await t.resolveMediaUrl("/v1/personas/fire_keeper?v=img1");
+      const blob2 = await t.resolveMediaUrl("/v1/personas/fire_keeper?v=img1");
+      expect(blob1).toBe("blob:test-1");
+      expect(blob2).toBe("blob:test-1");
+      expect(fetchCalls).toHaveLength(2);
+      expect(fetchCalls[1]).toEqual({
+        url: "https://work.example.com:8443/v1/personas/fire_keeper?v=img1",
+        auth: "Bonfire secret-work-token",
+        creds: "omit",
+      });
+
+      // Avatar writes are refused on cross-origin extra spaces (GET-only CORS).
+      await expect(t.uploadFireKeeperAvatar(new Blob([new Uint8Array([1])], { type: "image/png" }))).rejects.toThrow("网页地址");
+
+      // Stopping revokes cached object URLs.
+      t.stop();
+      expect(revoked).toEqual(["blob:test-1"]);
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
   });
 });

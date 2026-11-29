@@ -356,6 +356,8 @@ export interface HubCapabilities {
   runtime: boolean;
   terminal: boolean;
   plugins: boolean;
+  /** Owner-only Firelink plugin target and tool-call approvals (protocol §11.14). */
+  hubPlugins: boolean;
 }
 
 export interface EnvView {
@@ -553,6 +555,8 @@ export interface PluginMachineStateView {
   sources: PluginSourceView[];
   installed: InstalledPluginView[];
   problems: string[];
+  /** True when this catalog is Firelink's own (PluginState.hub). */
+  hub?: boolean;
 }
 
 export interface PluginApprovalView {
@@ -572,6 +576,20 @@ export interface PluginAuditEntryView {
   pluginId: string;
   action: string;
   result: string;
+  /** True when the action targeted Firelink itself (PluginAuditEntry.hub). */
+  hub?: boolean;
+}
+
+/** A pending Firelink plugin write-tool call waiting for an owner (protocol §11.14). */
+export interface HubPluginToolApprovalView {
+  id: string;
+  pluginId: string;
+  command: string;
+  args: string[];
+  /** "machine/env/session" when the call named a session. */
+  sessionKey: string;
+  expiresAtMs: number;
+  pending: boolean;
 }
 
 export interface PluginAuditPageView {
@@ -607,6 +625,8 @@ export interface HubSnapshot {
   sessions: SessionView[];
   details: Record<string, SessionDetail>;
   ledgers: Record<string, ProjectLedgerState>;
-  /** Per-machine plugin catalogs pushed over the owner-only `plugins` topic. */
+  /** Per-machine plugin catalogs pushed over the owner-only `plugins` topic. Firelink's own catalog is keyed `@hub`. */
   plugins: Record<string, PluginMachineStateView>;
+  /** Pending Firelink plugin tool-call approvals (owner + hub_plugins, not pushed). */
+  pluginApprovals?: HubPluginToolApprovalView[];
 }

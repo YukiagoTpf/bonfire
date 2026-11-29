@@ -13,7 +13,9 @@ import { Notice } from "@/ui/Notice";
 
 import { eligibleFireKeeperEnvs } from "../../project/projectState";
 import { SessionView } from "../../session/SessionView";
+import { ConnectionLine } from "../parts";
 import { leaderGroups } from "./fleet";
+import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { StartFireKeeperSheet } from "./StartFireKeeperSheet";
 
 /**
@@ -32,6 +34,8 @@ export function FireKeeperPage({
   onOpenProject,
   elsewhere,
   initialStartSheet = false,
+  onOpenPlugins,
+  showConnection = true,
 }: {
   newChat: boolean;
   onDismissNewChat: () => void;
@@ -40,6 +44,9 @@ export function FireKeeperPage({
   elsewhere?: { detail: string; label: string; go?: () => void };
   /** Gallery hook to preview the open 「开一个 Fire Keeper」 sheet. */
   initialStartSheet?: boolean;
+  onOpenPlugins?: () => void;
+  /** Shows the offline cache line above the conversation (off on Layout I, which renders it at shell level). */
+  showConnection?: boolean;
 }) {
   const hub = useHub();
   const [startOpen, setStartOpen] = useState(initialStartSheet);
@@ -52,24 +59,30 @@ export function FireKeeperPage({
 
   if (running) {
     return (
-      <SessionView
-        sessionId={running.id}
-        header={false}
-        showConnection={false}
-        compactControls="auto"
-        teamTab={false}
-        chat
-        onOpenSession={onOpen}
-        onOpenProject={onOpenProject}
-        intro={<FireKeeperIntro empty={!hub.details[running.id]?.turns.length} />}
-        composerAccessory={
-          newChat ? (
-            <Notice tone="info" onDismiss={onDismissNewChat}>
-              演示里还不能新建会话
-            </Notice>
-          ) : undefined
-        }
-      />
+      <div className="flex h-full min-h-0 flex-col bg-bg">
+        {showConnection ? <ConnectionLine /> : null}
+        <HubPluginApprovalNotice onOpen={onOpenPlugins} />
+        <div className="min-h-0 flex-1">
+          <SessionView
+            sessionId={running.id}
+            header={false}
+            showConnection={false}
+            compactControls="auto"
+            teamTab={false}
+            chat
+            onOpenSession={onOpen}
+            onOpenProject={onOpenProject}
+            intro={<FireKeeperIntro empty={!hub.details[running.id]?.turns.length} />}
+            composerAccessory={
+              newChat ? (
+                <Notice tone="info" onDismiss={onDismissNewChat}>
+                  演示里还不能新建会话
+                </Notice>
+              ) : undefined
+            }
+          />
+        </div>
+      </div>
     );
   }
 
@@ -109,7 +122,9 @@ export function FireKeeperPage({
   }
 
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 px-4">
+    <div className="flex h-full flex-col">
+      <HubPluginApprovalNotice onOpen={onOpenPlugins} />
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4">
       <FireKeeperAvatar size="xl" halo />
       <EmptyState
         title={NAMES.superAgent}
@@ -140,6 +155,7 @@ export function FireKeeperPage({
         </button>
       ) : null}
       {canStart ? <StartFireKeeperSheet open={startOpen} onOpenChange={setStartOpen} /> : null}
+    </div>
     </div>
   );
 }

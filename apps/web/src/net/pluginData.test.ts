@@ -5,11 +5,15 @@ import type { HubSnapshot, PluginApprovalView, PluginMachineStateView } from "@/
 import {
   addedPermissions,
   applyPluginState,
+  canManageHubPlugins,
   canManagePlugins,
   formatPluginError,
+  HUB_PLUGIN_KEY,
   isApprovalExpired,
   pluginAuditActionLabel,
+  pluginRequestTarget,
   pluginRoleLabel,
+  pluginSourceLabel,
   shortCommit,
   validatePluginSecretInput,
   validateSettingValue,
@@ -22,14 +26,29 @@ function hubMeta(overrides: Partial<HubSnapshot["hub"]> = {}): HubSnapshot["hub"
     name: "Firelink",
     connected: true,
     role: "owner",
-    caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true },
+    caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true },
     ...overrides,
   };
 }
 
+describe("canManageHubPlugins (protocol §11.14)", () => {
+  it("requires owner, plugins, and hub_plugins", () => {
+    expect(canManageHubPlugins(hubMeta())).toBe(true);
+    expect(canManageHubPlugins(hubMeta({ caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: false } }))).toBe(false);
+    expect(canManageHubPlugins(hubMeta({ role: "limited" }))).toBe(false);
+  });
+
+  it("addresses Firelink with hub=true and an empty machine_id", () => {
+    expect(pluginRequestTarget(HUB_PLUGIN_KEY)).toEqual({ machineId: "", hub: true });
+    expect(pluginRequestTarget("m-1")).toEqual({ machineId: "m-1", hub: false });
+    expect(pluginSourceLabel(true, "", "my-mac")).toBe("Firelink");
+    expect(pluginSourceLabel(false, "m-1", "my-mac")).toBe("my-mac");
+  });
+});
+
 describe("canManagePlugins (ui-guidelines 1.11)", () => {
   it("allows owner devices on hubs advertising the plugins capability", () => {
-    expect(canManagePlugins(hubMeta({ role: "owner", caps: { ledger: false, teams: false, runtime: false, terminal: false, plugins: true } }))).toBe(true);
+    expect(canManagePlugins(hubMeta({ role: "owner", caps: { ledger: false, teams: false, runtime: false, terminal: false, plugins: true, hubPlugins: false } }))).toBe(true);
   });
 
   it("hides plugins for non-owner devices even when hub advertises plugins", () => {
@@ -38,7 +57,7 @@ describe("canManagePlugins (ui-guidelines 1.11)", () => {
   });
 
   it("hides plugins for owner devices when hub lacks plugins capability", () => {
-    expect(canManagePlugins(hubMeta({ role: "owner", caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: false } }))).toBe(false);
+    expect(canManagePlugins(hubMeta({ role: "owner", caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: false, hubPlugins: false } }))).toBe(false);
   });
 });
 
@@ -93,6 +112,17 @@ describe("applyPluginState revision ordering", () => {
     map = applyPluginState(map, makeMachineState("m-2", 2, 1));
     expect(map["m-1"]?.revision).toBe(10);
     expect(map["m-2"]?.revision).toBe(2);
+  });
+
+  it("keeps Firelink catalog snapshots keyed at @hub even when machine_id is empty (protocol §11.14)", () => {
+    const incoming: PluginMachineStateView = {
+      ...makeMachineState("", 3, 1),
+      hub: true,
+    };
+    const map = applyPluginState({}, incoming);
+    expect(map["@hub"]?.revision).toBe(3);
+    expect(map["@hub"]?.installed).toHaveLength(1);
+    expect(map[""]).toBeUndefined();
   });
 });
 

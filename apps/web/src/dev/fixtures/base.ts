@@ -1139,7 +1139,7 @@ export function baseSnapshot(): HubSnapshot {
       name: "Firelink",
       connected: true,
       role: "owner",
-      caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true },
+      caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true },
     },
     now: NOW,
     machines: [
@@ -1597,7 +1597,44 @@ export function baseSnapshot(): HubSnapshot {
         installed: [],
         problems: [],
       },
+      "@hub": {
+        machineId: "@hub",
+        hub: true,
+        revision: 2,
+        online: true,
+        supported: true,
+        sources: [
+          {
+            name: "internal",
+            kind: "git",
+            url: "https://git.example.com/acme/bonfire-extensions.git",
+            path: "",
+            ref: "main",
+            trust: "ask",
+            commits: [],
+          },
+        ],
+        installed: [
+          {
+            manifest: {
+              pluginId: "hub-echo",
+              version: "0.1.0",
+              source: "internal",
+              commit: "0123456789abcdef0123456789abcdef01234567",
+              provides: ["agent_tools"],
+              permissions: ["fleet.read"],
+              mcpServers: [],
+              description: "Firelink 上的示例工具插件",
+            },
+            config: [],
+            secrets: [{ name: "ECHO_TOKEN", description: "调用回声接口的密钥", set: false }],
+            problems: [],
+          },
+        ],
+        problems: [],
+      },
     },
+    pluginApprovals: [],
   };
 }
 

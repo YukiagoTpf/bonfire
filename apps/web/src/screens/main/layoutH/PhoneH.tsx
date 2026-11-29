@@ -33,7 +33,9 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const given = initial?.page === "agents" && sessionById(hub, initial.session)?.role !== "super" ? initial.session : undefined;
   const [page, setPage] = useState(startPage);
   const [route, setRoute] = useState<Route | null>(() => {
-    if (initial?.manage || initial?.plugins) return { kind: "manage", plugins: initial.plugins };
+    if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) {
+      return { kind: "manage", plugins: initial.plugins, addSpaceSheet: initial.addSpaceSheet };
+    }
     if (initial?.project) {
       return {
         kind: "project",
@@ -127,13 +129,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
               onOpenProject={openProject}
               elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
               initialStartSheet={initial?.startFireKeeperSheet}
+              onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
             />
           ),
         },
         {
           key: "home",
           label: PAGE_LABELS[HOME_PAGE],
-          node: <PhoneHome asks={asks} onOpen={open} onOpenProject={openProject} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => openDispatch()} />,
+          node: <PhoneHome asks={asks} onOpen={open} onOpenProject={openProject} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => openDispatch()} onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })} />,
         },
       ]}
     />

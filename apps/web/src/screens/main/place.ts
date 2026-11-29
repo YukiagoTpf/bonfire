@@ -1,5 +1,7 @@
 import { createContext, createElement, use, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { useSpaceDraft } from "@/spaces";
+
 import type { Place } from "./parts";
 
 /**
@@ -35,8 +37,8 @@ const DispatchDraft = createContext<readonly [string, (draft: string) => void] |
  * the same elements each time).
  */
 export function DispatchDraftProvider({ children }: { children: ReactNode }) {
-  const [draft, setDraft] = useState("");
-  const value = useMemo(() => [draft, setDraft] as const, [draft]);
+  const [draft, setDraft] = useSpaceDraft("dispatch");
+  const value = useMemo(() => [draft, (next: string) => setDraft(next)] as const, [draft, setDraft]);
   return createElement(DispatchDraft, { value }, children);
 }
 

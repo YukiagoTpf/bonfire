@@ -1,11 +1,11 @@
-import { use, useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { AccountContext } from "@/model/account";
 import { TransportProvider } from "@/model/hub";
 import { LocalMachine, runsOnMachine } from "@/model/localMachine";
-import { SidebarStart } from "@/model/sidebarStart";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
+import { SpaceSwitcher } from "@/spaces/SpaceSwitcher";
 
 import type { DesktopBridge, LocalStatus, Space } from "./bridge";
 import LocalPanel, { localLabel } from "./LocalPanel";
@@ -25,7 +25,6 @@ interface Props {
 
 export default function ConnectedSpace(props: Props) {
   const { space, bridge } = props;
-  const sidebarStart = use(SidebarStart);
   const [transport, setTransport] = useState<HubTransport>();
   const [rejected, setRejected] = useState(0);
   useEffect(() => {
@@ -54,7 +53,7 @@ export default function ConnectedSpace(props: Props) {
 
   if (!transport || rejected) return (
     <>
-      {sidebarStart && <aside className="w-56 border-r border-border bg-surface-sunken">{sidebarStart}</aside>}
+      <SpaceSwitcher className="max-w-56 border-r bg-surface-sunken" />
       <div role={rejected ? "alert" : undefined} className="p-6 text-sm text-secondary">
         {!rejected ? "正在打开连接" : rejected === 4400 ? "Firelink 协议版本不兼容" : "Firelink 拒绝连接，请重新配对"}
       </div>

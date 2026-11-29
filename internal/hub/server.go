@@ -40,10 +40,13 @@ const (
 
 // Handler serves the hub's HTTP routes (docs/protocol.md §3.4).
 func (h *Hub) Handler() http.Handler {
-	s := &server{hub: h, fails: newLimiter(), tickets: newTickets()}
+	s := &server{hub: h, fails: newLimiter(), tickets: newTickets(), wsTickets: newWSTickets()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", s.health)
-	mux.HandleFunc("POST /v1/pair", s.pair)
+	mux.HandleFunc("POST /v1/pair", s.cors("", s.pair))
+	mux.HandleFunc("OPTIONS /v1/pair", s.corsPreflight(http.MethodPost, "Content-Type"))
+	mux.HandleFunc("POST /v1/ws-ticket", s.cors("", s.wsTicket))
+	mux.HandleFunc("OPTIONS /v1/ws-ticket", s.corsPreflight(http.MethodPost, "Authorization, Content-Type"))
 	mux.HandleFunc("GET /v1/daemon", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, connMachine) })
 	mux.HandleFunc("GET /v1/client", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, connClient) })
 	mux.HandleFunc("GET /v1/hublink", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, connHubLink) })
@@ -53,10 +56,12 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/app/ios/{build}/ticket", s.appTicket)
 	mux.HandleFunc("GET /v1/app/ios/{build}/manifest.plist", s.appManifest)
 	mux.HandleFunc("POST /v1/uploads", s.upload)
-	mux.HandleFunc("GET /v1/blobs/{id}", s.blob)
+	mux.HandleFunc("GET /v1/blobs/{id}", s.cors("ETag", s.blob))
+	mux.HandleFunc("OPTIONS /v1/blobs/{id}", s.corsPreflight(http.MethodGet, "Authorization, If-None-Match, Range"))
 	mux.HandleFunc("PUT /v1/personas/{family}", s.personaPut)
 	mux.HandleFunc("DELETE /v1/personas/{family}", s.personaDelete)
-	mux.HandleFunc("GET /v1/personas/{family}", s.personaGet)
+	mux.HandleFunc("GET /v1/personas/{family}", s.cors("ETag", s.personaGet))
+	mux.HandleFunc("OPTIONS /v1/personas/{family}", s.corsPreflight(http.MethodGet, "Authorization, If-None-Match"))
 	mux.HandleFunc("GET /v1/install/{code}", s.installScript)
 	mux.HandleFunc("GET /v1/install/{code}/bonfire/{platform}", s.installPackage)
 	mux.HandleFunc("GET /v1/install/{code}/holder/{platform}", s.installHolderPackage)
@@ -69,15 +74,18 @@ func (h *Hub) Handler() http.Handler {
 			s.relay(w, r)
 			return
 		}
+		r = extractAndScrubTicket(r)
+		s.hub.log.Debug("http request", "method", r.Method, "url", r.URL.RequestURI(), "ip", s.clientIP(r))
 		mux.ServeHTTP(w, r)
 	})
 }
 
 type server struct {
-	hub     *Hub
-	fails   *limiter
-	conns   atomic.Int64
-	tickets *tickets
+	hub       *Hub
+	fails     *limiter
+	conns     atomic.Int64
+	tickets   *tickets
+	wsTickets *wsTickets
 }
 
 // health says only that the hub is up: no version, no id (§13.5).
@@ -104,9 +112,19 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	web := req.Platform == webPlatform
-	if web && !s.webRequestOK(r, true) {
+	origHeader := r.Header.Get("Origin")
+	sameOrigin := s.webRequestOK(r, true)
+	crossOrigin := !sameOrigin && origHeader != "" && s.isAllowedOrigin(origHeader)
+	if web {
+		if !sameOrigin && !crossOrigin {
+			s.fails.fail(ip)
+			jsonError(w, http.StatusForbidden, "cross-origin request")
+			return
+		}
+	} else if crossOrigin {
+		// Cross-origin calls from an allowlisted web origin may only pair web devices.
 		s.fails.fail(ip)
-		jsonError(w, http.StatusForbidden, "cross-origin request")
+		jsonError(w, http.StatusForbidden, "cross-origin pairing is for web devices only")
 		return
 	}
 	dev, token, err := s.hub.store.RedeemPairCodeAs(strings.TrimSpace(req.Code), req.Platform, pairAllows(req.Platform))
@@ -129,8 +147,8 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	s.fails.ok(ip)
 	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", pairing.RoleName(dev.Role), "platform", req.Platform)
 	resp := pairing.Response{HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: pairing.RoleName(dev.Role), Token: token}
-	if web {
-		// The page never sees the token: scripts cannot read the cookie.
+	if web && sameOrigin {
+		// Same-origin browser: the page never sees the token; scripts cannot read the cookie.
 		setWebCookie(w, token, webCookieAge)
 		resp.Token = ""
 		s.retireOldCookie(r)
@@ -180,7 +198,40 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	var opts *websocket.AcceptOptions
 	cookie := ""
 	presented := false
-	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire "); ok && token != "" {
+	tkParam := wsTicketFromRequest(r)
+	authHeader := r.Header.Get("Authorization")
+	if tkParam.present && kind == connClient {
+		// Ticket auth: own origin or an allowlisted origin only, checked before
+		// upgrade (docs/protocol.md §3.7).
+		origHeader := r.Header.Get("Origin")
+		if !s.isHubOrigin(r, origHeader) && !s.isAllowedOrigin(origHeader) {
+			s.fails.fail(ip)
+			http.Error(w, "cross-origin request", http.StatusForbidden)
+			return
+		}
+		orig, ok := parseExactOrigin(origHeader)
+		if !ok {
+			s.fails.fail(ip)
+			http.Error(w, "cross-origin request", http.StatusForbidden)
+			return
+		}
+		presented = true
+		opts = &websocket.AcceptOptions{InsecureSkipVerify: true}
+		if !tkParam.duplicate && authHeader == "" {
+			entry, status := s.wsTickets.consume(tkParam.raw, orig, s.hub.now())
+			switch status {
+			case wsTicketWrongOrigin:
+				s.fails.fail(ip)
+				http.Error(w, "cross-origin request", http.StatusForbidden)
+				return
+			case wsTicketOK:
+				dev, err = s.hub.store.DeviceByID(entry.deviceID)
+				if err == nil && dev != nil && (dev.Platform != webPlatform || !canAnswer(dev.Role)) {
+					dev = nil
+				}
+			}
+		}
+	} else if token, ok := strings.CutPrefix(authHeader, "Bonfire "); ok && token != "" {
 		presented = true
 		dev, err = s.hub.store.DeviceByToken(strings.TrimSpace(token))
 	} else if token, ok := webToken(r); ok && kind == connClient {
@@ -433,7 +484,7 @@ func Serve(ctx context.Context, ln net.Listener, handler http.Handler, tlsCfg *t
 }
 
 func redirectHTTPS(w http.ResponseWriter, r *http.Request) {
-	http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently)
+	http.Redirect(w, r, "https://"+r.Host+scrubRequestURI(r.URL.RequestURI()), http.StatusMovedPermanently)
 }
 
 type peekedConn struct {

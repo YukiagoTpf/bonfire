@@ -8,6 +8,7 @@ import { create } from "@bufbuild/protobuf";
 import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
 import {
   ConflictError,
+  HubPluginDecideLostError,
   MaybeDoneError,
   PluginApprovalExpiredError,
   type LauncherOption,
@@ -24,6 +25,7 @@ import type {
   DeviceRole as ViewDeviceRole,
   HandoffView,
   HubCapabilities,
+  HubPluginToolApprovalView,
   HubSnapshot,
   LedgerEntry,
   LedgerNote,
@@ -84,6 +86,7 @@ import {
   PluginUpgradeSchema,
   type PluginRequest,
 } from "@/protocol/bonfire/v1/plugins_pb";
+import { HubPluginApprovalsSchema, HubPluginDecideSchema } from "@/protocol/bonfire/v1/hub_plugins_pb";
 import { Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
@@ -99,8 +102,15 @@ import {
   mapLedgerNote,
   PROTO_NOTE_KIND,
 } from "./ledgerData";
-import { HubError, HubLink, type LinkStatus, type SocketLike } from "./link";
+import { CLOSE, HubError, HubLink, TicketRejectedError, type LinkStatus, type SocketLike } from "./link";
+import { requestWsTicket, TicketAuthError, wsUrlForOrigin } from "./pairing";
 import { handoffView, parseQueuedId, projectOf, projectView, sessionView, toSnapshot } from "./mapping";
+import {
+  applyHubPluginToolApproval,
+  mapHubPluginToolApproval,
+  removeHubPluginApproval,
+  replaceHubPluginApprovals,
+} from "./hubPluginData";
 import {
   applyPluginState,
   formatPluginError,
@@ -109,6 +119,7 @@ import {
   mapPluginManifest,
   mapPluginState,
   PLUGIN_AUDIT_PAGE_LIMIT,
+  pluginRequestTarget,
   toProtoPluginSource,
   wipeBytes,
 } from "./pluginData";
@@ -123,16 +134,21 @@ export const PLATFORM = "web";
  * structured capabilities and the whole queue, `terminal` streams, and
  * `ledger` for projects, tasks, ledger and Fire Keeper.
  */
-export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins"];
+export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins"];
 
 const LEDGER_PAGE_LIMIT = 20;
 /** Hub forwards plugin requests to daemons with a 55 s timeout (protocol §11.13). */
 const PLUGIN_TIMEOUT = 60_000;
 const PINNED_STORAGE_KEY = "bonfire.pinnedProjects.v1";
+const MAX_MEDIA_CACHE = 128;
 
-function loadPinnedOverrides(): Map<string, boolean> {
+export function pinnedStorageKeyForSpace(spaceId?: string): string {
+  return spaceId && spaceId !== "serving" ? `${PINNED_STORAGE_KEY}.${spaceId}` : PINNED_STORAGE_KEY;
+}
+
+function loadPinnedOverrides(storageKey: string): Map<string, boolean> {
   try {
-    const raw = typeof window !== "undefined" ? window.localStorage.getItem(PINNED_STORAGE_KEY) : null;
+    const raw = typeof window !== "undefined" ? window.localStorage.getItem(storageKey) : null;
     if (!raw) return new Map();
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return new Map();
@@ -146,10 +162,10 @@ function loadPinnedOverrides(): Map<string, boolean> {
   }
 }
 
-function savePinnedOverrides(map: ReadonlyMap<string, boolean>): void {
+function savePinnedOverrides(storageKey: string, map: ReadonlyMap<string, boolean>): void {
   try {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(Object.fromEntries(map)));
+    window.localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(map)));
   } catch {
     // Ignore storage quota / private mode failures.
   }
@@ -173,6 +189,12 @@ export interface HubTransportOptions {
   /** Until the hub says its own in Welcome. */
   hubName: string;
   appVersion: string;
+  /** Space identifier used to isolate per-space localStorage overrides (pinned projects). */
+  spaceId?: string;
+  /** Normalized HTTPS origin for a cross-origin extra space (e.g. https://work.example.com:8443). */
+  baseUrl?: string;
+  /** Cross-origin web device token (used with Authorization header for /v1/ws-ticket and media GETs; never placed in URLs). */
+  authToken?: string;
   platform?: string;
   expectedHubId?: string;
   /** The hub turned this device away for good (docs/protocol.md §3.3). */
@@ -207,6 +229,7 @@ const MAYBE = {
   keeper: "可能已经交给 Keeper 了，先看看它的会话，再决定要不要重说",
   resume: "可能已经在恢复了，等一会儿看看会话",
   plugin: "可能已经生效了，先看插件列表或审计记录",
+  pluginApproval: "可能已经处理了，先看这条调用还在不在",
 } as const;
 
 function reasonOf(e: unknown, maybe: string = MAYBE.done): string {
@@ -280,8 +303,12 @@ async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
 }
 
 export class HubTransport implements Transport {
+  readonly crossOrigin: boolean;
   private readonly link: HubLink;
   private readonly opts: HubTransportOptions;
+  private readonly pinnedKey: string;
+  private readonly mediaUrls = new Map<string, string>();
+  private readonly mediaInFlight = new Map<string, Promise<string | undefined>>();
   private fleet: Fleet = EMPTY_FLEET;
   private readonly data = new Map<string, SessionData>();
   private readonly follows = new Map<string, Follow>();
@@ -289,12 +316,14 @@ export class HubTransport implements Transport {
   private readonly ledgers = new Map<string, ProjectLedgerState>();
   private readonly ledgerFollows = new Map<string, number>();
   private readonly loadingMoreLedger = new Map<string, Promise<void>>();
-  private readonly pinnedOverrides: Map<string, boolean> = loadPinnedOverrides();
+  private readonly pinnedOverrides: Map<string, boolean>;
   private pluginStates: Record<string, PluginMachineStateView> = {};
   private pluginWatchCount = 0;
+  private pluginApprovals: HubPluginToolApprovalView[] = [];
+  private pluginApprovalSubscribed = false;
   private readonly placed = new Map<string, string>();
   private hubName: string;
-  private connected = true;
+  private connected: boolean;
   /** When the hub last said something: what the screens show is from then (ui-guidelines 5.2). */
   private heardAt: number | undefined;
   private snapshot: HubSnapshot;
@@ -303,14 +332,35 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false };
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false };
   private role: ViewDeviceRole = "readonly";
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
+    this.crossOrigin = Boolean(opts.baseUrl && opts.authToken);
+    this.pinnedKey = pinnedStorageKeyForSpace(opts.spaceId);
+    this.pinnedOverrides = loadPinnedOverrides(this.pinnedKey);
     this.hubName = opts.hubName;
+    // Extra spaces start disconnected until their first ticket + WebSocket Welcome succeeds,
+    // so unreachable spaces never flash as reachable in the switcher.
+    this.connected = !this.crossOrigin;
+    const baseUrl = opts.baseUrl;
+    const authToken = opts.authToken;
     this.link = new HubLink({
       url: opts.url,
+      resolveUrl:
+        baseUrl && authToken
+          ? async () => {
+              const http = this.opts.fetch ?? globalThis.fetch;
+              try {
+                const { ticket } = await requestWsTicket(baseUrl, authToken, http);
+                return `${wsUrlForOrigin(baseUrl)}?ticket=${encodeURIComponent(ticket)}`;
+              } catch (e) {
+                if (e instanceof TicketAuthError) throw new TicketRejectedError(CLOSE.auth, e.message);
+                throw e;
+              }
+            }
+          : undefined,
       expectedHubId: opts.expectedHubId,
       socket: opts.socket,
       random: opts.random,
@@ -329,6 +379,7 @@ export class HubTransport implements Transport {
           runtime: welcome.capabilities.includes("runtime"),
           terminal: welcome.capabilities.includes("terminal"),
           plugins: welcome.capabilities.includes("plugins"),
+          hubPlugins: welcome.capabilities.includes("hub_plugins"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -346,6 +397,7 @@ export class HubTransport implements Transport {
         if (this.caps.plugins && this.role === "owner" && this.pluginWatchCount > 0) {
           void this.subscribePlugins();
         }
+        void this.syncPluginApprovals();
         this.changed();
       }),
     );
@@ -359,7 +411,12 @@ export class HubTransport implements Transport {
       const visible = this.visible();
       this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: visible }) });
       // Back to the page: the connection may have died while it was away (docs/protocol.md §3.2).
-      if (visible) this.link.kick();
+      if (visible) {
+        this.link.kick();
+        void this.syncPluginApprovals();
+      } else {
+        this.unsubscribePluginApprovals();
+      }
     };
     if (this.opts.onVisibility) {
       this.offs.push(this.opts.onVisibility(onVisibility));
@@ -375,7 +432,64 @@ export class HubTransport implements Transport {
     clearInterval(this.ticker);
     for (const off of this.offs) off();
     this.offs.length = 0;
+    for (const objectUrl of this.mediaUrls.values()) {
+      URL.revokeObjectURL(objectUrl);
+    }
+    this.mediaUrls.clear();
+    this.mediaInFlight.clear();
     this.link.stop();
+  }
+
+  /**
+   * Fetches a cross-origin blob or persona image using Authorization and caches
+   * its local `blob:` object URL until this transport stops.
+   */
+  resolveMediaUrl(path: string, signal?: AbortSignal): Promise<string | undefined> {
+    if (!this.crossOrigin || !this.opts.baseUrl || !this.opts.authToken) {
+      return Promise.resolve(path);
+    }
+    if (!path.startsWith("/v1/blobs/") && !path.startsWith("/v1/personas/")) {
+      return Promise.resolve(undefined);
+    }
+    const cached = this.mediaUrls.get(path);
+    if (cached) {
+      // Refresh LRU position.
+      this.mediaUrls.delete(path);
+      this.mediaUrls.set(path, cached);
+      return Promise.resolve(cached);
+    }
+    const existing = this.mediaInFlight.get(path);
+    if (existing) return existing;
+    const baseUrl = this.opts.baseUrl;
+    const authToken = this.opts.authToken;
+    const http = this.opts.fetch ?? globalThis.fetch;
+    const pending = http(`${baseUrl}${path}`, {
+      method: "GET",
+      credentials: "omit",
+      headers: { Authorization: `Bonfire ${authToken}` },
+      signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return undefined;
+        const blob = await res.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        if (this.mediaUrls.size >= MAX_MEDIA_CACHE) {
+          const oldest = this.mediaUrls.keys().next().value;
+          if (oldest !== undefined) {
+            const oldUrl = this.mediaUrls.get(oldest);
+            if (oldUrl) URL.revokeObjectURL(oldUrl);
+            this.mediaUrls.delete(oldest);
+          }
+        }
+        this.mediaUrls.set(path, objectUrl);
+        return objectUrl;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.mediaInFlight.delete(path);
+      });
+    this.mediaInFlight.set(path, pending);
+    return pending;
   }
 
   getStatus(): LinkStatus {
@@ -823,7 +937,7 @@ export class HubTransport implements Transport {
 
   setProjectPinned(projectId: string, pinned: boolean): void {
     this.pinnedOverrides.set(projectId, pinned);
-    savePinnedOverrides(this.pinnedOverrides);
+    savePinnedOverrides(this.pinnedKey, this.pinnedOverrides);
     this.changed();
   }
 
@@ -911,6 +1025,7 @@ export class HubTransport implements Transport {
   }
 
   async uploadFireKeeperAvatar(blob: Blob): Promise<void> {
+    if (this.crossOrigin) throw new Error("请从该空间自己的网页地址打开后再更换头像");
     const http = this.opts.fetch ?? globalThis.fetch;
     let res: Response;
     try {
@@ -948,6 +1063,7 @@ export class HubTransport implements Transport {
   }
 
   async deleteFireKeeperAvatar(): Promise<void> {
+    if (this.crossOrigin) throw new Error("请从该空间自己的网页地址打开后再恢复默认头像");
     const http = this.opts.fetch ?? globalThis.fetch;
     let res: Response;
     try {
@@ -987,7 +1103,7 @@ export class HubTransport implements Transport {
 
   async refreshPluginState(machineId: string): Promise<PluginMachineStateView> {
     const reply = await this.pluginCall(
-      create(PluginRequestSchema, { machineId, action: { case: "state", value: create(PluginGetStateSchema) } }),
+      create(PluginRequestSchema, { ...pluginRequestTarget(machineId), action: { case: "state", value: create(PluginGetStateSchema) } }),
       false,
     );
     if (reply.body.case !== "pluginState") throw new Error("Firelink 返回的数据格式不对");
@@ -999,7 +1115,7 @@ export class HubTransport implements Transport {
 
   async listAvailablePlugins(machineId: string, source: string): Promise<PluginManifestView[]> {
     const reply = await this.pluginCall(
-      create(PluginRequestSchema, { machineId, action: { case: "available", value: create(PluginListAvailableSchema, { source }) } }),
+      create(PluginRequestSchema, { ...pluginRequestTarget(machineId), action: { case: "available", value: create(PluginListAvailableSchema, { source }) } }),
       false,
     );
     if (reply.body.case !== "pluginReply" || reply.body.value.result.case !== "available") {
@@ -1016,7 +1132,7 @@ export class HubTransport implements Transport {
   ): Promise<PluginChangeResult> {
     const reply = await this.pluginCall(
       create(PluginRequestSchema, {
-        machineId,
+        ...pluginRequestTarget(machineId),
         action: { case: "install", value: create(PluginInstallSchema, { pluginId, source, confirmationToken }) },
       }),
       confirmationToken !== "",
@@ -1031,7 +1147,7 @@ export class HubTransport implements Transport {
   async upgradePlugin(machineId: string, pluginId: string, confirmationToken = ""): Promise<PluginChangeResult> {
     const reply = await this.pluginCall(
       create(PluginRequestSchema, {
-        machineId,
+        ...pluginRequestTarget(machineId),
         action: { case: "upgrade", value: create(PluginUpgradeSchema, { pluginId, confirmationToken }) },
       }),
       true,
@@ -1045,7 +1161,7 @@ export class HubTransport implements Transport {
 
   async removePlugin(machineId: string, pluginId: string, purge: boolean): Promise<void> {
     await this.pluginCall(
-      create(PluginRequestSchema, { machineId, action: { case: "remove", value: create(PluginRemoveSchema, { pluginId, purge }) } }),
+      create(PluginRequestSchema, { ...pluginRequestTarget(machineId), action: { case: "remove", value: create(PluginRemoveSchema, { pluginId, purge }) } }),
       true,
     );
   }
@@ -1053,7 +1169,7 @@ export class HubTransport implements Transport {
   async setPluginConfig(machineId: string, pluginId: string, name: string, value: string): Promise<void> {
     await this.pluginCall(
       create(PluginRequestSchema, {
-        machineId,
+        ...pluginRequestTarget(machineId),
         action: { case: "setConfig", value: create(PluginSetConfigSchema, { pluginId, name, value }) },
       }),
       true,
@@ -1065,7 +1181,7 @@ export class HubTransport implements Transport {
     try {
       const reply = await this.pluginCall(
         create(PluginRequestSchema, {
-          machineId,
+          ...pluginRequestTarget(machineId),
           action: { case: "setSecret", value: create(PluginSetSecretSchema, { pluginId, name, value: copy }) },
         }),
         true,
@@ -1084,7 +1200,7 @@ export class HubTransport implements Transport {
   async addPluginSource(machineId: string, source: PluginSourceView): Promise<void> {
     await this.pluginCall(
       create(PluginRequestSchema, {
-        machineId,
+        ...pluginRequestTarget(machineId),
         action: { case: "addSource", value: create(PluginAddSourceSchema, { source: toProtoPluginSource(source) }) },
       }),
       true,
@@ -1094,11 +1210,32 @@ export class HubTransport implements Transport {
   async removePluginSource(machineId: string, source: string): Promise<void> {
     await this.pluginCall(
       create(PluginRequestSchema, {
-        machineId,
+        ...pluginRequestTarget(machineId),
         action: { case: "removeSource", value: create(PluginRemoveSourceSchema, { source }) },
       }),
       true,
     );
+  }
+
+  async decideHubPlugin(id: string, approve: boolean): Promise<void> {
+    try {
+      await this.link.call({ case: "hubPluginDecide", value: create(HubPluginDecideSchema, { id, approve }) }, PLUGIN_TIMEOUT);
+      this.pluginApprovals = removeHubPluginApproval(this.pluginApprovals, id);
+      this.changed();
+    } catch (e) {
+      if (e instanceof HubError) {
+        if (e.code === "expired") {
+          this.pluginApprovals = removeHubPluginApproval(this.pluginApprovals, id);
+          this.changed();
+          throw new HubPluginDecideLostError("已在别的设备上处理", { cause: e });
+        }
+        if (e.inFlight || e.code === "timeout") {
+          throw new MaybeDoneError(MAYBE.pluginApproval, { cause: e });
+        }
+        throw new Error(formatPluginError(e.code, e.message), { cause: e });
+      }
+      throw e instanceof Error ? e : new Error(String(e));
+    }
   }
 
   async listPluginAudit(beforeId = 0, limit = PLUGIN_AUDIT_PAGE_LIMIT): Promise<PluginAuditPageView> {
@@ -1141,6 +1278,28 @@ export class HubTransport implements Transport {
     } catch {
       // The next connection subscribes again when the Plugins page stays open.
     }
+  }
+
+  private async syncPluginApprovals(): Promise<void> {
+    if (this.role !== "owner" || !this.caps.hubPlugins || !this.visible()) return;
+    if (this.link.getStatus().kind !== "online") return;
+    try {
+      await this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "plugin_approvals" }) });
+      this.pluginApprovalSubscribed = true;
+      const reply = await this.link.call({ case: "hubPluginApprovals", value: create(HubPluginApprovalsSchema) });
+      if (reply.body.case === "hubPluginApprovalPage") {
+        this.pluginApprovals = replaceHubPluginApprovals(reply.body.value.approvals.map(mapHubPluginToolApproval));
+        this.changed();
+      }
+    } catch {
+      // The next connection or visibility return fetches again.
+    }
+  }
+
+  private unsubscribePluginApprovals(): void {
+    if (!this.pluginApprovalSubscribed) return;
+    this.pluginApprovalSubscribed = false;
+    this.link.notify({ case: "unsubscribe", value: create(UnsubscribeSchema, { topic: "plugin_approvals" }) });
   }
 
   // --- the hub's side ------------------------------------------------------------
@@ -1401,6 +1560,11 @@ export class HubTransport implements Transport {
         }
         return;
       }
+      case "hubPluginToolApproval": {
+        this.pluginApprovals = applyHubPluginToolApproval(this.pluginApprovals, mapHubPluginToolApproval(b.value));
+        this.changed();
+        return;
+      }
       default:
         return; // handled separately (terminal), or not shown here yet
     }
@@ -1423,6 +1587,7 @@ export class HubTransport implements Transport {
       ledgers: this.ledgers,
       pinnedOverrides: this.pinnedOverrides,
       plugins: this.pluginStates,
+      pluginApprovals: this.pluginApprovals,
     });
   }
 

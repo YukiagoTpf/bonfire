@@ -11,6 +11,8 @@ struct PluginManagementTests {
         #expect(PluginAccess.canManagePlugins(role: "readonly", capabilities: ["plugins"]) == false)
         #expect(PluginAccess.canManagePlugins(role: "owner", capabilities: ["runtime", "ledger"]) == false)
         #expect(PluginAccess.canManagePlugins(role: "owner", capabilities: []) == false)
+        #expect(PluginAccess.canManageHubPlugins(role: "owner", capabilities: ["plugins", "hub_plugins"]) == true)
+        #expect(PluginAccess.canManageHubPlugins(role: "owner", capabilities: ["plugins"]) == false)
     }
 
     // MARK: - Revision ordering (protocol §11.13)
@@ -52,6 +54,64 @@ struct PluginManagementTests {
         #expect(catalog.apply(rev6) == true)
         #expect(catalog.state(for: "my-mac")?.revision == 6)
         #expect(catalog.state(for: "my-mac")?.installed.isEmpty == true)
+    }
+
+    @Test func catalogKeepsHubSnapshotsWithEmptyMachineID() {
+        var catalog = PluginCatalogState()
+        let hub = Bonfire_V1_PluginState.with {
+            $0.hub = true
+            $0.revision = 3
+            $0.online = true
+            $0.supported = true
+            $0.installed = [.with { $0.manifest = .with { $0.pluginID = "hub-echo"; $0.version = "0.1.0" } }]
+        }
+        #expect(catalog.apply(hub) == true)
+        #expect(catalog.state(for: "@hub")?.revision == 3)
+        #expect(catalog.state(for: "@hub")?.installed.count == 1)
+        #expect(catalog.state(for: "") == nil)
+    }
+
+    // MARK: - Firelink tool-approval store (protocol §11.14)
+
+    @Test func approvalStoreDedupesByIdAndRemovesOnDecisionOrTimeout() {
+        var store = HubPluginApprovalStore()
+        let first = Bonfire_V1_HubPluginToolApproval.with {
+            $0.id = "appr-1"
+            $0.pending = true
+            $0.call = .with { $0.pluginID = "hub-echo"; $0.command = "echo"; $0.args = ["1"] }
+        }
+        let updated = Bonfire_V1_HubPluginToolApproval.with {
+            $0.id = "appr-1"
+            $0.pending = true
+            $0.call = .with { $0.pluginID = "hub-echo"; $0.command = "ping"; $0.args = ["2"] }
+        }
+        #expect(store.apply(first) == true)
+        #expect(store.items.count == 1)
+        #expect(store.apply(updated) == true)
+        #expect(store.items.count == 1)
+        #expect(store.items[0].call.command == "ping")
+
+        let finish = Bonfire_V1_HubPluginToolApproval.with { $0.id = "appr-1" }
+        #expect(store.apply(finish) == true)
+        #expect(store.items.isEmpty)
+    }
+
+    @Test func approvalStoreLostRaceIsIdempotentFinish() {
+        var store = HubPluginApprovalStore()
+        let pending = Bonfire_V1_HubPluginToolApproval.with {
+            $0.id = "appr-2"
+            $0.pending = true
+            $0.call = .with { $0.pluginID = "hub-echo"; $0.command = "echo" }
+        }
+        _ = store.apply(pending)
+        _ = store.apply(Bonfire_V1_HubPluginToolApproval.with { $0.id = "appr-2" })
+        #expect(store.items.isEmpty)
+        _ = store.apply(Bonfire_V1_HubPluginToolApproval.with { $0.id = "appr-2" })
+        #expect(store.items.isEmpty)
+        store.replaceAll([pending, pending, Bonfire_V1_HubPluginToolApproval.with { $0.id = "x" }])
+        #expect(store.items.map(\.id) == ["appr-2"])
+        store.remove("appr-2")
+        #expect(store.items.isEmpty)
     }
 
     // MARK: - Preview / confirm diff & expiry (ui-guidelines 6.6)

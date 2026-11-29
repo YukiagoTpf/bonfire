@@ -8,6 +8,7 @@ import type { SessionView as Session } from "@/model/types";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 
+import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { ManagePage } from "../ManagePage";
@@ -63,7 +64,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
 
   const [view, setView] = useState<View>(() => {
-    if (initial?.manage || initial?.plugins) return { kind: "settings" };
+    if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
     if (initialProjectRepo) return { kind: "repo", key: initialProjectRepo.key };
     if (start && initial?.page === "agents") return { kind: "repo", key: start.repo.key };
     return { kind: "fire-keeper" };
@@ -80,6 +81,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [inspector, setInspector] = useState(false);
   const [sidebar, setSidebar] = useState(true);
   const [palette, setPalette] = useState(false);
+  const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
   const asks = useIAsks();
 
   // The open repo, also when its key moved (legacy hubs): carry its layout over to the new key.
@@ -274,6 +276,11 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               onOpenProject={openProject}
               elsewhere={elsewhere}
               initialStartSheet={initial?.startFireKeeperSheet}
+              onOpenPlugins={() => {
+                setOpenPlugins(true);
+                setView({ kind: "settings" });
+              }}
+              showConnection={false}
             />
           </TerminalDock>
         </div>
@@ -282,9 +289,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   } else if (view.kind === "settings") {
     main = (
       <ManagePage
-        onBack={() => (lastRepo ? goRepo(lastRepo) : setView({ kind: "fire-keeper" }))}
+        onBack={() => {
+          setOpenPlugins(false);
+          if (lastRepo) goRepo(lastRepo);
+          else setView({ kind: "fire-keeper" });
+        }}
         short={false}
-        initialPlugins={initial?.plugins}
+        initialPlugins={initial?.plugins ?? (openPlugins ? true : undefined)}
+        initialAddSpace={initial?.addSpaceSheet}
       />
     );
   } else if (repo && layout) {
@@ -312,6 +324,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       {sidebar ? <RepoSidebar view={view} onView={onView} /> : null}
       <main className="flex min-w-0 flex-1 flex-col">
         <ConnectionLine />
+        {view.kind === "repo" ? (
+          <HubPluginApprovalNotice
+            onOpen={() => {
+              setOpenPlugins(true);
+              setView({ kind: "settings" });
+            }}
+          />
+        ) : null}
         <div className="min-h-0 flex-1">{main}</div>
       </main>
       {inspector && view.kind === "repo" && focusedSession ? (

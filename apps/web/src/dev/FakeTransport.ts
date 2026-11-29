@@ -1,5 +1,6 @@
 import {
   ConflictError,
+  HubPluginDecideLostError,
   MaybeDoneError,
   PluginApprovalExpiredError,
   type LauncherOption,
@@ -30,7 +31,7 @@ import type {
   SessionView,
   TurnView,
 } from "@/model/types";
-import { formatPluginError, wipeBytes } from "@/net/pluginData";
+import { formatPluginError, HUB_PLUGIN_KEY, isHubPluginTarget, wipeBytes } from "@/net/pluginData";
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
@@ -104,6 +105,7 @@ function initialPluginAudit(): PluginAuditEntryView[] {
     { id: 104, tsMs: minutesAgo(60 * 3), deviceId: "owner-web", machineId: "m-1", pluginId: "", action: "add_source", result: "ok" },
     { id: 103, tsMs: minutesAgo(60 * 6), deviceId: "owner-mac", machineId: "m-1", pluginId: "calendar-brief", action: "upgrade", result: "ok" },
     { id: 102, tsMs: minutesAgo(60 * 12), deviceId: "owner-mac", machineId: "m-2", pluginId: "", action: "state", result: "env_offline" },
+    { id: 101, tsMs: minutesAgo(60 * 18), deviceId: "owner-web", machineId: "", pluginId: "hub-echo", action: "set_secret", result: "ok", hub: true },
   ];
 }
 
@@ -136,6 +138,7 @@ export class FakeTransport implements Transport {
 
   constructor(scenario: Scenario) {
     this.state = scenario.snapshot();
+    if (!this.state.pluginApprovals) this.state.pluginApprovals = [];
     this.options = scenario.fake ?? {};
     this.pluginExpireOnce = Boolean(this.options.pluginTokenExpiresOnce);
     for (const [id, pages] of Object.entries(this.options.earlier ?? {})) {
@@ -166,6 +169,22 @@ export class FakeTransport implements Transport {
           }),
         );
       }
+      const timeoutMs = this.options.pluginApprovalTimeoutMs;
+      if (timeoutMs && timeoutMs > 0) {
+        this.later(timeoutMs, () => {
+          this.mutate((next) => {
+            next.pluginApprovals = [];
+          });
+        });
+      }
+      const arriveApprovals = this.options.pluginApprovalsArrive;
+      if (arriveApprovals) {
+        this.later(arriveApprovals.afterMs, () => {
+          this.mutate((next) => {
+            next.pluginApprovals = structuredClone(arriveApprovals.approvals);
+          });
+        });
+      }
     }
     return () => this.listeners.delete(listener);
   };
@@ -187,7 +206,13 @@ export class FakeTransport implements Transport {
   }
 
   /** Always connected, or never: the scenario says. */
-  reconnect(): void {}
+  reconnect(): void {
+    if (this.options.pluginApprovalsOnReconnect) {
+      this.mutate((next) => {
+        next.pluginApprovals = structuredClone(this.options.pluginApprovalsOnReconnect);
+      });
+    }
+  }
 
   terminalAccess(sessionId: string): TerminalAccess {
     if (sessionId !== AGENT_SHOWCASE.claude || this.session(sessionId)?.ended) return NO_TERMINAL;
@@ -727,6 +752,12 @@ export class FakeTransport implements Transport {
     if (!this.state.hub.caps.plugins) throw new Error(formatPluginError("unsupported", ""));
     if (!this.state.hub.connected) throw new Error(formatPluginError("disconnected", ""));
     if (!machineId) return undefined;
+    if (isHubPluginTarget(machineId)) {
+      if (!this.state.hub.caps.hubPlugins) throw new Error(formatPluginError("unsupported", ""));
+      const hubState = this.state.plugins[HUB_PLUGIN_KEY];
+      if (!hubState) throw new Error(formatPluginError("not_found", ""));
+      return hubState;
+    }
     const st = this.state.plugins[machineId];
     if (!st) throw new Error(formatPluginError("not_found", ""));
     if (!st.online) throw new Error(formatPluginError("env_offline", ""));
@@ -737,7 +768,16 @@ export class FakeTransport implements Transport {
   private pushAudit(machineId: string, pluginId: string, action: string, result: string) {
     const nextId = (this.pluginAudit[0]?.id ?? 100) + 1;
     this.pluginAudit = [
-      { id: nextId, tsMs: this.state.now, deviceId: "owner-web", machineId, pluginId, action, result },
+      {
+        id: nextId,
+        tsMs: this.state.now,
+        deviceId: "owner-web",
+        machineId: isHubPluginTarget(machineId) ? "" : machineId,
+        pluginId,
+        action,
+        result,
+        ...(isHubPluginTarget(machineId) ? { hub: true } : {}),
+      },
       ...this.pluginAudit,
     ];
   }
@@ -965,6 +1005,27 @@ export class FakeTransport implements Transport {
       target.sources = target.sources.filter((s) => s.name !== source);
     });
     this.pushAudit(machineId, "", "remove_source", "ok");
+  }
+
+  async decideHubPlugin(id: string, approve: boolean): Promise<void> {
+    await this.pause(80);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    if (this.state.hub.role !== "owner") throw new Error(formatPluginError("forbidden", ""));
+    if (!this.state.hub.caps.hubPlugins) throw new Error(formatPluginError("unsupported", ""));
+    const mode = this.options.pluginApprovalDecide ?? "ok";
+    if (mode === "in_flight") {
+      throw new MaybeDoneError("可能已经处理了，先看这条调用还在不在");
+    }
+    this.mutate((next) => {
+      next.pluginApprovals = (next.pluginApprovals ?? []).filter((item) => item.id !== id);
+    });
+    if (mode === "lost") {
+      throw new HubPluginDecideLostError("已在别的设备上处理");
+    }
+    if (mode === "timeout") {
+      throw new MaybeDoneError("可能已经处理了，先看这条调用还在不在");
+    }
+    void approve;
   }
 
   async listPluginAudit(beforeId = 0, limit = 50): Promise<PluginAuditPageView> {

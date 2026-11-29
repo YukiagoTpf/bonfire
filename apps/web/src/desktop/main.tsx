@@ -2,7 +2,9 @@ import { lazy, StrictMode, Suspense, useEffect, useState, type FormEvent } from 
 import { createRoot } from "react-dom/client";
 
 import { applyTheme } from "@/app/theme";
-import { SidebarStart } from "@/model/sidebarStart";
+import { projectColorIndex } from "@/model/projectColor";
+import { SpaceSwitcherOverrides, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
+import { SPACE_COLORS } from "@/spaces/types";
 import { Button } from "@/ui/Button";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { WorkspaceVisible } from "@/ui/paneVisible";
@@ -12,7 +14,6 @@ import "@/styles/index.css";
 import type { DesktopState, PairInput } from "./bridge";
 import LocalPanel from "./LocalPanel";
 import { parseInvite, readInvite } from "./pairing";
-import { SpaceSwitcher } from "./SpaceSwitcher";
 import "./desktop.css";
 
 const ConnectedSpace = lazy(() => import("./ConnectedSpace"));
@@ -48,6 +49,17 @@ function Desktop() {
     setSwitching(true);
     void bridge.switchSpace(id).catch(() => setError("无法切换 Firelink 空间")).finally(() => setSwitching(false));
   };
+  const visible = state.spaces.map((space): SpaceSwitcherEntry => ({
+    id: space.id,
+    name: space.label,
+    icon: space.id === state.homeHub ? "laptop" : "globe",
+    color: SPACE_COLORS[projectColorIndex(space.id) % SPACE_COLORS.length].id,
+    hasWaiting: state.attention.includes(space.id),
+  }));
+  const active = visible.find((space) => space.id === state.current?.id);
+  const switcher = active ? {
+    snapshot: { active, visible }, onSelect: switchSpace, relayedBy: state.relay, disabled: switching,
+  } : null;
   return (
     <div data-desktop-shell="">
       <header data-desktop-toolbar="" className="border-b border-border bg-surface">
@@ -61,12 +73,12 @@ function Desktop() {
         {state.current && (
           <WorkspaceVisible value={state.focused && !adding && !localOpen}>
             <TooltipProvider>
-              <SidebarStart value={state.spaces.length > 1 ? <SpaceSwitcher state={state} switching={switching} onSelect={switchSpace} /> : null}>
+              <SpaceSwitcherOverrides value={switcher}>
                 <Suspense fallback={<div className="p-6 text-sm text-secondary">正在打开空间</div>}>
                   <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
                     machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} />
                 </Suspense>
-              </SidebarStart>
+              </SpaceSwitcherOverrides>
             </TooltipProvider>
           </WorkspaceVisible>
         )}

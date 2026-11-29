@@ -479,7 +479,7 @@ func TestWebFiles(t *testing.T) {
 			t.Fatalf("%s headers: %v", path, h)
 		}
 	}
-	if !strings.Contains(webCSP, "frame-ancestors 'none'") || !strings.Contains(webCSP, "connect-src 'self';") ||
+	if !strings.Contains(webCSP, "frame-ancestors 'none'") || !strings.Contains(webCSP, "connect-src 'self' https: wss:;") ||
 		!strings.Contains(webCSP, "worker-src 'none'") || !strings.Contains(webCSP, "manifest-src 'self'") {
 		t.Fatalf("csp %q", webCSP)
 	}

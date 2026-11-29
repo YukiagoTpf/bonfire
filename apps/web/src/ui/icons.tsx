@@ -69,6 +69,8 @@ export {
   GitMerge as MergeIcon,
   Puzzle as PluginIcon,
   KeyRound as SecretIcon,
+  Home as SpaceHomeIcon,
+  Building2 as SpaceWorkIcon,
   Route as SpaceRelayIcon,
   // The user's Fire Keeper (docs/redesign.md section 8): it keeps ideas.
   Lightbulb as SuperAgentIcon,

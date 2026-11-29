@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { SessionView } from "@/model/types";
 import { lazyComponent } from "@/ui/lazyComponent";
@@ -58,12 +58,28 @@ export const preloadMainLayouts = () => Promise.all([pcLayout.preload(), mobileL
  * when the window crosses a breakpoint, so the open session stays open, and
  * so does the 「派活」 draft (place.ts).
  */
-export function MainScreen({ initial, initialTerminal }: { initial?: Place; initialTerminal?: SessionView }) {
+export function MainScreen({
+  initial,
+  initialTerminal,
+  onPlace,
+}: {
+  initial?: Place;
+  initialTerminal?: SessionView;
+  onPlace?: (place: Place) => void;
+}) {
   const form = useForm();
   const [place, setPlace] = useState<Place>(initial ?? { page: "fire-keeper" });
+  const onPlaceRef = useRef(onPlace);
+  useEffect(() => {
+    onPlaceRef.current = onPlace;
+  }, [onPlace]);
+  const handlePlace = useCallback((next: Place) => {
+    setPlace((prev) => (prev.page === next.page && prev.session === next.session ? prev : next));
+    onPlaceRef.current?.(next);
+  }, []);
   const Pc = pcLayout.Component;
   const Mobile = mobileLayout.Component;
-  const screen = form === "pc" ? <Pc key="pc" initial={place} onPlace={setPlace} /> : <Mobile form={form} initial={place} onPlace={setPlace} />;
+  const screen = form === "pc" ? <Pc key="pc" initial={place} onPlace={handlePlace} /> : <Mobile form={form} initial={place} onPlace={handlePlace} />;
   return (
     <DispatchDraftProvider>
       {form === "pc" ? <TerminalDockProvider initial={initialTerminal}>{screen}</TerminalDockProvider>

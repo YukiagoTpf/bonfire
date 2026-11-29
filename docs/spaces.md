@@ -45,7 +45,7 @@
 网页连别的空间的两个条件：
 
 - 那个 hub 的证书浏览器要认：自签证书的公司 hub，要么换成受信任的证书，要么把公司的根证书装进这台电脑。做不到就当连不上。
-- 登录：个人 hub 的 cookie 只在它自己的地址下有效，带不到公司 hub。公司空间在浏览器里单独配对一次（扫码登录，`web-ui.md` 第 8.1 节的方案），凭据存在浏览器本地；公司 hub 配置里允许个人 hub 的网页地址来连（来源白名单）。
+- 登录与连接机制（详见 `protocol.md` 第 3.7 节）：个人 hub 的 cookie 只在它自己的地址下有效，带不到公司 hub。公司 hub 在配置 `[web] allowed_origins` 中写入个人 hub 的精确网页来源（无通配符），仅对白名单来源开放四个接口的 CORS（`POST /v1/pair`、`POST /v1/ws-ticket`、`GET /v1/blobs/{id}`、`GET /v1/personas/{family}`，不带凭据 cookie）。浏览器在「设置 → 添加空间」输入公司 hub 地址与一次性设备码完成跨域 `POST /v1/pair`，将返回的设备 token 存在浏览器本地存储；连接 WebSocket 时先以 `Authorization: Bonfire <token>` 调用 `POST /v1/ws-ticket` 换取 30 秒单次有效、绑定设备的随机票据，再以 `wss://<公司 hub>/v1/client?ticket=<票据>` 升级（设备 token 永不进 URL，hub 入口自动对日志中的 `?ticket=` 脱敏）；文件和头像同样以 `Authorization` 拉取并转成本地 `blob:` URL 展示。
 
 ## 3. 界面
 

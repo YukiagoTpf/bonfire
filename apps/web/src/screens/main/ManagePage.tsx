@@ -6,6 +6,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { NAMES } from "@/model/names";
 import { failureText } from "@/model/transport";
 import { canManagePlugins } from "@/net/pluginData";
+import { SpaceSettingsCard, useActiveSpace } from "@/spaces";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
@@ -52,10 +53,12 @@ export function ManagePage({
   onBack,
   short,
   initialPlugins,
+  initialAddSpace = false,
 }: {
   onBack: () => void;
   short: boolean;
   initialPlugins?: PluginsInitial | true;
+  initialAddSpace?: boolean;
 }) {
   const hub = useHub();
   const showPlugins = canManagePlugins(hub.hub);
@@ -76,6 +79,7 @@ export function ManagePage({
     <SubPage title="管理" onBack={onBack} short={short}>
       <div className="flex flex-col gap-3">
         <FireKeeperAvatarCard />
+        <SpaceSettingsCard initialAddOpen={initialAddSpace} />
         <Card padding="none">
           <ul className="divide-y divide-border">
             {showPlugins ? (
@@ -120,7 +124,7 @@ function FireKeeperAvatarCard() {
   const [busy, setBusy] = useState<"upload" | "delete" | null>(null);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
 
-  const isOwner = hub.hub.role === "owner";
+  const isOwner = hub.hub.role === "owner" && !transport.crossOrigin;
   const hasCustom = resolveFireKeeperAvatar(hub.fireKeeperAvatar).kind === "custom";
   const disabled = busy !== null || !hub.hub.connected;
 
@@ -204,10 +208,11 @@ function FireKeeperAvatarCard() {
  */
 function RemoveFirelink() {
   const account = useAccount();
+  const activeSpace = useActiveSpace();
   const hub = useHub();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!account) return null;
+  if (!account || (activeSpace && !activeSpace.isServing)) return null;
   return (
     <div className="mt-4 flex flex-col items-start gap-2">
       <Button variant="danger" onClick={() => setAsking(true)}>

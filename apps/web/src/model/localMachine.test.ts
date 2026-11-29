@@ -8,7 +8,7 @@ describe("desktop machine ordering", () => {
     const sessions = ["other/native/one", "this-extra/native/two", "this/wsl/three", "this/runtime/four"]
       .map((id) => ({ id }) as SessionView);
     const snapshot: HubSnapshot = {
-      hub: { name: "Firelink", connected: true, role: "owner", caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true } },
+      hub: { name: "Firelink", connected: true, role: "owner", caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: false } },
       now: 0, machines: [{ id: "other", name: "Other", online: true }, { id: "this", name: "Local", online: true }],
       envs: [], projects: [], tasks: [], sessions, details: {}, ledgers: {}, plugins: {},
     };

@@ -6,6 +6,7 @@ import type { TerminalStatus } from "@/model/terminal";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import {
+  SAMPLE_HUB_PLUGIN_APPROVAL,
   SAMPLE_INSTALL_APPROVAL,
   SAMPLE_UPGRADE_APPROVAL,
   SCENARIOS,
@@ -14,6 +15,7 @@ import {
 } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
 import { Demo } from "./Demo";
+import { SpacesDemo } from "./SpacesDemo";
 import {
   AgentPrimitivesShowcase,
   AvatarsShowcase,
@@ -225,6 +227,61 @@ export const GALLERY: Record<string, GalleryScreen> = {
         page: "fire-keeper",
         manage: true,
       }),
+      hub: placeState("目标选择器：Firelink 在最前", "plugins-empty", {
+        page: "fire-keeper",
+        plugins: { machineId: "@hub" },
+      }),
+      "hub-secret-tls": placeState("Firelink 密钥：未启用 TLS 报错提示", "plugins-hub-secret-tls", {
+        page: "fire-keeper",
+        plugins: {
+          machineId: "@hub",
+          pluginId: "hub-echo",
+          secretName: "ECHO_TOKEN",
+          secretError: "没设成：设置密钥需要客户端与电脑都通过 TLS（HTTPS / WSS）连接 Firelink",
+        },
+      }),
+      approvals: placeState("Firelink 插件写工具：待批准卡片（完整 JSON 参数）", "plugins-hub-approvals", {
+        page: "fire-keeper",
+        plugins: { machineId: "@hub", toolApprovalId: SAMPLE_HUB_PLUGIN_APPROVAL.id },
+      }),
+      "approvals-lost": placeState("Firelink 插件写工具：批准时已在别的设备上处理", "plugins-hub-approve-lost", {
+        page: "fire-keeper",
+        plugins: { machineId: "@hub", toolApprovalId: SAMPLE_HUB_PLUGIN_APPROVAL.id },
+      }),
+      "approvals-timeout": placeState("Firelink 插件写工具：超时后卡片消失", "plugins-hub-timeout", {
+        page: "fire-keeper",
+        plugins: { machineId: "@hub" },
+      }),
+      "approvals-reconnect": placeState("Firelink 插件写工具：重连后重新拉取", "plugins-hub-reconnect", {
+        page: "fire-keeper",
+        plugins: { machineId: "@hub" },
+      }),
+      "approvals-notice": placeState("Fire Keeper 页顶：待批准提示行", "plugins-hub-approvals", {
+        page: "fire-keeper",
+      }),
+    },
+  },
+  spaces: {
+    title: "空间（多 hub）",
+    states: {
+      "two-spaces": showcase("两个空间（个人 / 公司）", () => (
+        <SpacesDemo withCompany companyReachable companyWaiting={false} />
+      )),
+      "red-dot": showcase("另一空间有待回答（红点，不露内容）", () => (
+        <SpacesDemo withCompany companyReachable companyWaiting />
+      )),
+      "unreachable-cache": showcase("当前空间断线（显示缓存 + 重连）", () => (
+        <SpacesDemo withCompany companyReachable activeCompanyDropped companyWaiting />
+      )),
+      "single-space": showcase("仅单个空间（公司连不上，隐藏切换器）", () => (
+        <SpacesDemo withCompany companyReachable={false} companyWaiting={false} />
+      )),
+      manage: showcase("设置：空间列表（含现在连不上）", () => (
+        <SpacesDemo withCompany companyReachable={false} companyWaiting={false} initialPlace={{ page: "fire-keeper", manage: true }} />
+      )),
+      "manage-add": showcase("设置：添加空间面板", () => (
+        <SpacesDemo withCompany={false} initialPlace={{ page: "fire-keeper", manage: true, addSpaceSheet: true }} />
+      )),
     },
   },
   terminal: {

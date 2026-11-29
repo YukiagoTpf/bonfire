@@ -48,6 +48,7 @@ private struct PluginMachineChoice: Identifiable, Equatable {
     let name: String
     let online: Bool
     let chained: Bool
+    var isHub: Bool { id == PluginAccess.hubKey }
 }
 
 private struct HubPluginsView: View {
@@ -79,6 +80,15 @@ private struct HubPluginsView: View {
     }
 
     private var machines: [PluginMachineChoice] {
+        var list: [PluginMachineChoice] = []
+        if hub.canManageHubPlugins {
+            list.append(PluginMachineChoice(
+                id: PluginAccess.hubKey,
+                name: PluginAccess.firelinkLabel,
+                online: isHubOnline,
+                chained: false
+            ))
+        }
         var byID: [String: PluginMachineChoice] = [:]
         for m in hubs.machines(hub, hub.fleet) {
             byID[m.machineID] = PluginMachineChoice(
@@ -88,13 +98,14 @@ private struct HubPluginsView: View {
                 chained: !m.hubID.isEmpty
             )
         }
-        for (id, st) in manager.catalog.machines where byID[id] == nil {
+        for (id, st) in manager.catalog.machines where byID[id] == nil && id != PluginAccess.hubKey {
             byID[id] = PluginMachineChoice(id: id, name: id, online: st.online, chained: false)
         }
-        return byID.values.sorted { a, b in
+        let rest = byID.values.sorted { a, b in
             if a.online != b.online { return a.online }
             return a.name.localizedStandardCompare(b.name) == .orderedAscending
         }
+        return list + rest
     }
 
     private var activeMachine: PluginMachineChoice? {
@@ -112,11 +123,13 @@ private struct HubPluginsView: View {
 
     private var isMachineOnline: Bool {
         guard let m = activeMachine else { return false }
+        if m.isHub { return isHubOnline }
         return m.online && (machineState?.online ?? true)
     }
 
     private var isMachineSupported: Bool {
         guard let m = activeMachine else { return false }
+        if m.isHub { return true }
         return !m.chained && (machineState?.supported ?? true)
     }
 
@@ -133,6 +146,18 @@ private struct HubPluginsView: View {
             if !isHubOnline {
                 Section {
                     NoticeLine(kind: .warning, text: "没连上 \(hub.name)，当前只读展示缓存的插件目录。")
+                }
+            }
+
+            if !hub.pluginApprovals.items.isEmpty {
+                Section {
+                    ForEach(hub.pluginApprovals.items, id: \.id) { item in
+                        HubPluginApprovalCard(hub: hub, approval: item) { text in
+                            pageNotice = (.warning, text)
+                        }
+                    }
+                } header: {
+                    Text("待批准")
                 }
             }
 
@@ -167,7 +192,17 @@ private struct HubPluginsView: View {
             } else if let machine = activeMachine {
                 machinePickerSection(current: machine)
 
-                if !isMachineOnline {
+                if let machine = activeMachine, machine.isHub {
+                    if let state = machineState, !state.problems.isEmpty {
+                        Section {
+                            ForEach(Array(state.problems.enumerated()), id: \.offset) { _, problem in
+                                NoticeLine(kind: .warning, text: problem)
+                            }
+                        }
+                    }
+                    installedSection(machine: machine, state: machineState)
+                    sourcesSection(machine: machine, state: machineState)
+                } else if !isMachineOnline {
                     Section {
                         NoticeLine(kind: .info, text: "这台电脑离线了，连上后才能管理插件。")
                     }
@@ -301,7 +336,7 @@ private struct HubPluginsView: View {
         Section {
             if machines.count == 1 {
                 HStack(spacing: 10) {
-                    Image(systemName: "desktopcomputer")
+                    Image(systemName: current.isHub ? "flame.fill" : "desktopcomputer")
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text(current.name)
@@ -314,7 +349,7 @@ private struct HubPluginsView: View {
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("电脑 \(current.name)，\(current.online ? "在线" : "离线")")
+                .accessibilityLabel("\(current.isHub ? PluginAccess.firelinkLabel : "电脑 \(current.name)")，\(current.online ? "在线" : "离线")")
             } else {
                 Picker("选择电脑", selection: Binding(
                     get: { current.id },
@@ -338,7 +373,7 @@ private struct HubPluginsView: View {
             if let state {
                 if state.installed.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("这台电脑还没装插件")
+                        Text(machine.isHub ? "Firelink 还没装插件" : "这台电脑还没装插件")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.primary)
                         Text(state.sources.isEmpty ? "先添加一个插件来源，再从来源里浏览并安装插件。" : "可以从下方已配置的来源里浏览并安装插件。")
@@ -595,10 +630,10 @@ private struct HubPluginsView: View {
 
     private func auditRow(_ entry: Bonfire_V1_PluginAuditEntry) -> some View {
         let failed = entry.result != "ok" && entry.result != "confirmation_required"
-        let machineLabel = entry.machineID.isEmpty ? "" : (machineNameMap[entry.machineID] ?? entry.machineID)
+        let sourceName = PluginAccess.sourceLabel(hub: entry.hub, machineID: entry.machineID, machineName: machineNameMap[entry.machineID] ?? "")
         let timeStr = ledgerTimestamp(entry.tsMs)
         let subParts = [
-            machineLabel.isEmpty ? "" : "电脑 \(machineLabel)",
+            sourceName.isEmpty ? "" : (entry.hub || entry.machineID == PluginAccess.hubKey ? "来源 \(sourceName)" : "电脑 \(sourceName)"),
             entry.deviceID.isEmpty ? "" : "设备 \(entry.deviceID)",
         ].filter { !$0.isEmpty }
 
@@ -684,6 +719,9 @@ private struct HubPluginsView: View {
         case "detail", "secret", "secret-tls", "remove":
             selectedMachineId = "my-mac"
             selectedPluginId = "work-im"
+        case "hub", "hub-secret-tls":
+            selectedMachineId = PluginAccess.hubKey
+            if mode == "hub-secret-tls" { selectedPluginId = "hub-echo" }
         default:
             break
         }
@@ -694,6 +732,111 @@ private struct HubPluginsView: View {
 private struct SourceSheetItem: Identifiable {
     let name: String
     var id: String { name }
+}
+
+/// Fire Keeper / Agents notice that opens the plugin-page card (docs/layout.md 12.8).
+struct HubPluginApprovalNoticeButton: View {
+    let hub: Hub
+    let onOpen: () -> Void
+
+    var body: some View {
+        if let text = HubPluginApprovalStore.noticeText(hub.pluginApprovals.items) {
+            Button(action: onOpen) {
+                NoticeLine(kind: .warning, text: text, goes: true)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Pending Firelink plugin tool call (docs/layout.md 12.8, ui-guidelines 6.7).
+private struct HubPluginApprovalCard: View {
+    let hub: Hub
+    let approval: Bonfire_V1_HubPluginToolApproval
+    var onLost: (String) -> Void = { _ in }
+
+    @State private var expanded = true
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(approval.call.pluginID.isEmpty ? "插件" : approval.call.pluginID)
+                    .font(.subheadline.monospaced().weight(.medium))
+                    .foregroundStyle(Color.primary)
+                Text(approval.call.command.isEmpty ? "工具" : approval.call.command)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            if let who = sessionLine {
+                Text(who)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button(expanded ? "收起参数" : "展开参数") {
+                expanded.toggle()
+            }
+            .font(.caption)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            if expanded {
+                ScrollView {
+                    Text(HubPluginApprovalStore.prettyArgs(approval.call.args))
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(Color.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(maxHeight: 240)
+            }
+            if let error {
+                NoticeLine(kind: .warning, text: error)
+            }
+            HStack(spacing: 10) {
+                if expanded {
+                    Button("批准") { Task { await decide(approve: true) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(busy)
+                }
+                Button("拒绝") { Task { await decide(approve: false) } }
+                    .buttonStyle(.bordered)
+                    .disabled(busy)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var sessionLine: String? {
+        let key = approval.call.hasSession ? approval.call.session.key : ""
+        guard !key.isEmpty, let session = hub.fleet.sessions[key] else {
+            return key.isEmpty ? nil : key
+        }
+        let roleKey: String
+        switch session.role {
+        case .fireKeeper: roleKey = "fire_keeper"
+        case .keeper: roleKey = "keeper"
+        case .leader: roleKey = "leader"
+        case .worker: roleKey = "worker"
+        default: roleKey = "solo"
+        }
+        let role = PluginValidation.roleLabel(roleKey)
+        let title = session.title.isEmpty ? key : session.title
+        return "\(role) · \(title)"
+    }
+
+    private func decide(approve: Bool) async {
+        guard !busy else { return }
+        if approve && !expanded { return }
+        busy = true
+        error = nil
+        let message = await hub.decideHubPlugin(id: approval.id, approve: approve)
+        if let message {
+            error = message
+            onLost(message)
+        }
+        busy = false
+    }
 }
 
 // MARK: - Plugin Detail Page (config form, write-only secrets, upgrade, uninstall)

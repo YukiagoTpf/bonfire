@@ -55,6 +55,7 @@ import type {
   HandoffState,
   HandoffView,
   HubCapabilities,
+  HubPluginToolApprovalView,
   HubSnapshot,
   InteractionView,
   MachineView,
@@ -1059,9 +1060,10 @@ export interface SnapshotInput {
   ledgers?: ReadonlyMap<string, ProjectLedgerState>;
   pinnedOverrides?: ReadonlyMap<string, boolean>;
   plugins?: Readonly<Record<string, PluginMachineStateView>>;
+  pluginApprovals?: readonly HubPluginToolApprovalView[];
 }
 
-const DEFAULT_CAPS: HubCapabilities = { ledger: false, teams: true, runtime: false, terminal: false, plugins: false };
+const DEFAULT_CAPS: HubCapabilities = { ledger: false, teams: true, runtime: false, terminal: false, plugins: false, hubPlugins: false };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
   [PTaskState.PLANNING]: "planning",
@@ -1234,5 +1236,6 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
     details,
     ledgers,
     plugins: input.plugins ? { ...input.plugins } : {},
+    pluginApprovals: input.pluginApprovals ? [...input.pluginApprovals] : [],
   };
 }

@@ -140,6 +140,14 @@ export interface Transport {
   uploadFireKeeperAvatar(blob: Blob): Promise<void>;
   /** Restores the default Fire Keeper avatar (owner only, DELETE /v1/personas/fire_keeper). */
   deleteFireKeeperAvatar(): Promise<void>;
+  /** True when connected to a cross-origin extra space (no cookies; media loads via Authorization). */
+  readonly crossOrigin?: boolean;
+  /**
+   * Resolves a hub-relative media path (`/v1/blobs/...` or `/v1/personas/...`)
+   * into a browser-loadable URL. Cross-origin spaces fetch with Authorization
+   * and return a cached local `blob:` URL; same-origin spaces omit this.
+   */
+  resolveMediaUrl?(path: string, signal?: AbortSignal): Promise<string | undefined>;
   /** Subscribes to the owner-only `plugins` catalog topic while the Plugins page is open (protocol §11.13). */
   watchPlugins(): () => void;
   /** Queries a machine's current plugin catalog on demand (PluginRequest.state). */
@@ -162,6 +170,12 @@ export interface Transport {
   removePluginSource(machineId: string, source: string): Promise<void>;
   /** Pages owner-only plugin audit entries in descending ID order (beforeId=0 starts at newest). */
   listPluginAudit(beforeId?: number, limit?: number): Promise<PluginAuditPageView>;
+  /**
+   * Answers a pending Firelink plugin tool call (HubPluginDecide).
+   * Throws HubPluginDecideLostError when another owner already answered;
+   * throws MaybeDoneError when the reply is in-flight or timed out.
+   */
+  decideHubPlugin(id: string, approve: boolean): Promise<void>;
 }
 
 /**
@@ -176,6 +190,14 @@ export class PluginApprovalExpiredError extends Error {
     super(message, options);
     this.reason = reason;
   }
+}
+
+/**
+ * This device's HubPluginDecide lost the race: another owner answered first,
+ * or the call already expired (protocol §11.14).
+ */
+export class HubPluginDecideLostError extends Error {
+  override name = "HubPluginDecideLostError";
 }
 
 /**

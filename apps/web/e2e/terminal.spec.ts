@@ -120,3 +120,36 @@ test("preview gallery links embed the phone and desktop terminal layouts", async
   await page.goto("/dev/gallery/terminal/control?width=1280");
   await expect(frame.locator("[data-pane]").getByRole("region", { name: "终端", exact: true })).toBeVisible();
 });
+
+test("terminal chunk load failure shows retry and back actions without blanking the page", async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  let failTerminal = true;
+  let blockedRequests = 0;
+  let retryRequests = 0;
+  await page.route(/\/assets\/TerminalPage-[^/]+\.js$/u, async (route) => {
+    if (failTerminal) {
+      blockedRequests++;
+      await route.abort("failed");
+      return;
+    }
+    retryRequests++;
+    await route.continue();
+  });
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.goto("/dev/frame/session/claude");
+  await page.getByRole("button", { name: "打开终端", exact: true }).click({ timeout: 8_000 });
+  const dialog = page.getByRole("dialog", { name: "终端", exact: true });
+  await expect(dialog.getByRole("alert")).toContainText("终端没打开");
+  await expect(dialog.getByRole("button", { name: "重试", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "回到会话", exact: true })).toBeVisible();
+  expect(blockedRequests).toBeGreaterThan(0);
+  // Retrying must re-attempt the dynamic import instead of reusing a rejected promise.
+  failTerminal = false;
+  await dialog.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("go test ./...");
+  expect(retryRequests).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "回到会话" }).click();
+  await expect(page.getByRole("button", { name: "打开终端", exact: true })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});

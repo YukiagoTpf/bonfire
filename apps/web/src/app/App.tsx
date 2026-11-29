@@ -1,13 +1,35 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 
 import { CLOSE } from "@/net/closeCodes";
 import { forgetPairing, loadPairing, savePairing, type Pairing } from "@/net/pairing";
 import { EmptyState } from "@/ui/EmptyState";
+import { lazyComponent } from "@/ui/lazyComponent";
+import { PageChunkError } from "@/ui/PageChunkError";
 import { Spinner } from "@/ui/Spinner";
 
 import { PairScreen } from "./PairScreen";
 
-const ConnectedApp = lazy(() => import("./ConnectedApp"));
+/** Full-viewport placeholder while the paired app chunk loads (ui-guidelines 5.2, 5.3, 9.7). */
+function AppLoading() {
+  return (
+    <main data-loading-chunk="app" className="flex min-h-dvh items-center justify-center bg-bg">
+      <output className="flex items-center gap-2 text-sm text-secondary">
+        <Spinner size="sm" />
+        <span>正在连上 Firelink</span>
+      </output>
+    </main>
+  );
+}
+
+const connectedApp = lazyComponent<{
+  pairing: Pairing;
+  onSignedOut: () => void;
+  onTurnedAway: (code: number) => void;
+}>(
+  () => import("./ConnectedApp"),
+  () => <AppLoading />,
+  () => <PageChunkError />,
+);
 
 /**
  * The development server's pairing (vite.config.ts): with BONFIRE_DEV_TOKEN
@@ -28,18 +50,6 @@ function turnedAway(code: number): { said: string; pairAgain: boolean } {
     default:
       return { said: "连接被 Firelink 挤掉了，刷新页面再连", pairAgain: false };
   }
-}
-
-/** Full-viewport placeholder while the paired app chunk loads (ui-guidelines 5.2, 5.3, 9.7). */
-function AppLoading() {
-  return (
-    <main data-loading-chunk="app" className="flex min-h-dvh items-center justify-center bg-bg">
-      <output className="flex items-center gap-2 text-sm text-secondary">
-        <Spinner size="sm" />
-        <span>正在连上 Firelink</span>
-      </output>
-    </main>
-  );
 }
 
 /**
@@ -71,26 +81,25 @@ export function App() {
       />
     );
   }
+  const ConnectedApp = connectedApp.Component;
   return (
-    <Suspense fallback={<AppLoading />}>
-      <ConnectedApp
-        key={pairing.device_id}
-        pairing={pairing}
-        onSignedOut={() => {
-          forgetPairing(pairing.device_id);
-          setPairing(undefined);
-        }}
-        onTurnedAway={(code) => {
-          const { said: why, pairAgain } = turnedAway(code);
-          if (!pairAgain) {
-            setStuck(why);
-            return;
-          }
-          forgetPairing(pairing.device_id);
-          setSaid(why);
-          setPairing(undefined);
-        }}
-      />
-    </Suspense>
+    <ConnectedApp
+      key={pairing.device_id}
+      pairing={pairing}
+      onSignedOut={() => {
+        forgetPairing(pairing.device_id);
+        setPairing(undefined);
+      }}
+      onTurnedAway={(code) => {
+        const { said: why, pairAgain } = turnedAway(code);
+        if (!pairAgain) {
+          setStuck(why);
+          return;
+        }
+        forgetPairing(pairing.device_id);
+        setSaid(why);
+        setPairing(undefined);
+      }}
+    />
   );
 }

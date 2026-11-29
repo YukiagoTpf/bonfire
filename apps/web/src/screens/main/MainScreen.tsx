@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { SessionView } from "@/model/types";
 import { lazyComponent } from "@/ui/lazyComponent";
+import { PageChunkError } from "@/ui/PageChunkError";
 
 import { TerminalDockProvider, TerminalOverlay } from "../terminal/TerminalOverlay";
 import type { Place } from "./parts";
@@ -31,11 +32,13 @@ function LayoutSkeleton({ form }: { form: Form }) {
 const pcLayout = lazyComponent<{ initial?: Place; onPlace?: (place: Place) => void }>(
   () => import("./layoutI/PcI").then((m) => ({ default: m.PcI })),
   () => <LayoutSkeleton form="pc" />,
+  () => <PageChunkError />,
 );
 
 const mobileLayout = lazyComponent<{ form: "phone" | "fold"; initial?: Place; onPlace?: (place: Place) => void }>(
   () => import("./layoutH/LayoutH").then((m) => ({ default: m.LayoutH })),
   ({ form }) => <LayoutSkeleton form={form} />,
+  () => <PageChunkError />,
 );
 
 export const preloadMainLayouts = () => Promise.all([pcLayout.preload(), mobileLayout.preload()]);

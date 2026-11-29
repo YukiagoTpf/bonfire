@@ -1,15 +1,40 @@
-import { createContext, lazy, Suspense, use, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { useTransport } from "@/model/hub";
 import { failureText } from "@/model/transport";
 import type { SessionView } from "@/model/types";
+import { Button } from "@/ui/Button";
 import { BackIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import type { NoticeTone } from "@/ui/Notice";
+import { lazyComponent } from "@/ui/lazyComponent";
+import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { Layer } from "../main/layoutH/Layer";
 
-const TerminalPage = lazy(() => import("./TerminalPage"));
+const terminalPage = lazyComponent<{ session: SessionView; docked: boolean; onBack: () => void }>(
+  () => import("./TerminalPage"),
+  ({ docked, onBack }) => (
+    <div data-loading-chunk="terminal" className="flex h-full items-start gap-2 bg-bg p-2">
+      <IconButton icon={BackIcon} label="回到会话" noTooltip={docked} onClick={onBack} />
+      <output className="py-2 text-sm text-secondary">正在打开终端</output>
+    </div>
+  ),
+  ({ onBack }, retry) => (
+    <div className="flex h-full items-center justify-center bg-bg p-4">
+      <div className="flex w-full max-w-md flex-col items-start gap-4">
+        <Notice tone="error">终端没打开，网络可能断开或页面已更新。</Notice>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={retry}>
+            重试
+          </Button>
+          <Button variant="ghost" onClick={onBack}>
+            回到会话
+          </Button>
+        </div>
+      </div>
+    </div>
+  ),
+);
 const OpenTerminal = createContext<((session: SessionView) => void) | null>(null);
 interface DockSelection {
   slot?: string;
@@ -54,16 +79,8 @@ export function TerminalOverlay({ children, initial, dock = null }: { children?:
     if (!terminal) from.current?.focus();
   }, [terminal]);
   const close = () => setTerminal(undefined);
-  const content = active ? (
-    <Suspense fallback={
-      <div className="flex h-full items-start gap-2 bg-bg p-2">
-        <IconButton icon={BackIcon} label="回到会话" noTooltip={docked} onClick={close} />
-        <output className="py-2 text-sm text-secondary">正在打开终端</output>
-      </div>
-    }>
-      <TerminalPage key={active.id} session={active} docked={docked} onBack={close} />
-    </Suspense>
-  ) : null;
+  const TerminalPage = terminalPage.Component;
+  const content = active ? <TerminalPage key={active.id} session={active} docked={docked} onBack={close} /> : null;
   const conversation = children ? <Layer hidden={!!active}>{children}</Layer> : null;
   return (
     <OpenTerminal value={(session) => {

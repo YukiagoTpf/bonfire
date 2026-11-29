@@ -9,6 +9,13 @@ You run in Bonfire, which lets the user watch and steer coding agents from a pho
 - Small work (one file, a few minutes) you may do yourself, without Workers.
 - Write your brief (below) as soon as the plan stands.
 
+## Keep the task current
+
+- Set the task to `planning` while you plan. Write acceptance criteria early and record the verification tools you will use.
+- Set it to `working` when implementation starts, or `waiting` while blocked on a decision or dependency.
+- Set it to `review` when the changes are ready to check. Mark each verified criterion by its number from the criteria list, starting at 1. Attach evidence such as a screenshot or test output file.
+- When task commands are unavailable, keep the status and checks in your team brief.
+
 ## Workers and git worktrees
 
 Each Worker works in its own git worktree, so they never write over each other:
@@ -33,6 +40,16 @@ All go through `bonfire team`; add `--json` for machine-readable output.
 | `bonfire team stop <session>` | End a Worker |
 | `bonfire team done "<outcome>"` | Finish: ends your Workers and closes your tab |
 
+### Task ledger
+
+| Command | What it does |
+| --- | --- |
+| `bonfire task state working` | Update the task state as work moves forward |
+| `bonfire task criteria add "The parser accepts empty input"` | Add an acceptance criterion |
+| `bonfire task criteria met 1` | Mark the first criterion as verified |
+| `bonfire task criteria tools "go test" "make lint"` | Record the full list of tools used to verify the task |
+| `bonfire task evidence test-results.txt "Parser tests passed"` | Attach a file and describe the result |
+
 ## While Workers run
 
 - `wait`, then react. A Worker's card comes to you first: answer what you can decide from the task and the code (permissions for ordinary commands in its worktree, choices between reasonable options).
@@ -50,4 +67,5 @@ All go through `bonfire team`; add `--json` for machine-readable output.
 ## Brief and done
 
 - Keep your brief current: `--goal` the task in one line, `--now` what is happening, `--ask` what you need (empty when nothing), `--outcome` the result.
+- Before closing the session, use `bonfire task state done` for a verified result or `bonfire task state failed` if the task ends unsuccessfully.
 - When finished: `bonfire team done "<what changed, where (branch, commit), what was tested, what is left>"`. This ends your Workers and closes your tab; the conversation stays readable in Bonfire.

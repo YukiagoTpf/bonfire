@@ -86,17 +86,12 @@ func agentFleetCmd(args []string) error {
 	if update == nil {
 		return errors.New("the hub did not return local fleet status")
 	}
-
-	fs := flag.NewFlagSet("fleet", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "print the hub's reply as JSON")
-	pos, err := parseArgs(fs, args)
+	asJSON, err := parseAgentFleetArgs(args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 0 {
-		return errors.New("usage: bonfire fleet [-json]")
-	}
-	if *asJSON {
+
+	if asJSON {
 		b, err := protojson.MarshalOptions{Multiline: true}.Marshal(update)
 		if err != nil {
 			return err
@@ -112,6 +107,19 @@ func agentFleetCmd(args []string) error {
 		fmt.Printf("project %s  %s\n", p.Id, p.Name)
 	}
 	return nil
+}
+
+func parseAgentFleetArgs(args []string) (bool, error) {
+	fs := flag.NewFlagSet("fleet", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print the hub's reply as JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return false, err
+	}
+	if len(pos) != 0 {
+		return false, errors.New("usage: bonfire fleet [-json]")
+	}
+	return *asJSON, nil
 }
 
 func buildLedger(command string, args []string) (*pb.AgentLedgerRequest, bool, error) {

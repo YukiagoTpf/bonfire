@@ -108,8 +108,12 @@ var testFailQueueWrites atomic.Bool
 // holder replays the frames the daemon had not acknowledged, and a
 // TurnStartedEvent carrying the head's ClientMsgID among them means the
 // agent took it. The replay is local and quick; afterwards the head is
-// sent again.
-var queueVerifyGrace = 3 * time.Second
+// sent again. Tests can override the duration while reconnects are running.
+var queueVerifyGrace = func() *atomic.Int64 {
+	grace := new(atomic.Int64)
+	grace.Store(int64(3 * time.Second))
+	return grace
+}()
 
 func sessionQueuePath(stateDir, sessionKey string) string {
 	return filepath.Join(sessionsDir(stateDir), safeFileKey(sessionKey)+".queue")
@@ -1398,7 +1402,7 @@ func (e *Env) reconcileQueueOnStart(ctx context.Context, s *rtSession) {
 		}
 		e.wg.Add(1)
 		e.mu.Unlock()
-		grace := queueVerifyGrace
+		grace := time.Duration(queueVerifyGrace.Load())
 		go func() {
 			defer e.wg.Done()
 			t := time.NewTimer(grace)
@@ -1437,7 +1441,7 @@ func (e *Env) verifyQueueAfterReattach(ctx context.Context, s *rtSession) {
 	if !wait {
 		return
 	}
-	grace := queueVerifyGrace
+	grace := time.Duration(queueVerifyGrace.Load())
 	go func() {
 		defer e.wg.Done()
 		t := time.NewTimer(grace)

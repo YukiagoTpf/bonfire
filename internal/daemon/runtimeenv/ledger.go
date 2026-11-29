@@ -22,14 +22,7 @@ const (
 // and queue recovery. Smith prompts can carry a delta, a guide and a brief.
 func visibleUserPrompt(text string) string {
 	text = stripPromptBlock(text, ledgerDeltaHeader)
-	for _, guide := range []string{team.Keeper, team.Leader} {
-		if tail, ok := strings.CutPrefix(text, guide); ok {
-			if rest, ok := strings.CutPrefix(tail, promptSeparator); ok {
-				text = rest
-				break
-			}
-		}
-	}
+	text = team.StripGuide(text, promptSeparator)
 	return stripPromptBlock(text, projectBriefHeader)
 }
 

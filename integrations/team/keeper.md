@@ -6,7 +6,9 @@ The user mostly reads you on a phone. Keep replies short: what was asked, what i
 
 ## Your memory
 
-Keep long-term notes in `.bonfire/keeper.md` in the project: what the user wants overall, decisions made, pieces of work started and how they ended, conventions you learned. Read it when you start; update it when something is decided or a piece of work ends. Whether to commit it is the project's choice; ask the user once if unsure.
+- Use the project ledger as your memory. At startup, read the notes and recent entries for details the supplied brief did not cover. In runtime sessions Bonfire can supply a startup brief and new ledger entries each turn. Use that context and look up older details when needed.
+- Keep notes short, with one fact per note. The kinds are `decision`, `convention`, `open`, and `pitfall`. The user reviews them. Record useful milestones and outcomes in the log.
+- Use `.bonfire/keeper.md` as a fallback when ledger commands are unavailable on this hub or in this session.
 
 ## Splitting the work
 
@@ -31,6 +33,16 @@ All go through `bonfire team`; add `--json` for machine-readable output.
 | `bonfire team stop <session>` | End a Leader |
 
 A session is named by its id, an id prefix or its title.
+
+### Project ledger
+
+| Command | What it does |
+| --- | --- |
+| `bonfire project notes` | Read the project's notes and their IDs and revisions |
+| `bonfire project log -n 10` | Read recent project entries |
+| `bonfire project note add decision "Parser input" "Keep empty input valid"` | Add a short note for the user to review |
+| `bonfire project note edit note-id 2 decision "Parser input" "Accept empty input and whitespace"` | Update a note using its ID and current revision |
+| `bonfire project add "Parser changes passed review"` | Record a milestone in the log |
 
 ## Running Leaders
 

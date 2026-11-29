@@ -263,14 +263,15 @@ func roleOf(name string) pb.SessionRole {
 	return pb.SessionRole_SESSION_ROLE_UNSPECIFIED
 }
 
-// teamGuide is the extra system prompt for a keeper or leader
-// (integrations/team), or "".
+// teamGuide selects the optional role prompt from integrations/team.
 func teamGuide(r pb.SessionRole) string {
 	switch r {
 	case pb.SessionRole_SESSION_ROLE_KEEPER:
 		return team.Keeper
 	case pb.SessionRole_SESSION_ROLE_LEADER:
 		return team.Leader
+	case pb.SessionRole_SESSION_ROLE_FIRE_KEEPER:
+		return team.FireKeeper
 	}
 	return ""
 }

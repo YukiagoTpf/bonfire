@@ -1,9 +1,12 @@
-// Package team holds the instructions Bonfire gives a keeper and a leader
-// (docs/architecture.md §5.8). The daemon adds them to the agent's system
-// prompt (Claude) or puts them before its first message (Codex, Pi).
+// Package team holds Bonfire's role guides (docs/architecture.md §5.8).
+// The daemon appends the guide to the system prompt or prepends it to the
+// first message, depending on the adapter's capabilities.
 package team
 
-import _ "embed"
+import (
+	_ "embed"
+	"strings"
+)
 
 // Keeper is for a project's standing agent.
 //
@@ -14,3 +17,28 @@ var Keeper string
 //
 //go:embed leader.md
 var Leader string
+
+// FireKeeper is for the user's personal agent.
+//
+//go:embed fire_keeper.md
+var FireKeeper string
+
+// Older transcripts can contain the pre-ledger guides as exact prefixes.
+//
+//go:embed legacy/keeper.md
+var legacyKeeper string
+
+//go:embed legacy/leader.md
+var legacyLeader string
+
+// StripGuide removes an entire leading guide followed by the prompt separator.
+func StripGuide(text, separator string) string {
+	for _, guide := range [...]string{Keeper, Leader, FireKeeper, legacyKeeper, legacyLeader} {
+		if tail, ok := strings.CutPrefix(text, guide); ok {
+			if prompt, ok := strings.CutPrefix(tail, separator); ok {
+				return prompt
+			}
+		}
+	}
+	return text
+}

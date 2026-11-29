@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -262,8 +263,11 @@ func TestHubLinkMultiEnvironmentRouting(t *testing.T) {
 	if len(hello.Envs) != 2 || hello.Envs[0].EnvId != "native" || hello.Envs[1].EnvId != "runtime" {
 		t.Fatalf("hello envs = %v", hello.Envs)
 	}
-	if len(hello.Capabilities) != 3 {
-		t.Fatalf("expected deduplicated capabilities [terminal tunnel runtime], got %v", hello.Capabilities)
+	// The environments' caps, deduplicated, plus the daemon's own hub_plugins
+	// (it forwards `bonfire tool` calls to Firelink plugins).
+	want := []string{protocol.CapTerminal, protocol.CapTunnel, protocol.CapRuntime, protocol.CapHubPlugins}
+	if !slices.Equal(hello.Capabilities, want) {
+		t.Fatalf("capabilities = %v, want %v", hello.Capabilities, want)
 	}
 
 	ctx := context.Background()

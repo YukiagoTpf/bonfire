@@ -54,10 +54,10 @@ type WebConfig struct {
 	// Dir is apps/web's build (its dist/); relative to the config file.
 	// Empty serves nothing at the hub's root.
 	Dir string `toml:"dir"`
-	// AllowedOrigins lists exact web origins (scheme://host[:port], no
-	// wildcards) permitted cross-origin access to this hub as an extra space
-	// (docs/spaces.md §2.3, docs/protocol.md §3.7). Empty disables
-	// cross-origin access.
+	// AllowedOrigins lists exact https origins (plus http://localhost and
+	// http://127.0.0.1 on any port for development; no wildcards) permitted
+	// cross-origin access to this hub as an extra space (docs/spaces.md §2.3,
+	// docs/protocol.md §3.7). Empty disables cross-origin access.
 	AllowedOrigins []string `toml:"allowed_origins"`
 }
 

@@ -58,15 +58,33 @@ func parseExactOrigin(v string) (origin, bool) {
 	return origin{scheme: u.Scheme, host: strings.ToLower(u.Hostname()), port: port}, true
 }
 
+// parseAllowedOrigin parses an entry for [web] allowed_origins: exact
+// https://host[:port] origins only, except http://localhost[:port] and
+// http://127.0.0.1[:port] for local development.
+func parseAllowedOrigin(v string) (origin, bool) {
+	o, ok := parseExactOrigin(v)
+	if !ok {
+		return origin{}, false
+	}
+	if o.scheme == "https" {
+		return o, true
+	}
+	if o.scheme == "http" && (o.host == "localhost" || o.host == "127.0.0.1") {
+		return o, true
+	}
+	return origin{}, false
+}
+
 // ValidateAllowedOrigins checks every entry of [web] allowed_origins:
-// exact http/https origins only, no wildcards or paths.
+// exact https origins (plus http://localhost and http://127.0.0.1 on any port
+// for development), no wildcards or paths.
 func ValidateAllowedOrigins(origins []string) error {
 	if len(origins) > maxAllowedOrigins {
 		return fmt.Errorf("at most %d allowed_origins", maxAllowedOrigins)
 	}
 	for _, raw := range origins {
-		if _, ok := parseExactOrigin(raw); !ok {
-			return fmt.Errorf("invalid origin %q (expected exact scheme://host[:port] with no wildcards or path)", raw)
+		if _, ok := parseAllowedOrigin(raw); !ok {
+			return fmt.Errorf("invalid origin %q (expected exact https://host[:port], or http://localhost[:port] / http://127.0.0.1[:port] for development)", raw)
 		}
 	}
 	return nil
@@ -85,7 +103,7 @@ func (h *Hub) SetAllowedOrigins(origins []string) error {
 	}
 	m := make(map[origin]bool, len(origins))
 	for _, raw := range origins {
-		o, _ := parseExactOrigin(raw)
+		o, _ := parseAllowedOrigin(raw)
 		m[o] = true
 	}
 	h.allowedOrigins = m
@@ -96,7 +114,7 @@ func (s *server) isAllowedOrigin(header string) bool {
 	if len(s.hub.allowedOrigins) == 0 || header == "" {
 		return false
 	}
-	o, ok := parseExactOrigin(header)
+	o, ok := parseAllowedOrigin(header)
 	return ok && s.hub.allowedOrigins[o]
 }
 

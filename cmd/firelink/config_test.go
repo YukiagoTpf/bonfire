@@ -77,7 +77,7 @@ relay = true
 }
 
 func TestConfigWeb(t *testing.T) {
-	path := writeConfig(t, baseConfig+"[web]\ndir = \"web/dist\"\nallowed_origins = [\"https://hub.example.com:8443\", \"https://app.example.com\"]\n")
+	path := writeConfig(t, baseConfig+"[web]\ndir = \"web/dist\"\nallowed_origins = [\"https://hub.example.com:8443\", \"https://app.example.com\", \"http://localhost:5173\", \"http://127.0.0.1:8080\"]\n")
 	cfg, err := loadConfig(path)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestConfigWeb(t *testing.T) {
 	if want := filepath.Join(filepath.Dir(path), "web", "dist"); cfg.Web.Dir != want {
 		t.Fatalf("web dir %q, want %q", cfg.Web.Dir, want)
 	}
-	if len(cfg.Web.AllowedOrigins) != 2 || cfg.Web.AllowedOrigins[0] != "https://hub.example.com:8443" {
+	if len(cfg.Web.AllowedOrigins) != 4 || cfg.Web.AllowedOrigins[0] != "https://hub.example.com:8443" {
 		t.Fatalf("web allowed_origins %v", cfg.Web.AllowedOrigins)
 	}
 	cfg, err = loadConfig(writeConfig(t, baseConfig))
@@ -96,6 +96,8 @@ func TestConfigWeb(t *testing.T) {
 		`[web]` + "\n" + `allowed_origins = ["*"]`,
 		`[web]` + "\n" + `allowed_origins = ["https://*.example.com"]`,
 		`[web]` + "\n" + `allowed_origins = ["https://hub.example.com/path"]`,
+		`[web]` + "\n" + `allowed_origins = ["http://hub.example.com:8443"]`,
+		`[web]` + "\n" + `allowed_origins = ["http://192.168.1.10:8443"]`,
 		`[web]` + "\n" + `allowed_origins = ["hub.example.com"]`,
 		`[web]` + "\n" + `allowed_origins = ["null"]`,
 	} {

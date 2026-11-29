@@ -73,8 +73,9 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 #dir = "/var/lib/firelink/web"
 # Exact origins of other Firelink web clients that may connect to this hub
 # as an extra space (docs/spaces.md §2.3, docs/protocol.md §3.7). Exact
-# scheme://host[:port] entries only (no wildcards); empty disables cross-origin
-# web access.
+# https://host[:port] entries only (plus http://localhost[:port] and
+# http://127.0.0.1[:port] for local development; no wildcards); empty disables
+# cross-origin web access.
 #allowed_origins = ["https://hub.example.com:8443"]
 
 [update]

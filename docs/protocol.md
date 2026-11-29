@@ -384,7 +384,7 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 
 **多空间跨域（`[web] allowed_origins`）**：当这台 hub 作为另一个网页客户端的额外空间时（`spaces.md` 第 2.3 节），在配置里写 `[web] allowed_origins = ["https://hub.example.com:8443"]`：
 
-- 白名单只接受精确的 `scheme://host[:port]`（默认端口与主机名大小写归一化，拒绝通配符 `*`、路径、查询、片段、用户信息和 `null`）。为空时保持原有行为（不返回 CORS 头，`OPTIONS` 回 405）。
+- 白名单只接受精确的 `https://host[:port]`（本机开发例外仅限 `http://localhost` 和 `http://127.0.0.1` 的任意端口；默认端口与主机名大小写归一化，拒绝非回环 `http://`、通配符 `*`、路径、查询、片段、用户信息和 `null`）。为空时保持原有行为（不返回 CORS 头，`OPTIONS` 回 405）。
 - **CORS 仅对白名单内来源开放，且仅限四个接口**（不设置 `Access-Control-Allow-Credentials`，跨域不用 cookie，客户端一律带 `Authorization: Bonfire <token>`）：
   - `POST /v1/pair`（`OPTIONS` 放行 `POST`、`Content-Type`）：只允许 `"platform": "web"` 与 owner/limited 码（规则同同源配对）；成功后不设 cookie，在 `Cache-Control: no-store` 响应体中返回 `token`。
   - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，绑定设备 ID 与签发时的 `Origin`，内存有每设备 16 / 全局 1024 上限并自动淘汰过期项）。

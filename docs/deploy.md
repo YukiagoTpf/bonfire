@@ -335,7 +335,7 @@ hub 可以把网页客户端（`apps/web`）一起发出去，浏览器打开 hu
 ```toml
 [web]
 dir = "/var/lib/firelink/web"   # 相对路径按配置文件所在的目录算
-# 允许哪些网页客户端跨域把这个 hub 加为额外空间（精确来源，不接受通配符；不写则关闭跨域）
+# 允许哪些网页客户端跨域把这个 hub 加为额外空间（仅精确 https 来源，开发例外仅限 http://localhost 与 http://127.0.0.1 任意端口，不接受通配符；不写则关闭跨域）
 #allowed_origins = ["https://hub.example.com:8443"]
 ```
 
@@ -343,7 +343,7 @@ dir = "/var/lib/firelink/web"   # 相对路径按配置文件所在的目录算
 
 - 浏览器打开 `https://hub.example.com:8443`（就是 `url`），用「添加设备」的码配对（owner 或 limited，机器码不行）。
 - 浏览器拿到的是 cookie，不是 token；退出就是吊销这台设备。
-- 多空间跨域：在被连的那台 hub（如公司 hub）配置 `[web] allowed_origins = ["https://hub.example.com:8443"]`（精确来源，不能用 `*`），并确保浏览器信任这台 hub 的 HTTPS 证书。若前面有反代并开启了访问日志，建议在 `/v1/client` 路径上不记录查询参数（hub 自身会对 `?ticket=` 脱敏）。
+- 多空间跨域：在被连的那台 hub（如公司 hub）配置 `[web] allowed_origins = ["https://hub.example.com:8443"]`（仅精确 `https` 来源，本机开发例外仅限 `http://localhost` 与 `http://127.0.0.1` 任意端口，不能用 `*`），并确保浏览器信任这台 hub 的 HTTPS 证书。若前面有反代并开启了访问日志，建议在 `/v1/client` 路径上不记录查询参数（hub 自身会对 `?ticket=` 脱敏）。
 - 只能是 https：cookie 带 `Secure`。`tls.mode = "off"` 的 hub 上浏览器配不上（本机开发见 `protocol.md` 第 3.7 节）。
 - 代理后面：代理要照原样转 `Host`，或者 `url` 写对外面看到的地址，不然浏览器的请求被当成跨站，回 403。
 - 换版本：把新的文件拷进同一个目录，不用重启。`assets/` 下的旧文件可以留着，开着旧页面的浏览器还要用。

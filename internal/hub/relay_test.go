@@ -684,3 +684,66 @@ func TestRelayRequiresActiveWelcomedLink(t *testing.T) {
 		}
 	}
 }
+
+func TestRelaySpaceQuotaCaseInsensitiveKey(t *testing.T) {
+	th := newTestHub(t)
+	echoAddr := startEchoListener(t)
+	u := &uplink{
+		h: th.Hub, cfg: LinkConfig{Name: "work", URL: "https://work.example.com:8443", Relay: true},
+		log: th.log, remoteID: "", welcomed: true, relayAddr: echoAddr,
+		machines: map[string]*daemonConn{},
+		wake:     make(chan struct{}, 1), done: make(chan struct{}),
+	}
+	th.mu.Lock()
+	th.uplinks = append(th.uplinks, u)
+	th.mu.Unlock()
+	th.relayDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return net.Dial("tcp", echoAddr)
+	}
+	th.relayMaxPerDevice = 4
+	th.relayMaxPerSpace = 1
+
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+	_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+	code1, _, c1 := bonfireCONNECT(t, srv.URL, "work.example.com:8443", tok)
+	if code1 != http.StatusOK {
+		c1.Close()
+		t.Fatalf("first CONNECT got %d, want 200", code1)
+	}
+	defer c1.Close()
+
+	// Mixed-case host variants must hit the same per-space cap (429).
+	for _, variant := range []string{"Work.Example.Com:8443", "WORK.EXAMPLE.COM:8443"} {
+		code, _, c := bonfireCONNECT(t, srv.URL, variant, tok)
+		c.Close()
+		if code != http.StatusTooManyRequests {
+			t.Fatalf("variant %s bypassed relayMaxPerSpace=1: got %d, want 429", variant, code)
+		}
+	}
+	c1.Close()
+	waitFor(t, "space slot released", func() bool {
+		code, _, c := bonfireCONNECT(t, srv.URL, "work.example.com:8443", tok)
+		c.Close()
+		return code == http.StatusOK
+	})
+
+	// With validated remoteID set, host and hub_id aliases in any case share one bucket.
+	th.mu.Lock()
+	u.remoteID = "hwork1"
+	th.mu.Unlock()
+	code2, _, c2 := bonfireCONNECT(t, srv.URL, "WORK.EXAMPLE.COM:8443", tok)
+	if code2 != http.StatusOK {
+		c2.Close()
+		t.Fatalf("first CONNECT with remoteID got %d, want 200", code2)
+	}
+	defer c2.Close()
+	for _, alias := range []string{"hwork1:443", "HWORK1:443", "work.example.com:8443"} {
+		code, _, c := bonfireCONNECT(t, srv.URL, alias, tok)
+		c.Close()
+		if code != http.StatusTooManyRequests {
+			t.Fatalf("alias %s bypassed relayMaxPerSpace=1: got %d, want 429", alias, code)
+		}
+	}
+}

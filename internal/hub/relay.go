@@ -254,7 +254,7 @@ func relayAuthority(r *http.Request) (host, port string, ok bool) {
 	if err != nil || n < 1 || n > 65535 {
 		return "", "", false
 	}
-	return host, strconv.Itoa(n), true
+	return strings.ToLower(host), strconv.Itoa(n), true
 }
 
 // relayTCPAddr is host:port of a hub URL for a raw TCP dial (the inner TLS
@@ -319,9 +319,14 @@ func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
 		if row.Off || row.Status == LinkDropped || row.Status == LinkRevoked {
 			return "", "", errRelayForbidden
 		}
-		space := c.remoteID
-		if space == "" {
-			space = host
+		var space string
+		switch {
+		case c.remoteID != "" && validID(c.remoteID):
+			space = c.remoteID
+		case c.name != "":
+			space = strings.ToLower(c.name)
+		default:
+			space = strings.ToLower(host)
 		}
 		if !c.welcomed || c.relayAddr == "" {
 			return "", space, errRelayDown

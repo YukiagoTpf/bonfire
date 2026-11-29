@@ -9,12 +9,11 @@ struct PluginsPage: View {
     @State private var selectedHubId: String?
 
     private var eligibleHubs: [Hub] {
-        hubs.hubs.filter(\.canManagePlugins)
+        hubs.pluginHub(for: initialHubId).map { [$0] } ?? []
     }
 
     private var activeHub: Hub? {
         if let id = selectedHubId, let h = eligibleHubs.first(where: { $0.id == id }) { return h }
-        if let id = initialHubId, let h = eligibleHubs.first(where: { $0.id == id }) { return h }
         return eligibleHubs.first
     }
 
@@ -85,7 +84,7 @@ private struct HubPluginsView: View {
             byID[m.machineID] = PluginMachineChoice(
                 id: m.machineID,
                 name: m.name.isEmpty ? m.machineID : m.name,
-                online: m.online && !hub.isStale,
+                online: m.online && !(hub.demo ? hub.debugOffline : hub.isStale),
                 chained: !m.hubID.isEmpty
             )
         }
@@ -108,7 +107,7 @@ private struct HubPluginsView: View {
     }
 
     private var isHubOnline: Bool {
-        hub.demo || hub.status.isOnline
+        hub.demo ? !hub.debugOffline : hub.status.isOnline
     }
 
     private var isMachineOnline: Bool {

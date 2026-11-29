@@ -129,13 +129,13 @@ struct HomeSections: Equatable {
     /// (docs/layout.md §6).
     var boardWaiting = 0
 
-    init(_ sessions: [HubSession]) {
+    init(_ sessions: [HubSession], includeStale: Bool = false) {
         var leaderList: [HubSession] = []
         for s in sessions {
             if let p = s.parentID { children[p, default: []].append(s) }
         }
         var keeperByPlace: [String: HubSession] = [:]
-        for s in sessions where s.running && !s.stale {
+        for s in sessions where s.running && (includeStale || !s.stale) {
             let a = s.attention
             if s.onBoard {
                 if a == .waitingOnYou { boardWaiting += 1 }

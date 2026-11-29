@@ -17,9 +17,44 @@ enum PushContent {
         info["bonfire"] as? [String: String] ?? [:]
     }
 
+    /// Hub / space identifier carried in a notification payload (`hub_id` or legacy `hub`).
+    nonisolated static func hubId(_ d: [String: String]) -> String? {
+        if let v = d["hub_id"], !v.isEmpty { return v }
+        if let v = d["hub"], !v.isEmpty { return v }
+        return nil
+    }
+
+    /// Deep link to open when the user taps a notification (docs/spaces.md §3.3):
+    /// switches space first using `hub_id`/`hub`, then opens the session, project, or space.
+    nonisolated static func routeURL(_ d: [String: String]) -> URL? {
+        guard let hub = hubId(d) else { return nil }
+        let encHub = hub.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? hub
+        if d["kind"] == "plugin", let project = d["project"], !project.isEmpty {
+            let encProject = project.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? project
+            return URL(string: "bonfire://project/\(encHub)/\(encProject)")
+        }
+        if let session = d["session"], !session.isEmpty {
+            let segs = [hub] + session.split(separator: "/", maxSplits: 2).map(String.init)
+            let path = segs.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }.joined(separator: "/")
+            return URL(string: "bonfire://warp/" + path)
+        }
+        // Content-free relayed space notification (e.g. "公司有 2 件事要你回答"): switch to that space.
+        return URL(string: "bonfire://space/\(encHub)")
+    }
+
     /// Words a pushed notification: what it is about goes in the subtitle,
-    /// with the machine.
+    /// with the machine; prefixes the title with the space name when present
+    /// (docs/spaces.md §3.3).
     nonisolated static func dress(_ c: UNMutableNotificationContent, _ d: [String: String]) {
+        let space = (d["space"] ?? d["hub_name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !space.isEmpty {
+            let prefix = "\(space) · "
+            if c.title.isEmpty {
+                c.title = space
+            } else if !c.title.hasPrefix(prefix) && c.title != space {
+                c.title = prefix + c.title
+            }
+        }
         let machine = d["machine"] ?? ""
         switch d["kind"] {
         case "needs_you":

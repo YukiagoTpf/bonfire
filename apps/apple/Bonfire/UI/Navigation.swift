@@ -45,6 +45,8 @@ enum Route: Hashable {
     /// Adding a machine or a device with a code from the hub (§9.7).
     case addMachine(hub: String)
     case addDevice(hub: String)
+    /// Per-space icon and colour settings (docs/spaces.md §2.1).
+    case spaceSettings(hub: String?)
     /// Owner-only machine plugin management (docs/layout.md §12.8).
     case plugins(hubId: String? = nil)
 
@@ -250,6 +252,8 @@ struct RouteView: View {
             AddMachineView(hubs: hubs, hubId: hubId)
         case .addDevice(let hubId):
             AddDeviceView(hubs: hubs, hubId: hubId)
+        case .spaceSettings(let hubId):
+            SpaceSettingsView(hubs: hubs, initialHubId: hubId)
         case .plugins(let hubId):
             PluginsPage(hubs: hubs, initialHubId: hubId)
         }
@@ -313,13 +317,16 @@ extension View {
 extension Hubs {
     /// Every session the lists show, with its hub and machine; a machine
     /// seen through two hubs only once (docs/architecture.md §11.2).
-    func listed(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> [HubSession] {
-        hubs.flatMap { h in
+    /// When `hubId` is provided (Layout H multi-space mode), only that space is read.
+    func listed(hubId: String? = nil, _ fleet: (Hub) -> Fleet = { $0.fleet }) -> [HubSession] {
+        let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
+        return targetHubs.flatMap { h in
             let f = fleet(h)
             let hasLedger = h.hasLedger
+            let stale = h.demo ? h.debugOffline : h.isStale
             return f.sessions.values.filter { shows(h, machineID: $0.ref.machineID) }.map { s in
                 let canonicalName = hasLedger && !s.projectID.isEmpty ? (f.projects[s.projectID]?.name ?? "") : ""
-                return HubSession(hubId: h.id, session: s, machine: f.machines[s.ref.machineID]?.name ?? s.ref.machineID, stale: h.isStale,
+                return HubSession(hubId: h.id, session: s, machine: f.machines[s.ref.machineID]?.name ?? s.ref.machineID, stale: stale,
                                   canStart: f.caps(s).start, onBoard: f.env(of: s)?.showsBoard ?? false,
                                   projectId: hasLedger ? s.projectID : "", canonicalProjectName: canonicalName)
             }
@@ -332,9 +339,16 @@ extension Hubs {
             .sorted { a, b in a.online != b.online ? a.online : a.name.localizedStandardCompare(b.name) == .orderedAscending }
     }
 
-    /// Whether this device may start sessions somewhere.
-    var canStart: Bool { hubs.contains { $0.account.role == "owner" } }
+    /// Whether this device may start sessions in the active scope.
+    var canStart: Bool { scopedHubs.contains { $0.account.role == "owner" } }
 
-    /// Whether any paired hub permits managing machine plugins (owner + `plugins` cap, ui-guidelines 1.11).
-    var canManagePlugins: Bool { hubs.contains(where: \.canManagePlugins) }
+    /// Whether any hub in the active scope permits managing machine plugins (owner + `plugins` cap, ui-guidelines 1.11).
+    var canManagePlugins: Bool { scopedHubs.contains(where: \.canManagePlugins) }
+
+    /// Single-space hub eligible for the Layout H plugins page: strictly scoped to `hubId` or the active space.
+    func pluginHub(for hubId: String? = nil) -> Hub? {
+        let targetId = (hubId?.isEmpty == false ? hubId : nil) ?? activeHub?.id
+        guard let targetId, let h = hub(targetId), h.canManagePlugins else { return nil }
+        return h
+    }
 }

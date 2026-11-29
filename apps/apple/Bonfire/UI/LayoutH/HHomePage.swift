@@ -7,6 +7,8 @@ import SwiftUI
 /// opens right there.
 struct HHomePage: View {
     let hubs: Hubs
+    var spaceId: String? = nil
+    var memory: SpaceViewMemory? = nil
 
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
@@ -27,11 +29,14 @@ struct HHomePage: View {
     @State private var board = NoticeBoard()
     /// The session whose end, or the Leader whose team's, waits for a yes (6.1).
     @State private var ending: HubSession?
+    @State private var scrollPosition = ScrollPosition(y: 0)
+
+    private var activeSpaceId: String? { spaceId ?? hubs.activeHub?.id }
 
     var body: some View {
-        let listed = hubs.listed(hold.fleet)
-        let home = HHome(listed, keep: asks.holding)
-        let live = SteadyRows.live(listed)
+        let listed = hubs.listed(hubId: activeSpaceId, hold.fleet)
+        let home = HHome(listed, keep: asks.holding, includeStale: true)
+        let live = SteadyRows.live(listed, includeStale: true)
         let kept = asks.typing != nil ? steady : nil
         let smiths = SteadyRows.rows(HHome.stable(home.sections.keepers, seen: smithSeen.places), kept: kept?.smiths, live: live)
         let groups = kept.map { $0.groups(HHome.stable(home.sections.leaders, seen: seen.places), live: live) }
@@ -111,6 +116,21 @@ struct HHomePage: View {
         .listStyle(.insetGrouped)
         .listSectionSpacing(16)
         .contentMargins(.top, 4, for: .scrollContent)
+        .scrollPosition($scrollPosition)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+            if let sid = activeSpaceId { memory?.setAgentsScrollOffset(y, for: sid) }
+        }
+        .onChange(of: activeSpaceId, initial: true) { _, sid in
+            // Reset per-space stable ordering and restore this space's saved scroll offset.
+            seen = RowOrder()
+            soloSeen = RowOrder()
+            smithSeen = RowOrder()
+            steady = nil
+            unfolded = []
+            if let sid, let saved = memory?.agentsScrollOffset(for: sid) {
+                scrollPosition.scrollTo(y: saved)
+            }
+        }
         .animation(.smooth, value: home.sections.shape)
         .animation(.smooth, value: home.asking)
         .holdsFleets(hold, hubs)

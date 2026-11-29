@@ -31,6 +31,13 @@ nonisolated final class HubTrust: NSObject, URLSessionDelegate, Sendable {
         "sha256:" + SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Returns true when `trust`'s leaf certificate matches `pin` ("sha256:<hex>").
+    /// Used both for URLSession server trust challenges and NWProtocolTLS verify blocks.
+    static func matchesPin(_ trust: SecTrust, pin: String) -> Bool {
+        guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else { return false }
+        return Self.pin(of: SecCertificateCopyData(leaf) as Data) == pin
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge)
         async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
@@ -38,9 +45,7 @@ nonisolated final class HubTrust: NSObject, URLSessionDelegate, Sendable {
               let pin = pins.withLock({ $0["\(space.host.lowercased()):\(space.port)"] })
         else { return (.performDefaultHandling, nil) }
         // Only the pinned certificate; its name and dates do not matter.
-        guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
-              Self.pin(of: SecCertificateCopyData(leaf) as Data) == pin
-        else { return (.cancelAuthenticationChallenge, nil) }
+        guard Self.matchesPin(trust, pin: pin) else { return (.cancelAuthenticationChallenge, nil) }
         return (.useCredential, URLCredential(trust: trust))
     }
 }

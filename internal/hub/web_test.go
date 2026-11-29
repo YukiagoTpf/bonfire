@@ -169,8 +169,11 @@ func TestWebPairFailuresCount(t *testing.T) {
 			t.Fatalf("attempt %d: %d", i, resp.StatusCode)
 		}
 	}
-	if resp, _, _ := webPair(t, srv.URL, srv.URL, code); resp.StatusCode != http.StatusTooManyRequests {
+	if resp, _, _ := webPair(t, srv.URL, "https://evil.example.com", code); resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("after %d failures: %d", failsPerIP, resp.StatusCode)
+	}
+	if resp, _, _ := webPair(t, srv.URL, srv.URL, code); resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid origin after per-IP lock: %d", resp.StatusCode)
 	}
 }
 
@@ -347,8 +350,11 @@ func TestWebCookieFailuresCount(t *testing.T) {
 		webReq(t, "GET", s.url+"/v1/personas/claude", fmt.Sprintf("guess%d", i), "", nil, nil)
 		webReq(t, "GET", s.url+"/v1/personas/claude", cookie, "https://evil.example.com", nil, nil)
 	}
-	if resp, _ := webReq(t, "GET", s.url+"/v1/personas/claude", cookie, "", nil, nil); resp.StatusCode != http.StatusTooManyRequests {
+	if resp, _ := webReq(t, "GET", s.url+"/v1/personas/claude", "guess-locked", "", nil, nil); resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("after %d failures: %d", failsPerIP, resp.StatusCode)
+	}
+	if resp, _ := webReq(t, "GET", s.url+"/v1/personas/claude", cookie, "", nil, nil); resp.StatusCode == http.StatusTooManyRequests {
+		t.Fatal("valid cookie locked out after per-IP failures")
 	}
 }
 
@@ -605,8 +611,11 @@ func TestWebStaleCookie(t *testing.T) {
 	for i := 0; i < failsPerIP; i++ {
 		webReq(t, "GET", s.url+"/v1/personas/claude", fmt.Sprintf("guess%d", i), "", nil, nil)
 	}
-	if resp, _ := s.do(t, "GET", "/v1/personas/claude", s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER], nil, nil); resp.StatusCode != http.StatusTooManyRequests {
+	if resp, _ := webReq(t, "GET", s.url+"/v1/personas/claude", "guess-locked", "", nil, nil); resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("after %d guesses: %d", failsPerIP, resp.StatusCode)
+	}
+	if resp, _ := s.do(t, "GET", "/v1/personas/claude", s.tokens[pb.DeviceRole_DEVICE_ROLE_OWNER], nil, nil); resp.StatusCode == http.StatusTooManyRequests {
+		t.Fatal("valid token locked out after guesses")
 	}
 }
 

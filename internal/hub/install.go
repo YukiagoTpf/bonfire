@@ -68,13 +68,12 @@ func (t *tickets) check(tok string, build int64, now time.Time) (ticket, bool) {
 // withTicket answers the request when its ticket does not let it through.
 func (s *server) withTicket(w http.ResponseWriter, r *http.Request, build int64) (ticket, bool) {
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		jsonError(w, http.StatusTooManyRequests, "too many attempts")
-		return ticket{}, false
-	}
 	raw := r.URL.Query().Get("t")
 	tk, ok := s.tickets.check(raw, build, s.hub.now())
 	if !ok {
+		if s.failLockedOut(w, ip) {
+			return ticket{}, false
+		}
 		if raw == "" {
 			s.fails.fail(ip)
 		} else {

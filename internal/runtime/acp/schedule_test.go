@@ -61,12 +61,33 @@ func agyScheduleTurn(t *testing.T, ctx context.Context, maxIterations string) (*
 	return tr, r
 }
 
+// waitScheduleTaskState waits for the schedule's task to reach state and, when
+// the schedule tool's own update ended it, for that tool to close too: the
+// runner reports the task before it drops the tool from its open tools.
 func waitScheduleTaskState(t *testing.T, ctx context.Context, r runtime.Runner, state string) {
 	t.Helper()
+	var toolID string
 	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
 		bt, ok := ev.(runtime.BackgroundTaskEvent)
-		return ok && bt.Task.Kind == runtime.BgSchedule && bt.Task.State == state
+		if ok && bt.Task.Kind == runtime.BgSchedule && bt.Task.State == state {
+			toolID = bt.Task.ToolUseID
+			return true
+		}
+		return false
 	})
+	if toolID == "" {
+		return
+	}
+	for {
+		if _, reason := pendingWork(r); reason != "open tool" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("schedule %s: tool %s still open", state, toolID)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 func waitWakeNotice(t *testing.T, ctx context.Context, r runtime.Runner) {

@@ -18,4 +18,13 @@ function notificationDetails(space, { kind, session, title, text }) {
   };
 }
 
-module.exports = { notificationState, notificationDetails };
+function waitingBadge(connected, waiting, relay) {
+  let count = waiting;
+  if (!connected && relay.length) count = Math.max(...relay.map((offer) => offer.waiting));
+  const stale = !connected && relay.length === 0;
+  const words = [connected ? '已连接' : '未连接'];
+  if (count) words.push(`${stale ? '上次 ' : ''}${count} 件要你回答`);
+  return { count, status: words.join(' · ') };
+}
+
+module.exports = { notificationState, notificationDetails, waitingBadge };

@@ -83,6 +83,16 @@ async function smoke() {
     const calls = await instance.evaluate(() => globalThis.bonfireNotificationSmoke.calls);
     assert.deepEqual(calls, [{ title: 'notification-smoke · Fixture session', body: 'Pick a color', actions: 0, hasReply: false }]);
     assert.deepEqual(await send('phone'), { phone: 0 });
+    const trayShows = (label) => instance.evaluate((_, text) =>
+      globalThis.bonfireNotificationSmoke.menu?.items.some((item) => item.label === text), label);
+    await until(() => trayShows('notification-smoke · 已连接 · 1 件要你回答'), 'missing live space count');
+    await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('lock-screen'));
+    await until(() => trayShows('notification-smoke · 未连接 · 上次 1 件要你回答'), 'missing last known count while parked');
+    await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('unlock-screen'));
+    await until(async () => (await send('ready')).ready, 'desktop did not report ready after unlock');
+    await until(() => trayShows('notification-smoke · 已连接 · 1 件要你回答'), 'missing space count after unlock');
+    assert.equal(await instance.evaluate(() => globalThis.bonfireNotificationSmoke.calls.length), 1);
+    assert.deepEqual(await send('phone'), { phone: 0 });
     await instance.evaluate(() => globalThis.bonfireNotificationSmoke.notice.emit('click'));
     await page.waitForFunction((key) => window.bonfireDesktop.bootstrap().then((state) => state.route === key), pair.session);
     await page.getByText('Pick a color', { exact: true }).first().waitFor();

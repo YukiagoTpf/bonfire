@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { defaultSpace, LocalDaemon } = require('./local-daemon.cjs');
 const { connectSpace, maxFrame, redeem, verifiedAgent } = require('./network.cjs');
-const { notificationState, notificationDetails } = require('./notifications.cjs');
+const { notificationState, notificationDetails, waitingBadge } = require('./notifications.cjs');
 const { page, serveUI } = require('./protocol.cjs');
 const { online, relayOffers, updateLinks } = require('./relay.cjs');
 const { Spaces } = require('./spaces.cjs');
@@ -370,12 +370,9 @@ function refreshTray() {
   if (!tray) return;
   const entries = spaces.records.map((record) => {
     const context = spaceContext(record);
-    const connected = online(context);
-    const linked = offersFor(record);
-    const count = connected ? context.waiting : Math.max(0, ...linked.map((offer) => offer.waiting));
-    const status = [connected ? '已连接' : '未连接', count ? `${count} 件要你回答` : null].filter(Boolean).join(' · ');
+    const badge = waitingBadge(online(context), context?.waiting ?? 0, offersFor(record));
     const enabled = spaces.desktopNotify.includes(record.id);
-    return { record, status, count, enabled, supported: context?.wire?.supportsDesktopNotify && Notification.isSupported() };
+    return { record, ...badge, enabled, supported: context?.wire?.supportsDesktopNotify && Notification.isSupported() };
   });
   const local = daemon?.view();
   const machineState = { running: '运行中', stopped: '已停止', missing: '未安装', unknown: '状态待确认' }[local?.state] ?? '状态待确认';

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { notificationState, notificationDetails } = require('../src/notifications.cjs');
+const { notificationState, notificationDetails, waitingBadge } = require('../src/notifications.cjs');
 
 test('readiness needs a live, opted-in, unlocked window; focus is reported separately', () => {
   const ready = { online: true, enabled: true, supported: true, visible: true };
@@ -25,4 +25,11 @@ test('notification uses the connected space and opens the session without action
   assert.equal(notificationDetails(space, { ...card, session: { ...card.session, sessionId: '../other' } }), undefined);
   assert.deepEqual(notificationDetails(space, { ...card, kind: 'turn_done', text: '' }).options,
     { title: '工作 · 会话', body: '有新进展' });
+});
+
+test('a space badge uses current, relayed, or last known waiting counts', () => {
+  assert.deepEqual(waitingBadge(true, 1, [{ waiting: 5 }]), { count: 1, status: '已连接 · 1 件要你回答' });
+  assert.deepEqual(waitingBadge(false, 1, [{ waiting: 2 }]), { count: 2, status: '未连接 · 2 件要你回答' });
+  assert.deepEqual(waitingBadge(false, 1, [{ waiting: 0 }]), { count: 0, status: '未连接' });
+  assert.deepEqual(waitingBadge(false, 1, []), { count: 1, status: '未连接 · 上次 1 件要你回答' });
 });

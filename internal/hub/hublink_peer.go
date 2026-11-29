@@ -62,6 +62,11 @@ type linkPeer struct {
 	streams map[string]*linkStream
 	kicks   map[string]bool
 	wake    chan struct{}
+
+	attMu       sync.Mutex
+	attTimer    *time.Timer
+	lastWaiting uint32
+	attSent     bool
 }
 
 // linkStream is where the other hub's copy of a session's items ends.
@@ -97,6 +102,7 @@ func (h *Hub) ServeLink(ctx context.Context, t protocol.Transport, dev *Device) 
 	err = p.conn.Run(ctx)
 	// Once it no longer signs the link up for anything.
 	<-started
+	p.stopAttention()
 	h.mu.Lock()
 	delete(h.peers, p)
 	h.mu.Unlock()
@@ -117,14 +123,16 @@ func (p *linkPeer) close(code websocketCode, reason string) {
 func (p *linkPeer) start(ctx context.Context) {
 	h := p.h
 	hello := &pb.LinkHello{ProtocolVersion: protocol.Version, HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Capabilities: linkCaps}
-	h.mu.Lock()
-	for id, m := range h.machines {
-		if p.ownLocked(id) && p.scope.Machine(id) {
-			hello.Machines = append(hello.Machines, p.machineLocked(m))
-			p.machines[id] = true
+	if !p.scope.Relay {
+		h.mu.Lock()
+		for id, m := range h.machines {
+			if p.ownLocked(id) && p.scope.Machine(id) {
+				hello.Machines = append(hello.Machines, p.machineLocked(m))
+				p.machines[id] = true
+			}
 		}
+		h.mu.Unlock()
 	}
-	h.mu.Unlock()
 	hctx, cancel := context.WithTimeout(ctx, callTimeout)
 	reply, err := p.conn.Call(hctx, &pb.Envelope{Body: &pb.Envelope_LinkHello{LinkHello: hello}})
 	cancel()
@@ -145,6 +153,11 @@ func (p *linkPeer) start(ctx context.Context) {
 	h.mu.Lock()
 	h.peers[p] = true
 	h.mu.Unlock()
+	if p.scope.Relay {
+		p.log.Info("hub linked", "name", logText(p.dev.Name), "relay", true)
+		p.kickAttention()
+		return
+	}
 	p.log.Info("hub linked", "name", logText(p.dev.Name), "machines", len(hello.Machines))
 	if err := h.subscribeFleet(p, 0); err != nil {
 		p.log.Error("following the fleet failed", "err", err)
@@ -557,6 +570,9 @@ func (p *linkPeer) retry() {
 // answering, and what its clients do with streams.
 func (p *linkPeer) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	h := p.h
+	if p.scope.Relay {
+		return
+	}
 	if b := ev.GetLinkState(); b != nil {
 		p.canAnswer.Store(b.GetCanAnswer())
 		return
@@ -640,6 +656,9 @@ func target(env *pb.Envelope) (machineID, envID string, ok bool) {
 // Messages about nothing in particular (acks, tunnel bytes) are judged by
 // what they name elsewhere.
 func (p *linkPeer) allowed(env *pb.Envelope) bool {
+	if p.scope.Relay {
+		return false
+	}
 	h := p.h
 	if r := env.GetResolveInteraction(); r != nil {
 		h.mu.Lock()
@@ -670,6 +689,9 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 	h := p.h
 	if !p.welcomed.Load() {
 		return nil, protocol.Errorf(protocol.CodeUnauthenticated, "not welcomed yet")
+	}
+	if p.scope.Relay {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "this link is relay-only")
 	}
 	if !p.allowed(req) {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "outside this link's scope")

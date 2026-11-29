@@ -379,20 +379,41 @@ func (h *Hub) recordTurnLedgerLocked(s *pb.SessionSummary, t *pb.Turn) error {
 	return h.appendLedgerLocked(e, "turn:"+e.Ref+":"+t.GetTurnId())
 }
 
-func fleetFeatures(s sink) [2]bool {
-	runtime, hasRuntime := s.(runtimeAwareSink)
-	ledger, hasLedger := s.(interface{ supportsLedger() bool })
-	return [2]bool{!hasRuntime || runtime.supportsRuntime(), hasLedger && ledger.supportsLedger()}
+type fleetCaps struct {
+	runtime, ledger, spaces bool
 }
 
-func (h *Hub) fleetViewLocked(upd *pb.FleetUpdate, features [2]bool) *pb.FleetUpdate {
-	if !features[1] {
+func fleetFeatures(s sink) fleetCaps {
+	runtime, hasRuntime := s.(runtimeAwareSink)
+	ledger, hasLedger := s.(interface{ supportsLedger() bool })
+	spaces, hasSpaces := s.(interface{ supportsSpaces() bool })
+	return fleetCaps{
+		runtime: !hasRuntime || runtime.supportsRuntime(),
+		ledger:  hasLedger && ledger.supportsLedger(),
+		spaces:  hasSpaces && spaces.supportsSpaces(),
+	}
+}
+
+func (h *Hub) fleetViewLocked(upd *pb.FleetUpdate, features fleetCaps) *pb.FleetUpdate {
+	if !features.ledger {
 		upd = stripLedgerFromFleet(upd)
 	}
-	if !features[0] {
+	if !features.runtime {
 		upd = filterFleetForLegacy(h.hideRuntimeQueueLocked(upd))
 	}
+	if !features.spaces {
+		upd = stripSpaces(upd)
+	}
 	return upd
+}
+
+func stripSpaces(upd *pb.FleetUpdate) *pb.FleetUpdate {
+	if len(upd.GetSpaces()) == 0 {
+		return upd
+	}
+	cp := proto.CloneOf(upd)
+	cp.Spaces = nil
+	return cp
 }
 
 func stripLedgerFromFleet(upd *pb.FleetUpdate) *pb.FleetUpdate {

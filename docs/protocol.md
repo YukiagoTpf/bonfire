@@ -87,7 +87,7 @@ message Error {
 | 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节） |
 | 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（daemon 发给 hub，第 11.12 节） |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
-| 720–739 | hub 串联 720–722 |
+| 720–739 | hub 串联 720–723（`LinkAttention` 723） |
 | 740–749 | 实时活动登记：现在只有 `RegisterLiveActivity` 740 |
 | 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
 | 780–799 | agent 的动作：现在只有停掉后台任务 `StopBackgroundTask` 780 |
@@ -133,8 +133,9 @@ message Error {
 | `ledger_sync` | daemon、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
 | `plugins` | daemon、hub（两种 Welcome）、owner 客户端 | 机器插件目录、管理请求和审计（第 11.13 节） |
 | `hub_plugins` | daemon、hub、owner 客户端 | Firelink 插件目标、agent 工具和 owner 审批（第 11.14 节） |
+| `spaces` | hub（`Welcome`）、客户端（`ClientHello`） | 空间中转：`FleetUpdate.spaces`（`LinkedSpace`）、链路事件 `LinkAttention`（第 11.7 节，`spaces.md`） |
 
-- 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
+- 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。`LinkAttention` 是事件，老的一端忽略。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
 - 插件的环境能做什么也不是能力，是 `EnvInfo.caps`（第 11.11 节）。
 
@@ -161,7 +162,7 @@ message Error {
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
-| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
+| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）、`spaces`（第 11.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
 | `device_id` | 这台设备在 hub 上的 id |
 | `update` | 有比这台 hub 新的 firelink 时：`HubUpdate{version, build}`。只给 owner 设备，没有时不设。见第 3.6 节 |
@@ -222,8 +223,9 @@ message Error {
 | `GET /v1/install/{code}` | 一次性码（在路径里） | 一键装电脑的 sh 脚本（macOS、Linux），第 9.7 节。`code` 要是没用过、没过期的**机器**码；下载脚本**不用掉**码，脚本里的 `bonfire kindle` 才用掉。码不对、过期、用过或不是机器码都回 401，计入失败限频；hub 配置里没写 `url` 回 404。`Content-Type: text/plain; charset=utf-8`，`Cache-Control: no-store` |
 | `GET /v1/install/{code}.ps1` | 同上 | 同上，Windows PowerShell 的脚本 |
 | `GET /v1/install/{code}/bonfire/{platform}` | 同上 | 脚本下载的程序：这个平台最新的 bonfire（`bonfire-<系统>-<架构>`，同 `/v1/app/latest`）。不用掉码。没有这个平台的版本回 404。支持 `Range`，`ETag` 是 `"<sha256>"` |
+| `CONNECT <host>:<port>` | 本 hub 的 owner / limited 设备，`Proxy-Authorization` | 中转到 `[[links]]` 里 `relay = true` 的空间（第 11.7 节）。标准 HTTPS 代理。目标是空间自己的 `host:port`（缺省端口 443），也认 `<hub_id>:443`。认证：`Basic` base64(`<device_id>:<token>`)，也认 `Bonfire <token>`。没 token 或 token / device_id 对不上回 407，`Proxy-Authenticate: Basic realm="bonfire-relay"`；吊销、机器、hublink、未列出的目标回 403；链路拨不回去 502；并发超限回 429 |
 
-这几个接口的错误体都是 `{"error": "..."}`；token 不对回 401，和 WebSocket 认证一起计入失败限频。「token（任何角色）」不含 `hublink`：串联的 token 调 HTTP 接口一律 401（第 11.7 节）。
+这几个接口的错误体都是 `{"error": "..."}`（`CONNECT` 是纯文本）；token 不对回 401，和 WebSocket 认证一起计入失败限频。「token（任何角色）」不含 `hublink`：串联的 token 调 HTTP 接口一律 401（第 11.7 节）。`CONNECT` 只认 `Proxy-Authorization`，不认 `Authorization`。个人 hub 的凭据只放在代理认证头里，不放进隧道内的请求头。
 
 hub 上的文件 7 天没人取就删；总量满了（默认 2 GB，配置 `files_max_mb`）先删最久没人取的。
 
@@ -408,7 +410,8 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 - `SessionSummary`；
 - `Interaction`；
 - `Persona`：人设图（第 5.3 节），在 `FleetUpdate.personas`；
-- `Project`、`Task`：项目、任务（第 5.9 节），在 `FleetUpdate.projects` 和 `tasks`。
+- `Project`、`Task`：项目、任务（第 5.9 节），在 `FleetUpdate.projects` 和 `tasks`；
+- `LinkedSpace`：这个 hub 中转的空间（能力 `spaces`，第 11.7 节），在 `FleetUpdate.spaces`。全量快照列出全部；增量里非空列表整表替换，省略表示没变。没有会话、条目或卡片内容。
 
 流程：
 
@@ -1614,6 +1617,8 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 
 ### 11.7 hub 串联（hub ↔ hub）
 
+2026-11-29 起新部署用空间中转（`spaces.md`）：链路只做 CONNECT 和代推提醒，不搬 fleet。下面「把远端环境并进汇聚 hub」的范围（`-env` / `-all`）过时，协议仍能用。
+
 一个 hub 把另一个 hub 的环境接过来，呈现给自己的客户端（`architecture.md` 第 11.2 节）。链路复用第 11.1–11.6、11.8 节机器连接的那套信封和流程：远端 hub 对汇聚 hub 来说就是一个一次暴露好几台机器的「超级 daemon」。消息在 `hublink.proto`，加的字段都在 50–59 号。
 
 **token 和连接**：
@@ -1679,7 +1684,63 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 
 **传输**：`wss://…/v1/hublink` 可以直连，也可以跑在 tailcat 隧道转发出来的本地端口上（`architecture.md` 第 11.2 节）：汇聚 hub 运行 `tailcat forward <地址> 0:<端口>`，从它 stderr 的 `# forwarding 127.0.0.1:<本地端口> -> remote …` 读出端口，连 `wss://127.0.0.1:<本地端口>/v1/hublink`，按 `pin` 认证书。隧道只是载体，这套信封协议本身不变。
 
-只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、三个新消息（信封 720–722）、上面列的字段（50–54 号：各消息的 `machine_id` 50，`InteractionClosed` 的 `resolved_by`、`resolution` 51、52，`DaemonSession` 的 `settings`、`seen_at_ms`、`account_id`、`user_emoji`、`user_title` 50–54；`Machine.hub_id`、`hub_name` 50、51）。`DaemonSession` 的 55–57 是简报（第 5.7 节），不只用在链路上。
+**relay 范围**（新部署，`spaces.md`）：
+
+- 远端 hub：`firelink link token <name> -relay`。token 的 `LinkScope.relay` 为真。这条链路不导出环境、会话、条目；对它的请求一律 `forbidden`（`this link is relay-only`）。
+- 个人 hub：`[[links]]` 写 `relay = true`。只中转到这些条目，别的 `CONNECT` 目标一律拒绝。
+- 传输仍是直连 WSS 或 tailcat（上面「传输」），个人 hub 经这条链路的 TCP 地址拨远端 hub 的 TLS 端口。
+
+**中转 CONNECT**（个人 hub 的 TLS 监听上，标准 HTTPS 代理；先对个人 hub 做 TLS，再在里面发 CONNECT，不明文）：
+
+目标（请求行的 authority）：
+
+- 优先：该空间自己的地址 `host:port`，和客户端直连时用的一样（例如 `work.example.com:8443`）。和某条 `[[links]] relay = true` 的 `url` 的 host:port 相同才收下（host 不区分大小写，`https` 没写端口按 443）。
+- 也认：`<hub_id>:443`。
+- 别的一律 403（不是开放代理）。没写端口按 443。
+
+认证（`Proxy-Authorization`，owner 或 limited；机器和 hublink 回 403）：
+
+| 方案 | 头 | 说明 |
+| --- | --- | --- |
+| Basic（给系统代理 API） | `Basic` base64(`<device_id>:<token>`) | `device_id` 必须是这个 token 的设备。URLSession `applyCredential`、OkHttp `proxyAuthenticator`、Electron `login` 走这条 |
+| Bonfire | `Bonfire <token>` | 继续认 |
+
+缺头、解不开、token 无效、`device_id` 对不上：407，带 `Proxy-Authenticate: Basic realm="bonfire-relay"`（挑战型客户端会带上凭据重试）。吊销：403。
+
+流程：
+
+1. 客户端对个人 hub 的普通 TLS 口做 CONNECT（同上）。
+2. 个人 hub 按目标找到那条 relay 链路，拨它的 TCP 地址（直连用 `url` 的 host:port，tailcat 用本地转发端口）。
+3. 回 `HTTP/1.1 200 Connection Established`，之后双向拷贝，不看字节。
+4. 客户端在隧道里对**目标空间的地址**做 TLS（主机名和 pin 都按那个地址），用那个空间自己的设备 token 登 `/v1/client`。个人 hub 的凭据不进隧道。
+5. 每设备最多 4 条、每空间最多 8 条并发；合计约 2 MB/s；空闲 60 秒断开。结束时记一行日志（device、space、duration、bytes），不记内容。
+
+客户端用个人 hub fleet 里的 `LinkedSpace{hub_id, relay}` 对上自己配对过的空间，把该空间存的地址当作 CONNECT 目标。
+
+**LinkAttention**（远端 → 个人 hub，事件，信封 723）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `hub_id`、`hub_name` | 远端空间 |
+| `waiting` | 等用户的会话数：待处理且没交给别的会话的卡片，并上 `attention = waiting_on_you` 的会话，按会话去重 |
+
+远端在数目变化时发（防抖约 500 ms），包括变成 0。个人 hub：
+
+- 放进 fleet：`LinkedSpace{hub_id, name, waiting, reachable, relay}`（能力 `spaces`）。`reachable` 是链路是否握着。
+- `waiting` 上升时给 **owner** 设备推一条不带内容的通知：`kind=space_waiting`，标题是空间名，正文「有 N 件事要你回答」，`collapse` 按空间（`space:<hub_id>`），深链 `bonfire://<hub_id>/`。遵守 `mute_needs_you` 和前台不推。limited 设备不发。
+
+**LinkedSpace**（`FleetUpdate.spaces`，字段 11）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `hub_id`、`name` | 远端空间 |
+| `waiting` | 同上，没有正文 |
+| `reachable` | 链路连着 |
+| `relay` | 这条链路提供 CONNECT |
+
+客户端要在 `ClientHello` 里报 `spaces` 才收得到。全量快照列出全部 relay 空间；增量里有列表就整表替换。
+
+只增不改：新端点 `/v1/hublink`、新 token 角色 `DEVICE_ROLE_HUBLINK = 50`、四个消息（信封 720–723）、上面列的字段（50–54 号：各消息的 `machine_id` 50，`InteractionClosed` 的 `resolved_by`、`resolution` 51、52，`DaemonSession` 的 `settings`、`seen_at_ms`、`account_id`、`user_emoji`、`user_title` 50–54；`Machine.hub_id`、`hub_name` 50、51）。`DaemonSession` 的 55–57 是简报（第 5.7 节），不只用在链路上。`FleetUpdate.spaces` 11、`LinkedSpace`、能力 `spaces`。
 
 ### 11.8 文件
 

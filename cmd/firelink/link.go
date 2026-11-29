@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -25,9 +26,11 @@ import (
 // and `up` manage the links in config.toml.
 
 const linkUsage = `usage:
+  firelink link token <name> -relay
+                                   on the remote hub: a code for a personal hub that relays here
   firelink link token <name> -env <machine>[/<env>]... [-all] [-limited]
-                                   on the remote hub: a code for a hub that chains this one
-  firelink link add <name> <code>  on the aggregating hub: redeem it for the [[links]] entry
+                                   deprecated: a code that merges this hub's fleet
+  firelink link add <name> <code>  on the personal hub: redeem it for the [[links]] entry
   firelink link list               the links and how they go
   firelink link drop <name>        disconnect a link and remove its machines
   firelink link up <name>          bring a dropped link back
@@ -65,51 +68,59 @@ func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 // the machines and environments named (docs/architecture.md §13.2).
 func linkTokenCmd(args []string) error {
 	var envs stringList
-	var all, limited *bool
+	var all, limited, relay *bool
 	cfg, s, pos, err := setup(args, func(fs *flag.FlagSet) {
 		fs.Var(&envs, "env", "a machine (by name or id), or <machine>/<env>; again for more")
 		all = fs.Bool("all", false, "every machine of this hub, those paired later too")
 		limited = fs.Bool("limited", false, "the link may answer and send messages, but not start sessions, take over terminals or forward ports")
+		relay = fs.Bool("relay", false, "relay only: CONNECT and attention summary, no environments")
 	})
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if len(pos) != 1 || (len(envs) == 0 && !*all) {
-		return errors.New("usage: firelink link token <name> -env <machine>[/<env>]... [-all] [-limited]")
+	if *relay && (len(envs) > 0 || *all || *limited) {
+		return errors.New("-relay cannot be combined with -env, -all or -limited")
+	}
+	if len(pos) != 1 || (len(envs) == 0 && !*all && !*relay) {
+		return errors.New("usage: firelink link token <name> -relay | -env <machine>[/<env>]... [-all] [-limited]")
 	}
 	if cfg.URL == "" {
 		return errors.New("set url in the config first")
 	}
-	machines, menvs, err := s.Machines()
-	if err != nil {
-		return err
-	}
-	scope := hub.LinkScope{All: *all, Limited: *limited}
+	scope := hub.LinkScope{All: *all, Limited: *limited, Relay: *relay}
 	var said []string
-	for _, e := range envs {
-		name, env, _ := strings.Cut(e, "/")
-		m, err := findMachine(machines, name)
+	if *relay {
+		said = []string{"relay (CONNECT and attention summary only)"}
+	} else {
+		machines, menvs, err := s.Machines()
 		if err != nil {
 			return err
 		}
-		if env == "" {
-			scope.Envs = append(scope.Envs, m.MachineId)
-			said = append(said, m.Name+" (all of its environments)")
-			continue
+		for _, e := range envs {
+			name, env, _ := strings.Cut(e, "/")
+			m, err := findMachine(machines, name)
+			if err != nil {
+				return err
+			}
+			if env == "" {
+				scope.Envs = append(scope.Envs, m.MachineId)
+				said = append(said, m.Name+" (all of its environments)")
+				continue
+			}
+			known := false
+			for _, me := range menvs {
+				known = known || (me.MachineId == m.MachineId && me.EnvId == env)
+			}
+			if !known {
+				fmt.Fprintf(os.Stderr, "note: %s has no environment %q yet\n", m.Name, env)
+			}
+			scope.Envs = append(scope.Envs, m.MachineId+"/"+env)
+			said = append(said, m.Name+"/"+env)
 		}
-		known := false
-		for _, me := range menvs {
-			known = known || (me.MachineId == m.MachineId && me.EnvId == env)
+		if *all {
+			said = append([]string{"every machine"}, said...)
 		}
-		if !known {
-			fmt.Fprintf(os.Stderr, "note: %s has no environment %q yet\n", m.Name, env)
-		}
-		scope.Envs = append(scope.Envs, m.MachineId+"/"+env)
-		said = append(said, m.Name+"/"+env)
-	}
-	if *all {
-		said = append([]string{"every machine"}, said...)
 	}
 	if _, _, err := s.Init(""); err != nil {
 		return err
@@ -123,7 +134,14 @@ func linkTokenCmd(args []string) error {
 		role = "a limited"
 	}
 	fmt.Printf("Hub link code for %q, valid for %v and once.\nIt reaches: %s; as %s device.\n\n", pos[0], pairCodeTTL, strings.Join(said, ", "), role)
-	fmt.Printf("On the aggregating hub, add to its config.toml:\n\n  [[links]]\n  name = %q\n  url = %q\n", pos[0], cfg.URL)
+	where := "aggregating hub"
+	if *relay {
+		where = "personal hub"
+	}
+	fmt.Printf("On the %s, add to its config.toml:\n\n  [[links]]\n  name = %q\n  url = %q\n", where, pos[0], cfg.URL)
+	if *relay {
+		fmt.Printf("  relay = true\n")
+	}
 	if cfg.TLS.Mode == "self" {
 		c, err := selfCert(cfg)
 		if err != nil {
@@ -219,7 +237,7 @@ func linkListCmd(args []string) error {
 		byName[r.Name] = r
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tTRANSPORT\tREMOTE HUB\tSTATE\tSINCE\tERROR")
+	fmt.Fprintln(w, "NAME\tTRANSPORT\tREMOTE HUB\tRELAY\tWAITING\tSTATE\tSINCE\tERROR")
 	listed := map[string]bool{}
 	for _, l := range cfg.Links {
 		listed[l.Name] = true
@@ -235,7 +253,14 @@ func linkListCmd(args []string) error {
 				state = "not started"
 			}
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", l.Name, l.Transport, remoteName(r), state, since(r), r.Error)
+		relay, waiting := "", ""
+		if l.Relay {
+			relay = "yes"
+		}
+		if l.Relay || r.Waiting > 0 {
+			waiting = strconv.FormatUint(uint64(r.Waiting), 10)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", l.Name, l.Transport, remoteName(r), relay, waiting, state, since(r), r.Error)
 	}
 	var gone []string
 	for name := range byName {
@@ -246,7 +271,11 @@ func linkListCmd(args []string) error {
 	sort.Strings(gone)
 	for _, name := range gone {
 		r := byName[name]
-		fmt.Fprintf(w, "%s\t-\t%s\tnot in config\t\t\n", name, remoteName(r))
+		waiting := ""
+		if r.Waiting > 0 {
+			waiting = strconv.FormatUint(uint64(r.Waiting), 10)
+		}
+		fmt.Fprintf(w, "%s\t-\t%s\t\t%s\tnot in config\t\t\n", name, remoteName(r), waiting)
 	}
 	return w.Flush()
 }

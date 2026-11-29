@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bonfire/v1/hublink.proto.
  */
 export const file_bonfire_v1_hublink: GenFile = /*@__PURE__*/
-  fileDesc("Chhib25maXJlL3YxL2h1YmxpbmsucHJvdG8SCmJvbmZpcmUudjEioAEKCUxpbmtIZWxsbxIYChBwcm90b2NvbF92ZXJzaW9uGAEgASgNEg4KBmh1Yl9pZBgCIAEoCRIQCghodWJfbmFtZRgDIAEoCRIWCg5zZXJ2ZXJfdmVyc2lvbhgEIAEoCRIUCgxjYXBhYmlsaXRpZXMYBSADKAkSKQoIbWFjaGluZXMYBiADKAsyFy5ib25maXJlLnYxLkxpbmtNYWNoaW5lImQKC0xpbmtNYWNoaW5lEiQKB21hY2hpbmUYASABKAsyEy5ib25maXJlLnYxLk1hY2hpbmUSIQoEZW52cxgCIAMoCzITLmJvbmZpcmUudjEuRW52SW5mbxIMCgRnb25lGAMgASgIIh8KCUxpbmtTdGF0ZRISCgpjYW5fYW5zd2VyGAEgASgIQkVaQ2dpdGh1Yi5jb20vWXVraWFnb1RwZi9ib25maXJlL2ludGVybmFsL3Byb3RvY29sL2JvbmZpcmV2MTtib25maXJldjFiBnByb3RvMw", [file_bonfire_v1_daemon, file_bonfire_v1_types]);
+  fileDesc("Chhib25maXJlL3YxL2h1YmxpbmsucHJvdG8SCmJvbmZpcmUudjEioAEKCUxpbmtIZWxsbxIYChBwcm90b2NvbF92ZXJzaW9uGAEgASgNEg4KBmh1Yl9pZBgCIAEoCRIQCghodWJfbmFtZRgDIAEoCRIWCg5zZXJ2ZXJfdmVyc2lvbhgEIAEoCRIUCgxjYXBhYmlsaXRpZXMYBSADKAkSKQoIbWFjaGluZXMYBiADKAsyFy5ib25maXJlLnYxLkxpbmtNYWNoaW5lImQKC0xpbmtNYWNoaW5lEiQKB21hY2hpbmUYASABKAsyEy5ib25maXJlLnYxLk1hY2hpbmUSIQoEZW52cxgCIAMoCzITLmJvbmZpcmUudjEuRW52SW5mbxIMCgRnb25lGAMgASgIIh8KCUxpbmtTdGF0ZRISCgpjYW5fYW5zd2VyGAEgASgIIkIKDUxpbmtBdHRlbnRpb24SDgoGaHViX2lkGAEgASgJEhAKCGh1Yl9uYW1lGAIgASgJEg8KB3dhaXRpbmcYAyABKA1CRVpDZ2l0aHViLmNvbS9ZdWtpYWdvVHBmL2JvbmZpcmUvaW50ZXJuYWwvcHJvdG9jb2wvYm9uZmlyZXYxO2JvbmZpcmV2MWIGcHJvdG8z", [file_bonfire_v1_daemon, file_bonfire_v1_types]);
 
 /**
  * Remote → aggregating hub, the first request on a link. Reply:
@@ -122,4 +122,35 @@ export type LinkState = Message<"bonfire.v1.LinkState"> & {
  */
 export const LinkStateSchema: GenMessage<LinkState> = /*@__PURE__*/
   messageDesc(file_bonfire_v1_hublink, 2);
+
+/**
+ * Remote → aggregating hub event (capability spaces, docs/spaces.md): how
+ * many things on this space wait on the user. No session, card or text.
+ * Debounced; sent whenever the count changes, including when it is zero.
+ *
+ * @generated from message bonfire.v1.LinkAttention
+ */
+export type LinkAttention = Message<"bonfire.v1.LinkAttention"> & {
+  /**
+   * @generated from field: string hub_id = 1;
+   */
+  hubId: string;
+
+  /**
+   * @generated from field: string hub_name = 2;
+   */
+  hubName: string;
+
+  /**
+   * @generated from field: uint32 waiting = 3;
+   */
+  waiting: number;
+};
+
+/**
+ * Describes the message bonfire.v1.LinkAttention.
+ * Use `create(LinkAttentionSchema)` to create a new message.
+ */
+export const LinkAttentionSchema: GenMessage<LinkAttention> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_hublink, 3);
 

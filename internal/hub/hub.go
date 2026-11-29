@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -79,6 +80,12 @@ type Hub struct {
 	// one (hublink_peer.go), and this hub's links to others (hublink.go).
 	peers   map[*linkPeer]bool
 	uplinks []*uplink
+	// CONNECT relays (relay.go): tests replace dial; relays tracks limits.
+	relayDial func(context.Context, string, string) (net.Conn, error)
+	relays    relayGate
+	// Zero means the defaults in relay.go.
+	relayMaxPerDevice, relayMaxPerSpace, relayBytesPerSec int
+	relayIdle                                             time.Duration
 
 	// Port forwarding (tunnels.go), apart from the fleet lock: by the
 	// hub's id, and the hub's id by the phone's.
@@ -509,7 +516,7 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 	}
 	h.rev = got
 	h.pluginFleetLocked(upd)
-	events := map[[2]bool]*pb.Envelope{}
+	events := map[fleetCaps]*pb.Envelope{}
 	for s := range h.fleet {
 		features := fleetFeatures(s)
 		ev := events[features]
@@ -519,6 +526,7 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		}
 		s.push(ev)
 	}
+	h.kickRelayAttentionLocked()
 	return nil
 }
 
@@ -677,6 +685,9 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 		if err != nil {
 			return err
 		}
+	}
+	if full {
+		upd.Spaces = h.linkedSpacesLocked()
 	}
 	upd = h.fleetViewLocked(upd, fleetFeatures(s))
 	s.push(&pb.Envelope{Body: &pb.Envelope_FleetUpdate{FleetUpdate: upd}})

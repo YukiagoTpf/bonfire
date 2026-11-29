@@ -51,6 +51,7 @@ type clientConn struct {
 	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
 	runtime           atomic.Bool
 	ledger            atomic.Bool
+	spaces            atomic.Bool
 	plugins           atomic.Bool
 	hubPlugins        atomic.Bool
 	pluginSub         bool // guarded by hub.mu
@@ -63,6 +64,7 @@ func (c *clientConn) inFront() bool { return c.foreground.Load() }
 
 func (c *clientConn) supportsRuntime() bool { return c.runtime.Load() }
 func (c *clientConn) supportsLedger() bool  { return c.ledger.Load() }
+func (c *clientConn) supportsSpaces() bool  { return c.spaces.Load() }
 
 // ServeClient runs a client's connection until it ends.
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
@@ -439,6 +441,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
 	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
 	c.ledger.Store(protocol.HasCap(hello.Capabilities, protocol.CapLedger))
+	c.spaces.Store(protocol.HasCap(hello.Capabilities, protocol.CapSpaces))
 	c.plugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapPlugins))
 	c.hubPlugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapHubPlugins))
 	if canAnswer(c.dev.Role) {
@@ -452,7 +455,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
-	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger}
+	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger, protocol.CapSpaces}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.plugins.Load() {
 		caps = append(caps, protocol.CapPlugins)
 		if h.hubPlugins.host != nil && c.hubPlugins.Load() {

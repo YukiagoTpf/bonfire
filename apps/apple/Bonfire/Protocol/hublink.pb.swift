@@ -99,6 +99,25 @@ public nonisolated struct Bonfire_V1_LinkState: Sendable {
   public init() {}
 }
 
+/// Remote → aggregating hub event (capability spaces, docs/spaces.md): how
+/// many things on this space wait on the user. No session, card or text.
+/// Debounced; sent whenever the count changes, including when it is zero.
+public nonisolated struct Bonfire_V1_LinkAttention: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var hubID: String = String()
+
+  public var hubName: String = String()
+
+  public var waiting: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
@@ -267,6 +286,46 @@ nonisolated extension Bonfire_V1_LinkState: SwiftProtobuf.Message, SwiftProtobuf
 
   public static func ==(lhs: Bonfire_V1_LinkState, rhs: Bonfire_V1_LinkState) -> Bool {
     if lhs.canAnswer != rhs.canAnswer {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_LinkAttention: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".LinkAttention"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}hub_id\0\u{3}hub_name\0\u{1}waiting\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.hubID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.hubName) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.waiting) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.hubID.isEmpty {
+      try visitor.visitSingularStringField(value: self.hubID, fieldNumber: 1)
+    }
+    if !self.hubName.isEmpty {
+      try visitor.visitSingularStringField(value: self.hubName, fieldNumber: 2)
+    }
+    if self.waiting != 0 {
+      try visitor.visitSingularUInt32Field(value: self.waiting, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_LinkAttention, rhs: Bonfire_V1_LinkAttention) -> Bool {
+    if lhs.hubID != rhs.hubID {return false}
+    if lhs.hubName != rhs.hubName {return false}
+    if lhs.waiting != rhs.waiting {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -158,6 +158,7 @@ message Envelope {
     LinkHello link_hello = 720;
     LinkMachine link_machine = 721;
     LinkState link_state = 722;
+    LinkAttention link_attention = 723;
     // The iPhone's Live Activity (live_activity.proto).
     RegisterLiveActivity register_live_activity = 740;
     InputIdleRequest input_idle_request = 760;

@@ -31,8 +31,9 @@ type folder struct {
 	// Changes in the latest batch, with amendments keyed to their first item.
 	recent []recentChange
 	todos  []*pb.Item
-	// Background tasks started in the items of the latest apply.
+	// Background tasks started or stopped in the items of the latest apply.
 	started []*pb.BackgroundTask
+	stopped []*pb.BackgroundTask
 	// team, if set, tells a prompt or interjection the team put in
 	// (team_words.go); set for one apply.
 	team func(text string, prompt bool) bool
@@ -62,7 +63,7 @@ func (f *folder) clone() *folder {
 // apply folds items (seq already assigned) and returns the turns that
 // changed, oldest first, and whether any turn ended.
 func (f *folder) apply(items []*pb.Item) (changed []*pb.Turn, ended bool) {
-	f.started = nil
+	f.started, f.stopped = nil, nil
 	f.recent, f.todos = nil, nil
 	mark := func(t *pb.Turn) {
 		if len(changed) == 0 || changed[len(changed)-1] != t {
@@ -281,6 +282,9 @@ func (f *folder) track(t *pb.Turn, it *pb.Item, call foldedCall, update bool) {
 		} else if call.item != nil {
 			if bg := backgroundStart(call.item, it); bg != nil {
 				f.started = append(f.started, bg)
+			}
+			if st := backgroundStop(call.item, it); st != nil {
+				f.stopped = append(f.stopped, st)
 			}
 			merged := protocol.MergeToolItem(call.item, it)
 			if merged.FilePath != call.item.FilePath {

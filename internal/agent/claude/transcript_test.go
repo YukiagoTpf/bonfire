@@ -214,3 +214,72 @@ func TestInterruptedBeforeAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskNotice(t *testing.T) {
+	expiry := `<task-notification>
+<task-id>bbattvhln</task-id>
+<summary>Monitor event: "workers idle or reports written"</summary>
+<event>[Monitor expired after 30m with 5 events delivered. Re-arm it if you still need the watch.]</event>
+</task-notification>`
+	it := taskNotice(expiry)
+	if it.NoticeKind != "task_notification" || it.TaskId != "bbattvhln" || it.ToolUseId != "" || !it.TaskEnded || it.IsError {
+		t.Fatalf("expiry %+v", it)
+	}
+
+	event := `<task-notification>
+<task-id>bih30b9bs</task-id>
+<summary>Monitor event: "workers idle or reports written"</summary>
+<event>STATUS pane-a working -&gt; done</event>
+</task-notification>`
+	it = taskNotice(event)
+	if it.TaskId != "bih30b9bs" || it.TaskEnded || it.ToolUseId != "" {
+		t.Fatalf("event %+v", it)
+	}
+
+	failed := `<task-notification>
+<task-id>b8a6r0cvu</task-id>
+<tool-use-id>toolu_01YMNNeqyPs5TcdgQFu4RLSQ</tool-use-id>
+<status>failed</status>
+<summary>Background command "make test" failed with exit code 1</summary>
+</task-notification>`
+	it = taskNotice(failed)
+	if it.TaskId != "b8a6r0cvu" || it.ToolUseId != "toolu_01YMNNeqyPs5TcdgQFu4RLSQ" || !it.TaskEnded || !it.IsError {
+		t.Fatalf("failed %+v", it)
+	}
+
+	killed := `<task-notification>
+<task-id>a54fe47074bab4352</task-id>
+<tool-use-id>toolu_014QupTgbJ9ssqEk99o2HLUo</tool-use-id>
+<status>killed</status>
+<summary>Agent "review" was stopped by Claude</summary>
+</task-notification>`
+	it = taskNotice(killed)
+	if it.TaskId != "a54fe47074bab4352" || !it.TaskEnded || it.IsError {
+		t.Fatalf("killed %+v", it)
+	}
+}
+
+func TestTaskNoticeFromTranscript(t *testing.T) {
+	b, err := OpenTranscript("testdata/task-notice.jsonl", "", "").Read(1 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []*pb.Item
+	for _, it := range b.Items {
+		if it.NoticeKind == "task_notification" {
+			notices = append(notices, it)
+		}
+	}
+	if len(notices) != 3 {
+		t.Fatalf("notices %d: %s", len(notices), render(b.Items))
+	}
+	if notices[0].TaskId != "bih30b9bs" || notices[0].TaskEnded || notices[0].Kind != pb.ItemKind_ITEM_KIND_NOTICE {
+		t.Fatalf("event %+v", notices[0])
+	}
+	if notices[1].TaskId != "bbattvhln" || !notices[1].TaskEnded || notices[1].Kind != pb.ItemKind_ITEM_KIND_MARKER {
+		t.Fatalf("expiry %+v", notices[1])
+	}
+	if notices[2].TaskId != "b8a6r0cvu" || !notices[2].TaskEnded || !notices[2].IsError {
+		t.Fatalf("failed %+v", notices[2])
+	}
+}

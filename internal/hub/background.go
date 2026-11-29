@@ -3,6 +3,7 @@ package hub
 import (
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,8 +13,9 @@ import (
 )
 
 // Background tasks (docs/protocol.md §6.7): a tool call that starts one
-// answers in words like these, and its end comes as a task notification
-// naming the call.
+// answers in words like these. Its end is a task_notification naming the
+// start's tool_use_id or native task_id, a terminal monitor event, or a
+// TaskStop / KillShell / KillBash result.
 var backgroundStarts = []string{
 	"Command running in background with ID:",
 	"moved to the background (ID:",
@@ -21,7 +23,31 @@ var backgroundStarts = []string{
 	"Async agent launched successfully",
 }
 
+// nativeTaskIDRe pulls Claude Code's task/shell id out of a start phrase:
+// "Monitor started (task abc,", "with ID: abc.", "(ID: abc)".
+var nativeTaskIDRe = regexp.MustCompile(`(?i)(?:\btask |\bID:\s*)([A-Za-z0-9_-]+)`)
+
+var stopTaskIDRe = regexp.MustCompile(`(?i)(?:Successfully stopped task:|Successfully killed (?:shell:? )?|(?:Task|Shell) )([A-Za-z0-9_-]+)`)
+
 const maxBackground = 20
+
+func nativeTaskID(text string) string {
+	m := nativeTaskIDRe.FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func isStopTool(name string) bool {
+	return name == "TaskStop" || name == "KillShell" || name == "KillBash"
+}
+
+func looksLikeStop(text string) bool {
+	return strings.Contains(text, "Successfully stopped task:") ||
+		strings.Contains(text, "Successfully killed") ||
+		strings.Contains(text, " is not running")
+}
 
 // backgroundStart reads a tool call's result for a task it left running.
 func backgroundStart(call, result *pb.Item) *pb.BackgroundTask {
@@ -47,7 +73,60 @@ func backgroundStart(call, result *pb.Item) *pb.BackgroundTask {
 	case "Agent", "Task":
 		kind = "agent"
 	}
-	return &pb.BackgroundTask{ToolUseId: result.ToolUseId, Kind: kind, Description: d, StartedAtMs: result.TsMs, State: "running"}
+	return &pb.BackgroundTask{
+		ToolUseId: result.ToolUseId, TaskId: nativeTaskID(result.Text),
+		Kind: kind, Description: d, StartedAtMs: result.TsMs, State: "running",
+	}
+}
+
+// backgroundStop reads a TaskStop / KillShell / KillBash result that ended a
+// running task. Match is by the native task/shell id, not this call's tool_use_id.
+func backgroundStop(call, result *pb.Item) *pb.BackgroundTask {
+	if result == nil || (call == nil || !isStopTool(call.ToolName)) && !looksLikeStop(result.Text) {
+		return nil
+	}
+	id, state := parseStop(call, result)
+	if id == "" {
+		return nil
+	}
+	return &pb.BackgroundTask{TaskId: id, State: state, EndedAtMs: result.TsMs, Summary: result.Text}
+}
+
+func parseStop(call, result *pb.Item) (id, state string) {
+	var in struct {
+		TaskID  string `json:"task_id"`
+		ShellID string `json:"shell_id"`
+		BashID  string `json:"bash_id"`
+	}
+	if call != nil {
+		json.Unmarshal([]byte(call.ToolInput), &in)
+	}
+	id = cmp.Or(in.TaskID, in.ShellID, in.BashID)
+	var out struct {
+		TaskID  string `json:"task_id"`
+		ShellID string `json:"shell_id"`
+		BashID  string `json:"bash_id"`
+		Message string `json:"message"`
+	}
+	text := ""
+	if result != nil {
+		text = result.Text
+		json.Unmarshal([]byte(text), &out)
+	}
+	id = cmp.Or(out.TaskID, out.ShellID, out.BashID, id)
+	if id == "" {
+		if m := stopTaskIDRe.FindStringSubmatch(text); m != nil {
+			id = m[1]
+		}
+	}
+	state = "stopped"
+	low := strings.ToLower(text)
+	if result != nil && result.IsError || strings.Contains(low, "status: failed") {
+		state = "failed"
+	} else if strings.Contains(low, "status: completed") {
+		state = "completed"
+	}
+	return id, state
 }
 
 // backgroundMarker is a task an agent says it left running, with no tool
@@ -58,44 +137,81 @@ func backgroundMarker(it *pb.Item) bool {
 }
 
 // applyBackground adds the tasks started and ends the ones whose
-// notification came, keeping the latest few (running ones first).
-func applyBackground(tasks, started []*pb.BackgroundTask, items []*pb.Item) []*pb.BackgroundTask {
+// notification or stop result came, keeping the latest few (running ones first).
+func applyBackground(tasks, started, stopped []*pb.BackgroundTask, items []*pb.Item) []*pb.BackgroundTask {
 	out := slices.Clone(tasks)
-	find := func(id string) int {
-		return slices.IndexFunc(out, func(t *pb.BackgroundTask) bool { return t.ToolUseId == id })
+	find := func(toolUseID, taskID string) int {
+		return slices.IndexFunc(out, func(t *pb.BackgroundTask) bool {
+			if toolUseID != "" && t.ToolUseId == toolUseID {
+				return true
+			}
+			return taskID != "" && t.TaskId == taskID
+		})
 	}
+	calls := map[string]*pb.Item{}
 	for _, it := range items {
+		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && it.ToolUseId != "" {
+			calls[it.ToolUseId] = it
+		}
 		if backgroundMarker(it) && it.ToolUseId != "" {
-			started = append(started, &pb.BackgroundTask{ToolUseId: it.ToolUseId, Kind: cmp.Or(it.ToolName, "shell"),
-				Description: it.Text, StartedAtMs: it.TsMs, State: "running"})
+			started = append(started, &pb.BackgroundTask{
+				ToolUseId: it.ToolUseId, TaskId: it.TaskId, Kind: cmp.Or(it.ToolName, "shell"),
+				Description: it.Text, StartedAtMs: it.TsMs, State: "running",
+			})
 		}
 	}
 	for _, t := range started {
-		if i := find(t.ToolUseId); i >= 0 {
+		if i := find(t.ToolUseId, t.TaskId); i >= 0 {
+			if t.TaskId == "" {
+				t.TaskId = out[i].TaskId
+			}
+			if t.ToolUseId == "" {
+				t.ToolUseId = out[i].ToolUseId
+			}
 			out[i] = t
 		} else {
 			out = append(out, t)
 		}
 	}
+	end := func(i int, state string, ts int64, summary string) {
+		if i < 0 {
+			return
+		}
+		t := proto.Clone(out[i]).(*pb.BackgroundTask)
+		t.State, t.EndedAtMs, t.Summary = state, ts, summary
+		out[i] = t
+	}
+	for _, t := range stopped {
+		end(find("", t.TaskId), t.State, t.EndedAtMs, t.Summary)
+	}
 	for _, it := range items {
-		if it.NoticeKind != "task_notification" || it.ToolUseId == "" {
+		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT {
+			call := calls[it.ToolUseId]
+			if st := backgroundStop(call, it); st != nil {
+				end(find("", st.TaskId), st.State, st.EndedAtMs, st.Summary)
+			}
 			continue
 		}
-		i := find(it.ToolUseId)
+		if it.NoticeKind != "task_notification" {
+			continue
+		}
+		// A notice ends the task when it says so (TaskEnded) or when an older
+		// daemon left only tool_use_id, which used to mean the task was over.
+		if !it.TaskEnded && it.ToolUseId == "" {
+			continue
+		}
+		i := find(it.ToolUseId, it.TaskId)
 		if i < 0 {
 			continue // started before the hub followed this session
 		}
-		t := proto.Clone(out[i]).(*pb.BackgroundTask)
+		state := "completed"
 		switch low := strings.ToLower(it.Text); {
 		case it.IsError:
-			t.State = "failed"
+			state = "failed"
 		case strings.Contains(low, "killed") || strings.Contains(low, "stopped"):
-			t.State = "stopped"
-		default:
-			t.State = "completed"
+			state = "stopped"
 		}
-		t.EndedAtMs, t.Summary = it.TsMs, it.Text
-		out[i] = t
+		end(i, state, it.TsMs, it.Text)
 	}
 	for len(out) > maxBackground {
 		i := slices.IndexFunc(out, func(t *pb.BackgroundTask) bool { return t.State != "running" })

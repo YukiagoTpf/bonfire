@@ -21,7 +21,7 @@ type Transcript = jsonl.Reader
 // OpenTranscript prepares to read path. If history matches the file, reading
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
-	r := jsonl.Open(path, "c1", history, cursor, parseLine)
+	r := jsonl.Open(path, "c2", history, cursor, parseLine)
 	r.Images = lineImages
 	r.Branches = newBranches()
 	return r
@@ -167,8 +167,8 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) (items []*pb.Item, 
 				add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: text, Attachments: images, Queued: true})
 			}
 		} else if a != nil && a.Type == "queued_command" {
-			// A background task ended while Claude worked: taken in
-			// mid-turn, not shown, but its task is over.
+			// A background-task notice taken in mid-turn: not shown.
+			// TaskEnded is set when it closes the task; a Monitor event does not.
 			if text := promptText(a.Prompt); strings.HasPrefix(strings.TrimSpace(text), "<task-notification>") {
 				it := taskNotice(text)
 				it.Kind = pb.ItemKind_ITEM_KIND_MARKER
@@ -600,9 +600,15 @@ var (
 
 func stripTags(s string) string { return strings.TrimSpace(tagRe.ReplaceAllString(s, "")) }
 
-// taskNotice reads a background task's notification: the agent's summary
-// of how it ended, the tool call that started it (tool_use_id), and
-// whether it failed (docs/protocol.md §6.7).
+// monitorExpired is Claude Code's terminal Monitor event: no <status>, no
+// tool-use-id, only this wording in <event>.
+func monitorExpired(event string) bool {
+	return strings.HasPrefix(strings.TrimSpace(event), "[Monitor expired")
+}
+
+// taskNotice reads a background task's notification: the agent's summary,
+// the native task id, the tool call that started it (tool_use_id), and
+// whether this notice ends the task (docs/protocol.md §6.7).
 func taskNotice(s string) *pb.Item {
 	tag := func(name string) string {
 		_, rest, ok := strings.Cut(s, "<"+name+">")
@@ -617,7 +623,15 @@ func taskNotice(s string) *pb.Item {
 		it.Text = stripTags(s)
 	}
 	it.ToolUseId = tag("tool-use-id")
-	it.IsError = tag("status") == "failed"
+	it.TaskId = tag("task-id")
+	status := tag("status")
+	it.IsError = status == "failed"
+	it.TaskEnded = status != "" || monitorExpired(tag("event"))
+	if (status == "killed" || status == "stopped") &&
+		!strings.Contains(strings.ToLower(it.Text), "killed") &&
+		!strings.Contains(strings.ToLower(it.Text), "stopped") {
+		it.Text = strings.TrimSpace(status + " " + it.Text)
+	}
 	return it
 }
 

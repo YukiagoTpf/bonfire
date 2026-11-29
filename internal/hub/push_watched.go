@@ -83,7 +83,7 @@ func (p *pusher) checkWatched(key string, w *watchedHold) {
 		}
 	}
 	switch {
-	case next == nil || p.shown[key] != "":
+	case next == nil || p.shown[key].id != "":
 		delete(p.watched, key)
 		p.mu.Unlock()
 		return
@@ -99,13 +99,7 @@ func (p *pusher) checkWatched(key string, w *watchedHold) {
 	}
 	delete(p.watched, key)
 	p.mu.Unlock()
-	if p.needsYou(next) > 0 {
-		p.mu.Lock()
-		if p.shown[key] == "" {
-			p.shown[key] = next.Id
-		}
-		p.mu.Unlock()
-	}
+	p.showCard(key, next)
 }
 
 // stopWatchedLocked forgets every held session.

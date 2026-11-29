@@ -54,3 +54,21 @@ test('a stale window cannot remove credentials after the same hub is paired agai
   await Promise.all([spaces.add(replacement), spaces.forget('same', old)]);
   assert.equal(await spaces.token(spaces.find('same')), replacement.token);
 });
+
+test('desktop notification preference defaults to phone and belongs to one pairing', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bonfire-notify-spaces-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const spaces = new Spaces(root, storage);
+  await spaces.add(sample('personal'));
+  await spaces.add(sample('work'));
+  assert.deepEqual(spaces.desktopNotify, []);
+  await spaces.setDesktopNotify(spaces.find('work'), true);
+  await spaces.activate('personal');
+  const reopened = new Spaces(root, storage);
+  await reopened.load();
+  assert.deepEqual(reopened.desktopNotify, ['work']);
+  const replaced = reopened.find('work');
+  await reopened.add(sample('work'));
+  await reopened.setDesktopNotify(replaced, true);
+  assert.deepEqual(reopened.desktopNotify, []);
+});

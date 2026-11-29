@@ -679,6 +679,23 @@ message UnregisterPush {}
 // new connection counts as in the foreground until it says otherwise.
 message ClientState {
   bool foreground = 1;
+  // If present, updates desktop notification state only.
+  DesktopNotifyState desktop_notify = 2;
+}
+
+// Reported on a paired desktop connection after negotiating desktop_notify.
+message DesktopNotifyState {
+  bool unlocked = 1;
+  bool ready = 2;
+  bool foreground = 3;
+}
+
+// Transient hub decision. The notification only opens the session.
+message DesktopNotification {
+  string kind = 1; // "needs_you" or "turn_done"
+  SessionRef session = 2;
+  string title = 3;
+  string text = 4;
 }
 
 // ---------------------------------------------------------------------------

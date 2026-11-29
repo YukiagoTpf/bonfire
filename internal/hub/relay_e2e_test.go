@@ -47,12 +47,31 @@ func TestRelayE2E(t *testing.T) {
 	companyAddr, companyURL, companyPin := serveTLS(t, company.Hub, inner.Wrap(company.Handler()))
 	personalAddr, _, personalPin := serveTLS(t, personal.Hub, personal.Handler())
 
-	companyOwner, companyTok := testDeviceToken(t, company, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	desktopCode, err := company.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "Desktop", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	companyOwner, companyTok, err := company.store.RedeemPairCode(desktopCode, "desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
 	personalOwner, personalTok := testDeviceToken(t, personal, pb.DeviceRole_DEVICE_ROLE_OWNER)
 
 	// Company needs someone who can answer so a card stays pending
 	// (interactionOpened hands back when canAnswerLocked is false).
 	company.clientWith(t, pb.DeviceRole_DEVICE_ROLE_OWNER, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	pusherDone := make(chan struct{})
+	go func() {
+		company.runPusher(ctx)
+		close(pusherDone)
+	}()
+	t.Cleanup(func() { cancel(); <-pusherDone })
+	waitFor(t, "company pusher without phone credentials", func() bool {
+		company.mu.Lock()
+		defer company.mu.Unlock()
+		return len(company.Hub.fleet) == 2
+	})
 	d := company.connect(t)
 	d.send(t, sessionsReport(&pb.DaemonSession{
 		SessionId: "claude:a", Agent: "claude", Title: "fix the bug",
@@ -116,7 +135,7 @@ func TestRelayE2E(t *testing.T) {
 		t.Fatalf("bad Basic %d authenticate %q", code407, hdr407.Get("Proxy-Authenticate"))
 	}
 
-	tunWelcome := dialCompanyThroughRelay(t, personalAddr, personalPin, companyAddr, companyPin,
+	tunClient, tunWelcome, closeTunnel := dialCompanyThroughRelay(t, personalAddr, personalPin, companyAddr, companyPin,
 		personalOwner.ID, personalTok, companyOwner.ID, companyTok, marker)
 	if tunWelcome.HubId != company.ID {
 		t.Fatalf("tunneled Welcome hub_id %q, want %q", tunWelcome.HubId, company.ID)
@@ -124,6 +143,22 @@ func TestRelayE2E(t *testing.T) {
 	if tunWelcome.DeviceId != companyOwner.ID {
 		t.Fatalf("tunneled Welcome device_id %q, want %q", tunWelcome.DeviceId, companyOwner.ID)
 	}
+	if !protocol.HasCap(tunWelcome.Capabilities, protocol.CapDesktopNotify) {
+		t.Fatal("company did not negotiate desktop notifications")
+	}
+	reportDesktopPushState(t, tunClient, &pb.DesktopNotifyState{Unlocked: true, Ready: true})
+	openQuestion(d, t, "q1")
+	waitFor(t, "desktop notification inside company tunnel", func() bool {
+		tunClient.mu.Lock()
+		defer tunClient.mu.Unlock()
+		for _, ev := range tunClient.evs {
+			if n := ev.GetDesktopNotification(); n != nil {
+				return n.Kind == "needs_you" && n.Text == "Pick a color" && sessionKey(n.Session) == company.skey("claude:a")
+			}
+		}
+		return false
+	})
+	closeTunnel()
 
 	waitFor(t, "relay closed log", func() bool { return strings.Contains(personalLogs.String(), "relay closed") })
 	plog, clog, dump := personalLogs.String(), companyLogs.String(), inner.String()
@@ -143,7 +178,6 @@ func TestRelayE2E(t *testing.T) {
 		t.Fatalf("company token missing from inner request:\n%s", dump)
 	}
 
-	openQuestion(d, t, "q1")
 	waitFor(t, "waiting count", func() bool {
 		row, _ := personal.store.Link("work")
 		return row.Waiting == 1
@@ -237,7 +271,7 @@ func tlsCONNECT(t *testing.T, proxyAddr, proxyPin, target string, headers map[st
 	return code, hdr, readerConn{Conn: raw, r: br}
 }
 
-func dialCompanyThroughRelay(t *testing.T, proxyAddr, proxyPin, companyAddr, companyPin, personalID, personalTok, companyID, companyTok, marker string) *pb.Welcome {
+func dialCompanyThroughRelay(t *testing.T, proxyAddr, proxyPin, companyAddr, companyPin, personalID, personalTok, companyID, companyTok, marker string) (*fakeClient, *pb.Welcome, func()) {
 	t.Helper()
 	code, _, tun := tlsCONNECT(t, proxyAddr, proxyPin, companyAddr, map[string]string{
 		"Proxy-Authorization": basicProxyAuth(personalID, personalTok),
@@ -277,30 +311,28 @@ func dialCompanyThroughRelay(t *testing.T, proxyAddr, proxyPin, companyAddr, com
 		_ = f.conn.Run(ctx)
 		close(f.gone)
 	}()
+	closeTunnel := sync.OnceFunc(func() {
+		_ = f.conn.Close("bye")
+		cancel()
+		<-f.gone
+		inner.Close()
+	})
+	t.Cleanup(closeTunnel)
 	reply, err := f.call(t, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
 		ProtocolVersion: protocol.Version,
 		AppVersion:      marker,
-		Platform:        "cli",
+		Platform:        "desktop",
 		DeviceId:        companyID,
+		Capabilities:    []string{protocol.CapDesktopNotify},
 	}}})
 	if err != nil {
-		cancel()
-		_ = f.conn.Close("err")
-		inner.Close()
 		t.Fatal(err)
 	}
 	w := reply.GetWelcome()
 	if w == nil {
-		cancel()
-		_ = f.conn.Close("err")
-		inner.Close()
 		t.Fatal("no Welcome")
 	}
-	_ = f.conn.Close("bye")
-	cancel()
-	<-f.gone
-	inner.Close()
-	return w
+	return f, w, closeTunnel
 }
 
 // innerCapture records decrypted HTTP headers the company hub sees, including

@@ -881,6 +881,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 | iOS | APNs，需要付费的 Apple 开发者账号。hub 用 `.p8` 密钥签 JWT，经 HTTP/2 推送（`internal/push/apns`）。通知由 App 的通知扩展改写、加按钮，按钮在后台临时连上 hub 回答，和 Android 一样（`protocol.md` 第 13.3 节）。hub 没配 APNs 密钥时，iOS 设备收不到 App 推送（M3 做了以后改发 Telegram，绑了的话） |
 | Telegram | 本身就是一个推送渠道（第 10 节，M3 还没做） |
 | App 在前台时 | 直接走 WSS，不另外推。App 进后台时告诉 hub（`protocol.md` 第 13.1 节） |
+| 桌面 | owner 可按空间打开「优先桌面通知」。对「要你回答」和「新进展」，hub 在偏好允许且有在线、解锁、就绪的后台桌面时，只向其中一台送事件。未选中桌面时照旧推手机。见 `protocol.md` 第 13.6 节 |
 
 - 一个人有好几个渠道时，按设备偏好决定。默认：有能用的 App 推送就不再发 Telegram；没有就发 Telegram（M3 做了以后）。
 - 一个会话在手机上只留最新的一条：「需要你」来了，App 撤掉同一个会话还挂着的「做完了」（`ui-research.md` R5）。

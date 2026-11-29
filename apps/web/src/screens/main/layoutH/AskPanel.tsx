@@ -8,6 +8,7 @@ import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
+import { focusQuietly } from "@/ui/Tooltip";
 
 import { AnsweredLine } from "../../cards/AnsweredLine";
 import { FilesRow } from "../../cards/FilesRow";
@@ -122,7 +123,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
               onReplied={(text) => {
                 announce(`已回答：${text}`);
                 // The line is gone: the focus stays in the panel, on its close button.
-                panel.current?.querySelector<HTMLElement>("[data-close]")?.focus();
+                focusQuietly(panel.current?.querySelector<HTMLElement>("[data-close]"));
               }}
               onLetGo={ask.letGo}
             />

@@ -6,6 +6,21 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
   return <Base.Provider delay={500}>{children}</Base.Provider>;
 }
 
+// Elements the page focused itself (focusQuietly): no label pops up for a focus the user did not move.
+const quiet = new WeakSet<EventTarget>();
+
+/**
+ * Moves the focus to `el` for the user (after the thing they were on went
+ * away) without its tooltip showing: the label is for focus the user moved.
+ * Their next focus there shows it as usual.
+ */
+export function focusQuietly(el: HTMLElement | null | undefined): void {
+  if (!el) return;
+  quiet.add(el);
+  el.addEventListener("blur", () => quiet.delete(el), { once: true });
+  el.focus();
+}
+
 /**
  * A short label on hover and keyboard focus, never on touch: anything a
  * touch user needs is visible or in the screen reader name. Replaces the
@@ -13,7 +28,11 @@ export function TooltipProvider({ children }: { children: ReactNode }) {
  */
 export function Tooltip({ label, children }: { label: string; children: ReactElement }) {
   return (
-    <Base.Root>
+    <Base.Root
+      onOpenChange={(open, details) => {
+        if (open && details.reason === "trigger-focus" && details.event.target && quiet.has(details.event.target)) details.cancel();
+      }}
+    >
       <Base.Trigger render={children} />
       <Base.Portal>
         <Base.Positioner sideOffset={6} className="z-50">

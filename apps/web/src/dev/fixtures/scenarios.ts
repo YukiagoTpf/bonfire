@@ -1,5 +1,5 @@
 import type { ModelOption } from "@/model/transport";
-import type { AgentKind, HubSnapshot, SessionView } from "@/model/types";
+import type { AgentKind, HubSnapshot, SessionView, TurnView } from "@/model/types";
 
 import { NOW, baseSnapshot, minutesAgo, todoList } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
@@ -14,8 +14,12 @@ export interface Scenario {
     failActions?: boolean;
     /** listModels fails, to see the model menu's retryable error (ui-guidelines 5.4). */
     failModels?: boolean;
+    /** loadEarlier fails, to see the earlier-turns error and retry. */
+    failEarlier?: boolean;
     /** Per-session ModelOption list returned by FakeTransport.listModels. */
     models?: Record<string, ModelOption[]>;
+    /** Per-session older turn pages returned one by one from FakeTransport.loadEarlier. */
+    earlier?: Record<string, TurnView[][]>;
     /** Keep streaming into this session's running turn after it opens. */
     streamInto?: string;
     /** And this one, a while later, with these words (the Fire Keeper's reply in a chat). */
@@ -288,6 +292,73 @@ function noFireKeeper(): HubSnapshot {
   return snap;
 }
 
+/** A session with older turns on the hub: 「加载更早的对话」 pages them in while holding scroll position. */
+function withEarlierTurns(): HubSnapshot {
+  const snap = baseSnapshot();
+  const detail = snap.details["claude:l-login"];
+  if (detail) {
+    // Keep the newer turns starting from a user turn; the spawn turn moves to the oldest earlier page.
+    detail.turns = detail.turns.slice(1);
+    detail.hasEarlier = true;
+  }
+  return snap;
+}
+
+const EARLIER_PAGES: TurnView[][] = [
+  [
+    {
+      id: "turn-earlier-2",
+      cause: "you",
+      prompt: "先看一下最近一周登录接口的慢查询日志。",
+      digest: "查慢查询日志 → 找到 sessions.find 偶发超过 5 秒",
+      startedAt: minutesAgo(160),
+      endedAt: minutesAgo(156),
+      state: "done",
+      blocks: [
+        {
+          kind: "text",
+          id: "t-earlier-2",
+          text: "看完了最近 7 天的慢查询日志：`sessions.find` 在高峰期有 14 次超过 5 秒，和数据库连接池耗尽重合。",
+        },
+      ],
+    },
+    {
+      id: "turn-earlier-3",
+      cause: "you",
+      prompt: "把复现脚本先写出来。",
+      digest: "写复现脚本 → 本地能稳定复现超时",
+      startedAt: minutesAgo(150),
+      endedAt: minutesAgo(144),
+      state: "done",
+      blocks: [
+        {
+          kind: "text",
+          id: "t-earlier-3",
+          text: "加了 `bench/login.js`，模拟 200 并发请求，稳定复现 5 秒卡住。",
+        },
+      ],
+    },
+  ],
+  [
+    {
+      id: "turn-earlier-1",
+      cause: "team",
+      prompt: "Smith 派的任务：排查登录接口超时并给出修复方案。",
+      digest: "排查登录超时 → 从入口日志开始排查",
+      startedAt: minutesAgo(180),
+      endedAt: minutesAgo(176),
+      state: "done",
+      blocks: [
+        {
+          kind: "text",
+          id: "t-earlier-1",
+          text: "我先从入口网关日志和数据库慢查询开始看，定位超时落在哪一段。",
+        },
+      ],
+    },
+  ],
+];
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
   streaming: {
@@ -305,6 +376,11 @@ export const SCENARIOS = {
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
   "no-fire-keeper": { title: "还没有 Fire Keeper（真的 Firelink 上总是这样）", snapshot: noFireKeeper },
+  earlier: {
+    title: "有更早的对话（按需翻页，不跳滚动条）",
+    snapshot: withEarlierTurns,
+    fake: { earlier: { "claude:l-login": EARLIER_PAGES } },
+  },
   arrives: {
     title: "过 4 秒来一件要你回答的（读屏念一次；按着、滚着时先不进来）",
     snapshot: baseSnapshot,

@@ -1,10 +1,10 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 
-import { LiveTailSchema, SessionItemsSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
+import { LiveTailSchema, SessionItemsSchema, SessionSnapshotSchema, TurnsPageSchema } from "@/protocol/bonfire/v1/client_pb";
 import { ItemSchema, TurnSchema } from "@/protocol/bonfire/v1/types_pb";
 
-import { addItems, applyItems, applyLive, applySnapshot, applyTurns, EMPTY_SESSION, missingItems, resumePoint } from "./sessionData";
+import { addItems, applyItems, applyLive, applySnapshot, applyTurns, applyTurnsPage, EMPTY_SESSION, missingItems, resumePoint } from "./sessionData";
 
 const turn = (id: string, from: number, to: number) => create(TurnSchema, { turnId: id, seqFrom: BigInt(from), seqTo: BigInt(to) });
 const items = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => create(ItemSchema, { seq: BigInt(from + i) }));
@@ -53,5 +53,26 @@ describe("session data", () => {
     expect(d.live?.text).toBe("half");
     d = applyLive(d, create(LiveTailSchema, {}));
     expect(d.live).toBeUndefined();
+  });
+
+  it("tracks hasEarlier from snapshot and merges earlier TurnsPage pages", () => {
+    const short = applySnapshot(EMPTY_SESSION, snapshot([turn("a", 1, 5)]));
+    expect(short.hasEarlier).toBe(false);
+
+    let d = applySnapshot(EMPTY_SESSION, snapshot([turn("c", 21, 25), turn("d", 26, 30)]));
+    expect(d.hasEarlier).toBe(true);
+
+    d = applyTurnsPage(d, create(TurnsPageSchema, { history: "h1", turns: [turn("b", 11, 20)], hasMore: true }));
+    expect(d.turns.map((t) => t.turnId)).toEqual(["b", "c", "d"]);
+    expect(d.hasEarlier).toBe(true);
+
+    // Mismatched history is ignored.
+    const same = applyTurnsPage(d, create(TurnsPageSchema, { history: "other", turns: [turn("x", 1, 2)], hasMore: false }));
+    expect(same.turns.map((t) => t.turnId)).toEqual(["b", "c", "d"]);
+    expect(same.hasEarlier).toBe(true);
+
+    d = applyTurnsPage(d, create(TurnsPageSchema, { history: "h1", turns: [turn("a", 1, 10)], hasMore: false }));
+    expect(d.turns.map((t) => t.turnId)).toEqual(["a", "b", "c", "d"]);
+    expect(d.hasEarlier).toBe(false);
   });
 });

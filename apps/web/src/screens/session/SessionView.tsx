@@ -34,6 +34,7 @@ import { Tabs } from "@/ui/Tabs";
 import { usePaneVisible } from "@/ui/ShellPager";
 
 import { composerIsCompact } from "./compactControls";
+import { EarlierTurns, useSessionScroll } from "./EarlierTurns";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
@@ -101,8 +102,7 @@ export function SessionView({
   const detail = hub.details[sessionId];
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [view, setView] = useState<"talk" | "team">("talk");
-  const scroller = useRef<HTMLDivElement>(null);
-  const nearBottom = useRef(true);
+  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(sessionId);
   const page = useRef<HTMLDivElement>(null);
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
@@ -116,12 +116,6 @@ export function SessionView({
 
   // A card waiting on the user that is out of view, with the brief's 「要你定」 line out of view too (11.3, ui-guidelines 0.4).
   const pendingOut = usePendingOutOfView(scroller, pendingCard(detail));
-
-  // Follow the end while the user is there; leave them alone after they scroll up.
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && nearBottom.current) element.scrollTop = element.scrollHeight;
-  });
 
   if (!session || !detail) {
     return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
@@ -138,15 +132,7 @@ export function SessionView({
           <Notice tone="warning">连不上 Firelink，正在重连</Notice>
         </div>
       ) : null}
-      <div
-        ref={scroller}
-        data-session-scroller=""
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
+      <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div className={chat ? "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4" : "mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4"}>
           {intro}
           {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
@@ -166,6 +152,7 @@ export function SessionView({
             <TeamList workers={workers} onOpenSession={onOpenSession} />
           ) : (
             <>
+              <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
               {chat ? (
                 <ChatTimeline
                   turns={detail.turns}

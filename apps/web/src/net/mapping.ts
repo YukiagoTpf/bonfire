@@ -57,7 +57,7 @@ import type {
 } from "@/model/types";
 
 import { sessionKey, type Fleet } from "./fleet";
-import type { SessionData } from "./sessionData";
+import { EMPTY_SESSION, type SessionData } from "./sessionData";
 
 const ms = (v: bigint | number | undefined): number => Number(v ?? 0);
 
@@ -813,10 +813,12 @@ function isUnchangedTurn(t: Turn): boolean {
 export function sessionDetail(s: SessionSummary, data: SessionData | undefined, fleet: Fleet, placed: Map<string, string>, open: boolean): SessionDetail {
   const key = sessionKey(s.ref);
   const seenAt = ms(s.seenAtMs);
-  const turns = (data?.turns ?? []).filter((t) => !t.abandoned && !isUnchangedTurn(t)).map((t) => turnView(t, data ?? { loaded: false, history: "", turns: [], items: new Map(), itemsTo: 0 }, seenAt));
+  const turns = (data?.turns ?? []).filter((t) => !t.abandoned && !isUnchangedTurn(t)).map((t) => turnView(t, data ?? EMPTY_SESSION, seenAt));
   const suggestion = data?.live?.suggestion?.trim();
+  const hasEarlier = Boolean(data && (data.hasEarlier || data.itemsCapped));
   return {
     turns: placeCards(key, turns, fleet, placed, open),
+    ...(hasEarlier ? { hasEarlier: true } : {}),
     ...(suggestion ? { suggestions: [suggestion] } : {}),
     queued: s.queued.map((text, i) => ({ id: queuedId(i, text), text })),
     background: s.background.map((b) => ({

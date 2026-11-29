@@ -27,12 +27,16 @@ export class FakeTransport implements Transport {
   private readonly listeners = new Set<() => void>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly options: NonNullable<Scenario["fake"]>;
+  private readonly earlierPages = new Map<string, TurnView[][]>();
 
   private started = false;
 
   constructor(scenario: Scenario) {
     this.state = scenario.snapshot();
     this.options = scenario.fake ?? {};
+    for (const [id, pages] of Object.entries(this.options.earlier ?? {})) {
+      this.earlierPages.set(id, structuredClone(pages));
+    }
   }
 
   getSnapshot = (): HubSnapshot => this.state;
@@ -62,6 +66,17 @@ export class FakeTransport implements Transport {
   /** Every session's turns are in the fixtures already. */
   watch(_sessionId: string): () => void {
     return () => undefined;
+  }
+
+  async loadEarlier(sessionId: string): Promise<void> {
+    await this.pause(200);
+    if (this.options.failEarlier || this.options.failActions) throw new Error("连不上 Firelink，再点一次");
+    const pages = this.earlierPages.get(sessionId);
+    const page = pages?.shift();
+    this.update(sessionId, (_s, d) => {
+      if (page?.length) d.turns = [...page, ...d.turns];
+      d.hasEarlier = (pages?.length ?? 0) > 0;
+    });
   }
 
   /** Always connected, or never: the scenario says. */

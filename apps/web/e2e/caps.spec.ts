@@ -56,3 +56,32 @@ test("model menu loads models on demand and shows retryable error on failure", a
   await expect(page.getByRole("alert")).toContainText("没读到模型列表");
   await expect(page.getByRole("button", { name: "重试读模型列表" })).toBeVisible();
 });
+
+test("loading earlier turns prepends older turns and keeps scroll position", async ({ page }) => {
+  await page.goto("/dev/frame/session/earlier?theme=light");
+  const scroller = page.locator("[data-session-scroller]").filter({ hasText: "修登录超时" });
+  const btn = scroller.getByRole("button", { name: "加载更早的对话" });
+  // Scroll to top where 「加载更早的对话」 sits.
+  await scroller.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(btn).toBeVisible();
+  const firstTurnBefore = scroller.locator("ol > li").first();
+  const textBefore = await firstTurnBefore.innerText();
+  const topBefore = await firstTurnBefore.evaluate((el) => el.getBoundingClientRect().top);
+
+  await btn.click();
+  await expect(scroller.getByText("查慢查询日志")).toBeVisible();
+  // The original first turn stays in the same place on screen (scrollTop shifted by prepended height).
+  const sameTurn = scroller.locator("ol > li", { hasText: textBefore.split("\n")[0] ?? "" }).first();
+  const topAfter = await sameTurn.evaluate((el) => el.getBoundingClientRect().top);
+  expect(Math.abs(topAfter - topBefore)).toBeLessThan(8);
+
+  // Second page finishes history and hides the button.
+  await scroller.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await btn.click();
+  await expect(scroller.getByText("从入口日志开始排查")).toBeVisible();
+  await expect(btn).toHaveCount(0);
+});

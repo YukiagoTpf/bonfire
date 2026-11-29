@@ -43,6 +43,8 @@ export interface Transport {
    * watches have their summary and cards, but no turns.
    */
   watch(sessionId: string): () => void;
+  /** Pages older turns and their items on demand (protocol §6.3). */
+  loadEarlier(sessionId: string): Promise<void>;
   /** 「重新连接 Firelink」: dial now rather than wait out the backoff. */
   reconnect(): void;
   /**

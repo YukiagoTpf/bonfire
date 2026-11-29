@@ -308,6 +308,8 @@ export interface BackgroundTaskView {
 
 export interface SessionDetail {
   turns: TurnView[];
+  /** Older turns or turn items can be paged on demand via Transport.loadEarlier (protocol §6.3). */
+  hasEarlier?: boolean;
   /** While it waits: what it suggests saying next (LiveTail.suggestion); two at most are shown. */
   suggestions?: string[];
   queued: QueuedMessage[];

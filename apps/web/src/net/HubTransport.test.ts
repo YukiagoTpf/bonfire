@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DeletedSchema, FleetUpdateSchema, ModelListSchema, ModelOptionSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
+import { DeletedSchema, FleetUpdateSchema, ItemsPageSchema, ModelListSchema, ModelOptionSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema, TurnsPageSchema } from "@/protocol/bonfire/v1/client_pb";
 import { Delivery, ItemSchema, Refusal, SendRefusalSchema, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema, TurnState } from "@/protocol/bonfire/v1/types_pb";
 
 import { MaybeDoneError } from "@/model/transport";
@@ -306,5 +306,79 @@ describe("HubTransport", () => {
     });
     last().okAll("startSession");
     await expect(switched).resolves.toBeUndefined();
+  });
+
+  it("pages earlier turns and their items on demand via loadEarlier", async () => {
+    const { t, last } = setup();
+    await online(last());
+    t.watch(KEY);
+    await flush();
+    last().okAll("subscribe");
+    const t2 = create(TurnSchema, { turnId: "t20", seqFrom: 20n, seqTo: 22n, prompt: "second" });
+    last().push({ case: "sessionSnapshot", value: create(SessionSnapshotSchema, { session: ref("claude:a"), history: "h1", turns: [t2], toSeq: 22n }) });
+    last().push({ case: "sessionItems", value: create(SessionItemsSchema, { session: ref("claude:a"), fromSeq: 20n, toSeq: 22n, backlog: true, items: [20n, 21n, 22n].map((seq) => create(ItemSchema, { seq })) }) });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBe(true);
+
+    // Concurrent calls deduplicate to one TurnsPageRequest.
+    const p1 = t.loadEarlier(KEY);
+    const p2 = t.loadEarlier(KEY);
+    await flush();
+    expect(last().requests("turnsPageRequest")).toHaveLength(1);
+    const pageReq = last().requests("turnsPageRequest")[0]!;
+    expect(pageReq.body.value).toMatchObject({ session: ref("claude:a"), beforeTurnId: "t20", limit: 20 });
+    const t1 = create(TurnSchema, { turnId: "t1", seqFrom: 1n, seqTo: 3n, prompt: "first" });
+    last().reply(pageReq.id, { case: "turnsPage", value: create(TurnsPageSchema, { history: "h1", turns: [t1], hasMore: false }) });
+    await flush();
+
+    // Items for the older turn are fetched on demand too.
+    const itemReq = last().requests("itemsRequest").at(-1)!;
+    expect(itemReq.body.value).toMatchObject({ seqFrom: 1n, seqTo: 3n });
+    last().reply(itemReq.id, { case: "itemsPage", value: create(ItemsPageSchema, { history: "h1", items: [1n, 2n, 3n].map((seq) => create(ItemSchema, { seq })), toSeq: 3n, moreAfter: false }) });
+    await Promise.all([p1, p2]);
+    await flush();
+    expect(t.getSnapshot().details[KEY]!.turns.map((x) => x.id)).toEqual(["t1", "t20"]);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBeFalsy();
+  });
+
+  it("pages remaining items beyond the eager 6 pages via loadEarlier", async () => {
+    const { t, last } = setup();
+    await online(last());
+    t.watch(KEY);
+    await flush();
+    last().okAll("subscribe");
+    // 8 turns, each missing items: initial eager fetch stops after 6 pages.
+    const turns = Array.from({ length: 8 }, (_, i) => create(TurnSchema, { turnId: `t${i + 1}`, seqFrom: BigInt(i * 2 + 1), seqTo: BigInt(i * 2 + 2), prompt: `p${i + 1}` }));
+    last().push({ case: "sessionSnapshot", value: create(SessionSnapshotSchema, { session: ref("claude:a"), history: "h1", turns, toSeq: 16n }) });
+    await vi.advanceTimersByTimeAsync(200);
+    // Answer the 6 eager item requests one by one.
+    for (let k = 0; k < 6; k++) {
+      await flush();
+      const req = last().requests("itemsRequest")[k]!;
+      const { seqFrom, seqTo } = req.body.value as { seqFrom: bigint; seqTo: bigint };
+      last().reply(req.id, {
+        case: "itemsPage",
+        value: create(ItemsPageSchema, { history: "h1", items: [create(ItemSchema, { seq: seqFrom }), create(ItemSchema, { seq: seqTo })], toSeq: seqTo, moreAfter: false }),
+      });
+    }
+    await flush();
+    expect(last().requests("itemsRequest")).toHaveLength(6);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBe(true);
+
+    // Calling loadEarlier fetches the remaining 2 turns' items.
+    const done = t.loadEarlier(KEY);
+    for (let k = 6; k < 8; k++) {
+      await flush();
+      const req = last().requests("itemsRequest")[k]!;
+      const { seqFrom, seqTo } = req.body.value as { seqFrom: bigint; seqTo: bigint };
+      last().reply(req.id, {
+        case: "itemsPage",
+        value: create(ItemsPageSchema, { history: "h1", items: [create(ItemSchema, { seq: seqFrom }), create(ItemSchema, { seq: seqTo })], toSeq: seqTo, moreAfter: false }),
+      });
+    }
+    await done;
+    await flush();
+    expect(last().requests("itemsRequest")).toHaveLength(8);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBeFalsy();
   });
 });

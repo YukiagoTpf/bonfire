@@ -3,8 +3,11 @@
 // Pure functions over plain data, as iOS's SessionModel.handle; tests in
 // sessionData.test.ts.
 
-import type { LiveTail, SessionItems, SessionSnapshot } from "@/protocol/bonfire/v1/client_pb";
+import type { LiveTail, SessionItems, SessionSnapshot, TurnsPage } from "@/protocol/bonfire/v1/client_pb";
 import type { Item, Turn } from "@/protocol/bonfire/v1/types_pb";
+
+/** How many latest turns the hub puts in a fresh SessionSnapshot (internal/hub/daemons.go). */
+const SNAPSHOT_TURNS = 20;
 
 export interface SessionData {
   /** A snapshot came. */
@@ -13,6 +16,10 @@ export interface SessionData {
   history: string;
   /** Oldest first. */
   turns: Turn[];
+  /** Older turns may still exist on the hub before turns[0] (§6.3). */
+  hasEarlier: boolean;
+  /** Eager item fetching hit its page cap and older loaded turns still miss items. */
+  itemsCapped: boolean;
   /** By seq. */
   items: ReadonlyMap<number, Item>;
   /** The last seq the items are known up to without a hole, from where they began here; 0: none yet. */
@@ -23,7 +30,7 @@ export interface SessionData {
   stale?: boolean;
 }
 
-export const EMPTY_SESSION: SessionData = { loaded: false, history: "", turns: [], items: new Map(), itemsTo: 0 };
+export const EMPTY_SESSION: SessionData = { loaded: false, history: "", turns: [], hasEarlier: false, itemsCapped: false, items: new Map(), itemsTo: 0 };
 
 /** Upserts turns by id and keeps them in order. */
 export function mergeTurns(old: readonly Turn[], fresh: readonly Turn[]): Turn[] {
@@ -37,16 +44,35 @@ export function mergeTurns(old: readonly Turn[], fresh: readonly Turn[]): Turn[]
 /** The snapshot after a subscription: a rewritten transcript starts over (§6.2). */
 export function applySnapshot(data: SessionData, snap: SessionSnapshot): SessionData {
   const fresh = snap.rewritten || !data.loaded;
+  const turns = mergeTurns(fresh ? [] : data.turns, snap.turns);
+  const oldest = turns[0];
+  const hasEarlier = fresh ? turns.length >= SNAPSHOT_TURNS || (oldest !== undefined && oldest.seqFrom > 1n) : data.hasEarlier;
   return {
     loaded: true,
     history: snap.history,
-    turns: mergeTurns(fresh ? [] : data.turns, snap.turns),
+    turns,
+    hasEarlier,
+    itemsCapped: snap.rewritten ? false : data.itemsCapped,
     items: snap.rewritten ? new Map() : data.items,
     itemsTo: snap.rewritten ? 0 : data.itemsTo,
     // What is being written comes after the snapshot.
     live: undefined,
     stale: false,
   };
+}
+
+/** An older page of turns from TurnsPageRequest (§6.3); ignores a page from another history. */
+export function applyTurnsPage(data: SessionData, page: TurnsPage): SessionData {
+  if (page.history && data.history && page.history !== data.history) return data;
+  return {
+    ...data,
+    turns: mergeTurns(data.turns, page.turns),
+    hasEarlier: page.hasMore,
+  };
+}
+
+export function setItemsCapped(data: SessionData, itemsCapped: boolean): SessionData {
+  return data.itemsCapped === itemsCapped ? data : { ...data, itemsCapped };
 }
 
 export function applyTurns(data: SessionData, turns: readonly Turn[]): SessionData {

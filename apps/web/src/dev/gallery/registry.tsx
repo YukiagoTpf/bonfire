@@ -108,6 +108,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "superagent-streaming": sessionState("Fire Keeper 正在回答（先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
       "leader-asks": sessionState("Leader：Worker 的请求经它转上来", "default", "claude:l-index"),
       streaming: sessionState("正在流式输出", "streaming", "claude:l-login"),
+      earlier: sessionState("更早的对话：顶部按钮按需翻页，保持滚动位置", "earlier", "claude:l-login"),
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { modelName } from "@/model/format";
@@ -18,6 +18,7 @@ import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 
 import { CardTimeText } from "../../cards/StateText";
+import { EarlierTurns, useSessionScroll } from "../../session/EarlierTurns";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
@@ -40,21 +41,6 @@ function useMarkSeen(session: Session | undefined) {
   useEffect(() => {
     if (session?.attention === "new") transport.markSeen(session.id);
   }, [session?.attention, session?.id, transport]);
-}
-
-/** A scroller that follows the end while the user is there and leaves them alone after they scroll up. */
-function useFollow() {
-  const scroller = useRef<HTMLDivElement>(null);
-  const near = useRef(true);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element && near.current) element.scrollTop = element.scrollHeight;
-  });
-  const onScroll = (e: UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    near.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  };
-  return { scroller, onScroll };
 }
 
 /** One part of a pane's header line: 「· 」 and its words, which shorten with an ellipsis; the dot never stays alone. */
@@ -121,7 +107,7 @@ export function SessionPane({
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const box = useRef<SendBoxHandle>(null);
-  const { scroller, onScroll } = useFollow();
+  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(session.id);
   useMarkSeen(session);
   useWatch(session.id);
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
@@ -198,6 +184,7 @@ export function SessionPane({
         <div ref={scroller} onScroll={onScroll} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-180 flex-col gap-3 px-4 py-4">
             <BriefHead session={session} />
+            <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
             <Timeline
               turns={withoutPending(detail.turns)}
               role={session.role}
@@ -349,7 +336,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   const detail = hub.details[worker.id];
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { scroller, onScroll } = useFollow();
+  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(worker.id);
   useMarkSeen(worker);
   useWatch(worker.id);
   const working = worker.attention === "working";
@@ -395,7 +382,10 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
       <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3 px-3 py-3">
           {detail ? (
-            <Timeline turns={detail.turns} role={worker.role} live={working} now={hub.now} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
+            <>
+              <EarlierTurns key={worker.id} sessionId={worker.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
+              <Timeline turns={detail.turns} role={worker.role} live={working} now={hub.now} onRespond={(id, r) => transport.respond(worker.id, id, r)} />
+            </>
           ) : (
             <EmptyState title="Worker 不在了" detail="它可能已经结束。" />
           )}

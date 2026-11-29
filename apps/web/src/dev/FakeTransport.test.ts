@@ -35,4 +35,27 @@ describe("FakeTransport", () => {
       failing.dispose();
     }
   });
+
+  it("pages earlier turns in FakeTransport and clears hasEarlier at the end", async () => {
+    const snapshot = baseSnapshot();
+    const id = "claude:l-login";
+    snapshot.details[id]!.hasEarlier = true;
+    const t = new FakeTransport({
+      title: "earlier",
+      snapshot: () => snapshot,
+      fake: {
+        earlier: {
+          [id]: [[{ id: "old-1", cause: "you", prompt: "earlier turn", startedAt: 1000, endedAt: 2000, state: "done", blocks: [{ kind: "text", id: "ot-1", text: "ok" }] }]],
+        },
+      },
+    });
+    try {
+      expect(t.getSnapshot().details[id]!.hasEarlier).toBe(true);
+      await t.loadEarlier(id);
+      expect(t.getSnapshot().details[id]!.turns[0]?.id).toBe("old-1");
+      expect(t.getSnapshot().details[id]!.hasEarlier).toBe(false);
+    } finally {
+      t.dispose();
+    }
+  });
 });

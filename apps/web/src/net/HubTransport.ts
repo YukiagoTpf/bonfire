@@ -24,6 +24,7 @@ import {
   StopBackgroundTaskSchema,
   StopTeamSchema,
   SubscribeSchema,
+  TurnsPageRequestSchema,
   UnsubscribeSchema,
 } from "@/protocol/bonfire/v1/client_pb";
 import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
@@ -33,7 +34,7 @@ import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fle
 import { HubError, HubLink, type LinkStatus, type SocketLike } from "./link";
 import { parseQueuedId, projectOf, toSnapshot } from "./mapping";
 import { resolutionOf } from "./resolution";
-import { addItems, applyItems, applyLive, applySnapshot, applyTurns, EMPTY_SESSION, missingItems, resumePoint, type SessionData } from "./sessionData";
+import { addItems, applyItems, applyLive, applySnapshot, applyTurns, applyTurnsPage, EMPTY_SESSION, missingItems, resumePoint, setItemsCapped, type SessionData } from "./sessionData";
 
 /** What the page reports itself as (docs/protocol.md §3.1). */
 export const PLATFORM = "web";
@@ -45,8 +46,10 @@ export const PLATFORM = "web";
  */
 export const CAPABILITIES = ["runtime"];
 
-/** Older turns' items fetched for show, at most this many pages of 500. */
+/** Older turns' items fetched per pass, at most this many pages of 500. */
 const ITEM_PAGES = 6;
+/** Older turns fetched per loadEarlier call (protocol §6.3, iOS SessionModel). */
+const TURNS_PAGE_LIMIT = 20;
 /** How long a subscription may go without its snapshot before it is made again (iOS SessionModel). */
 const SNAPSHOT_WAIT = 5_000;
 /** The hub may start a Keeper before it passes the words on: as long as iOS waits. */
@@ -151,6 +154,7 @@ export class HubTransport implements Transport {
   private fleet: Fleet = EMPTY_FLEET;
   private readonly data = new Map<string, SessionData>();
   private readonly follows = new Map<string, Follow>();
+  private readonly loadingEarlier = new Map<string, Promise<void>>();
   private readonly placed = new Map<string, string>();
   private hubName: string;
   private connected = true;
@@ -245,6 +249,44 @@ export class HubTransport implements Transport {
       this.link.notify({ case: "unsubscribe", value: create(UnsubscribeSchema, { topic: `session/${sessionId}` }) });
       this.changed();
     };
+  }
+
+  /**
+   * Pages older turns and/or remaining older turns' items on demand
+   * (protocol §6.3). Concurrent calls for the same session share one pass.
+   */
+  loadEarlier(sessionId: string): Promise<void> {
+    const running = this.loadingEarlier.get(sessionId);
+    if (running) return running;
+    const task = this.loadEarlierOnce(sessionId).finally(() => {
+      this.loadingEarlier.delete(sessionId);
+    });
+    this.loadingEarlier.set(sessionId, task);
+    return task;
+  }
+
+  private async loadEarlierOnce(sessionId: string): Promise<void> {
+    const data = this.data.get(sessionId);
+    if (!data?.loaded) return;
+    if (data.hasEarlier && data.turns.length > 0) {
+      const oldest = data.turns[0]!;
+      let reply: Envelope;
+      try {
+        reply = await this.link.call({
+          case: "turnsPageRequest",
+          value: create(TurnsPageRequestSchema, { session: refOf(sessionId), beforeTurnId: oldest.turnId, limit: TURNS_PAGE_LIMIT }),
+        });
+      } catch (e) {
+        if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
+        throw new Error(reasonOf(e), { cause: e });
+      }
+      if (!this.follows.has(sessionId)) return;
+      if (reply.body.case === "turnsPage") {
+        this.data.set(sessionId, applyTurnsPage(this.data.get(sessionId) ?? EMPTY_SESSION, reply.body.value));
+        this.changed();
+      }
+    }
+    await this.fetchItems(sessionId, ITEM_PAGES, true);
   }
 
   reconnect(): void {
@@ -508,13 +550,22 @@ export class HubTransport implements Transport {
 
   /**
    * The items of the turns shown, for their steps' details: the newest turns
-   * first (those are on screen), a few pages at most.
+   * first (those are on screen), up to `maxPages` pages per pass. When more
+   * ranges remain after the budget is spent, `itemsCapped` stays true so
+   * `loadEarlier` can page the rest on demand.
    */
-  private async fetchItems(key: string) {
-    let pages = ITEM_PAGES;
-    for (const range of missingItems(this.data.get(key) ?? EMPTY_SESSION)) {
+  private async fetchItems(key: string, maxPages = ITEM_PAGES, throwOnError = false) {
+    let pages = maxPages;
+    const ranges = missingItems(this.data.get(key) ?? EMPTY_SESSION);
+    let capped = false;
+    for (let i = 0; i < ranges.length; i++) {
+      const range = ranges[i]!;
       let from = range.from;
-      while (pages > 0 && from <= range.to) {
+      while (from <= range.to) {
+        if (pages <= 0) {
+          capped = true;
+          break;
+        }
         pages--;
         let reply: Envelope;
         try {
@@ -522,7 +573,16 @@ export class HubTransport implements Transport {
             case: "itemsRequest",
             value: create(ItemsRequestSchema, { session: refOf(key), seqFrom: BigInt(from), seqTo: BigInt(range.to), lazyImages: true }),
           });
-        } catch {
+        } catch (e) {
+          const cur = this.data.get(key);
+          if (cur && this.follows.has(key)) {
+            this.data.set(key, setItemsCapped(cur, true));
+            this.changed();
+          }
+          if (throwOnError) {
+            if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
+            throw new Error(reasonOf(e), { cause: e });
+          }
           return;
         }
         if (reply.body.case !== "itemsPage" || !this.follows.has(key)) return;
@@ -533,8 +593,24 @@ export class HubTransport implements Transport {
         this.changed();
         if (!reply.body.value.moreAfter) break;
         from = Number(last.seq) + 1;
+        if (pages <= 0 && from <= range.to) {
+          capped = true;
+          break;
+        }
       }
-      if (pages === 0) return;
+      if (capped) break;
+      if (pages <= 0 && i < ranges.length - 1) {
+        capped = true;
+        break;
+      }
+    }
+    const cur = this.data.get(key);
+    if (cur && this.follows.has(key)) {
+      const next = setItemsCapped(cur, capped);
+      if (next !== cur) {
+        this.data.set(key, next);
+        this.changed();
+      }
     }
   }
 

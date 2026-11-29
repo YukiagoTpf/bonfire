@@ -70,6 +70,10 @@ func (h *Hub) Handler() http.Handler {
 		mux.HandleFunc("GET /", s.webFile)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			s.relay(w, r)
+			return
+		}
 		r = extractAndScrubTicket(r)
 		s.hub.log.Debug("http request", "method", r.Method, "url", r.URL.RequestURI(), "ip", s.clientIP(r))
 		mux.ServeHTTP(w, r)
@@ -126,7 +130,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	dev, token, err := s.hub.store.RedeemPairCodeAs(strings.TrimSpace(req.Code), req.Platform, pairAllows(req.Platform))
 	if errors.Is(err, ErrWrongRole) {
 		s.fails.fail(ip)
-		jsonError(w, http.StatusForbidden, "this code is not for a browser; make a device code")
+		jsonError(w, http.StatusForbidden, "this code is not for a client; make a device code")
 		return
 	}
 	if errors.Is(err, ErrBadCode) {

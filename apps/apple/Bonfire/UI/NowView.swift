@@ -459,7 +459,8 @@ struct SoloView: View {
     @State private var ending: HubSession?
 
     var body: some View {
-        let solo = SoloSections(hubs.listed(hold.fleet))
+        let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
+        let solo = SoloSections(hubs.listed(hubId: scopeId, hold.fleet))
         List {
             section("工作中", solo.working)
             section("新进展", solo.fresh)

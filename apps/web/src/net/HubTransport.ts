@@ -185,6 +185,8 @@ export interface HubTransportOptions {
   baseUrl?: string;
   /** Cross-origin web device token (used with Authorization header for /v1/ws-ticket and media GETs; never placed in URLs). */
   authToken?: string;
+  platform?: string;
+  expectedHubId?: string;
   /** The hub turned this device away for good (docs/protocol.md §3.3). */
   onRejected?: (code: number) => void;
   /** Tests. */
@@ -193,6 +195,7 @@ export interface HubTransportOptions {
   random?: () => number;
   /** The page's visibility; document's by default. */
   visible?: () => boolean;
+  onVisibility?: (listener: () => void) => () => void;
 }
 
 interface Follow {
@@ -345,10 +348,11 @@ export class HubTransport implements Transport {
               }
             }
           : undefined,
+      expectedHubId: opts.expectedHubId,
       socket: opts.socket,
       random: opts.random,
       foreground: () => this.visible(),
-      hello: () => ({ appVersion: opts.appVersion, platform: PLATFORM, deviceId: opts.deviceId, capabilities: CAPABILITIES }),
+      hello: () => ({ appVersion: opts.appVersion, platform: opts.platform ?? PLATFORM, deviceId: opts.deviceId, capabilities: CAPABILITIES }),
     });
     this.snapshot = this.build();
     this.offs.push(
@@ -387,13 +391,15 @@ export class HubTransport implements Transport {
   start(): void {
     this.link.start();
     this.ticker = setInterval(() => this.changed(), TICK);
-    if (typeof document !== "undefined") {
-      const onVisibility = () => {
-        const visible = this.visible();
-        this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: visible }) });
-        // Back to the page: the connection may have died while it was away (docs/protocol.md §3.2).
-        if (visible) this.link.kick();
-      };
+    const onVisibility = () => {
+      const visible = this.visible();
+      this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: visible }) });
+      // Back to the page: the connection may have died while it was away (docs/protocol.md §3.2).
+      if (visible) this.link.kick();
+    };
+    if (this.opts.onVisibility) {
+      this.offs.push(this.opts.onVisibility(onVisibility));
+    } else if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibility);
       this.offs.push(() => document.removeEventListener("visibilitychange", onVisibility));
     }
@@ -930,7 +936,15 @@ export class HubTransport implements Transport {
     }));
   }
 
-  async startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
+  startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
+    return this.launchSession(input, SessionRole.FIRE_KEEPER);
+  }
+
+  startDesktopSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
+    return this.launchSession(input, SessionRole.UNSPECIFIED);
+  }
+
+  private async launchSession(input: { machineId: string; envId: string; launcher: string; cwd?: string }, role: SessionRole): Promise<SessionView> {
     let reply: Envelope;
     try {
       reply = await this.link.call(
@@ -941,13 +955,13 @@ export class HubTransport implements Transport {
             envId: input.envId,
             launcher: input.launcher,
             cwd: input.cwd ?? "",
-            role: SessionRole.FIRE_KEEPER,
+            role,
           }),
         },
         KEEPER_TIMEOUT,
       );
     } catch (e) {
-      if (e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });
+      if (role === SessionRole.FIRE_KEEPER && e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });
       if (e instanceof HubError && e.inFlight) throw new MaybeDoneError("可能已经在开启了，稍等看看对话", { cause: e });
       throw new Error(reasonOf(e), { cause: e });
     }

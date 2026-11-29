@@ -44,13 +44,18 @@ final class Personas {
     }
 
     /// Selects the hub and persona entry for `fire_keeper`, preferring `preferredHubId`.
+    /// When `strict` is true (Layout H multi-space isolation), only `preferredHubId` is inspected.
     nonisolated static func selectFireKeeperPersona(
         from entries: [(hubId: String, personas: [String: Persona])],
-        preferredHubId: String? = nil
+        preferredHubId: String? = nil,
+        strict: Bool = false
     ) -> (hubId: String, persona: Persona)? {
         let key = PersonaFamilies.fireKeeper
-        if let preferredHubId, let match = entries.first(where: { $0.hubId == preferredHubId }), let p = match.personas[key] {
-            return (match.hubId, p)
+        if let preferredHubId {
+            if let match = entries.first(where: { $0.hubId == preferredHubId }), let p = match.personas[key] {
+                return (match.hubId, p)
+            }
+            if strict { return nil }
         }
         for entry in entries {
             if let p = entry.personas[key] { return (entry.hubId, p) }
@@ -59,9 +64,9 @@ final class Personas {
     }
 
     /// The synced custom image for the Fire Keeper, if any; fetched on demand.
-    func fireKeeperImage(hubId: String? = nil) -> UIImage? {
+    func fireKeeperImage(hubId: String? = nil, strict: Bool = false) -> UIImage? {
         let entries = hubs.hubs.map { ($0.id, $0.personas) }
-        guard let picked = Self.selectFireKeeperPersona(from: entries, preferredHubId: hubId),
+        guard let picked = Self.selectFireKeeperPersona(from: entries, preferredHubId: hubId, strict: strict),
               let hub = hubs.hub(picked.hubId) else { return nil }
         return image(picked.persona, of: hub)
     }

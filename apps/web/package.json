@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:desktop": "vite build --mode desktop",
     "build:preview": "vite build --mode preview",
     "preview": "vite preview --mode preview --outDir dist-preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -26,6 +27,7 @@
     "@xterm/xterm": "6.0.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "jsqr": "1.4.0",
     "lucide-react": "1.79.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

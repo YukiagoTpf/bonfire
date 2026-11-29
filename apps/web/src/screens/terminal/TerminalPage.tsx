@@ -1,7 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
 import { useNames } from "@/model/names";
@@ -12,6 +12,7 @@ import { Button } from "@/ui/Button";
 import { BackIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
+import { WorkspaceVisible } from "@/ui/paneVisible";
 
 import "./terminal.css";
 
@@ -85,6 +86,7 @@ export default function TerminalPage({ session, docked, onBack }: { session: Ses
   const xterm = useRef<Terminal | null>(null);
   const connection = useRef<TerminalConnection | null>(null);
   const fit = useRef<FitAddon | null>(null);
+  const workspaceVisible = use(WorkspaceVisible);
   const [status, setStatus] = useState<TerminalStatus>({ mode: "connecting" });
   const [taking, setTaking] = useState(false);
   const [error, setError] = useState<string>();
@@ -183,9 +185,6 @@ export default function TerminalPage({ session, docked, onBack }: { session: Ses
       if (size) connection.current?.resize(size);
     });
     resize.observe(area);
-    const onVisibility = () => connection.current?.visibility(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", onVisibility);
-    onVisibility();
     const onWheel = (event: WheelEvent) => {
       if (terminal.options.disableStdin || event.shiftKey || !event.deltaY) return;
       event.preventDefault();
@@ -194,7 +193,6 @@ export default function TerminalPage({ session, docked, onBack }: { session: Ses
     area.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       closed = true;
-      document.removeEventListener("visibilitychange", onVisibility);
       area.removeEventListener("wheel", onWheel);
       resize.disconnect();
       input.dispose();
@@ -205,6 +203,13 @@ export default function TerminalPage({ session, docked, onBack }: { session: Ses
       terminal.dispose();
     };
   }, [session.id, transport]);
+
+  useEffect(() => {
+    const onVisibility = () => connection.current?.visibility(workspaceVisible && document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVisibility);
+    onVisibility();
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [workspaceVisible, session.id, transport]);
 
   async function take(force = false) {
     const size = measure(fit.current);

@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import app.bonfire.data.Spaces
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LocalNetwork
 import app.bonfire.net.Pairing
@@ -31,6 +32,8 @@ class MainActivity : ComponentActivity() {
     /** A session to open ("hubId|machine/env/session"), from a notification. */
     private val warp = mutableStateOf<String?>(null)
     private val project = mutableStateOf<String?>(null)
+    /** A space to switch to (from a notification tap). */
+    private val space = mutableStateOf<String?>(null)
     /** The 现在 tab, from the widget or the tile. */
     private val home = mutableStateOf<HomeLink?>(null)
     private val posture = mutableStateOf(Posture())
@@ -79,6 +82,7 @@ class MainActivity : ComponentActivity() {
                     onKindleHandled = { kindle.value = null }, onWarpHandled = { warp.value = null },
                     home = home.value, onHomeHandled = { home.value = null },
                     project = project.value, onProjectHandled = { project.value = null },
+                    space = space.value, onSpaceHandled = { space.value = null },
                 )
             }
         }
@@ -98,22 +102,26 @@ class MainActivity : ComponentActivity() {
             app.bonfire.data.Demo.noComputer.value = intent.getBooleanExtra("demo_nocomputer", false)
             app.bonfire.data.Demo.joined.value = false
         }
-        val data = intent?.data ?: return
-        Pairing.parse(data.toString())?.let {
-            kindle.value = it
-            return
+        val data = intent?.data
+        if (data != null) {
+            Pairing.parse(data.toString())?.let {
+                kindle.value = it
+                return
+            }
         }
-        // bonfire://warp/<hub>/<machine>/<env>/<session>
-        val seg = data.pathSegments
-        if (data.scheme == "bonfire" && data.host == "warp" && seg.size == 4) {
-            warp.value = seg[0] + "|" + seg.drop(1).joinToString("/")
+        val extras = buildMap {
+            intent?.extras?.let { b ->
+                for (k in b.keySet()) {
+                    b.getString(k)?.let { put(k, it) }
+                }
+            }
         }
-        if (data.scheme == "bonfire" && data.host == "project" && seg.size == 1) {
-            project.value = seg[0]
-        }
-        // bonfire://home, bonfire://home/needs_you
-        if (data.scheme == "bonfire" && data.host == "home") {
-            home.value = if (seg.firstOrNull() == "needs_you") HomeLink.NEEDS_YOU else HomeLink.NOW
+        val route = Spaces.parseNotificationRoute(data?.toString(), extras) ?: return
+        route.hubId?.let { space.value = it }
+        when {
+            route.warp != null -> warp.value = route.warp
+            route.project != null -> project.value = route.project
+            route.homeTab -> home.value = if (route.homeNeedsYou) HomeLink.NEEDS_YOU else HomeLink.NOW
         }
     }
 }

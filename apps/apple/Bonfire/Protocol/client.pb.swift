@@ -463,6 +463,32 @@ public nonisolated struct Bonfire_V1_FleetUpdate: Sendable {
 
   public var tasks: [Bonfire_V1_Task] = []
 
+  /// Linked spaces this hub relays to (capability "spaces", docs/spaces.md).
+  /// A non-empty list replaces the client's copy; omitted on an incremental
+  /// update means no change. A full snapshot lists every relay space.
+  public var spaces: [Bonfire_V1_LinkedSpace] = []
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// A space this hub can relay to: no machines, sessions or items.
+public nonisolated struct Bonfire_V1_LinkedSpace: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var hubID: String = String()
+
+  public var name: String = String()
+
+  public var waiting: UInt32 = 0
+
+  public var reachable: Bool = false
+
+  public var relay: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2593,7 +2619,7 @@ nonisolated extension Bonfire_V1_Deleted: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".FleetUpdate"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0\u{1}personas\0\u{1}projects\0\u{1}tasks\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}rev\0\u{1}full\0\u{1}machines\0\u{1}envs\0\u{1}sessions\0\u{1}interactions\0\u{1}deleted\0\u{1}personas\0\u{1}projects\0\u{1}tasks\0\u{1}spaces\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2611,6 +2637,7 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
       case 8: try { try decoder.decodeRepeatedMessageField(value: &self.personas) }()
       case 9: try { try decoder.decodeRepeatedMessageField(value: &self.projects) }()
       case 10: try { try decoder.decodeRepeatedMessageField(value: &self.tasks) }()
+      case 11: try { try decoder.decodeRepeatedMessageField(value: &self.spaces) }()
       default: break
       }
     }
@@ -2647,6 +2674,9 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
     if !self.tasks.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.tasks, fieldNumber: 10)
     }
+    if !self.spaces.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.spaces, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2661,6 +2691,57 @@ nonisolated extension Bonfire_V1_FleetUpdate: SwiftProtobuf.Message, SwiftProtob
     if lhs.personas != rhs.personas {return false}
     if lhs.projects != rhs.projects {return false}
     if lhs.tasks != rhs.tasks {return false}
+    if lhs.spaces != rhs.spaces {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_LinkedSpace: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".LinkedSpace"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}hub_id\0\u{1}name\0\u{1}waiting\0\u{1}reachable\0\u{1}relay\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.hubID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.waiting) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.reachable) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.relay) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.hubID.isEmpty {
+      try visitor.visitSingularStringField(value: self.hubID, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.waiting != 0 {
+      try visitor.visitSingularUInt32Field(value: self.waiting, fieldNumber: 3)
+    }
+    if self.reachable != false {
+      try visitor.visitSingularBoolField(value: self.reachable, fieldNumber: 4)
+    }
+    if self.relay != false {
+      try visitor.visitSingularBoolField(value: self.relay, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_LinkedSpace, rhs: Bonfire_V1_LinkedSpace) -> Bool {
+    if lhs.hubID != rhs.hubID {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.waiting != rhs.waiting {return false}
+    if lhs.reachable != rhs.reachable {return false}
+    if lhs.relay != rhs.relay {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

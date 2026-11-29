@@ -95,6 +95,7 @@ export interface LinkOptions {
    * The returned URL is never logged.
    */
   resolveUrl?: () => Promise<string>;
+  expectedHubId?: string;
   /** ClientHello's fields; the link adds the version and the drops. */
   hello: () => { appVersion: string; platform: string; deviceId: string; capabilities: string[] };
   socket?: (url: string) => SocketLike;
@@ -358,6 +359,11 @@ export class HubLink {
       this.drop(c, "hello failed: no welcome", false);
       return;
     }
+    if (this.opts.expectedHubId && reply.body.value.hubId !== this.opts.expectedHubId) {
+      this.ended(c, 4401, "Firelink identity changed", false);
+      c.socket.close();
+      return;
+    }
     c.welcomed = true;
     c.welcomedAt = Date.now();
     this.drops = this.drops.slice(told.length);
@@ -392,6 +398,7 @@ export class HubLink {
       return;
     }
     if (env.id !== 0n) return; // the hub does not ask a client anything yet
+    if (this.opts.expectedHubId && !c.welcomed) return;
     for (const listener of this.events) listener(env);
   }
 

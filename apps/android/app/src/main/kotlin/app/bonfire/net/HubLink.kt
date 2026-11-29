@@ -134,6 +134,7 @@ class HubLink(
     /** One connection, from dial to close. Returns the close code (0 if none). */
     private suspend fun session(): Int {
         val closed = CompletableDeferred<Int>()
+        // TODO(spaces-relay): docs/spaces.md §2.3
         val req = Request.Builder().url(wsUrl()).header("Authorization", "Bonfire $token").build()
         val socket = client.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {

@@ -1,0 +1,397 @@
+package hub
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// CONNECT relay defaults (docs/spaces.md). Hub fields override when set.
+const (
+	defaultRelayMaxPerDevice = 4
+	defaultRelayMaxPerSpace  = 8
+	defaultRelayBytesPerSec  = 2 << 20
+	defaultRelayIdle         = 60 * time.Second
+)
+
+func (h *Hub) relaySettings() (perDev, perSpace, bps int, idle time.Duration) {
+	perDev, perSpace, bps, idle = defaultRelayMaxPerDevice, defaultRelayMaxPerSpace, defaultRelayBytesPerSec, defaultRelayIdle
+	if h.relayMaxPerDevice > 0 {
+		perDev = h.relayMaxPerDevice
+	}
+	if h.relayMaxPerSpace > 0 {
+		perSpace = h.relayMaxPerSpace
+	}
+	if h.relayBytesPerSec > 0 {
+		bps = h.relayBytesPerSec
+	}
+	if h.relayIdle > 0 {
+		idle = h.relayIdle
+	}
+	return
+}
+
+var (
+	errRelayForbidden = errors.New("space not configured")
+	errRelayDown      = errors.New("space unreachable")
+)
+
+const relayAuthenticate = `Basic realm="bonfire-relay"`
+const maxProxyAuth = 4096
+
+// relayGate counts concurrent CONNECT tunnels per device and per space.
+type relayGate struct {
+	mu     sync.Mutex
+	device map[string]int
+	space  map[string]int
+}
+
+func (g *relayGate) acquire(device, space string, maxDev, maxSpace int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.device == nil {
+		g.device, g.space = map[string]int{}, map[string]int{}
+	}
+	if g.device[device] >= maxDev || g.space[space] >= maxSpace {
+		return false
+	}
+	g.device[device]++
+	g.space[space]++
+	return true
+}
+
+func (g *relayGate) release(device, space string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.device[device] > 0 {
+		g.device[device]--
+		if g.device[device] == 0 {
+			delete(g.device, device)
+		}
+	}
+	if g.space[space] > 0 {
+		g.space[space]--
+		if g.space[space] == 0 {
+			delete(g.space, space)
+		}
+	}
+}
+
+func relayError(w http.ResponseWriter, status int, msg string) {
+	if status == http.StatusProxyAuthRequired {
+		w.Header().Set("Proxy-Authenticate", relayAuthenticate)
+	}
+	http.Error(w, msg, status)
+}
+
+// parseProxyAuth reads Proxy-Authorization: Basic base64("device_id:token")
+// or Bonfire <token>. ok is false when the header is missing or malformed.
+func parseProxyAuth(r *http.Request) (deviceID, token string, ok bool) {
+	h := r.Header.Get("Proxy-Authorization")
+	if h == "" || len(h) > maxProxyAuth {
+		return "", "", false
+	}
+	if t, cut := strings.CutPrefix(h, "Bonfire "); cut {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return "", "", false
+		}
+		return "", t, true
+	}
+	raw, cut := strings.CutPrefix(h, "Basic ")
+	if !cut {
+		return "", "", false
+	}
+	raw = strings.TrimSpace(raw)
+	b, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(b) == 0 || len(b) > 1024 {
+		return "", "", false
+	}
+	id, tok, found := strings.Cut(string(b), ":")
+	if !found || id == "" || tok == "" {
+		return "", "", false
+	}
+	return id, tok, true
+}
+
+func relayAuthority(r *http.Request) (host, port string, ok bool) {
+	host = r.URL.Host
+	if host == "" {
+		host = r.Host
+	}
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || len(host) > 253 {
+		return "", "", false
+	}
+	if h, p, err := net.SplitHostPort(host); err == nil {
+		host, port = strings.TrimSuffix(h, "."), p
+	} else {
+		port = "443"
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", "", false
+	}
+	return host, strconv.Itoa(n), true
+}
+
+// relayTCPAddr is host:port of a hub URL for a raw TCP dial (the inner TLS
+// is the client's).
+func relayTCPAddr(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", errRelayForbidden
+	}
+	host := u.Host
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		port := "443"
+		if u.Scheme == "http" || u.Scheme == "ws" {
+			port = "80"
+		}
+		host = net.JoinHostPort(u.Hostname(), port)
+	}
+	return host, nil
+}
+
+func relayTargetMatch(remoteID, rawURL, host, port string) bool {
+	if remoteID != "" && strings.EqualFold(host, remoteID) && port == "443" {
+		return true
+	}
+	if rawURL == "" {
+		return false
+	}
+	addr, err := relayTCPAddr(rawURL)
+	if err != nil {
+		return false
+	}
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSuffix(h, "."), host) && p == port
+}
+
+func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
+	type cand struct {
+		url, remoteID, relayAddr string
+		tailcat                  bool
+	}
+	h.mu.Lock()
+	var cs []cand
+	for _, u := range h.uplinks {
+		if !u.cfg.Relay {
+			continue
+		}
+		cs = append(cs, cand{u.cfg.URL, u.remoteID, u.relayAddr, u.cfg.Tailcat != nil})
+	}
+	h.mu.Unlock()
+	for _, c := range cs {
+		if !relayTargetMatch(c.remoteID, c.url, host, port) {
+			continue
+		}
+		dial := c.relayAddr
+		if dial == "" && !c.tailcat {
+			dial, _ = relayTCPAddr(c.url)
+		}
+		space := c.remoteID
+		if space == "" {
+			space = host
+		}
+		if dial == "" {
+			return "", space, errRelayDown
+		}
+		return dial, space, nil
+	}
+	return "", "", errRelayForbidden
+}
+
+func (h *Hub) dialRelay(ctx context.Context, addr string) (net.Conn, error) {
+	if h.relayDial != nil {
+		return h.relayDial(ctx, "tcp", addr)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", addr)
+}
+
+// relay is HTTP CONNECT on the hub's TLS listener: a standard HTTPS proxy
+// so URLSession / OkHttp / Electron can use this hub as a proxy.
+func (s *server) relay(w http.ResponseWriter, r *http.Request) {
+	h := s.hub
+	wantID, token, ok := parseProxyAuth(r)
+	if !ok {
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
+		return
+	}
+	dev, err := h.store.DeviceByToken(token)
+	switch {
+	case errors.Is(err, ErrRevoked):
+		relayError(w, http.StatusForbidden, "device revoked")
+		return
+	case err != nil:
+		h.log.Error("relay token lookup failed", "err", err)
+		relayError(w, http.StatusInternalServerError, "internal error")
+		return
+	case dev == nil || (wantID != "" && wantID != dev.ID):
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
+		return
+	case dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER && dev.Role != pb.DeviceRole_DEVICE_ROLE_LIMITED:
+		relayError(w, http.StatusForbidden, "this device may not relay")
+		return
+	}
+	host, port, ok := relayAuthority(r)
+	if !ok {
+		relayError(w, http.StatusForbidden, "space not configured")
+		return
+	}
+	addr, hubID, err := h.lookupRelay(host, port)
+	switch {
+	case errors.Is(err, errRelayForbidden):
+		relayError(w, http.StatusForbidden, "space not configured")
+		return
+	case err != nil:
+		relayError(w, http.StatusBadGateway, "space unreachable")
+		return
+	}
+	perDev, perSpace, bps, idle := h.relaySettings()
+	if !h.relays.acquire(dev.ID, hubID, perDev, perSpace) {
+		relayError(w, http.StatusTooManyRequests, "too many relays")
+		return
+	}
+	defer h.relays.release(dev.ID, hubID)
+
+	dctx, cancel := context.WithTimeout(r.Context(), callTimeout)
+	remote, err := h.dialRelay(dctx, addr)
+	cancel()
+	if err != nil {
+		relayError(w, http.StatusBadGateway, "space unreachable")
+		return
+	}
+	defer remote.Close()
+
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		relayError(w, http.StatusInternalServerError, "relay unsupported")
+		return
+	}
+	client, buf, err := hj.Hijack()
+	if err != nil {
+		h.log.Info("relay hijack failed", "device", dev.ID, "err", err)
+		return
+	}
+	defer client.Close()
+	if _, err := buf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+	if err := buf.Flush(); err != nil {
+		return
+	}
+	src := io.Reader(client)
+	if buf.Reader.Buffered() > 0 {
+		src = io.MultiReader(buf.Reader, client)
+	}
+
+	start := time.Now()
+	var n atomic.Int64
+	rate := &byteRate{n: bps}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	errc := make(chan error, 2)
+	go func() {
+		errc <- relayPump(ctx, remote, src, client, &n, idle, rate)
+	}()
+	go func() {
+		errc <- relayPump(ctx, client, remote, remote, &n, idle, rate)
+	}()
+	<-errc
+	stop()
+	client.Close()
+	remote.Close()
+	<-errc
+	h.log.Info("relay closed", "device", dev.ID, "space", hubID,
+		"duration", time.Since(start).Round(time.Millisecond), "bytes", n.Load())
+}
+
+func relayPump(ctx context.Context, dst net.Conn, src io.Reader, readConn net.Conn, n *atomic.Int64, idle time.Duration, rate *byteRate) error {
+	buf := make([]byte, 32*1024)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if idle > 0 && readConn != nil {
+			_ = readConn.SetReadDeadline(time.Now().Add(idle))
+		}
+		nr, err := src.Read(buf)
+		if nr > 0 {
+			if rate != nil {
+				rate.take(nr)
+			}
+			if idle > 0 {
+				_ = dst.SetWriteDeadline(time.Now().Add(idle))
+			}
+			if _, werr := dst.Write(buf[:nr]); werr != nil {
+				return werr
+			}
+			n.Add(int64(nr))
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// byteRate is a 1-second burst limiter; n is bytes per second.
+type byteRate struct {
+	n    int
+	mu   sync.Mutex
+	left int
+	at   time.Time
+}
+
+func (b *byteRate) take(n int) {
+	if b == nil || b.n <= 0 || n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now()
+	if b.at.IsZero() {
+		b.at, b.left = now, b.n
+	}
+	for n > 0 {
+		if add := int(now.Sub(b.at).Nanoseconds() * int64(b.n) / int64(time.Second)); add > 0 {
+			b.left += add
+			if b.left > b.n {
+				b.left = b.n
+			}
+			b.at = now
+		}
+		if b.left == 0 {
+			wait := time.Second / time.Duration(b.n)
+			if wait < time.Millisecond {
+				wait = time.Millisecond
+			}
+			b.mu.Unlock()
+			time.Sleep(wait)
+			b.mu.Lock()
+			now = time.Now()
+			continue
+		}
+		chunk := n
+		if chunk > b.left {
+			chunk = b.left
+		}
+		b.left -= chunk
+		n -= chunk
+	}
+}

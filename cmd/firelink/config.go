@@ -40,8 +40,8 @@ type Config struct {
 	Releases   ReleasesConfig `toml:"releases"`
 	// Newer firelink releases: the hub only says so (update.go).
 	Update UpdateConfig `toml:"update"`
-	// Remote hubs whose machines this hub shows its clients: hub chaining
-	// (docs/architecture.md §11.2).
+	// Remote hubs this hub relays to (docs/spaces.md), or (deprecated)
+	// whose machines it merges (docs/architecture.md §11.2).
 	Links         []LinkConfig         `toml:"links"`
 	Web           WebConfig            `toml:"web"`
 	PluginSources []pluginstore.Source `toml:"plugin_sources"`
@@ -84,11 +84,13 @@ type LinkConfig struct {
 	TailcatAddressFile string `toml:"tailcat_address_file"`
 	TailcatPort        int    `toml:"tailcat_port"`
 	TailcatBin         string `toml:"tailcat_bin"`
+	// Relay: this hub offers CONNECT to the remote hub (docs/spaces.md).
+	Relay bool `toml:"relay"`
 }
 
 // hub is the link as the hub runs it.
 func (l LinkConfig) hub() hub.LinkConfig {
-	c := hub.LinkConfig{Name: l.Name, URL: l.URL, Pin: l.Pin, TokenFile: l.TokenFile}
+	c := hub.LinkConfig{Name: l.Name, URL: l.URL, Pin: l.Pin, TokenFile: l.TokenFile, Relay: l.Relay}
 	if l.Transport == "tailcat" {
 		c.Tailcat = &hub.TailcatConfig{Bin: l.TailcatBin, AddressFile: l.TailcatAddressFile, Port: l.TailcatPort}
 	}

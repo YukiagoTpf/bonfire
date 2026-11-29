@@ -327,6 +327,147 @@ extension DemoFleet {
         return f
     }
 
+    /// The second space (「公司」) for `BONFIRE_DEMO=spaces`: has its own Fire Keeper,
+    /// its own `bonfire` project (separate from Personal's `bonfire`), a `billing`
+    /// project with a Leader waiting on the user (so the space switcher red dot lights),
+    /// and a dedicated work machine (`work-mac`). Placeholder names only.
+    static func companySpace(now: Int64 = nowMs()) -> Fleet {
+        let min: Int64 = 60_000
+        var f = Fleet()
+        f.machines["work-mac"] = .with {
+            $0.machineID = "work-mac"
+            $0.name = "work-mac"
+            $0.online = true
+            $0.os = "darwin"
+        }
+        f.envs["work-mac/native"] = .with {
+            $0.machineID = "work-mac"
+            $0.envID = "native"
+            $0.hostKind = "herdr"
+            $0.status = .online
+        }
+        f.envs["work-mac/runtime"] = .with {
+            $0.machineID = "work-mac"
+            $0.envID = "runtime"
+            $0.hostKind = "runtime"
+            $0.status = .online
+            $0.caps = ["ledger"]
+        }
+
+        func ref(_ id: String) -> SessionRef {
+            .with { $0.machineID = "work-mac"; $0.envID = "native"; $0.sessionID = "claude:\(id)" }
+        }
+
+        f.projects = [
+            "corp-bonfire": .with {
+                $0.id = "corp-bonfire"
+                $0.name = "bonfire"
+                $0.locations = [.with { $0.machineID = "work-mac"; $0.envID = "native"; $0.dir = "/home/me/work/bonfire" }]
+                $0.createdAtMs = now - 4 * 24 * 60 * min
+                $0.rev = 2
+            },
+            "corp-billing": .with {
+                $0.id = "corp-billing"
+                $0.name = "billing-api"
+                $0.locations = [.with { $0.machineID = "work-mac"; $0.envID = "native"; $0.dir = "/home/me/work/billing-api" }]
+                $0.createdAtMs = now - 10 * 24 * 60 * min
+                $0.rev = 5
+            },
+        ]
+
+        // Company's own Fire Keeper (completely separate from Personal's).
+        let fk = ref("fire-keeper-company")
+        f.sessions[fk.key] = .with {
+            $0.ref = fk
+            $0.agent = "claude"
+            $0.model = "claude-opus-5-5"
+            $0.title = "Fire Keeper"
+            $0.cwd = "/home/me/work"
+            $0.role = .fireKeeper
+            $0.state = .idle
+            $0.attention = .quiet
+            $0.hostStatus = .idle
+            $0.updatedAtMs = now - 6 * min
+            $0.lastTurnEndedAtMs = now - 6 * min
+            $0.seenAtMs = now - 6 * min
+        }
+
+        // Billing Smith & waiting Leader (lights the red dot on 「公司」 in the switcher).
+        let bk = ref("corp-k-billing")
+        f.sessions[bk.key] = .with {
+            $0.ref = bk
+            $0.agent = "claude"
+            $0.model = "claude-opus-5-5"
+            $0.title = "billing-api keeper"
+            $0.cwd = "/home/me/work/billing-api"
+            $0.workspaceName = "billing-api"
+            $0.projectID = "corp-billing"
+            $0.role = .keeper
+            $0.state = .idle
+            $0.attention = .quiet
+            $0.hostStatus = .idle
+            $0.updatedAtMs = now - 4 * min
+            $0.brief = .with { $0.now = "月末对账任务在等你确认"; $0.source = .digest }
+            $0.team = .with { $0.leaders = 1 }
+        }
+
+        let bl = ref("corp-l-billing")
+        f.sessions[bl.key] = .with {
+            $0.ref = bl
+            $0.agent = "claude"
+            $0.model = "claude-opus-5-5"
+            $0.title = "月末发票对账修复"
+            $0.cwd = "/home/me/work/billing-api"
+            $0.workspaceName = "billing-api"
+            $0.projectID = "corp-billing"
+            $0.role = .leader
+            $0.parent = bk
+            $0.state = .needsYou
+            $0.attention = .waitingOnYou
+            $0.hostStatus = .idle
+            $0.emoji = "🧾"
+            $0.updatedAtMs = now - 3 * min
+            $0.seenAtMs = now - 20 * min
+            $0.pendingInteractions = 1
+            $0.brief = .with { $0.goal = "月末发票对账修复"; $0.now = "要跑生产只读校验脚本"; $0.source = .digest }
+        }
+        f.interactions["i-corp-check"] = .with {
+            $0.id = "i-corp-check"
+            $0.state = .pending
+            $0.createdAtMs = now - 3 * min
+            $0.session = bl
+            $0.permission = .with {
+                $0.toolName = "Bash"
+                $0.summary = "go test ./billing/reconcile/..."
+                $0.reason = "验证月末对账边界用例"
+                $0.options = [
+                    .with { $0.id = "allow"; $0.label = "Yes"; $0.kind = "allow_once" },
+                    .with { $0.id = "deny"; $0.label = "No"; $0.kind = "deny_once" },
+                ]
+            }
+        }
+
+        // Same-named `bonfire` project in Company space, with its own Smith so isolation is obvious.
+        let ck = ref("corp-k-bonfire")
+        f.sessions[ck.key] = .with {
+            $0.ref = ck
+            $0.agent = "claude"
+            $0.model = "claude-opus-5-5"
+            $0.title = "bonfire keeper"
+            $0.cwd = "/home/me/work/bonfire"
+            $0.workspaceName = "bonfire"
+            $0.projectID = "corp-bonfire"
+            $0.role = .keeper
+            $0.state = .working
+            $0.attention = .running
+            $0.hostStatus = .working
+            $0.updatedAtMs = now - 2 * min
+            $0.brief = .with { $0.now = "整理公司内部网关配置"; $0.source = .digest }
+        }
+
+        return f
+    }
+
     /// The Fire Keeper's conversation as a chat shows it (docs/layout.md 12.4):
     /// a note kept yesterday; today a long answer with code and a table, a
     /// handoff to send, one sent, and a look round with a tool that failed.

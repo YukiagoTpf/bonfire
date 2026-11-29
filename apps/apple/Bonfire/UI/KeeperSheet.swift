@@ -27,7 +27,8 @@ struct KeeperSheet: View {
     }
 
     private static func targets(_ hubs: Hubs) -> [KeeperTarget] {
-        KeeperTargets.build(hubs.listed(), steering: Set(hubs.hubs.filter(\.canSteer).map(\.id)))
+        let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
+        return KeeperTargets.build(hubs.listed(hubId: scopeId), steering: Set(hubs.scopedHubs.filter(\.canSteer).map(\.id)))
     }
 
     private var targets: [KeeperTarget] { Self.targets(hubs) }
@@ -141,7 +142,7 @@ struct HomeRulesView: View {
     let hubs: Hubs
 
     var body: some View {
-        let ruled = hubs.hubs.filter(\.hasBriefs)
+        let ruled = hubs.scopedHubs.filter(\.hasBriefs)
         Form {
             if ruled.isEmpty {
                 Section {

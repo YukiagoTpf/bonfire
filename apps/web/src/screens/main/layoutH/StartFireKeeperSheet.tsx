@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { ConflictError, failureText, type LauncherOption } from "@/model/transport";
 import { Button } from "@/ui/Button";
 import { Notice } from "@/ui/Notice";
@@ -41,6 +42,7 @@ const envKeyOf = (e: { machineId: string; envId: string }) => `${e.machineId}/${
 export function StartFireKeeperSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const hub = useHub();
   const transport = useTransport();
+  const localMachine = useLocalMachine()?.machineId;
   const envSelectId = useId();
   const launcherSelectId = useId();
   const cwdInputId = useId();
@@ -49,6 +51,8 @@ export function StartFireKeeperSheet({ open, onOpenChange }: { open: boolean; on
 
   const [selectedEnvKey, setSelectedEnvKey] = useState<string>(() => {
     const saved = readPref(ENV_KEY);
+    const local = envs.filter((env) => env.machineId === localMachine);
+    if (local.length) return envKeyOf(local.find((env) => envKeyOf(env) === saved) ?? local[0]!);
     if (saved && envs.some((e) => envKeyOf(e) === saved)) return saved;
     const first = envs[0];
     return first ? envKeyOf(first) : "";
@@ -141,7 +145,7 @@ export function StartFireKeeperSheet({ open, onOpenChange }: { open: boolean; on
           >
             {envs.map((env) => (
               <option key={envKeyOf(env)} value={envKeyOf(env)}>
-                {`${env.machineName} · ${env.name}`}
+                {`${env.machineName} · ${env.name}${env.machineId === localMachine ? " · 本机" : ""}`}
               </option>
             ))}
           </select>

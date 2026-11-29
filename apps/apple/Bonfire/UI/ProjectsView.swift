@@ -14,10 +14,11 @@ struct ProjectsView: View {
     @AppStorage("projects.showAll") private var showAll = false
 
     var body: some View {
-        let listed = hubs.listed(hold.fleet)
-        let projects = hubs.projects(hold.fleet)
+        let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
+        let listed = hubs.listed(hubId: scopeId, hold.fleet)
+        let projects = hubs.projects(hubId: scopeId, hold.fleet)
         List {
-            if query.isEmpty && hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
+            if query.isEmpty && hubs.scopedHubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 Section { NoMachinesRow(hubs: hubs) }
             }
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -130,7 +131,7 @@ struct ProjectsView: View {
 
     private var foundMachines: [(Hub, Bonfire_V1_Machine)] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return hubs.hubs.flatMap { h in hubs.machines(h, h.fleet).filter { $0.name.localizedCaseInsensitiveContains(q) }.map { (h, $0) } }
+        return hubs.scopedHubs.flatMap { h in hubs.machines(h, h.fleet).filter { $0.name.localizedCaseInsensitiveContains(q) }.map { (h, $0) } }
     }
 
     /// What a search can do besides finding things (docs/ui-polish.md U10).
@@ -252,7 +253,8 @@ struct ProjectPage: View {
     @State private var ending: HubSession?
 
     var body: some View {
-        if let resolved = hubs.resolveCanonicalProject(hubId: hubId, projectId: projectId, name: name, fleet: hold.fleet) {
+        let effectiveHubId = hubId ?? (AppLayout.current == .h ? hubs.activeHub?.id : nil)
+        if let resolved = hubs.resolveCanonicalProject(hubId: effectiveHubId, projectId: projectId, name: name, fleet: hold.fleet) {
             ProjectLedgerPage(hubs: hubs, hub: resolved.hub, initialProjectId: resolved.project.id, at: at, initialTab: initialTab)
         } else {
             legacyBody
@@ -261,7 +263,8 @@ struct ProjectPage: View {
 
     @ViewBuilder
     private var legacyBody: some View {
-        let project = Projects.group(hubs.listed(hold.fleet)).first { $0.name == name } ?? Project(name: name, sessions: [])
+        let scopeId = AppLayout.current == .h ? (hubId ?? hubs.activeHub?.id) : nil
+        let project = Projects.group(hubs.listed(hubId: scopeId, hold.fleet)).first { $0.name == name } ?? Project(name: name, sessions: [])
         let home = HomeSections(project.sessions)
         let parts = ProjectParts(project)
         // One a hub and machine, never another hub's for this one's.

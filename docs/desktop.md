@@ -1,0 +1,71 @@
+# Bonfire 桌面端
+
+首发 macOS arm64 和 Windows x64。Linux 后做。桌面是 Electron 和 `apps/web` 的同一套 React 界面。每个 Firelink 是独立空间。Daemon、holder 和 agent 由本机服务管理，关窗口或退出桌面都不停止它们。
+
+0.2.0 支持独立空间、托盘和 `bonfire://warp`。桌面先看本机，能检查、启动已识别的 daemon，也能在空白环境首次安装。系统通知和 `bonfire warp` 的命令行接入后续补齐。
+
+## 1. 进程与安全
+
+| 层 | 做什么 |
+| --- | --- |
+| main | 窗口、托盘、系统通知、凭据、TLS、WebSocket、受限的附件 HTTP、安装与更新 |
+| preload | 每种操作单独定义参数和结果。配对和账户、连接和消息、附件、窗口状态、深链、安装检查。事件监听返回取消函数 |
+| renderer | 共享 React 页面、`HubTransport` 状态、草稿、xterm。连接与 HTTP 依赖由桌面入口注入 |
+
+- 打包资源从 `bonfire-app://ui/` 加载。显式开 `contextIsolation`、`sandbox`、`webSecurity`，关 Node、`webview`、子框架 preload。主进程校验 IPC 的窗口、主框架、来源、操作和大小。只暴露固定方法。Token、原始 IPC、任意网络请求、文件路径或命令执行无入口。
+- CSP 只加载本包脚本和静态资源，网络由主进程代办。样式沿用 Web 对动态样式的支持。拒绝外部导航、新窗口和权限请求。附件以独立内部资源来源或 blob 显示，限制类型和大小，拒绝同源执行 HTML/SVG。开发代理、gallery 和测试 token 不进包。[Electron 安全清单](https://www.electronjs.org/docs/latest/tutorial/security) · [上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation) · [进程沙箱](https://www.electronjs.org/docs/latest/tutorial/sandbox) · [本地协议](https://www.electronjs.org/docs/latest/api/protocol)
+
+## 2. 配对与独立空间
+
+- 手输 Firelink 地址和一次性设备码，也可读配对二维码。二维码链接先展示地址和指纹，再确认使用。按原生方式 `POST /v1/pair`，只接受 owner、limited 的返回。支持 `desktop` 校验的 Firelink 在兑换前拒绝机器码和串联码。旧 Firelink 仍可用设备码配对。
+- main 用 `safeStorage` 和系统 Keychain / DPAPI 保存每个空间的独立设备 token。解密失败要重新配对。浏览器继续走同源 `HttpOnly` cookie。桌面去掉本机空间只清本机凭据，服务端吊销走 Firelink 的设备管理。[Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)
+- main 握持 WSS，用 `Authorization: Bonfire …`。附件和头像走同一个经过验证的 HTTP 客户端。普通证书走系统信任，无效证书失败。配对给了指纹时，在送出码或 token 前核对叶证书 DER 的 SHA-256。每个 hub 独立验证，拒绝重定向。指纹变化要重新确认配对。
+- 用 `hub_id` 保存空间表和当前空间。每个空间各有连接、会话键、草稿和资源缓存。切换只展示所选空间。晚到的事件按空间与连接代数丢弃。各空间使用独立 token，最多各一条连接。无网络仍能打开包内界面并切换空间。
+- 沿用 `Transport` 的续传、能力和错误模型。旧 hub 缺能力时逐项隐藏。写出未应答仍是「可能已执行」，同一草稿用同一个 `client_msg_id`。版本、认证和吊销关闭码按 [协议第 3 节](protocol.md#3-客户端连接) 处理。
+
+## 3. 界面与更新
+
+- 首发把界面随程序打包。Firelink 的 `[web].dir` 继续服务浏览器。桌面只运行本机资源。
+- D3 加 `desktop-ui` 发布目标，沿用 Firelink 的 `latest/package` 和发布保留规则。从所选发布 Firelink 查询。复用现有 Ed25519 发布钥匙和 `SHA256SUMS.sig`。签名覆盖 UI 包内的 build、平台和 preload API 版本。下载后核对签名、大小、哈希和包内元数据。例：hub 把旧包标成高 build，包里的 build 会对不上。
+- UI 压缩包解到独立目录。拒绝越界路径、链接、重复路径和超限内容。验证后切到候选，首屏握手成功才记录为可用。失败回到上次可用版，再失败回内置版。记录已接受 build 的上限，恢复本机旧版时也保留上限。缺目标或 API 不兼容继续运行本地版。
+- macOS、Windows 的整包另行发布，首版下载后由人安装。Electron 自带 `autoUpdater` 走平台原生整包格式，Windows 有 MSIX / Squirrel 路径，macOS 的自动更新需要签名。这个版本用 NSIS 和独立的验签流程。[Electron autoUpdater](https://www.electronjs.org/docs/latest/api/auto-updater)
+
+## 4. 本机 daemon 与 CLI
+
+| 首启发现 | 处理 |
+| --- | --- |
+| 服务和本机 IPC 都可用 | 接入。保持现有服务、版本和配对 |
+| 服务已安装、未运行 | 校验服务所指的程序与配置，显示「启动 daemon」。启动不会重启已运行的服务 |
+| 有文件、凭据或服务，但状态不明 | 显示查到的原因，保留现有安装 |
+| 当前用户全新 | 用户点「安装 daemon」才运行随包的 `bonfire install --fresh`。macOS 新建 LaunchAgent，Windows 注册当前用户的登录任务 |
+
+- `bonfire status --json` 返回状态、`BONFIRE_HOME`、版本和 build、已配对的 `hub_id`、`machine_id`、IPC 可达性及可用的本机 agent 数量。返回里没有 token 或 hub 地址。旧 daemon 可继续用本机 IPC 和已有配对资料识别。自定义 `BONFIRE_HOME` 只探测自己的 IPC；系统服务标签由默认安装占用。
+- 安装前再次确认系统服务名和数据目录空闲，排他创建文件。Windows 用 Task Scheduler 的仅创建模式。Mac 只创建并加载新 plist。Windows 随包带 GUI 启动所需的程序、holder 和 WSL 二进制。机器配对单独用 `bonfire kindle`。
+- Daemon 自更继续由其已配对的 Firelink 管。更新桌面或关窗口时不动服务。卸载桌面默认留服务。另行确认且能核实服务仍归桌面安装时才调用 `bonfire uninstall`，留配置、凭据、文件和 WSL。
+
+## 5. 桌面行为
+
+- 启动时优先打开本机 daemon 配对的空间。宽窗的侧栏顶部有「本机」，窄窗用工具栏入口。该空间的本机会话和可用的启动环境排在前面。其它空间仍可浏览和操作。见 [布局 I](layout.md#125-布局-i电脑)。
+- 托盘显示本机 daemon 状态、工作中和等你数量，以及当前空间的连接和待处理数量。关窗后继续读本机 IPC。没有 Firelink 连接时，数量只含 daemon 进程内环境，WSL 等外部环境等连上再汇总。开机自启在托盘单独可选，首次默认关。关窗或退出桌面不会停止 daemon 或 agent。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
+- 只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。Hub 已在用前台订阅判断有人在看。旧 hub 上隐藏时断开连接，避免后台桌面成为唯一回答端。
+- 本机通知由 hub 按事件选一路。桌面在线、解锁并就绪时，经协商可优先使用桌面。发出桌面投递决定前失去桌面才走手机。默认手机。旧 hub 没有这项能力时，桌面显示徽标。通知点击打开会话，回答仍在卡上。没有待显示内容的重连不补发通知。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
+- `bonfire://warp/<hub>/<machine>/<env>/<session>` 只打开已配对空间的会话。macOS 捕获 `open-url`，Windows 用首个进程参数和 `second-instance`。按单实例处理，校验完整路径和每段。运行时的 `bonfire warp` 由本机 daemon 返回确切会话链接再交系统打开。Herdr 的 `warp` 继续聚焦窗格。[Electron 深链](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)
+- Windows 安装时给当前用户注册链接。已有同名处理器时保留。卸载只移除仍指向当前安装的链接。
+- 复用布局 I 的搜索、标签、分格和键盘规则。保留 xterm 的系统复制粘贴和 Shift+Esc。切空间、关格或退后台先释放终端接管再退订。输入法组字时不把按键当命令。
+
+## 6. 打包、Windows 和验收
+
+- 用 electron-builder。与 Forge 都是 MIT，选它的 macOS DMG/ZIP 和 Windows NSIS。固定版本并在引入时把许可证和实际打入的第三方组件登记到 `THIRD_PARTY_NOTICES.md`。[builder 许可证](https://github.com/electron-userland/electron-builder/blob/master/LICENSE) · [Forge 许可证](https://github.com/electron/forge/blob/main/LICENSE) · [NSIS 配置](https://www.electron.build/docs/nsis/)
+- Windows 用当前用户安装。桌面进程名是 `BonfireDesktop.exe`，给 NSIS 安装和升级单独识别。后续 daemon 的登录任务启动 GUI 子系统的 `bonfirew.exe`。终端里仍用 `bonfire.exe`。后台子进程用 `CREATE_NO_WINDOW`，沿用 `020442a` 与 `sysproc.HideWindow`，禁用 `DETACHED_PROCESS`。任务按用户区分并接入该用户原有的 `Bonfire` 任务。WSL 由 daemon 按现有规则管理，桌面照 hub 的环境列表显示。
+- macOS 发布用 Developer ID Application 加固运行时签名，再公证和 staple。首版若缺证书用 ad-hoc，标记为测试包。Windows 有证书时用 Authenticode 并加时间戳。首版可以 unsigned，注明 SmartScreen 可能提示或阻止。Firelink 新目标的发布包也用项目的发布钥匙签名，给公司 Firelink 的包另附在 GitHub prerelease。[Electron 签名](https://www.electronjs.org/docs/latest/tutorial/code-signing) · [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
+- `apps/desktop` 放主进程、preload 和打包。桌面入口、共享界面、protobuf、终端和业务状态在 `apps/web`。Node 24 以上用 `make desktop-check` 检查。在 Mac 上用 `make desktop-package-mac` 打 arm64 ZIP，用 `make desktop-package-win` 交叉打包 x64 NSIS。产物在 `apps/desktop/release/`。打包后可用 `make desktop-smoke-mac` 跑双空间测试。
+- macOS 打包从登录钥匙串找 Developer ID Application，没有就用 ad-hoc。首版两条命令只生成本地包。可在 `apps/desktop/.cache/runtime/` 放官方 Electron ZIP，打包前会核对固定版本的 SHA-256。[Electron Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
+
+| 阶段 | 验收 |
+| --- | --- |
+| D0 外壳、配对 | 离线能开，两空间分开。临时 Firelink 验证自签、错指纹、HTTP 资源、断线和吊销。Web 构建与 cookie 回归 |
+| D1 安装、托盘、通知 | 新装、接入已有 daemon、版本不降级。关窗后 agent 继续。显示、锁屏和手机通知不重复 |
+| D2 Windows | Mac 本地交叉产出 x64 安装器。Windows 真机验当前用户安装/卸载、登录、WSL、更新与全链路无黑框 |
+| D3 界面更新 | 验签后才激活，坏包和旧签名包拒绝。断电、渲染崩溃、旧 Firelink 和离线可回退 |
+
+待定事项包括 Windows 签名证书的采购方式、Linux 的优先级和公司 Firelink 的默认发布渠道。

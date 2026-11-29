@@ -223,6 +223,69 @@ func (x *LinkState) GetCanAnswer() bool {
 	return false
 }
 
+// Remote → aggregating hub event (capability spaces, docs/spaces.md): how
+// many things on this space wait on the user. No session, card or text.
+// Debounced; sent whenever the count changes, including when it is zero.
+type LinkAttention struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	HubId         string                 `protobuf:"bytes,1,opt,name=hub_id,json=hubId,proto3" json:"hub_id,omitempty"`
+	HubName       string                 `protobuf:"bytes,2,opt,name=hub_name,json=hubName,proto3" json:"hub_name,omitempty"`
+	Waiting       uint32                 `protobuf:"varint,3,opt,name=waiting,proto3" json:"waiting,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkAttention) Reset() {
+	*x = LinkAttention{}
+	mi := &file_bonfire_v1_hublink_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkAttention) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkAttention) ProtoMessage() {}
+
+func (x *LinkAttention) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_hublink_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkAttention.ProtoReflect.Descriptor instead.
+func (*LinkAttention) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_hublink_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *LinkAttention) GetHubId() string {
+	if x != nil {
+		return x.HubId
+	}
+	return ""
+}
+
+func (x *LinkAttention) GetHubName() string {
+	if x != nil {
+		return x.HubName
+	}
+	return ""
+}
+
+func (x *LinkAttention) GetWaiting() uint32 {
+	if x != nil {
+		return x.Waiting
+	}
+	return 0
+}
+
 var File_bonfire_v1_hublink_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_hublink_proto_rawDesc = "" +
@@ -242,7 +305,11 @@ const file_bonfire_v1_hublink_proto_rawDesc = "" +
 	"\x04gone\x18\x03 \x01(\bR\x04gone\"*\n" +
 	"\tLinkState\x12\x1d\n" +
 	"\n" +
-	"can_answer\x18\x01 \x01(\bR\tcanAnswerBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
+	"can_answer\x18\x01 \x01(\bR\tcanAnswer\"[\n" +
+	"\rLinkAttention\x12\x15\n" +
+	"\x06hub_id\x18\x01 \x01(\tR\x05hubId\x12\x19\n" +
+	"\bhub_name\x18\x02 \x01(\tR\ahubName\x12\x18\n" +
+	"\awaiting\x18\x03 \x01(\rR\awaitingBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
 	file_bonfire_v1_hublink_proto_rawDescOnce sync.Once
@@ -256,18 +323,19 @@ func file_bonfire_v1_hublink_proto_rawDescGZIP() []byte {
 	return file_bonfire_v1_hublink_proto_rawDescData
 }
 
-var file_bonfire_v1_hublink_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_bonfire_v1_hublink_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_bonfire_v1_hublink_proto_goTypes = []any{
-	(*LinkHello)(nil),   // 0: bonfire.v1.LinkHello
-	(*LinkMachine)(nil), // 1: bonfire.v1.LinkMachine
-	(*LinkState)(nil),   // 2: bonfire.v1.LinkState
-	(*Machine)(nil),     // 3: bonfire.v1.Machine
-	(*EnvInfo)(nil),     // 4: bonfire.v1.EnvInfo
+	(*LinkHello)(nil),     // 0: bonfire.v1.LinkHello
+	(*LinkMachine)(nil),   // 1: bonfire.v1.LinkMachine
+	(*LinkState)(nil),     // 2: bonfire.v1.LinkState
+	(*LinkAttention)(nil), // 3: bonfire.v1.LinkAttention
+	(*Machine)(nil),       // 4: bonfire.v1.Machine
+	(*EnvInfo)(nil),       // 5: bonfire.v1.EnvInfo
 }
 var file_bonfire_v1_hublink_proto_depIdxs = []int32{
 	1, // 0: bonfire.v1.LinkHello.machines:type_name -> bonfire.v1.LinkMachine
-	3, // 1: bonfire.v1.LinkMachine.machine:type_name -> bonfire.v1.Machine
-	4, // 2: bonfire.v1.LinkMachine.envs:type_name -> bonfire.v1.EnvInfo
+	4, // 1: bonfire.v1.LinkMachine.machine:type_name -> bonfire.v1.Machine
+	5, // 2: bonfire.v1.LinkMachine.envs:type_name -> bonfire.v1.EnvInfo
 	3, // [3:3] is the sub-list for method output_type
 	3, // [3:3] is the sub-list for method input_type
 	3, // [3:3] is the sub-list for extension type_name
@@ -288,7 +356,7 @@ func file_bonfire_v1_hublink_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_hublink_proto_rawDesc), len(file_bonfire_v1_hublink_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

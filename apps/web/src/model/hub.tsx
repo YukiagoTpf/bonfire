@@ -1,7 +1,8 @@
-import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, use, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { Transport } from "./transport";
 import type { FireKeeperAvatarView, HubSnapshot } from "./types";
+import { preferMachine, useLocalMachine } from "./localMachine";
 
 const TransportContext = createContext<Transport | null>(null);
 const NOOP_SUBSCRIBE = () => () => undefined;
@@ -20,11 +21,13 @@ export function useTransport(): Transport {
 /** The hub's state; re-renders when it changes. */
 export function useHub(): HubSnapshot {
   const transport = useTransport();
-  return useSyncExternalStore(
+  const machineId = useLocalMachine()?.machineId;
+  const snapshot = useSyncExternalStore(
     (listener) => transport.subscribe(listener),
     () => transport.getSnapshot(),
     () => transport.getSnapshot(),
   );
+  return useMemo(() => preferMachine(snapshot, machineId), [snapshot, machineId]);
 }
 
 /** Synced Fire Keeper avatar when inside a TransportProvider; undefined in standalone showcases. */

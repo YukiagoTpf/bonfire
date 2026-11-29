@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
@@ -55,7 +56,8 @@ function placeFor(hub: ReturnType<typeof useHub>, repos: Repo[], session: Sessio
 export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const hasLedger = hub.hub.caps.ledger;
-  const repos = hasLedger ? reposOf(hub) : reposByMachine(hub).flatMap((g) => g.repos);
+  const localMachine = useLocalMachine()?.machineId;
+  const repos = hasLedger ? reposOf(hub, localMachine) : reposByMachine(hub, localMachine).flatMap((g) => g.repos);
   const given = sessionById(hub, initial?.session);
   const start = given && given.role !== "super" ? placeFor(hub, repos, given) : undefined;
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;

@@ -94,6 +94,20 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("HubTransport", () => {
+  it("starts a desktop session in the chosen environment and reports a written request as uncertain if its reply is lost", async () => {
+    const { t, last } = setup();
+    await online(last());
+    const started = t.startDesktopSession({ machineId: "m1", envId: "runtime", launcher: "claude", cwd: "/home/me/project" });
+    const result = expect(started).rejects.toBeInstanceOf(MaybeDoneError);
+    await flush();
+    expect(lastBody(last(), "startSession")).toMatchObject({ machineId: "m1", envId: "runtime", role: SessionRole.UNSPECIFIED });
+    last().serverClose(1006);
+    await result;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await online(last());
+    expect(last().requests("startSession")).toHaveLength(0);
+  });
+
   it("subscribes to the fleet after hello, says it is in front, and shows the sessions", async () => {
     const { t, last } = setup();
     await online(last());

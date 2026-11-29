@@ -45,6 +45,19 @@ tailcat_address_file = "/etc/firelink/lab.tailcat"
 	if tc := lab.hub().Tailcat; tc == nil || tc.Port != 8443 || tc.AddressFile != "/etc/firelink/lab.tailcat" {
 		t.Fatalf("lab %+v", lab)
 	}
+
+	cfg, err = loadConfig(writeConfig(t, baseConfig+`
+[[links]]
+name = "co"
+url = "https://co.example.com:8443"
+relay = true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Links[0].Relay || !cfg.Links[0].hub().Relay {
+		t.Fatalf("relay %+v", cfg.Links[0])
+	}
 	if _, err := cfg.link("nope"); err == nil {
 		t.Fatal("unknown link")
 	}

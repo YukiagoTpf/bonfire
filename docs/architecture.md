@@ -289,6 +289,8 @@ Antigravity CLI（`agy`）通过 herdr 的 `antigravity-cli` 集成报告状态�
 
 ### 5.5 客户端
 
+桌面端复用 Web 界面，按 Firelink 分空间。Electron 外壳、凭据和本机服务的设计见 [桌面端设计](desktop.md)。
+
 - **薄**：本地数据库只是缓存。冷启动先画缓存，再按版本号补增量。
 - **终端**：herdr 的观察流只用到少数几种 VT 序列：光标定位、清屏、SGR、光标显隐、同步输出、OSC 8 超链接。两端各写一个小的网格解析器就够了，不需要完整的终端仿真器。
 - **输入**：
@@ -1271,6 +1273,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 | 日志 | macOS、Windows：`~/.bonfire/daemon.log`；Linux：`journalctl --user -u bonfire` |
 
 - `~/.bonfire` 能用环境变量 `BONFIRE_HOME` 换掉。
+- 桌面读取 `bonfire status --json`，并用 `bonfire start-daemon` 启动已识别的服务。首次安装用 `bonfire install --fresh`，只在默认目录和系统服务名都空闲时排他创建。桌面退出不影响 daemon。见 [桌面端](desktop.md)。
 - daemon 自己不用数据库。会话的状态在内存里，重启后从 herdr 和对话记录重建，条目从 hub 给的游标接着报；上面表里的几个 JSON 文件（启动的窗格、队伍、摘要、emoji、仓库头像）存在盘上，重启后读回来。
 
 - **代理**：遵守 `HTTPS_PROXY` 环境变量。
@@ -1301,6 +1304,8 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
   - 信任：hub 能给自己的电脑换程序，但只能换成项目签过名的（第 13.5 节）。hub 本来就能往 agent 里打字，所以签名防不住一个被攻破的 hub，防的是它借更新直接换掉电脑上的程序。
 
 ### 14.3 App 的更新
+
+桌面安装包和界面更新见 [桌面端设计](desktop.md#3-界面与更新)。
 
 手机上要经常装新版本，不能每次都插线。新版本放到 hub 上，App 自己检查、下载、安装（2026-10-31 定，排在所有功能前面，见 `features.md` 第 5 节）。
 

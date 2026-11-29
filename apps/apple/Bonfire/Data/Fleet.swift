@@ -32,6 +32,9 @@ struct Fleet: Equatable {
     var projects: [String: HubProject] = [:]
     /// Tasks across projects, by id (docs/protocol.md §5.9).
     var tasks: [String: HubTask] = [:]
+    /// Other spaces advertised by this hub over a relay link, by target `hubId` (docs/spaces.md §2.2).
+    /// TODO(spaces-s1): decode from `FleetUpdate.linked_spaces` once `wt/spaces-s1` lands.
+    var linkedSpaces: [String: LinkedSpace] = [:]
 
     func applying(_ u: Bonfire_V1_FleetUpdate) -> Fleet {
         var f = u.full ? Fleet() : self
@@ -42,6 +45,7 @@ struct Fleet: Equatable {
         for p in u.personas { f.personas[p.family] = p }
         for p in u.projects { f.projects[p.id] = p }
         for t in u.tasks { f.tasks[t.id] = t }
+        // TODO(spaces-s1): apply `u.linkedSpaces` and `d.kind == "linked_space"` here once S1 proto lands.
         for d in u.deleted {
             switch d.kind {
             case "machine": f.machines[d.key] = nil

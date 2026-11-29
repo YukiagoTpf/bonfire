@@ -26,7 +26,8 @@ const (
 	// sibling subdomain, can set or shadow it.
 	webCookie = "__Host-bonfire"
 	// webPlatform is the pairing platform of browsers.
-	webPlatform = "web"
+	webPlatform     = "web"
+	desktopPlatform = "desktop"
 	// Browsers cap Max-Age at 400 days.
 	webCookieAge = 400 * 24 * 60 * 60
 )
@@ -272,10 +273,9 @@ func (h *Hub) closeDevice(id string) {
 	}
 }
 
-// pairAllows is which codes a platform may redeem: browsers only client
-// ones, never machine or hublink codes.
+// pairAllows restricts browsers and the desktop app to client device codes.
 func pairAllows(platform string) func(pb.DeviceRole) bool {
-	if platform == webPlatform {
+	if platform == webPlatform || platform == desktopPlatform {
 		return canAnswer
 	}
 	return nil

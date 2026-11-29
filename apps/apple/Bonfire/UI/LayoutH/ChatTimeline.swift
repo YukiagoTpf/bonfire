@@ -88,18 +88,21 @@ struct ChatTimeline: View {
         }
     }
 
-    /// The Smiths there are to hand to: one a project, the running ones.
+    /// The Smiths there are to hand to: strictly within this Fire Keeper's space
+    /// (docs/spaces.md §4: no cross-space handoffs).
     private var smiths: [HubSession] {
-        let home = HomeSections(hubs.listed())
+        let home = HomeSections(hubs.listed(hubId: hub.id))
         var seen = Set<String>()
         return home.keepers.filter { seen.insert($0.project).inserted }
     }
 
-    /// The Firelink a handoff goes to: the Smith's own when it was drafted
-    /// for one (the menu lists the Smiths of every Firelink), else the
-    /// Fire Keeper's. Nil: the Smith's Firelink is gone from this device.
+    /// The Firelink a handoff goes to: strictly the Fire Keeper's own space in Layout H.
     private func hubOf(_ h: ChatHandoff) -> Hub? {
-        h.hubId(among: hubs.hubs.map(\.id), fireKeeper: hub.id).flatMap { hubs.hub($0) }
+        if AppLayout.current == .h {
+            if let hid = h.hubId, !hid.isEmpty, hid != hub.id { return nil }
+            return hub
+        }
+        return h.hubId(among: hubs.hubs.map(\.id), fireKeeper: hub.id).flatMap { hubs.hub($0) }
     }
 
     /// The Smith a handoff goes to, on `there`: the project's on that

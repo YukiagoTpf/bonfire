@@ -9,6 +9,7 @@ import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
 import { failureText } from "@/model/transport";
 import { Button } from "@/ui/Button";
+import { usePaneVisible } from "@/ui/paneVisible";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
@@ -39,9 +40,10 @@ function withoutPending(turns: TurnView[]): TurnView[] {
 /** Seen once it shows (新进展 → quiet), as SessionView does. */
 function useMarkSeen(session: Session | undefined) {
   const transport = useTransport();
+  const visible = usePaneVisible();
   useEffect(() => {
-    if (session?.attention === "new") transport.markSeen(session.id);
-  }, [session?.attention, session?.id, transport]);
+    if (visible && session?.attention === "new") transport.markSeen(session.id);
+  }, [visible, session?.attention, session?.id, transport]);
 }
 
 /** One part of a pane's header line: 「· 」 and its words, which shorten with an ellipsis; the dot never stays alone. */

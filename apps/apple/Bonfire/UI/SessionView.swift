@@ -176,7 +176,7 @@ struct SessionView: View {
                     }
                     // A keeper's leaders, as their briefs (§11.3).
                     if let k = item, k.role == .keeper {
-                        let home = HomeSections(hubs.listed())
+                        let home = HomeSections(hubs.listed(hubId: hub.id))
                         let leaders = home.leaders(of: k)
                         if !leaders.isEmpty {
                             Text("它开的 Leader").font(.footnote).foregroundStyle(.secondary)
@@ -578,7 +578,7 @@ struct SessionView: View {
                     if tabs.count > 1 {
                         Picker("会话内容", selection: $tab) {
                             Text("对话").tag(SessionTab.chat)
-                            Text("队伍 \(HomeSections(hubs.listed()).workers(of: it).count)").tag(SessionTab.team)
+                            Text("队伍 \(HomeSections(hubs.listed(hubId: hub.id)).workers(of: it).count)").tag(SessionTab.team)
                         }
                         .pickerStyle(.segmented)
                     }

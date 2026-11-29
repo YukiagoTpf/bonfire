@@ -1,4 +1,5 @@
 import { sessionProjectKey, workersOf } from "@/model/selectors";
+import { runsOnMachine } from "@/model/localMachine";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
 
 /** Synthetic sidebar workspace key for ungrouped solo sessions on a `ledger` hub (docs/layout.md §12.7). */
@@ -161,16 +162,18 @@ const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.lo
  *   (docs/layout.md §12.7).
  * - On a legacy hub: one repo per project × computer as in §12.5.
  */
-export function reposOf(hub: HubSnapshot): Repo[] {
+export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
+  const order = machineId ? (a: Session, b: Session) =>
+    Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b) : byStart;
   const sessions = hub.sessions.filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
   if (hub.hub.caps.ledger) {
     const out: Repo[] = [];
     const knownIds = new Set(hub.projects.map((p) => p.id));
     for (const p of hub.projects) {
       const mine = sessions.filter((s) => sessionProjectKey(hub, s) === p.id);
-      const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(byStart);
-      const leaders = mine.filter((s) => s.role === "leader").sort(byStart);
-      const solo = mine.filter((s) => s.role === "solo").sort(byStart);
+      const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(order);
+      const leaders = mine.filter((s) => s.role === "leader").sort(order);
+      const solo = mine.filter((s) => s.role === "solo").sort(order);
       const machines = [...new Set([...p.machines, ...mine.map((s) => s.machine).filter(Boolean)])];
       out.push({
         key: p.id,
@@ -196,8 +199,8 @@ export function reposOf(hub: HubSnapshot): Repo[] {
         project: "独行",
         machine: "",
         smiths: [],
-        leaders: ungrouped.filter((s) => s.role === "leader").sort(byStart),
-        solo: ungrouped.filter((s) => s.role !== "leader").sort(byStart),
+        leaders: ungrouped.filter((s) => s.role === "leader").sort(order),
+        solo: ungrouped.filter((s) => s.role !== "leader").sort(order),
       });
     }
     return out;
@@ -208,8 +211,8 @@ export function reposOf(hub: HubSnapshot): Repo[] {
   for (const project of projects) {
     const mine = sessions.filter((s) => s.project === project);
     const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(byStart);
-    const leaders = mine.filter((s) => s.role === "leader").sort(byStart);
-    const solo = mine.filter((s) => s.role === "solo").sort(byStart);
+    const leaders = mine.filter((s) => s.role === "leader").sort(order);
+    const solo = mine.filter((s) => s.role === "solo").sort(order);
     if (smiths.length === 0) {
       const lastSmith = mine.filter((s) => s.role === "keeper").sort(byStart).at(-1);
       const machine = lastSmith?.machine ?? mine[0]?.machine ?? hub.projects.find((p) => p.id === project)?.machines[0] ?? "";
@@ -260,8 +263,8 @@ export function findRepo(repos: Repo[], key: string | undefined, sessions: reado
 }
 
 /** The repos by computer (legacy hubs without `ledger` capability). */
-export function reposByMachine(hub: HubSnapshot): Array<{ machine: string; online: boolean; repos: Repo[] }> {
-  const repos = reposOf(hub);
+export function reposByMachine(hub: HubSnapshot, machineId?: string): Array<{ machine: string; online: boolean; repos: Repo[] }> {
+  const repos = reposOf(hub, machineId);
   const names = [...new Set([...hub.machines.map((m) => m.name), ...repos.map((r) => r.machine)])];
   return names
     .map((machine) => ({

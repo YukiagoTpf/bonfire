@@ -124,9 +124,10 @@ struct SteadyRows: Equatable {
     }
 
     /// The live sessions on the page, by id: running, not done, not the
-    /// Fire Keeper.
-    static func live(_ listed: [HubSession]) -> [String: HubSession] {
-        Dictionary(listed.filter { $0.running && !$0.finished && !$0.stale && !$0.session.isFireKeeper }.map { ($0.id, $0) },
+    /// Fire Keeper. When `includeStale` is true (offline cache view in Layout H),
+    /// cached sessions remain visible while marked quiet.
+    static func live(_ listed: [HubSession], includeStale: Bool = false) -> [String: HubSession] {
+        Dictionary(listed.filter { $0.running && !$0.finished && (includeStale || !$0.stale) && !$0.session.isFireKeeper }.map { ($0.id, $0) },
                    uniquingKeysWith: { a, _ in a })
     }
 
@@ -406,9 +407,11 @@ struct HHome: Equatable {
     /// `keep`: rows just answered, saying so for about two seconds
     /// (HAsks.held): one on its own stays on the page until then, though
     /// it is back at work (ui-guidelines 5.11).
-    init(_ listed: [HubSession], keep: Set<String> = []) {
+    /// `includeStale`: keeps cached Smiths/Leaders visible (without red dots) when
+    /// the active space is unreachable (docs/spaces.md §3.2).
+    init(_ listed: [HubSession], keep: Set<String> = [], includeStale: Bool = false) {
         let mine = listed.filter { !$0.session.isFireKeeper }
-        sections = HomeSections(mine)
+        sections = HomeSections(mine, includeStale: includeStale)
         // `waiting` holds Workers only when taken over (HomeSections), so every one there that asks has a row.
         solo = sections.waiting + (sections.fresh + sections.solo).filter { keep.contains($0.id) }
         soloCount = sections.solo.count + sections.fresh.count + sections.waiting.count

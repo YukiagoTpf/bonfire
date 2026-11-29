@@ -5,6 +5,7 @@ import SwiftUI
 /// to Claude, and requires a working directory when the env lacks `ledger` capability.
 struct HFireKeeperStartSheet: View {
     let hubs: Hubs
+    var spaceId: String? = nil
     var onStarted: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +21,7 @@ struct HFireKeeperStartSheet: View {
     @State private var starting = false
     @State private var error: String?
 
-    private var places: [FireKeeperPlace] { hubs.fireKeeperPlaces() }
+    private var places: [FireKeeperPlace] { hubs.fireKeeperPlaces(in: spaceId ?? hubs.activeHub?.id) }
 
     private var needsCwd: Bool {
         guard let place = selectedPlace else { return false }

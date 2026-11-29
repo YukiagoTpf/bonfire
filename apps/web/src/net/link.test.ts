@@ -9,12 +9,13 @@ import { socketFactory } from "./testing";
 
 const markSeen = { case: "markSeen", value: create(MarkSeenSchema) } as const;
 
-function setup(random = () => 0) {
+function setup(random = () => 0, expectedHubId?: string) {
   const { sockets, make } = socketFactory();
   const link = new HubLink({
     url: "wss://hub.example.com/v1/client",
     socket: make,
     random,
+    expectedHubId,
     hello: () => ({ appVersion: "dev", platform: "web", deviceId: "dev1", capabilities: ["runtime"] }),
   });
   const statuses: LinkStatus[] = [];
@@ -52,6 +53,20 @@ describe("HubLink", () => {
     const hello = last().requests("clientHello")[0]!;
     expect(hello.body.case === "clientHello" && hello.body.value).toMatchObject({ protocolVersion: 1, platform: "web", deviceId: "dev1", capabilities: ["runtime"] });
     expect(link.getStatus().kind).toBe("online");
+  });
+
+  it("drops early events and rejects a different hub even when close fires synchronously", async () => {
+    const { link, sockets, last } = setup(() => 0, "another-hub");
+    const event = vi.fn();
+    link.onEvent(event);
+    link.start();
+    last().push({ case: "ok", value: create(OkSchema) });
+    vi.spyOn(last(), "close").mockImplementation(() => last().serverClose(1000));
+    await last().welcome();
+    expect(event).not.toHaveBeenCalled();
+    expect(link.getStatus()).toEqual({ kind: "rejected", code: 4401 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sockets).toHaveLength(1);
   });
 
   it("backs off 1 s doubling to 30 s, times 0.7–1.0", async () => {

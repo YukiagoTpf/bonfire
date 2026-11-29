@@ -1548,8 +1548,10 @@ func (r *runner) onUsage(params json.RawMessage) {
 		// Resume reports the last turn's usage for a turn that never ends here.
 		if len(r.turnUsage) >= 64 {
 			r.turnUsage = map[string]*runtime.TurnUsage{}
+			r.usageOrder = nil
 		}
 		r.turnUsage[body.TurnID] = usage
+		r.noteUsageLocked(body.TurnID)
 	}
 	r.mu.Unlock()
 	r.emit(runtime.SessionMetaEvent{

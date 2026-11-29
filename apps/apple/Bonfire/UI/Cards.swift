@@ -16,7 +16,9 @@ struct QuickAnswer: Identifiable {
 func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     switch ix.content {
     case .permission(let p):
-        var out = [QuickAnswer(label: "允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .once } }, primary: true)]
+        // 「允许」 is this once; an agent that offers only wider grants
+        // gets those (the daemon refuses once there, docs/protocol.md 7.2).
+        var out = offersOnce(p) ? [QuickAnswer(label: "允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .once } }, primary: true)] : []
         // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
         for g in permissionGrants(p) where !(isDestructive(p) && g.scope == .always) {
             out.append(QuickAnswer(label: grantLabel(g.scope), resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = g.scope } }))
@@ -89,7 +91,7 @@ func cardTitle(_ ix: Interaction, agent: String) -> String {
     case .form: "form"
     case nil: ""
     }
-    return cardHeadline(kind, agent: agent)
+    return HNames.cardHeadline(kind, agent: agent) ?? cardHeadline(kind, agent: agent)
 }
 
 /// One icon per kind of card.

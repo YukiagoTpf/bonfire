@@ -3,7 +3,7 @@ import Foundation
 /// UI words for the unified states (docs/architecture.md §6.3).
 func stateLabel(_ s: SessionState) -> String {
     switch s {
-    case .needsYou: "等你"
+    case .needsYou: HNames.waiting
     case .working: "工作中"
     case .unread: "新进展"
     case .idle: "已看"

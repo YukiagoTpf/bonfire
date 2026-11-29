@@ -426,6 +426,9 @@ private struct PermissionForm: View {
         let destructive = isDestructive(p)
         // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
         let grants = permissionGrants(p).filter { !(destructive && $0.scope == .always) }
+        // 「允许」 is this once, when the agent offers it: one offering only
+        // wider grants gets those (the daemon refuses once there, protocol 7.2).
+        let once = offersOnce(p)
         VStack(alignment: .leading, spacing: 6) {
             Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)
@@ -444,8 +447,8 @@ private struct PermissionForm: View {
         if destructive {
             NoticeLine(kind: .warning, text: "这一步改不回来，允许前会再问一次").font(.footnote)
         }
-        OptionBox(options: [.init(label: "允许")] + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
-            let scope: Bonfire_V1_PermissionScope = i == 0 ? .once : grants[i - 1].scope
+        OptionBox(options: (once ? [.init(label: "允许")] : []) + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
+            let scope: Bonfire_V1_PermissionScope = once ? (i == 0 ? .once : grants[i - 1].scope) : grants[i].scope
             // Cannot be undone: not one tap; a yes first.
             if destructive { confirming = scope } else { submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } }) }
         }

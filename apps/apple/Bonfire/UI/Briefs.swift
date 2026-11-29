@@ -7,7 +7,7 @@ import SwiftUI
 /// The attention's own word and dot (docs/ui-guidelines.md 4.3, 11.8).
 func attentionLabel(_ s: HubSession) -> String {
     switch s.attention {
-    case .waitingOnYou: "等你"
+    case .waitingOnYou: HNames.waiting
     case .new: "新进展"
     case .running: "工作中"
     case .archived: s.session.doneAtMs > 0 ? "熄火" : "已归档"
@@ -141,7 +141,8 @@ struct CardAnswer: View {
                 // Cannot be undone: never one tap from a card (ui-guidelines 6.4).
                 Button(action: onOpen) { label("回答") }
                     .accessibilityLabel("回答，打开会话：\(cardText(card))")
-            } else if let card, case .permission = card.content, let allow = quickAnswers(card).first {
+            } else if let card, case .permission(let p) = card.content, offersOnce(p), let allow = quickAnswers(card).first {
+                // Only this once in one tap; wider grants are in the menu below (6.4).
                 Button { run(allow.resolution) } label: { label("允许") }
                     .accessibilityLabel("允许：\(cardText(card))")
             } else if let card, case let quick = quickAnswers(card), !quick.isEmpty {

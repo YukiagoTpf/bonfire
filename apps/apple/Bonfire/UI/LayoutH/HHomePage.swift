@@ -10,17 +10,21 @@ struct HHomePage: View {
 
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
+    @Environment(HAsks.self) private var asks
     @State private var hold = FleetHold()
     @State private var unfolded: Set<String> = []
     /// Where each Leader first came, so rows stay put (ui-guidelines 7.10).
     @State private var seen: [String: Int] = [:]
+    /// The same for the rows on their own.
+    @State private var soloSeen: [String: Int] = [:]
     /// The page's one line of feedback, at the bottom (ui-guidelines 5.10).
     @State private var board = NoticeBoard()
     /// The session whose end, or the Leader whose team's, waits for a yes (6.1).
     @State private var ending: HubSession?
 
     var body: some View {
-        let home = HHome(hubs.listed(hold.fleet))
+        let home = HHome(hubs.listed(hold.fleet), keep: asks.holding)
+        let solo = HHome.stable(home.solo, seen: soloSeen)
         List {
             if !home.sections.keepers.isEmpty {
                 Section {
@@ -65,7 +69,7 @@ struct HHomePage: View {
             }
             if home.soloCount > 0 {
                 Section {
-                    ForEach(home.solo) { s in
+                    ForEach(solo) { s in
                         HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
                             .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
@@ -75,7 +79,8 @@ struct HHomePage: View {
                             .frame(minHeight: 32)
                     }
                 } header: {
-                    header("独行")
+                    // Only the row to all of them: it says 独行 itself (0.4).
+                    if !solo.isEmpty { header("独行") }
                 }
             }
             if home.isEmpty {
@@ -100,6 +105,9 @@ struct HHomePage: View {
         .holdsFleets(hold, hubs)
         .onChange(of: home.sections.leaders.flatMap { $0.leaders.map(\.id) }, initial: true) { _, ids in
             for id in ids where seen[id] == nil { seen[id] = seen.count }
+        }
+        .onChange(of: home.solo.map(\.id), initial: true) { _, ids in
+            for id in ids where soloSeen[id] == nil { soloSeen[id] = soloSeen.count }
         }
         .refreshable { await hubs.refresh() }
         .safeAreaInset(edge: .bottom) {

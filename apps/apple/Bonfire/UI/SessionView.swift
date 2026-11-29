@@ -747,7 +747,7 @@ struct SessionView: View {
                 SessionFace(hubId: hub.id, session: s, project: projectName(s), size: 28)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(summary?.displayTitle ?? model.ref.sessionID).font(.headline).lineLimit(1)
+                Text(summary.map { sessionTitle($0, project: projectName($0)) } ?? model.ref.sessionID).font(.headline).lineLimit(1)
                 subtitle.font(.caption).lineLimit(1)
             }
         }
@@ -758,6 +758,9 @@ struct SessionView: View {
     @ScaledMetric(relativeTo: .caption) private var dotSize: CGFloat = 7
 
     private var subtitle: Text {
+        // A question passed up to it (a Smith asked by its Leader) waits on
+        // the user though the agent itself is done: as its row says (4.3).
+        let state = summary?.attention == .waitingOnYou ? .needsYou : self.state
         let tone = StateTone.of(state)
         let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")

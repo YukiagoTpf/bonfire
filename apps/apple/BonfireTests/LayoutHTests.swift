@@ -209,4 +209,119 @@ struct LayoutHTests {
         let destructive = asks.filter(\.destructive).count
         #expect(allows >= 1 && chooses >= 1 && destructive >= 1)
     }
+
+    // A headless agent's card offering only wider grants (a Codex network
+    // request): the daemon refuses 「允许这一次」 there (protocol 7.2), so the
+    // row offers the session, and no card anywhere allows once in one tap.
+    @Test func aPermissionOfferingOnlyWiderGrantsOpensTheSession() {
+        var card = permission("curl example.com")
+        card.permission.scopes = [.always]
+        card.permission.options = [
+            .with { $0.id = "a"; $0.kind = "allow_always" },
+            .with { $0.id = "d"; $0.kind = "deny_once" },
+        ]
+        card.permission.grants = [.with { $0.scope = .always; $0.optionID = "a" }]
+        #expect(!offersOnce(card.permission))
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
+        guard case .open = ask.answer else { Issue.record("allowed once from a row on a card without once"); return }
+        #expect(!ask.destructive)
+        let quick = quickAnswers(card)
+        #expect(!quick.contains { $0.resolution.permission.allow && $0.resolution.permission.scope == .once })
+        #expect(quick.contains { $0.resolution.permission.scope == .always })
+    }
+
+    @Test func whetherACardOffersOnce() {
+        // From the screen or a hook: by its scopes; none said is once.
+        #expect(offersOnce(.with { $0.scopes = [.once, .session] }))
+        #expect(offersOnce(.with { _ in }))
+        #expect(!offersOnce(.with { $0.scopes = [.session] }))
+        // A headless agent's: by its options.
+        #expect(offersOnce(.with { $0.options = [.with { $0.kind = "allow_once" }, .with { $0.kind = "allow_always" }] }))
+        #expect(!offersOnce(.with { $0.scopes = [.once]; $0.options = [.with { $0.kind = "allow_session" }] }))
+    }
+
+    // A real hub's plan card: its markdown starts 「# 添加 LICENSE 文件」.
+    @Test func aPlanSaysItWantsApprovalByItsTitleAndOpensTheSession() {
+        let card = Interaction.with {
+            $0.id = "p"
+            $0.state = .pending
+            $0.plan = .with { $0.planMarkdown = "\n# 添加 **LICENSE** 文件\n\n## Context\n目录是空的。" }
+        }
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
+        #expect(ask.line == "计划要你批：添加 LICENSE 文件")
+        #expect(ask.isPlan && ask.openLabel == "看计划")
+        guard case .open = ask.answer else { Issue.record("a plan answered on a row"); return }
+        #expect(planTitle("") == "")
+        #expect(cardLine(.with { $0.plan = .with { $0.planMarkdown = "  " } }) == "计划要你批")
+    }
+
+    // Answered on its row, a session on its own is back at work: it would
+    // leave the page at once, its 「已允许这一次」 unseen (5.11). Kept, it
+    // stays till the line closes.
+    @Test func anAnsweredSoloRowStaysWhileItSaysSo() {
+        let answered = item(session("s1", .working, project: "blog", attention: .running))
+        let asking = item(session("s2", .needsYou, project: "blog", attention: .waitingOnYou))
+        #expect(HHome([answered, asking]).solo.map(\.session.ref.sessionID) == ["s2"])
+        let kept = HHome([answered, asking], keep: [answered.id])
+        #expect(kept.solo.map(\.session.ref.sessionID).sorted() == ["s1", "s2"])
+        #expect(kept.soloCount == 2)
+        #expect(kept.asking == 1)
+    }
+
+    @Test func soloRowsStayWhereTheyFirstCame() {
+        let a = item(session("a", .unread, attention: .new))
+        let b = item(session("b", .needsYou, attention: .waitingOnYou))
+        // HomeSections puts the waiting first; a came first, so it stays first.
+        #expect(HHome.stable([b, a], seen: [a.id: 0, b.id: 1]).map(\.session.ref.sessionID) == ["a", "b"])
+        // One not seen yet goes last.
+        let c = item(session("c", .needsYou, attention: .waitingOnYou))
+        #expect(HHome.stable([c, b, a], seen: [a.id: 0, b.id: 1]).map(\.session.ref.sessionID) == ["a", "b", "c"])
+    }
+
+    @MainActor @Test func anAnsweredRowKeepsItsQuestionAndDotUntilItCloses() {
+        let asks = HAsks()
+        let s = item(session("s", .working, attention: .running))
+        // Not asking, nothing held: no question on the row.
+        #expect(asks.ask(s, asking: false) { HAsk(item: s, card: nil) }.map { $0.line } == nil)
+        asks.hold(s.id, "已允许这一次：npm test", line: "要运行 npm test")
+        // The card is gone, the row still says what it answered.
+        #expect(asks.ask(s, asking: false) { HAsk(item: s, card: nil) }?.line == "要运行 npm test")
+        #expect(asks.holding == [s.id])
+        asks.cancelClears()
+    }
+
+    @Test func layoutHWordsOnlyInLayoutH() {
+        // The tests run the tabs: their words stay.
+        #expect(AppLayout.current == .tabs)
+        #expect(HNames.waiting == "等你")
+        #expect(HNames.cardHeadline("plan", agent: "claude") == nil)
+    }
+
+    @Test func aSmithCountsOnlyItsLeadersAtWork() {
+        let k = item(session("k", role: .keeper))
+        var team = TeamLine()
+        team.leaders = 1
+        // Its one Leader waits on it, idle: the Smith is not busy.
+        #expect(smithState(k, team: team) == "空闲")
+        team.leadersWorking = 1
+        #expect(smithState(k, team: team) == "1 个 Leader 在干")
+        #expect(smithState(item(session("k2", .working, role: .keeper)), team: TeamLine()) == "工作中")
+    }
+
+    // A real headless Claude's Bash card: its summary is the agent's
+    // description, the command only in the input. The row shows and
+    // allows the command, not the description.
+    @Test func aRowShowsTheCommandNotTheAgentsDescriptionOfIt() {
+        var card = permission("Check whether style.txt already exists")
+        card.permission.input = #"{"command":"ls -la style.txt","description":"Check whether style.txt already exists"}"#
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
+        #expect(ask.line == "要运行 ls -la style.txt")
+        #expect(ask.answered() == "已允许这一次：ls -la style.txt")
+        // A file's card keeps its summary (the path, shortened).
+        var write = permission("note.txt")
+        write.permission.toolName = "Write"
+        write.permission.input = #"{"file_path":"/home/me/proj/note.txt","content":"hi"}"#
+        #expect(permissionSubject(write.permission) == "note.txt")
+        #expect(HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: write).line == "要改 note.txt")
+    }
 }

@@ -38,6 +38,24 @@ enum HNames {
     /// The home page: in English in every language, like the Fire Keeper.
     static let agents = "Agents"
 
+    /// A session waiting on the user's answer: 「要你回答」 in layout H,
+    /// 「等你」 in the tabs (ui-guidelines 11.10).
+    static var waiting: String { AppLayout.current == .h ? "要你回答" : "等你" }
+
+    /// A card's headline in layout H's words, where they differ from the
+    /// tabs' 「…等你…」 (ui-guidelines 11.10); nil: the same in both.
+    static func cardHeadline(_ kind: String, agent: String) -> String? {
+        guard AppLayout.current == .h else { return nil }
+        let who = agentLabel(agent).isEmpty ? "agent" : agentLabel(agent)
+        switch kind {
+        case "plan": return "计划要你批"
+        case "dialog": return "\(who) 要你选择"
+        case "form": return "\(who) 要你填写"
+        case "question", "permission": return nil
+        default: return waiting
+        }
+    }
+
     /// The rules for what the Agents page shows (「首页规则」 in the tabs).
     static let agentsRules = "Agents 规则"
 
@@ -60,6 +78,13 @@ enum HNames {
     }
 }
 
+/// A session's name on its page: a project's keeper as the shown layout
+/// calls it (「acme Smith」, 「acme Keeper」), not its agent's 「Keeper」;
+/// one the user named, by that name.
+func sessionTitle(_ s: SessionSummary, project: String) -> String {
+    s.role == .keeper && !s.titleByUser && !project.isEmpty ? HNames.keeper(project) : s.displayTitle
+}
+
 /// What a row on layout H's home has the user answer, worked out from its
 /// card.
 enum HAnswer {
@@ -67,7 +92,9 @@ enum HAnswer {
     case allow(Resolution)
     /// One question, a few answers: each a button, the recommended first.
     case choose([QuickAnswer])
-    /// Anything else, and a permission that cannot be undone: the session.
+    /// Anything else: the session. A permission that cannot be undone, or
+    /// that cannot be allowed just this once (its agent offers only wider
+    /// grants, which take a second tap there: ui-guidelines 6.4), too.
     case open
 }
 
@@ -92,7 +119,7 @@ struct HAsk {
     var answer: HAnswer {
         guard let card else { return .open }
         if let p = permission {
-            if isDestructive(p) { return .open }
+            if isDestructive(p) || !offersOnce(p) { return .open }
             return .allow(.with { $0.permission = .with { $0.allow = true; $0.scope = .once } })
         }
         if case .question = card.content {
@@ -104,6 +131,16 @@ struct HAsk {
         return .open
     }
 
+    /// A plan, to be read on the session page before it is approved.
+    var isPlan: Bool {
+        if case .plan? = card?.content { return true }
+        return false
+    }
+
+    /// The panel's one way to the session: 「看计划」 for a plan, else
+    /// 「打开会话」.
+    var openLabel: String { isPlan ? "看计划" : "打开会话" }
+
     /// What it asks, in one line: the question, or 「要运行 npm test」.
     /// On the asker's own row, without 「Leader 求助：」 (ui-guidelines 0.4).
     var line: String {
@@ -113,25 +150,72 @@ struct HAsk {
     }
 
     private func ownLine(_ who: HubSession) -> String {
-        if let p = permission { return "\(permissionVerb(p)) \(p.summary)" }
+        if let p = permission { return "\(permissionVerb(p)) \(permissionSubject(p))" }
         let s = who.session
         if let e = s.escalation.text.trimmed.nonEmpty { return firstLine(e) }
         if let a = s.brief.ask.trimmed.nonEmpty { return firstLine(a) }
-        if let card { return firstLine(cardText(card)) }
+        if let card { return cardLine(card) }
         return who.nowLine
     }
 
     /// What the row says once answered (ui-guidelines 5.11, 6.4).
     func answered(_ picked: String? = nil) -> String {
-        if let p = permission { return "已允许这一次：\(p.summary)" }
+        if let p = permission { return "已允许这一次：\(permissionSubject(p))" }
         return "已回答：\(picked ?? "")"
     }
+}
+
+/// A card in one line: a plan as 「计划要你批：<its title>」, not its
+/// markdown's first line (「# 添加 LICENSE 文件」); the rest its text's
+/// first line.
+func cardLine(_ card: Interaction) -> String {
+    if case .plan(let p)? = card.content {
+        let title = planTitle(p.planMarkdown)
+        return title.isEmpty ? "计划要你批" : "计划要你批：\(title)"
+    }
+    return firstLine(cardText(card))
+}
+
+/// A plan's title: its first line that says something, without the
+/// markdown around it (「# 」, 「**」).
+func planTitle(_ markdown: String) -> String {
+    for raw in markdown.split(whereSeparator: \.isNewline) {
+        var line = raw.trimmingCharacters(in: .whitespaces)
+        while line.hasPrefix("#") { line.removeFirst() }
+        line = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "").trimmed
+        if !line.isEmpty { return line }
+    }
+    return ""
+}
+
+/// Whether a permission can be allowed just this once. A headless agent's
+/// card says so in its options (allow_once); the daemon refuses 「允许这一次」
+/// on one offering only wider grants (docs/protocol.md 7.2). A card from
+/// the screen or a hook says it in its scopes; none said: once.
+func offersOnce(_ p: Bonfire_V1_PermissionRequest) -> Bool {
+    if !p.options.isEmpty { return p.options.contains { $0.kind == "allow_once" } }
+    return p.scopes.isEmpty || p.scopes.contains(.once)
 }
 
 /// An option's words without the 「（推荐）」 displayLabel adds: the row
 /// says 「推荐」 its own way (ui-guidelines 8.12).
 func optionLabel(_ q: QuickAnswer) -> String {
     q.label.replacingOccurrences(of: "（推荐）", with: "").trimmed
+}
+
+/// What a permission would run or change, as a row shows it before one
+/// tap allows it: a shell tool's command itself. A headless Claude's card
+/// sums a command up in the agent's own words (「Check whether style.txt
+/// exists」), the command only in its input; a row must not allow what it
+/// does not show.
+func permissionSubject(_ p: Bonfire_V1_PermissionRequest) -> String {
+    if ["bash", "shell", "exec_command", "run_shell_command"].contains(p.toolName.lowercased()),
+       let data = p.input.data(using: .utf8),
+       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        if let c = obj["command"] as? String, !c.trimmed.isEmpty { return c.trimmed }
+        if let parts = obj["command"] as? [String], !parts.isEmpty { return parts.joined(separator: " ") }
+    }
+    return p.summary.trimmed.isEmpty ? p.input : p.summary
 }
 
 /// 「要运行」 a command, 「要改」 a file.
@@ -214,11 +298,14 @@ struct HHome: Equatable {
     /// All on their own, behind 「独行 · N 个会话 ›」.
     var soloCount: Int
 
-    init(_ listed: [HubSession]) {
+    /// `keep`: rows just answered, saying so for about two seconds
+    /// (HAsks.held): one on its own stays on the page until then, though
+    /// it is back at work (ui-guidelines 5.11).
+    init(_ listed: [HubSession], keep: Set<String> = []) {
         let mine = listed.filter { !$0.session.isFireKeeper }
         sections = HomeSections(mine)
         // `waiting` holds Workers only when taken over (HomeSections), so every one there that asks has a row.
-        solo = sections.waiting + sections.fresh
+        solo = sections.waiting + sections.fresh + sections.solo.filter { keep.contains($0.id) }
         soloCount = sections.solo.count + sections.fresh.count + sections.waiting.count
     }
 
@@ -250,6 +337,15 @@ struct HHome: Equatable {
                 })
             }
             .sorted { $0.project.localizedStandardCompare($1.project) == .orderedAscending }
+    }
+
+    /// Rows in the order they first came (`seen`), so one answered, newly
+    /// asking or done does not move under the finger (ui-guidelines 7.10).
+    static func stable(_ rows: [HubSession], seen: [String: Int]) -> [HubSession] {
+        let order = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+        return rows.sorted {
+            (seen[$0.id] ?? Int.max, order[$0.id] ?? 0) < (seen[$1.id] ?? Int.max, order[$1.id] ?? 0)
+        }
     }
 
     static func shown(_ g: LeaderGroup, unfolded: Bool, children: [String: [HubSession]] = [:]) -> [HubSession] {

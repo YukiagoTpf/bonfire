@@ -60,9 +60,11 @@ struct KeeperTarget: Identifiable, Equatable {
     var lastActiveMs: Int64 { latest.session.updatedAtMs }
     var cwd: String { latest.session.cwd }
 
-    /// "my-mac 上的 Keeper", or where a new one would start.
+    /// "my-mac 上的 Keeper" (layout H: "my-mac 上的 acme Smith"), or where
+    /// a new one would start.
     var whereLine: String {
-        keeper.map { "\($0.machine) 上的 Keeper" } ?? "还没有 Keeper，会在 \(machine) 上开一个"
+        let who = AppLayout.current == .h ? HNames.smith(project) : "Keeper"
+        return keeper.map { "\($0.machine) 上的 \(who)" } ?? "还没有 \(who)，会在 \(machine) 上开一个"
     }
 }
 

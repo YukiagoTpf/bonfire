@@ -450,12 +450,53 @@ type approvalParams struct {
 	TurnID             string          `json:"turnId"`
 	ItemID             string          `json:"itemId"`
 	ApprovalID         string          `json:"approvalId"`
-	Command            string          `json:"command"`
+	Command            approvalCommand `json:"command"`
 	Reason             string          `json:"reason"`
 	GrantRoot          string          `json:"grantRoot"`
 	Cwd                string          `json:"cwd"`
 	Permissions        json.RawMessage `json:"permissions"`
 	AvailableDecisions json.RawMessage `json:"availableDecisions"`
+}
+
+// approvalCommand is the command an approval asks to run. The v2
+// item/commandExecution/requestApproval sends it as one string; the older
+// execCommandApproval sends the argument vector.
+type approvalCommand struct {
+	Text string   // the command line as shown
+	Argv []string // set when the server sent a vector
+}
+
+func (c *approvalCommand) UnmarshalJSON(b []byte) error {
+	*c = approvalCommand{}
+	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		c.Text = s
+		return nil
+	}
+	var argv []string
+	if err := json.Unmarshal(b, &argv); err != nil {
+		return err
+	}
+	c.Argv = argv
+	c.Text = displayArgv(argv)
+	return nil
+}
+
+// displayArgv joins an argument vector for the card, quoting words a
+// reader would otherwise misread as several.
+func displayArgv(argv []string) string {
+	words := make([]string, len(argv))
+	for i, a := range argv {
+		if a != "" && !strings.ContainsAny(a, " \t\n'\"\\$`;&|<>()*?[]{}~#!") {
+			words[i] = a
+			continue
+		}
+		words[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(words, " ")
 }
 
 type questionParams struct {

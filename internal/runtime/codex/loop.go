@@ -680,11 +680,17 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 	native := approvalNativeKey(p.ItemID, p.ApprovalID, idKey(msg.ID))
 	opts := permissionOptions(p.AvailableDecisions)
 	toolName := "commandExecution"
-	summary := p.Command
-	input := p.Command
+	summary := p.Command.Text
+	input := p.Command.Text
 	// Judged here on the whole command: a card kept across a restart keeps
-	// only its start.
-	verdict := danger.Check(toolName, "", p.Command, p.Command)
+	// only its start. A vector is judged as one, not re-split from the
+	// text shown.
+	judged := p.Command.Text
+	if p.Command.Argv != nil {
+		b, _ := json.Marshal(p.Command.Argv)
+		judged = string(b)
+	}
+	verdict := danger.Check(toolName, "", judged, p.Command.Text)
 	switch detail {
 	case "file":
 		toolName = "fileChange"

@@ -885,6 +885,11 @@ message Turn {
   bool from_team = 25;
   // Which of interjections the team sent, as indexes into it.
   repeated uint32 team_interjections = 26;
+  // Item-seq cursor when the turn's state last changed without a new
+  // item (a stalled turn marked interrupted). Re-subscribe with since
+  // >= seq_to still includes the turn when state_seq > since
+  // (docs/protocol.md §6.2). Unset on turns that only moved with items.
+  uint64 state_seq = 27;
 }
 
 // ---------------------------------------------------------------------------

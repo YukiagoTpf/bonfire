@@ -548,7 +548,9 @@ func (h *Hub) subscribeSession(c sink, ref *pb.SessionRef, since uint64, history
 		// what changed after that, not 20 turns again over a slow link
 		// (docs/protocol.md §6.2, ui-polish.md F14).
 		ss := snap.GetSessionSnapshot()
-		ss.Turns = slices.DeleteFunc(ss.Turns, func(t *pb.Turn) bool { return t.SeqTo <= since && !t.Abandoned })
+		ss.Turns = slices.DeleteFunc(ss.Turns, func(t *pb.Turn) bool {
+			return t.SeqTo <= since && !t.Abandoned && t.StateSeq <= since
+		})
 	}
 	from := since + 1
 	if since == 0 || rewritten {

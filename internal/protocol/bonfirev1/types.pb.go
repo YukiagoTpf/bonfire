@@ -5028,8 +5028,13 @@ type Turn struct {
 	FromTeam bool `protobuf:"varint,25,opt,name=from_team,json=fromTeam,proto3" json:"from_team,omitempty"`
 	// Which of interjections the team sent, as indexes into it.
 	TeamInterjections []uint32 `protobuf:"varint,26,rep,packed,name=team_interjections,json=teamInterjections,proto3" json:"team_interjections,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Item-seq cursor when the turn's state last changed without a new
+	// item (a stalled turn marked interrupted). Re-subscribe with since
+	// >= seq_to still includes the turn when state_seq > since
+	// (docs/protocol.md §6.2). Unset on turns that only moved with items.
+	StateSeq      uint64 `protobuf:"varint,27,opt,name=state_seq,json=stateSeq,proto3" json:"state_seq,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Turn) Reset() {
@@ -5242,6 +5247,13 @@ func (x *Turn) GetTeamInterjections() []uint32 {
 		return x.TeamInterjections
 	}
 	return nil
+}
+
+func (x *Turn) GetStateSeq() uint64 {
+	if x != nil {
+		return x.StateSeq
+	}
+	return 0
 }
 
 type QuestionOption struct {
@@ -7704,7 +7716,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x05tools\x18\x01 \x01(\rR\x05tools\x12\x1a\n" +
 	"\bthinking\x18\x02 \x01(\rR\bthinking\x12\x1f\n" +
 	"\vduration_ms\x18\x03 \x01(\x03R\n" +
-	"durationMs\"\xf8\a\n" +
+	"durationMs\"\x95\b\n" +
 	"\x04Turn\x12\x17\n" +
 	"\aturn_id\x18\x01 \x01(\tR\x06turnId\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\x04R\x03rev\x12\x19\n" +
@@ -7733,7 +7745,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x18interjection_attachments\x18\x17 \x03(\v2\x16.bonfire.v1.AttachmentR\x17interjectionAttachments\x12\x16\n" +
 	"\x06digest\x18\x18 \x01(\tR\x06digest\x12\x1b\n" +
 	"\tfrom_team\x18\x19 \x01(\bR\bfromTeam\x12-\n" +
-	"\x12team_interjections\x18\x1a \x03(\rR\x11teamInterjections\"x\n" +
+	"\x12team_interjections\x18\x1a \x03(\rR\x11teamInterjections\x12\x1b\n" +
+	"\tstate_seq\x18\x1b \x01(\x04R\bstateSeq\"x\n" +
 	"\x0eQuestionOption\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +

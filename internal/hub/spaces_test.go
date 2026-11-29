@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -261,5 +262,58 @@ func TestRelayOnlyUplinkEnforcesScope(t *testing.T) {
 	row, err := th.store.Link("company")
 	if err != nil || row.Waiting != 2 {
 		t.Fatalf("LinkAttention on relay-only uplink: row=%+v err=%v", row, err)
+	}
+}
+
+func TestLinkAttentionIgnoredPreHelloAndClipsName(t *testing.T) {
+	th := newTestHub(t)
+	fs := &fakeSender{gone: map[string]bool{}}
+	th.SetPushSender(pb.PushPlatform_PUSH_PLATFORM_APNS, fs)
+	dev, _ := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	if err := th.store.PutPushTarget(PushTarget{
+		DeviceID: dev.ID, Platform: pb.PushPlatform_PUSH_PLATFORM_APNS,
+		Token: "apns-tok", AppID: "app.bonfire", Prefs: &pb.PushPrefs{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	u := &uplink{
+		h: th.Hub, cfg: LinkConfig{Name: "work", Relay: true},
+		log: th.log, welcomed: false, remoteID: "",
+		machines: map[string]*daemonConn{},
+		wake:     make(chan struct{}, 1), done: make(chan struct{}),
+	}
+
+	// 1. Pre-hello LinkAttention must be completely ignored (no push, no waiting stored).
+	u.applyAttention(&pb.LinkAttention{
+		HubId:   "../evil?foo=bar#x",
+		HubName: "Spoofed",
+		Waiting: 1,
+	})
+	time.Sleep(50 * time.Millisecond)
+	if len(fs.kinds()) != 0 {
+		t.Fatalf("pre-hello LinkAttention sent push: %+v", fs.last())
+	}
+	if row, _ := th.store.Link("work"); row.Waiting != 0 {
+		t.Fatalf("pre-hello LinkAttention persisted waiting=%d", row.Waiting)
+	}
+
+	// 2. Post-hello LinkAttention uses validated u.remoteID and clips oversized HubName.
+	th.mu.Lock()
+	u.welcomed = true
+	u.remoteID = "hwork1"
+	th.mu.Unlock()
+	u.applyAttention(&pb.LinkAttention{
+		HubId:   "../ignored",
+		HubName: strings.Repeat("A", 200),
+		Waiting: 1,
+	})
+	waitFor(t, "space_waiting push", func() bool { return len(fs.kinds()) == 1 })
+	m := fs.last()
+	if got := m.Data["link"]; got != "bonfire://space/hwork1" {
+		t.Fatalf("push link=%q, want bonfire://space/hwork1", got)
+	}
+	if n := utf8.RuneCountInString(m.Data["hub_name"]); n > 64 {
+		t.Fatalf("hub_name not clipped: %d runes (%q)", n, m.Data["hub_name"])
 	}
 }

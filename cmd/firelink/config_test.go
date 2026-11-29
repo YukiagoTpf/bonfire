@@ -63,6 +63,21 @@ tailcat_address_file = "/etc/firelink/lab.tailcat"
 	}
 }
 
+func TestConfigWeb(t *testing.T) {
+	path := writeConfig(t, baseConfig+"[web]\ndir = \"web/dist\"\n")
+	cfg, err := loadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(filepath.Dir(path), "web", "dist"); cfg.Web.Dir != want {
+		t.Fatalf("web dir %q, want %q", cfg.Web.Dir, want)
+	}
+	cfg, err = loadConfig(writeConfig(t, baseConfig))
+	if err != nil || cfg.Web.Dir != "" {
+		t.Fatalf("default web dir %q %v", cfg.Web.Dir, err)
+	}
+}
+
 func TestExampleConfigLoads(t *testing.T) {
 	if _, err := loadConfig("../../deploy/firelink/config.example.toml"); err != nil {
 		t.Fatal(err)

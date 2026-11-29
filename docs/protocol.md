@@ -137,12 +137,13 @@ message Error {
 
 - 地址是 `wss://<hub>/v1/client`，端口由部署决定。
 - 认证放在升级请求的头里：`Authorization: Bonfire <token>`。故意不用 `Bearer`，避免被通用中间件误处理。
+- 浏览器设不了这个头，改用 cookie，见第 3.7 节。
 - 连接建立后 15 秒内必须收到 `ClientHello`，否则断开（4401）：
 
 | 字段 | 说明 |
 | --- | --- |
 | `protocol_version` | 1 |
-| `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`…… |
+| `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`、`web`（浏览器，第 3.7 节）…… |
 | `device_id` | 配对时 hub 分配的 |
 | `capabilities` | App 报 `terminal`、`hub_update`，见第 2.3、2.4 节 |
 | `drops` | 上次连上以后，这个 App 的连接都是怎么断的，最多 10 条，见第 3.5 节。可以不填 |
@@ -165,7 +166,7 @@ message Error {
 
 - 客户端每 20 秒发一次 WebSocket ping，连续 3 次没回 pong 就当连接已断。收到任何帧都重新计数。
 - hub 给 App 每 15 秒发一次 ping，20 秒没有 pong 就断开；给机器每 30 秒一次，60 秒没有就断开。App 的连接死了 hub 还不知道时，它仍算「在前台」：hub 不给这台设备推送，这时做完的一轮也会被记成看过（`architecture.md` 第 6.4 节），所以 App 的要查得快。
-- 同一台设备的 App 握手成功时，hub 关掉这台设备之前的连接（1001）：App 一个 hub 只开一条，旧的就是已经死了、hub 还没发现的。命令行（`platform` 以 `cli` 开头）可以同时开几条，不受影响。
+- 同一台设备的 App 握手成功时，hub 关掉这台设备之前的连接（1001）：App 一个 hub 只开一条，旧的就是已经死了、hub 还没发现的。命令行（`platform` 以 `cli` 开头）可以同时开几条，不受影响；浏览器（`web`）的几个标签页共用一个 cookie，也可以同时开着。
 - 重连间隔：从 1 秒起翻倍，最长 30 秒，每次乘一个 0.7–1.0 的随机系数。连接稳定 10 秒后，间隔重置。
   - 收到 1013（hub 过载）时，下一次至少等 5 秒。
 - 断线不到 5 秒时，界面上不提示「连不上」。
@@ -198,11 +199,12 @@ message Error {
 | --- | --- | --- |
 | `GET /v1/health` | 不需要 | `{"ok":true}`；数据库连不上回 503 `{"ok":false}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
-| `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；交给机器时出别的错回 502；会话不存在回 404；hub 关掉了文件区回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
-| `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404，超过 512 MB 回 413，hub 放不下回 507，取的时候出别的错回 502；机器的 token 回 403。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，`Cache-Control: private, max-age=31536000, immutable`。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
-| `PUT /v1/personas/{family}` | owner 设备的 token | 导入或换掉一个模型家族的人设图（第 5.3 节）。请求体就是图：PNG、JPEG 或 WebP，按文件头认，`Content-Type` 不管；最大 512 KB。成功回 200：`{"family","image_id","mime","size","updated_at_ms"}`。不是 owner 回 403；家族名不对回 400；不是这三种图回 415；太大回 413；已经有 64 个、又是新的家族回 409 |
-| `DELETE /v1/personas/{family}` | owner 设备的 token | 删掉这个家族的图，回 204；没有回 404 |
-| `GET /v1/personas/{family}` | 客户端设备的 token | 这个家族的图。`ETag` 是 `"<image_id>"`，`Cache-Control: private, no-cache`，带 `If-None-Match` 回 304；没有回 404。带 `Content-Security-Policy: sandbox` |
+| `POST /v1/web/logout` | 浏览器的 cookie | 浏览器退出：吊销这台设备、清掉 cookie，回 204。见第 3.7 节 |
+| `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token，或浏览器的 cookie（第 3.7 节，下同） | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；交给机器时出别的错回 502；会话不存在回 404；hub 关掉了文件区回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
+| `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token 或 cookie | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404，超过 512 MB 回 413，hub 放不下回 507，取的时候出别的错回 502；机器的 token 回 403。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，`Cache-Control: private, max-age=31536000, immutable`。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
+| `PUT /v1/personas/{family}` | owner 设备的 token 或 cookie | 导入或换掉一个模型家族的人设图（第 5.3 节）。请求体就是图：PNG、JPEG 或 WebP，按文件头认，`Content-Type` 不管；最大 512 KB。成功回 200：`{"family","image_id","mime","size","updated_at_ms"}`。不是 owner 回 403；家族名不对回 400；不是这三种图回 415；太大回 413；已经有 64 个、又是新的家族回 409 |
+| `DELETE /v1/personas/{family}` | owner 设备的 token 或 cookie | 删掉这个家族的图，回 204；没有回 404 |
+| `GET /v1/personas/{family}` | 客户端设备的 token 或 cookie | 这个家族的图。`ETag` 是 `"<image_id>"`，`Cache-Control: private, no-cache`，带 `If-None-Match` 回 304；没有回 404。带 `Content-Security-Policy: sandbox` |
 | `GET /v1/app/latest?platform=android` | token（任何角色） | 这个平台的最新版本：`platform`、`build`（递增整数）、`version`、`commit`、`notes`、`size`、`sha256`（小写十六进制）、`published_at_ms`。bonfire 的还有 `sums`、`sums_sig`（2026-11-06 加）：这一版 dist 的 `SHA256SUMS` 原文和它的 ed25519 签名，都是 base64；daemon 验过签、核过这个平台那一行才换（`deploy.md` 第 8 节）。以前的 hub、`firelink release -unsigned` 发的没有这两个字段。没有发过版、hub 没配发版目录回 404。`platform` 是 `android`、`ios`，或者 bonfire 自己的 `bonfire-<系统>-<架构>`（`darwin-arm64`、`darwin-amd64`、`linux-amd64`、`linux-arm64`、`windows-amd64`，daemon 自动更新用，`architecture.md` 第 14.2 节），别的回 400 |
 | `GET /v1/app/{platform}/{build}/package` | token（任何角色） | 安装包（APK、IPA，或 bonfire 的程序）。支持 `Range` 续传，`ETag` 是 `"<sha256>"`，可以配 `If-Range`。已经被清掉的版本回 404 |
 | `POST /v1/app/releases` | owner 设备的 token | 发版。`multipart/form-data`，两部分，`meta` 在前：`meta`（JSON：`platform`、`build`、`version`、`commit`、`notes`；bonfire 的还要 `sums`、`sums_sig`，同 `latest`）和 `package`。大小、哈希、时间由 hub 算。成功回 201 和这个版本（同 `latest`）。bonfire 的没有签名、签名不是 hub 认的钥匙、或者包和签过名的 `SHA256SUMS` 里那一行对不上，回 400。不是 owner 回 403；发的是 `bonfire-*`、而 hub 配置没打开 `releases.bonfire_uploads` 也回 403（默认关，只能在 hub 本机 `firelink release`，`architecture.md` 第 13.5 节）；`build` 不比已有的大回 409；包超过 512 MB 回 413 |
@@ -221,8 +223,9 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 `POST /v1/pair` 用 JSON：
 
 - 请求：`{"code": "<一次性码>", "platform": "darwin"}`。
-- 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。
-- 失败：401（码不对、过期或已用过）、400（请求格式不对）、429（失败太多）。错误体是 `{"error": "..."}`。
+- 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。`Cache-Control: no-store`。
+- `platform` 是 `web`（浏览器）时：要同源的 `Origin`，只收 owner、limited 的码，体里没有 `token`，token 放在 cookie 里。见第 3.7 节。
+- 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（浏览器：`Origin` 不对，或者码不是给设备的）、429（失败太多）。错误体是 `{"error": "..."}`。
 - 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。所有地址加起来 10 分钟内失败 100 次，所有地址都回 429。HTTP 接口的 token、iOS 安装票、一键装的码也算在里面；请求格式不对（400）也算一次失败。
 
 WebSocket 认证失败时，hub 先完成升级，再用关闭码告诉对方原因（第 3.3 节），这样客户端和 daemon 知道不要再重连。hub 怎么 ping 见第 3.2 节。
@@ -283,6 +286,94 @@ hub 不自己换程序，只告诉 owner 设备，由人在服务器上 `sudo fi
 - limited 设备都收不到。
 - 没报 `hub_update` 的（老 App、命令行客户端）只在握手时拿到。
 - App 在「电脑 › 管理」里多一行「Firelink 有新版」，点开是要在服务器上运行的命令（`layout.md` 第 3.4 节）。
+
+### 3.7 浏览器
+
+网页客户端（`apps/web`）在浏览器里跑。浏览器给 WebSocket 升级请求设不了 `Authorization` 头，所以浏览器用 cookie 认证（2026-11-28，`internal/hub/web.go`）。
+
+**配对**：
+
+- `POST /v1/pair`，`"platform": "web"`。
+- 要带同源的 `Origin`（下面「同源」），否则 403。
+- 只收 owner、limited 的码。机器码、hublink 码回 403，码不用掉，还能拿去正常配。
+- 成功回 200，体里没有 `token`。token 在 cookie 里：
+
+```
+Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict
+```
+
+- `Max-Age` 是 400 天，浏览器的上限。
+- `HttpOnly`：页面的脚本读不到 token。`__Host-`：浏览器只在 `Secure`、`Path=/`、不带 `Domain` 时收它，别的子域名设不了、也盖不掉。
+- 设备在 hub 上记成 `platform = web`。`firelink devices`、`firelink revoke` 照常用。
+- 浏览器已经带着一个有效的 cookie 又配对：新的配好以后，吊销 cookie 原来那台设备（它开着的连接 4410）。不然旧 token 没人拿着、却一直有效。配对失败时不动旧的。
+
+**哪里认 cookie**：
+
+| 接口 | `Origin` |
+| --- | --- |
+| `GET /v1/client`（WebSocket） | 必须带，必须同源 |
+| `POST /v1/uploads`、`PUT /v1/personas/{family}`、`DELETE /v1/personas/{family}`、`POST /v1/web/logout` | 必须带，必须同源 |
+| `GET /v1/blobs/{id}`、`GET /v1/personas/{family}` | 可以不带（`<img>` 不带）；带了就必须同源 |
+
+- 请求带了 `Authorization` 头就只看头，不看 cookie。
+- 只认 `platform = web` 的设备的 token：App、命令行的 token 放进 cookie 不认，机器、hublink 的更不认。
+- 别的接口（`/v1/daemon`、`/v1/hublink`、App 更新、发版）不认 cookie。
+- 浏览器带了 `Sec-Fetch-Site` 时，只收 `same-origin`、`none`。`same-site` 也拒：同一个主域名下别的子域名的页面，cookie 照样会带上（SameSite 只看主域名），但不能拿 hub 的图。
+- `Origin` 不对回 403；WebSocket 在升级前就回。cookie 里的 token 不对：HTTP 回 401；WebSocket 先升级再用关闭码（4401，吊销了是 4410，第 3.3 节）。
+- 403 计入第 3.4 节的失败限频；401 怎么算见下面。
+- cookie 里的 token 不对、已吊销时，回应里同时清掉 cookie（`Max-Age=0`，WebSocket 在 101 的回应里），浏览器就不再带它。
+- 失败限频（第 3.4 节）：
+  - 已吊销的 token 不算失败：它不是猜的；
+  - 不认识的 token（比如 hub 的数据库换回了旧的）同一个 10 分钟里只算一次：一页上的十几张图会同时带着它来；
+  - 每次换一个值来猜的，照样每次都算。
+  - App 用的 `Authorization` 头不变：吊销的、不对的都照旧每次算一次。
+- 连上以后和 App 一样，`ClientHello` 的 `platform` 写 `web`。几个标签页可以同时连着，不互相挤掉（第 3.2 节）。看的是配对时记下的 `platform = web`，不是 `ClientHello` 里写的。
+
+**同源**：`Origin` 的协议、主机、端口（默认端口不算）等于下面任意一个，才算同源：
+
+- 客户端连 hub 用的协议，加请求的 `Host`。协议：hub 自己做 TLS 时是 https；`tls.mode = "proxy"` 也是 https（代理做的 TLS）；`off` 是 http。
+- 配置里的 `url`。
+
+代理后面（`proxy`）：
+
+- 代理照原样转 `Host` 时（cloudflared 默认这样；nginx 要 `proxy_set_header Host $host`，`deploy.md` 第 1.5 节），和 `Host` 比；
+- 不转时和 `url` 比，所以 `url` 要写外面看到的地址。
+
+`Origin: null`、带路径的、别的协议，都不算同源。
+
+**退出**：`POST /v1/web/logout`
+
+- 只认 cookie，要同源的 `Origin`。
+- 吊销这台设备（和 `firelink revoke` 一样）、清掉 cookie（`Max-Age=0`），回 204。
+- 204 带 `Clear-Site-Data: "cache", "storage"`：文件是 `private, immutable` 缓存的，退出后不该留在浏览器里；网页存的东西也一起清掉。
+- 这台设备开着的 WebSocket 马上以 4410 关掉，不等 30 秒一次的扫描。恰好同时在握手的连接，下一次扫描时关。
+- 已经吊销的 cookie 也回 204，照样清掉 cookie 和缓存。没有 cookie、不是浏览器的 token 回 401。
+
+**网页本身**：hub 配置里写了 `[web] dir` 时，`/v1` 以外的路径由 hub 发这个目录里的文件（`deploy.md` 第 1.6 节）。这样网页和 hub 同源，cookie 才用得上。
+
+- 有这个文件就发它。
+- 没有这个文件、路径最后一段又没有扩展名（像是网页里的路由，比如 `/session/…`）：发 `index.html`，刷新深链接也能打开。
+- 别的回 404。`/v1/` 下没有的路径回 JSON 的 404。
+- 以 `.` 开头的文件和目录不发；路径里带 `~` 的也不发（Windows 的短文件名，比如 `ENV~1`，可能就是 `.env`）；目录以外的文件拿不到，经符号链接也不行（`os.Root`）。
+- 只有 GET、HEAD。
+- 每个回应都带：
+  - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src blob:; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`；
+  - `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。
+- 这份 CSP 和 `index.html` 里 meta 的那份（`apps/web/vite.config.ts`）同时生效，浏览器只放行两份都允许的：
+  - `style-src 'unsafe-inline'` 是页面要的，`frame-src blob:` 给沙盒里的 agent HTML；
+  - `connect-src` 收窄到 `'self'`，只连这个 hub（CSP 3 的 `'self'` 包括同一主机的 `wss:`）；
+  - `frame-ancestors` 在 meta 里不生效，只能放在头里；
+  - 网页不用 worker，`worker-src 'none'`；
+  - 头里放行 `blob:` 的音视频，meta 那份现在没写 `media-src`（退回 `default-src 'self'`），所以 `blob:` 的音视频还是被挡；要用时两份都得放行。
+- 缓存：`assets/` 下的文件名带内容哈希，`Cache-Control: public, max-age=31536000, immutable`；`index.html` 和别的文件 `no-cache`。
+- 没写 `dir` 时和以前一样，`/` 回 404。
+
+**本机开发**：
+
+- `__Host-` 的 cookie 必须 `Secure`。`http://localhost` 上：Firefox 收；Chrome 收 `Secure`、不收 `__Host-`；Safari 都不收（2023 年的实测，未验证现在的版本）。所以开发时也要 https。
+- 做法：Vite 开发服务器开 https（比如 mkcert 的证书），把 `/v1` 代理到本机的 hub，WebSocket 也代理（`ws: true`），不改 `Host`（`changeOrigin: false`）。
+- hub 当成在代理后面：`tls.mode = "proxy"`、`listen = "127.0.0.1:<端口>"`、`url = "https://localhost:5173"`。页面和 hub 就同源了。
+- 局域网地址的 http 页面拿不到这个 cookie。
 
 ## 4. 主题和订阅
 

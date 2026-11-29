@@ -596,8 +596,18 @@ var ErrBadCode = errors.New("invalid or expired pairing code")
 // ErrRevoked is returned for the token of a revoked device.
 var ErrRevoked = errors.New("device revoked")
 
+// ErrWrongRole is returned for a pairing code of a role the caller does not
+// take; the code is left unused.
+var ErrWrongRole = errors.New("this code is not for this kind of device")
+
 // RedeemPairCode consumes a code and creates the device with a new token.
 func (s *Store) RedeemPairCode(code, platform string) (*Device, string, error) {
+	return s.RedeemPairCodeAs(code, platform, nil)
+}
+
+// RedeemPairCodeAs is RedeemPairCode for callers that take only some roles:
+// a code whose role allow refuses is left unused, with ErrWrongRole.
+func (s *Store) RedeemPairCodeAs(code, platform string, allow func(pb.DeviceRole) bool) (*Device, string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, "", err
@@ -612,6 +622,9 @@ func (s *Store) RedeemPairCode(code, platform string) (*Device, string, error) {
 	}
 	if err != nil {
 		return nil, "", err
+	}
+	if allow != nil && time.Now().UnixMilli() <= expires && !allow(pb.DeviceRole(role)) {
+		return nil, "", ErrWrongRole
 	}
 	if _, err := tx.Exec(`DELETE FROM pair_codes WHERE code_hash = ?`, hashSecret(code)); err != nil {
 		return nil, "", err

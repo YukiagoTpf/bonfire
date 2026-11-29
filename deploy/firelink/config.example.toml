@@ -66,6 +66,12 @@ cloudflare_token_file = "/etc/firelink/cloudflare-token"
 # so by default only `firelink release` on this machine publishes them.
 #bonfire_uploads = true
 
+[web]
+# The web client for browsers (docs/deploy.md §1.6): apps/web's build
+# (npm run build makes dist/). Served at every path outside /v1; off when
+# not set. Browsers pair with a device code and keep an HttpOnly cookie.
+#dir = "/var/lib/firelink/web"
+
 [update]
 # Look for a newer firelink a few minutes after start and then daily, and
 # tell the owner devices (in the apps' Machines tab). The hub never replaces

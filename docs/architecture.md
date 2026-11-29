@@ -1088,6 +1088,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
 
 - **生成和存储**：32 字节随机数。hub 只存 SHA-256。
 - **请求头**：`Authorization: Bonfire <token>`。
+- **浏览器**（网页客户端）设不了这个头：配对时 `platform = web`，token 放进 HttpOnly 的 cookie `__Host-bonfire`，页面的脚本读不到。只在 `/v1/client`、文件、人设图这几个接口上认，而且要带这个 hub 自己的 `Origin`（防跨站请求伪造）；`POST /v1/web/logout` 吊销。规则见 `protocol.md` 第 3.7 节。
 - **角色**：
 
 | 角色 | 给谁 | 能做什么 |
@@ -1154,7 +1155,8 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
   - token 只存哈希；
   - 数据库文件权限 0600。
 - **hub 会被全网扫描**：证书的签发记录是公开的（Certificate Transparency），新域名一出现就会被扫描器盯上。实测证书签下来不到 2 分钟，就有扫描器来访问这个端口。所以：
-  - 不需要 token 的接口只留健康检查、配对、一键装（凭一次性码，第 13.3 节）和 iOS 的安装清单、安装包（凭 10 分钟的票，第 14.3 节）；
+  - 不需要 token 的接口只留健康检查、配对、一键装（凭一次性码，第 13.3 节）和 iOS 的安装清单、安装包（凭 10 分钟的票，第 14.3 节）；配了 `[web] dir` 时还有网页的静态文件（没有数据，`protocol.md` 第 3.7 节）；
+  - 浏览器的 cookie：`HttpOnly`、`SameSite=Strict`、`__Host-`；改东西的请求和 WebSocket 都要同源的 `Origin`；网页带严格的 CSP、不能被别的页面嵌进框里。网页上有 XSS，脚本还是能借 cookie 操作，只是拿不走 token；
   - 健康检查不返回版本号，免得被拿去对照已知漏洞；
   - 配对接口和认证失败都要限频；
   - 可以改用通配符证书（比如 `*.example.com`，DNS-01 能签），这样公开的签发记录里看不到 hub 的具体域名。

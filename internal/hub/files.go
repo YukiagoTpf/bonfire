@@ -62,7 +62,7 @@ func (h *Hub) envOnline(machineID, envID string) bool {
 // the file is for the first message of a session not started yet
 // (StartSession.attachments); only owners start sessions.
 func (s *server) upload(w http.ResponseWriter, r *http.Request) {
-	dev := s.authenticate(w, r)
+	dev := s.authenticateClient(w, r)
 	if dev == nil {
 		return
 	}
@@ -247,7 +247,7 @@ func (h *Hub) readBlob(ref *pb.SessionRef, id string, off int64) (*pb.BlobPart, 
 // blob serves a stored file, with Range, fetching it from the session's
 // machine the first time.
 func (s *server) blob(w http.ResponseWriter, r *http.Request) {
-	dev := s.authenticate(w, r)
+	dev := s.authenticateClient(w, r)
 	if dev == nil {
 		return
 	}

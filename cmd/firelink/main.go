@@ -195,6 +195,14 @@ func serveCmd(args []string) error {
 	if cfg.TLS.Mode == "proxy" {
 		h.BehindProxy(cfg.TLS.ClientIPHeader)
 	}
+	if cfg.Web.Dir != "" {
+		web, err := hub.OpenWeb(cfg.Web.Dir)
+		if err != nil {
+			return err
+		}
+		h.SetWeb(web)
+		log.Info("web client on", "dir", cfg.Web.Dir)
+	}
 	blobsMax := int64(hub.DefaultBlobsMax)
 	if cfg.FilesMaxMB > 0 {
 		blobsMax = int64(cfg.FilesMaxMB) << 20

@@ -298,6 +298,28 @@ location / {
 }
 ```
 
+### 1.6 网页客户端（可选）
+
+hub 可以把网页客户端（`apps/web`）一起发出去，浏览器打开 hub 的地址就能用（`protocol.md` 第 3.7 节）。
+
+1. 编译：在仓库里 `cd apps/web && npm ci && npm run build`，得到 `apps/web/dist/`。
+2. 拷到 hub 上，比如 `/var/lib/firelink/web/`（firelink 用户能读就行）。
+3. 配置里加：
+
+```toml
+[web]
+dir = "/var/lib/firelink/web"   # 相对路径按配置文件所在的目录算
+```
+
+4. 重启 firelink。日志里有 `web client on`。目录里没有 `index.html` 就启动不了。
+
+- 浏览器打开 `https://hub.example.com:8443`（就是 `url`），用「添加设备」的码配对（owner 或 limited，机器码不行）。
+- 浏览器拿到的是 cookie，不是 token；退出就是吊销这台设备。
+- 只能是 https：cookie 带 `Secure`。`tls.mode = "off"` 的 hub 上浏览器配不上（本机开发见 `protocol.md` 第 3.7 节）。
+- 代理后面：代理要照原样转 `Host`，或者 `url` 写对外面看到的地址，不然浏览器的请求被当成跨站，回 403。
+- 换版本：把新的文件拷进同一个目录，不用重启。`assets/` 下的旧文件可以留着，开着旧页面的浏览器还要用。
+- 别把目录整个换掉（删了重建、`mv` 一个新的过来）：hub 开着的还是原来那个目录，换了要重启。
+
 ## 2. bonfire（每台机器）
 
 需要 herdr 0.9.2 或更新的版本，以及要接入的 agent（Claude Code 等）。

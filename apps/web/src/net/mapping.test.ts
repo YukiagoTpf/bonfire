@@ -3,6 +3,15 @@ import { describe, expect, it } from "vitest";
 
 import { DeletedSchema, FleetUpdateSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
 import {
+  ProjectLocationSchema,
+  ProjectSchema,
+  TaskAcceptanceSchema,
+  TaskCriterionSchema,
+  TaskEvidenceSchema,
+  TaskSchema,
+  TaskState as PTaskState,
+} from "@/protocol/bonfire/v1/ledger_pb";
+import {
   AgentCapsSchema,
   AgentInfoSchema,
   AttachmentSchema,
@@ -11,9 +20,12 @@ import {
   DialogOptionSchema,
   DialogSchema,
   EnvSchema,
+  EnvStatus,
   EscalationSchema,
   FormDecisionSchema,
   FormRequestSchema,
+  HandoffSchema,
+  HandoffState,
   HostStatus,
   ImageSchema,
   InteractionSchema,
@@ -602,5 +614,145 @@ describe("end-to-end fixes", () => {
     const turns = toSnapshot({ fleet, sessions: new Map([[sessionKey(s.ref), loaded([t1, t2])]]), open: new Set([sessionKey(s.ref)]), placed: new Map(), hubName: "", connected: true, now: 0 })
       .details["m1/native/claude:a"]!.turns;
     expect(turns.map(blocksOf)).toEqual([["ix-late"], []]);
+  });
+});
+
+describe("L3 ledger, project, task and Fire Keeper mapping", () => {
+  it("groups sessions by canonical project_id when ledger cap is enabled and keeps empty project_id in solo", () => {
+    const project = create(ProjectSchema, {
+      id: "proj-1",
+      name: "Acme API",
+      keys: ["github.com/acme/api"],
+      locations: [
+        create(ProjectLocationSchema, { machineId: "m1", envId: "native", dir: "/home/me/acme-api" }),
+        create(ProjectLocationSchema, { machineId: "m2", envId: "wsl:Ubuntu", dir: "/home/me/acme-api" }),
+      ],
+      pinned: true,
+      rev: 3n,
+    });
+    const inProj = summary("claude:a", { workspaceName: "old-name", projectId: "proj-1", repoKey: "github.com/acme/api" });
+    const noProj = summary("claude:solo", { workspaceName: "scratch", cwd: "/tmp/scratch", projectId: "" });
+    const fleet = applyFleet(
+      EMPTY_FLEET,
+      create(FleetUpdateSchema, {
+        full: true,
+        rev: 10n,
+        machines: [
+          create(MachineSchema, { machineId: "m1", name: "my-mac", online: true }),
+          create(MachineSchema, { machineId: "m2", name: "dev-box", online: true }),
+        ],
+        envs: [create(EnvSchema, { machineId: "m1", envId: "runtime", name: "runtime", status: EnvStatus.ONLINE, hostKind: "runtime" })],
+        projects: [project],
+        sessions: [inProj, noProj],
+      }),
+    );
+
+    const ledgerSnap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 1000,
+      caps: { ledger: true, teams: true, runtime: true },
+    });
+    expect(ledgerSnap.hub.caps.ledger).toBe(true);
+    expect(ledgerSnap.projects).toHaveLength(1);
+    expect(ledgerSnap.projects[0]).toMatchObject({ id: "proj-1", name: "Acme API", machines: ["my-mac", "dev-box"], pinned: true });
+    expect(ledgerSnap.sessions.find((s) => s.id === "m1/native/claude:a")).toMatchObject({ projectId: "proj-1", project: "Acme API" });
+    expect(ledgerSnap.sessions.find((s) => s.id === "m1/native/claude:solo")?.projectId).toBeUndefined();
+    expect(ledgerSnap.sessions.find((s) => s.id === "m1/native/claude:solo")?.project).toBe("");
+    expect(ledgerSnap.envs).toEqual([expect.objectContaining({ machineId: "m1", envId: "runtime", hostKind: "runtime", online: true })]);
+
+    // Legacy hub without ledger capability derives projects from workspaceName/cwd and omits tasks.
+    const legacySnap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 1000,
+      caps: { ledger: false },
+    });
+    expect(legacySnap.hub.caps.ledger).toBe(false);
+    expect(legacySnap.projects.map((p) => p.name)).toEqual(["old-name", "scratch"]);
+    expect(legacySnap.tasks).toEqual([]);
+  });
+
+  it("maps tasks, evidence blob URLs via leader_session_id, Fire Keeper role and handoffs, and deletes project/task tombstones", () => {
+    const task = create(TaskSchema, {
+      id: "task-1",
+      projectId: "proj-1",
+      goal: "Ship OAuth login",
+      state: PTaskState.REVIEW,
+      leaderSessionId: "m1/native/claude:lead",
+      dir: "/home/me/acme-api-wt",
+      updatedAtMs: 5_000n,
+      rev: 2n,
+      acceptance: create(TaskAcceptanceSchema, {
+        criteria: [create(TaskCriterionSchema, { text: "All tests pass", met: true })],
+        tools: ["go test ./..."],
+        evidence: [
+          create(TaskEvidenceSchema, {
+            blob: create(AttachmentSchema, { blobId: "0123456789abcdef0123456789abcdef", name: "shot.png", mime: "image/png", size: 2048n }),
+            kind: "screenshot",
+            note: "Login flow passed",
+            reviewed: false,
+          }),
+        ],
+      }),
+    });
+    const fk = summary("claude:fk", {
+      role: SessionRole.FIRE_KEEPER,
+      handoffs: [
+        create(HandoffSchema, { id: "h1", projectId: "proj-1", text: "Fix timeout", state: HandoffState.DRAFT, createdAtMs: 1_000n }),
+        create(HandoffSchema, { id: "h2", projectId: "proj-1", text: "Retry login", state: HandoffState.FAILED, createdAtMs: 2_000n, error: "Smith offline" }),
+      ],
+    });
+    let fleet = applyFleet(
+      EMPTY_FLEET,
+      create(FleetUpdateSchema, {
+        full: true,
+        rev: 1n,
+        projects: [create(ProjectSchema, { id: "proj-1", name: "acme-api" })],
+        tasks: [task],
+        sessions: [fk],
+      }),
+    );
+    const snap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 6_000,
+      caps: { ledger: true },
+    });
+    expect(snap.tasks[0]).toMatchObject({
+      id: "task-1",
+      projectId: "proj-1",
+      state: "review",
+      leaderSessionId: "m1/native/claude:lead",
+    });
+    expect(snap.tasks[0]?.acceptance.evidence[0]?.attachment.url).toBe("/v1/blobs/0123456789abcdef0123456789abcdef?session=m1%2Fnative%2Fclaude%3Alead");
+    expect(snap.sessions[0]?.role).toBe("super");
+    expect(snap.sessions[0]?.handoffs?.map((h) => `${h.id}:${h.state}`)).toEqual(["h1:draft", "h2:failed"]);
+
+    // Tombstone deletion removes project and task from fleet.
+    fleet = applyFleet(
+      fleet,
+      create(FleetUpdateSchema, {
+        rev: 2n,
+        deleted: [
+          create(DeletedSchema, { kind: "task", key: "task-1" }),
+          create(DeletedSchema, { kind: "project", key: "proj-1" }),
+        ],
+      }),
+    );
+    expect(fleet.tasks.size).toBe(0);
+    expect(fleet.projects.size).toBe(0);
   });
 });

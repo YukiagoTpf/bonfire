@@ -19,29 +19,45 @@ import { useAsks } from "./useAsks";
 import { useScrollEdge } from "./useScrollEdge";
 
 /**
- * Layout H on a phone and a Fold's cover (docs/layout.md 12.3): one strip,
- * sidebar | Fire Keeper | home, opening on the Fire Keeper. A left swipe
- * there goes home, a right swipe brings the sidebar in; from home a right
- * swipe comes back. The bar's switch and buttons do the same. A session,
- * or a page from the sidebar, is pushed over the strip, which stays as it
- * was underneath (scroll, drafts); the system's own edge swipe takes it
- * back. Short windows (680 px high or less) get 48 px headers.
+ * Layout H on a phone and a Fold's cover (docs/layout.md 12.3, 12.7): one strip,
+ * sidebar | Fire Keeper | home, opening on the Fire Keeper. A session,
+ * or a page from the sidebar / project entry, is pushed over the strip, which
+ * stays as it was underneath (scroll, drafts). Short windows (680 px high or less)
+ * get 48 px headers.
  */
 export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const short = useShort();
   const pager = useRef<ShellPagerHandle>(null);
-  // On the phone a session covers the strip, so one given opens only on the Agents side; the Fire Keeper lives on its page, not in the stack.
-  const startPage = initial?.page === "agents" ? HOME_PAGE : FIRE_KEEPER_PAGE;
+  const startPage = initial?.page === "agents" || initial?.project ? HOME_PAGE : FIRE_KEEPER_PAGE;
   const given = initial?.page === "agents" && sessionById(hub, initial.session)?.role !== "super" ? initial.session : undefined;
   const [page, setPage] = useState(startPage);
-  const [route, setRoute] = useState<Route | null>(null);
+  const [route, setRoute] = useState<Route | null>(() =>
+    initial?.project
+      ? {
+          kind: "project",
+          id: initial.project,
+          tab: initial.projectTab,
+          conflictNoteId: initial.projectConflictNoteId,
+          sheet: initial.projectSheet,
+        }
+      : null,
+  );
   const [sessionId, setSessionId] = useState(given);
   const [dispatching, setDispatching] = useState(false);
+  const [dispatchProject, setDispatchProject] = useState<string | undefined>();
   const [newChat, setNewChat] = useState(false);
   // The page under the sidebar: where the bar stays while the sidebar is in.
   const [lastPage, setLastPage] = useState(startPage);
-  useReportPlace({ page: lastPage === HOME_PAGE || sessionId ? "agents" : "fire-keeper", session: sessionId }, initial, onPlace);
+  useReportPlace(
+    {
+      page: lastPage === HOME_PAGE || sessionId || route?.kind === "project" ? "agents" : "fire-keeper",
+      session: sessionId,
+      project: route?.kind === "project" ? route.id : undefined,
+    },
+    initial,
+    onPlace,
+  );
   const turn = (next: number) => {
     setPage(next);
     if (next >= 0) setLastPage(next);
@@ -52,11 +68,22 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const pushed = Boolean(route) || Boolean(session);
 
   const open = (id: string) => {
-    if (sessionById(hub, id)?.role === "super") {
+    const target = sessionById(hub, id);
+    if (target?.role === "super" && !target.ended) {
       setSessionId(undefined);
       setRoute(null);
       pager.current?.go(FIRE_KEEPER_PAGE);
-    } else setSessionId(id);
+    } else {
+      setSessionId(id);
+    }
+  };
+  const openProject = (projectId: string) => {
+    setSessionId(undefined);
+    setRoute({ kind: "project", id: projectId });
+  };
+  const openDispatch = (projectId?: string) => {
+    setDispatchProject(projectId);
+    setDispatching(true);
   };
 
   const shell = (
@@ -81,17 +108,30 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onPage={(next) => pager.current?.go(next)}
           onSidebar={() => pager.current?.go(-1)}
           onNewChat={() => setNewChat(true)}
-          onDispatch={() => setDispatching(true)}
+          onDispatch={() => openDispatch()}
           homeDot={asks.anyAsks}
           edge={edge}
         />
       }
       pages={[
-        { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }} /> },
+        {
+          key: "fire-keeper",
+          label: PAGE_LABELS[FIRE_KEEPER_PAGE],
+          node: (
+            <FireKeeperPage
+              newChat={newChat}
+              onDismissNewChat={() => setNewChat(false)}
+              onOpen={open}
+              onOpenProject={openProject}
+              elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
+              initialStartSheet={initial?.startFireKeeperSheet}
+            />
+          ),
+        },
         {
           key: "home",
           label: PAGE_LABELS[HOME_PAGE],
-          node: <PhoneHome asks={asks} onOpen={open} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => setDispatching(true)} />,
+          node: <PhoneHome asks={asks} onOpen={open} onOpenProject={openProject} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => openDispatch()} />,
         },
       ]}
     />
@@ -106,7 +146,15 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       </Layer>
       {route ? (
         <Layer over hidden={Boolean(session)}>
-          <RoutePage route={route} asks={asks} onOpen={open} onBack={() => setRoute(null)} short={short} />
+          <RoutePage
+            route={route}
+            asks={asks}
+            onOpen={open}
+            onOpenProject={openProject}
+            onDispatch={(pid) => openDispatch(pid)}
+            onBack={() => setRoute(null)}
+            short={short}
+          />
         </Layer>
       ) : null}
       {session ? (
@@ -119,10 +167,11 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
             shortHeader={short}
             onBack={() => setSessionId(undefined)}
             onOpenSession={open}
+            onOpenProject={openProject}
           />
         </Layer>
       ) : null}
-      <DispatchSheet open={dispatching} onOpenChange={setDispatching} onOpen={open} />
+      <DispatchSheet open={dispatching} onOpenChange={setDispatching} onOpen={open} project={dispatchProject} />
     </div>
   );
 }

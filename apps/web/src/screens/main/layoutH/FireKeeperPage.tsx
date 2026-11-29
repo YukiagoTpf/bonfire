@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
@@ -5,76 +7,140 @@ import { NAMES } from "@/model/names";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
+import { BackIcon, ForwardIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
 
+import { eligibleFireKeeperEnvs } from "../../project/projectState";
 import { SessionView } from "../../session/SessionView";
 import { leaderGroups } from "./fleet";
+import { StartFireKeeperSheet } from "./StartFireKeeperSheet";
 
 /**
- * The Fire Keeper's page (docs/layout.md section 12; the SuperAgent of
- * docs/redesign.md section 8): its conversation, full width, without a header of its own,
- * since the shell's bar above already says whose page this is. Above the
- * conversation, scrolling with it, the app's bonfire in a soft glow, the
- * name and one line on the fleet: what greets a quiet page, and what the
- * top of a long one ends in.
- * The conversation reads as a chat (docs/layout.md 12.4): SessionView's chat
- * mode, bubbles on both sides, handoffs as cards.
- * `newChat`: the bar's 「新建会话」 was pressed; the demo cannot start one
- * and says so above the input. `onOpen`: a sent handoff's line opens that
- * Smith.
- * With no Fire Keeper (the protocol has no such role yet, so a real
- * Firelink never has one): where work goes instead, the Smiths, and a
- * light button there (docs/layout.md 12.4). `elsewhere`: that line and
- * button; layout H's goes to the Agents page.
+ * The Fire Keeper's page (docs/layout.md 12.4, 12.7):
+ * - When a running Fire Keeper exists: renders its chat conversation with
+ *   hub-tracked handoff cards.
+ * - When none runs and hub supports `ledger`: owner with an online local
+ *   runtime gets 「开一个 Fire Keeper」 (sole primary button, 1.6); without
+ *   runtime or non-owner explains why without showing the start button (1.11);
+ *   an ended previous Fire Keeper is accessible read-only via 「看上次的对话 ›」.
  */
 export function FireKeeperPage({
   newChat,
   onDismissNewChat,
   onOpen,
+  onOpenProject,
   elsewhere,
+  initialStartSheet = false,
 }: {
   newChat: boolean;
   onDismissNewChat: () => void;
   onOpen?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
   elsewhere?: { detail: string; label: string; go?: () => void };
+  /** Gallery hook to preview the open 「开一个 Fire Keeper」 sheet. */
+  initialStartSheet?: boolean;
 }) {
   const hub = useHub();
-  const agent = hub.sessions.find((s) => s.role === "super");
-  if (!agent)
+  const [startOpen, setStartOpen] = useState(initialStartSheet);
+  const [viewingEnded, setViewingEnded] = useState(false);
+
+  const running = hub.sessions.find((s) => s.role === "super" && !s.ended);
+  const previous = hub.sessions
+    .filter((s) => s.role === "super" && s.ended)
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+
+  if (running) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2">
-        <BonfireMark size="xl" ember />
-        <EmptyState
-          title={NAMES.superAgent}
-          detail={elsewhere?.detail ?? `还没有 ${NAMES.superAgent}。`}
-          action={
-            elsewhere?.go ? (
-              <Button size="sm" onClick={elsewhere.go}>
-                {elsewhere.label}
-              </Button>
-            ) : undefined
-          }
-        />
+      <SessionView
+        sessionId={running.id}
+        header={false}
+        showConnection={false}
+        compactControls="auto"
+        teamTab={false}
+        chat
+        onOpenSession={onOpen}
+        onOpenProject={onOpenProject}
+        intro={<FireKeeperIntro empty={!hub.details[running.id]?.turns.length} />}
+        composerAccessory={
+          newChat ? (
+            <Notice tone="info" onDismiss={onDismissNewChat}>
+              演示里还不能新建会话
+            </Notice>
+          ) : undefined
+        }
+      />
+    );
+  }
+
+  if (viewingEnded && previous) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-bg">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-2">
+          <IconButton icon={BackIcon} label="返回 Fire Keeper" onClick={() => setViewingEnded(false)} />
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-text">上次的 Fire Keeper 对话</h2>
+        </header>
+        <div className="min-h-0 flex-1">
+          <SessionView
+            sessionId={previous.id}
+            header={false}
+            showConnection={false}
+            compactControls="auto"
+            teamTab={false}
+            chat
+            onOpenSession={onOpen}
+            onOpenProject={onOpenProject}
+          />
+        </div>
       </div>
     );
+  }
+
+  const hasLedger = hub.hub.caps.ledger;
+  const isOwner = hub.hub.role === "owner";
+  const runtimeEnvs = eligibleFireKeeperEnvs(hub.envs);
+  const canStart = hasLedger && isOwner && runtimeEnvs.length > 0;
+
+  let detail = elsewhere?.detail ?? `还没有 ${NAMES.superAgent}。`;
+  if (hasLedger) {
+    if (!isOwner) detail = `还没有 ${NAMES.superAgent}，需由 owner 设备开启`;
+    else if (runtimeEnvs.length === 0) detail = `需要一台在线且启用了运行时的电脑才能开启 ${NAMES.superAgent}`;
+    else detail = `随手记、问问题，由你确认后转交给各项目的 ${NAMES.keeperWord}。`;
+  }
+
   return (
-    <SessionView
-      sessionId={agent.id}
-      header={false}
-      showConnection={false}
-      compactControls="auto"
-      teamTab={false}
-      chat
-      onOpenSession={onOpen}
-      intro={<FireKeeperIntro empty={!hub.details[agent.id]?.turns.length} />}
-      composerAccessory={
-        newChat ? (
-          <Notice tone="info" onDismiss={onDismissNewChat}>
-            演示里还不能新建会话
-          </Notice>
-        ) : undefined
-      }
-    />
+    <div className="flex h-full flex-col items-center justify-center gap-2 px-4">
+      <BonfireMark size="xl" ember />
+      <EmptyState
+        title={NAMES.superAgent}
+        detail={detail}
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {canStart ? (
+              <Button variant="primary" size="sm" onClick={() => setStartOpen(true)}>
+                {`开一个 ${NAMES.superAgent}`}
+              </Button>
+            ) : null}
+            {elsewhere?.go ? (
+              <Button variant="secondary" size="sm" onClick={elsewhere.go}>
+                {elsewhere.label}
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+      {hasLedger && previous ? (
+        <button
+          type="button"
+          onClick={() => setViewingEnded(true)}
+          className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+        >
+          <span>看上次的对话</span>
+          <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
+        </button>
+      ) : null}
+      {canStart ? <StartFireKeeperSheet open={startOpen} onOpenChange={setStartOpen} /> : null}
+    </div>
   );
 }
 

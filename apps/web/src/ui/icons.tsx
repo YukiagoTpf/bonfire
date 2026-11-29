@@ -63,8 +63,10 @@ export {
   PanelRight as InspectorIcon,
   Workflow as WorkflowIcon,
   BookOpen as LedgerIcon,
+  ScrollText as LogIcon,
   ListChecks as TaskIcon,
   GitCommitHorizontal as CommitIcon,
+  GitMerge as MergeIcon,
   // The user's Fire Keeper (docs/redesign.md section 8): it keeps ideas.
   Lightbulb as SuperAgentIcon,
   // The 「现在」 tab (the apps' flame: iOS `flame`, Android `LocalFireDepartment`).

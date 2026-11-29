@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { meterLevel, modelName, percent, tokens } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
-import { sessionById, sessionName, workersOf } from "@/model/selectors";
+import { sessionById, sessionName, sessionProjectKey, workersOf } from "@/model/selectors";
 import { useDraftId } from "@/model/messageId";
 import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
@@ -22,6 +22,7 @@ import {
   FaceIcon,
   MoreIcon,
   MuteIcon,
+  ProjectIcon,
   RenameIcon,
   TerminalIcon,
 } from "@/ui/icons";
@@ -51,6 +52,7 @@ export function SessionView({
   sessionId,
   onBack,
   onOpenSession,
+  onOpenProject,
   headerActions,
   showConnection = true,
   teamTab = true,
@@ -65,6 +67,7 @@ export function SessionView({
   /** Narrow windows: back to the list. */
   onBack?: () => void;
   onOpenSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
   /** Layout-specific buttons in the header, e.g. the task panel toggle. */
   headerActions?: ReactNode;
   /** Say here that the Firelink is out of reach; off when the page already says it (0.4). */
@@ -138,7 +141,7 @@ export function SessionView({
 
   return (
     <div ref={page} className="flex h-full min-h-0 flex-col bg-bg">
-      {header ? <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} /> : terminal.open || terminal.focus ? (
+      {header ? <SessionHeader session={session} onBack={onBack} onOpenProject={onOpenProject} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} /> : terminal.open || terminal.focus ? (
         <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-surface px-2 py-1">
           {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
           {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" disabled={terminal.busy} onClick={terminal.focus} /> : null}
@@ -173,9 +176,11 @@ export function SessionView({
               {chat ? (
                 <ChatTimeline
                   turns={detail.turns}
+                  handoffs={session.handoffs}
                   live={session.attention === "working"}
                   now={hub.now}
                   onOpenSession={onOpenSession}
+                  onOpenProject={onOpenProject}
                   onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
                 />
               ) : (
@@ -285,6 +290,7 @@ function usePendingOutOfView(scroller: RefObject<HTMLDivElement | null>, pending
 function SessionHeader({
   session,
   onBack,
+  onOpenProject,
   actions,
   onError,
   short = false,
@@ -292,16 +298,19 @@ function SessionHeader({
 }: {
   session: Session;
   onBack?: () => void;
+  onOpenProject?: (projectId: string) => void;
   actions?: ReactNode;
   onError: (text: string) => void;
   short?: boolean;
   terminal: ReturnType<typeof useTerminalActions>;
 }) {
+  const hub = useHub();
   const transport = useTransport();
   const names = useNames();
   const name = names.session(session);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const isLeader = session.role === "leader";
+  const projectKey = sessionProjectKey(hub, session);
   return (
     <header className={short ? "flex min-h-12 items-center gap-2 border-b border-border bg-surface px-2 py-1" : "flex min-h-14 items-center gap-2 border-b border-border bg-surface px-2 py-1.5"}>
       {onBack ? <IconButton icon={BackIcon} label="回到列表" onClick={onBack} /> : <span className="w-2" />}
@@ -317,6 +326,11 @@ function SessionHeader({
       {actions}
       {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" onClick={terminal.open} /> : null}
       <Menu trigger={<IconButton icon={MoreIcon} label={`${name}的更多操作`} noTooltip />}>
+        {projectKey && onOpenProject ? (
+          <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject(projectKey)}>
+            打开项目
+          </MenuItem>
+        ) : null}
         <MenuItem icon={RenameIcon}>改名字</MenuItem>
         <MenuItem icon={FaceIcon}>换头像</MenuItem>
         <MenuItem icon={MuteIcon}>静音</MenuItem>
@@ -405,7 +419,7 @@ function SessionComposer({
   );
 
   if (session.ended) {
-    if (!caps.resume) return <Notice tone="info">会话已结束</Notice>;
+    if (!caps.resume || session.role === "super") return <Notice tone="info">会话已结束</Notice>;
     return (
       <div className="flex flex-col gap-2">
         {noticeLine}

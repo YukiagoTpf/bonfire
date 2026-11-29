@@ -3,12 +3,13 @@ import { useState, type ReactNode } from "react";
 import { useHub } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
 import { useNames } from "@/model/names";
-import { leadersOf, sessionById, sessionName, taskById, workersOf } from "@/model/selectors";
+import { leadersOf, projectById, sessionById, sessionName, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TaskView, TodoView } from "@/model/types";
 import { ATTENTION_TONE, TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
+import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
-import { AlertIcon, CloseIcon, DoneIcon } from "@/ui/icons";
+import { AlertIcon, CloseIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
@@ -27,10 +28,22 @@ type InspectorTab = "team" | "changes" | "ledger";
  * 12): 队伍与任务, 改动 and 账本 of whatever the focused pane shows, the
  * Smith, a Leader or the Worker open beside it, in a 40 px header.
  */
-export function IInspector({ session, onOpen, onClose }: { session: Session; onOpen: OpenSession; onClose: () => void }) {
+export function IInspector({
+  session,
+  onOpen,
+  onOpenProject,
+  onClose,
+}: {
+  session: Session;
+  onOpen: OpenSession;
+  onOpenProject?: (projectId: string) => void;
+  onClose: () => void;
+}) {
   const hub = useHub();
   const [tab, setTab] = useState<InspectorTab>("team");
   const edits = editsOf(hub, session);
+  const projectKey = sessionProjectKey(hub, session);
+  const hasProjectPage = Boolean(hub.hub.caps.ledger && onOpenProject && projectKey && projectById(hub, projectKey));
   return (
     <aside aria-label={`检视：${nameOf(session)}`} className="flex w-83 shrink-0 flex-col border-l border-border bg-bg">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
@@ -54,10 +67,18 @@ export function IInspector({ session, onOpen, onClose }: { session: Session; onO
         {tab === "changes" ? <Changes session={session} edits={edits} /> : null}
         {tab === "ledger" ? (
           <div className="py-3">
-            <LedgerView projectIds={[session.project]} />
+            <LedgerView projectIds={projectKey ? [projectKey] : []} />
           </div>
         ) : null}
       </div>
+      {hasProjectPage && projectKey ? (
+        <div className="shrink-0 border-t border-border px-3 py-2">
+          <Button variant="secondary" size="sm" onClick={() => onOpenProject?.(projectKey)}>
+            打开项目页
+            <ForwardIcon aria-hidden />
+          </Button>
+        </div>
+      ) : null}
     </aside>
   );
 }
@@ -70,14 +91,14 @@ interface FileEdit {
 
 /** The files a session changed, through its task, or for a Smith through its Leaders' tasks. */
 function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdit[] {
-  const taskOf = (s: Session | undefined) => taskById(snapshot, s?.taskId);
+  const taskOf = (s: Session | undefined) => taskOfSession(snapshot, s);
   const found =
     session.role === "keeper"
       ? leadersOf(snapshot, session.id).map(taskOf)
       : [taskOf(session) ?? (session.role === "worker" ? taskOf(sessionById(snapshot, session.parentId)) : undefined)];
   const tasks = found.filter((t): t is TaskView => t !== undefined);
   const byPath = new Map<string, FileEdit>();
-  for (const edit of tasks.flatMap((t) => t.edits)) {
+  for (const edit of tasks.flatMap((t) => t.edits ?? [])) {
     const was = byPath.get(edit.path);
     byPath.set(edit.path, was ? { path: edit.path, added: was.added + edit.added, removed: was.removed + edit.removed } : { ...edit });
   }
@@ -110,7 +131,7 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
     );
   }
   const leader = session.role === "worker" ? sessionById(hub, session.parentId) : session;
-  const task = taskById(hub, leader?.taskId);
+  const task = taskOfSession(hub, leader);
   const workers = leader?.role === "leader" ? workersOf(hub, leader.id) : [];
   return (
     <div className="flex flex-col pb-4">

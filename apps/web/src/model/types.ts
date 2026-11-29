@@ -1,13 +1,9 @@
-// TEMPORARY view types for the web client.
+// View types for the web client.
 //
-// Projects, tasks and the ledger have no proto yet (docs/redesign.md
-// sections 6, 7), and the runtime's sessions, items and capabilities are
-// being added to it (stage 2.0). Until they land, the screens and the
-// fixtures share these shapes. When the proto has them, the hub's messages
-// (src/protocol/) are turned into these in one place, or these are
-// replaced by the generated types; the screens should not need to change
-// much. Names follow the proto where it already has the thing
-// (SessionSummary, Brief, Attention, Turn, Interaction, BackgroundTask).
+// Mapped from the generated protobuf types in src/protocol/ in src/net/mapping.ts
+// (and mirrored by fixtures in src/dev/ for the preview gallery). Names follow
+// the proto (SessionSummary, Brief, Attention, Turn, Interaction, Project,
+// Task, LedgerEntry, LedgerNote, Handoff).
 
 /** The agents Bonfire runs (docs/redesign.md section 4.2). */
 export type AgentKind = "claude" | "codex" | "pi" | "grok" | "agy";
@@ -100,8 +96,15 @@ export interface SessionView {
   /** "<agent>:<the agent's own id>". */
   id: string;
   title: string;
+  /** Display project name (canonical Project.name when hub has ledger, else workspace/dir name). */
   project: string;
+  /** Canonical project id assigned by an L1+ hub (proto SessionSummary.project_id); empty outside git or pre-L2 daemon. */
+  projectId?: string;
+  /** Repository identity reported by daemon (proto SessionSummary.repo_key). */
+  repoKey?: string;
   machine: string;
+  /** Latest handoffs from a Fire Keeper session (proto SessionSummary.handoffs). */
+  handoffs?: HandoffView[];
   agent: AgentKind;
   /** The agent's own words (ui-guidelines 11.2). */
   model: string;
@@ -343,26 +346,66 @@ export interface SessionDetail {
   background: BackgroundTaskView[];
 }
 
-// Projects, tasks and the ledger: no proto yet (docs/redesign.md 6, 7).
+// Projects, tasks, ledger and Fire Keeper handoffs (mapped from proto/bonfire/v1/ledger.proto & types.proto).
+
+export type DeviceRole = "owner" | "limited" | "readonly";
+
+export interface HubCapabilities {
+  ledger: boolean;
+  teams: boolean;
+  runtime: boolean;
+  terminal: boolean;
+}
+
+export interface EnvView {
+  machineId: string;
+  machineName: string;
+  envId: string;
+  name: string;
+  online: boolean;
+  /** "runtime", "herdr", or a plugin host name. */
+  hostKind: string;
+  /** True when the machine belongs to a chained hub (Fire Keeper runs only on local runtimes). */
+  chained?: boolean;
+  /** Environment capabilities reported by the daemon (e.g. "ledger" once ~/.bonfire/fire-keeper/ is automatic). */
+  caps: string[];
+}
+
+export interface ProjectLocationView {
+  machineId: string;
+  machineName: string;
+  envId: string;
+  dir: string;
+}
 
 export interface ProjectView {
   id: string;
   name: string;
+  keys: string[];
+  locations: ProjectLocationView[];
+  /** Distinct machine names across locations (derived from locations). */
   machines: string[];
+  /** Distinct directories across locations (derived from locations). */
   dirs: string[];
+  createdAt: number;
   pinned?: boolean;
+  rev: number;
 }
 
 export type TaskState = "planning" | "working" | "waiting" | "review" | "done" | "failed";
 
-export interface EvidenceView {
-  id: string;
-  kind: "screenshot" | "recording" | "report";
-  title: string;
-  /** What it shows, one line. */
+export interface TaskCriterionView {
+  text: string;
+  met: boolean;
+}
+
+export interface TaskEvidenceView {
+  blobId: string;
+  /** Same-origin /v1/blobs/{id}?session=<leader_session_id> attachment for MediaBlock/Lightbox. */
+  attachment: AttachmentView;
+  kind: string;
   note: string;
-  /** Has a human looked at it. */
-  checked?: boolean;
+  reviewed: boolean;
 }
 
 export interface TaskView {
@@ -370,37 +413,74 @@ export interface TaskView {
   projectId: string;
   goal: string;
   state: TaskState;
-  leaderId?: string;
-  sessionIds: string[];
-  /** Where the work happens, usually a git worktree. */
+  /** Full session key: machine/env/session (proto Task.leader_session_id). */
+  leaderSessionId: string;
+  /** Where the work happens, usually a git worktree (proto Task.dir). */
   dir: string;
-  acceptance: { criteria: Array<{ text: string; met?: boolean }>; tools: string[]; evidence: EvidenceView[] };
-  edits: Array<{ path: string; added: number; removed: number }>;
+  acceptance: {
+    criteria: TaskCriterionView[];
+    tools: string[];
+    evidence: TaskEvidenceView[];
+  };
+  createdAt: number;
   updatedAt: number;
+  rev: number;
+  /** Optional per-file diff summary when present in fixtures. */
+  edits?: Array<{ path: string; added: number; removed: number }>;
 }
 
 export type LedgerSource = "session" | "task" | "git" | "user" | "plugin";
+export type LedgerNoteKind = "decision" | "convention" | "open" | "pitfall";
 
-/** 流水: what happened, one line each, append-only. */
+/** 流水: what happened, one line each, append-only (proto LedgerEntry). */
 export interface LedgerEntry {
   id: string;
   projectId: string;
   at: number;
   source: LedgerSource;
   text: string;
-  /** A session, task or commit it points at. */
+  /** A session key, task id, commit hash, or opaque internal ref. */
   ref?: string;
 }
 
-/** 沉淀: what was decided and learned, written by a Keeper, reviewed by the user. */
+/** 沉淀: what was decided and learned, written by Smith or user (proto LedgerNote). */
 export interface LedgerNote {
   id: string;
   projectId: string;
-  kind: "decision" | "convention" | "open" | "pitfall";
+  kind: LedgerNoteKind;
   title: string;
   body: string;
   updatedAt: number;
   reviewed: boolean;
+  rev: number;
+  deleted?: boolean;
+}
+
+/** Per-project subscribed ledger state (LedgerPage + LedgerNotes + LedgerUpdate). */
+export interface ProjectLedgerState {
+  entries: LedgerEntry[];
+  moreBefore: boolean;
+  notes: LedgerNote[];
+  loaded: boolean;
+  loading?: boolean;
+  error?: string;
+  cachedAt?: number;
+  /** Set when hub pushed LedgerUpdate.merged_into so the open project page switches to the target project. */
+  mergedInto?: string;
+}
+
+export type HandoffState = "draft" | "sending" | "sent" | "failed";
+
+/** A Fire Keeper handoff to a project's Smith (proto Handoff). */
+export interface HandoffView {
+  id: string;
+  projectId: string;
+  text: string;
+  state: HandoffState;
+  createdAt: number;
+  error?: string;
+  /** Full session key of the target Smith session once known (proto Handoff.smith). */
+  smithId?: string;
 }
 
 export interface MachineView {
@@ -411,12 +491,19 @@ export interface MachineView {
 
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
-  hub: { name: string; connected: boolean; cachedAt?: number };
+  hub: {
+    name: string;
+    connected: boolean;
+    cachedAt?: number;
+    role: DeviceRole;
+    caps: HubCapabilities;
+  };
   now: number;
   machines: MachineView[];
+  envs: EnvView[];
   projects: ProjectView[];
   tasks: TaskView[];
   sessions: SessionView[];
   details: Record<string, SessionDetail>;
-  ledger: { entries: LedgerEntry[]; notes: LedgerNote[] };
+  ledgers: Record<string, ProjectLedgerState>;
 }

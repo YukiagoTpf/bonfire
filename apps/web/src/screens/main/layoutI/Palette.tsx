@@ -18,15 +18,15 @@ interface Entry {
 }
 
 /**
- * ⌘K: jump to a repo or a Leader by name (docs/layout.md 12.5). It
- * only moves: nothing here answers or runs anything. Enter takes the
- * first match.
+ * ⌘K: jump to a project, project page, or Leader by name (docs/layout.md 12.5, 12.7).
+ * It only moves: nothing here answers or runs anything. Enter takes the first match.
  */
 export function Palette({
   open,
   onOpenChange,
   repos,
   onRepo,
+  onProjectPage,
   onSession,
   onFireKeeper,
 }: {
@@ -34,10 +34,12 @@ export function Palette({
   onOpenChange: (open: boolean) => void;
   repos: Repo[];
   onRepo: (key: string) => void;
+  onProjectPage?: (key: string) => void;
   onSession: (id: string) => void;
   onFireKeeper: () => void;
 }) {
   const hub = useHub();
+  const hasLedger = hub.hub.caps.ledger;
   const [query, setQuery] = useState("");
   const close = () => {
     onOpenChange(false);
@@ -45,9 +47,34 @@ export function Palette({
   };
   const entries: Entry[] = [
     { key: "fire-keeper", label: NAMES.superAgent, where: "", go: onFireKeeper },
-    ...repos.map((r) => ({ key: `repo:${r.key}`, label: r.where ? `${r.project} · ${r.where}` : r.project, where: r.machine, go: () => onRepo(r.key) })),
+    ...repos.flatMap((r): Entry[] => {
+      const workspace: Entry = {
+        key: `repo:${r.key}`,
+        label: r.where ? `${r.project} · ${r.where}` : r.project,
+        where: r.machine,
+        go: () => onRepo(r.key),
+      };
+      if (hasLedger && !r.isSolo && r.projectId && onProjectPage) {
+        return [
+          workspace,
+          {
+            key: `project:${r.key}`,
+            label: `${r.project} · 项目页`,
+            where: r.machine,
+            go: () => onProjectPage(r.key),
+          },
+        ];
+      }
+      return [workspace];
+    }),
     ...repos.flatMap((r) =>
-      [...r.leaders.filter((l) => !l.ended), ...r.solo.filter((s) => !s.ended)].map((s) => ({ key: s.id, label: nameOf(s), where: r.project, state: sessionState(hub, s), go: () => onSession(s.id) })),
+      [...r.leaders.filter((l) => !l.ended), ...r.solo.filter((s) => !s.ended)].map((s) => ({
+        key: s.id,
+        label: nameOf(s),
+        where: r.project,
+        state: sessionState(hub, s),
+        go: () => onSession(s.id),
+      })),
     ),
   ];
   const q = query.trim().toLowerCase();
@@ -60,7 +87,7 @@ export function Palette({
           onChange={setQuery}
           clearOnSend={false}
           focusOnMount
-          placeholder="仓库或 Leader 的名字"
+          placeholder={hasLedger ? "项目、项目页或 Leader 的名字" : "仓库或 Leader 的名字"}
           sendLabel="跳到第一个"
           onSend={() => {
             const first = found[0];
@@ -87,7 +114,7 @@ export function Palette({
               </button>
             </li>
           ))}
-          {found.length === 0 ? <li className="px-2 py-2 text-sm text-secondary">没有叫这个的仓库或 Leader</li> : null}
+          {found.length === 0 ? <li className="px-2 py-2 text-sm text-secondary">{hasLedger ? "没有叫这个的项目或 Leader" : "没有叫这个的仓库或 Leader"}</li> : null}
         </ul>
       </div>
     </Sheet>

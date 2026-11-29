@@ -75,6 +75,7 @@ if (failures.length === 0) {
     ["sessionSnapshot", "hub transport / protobuf"],
     ["gfmAutolinkLiteral", "markdown parser"],
     ["xterm-screen", "terminal emulator"],
+    ["记一条流水", "project page / ledger"],
   ];
   for (const [marker, label] of LAZY_STACKS) {
     if (!production.includes(marker)) failures.push(`production build lacks "${marker}" (${label}): lazy-chunk check cannot verify it`);

@@ -7,6 +7,7 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
 import { ProjectAvatar } from "@/ui/Avatar";
+import { ForwardIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
@@ -90,7 +91,19 @@ export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskContr
  * asks, the rest in one row. What asks has a
  * red dot on its own row and opens right there; nothing is listed twice.
  */
-export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskControls; onOpen: OpenSession; onSolo: () => void; onDispatch: () => void }) {
+export function PhoneHome({
+  asks,
+  onOpen,
+  onOpenProject,
+  onSolo,
+  onDispatch,
+}: {
+  asks: AskControls;
+  onOpen: OpenSession;
+  onOpenProject?: (projectId: string) => void;
+  onSolo: () => void;
+  onDispatch: () => void;
+}) {
   const hub = useHub();
   const keepers = keeperHome(hub).keepers;
   const groups = leaderGroups(hub);
@@ -124,14 +137,18 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
           ) : null}
 
           {groups.map((group, index) => {
-            const all = unfolded.has(group.project);
+            const all = unfolded.has(group.projectId);
             // A Leader that asks is never folded away: its red dot must show.
             const shown = all ? group.leaders : group.leaders.filter((l, i) => i < FOLD_AFTER || asksUser(hub, l));
             const more = group.leaders.length - shown.length;
             return (
-              <Rise key={group.project} arrived={arrived} index={first + index}>
+              <Rise key={group.projectId} arrived={arrived} index={first + index}>
                 <section aria-label={`${group.project} 的 Leader`} className="flex flex-col gap-2">
-                  <ProjectHeading project={group.project} trailing={index === 0 ? "在跑的 Leader" : undefined} />
+                  <ProjectHeading
+                    project={group.project}
+                    trailing={index === 0 ? "在跑的 Leader" : undefined}
+                    onOpen={onOpenProject ? () => onOpenProject(group.projectId) : undefined}
+                  />
                   <Card padding="none" elevated>
                     <ul className="divide-y divide-border">
                       {shown.map((l) => (
@@ -141,7 +158,7 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
                       ))}
                       {more > 0 ? (
                         <li>
-                          <ListRow title={`还有 ${more} 个`} chevron label={`${group.project} 还有 ${more} 个 Leader`} onOpen={() => setUnfolded((now) => new Set(now).add(group.project))} />
+                          <ListRow title={`还有 ${more} 个`} chevron label={`${group.project} 还有 ${more} 个 Leader`} onOpen={() => setUnfolded((now) => new Set(now).add(group.projectId))} />
                         </li>
                       ) : null}
                     </ul>
@@ -165,18 +182,34 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
 }
 
 /**
- * A project's group title on the home: the project's colour as a small
- * tile, then its name; otherwise as SectionHeader (small, secondary, one
- * colour for every group, 7.3).
+ * A project's group title on the home: clickable with 「›」 to open the project page
+ * (docs/layout.md §12.7), keeping small secondary styling (7.3).
  */
-function ProjectHeading({ project, trailing }: { project: string; trailing?: string }) {
+function ProjectHeading({ project, trailing, onOpen }: { project: string; trailing?: string; onOpen?: () => void }) {
+  if (!onOpen) {
+    return (
+      <div className="flex min-h-8 items-center gap-2 px-1 pt-3">
+        <ProjectAvatar project={project} size="xs" />
+        <h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-xs text-secondary outline-none">
+          {project}
+        </h2>
+        {trailing ? <span className="shrink-0 text-xs text-secondary">{trailing}</span> : null}
+      </div>
+    );
+  }
   return (
-    <div className="flex min-h-8 items-center gap-2 px-1 pt-3">
-      <ProjectAvatar project={project} size="xs" />
-      <h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-xs text-secondary outline-none">
-        {project}
-      </h2>
-      {trailing ? <span className="shrink-0 text-xs text-secondary">{trailing}</span> : null}
-    </div>
+    <h2 className="pt-2">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`打开项目 ${project}`}
+        className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1 text-left text-xs text-secondary transition-colors duration-fast outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+      >
+        <ProjectAvatar project={project} size="xs" />
+        <span className="min-w-0 flex-1 truncate">{project}</span>
+        {trailing ? <span className="shrink-0 text-xs text-secondary">{trailing}</span> : null}
+        <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+      </button>
+    </h2>
   );
 }

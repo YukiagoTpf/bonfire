@@ -1,10 +1,47 @@
 import { create } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DeletedSchema, FleetUpdateSchema, ItemsPageSchema, ModelListSchema, ModelOptionSchema, QueueActionResultSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema, TurnsPageSchema } from "@/protocol/bonfire/v1/client_pb";
-import { Delivery, ItemSchema, Refusal, SendRefusalSchema, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema, TurnState } from "@/protocol/bonfire/v1/types_pb";
+import {
+  DeletedSchema,
+  DeviceRole,
+  FleetUpdateSchema,
+  ItemsPageSchema,
+  LauncherListSchema,
+  ModelListSchema,
+  ModelOptionSchema,
+  QueueActionResultSchema,
+  SendResultSchema,
+  SessionItemsSchema,
+  SessionSnapshotSchema,
+  TurnsPageSchema,
+} from "@/protocol/bonfire/v1/client_pb";
+import {
+  LedgerEntrySchema,
+  LedgerNoteKind,
+  LedgerNoteSchema,
+  LedgerNotesReplySchema,
+  LedgerPageReplySchema,
+  LedgerSource,
+  LedgerUpdateSchema,
+  ProjectSchema,
+} from "@/protocol/bonfire/v1/ledger_pb";
+import {
+  Delivery,
+  HandoffSchema,
+  HandoffState,
+  ItemSchema,
+  LauncherSchema,
+  Refusal,
+  SendRefusalSchema,
+  SessionRefSchema,
+  SessionRole,
+  SessionState,
+  SessionSummarySchema,
+  TurnSchema,
+  TurnState,
+} from "@/protocol/bonfire/v1/types_pb";
 
-import { MaybeDoneError } from "@/model/transport";
+import { ConflictError, MaybeDoneError } from "@/model/transport";
 
 import { HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
@@ -397,5 +434,108 @@ describe("HubTransport", () => {
     await flush();
     last().replyError(last().requests("queueAction")[1]!.id, "invalid");
     await expect(invalid).rejects.toThrow("排队里还有电脑上打的消息，没法只撤这一条");
+  });
+
+  it("gates ledger subscriptions on hub capability, subscribes/refetches on reconnect, and handles merged_into and refetch", async () => {
+    const { t, last } = setup();
+    // Announce ledger capability in hello, receive ledger in Welcome.
+    await last().welcome("Firelink", { capabilities: ["runtime", "terminal", "teams", "ledger"], role: DeviceRole.OWNER });
+    await flush();
+    expect(lastBody(last(), "clientHello")).toMatchObject({ capabilities: expect.arrayContaining(["ledger"]) });
+    expect(t.getSnapshot().hub.caps.ledger).toBe(true);
+    expect(t.getSnapshot().hub.role).toBe("owner");
+    last().okAll("subscribe");
+    last().push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, { rev: 1n, full: true, projects: [create(ProjectSchema, { id: "p1", name: "acme-api" })] }),
+    });
+    await flush();
+
+    const unwatch = t.watchLedger("p1");
+    await flush();
+    const sub = last().requests("subscribe").find((r) => (r.body.value as { topic: string }).topic === "ledger/p1")!;
+    expect(sub).toBeDefined();
+    last().okAll("subscribe");
+    await flush();
+    const pageReq = last().requests("ledgerPage").at(-1)!;
+    const notesReq = last().requests("ledgerNotes").at(-1)!;
+    last().reply(pageReq.id, {
+      case: "ledgerPageReply",
+      value: create(LedgerPageReplySchema, {
+        entries: [create(LedgerEntrySchema, { id: "e1", projectId: "p1", atMs: 1000n, source: LedgerSource.USER, text: "first" })],
+        moreBefore: true,
+      }),
+    });
+    last().reply(notesReq.id, {
+      case: "ledgerNotesReply",
+      value: create(LedgerNotesReplySchema, {
+        notes: [create(LedgerNoteSchema, { id: "n1", projectId: "p1", kind: LedgerNoteKind.DECISION, title: "Use SQLite", body: "local", rev: 1n })],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().ledgers.p1?.entries.map((e) => e.id)).toEqual(["e1"]);
+    expect(t.getSnapshot().ledgers.p1?.moreBefore).toBe(true);
+
+    // Reconnect resubscribes ledger/p1 and refetches initial page + notes.
+    last().serverClose(1006);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await last().welcome("Firelink", { capabilities: ["runtime", "terminal", "teams", "ledger"], role: DeviceRole.OWNER });
+    await flush();
+    expect(last().requests("subscribe").some((r) => (r.body.value as { topic: string }).topic === "ledger/p1")).toBe(true);
+    last().okAll("subscribe");
+    await flush();
+    expect(last().requests("ledgerPage")).toHaveLength(1);
+    expect(last().requests("ledgerNotes")).toHaveLength(1);
+
+    // LedgerUpdate.refetch triggers silent refetch; merged_into records destination.
+    last().push({ case: "ledgerUpdate", value: create(LedgerUpdateSchema, { projectId: "p1", refetch: true }) });
+    await flush();
+    expect(last().requests("ledgerPage")).toHaveLength(2);
+    last().push({ case: "ledgerUpdate", value: create(LedgerUpdateSchema, { projectId: "p1", mergedInto: "p2" }) });
+    await flush();
+    expect(t.getSnapshot().ledgers.p1?.mergedInto).toBe("p2");
+
+    unwatch();
+  });
+
+  it("maps SaveLedgerNote and StartFireKeeper conflicts to ConflictError and ConfirmHandoff drop to MaybeDoneError", async () => {
+    const { t, last } = setup();
+    await last().welcome("Firelink", { capabilities: ["runtime", "ledger", "teams"], role: DeviceRole.OWNER });
+    await flush();
+    last().okAll("subscribe");
+
+    const noteConflict = t.saveLedgerNote("p1", { id: "n1", kind: "decision", title: "T", body: "B", reviewed: true, rev: 1 });
+    await flush();
+    last().replyError(last().requests("saveLedgerNote")[0]!.id, "conflict", "rev mismatch");
+    await expect(noteConflict).rejects.toBeInstanceOf(ConflictError);
+
+    const launchersPromise = t.listLaunchers("m1", "runtime");
+    await flush();
+    last().reply(last().requests("listLaunchers")[0]!.id, {
+      case: "launcherList",
+      value: create(LauncherListSchema, { launchers: [create(LauncherSchema, { name: "claude", agent: "claude" })] }),
+    });
+    await expect(launchersPromise).resolves.toEqual([{ name: "claude", agent: "claude" }]);
+
+    const fkConflict = t.startFireKeeper({ machineId: "m1", envId: "runtime", launcher: "claude", cwd: "/home/me/fk" });
+    await flush();
+    expect(lastBody(last(), "startSession")).toMatchObject({ role: SessionRole.FIRE_KEEPER, cwd: "/home/me/fk" });
+    last().replyError(last().requests("startSession")[0]!.id, "conflict", "already exists");
+    await expect(fkConflict).rejects.toBeInstanceOf(ConflictError);
+
+    // ConfirmHandoff success updates handoff state; disconnect in-flight throws MaybeDoneError.
+    const confirmed = t.confirmHandoff("h-ok");
+    await flush();
+    last().reply(last().requests("confirmHandoff")[0]!.id, {
+      case: "handoff",
+      value: create(HandoffSchema, { id: "h-ok", projectId: "p1", text: "go", state: HandoffState.SENT }),
+    });
+    await expect(confirmed).resolves.toMatchObject({ id: "h-ok", state: "sent" });
+
+    const maybe = t.confirmHandoff("h-drop");
+    await flush();
+    last().serverClose(1006);
+    await expect(maybe).rejects.toBeInstanceOf(MaybeDoneError);
+    await expect(maybe).rejects.toThrow("可能已经发出去了，先看看对话里有没有");
   });
 });

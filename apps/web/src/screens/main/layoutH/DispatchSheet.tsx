@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
-import { projectKeepers } from "@/model/selectors";
+import { projectById, projectKeepers } from "@/model/selectors";
 import { NAMES } from "@/model/names";
 import { failureText, putBack } from "@/model/transport";
 import { LineInput } from "@/ui/LineInput";
@@ -20,24 +20,29 @@ import { useDispatchDraft } from "../place";
 export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { open: boolean; onOpenChange: (open: boolean) => void; onOpen: OpenSession; project?: string }) {
   const hub = useHub();
   const transport = useTransport();
-  const [project, setProject] = useState(given ?? hub.projects[0]?.id ?? "");
+  const [picked, setPicked] = useState<string | undefined>();
+  const project = picked ?? given ?? hub.projects[0]?.id ?? "";
   const [result, setResult] = useState<{ tone: "done" | "error"; text: string } | null>(null);
   // Kept by MainScreen: crossing 600 px (a Fold opened or closed) keeps what was written.
   const [draft, setDraft] = useDispatchDraft();
   const keeper = project ? projectKeepers(hub, project)[0] : undefined;
-  const name = NAMES.keeper(project);
+  const projectName = projectById(hub, project)?.name ?? project;
+  const name = NAMES.keeper(projectName);
   return (
     <Sheet
       open={open}
       onOpenChange={(next) => {
-        if (!next) setResult(null);
+        if (!next) {
+          setResult(null);
+          setPicked(undefined);
+        }
         onOpenChange(next);
       }}
       title="派活"
     >
       <div className="flex flex-col gap-4">
         {hub.projects.length > 1 ? (
-          <Tabs label="项目" value={project} onChange={setProject} items={hub.projects.map((p) => ({ value: p.id, label: p.name }))} />
+          <Tabs label="项目" value={project} onChange={setPicked} items={hub.projects.map((p) => ({ value: p.id, label: p.name }))} />
         ) : null}
         {project ? (
           <div className="flex flex-col gap-2">

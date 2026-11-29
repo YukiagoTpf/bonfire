@@ -1,18 +1,39 @@
 import { useState, type DragEvent, type ReactNode } from "react";
 
 import { useHub } from "@/model/hub";
-import { sessionById } from "@/model/selectors";
 import { NAMES } from "@/model/names";
+import { sessionById } from "@/model/selectors";
+import type { SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AddIcon, CloseIcon, InspectorIcon } from "@/ui/icons";
+import { AddIcon, CloseIcon, InspectorIcon, ProjectIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 
+import { LazyProjectPage } from "../../project/LazyProjectPage";
+import type { ProjectSegment } from "../../project/ProjectPage";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { askSpoken } from "../layoutH/useAsks";
 import { CTRL, MOD } from "./keys";
-import { canSplit, closePane, closeTab, focusedTab, MAX_COLUMNS, paneCount, showTab, SMITH_TAB, splitWith, tabsOf, type PaneAt, type RepoLayout } from "./layout";
+import {
+  canSplit,
+  closePane,
+  closeTab,
+  defaultTabOf,
+  focusedTab,
+  isPinnedTab,
+  isSmithTab,
+  MAX_COLUMNS,
+  paneCount,
+  PROJECT_TAB,
+  showTab,
+  SMITH_TAB,
+  smithTabOf,
+  splitWith,
+  tabsOf,
+  type PaneAt,
+  type RepoLayout,
+} from "./layout";
 import { sessionState, type IState, type Repo } from "./model";
 import { PaneTitle, SessionPane, SmithPane } from "./Panes";
 import { STATE_WORDS, StateMark } from "./StateMark";
@@ -25,12 +46,11 @@ type Drop = { kind: "right" } | { kind: "down"; col: number } | { kind: "pane"; 
 const sameDrop = (a: Drop | null, b: Drop) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * A repo in the main area (docs/layout.md 12.5): a 40 px
- * bar with repo · computer; a 32 px strip of tabs, the Smith first, then
- * one per Leader (an ended one with a check; closing a tab never stops
- * it); under it up to 2×2 panes. Drag a tab to the right or bottom edge
- * to split, onto a pane to show it there. The focused pane has a 1 px
- * focus border when there is more than one.
+ * A workspace in the main area (docs/layout.md 12.5, 12.7):
+ * - 40 px bar with project · machine(s)
+ * - 32 px tab strip: Smith(s) first (labeled with machine when >1), fixed 「项目」 tab
+ *   on canonical projects (first tab when no Smith), Leaders, opened solo sessions.
+ * - Up to 2×2 splittable panes (including the 「项目」 tab).
  */
 export function Workspace({
   repo,
@@ -39,6 +59,10 @@ export function Workspace({
   asks,
   inspector,
   onInspector,
+  onOpenProject,
+  initialProjectTab,
+  initialProjectConflictNoteId,
+  initialProjectSheet,
 }: {
   repo: Repo;
   layout: RepoLayout;
@@ -46,23 +70,53 @@ export function Workspace({
   asks: IAskControls;
   inspector: boolean;
   onInspector: () => void;
+  onOpenProject?: (projectId: string) => void;
+  initialProjectTab?: ProjectSegment;
+  initialProjectConflictNoteId?: string;
+  initialProjectSheet?: "rename" | "merge";
 }) {
   const hub = useHub();
+  const hasLedger = hub.hub.caps.ledger;
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<Drop | null>(null);
-  const tabs = tabsOf(layout, repo);
+  const tabs = tabsOf(layout, repo, hasLedger);
   const focused = focusedTab(layout);
   const panes = paneCount(layout);
   const visible = new Set(layout.grid.flat());
+  const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
+  const multiSmith = smithList.length > 1;
+
+  const smithForTab = (key: string): Session | undefined => {
+    if (key === SMITH_TAB) return smithList[0];
+    if (key.startsWith("smith:")) return smithList.find((s) => s.id === key.slice("smith:".length));
+    return undefined;
+  };
 
   const tabState = (key: string): IState => {
-    const s = key === SMITH_TAB ? repo.smith : sessionById(hub, key);
+    if (key === PROJECT_TAB) return "idle";
+    if (isSmithTab(key)) {
+      const s = smithForTab(key);
+      return s ? sessionState(hub, s) : "idle";
+    }
+    const s = sessionById(hub, key);
     return s ? sessionState(hub, s) : "idle";
   };
   const tabName = (key: string) => {
-    if (key === SMITH_TAB) return NAMES.keeperWord;
+    if (key === PROJECT_TAB) return "项目";
+    if (isSmithTab(key)) {
+      const s = smithForTab(key);
+      return multiSmith && s ? `${NAMES.keeperWord} · ${s.machine}` : NAMES.keeperWord;
+    }
     const s = sessionById(hub, key);
     return s ? nameOf(s) : "不在了";
+  };
+  const paneTitleOf = (key: string) => {
+    if (key === PROJECT_TAB) return `${repo.project} · 项目`;
+    if (isSmithTab(key)) {
+      const s = smithForTab(key);
+      return multiSmith && s ? `${NAMES.keeper(repo.project)} · ${s.machine}` : NAMES.keeper(repo.project);
+    }
+    return tabName(key);
   };
 
   const open = (id: string) => {
@@ -73,7 +127,7 @@ export function Workspace({
       onLayout((l) => ({ ...showTab(l, leader), worker: { ...l.worker, [leader]: id }, workerFocused: true }));
       return;
     }
-    onLayout((l) => showTab(l, s.role === "keeper" ? SMITH_TAB : id));
+    onLayout((l) => showTab(l, s.role === "keeper" ? smithTabOf(repo, id) : id));
   };
   const openWorker = (leaderId: string, workerId: string) => onLayout((l) => ({ ...showTab(l, leaderId), worker: { ...l.worker, [leaderId]: workerId }, workerFocused: true }));
 
@@ -107,20 +161,26 @@ export function Workspace({
       onDragOver={dragOver(target)}
       onDragLeave={() => setOver(null)}
       onDrop={drop(target)}
-      className={cn("absolute z-20 flex items-center justify-center rounded-lg border-2 border-dashed text-xs transition-colors duration-fast", sameDrop(over, target) ? "border-focus bg-selected text-text" : "border-border-strong bg-surface/80 text-secondary", className)}
+      className={cn(
+        "absolute z-20 flex items-center justify-center rounded-lg border-2 border-dashed text-xs transition-colors duration-fast",
+        sameDrop(over, target) ? "border-focus bg-selected text-text" : "border-border-strong bg-surface/80 text-secondary",
+        className,
+      )}
     >
       {label}
     </div>
   );
 
   const asking = tabs.filter((k) => tabState(k) === "asks").length;
+  const fallbackTab = defaultTabOf(repo, hasLedger);
+  const canDispatchToSmith = tabs.includes(SMITH_TAB);
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-4">
         <h1 className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="min-w-0 truncate text-sm font-medium text-text">{repo.project}</span>
-          <span className="shrink-0 text-xs text-secondary">· {repo.machine}</span>
+          {repo.machine ? <span className="shrink-0 text-xs text-secondary">· {repo.machine}</span> : null}
           {asking ? <span className="sr-only">{`，${askSpoken(asking)}`}</span> : null}
         </h1>
         <IconButton icon={InspectorIcon} size="sm" label={inspector ? "收起检视" : "打开检视：队伍与任务、改动、账本"} hint={`${MOD}I`} aria-pressed={inspector} onClick={onInspector} />
@@ -131,6 +191,11 @@ export function Workspace({
           const shown = visible.has(key);
           const current = key === focused;
           const name = tabName(key);
+          const pinned = isPinnedTab(key);
+          const spoken =
+            key === PROJECT_TAB
+              ? `${repo.project} 项目页${shown && !current ? "，在另一格" : ""}`
+              : `${paneTitleOf(key)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${shown && !current ? "，在另一格" : ""}`;
           return (
             <div
               key={key}
@@ -154,37 +219,39 @@ export function Workspace({
                 type="button"
                 role="tab"
                 aria-selected={current}
-                aria-label={`${key === SMITH_TAB ? NAMES.keeper(repo.project) : name}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${shown && !current ? "，在另一格" : ""}`}
+                aria-label={spoken}
                 onClick={() => onLayout((l) => showTab(l, key))}
                 className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 pr-2 pl-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
               >
-                <StateMark state={state} />
+                {key === PROJECT_TAB ? <ProjectIcon aria-hidden className="size-3.5 shrink-0 text-secondary" /> : <StateMark state={state} />}
                 <span className={cn("min-w-0 truncate", state === "unseen" && "font-medium")}>{name}</span>
                 {i < 9 ? <span className="sr-only">{`（${CTRL}${i + 1}）`}</span> : null}
               </button>
-              {key === SMITH_TAB ? (
+              {pinned ? (
                 <span className="w-1" />
               ) : (
                 // Shown on the tab in front and on hover, so a row of tabs is not a row of crosses.
                 <span className={cn("flex transition-opacity duration-fast focus-within:opacity-100 group-hover:opacity-100", current ? "opacity-100" : "opacity-0")}>
-                  <IconButton icon={CloseIcon} size="sm" label={`关掉「${name}」这个标签（它照样在跑）`} noTooltip onClick={() => onLayout((l) => closeTab(l, key))} />
+                  <IconButton icon={CloseIcon} size="sm" label={`关掉「${name}」这个标签（它照样在跑）`} noTooltip onClick={() => onLayout((l) => closeTab(l, key, fallbackTab))} />
                 </span>
               )}
               {current && panes > 1 ? <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-focus" /> : null}
             </div>
           );
         })}
-        <div className="flex shrink-0 items-center px-1">
-          <IconButton
-            icon={AddIcon}
-            size="sm"
-            label={`派活：跟 ${NAMES.keeper(repo.project)} 说要做什么`}
-            onClick={() => {
-              onLayout((l) => showTab(l, SMITH_TAB));
-              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-smith-pane] textarea")?.focus());
-            }}
-          />
-        </div>
+        {canDispatchToSmith ? (
+          <div className="flex shrink-0 items-center px-1">
+            <IconButton
+              icon={AddIcon}
+              size="sm"
+              label={`派活：跟 ${NAMES.keeper(repo.project)} 说要做什么`}
+              onClick={() => {
+                onLayout((l) => showTab(l, SMITH_TAB));
+                requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-smith-pane] textarea")?.focus());
+              }}
+            />
+          </div>
+        ) : null}
       </div>
       <div className="relative flex min-h-0 flex-1">
         {layout.grid.map((column, col) => (
@@ -203,21 +270,34 @@ export function Workspace({
                   onFocus={() => {
                     if (!isFocused) onLayout((l) => ({ ...l, focus: at, workerFocused: false }));
                   }}
-                  title={panes > 1 ? <PaneTitle title={key === SMITH_TAB ? NAMES.keeper(repo.project) : tabName(key)} state={tabState(key)} onClose={() => onLayout((l) => closePane(l, at))} /> : null}
+                  title={panes > 1 ? <PaneTitle title={paneTitleOf(key)} state={key === PROJECT_TAB ? undefined : tabState(key)} onClose={() => onLayout((l) => closePane(l, at))} /> : null}
                   dropZone={dragging ? zone({ kind: "pane", at }, "inset-8", "放在这一格") : null}
                 >
-                  {key === SMITH_TAB ? (
+                  {key === PROJECT_TAB && repo.projectId ? (
+                    <LazyProjectPage
+                      key={repo.projectId}
+                      projectId={repo.projectId}
+                      mode="tab"
+                      initialTab={initialProjectTab}
+                      initialConflictNoteId={initialProjectConflictNoteId}
+                      initialSheet={initialProjectSheet}
+                      onOpenSession={open}
+                      onOpenProject={onOpenProject}
+                      onDispatch={
+                        canDispatchToSmith
+                          ? () => {
+                              onLayout((l) => showTab(l, SMITH_TAB));
+                              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-smith-pane] textarea")?.focus());
+                            }
+                          : undefined
+                      }
+                    />
+                  ) : isSmithTab(key) ? (
                     <div data-smith-pane="" className="h-full min-h-0">
-                      <SmithPane repo={repo} asks={asks} onOpen={open} onOpenWorker={openWorker} />
+                      <SmithPane repo={repo} smith={smithForTab(key)} asks={asks} onOpen={open} onOpenWorker={openWorker} onOpenProject={onOpenProject} />
                     </div>
                   ) : (
-                    <SessionTab
-                      id={key}
-                      layout={layout}
-                      focused={isFocused}
-                      onLayout={onLayout}
-                      onOpen={open}
-                    />
+                    <SessionTab id={key} layout={layout} focused={isFocused} onLayout={onLayout} onOpen={open} onOpenProject={onOpenProject} />
                   )}
                 </Pane>
               );
@@ -263,7 +343,21 @@ function Pane({
   );
 }
 
-function SessionTab({ id, layout, focused, onLayout, onOpen }: { id: string; layout: RepoLayout; focused: boolean; onLayout: (update: (layout: RepoLayout) => RepoLayout) => void; onOpen: (id: string) => void }) {
+function SessionTab({
+  id,
+  layout,
+  focused,
+  onLayout,
+  onOpen,
+  onOpenProject,
+}: {
+  id: string;
+  layout: RepoLayout;
+  focused: boolean;
+  onLayout: (update: (layout: RepoLayout) => RepoLayout) => void;
+  onOpen: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
+}) {
   const hub = useHub();
   const session = sessionById(hub, id);
   if (!session) return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
@@ -278,6 +372,7 @@ function SessionTab({ id, layout, focused, onLayout, onOpen }: { id: string; lay
         onWorker={(worker) => onLayout((l) => ({ ...l, worker: { ...l.worker, [id]: worker }, workerFocused: Boolean(worker) }))}
         onWorkerFocus={(inWorker) => onLayout((l) => (l.workerFocused === inWorker ? l : { ...l, workerFocused: inWorker }))}
         onOpen={onOpen}
+        onOpenProject={onOpenProject}
       />
     </TerminalDock>
   );

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
-import { workersOf } from "@/model/selectors";
+import { projectById, sessionProjectKey, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
@@ -12,7 +12,7 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
-import { CloseIcon, ComputerIcon, DisbandIcon, EndSessionIcon, ExpandIcon, ForwardIcon, InterjectIcon, MoreIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
+import { CloseIcon, ComputerIcon, DisbandIcon, EndSessionIcon, ExpandIcon, ForwardIcon, InterjectIcon, MoreIcon, ProjectIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
@@ -88,6 +88,7 @@ export function SessionPane({
   onWorker,
   onWorkerFocus,
   onOpen,
+  onOpenProject,
 }: {
   session: Session;
   /** The Worker open beside it. */
@@ -98,6 +99,7 @@ export function SessionPane({
   onWorker: (id: string | undefined) => void;
   onWorkerFocus: (inWorker: boolean) => void;
   onOpen: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -117,6 +119,8 @@ export function SessionPane({
   const shownWorker = workers.find((w) => w.id === worker);
   const working = session.attention === "working";
   const isLeader = session.role === "leader";
+  const projectKey = sessionProjectKey(hub, session);
+  const canOpenProject = Boolean(onOpenProject && projectKey && projectById(hub, projectKey));
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
   const failText = (text: string) => setNotice({ tone: "error", text });
 
@@ -176,6 +180,11 @@ export function SessionPane({
           )}
           {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${name}的更多操作`} noTooltip />}>
+            {canOpenProject && projectKey ? (
+              <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject?.(projectKey)}>
+                打开项目
+              </MenuItem>
+            ) : null}
             {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
             {!session.ended ? (
               <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
@@ -422,14 +431,37 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
  * the left, to dispatch; the repo's Leaders on the right. Narrow, the
  * Leaders go on top.
  */
-export function SmithPane({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; asks: IAskControls; onOpen: (id: string) => void; onOpenWorker: (leaderId: string, workerId: string) => void }) {
+export function SmithPane({
+  repo,
+  smith,
+  asks,
+  onOpen,
+  onOpenWorker,
+  onOpenProject,
+}: {
+  repo: Repo;
+  smith?: Session;
+  asks: IAskControls;
+  onOpen: (id: string) => void;
+  onOpenWorker: (leaderId: string, workerId: string) => void;
+  onOpenProject?: (projectId: string) => void;
+}) {
+  const activeSmith = smith ?? repo.smith;
   return (
     <div className="@container flex h-full min-h-0">
       <div className="flex h-full min-h-0 w-full flex-col-reverse @3xl:flex-row">
         <div className="min-h-0 min-w-0 flex-1">
-          {repo.smith ? (
-            <TerminalDock key={repo.smith.id} sessionId={repo.smith.id}>
-              <SessionView sessionId={repo.smith.id} header={false} showConnection={false} teamTab={false} compactControls="auto" onOpenSession={onOpen} />
+          {activeSmith ? (
+            <TerminalDock key={activeSmith.id} sessionId={activeSmith.id}>
+              <SessionView
+                sessionId={activeSmith.id}
+                header={false}
+                showConnection={false}
+                teamTab={false}
+                compactControls="auto"
+                onOpenSession={onOpen}
+                onOpenProject={onOpenProject}
+              />
             </TerminalDock>
           ) : (
             <NoSmith project={repo.project} />

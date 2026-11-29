@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
+import type { Place } from "@/screens/main/parts";
 import type { TerminalStatus } from "@/model/terminal";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
@@ -84,6 +85,14 @@ function sessionState(title: string, name: ScenarioName, sessionId: string): Gal
 
 const showcase = (title: string, node: () => ReactNode): GalleryState => ({ title, render: node });
 
+function placeState(title: string, name: ScenarioName, initial: Place): GalleryState {
+  return showcase(title, () => (
+    <Demo scenario={SCENARIOS[name]}>
+      <MainScreen initial={initial} />
+    </Demo>
+  ));
+}
+
 function terminalState(title: string, terminal: TerminalStatus): GalleryState {
   const base = SCENARIOS.default;
   const scenario: Scenario = { ...base, fake: { terminal } };
@@ -126,6 +135,34 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
+    },
+  },
+  project: {
+    title: "项目页与账本（L3）",
+    states: {
+      log: placeState("流水（5 类来源、记一条、翻页、多机位置）", "default", { page: "agents", project: "acme-api", projectTab: "log" }),
+      notes: placeState("沉淀（4 组、待确认置顶、一键确认）", "default", { page: "agents", project: "acme-api", projectTab: "notes" }),
+      "note-conflict": placeState("沉淀冲突（5.12 保留草稿并对照最新版）", "note-conflict", {
+        page: "agents",
+        project: "acme-api",
+        projectTab: "notes",
+        projectConflictNoteId: "ln-1",
+      }),
+      tasks: placeState("任务（6 种状态、验收标准与证据）", "default", { page: "agents", project: "acme-api", projectTab: "tasks" }),
+      sessions: placeState("会话（布局 H 会话段）", "default", { page: "agents", project: "acme-api", projectTab: "sessions" }),
+      rename: placeState("改项目名（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "rename" }),
+      merge: placeState("合并项目（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "merge" }),
+      legacy: placeState("旧 Firelink 降级（无 ledger 能力）", "legacy-hub", { page: "agents", project: "acme-api", projectTab: "sessions" }),
+    },
+  },
+  "fire-keeper": {
+    title: "Fire Keeper（L3）",
+    states: {
+      handoffs: placeState("转交卡 4 状态（草稿 / 发送中 / 已发 / 失败）", "fire-keeper-handoffs", { page: "fire-keeper" }),
+      start: placeState("空态：owner + 运行时 + 上次对话", "no-fire-keeper", { page: "fire-keeper" }),
+      "start-sheet": placeState("开启 Fire Keeper 面板", "no-fire-keeper", { page: "fire-keeper", startFireKeeperSheet: true }),
+      "no-runtime": placeState("空态：无可用运行时环境", "no-fire-keeper-no-runtime", { page: "fire-keeper" }),
+      "non-owner": placeState("空态：非 owner 设备", "no-fire-keeper-non-owner", { page: "fire-keeper" }),
     },
   },
   terminal: {

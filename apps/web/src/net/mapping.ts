@@ -2,14 +2,17 @@
 // in one place. Pure; tests in mapping.test.ts. The iOS client reads the
 // same fields in apps/apple/Bonfire/Data (Fleet, Home, SessionModel,
 // ChatItems); where the two differ, this file says why.
-//
-// Not mapped yet, for want of a source or a view type:
-// - projects come from the sessions (their herdr workspace, else the last
-//   part of their directory, as iOS's projectName); tasks and the ledger
-//   have no proto and stay empty (docs/redesign.md 6, 7).
 
 import {
+  TaskState as PTaskState,
+  type Project as PProject,
+  type Task as PTask,
+  type TaskEvidence as PTaskEvidence,
+} from "@/protocol/bonfire/v1/ledger_pb";
+import {
   Attention as PAttention,
+  EnvStatus,
+  HandoffState as PHandoffState,
   HostStatus,
   InteractionState,
   ItemKind,
@@ -25,6 +28,7 @@ import {
   type ApiError,
   type Attachment,
   type Env,
+  type Handoff as PHandoff,
   type Image as PImage,
   type Interaction,
   type Item,
@@ -43,15 +47,24 @@ import type {
   BackgroundTaskView,
   Block,
   Brief,
+  DeviceRole,
+  EnvView,
   EscalationView,
+  HandoffState,
+  HandoffView,
+  HubCapabilities,
   HubSnapshot,
   InteractionView,
   MachineView,
   PermissionScope,
+  ProjectLedgerState,
   ProjectView,
   Role,
   SessionDetail,
   SessionView,
+  TaskEvidenceView,
+  TaskState,
+  TaskView,
   ToolCall,
   ToolKind,
   TurnCause,
@@ -206,7 +219,28 @@ const ROLE: Partial<Record<SessionRole, Role>> = {
   [SessionRole.KEEPER]: "keeper",
   [SessionRole.LEADER]: "leader",
   [SessionRole.WORKER]: "worker",
+  [SessionRole.FIRE_KEEPER]: "super",
 };
+
+const HANDOFF_STATE: Partial<Record<PHandoffState, HandoffState>> = {
+  [PHandoffState.DRAFT]: "draft",
+  [PHandoffState.SENDING]: "sending",
+  [PHandoffState.SENT]: "sent",
+  [PHandoffState.FAILED]: "failed",
+};
+
+export function handoffView(h: PHandoff): HandoffView {
+  const smithId = h.smith?.sessionId ? sessionKey(h.smith) : undefined;
+  return {
+    id: h.id,
+    projectId: h.projectId,
+    text: h.text,
+    state: HANDOFF_STATE[h.state] ?? "draft",
+    createdAt: ms(h.createdAtMs),
+    ...(h.error ? { error: h.error } : {}),
+    ...(smithId ? { smithId } : {}),
+  };
+}
 
 /**
  * Where the home page puts it, as the hub says; a hub from before briefs
@@ -316,8 +350,10 @@ const TODO: Record<TodoStatus, "pending" | "in_progress" | "done"> = {
 /**
  * `now`: when nothing says when it last changed (a plugin may leave
  * updated_at_ms unset), the time it was seen, rather than 1970.
+ * `ledgerCap`: when true, canonical `project_id` governs grouping (sessions
+ * without `project_id` stay ungrouped in 独行, docs/layout.md 12.7).
  */
-export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now()): SessionView {
+export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), ledgerCap = false): SessionView {
   const ref = s.ref;
   const env = ref ? fleet.envs.get(`${ref.machineId}/${ref.envId}`) : undefined;
   const machine = ref ? fleet.machines.get(ref.machineId) : undefined;
@@ -327,10 +363,18 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now()): 
   const team = s.team;
   const parent = s.parent && s.parent.sessionId ? sessionKey(s.parent) : undefined;
   const activity = s.state === SessionState.WORKING ? activityLine(s) : undefined;
+  const canonicalProject = s.projectId ? fleet.projects.get(s.projectId) : undefined;
+  const project = ledgerCap
+    ? (canonicalProject?.name || (s.projectId ? projectOf(s) : ""))
+    : projectOf(s);
+  const handoffs = s.handoffs.length > 0 ? s.handoffs.map(handoffView) : undefined;
   const view: SessionView = {
     id: sessionKey(ref),
-    title: s.title.trim() || s.agentTitle.trim() || projectOf(s),
-    project: projectOf(s),
+    title: s.title.trim() || s.agentTitle.trim() || project || projectOf(s),
+    project,
+    ...(s.projectId ? { projectId: s.projectId } : {}),
+    ...(s.repoKey ? { repoKey: s.repoKey } : {}),
+    ...(handoffs ? { handoffs } : {}),
     machine: machine?.name || ref?.machineId || "",
     // An agent the screens have no name for keeps its own (the avatar shows its first letters).
     agent: s.agent as AgentKind,
@@ -1007,10 +1051,103 @@ export interface SnapshotInput {
   /** While not connected: when what is shown last came from the hub. */
   cachedAt?: number;
   now: number;
+  role?: DeviceRole;
+  caps?: Partial<HubCapabilities>;
+  ledgers?: ReadonlyMap<string, ProjectLedgerState>;
+  pinnedOverrides?: ReadonlyMap<string, boolean>;
 }
 
-/** Projects from the sessions: by name, with where they run (no proto yet, docs/redesign.md 6). */
-function projectsOf(sessions: SessionView[]): ProjectView[] {
+const DEFAULT_CAPS: HubCapabilities = { ledger: false, teams: true, runtime: false, terminal: false };
+
+const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
+  [PTaskState.PLANNING]: "planning",
+  [PTaskState.WORKING]: "working",
+  [PTaskState.WAITING]: "waiting",
+  [PTaskState.REVIEW]: "review",
+  [PTaskState.DONE]: "done",
+  [PTaskState.FAILED]: "failed",
+};
+
+export function projectView(p: PProject, fleet: Fleet, pinnedOverride?: boolean): ProjectView {
+  const locations = p.locations.map((loc) => ({
+    machineId: loc.machineId,
+    machineName: fleet.machines.get(loc.machineId)?.name || loc.machineId,
+    envId: loc.envId,
+    dir: loc.dir,
+  }));
+  const machines = [...new Set(locations.map((l) => l.machineName).filter(Boolean))];
+  const dirs = [...new Set(locations.map((l) => l.dir).filter(Boolean))];
+  const pinned = pinnedOverride ?? p.pinned;
+  return {
+    id: p.id,
+    name: p.name,
+    keys: [...p.keys],
+    locations,
+    machines,
+    dirs,
+    createdAt: ms(p.createdAtMs),
+    ...(pinned ? { pinned: true } : {}),
+    rev: Number(p.rev),
+  };
+}
+
+function taskEvidenceView(ev: PTaskEvidence, leaderSessionId: string): TaskEvidenceView {
+  const blob = ev.blob;
+  const blobId = blob?.blobId ?? "";
+  const url = blobId && leaderSessionId ? blobUrl(blobId, leaderSessionId) : undefined;
+  const attachment: AttachmentView = {
+    id: blobId || `${ev.kind}-${ev.note}`,
+    name: blob?.name || ev.kind || "证据",
+    mime: blob?.mime || "application/octet-stream",
+    ...(blob && blob.size > 0n ? { size: Number(blob.size) } : {}),
+    ...(blob?.width ? { width: blob.width } : {}),
+    ...(blob?.height ? { height: blob.height } : {}),
+    ...(url ? { url } : {}),
+  };
+  return {
+    blobId,
+    attachment,
+    kind: ev.kind,
+    note: ev.note,
+    reviewed: ev.reviewed,
+  };
+}
+
+export function taskView(t: PTask): TaskView {
+  return {
+    id: t.id,
+    projectId: t.projectId,
+    goal: t.goal,
+    state: PROTO_TASK_STATE[t.state] ?? "planning",
+    leaderSessionId: t.leaderSessionId,
+    dir: t.dir,
+    acceptance: {
+      criteria: (t.acceptance?.criteria ?? []).map((c) => ({ text: c.text, met: c.met })),
+      tools: [...(t.acceptance?.tools ?? [])],
+      evidence: (t.acceptance?.evidence ?? []).map((ev) => taskEvidenceView(ev, t.leaderSessionId)),
+    },
+    createdAt: ms(t.createdAtMs),
+    updatedAt: ms(t.updatedAtMs),
+    rev: Number(t.rev),
+  };
+}
+
+function envView(e: Env, fleet: Fleet): EnvView {
+  const machine = fleet.machines.get(e.machineId);
+  return {
+    machineId: e.machineId,
+    machineName: machine?.name || e.machineId,
+    envId: e.envId,
+    name: e.name || e.envId,
+    online: e.status === EnvStatus.ONLINE && (machine?.online ?? true),
+    hostKind: e.hostKind,
+    ...(machine?.hubId ? { chained: true } : {}),
+    caps: [...e.caps],
+  };
+}
+
+/** Legacy projects derived from sessions when hub lacks `ledger` capability. */
+function legacyProjectsOf(sessions: SessionView[], pinnedOverrides?: ReadonlyMap<string, boolean>): ProjectView[] {
   const byName = new Map<string, { machines: Set<string>; dirs: Set<string> }>();
   for (const s of sessions) {
     if (!s.project || s.role === "super") continue;
@@ -1020,14 +1157,29 @@ function projectsOf(sessions: SessionView[]): ProjectView[] {
     byName.set(s.project, p);
   }
   return [...byName]
-    .map(([name, p]) => ({ id: name, name, machines: [...p.machines].sort(), dirs: [...p.dirs].sort() }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .map(([name, p]): ProjectView => {
+      const pinned = pinnedOverrides?.get(name) ?? false;
+      return {
+        id: name,
+        name,
+        keys: [],
+        locations: [],
+        machines: [...p.machines].sort(),
+        dirs: [...p.dirs].sort(),
+        createdAt: 0,
+        ...(pinned ? { pinned: true } : {}),
+        rev: 0,
+      };
+    })
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || a.name.localeCompare(b.name));
 }
 
 export function toSnapshot(input: SnapshotInput): HubSnapshot {
   const { fleet } = input;
+  const caps: HubCapabilities = { ...DEFAULT_CAPS, ...input.caps };
+  const role: DeviceRole = input.role ?? "owner";
   const summaries = [...fleet.sessions.values()];
-  const sessions = summaries.map((s) => sessionView(s, fleet, input.now));
+  const sessions = summaries.map((s) => sessionView(s, fleet, input.now, caps.ledger));
   const details: Record<string, SessionDetail> = {};
   for (const s of summaries) {
     const key = sessionKey(s.ref);
@@ -1038,14 +1190,34 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
   const machines: MachineView[] = [...fleet.machines.values()]
     .map((m) => ({ id: m.machineId, name: m.name || m.machineId, online: m.online }))
     .sort((a, b) => a.name.localeCompare(b.name));
+  const envs: EnvView[] = [...fleet.envs.values()]
+    .map((e) => envView(e, fleet))
+    .sort((a, b) => a.machineName.localeCompare(b.machineName) || a.envId.localeCompare(b.envId));
+  const projects: ProjectView[] = caps.ledger
+    ? [...fleet.projects.values()]
+        .map((p) => projectView(p, fleet, input.pinnedOverrides?.get(p.id)))
+        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || a.name.localeCompare(b.name))
+    : legacyProjectsOf(sessions, input.pinnedOverrides);
+  const tasks: TaskView[] = caps.ledger ? [...fleet.tasks.values()].map(taskView) : [];
+  const ledgers: Record<string, ProjectLedgerState> = {};
+  if (input.ledgers) {
+    for (const [id, state] of input.ledgers) ledgers[id] = state;
+  }
   return {
-    hub: { name: input.hubName, connected: input.connected, ...(!input.connected && input.cachedAt ? { cachedAt: input.cachedAt } : {}) },
+    hub: {
+      name: input.hubName,
+      connected: input.connected,
+      ...(!input.connected && input.cachedAt ? { cachedAt: input.cachedAt } : {}),
+      role,
+      caps,
+    },
     now: input.now,
     machines,
-    projects: projectsOf(sessions),
-    tasks: [],
+    envs,
+    projects,
+    tasks,
     sessions,
     details,
-    ledger: { entries: [], notes: [] },
+    ledgers,
   };
 }

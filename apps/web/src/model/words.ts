@@ -1,4 +1,4 @@
-import type { AgentKind, Attention, Delivery, TaskState } from "./types";
+import type { AgentKind, Attention, Delivery, LedgerNoteKind, LedgerSource, TaskState } from "./types";
 import type { StateTone } from "@/ui/StatusDot";
 
 // The words the screens use for states and agents (ui-guidelines 11.8).
@@ -35,23 +35,44 @@ export const ATTENTION_TONE: Record<Attention, StateTone> = {
   archived: "offline",
 };
 
+/** Task state labels (ui-guidelines 11.8, docs/layout.md 12.7). */
 export const TASK_STATE_WORD: Record<TaskState, string> = {
-  planning: "定计划",
-  working: "工作中",
-  waiting: "要你回答",
+  planning: "规划中",
+  working: "进行中",
+  waiting: "等待",
   review: "待验收",
-  done: "完成",
-  failed: "没做成",
+  done: "已完成",
+  failed: "失败",
 };
 
 export const TASK_STATE_TONE: Record<TaskState, StateTone> = {
-  planning: "working",
+  planning: "idle",
   working: "working",
   waiting: "waiting",
-  review: "new",
+  review: "idle",
   done: "idle",
   // Never shown as a dot: a failed task is the danger triangle (ui-guidelines 5.10), not the red dot of 要你回答.
   failed: "offline",
+};
+
+/** Fixed order of 沉淀 groups (docs/layout.md 12.7). */
+export const LEDGER_NOTE_KINDS: readonly LedgerNoteKind[] = ["decision", "convention", "open", "pitfall"];
+
+/** 沉淀 group names (ui-guidelines 11.8, docs/layout.md 12.7). */
+export const LEDGER_NOTE_KIND_WORD: Record<LedgerNoteKind, string> = {
+  decision: "决定",
+  convention: "约定",
+  open: "待决",
+  pitfall: "踩坑",
+};
+
+/** 流水 source labels (ui-guidelines 11.8, docs/layout.md 12.7). */
+export const LEDGER_SOURCE_WORD: Record<LedgerSource, string> = {
+  session: "会话",
+  task: "任务",
+  user: "你",
+  git: "git",
+  plugin: "插件",
 };
 
 /**

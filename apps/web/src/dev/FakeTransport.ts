@@ -1,8 +1,18 @@
-import type { ModelOption, Resolution, SessionOption, Transport } from "@/model/transport";
+import {
+  ConflictError,
+  MaybeDoneError,
+  type LauncherOption,
+  type ModelOption,
+  type Resolution,
+  type SaveLedgerNoteInput,
+  type SessionOption,
+  type Transport,
+} from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
-import type { Block, Delivery, HubSnapshot, SessionDetail, SessionView, TurnView } from "@/model/types";
+import type { Block, Delivery, HandoffView, HubSnapshot, LedgerEntry, LedgerNote, ProjectLedgerState, ProjectView, SessionDetail, SessionView, TurnView } from "@/model/types";
 
-import { AGENT_SHOWCASE } from "./fixtures/base";
+import { AGENT_SHOWCASE, minutesAgo } from "./fixtures/base";
+import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
 import type { Scenario } from "./fixtures/scenarios";
 
 const REPLY =
@@ -12,6 +22,17 @@ const SUPER_REPLY = "记下了。要交给哪个项目时跟我说一声。";
 
 const STREAM_TAIL =
   "失败 0 个。慢查询巡检：billing 服务里 `invoices.list` 也没有超时，p95 1.2 秒，建议一起加上 2 秒上限。等测试全部跑完我再汇总。";
+
+const DEFAULT_LAUNCHERS: LauncherOption[] = [
+  { name: "codex-default", agent: "codex", description: "Codex CLI" },
+  { name: "claude-default", agent: "claude", description: "Claude Code" },
+  { name: "grok-default", agent: "grok", description: "Grok CLI" },
+];
+
+const OLDER_LEDGER_ENTRIES: LedgerEntry[] = [
+  { id: "le-old-1", projectId: "acme-api", at: minutesAgo(60 * 14), source: "git", text: "main 合并：sessions 查询加慢日志", ref: "7c8d9e0f1a2b" },
+  { id: "le-old-2", projectId: "acme-api", at: minutesAgo(60 * 18), source: "user", text: "排查高峰期登录抖动，先拉 7 天慢查询" },
+];
 
 /**
  * A Firelink made of fixtures (docs/web-ui.md). It answers like the real
@@ -30,6 +51,7 @@ export class FakeTransport implements Transport {
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private readonly options: NonNullable<Scenario["fake"]>;
   private readonly earlierPages = new Map<string, TurnView[][]>();
+  private readonly conflictOnce = new Set<string>();
 
   private started = false;
 
@@ -38,6 +60,9 @@ export class FakeTransport implements Transport {
     this.options = scenario.fake ?? {};
     for (const [id, pages] of Object.entries(this.options.earlier ?? {})) {
       this.earlierPages.set(id, structuredClone(pages));
+    }
+    for (const noteId of this.options.conflictNoteIds ?? []) {
+      this.conflictOnce.add(noteId);
     }
   }
 
@@ -99,11 +124,12 @@ export class FakeTransport implements Transport {
         ...size,
         full: true,
         data: encoder.encode(
-          "\x1b[1;36macme-api\x1b[0m  \x1b[90m~/project\x1b[0m\r\n\r\n"
-          + "\x1b[32m❯\x1b[0m go test ./...\r\n"
-          + "ok  acme-api/internal/auth    0.24s\r\n"
-          + "ok  acme-api/internal/login   0.18s\r\n\r\n"
-          + "\x1b[32m❯\x1b[0m " + typed,
+          "\x1b[1;36macme-api\x1b[0m  \x1b[90m~/project\x1b[0m\r\n\r\n" +
+            "\x1b[32m❯\x1b[0m go test ./...\r\n" +
+            "ok  acme-api/internal/auth    0.24s\r\n" +
+            "ok  acme-api/internal/login   0.18s\r\n\r\n" +
+            "\x1b[32m❯\x1b[0m " +
+            typed,
         ),
       });
     };
@@ -119,8 +145,13 @@ export class FakeTransport implements Transport {
         status("control");
         snapshot(size);
       },
-      release: () => { status("mirror"); snapshot(); },
-      resize: (size) => { if (mode === "control") snapshot(size); },
+      release: () => {
+        status("mirror");
+        snapshot();
+      },
+      resize: (size) => {
+        if (mode === "control") snapshot(size);
+      },
       input: (text) => {
         if (mode !== "control") return;
         typed = (typed + text).slice(-8192);
@@ -128,7 +159,10 @@ export class FakeTransport implements Transport {
       },
       scroll: () => undefined,
       visibility: () => undefined,
-      retry: () => { status("mirror"); snapshot(); },
+      retry: () => {
+        status("mirror");
+        snapshot();
+      },
       close: () => undefined,
     };
   }
@@ -326,8 +360,256 @@ export class FakeTransport implements Transport {
 
   async askKeeper(projectId: string, text: string): Promise<void> {
     await this.pause(200);
-    const keeper = this.state.sessions.find((s) => s.project === projectId && s.role === "keeper");
+    const keeper = this.state.sessions.find((s) => (s.projectId === projectId || s.project === projectId) && s.role === "keeper" && !s.ended);
     if (keeper) this.startTurn(keeper.id, text);
+  }
+
+  // --- L3 ledger, projects, Fire Keeper & handoffs ----------------------
+
+  watchLedger(_projectId: string): () => void {
+    return () => undefined;
+  }
+
+  async refreshLedger(projectId: string): Promise<void> {
+    await this.pause(120);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    this.mutate((next) => {
+      const cur = next.ledgers[projectId] ?? { entries: [], moreBefore: false, notes: [], loaded: true };
+      next.ledgers[projectId] = { ...cur, loaded: true, loading: false, error: undefined, cachedAt: next.now };
+    });
+  }
+
+  async loadMoreLedger(projectId: string): Promise<void> {
+    await this.pause(150);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    this.mutate((next) => {
+      const cur = next.ledgers[projectId];
+      if (!cur || !cur.moreBefore) return;
+      const existing = new Set(cur.entries.map((e) => e.id));
+      const older = OLDER_LEDGER_ENTRIES.filter((e) => e.projectId === projectId && !existing.has(e.id));
+      next.ledgers[projectId] = {
+        ...cur,
+        entries: [...cur.entries, ...older],
+        moreBefore: false,
+      };
+    });
+  }
+
+  async addLedgerEntry(projectId: string, text: string): Promise<LedgerEntry> {
+    await this.pause(150);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const entry: LedgerEntry = {
+      id: this.id("le"),
+      projectId,
+      at: this.state.now,
+      source: "user",
+      text,
+    };
+    this.mutate((next) => {
+      const cur: ProjectLedgerState = next.ledgers[projectId] ?? { entries: [], moreBefore: false, notes: [], loaded: true };
+      next.ledgers[projectId] = {
+        ...cur,
+        entries: [entry, ...cur.entries],
+        loaded: true,
+        cachedAt: next.now,
+      };
+    });
+    return entry;
+  }
+
+  async saveLedgerNote(projectId: string, note: SaveLedgerNoteInput): Promise<LedgerNote> {
+    await this.pause(150);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const cur = this.state.ledgers[projectId];
+    const existing = note.id ? cur?.notes.find((n) => n.id === note.id) : undefined;
+    if (note.id && this.conflictOnce.has(note.id)) {
+      this.conflictOnce.delete(note.id);
+      // Simulate another device having updated the note to rev + 1.
+      this.mutate((next) => {
+        const list = next.ledgers[projectId]?.notes;
+        const target = list?.find((n) => n.id === note.id);
+        if (target) {
+          target.rev += 1;
+          target.body = `${target.body}\n（别处补充：同时记入 Prometheus 指标）`;
+          target.updatedAt = next.now;
+        }
+      });
+      throw new ConflictError("这条沉淀已被修改");
+    }
+    if (note.id && existing && note.rev !== undefined && existing.rev !== note.rev) {
+      throw new ConflictError("版本冲突");
+    }
+    const saved: LedgerNote = {
+      id: note.id || this.id("ln"),
+      projectId,
+      kind: note.kind ?? existing?.kind ?? "decision",
+      title: note.title ?? existing?.title ?? "",
+      body: note.body ?? existing?.body ?? "",
+      updatedAt: this.state.now,
+      reviewed: note.reviewed ?? true,
+      rev: existing ? existing.rev + 1 : 1,
+      deleted: note.deleted,
+    };
+    this.mutate((next) => {
+      const ledger: ProjectLedgerState = next.ledgers[projectId] ?? { entries: [], moreBefore: false, notes: [], loaded: true };
+      const rest = ledger.notes.filter((n) => n.id !== saved.id);
+      next.ledgers[projectId] = {
+        ...ledger,
+        notes: saved.deleted ? rest : [saved, ...rest],
+        loaded: true,
+        cachedAt: next.now,
+      };
+    });
+    return saved;
+  }
+
+  async fetchLedgerNotes(projectId: string): Promise<LedgerNote[]> {
+    await this.pause(100);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    return structuredClone(this.state.ledgers[projectId]?.notes ?? []);
+  }
+
+  async renameProject(projectId: string, name: string): Promise<ProjectView> {
+    await this.pause(150);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    let updated: ProjectView | undefined;
+    this.mutate((next) => {
+      const project = next.projects.find((p) => p.id === projectId);
+      if (!project) return;
+      project.name = name;
+      project.rev += 1;
+      updated = structuredClone(project);
+      for (const s of next.sessions) {
+        if (s.projectId === projectId) s.project = name;
+      }
+    });
+    if (!updated) throw new Error("项目不在了");
+    return updated;
+  }
+
+  async mergeProjects(sourceId: string, targetId: string): Promise<ProjectView> {
+    await this.pause(200);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    let updated: ProjectView | undefined;
+    this.mutate((next) => {
+      const source = next.projects.find((p) => p.id === sourceId);
+      const target = next.projects.find((p) => p.id === targetId);
+      if (!source || !target) return;
+      target.keys = [...new Set([...target.keys, ...source.keys])];
+      target.locations = [...target.locations, ...source.locations];
+      target.machines = [...new Set([...target.machines, ...source.machines])];
+      target.dirs = [...new Set([...target.dirs, ...source.dirs])];
+      target.pinned = Boolean(target.pinned || source.pinned);
+      target.rev += 1;
+      updated = structuredClone(target);
+      next.projects = next.projects.filter((p) => p.id !== sourceId);
+      for (const s of next.sessions) {
+        if (s.projectId === sourceId) {
+          s.projectId = targetId;
+          s.project = target.name;
+        }
+      }
+      for (const t of next.tasks) {
+        if (t.projectId === sourceId) t.projectId = targetId;
+      }
+      const srcLedger = next.ledgers[sourceId];
+      const dstLedger: ProjectLedgerState = next.ledgers[targetId] ?? { entries: [], moreBefore: false, notes: [], loaded: true };
+      if (srcLedger) {
+        dstLedger.entries = [...dstLedger.entries, ...srcLedger.entries.map((e) => ({ ...e, projectId: targetId }))].sort((a, b) => b.at - a.at);
+        dstLedger.notes = [...dstLedger.notes, ...srcLedger.notes.map((n) => ({ ...n, projectId: targetId }))];
+        next.ledgers[targetId] = dstLedger;
+        next.ledgers[sourceId] = { ...srcLedger, mergedInto: targetId };
+      }
+    });
+    if (!updated) throw new Error("项目不在了");
+    return updated;
+  }
+
+  setProjectPinned(projectId: string, pinned: boolean): void {
+    this.mutate((next) => {
+      const project = next.projects.find((p) => p.id === projectId);
+      if (project) project.pinned = pinned;
+    });
+  }
+
+  async listLaunchers(_machineId: string, _envId: string): Promise<LauncherOption[]> {
+    await this.pause(100);
+    if (this.options.failActions) throw new Error("连不上 Firelink，再点一次");
+    return structuredClone(DEFAULT_LAUNCHERS);
+  }
+
+  async startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
+    await this.pause(200);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const existing = this.state.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
+    if (existing) throw new ConflictError("Fire Keeper 已经在运行");
+    const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
+    const machine = env?.machineName ?? this.state.machines.find((m) => m.id === input.machineId)?.name ?? "my-mac";
+    const id = `${input.machineId}/${input.envId}/claude:fire-keeper-new`;
+    const agent = input.launcher.startsWith("codex") ? "codex" : input.launcher.startsWith("grok") ? "grok" : "claude";
+    const created: SessionView = {
+      id,
+      title: "Fire Keeper",
+      project: "",
+      projectId: "",
+      machine,
+      cwd: input.cwd,
+      agent,
+      role: "super",
+      attention: "quiet",
+      model: MODELS[agent].models[0] ?? "",
+      models: MODELS[agent].models,
+      efforts: MODELS[agent].efforts,
+      startedAt: this.state.now,
+      updatedAt: this.state.now,
+      busyDefault: BUSY_DEFAULT,
+      caps: CAPS[agent],
+      handoffs: [],
+    };
+    this.mutate((next) => {
+      next.sessions.push(structuredClone(created));
+      next.details[id] = {
+        turns: [],
+        suggestions: ["这周还有什么没做完？", "帮我整理今天的待办"],
+        queued: [],
+        background: [],
+      };
+    });
+    return created;
+  }
+
+  async confirmHandoff(handoffId: string): Promise<HandoffView> {
+    if (this.options.handoffMaybeDone) {
+      await this.pause(150);
+      throw new MaybeDoneError("可能已经发出去了，先看看对话里有没有");
+    }
+    const targetSession = this.state.sessions.find((s) => s.handoffs?.some((h) => h.id === handoffId));
+    const current = targetSession?.handoffs?.find((h) => h.id === handoffId);
+    if (!targetSession || !current) throw new Error("没找到这条转交记录");
+    if (current.state !== "draft") return structuredClone(current);
+
+    // Move to SENDING immediately, then finish as SENT or FAILED.
+    this.mutate((next) => {
+      const h = next.sessions.find((s) => s.id === targetSession.id)?.handoffs?.find((x) => x.id === handoffId);
+      if (h) h.state = "sending";
+    });
+    await this.pause(250);
+    let result: HandoffView = { ...current, state: "sent" };
+    this.mutate((next) => {
+      const h = next.sessions.find((s) => s.id === targetSession.id)?.handoffs?.find((x) => x.id === handoffId);
+      if (!h) return;
+      if (this.options.failActions) {
+        h.state = "failed";
+        h.error = "连不上 Firelink";
+      } else {
+        const keeper = next.sessions.find((s) => s.role === "keeper" && !s.ended && (s.projectId === h.projectId || s.project === h.projectId));
+        h.state = "sent";
+        h.error = undefined;
+        if (keeper) h.smithId = keeper.id;
+      }
+      result = structuredClone(h);
+    });
+    return result;
   }
 
   // --- simulation ------------------------------------------------------
@@ -353,23 +635,31 @@ export class FakeTransport implements Transport {
       s.updatedAt = this.state.now;
     });
     if (role === "super") {
-      // 「交给 acme-api：…」: like the Fire Keeper, write the handoff for the user to send (docs/layout.md 12.4).
+      // 「交给 acme-api：…」: like the Fire Keeper, write a draft HandoffView for the user to confirm (§12.7).
       const handoff = this.handoffFor(prompt);
-      this.later(700, () => this.streamInto(sessionId, handoff ? "写好了，你看一下再发：" : SUPER_REPLY, handoff));
+      this.later(700, () => this.streamInto(sessionId, handoff ? "写好了，你看一下再发：" : SUPER_REPLY, undefined, handoff));
     } else this.later(700, () => this.streamInto(sessionId, REPLY));
   }
 
-  private handoffFor(prompt: string): Block | undefined {
+  private handoffFor(prompt: string): HandoffView | undefined {
     const match = /^交给\s*([^：:\s]+)\s*[：:]\s*([\s\S]+)$/u.exec(prompt);
     if (!match) return undefined;
-    const [, project = "", words = ""] = match;
-    const keeper = this.state.sessions.find((s) => s.role === "keeper" && s.project === project);
-    const machine = keeper?.machine ?? this.state.projects.find((p) => p.name === project)?.machines[0] ?? "my-mac";
-    return { kind: "handoff", id: this.id("handoff"), project, keeperId: keeper?.id, machine, text: words.trim() };
+    const [, projectName = "", words = ""] = match;
+    const project = this.state.projects.find((p) => p.name === projectName || p.id === projectName);
+    const projectId = project?.id ?? projectName;
+    const keeper = this.state.sessions.find((s) => s.role === "keeper" && !s.ended && (s.projectId === projectId || s.project === projectName));
+    return {
+      id: this.id("handoff"),
+      projectId,
+      text: words.trim(),
+      state: "draft",
+      createdAt: this.state.now,
+      smithId: keeper?.id,
+    };
   }
 
-  /** Streams `text` into the running turn's last text block, then ends the turn; `after` is added at the end. */
-  private streamInto(sessionId: string, text: string, after?: Block) {
+  /** Streams `text` into the running turn's last text block, then ends the turn; `after` or `handoff` is added at the end. */
+  private streamInto(sessionId: string, text: string, after?: Block, handoff?: HandoffView) {
     const chunks = text.match(/.{1,6}/gsu) ?? [];
     let index = 0;
     const tick = () => {
@@ -390,6 +680,11 @@ export class FakeTransport implements Transport {
       else
         this.later(200, () => {
           if (after) this.update(sessionId, (_s, d) => this.running(d)?.blocks.push(after));
+          if (handoff) {
+            this.update(sessionId, (s) => {
+              s.handoffs = [...(s.handoffs ?? []), { ...handoff, createdAt: this.state.now }];
+            });
+          }
           this.finishTurn(sessionId);
         });
     };
@@ -427,15 +722,21 @@ export class FakeTransport implements Transport {
     return detail.turns.findLast((t) => t.state === "running");
   }
 
-  /** Copy, change, publish: screens always get a new snapshot. */
-  private update(sessionId: string, change: (session: SessionView, detail: SessionDetail) => void) {
+  private mutate(change: (next: HubSnapshot) => void) {
     const next = structuredClone(this.state);
-    const session = next.sessions.find((s) => s.id === sessionId);
-    const detail = (next.details[sessionId] ??= { turns: [], queued: [], background: [] });
-    if (!session) return;
-    change(session, detail);
+    change(next);
     this.state = next;
     for (const listener of this.listeners) listener();
+  }
+
+  /** Copy, change, publish: screens always get a new snapshot. */
+  private update(sessionId: string, change: (session: SessionView, detail: SessionDetail) => void) {
+    this.mutate((next) => {
+      const session = next.sessions.find((s) => s.id === sessionId);
+      const detail = (next.details[sessionId] ??= { turns: [], queued: [], background: [] });
+      if (!session) return;
+      change(session, detail);
+    });
   }
 
   private failIfAsked(message: string) {
@@ -459,4 +760,3 @@ export class FakeTransport implements Transport {
     return `${prefix}-live-${++this.seq}`;
   }
 }
-

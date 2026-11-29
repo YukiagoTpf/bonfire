@@ -4,6 +4,7 @@ import type { Root } from "react-dom/client";
 import { App } from "@/app/App";
 import { applyTheme } from "@/app/theme";
 import { preloadMainLayouts } from "@/screens/main/MainScreen";
+import { preloadProjectPage } from "@/screens/project/LazyProjectPage";
 import { preloadMarkdown } from "@/ui/LazyMarkdown";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
@@ -59,9 +60,9 @@ export async function mountDev(root: Root) {
   applyTheme(query.theme);
   if (query.text === "200" && window.location.pathname.startsWith("/dev/frame/")) document.documentElement.style.fontSize = "200%";
   if (window.location.pathname.startsWith("/dev/frame/")) {
-    // Preload lazy layout and markdown chunks before mounting frames so paused-clock
+    // Preload lazy layout, project page and markdown chunks before mounting frames so paused-clock
     // gallery scans never stall on React's Suspense fallback reveal timer.
-    await Promise.all([preloadMainLayouts(), preloadMarkdown()]);
+    await Promise.all([preloadMainLayouts(), preloadProjectPage(), preloadMarkdown()]);
   }
   root.render(
     <StrictMode>

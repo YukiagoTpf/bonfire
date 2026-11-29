@@ -48,6 +48,19 @@ describe("chatItems", () => {
     const [, , reply] = chatItems([turn("a", at(24, 9, 0), [], { state: "interrupted", endedAt: at(24, 9, 2) })], NOW);
     expect(reply?.kind === "reply" && reply.interruptedAt).toBe(at(24, 9, 2));
   });
+
+  it("interleaves hub handoffs into the timeline ordered by createdAt", () => {
+    const items = chatItems(
+      [turn("t1", at(24, 9, 0)), turn("t2", at(24, 9, 25))],
+      NOW,
+      [
+        { id: "h-early", projectId: "p1", text: "first", state: "sent", createdAt: at(24, 9, 5) },
+        { id: "h-late", projectId: "p1", text: "second", state: "draft", createdAt: at(24, 9, 30) },
+      ],
+    );
+    const seq = items.filter((i) => i.kind !== "line").map((i) => (i.kind === "handoff" ? `handoff:${i.handoff.id}` : `${i.kind}:${i.id}`));
+    expect(seq).toEqual(["you:you-t1", "reply:reply-t1", "handoff:h-early", "you:you-t2", "reply:reply-t2", "handoff:h-late"]);
+  });
 });
 
 describe("isWide", () => {

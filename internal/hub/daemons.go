@@ -103,6 +103,9 @@ func (d *daemonConn) callCtx(ctx context.Context, req *pb.Envelope) (*pb.Envelop
 }
 
 func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if req.GetProjectContextRequest() != nil || req.GetReportGitCommits() != nil {
+		return d.ledgerSync(req)
+	}
 	if tr := req.GetTeamRequest(); tr != nil {
 		if !d.hello.Load() {
 			return nil, protocol.Errorf(protocol.CodeUnauthenticated, "say hello first")
@@ -242,7 +245,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	h.mu.Unlock()
 	h.renewLiveWatches(m)
 
-	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger}}
+	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync}}
 	for skey, st := range cursors {
 		ref := splitKey(skey)
 		w.Cursors = append(w.Cursors, &pb.ItemCursor{EnvId: ref.EnvId, SessionId: ref.SessionId, History: st.History, Cursor: st.Cursor, NextSeq: max(st.NextSeq, 1)})
@@ -398,7 +401,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedBrief(sum, ds, d.link != nil)
 		if d.link == nil {
 			if ds.RepoKey != nil {
-				if err := h.assignProjectLocked(sum, ds.GetRepoKey()); err != nil {
+				if err := h.assignProjectLocked(sum, ds.GetRepoKey(), ds.GetRepoRoot()); err != nil {
 					h.log.Warn("repository identity rejected", "session", skey, "err", err)
 				}
 			}

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/repogit"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
@@ -274,23 +275,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 // lines ("remote.origin.url git@github.com:me/x.git"), else the first
 // remote's by name.
 func pickRemote(lines string) string {
-	urls := map[string]string{}
-	for line := range strings.Lines(lines) {
-		key, u, ok := strings.Cut(strings.TrimSpace(line), " ")
-		name, isURL := strings.CutSuffix(strings.TrimPrefix(key, "remote."), ".url")
-		if ok && isURL && name != "" {
-			if _, seen := urls[name]; !seen {
-				urls[name] = strings.TrimSpace(u)
-			}
-		}
-	}
-	if u, ok := urls["origin"]; ok {
-		return u
-	}
-	if len(urls) == 0 {
-		return ""
-	}
-	return urls[slices.Min(slices.Collect(maps.Keys(urls)))]
+	return repogit.PickRemote(lines)
 }
 
 // forgeRepo is where a remote points: the forge's web address and the

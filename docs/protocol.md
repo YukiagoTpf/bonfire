@@ -127,7 +127,8 @@ message Error {
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
 | `runtime` | daemon、hub、客户端 | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
-| `ledger` | hub（两种 Welcome）、客户端 | 项目和任务的 fleet 字段、账本请求和订阅、Fire Keeper 角色和转交（第 5.9 节） |
+| `ledger` | hub（两种 Welcome）、客户端、daemon | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
+| `ledger_sync` | daemon、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -739,13 +740,15 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 ### 5.9 项目、任务、账本和 Fire Keeper
 
-- 机器在 `DaemonSession.repo_key` 报仓库身份。省略时保留已有信息，明确发送空串表示当前无仓库。hub 按 key 建立 `Project`，在 `SessionSummary` 填 `repo_key` 和 `project_id`。相同工作区名字不影响项目身份。项目和任务共用 fleet 修订号；旧客户端和串联不收账本字段。
+- 机器在 `DaemonSession.repo_key` 报仓库身份。省略时保留已有信息，明确发送空串表示当前无仓库。`DaemonSession.repo_root`（字段 64）为该环境看到的仓库根绝对路径。hub 按 key 建立 `Project`，位置优先取 `repo_root`，省略时取会话工作目录，并在 `SessionSummary` 填 `repo_key` 和 `project_id`。项目和任务共用 fleet 修订号；旧客户端和串联不收账本字段。
 - `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。游标不含边界，必须属于这个项目。默认 20 条，最多 100 条，新条目在前。合并后游标跟随条目迁入目标项目。
 - `LedgerNotes{project_id}` → `LedgerNotesReply`，返回未删除的沉淀。订阅 `ledger/<project_id>` 推 `LedgerUpdate`，无回放，重连时重新取页面和沉淀。合并向源项目推 `merged_into` 后结束订阅，向目标项目推 `refetch`。
 - `AddLedgerEntry` 写一条用户流水。 `SaveLedgerNote` 空 id 新建，带 id 时必须给当前 `rev`，写入旧版本历史后才递增，版本不对回 `conflict`。带 `deleted` 记删除标记。设备能置 `reviewed`，Smith 的写入会清掉它。项目最多 500 条未删除沉淀。
 - `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，搬 keys、目录、会话、任务、流水和沉淀，对源项目发 fleet 墓碑。
-- owner 用 `StartSession{role: FIRE_KEEPER}` 在本 hub 的运行时环境开 Fire Keeper。hub 保证只有一个活着的 Fire Keeper，在会话摘要里记录身份。未报 `ledger` 的 daemon 收到的是普通运行时启动，请求需带该环境允许的工作目录；hub 保存角色。
+- owner 用 `StartSession{role: FIRE_KEEPER}` 在本 hub 的运行时环境开 Fire Keeper。hub 保证只有一个活着的 Fire Keeper，在会话摘要里记录身份。报了 `ledger` 的 daemon 收到该角色，在 `cwd` 省略时使用权限为 `0700` 的 Fire Keeper 记忆目录。旧 daemon 收到普通运行时启动，请求需带允许的工作目录；hub 保存角色。
 - Fire Keeper 用会话 token 发 `DraftHandoff` 只起草。会话摘要带最近的 `Handoff`。owner 明确发 `ConfirmHandoff` 才写用户流水和投递给目标项目的 Smith，没有就开一个。重复确认同一个 id 回已有状态；hub 重启后不补发结果不明的转交。
+- 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和仓库 key 要一份简报。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。未知仓库回空。
+- `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 验证仓库位置已登记给这台电脑和这个环境，并按提交 id 去重。完成整批持久化才回 `Ok`。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -1568,7 +1571,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 - Windows 上的 daemon 用 `wsl.exe -d <发行版> -e sh -lc '... bonfire env --stdio --id wsl:<发行版>'` 拉起 WSL 里的 daemon（环境 daemon）。
 - stdin / stdout 上传和第 11 节一样的 `Envelope`。因为管道上没有天然的消息边界，每帧前面加 4 字节的大端长度。stderr 是日志，Windows 上的 daemon 收进自己的日志。
 - WSL 里的 daemon 只管一个环境，不自己连 hub，也没有自己的 token。
-- 握手：环境 daemon 发 `DaemonHello`（`envs` 里只有它自己）；Windows 上的 daemon 回 `DaemonWelcome`，只带这个环境的游标。之后它就像连着 hub 一样上报。
+- 握手：环境 daemon 发 `DaemonHello`（`envs` 里只有它自己）；Windows 上的 daemon 回 `DaemonWelcome`，带这个环境的游标和 hub 分配的机器 id，并转告账本能力。WSL 里的仓库根目录照 Linux 路径上报。
 - 转发：
   - hub 发来的请求和事件，按消息里的 `env_id` 或会话的 `env_id` 转给对应的环境；`TerminalKeepalive` 按环境拆开。
   - `ResolveInteraction` 只有卡片 id：转给开这张卡片的环境（Windows 上的 daemon 记着每个环境的 `InteractionOpened`）。
@@ -1576,7 +1579,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
   - 环境在睡：请求回 `env_offline`。
 - 环境 daemon 只在 Windows 上的 daemon 连着 hub 时运行，断线就结束，重连后再拉起。
 - Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
-- 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）：Windows 上的 daemon 只转 `env_id` 是这个环境自己的，别的回 `forbidden`；插件发的一律 `forbidden`。
+- 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）和账本同步请求（第 5.9 节）。Windows 上的 daemon 只转 `env_id` 是这个环境自己的，其他环境或插件发的一律回 `forbidden`。
 - 环境 daemon 结束时，Windows 上的 daemon 替它告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。
 
 ### 11.5 终端流
@@ -1812,6 +1815,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
 
 - `bonfire project`、`bonfire task`、`bonfire handoff` 复用这个通道的 `ledger` 操作与回复。daemon 必须先验证会话 token，hub 用 daemon 的机器 id 和已验的环境、会话 id 定权限。普通会话只能读写自己项目的流水；agent 新写的条目来源为 `session`，`ref` 是完整会话标识。只有 Smith 能写沉淀，只有 Leader 能编辑自己的任务。Fire Keeper 能读本 hub 各项目和起草转交。它的 `bonfire fleet` 走同一通道，回 `ledger_fleet` 快照。收到 hub 的 `forbidden` 时，`fleet` 改用配对设备身份。
+- daemon 为运行时获取项目上下文和汇报 Git 提交时用第 5.9 节的独立请求，权限取自机器连接。
 
 - hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。Worker 也能要 Worker（在它自己的窗格里分屏），hub 放行，由那台电脑的 `[team] allow_worker_spawn` 决定，没开回 `forbidden`。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。

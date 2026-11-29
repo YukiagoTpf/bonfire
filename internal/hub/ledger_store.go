@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"slices"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -135,6 +136,56 @@ func (s *Store) ledgerPage(p *pb.LedgerPage) (*pb.LedgerPageReply, error) {
 		out.Entries = append(out.Entries, e)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ledgerDelta(project, sinceID string) ([]*pb.LedgerEntry, error) {
+	since, err := s.ledgerAnchor(project, sinceID, 0)
+	// A persisted session can move to a different project or a new hub.
+	// Start at the current project's recent entries if its old cursor is gone.
+	if sinceID == "" || protocol.CodeOf(err) == protocol.CodeNotFound {
+		page, err := s.ledgerPage(&pb.LedgerPage{ProjectId: project, Limit: 30})
+		if err != nil {
+			return nil, err
+		}
+		slices.Reverse(page.Entries)
+		return page.Entries, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT id, at_ms, source, text, ref FROM ledger_entries
+		WHERE project_id = ? AND seq > ? ORDER BY seq ASC LIMIT 30`, project, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []*pb.LedgerEntry
+	for rows.Next() {
+		e := &pb.LedgerEntry{ProjectId: project}
+		if err := rows.Scan(&e.Id, &e.AtMs, &e.Source, &e.Text, &e.Ref); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
+func (s *Store) briefNotes(project string) ([]*pb.LedgerNote, error) {
+	rows, err := s.db.Query("SELECT "+noteFields+` FROM ledger_notes WHERE project_id = ? AND deleted = 0
+		ORDER BY reviewed DESC, updated_at_ms DESC, id LIMIT 20`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var notes []*pb.LedgerNote
+	for rows.Next() {
+		n, err := scanLedgerNote(rows)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, n)
+	}
+	return notes, rows.Err()
 }
 
 const noteFields = `id, project_id, kind, title, body, reviewed, updated_at_ms, rev, deleted`

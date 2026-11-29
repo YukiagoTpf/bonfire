@@ -571,6 +571,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 		if pendingPrompt != "" {
 			text = joinPendingPrompt(pendingPrompt, text)
 		}
+		text, ledgerCursor := e.ledgerTurn(ctx, s, head.Text, text, head.Attachments)
 		if err := e.setQueueSending(s, head.ClientMsgID, text, true); errors.Is(err, errQueueHeadGone) {
 			continue // look at the queue again
 		} else if err != nil {
@@ -612,6 +613,7 @@ func (e *Env) drainQueue(ctx context.Context, s *rtSession) {
 			e.keepAtHead(ctx, s, head.ClientMsgID, msgQueueSteerDropped)
 			return
 		case err == nil:
+			e.keepLedgerCursor(s, ledgerCursor, res)
 			e.mu.Lock()
 			s.lastActivityAt = e.now()
 			if pendingPrompt != "" {
@@ -864,6 +866,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 	if pendingPrompt != "" {
 		text = joinPendingPrompt(pendingPrompt, text)
 	}
+	text, ledgerCursor := e.ledgerTurn(ctx, s, q.Text, text, q.Attachments)
 	if err := e.setQueueSending(s, id, text, false); errors.Is(err, errQueueHeadGone) {
 		return protocol.Errorf(protocol.CodeNotFound, msgQueueNotFound) // taken meanwhile
 	} else if err != nil {
@@ -881,6 +884,7 @@ func (e *Env) sendQueuedAsTurn(ctx context.Context, s *rtSession, id string) err
 		e.keepAtHead(ctx, s, id, msgQueueSteerDropped)
 		return nil
 	case err == nil:
+		e.keepLedgerCursor(s, ledgerCursor, res)
 		e.mu.Lock()
 		s.lastActivityAt = e.now()
 		if pendingPrompt != "" {
@@ -946,7 +950,12 @@ func (e *Env) steerQueued(ctx context.Context, s *rtSession, id string) (taken b
 	if err == nil && res != nil && res.Disposition == runtime.DispositionNotThisTurn {
 		// The turn ended first: start one with it instead.
 		in.When = runtime.WhenNowIfIdle
-		_, err = runner.Send(ctx, in)
+		var cursor string
+		in.Text, cursor = e.ledgerTurn(ctx, s, q.Text, in.Text, q.Attachments)
+		res, err = runner.Send(ctx, in)
+		if err == nil {
+			e.keepLedgerCursor(s, cursor, res)
+		}
 		missed = errors.Is(err, runtime.ErrTurnBusy)
 	}
 	// What the agent said about it during the send (requeueUntakenSteer),

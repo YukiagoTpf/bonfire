@@ -20,6 +20,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/repogit"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
 
@@ -63,6 +64,7 @@ type HubLink struct {
 	native  Environment
 	extra   []Environment
 	remotes *Remotes
+	ledger  *repogit.Tracker
 	log     *slog.Logger
 	// update answers UpdateDaemon; nil when this daemon does not update
 	// itself, and then it does not say it can.
@@ -213,9 +215,13 @@ func (h *HubLink) session(ctx context.Context) error {
 	}
 	h.log.Info("connected to hub", "hub", welcome.GetHubId(), "machine", welcome.GetMachineId())
 
-	up := &connUplink{conn: conn}
 	cursors := welcome.GetCursors()
 	locals := h.localEnvs()
+	up := newLedgerUplink(conn, welcome, h.ledger)
+	for _, env := range locals {
+		up.local[env.ID()] = true
+	}
+	defer up.runLedger(ctx)()
 	attached := make([]Environment, 0, len(locals))
 	for i, env := range locals {
 		if err := env.Attach(ctx, up, cursorsForEnv(cursors, env, i == 0)); err != nil {
@@ -439,12 +445,4 @@ func envOf(env *pb.Envelope) string {
 		}
 	}
 	return ""
-}
-
-type connUplink struct{ conn *protocol.Conn }
-
-func (u *connUplink) Notify(ctx context.Context, ev *pb.Envelope) error {
-	ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
-	defer cancel()
-	return u.conn.Notify(ctx, ev)
 }

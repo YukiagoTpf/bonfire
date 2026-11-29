@@ -898,7 +898,7 @@ L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keepe
 - **开启面板**（sheet，8.2、8.7）：
   - **电脑与环境**：只列在线本机 `runtime` 环境，默认选最近用过的一台。
   - **agent（启动配置）**：选定环境后调 `ListLaunchers`，**默认选 Claude**（第一个 `agent == "claude"` 的配置，没有则选第一个）。
-  - **工作目录**：当所选电脑的 daemon 尚未报 `ledger` 能力（当前 daemon，尚未实现 `~/.bonfire/fire-keeper/`）时，显示必填的工作目录输入框（等宽 3.3，占位如 `/home/me/fire-keeper`，记住上次填过的路径）；daemon 已报 `ledger` 能力后隐藏该项，由 daemon 自动落到 `~/.bonfire/fire-keeper/`。
+  - **工作目录**：所选电脑的 daemon 报了 `ledger` 时，省略该项并使用 daemon 的 Fire Keeper 记忆目录（`ledger.md` 第 6 节）。旧 daemon 需要必填的工作目录输入框（等宽 3.3，占位如 `/home/me/fire-keeper`，记住上次填过的路径）。
   - 提交按钮「开启 Fire Keeper」（面板内实心主按钮 1.6，转圈不变宽 1.8）发 `StartSession{machine_id, env_id, launcher, cwd, role: SESSION_ROLE_FIRE_KEEPER}`。遇 `conflict`（已在运行或启动中）关闭面板并切到已有的 Fire Keeper；其他错误留在面板内提示（5.4、5.10）。成功后按 9.5、9.6 过渡到聊天。
 - **转交卡状态映射**（Fire Keeper `SessionSummary.handoffs` 映到第 12.4 节独立卡，按 `created_at_ms` 排入聊天时间线，项目名取 `fleet.projects[project_id].name`）：
 

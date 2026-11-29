@@ -49,6 +49,9 @@ func serveParent(ctx context.Context, st *stack, r io.Reader, w io.Writer, log *
 	defer conn.Close("bye")
 
 	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: version.Version, Envs: []*pb.EnvInfo{st.Info()}}
+	if st.ledger != nil {
+		hello.Capabilities = append(hello.Capabilities, protocol.CapLedger, protocol.CapLedgerSync)
+	}
 	if st.terms != nil {
 		hello.Capabilities = append(hello.Capabilities, protocol.CapTerminal)
 	}
@@ -58,7 +61,11 @@ func serveParent(ctx context.Context, st *stack, r io.Reader, w io.Writer, log *
 	if err != nil {
 		return fmt.Errorf("hello: %w", err)
 	}
-	if err := st.Attach(ctx, &connUplink{conn: conn}, reply.GetDaemonWelcome().GetCursors()); err != nil {
+	welcome := reply.GetDaemonWelcome()
+	up := newLedgerUplink(conn, welcome, st.ledger)
+	up.local[st.ID()] = true
+	defer up.runLedger(ctx)()
+	if err := st.Attach(ctx, up, welcome.GetCursors()); err != nil {
 		return err
 	}
 	defer st.Detach(context.WithoutCancel(ctx))

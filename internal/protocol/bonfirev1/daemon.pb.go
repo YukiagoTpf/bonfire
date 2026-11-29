@@ -664,6 +664,7 @@ type DaemonSession struct {
 	// Default mid-turn delivery mode ("steer", "after_turn", or "").
 	BusyDefault   string  `protobuf:"bytes,62,opt,name=busy_default,json=busyDefault,proto3" json:"busy_default,omitempty"`
 	RepoKey       *string `protobuf:"bytes,63,opt,name=repo_key,json=repoKey,proto3,oneof" json:"repo_key,omitempty"`
+	RepoRoot      *string `protobuf:"bytes,64,opt,name=repo_root,json=repoRoot,proto3,oneof" json:"repo_root,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -946,6 +947,13 @@ func (x *DaemonSession) GetBusyDefault() string {
 func (x *DaemonSession) GetRepoKey() string {
 	if x != nil && x.RepoKey != nil {
 		return *x.RepoKey
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetRepoRoot() string {
+	if x != nil && x.RepoRoot != nil {
+		return *x.RepoRoot
 	}
 	return ""
 }
@@ -3140,7 +3148,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xd6\t\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\x86\n" +
+	"\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -3186,8 +3195,11 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\fboard_column\x18< \x01(\tR\vboardColumn\x12\x1a\n" +
 	"\bsleeping\x18= \x01(\bR\bsleeping\x12!\n" +
 	"\fbusy_default\x18> \x01(\tR\vbusyDefault\x12\x1e\n" +
-	"\brepo_key\x18? \x01(\tH\x00R\arepoKey\x88\x01\x01B\v\n" +
-	"\t_repo_key\"\x95\x01\n" +
+	"\brepo_key\x18? \x01(\tH\x00R\arepoKey\x88\x01\x01\x12 \n" +
+	"\trepo_root\x18@ \x01(\tH\x01R\brepoRoot\x88\x01\x01B\v\n" +
+	"\t_repo_keyB\f\n" +
+	"\n" +
+	"_repo_root\"\x95\x01\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
 	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x16\n" +

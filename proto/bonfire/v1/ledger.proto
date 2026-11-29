@@ -200,3 +200,32 @@ message AgentLedgerReply {
     Handoff handoff = 6;
   }
 }
+
+// These requests are only for authenticated daemon connections (ledger_sync).
+message ProjectContextRequest {
+  string env_id = 1;
+  string repo_key = 2;
+  // When true, return the next page of entries instead of the startup brief.
+  bool delta = 3;
+  string since_id = 4;
+}
+
+message ProjectContextReply {
+  string brief = 1;
+  repeated LedgerEntry entries = 2;
+  string last_id = 3;
+}
+
+message ReportGitCommits {
+  string env_id = 1;
+  string repo_key = 2;
+  string repo_root = 3;
+  repeated GitCommit commits = 4;
+}
+
+message GitCommit {
+  string id = 1;
+  int64 at_ms = 2;
+  string subject = 3;
+  string author = 4;
+}

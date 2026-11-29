@@ -57,3 +57,17 @@ func (s *server) scheme(r *http.Request) string {
 	}
 	return "http"
 }
+
+// secureWebSocket verifies the connections allowed to carry plugin secrets.
+// A TLS-terminating proxy must be local and overwrite the scheme header.
+func (s *server) secureWebSocket(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !s.hub.proxied {
+		return false
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	values := r.Header.Values("X-Forwarded-Proto")
+	return err == nil && peer.Addr().Unmap().IsLoopback() && len(values) == 1 && values[0] == "https"
+}

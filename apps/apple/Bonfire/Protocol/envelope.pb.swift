@@ -37,6 +37,7 @@ fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobu
 ///   800–849 headless runtime
 ///   850–899 projects, tasks, ledger and Fire Keeper
 ///   900–949 reserved for mailbox and agent teams v2
+///   950–969 machine plugin management
 public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1155,6 +1156,54 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .reportGitCommits(newValue)}
   }
 
+  public var pluginState: Bonfire_V1_PluginState {
+    get {
+      if case .pluginState(let v)? = _storage._body {return v}
+      return Bonfire_V1_PluginState()
+    }
+    set {_uniqueStorage()._body = .pluginState(newValue)}
+  }
+
+  public var pluginRequest: Bonfire_V1_PluginRequest {
+    get {
+      if case .pluginRequest(let v)? = _storage._body {return v}
+      return Bonfire_V1_PluginRequest()
+    }
+    set {_uniqueStorage()._body = .pluginRequest(newValue)}
+  }
+
+  public var pluginMachineRequest: Bonfire_V1_PluginMachineRequest {
+    get {
+      if case .pluginMachineRequest(let v)? = _storage._body {return v}
+      return Bonfire_V1_PluginMachineRequest()
+    }
+    set {_uniqueStorage()._body = .pluginMachineRequest(newValue)}
+  }
+
+  public var pluginReply: Bonfire_V1_PluginReply {
+    get {
+      if case .pluginReply(let v)? = _storage._body {return v}
+      return Bonfire_V1_PluginReply()
+    }
+    set {_uniqueStorage()._body = .pluginReply(newValue)}
+  }
+
+  public var pluginAudit: Bonfire_V1_PluginAudit {
+    get {
+      if case .pluginAudit(let v)? = _storage._body {return v}
+      return Bonfire_V1_PluginAudit()
+    }
+    set {_uniqueStorage()._body = .pluginAudit(newValue)}
+  }
+
+  public var pluginAuditPage: Bonfire_V1_PluginAuditPage {
+    get {
+      if case .pluginAuditPage(let v)? = _storage._body {return v}
+      return Bonfire_V1_PluginAuditPage()
+    }
+    set {_uniqueStorage()._body = .pluginAuditPage(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Body: Equatable, Sendable {
@@ -1296,6 +1345,12 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case projectContextRequest(Bonfire_V1_ProjectContextRequest)
     case projectContextReply(Bonfire_V1_ProjectContextReply)
     case reportGitCommits(Bonfire_V1_ReportGitCommits)
+    case pluginState(Bonfire_V1_PluginState)
+    case pluginRequest(Bonfire_V1_PluginRequest)
+    case pluginMachineRequest(Bonfire_V1_PluginMachineRequest)
+    case pluginReply(Bonfire_V1_PluginReply)
+    case pluginAudit(Bonfire_V1_PluginAudit)
+    case pluginAuditPage(Bonfire_V1_PluginAuditPage)
 
   }
 
@@ -1310,7 +1365,7 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{3}set_session_emoji\0\u{3}set_session_title\0\u{3}set_session_muted\0\u{3}archive_session\0\u{3}stop_team\0\u{3}ask_keeper\0\u{3}keeper_reply\0\u{3}take_over\0\u{3}attention_rules\0\u{3}get_attention_rules\0\u{3}create_invite\0\u{1}invite\0\u{3}move_card\0\u{3}hub_update\0\u{4}m\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{3}team_request\0\u{3}team_reply\0\u{4}i\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}L\u{1}link_hello\0\u{3}link_machine\0\u{3}link_state\0\u{4}\u{12}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0\u{4}\u{13}stop_background_task\0\u{4}\u{14}fork_session\0\u{4}\u{2}list_importable_sessions\0\u{3}importable_session_list\0\u{3}side_question\0\u{3}side_question_reply\0\u{3}release_session\0\u{4},ledger_page\0\u{3}ledger_page_reply\0\u{3}ledger_notes\0\u{3}ledger_notes_reply\0\u{3}add_ledger_entry\0\u{3}ledger_entry\0\u{3}save_ledger_note\0\u{3}ledger_note\0\u{3}rename_project\0\u{3}merge_projects\0\u{1}project\0\u{3}ledger_update\0\u{3}confirm_handoff\0\u{1}handoff\0\u{3}project_context_request\0\u{3}project_context_reply\0\u{3}report_git_commits\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{3}set_session_emoji\0\u{3}set_session_title\0\u{3}set_session_muted\0\u{3}archive_session\0\u{3}stop_team\0\u{3}ask_keeper\0\u{3}keeper_reply\0\u{3}take_over\0\u{3}attention_rules\0\u{3}get_attention_rules\0\u{3}create_invite\0\u{1}invite\0\u{3}move_card\0\u{3}hub_update\0\u{4}m\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{3}team_request\0\u{3}team_reply\0\u{4}i\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}L\u{1}link_hello\0\u{3}link_machine\0\u{3}link_state\0\u{4}\u{12}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0\u{4}\u{13}stop_background_task\0\u{4}\u{14}fork_session\0\u{4}\u{2}list_importable_sessions\0\u{3}importable_session_list\0\u{3}side_question\0\u{3}side_question_reply\0\u{3}release_session\0\u{4},ledger_page\0\u{3}ledger_page_reply\0\u{3}ledger_notes\0\u{3}ledger_notes_reply\0\u{3}add_ledger_entry\0\u{3}ledger_entry\0\u{3}save_ledger_note\0\u{3}ledger_note\0\u{3}rename_project\0\u{3}merge_projects\0\u{1}project\0\u{3}ledger_update\0\u{3}confirm_handoff\0\u{1}handoff\0\u{3}project_context_request\0\u{3}project_context_reply\0\u{3}report_git_commits\0\u{4}T\u{1}plugin_state\0\u{3}plugin_request\0\u{3}plugin_machine_request\0\u{3}plugin_reply\0\u{3}plugin_audit\0\u{3}plugin_audit_page\0")
 
   fileprivate class _StorageClass {
     var _v: UInt32 = 0
@@ -3110,6 +3165,84 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
             _storage._body = .reportGitCommits(v)
           }
         }()
+        case 950: try {
+          var v: Bonfire_V1_PluginState?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .pluginState(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .pluginState(v)
+          }
+        }()
+        case 951: try {
+          var v: Bonfire_V1_PluginRequest?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .pluginRequest(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .pluginRequest(v)
+          }
+        }()
+        case 952: try {
+          var v: Bonfire_V1_PluginMachineRequest?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .pluginMachineRequest(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .pluginMachineRequest(v)
+          }
+        }()
+        case 953: try {
+          var v: Bonfire_V1_PluginReply?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .pluginReply(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .pluginReply(v)
+          }
+        }()
+        case 954: try {
+          var v: Bonfire_V1_PluginAudit?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .pluginAudit(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .pluginAudit(v)
+          }
+        }()
+        case 955: try {
+          var v: Bonfire_V1_PluginAuditPage?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .pluginAuditPage(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .pluginAuditPage(v)
+          }
+        }()
         default: break
         }
       }
@@ -3674,6 +3807,30 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       case .reportGitCommits?: try {
         guard case .reportGitCommits(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 866)
+      }()
+      case .pluginState?: try {
+        guard case .pluginState(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 950)
+      }()
+      case .pluginRequest?: try {
+        guard case .pluginRequest(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 951)
+      }()
+      case .pluginMachineRequest?: try {
+        guard case .pluginMachineRequest(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 952)
+      }()
+      case .pluginReply?: try {
+        guard case .pluginReply(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 953)
+      }()
+      case .pluginAudit?: try {
+        guard case .pluginAudit(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 954)
+      }()
+      case .pluginAuditPage?: try {
+        guard case .pluginAuditPage(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 955)
       }()
       case nil: break
       }

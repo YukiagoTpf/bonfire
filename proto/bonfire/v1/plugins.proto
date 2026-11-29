@@ -1,0 +1,174 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+message PluginSource {
+  string name = 1;
+  string kind = 2;
+  string url = 3;
+  string path = 4;
+  string ref = 5;
+  string trust = 6;
+  repeated string commits = 7;
+}
+
+message PluginTool {
+  string name = 1;
+  repeated string roles = 2;
+}
+
+message PluginManifest {
+  string plugin_id = 1;
+  string version = 2;
+  string source = 3;
+  string commit = 4;
+  repeated string provides = 5;
+  repeated string permissions = 6;
+  repeated PluginTool mcp_servers = 7;
+  string description = 8;
+}
+
+message PluginSetting {
+  string name = 1;
+  string type = 2;
+  string description = 3;
+  optional string default_value = 4;
+  optional string value = 5;
+}
+
+message PluginSecret {
+  string name = 1;
+  string description = 2;
+  bool set = 3;
+}
+
+message InstalledPlugin {
+  PluginManifest manifest = 1;
+  repeated PluginSetting config = 2;
+  repeated PluginSecret secrets = 3;
+  repeated string problems = 4;
+}
+
+// Machine snapshots live on the owner-only plugins topic and are also
+// available on demand. Only the hub sets the identity and revision.
+message PluginState {
+  string machine_id = 1;
+  uint64 revision = 2;
+  bool online = 3;
+  bool supported = 4;
+  repeated PluginSource sources = 5;
+  repeated InstalledPlugin installed = 6;
+  repeated string problems = 7;
+}
+
+message PluginGetState {}
+
+message PluginListAvailable {
+  string source = 1;
+}
+
+message PluginInstall {
+  string plugin_id = 1;
+  string source = 2;
+  string confirmation_token = 3;
+}
+
+message PluginUpgrade {
+  string plugin_id = 1;
+  string confirmation_token = 2;
+}
+
+message PluginRemove {
+  string plugin_id = 1;
+  bool purge = 2;
+}
+
+message PluginSetConfig {
+  string plugin_id = 1;
+  string name = 2;
+  string value = 3;
+}
+
+message PluginSetSecret {
+  string plugin_id = 1;
+  string name = 2;
+  bytes value = 3;
+}
+
+message PluginAddSource {
+  PluginSource source = 1;
+}
+
+message PluginRemoveSource {
+  string source = 1;
+}
+
+message PluginRequest {
+  string machine_id = 1;
+  oneof action {
+    PluginGetState state = 10;
+    PluginListAvailable available = 11;
+    PluginInstall install = 12;
+    PluginUpgrade upgrade = 13;
+    PluginRemove remove = 14;
+    PluginSetConfig set_config = 15;
+    PluginSetSecret set_secret = 16;
+    PluginAddSource add_source = 17;
+    PluginRemoveSource remove_source = 18;
+  }
+}
+
+// Only the hub constructs this request to a directly connected daemon.
+message PluginMachineRequest {
+  PluginRequest request = 1;
+  string requester_id = 2;
+}
+
+message PluginAvailable {
+  repeated PluginManifest plugins = 1;
+}
+
+message PluginApproval {
+  string token = 1;
+  int64 expires_at_ms = 2;
+  PluginManifest before = 3;
+  PluginManifest after = 4;
+  string manifest_sha256 = 5;
+  string package_sha256 = 6;
+}
+
+message PluginSecretStatus {
+  bool set = 1;
+}
+
+// An empty reply acknowledges a successful ordinary mutation.
+message PluginReply {
+  oneof result {
+    PluginAvailable available = 1;
+    PluginApproval approval = 2;
+    PluginSecretStatus secret_status = 3;
+  }
+}
+
+message PluginAudit {
+  // Exclusive row ID. Zero starts at the most recent record.
+  int64 before_id = 1;
+  uint32 limit = 2;
+}
+
+message PluginAuditEntry {
+  int64 id = 1;
+  int64 ts_ms = 2;
+  string device_id = 3;
+  string machine_id = 4;
+  string plugin_id = 5;
+  string action = 6;
+  string result = 7;
+}
+
+message PluginAuditPage {
+  repeated PluginAuditEntry entries = 1;
+  int64 next_before_id = 2;
+}

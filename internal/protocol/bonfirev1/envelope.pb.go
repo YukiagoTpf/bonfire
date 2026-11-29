@@ -39,6 +39,7 @@ const (
 //	800–849 headless runtime
 //	850–899 projects, tasks, ledger and Fire Keeper
 //	900–949 reserved for mailbox and agent teams v2
+//	950–969 machine plugin management
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Protocol major version; bumped only for incompatible changes.
@@ -183,6 +184,12 @@ type Envelope struct {
 	//	*Envelope_ProjectContextRequest
 	//	*Envelope_ProjectContextReply
 	//	*Envelope_ReportGitCommits
+	//	*Envelope_PluginState
+	//	*Envelope_PluginRequest
+	//	*Envelope_PluginMachineRequest
+	//	*Envelope_PluginReply
+	//	*Envelope_PluginAudit
+	//	*Envelope_PluginAuditPage
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1468,6 +1475,60 @@ func (x *Envelope) GetReportGitCommits() *ReportGitCommits {
 	return nil
 }
 
+func (x *Envelope) GetPluginState() *PluginState {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PluginState); ok {
+			return x.PluginState
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPluginRequest() *PluginRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PluginRequest); ok {
+			return x.PluginRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPluginMachineRequest() *PluginMachineRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PluginMachineRequest); ok {
+			return x.PluginMachineRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPluginReply() *PluginReply {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PluginReply); ok {
+			return x.PluginReply
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPluginAudit() *PluginAudit {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PluginAudit); ok {
+			return x.PluginAudit
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPluginAuditPage() *PluginAuditPage {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PluginAuditPage); ok {
+			return x.PluginAuditPage
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2015,6 +2076,30 @@ type Envelope_ReportGitCommits struct {
 	ReportGitCommits *ReportGitCommits `protobuf:"bytes,866,opt,name=report_git_commits,json=reportGitCommits,proto3,oneof"`
 }
 
+type Envelope_PluginState struct {
+	PluginState *PluginState `protobuf:"bytes,950,opt,name=plugin_state,json=pluginState,proto3,oneof"`
+}
+
+type Envelope_PluginRequest struct {
+	PluginRequest *PluginRequest `protobuf:"bytes,951,opt,name=plugin_request,json=pluginRequest,proto3,oneof"`
+}
+
+type Envelope_PluginMachineRequest struct {
+	PluginMachineRequest *PluginMachineRequest `protobuf:"bytes,952,opt,name=plugin_machine_request,json=pluginMachineRequest,proto3,oneof"`
+}
+
+type Envelope_PluginReply struct {
+	PluginReply *PluginReply `protobuf:"bytes,953,opt,name=plugin_reply,json=pluginReply,proto3,oneof"`
+}
+
+type Envelope_PluginAudit struct {
+	PluginAudit *PluginAudit `protobuf:"bytes,954,opt,name=plugin_audit,json=pluginAudit,proto3,oneof"`
+}
+
+type Envelope_PluginAuditPage struct {
+	PluginAuditPage *PluginAuditPage `protobuf:"bytes,955,opt,name=plugin_audit_page,json=pluginAuditPage,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2285,12 +2370,24 @@ func (*Envelope_ProjectContextReply) isEnvelope_Body() {}
 
 func (*Envelope_ReportGitCommits) isEnvelope_Body() {}
 
+func (*Envelope_PluginState) isEnvelope_Body() {}
+
+func (*Envelope_PluginRequest) isEnvelope_Body() {}
+
+func (*Envelope_PluginMachineRequest) isEnvelope_Body() {}
+
+func (*Envelope_PluginReply) isEnvelope_Body() {}
+
+func (*Envelope_PluginAudit) isEnvelope_Body() {}
+
+func (*Envelope_PluginAuditPage) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\"\x93F\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x18bonfire/v1/plugins.proto\"\xbcI\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -2458,7 +2555,13 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\ahandoff\x18\xdf\x06 \x01(\v2\x13.bonfire.v1.HandoffH\x00R\ahandoff\x12\\\n" +
 	"\x17project_context_request\x18\xe0\x06 \x01(\v2!.bonfire.v1.ProjectContextRequestH\x00R\x15projectContextRequest\x12V\n" +
 	"\x15project_context_reply\x18\xe1\x06 \x01(\v2\x1f.bonfire.v1.ProjectContextReplyH\x00R\x13projectContextReply\x12M\n" +
-	"\x12report_git_commits\x18\xe2\x06 \x01(\v2\x1c.bonfire.v1.ReportGitCommitsH\x00R\x10reportGitCommitsB\x06\n" +
+	"\x12report_git_commits\x18\xe2\x06 \x01(\v2\x1c.bonfire.v1.ReportGitCommitsH\x00R\x10reportGitCommits\x12=\n" +
+	"\fplugin_state\x18\xb6\a \x01(\v2\x17.bonfire.v1.PluginStateH\x00R\vpluginState\x12C\n" +
+	"\x0eplugin_request\x18\xb7\a \x01(\v2\x19.bonfire.v1.PluginRequestH\x00R\rpluginRequest\x12Y\n" +
+	"\x16plugin_machine_request\x18\xb8\a \x01(\v2 .bonfire.v1.PluginMachineRequestH\x00R\x14pluginMachineRequest\x12=\n" +
+	"\fplugin_reply\x18\xb9\a \x01(\v2\x17.bonfire.v1.PluginReplyH\x00R\vpluginReply\x12=\n" +
+	"\fplugin_audit\x18\xba\a \x01(\v2\x17.bonfire.v1.PluginAuditH\x00R\vpluginAudit\x12J\n" +
+	"\x11plugin_audit_page\x18\xbb\a \x01(\v2\x1b.bonfire.v1.PluginAuditPageH\x00R\x0fpluginAuditPageB\x06\n" +
 	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
@@ -2612,6 +2715,12 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*ProjectContextRequest)(nil),  // 134: bonfire.v1.ProjectContextRequest
 	(*ProjectContextReply)(nil),    // 135: bonfire.v1.ProjectContextReply
 	(*ReportGitCommits)(nil),       // 136: bonfire.v1.ReportGitCommits
+	(*PluginState)(nil),            // 137: bonfire.v1.PluginState
+	(*PluginRequest)(nil),          // 138: bonfire.v1.PluginRequest
+	(*PluginMachineRequest)(nil),   // 139: bonfire.v1.PluginMachineRequest
+	(*PluginReply)(nil),            // 140: bonfire.v1.PluginReply
+	(*PluginAudit)(nil),            // 141: bonfire.v1.PluginAudit
+	(*PluginAuditPage)(nil),        // 142: bonfire.v1.PluginAuditPage
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,   // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -2750,11 +2859,17 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	134, // 133: bonfire.v1.Envelope.project_context_request:type_name -> bonfire.v1.ProjectContextRequest
 	135, // 134: bonfire.v1.Envelope.project_context_reply:type_name -> bonfire.v1.ProjectContextReply
 	136, // 135: bonfire.v1.Envelope.report_git_commits:type_name -> bonfire.v1.ReportGitCommits
-	136, // [136:136] is the sub-list for method output_type
-	136, // [136:136] is the sub-list for method input_type
-	136, // [136:136] is the sub-list for extension type_name
-	136, // [136:136] is the sub-list for extension extendee
-	0,   // [0:136] is the sub-list for field type_name
+	137, // 136: bonfire.v1.Envelope.plugin_state:type_name -> bonfire.v1.PluginState
+	138, // 137: bonfire.v1.Envelope.plugin_request:type_name -> bonfire.v1.PluginRequest
+	139, // 138: bonfire.v1.Envelope.plugin_machine_request:type_name -> bonfire.v1.PluginMachineRequest
+	140, // 139: bonfire.v1.Envelope.plugin_reply:type_name -> bonfire.v1.PluginReply
+	141, // 140: bonfire.v1.Envelope.plugin_audit:type_name -> bonfire.v1.PluginAudit
+	142, // 141: bonfire.v1.Envelope.plugin_audit_page:type_name -> bonfire.v1.PluginAuditPage
+	142, // [142:142] is the sub-list for method output_type
+	142, // [142:142] is the sub-list for method input_type
+	142, // [142:142] is the sub-list for extension type_name
+	142, // [142:142] is the sub-list for extension extendee
+	0,   // [0:142] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -2770,6 +2885,7 @@ func file_bonfire_v1_envelope_proto_init() {
 	file_bonfire_v1_tunnel_proto_init()
 	file_bonfire_v1_types_proto_init()
 	file_bonfire_v1_ledger_proto_init()
+	file_bonfire_v1_plugins_proto_init()
 	file_bonfire_v1_envelope_proto_msgTypes[0].OneofWrappers = []any{
 		(*Envelope_ClientHello)(nil),
 		(*Envelope_Welcome)(nil),
@@ -2906,6 +3022,12 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_ProjectContextRequest)(nil),
 		(*Envelope_ProjectContextReply)(nil),
 		(*Envelope_ReportGitCommits)(nil),
+		(*Envelope_PluginState)(nil),
+		(*Envelope_PluginRequest)(nil),
+		(*Envelope_PluginMachineRequest)(nil),
+		(*Envelope_PluginReply)(nil),
+		(*Envelope_PluginAudit)(nil),
+		(*Envelope_PluginAuditPage)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -1,11 +1,40 @@
 package client
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
+
+func TestPluginSecureDialDisallowsDowngrade(t *testing.T) {
+	var reached atomic.Bool
+	clear := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Store(true)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer clear.Close()
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, clear.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer tls.Close()
+	for _, creds := range []*Credentials{
+		{HubURL: clear.URL, Token: "fixture"},
+		{HubURL: tls.URL, Pin: certpin.Of(tls.Certificate().Raw), Token: "fixture"},
+	} {
+		if client, err := DialSecure(t.Context(), creds); err == nil {
+			client.Close()
+			t.Fatal("secure dial reached an insecure connection")
+		}
+	}
+	if reached.Load() {
+		t.Fatal("secure dial made a plaintext request")
+	}
+}
 
 func TestFindSession(t *testing.T) {
 	f := NewFleet()

@@ -94,6 +94,7 @@ message Error {
 | 800–849 | 无界面运行时（能力 `runtime`）：`ForkSession` 800（应答 `SessionSummary` 241）、`ListImportableSessions` 802、`ImportableSessionList` 803、`SideQuestion` 804、`SideQuestionReply` 805、`ReleaseSession` 806（应答 `Ok` 110） |
 | 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节） |
 | 900–949 | 预留：信箱与队伍 v2 |
+| 950–969 | 机器插件管理（第 11.13 节）。单独分段，因为它同时走客户端和机器连接，且与环境自己的 400 段请求分开协商 |
 
 消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`SessionSummary.turn_started_at_ms` 70、`AgentInfo.actions` 90、`AgentInfo.caps` 91、`Env.board` 30。
 
@@ -129,6 +130,7 @@ message Error {
 | `runtime` | daemon、hub、客户端 | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
 | `ledger` | hub（两种 Welcome）、客户端、daemon | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
 | `ledger_sync` | daemon、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
+| `plugins` | daemon、hub（两种 Welcome）、owner 客户端 | 机器插件目录、管理请求和审计（第 11.13 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -1873,6 +1875,24 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - 用户要定的事还是走 `escalate`，到首页「等你」。
 - 结束队伍成员（`StopTeam`、`stop`、`done` 结束的 Worker）：hub 发 `EndSession{close_pane, force}`。agent 空着时照常让它自己退出；在干活、开着对话框或有草稿时，daemon 直接关它的窗格。`done` 之后结束 Leader 自己不带 `force`（等它这一轮结束）。旧 daemon 不认 `force`，忙着的成员会留下来。
 - `AskKeeper`：项目里有运行着的 Keeper 就发话；没有时，在项目最近用过的会话那台电脑、那个目录、用那个启动配置开（`machine_id`、`env_id`、`cwd` 给了就用给的），话作为第一条消息。
+
+### 11.13 机器插件管理
+
+客户端和 daemon 在各自的 Hello 里报 `plugins`，hub 在相应的 Welcome 里确认。客户端一侧只有 owner 能协商和使用。非 owner 发管理请求、订阅或读审计，回 `forbidden`。连着旧 daemon、或电脑来自串联 hub 时，管理请求回 `unsupported`。已知电脑离线时回 `env_offline`。
+
+| 编号 | 消息 | 方向和内容 |
+| --- | --- | --- |
+| 950 | `PluginState` | daemon → hub 上报完整目录；hub → owner 客户端推送，或应答查询 |
+| 951 | `PluginRequest` | 客户端 → hub。指定 `machine_id`，查询目录和可用插件，或安装、升级、移除、改设置和密钥、加删来源 |
+| 952 | `PluginMachineRequest` | hub → 直连 daemon。hub 从认证连接填 `requester_id`，客户端直接发这个消息不受理 |
+| 953 | `PluginReply` | daemon → hub → 客户端。可用清单、变更预览、密钥是否已设置，或空消息表示成功 |
+| 954–955 | `PluginAudit`、`PluginAuditPage` | owner 向 hub 翻阅审计；按行 ID 倒序，`before_id` 为不含该行的游标，0 从最新开始，默认每页 50 行、最多 100 行 |
+
+- daemon 连接后和插件存储变更后上报。目录包括来源、去掉用户信息和查询参数的 URL、已安装清单、MCP 服务和角色、配置定义和非密钥值、密钥是否已设置，以及 `doctor` 问题。每台电脑的目录最多 1 MiB。
+- hub 在内存按电脑保留当前目录。客户端可以 `Subscribe{topic: "plugins"}` 收现有目录和后续全量替换，或用 `PluginRequest.state` 查单台电脑。目录可能较大，且含 owner 才能看的设置，因此单独订阅。hub 设置机器 ID 和递增 `revision`；客户端遇到同台电脑较旧的快照可丢弃。连接替换或断开时旧目录失效，订阅者收到状态更新。重连 hub 后重新订阅。
+- 安装或扩大权限的升级先发不带令牌的请求。daemon 返回前后清单、来源提交、清单和暂存包的 SHA-256，以及两分钟有效的令牌。owner 确认后重发同一请求并带令牌。daemon 校验 owner 设备、动作、插件、来源、之前安装的版本记录和信任配置，并重新从来源校验 pin 和暂存包。令牌只用一次，daemon 重启后失效。过期或用过回 `expired`，不匹配回 `prompt_changed`。未扩大权限的升级可以直接完成。
+- `set_secret` 的值经认证的两段 WSS 传递。代理模式下，hub 只认来自本机代理且由代理覆盖为 `https` 的 `X-Forwarded-Proto`。hub 只转发值，答复和目录只带是否已设置。日志、fleet、数据库和审计都没有密钥值。
+- hub 为每次已认证的 `PluginRequest` 追加一条审计。行只含时间、设备、已知的电脑、插件 ID、动作和结果，预览记为 `confirmation_required`。读审计本身不追加行。收到 `in_flight` 时先看目录或审计，避免重复操作。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 

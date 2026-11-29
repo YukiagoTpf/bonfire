@@ -49,8 +49,11 @@ type clientConn struct {
 	// under the hub's lock.
 	hubUpdates bool
 	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
-	runtime atomic.Bool
-	ledger  atomic.Bool
+	runtime   atomic.Bool
+	ledger    atomic.Bool
+	plugins   atomic.Bool
+	pluginSub bool // guarded by hub.mu
+	secure    bool
 }
 
 // inFront reports whether the app is in the foreground.
@@ -61,9 +64,13 @@ func (c *clientConn) supportsLedger() bool  { return c.ledger.Load() }
 
 // ServeClient runs a client's connection until it ends.
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
+	return h.serveClient(ctx, t, dev, false)
+}
+
+func (h *Hub) serveClient(ctx context.Context, t protocol.Transport, dev *Device, secure bool) error {
 	h.serving.Add(1)
 	defer h.serving.Done()
-	c := &clientConn{hub: h, dev: dev, t: t, log: h.log.With("device", dev.ID), out: make(chan *pb.Envelope, clientQueue)}
+	c := &clientConn{hub: h, dev: dev, t: t, secure: secure, log: h.log.With("device", dev.ID), out: make(chan *pb.Envelope, clientQueue)}
 	c.conn = protocol.NewConn(t, c, c.log)
 	h.mu.Lock()
 	h.clients[c] = true
@@ -179,6 +186,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_Unsubscribe:
 		c.unsubscribe(b.Unsubscribe.GetTopic())
 		return nil, nil
+	case *pb.Envelope_PluginRequest:
+		return c.pluginRequest(ctx, b.PluginRequest)
+	case *pb.Envelope_PluginAudit:
+		return c.pluginAudit(b.PluginAudit)
 	case *pb.Envelope_LedgerPage, *pb.Envelope_LedgerNotes, *pb.Envelope_AddLedgerEntry, *pb.Envelope_SaveLedgerNote,
 		*pb.Envelope_RenameProject, *pb.Envelope_MergeProjects, *pb.Envelope_ConfirmHandoff:
 		return c.ledgerRequest(req)
@@ -422,6 +433,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
 	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
 	c.ledger.Store(protocol.HasCap(hello.Capabilities, protocol.CapLedger))
+	c.plugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapPlugins))
 	if canAnswer(c.dev.Role) {
 		h.answerers++
 	}
@@ -434,6 +446,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger}
+	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.plugins.Load() {
+		caps = append(caps, protocol.CapPlugins)
+	}
 	if h.address() != nil {
 		caps = append(caps, protocol.CapInvites)
 	}
@@ -494,6 +509,8 @@ func (c *clientConn) subscribe(s *pb.Subscribe) error {
 	switch topic := s.GetTopic(); {
 	case topic == "fleet":
 		return c.hub.subscribeFleet(c, s.Since)
+	case topic == "plugins":
+		return c.subscribePlugins()
 	case strings.HasPrefix(topic, ledgerTopic):
 		if !c.supportsLedger() {
 			return ledgerUnsupported()
@@ -525,6 +542,10 @@ func (c *clientConn) unsubscribe(topic string) {
 	defer h.mu.Unlock()
 	if topic == "fleet" {
 		delete(h.fleet, c)
+		return
+	}
+	if topic == "plugins" {
+		c.pluginSub = false
 		return
 	}
 	if project, ok := strings.CutPrefix(topic, ledgerTopic); ok {

@@ -291,6 +291,15 @@ func (s Setting) defaultValue() (string, error) {
 	return s.validateValue(value)
 }
 
+// DefaultValue returns the canonical spelling accepted by SetConfig.
+func (s Setting) DefaultValue() (string, bool) {
+	if s.Default == nil {
+		return "", false
+	}
+	value, err := s.defaultValue()
+	return value, err == nil
+}
+
 func (s Setting) validateValue(value string) (string, error) {
 	if strings.IndexByte(value, 0) >= 0 || len(value) > 16<<10 {
 		return "", errors.New("invalid setting value")

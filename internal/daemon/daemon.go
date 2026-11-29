@@ -148,6 +148,11 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	st.local.update = upd.CheckNow
 	link := newHubLink(creds, st, log)
 	link.ledger = st.ledger
+	if manager, err := newMachinePlugins(home); err == nil {
+		link.plugins = manager
+	} else {
+		log.Warn("machine plugin management is unavailable")
+	}
 	if rtEnv != nil {
 		if err := link.AddEnv(rtEnv); err != nil {
 			log.Error("failed to register headless runtime env on hub link; continuing with herdr only", "err", err)

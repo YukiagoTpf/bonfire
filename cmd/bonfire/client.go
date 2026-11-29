@@ -33,6 +33,7 @@ import (
 )
 
 const clientUsage = `client commands (after "bonfire kindle -device"):
+  bonfire plugins <command> ...                   manage machine plugins (owner)
   bonfire fleet [-watch]                          machines, sessions and open cards
   bonfire watch <session>                         follow a session's turns and items
   bonfire send [-file path]... <session> <text...> type a message, with files
@@ -126,6 +127,10 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 
 // connect dials the hub with the client's credentials.
 func connect(ctx context.Context) (*client.Client, error) {
+	return connectClient(ctx, false)
+}
+
+func connectClient(ctx context.Context, secure bool) (*client.Client, error) {
 	home, err := daemon.Home()
 	if err != nil {
 		return nil, err
@@ -136,6 +141,9 @@ func connect(ctx context.Context) (*client.Client, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if secure {
+		return client.DialSecure(ctx, creds)
 	}
 	return client.Dial(ctx, creds)
 }

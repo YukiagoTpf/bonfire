@@ -93,12 +93,13 @@ export default defineConfig(({ mode, command }) => ({
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
   define: {
-    BONFIRE_GALLERY: JSON.stringify(mode !== "production"),
+    BONFIRE_GALLERY: JSON.stringify(mode !== "production" && mode !== "desktop"),
     BONFIRE_DEV_DEVICE_ID: JSON.stringify(command === "serve" ? (process.env.BONFIRE_DEV_DEVICE_ID ?? "") : ""),
     BONFIRE_APP_VERSION: JSON.stringify(process.env.BONFIRE_VERSION ?? "dev"),
   },
   build: {
-    outDir: mode === "preview" ? "dist-preview" : "dist",
+    outDir: mode === "desktop" ? "dist-desktop" : mode === "preview" ? "dist-preview" : "dist",
+    rolldownOptions: mode === "desktop" ? { input: fileURLToPath(new URL("./desktop.html", import.meta.url)) } : undefined,
     emptyOutDir: true,
     sourcemap: mode === "preview",
     // The preview carries every fixture and screen in one bundle on purpose.

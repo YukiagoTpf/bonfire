@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Observation
 import OSLog
+import Security
 import UIKit
 import SwiftProtobuf
 
@@ -141,32 +142,40 @@ final class HubLink {
         return URLSession(configuration: c, delegate: HubTrust.shared, delegateQueue: nil)
     }()
 
+    nonisolated private static let proxyVerifyQueue = DispatchQueue(label: "app.bonfire.relay.tls-verify")
+
     /// Builds a `URLSessionConfiguration` that tunnels to this space through the
-    /// relaying hub as an HTTPS proxy (docs/spaces.md §2.2–2.3). TLS to the target
-    /// space still runs end-to-end, so `HubTrust.shared` verifies the space's own
-    /// certificate pin.
-    /// TODO(spaces-s1): verify the exact CONNECT authentication header / target
-    /// format once `wt/spaces-s1` lands (currently attaches `Proxy-Authorization`
-    /// in `httpAdditionalHeaders` for the personal hub's device token).
+    /// relaying personal hub as a standard HTTPS CONNECT proxy (docs/spaces.md §2.2–2.3).
+    /// Outer TLS to the personal hub verifies its certificate pin (when set) via
+    /// `NWProtocolTLS.Options`; proxy credentials are attached only to `ProxyConfiguration`
+    /// (`Proxy-Authorization: Basic` on the outer CONNECT handshake) and never in
+    /// `httpAdditionalHeaders`, so personal-hub credentials cannot leak inside the
+    /// tunnel to the target space. Inner TLS to the target space runs end-to-end
+    /// against the target's own URL and is verified by `HubTrust.shared`.
     nonisolated static func proxyConfiguration(for route: RelayRoute) -> URLSessionConfiguration {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 15
         c.waitsForConnectivity = false
-        var proxy: [AnyHashable: Any] = [
-            "HTTPSEnable": 1,
-            "HTTPSProxy": route.proxyHost,
-            "HTTPSPort": route.proxyPort,
-            "HTTPEnable": 1,
-            "HTTPProxy": route.proxyHost,
-            "HTTPPort": route.proxyPort,
-        ]
-        if route.proxyIsHTTPS {
-            // Hints CFNetwork to speak TLS to the proxy when supported; falls back cleanly otherwise.
-            proxy["HTTPSProxy"] = route.proxyHost
+        let tlsOptions = NWProtocolTLS.Options()
+        if let pin = route.proxyPin, !pin.isEmpty {
+            sec_protocol_options_set_verify_block(
+                tlsOptions.securityProtocolOptions,
+                { _, secTrust, completion in
+                    let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
+                    completion(HubTrust.matchesPin(trust, pin: pin))
+                },
+                proxyVerifyQueue
+            )
         }
-        c.connectionProxyDictionary = proxy
-        if !route.proxyAuthorization.isEmpty {
-            c.httpAdditionalHeaders = ["Proxy-Authorization": route.proxyAuthorization]
+        if route.proxyPort > 0, let port = NWEndpoint.Port(rawValue: UInt16(clamping: route.proxyPort)) {
+            var proxy = ProxyConfiguration(
+                httpCONNECTProxy: .hostPort(host: .init(route.proxyHost), port: port),
+                tlsOptions: tlsOptions
+            )
+            if !route.proxyDeviceId.isEmpty && !route.proxyToken.isEmpty {
+                proxy.applyCredential(username: route.proxyDeviceId, password: route.proxyToken)
+            }
+            c.proxyConfigurations = [proxy]
         }
         return c
     }
@@ -414,7 +423,8 @@ final class HubLink {
                         $0.deviceID = deviceId
                         // hub_update: a newer firelink comes as an event (docs/protocol.md §3.6).
                         // ledger: canonical projects, tasks, ledger and Fire Keeper (docs/protocol.md §5.9).
-                        $0.capabilities = ["terminal", "hub_update", "ledger"]
+                        // plugins: owner-only machine plugin management (docs/protocol.md §11.13).
+                        $0.capabilities = ["terminal", "hub_update", "ledger", "plugins"]
                         $0.drops = told
                     }
                 })

@@ -6,6 +6,7 @@ enum HPadDestination: Hashable {
     case agents
     case project(name: String, hubId: String?, projectId: String?, tab: ProjectTab = .sessions)
     case machine(hubId: String, machineId: String)
+    case plugins
 }
 
 /// Layout H on iPad (`sizeClass == .regular`): a balanced `NavigationSplitView`
@@ -150,6 +151,11 @@ struct HPadShell: View {
                     if hubs.hubs.count > 1 {
                         Button { openFromSidebar(.spaceSettings(hub: spaceId)) } label: { Label("空间外观", systemImage: "paintbrush") }
                     }
+                    if let activeHub, activeHub.canManagePlugins {
+                        Label("插件", systemImage: "puzzlepiece.extension")
+                            .foregroundStyle(selection == .plugins ? Color(uiColor: .systemBackground) : Color.primary)
+                            .tag(HPadDestination.plugins)
+                    }
                     Button { openFromSidebar(.avatars) } label: { Label("头像", systemImage: "face.smiling") }
                     if activeHub?.hasBriefs == true {
                         Button { openFromSidebar(.homeRules) } label: { Label(HNames.agentsRules, systemImage: "slider.horizontal.3") }
@@ -253,6 +259,9 @@ struct HPadShell: View {
                 case .machine(let hubId, let machineId):
                     MachinePage(hubs: hubs, hubId: hubId, machineId: machineId)
                         .id("\(hubId)|\(machineId)")
+                case .plugins:
+                    PluginsPage(hubs: hubs, initialHubId: spaceId)
+                        .id("plugins|\(spaceId)")
                 }
             }
         }

@@ -311,6 +311,9 @@ struct HSidebar: View {
                     if hubs.hubs.count > 1, let activeId {
                         row("空间外观", "paintbrush") { nav.open(.spaceSettings(hub: activeId)) }
                     }
+                    if let activeHub, activeHub.canManagePlugins {
+                        row("插件", "puzzlepiece.extension") { nav.open(.plugins(hubId: activeHub.id)) }
+                    }
                     if activeHub?.hasBriefs == true {
                         row(HNames.agentsRules, "line.3.horizontal.decrease") { nav.open(.homeRules) }
                     }

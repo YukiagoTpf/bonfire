@@ -47,6 +47,8 @@ enum Route: Hashable {
     case addDevice(hub: String)
     /// Per-space icon and colour settings (docs/spaces.md §2.1).
     case spaceSettings(hub: String?)
+    /// Owner-only machine plugin management (docs/layout.md §12.8).
+    case plugins(hubId: String? = nil)
 
     var isBoard: Bool {
         if case .board = self { true } else { false }
@@ -252,6 +254,8 @@ struct RouteView: View {
             AddDeviceView(hubs: hubs, hubId: hubId)
         case .spaceSettings(let hubId):
             SpaceSettingsView(hubs: hubs, initialHubId: hubId)
+        case .plugins(let hubId):
+            PluginsPage(hubs: hubs, initialHubId: hubId)
         }
     }
 }
@@ -337,4 +341,14 @@ extension Hubs {
 
     /// Whether this device may start sessions in the active scope.
     var canStart: Bool { scopedHubs.contains { $0.account.role == "owner" } }
+
+    /// Whether any hub in the active scope permits managing machine plugins (owner + `plugins` cap, ui-guidelines 1.11).
+    var canManagePlugins: Bool { scopedHubs.contains(where: \.canManagePlugins) }
+
+    /// Single-space hub eligible for the Layout H plugins page: strictly scoped to `hubId` or the active space.
+    func pluginHub(for hubId: String? = nil) -> Hub? {
+        let targetId = (hubId?.isEmpty == false ? hubId : nil) ?? activeHub?.id
+        guard let targetId, let h = hub(targetId), h.canManagePlugins else { return nil }
+        return h
+    }
 }

@@ -8,6 +8,8 @@ import { AskKeeperIcon, CommitIcon, LedgerIcon, TaskIcon, TerminalIcon, type Ico
 import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
 
+import type { PluginsInitial } from "../plugins/PluginsPage";
+
 // Pieces both forms of the main screen use (layout H under 1100 px, layout I from 1100).
 
 export type OpenSession = (id: string) => void;
@@ -121,4 +123,5 @@ export interface Place {
   projectSheet?: "rename" | "merge";
   startFireKeeperSheet?: boolean;
   manage?: boolean;
+  plugins?: PluginsInitial | true;
 }

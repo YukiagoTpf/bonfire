@@ -26,6 +26,16 @@ import {
   ProjectSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
 import {
+  InstalledPluginSchema,
+  PluginApprovalSchema,
+  PluginAuditEntrySchema,
+  PluginAuditPageSchema,
+  PluginManifestSchema,
+  PluginReplySchema,
+  PluginSecretStatusSchema,
+  PluginStateSchema,
+} from "@/protocol/bonfire/v1/plugins_pb";
+import {
   Delivery,
   HandoffSchema,
   HandoffState,
@@ -41,7 +51,7 @@ import {
   TurnState,
 } from "@/protocol/bonfire/v1/types_pb";
 
-import { ConflictError, MaybeDoneError } from "@/model/transport";
+import { ConflictError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
 
 import { HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
@@ -593,5 +603,115 @@ describe("HubTransport", () => {
     // Non-owner 403 surfaces a clear Chinese error.
     const forbidden = setup(async () => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
     await expect(forbidden.t.uploadFireKeeperAvatar(new Blob([new Uint8Array([1])], { type: "image/jpeg" }))).rejects.toThrow("只有 owner 设备可以换头像");
+  });
+
+  it("negotiates plugins capability, subscribes/resubscribes, enforces revision ordering, and handles approval/expiry/secret wiping/TLS/audit", async () => {
+    const { t, last } = setup();
+    await last().welcome("Firelink", { capabilities: ["runtime", "ledger", "plugins"], role: DeviceRole.OWNER });
+    await flush();
+    expect(lastBody(last(), "clientHello")).toMatchObject({ capabilities: expect.arrayContaining(["plugins"]) });
+    expect(t.getSnapshot().hub.caps.plugins).toBe(true);
+    last().okAll("subscribe");
+
+    // Subscribe to owner-only plugins topic and receive state snapshots with revision ordering.
+    const unwatch = t.watchPlugins();
+    await flush();
+    expect(last().requests("subscribe").some((r) => r.body.case === "subscribe" && r.body.value.topic === "plugins")).toBe(true);
+    last().okAll("subscribe");
+
+    last().push({
+      case: "pluginState",
+      value: create(PluginStateSchema, {
+        machineId: "m1",
+        revision: 5n,
+        online: true,
+        supported: true,
+        installed: [
+          create(InstalledPluginSchema, {
+            manifest: create(PluginManifestSchema, { pluginId: "work-im", version: "0.2.0", source: "internal" }),
+          }),
+        ],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().plugins["m1"]?.revision).toBe(5);
+    expect(t.getSnapshot().plugins["m1"]?.installed).toHaveLength(1);
+
+    // Older revision 4 is dropped.
+    last().push({
+      case: "pluginState",
+      value: create(PluginStateSchema, { machineId: "m1", revision: 4n, online: true, supported: true, installed: [] }),
+    });
+    await flush();
+    expect(t.getSnapshot().plugins["m1"]?.revision).toBe(5);
+    expect(t.getSnapshot().plugins["m1"]?.installed).toHaveLength(1);
+
+    // Two-step install preview -> expired token -> PluginApprovalExpiredError.
+    const previewP = t.installPlugin("m1", "ops-alerts", "internal");
+    await flush();
+    const previewReq = last().requests("pluginRequest").at(-1)!;
+    last().reply(previewReq.id, {
+      case: "pluginReply",
+      value: create(PluginReplySchema, {
+        result: {
+          case: "approval",
+          value: create(PluginApprovalSchema, {
+            token: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            expiresAtMs: 200_000n,
+            after: create(PluginManifestSchema, { pluginId: "ops-alerts", version: "0.4.0", source: "internal", permissions: ["notify"] }),
+          }),
+        },
+      }),
+    });
+    const preview = await previewP;
+    expect(preview.kind).toBe("approval");
+
+    const confirmExpiredP = t.installPlugin("m1", "ops-alerts", "internal", "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    await flush();
+    const confirmReq = last().requests("pluginRequest").at(-1)!;
+    last().replyError(confirmReq.id, "expired", "plugin confirmation expired or already used");
+    await expect(confirmExpiredP).rejects.toBeInstanceOf(PluginApprovalExpiredError);
+
+    // Write-only secret: wipes caller buffer even on success and maps hub TLS error cleanly.
+    const secretBuf = new TextEncoder().encode("super-secret-value");
+    const secretOkP = t.setPluginSecret("m1", "work-im", "AGENT_TOKEN", secretBuf);
+    await flush();
+    const secReq = last().requests("pluginRequest").at(-1)!;
+    last().reply(secReq.id, {
+      case: "pluginReply",
+      value: create(PluginReplySchema, {
+        result: { case: "secretStatus", value: create(PluginSecretStatusSchema, { set: true }) },
+      }),
+    });
+    await expect(secretOkP).resolves.toBe(true);
+    expect([...secretBuf].every((b) => b === 0)).toBe(true);
+
+    const secretTlsBuf = new TextEncoder().encode("another-secret");
+    const secretTlsP = t.setPluginSecret("m1", "work-im", "AGENT_TOKEN", secretTlsBuf);
+    await flush();
+    const secTlsReq = last().requests("pluginRequest").at(-1)!;
+    last().replyError(secTlsReq.id, "forbidden", "both plugin secret connections must use TLS");
+    await expect(secretTlsP).rejects.toThrow("TLS");
+    expect([...secretTlsBuf].every((b) => b === 0)).toBe(true);
+
+    // Audit pagination.
+    const auditP = t.listPluginAudit(0, 50);
+    await flush();
+    const auditReq = last().requests("pluginAudit").at(-1)!;
+    last().reply(auditReq.id, {
+      case: "pluginAuditPage",
+      value: create(PluginAuditPageSchema, {
+        entries: [
+          create(PluginAuditEntrySchema, { id: 12n, tsMs: 5_000n, deviceId: "d1", machineId: "m1", pluginId: "work-im", action: "set_secret", result: "ok" }),
+        ],
+        nextBeforeId: 12n,
+      }),
+    });
+    await expect(auditP).resolves.toMatchObject({ nextBeforeId: 12, entries: [{ id: 12, action: "set_secret", result: "ok" }] });
+
+    // Unsubscribe when leaving plugins page.
+    unwatch();
+    await flush();
+    expect(last().requests("unsubscribe").some((e) => e.body.case === "unsubscribe" && e.body.value.topic === "plugins")).toBe(true);
   });
 });

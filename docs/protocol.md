@@ -145,12 +145,13 @@ message Error {
 - 地址是 `wss://<hub>/v1/client`，端口由部署决定。
 - 认证放在升级请求的头里：`Authorization: Bonfire <token>`。故意不用 `Bearer`，避免被通用中间件误处理。
 - 浏览器设不了这个头，改用 cookie，见第 3.7 节。
+- 桌面用原生设备 token，由主进程给 WebSocket、附件和头像请求加认证头。配对和握手的 `platform` 都是 `desktop`。一台桌面可独立连接多个 Firelink，握手时核对每个空间的 `hub_id`。见 [桌面端](desktop.md)。
 - 连接建立后 15 秒内必须收到 `ClientHello`，否则断开（4401）：
 
 | 字段 | 说明 |
 | --- | --- |
 | `protocol_version` | 1 |
-| `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`、`web`（浏览器，第 3.7 节）…… |
+| `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`、`desktop`、`web`（浏览器，第 3.7 节）…… |
 | `device_id` | 配对时 hub 分配的 |
 | `capabilities` | App 报 `terminal`、`hub_update`，见第 2.3、2.4 节 |
 | `drops` | 上次连上以后，这个 App 的连接都是怎么断的，最多 10 条，见第 3.5 节。可以不填 |
@@ -172,7 +173,7 @@ message Error {
 数值沿用 cindy device-link 的经验值（Apache-2.0）：
 
 - 客户端每 20 秒发一次 WebSocket ping，连续 3 次没回 pong 就当连接已断。收到任何帧都重新计数。
-  - 网页客户端（`platform` 是 `web`）发不了 WebSocket ping：安静 20 秒就发一个 `GetAttentionRules{}` 代替（hub 从内存回，任何角色都能发），60 秒什么帧都没收到就当已断。回到前台时同样发它，3 秒没有任何帧就重连（`web-ui.md` 第 8.2 节）。
+  - 网页客户端（`web`）和与它共用连接逻辑的桌面端（`desktop`）用应用层探测：安静 20 秒就发一个 `GetAttentionRules{}`（hub 从内存回，任何角色都能发），60 秒什么帧都没收到就当已断。回到前台时同样发它，3 秒没有任何帧就重连（`web-ui.md` 第 8.2 节）。
 - hub 给 App 每 15 秒发一次 ping，20 秒没有 pong 就断开；给机器每 30 秒一次，60 秒没有就断开。App 的连接死了 hub 还不知道时，它仍算「在前台」：hub 不给这台设备推送，这时做完的一轮也会被记成看过（`architecture.md` 第 6.4 节），所以 App 的要查得快。
 - 同一台设备的 App 握手成功时，hub 关掉这台设备之前的连接（1001）：App 一个 hub 只开一条，旧的就是已经死了、hub 还没发现的。命令行（`platform` 以 `cli` 开头）可以同时开几条，不受影响；浏览器（`web`）的几个标签页共用一个 cookie，也可以同时开着。
 - 重连间隔：从 1 秒起翻倍，最长 30 秒，每次乘一个 0.7–1.0 的随机系数。连接稳定 10 秒后，间隔重置。
@@ -233,7 +234,8 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - 请求：`{"code": "<一次性码>", "platform": "darwin"}`。
 - 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。`Cache-Control: no-store`。
 - `platform` 是 `web`（浏览器）时：要同源的 `Origin`，只收 owner、limited 的码，体里没有 `token`，token 放在 cookie 里。见第 3.7 节。
-- 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（浏览器：`Origin` 不对，或者码不是给设备的）、429（失败太多）。错误体是 `{"error": "..."}`。
+- `platform` 是 `desktop` 时同样只收 owner、limited 的码。成功在响应体返回 token。用机器码或串联码回 403，原码仍可用。
+- 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（浏览器 `Origin` 不对，或浏览器和桌面提交了非设备码）、429（失败太多）。错误体是 `{"error": "..."}`。
 - 同一个地址 10 分钟内失败 10 次后，这个地址的配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。一个地址的失败不会把别的地址锁掉。
 - 另有一道针对猜凭证的总闸：10 分钟内，带了但配对不上的码、token、cookie、安装票合计 100 次，没在这窗口里认证成功过的地址回 429。空请求、格式不对（400）、没带 token 的，只算进这个地址自己的 10 次，不算总闸。已经认证成功过的地址（比如机主的手机）总闸锁不住。已吊销的 token 仍不算猜；浏览器过期 cookie 同一窗口里同一个值只算一次（第 3.7 节）。
 

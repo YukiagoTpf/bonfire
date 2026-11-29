@@ -141,16 +141,20 @@ enum SpaceTransport: Equatable, Hashable {
     }
 }
 
-/// Proxy details for reaching a space through a personal hub's HTTPS CONNECT relay (docs/spaces.md §2.2).
-/// TODO(spaces-s1): align proxy auth header / CONNECT authority format with `wt/spaces-s1` once merged.
+/// Proxy details for reaching a space through a personal hub's HTTPS CONNECT relay
+/// (docs/spaces.md §2.2–2.3). Outer proxy auth uses HTTP Basic (`device_id:token`)
+/// strictly via `ProxyConfiguration.applyCredential`, never via request headers.
 struct RelayRoute: Equatable, Hashable {
     let viaHubId: String
     let viaHubName: String
     let proxyHost: String
     let proxyPort: Int
-    let proxyIsHTTPS: Bool
-    /// Device credential for the relaying hub (`Bonfire <token>`).
-    let proxyAuthorization: String
+    /// Personal hub's certificate pin ("sha256:...") when self-signed, or nil for system trust.
+    let proxyPin: String?
+    /// Personal hub's paired device id (username for HTTP CONNECT Basic auth).
+    let proxyDeviceId: String
+    /// Personal hub's device token (password for HTTP CONNECT Basic auth).
+    let proxyToken: String
     let targetSpaceId: String
 }
 
@@ -235,24 +239,28 @@ enum SpaceRules {
     }
 
     /// Finds an online relaying hub (typically the personal hub) that advertises `targetHubId` with `relay == true`.
+    /// Transport to the proxy is strictly TLS (never plaintext HTTP/WS).
     static func relayRoute(
         for targetHubId: String,
-        candidates: [(hubId: String, hubName: String, url: String, token: String, online: Bool, linkedSpaces: [String: LinkedSpace])]
+        candidates: [(hubId: String, hubName: String, url: String, deviceId: String, token: String, pin: String?, online: Bool, linkedSpaces: [String: LinkedSpace])]
     ) -> RelayRoute? {
         for c in candidates where c.hubId != targetHubId && c.online {
             guard let linked = c.linkedSpaces[targetHubId], linked.relay, linked.reachable else { continue }
             let raw = (linked.relayURL?.isEmpty == false ? linked.relayURL! : c.url)
             guard let comps = URLComponents(string: raw), let host = comps.host, !host.isEmpty else { continue }
             let scheme = (comps.scheme ?? "https").lowercased()
-            let isHTTPS = scheme == "https" || scheme == "wss"
-            let port = comps.port ?? (isHTTPS ? 443 : 80)
+            guard scheme == "https" || scheme == "wss" else { continue }
+            let port = comps.port ?? 443
+            guard (1...Int(UInt16.max)).contains(port) else { continue }
+            let pin = (c.pin?.isEmpty == false) ? c.pin : nil
             return RelayRoute(
                 viaHubId: c.hubId,
                 viaHubName: c.hubName,
                 proxyHost: host,
                 proxyPort: port,
-                proxyIsHTTPS: isHTTPS,
-                proxyAuthorization: "Bonfire \(c.token)",
+                proxyPin: pin,
+                proxyDeviceId: c.deviceId,
+                proxyToken: c.token,
                 targetSpaceId: targetHubId
             )
         }

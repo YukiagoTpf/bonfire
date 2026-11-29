@@ -59,7 +59,7 @@ it("advertises terminal, mirrors herdr for a limited device and hides runtime", 
   const { transport, socket } = setup();
   const s = socket();
   await welcome(s, DeviceRole.LIMITED);
-  expect(body(s, "clientHello")).toMatchObject({ capabilities: ["runtime", "terminal", "ledger"] });
+  expect(body(s, "clientHello")).toMatchObject({ capabilities: ["runtime", "terminal", "ledger", "plugins"] });
   expect(transport.terminalAccess(key)).toEqual({ mirror: true, control: false, focus: false });
   expect(transport.terminalAccess(runtimeKey)).toEqual({ mirror: false, control: false, focus: false });
   expect(() => transport.openTerminal(runtimeKey, listener())).toThrow();

@@ -355,6 +355,7 @@ export interface HubCapabilities {
   teams: boolean;
   runtime: boolean;
   terminal: boolean;
+  plugins: boolean;
 }
 
 export interface EnvView {
@@ -487,6 +488,95 @@ export interface MachineView {
   id: string;
   name: string;
   online: boolean;
+  /** True when the machine belongs to a chained hub (plugin management is direct-only). */
+  chained?: boolean;
+}
+
+// Machine plugin management (mapped from proto/bonfire/v1/plugins.proto).
+
+export type PluginSourceKind = "git" | "dir";
+export type PluginSourceTrust = "ask" | "pinned";
+export type PluginSettingType = "string" | "path" | "bool" | "int";
+
+export interface PluginSourceView {
+  name: string;
+  kind: PluginSourceKind;
+  url: string;
+  path: string;
+  ref: string;
+  trust: PluginSourceTrust;
+  commits: string[];
+}
+
+export interface PluginToolView {
+  name: string;
+  roles: string[];
+}
+
+export interface PluginManifestView {
+  pluginId: string;
+  version: string;
+  source: string;
+  commit: string;
+  provides: string[];
+  permissions: string[];
+  mcpServers: PluginToolView[];
+  description: string;
+}
+
+export interface PluginSettingView {
+  name: string;
+  type: PluginSettingType;
+  description: string;
+  defaultValue?: string;
+  value?: string;
+}
+
+export interface PluginSecretView {
+  name: string;
+  description: string;
+  set: boolean;
+}
+
+export interface InstalledPluginView {
+  manifest: PluginManifestView;
+  config: PluginSettingView[];
+  secrets: PluginSecretView[];
+  problems: string[];
+}
+
+export interface PluginMachineStateView {
+  machineId: string;
+  revision: number;
+  online: boolean;
+  supported: boolean;
+  sources: PluginSourceView[];
+  installed: InstalledPluginView[];
+  problems: string[];
+}
+
+export interface PluginApprovalView {
+  token: string;
+  expiresAtMs: number;
+  before?: PluginManifestView;
+  after: PluginManifestView;
+  manifestSha256: string;
+  packageSha256: string;
+}
+
+export interface PluginAuditEntryView {
+  id: number;
+  tsMs: number;
+  deviceId: string;
+  machineId: string;
+  pluginId: string;
+  action: string;
+  result: string;
+}
+
+export interface PluginAuditPageView {
+  entries: PluginAuditEntryView[];
+  nextBeforeId: number;
 }
 
 /** Synced custom avatar for the Fire Keeper (hub persona family `fire_keeper`). */
@@ -517,4 +607,6 @@ export interface HubSnapshot {
   sessions: SessionView[];
   details: Record<string, SessionDetail>;
   ledgers: Record<string, ProjectLedgerState>;
+  /** Per-machine plugin catalogs pushed over the owner-only `plugins` topic. */
+  plugins: Record<string, PluginMachineStateView>;
 }

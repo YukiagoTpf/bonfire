@@ -1,19 +1,40 @@
 import {
   ConflictError,
   MaybeDoneError,
+  PluginApprovalExpiredError,
   type LauncherOption,
   type ModelOption,
+  type PluginChangeResult,
   type Resolution,
   type SaveLedgerNoteInput,
   type SessionOption,
   type Transport,
 } from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
-import type { Block, Delivery, HandoffView, HubSnapshot, LedgerEntry, LedgerNote, ProjectLedgerState, ProjectView, SessionDetail, SessionView, TurnView } from "@/model/types";
+import type {
+  Block,
+  Delivery,
+  HandoffView,
+  HubSnapshot,
+  LedgerEntry,
+  LedgerNote,
+  PluginApprovalView,
+  PluginAuditEntryView,
+  PluginAuditPageView,
+  PluginMachineStateView,
+  PluginManifestView,
+  PluginSourceView,
+  ProjectLedgerState,
+  ProjectView,
+  SessionDetail,
+  SessionView,
+  TurnView,
+} from "@/model/types";
+import { formatPluginError, wipeBytes } from "@/net/pluginData";
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
-import type { Scenario } from "./fixtures/scenarios";
+import { SAMPLE_INSTALL_APPROVAL, SAMPLE_UPGRADE_APPROVAL, type Scenario } from "./fixtures/scenarios";
 
 const REPLY =
   "收到。这是演示数据，真的 agent 会在这里回答。\n\n- 消息照来的速度显示，不做打字机效果；\n- 回答里的 `代码` 和 **强调** 照常渲染。";
@@ -34,6 +55,58 @@ const OLDER_LEDGER_ENTRIES: LedgerEntry[] = [
   { id: "le-old-2", projectId: "acme-api", at: minutesAgo(60 * 18), source: "user", text: "排查高峰期登录抖动，先拉 7 天慢查询" },
 ];
 
+const FAKE_AVAILABLE_BY_SOURCE: Record<string, PluginManifestView[]> = {
+  internal: [
+    {
+      pluginId: "work-im",
+      version: "0.2.0",
+      source: "internal",
+      commit: "a1b2c3d4e5f678901234567890abcdef12345678",
+      provides: ["agent_tools"],
+      permissions: ["fleet.read", "network:im.example.com"],
+      mcpServers: [{ name: "work-im", roles: ["fire_keeper"] }],
+      description: "把工作 IM 接给 Fire Keeper 的 MCP 服务",
+    },
+    {
+      pluginId: "calendar-brief",
+      version: "0.3.1",
+      source: "internal",
+      commit: "9876543210fedcba0123456789abcdef87654321",
+      provides: ["tools", "ui"],
+      permissions: ["device.calendar.read"],
+      mcpServers: [],
+      description: "汇总当日会议与日程提醒",
+    },
+    {
+      ...SAMPLE_INSTALL_APPROVAL.after,
+    },
+  ],
+  "local-dev": [
+    {
+      pluginId: "sandbox-tool",
+      version: "0.1.0",
+      source: "local-dev",
+      commit: "",
+      provides: ["tools"],
+      permissions: ["fleet.read"],
+      mcpServers: [],
+      description: "本机开发中的工具插件",
+    },
+  ],
+};
+
+function initialPluginAudit(): PluginAuditEntryView[] {
+  return [
+    { id: 108, tsMs: minutesAgo(12), deviceId: "owner-iphone", machineId: "m-1", pluginId: "work-im", action: "set_secret", result: "ok" },
+    { id: 107, tsMs: minutesAgo(26), deviceId: "owner-iphone", machineId: "m-1", pluginId: "work-im", action: "set_config", result: "ok" },
+    { id: 106, tsMs: minutesAgo(45), deviceId: "owner-web", machineId: "m-1", pluginId: "work-im", action: "install", result: "ok" },
+    { id: 105, tsMs: minutesAgo(46), deviceId: "owner-web", machineId: "m-1", pluginId: "work-im", action: "install", result: "confirmation_required" },
+    { id: 104, tsMs: minutesAgo(60 * 3), deviceId: "owner-web", machineId: "m-1", pluginId: "", action: "add_source", result: "ok" },
+    { id: 103, tsMs: minutesAgo(60 * 6), deviceId: "owner-mac", machineId: "m-1", pluginId: "calendar-brief", action: "upgrade", result: "ok" },
+    { id: 102, tsMs: minutesAgo(60 * 12), deviceId: "owner-mac", machineId: "m-2", pluginId: "", action: "state", result: "env_offline" },
+  ];
+}
+
 /**
  * A Firelink made of fixtures (docs/web-ui.md). It answers like the real
  * one would, slowly enough to see the in-between states: sending starts a
@@ -52,12 +125,19 @@ export class FakeTransport implements Transport {
   private readonly options: NonNullable<Scenario["fake"]>;
   private readonly earlierPages = new Map<string, TurnView[][]>();
   private readonly conflictOnce = new Set<string>();
+  private readonly pluginPending = new Map<
+    string,
+    { machineId: string; pluginId: string; source: string; mode: "install" | "upgrade"; approval: PluginApprovalView }
+  >();
+  private pluginAudit: PluginAuditEntryView[] = initialPluginAudit();
+  private pluginExpireOnce = false;
 
   private started = false;
 
   constructor(scenario: Scenario) {
     this.state = scenario.snapshot();
     this.options = scenario.fake ?? {};
+    this.pluginExpireOnce = Boolean(this.options.pluginTokenExpiresOnce);
     for (const [id, pages] of Object.entries(this.options.earlier ?? {})) {
       this.earlierPages.set(id, structuredClone(pages));
     }
@@ -634,6 +714,268 @@ export class FakeTransport implements Transport {
     this.mutate((next) => {
       delete next.fireKeeperAvatar;
     });
+  }
+
+  // --- plugins ---------------------------------------------------------
+
+  watchPlugins(): () => void {
+    return () => undefined;
+  }
+
+  private assertPluginAccess(machineId?: string): PluginMachineStateView | undefined {
+    if (this.state.hub.role !== "owner") throw new Error(formatPluginError("forbidden", ""));
+    if (!this.state.hub.caps.plugins) throw new Error(formatPluginError("unsupported", ""));
+    if (!this.state.hub.connected) throw new Error(formatPluginError("disconnected", ""));
+    if (!machineId) return undefined;
+    const st = this.state.plugins[machineId];
+    if (!st) throw new Error(formatPluginError("not_found", ""));
+    if (!st.online) throw new Error(formatPluginError("env_offline", ""));
+    if (!st.supported) throw new Error(formatPluginError("unsupported", ""));
+    return st;
+  }
+
+  private pushAudit(machineId: string, pluginId: string, action: string, result: string) {
+    const nextId = (this.pluginAudit[0]?.id ?? 100) + 1;
+    this.pluginAudit = [
+      { id: nextId, tsMs: this.state.now, deviceId: "owner-web", machineId, pluginId, action, result },
+      ...this.pluginAudit,
+    ];
+  }
+
+  async refreshPluginState(machineId: string): Promise<PluginMachineStateView> {
+    await this.pause(120);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    const st = this.assertPluginAccess(machineId)!;
+    this.pushAudit(machineId, "", "state", "ok");
+    return structuredClone(st);
+  }
+
+  async listAvailablePlugins(machineId: string, source: string): Promise<PluginManifestView[]> {
+    await this.pause(120);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    const st = this.assertPluginAccess(machineId)!;
+    if (!st.sources.some((s) => s.name === source)) {
+      this.pushAudit(machineId, "", "available", "not_found");
+      throw new Error(formatPluginError("not_found", ""));
+    }
+    this.pushAudit(machineId, "", "available", "ok");
+    const list = FAKE_AVAILABLE_BY_SOURCE[source] ?? [
+      {
+        ...SAMPLE_INSTALL_APPROVAL.after,
+        source,
+      },
+    ];
+    return structuredClone(list);
+  }
+
+  async installPlugin(
+    machineId: string,
+    pluginId: string,
+    source: string,
+    confirmationToken = "",
+  ): Promise<PluginChangeResult> {
+    await this.pause(150);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    const st = this.assertPluginAccess(machineId)!;
+
+    if (!confirmationToken) {
+      const candidates = FAKE_AVAILABLE_BY_SOURCE[source] ?? [SAMPLE_INSTALL_APPROVAL.after];
+      const found = candidates.find((c) => c.pluginId === pluginId) ?? { ...SAMPLE_INSTALL_APPROVAL.after, pluginId, source };
+      const token = `FAKEPLUGINTOKEN${String(++this.seq).padStart(11, "A")}`;
+      const approval: PluginApprovalView = {
+        token,
+        expiresAtMs: this.state.now + 120_000,
+        after: structuredClone({ ...found, source }),
+        manifestSha256: SAMPLE_INSTALL_APPROVAL.manifestSha256,
+        packageSha256: SAMPLE_INSTALL_APPROVAL.packageSha256,
+      };
+      this.pluginPending.set(token, { machineId, pluginId, source, mode: "install", approval });
+      this.pushAudit(machineId, pluginId, "install", "confirmation_required");
+      return { kind: "approval", approval: structuredClone(approval) };
+    }
+
+    if (this.pluginExpireOnce) {
+      this.pluginExpireOnce = false;
+      this.pluginPending.delete(confirmationToken);
+      this.pushAudit(machineId, pluginId, "install", "expired");
+      throw new PluginApprovalExpiredError("expired", formatPluginError("expired", ""));
+    }
+
+    const pending = this.pluginPending.get(confirmationToken);
+    if (!pending || pending.mode !== "install" || pending.machineId !== machineId || pending.pluginId !== pluginId) {
+      this.pushAudit(machineId, pluginId, "install", "expired");
+      throw new PluginApprovalExpiredError("expired", formatPluginError("expired", ""));
+    }
+    this.pluginPending.delete(confirmationToken);
+
+    this.mutate((next) => {
+      const target = next.plugins[machineId];
+      if (!target) return;
+      target.revision += 1;
+      if (!target.installed.some((p) => p.manifest.pluginId === pluginId)) {
+        target.installed.push({
+          manifest: structuredClone(pending.approval.after),
+          config: [{ name: "endpoint", type: "string", description: "服务端点地址", defaultValue: "https://alerts.example.com" }],
+          secrets: [{ name: "API_KEY", description: "服务调用密钥", set: false }],
+          problems: [],
+        });
+      }
+    });
+    if (st) this.pushAudit(machineId, pluginId, "install", "ok");
+    return { kind: "done" };
+  }
+
+  async upgradePlugin(machineId: string, pluginId: string, confirmationToken = ""): Promise<PluginChangeResult> {
+    await this.pause(150);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    const st = this.assertPluginAccess(machineId)!;
+    const current = st.installed.find((p) => p.manifest.pluginId === pluginId);
+    if (!current) throw new Error(formatPluginError("not_found", ""));
+
+    // Permission-growing upgrade for work-im requires confirmation; others finish directly.
+    if (pluginId === "work-im" && !confirmationToken) {
+      const token = `FAKEUPGRADETOKN${String(++this.seq).padStart(11, "A")}`;
+      const approval: PluginApprovalView = {
+        ...structuredClone(SAMPLE_UPGRADE_APPROVAL),
+        token,
+        expiresAtMs: this.state.now + 120_000,
+        before: structuredClone(current.manifest),
+      };
+      this.pluginPending.set(token, { machineId, pluginId, source: current.manifest.source, mode: "upgrade", approval });
+      this.pushAudit(machineId, pluginId, "upgrade", "confirmation_required");
+      return { kind: "approval", approval: structuredClone(approval) };
+    }
+
+    if (confirmationToken) {
+      if (this.pluginExpireOnce) {
+        this.pluginExpireOnce = false;
+        this.pluginPending.delete(confirmationToken);
+        this.pushAudit(machineId, pluginId, "upgrade", "expired");
+        throw new PluginApprovalExpiredError("expired", formatPluginError("expired", ""));
+      }
+      const pending = this.pluginPending.get(confirmationToken);
+      if (!pending || pending.mode !== "upgrade" || pending.machineId !== machineId || pending.pluginId !== pluginId) {
+        this.pushAudit(machineId, pluginId, "upgrade", "expired");
+        throw new PluginApprovalExpiredError("expired", formatPluginError("expired", ""));
+      }
+      this.pluginPending.delete(confirmationToken);
+      this.mutate((next) => {
+        const target = next.plugins[machineId];
+        const p = target?.installed.find((x) => x.manifest.pluginId === pluginId);
+        if (target && p) {
+          target.revision += 1;
+          p.manifest = structuredClone(pending.approval.after);
+        }
+      });
+      this.pushAudit(machineId, pluginId, "upgrade", "ok");
+      return { kind: "done" };
+    }
+
+    // Direct non-permission-growing upgrade
+    this.mutate((next) => {
+      const target = next.plugins[machineId];
+      const p = target?.installed.find((x) => x.manifest.pluginId === pluginId);
+      if (target && p) {
+        target.revision += 1;
+        p.manifest.version = "0.3.2";
+      }
+    });
+    this.pushAudit(machineId, pluginId, "upgrade", "ok");
+    return { kind: "done" };
+  }
+
+  async removePlugin(machineId: string, pluginId: string, _purge: boolean): Promise<void> {
+    await this.pause(150);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    this.assertPluginAccess(machineId);
+    this.mutate((next) => {
+      const target = next.plugins[machineId];
+      if (!target) return;
+      target.revision += 1;
+      target.installed = target.installed.filter((p) => p.manifest.pluginId !== pluginId);
+    });
+    this.pushAudit(machineId, pluginId, "remove", "ok");
+  }
+
+  async setPluginConfig(machineId: string, pluginId: string, name: string, value: string): Promise<void> {
+    await this.pause(120);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    this.assertPluginAccess(machineId);
+    this.mutate((next) => {
+      const target = next.plugins[machineId];
+      const p = target?.installed.find((x) => x.manifest.pluginId === pluginId);
+      const setting = p?.config.find((c) => c.name === name);
+      if (target && setting) {
+        target.revision += 1;
+        setting.value = value;
+      }
+    });
+    this.pushAudit(machineId, pluginId, "set_config", "ok");
+  }
+
+  async setPluginSecret(machineId: string, pluginId: string, name: string, secretBytes: Uint8Array): Promise<boolean> {
+    try {
+      await this.pause(120);
+      this.failIfAsked("连不上 Firelink，再试一次");
+      this.assertPluginAccess(machineId);
+      if (this.options.pluginSecretTlsError) {
+        this.pushAudit(machineId, pluginId, "set_secret", "forbidden");
+        throw new Error(formatPluginError("forbidden", "both plugin secret connections must use TLS"));
+      }
+      if (secretBytes.byteLength === 0) throw new Error("密钥不能为空");
+      this.mutate((next) => {
+        const target = next.plugins[machineId];
+        const p = target?.installed.find((x) => x.manifest.pluginId === pluginId);
+        const sec = p?.secrets.find((s) => s.name === name);
+        if (target && p && sec) {
+          target.revision += 1;
+          sec.set = true;
+          p.problems = p.problems.filter((msg) => !msg.includes(name));
+        }
+      });
+      this.pushAudit(machineId, pluginId, "set_secret", "ok");
+      return true;
+    } finally {
+      // Never retain or echo secret bytes (ui-guidelines 6.5).
+      wipeBytes(secretBytes);
+    }
+  }
+
+  async addPluginSource(machineId: string, source: PluginSourceView): Promise<void> {
+    await this.pause(120);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    this.assertPluginAccess(machineId);
+    this.mutate((next) => {
+      const target = next.plugins[machineId];
+      if (!target) return;
+      target.revision += 1;
+      target.sources = [...target.sources.filter((s) => s.name !== source.name), structuredClone(source)];
+    });
+    this.pushAudit(machineId, "", "add_source", "ok");
+  }
+
+  async removePluginSource(machineId: string, source: string): Promise<void> {
+    await this.pause(120);
+    this.failIfAsked("连不上 Firelink，再试一次");
+    this.assertPluginAccess(machineId);
+    this.mutate((next) => {
+      const target = next.plugins[machineId];
+      if (!target) return;
+      target.revision += 1;
+      target.sources = target.sources.filter((s) => s.name !== source);
+    });
+    this.pushAudit(machineId, "", "remove_source", "ok");
+  }
+
+  async listPluginAudit(beforeId = 0, limit = 50): Promise<PluginAuditPageView> {
+    await this.pause(80);
+    this.assertPluginAccess();
+    const filtered = beforeId > 0 ? this.pluginAudit.filter((e) => e.id < beforeId) : this.pluginAudit;
+    // Cap fixture page size to 5 so gallery & E2E exercise pagination without a giant DOM.
+    const pageLimit = Math.min(Math.max(1, limit), 5);
+    const entries = filtered.slice(0, pageLimit).map((e) => ({ ...e }));
+    const nextBeforeId = filtered.length > pageLimit ? (entries.at(-1)?.id ?? 0) : 0;
+    return { entries, nextBeforeId };
   }
 
   // --- simulation ------------------------------------------------------

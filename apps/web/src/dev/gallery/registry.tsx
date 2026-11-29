@@ -5,7 +5,13 @@ import type { Place } from "@/screens/main/parts";
 import type { TerminalStatus } from "@/model/terminal";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
-import { SCENARIOS, type Scenario, type ScenarioName } from "../fixtures/scenarios";
+import {
+  SAMPLE_INSTALL_APPROVAL,
+  SAMPLE_UPGRADE_APPROVAL,
+  SCENARIOS,
+  type Scenario,
+  type ScenarioName,
+} from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
 import { Demo } from "./Demo";
 import {
@@ -170,6 +176,55 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "start-sheet": placeState("开启 Fire Keeper 面板", "no-fire-keeper", { page: "fire-keeper", startFireKeeperSheet: true }),
       "no-runtime": placeState("空态：无可用运行时环境", "no-fire-keeper-no-runtime", { page: "fire-keeper" }),
       "non-owner": placeState("空态：非 owner 设备", "no-fire-keeper-non-owner", { page: "fire-keeper" }),
+    },
+  },
+  plugins: {
+    title: "插件管理（P1b）",
+    states: {
+      empty: placeState("空态：无已安装插件与来源", "plugins-empty", { page: "fire-keeper", plugins: { machineId: "m-1" } }),
+      installed: placeState("已安装（含问题提示、离线/不支持电脑、来源与分页审计）", "plugins-problems", {
+        page: "fire-keeper",
+        plugins: { machineId: "m-1" },
+      }),
+      preview: placeState("安装预览面板（权限、角色、MCP 服务与哈希）", "plugins-problems", {
+        page: "fire-keeper",
+        plugins: { machineId: "m-1", approval: SAMPLE_INSTALL_APPROVAL, approvalMode: "install" },
+      }),
+      "preview-expired": placeState("升级预览面板（新增权限 + 令牌过期与重新预览）", "plugins-problems", {
+        page: "fire-keeper",
+        plugins: {
+          machineId: "m-1",
+          pluginId: "work-im",
+          approval: SAMPLE_UPGRADE_APPROVAL,
+          approvalMode: "upgrade",
+          approvalExpired: "expired",
+        },
+      }),
+      config: placeState("插件详情：配置表单（string / path / bool / int）", "plugins-problems", {
+        page: "fire-keeper",
+        plugins: { machineId: "m-1", pluginId: "work-im" },
+      }),
+      secrets: placeState("插件详情：只写密钥（已设置 / 未设置 + 安全输入面板）", "plugins-problems", {
+        page: "fire-keeper",
+        plugins: { machineId: "m-1", pluginId: "work-im", secretName: "WEBHOOK_SIGNING_KEY" },
+      }),
+      "secret-tls-error": placeState("只写密钥：未启用 TLS 报错提示", "plugins-secret-tls", {
+        page: "fire-keeper",
+        plugins: {
+          machineId: "m-1",
+          pluginId: "work-im",
+          secretName: "AGENT_TOKEN",
+          secretError: "没设成：设置密钥需要客户端与电脑都通过 TLS（HTTPS / WSS）连接 Firelink",
+        },
+      }),
+      "non-owner": placeState("非 owner 设备：管理页隐藏「插件」入口（1.11）", "non-owner", {
+        page: "fire-keeper",
+        manage: true,
+      }),
+      "no-cap": placeState("旧 Firelink 无 plugins 能力：管理页隐藏「插件」入口（1.11）", "plugins-no-cap", {
+        page: "fire-keeper",
+        manage: true,
+      }),
     },
   },
   terminal: {

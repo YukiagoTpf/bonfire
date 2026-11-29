@@ -275,20 +275,51 @@ struct SpacesTests {
         let linked: [String: LinkedSpace] = [
             "company": LinkedSpace(hubId: "company", name: "公司", relay: true, waitingCount: 1, reachable: true),
         ]
+        // Plaintext HTTP personal hubs are never accepted as relays.
+        let plaintext = SpaceRules.relayRoute(for: "company", candidates: [
+            (hubId: "personal", hubName: "个人", url: "http://personal.example.com:8080",
+             deviceId: "dev-personal", token: "personal-secret-tok", pin: nil, online: true, linkedSpaces: linked),
+        ])
+        #expect(plaintext == nil)
+
+        let pin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         let route = SpaceRules.relayRoute(for: "company", candidates: [
-            (hubId: "personal", hubName: "个人", url: "https://personal.example.com:8443", token: "secret-tok", online: true, linkedSpaces: linked),
+            (hubId: "personal", hubName: "个人", url: "https://personal.example.com:8443",
+             deviceId: "dev-personal", token: "personal-secret-tok", pin: pin, online: true, linkedSpaces: linked),
         ])
         #expect(route?.viaHubId == "personal")
         #expect(route?.proxyHost == "personal.example.com")
         #expect(route?.proxyPort == 8443)
-        #expect(route?.proxyIsHTTPS == true)
-        #expect(route?.proxyAuthorization == "Bonfire secret-tok")
+        #expect(route?.proxyPin == pin)
+        #expect(route?.proxyDeviceId == "dev-personal")
+        #expect(route?.proxyToken == "personal-secret-tok")
 
         let cfg = HubLink.proxyConfiguration(for: route!)
-        let dict = cfg.connectionProxyDictionary
-        #expect(dict?["HTTPSProxy"] as? String == "personal.example.com")
-        #expect(dict?["HTTPSPort"] as? Int == 8443)
-        #expect(cfg.httpAdditionalHeaders?["Proxy-Authorization"] as? String == "Bonfire secret-tok")
+        // Must use Network.ProxyConfiguration (outer CONNECT TLS + Basic credential),
+        // never connectionProxyDictionary or httpAdditionalHeaders (which would leak
+        // personal hub credentials inside the tunnel to the target space).
+        #expect(cfg.proxyConfigurations.count == 1)
+        #expect(cfg.connectionProxyDictionary == nil)
+        let headers = cfg.httpAdditionalHeaders ?? [:]
+        #expect(headers["Proxy-Authorization"] == nil)
+        #expect(headers["Authorization"] == nil)
+        #expect(!headers.values.contains { String(describing: $0).contains("personal-secret-tok") })
+
+        // Unpinned (CA-signed) personal hub also builds a valid ProxyConfiguration.
+        let unpinnedRoute = RelayRoute(
+            viaHubId: "personal",
+            viaHubName: "个人",
+            proxyHost: "personal.example.com",
+            proxyPort: 443,
+            proxyPin: nil,
+            proxyDeviceId: "dev-personal",
+            proxyToken: "personal-secret-tok",
+            targetSpaceId: "company"
+        )
+        let unpinnedCfg = HubLink.proxyConfiguration(for: unpinnedRoute)
+        #expect(unpinnedCfg.proxyConfigurations.count == 1)
+        #expect(unpinnedCfg.connectionProxyDictionary == nil)
+        #expect(unpinnedCfg.httpAdditionalHeaders == nil)
 
         let transport = SpaceTransport.relay(viaHubId: "personal", viaName: "个人")
         #expect(transport.isRelayed)
@@ -319,5 +350,35 @@ struct SpacesTests {
         #expect(mem.padDestination(for: "company") == .fireKeeper)
         #expect(mem.navigator(for: "personal") !== mem.navigator(for: "company"))
         #expect(mem.asks(for: "personal") !== mem.asks(for: "company"))
+    }
+
+    // MARK: - Plugins page scoped to active space
+
+    @Test func pluginsHubScopesStrictlyToActiveSpace() {
+        let defaults = makeDefaults()
+        let personalOwner = makeAccount(id: "personal", name: "个人")
+        let companyOwner = makeAccount(id: "company", name: "公司")
+        let companyLimited = HubAccount(url: "https://company.example.com", hubId: "company", hubName: "公司",
+                                        deviceId: "dev-company", role: "limited", token: "tok")
+        let fPersonal = makeSpaceFleet(machine: "my-mac", projectId: "p1", projectName: "bonfire",
+                                       sessionId: "s1", title: "个人任务", waiting: false)
+        let fCompany = makeSpaceFleet(machine: "work-mac", projectId: "c1", projectName: "bonfire",
+                                      sessionId: "s2", title: "公司任务", waiting: false)
+
+        // Both spaces support plugins -> pluginHub(for:) returns only the active space, switching on selectSpace.
+        let bothOwner = Hubs(testHubs: [(personalOwner, fPersonal, true, false, nil),
+                                        (companyOwner, fCompany, true, false, nil)], defaults: defaults)
+        #expect(bothOwner.pluginHub()?.id == "personal")
+        #expect(bothOwner.pluginHub(for: "company")?.id == "company")
+        bothOwner.selectSpace("company")
+        #expect(bothOwner.pluginHub()?.id == "company")
+
+        // Active space is non-owner -> pluginHub() returns nil even though the other space supports plugins.
+        let mixed = Hubs(testHubs: [(personalOwner, fPersonal, true, false, nil),
+                                    (companyLimited, fCompany, true, false, nil)], defaults: makeDefaults())
+        #expect(mixed.pluginHub()?.id == "personal")
+        mixed.selectSpace("company")
+        #expect(mixed.pluginHub() == nil)
+        #expect(mixed.pluginHub(for: "company") == nil)
     }
 }

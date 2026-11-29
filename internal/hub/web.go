@@ -74,6 +74,9 @@ func parseOrigin(v string) (origin, bool) {
 		return origin{}, false
 	}
 	port := u.Port()
+	if port != "" && (port[0] < '1' || port[0] > '9') {
+		return origin{}, false
+	}
 	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
 		port = ""
 	}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -82,6 +83,10 @@ func TestAllowedOriginsValidation(t *testing.T) {
 		"https://hub.example.com#frag",
 		"https://user@hub.example.com",
 		"https://hub.example.com:",
+		"https://hub.example.com:0443",
+		"https://hub.example.com:008443",
+		"http://localhost:080",
+		"http://127.0.0.1:08080",
 		"https://hub.example.com:99999",
 		" https://hub.example.com",
 		"https://hub.example.com ",
@@ -843,6 +848,104 @@ func TestWebSocketTicketRequiresOrigin(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHardeningL5(t *testing.T) {
+	// 1. Synchronous reject on ClientHello device mismatch: a follow-up ClientHello
+	// with the right device_id sent immediately must NEVER receive Welcome.
+	t.Run("sync_reject_client_hello_device_mismatch", func(t *testing.T) {
+		const allowed = "https://hub.example.com:8443"
+		_, srv, _, pairCross := newTicketTestServer(t, []string{allowed})
+		devA := pairCross(pb.DeviceRole_DEVICE_ROLE_OWNER, "web-a")
+		devB := pairCross(pb.DeviceRole_DEVICE_ROLE_OWNER, "web-b")
+		_, tk, _, _ := requestWSTicket(t, srv.URL, devA.Token, allowed)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?ticket="+tk, "", allowed)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		conn := protocol.NewConn(protocol.NewWebSocket(ws), &fakeDaemon{}, nil)
+		done := make(chan error, 1)
+		go func() { done <- conn.Run(context.Background()) }()
+
+		if _, err := conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
+			ProtocolVersion: protocol.Version, Platform: "web", DeviceId: devB.DeviceID,
+		}}}); err == nil {
+			t.Fatal("mismatched ClientHello succeeded")
+		}
+		// Immediately try a valid ClientHello before any delayed timer could fire.
+		if reply, err := conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
+			ProtocolVersion: protocol.Version, Platform: "web", DeviceId: devA.DeviceID,
+		}}}); err == nil && reply.GetWelcome() != nil {
+			t.Fatalf("follow-up ClientHello succeeded after device mismatch: %v", reply.GetWelcome())
+		}
+		select {
+		case err := <-done:
+			if c := websocket.CloseStatus(err); c != protocol.CloseAuth {
+				t.Fatalf("close code %v, want CloseAuth (4401)", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("connection did not close")
+		}
+	})
+
+	// 2. Leading-zero ports rejected in both parseExactOrigin and parseOrigin.
+	t.Run("reject_leading_zero_ports", func(t *testing.T) {
+		for _, bad := range []string{
+			"https://hub.example.com:0443",
+			"https://hub.example.com:008443",
+			"http://localhost:080",
+			"http://127.0.0.1:08080",
+		} {
+			if _, ok := parseExactOrigin(bad); ok {
+				t.Fatalf("parseExactOrigin accepted leading-zero port %q", bad)
+			}
+			if _, ok := parseOrigin(bad); ok {
+				t.Fatalf("parseOrigin accepted leading-zero port %q", bad)
+			}
+		}
+	})
+
+	// 3. Pairing req.Platform sanitized with logText + length cap in store and logs.
+	t.Run("pair_platform_sanitized_and_capped", func(t *testing.T) {
+		logs := &syncBuf{}
+		th := newTestHub(t)
+		th.log = slog.New(slog.NewTextHandler(logs, nil))
+		srv := httptest.NewServer(th.Handler())
+		t.Cleanup(srv.Close)
+
+		code, err := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "dev", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		huge := strings.Repeat("p", 500) + "\xff\xfe"
+		body, _ := json.Marshal(pairing.Request{Code: code, Platform: huge})
+		resp, err := http.Post(srv.URL+"/v1/pair", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("pair status %d", resp.StatusCode)
+		}
+		var out pairing.Response
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		dev, err := th.store.DeviceByID(out.DeviceID)
+		if err != nil || dev == nil {
+			t.Fatalf("DeviceByID: %v %v", dev, err)
+		}
+		if !utf8.ValidString(dev.Platform) || utf8.RuneCountInString(dev.Platform) > 64 {
+			t.Fatalf("stored platform not valid/capped: len=%d runes=%d valid=%v",
+				len(dev.Platform), utf8.RuneCountInString(dev.Platform), utf8.ValidString(dev.Platform))
+		}
+		if strings.Contains(logs.String(), strings.Repeat("p", 100)) {
+			t.Fatalf("log wrote uncapped platform:\n%s", logs.String())
+		}
+	})
 }
 
 type lockedWriter struct {

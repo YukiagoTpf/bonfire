@@ -47,6 +47,9 @@ func parseExactOrigin(v string) (origin, bool) {
 	}
 	port := u.Port()
 	if port != "" {
+		if port[0] < '1' || port[0] > '9' {
+			return origin{}, false
+		}
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
 			return origin{}, false

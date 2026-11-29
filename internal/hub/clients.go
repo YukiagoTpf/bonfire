@@ -32,15 +32,22 @@ const (
 )
 
 // clientConn is one app or CLI connection (docs/protocol.md §3).
+const (
+	helloPending int32 = iota
+	helloWelcomed
+	helloRejected
+)
+
 type clientConn struct {
-	hub     *Hub
-	dev     *Device
-	t       protocol.Transport
-	conn    *protocol.Conn
-	log     *slog.Logger
-	out     chan *pb.Envelope
-	hello   atomic.Bool
-	dropped atomic.Bool
+	hub        *Hub
+	dev        *Device
+	t          protocol.Transport
+	conn       *protocol.Conn
+	log        *slog.Logger
+	out        chan *pb.Envelope
+	hello      atomic.Bool
+	helloState atomic.Int32
+	dropped    atomic.Bool
 	// The app is in the foreground (docs/protocol.md §13).
 	foreground atomic.Bool
 	// From the hello; set under the hub's lock.
@@ -425,24 +432,36 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 }
 
 func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
+	if c.helloState.Load() == helloRejected {
+		return nil, protocol.Errorf(protocol.CodeUnauthenticated, "wrong device")
+	}
 	if hello.ProtocolVersion != protocol.Version {
-		go func() {
-			time.Sleep(100 * time.Millisecond) // let the error reply go out
-			c.close(protocol.CloseVersion, "protocol version")
-		}()
+		if c.helloState.CompareAndSwap(helloPending, helloRejected) {
+			go func() {
+				time.Sleep(100 * time.Millisecond) // let the error reply go out
+				c.close(protocol.CloseVersion, "protocol version")
+			}()
+		}
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "protocol version %d is not supported", hello.ProtocolVersion)
 	}
 	if hello.DeviceId != "" && hello.DeviceId != c.dev.ID {
-		go func() {
-			time.Sleep(100 * time.Millisecond) // let the error reply go out
+		if c.helloState.CompareAndSwap(helloPending, helloRejected) {
 			c.close(protocol.CloseAuth, "wrong device")
-		}()
-		return nil, protocol.Errorf(protocol.CodeUnauthenticated, "wrong device")
-	}
-	c.foreground.Store(true)
-	if !c.hello.CompareAndSwap(false, true) {
+			return nil, protocol.Errorf(protocol.CodeUnauthenticated, "wrong device")
+		}
+		if c.helloState.Load() == helloRejected {
+			return nil, protocol.Errorf(protocol.CodeUnauthenticated, "wrong device")
+		}
 		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")
 	}
+	if !c.helloState.CompareAndSwap(helloPending, helloWelcomed) {
+		if c.helloState.Load() == helloRejected {
+			return nil, protocol.Errorf(protocol.CodeUnauthenticated, "wrong device")
+		}
+		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")
+	}
+	c.hello.Store(true)
+	c.foreground.Store(true)
 	h := c.hub
 	h.mu.Lock()
 	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)

@@ -34,9 +34,10 @@ const (
 	appPingTimeout = 20 * time.Second
 	failWindow     = 10 * time.Minute
 	failsPerIP     = 10
-	failsGlobal    = 100
-	maxPairBody    = 4 << 10
-	sniffTimeout   = 10 * time.Second
+	failsGlobal     = 100
+	maxPairBody     = 4 << 10
+	maxPairPlatform = 64
+	sniffTimeout    = 10 * time.Second
 )
 
 // Handler serves the hub's HTTP routes (docs/protocol.md §3.4).
@@ -139,7 +140,9 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	web := req.Platform == webPlatform
+	rawPlatform := req.Platform
+	platform := clipTo(logText(strings.TrimSpace(rawPlatform)), maxPairPlatform)
+	web := rawPlatform == webPlatform
 	if web {
 		if !sameOrigin && !crossOrigin {
 			s.fails.fail(ip)
@@ -152,7 +155,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusForbidden, "cross-origin pairing is for web devices only")
 		return
 	}
-	dev, token, err := s.hub.store.RedeemPairCodeAs(strings.TrimSpace(req.Code), req.Platform, pairAllows(req.Platform))
+	dev, token, err := s.hub.store.RedeemPairCodeAs(strings.TrimSpace(req.Code), platform, pairAllows(rawPlatform))
 	if errors.Is(err, ErrWrongRole) {
 		s.fails.fail(ip)
 		jsonError(w, http.StatusForbidden, "this code is not for a client; make a device code")
@@ -170,7 +173,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fails.ok(ip)
-	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", pairing.RoleName(dev.Role), "platform", req.Platform)
+	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", pairing.RoleName(dev.Role), "platform", platform)
 	resp := pairing.Response{HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: pairing.RoleName(dev.Role), Token: token}
 	if web && sameOrigin {
 		// Same-origin browser: the page never sees the token; scripts cannot read the cookie.

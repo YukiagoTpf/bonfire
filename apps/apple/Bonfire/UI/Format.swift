@@ -55,6 +55,9 @@ extension Bonfire_V1_SessionSummary {
         case "claude": run = "claude --resume \(id)"
         case "codex": run = "codex resume \(id)"
         case "pi": run = "pi --session-id \(id)"
+        case "agy":
+            guard UUID(uuidString: id)?.uuidString.lowercased() == id else { return nil }
+            run = "agy --conversation \(id)"
         default: return nil
         }
         if cwd.isEmpty { return run }

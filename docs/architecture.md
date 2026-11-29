@@ -95,7 +95,7 @@
        ┌──────────────────────────┼──────────────────────────┐
  [macOS: bonfire]          [Linux VPS: bonfire]       [Windows: bonfire] ── wsl.exe stdio ── [WSL: bonfire env]
    ├ herdr 适配器：本机 socket
-   ├ agent 适配器：Claude / Codex / Pi
+   ├ agent 适配器：Claude / Codex / Pi / Agy
    │   ├ 启动：只给这个进程注入 hook
    │   ├ 对话记录：增量读取，规范化成条目
    │   └ 读屏：对话框、草稿、正在写的回答
@@ -148,7 +148,7 @@ herdr 适配器的具体做法见第 5.2 节。
 | 快照 | `session.snapshot` 一次拿到 workspace、tab、窗格和 agent |
 | 事件 | `events.subscribe`。<br>生命周期事件可以全局订阅；agent 状态变化要按窗格逐个订阅，窗格集合变了就要重新订阅。<br>事件没有序号，不能续传；跟不上时 herdr 发 `events_lost` 然后断开 |
 | agent 状态 | `idle`、`working`、`blocked`、`done`、`unknown`。<br>herdr 靠读屏判断，规则每 30 分钟从官网更新一次。Pi 这类有集成的 agent 由集成直接报状态 |
-| agent 会话 id | 窗格信息里的 `agent_session`。需要用户装了 herdr 对这个 agent 的集成；没装时由 agent 适配器自己找（第 5.3 节） |
+| agent 会话 id | 窗格信息里的 `agent_session`。需要用户装了 herdr 对这个 agent 的集成；各适配器查找会话的办法见第 5.3 节 |
 | 读屏 | `pane.read`：`visible` 或 `recent`，`text` 或 `ansi`，最多 1000 行，不给光标位置 |
 | 写入 | 发消息用 `agent.prompt`：自带括号粘贴和回车，agent 处于 blocked 时会拒绝。<br>按键用 `pane.send_keys`，其它文本用 `pane.send_input`。<br>`pane.send_input` 不会自动按回车，要显式带 `keys: ["Enter"]`；命令行的 `herdr pane run` 才会自动加 |
 | 开新会话 | 1. 取快照，按名字找 workspace（名字是 `StartSession.workspace`，空就用目录名）。找到就在里面 `tab.create`，找不到就 `workspace.create`，都带 `focus: false`、`cwd`、`env`；<br>2. 等 300 毫秒，让 shell 准备好；<br>3. `pane.send_input` 输入启动命令（启动配置里写的那条），带回车键；<br>4. 每隔一会儿读屏，看到空的输入框才算 agent 就绪，最多等 30 分钟（`Actions.firstPrompt`）。不用 `agent.wait`。<br>队伍的 Keeper、Leader、Worker 另开页签或分屏（第 5.8 节）。<br>agent 退出后窗格回到 shell，和用户自己在 herdr 里开的一样 |
@@ -226,6 +226,15 @@ type Adapter interface {
 | 对话记录 | `~/.claude/projects/<目录>/<会话 id>.jsonl`，子 agent 在同名目录下 | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`，轮次明确 | `~/.pi/agent/sessions/--<目录>--/<时间>_<会话 id>.jsonl`，第一条消息时才创建。树形结构：只报当前分支（最后一条往上到根），用户切换分支时从头重报 |
 | 谁答的 | 对话记录里的 `permissionDecision.source`：`hook` 是 hook 答的，`user_temporary` 是电脑上答的 | | |
 | 认出用户自己开的会话 | 窗格的进程号对应 `~/.claude/sessions/<pid>.json`，里面有会话 id，`/clear` 后会更新 | herdr 报的会话 id **只作参考**，目录对得上才用（见下面的要点）；否则找窗格目录里、Codex 进程启动后写过的最新对话记录。第一轮开始前还没有对话记录，先用临时 id，出现后改名 | herdr 的 Pi 集成报的会话，目录对得上才用；否则找窗格目录里、进程启动后写过的最新会话文件，跳过 Bonfire 在别的窗格里启动的会话（它们的 id 记在 `~/.bonfire/launched-panes.json`，daemon 重启也不丢）；第一条消息前用临时 id。Pi 会改掉进程名，命令行参数看不到 |
+
+Antigravity CLI（`agy`）通过 herdr 的 `antigravity-cli` 集成报告状态和会话。无界面 `agy acp` 的路径见第 5.9 节。
+
+| | Antigravity CLI 1.5.20 |
+| --- | --- |
+| 会话身份 | 核对窗格的前台 agy 进程和 `herdr:antigravity_cli` 报的会话 UUID。上报前用窗格临时 id。没有集成时也不按目录猜历史。 |
+| 对话记录 | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`。按行增量读用户消息、回答、思考、工具调用和结果。普通回答写完算一轮结束。中断的实测记录只有用户消息，实时状态由 herdr 报告。 |
+| 启动和恢复 | 新会话让 agy 分配 id。恢复用 `agy --conversation <id>`。模型、强度和模式通过启动参数指定。 |
+| 终端操作 | 发消息前识别输入框和草稿。目录信任用通用对话框卡片。遇到选择器或无法确认输入框时拒绝发送。Esc 中断，`/exit` 退出。 |
 
 几个要点：
 
@@ -817,7 +826,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 
 每次往窗格里写之前，daemon 按顺序检查。任何一项不过，就什么都不写，返回原因：
 
-1. **窗格身份**：窗格还在，里面还是同一个进程，agent 会话 id 没变。
+1. **窗格身份**：窗格还在，里面还是同一个进程，agent 会话 id 没变。Agy 写入前重新调用 `pane.get` 核对 herdr 当前上报的 id，并核对进程号。
 2. **对话框**：没有对话框占着键盘。按键回答对话框的情况除外，这时核对的是 `rev`。
 3. **草稿**：输入框里没有电脑上没发出去的字。
 
@@ -1163,7 +1172,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
   - 原来设想的「关掉终端接管」还没做。现在只有 hub 那边的限制：只有 owner 设备能接管。
   - 另有 `[team]`：队伍能开多少 agent，或者整个关掉（第 5.8 节）。hub 同样改不了。
   - 注意：开着自动更新时，hub 能直接换掉程序，这些策略就挡不住了。要靠它们防 hub，同时得写 `auto_update = false`（见下面「自动更新」）。
-- **启动配置只能从本机的列表里选**（`config.toml` 的 `[[launchers]]`，没写时是三种 agent 的默认命令），hub 不能让 daemon 执行任意命令。
+- **启动配置只能从本机的列表里选**（`config.toml` 的 `[[launchers]]`，默认有 Claude Code、Codex、Pi 和 Agy），hub 不能让 daemon 执行任意命令。
 - **daemon 本地审计**（还没做）：每次远程写入（哪台设备、哪个会话、什么操作）都记一行。密码提示里输入的内容不记。
 - **hub 自身**：
   - 只开一个端口；
@@ -1338,7 +1347,7 @@ internal/daemon/              daemon：跟着 herdr、报会话、交互、各�
                               队伍和它的 herdr 布局、每轮的摘要、任务 emoji、仓库头像、就绪检查（doctor）
 internal/host/herdr/          herdr 客户端：JSON API、事件、终端流子进程；Windows 上走命名管道
 internal/agent/               agent 适配器的接口和共用部分
-internal/agent/{claude,codex,pi}/
+internal/agent/{claude,codex,pi,agy}/
 internal/agent/jsonl/         增量读 JSON Lines 对话记录
 internal/agent/proc/          herdr 不给的进程信息：启动时间、环境变量
 internal/screen/              读屏解析：ANSI、对话框、草稿、卡片、屏幕上正在写的回答

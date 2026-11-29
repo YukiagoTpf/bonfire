@@ -40,5 +40,12 @@ struct EnvCaps: Equatable {
 
 extension Fleet {
     /// What the phone may ask of where a session runs (docs/protocol.md §11.11).
-    func caps(_ s: SessionSummary) -> EnvCaps { EnvCaps(envs[s.ref.machineID + "/" + s.ref.envID]) }
+    func caps(_ s: SessionSummary) -> EnvCaps {
+        var caps = EnvCaps(envs[s.ref.machineID + "/" + s.ref.envID])
+        if caps.herdr && s.agent == "agy" {
+            caps.options = false
+            caps.commands = false
+        }
+        return caps
+    }
 }

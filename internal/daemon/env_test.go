@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,6 +95,16 @@ func (h *fakeHost) ProcessInfo(_ context.Context, pane string) (*herdr.ProcessIn
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.procs[pane], nil
+}
+func (h *fakeHost) PaneGet(_ context.Context, pane string) (*herdr.Pane, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range h.snap.Panes {
+		if p.PaneID == pane {
+			return &p, nil
+		}
+	}
+	return nil, errors.New("pane is gone")
 }
 func (h *fakeHost) Read(_ context.Context, p herdr.ReadRequest) (*herdr.ReadResult, error) {
 	h.mu.Lock()

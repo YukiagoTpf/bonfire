@@ -159,7 +159,10 @@ data class Fleet(
     }
 
     /** What the phone may ask of where a session runs (docs/protocol.md §11.11). */
-    fun caps(s: SessionSummary): EnvCaps = caps(s.ref?.machine_id.orEmpty(), s.ref?.env_id.orEmpty())
+    fun caps(s: SessionSummary): EnvCaps {
+        val caps = caps(s.ref?.machine_id.orEmpty(), s.ref?.env_id.orEmpty())
+        return if (caps.herdr && s.agent == "agy") caps.copy(options = false, commands = false) else caps
+    }
 
     fun caps(machineId: String, envId: String): EnvCaps = EnvCaps.of(envs["$machineId/$envId"])
 }

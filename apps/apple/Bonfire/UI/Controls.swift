@@ -820,7 +820,7 @@ func permission(_ agent: String, _ mode: String) -> Permission? {
     }
     switch mode {
     case "default": return Permission(name: "manual", symbol: "hand.raised")
-    case "acceptEdits": return Permission(name: "accept edits", symbol: "pencil.and.outline")
+    case "acceptEdits", "accept-edits": return Permission(name: "accept edits", symbol: "pencil.and.outline")
     case "plan": return Permission(name: "plan", symbol: "list.bullet.clipboard")
     case "auto": return Permission(name: "auto", symbol: "wand.and.stars")
     case "dontAsk": return Permission(name: "don't ask", symbol: "hand.raised.slash")

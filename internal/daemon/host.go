@@ -14,6 +14,7 @@ type Host interface {
 	// Watch streams events; the channel closes when the stream ends.
 	Watch(ctx context.Context, subs []herdr.Subscription) (<-chan herdr.Event, error)
 	ProcessInfo(ctx context.Context, paneID string) (*herdr.ProcessInfo, error)
+	PaneGet(ctx context.Context, paneID string) (*herdr.Pane, error)
 	Read(ctx context.Context, p herdr.ReadRequest) (*herdr.ReadResult, error)
 	SendKeys(ctx context.Context, paneID string, keys []string) error
 	SendInput(ctx context.Context, paneID, text string, keys []string) error

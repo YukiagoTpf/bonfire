@@ -368,7 +368,7 @@ fun NewSessionScreen(hubs: Hubs, states: List<HubState>, seed: NewSessionSeed, o
                         HorizontalDivider(color = p.separator)
                         for (level in efforts) Choice(level, effortHint(level), on = level == effort) { close(); effort = level }
                     }
-                    val modes = startPermissionModes(agent)
+                    val modes = startPermissionModes(agent, herdr = place?.let { it.hub.fleet.caps(it.machineId, it.envId).herdr } == true)
                     if (modes.isNotEmpty()) {
                         val pm = permission(agent, mode)
                         OptionChip(pm?.icon ?: Icons.Rounded.PanTool, pm?.name ?: "权限", chosen = pm != null, enabled = chips,
@@ -429,9 +429,10 @@ private fun lastComponent(path: String) = path.trimEnd('/', '\\').split('/', '\\
 private fun launcherName(l: Launcher) = l.description.ifBlank { l.name }
 
 /** The permission modes a session may start in, by the agent's names; unlike switching, these include letting everything through. */
-fun startPermissionModes(agent: String): List<String> = when (agent) {
+fun startPermissionModes(agent: String, herdr: Boolean = false): List<String> = when (agent) {
     "claude" -> listOf("default", "acceptEdits", "plan", "auto", "bypassPermissions")
     "codex" -> listOf("on-request:read-only", "on-request:workspace-write", "on-request:workspace-write:auto_review", "never:danger-full-access")
+    "agy" -> if (herdr) listOf("accept-edits", "auto", "plan") else emptyList()
     else -> emptyList()
 }
 

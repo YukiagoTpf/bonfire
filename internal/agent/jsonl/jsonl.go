@@ -1,5 +1,5 @@
 // Package jsonl tails append-only JSON Lines transcripts, the format of
-// Claude Code, Codex and Pi.
+// Claude Code, Codex, Pi and Antigravity CLI.
 package jsonl
 
 import (
@@ -71,9 +71,12 @@ type Reader struct {
 	Branches Branches
 	// Meta, if set, adjusts what the lines said of the session's settings
 	// before it goes out.
-	Meta    func(*pb.SessionMeta)
-	offset  int64
-	history string
+	Meta func(*pb.SessionMeta)
+	// MaxLineBytes rejects a record larger than this limit. Zero leaves
+	// the reader's existing unbounded line behavior in place.
+	MaxLineBytes int
+	offset       int64
+	history      string
 	// The settings of a transcript resumed midway were looked up.
 	backfilled bool
 	// Branches saw the lines before a resumed cursor.
@@ -115,7 +118,7 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 	defer f.Close()
 
 	batch := &agent.Batch{}
-	first, err := readFirstLine(f)
+	first, err := readFirstLine(f, r.MaxLineBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -154,11 +157,14 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 	br := bufio.NewReaderSize(f, 256<<10)
 	var read int64
 	for read < budget {
-		line, err := br.ReadBytes('\n')
+		line, err := readLine(br, r.MaxLineBytes)
 		if errors.Is(err, io.EOF) {
 			break // partial or no line: wait for the rest
 		}
 		if err != nil {
+			if r.MaxLineBytes > 0 && read > 0 {
+				break // deliver complete records; retry this offset on the next read
+			}
 			return nil, err
 		}
 		off := r.offset
@@ -254,9 +260,9 @@ func hasImage(items []*pb.Item) bool {
 	return false
 }
 
-func readFirstLine(f File) ([]byte, error) {
+func readFirstLine(f File, limit int) ([]byte, error) {
 	r := bufio.NewReader(f)
-	line, err := r.ReadBytes('\n')
+	line, err := readLine(r, limit)
 	if errors.Is(err, io.EOF) {
 		return nil, nil // no complete first line yet
 	}
@@ -271,16 +277,25 @@ func Source(off int64, n int) string { return fmt.Sprintf("o%d#%d", off, n) }
 
 // ReadAt re-reads the line an item came from, for its full text.
 func ReadAt(path, source string, parse ParseFunc) (*pb.Item, error) {
+	return ReadAtLimit(path, source, 0, parse)
+}
+
+// ReadAtLimit re-reads an item's line with the same optional bound as Reader.
+func ReadAtLimit(path, source string, limit int, parse ParseFunc) (*pb.Item, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return ReadAtFile(f, source, parse)
+	return readAtFile(f, source, limit, parse)
 }
 
 // ReadAtFile is ReadAt on a transcript opened already.
 func ReadAtFile(f File, source string, parse ParseFunc) (*pb.Item, error) {
+	return readAtFile(f, source, 0, parse)
+}
+
+func readAtFile(f File, source string, limit int, parse ParseFunc) (*pb.Item, error) {
 	var off int64
 	var n int
 	if _, err := fmt.Sscanf(source, "o%d#%d", &off, &n); err != nil {
@@ -289,7 +304,7 @@ func ReadAtFile(f File, source string, parse ParseFunc) (*pb.Item, error) {
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return nil, err
 	}
-	line, err := bufio.NewReader(f).ReadBytes('\n')
+	line, err := readLine(bufio.NewReader(f), limit)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
@@ -300,4 +315,24 @@ func ReadAtFile(f File, source string, parse ParseFunc) (*pb.Item, error) {
 		}
 	}
 	return nil, fmt.Errorf("no item at %s", source)
+}
+
+func readLine(r *bufio.Reader, limit int) ([]byte, error) {
+	if limit <= 0 {
+		return r.ReadBytes('\n')
+	}
+	var line []byte
+	for {
+		part, err := r.ReadSlice('\n')
+		if len(part) > limit-len(line) {
+			return nil, fmt.Errorf("transcript record exceeds %d bytes", limit)
+		}
+		if len(line) == 0 && !errors.Is(err, bufio.ErrBufferFull) {
+			return part, err
+		}
+		line = append(line, part...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
 }

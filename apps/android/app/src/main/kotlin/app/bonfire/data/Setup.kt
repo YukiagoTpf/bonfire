@@ -18,6 +18,7 @@ private fun agentName(name: String): String = when (name) {
     "claude" -> "Claude Code"
     "codex" -> "Codex"
     "pi" -> "Pi"
+    "agy" -> "Antigravity CLI"
     else -> name
 }
 
@@ -37,14 +38,15 @@ fun SetupCheck.items(): List<SetupItem> {
     }
     for (a in agents) {
         val name = agentName(a.name)
+        val integration = if (a.name == "agy") "antigravity-cli" else a.name
         out += when {
             !a.found -> SetupItem(name, false, "没装")
             a.hooks_ok -> SetupItem(name, true, a.version.ifBlank { "已装" })
-            else -> SetupItem(name, false, a.version.ifBlank { "已装" } + " · herdr 集成没装好", "运行 herdr integration install ${a.name}")
+            else -> SetupItem(name, false, a.version.ifBlank { "已装" } + " · herdr 集成没装好", "运行 herdr integration install $integration")
         }
     }
     if (agents.isNotEmpty() && agents.none { it.found }) {
-        out += SetupItem("agent", false, "一个都没装", "装 Claude Code、Codex 或 Pi，再在电脑上运行 bonfire install")
+        out += SetupItem("agent", false, "一个都没装", "装 Claude Code、Codex、Pi 或 Antigravity CLI，再在电脑上运行 bonfire install")
     }
     return out
 }

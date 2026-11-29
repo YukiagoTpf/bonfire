@@ -855,9 +855,9 @@ systemctl edit firelink
 
 ### 7.4 空间中转（relay，新部署）
 
-个人 hub 只转发加密连接，公司的代码和对话不经过、不存到个人 hub（`spaces.md`）。网页不做中转。
+个人 hub 只转发加密连接，公司的代码和对话不经过、不存到个人 hub（`spaces.md`）。完整配置（公司/个人 hub、网页端跨域、`link list` 列说明、客户端能力对照、推送与排错表）见[第 9 节](deploy.md#9-两个空间个人和公司)，下面是两台 hub 最小命令：
 
-**公司 hub**上签只给中转和代推提醒的 token：
+**公司 hub**上签只给中转和代推提醒的 token（`-relay` 不能和 `-env`、`-all`、`-limited` 一起用）：
 
 ```sh
 sudo -u firelink firelink link token work -relay -config /etc/firelink/config.toml
@@ -870,7 +870,7 @@ sudo -u firelink firelink link token work -relay -config /etc/firelink/config.to
 ```toml
 [[links]]
 name = "work"
-url = "https://work-hub.example.com:8443"
+url = "https://work.example.com:8443"
 relay = true
 # 公司 hub 是自签证书时：
 pin = "sha256:…"
@@ -884,9 +884,9 @@ systemctl restart firelink
 sudo -u firelink firelink link list -config /etc/firelink/config.toml
 ```
 
-`link list` 的 RELAY 是 yes，WAITING 是公司空间等你回答的件数（没有内容）。STATE 是 connected 就可以中转。
+`link list` 的 `RELAY` 是 `yes`，`WAITING` 是公司空间等你回答的件数（没有内容），`STATE` 是 `connected` 就可以中转。
 
-手机、桌面端：先直连公司 hub；连不上再把个人 hub 当 HTTPS 代理，`CONNECT` 公司空间自己的 `host:port`（也认 `<hub_id>:443`），`Proxy-Authorization: Basic`（个人 hub 的 `device_id` 和 token）。隧道里对公司 hub 做 TLS。公司 hub 不必放推送密钥：有事时个人 hub 推「公司有 N 件事要你回答」。
+iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNECT` 中转（桌面端中转还没做，网页端不做中转）。公司 hub 不必放推送密钥：有事时个人 hub 推「公司有 N 件事要你回答」。
 
 旧的 `-env` / `-all` 并表 token 仍能用，新部署不要签。
 
@@ -979,6 +979,140 @@ sudo -u firelink firelink link list -config /etc/firelink/config.toml
   - hub 把旧的签名版当新版发：daemon 只看 hub 说的 build 号；
   - 一键装电脑的脚本（App 里「添加电脑」给的那行，`architecture.md` 第 13.3 节）只核 hub 给的 sha256、不验签：第一次装信任的是 hub，装上以后的更新才验签；
   - hub 本来就能往 agent 里打字（`architecture.md` 第 13.5 节）。签名防的是借更新换程序，不是 hub 本身。
+
+## 9. 两个空间：个人和公司
+
+各自装两台 `firelink`（个人 hub `hub.example.com` 和公司 hub `work.example.com`），电脑各自配对到对应的 hub，内容不混（设计见 `spaces.md`）。人在公司外面时，移动端经个人 hub **中转**隧道连进公司 hub；个人 hub 只转发加密连接，看不到公司对话和代码。
+
+先确认两条网络前提：
+
+- 一台电脑只配对一个 hub（公司电脑连公司 hub，个人电脑连个人 hub）。
+- 要开中转时，个人 hub 的 TLS 端口须能被客户端直接连上（`tls.mode` 用 `"acme"`、`"files"` 或 `"self"`；放在只转发普通 HTTP 的 Cloudflare Tunnel / 反向代理后面时，代理通常会拦截 `CONNECT`）。
+
+### 9.1 配置公司 hub（`work.example.com`）
+
+1. 按第 1 节或第 6 节部署好公司 hub，在 `/etc/firelink/config.toml` 配好 `name`（例如 `"公司"`）和 `url`（例如 `"https://work.example.com:8443"`）。
+2. **不配 `[push]`**：不用写 `fcm_service_account_file` 或 `apns_*`。有事要回答时，公司 hub 通过链路把计数传给个人 hub 代推，公司 hub 不放推送密钥。
+3. **签发中转一次性码**（要求配置里已经填了 `url`）：
+
+```sh
+sudo -u firelink firelink link token work -relay -config /etc/firelink/config.toml
+```
+
+- `-relay` 只授 `CONNECT` 中转和待办计数，不导出电脑或会话；**不能和 `-env`、`-all`、`-limited` 一起用**。
+- 打出的一次性码 10 分钟有效、只能用一次，同时打印填进个人 hub 的 `[[links]]` 示例；公司 hub 用 `tls.mode = "self"` 时会带出 `pin = "sha256:…"`。
+
+4. **如果还要从个人网页端直连公司空间**：在公司 hub 的 `/etc/firelink/config.toml` 加 `[web] allowed_origins`：
+
+```toml
+[web]
+allowed_origins = ["https://hub.example.com:8443"]
+```
+
+- 写入打开网页客户端的**个人 hub 来源**：仅支持精确 `https://host[:port]`（不带路径、查询串和末尾 `/`），本机开发例外仅限 `http://localhost[:port]` 与 `http://127.0.0.1[:port]`，**不接受 `*` 通配符**（最多 64 条）。
+- 公司 hub 只当别的网页客户端的额外空间时，可只配 `allowed_origins`、不写 `dir`。改完重启 `firelink`，日志有 `web cross-origin access on` 即生效。
+- 浏览器必须信任公司 hub 的 HTTPS 证书（用 `acme`、`files`、`proxy` 的受信任证书，或本机装入公司根证书）；网页端不能靠自签 `pin` 绕过证书校验。
+
+### 9.2 配置个人 hub（`hub.example.com`）
+
+1. 按第 1 节配好个人 hub；需要手机接收待办推送时，按第 1.3 节配好 `[push]`。
+2. 在个人 hub 的 `/etc/firelink/config.toml` 加一条 `[[links]]`：
+
+个人 hub 能直接拨通公司 hub 时：
+
+```toml
+[[links]]
+name = "work"                                # 只允许字母、数字、'.'、'_'、'-'，不可重复
+url = "https://work.example.com:8443"        # 省略 transport 或写 "direct" 时必填
+relay = true                                 # 启用 HTTPS CONNECT 中转与代推提醒
+# pin = "sha256:…"                           # 公司 hub 为 tls.mode = "self" 时必填（64 位十六进制）
+# token_file = "/var/lib/firelink/links/work.token"  # 可选，默认 <data_dir>/links/<name>.token
+```
+
+公司 hub 在内网、个人 hub 拨不到时，先按第 7.3 节建好 tailcat 隧道，再写：
+
+```toml
+[[links]]
+name = "work"
+transport = "tailcat"
+tailcat_address_file = "/etc/firelink/work.tailcat"  # 必填，640/600 仅 firelink 可读
+relay = true
+# tailcat_port = 8443                                # 可选，默认 8443
+# tailcat_bin = "tailcat"                            # 可选，默认从 PATH 查找
+# pin = "sha256:…"                                   # 公司 hub 为 tls.mode = "self" 时必填
+# token_file = "/var/lib/firelink/links/work.token"  # 可选
+```
+
+（用 tailcat 时记得按第 7.3 节给 `firelink.service` 放行 `AF_NETLINK`。）
+
+3. 兑换一次性码、重启并检查状态：
+
+```sh
+sudo -u firelink firelink link add work <一次性码> -config /etc/firelink/config.toml
+systemctl restart firelink
+sudo -u firelink firelink link list -config /etc/firelink/config.toml
+```
+
+- 新加的 `[[links]]` 必须重启 `firelink` 才会建立连接；已有的条目重新运行 `link add` 时，运行中的 `firelink` 会在 1 分钟内换用新 token。
+- `firelink link list` 关键列含义：
+  - `RELAY`：配置了 `relay = true` 时为 `yes`，否则为空。
+  - `WAITING`：公司空间当前等你回答的会话数（只有数目，没有正文）。
+  - `STATE`：`connected` 表示链路正常；其余有 `offline`（断连重试中）、`dropped`（被 `link drop` 暂停）、`no token`（未执行 `link add`）、`not started`（配置未加载或未重启）、`revoked`（远端已吊销）、`rejected`（握手被拒）；失败细节看 `ERROR` 列。
+
+### 9.3 客户端配对、中转与界面表现
+
+先在个人 hub 和公司 hub 上各运行一次 `firelink kindle device <设备名>`（或从已配对 owner 设备里点「添加设备」出码），在客户端分别完成配对。
+
+| 客户端 | 添加第二个空间的入口和方式 | 能不能经个人 hub 中转 |
+| --- | --- | --- |
+| iOS / iPadOS | 侧栏底部「管理 › 添加 Firelink」（或搜索「添加 Firelink」），选「扫描二维码」或粘贴/输入 `bonfire://kindle?…` 点「用这个链接」，核对地址点「配对」（自签 `pin` 随链接带入） | **有**（个人 hub 在线且 `RELAY = yes` 时在直连失败后自动切换） |
+| Android | 「电脑」页底部「管理 › 添加 Firelink」（或「项目」页搜索「添加 Firelink」），点「扫码配对」或「粘贴配对链接」，核对地址点「配对」（自签 `pin` 随链接带入） | **有**（先直连，收到 `Welcome` 前失败且在线个人 hub 宣告 `relay = true` 时自动改走 `CONNECT`） |
+| 桌面端（macOS / Windows） | 点顶栏「添加 Firelink」，填写 `Firelink 地址`、`设备配对码`和可选`证书指纹`，或在配对码栏粘贴 `bonfire://kindle?…` / 点「从二维码图片读入」（PNG/JPEG/WEBP），再点「配对」（最多 16 个） | **还没做**（当前只支持能直接连通的多空间各自直连与顶栏下拉切换，未实现 `CONNECT` 中转） |
+| 网页端（`apps/web`） | 先打开个人 hub 同源登录；在左下「设置」（窄屏在侧栏底部「管理」）→「空间」卡片点「添加空间」，填入公司地址与 `firelink kindle device` 的设备码（或贴 `bonfire://kindle?…`），点「配对并添加」 | **没有**（浏览器安全模型不允许为单条连接指定代理，只能直连） |
+
+用户在界面上看到的状态：
+
+- **切换器和红点**：
+  - iOS / iPadOS：配对 2 个以上 hub 时侧栏顶部显示切换器（左边是当前空间图标和名字，右边是其余空间小图标；长按可在「空间外观」设本机图标和颜色），其它空间有待办（含个人 hub 报来的 `LinkedSpace.waiting`）时右上角亮红点，不显内容。只配 1 个时不显示。
+  - Android：配对 2 个以上 hub 时主屏顶部显示横向胶囊切换条，其它空间有待办（含在线 hub 报来的 `LinkedSpace.waiting`）时亮红点；自定义图标和颜色 **还没做**。
+  - 网页端：能直连的公司空间才出现在侧栏顶部切换器中，有待办时图标带红点（可点「外观」改本机图标和颜色）；连不上时自动从切换器隐藏，只在「设置 / 管理 › 空间」列表显示 `现在连不上 · <host>`。
+  - 桌面端：顶栏下拉框「Firelink 空间」切到对应独立窗口；**切换条外观、其它空间未读红点和托盘按空间汇总还没做**（切走后旧窗口断开连接）。
+- **中转记号**：iOS / iPadOS 与 Android 经个人 hub 中转连着时，空间名旁带分支图标，读屏读作「经<P 名>中转」（iOS 在空间名不以「空间」结尾时读作「经<P 名>空间中转」，副标题显示 `经<P 名>中转`；Android 状态副标题加上 `· 经<P 名>中转`）。桌面端 **还没做**；网页端没有中转。
+- **断连缓存**：
+  - iOS / iPadOS 与 Android 直连和中转都连不上时，顶部显示 `连不上 <空间>，显示的是 HH:mm 的缓存`（跨天带日期，尚无缓存时间则显示 `连不上 <空间>，显示的是缓存`）与「重连」按钮。
+  - 网页端正停在公司空间时中途断连，也会显示 `连不上 <空间>，显示的是 HH:mm 的缓存`，直到下一次可达性探测（每 2 分钟）仍连不上时自动切回主空间。
+
+### 9.4 推送提醒
+
+- 公司 hub 不用配 `[push]`。公司空间需要回答的会话数上升时，由个人 hub 向绑定的 **owner** 设备推送 `kind=space_waiting`（`limited` 设备不收，遵守设备的「免打扰」设置）。
+- 手机收到的通知标题是公司空间名，正文只写 `有 N 件事要你回答`，不含任何对话、文件或命令内容。
+- 在 iOS 和 Android 点击通知（深链 `bonfire://space/<hub_id>`）会打开 App 并先切换到公司空间。
+- 桌面端跨空间待办通知 **还没做**；网页端没有离线系统推送。
+
+### 9.5 日常管理
+
+| 操作 | 在哪 | 命令 |
+| --- | --- | --- |
+| 查链路和待办计数 | 个人 hub | `sudo -u firelink firelink link list -config /etc/firelink/config.toml` |
+| 暂停 / 恢复中转链路 | 个人 hub | `firelink link drop work` / `firelink link up work`（几秒内生效） |
+| 撤销公司端中转授权 | 公司 hub | 先 `firelink devices` 查角色为 `hublink` 的设备 id，再 `firelink revoke <设备 id>`；并从个人 hub 删掉 `[[links]]` 后重启 `firelink` |
+
+### 9.6 排查问题
+
+| 现象 / HTTP 状态 | 原因（对应服务端与客户端逻辑） | 怎么查和改 |
+| --- | --- | --- |
+| 中转 `407`（`proxy authentication required`） | 缺 `Proxy-Authorization`、头格式不对、`Basic <device_id>:<token>` 里 id 与 token 不匹配，或个人 hub 认不出该 token（注：仅认 `Proxy-Authorization`，放在 `Authorization` 头也回 `407`） | 确认客户端在个人 hub 的配对有效（`firelink devices` 里仍在），或在 App 里去掉个人 hub 重配对 |
+| 中转 `403`：`space not configured` | 个人 hub 找不到目标匹配（公司 hub 的 `url` `host:port` 或 `<hub_id>:443`）且写了 `relay = true` 的 `[[links]]` | 核对个人 hub `[[links]]` 里的 `relay = true` 和 `url`（域名/端口须与客户端配对时的公司地址一致）；新增 `[[links]]` 后记得 `systemctl restart firelink` |
+| 中转 `403`：`this device may not relay` | 用了非 `owner`/`limited` 角色（如机器、hublink token）发起 `CONNECT` | 只用配对过的 owner 或 limited 客户端设备 |
+| 中转 `403`：`device revoked` | 这台设备在个人 hub 已被吊销 | 重新在个人 hub `kindle device` 配对这台设备 |
+| 中转 `404`（或 `405`） | `internal/hub/relay.go` 自身不返回 `404`。常见于个人 hub 前面挂了只转普通 HTTP 的反代 / Cloudflare Tunnel（`tls.mode = "proxy"`），或个人 hub 仍是未支持 `CONNECT` 的旧版 `firelink` | 升级个人 hub 的 `firelink`；不要让支持 `CONNECT` 的入口经过会吞掉 `CONNECT` 的 HTTP 反代，客户端直接连个人 hub 自己的 TLS 端口 |
+| 中转 `502`（`space unreachable`） | 匹配到 `relay = true` 链路，但拨公司 hub TCP 端口失败（`tailcat` 隧道未通、公司 hub 停服或端口被防火墙拦） | 在个人 hub 跑 `firelink link list` 看 `STATE` 和 `ERROR`；确认公司 hub 在跑、内网端口或 `firelink-tailcat` 通畅 |
+| 中转 `429`（`too many relays`） | 并发隧道超限（默认每设备 `4` 条、每空间 `8` 条；空闲 `60s` 断开） | 稍等旧连接关闭再重连，或检查是否有异常客户端循环建连接 |
+| 网页 `POST /v1/pair` 或 `OPTIONS` 回 `403`（`cross-origin request` / `origin not allowed`） | 公司 hub `[web] allowed_origins` 没写个人 hub 来源，或写了路径、末尾 `/`、端口不一致、通配符 `*` | 按浏览器地址栏精确填写 `scheme://host[:port]` 到公司 hub `[web] allowed_origins` 后重启 `firelink` |
+| 网页 `POST /v1/ws-ticket` 回 `401` / `403` / `404` | `401`：本地存的公司 token 已失效或被吊销（网页提示「配对已失效」）；`403`：来源不在 `allowed_origins` 或使用了非 `web` 设备凭据；`404`/`405`：公司 hub 版本过旧还没有 `/v1/ws-ticket` 或地址路径有误 | `401` 在「设置 / 管理 › 空间」移除后重新「添加空间」；`403` 核对 `allowed_origins`；`404`/`405` 升级公司 hub 并核对输入地址 |
+| 网页升级 `/v1/client?ticket=…` 回 `403` | 票据超过 `30s` 过期、已被用过一次、请求 `Origin` 与申请票据时不一致，或同设备待用票据超过 16 个挤掉了最早一张 | 关闭重开或让网页自动重试；若有前置反代，确认它原样透传 `Origin` 和 `Host` |
+| 网页始终连不上或显示「现在连不上」 | 公司 hub 为未受浏览器信任的自签证书，或不在公司网络里（浏览器无中转） | 在公司 hub 换受信任证书（或安装公司根证书），或接入公司网络后重试 |
+| 证书指纹不匹配（客户端报错 / `link list` 的 `ERROR` 报校验失败） | 公司 hub 的 `/var/lib/firelink/tls/` 证书已重签，导致个人 hub `[[links]]` 或客户端里保存的 `pin` 过期 | 到公司 hub 重跑 `firelink link token work -relay` 或查看启动日志 `pin`，更新个人 hub 的 `pin` 并重启；客户端删除公司空间后用新二维码重新配对 |
 
 ## 附录：手动装 hub
 

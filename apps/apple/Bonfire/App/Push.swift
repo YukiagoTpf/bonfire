@@ -127,7 +127,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, let hub else { return }
             await remove(because: "handled on hub \(hub.id)") { d in
-                guard d["hub"] == hub.id else { return false }
+                guard PushContent.hubId(d) == hub.id else { return false }
                 switch d["kind"] {
                 case "needs_you":
                     return hub.fleet.interactions[d["ix"] ?? ""]?.state != .pending
@@ -153,24 +153,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
     }
 
-    /// A tap opens the session; a button answers the card.
+    /// A tap switches space and opens the session/project/space; a button answers the card.
     fileprivate func respond(_ d: [String: String], action: String, title: String, subtitle: String, thread: String) async {
-        guard let hub = d["hub"] else { return }
-        if action == UNNotificationDefaultActionIdentifier, d["kind"] == "plugin", let project = d["project"] {
-            var link = URLComponents()
-            link.scheme = "bonfire"
-            link.host = "project"
-            link.path = "/\(hub)/\(project)"
-            if let url = link.url { inbox.take(url) }
-            return
-        }
-        guard let session = d["session"] else { return }
+        guard let hub = PushContent.hubId(d) else { return }
         if action == UNNotificationDefaultActionIdentifier {
-            let path = ([hub] + session.split(separator: "/", maxSplits: 2).map(String.init))
-                .map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }
-            if let u = URL(string: "bonfire://warp/" + path.joined(separator: "/")) { inbox.take(u) }
+            if let url = PushContent.routeURL(d) { inbox.take(url) }
             return
         }
+        guard d["session"] != nil else { return }
         guard action.hasPrefix(PushContent.optionPrefix), let ix = d["ix"] else { return }
         let task = UIApplication.shared.beginBackgroundTask(withName: "bonfire.answer", expirationHandler: nil)
         let why = await answer(d, hub: hub, ix: ix, key: String(action.dropFirst(PushContent.optionPrefix.count)))

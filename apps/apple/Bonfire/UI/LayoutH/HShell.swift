@@ -36,7 +36,7 @@ final class StripMotion {
 struct HShell: View {
     let hubs: Hubs
     let updates: Updates
-    @Bindable var nav: Navigator
+    let memory: SpaceViewMemory
     let starting: (String) -> Starting?
 
     @Environment(\.appActions) private var actions
@@ -45,14 +45,18 @@ struct HShell: View {
     /// The page the strip rests on.
     @State private var page = HPage.fireKeeper
     @State private var motion = StripMotion()
-    @State private var asks = HAsks()
     /// The strip has been put on the Fire Keeper once it had its size.
     @State private var placed = false
     /// No finger on the strip and nothing animating it.
     @State private var resting = true
 
+    private var spaceId: String { hubs.activeHub?.id ?? "" }
+    private var nav: Navigator { memory.navigator(for: spaceId) }
+    private var asks: HAsks { memory.asks(for: spaceId) }
+
     var body: some View {
-        NavigationStack(path: $nav.path) {
+        @Bindable var boundNav = nav
+        NavigationStack(path: $boundNav.path) {
             strip
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationTitle(page == .home ? HNames.agents : HNames.fireKeeper)
@@ -61,35 +65,52 @@ struct HShell: View {
         .environment(nav)
         .environment(asks)
         // The answered rows' delayed clears die with the shell.
-        .onDisappear { asks.cancelClears() }
+        .onDisappear { memory.cancelAllClears() }
+        .onChange(of: spaceId) { oldId, newId in
+            if !oldId.isEmpty { memory.setPage(page, for: oldId) }
+            let target = memory.page(for: newId)
+            go(target)
+        }
     }
 
     private var strip: some View {
-        GeometryReader { geo in
+        let activeHub = hubs.activeHub
+        let unreachable = activeHub.flatMap(SpaceRules.unreachableBanner(for:))
+        return GeometryReader { geo in
             let w = geo.size.width
             let sw = min(w * 0.84, 360)
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
-                    HSidebar(hubs: hubs, updates: updates)
+                    HSidebar(hubs: hubs, updates: updates, onSelectSpace: { switchSpace($0) })
                         .frame(width: sw)
                         .inert(page != .sidebar)
                         .id(HPage.sidebar)
-                    HFireKeeperPage(hubs: hubs, onAgents: { go(.home) })
-                        .frame(width: w)
-                        .inert(page != .fireKeeper)
-                        // The sidebar in: a tap on what shows of the page takes it back.
-                        .overlay {
-                            if page == .sidebar {
-                                Color.clear.contentShape(.rect)
-                                    .onTapGesture { go(.fireKeeper) }
-                                    .accessibilityHidden(true)
-                            }
+                    VStack(spacing: 0) {
+                        if let unreachable {
+                            HSpaceStatusBar(banner: unreachable) { hubs.reconnect(unreachable.hubId) }
                         }
-                        .id(HPage.fireKeeper)
-                    HHomePage(hubs: hubs)
-                        .frame(width: w)
-                        .inert(page != .home)
-                        .id(HPage.home)
+                        HFireKeeperPage(hubs: hubs, spaceId: spaceId, onAgents: { go(.home) })
+                    }
+                    .frame(width: w)
+                    .inert(page != .fireKeeper)
+                    // The sidebar in: a tap on what shows of the page takes it back.
+                    .overlay {
+                        if page == .sidebar {
+                            Color.clear.contentShape(.rect)
+                                .onTapGesture { go(.fireKeeper) }
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .id(HPage.fireKeeper)
+                    VStack(spacing: 0) {
+                        if let unreachable {
+                            HSpaceStatusBar(banner: unreachable) { hubs.reconnect(unreachable.hubId) }
+                        }
+                        HHomePage(hubs: hubs, spaceId: spaceId, memory: memory)
+                    }
+                    .frame(width: w)
+                    .inert(page != .home)
+                    .id(HPage.home)
                 }
                 .scrollTargetLayout()
                 // Depth: the pages lie over the sidebar, their edge shadowed as it comes in.
@@ -113,18 +134,22 @@ struct HShell: View {
                 // position or anchor does not take on this strip).
                 guard !placed else { return }
                 try? await Task.sleep(for: .milliseconds(30))
+                let initial = initialPage
                 placed = true
-                position.scrollTo(id: HPage.fireKeeper)
+                page = initial
+                position.scrollTo(id: initial)
             }
             .onScrollPhaseChange { _, phase in
                 resting = phase == .idle
                 if resting { settle() }
             }
             .safeAreaBar(edge: .top) {
-                HBar(motion: motion, currentPage: page, homeDot: HHome(hubs.listed()).asking > 0,
+                HBar(motion: motion, currentPage: page,
+                     hubId: spaceId,
+                     homeDot: HHome(hubs.listed(hubId: spaceId)).asking > 0,
                      onSidebar: { go(.sidebar) },
                      onPage: { go($0) },
-                     onNew: { actions.newSession?(NewSessionSeed()) },
+                     onNew: { actions.newSession?(NewSessionSeed(hubId: spaceId)) },
                      onDispatch: { actions.askKeeper(KeeperAsk()) })
             }
             .onAppear {
@@ -138,10 +163,29 @@ struct HShell: View {
             }
         }
         .sensoryFeedback(.selection, trigger: page)
-        .onChange(of: page) { old, _ in
+        .onChange(of: page) { old, next in
             if old == .fireKeeper { hideKeyboard() }
+            if !spaceId.isEmpty { memory.setPage(next, for: spaceId) }
             AccessibilityNotification.ScreenChanged().post()
         }
+    }
+
+    private var initialPage: HPage {
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["BONFIRE_DEMO_PAGE"] {
+        case "sidebar": return .sidebar
+        case "agents": return .home
+        case "firekeeper": return .fireKeeper
+        default: break
+        }
+        #endif
+        return memory.page(for: spaceId)
+    }
+
+    private func switchSpace(_ id: String) {
+        guard id != spaceId else { go(.fireKeeper); return }
+        memory.setPage(page, for: spaceId)
+        hubs.selectSpace(id)
     }
 
     /// Turns to a page, with the system's spring (none with Reduce Motion).
@@ -209,6 +253,7 @@ struct HBar: View {
 
     let motion: StripMotion
     let currentPage: HPage
+    var hubId: String? = nil
     let homeDot: Bool
     let onSidebar: () -> Void
     let onPage: (HPage) -> Void
@@ -233,6 +278,7 @@ struct HBar: View {
                 // 36 pt avatar circle leave for 「Agents」 at large text sizes (3.5).
                 HSegment(
                     progress: max(0, min(1, p)),
+                    hubId: hubId,
                     dot: homeDot,
                     widestAgents: max(64, motion.width - 2 * (16 + Self.buttonSize) - 4 * 12 - 8 - HSegment.avatarSlotWidth),
                     onSelect: { tapped in
@@ -314,6 +360,7 @@ struct HSegment: View {
 
     /// 0 the Fire Keeper, 1 the home.
     let progress: CGFloat
+    var hubId: String? = nil
     let dot: Bool
     /// Maximum width available for the 「Agents」 slot so the bar fits the screen.
     var widestAgents: CGFloat = .infinity
@@ -347,7 +394,7 @@ struct HSegment: View {
 
     private func avatarItem(on: Bool) -> some View {
         Button { onSelect(.fireKeeper) } label: {
-            FireKeeperAvatar(size: Self.avatarSize)
+            FireKeeperAvatar(size: Self.avatarSize, hubId: hubId, strict: hubId != nil)
                 .opacity(on ? 1 : 0.78)
                 .frame(width: Self.avatarSlotWidth, height: Self.capsuleHeight)
                 .contentShape(.circle)

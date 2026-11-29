@@ -9,6 +9,8 @@ final class Inbox {
     var warp: String?
     /// A canonical project to open (bonfire://project/<hub>/<projectId>?tab=...).
     var projectLink: ProjectLink?
+    /// A space to switch to (bonfire://space/<hubId>), e.g. from a relayed push notification.
+    var spaceSwitch: String?
 
     struct ProjectLink: Equatable {
         let hubId: String
@@ -36,6 +38,11 @@ final class Inbox {
             let rawTab = comps?.queryItems?.first(where: { $0.name == "tab" })?.value ?? ""
             let tab = ProjectTab(rawValue: rawTab) ?? .sessions
             projectLink = ProjectLink(hubId: seg[0], projectId: seg[1], tab: tab)
+            return true
+        }
+        // bonfire://space/<hubId>
+        if url.host == "space", seg.count == 1, !seg[0].isEmpty {
+            spaceSwitch = seg[0]
             return true
         }
         return false
@@ -85,6 +92,7 @@ struct RootView: View {
 
     @State private var tab = AppTab.now
     @State private var navs = Navigators()
+    @State private var spaceMemory = SpaceViewMemory()
     @State private var pins = PinnedProjects()
     @State private var sheet: Sheet?
     /// Sessions being started, by Starting.id. A class: the page pushed in
@@ -125,12 +133,12 @@ struct RootView: View {
                 }
                 .environment(Navigator())
             } else if AppLayout.current == .h {
-                // Layout H (BONFIRE_LAYOUT=h): split view on iPad, strip on iPhone (docs/layout.md §12.3, §12.7).
+                // Layout H (BONFIRE_LAYOUT=h): split view on iPad, strip on iPhone (docs/layout.md §12.3, §12.7, docs/spaces.md).
                 Group {
                     if sizeClass == .regular {
-                        HPadShell(hubs: hubs, updates: updates, nav: navs(.now), starting: { startings[$0] })
+                        HPadShell(hubs: hubs, updates: updates, memory: spaceMemory, starting: { startings[$0] })
                     } else {
-                        HShell(hubs: hubs, updates: updates, nav: navs(.now), starting: { startings[$0] })
+                        HShell(hubs: hubs, updates: updates, memory: spaceMemory, starting: { startings[$0] })
                     }
                 }
                 .environment(pins)
@@ -168,7 +176,7 @@ struct RootView: View {
                     // Under the sheet, which goes down over it (ui-guidelines 9.5).
                     var still = Transaction()
                     still.disablesAnimations = true
-                    withTransaction(still) { navs(tab).open(.session(hub: hubId, key: key)) }
+                    withTransaction(still) { activeNavigator(for: hubId).open(.session(hub: hubId, key: key)) }
                     sheet = nil
                 }
             }
@@ -176,14 +184,20 @@ struct RootView: View {
         .onChange(of: inbox.kindle) { _, k in
             if k != nil && !hubs.hubs.isEmpty { sheet = .pair }
         }
-        // A notification or warp: the session on its own, in Now.
+        // A notification or warp: switch to that space first (docs/spaces.md §3.3), then open the session.
         .onChange(of: inbox.warp, initial: true) { _, w in
             guard let w else { return }
             sheet = nil
             let parts = w.split(separator: "|", maxSplits: 1).map(String.init)
             if parts.count == 2 {
-                tab = .now
-                navs(.now).show(.session(hub: parts[0], key: parts[1]))
+                let targetHub = parts[0]
+                if AppLayout.current == .h {
+                    hubs.selectSpace(targetHub)
+                    spaceMemory.navigator(for: targetHub).show(.session(hub: targetHub, key: parts[1]))
+                } else {
+                    tab = .now
+                    navs(.now).show(.session(hub: targetHub, key: parts[1]))
+                }
             }
             inbox.warp = nil
         }
@@ -193,16 +207,31 @@ struct RootView: View {
             let name = hubs.hub(link.hubId)?.fleet.projects[link.projectId]?.name ?? link.projectId
             let route = Route.project(name, hubId: link.hubId, projectId: link.projectId, tab: link.tab)
             if AppLayout.current == .h {
+                hubs.selectSpace(link.hubId)
+                let nav = spaceMemory.navigator(for: link.hubId)
                 if sizeClass == .regular {
-                    navs(.now).detail = route
+                    nav.detail = route
                 } else {
-                    navs(.now).show(route)
+                    nav.show(route)
                 }
             } else {
                 tab = .projects
                 navs(.projects).show(route)
             }
             inbox.projectLink = nil
+        }
+        // Content-free relayed push ("公司有 N 件事要你回答"): switch to that space and show Agents if waiting.
+        .onChange(of: inbox.spaceSwitch, initial: true) { _, targetHub in
+            guard let targetHub else { return }
+            sheet = nil
+            if hubs.hub(targetHub) != nil {
+                if let h = hubs.hub(targetHub), SpaceRules.hasWaiting(hub: h, hubs: hubs) {
+                    spaceMemory.setPage(.home, for: targetHub)
+                    spaceMemory.setPadDestination(.agents, for: targetHub)
+                }
+                hubs.selectSpace(targetHub)
+            }
+            inbox.spaceSwitch = nil
         }
         // A project unpinned while its tab was open.
         .onChange(of: pins.names) { _, names in
@@ -281,12 +310,19 @@ struct RootView: View {
         )
     }
 
+    private func activeNavigator(for hubId: String? = nil) -> Navigator {
+        if AppLayout.current == .h {
+            return spaceMemory.navigator(for: hubId ?? hubs.activeHub?.id ?? "")
+        }
+        return navs(tab)
+    }
+
     /// Shows the session's page at once and starts it; once it has
     /// something to show, its page takes over, unless another was opened
     /// meanwhile.
     private func begin(_ st: Starting) {
         startings[st.id] = st
-        let nav = navs(tab)
+        let nav = activeNavigator(for: st.hubId)
         let route = Route.starting(st.id)
         // Put in place under the sheet, which goes down over it: one
         // movement, not the sheet down and a page across at once.

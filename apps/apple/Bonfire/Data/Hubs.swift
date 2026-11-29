@@ -31,9 +31,14 @@ final class Hub: Identifiable {
     fileprivate(set) var demo = false
     /// The demo plays a hub with briefs and teams (BONFIRE_DEMO=1), or one before them (=old).
     fileprivate(set) var demoTeams = true
+    /// Debug/test override to simulate an unreachable demo hub (cache status line & red-dot fallback).
+    var debugOffline = false
     #if DEBUG
     @ObservationIgnored lazy var demoLedger = DemoLedgerStore()
     #endif
+
+    /// Current transport for this space (direct or via personal hub relay).
+    var transport: SpaceTransport { link.transport }
 
     @ObservationIgnored fileprivate var tasks: [Task<Void, Never>] = []
     /// Drafts edited here and waiting to go to the hub, by session key.
@@ -266,6 +271,11 @@ struct FirelinkUpdate: Equatable {
 @Observable
 final class Hubs {
     private(set) var hubs: [Hub] = []
+    /// The space currently driving Layout H (docs/spaces.md §2.1, §3.1).
+    private(set) var activeHubId: String = ""
+    /// Local user-chosen icon and colour per space (docs/spaces.md §2.1).
+    private(set) var appearances: [String: SpaceAppearance] = [:]
+    @ObservationIgnored private let spaceStore: SpaceStore
     @ObservationIgnored private var foreground = false
     /// Tells a hub about this device's pushes; set by the push code.
     @ObservationIgnored var registerPush: ((HubLink) async -> Void)?
@@ -278,7 +288,76 @@ final class Hubs {
         return d
     }()
 
-    init() {
+    /// The currently active space (hub) in Layout H, falling back to the first paired hub.
+    var activeHub: Hub? {
+        hub(activeHubId) ?? hubs.first
+    }
+
+    /// Hubs visible to the current UI: only the active space in Layout H, all hubs in tabs.
+    var scopedHubs: [Hub] {
+        AppLayout.current == .h ? activeHub.map { [$0] } ?? [] : hubs
+    }
+
+    /// Switches the active space and persists the choice locally.
+    func selectSpace(_ hubId: String) {
+        guard hub(hubId) != nil else { return }
+        if activeHubId != hubId {
+            activeHubId = hubId
+        }
+        spaceStore.saveActiveHubId(hubId)
+    }
+
+    /// Local appearance (icon & colour) for a space, with a deterministic default.
+    func appearance(for hub: Hub) -> SpaceAppearance {
+        if let saved = appearances[hub.id] { return saved }
+        let idx = hubs.firstIndex(where: { $0.id == hub.id }) ?? 0
+        return SpaceAppearance.defaultFor(name: hub.name, index: idx)
+    }
+
+    /// Persists a user-chosen icon and colour for one space on this device.
+    func setAppearance(_ appearance: SpaceAppearance, for hubId: String) {
+        appearances[hubId] = appearance
+        spaceStore.saveAppearances(appearances)
+    }
+
+    /// Reconnects a single space immediately (used by the unreachable status bar).
+    func reconnect(_ hubId: String) {
+        guard let h = hub(hubId), !h.demo else { return }
+        h.link.start()
+        h.link.kick()
+    }
+
+    private func reconcileActiveSpace() {
+        if let current = hub(activeHubId) {
+            if activeHubId != current.id { activeHubId = current.id }
+            return
+        }
+        let next = hubs.first?.id ?? ""
+        activeHubId = next
+        spaceStore.saveActiveHubId(next.isEmpty ? nil : next)
+    }
+
+    /// Test initializer: builds an in-memory `Hubs` backed by an isolated `UserDefaults`.
+    init(testHubs: [(account: HubAccount, fleet: Fleet, demo: Bool, offline: Bool, heardAt: Date?)],
+         defaults: UserDefaults = UserDefaults(suiteName: "app.bonfire.tests.\(UUID().uuidString)")!) {
+        spaceStore = SpaceStore(defaults: defaults)
+        appearances = spaceStore.loadAppearances()
+        activeHubId = spaceStore.loadActiveHubId() ?? ""
+        for entry in testHubs {
+            let h = Hub(account: entry.account, fleet: entry.fleet)
+            h.demo = entry.demo
+            h.debugOffline = entry.offline
+            h.heardAt = entry.heardAt
+            h.fleetLoaded = true
+            hubs.append(h)
+        }
+        reconcileActiveSpace()
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        spaceStore = SpaceStore(defaults: defaults)
+        appearances = spaceStore.loadAppearances()
+        activeHubId = spaceStore.loadActiveHubId() ?? ""
         // Connected when the app comes to the foreground, not at launch in
         // the background (a notification's answer).
         #if DEBUG
@@ -290,6 +369,8 @@ final class Hubs {
         // machine, where one joins a few seconds after its command shows.
         // BONFIRE_DEMO=twohubs: =1 and a second hub with a bonfire of its own
         // on another machine, without a keeper (docs/layout.md §11.2).
+        // BONFIRE_DEMO=spaces: two Layout H spaces (「个人」 and 「公司」) with
+        // separate fleets, Fire Keepers, and same-named projects (docs/spaces.md).
         let mode = ProcessInfo.processInfo.environment["BONFIRE_DEMO"]
         if mode == nil { for a in AccountStore.load() { add(a, connect: false) } }
         if let mode, ["1", "old", "nomachines", "twohubs"].contains(mode) {
@@ -312,6 +393,47 @@ final class Hubs {
             work.fleetLoaded = true
             hubs.append(work)
         }
+        if mode == "spaces" {
+            let personal = Hub(
+                account: HubAccount(url: "wss://personal.example.com", hubId: "demo-personal", hubName: "个人",
+                                    deviceId: "demo", role: "owner", token: ""),
+                fleet: DemoFleet.h()
+            )
+            personal.demo = true
+            personal.fleetLoaded = true
+            personal.heardAt = Date.now.addingTimeInterval(-3 * 60)
+
+            let companyOffline = ProcessInfo.processInfo.environment["BONFIRE_DEMO_COMPANY_OFFLINE"] == "1"
+            let companyRelay = ProcessInfo.processInfo.environment["BONFIRE_DEMO_COMPANY_RELAY"] == "1"
+            let company = Hub(
+                account: HubAccount(url: "wss://company.example.com", hubId: "demo-company", hubName: "公司",
+                                    deviceId: "demo", role: "owner", token: ""),
+                fleet: DemoFleet.companySpace()
+            )
+            company.demo = true
+            company.fleetLoaded = true
+            company.debugOffline = companyOffline
+            // Fixed wall-clock cache timestamp (14:15) when offline demo is requested for screenshots.
+            if companyOffline {
+                var comps = Calendar.current.dateComponents([.year, .month, .day], from: .now)
+                comps.hour = 14
+                comps.minute = 15
+                company.heardAt = Calendar.current.date(from: comps) ?? .now
+                personal.fleet.linkedSpaces[company.id] = LinkedSpace(
+                    hubId: company.id, name: "公司", relay: true, waitingCount: 2, reachable: false
+                )
+            } else if companyRelay {
+                company.link.setDebugTransport(.relay(viaHubId: personal.id, viaName: personal.name))
+                personal.fleet.linkedSpaces[company.id] = LinkedSpace(
+                    hubId: company.id, name: "公司", relay: true, waitingCount: 1, reachable: true
+                )
+            }
+            hubs.append(personal)
+            hubs.append(company)
+            if let forced = ProcessInfo.processInfo.environment["BONFIRE_DEMO_SPACE"], !forced.isEmpty {
+                activeHubId = forced
+            }
+        }
         // BONFIRE_DEMO_FIRELINK=<version>: the demo's hubs have a newer firelink.
         if let v = ProcessInfo.processInfo.environment["BONFIRE_DEMO_FIRELINK"] {
             for h in hubs where h.demo { h.firelinkUpdate = FirelinkUpdate(.with { $0.version = v; $0.build = 512 }) }
@@ -319,6 +441,7 @@ final class Hubs {
         #else
         for a in AccountStore.load() { add(a, connect: false) }
         #endif
+        reconcileActiveSpace()
     }
 
     func hub(_ id: String) -> Hub? { hubs.first { $0.id == id } }
@@ -386,11 +509,20 @@ final class Hubs {
                 }
             }
         })
+        link.relayProvider = { [weak self] in
+            guard let self else { return nil }
+            let candidates = self.hubs.map { h in
+                (hubId: h.id, hubName: h.name, url: h.account.url, token: h.account.token,
+                 online: h.status.isOnline, linkedSpaces: h.fleet.linkedSpaces)
+            }
+            return SpaceRules.relayRoute(for: a.hubId, candidates: candidates)
+        }
         link.onRejected = { [weak self] code in
             // Revoked on the hub: the credentials are useless now.
             if code == CloseCode.revoked { self?.remove(a.hubId) }
         }
         hubs.append(hub)
+        reconcileActiveSpace()
         if connect { link.start() }
     }
 
@@ -401,6 +533,7 @@ final class Hubs {
         stop(a.hubId)
         AccountStore.save(AccountStore.load().filter { $0.hubId != a.hubId } + [a])
         add(a, connect: true)
+        selectSpace(a.hubId)
         return a
     }
 
@@ -410,8 +543,11 @@ final class Hubs {
         stop(hubId, farewell: [.with { $0.unregisterPush = .init() }, .with { $0.registerLiveActivity = .init() }])
         AccountStore.save(AccountStore.load().filter { $0.hubId != hubId })
         Drafts.forget(hub: hubId)
+        appearances[hubId] = nil
+        spaceStore.saveAppearances(appearances)
         try? FileManager.default.removeItem(at: Self.cacheDir.appending(path: "\(hubId).pb"))
         try? FileManager.default.removeItem(at: Self.cacheDir.appending(path: "\(hubId).build"))
+        reconcileActiveSpace()
     }
 
     private func stop(_ hubId: String, farewell: [Envelope] = []) {
@@ -832,35 +968,44 @@ struct KeeperFailure: Error, Equatable {
 // MARK: - Ledger L3: canonical projects, Fire Keeper, and handoffs (docs/protocol.md §5.9)
 
 extension Hubs {
-    /// Whether any paired hub advertises `ledger`.
+    /// Whether any paired hub (or the specified hub) advertises `ledger`.
     var hasLedger: Bool { hubs.contains(where: \.hasLedger) }
+    func hasLedger(in hubId: String?) -> Bool {
+        guard let hubId else { return hasLedger }
+        return hub(hubId)?.hasLedger ?? false
+    }
 
-    /// Whether any paired hub has `ledger` and this device is `owner`.
+    /// Whether any paired hub (or the specified hub) has `ledger` and this device is `owner`.
     var canStartFireKeeper: Bool { hubs.contains(where: \.canManageProjects) }
+    func canStartFireKeeper(in hubId: String?) -> Bool {
+        guard let hubId else { return canStartFireKeeper }
+        return hub(hubId)?.canManageProjects ?? false
+    }
 
-    /// Online local runtime environments eligible to start a Fire Keeper.
-    func fireKeeperPlaces() -> [FireKeeperPlace] {
-        hubs.flatMap { h in
-            eligibleFireKeeperPlaces(hubId: h.id, isOnline: h.demo || h.status.isOnline,
+    /// Online local runtime environments eligible to start a Fire Keeper (scoped when `hubId != nil`).
+    func fireKeeperPlaces(in hubId: String? = nil) -> [FireKeeperPlace] {
+        let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
+        return targetHubs.flatMap { h in
+            eligibleFireKeeperPlaces(hubId: h.id, isOnline: h.demo ? !h.debugOffline : h.status.isOnline,
                                      role: h.account.role, hasLedger: h.hasLedger, fleet: h.fleet) {
                 shows(h, machineID: $0)
             }
         }
     }
 
-    /// The most recently updated ended Fire Keeper session across hubs (for read-only history link).
-    func endedFireKeeper(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> HubSession? {
-        listed(fleet)
+    /// The most recently updated ended Fire Keeper session (scoped when `hubId != nil`).
+    func endedFireKeeper(in hubId: String? = nil, _ fleet: (Hub) -> Fleet = { $0.fleet }) -> HubSession? {
+        listed(hubId: hubId, fleet)
             .filter { $0.session.isFireKeeper && !$0.running }
             .max { $0.session.updatedAtMs < $1.session.updatedAtMs }
     }
 
-    /// Projects across all hubs: canonical `Project` objects for hubs with `ledger`,
-    /// legacy name-grouped `Project`s for older hubs (docs/layout.md §12.7).
-    func projects(_ fleet: (Hub) -> Fleet = { $0.fleet }) -> [Project] {
-        let allSessions = listed(fleet).filter { !$0.session.isFireKeeper }
+    /// Projects across all hubs or strictly within `hubId` (docs/layout.md §12.7, docs/spaces.md §3.1).
+    func projects(hubId: String? = nil, _ fleet: (Hub) -> Fleet = { $0.fleet }) -> [Project] {
+        let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
+        let allSessions = listed(hubId: hubId, fleet).filter { !$0.session.isFireKeeper }
         let byHub = Dictionary(grouping: allSessions, by: \.hubId)
-        let inputs = hubs.map { h -> Projects.HubInput in
+        let inputs = targetHubs.map { h -> Projects.HubInput in
             let f = fleet(h)
             return Projects.HubInput(
                 hubId: h.id,
@@ -874,11 +1019,15 @@ extension Hubs {
     }
 
     /// Resolves a canonical project by explicit `(hubId, projectId)` or falls back by name.
+    /// When `hubId` is specified, only that hub is inspected so same-named projects never cross spaces.
     func resolveCanonicalProject(hubId: String?, projectId: String?, name: String,
                                  fleet: (Hub) -> Fleet = { $0.fleet }) -> (hub: Hub, project: HubProject)? {
-        if let hubId, let projectId, !projectId.isEmpty,
-           let h = hub(hubId), h.hasLedger, let p = fleet(h).projects[projectId] {
-            return (h, p)
+        if let hubId, !hubId.isEmpty {
+            guard let h = hub(hubId), h.hasLedger else { return nil }
+            let f = fleet(h)
+            if let projectId, !projectId.isEmpty, let p = f.projects[projectId] { return (h, p) }
+            if !name.isEmpty, let p = f.projects.values.first(where: { $0.name == name }) { return (h, p) }
+            return nil
         }
         for h in hubs where h.hasLedger {
             let f = fleet(h)

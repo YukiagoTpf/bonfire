@@ -54,6 +54,9 @@ final class HubLink {
     private(set) var status: LinkStatus = .connecting {
         didSet { for l in statusListeners.values { l.yield(status) } }
     }
+    /// Whether the active connection reaches this space directly or through a
+    /// relaying personal hub (docs/spaces.md §2.3, §3.2).
+    private(set) var transport: SpaceTransport = .direct
 
     @ObservationIgnored private let url: String
     @ObservationIgnored private let token: String
@@ -62,6 +65,17 @@ final class HubLink {
     @ObservationIgnored var onOnline: ((HubLink) async throws -> Void)?
     /// Runs when the hub turns this device away (a close code).
     @ObservationIgnored var onRejected: ((Int) -> Void)?
+    /// Supplies an HTTPS CONNECT relay route when direct connection fails
+    /// (docs/spaces.md §2.3). Wired by `Hubs` from online hubs' `LinkedSpace`s.
+    @ObservationIgnored var relayProvider: (() -> RelayRoute?)?
+    /// Active URLSession for HTTP/WebSocket calls on this link (relay proxy session
+    /// while connected through a relay, otherwise the shared direct session).
+    @ObservationIgnored private var relaySession: URLSession?
+    @ObservationIgnored private var activeRelayRoute: RelayRoute?
+
+    /// URLSession matching the active transport (direct or relay proxy), keeping
+    /// the space's certificate pin via `HubTrust.shared`.
+    var urlSession: URLSession { relaySession ?? Self.session }
 
     @ObservationIgnored private var ids: UInt64 = 0
     /// Requests waiting for their replies, with the connection they went out
@@ -126,6 +140,58 @@ final class HubLink {
         c.waitsForConnectivity = false
         return URLSession(configuration: c, delegate: HubTrust.shared, delegateQueue: nil)
     }()
+
+    /// Builds a `URLSessionConfiguration` that tunnels to this space through the
+    /// relaying hub as an HTTPS proxy (docs/spaces.md §2.2–2.3). TLS to the target
+    /// space still runs end-to-end, so `HubTrust.shared` verifies the space's own
+    /// certificate pin.
+    /// TODO(spaces-s1): verify the exact CONNECT authentication header / target
+    /// format once `wt/spaces-s1` lands (currently attaches `Proxy-Authorization`
+    /// in `httpAdditionalHeaders` for the personal hub's device token).
+    nonisolated static func proxyConfiguration(for route: RelayRoute) -> URLSessionConfiguration {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 15
+        c.waitsForConnectivity = false
+        var proxy: [AnyHashable: Any] = [
+            "HTTPSEnable": 1,
+            "HTTPSProxy": route.proxyHost,
+            "HTTPSPort": route.proxyPort,
+            "HTTPEnable": 1,
+            "HTTPProxy": route.proxyHost,
+            "HTTPPort": route.proxyPort,
+        ]
+        if route.proxyIsHTTPS {
+            // Hints CFNetwork to speak TLS to the proxy when supported; falls back cleanly otherwise.
+            proxy["HTTPSProxy"] = route.proxyHost
+        }
+        c.connectionProxyDictionary = proxy
+        if !route.proxyAuthorization.isEmpty {
+            c.httpAdditionalHeaders = ["Proxy-Authorization": route.proxyAuthorization]
+        }
+        return c
+    }
+
+    private func session(for route: RelayRoute?) -> URLSession {
+        guard let route else {
+            relaySession?.invalidateAndCancel()
+            relaySession = nil
+            activeRelayRoute = nil
+            return Self.session
+        }
+        if activeRelayRoute == route, let existing = relaySession { return existing }
+        relaySession?.invalidateAndCancel()
+        let s = URLSession(configuration: Self.proxyConfiguration(for: route), delegate: HubTrust.shared, delegateQueue: nil)
+        relaySession = s
+        activeRelayRoute = route
+        return s
+    }
+
+    #if DEBUG
+    /// Test and demo hook to inspect relay/offline UI states without live sockets.
+    func setDebugTransport(_ next: SpaceTransport) {
+        transport = next
+    }
+    #endif
 
     init(url: String, token: String, deviceId: String) {
         self.url = url
@@ -193,6 +259,10 @@ final class HubLink {
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         downSince = nil
+        transport = .direct
+        relaySession?.invalidateAndCancel()
+        relaySession = nil
+        activeRelayRoute = nil
         wakeUp(false)
         if case .rejected = status { return }
         status = .offline(since: .now, reason: "stopped")
@@ -249,14 +319,32 @@ final class HubLink {
         var backoff = Self.backoffMin
         while !Task.isCancelled {
             let opened = Date()
-            let code = await connect()
+            // Always try direct first (docs/spaces.md §2.3).
+            let direct = await connect(via: nil)
             if Task.isCancelled { return }
-            if CloseCode.final.contains(code) {
-                status = .rejected(code)
+            if CloseCode.final.contains(direct.code) {
+                transport = .direct
+                status = .rejected(direct.code)
                 loop = nil
-                onRejected?(code)
+                onRejected?(direct.code)
                 return
             }
+            var code = direct.code
+            // Direct failed before Welcome: try the personal hub's HTTPS relay if configured.
+            if !direct.welcomed, let route = relayProvider?() {
+                appLog.info("direct connection failed; trying relay via \(route.viaHubId, privacy: .public)")
+                let relayed = await connect(via: route)
+                if Task.isCancelled { return }
+                code = relayed.code
+                if CloseCode.final.contains(code) {
+                    transport = .direct
+                    status = .rejected(code)
+                    loop = nil
+                    onRejected?(code)
+                    return
+                }
+            }
+            transport = .direct
             markDown("closed \(code)")
             if hurry {
                 hurry = false
@@ -293,16 +381,17 @@ final class HubLink {
         wake = nil
     }
 
-    /// One connection, from dial to close. Returns the close code (0 if none).
-    private func connect() async -> Int {
-        guard let u = wsURL() else { return 0 }
+    /// One connection, from dial to close. Returns `(closeCode, welcomed)`.
+    private func connect(via relay: RelayRoute?) async -> (code: Int, welcomed: Bool) {
+        guard let u = wsURL() else { return (0, false) }
+        let activeSession = session(for: relay)
         if freshSocket {
             freshSocket = false
-            await Self.session.flush()
+            await activeSession.flush()
         }
         var req = URLRequest(url: u)
         req.setValue("Bonfire \(token)", forHTTPHeaderField: "Authorization")
-        let task = Self.session.webSocketTask(with: req)
+        let task = activeSession.webSocketTask(with: req)
         task.maximumMessageSize = Self.maxMessage
         socket = task
         conn += 1
@@ -333,6 +422,7 @@ final class HubLink {
                 welcomed = true
                 drops.removeFirst(min(told.count, drops.count))
                 downSince = nil
+                transport = relay.map { .relay(viaHubId: $0.viaHubId, viaName: $0.viaHubName) } ?? .direct
                 status = .online(w)
                 appLog.info("connection \(me, privacy: .public) online, hub \(w.serverVersion, privacy: .public)")
                 try await onOnline?(self)
@@ -408,7 +498,7 @@ final class HubLink {
         })
         if drops.count > Self.maxDrops { drops.removeFirst(drops.count - Self.maxDrops) }
         appLog.info("connection \(me, privacy: .public) closed (\(task.closeCode.rawValue, privacy: .public)): \(reason, privacy: .public)")
-        return task.closeCode.rawValue
+        return (task.closeCode.rawValue, welcomed)
     }
 
     /// An error with its domain and code, and the underlying one's, e.g.

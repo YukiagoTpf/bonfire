@@ -72,7 +72,7 @@ struct NewSessionSheet: View {
     @FocusState private var focused: Bool
 
     private var places: [Place] {
-        hubs.hubs.filter { $0.status.isOnline && $0.account.role == "owner" }.flatMap { h in
+        hubs.scopedHubs.filter { $0.status.isOnline && $0.account.role == "owner" }.flatMap { h in
             // Only where a session can start: herdr, or a plugin that says it can (docs/protocol.md §11.11).
             h.fleet.envs.values.filter { $0.status == .online && EnvCaps($0).start && hubs.shows(h, machineID: $0.machineID) }
                 .sorted { ($0.machineID, $0.envID) < ($1.machineID, $1.envID) }

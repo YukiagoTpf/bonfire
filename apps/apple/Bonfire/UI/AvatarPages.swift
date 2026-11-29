@@ -196,8 +196,9 @@ struct AvatarSettings: View {
     @State private var error: (hubId: String, text: String)?
 
     var body: some View {
+        let visibleHubs = hubs.scopedHubs
         List {
-            ForEach(hubs.hubs) { h in fireKeeperSection(h) }
+            ForEach(visibleHubs) { h in fireKeeperSection(h) }
             Section {
                 Picker("头像风格", selection: $mode) {
                     Text("任务").tag(AvatarMode.task)
@@ -212,7 +213,7 @@ struct AvatarSettings: View {
                      ? "大的是任务 emoji，还没有时是项目首字；右下角是谁在干：人设图，没有时是 agent 的符号。只改这台设备。"
                      : "大的是模型家族的人设图，没有导入时是家族首字；右下角是任务 emoji。只改这台设备。")
             }
-            ForEach(hubs.hubs) { h in hubSection(h) }
+            ForEach(visibleHubs) { h in hubSection(h) }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("头像")

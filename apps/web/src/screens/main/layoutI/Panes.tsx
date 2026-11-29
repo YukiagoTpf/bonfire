@@ -22,7 +22,7 @@ import { EarlierTurns, useSessionScroll } from "../../session/EarlierTurns";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
-import { useTerminalActions } from "../../terminal/TerminalOverlay";
+import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { LeaderBoard } from "./LeaderBoard";
 import { sessionState, type Repo } from "./model";
@@ -231,7 +231,9 @@ export function SessionPane({
             "flex shrink-0 flex-col border-l bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120",
             workerFocused ? "border-focus" : "border-border",
           )} onFocusCapture={() => onWorkerFocus(true)} onPointerDownCapture={() => onWorkerFocus(true)}>
-          <WorkerPane worker={shownWorker} onClose={() => onWorker(undefined)} />
+          <TerminalDock key={shownWorker.id} sessionId={shownWorker.id}>
+            <WorkerPane worker={shownWorker} onClose={() => onWorker(undefined)} />
+          </TerminalDock>
         </div>
       ) : null}
       <ConfirmDialog
@@ -426,7 +428,9 @@ export function SmithPane({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; as
       <div className="flex h-full min-h-0 w-full flex-col-reverse @3xl:flex-row">
         <div className="min-h-0 min-w-0 flex-1">
           {repo.smith ? (
-            <SessionView sessionId={repo.smith.id} header={false} showConnection={false} teamTab={false} compactControls="auto" onOpenSession={onOpen} />
+            <TerminalDock key={repo.smith.id} sessionId={repo.smith.id}>
+              <SessionView sessionId={repo.smith.id} header={false} showConnection={false} teamTab={false} compactControls="auto" onOpenSession={onOpen} />
+            </TerminalDock>
           ) : (
             <NoSmith project={repo.project} />
           )}

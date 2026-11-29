@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
-import { TerminalOverlay } from "@/screens/terminal/TerminalOverlay";
 import type { TerminalStatus } from "@/model/terminal";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
@@ -91,7 +90,7 @@ function terminalState(title: string, terminal: TerminalStatus): GalleryState {
   const session = scenario.snapshot().sessions.find((s) => s.id === AGENT_SHOWCASE.claude);
   return showcase(title, () => (
     <Demo scenario={scenario}>
-      <TerminalOverlay initial={session} />
+      <MainScreen initial={{ page: "agents", session: session?.id }} initialTerminal={session} />
     </Demo>
   ));
 }

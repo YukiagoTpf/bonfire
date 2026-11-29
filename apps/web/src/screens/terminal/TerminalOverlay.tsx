@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, use, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, lazy, Suspense, use, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { useTransport } from "@/model/hub";
 import { failureText } from "@/model/transport";
@@ -11,38 +11,81 @@ import { Layer } from "../main/layoutH/Layer";
 
 const TerminalPage = lazy(() => import("./TerminalPage"));
 const OpenTerminal = createContext<((session: SessionView) => void) | null>(null);
+interface DockSelection {
+  slot?: string;
+  select: (slot: string) => void;
+  initial?: SessionView;
+}
+const DockContext = createContext<DockSelection | null>(null);
+
+/** The transport holds one terminal. Opening a dock supersedes any other dock. */
+export function TerminalDockProvider({ children, initial }: { children: ReactNode; initial?: SessionView }) {
+  const [slot, select] = useState<string>();
+  return <DockContext value={{ slot, select, initial }}>{children}</DockContext>;
+}
+
+export function TerminalDock({ children, sessionId }: { children: ReactNode; sessionId?: string }) {
+  const dock = use(DockContext);
+  const initial = dock?.initial?.id === sessionId ? dock?.initial : undefined;
+  return <TerminalOverlay initial={initial} dock={dock}>{children}</TerminalOverlay>;
+}
 
 /** Leave the conversation mounted so returning keeps its draft and scroll. */
-export function TerminalOverlay({ children, initial }: { children?: ReactNode; initial?: SessionView }) {
+export function TerminalOverlay({ children, initial, dock = null }: { children?: ReactNode; initial?: SessionView; dock?: DockSelection | null }) {
   const [terminal, setTerminal] = useState(initial);
+  const slot = useId();
+  const active = terminal && (!dock?.slot || dock.slot === slot) ? terminal : undefined;
   const overlay = useRef<HTMLDialogElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
   const from = useRef<HTMLElement | null>(null);
+  const docked = !!dock;
   useEffect(() => {
-    if (terminal) {
+    if (active && docked) pane.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    else if (active) {
       const dialog = overlay.current;
       if (dialog && !dialog.open) dialog.showModal();
     }
-    else from.current?.focus();
+  }, [active, docked]);
+  useEffect(() => {
+    // Give a gallery pane opened by its initial state an owner as well.
+    if (active && dock && !dock.slot) dock.select(slot);
+  }, [active, dock, slot]);
+  useEffect(() => {
+    if (!terminal) from.current?.focus();
   }, [terminal]);
   const close = () => setTerminal(undefined);
+  const content = active ? (
+    <Suspense fallback={
+      <div className="flex h-full items-start gap-2 bg-bg p-2">
+        <IconButton icon={BackIcon} label="回到会话" noTooltip={docked} onClick={close} />
+        <output className="py-2 text-sm text-secondary">正在打开终端</output>
+      </div>
+    }>
+      <TerminalPage key={active.id} session={active} docked={docked} onBack={close} />
+    </Suspense>
+  ) : null;
+  const conversation = children ? <Layer hidden={!!active}>{children}</Layer> : null;
   return (
     <OpenTerminal value={(session) => {
       from.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dock?.select(slot);
       setTerminal(session);
     }}>
-      {children ? <Layer hidden={!!terminal}>{children}</Layer> : null}
-      {terminal ? (
-        <dialog ref={overlay} aria-label="终端" onCancel={(event) => event.preventDefault()} className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-bg p-0 outline-none">
-          <Suspense fallback={
-            <div className="flex h-full items-start gap-2 bg-bg p-2">
-              <IconButton icon={BackIcon} label="回到会话" onClick={close} />
-              <output className="py-2 text-sm text-secondary">正在打开终端</output>
-            </div>
-          }>
-            <TerminalPage key={terminal.id} session={terminal} onBack={close} />
-          </Suspense>
-        </dialog>
-      ) : null}
+      {docked ? (
+        <div className="relative isolate h-full min-h-0 min-w-0">
+          {conversation}
+          {content ? <div ref={pane} className="absolute inset-0 z-10 overflow-hidden bg-bg">{content}</div> : null}
+        </div>
+      ) : (
+        <>
+          {conversation}
+          {content ? (
+            <dialog ref={overlay} aria-label="终端" onCancel={(event) => event.preventDefault()} className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-bg p-0 outline-none">
+              {content}
+            </dialog>
+          ) : null}
+        </>
+      )}
     </OpenTerminal>
   );
 }

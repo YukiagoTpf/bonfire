@@ -22,20 +22,22 @@ const CSP = [
   "font-src 'self'",
   "media-src 'self' blob:",
   "connect-src 'self'",
-  "frame-src blob:",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
-].join("; ");
+];
 
-function contentSecurityPolicy(): Plugin {
+function contentSecurityPolicy(preview: boolean): Plugin {
+  // The preview gallery frames its own fixture pages on the same origin.
+  const frameSources = preview ? "'self' blob:" : "blob:";
+  const policy = [...CSP, `frame-src ${frameSources}`].join("; ");
   return {
     name: "bonfire-csp",
     apply: "build",
     transformIndexHtml(html) {
       return html.replace(
         "<head>",
-        `<head>\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`,
+        `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`,
       );
     },
   };
@@ -85,7 +87,7 @@ function devHub(): UserConfig["server"] {
 // - `vite build --mode preview`: the gallery and demo for the user to click
 //   through, in dist-preview/.
 export default defineConfig(({ mode, command }) => ({
-  plugins: [react(), tailwindcss(), contentSecurityPolicy()],
+  plugins: [react(), tailwindcss(), contentSecurityPolicy(mode === "preview")],
   server: command === "serve" ? devHub() : undefined,
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },

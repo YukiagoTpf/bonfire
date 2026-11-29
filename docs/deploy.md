@@ -886,7 +886,7 @@ sudo -u firelink firelink link list -config /etc/firelink/config.toml
 
 `link list` 的 `RELAY` 是 `yes`，`WAITING` 是公司空间等你回答的件数（没有内容），`STATE` 是 `connected` 就可以中转。
 
-iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNECT` 中转（桌面端中转还没做，网页端不做中转）。公司 hub 不必放推送密钥：有事时个人 hub 推「公司有 N 件事要你回答」。
+iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNECT` 中转；桌面端同样（网页端不做中转）。公司 hub 不必放推送密钥：有事时个人 hub 推「公司有 N 件事要你回答」。
 
 旧的 `-env` / `-all` 并表 token 仍能用，新部署不要签。
 
@@ -1067,7 +1067,7 @@ sudo -u firelink firelink link list -config /etc/firelink/config.toml
 | --- | --- | --- |
 | iOS / iPadOS | 侧栏底部「管理 › 添加 Firelink」（或搜索「添加 Firelink」），选「扫描二维码」或粘贴/输入 `bonfire://kindle?…` 点「用这个链接」，核对地址点「配对」（自签 `pin` 随链接带入） | **有**（个人 hub 在线且 `RELAY = yes` 时在直连失败后自动切换） |
 | Android | 「电脑」页底部「管理 › 添加 Firelink」（或「项目」页搜索「添加 Firelink」），点「扫码配对」或「粘贴配对链接」，核对地址点「配对」（自签 `pin` 随链接带入） | **有**（先直连，收到 `Welcome` 前失败且在线个人 hub 宣告 `relay = true` 时自动改走 `CONNECT`） |
-| 桌面端（macOS / Windows） | 点顶栏「添加 Firelink」，填写 `Firelink 地址`、`设备配对码`和可选`证书指纹`，或在配对码栏粘贴 `bonfire://kindle?…` / 点「从二维码图片读入」（PNG/JPEG/WEBP），再点「配对」（最多 16 个） | **还没做**（当前只支持能直接连通的多空间各自直连与顶栏下拉切换，未实现 `CONNECT` 中转） |
+| 桌面端（macOS / Windows） | 点顶栏「添加 Firelink」，填写 `Firelink 地址`、`设备配对码`和可选`证书指纹`，或在配对码栏粘贴 `bonfire://kindle?…` / 点「从二维码图片读入」（PNG/JPEG/WEBP），再点「配对」（最多 16 个） | **有**（先直连；连不上时，若另一个在线空间在 `LinkedSpace` 里宣告 `relay = true`，主进程经它的 `CONNECT` 中转，两段 TLS 各自校验） |
 | 网页端（`apps/web`） | 先打开个人 hub 同源登录；在左下「设置」（窄屏在侧栏底部「管理」）→「空间」卡片点「添加空间」，填入公司地址与 `firelink kindle device` 的设备码（或贴 `bonfire://kindle?…`），点「配对并添加」 | **没有**（浏览器安全模型不允许为单条连接指定代理，只能直连） |
 
 用户在界面上看到的状态：
@@ -1076,8 +1076,8 @@ sudo -u firelink firelink link list -config /etc/firelink/config.toml
   - iOS / iPadOS：配对 2 个以上 hub 时侧栏顶部显示切换器（左边是当前空间图标和名字，右边是其余空间小图标；长按可在「空间外观」设本机图标和颜色），其它空间有待办（含个人 hub 报来的 `LinkedSpace.waiting`）时右上角亮红点，不显内容。只配 1 个时不显示。
   - Android：配对 2 个以上 hub 时主屏顶部显示横向胶囊切换条，其它空间有待办（含在线 hub 报来的 `LinkedSpace.waiting`）时亮红点；自定义图标和颜色 **还没做**。
   - 网页端：能直连的公司空间才出现在侧栏顶部切换器中，有待办时图标带红点（可点「外观」改本机图标和颜色）；连不上时自动从切换器隐藏，只在「设置 / 管理 › 空间」列表显示 `现在连不上 · <host>`。
-  - 桌面端：顶栏下拉框「Firelink 空间」切到对应独立窗口；**切换条外观、其它空间未读红点和托盘按空间汇总还没做**（切走后旧窗口断开连接）。
-- **中转记号**：iOS / iPadOS 与 Android 经个人 hub 中转连着时，空间名旁带分支图标，读屏读作「经<P 名>中转」（iOS 在空间名不以「空间」结尾时读作「经<P 名>空间中转」，副标题显示 `经<P 名>中转`；Android 状态副标题加上 `· 经<P 名>中转`）。桌面端 **还没做**；网页端没有中转。
+  - 桌面端：侧栏最上面用和网页同一个切换组件；没连着的空间用在线空间报来的 `LinkedSpace.waiting` 亮红点。
+- **中转记号**：iOS / iPadOS 与 Android 经个人 hub 中转连着时，空间名旁带分支图标，读屏读作「经<P 名>中转」（iOS 在空间名不以「空间」结尾时读作「经<P 名>空间中转」，副标题显示 `经<P 名>中转`；Android 状态副标题加上 `· 经<P 名>中转`）。桌面端经中转时空间名旁同样显示中转记号；网页端没有中转。
 - **断连缓存**：
   - iOS / iPadOS 与 Android 直连和中转都连不上时，顶部显示 `连不上 <空间>，显示的是 HH:mm 的缓存`（跨天带日期，尚无缓存时间则显示 `连不上 <空间>，显示的是缓存`）与「重连」按钮。
   - 网页端正停在公司空间时中途断连，也会显示 `连不上 <空间>，显示的是 HH:mm 的缓存`，直到下一次可达性探测（每 2 分钟）仍连不上时自动切回主空间。

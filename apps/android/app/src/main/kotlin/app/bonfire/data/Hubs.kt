@@ -119,6 +119,9 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     private val _hubs = MutableStateFlow<List<HubState>>(emptyList())
     val hubs: StateFlow<List<HubState>> = _hubs
     private val states = linkedMapOf<String, HubState>()
+    private val activeSpace = ActiveSpace(PrefsActiveHubStore(context))
+    private val _activeHubId = MutableStateFlow(activeSpace.current)
+    val activeHubId: StateFlow<String?> = _activeHubId
     /** For the push service, which runs on its own thread. */
     @Volatile private var pairedIds = emptySet<String>()
     @Volatile private var foreground = false
@@ -135,9 +138,15 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         // Connected when the app comes to the foreground, not when a push
         // starts the process.
         accounts.load().forEach { start(it, connect = false) }
+        _activeHubId.value = activeSpace.reconcile(_hubs.value)
     }
 
     fun paired(hubId: String) = hubId in pairedIds
+
+    fun selectHub(hubId: String) {
+        activeSpace.select(hubId)
+        _activeHubId.value = activeSpace.current
+    }
 
     private fun publish() {
         _hubs.value = states.values.toList()
@@ -227,10 +236,12 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         val all = accounts.load().filter { it.hubId != a.hubId } + a
         accounts.save(all)
         start(a)
+        selectHub(a.hubId)
         return a
     }
 
     fun remove(hubId: String) {
+        val order = states.keys.toList()
         // This phone no longer answers for the hub's cards.
         stopHub(hubId, farewell = Envelope(unregister_push = UnregisterPush()))
         accounts.save(accounts.load().filter { it.hubId != hubId })
@@ -240,6 +251,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         File(cacheDir, "$hubId.build").delete()
         states.remove(hubId)
         publish()
+        _activeHubId.value = activeSpace.onRemove(hubId, order)
     }
 
     private fun stopHub(hubId: String, farewell: Envelope? = null) {

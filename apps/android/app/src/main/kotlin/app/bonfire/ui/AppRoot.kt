@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import app.bonfire.data.Personas
 import app.bonfire.data.Placed
 import app.bonfire.data.Projects
 import app.bonfire.data.RepoFaces
+import app.bonfire.data.Spaces
 import app.bonfire.data.canAskKeeper
 import app.bonfire.data.placed
 import app.bonfire.net.KindleLink
@@ -70,6 +73,7 @@ fun AppRoot(
     onKindleHandled: () -> Unit, onWarpHandled: () -> Unit,
     home: HomeLink? = null, onHomeHandled: () -> Unit = {},
     project: String? = null, onProjectHandled: () -> Unit = {},
+    space: String? = null, onSpaceHandled: () -> Unit = {},
 ) {
     val real by hubs.hubs.collectAsStateWithLifecycle()
     // Debug builds: the made-up hub instead, for screenshots (data/Demo.kt).
@@ -77,7 +81,12 @@ fun AppRoot(
         Demo.on.value, Demo.old.value, Demo.seen.value, Demo.ended.value, Demo.muted.value, Demo.archived.value, Demo.taken.value,
         Demo.unpaired.value, Demo.noComputer.value, Demo.joined.value, Demo.moves.value, Demo.two.value,
     ) { if (Demo.enabled()) Demo.states(System.currentTimeMillis()) else null }
-    val states = demo ?: real
+    val allStates = demo ?: real
+    val now = rememberNow()
+    val rawActiveHubId by hubs.activeHubId.collectAsStateWithLifecycle()
+    val activeId = Spaces.resolveActiveHubId(rawActiveHubId, allStates)
+    val states = Spaces.scope(allStates, activeId)
+    val switcherItems = Spaces.switcher(allStates, activeId, now)
     var adding by rememberSaveable { mutableStateOf(false) }
     // The welcome page, when open, and what it starts with picked.
     var creating by rememberSaveable(stateSaver = NewSessionSeed.Saver) { mutableStateOf<NewSessionSeed?>(null) }
@@ -97,7 +106,7 @@ fun AppRoot(
     if (homeRules) HomeRulesDialog(hubs, states) { homeRules = false }
     var updates by remember { mutableStateOf(false) }
     if (updates) UpdateDialog(updater) { updates = false }
-    val pins = rememberPins()
+    val pins = rememberPins(activeId, migrateLegacy = activeId != null && activeId == allStates.firstOrNull()?.account?.hubId)
     // "+" as 跟 Keeper 说 (docs/layout.md §11.2): open, and where it was opened from (KeeperFrom.encode; "" nowhere).
     var askKeeper by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -118,47 +127,86 @@ fun AppRoot(
         AvatarActions(link = hubs::link, changeEmoji = { h, k -> avatarFor = "$h|$k" }, rename = { h, k -> renameFor = "$h|$k" })
     }
     // Pictures no hub names any more go, once every hub's fleet is known.
-    val personaIds = states.flatMap { h -> h.fleet.personas.values.map { it.image_id } }.toSet()
-    val fleetsKnown = states.isNotEmpty() && states.all { it.fleet.rev > 0 }
+    val personaIds = allStates.flatMap { h -> h.fleet.personas.values.map { it.image_id } }.toSet()
+    val fleetsKnown = allStates.isNotEmpty() && allStates.all { it.fleet.rev > 0 }
     LaunchedEffect(personaIds, fleetsKnown) {
         if (fleetsKnown) withContext(Dispatchers.IO) { Personas.prune(personaIds) }
     }
     // So do repository pictures no session names (docs/protocol.md §5.4).
-    val repoFaceIds = states.flatMap { h -> h.fleet.sessions.values.map { it.repo_avatar } }.filter { it.isNotEmpty() }.toSet()
+    val repoFaceIds = allStates.flatMap { h -> h.fleet.sessions.values.map { it.repo_avatar } }.filter { it.isNotEmpty() }.toSet()
     LaunchedEffect(repoFaceIds, fleetsKnown) {
         if (fleetsKnown) withContext(Dispatchers.IO) { RepoFaces.prune(repoFaceIds) }
     }
-    LaunchedEffect(warp) {
-        if (warp == null) return@LaunchedEffect
-        open = warp
-        terminal = false
-        creating = null
-        onWarpHandled()
+    val switchSpace: (String) -> Unit = { target ->
+        if (target != activeId) {
+            hubs.selectHub(target)
+            open = null
+            terminal = false
+            creating = null
+            starting = null
+            askKeeper = null
+            avatarFor = null
+            renameFor = null
+            nav = nav.root(nav.tab)
+        }
     }
-    // From the widget or the tile: the 现在 tab, where what needs you is on top.
-    LaunchedEffect(home) {
-        if (home == null) return@LaunchedEffect
-        open = null
-        terminal = false
-        creating = null
-        nav = nav.root(Tab.NOW)
-        nowToTop++
-        onHomeHandled()
-    }
-    LaunchedEffect(project) {
-        if (project == null) return@LaunchedEffect
-        open = null
-        terminal = false
-        creating = null
-        nav = nav.root(Tab.PROJECTS).push(PROJECT + project)
-        onProjectHandled()
+    // Tapping a notification (or launcher shortcut) switches space first, then opens its destination.
+    LaunchedEffect(warp, space, project, home) {
+        if (warp == null && space == null && project == null && home == null) return@LaunchedEffect
+        val targetHub = space ?: warp?.substringBefore('|')?.takeIf { it.isNotEmpty() && it != warp }
+        val knownTarget = targetHub == null || allStates.isEmpty() || allStates.any { it.account.hubId == targetHub }
+        if (targetHub != null) {
+            if (knownTarget && targetHub != activeId) {
+                hubs.selectHub(targetHub)
+                nav = nav.root(nav.tab)
+                starting = null
+                askKeeper = null
+                avatarFor = null
+                renameFor = null
+            }
+            onSpaceHandled()
+        }
+        when {
+            !knownTarget -> {
+                onWarpHandled()
+                onProjectHandled()
+                onHomeHandled()
+            }
+            warp != null -> {
+                open = warp
+                terminal = false
+                creating = null
+                onWarpHandled()
+            }
+            project != null -> {
+                open = null
+                terminal = false
+                creating = null
+                nav = nav.root(Tab.PROJECTS).push(PROJECT + project)
+                onProjectHandled()
+            }
+            home != null -> {
+                open = null
+                terminal = false
+                creating = null
+                nav = nav.root(Tab.NOW)
+                nowToTop++
+                onHomeHandled()
+            }
+            space != null -> {
+                open = null
+                terminal = false
+                creating = null
+                nav = nav.root(Tab.NOW)
+            }
+        }
     }
 
-    if (states.isEmpty() || adding || kindle != null) {
+    if (allStates.isEmpty() || adding || kindle != null) {
         PairScreen(
             hubs, kindle,
             onDone = { adding = false; onKindleHandled() },
-            onCancel = if (states.isEmpty()) null else ({ adding = false; onKindleHandled() }),
+            onCancel = if (allStates.isEmpty()) null else ({ adding = false; onKindleHandled() }),
         )
         return
     }
@@ -278,23 +326,24 @@ fun AppRoot(
         // The list side: a tab, or a page opened from it. Each keeps its
         // scroll and search while another shows.
         val saved = rememberSaveableStateHolder()
+        val spaceKey = activeId ?: ""
         val list: @Composable (Modifier) -> Unit = { m ->
             AnimatedContent(
-                targetState = nav.screen,
+                targetState = spaceKey to nav.screen,
                 transitionSpec = {
-                    if (targetState.tab != initialState.tab) {
+                    if (initialState.first != targetState.first || targetState.second.tab != initialState.second.tab) {
                         fadeIn(Motion.snappy()) togetherWith fadeOut(Motion.snappy())
                     } else {
-                        val forward = targetState.depth > initialState.depth
+                        val forward = targetState.second.depth > initialState.second.depth
                         val enter = slideInHorizontally(Motion.smooth()) { if (forward) it / 4 else -it / 10 } + fadeIn(Motion.smooth())
                         val exit = slideOutHorizontally(Motion.smooth()) { if (forward) -it / 10 else it / 4 } + fadeOut(Motion.snappy())
-                        (enter togetherWith exit).apply { targetContentZIndex = targetState.depth.toFloat() }
+                        (enter togetherWith exit).apply { targetContentZIndex = targetState.second.depth.toFloat() }
                     }
                 },
                 modifier = m,
                 label = "list",
-            ) { s ->
-                saved.SaveableStateProvider("${s.tab}/${s.page}") {
+            ) { (tabSpace, s) ->
+                saved.SaveableStateProvider("$tabSpace/${s.tab}/${s.page}") {
                     val page = s.page
                     when {
                         page != null && page.startsWith(BOARD) -> BoardPage(
@@ -338,6 +387,7 @@ fun AppRoot(
                         }
                         s.tab == Tab.PROJECTS -> ProjectsScreen(
                             states, pins, onOpen = openSession, onProject = { nav = nav.push(PROJECT + it) }, actions = actions, selected = selected,
+                            onReconnect = hubs::reconnect,
                         )
                         s.tab == Tab.MACHINES -> MachinesScreen(
                             hubs, updater, states, onMachine = { h, mId -> nav = nav.push("$MACHINE$h|$mId") }, actions = actions,
@@ -348,6 +398,7 @@ fun AppRoot(
                             updater, states, onOpen = openSession, selected = selected, onPlus = plus,
                             onSolo = { nav = nav.push(SOLO) }, onUpdates = { updates = true },
                             onBoard = { nav = nav.push(BOARD + it) }, onAddMachine = onAddMachine,
+                            onReconnect = hubs::reconnect,
                         )
                         else -> NowScreen(
                             hubs, updater, states, onOpen = openSession, selected = selected,
@@ -362,7 +413,6 @@ fun AppRoot(
             }
         }
 
-        val now = rememberNow()
         val needsYou = needsYouCount(states, now)
         // A pinned project in the side bar: its page on the 项目 tab.
         val pinned = if (panes == Panes.ONE) emptyList() else {
@@ -435,7 +485,12 @@ fun AppRoot(
                 if (s.open == null && s.creating == null) {
                     // Phones and the outer screen: the tabs at the bottom (docs/layout.md §4).
                     Column(Modifier.fillMaxSize().background(palette.page)) {
-                        list(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars))
+                        val showSwitcher = switcherItems.size > 1 && nav.top == null
+                        if (showSwitcher) SpaceSwitcher(switcherItems, onSelect = switchSpace)
+                        val listModifier = Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars).let {
+                            if (showSwitcher) it.consumeWindowInsets(WindowInsets.statusBars) else it
+                        }
+                        list(listModifier)
                         TabBar(nav.tab, needsYou, onTab)
                     }
                 } else {
@@ -461,7 +516,14 @@ fun AppRoot(
                     )
                 } else {
                 val listWidth = if (panes == Panes.WIDE) 400.dp else maxOf(320.dp, (width - RailWidth) * 0.42f)
-                list(Modifier.width(listWidth).fillMaxHeight())
+                Column(Modifier.width(listWidth).fillMaxHeight()) {
+                    val showSwitcher = switcherItems.size > 1 && nav.top == null
+                    if (showSwitcher) SpaceSwitcher(switcherItems, onSelect = switchSpace)
+                    val listModifier = Modifier.weight(1f).fillMaxWidth().let {
+                        if (showSwitcher) it.consumeWindowInsets(WindowInsets.statusBars) else it
+                    }
+                    list(listModifier)
+                }
                 VerticalDivider(color = palette.separator)
                 AnimatedContent(
                     targetState = screen,

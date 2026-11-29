@@ -529,11 +529,7 @@ fun HubLight.color(): Color = when (this) {
 }
 
 /** When a cache is from: the time today, else the date too. */
-fun cacheTime(ms: Long, now: Long): String {
-    val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault())
-    val pattern = if (day.format(java.util.Date(ms)) == day.format(java.util.Date(now))) "HH:mm" else "MM/dd HH:mm"
-    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(ms))
-}
+fun cacheTime(ms: Long, now: Long): String = app.bonfire.data.formatCacheTime(ms, now)
 
 /** The search field. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -591,17 +587,22 @@ fun searchActions(
 }
 
 /** Projects pinned on this device (docs/layout.md §3.2), in the order pinned. Later the hub keeps them for every device. */
-class Pins(context: Context) {
+class Pins(context: Context, hubId: String? = null, migrateLegacy: Boolean = false) {
     private val prefs = context.getSharedPreferences("home", Context.MODE_PRIVATE)
+    private val key = if (hubId.isNullOrEmpty()) KEY else "$KEY:$hubId"
     val names = mutableStateListOf<String>().apply {
-        addAll(prefs.getString(KEY, "").orEmpty().split('\n').filter { it.isNotEmpty() })
+        if (migrateLegacy && key != KEY && !prefs.contains(key) && prefs.contains(KEY)) {
+            val legacy = prefs.getString(KEY, "").orEmpty()
+            prefs.edit().putString(key, legacy).remove(KEY).apply()
+        }
+        addAll(prefs.getString(key, "").orEmpty().split('\n').filter { it.isNotEmpty() })
     }
 
     operator fun contains(name: String) = name in names
 
     fun toggle(name: String) {
         if (name in names) names.remove(name) else names.add(name)
-        prefs.edit().putString(KEY, names.joinToString("\n")).apply()
+        prefs.edit().putString(key, names.joinToString("\n")).apply()
     }
 
     private companion object {
@@ -610,7 +611,7 @@ class Pins(context: Context) {
 }
 
 @Composable
-fun rememberPins(): Pins {
+fun rememberPins(hubId: String? = null, migrateLegacy: Boolean = false): Pins {
     val ctx = LocalContext.current
-    return remember { Pins(ctx.applicationContext) }
+    return remember(hubId) { Pins(ctx.applicationContext, hubId, migrateLegacy) }
 }

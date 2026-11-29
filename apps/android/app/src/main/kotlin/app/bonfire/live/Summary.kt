@@ -2,6 +2,7 @@ package app.bonfire.live
 
 import android.content.Context
 import app.bonfire.data.Fleet
+import app.bonfire.data.Spaces
 import app.bonfire.data.key
 import app.bonfire.ui.displayTitle
 import app.bonfire.ui.preview
@@ -77,7 +78,7 @@ data class HubSummary(
 
         /** A summary push's data; null if it is not one. */
         fun fromPush(d: Map<String, String>): HubSummary? {
-            val hub = d["hub"] ?: return null
+            val hub = Spaces.pushHubId(d) ?: return null
             if (d["kind"] != "summary") return null
             val arr = runCatching { JSONArray(d["top"] ?: "[]") }.getOrDefault(JSONArray())
             return HubSummary(

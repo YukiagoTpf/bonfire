@@ -66,6 +66,16 @@ export class HubError extends Error {
 /** The request never left: safe to send again on the next connection. */
 class NotSent extends Error {}
 
+/** Thrown by `LinkOptions.resolveUrl` when the credential itself is rejected (401/403). */
+export class TicketRejectedError extends Error {
+  readonly code: number;
+  constructor(code: number, message = "not authorized") {
+    super(message);
+    this.name = "TicketRejectedError";
+    this.code = code;
+  }
+}
+
 /** What a WebSocket has to do for the link; the browser's does, and tests pass a fake. */
 export interface SocketLike {
   binaryType: string;
@@ -79,6 +89,12 @@ export interface SocketLike {
 export interface LinkOptions {
   /** wss://<host>/v1/client. */
   url: string;
+  /**
+   * Optional async URL resolver called before every dial (used by cross-origin
+   * spaces to mint a fresh single-use `/v1/ws-ticket` and append `?ticket=`).
+   * The returned URL is never logged.
+   */
+  resolveUrl?: () => Promise<string>;
   /** ClientHello's fields; the link adds the version and the drops. */
   hello: () => { appVersion: string; platform: string; deviceId: string; capabilities: string[] };
   socket?: (url: string) => SocketLike;
@@ -120,6 +136,8 @@ export class HubLink {
   private status: LinkStatus = { kind: "connecting" };
   private conn: Conn | null = null;
   private count = 0;
+  private dialSeq = 0;
+  private dialing = false;
   private ids = 0n;
   private readonly pending = new Map<bigint, Pending>();
   private backoff: number = TIMING.backoffMin;
@@ -170,6 +188,8 @@ export class HubLink {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.dialSeq++;
+    this.dialing = false;
     clearTimeout(this.retry);
     clearTimeout(this.offlineTimer);
     const c = this.conn;
@@ -262,11 +282,43 @@ export class HubLink {
 
   private dial() {
     this.retry = undefined;
-    if (this.stopped || this.status.kind === "rejected" || this.conn) return;
+    if (this.stopped || this.status.kind === "rejected" || this.conn || this.dialing) return;
+    if (!this.opts.resolveUrl) {
+      this.openSocket(this.opts.url);
+      return;
+    }
+    const seq = ++this.dialSeq;
+    this.dialing = true;
+    this.opts
+      .resolveUrl()
+      .then(
+        (resolvedUrl) => {
+          if (this.stopped || this.dialSeq !== seq) return;
+          this.dialing = false;
+          if (this.status.kind === "rejected" || this.conn) return;
+          this.openSocket(resolvedUrl);
+        },
+        (e: unknown) => {
+          if (this.stopped || this.dialSeq !== seq) return;
+          this.dialing = false;
+          if (e instanceof TicketRejectedError) {
+            clearTimeout(this.offlineTimer);
+            this.setStatus({ kind: "rejected", code: e.code });
+            for (const done of this.waiters) done();
+            this.waiters.clear();
+            return;
+          }
+          this.markDown("ticket failed");
+          this.schedule(false, 0, 0);
+        },
+      );
+  }
+
+  private openSocket(targetUrl: string) {
     const make = this.opts.socket ?? ((url: string) => new WebSocket(url) as unknown as SocketLike);
     let socket: SocketLike;
     try {
-      socket = make(this.opts.url);
+      socket = make(targetUrl);
     } catch {
       this.schedule(false, 0, 0);
       return;

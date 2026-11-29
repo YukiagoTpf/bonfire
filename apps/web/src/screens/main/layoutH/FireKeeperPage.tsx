@@ -13,6 +13,7 @@ import { Notice } from "@/ui/Notice";
 
 import { eligibleFireKeeperEnvs } from "../../project/projectState";
 import { SessionView } from "../../session/SessionView";
+import { ConnectionLine } from "../parts";
 import { leaderGroups } from "./fleet";
 import { StartFireKeeperSheet } from "./StartFireKeeperSheet";
 
@@ -32,6 +33,7 @@ export function FireKeeperPage({
   onOpenProject,
   elsewhere,
   initialStartSheet = false,
+  showConnection = true,
 }: {
   newChat: boolean;
   onDismissNewChat: () => void;
@@ -40,6 +42,8 @@ export function FireKeeperPage({
   elsewhere?: { detail: string; label: string; go?: () => void };
   /** Gallery hook to preview the open 「开一个 Fire Keeper」 sheet. */
   initialStartSheet?: boolean;
+  /** Shows the offline cache line above the conversation (off on Layout I, which renders it at shell level). */
+  showConnection?: boolean;
 }) {
   const hub = useHub();
   const [startOpen, setStartOpen] = useState(initialStartSheet);
@@ -52,24 +56,29 @@ export function FireKeeperPage({
 
   if (running) {
     return (
-      <SessionView
-        sessionId={running.id}
-        header={false}
-        showConnection={false}
-        compactControls="auto"
-        teamTab={false}
-        chat
-        onOpenSession={onOpen}
-        onOpenProject={onOpenProject}
-        intro={<FireKeeperIntro empty={!hub.details[running.id]?.turns.length} />}
-        composerAccessory={
-          newChat ? (
-            <Notice tone="info" onDismiss={onDismissNewChat}>
-              演示里还不能新建会话
-            </Notice>
-          ) : undefined
-        }
-      />
+      <div className="flex h-full min-h-0 flex-col bg-bg">
+        {showConnection ? <ConnectionLine /> : null}
+        <div className="min-h-0 flex-1">
+          <SessionView
+            sessionId={running.id}
+            header={false}
+            showConnection={false}
+            compactControls="auto"
+            teamTab={false}
+            chat
+            onOpenSession={onOpen}
+            onOpenProject={onOpenProject}
+            intro={<FireKeeperIntro empty={!hub.details[running.id]?.turns.length} />}
+            composerAccessory={
+              newChat ? (
+                <Notice tone="info" onDismiss={onDismissNewChat}>
+                  演示里还不能新建会话
+                </Notice>
+              ) : undefined
+            }
+          />
+        </div>
+      </div>
     );
   }
 

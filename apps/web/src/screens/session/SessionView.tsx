@@ -39,6 +39,8 @@ import { usePaneVisible } from "@/ui/paneVisible";
 
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { composerIsCompact } from "./compactControls";
+import { useSpaceDraft } from "@/spaces";
+import { ConnectionLine } from "../main/parts";
 import { EarlierTurns, useSessionScroll } from "./EarlierTurns";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
@@ -108,17 +110,11 @@ export function SessionView({
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useSpaceDraft(`session:${sessionId}`);
   const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
   const [view, setView] = useState<"talk" | "team">("talk");
   const { scroller, onScroll, beginHold, endHold } = useSessionScroll(sessionId);
-  const draft = drafts[sessionId] ?? "";
-  const setDraftFor = (id: string, next: string | ((cur: string) => string)) =>
-    setDrafts((all) => {
-      const cur = all[id] ?? "";
-      const val = typeof next === "function" ? next(cur) : next;
-      return val === cur ? all : { ...all, [id]: val };
-    });
+  const setDraftFor = (_id: string, next: string | ((cur: string) => string)) => setDraft(next);
   const page = useRef<HTMLDivElement>(null);
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
@@ -149,8 +145,8 @@ export function SessionView({
         </div>
       ) : null}
       {showConnection && !hub.hub.connected ? (
-        <div className="border-b border-border bg-surface px-4 py-1.5">
-          <Notice tone="warning">连不上 Firelink，正在重连</Notice>
+        <div className="border-b border-border bg-surface">
+          <ConnectionLine />
         </div>
       ) : null}
       <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">

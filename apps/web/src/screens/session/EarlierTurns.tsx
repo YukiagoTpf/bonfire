@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type UIEvent } from "react";
 
 import { useTransport } from "@/model/hub";
 import { failureText } from "@/model/transport";
+import { useActiveSpace, useSpaceManager } from "@/spaces";
 import { Button } from "@/ui/Button";
 import { Notice } from "@/ui/Notice";
 
@@ -28,19 +29,29 @@ interface ScrollHold {
  *   delta so prepended turns and expanding items keep the viewport steady.
  */
 export function useSessionScroll(sessionId: string) {
+  const manager = useSpaceManager();
+  const activeSpace = useActiveSpace();
+  const spaceId = activeSpace?.id ?? "default";
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const hold = useRef<ScrollHold | null>(null);
-  const lastSession = useRef(sessionId);
+  const lastKey = useRef<string | null>(null);
+  const scrollKey = `${spaceId}\0${sessionId}`;
 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (lastSession.current !== sessionId) {
-      lastSession.current = sessionId;
+    if (lastKey.current !== scrollKey) {
+      lastKey.current = scrollKey;
       hold.current = null;
-      nearBottom.current = true;
-      el.scrollTop = el.scrollHeight;
+      const saved = manager?.getScroll(spaceId, sessionId);
+      if (saved !== undefined) {
+        el.scrollTop = saved;
+        nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      } else {
+        nearBottom.current = true;
+        el.scrollTop = el.scrollHeight;
+      }
       return;
     }
     if (hold.current) {
@@ -64,6 +75,7 @@ export function useSessionScroll(sessionId: string) {
       else hold.current = null;
     }
     nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (manager) manager.setScroll(spaceId, sessionId, el.scrollTop);
   };
 
   const beginHold = () => {

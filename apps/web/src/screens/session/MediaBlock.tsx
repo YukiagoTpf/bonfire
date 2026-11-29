@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { attachmentKind, byteSize, safeMediaUrl } from "@/model/attachments";
+import { useMediaUrl } from "@/model/hub";
 import type { AttachmentView } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { AttachIcon, ImageIcon, ReadFileIcon, RetryIcon, UpdateIcon } from "@/ui/icons";
@@ -74,15 +75,17 @@ function ImageThumb({
 }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const url = safeMediaUrl(file.url);
+  const rawUrl = safeMediaUrl(file.url);
+  const resolved = useMediaUrl(rawUrl, attempt);
+  const url = resolved.url;
   const label = file.name || "图片";
 
-  if (!url || failed) {
+  if (!rawUrl || failed || resolved.failed) {
     return (
       <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-sunken px-3 py-2 text-xs text-secondary">
         <ImageIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
-        <span className="max-w-44 truncate">{failed ? "图片没加载出来" : label}</span>
-        {url && failed ? (
+        <span className="max-w-44 truncate">{failed || resolved.failed ? "图片没加载出来" : label}</span>
+        {rawUrl && (failed || resolved.failed) ? (
           <IconButton
             icon={RetryIcon}
             size="sm"
@@ -93,6 +96,15 @@ function ImageThumb({
             }}
           />
         ) : null}
+      </div>
+    );
+  }
+
+  if (!url) {
+    return (
+      <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-sunken px-3 py-2 text-xs text-secondary">
+        <ImageIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
+        <span className="max-w-44 truncate">{label}</span>
       </div>
     );
   }
@@ -118,8 +130,9 @@ function ImageThumb({
 
 function VideoItem({ file }: { file: AttachmentView }) {
   const [failed, setFailed] = useState(false);
-  const url = safeMediaUrl(file.url);
-  if (!url || failed) return <FileCard file={file} />;
+  const resolved = useMediaUrl(safeMediaUrl(file.url));
+  const url = resolved.url;
+  if (!url || failed || resolved.failed) return <FileCard file={file} />;
   const label = file.name || "视频";
   const size = byteSize(file.size);
   return (
@@ -150,7 +163,8 @@ function VideoItem({ file }: { file: AttachmentView }) {
  * use this card and are never rendered as HTML.
  */
 function FileCard({ file }: { file: AttachmentView }) {
-  const url = safeMediaUrl(file.url);
+  const resolved = useMediaUrl(safeMediaUrl(file.url));
+  const url = resolved.failed ? undefined : resolved.url;
   const name = file.name || "文件";
   const size = byteSize(file.size);
   const html = file.mime.toLowerCase().startsWith("text/html") || /\.html?$/iu.test(name);

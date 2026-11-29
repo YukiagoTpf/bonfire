@@ -14,6 +14,7 @@ import {
 } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
 import { Demo } from "./Demo";
+import { SpacesDemo } from "./SpacesDemo";
 import {
   AgentPrimitivesShowcase,
   AvatarsShowcase,
@@ -225,6 +226,29 @@ export const GALLERY: Record<string, GalleryScreen> = {
         page: "fire-keeper",
         manage: true,
       }),
+    },
+  },
+  spaces: {
+    title: "空间（多 hub）",
+    states: {
+      "two-spaces": showcase("两个空间（个人 / 公司）", () => (
+        <SpacesDemo withCompany companyReachable companyWaiting={false} />
+      )),
+      "red-dot": showcase("另一空间有待回答（红点，不露内容）", () => (
+        <SpacesDemo withCompany companyReachable companyWaiting />
+      )),
+      "unreachable-cache": showcase("当前空间断线（显示缓存 + 重连）", () => (
+        <SpacesDemo withCompany companyReachable activeCompanyDropped companyWaiting />
+      )),
+      "single-space": showcase("仅单个空间（公司连不上，隐藏切换器）", () => (
+        <SpacesDemo withCompany companyReachable={false} companyWaiting={false} />
+      )),
+      manage: showcase("设置：空间列表（含现在连不上）", () => (
+        <SpacesDemo withCompany companyReachable={false} companyWaiting={false} initialPlace={{ page: "fire-keeper", manage: true }} />
+      )),
+      "manage-add": showcase("设置：添加空间面板", () => (
+        <SpacesDemo withCompany={false} initialPlace={{ page: "fire-keeper", manage: true, addSpaceSheet: true }} />
+      )),
     },
   },
   terminal: {

@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { Transport } from "./transport";
 import type { FireKeeperAvatarView, HubSnapshot } from "./types";
@@ -53,4 +53,45 @@ export function useWatchLedger(projectId: string | undefined): void {
 export function useWatchPlugins(enabled: boolean): void {
   const transport = useTransport();
   useEffect(() => (enabled ? transport.watchPlugins() : undefined), [transport, enabled]);
+}
+
+/**
+ * Resolves a hub media URL (`/v1/blobs/...` or `/v1/personas/...`) for the active
+ * space. Same-origin spaces and fixtures return the URL directly; cross-origin
+ * spaces fetch with Authorization and return a local `blob:` URL.
+ */
+export function useMediaUrl(rawUrl: string | undefined, attempt = 0): { url: string | undefined; failed: boolean } {
+  const transport = use(TransportContext);
+  const needsAuthFetch = Boolean(
+    rawUrl &&
+      transport?.crossOrigin &&
+      transport.resolveMediaUrl &&
+      (rawUrl.startsWith("/v1/blobs/") || rawUrl.startsWith("/v1/personas/")),
+  );
+  const key = needsAuthFetch && rawUrl ? `${rawUrl}#${attempt}` : "";
+  const [resolved, setResolved] = useState<{ key: string; url: string | undefined; failed: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!needsAuthFetch || !rawUrl || !transport?.resolveMediaUrl) return;
+    const ctrl = new AbortController();
+    let active = true;
+    void transport.resolveMediaUrl(rawUrl, ctrl.signal).then(
+      (url) => {
+        if (!active) return;
+        setResolved({ key, url, failed: url === undefined });
+      },
+      () => {
+        if (!active) return;
+        setResolved({ key, url: undefined, failed: true });
+      },
+    );
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, [needsAuthFetch, rawUrl, transport, key]);
+
+  if (!needsAuthFetch) return { url: rawUrl, failed: false };
+  if (resolved && resolved.key === key) return { url: resolved.url, failed: resolved.failed };
+  return { url: undefined, failed: false };
 }

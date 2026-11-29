@@ -61,7 +61,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
 
   const [view, setView] = useState<View>(() => {
-    if (initial?.manage || initial?.plugins) return { kind: "settings" };
+    if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
     if (initialProjectRepo) return { kind: "repo", key: initialProjectRepo.key };
     if (start && initial?.page === "agents") return { kind: "repo", key: start.repo.key };
     return { kind: "fire-keeper" };
@@ -272,6 +272,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               onOpenProject={openProject}
               elsewhere={elsewhere}
               initialStartSheet={initial?.startFireKeeperSheet}
+              showConnection={false}
             />
           </TerminalDock>
         </div>
@@ -283,6 +284,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onBack={() => (lastRepo ? goRepo(lastRepo) : setView({ kind: "fire-keeper" }))}
         short={false}
         initialPlugins={initial?.plugins}
+        initialAddSpace={initial?.addSpaceSheet}
       />
     );
   } else if (repo && layout) {

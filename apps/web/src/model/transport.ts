@@ -140,6 +140,14 @@ export interface Transport {
   uploadFireKeeperAvatar(blob: Blob): Promise<void>;
   /** Restores the default Fire Keeper avatar (owner only, DELETE /v1/personas/fire_keeper). */
   deleteFireKeeperAvatar(): Promise<void>;
+  /** True when connected to a cross-origin extra space (no cookies; media loads via Authorization). */
+  readonly crossOrigin?: boolean;
+  /**
+   * Resolves a hub-relative media path (`/v1/blobs/...` or `/v1/personas/...`)
+   * into a browser-loadable URL. Cross-origin spaces fetch with Authorization
+   * and return a cached local `blob:` URL; same-origin spaces omit this.
+   */
+  resolveMediaUrl?(path: string, signal?: AbortSignal): Promise<string | undefined>;
   /** Subscribes to the owner-only `plugins` catalog topic while the Plugins page is open (protocol §11.13). */
   watchPlugins(): () => void;
   /** Queries a machine's current plugin catalog on demand (PluginRequest.state). */

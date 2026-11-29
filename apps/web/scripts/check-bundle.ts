@@ -10,8 +10,13 @@ import { join } from "node:path";
 
 const MARKERS = ["Bonfire gallery", "这是演示数据", "acme-api", "/home/me/"];
 
-/** Only ever on the development server (vite.config.ts devHub). */
-const DEV_ONLY = [/BONFIRE_DEV_/u, /authorization/iu, /Bonfire [A-Za-z0-9_-]{16,}/u];
+/**
+ * Only ever on the development server (vite.config.ts devHub).
+ * Production multi-space web clients legitimately send runtime Authorization
+ * headers for cross-origin extra spaces, so we guard against dev-proxy code
+ * and baked-in tokens rather than the generic header name.
+ */
+const DEV_ONLY = [/BONFIRE_DEV_/u, /devProxyAllows/u, /Bonfire [A-Za-z0-9_-]{16,}/u];
 
 /** Matches Vite's default 500 kB chunk budget (1 kB = 1000 bytes in Vite's reporter). */
 const MAX_CHUNK_BYTES = 500_000;

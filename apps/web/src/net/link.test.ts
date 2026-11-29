@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AttentionRulesSchema, MarkSeenSchema, OkSchema } from "@/protocol/bonfire/v1/client_pb";
 
 import { decode, encode, PROTOCOL_VERSION } from "./envelope";
-import { HubError, HubLink, TIMING, type LinkStatus } from "./link";
+import { HubError, HubLink, TicketRejectedError, TIMING, type LinkStatus } from "./link";
 import { socketFactory } from "./testing";
 
 const markSeen = { case: "markSeen", value: create(MarkSeenSchema) } as const;
@@ -317,5 +317,35 @@ describe("HubLink", () => {
     expect(sockets[0]!.closed).toBeDefined();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(sockets).toHaveLength(1);
+  });
+
+  it("resolves a fresh single-use ticket URL before every dial and rejects on TicketRejectedError", async () => {
+    const { sockets, make } = socketFactory();
+    let calls = 0;
+    const link = new HubLink({
+      url: "wss://work.example.com:8443/v1/client",
+      resolveUrl: async () => {
+        calls++;
+        if (calls === 3) throw new TicketRejectedError(4401, "revoked");
+        return `wss://work.example.com:8443/v1/client?ticket=tk-${calls}`;
+      },
+      socket: make,
+      random: () => 0,
+      hello: () => ({ appVersion: "dev", platform: "web", deviceId: "dev-work", capabilities: ["runtime"] }),
+    });
+    link.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.url).toBe("wss://work.example.com:8443/v1/client?ticket=tk-1");
+
+    sockets[0]!.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.url).toBe("wss://work.example.com:8443/v1/client?ticket=tk-2");
+
+    sockets[1]!.serverClose(1006);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(link.getStatus()).toEqual({ kind: "rejected", code: 4401 });
+    expect(sockets).toHaveLength(2);
   });
 });

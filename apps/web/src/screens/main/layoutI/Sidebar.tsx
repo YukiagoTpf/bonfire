@@ -1,5 +1,6 @@
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
+import { SpaceSwitcher } from "@/spaces";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { ComputerIcon, SettingsIcon } from "@/ui/icons";
@@ -68,6 +69,7 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
 
   return (
     <nav aria-label={hasLedger ? `${NAMES.superAgent}、项目和设置` : `${NAMES.superAgent}、仓库和设置`} className="flex w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
+      <SpaceSwitcher variant="rail" />
       <div className="flex h-10 shrink-0 items-center px-2">
         <Tooltip label={`${NAMES.superAgent}（${MOD}J 来回切）`}>
           <button

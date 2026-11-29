@@ -136,11 +136,22 @@ func (r *runner) openedEventLocked(p *pendingIx, at time.Time) runtime.Interacti
 		ev.Plan = &runtime.PlanReview{Markdown: plan.Plan, PlanFilePath: plan.PlanFilePath, AllowModeSwitch: true, AllowedModes: slices.Clone(p.Modes)}
 	default:
 		ev.Title = firstNonEmpty(p.DisplayName, p.ToolName)
+		// The summary is what will run (the command, the file): the agent's
+		// description of it is its words, so it goes with the reason. A card
+		// must never show "Clean the build" for rm -rf.
+		summary := firstNonEmpty(toolSummary(p.ToolName, parseToolInput(p.Input), r.cwd), p.Description)
+		reason := p.Reason
+		if d := strings.TrimSpace(p.Description); d != "" && d != summary {
+			reason = d
+			if p.Reason != "" {
+				reason += " (" + p.Reason + ")"
+			}
+		}
 		ev.Permission = &runtime.PermissionReq{
 			ToolName:           p.ToolName,
-			Summary:            firstNonEmpty(p.Description, toolSummary(p.ToolName, parseToolInput(p.Input), r.cwd)),
+			Summary:            summary,
 			Input:              string(p.Input),
-			Reason:             p.Reason,
+			Reason:             reason,
 			Options:            permissionOptions(p.Suggestions),
 			AllowRejectMessage: true,
 		}

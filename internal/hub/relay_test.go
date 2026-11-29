@@ -478,7 +478,9 @@ func TestRelayLimitsAndIdle(t *testing.T) {
 func TestByteRate(t *testing.T) {
 	b := &byteRate{n: 10_000}
 	start := time.Now()
-	b.take(25_000)
+	if err := b.take(context.Background(), 25_000); err != nil {
+		t.Fatal(err)
+	}
 	if time.Since(start) < time.Second {
 		t.Fatal("rate limiter did not wait")
 	}
@@ -924,6 +926,117 @@ func TestRelayDialGuardBlocksLocalAndRebinding(t *testing.T) {
 		c.Close()
 		if code != http.StatusBadGateway {
 			t.Fatalf("hostname localhost got %d, want 502", code)
+		}
+	})
+}
+
+type hijackPipeWriter struct {
+	httptest.ResponseRecorder
+	conn net.Conn
+}
+
+func (h *hijackPipeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return h.conn, bufio.NewReadWriter(bufio.NewReader(h.conn), bufio.NewWriter(h.conn)), nil
+}
+
+func TestRelayFlushDeadlineCtxRateAndGlobalCap(t *testing.T) {
+	// 1. Global tunnel cap enforced across different devices and spaces.
+	t.Run("global_cap", func(t *testing.T) {
+		th := newTestHub(t)
+		echoAddr := startEchoListener(t)
+		th.addRelayForTest("hsp1", echoAddr)
+		th.mu.Lock()
+		th.uplinks = append(th.uplinks, &uplink{
+			h: th.Hub, cfg: LinkConfig{Name: "work2", Relay: true},
+			log: th.log, remoteID: "hsp2", remoteName: "work2",
+			welcomed: true, relayAddr: echoAddr,
+			machines: map[string]*daemonConn{},
+			wake:     make(chan struct{}, 1), done: make(chan struct{}),
+		})
+		th.mu.Unlock()
+		th.relayMaxPerDevice = 4
+		th.relayMaxPerSpace = 4
+		th.relayMaxTotal = 2
+
+		srv := httptest.NewServer(th.Handler())
+		t.Cleanup(srv.Close)
+		_, tok1 := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+		_, tok2 := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+		_, tok3 := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+		code1, _, c1 := bonfireCONNECT(t, srv.URL, "hsp1:443", tok1)
+		if code1 != http.StatusOK {
+			t.Fatalf("c1 got %d", code1)
+		}
+		defer c1.Close()
+		code2, _, c2 := bonfireCONNECT(t, srv.URL, "hsp2:443", tok2)
+		if code2 != http.StatusOK {
+			t.Fatalf("c2 got %d", code2)
+		}
+		defer c2.Close()
+
+		// 3rd tunnel hits global cap (429) even though per-device and per-space caps are 4.
+		code3, _, c3 := bonfireCONNECT(t, srv.URL, "hsp1:443", tok3)
+		c3.Close()
+		if code3 != http.StatusTooManyRequests {
+			t.Fatalf("3rd tunnel bypassed relayMaxTotal=2: got %d, want 429", code3)
+		}
+		c1.Close()
+		waitFor(t, "global slot freed", func() bool {
+			code, _, c := bonfireCONNECT(t, srv.URL, "hsp1:443", tok3)
+			c.Close()
+			return code == http.StatusOK
+		})
+	})
+
+	// 2. byteRate.take returns promptly when ctx is cancelled.
+	t.Run("ctx_aware_rate_limiter", func(t *testing.T) {
+		b := &byteRate{n: 1}
+		if err := b.take(context.Background(), 1); err != nil {
+			t.Fatalf("initial take: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		err := b.take(ctx, 10)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected DeadlineExceeded, got %v", err)
+		}
+		if elapsed > 300*time.Millisecond {
+			t.Fatalf("byteRate.take blocked %v after ctx cancellation", elapsed)
+		}
+	})
+
+	// 3. Stalled client socket during 200 Connection Established Flush honours write deadline.
+	t.Run("flush_write_deadline", func(t *testing.T) {
+		th := newTestHub(t)
+		echoAddr := startEchoListener(t)
+		th.addRelayForTest("hsp1", echoAddr)
+		th.relayIdle = 50 * time.Millisecond
+		_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+		serverSide, clientSide := net.Pipe()
+		defer clientSide.Close()
+		defer serverSide.Close()
+
+		hw := &hijackPipeWriter{ResponseRecorder: *httptest.NewRecorder(), conn: serverSide}
+		req := httptest.NewRequest(http.MethodConnect, "https://hsp1:443", nil)
+		req.Host = "hsp1:443"
+		req.URL.Host = "hsp1:443"
+		req.Header.Set("Proxy-Authorization", "Bonfire "+tok)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			th.Handler().ServeHTTP(hw, req)
+		}()
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+			clientSide.Close()
+			<-done
+			t.Fatal("s.relay hung on stalled buf.Flush without write deadline")
 		}
 	})
 }

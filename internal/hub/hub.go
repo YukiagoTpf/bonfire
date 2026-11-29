@@ -86,8 +86,8 @@ type Hub struct {
 	relayLookup func(context.Context, string) ([]netip.Addr, error)
 	relays      relayGate
 	// Zero means the defaults in relay.go.
-	relayMaxPerDevice, relayMaxPerSpace, relayBytesPerSec int
-	relayIdle                                             time.Duration
+	relayMaxPerDevice, relayMaxPerSpace, relayMaxTotal, relayBytesPerSec int
+	relayIdle                                                            time.Duration
 
 	// Port forwarding (tunnels.go), apart from the fleet lock: by the
 	// hub's id, and the hub's id by the phone's.

@@ -1728,7 +1728,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 2. 个人 hub 按目标找到那条 relay 链路，拨它的 TCP 地址（直连用 `url` 的 host:port，tailcat 用本地转发端口）。
 3. 回 `HTTP/1.1 200 Connection Established`，之后双向拷贝，不看字节。
 4. 客户端在隧道里对**目标空间的地址**做 TLS（主机名和 pin 都按那个地址），用那个空间自己的设备 token 登 `/v1/client`。个人 hub 的凭据不进隧道。
-5. 每设备最多 4 条、每空间最多 8 条并发；合计约 2 MB/s；空闲 60 秒断开。结束时记一行日志（device、space、duration、bytes），不记内容。
+5. 每设备最多 4 条、每空间最多 8 条、全局最多 64 条并发；合计约 2 MB/s；空闲 60 秒断开。结束时记一行日志（device、space、duration、bytes），不记内容。
 
 客户端用个人 hub fleet 里的 `LinkedSpace{hub_id, relay}` 对上自己配对过的空间，把该空间存的地址当作 CONNECT 目标。
 

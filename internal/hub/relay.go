@@ -23,17 +23,21 @@ import (
 const (
 	defaultRelayMaxPerDevice = 4
 	defaultRelayMaxPerSpace  = 8
+	defaultRelayMaxTotal     = 64
 	defaultRelayBytesPerSec  = 2 << 20
 	defaultRelayIdle         = 60 * time.Second
 )
 
-func (h *Hub) relaySettings() (perDev, perSpace, bps int, idle time.Duration) {
-	perDev, perSpace, bps, idle = defaultRelayMaxPerDevice, defaultRelayMaxPerSpace, defaultRelayBytesPerSec, defaultRelayIdle
+func (h *Hub) relaySettings() (perDev, perSpace, maxTotal, bps int, idle time.Duration) {
+	perDev, perSpace, maxTotal, bps, idle = defaultRelayMaxPerDevice, defaultRelayMaxPerSpace, defaultRelayMaxTotal, defaultRelayBytesPerSec, defaultRelayIdle
 	if h.relayMaxPerDevice > 0 {
 		perDev = h.relayMaxPerDevice
 	}
 	if h.relayMaxPerSpace > 0 {
 		perSpace = h.relayMaxPerSpace
+	}
+	if h.relayMaxTotal > 0 {
+		maxTotal = h.relayMaxTotal
 	}
 	if h.relayBytesPerSec > 0 {
 		bps = h.relayBytesPerSec
@@ -102,15 +106,16 @@ func (r *relayHandle) close() {
 	}
 }
 
-// relayGate counts and tracks active CONNECT tunnels per device and per space.
+// relayGate counts and tracks active CONNECT tunnels per device, per space, and globally.
 type relayGate struct {
 	mu       sync.Mutex
+	total    int
 	device   map[string]int
 	space    map[string]int
 	byDevice map[string]map[*relayHandle]struct{}
 }
 
-func (g *relayGate) acquire(device, space string, maxDev, maxSpace int, stop context.CancelFunc) *relayHandle {
+func (g *relayGate) acquire(device, space string, maxDev, maxSpace, maxTotal int, stop context.CancelFunc) *relayHandle {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.device == nil {
@@ -118,10 +123,11 @@ func (g *relayGate) acquire(device, space string, maxDev, maxSpace int, stop con
 		g.space = map[string]int{}
 		g.byDevice = map[string]map[*relayHandle]struct{}{}
 	}
-	if g.device[device] >= maxDev || g.space[space] >= maxSpace {
+	if g.device[device] >= maxDev || g.space[space] >= maxSpace || g.total >= maxTotal {
 		return nil
 	}
 	rh := &relayHandle{device: device, space: space, stop: stop}
+	g.total++
 	g.device[device]++
 	g.space[space]++
 	if g.byDevice[device] == nil {
@@ -142,6 +148,9 @@ func (g *relayGate) release(rh *relayHandle) {
 		if len(set) == 0 {
 			delete(g.byDevice, rh.device)
 		}
+	}
+	if g.total > 0 {
+		g.total--
 	}
 	if g.device[rh.device] > 0 {
 		g.device[rh.device]--
@@ -506,10 +515,10 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hubID := target.space
-	perDev, perSpace, bps, idle := h.relaySettings()
+	perDev, perSpace, maxTotal, bps, idle := h.relaySettings()
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
-	rh := h.relays.acquire(dev.ID, hubID, perDev, perSpace, stop)
+	rh := h.relays.acquire(dev.ID, hubID, perDev, perSpace, maxTotal, stop)
 	if rh == nil {
 		relayError(w, http.StatusTooManyRequests, "too many relays")
 		return
@@ -543,6 +552,9 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	defer client.Close()
 	if !rh.setConns(client, remote) {
 		return
+	}
+	if idle > 0 {
+		_ = client.SetWriteDeadline(time.Now().Add(idle))
 	}
 	if _, err := buf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
@@ -584,7 +596,9 @@ func relayPump(ctx context.Context, dst net.Conn, src io.Reader, readConn net.Co
 		nr, err := src.Read(buf)
 		if nr > 0 {
 			if rate != nil {
-				rate.take(nr)
+				if rerr := rate.take(ctx, nr); rerr != nil {
+					return rerr
+				}
 			}
 			if idle > 0 {
 				_ = dst.SetWriteDeadline(time.Now().Add(idle))
@@ -608,9 +622,9 @@ type byteRate struct {
 	at   time.Time
 }
 
-func (b *byteRate) take(n int) {
+func (b *byteRate) take(ctx context.Context, n int) error {
 	if b == nil || b.n <= 0 || n <= 0 {
-		return
+		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -619,6 +633,9 @@ func (b *byteRate) take(n int) {
 		b.at, b.left = now, b.n
 	}
 	for n > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if add := int(now.Sub(b.at).Nanoseconds() * int64(b.n) / int64(time.Second)); add > 0 {
 			b.left += add
 			if b.left > b.n {
@@ -632,7 +649,14 @@ func (b *byteRate) take(n int) {
 				wait = time.Millisecond
 			}
 			b.mu.Unlock()
-			time.Sleep(wait)
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				b.mu.Lock()
+				return ctx.Err()
+			case <-timer.C:
+			}
 			b.mu.Lock()
 			now = time.Now()
 			continue
@@ -644,4 +668,5 @@ func (b *byteRate) take(n int) {
 		b.left -= chunk
 		n -= chunk
 	}
+	return nil
 }

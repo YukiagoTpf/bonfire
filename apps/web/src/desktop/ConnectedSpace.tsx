@@ -88,9 +88,11 @@ function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHu
             <div className="h-full" inert={localOpen}>
               <MainScreen key={target ?? "workspace"} initial={target ? { page: "agents", session: target } : undefined} />
             </div>
-            {localOpen && <LocalPanel local={local} machineId={machineId} snapshot={snapshot} homeHub={homeHub} bridge={bridge}
-              close={() => setLocalOpen(false)} openSession={openSession}
-              newSession={connected && snapshot.hub.role === "owner" && envs.length ? () => setLaunching(true) : undefined} />}
+            {localOpen && <div hidden={launching}>
+              <LocalPanel local={local} machineId={machineId} snapshot={snapshot} homeHub={homeHub} bridge={bridge}
+                close={() => setLocalOpen(false)} openSession={openSession}
+                newSession={connected && snapshot.hub.role === "owner" && envs.length ? () => setLaunching(true) : undefined} />
+            </div>}
             {launching && <NewSession envs={envs} machineId={machineId} transport={transport} close={() => setLaunching(false)} opened={openSession} />}
           </LocalMachine>
         </AccountContext>

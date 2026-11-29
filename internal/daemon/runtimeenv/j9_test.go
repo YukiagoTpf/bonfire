@@ -53,7 +53,12 @@ func TestJ9ReloadSkipsTheTurnEndTheDrainWaitsFor(t *testing.T) {
 		pushWire(r.h.tr, wireMsg{Type: "turn_end", TurnID: "t" + n, Status: "completed"})
 	}
 	pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t3", NativeAnchor: "t3", Prompt: "q3"})
-	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	// WORKING alone may still be t1's or t2's: queued then, qa would be sent
+	// at once and block on release while holding the session.
+	r.up.waitFor(t, "t3 working", func(evs []*pb.Envelope) bool {
+		_, st, _ := hubView(evs, sid)
+		return st == pb.HostStatus_HOST_STATUS_WORKING && slices.Equal(prompts(evs, sid, false), []string{"q1", "q2", "q3"})
+	})
 	r.mustQueue("q5", "qa")
 	r.mustQueue("q6", "qb")
 	// Codex ends the running turn interrupted before the revert result.

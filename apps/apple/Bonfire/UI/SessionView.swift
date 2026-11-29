@@ -127,7 +127,7 @@ struct SessionView: View {
     }
 
     var body: some View {
-        let cards = hub.fleet.pending.filter { $0.session.key == key }
+        let cards = ownPendingCards(hub.fleet.pending, sessionKey: key)
         let waiting = isWaitingOnUser(summary, pendingCards: cards.count)
         // Until the turn ends: the session's state may change before the
         // words reach the transcript, and the hub clears them once they have.

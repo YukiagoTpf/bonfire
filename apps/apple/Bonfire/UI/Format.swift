@@ -128,10 +128,19 @@ func interruptedLine(_ turn: Turn, calendar: Calendar = .current) -> String {
     interruptedLine(at: turn.endedAtMs > 0 ? turn.endedAtMs : turn.startedAtMs, calendar: calendar)
 }
 
-/// Whether the session waits on the user, not working (docs/ui-guidelines.md 9.7).
+/// Pending cards that belong to this session itself (not a Worker's card whose
+/// `handledBy` points to its Leader).
+func ownPendingCards(_ pending: [Interaction], sessionKey: String) -> [Interaction] {
+    pending.filter { $0.session.key == sessionKey }
+}
+
+/// Whether this session itself waits on a pending answer, not working
+/// (docs/ui-guidelines.md 9.7). Does not check `attention == .waitingOnYou`,
+/// which a Leader gets when a Worker escalates while the Leader's own turn is
+/// still running; `pendingInteractions` in the hub only counts this session's
+/// own pending cards.
 func isWaitingOnUser(_ session: SessionSummary?, pendingCards: Int) -> Bool {
     pendingCards > 0 || session?.state == .needsYou || (session?.pendingInteractions ?? 0) > 0
-        || session?.attention == .waitingOnYou
 }
 
 /// Whether a turn shows its live activity line and spinner (docs/ui-guidelines.md 9.7).

@@ -88,7 +88,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | --- | --- |
 | `npm run dev` | 开发：gallery、fixtures；`/app` 是真的 App，连 `BONFIRE_DEV_HUB`（第 8.4 节） |
 | `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP |
-| `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；`npm run preview` 起服务 |
+| `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；预览包的 CSP 允许嵌同源的演示页；`npm run preview` 起服务 |
 
 `scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的东西（`BONFIRE_DEV_`、加 token 的请求头）。
 
@@ -133,6 +133,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - `platform` 是 `web` 时，同一台设备可以开几个标签页，hub 不挤掉旧的。
 - 页面的 CSP：构建时写进 `<meta>`（`vite.config.ts`），和 hub 发页面时的响应头一样（少 `frame-ancestors`，`<meta>` 设不了）；两份都生效，取交集。WebSocket 连本页的 host，`connect-src 'self'` 就够。
 - 端到端（cookie、配对、两个标签页、移除）要 HTTPS：`__Host-` cookie 在 http 上存不下。用 hub 的 `[web] dir` 指向 `dist/`，`tls.mode = "self"`，浏览器忽略证书错误；开发服务器的 token 方式（8.4）不受影响。
+- WebKit 端到端检查在 `apps/web` 运行 `npx playwright install webkit`（首次）和 `npm run test:webkit`。它构建生产网页和 Firelink，在回环地址的随机端口启动临时 HTTPS hub，退出时关闭进程并清理数据。不进默认的 `npm run scan`。
+- 这个检查验证响应头和页面内两份 CSP 同时生效时，WebKit 能保存 `__Host-bonfire` cookie、通过同源 WSS 连接、让两个标签页同时在线，并在移除配对后返回配对页。
 
 ### 8.2 连接
 
@@ -150,17 +152,19 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 视图 | 从哪来 |
 | --- | --- |
 | 会话（`SessionView`） | `fleet` 的会话摘要。id 是 `<机器>/<环境>/<会话>`。能力从这个环境的 `AgentInfo.caps`，老 daemon 没有时按 `actions` 推 |
-| 轮次（`TurnView`） | 订阅了的会话：`SessionSnapshot`、`TurnUpdate`、`SessionItems`、`LiveTail`。有条目时按条目画（同一轮的工具调用按 id 合并，再配结果；插话放在它进来的位置），没有时按 `Turn.steps` 画。快照里缺条目的轮次另外取，从新到旧，最多 6 页。不再有人看的会话不画轮次（留着只为续传），免得停在「在跑」 |
+| 轮次（`TurnView`） | 订阅了的会话：`SessionSnapshot`、`TurnUpdate`、`SessionItems`、`LiveTail`。有条目时按条目画（同一轮的工具调用按 id 合并，再配结果；插话放在它进来的位置），没有时按 `Turn.steps` 画。快照里缺条目的轮次先按新到旧取最多 6 页；更早的轮次（`TurnsPageRequest`）或超出 6 页的条目在顶部点「加载更早的对话」按需翻页（`loadEarlier`），插入时保持当前滚动位置。不再有人看的会话不画轮次（留着只为续传），免得停在「在跑」 |
 | 卡片 | `fleet` 的交互。协议里卡片不带轮次，按它的时间放进它出现时的那一轮（那一轮开始以后、结束 2 秒以内），之后不挪；还在等的找不到那一轮就放最后一轮；答过的放进它之前最近的一轮（一轮的结束是它最后一条条目的时间，对话框可能在那之后、两轮之间才出来），比这里所有轮次都早的不显示，不堆到最后一轮。没订阅的会话没有轮次时，只把还在等的放进一个只装卡片的轮次，首页的卡才找得到。会话自己的卡在等你、又没有求助（求助是队伍的）时，用这张卡当它的求助（同 iOS `Home.userCard`），行上点开就是这张卡。Leader 管着的 Worker 卡片（`handled_by`）只在打开那个 Worker 时出现 |
 | 权限卡的范围 | 无界面运行时的卡带 agent 自己的选项：只给有 `allow_*` 选项的范围（可能没有「只这一次」），回答总带那个选项的 id，没有就在本地拒绝；拒绝依次用 `deny_once`、`cancel`、`deny_always`。没有选项的卡同 iOS：只这一次，再加 agent 说明了的 `grants`，没有 `grants` 时 `scopes` 里有才给「这个会话里」；不凭 `scopes` 给「以后都允许」。首页行上的「允许」是只这一次：没有这一项、或者改不回来的，改成「打开会话」。会话页上改不回来的先确认（ui-guidelines 6.1、6.4） |
-| 模型名 | 只在显示时换：去掉 `/` 前面的服务商（网关、Pi 的），Claude 的 id 照 iOS 写成「Opus 5.5 · 1M」（`modelName`）；请求里照旧用 agent 的 id |
+| 模型名与列表 | 只在显示时换：去掉 `/` 前面的服务商（网关、Pi 的），Claude 的 id 照 iOS 写成「Opus 5.5 · 1M」（`modelName`）；请求里照旧用 agent 的 id。完整列表只在用户点开模型胶囊时发 `ListModels`（它会打开电脑上 agent 的选择器，不在打开会话时问）；读取中转圈、出错在菜单里提示并可重试；带 `relaunch` 的模型确认后先结束再带新模型恢复 |
 | 改动的行数 | 改文件的工具调用要有结果、没出错才算（等着权限的 Write 还没改） |
 | 计划 | 批准时总带模式，同 iOS：「批准，accept edits」或「批准，逐个确认」（`default`）。不留空：herdr 上的 Claude 把空的当成 auto |
-| 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上 |
+| 表单卡片 | `FormRequest` 按 `schema_json` 渲染平铺表单字段（字符串含邮箱/网址/日期/密码、数字/整数、布尔、单选 `enum`/`oneOf`、多选数组），本地校验后发 `FormDecision`（`accept` 带 `content_json`，或 `decline`/`cancel`）；不支持的嵌套或超限 schema 失败关闭，只保留拒绝与取消，首页行只打开会话不一键提交 |
+| 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |
+| 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框；输入框已有未发送草稿时换行追加，不覆盖草稿（同 iOS） |
 | 项目 | 没有 proto：按会话的 herdr 工作区名（没有就用目录最后一段）分组 |
 | 任务、账本 | 没有 proto，是空的 |
 
-还没接上的：轮次里的图片和文件（没有对应的块）、表单卡片（`FormRequest`）、会话的模型列表（只有当前模型；完整的要 `ListModels`，它会在电脑上打开 agent 的选择器，不能每次打开会话都问）、撤回的消息放回输入框、人设图和仓库头像。
+还没接上的：人设图和仓库头像。
 
 ### 8.4 开发时连真的 hub
 
@@ -178,8 +182,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ## 9. 主界面：Web 这边的做法
 
-- 终端按钮打开会话上方的独立页；会话留在原处，覆盖时不可点。页面按现有协议订阅 `terminal/<会话>`，用 xterm.js 画原始帧。接管期间才发送按键、粘贴和尺寸；Shift+Esc 把焦点从网格移回返回按钮。页面和 WebSocket 继续用同源 CSP。
-- Gallery 的 `terminal` 有镜像、接管、被占用、被抢占、流结束五种假数据。控制权与「回到电脑」依设备角色和环境判断。
+- 布局 H 的终端按钮打开独立页。布局 I 在该会话的格内打开终端，侧栏、标签栏和其它格照常可用。两种布局都保留被覆盖的会话。页面按现有协议订阅 `terminal/<会话>`，用 xterm.js 画原始帧。接管期间才发送按键、粘贴和尺寸。主指针为粗指针时显示触控按键栏；键盘设备在终端里用系统粘贴。Shift+Esc 把焦点从网格移回返回按钮。页面和 WebSocket 继续用同源 CSP。
+- Gallery 的 `terminal` 有镜像、接管、被占用、被抢占、流结束五种假数据。同一路径按视口宽度显示布局 H 或 I；在手机或开启触控模拟的浏览器里看接管键栏。控制权与「回到电脑」依设备角色和环境判断。
 
 `layout.md` 第 12 节定排法；这里记 Web 怎么做到、用哪些代码。
 

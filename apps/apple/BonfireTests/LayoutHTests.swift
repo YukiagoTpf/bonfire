@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import UIKit
 @testable import Bonfire
 
 struct LayoutHTests {
@@ -628,5 +630,73 @@ struct LayoutHTests {
         let g = s2.groups(now, live: SteadyRows.live([l1, l2, n1]))
         #expect(g.map(\.project) == ["zeta", "acme-api"])
         #expect(g[0].leaders.map(\.session.ref.sessionID) == ["l1", "l2"])
+    }
+
+    // ui-guidelines 3.5: at accessibility sizes HLeaderRow and HSoloRow move
+    // HTime onto its own line below the title, and allow multi-line titles.
+    @MainActor @Test func leaderAndSoloRowsStackTimeAtAccessibilitySizes() {
+        func measureSize<V: View>(_ view: V, size: DynamicTypeSize) -> CGSize {
+            let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, size))
+            host.view.bounds = CGRect(x: 0, y: 0, width: 360, height: 1000)
+            host.view.layoutIfNeeded()
+            return host.sizeThatFits(in: CGSize(width: 360, height: CGFloat.greatestFiniteMagnitude))
+        }
+        func measure<V: View>(_ view: V, size: DynamicTypeSize) -> CGFloat { measureSize(view, size: size).height }
+        let hubs = Hubs()
+        let asks = HAsks()
+        let now = nowMs()
+
+        var leaderWorking = session("lw", .working, project: "bonfire", role: .leader, attention: .running)
+        leaderWorking.brief = .with { $0.goal = "修登录" }
+        leaderWorking.turnStartedAtMs = now - 5 * 60_000
+        var leaderAsking = leaderWorking
+        leaderAsking.ref.sessionID = "la"
+        leaderAsking.state = .needsYou
+        leaderAsking.attention = .waitingOnYou
+        leaderAsking.escalation = .with { $0.text = "短" }
+
+        let leaderWithTime = HLeaderRow(hubs: hubs, item: item(leaderWorking), team: TeamLine(), card: nil, onOpen: {})
+            .environment(asks)
+        let leaderWithDot = HLeaderRow(hubs: hubs, item: item(leaderAsking), team: TeamLine(), card: nil, onOpen: {})
+            .environment(asks)
+        // Inline (.large): time and dot sit on the title line, so heights match closely.
+        #expect(abs(measure(leaderWithTime, size: .large) - measure(leaderWithDot, size: .large)) < 10)
+        // Stacked (.accessibility5): HTime moves onto its own line below the title.
+        #expect(measure(leaderWithTime, size: .accessibility5) > measure(leaderWithDot, size: .accessibility5) + 20)
+
+        // Rich status metrics (todos, diff, workers) must wrap within the row width at AX5.
+        var leaderRich = leaderWorking
+        leaderRich.todos = [.with { $0.text = "1"; $0.status = .done }, .with { $0.text = "2"; $0.status = .inProgress }]
+        leaderRich.linesAdded = 420
+        leaderRich.linesRemoved = 95
+        leaderRich.activity = "跑 go test ./internal/hub/..."
+        var richTeam = TeamLine()
+        richTeam.workers = 4
+        richTeam.failed = 1
+        let leaderRichView = HLeaderRow(hubs: hubs, item: item(leaderRich), team: richTeam, card: nil, onOpen: {})
+            .environment(asks)
+        #expect(measureSize(leaderRichView, size: .accessibility5).width <= 360)
+
+        var soloShort = session("ss", .idle, project: "bonfire", attention: .quiet)
+        soloShort.brief = .with { $0.goal = "修登录" }
+        soloShort.updatedAtMs = now - 5 * 60_000
+        var soloLong = soloShort
+        soloLong.ref.sessionID = "sl"
+        soloLong.brief = .with { $0.goal = "重构登录页面的会话同步与错误重试逻辑并补齐全部单元测试" }
+        var soloAsking = soloShort
+        soloAsking.ref.sessionID = "sa"
+        soloAsking.state = .needsYou
+        soloAsking.attention = .waitingOnYou
+        soloAsking.escalation = .with { $0.text = "短" }
+
+        let soloShortView = HSoloRow(hubs: hubs, item: item(soloShort), card: nil, onOpen: {}).environment(asks)
+        let soloLongView = HSoloRow(hubs: hubs, item: item(soloLong), card: nil, onOpen: {}).environment(asks)
+        let soloDotView = HSoloRow(hubs: hubs, item: item(soloAsking), card: nil, onOpen: {}).environment(asks)
+        // Inline (.large): time sits on the title line; long title stays 1 line.
+        #expect(abs(measure(soloShortView, size: .large) - measure(soloDotView, size: .large)) < 10)
+        #expect(abs(measure(soloLongView, size: .large) - measure(soloShortView, size: .large)) < 10)
+        // Stacked (.accessibility5): HTime moves below the title, and long titles wrap.
+        #expect(measure(soloShortView, size: .accessibility5) > measure(soloDotView, size: .accessibility5) + 20)
+        #expect(measure(soloLongView, size: .accessibility5) > measure(soloShortView, size: .accessibility5) + 30)
     }
 }

@@ -16,6 +16,7 @@ import { Spinner } from "@/ui/Spinner";
 
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
+import { MediaBlock } from "./MediaBlock";
 import { ProcessGroup, WorkflowProgress } from "./ToolCalls";
 
 const CAUSE_ICON: Record<Exclude<TurnCause, "you">, Icon> = {
@@ -179,9 +180,21 @@ function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: numb
 
 function TurnStart({ turn }: { turn: TurnView }) {
   if (turn.cause === "you") {
+    const files = turn.attachments ?? [];
+    if (files.length === 0) {
+      return (
+        // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of the user's message: off the 2.4 scale; moving it changes the layout, so it waits for a decision
+        <div className="ml-12 self-end rounded-xl bg-selected px-3 py-2 text-sm whitespace-pre-wrap text-text select-text">{turn.prompt}</div>
+      );
+    }
     return (
       // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of the user's message: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-      <div className="ml-12 self-end rounded-xl bg-selected px-3 py-2 text-sm whitespace-pre-wrap text-text select-text">{turn.prompt}</div>
+      <div className="ml-12 flex flex-col items-end gap-1.5 self-end">
+        <MediaBlock files={files} align="end" />
+        {turn.prompt ? (
+          <div className="rounded-xl bg-selected px-3 py-2 text-sm whitespace-pre-wrap text-text select-text">{turn.prompt}</div>
+        ) : null}
+      </div>
     );
   }
   if (turn.cause === "team") {
@@ -244,12 +257,15 @@ function BlockView({
       return <InteractionCard interaction={block.interaction} onRespond={(r) => onRespond(block.interaction.id, r)} />;
     case "notice":
       return <Notice tone={block.tone}>{block.text}</Notice>;
+    case "files":
+      return <MediaBlock files={block.files} />;
     case "interjection":
       return (
         // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of a message sent mid-turn: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-        <div className="ml-12 flex flex-col items-end gap-0.5 self-end">
+        <div className="ml-12 flex flex-col items-end gap-1 self-end">
           <span className="text-xs text-secondary">中途补充</span>
-          <span className="rounded-xl bg-selected px-3 py-1.5 text-sm whitespace-pre-wrap select-text">{block.text}</span>
+          {block.attachments?.length ? <MediaBlock files={block.attachments} align="end" /> : null}
+          {block.text ? <span className="rounded-xl bg-selected px-3 py-1.5 text-sm whitespace-pre-wrap select-text">{block.text}</span> : null}
         </div>
       );
     case "team":

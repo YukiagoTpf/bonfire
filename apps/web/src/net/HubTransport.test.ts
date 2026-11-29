@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DeletedSchema, FleetUpdateSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
+import { DeletedSchema, FleetUpdateSchema, ItemsPageSchema, ModelListSchema, ModelOptionSchema, QueueActionResultSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema, TurnsPageSchema } from "@/protocol/bonfire/v1/client_pb";
 import { Delivery, ItemSchema, Refusal, SendRefusalSchema, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema, TurnState } from "@/protocol/bonfire/v1/types_pb";
 
 import { MaybeDoneError } from "@/model/transport";
@@ -243,5 +243,159 @@ describe("HubTransport", () => {
     );
     expect(e).toBeInstanceOf(Error);
     expect(e).not.toBeInstanceOf(MaybeDoneError);
+  });
+
+  it("lists models only on demand via ListModels, never on watch, and maps descriptions and relaunch", async () => {
+    const { t, last } = setup();
+    await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", model: "claude-opus-5-5[1m]", cwd: "/home/me/app", launcher: "claude", workspaceName: "acme-api", permissionMode: "acceptEdits" })]);
+    t.watch(KEY);
+    await flush();
+    last().okAll("subscribe");
+    await flush();
+    expect(last().requests("listModels")).toHaveLength(0);
+
+    const pending = t.listModels(KEY);
+    await flush();
+    const req = last().requests("listModels")[0]!;
+    expect(req.body.value).toMatchObject({ session: ref("claude:a") });
+    last().reply(req.id, {
+      case: "modelList",
+      value: create(ModelListSchema, {
+        models: [
+          create(ModelOptionSchema, { label: "claude-opus-5-5[1m]", description: "Most capable", current: true }),
+          create(ModelOptionSchema, { label: "gw/claude-sonnet-5-5", description: "Fast gateway", relaunch: true }),
+        ],
+      }),
+    });
+    await expect(pending).resolves.toEqual([
+      { value: "claude-opus-5-5[1m]", description: "Most capable", current: true },
+      { value: "gw/claude-sonnet-5-5", description: "Fast gateway", relaunch: true },
+    ]);
+
+    // A drop while reading models is retryable, not a MaybeDoneError.
+    const dropped = t.listModels(KEY);
+    await flush();
+    last().serverClose(1006);
+    const err = await dropped.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(MaybeDoneError);
+  });
+
+  it("relaunches a session when switching to a relaunch model", async () => {
+    const { t, last } = setup();
+    await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", model: "claude-opus-5-5", cwd: "/home/me/app", launcher: "claude", workspaceName: "acme-api", permissionMode: "acceptEdits" })]);
+    const switched = t.setOption(KEY, "model", "gw/claude-sonnet-5-5", { relaunch: true });
+    await flush();
+    const endReq = last().requests("endSession")[0]!;
+    expect(endReq.body.value).toMatchObject({ session: ref("claude:a"), closePane: true });
+    last().okAll("endSession");
+    await flush();
+    const startReq = last().requests("startSession")[0]!;
+    expect(startReq.body.value).toMatchObject({
+      machineId: "m1",
+      envId: "native",
+      cwd: "/home/me/app",
+      launcher: "claude",
+      workspace: "acme-api",
+      resumeAgentSessionId: "claude:a",
+      model: "gw/claude-sonnet-5-5",
+      permissionMode: "acceptEdits",
+    });
+    last().okAll("startSession");
+    await expect(switched).resolves.toBeUndefined();
+  });
+
+  it("pages earlier turns and their items on demand via loadEarlier", async () => {
+    const { t, last } = setup();
+    await online(last());
+    t.watch(KEY);
+    await flush();
+    last().okAll("subscribe");
+    const t2 = create(TurnSchema, { turnId: "t20", seqFrom: 20n, seqTo: 22n, prompt: "second" });
+    last().push({ case: "sessionSnapshot", value: create(SessionSnapshotSchema, { session: ref("claude:a"), history: "h1", turns: [t2], toSeq: 22n }) });
+    last().push({ case: "sessionItems", value: create(SessionItemsSchema, { session: ref("claude:a"), fromSeq: 20n, toSeq: 22n, backlog: true, items: [20n, 21n, 22n].map((seq) => create(ItemSchema, { seq })) }) });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBe(true);
+
+    // Concurrent calls deduplicate to one TurnsPageRequest.
+    const p1 = t.loadEarlier(KEY);
+    const p2 = t.loadEarlier(KEY);
+    await flush();
+    expect(last().requests("turnsPageRequest")).toHaveLength(1);
+    const pageReq = last().requests("turnsPageRequest")[0]!;
+    expect(pageReq.body.value).toMatchObject({ session: ref("claude:a"), beforeTurnId: "t20", limit: 20 });
+    const t1 = create(TurnSchema, { turnId: "t1", seqFrom: 1n, seqTo: 3n, prompt: "first" });
+    last().reply(pageReq.id, { case: "turnsPage", value: create(TurnsPageSchema, { history: "h1", turns: [t1], hasMore: false }) });
+    await flush();
+
+    // Items for the older turn are fetched on demand too.
+    const itemReq = last().requests("itemsRequest").at(-1)!;
+    expect(itemReq.body.value).toMatchObject({ seqFrom: 1n, seqTo: 3n });
+    last().reply(itemReq.id, { case: "itemsPage", value: create(ItemsPageSchema, { history: "h1", items: [1n, 2n, 3n].map((seq) => create(ItemSchema, { seq })), toSeq: 3n, moreAfter: false }) });
+    await Promise.all([p1, p2]);
+    await flush();
+    expect(t.getSnapshot().details[KEY]!.turns.map((x) => x.id)).toEqual(["t1", "t20"]);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBeFalsy();
+  });
+
+  it("pages remaining items beyond the eager 6 pages via loadEarlier", async () => {
+    const { t, last } = setup();
+    await online(last());
+    t.watch(KEY);
+    await flush();
+    last().okAll("subscribe");
+    // 8 turns, each missing items: initial eager fetch stops after 6 pages.
+    const turns = Array.from({ length: 8 }, (_, i) => create(TurnSchema, { turnId: `t${i + 1}`, seqFrom: BigInt(i * 2 + 1), seqTo: BigInt(i * 2 + 2), prompt: `p${i + 1}` }));
+    last().push({ case: "sessionSnapshot", value: create(SessionSnapshotSchema, { session: ref("claude:a"), history: "h1", turns, toSeq: 16n }) });
+    await vi.advanceTimersByTimeAsync(200);
+    // Answer the 6 eager item requests one by one.
+    for (let k = 0; k < 6; k++) {
+      await flush();
+      const req = last().requests("itemsRequest")[k]!;
+      const { seqFrom, seqTo } = req.body.value as { seqFrom: bigint; seqTo: bigint };
+      last().reply(req.id, {
+        case: "itemsPage",
+        value: create(ItemsPageSchema, { history: "h1", items: [create(ItemSchema, { seq: seqFrom }), create(ItemSchema, { seq: seqTo })], toSeq: seqTo, moreAfter: false }),
+      });
+    }
+    await flush();
+    expect(last().requests("itemsRequest")).toHaveLength(6);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBe(true);
+
+    // Calling loadEarlier fetches the remaining 2 turns' items.
+    const done = t.loadEarlier(KEY);
+    for (let k = 6; k < 8; k++) {
+      await flush();
+      const req = last().requests("itemsRequest")[k]!;
+      const { seqFrom, seqTo } = req.body.value as { seqFrom: bigint; seqTo: bigint };
+      last().reply(req.id, {
+        case: "itemsPage",
+        value: create(ItemsPageSchema, { history: "h1", items: [create(ItemSchema, { seq: seqFrom }), create(ItemSchema, { seq: seqTo })], toSeq: seqTo, moreAfter: false }),
+      });
+    }
+    await done;
+    await flush();
+    expect(last().requests("itemsRequest")).toHaveLength(8);
+    expect(t.getSnapshot().details[KEY]!.hasEarlier).toBeFalsy();
+  });
+
+  it("withdrawQueued returns the full text from QueueActionResult and explains invalid withdraw", async () => {
+    const { t, last } = setup();
+    await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", queued: ["short preview"] })]);
+    const queuedId = t.getSnapshot().details[KEY]!.queued[0]!.id;
+
+    const taken = t.withdrawQueued(KEY, queuedId);
+    await flush();
+    const req = last().requests("queueAction")[0]!;
+    last().reply(req.id, { case: "queueActionResult", value: create(QueueActionResultSchema, { text: "full withdrawn text beyond summary" }) });
+    await expect(taken).resolves.toBe("full withdrawn text beyond summary");
+
+    const invalid = t.withdrawQueued(KEY, queuedId);
+    await flush();
+    last().replyError(last().requests("queueAction")[1]!.id, "invalid");
+    await expect(invalid).rejects.toThrow("排队里还有电脑上打的消息，没法只撤这一条");
   });
 });

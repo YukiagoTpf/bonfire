@@ -8,6 +8,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { AddIcon, CloseIcon, InspectorIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 
+import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { askSpoken } from "../layoutH/useAsks";
 import { CTRL, MOD } from "./keys";
@@ -267,16 +268,17 @@ function SessionTab({ id, layout, focused, onLayout, onOpen }: { id: string; lay
   const session = sessionById(hub, id);
   if (!session) return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
   return (
-    <SessionPane
-      key={id}
-      session={session}
-      worker={layout.worker[id]}
-      workerFocused={focused && layout.workerFocused}
-      folded={layout.folded.includes(id)}
-      onFold={(fold) => onLayout((l) => ({ ...l, folded: fold ? [...l.folded, id] : l.folded.filter((k) => k !== id) }))}
-      onWorker={(worker) => onLayout((l) => ({ ...l, worker: { ...l.worker, [id]: worker }, workerFocused: Boolean(worker) }))}
-      onWorkerFocus={(inWorker) => onLayout((l) => (l.workerFocused === inWorker ? l : { ...l, workerFocused: inWorker }))}
-      onOpen={onOpen}
-    />
+    <TerminalDock key={id} sessionId={id}>
+      <SessionPane
+        session={session}
+        worker={layout.worker[id]}
+        workerFocused={focused && layout.workerFocused}
+        folded={layout.folded.includes(id)}
+        onFold={(fold) => onLayout((l) => ({ ...l, folded: fold ? [...l.folded, id] : l.folded.filter((k) => k !== id) }))}
+        onWorker={(worker) => onLayout((l) => ({ ...l, worker: { ...l.worker, [id]: worker }, workerFocused: Boolean(worker) }))}
+        onWorkerFocus={(inWorker) => onLayout((l) => (l.workerFocused === inWorker ? l : { ...l, workerFocused: inWorker }))}
+        onOpen={onOpen}
+      />
+    </TerminalDock>
   );
 }

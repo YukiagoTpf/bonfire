@@ -1,5 +1,6 @@
-import type { AgentKind, HubSnapshot, SessionView } from "@/model/types";
 import type { TerminalStatus } from "@/model/terminal";
+import type { ModelOption } from "@/model/transport";
+import type { AgentKind, HubSnapshot, SessionView, TurnView } from "@/model/types";
 
 import { NOW, baseSnapshot, minutesAgo, todoList } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
@@ -13,6 +14,14 @@ export interface Scenario {
     terminal?: TerminalStatus;
     /** One-off actions fail, to see the card come back (ui-guidelines 5.7). */
     failActions?: boolean;
+    /** listModels fails, to see the model menu's retryable error (ui-guidelines 5.4). */
+    failModels?: boolean;
+    /** loadEarlier fails, to see the earlier-turns error and retry. */
+    failEarlier?: boolean;
+    /** Per-session ModelOption list returned by FakeTransport.listModels. */
+    models?: Record<string, ModelOption[]>;
+    /** Per-session older turn pages returned one by one from FakeTransport.loadEarlier. */
+    earlier?: Record<string, TurnView[][]>;
     /** Keep streaming into this session's running turn after it opens. */
     streamInto?: string;
     /** And this one, a while later, with these words (the Fire Keeper's reply in a chat). */
@@ -285,6 +294,194 @@ function noFireKeeper(): HubSnapshot {
   return snap;
 }
 
+/** A session with older turns on the hub: 「加载更早的对话」 pages them in while holding scroll position. */
+function withEarlierTurns(): HubSnapshot {
+  const snap = baseSnapshot();
+  const detail = snap.details["claude:l-login"];
+  if (detail) {
+    // Keep the newer turns starting from a user turn; the spawn turn moves to the oldest earlier page.
+    detail.turns = detail.turns.slice(1);
+    detail.hasEarlier = true;
+  }
+  return snap;
+}
+
+const EARLIER_PAGES: TurnView[][] = [
+  [
+    {
+      id: "turn-earlier-2",
+      cause: "you",
+      prompt: "先看一下最近一周登录接口的慢查询日志。",
+      digest: "查慢查询日志 → 找到 sessions.find 偶发超过 5 秒",
+      startedAt: minutesAgo(160),
+      endedAt: minutesAgo(156),
+      state: "done",
+      blocks: [
+        {
+          kind: "text",
+          id: "t-earlier-2",
+          text: "看完了最近 7 天的慢查询日志：`sessions.find` 在高峰期有 14 次超过 5 秒，和数据库连接池耗尽重合。",
+        },
+      ],
+    },
+    {
+      id: "turn-earlier-3",
+      cause: "you",
+      prompt: "把复现脚本先写出来。",
+      digest: "写复现脚本 → 本地能稳定复现超时",
+      startedAt: minutesAgo(150),
+      endedAt: minutesAgo(144),
+      state: "done",
+      blocks: [
+        {
+          kind: "text",
+          id: "t-earlier-3",
+          text: "加了 `bench/login.js`，模拟 200 并发请求，稳定复现 5 秒卡住。",
+        },
+      ],
+    },
+  ],
+  [
+    {
+      id: "turn-earlier-1",
+      cause: "team",
+      prompt: "Smith 派的任务：排查登录接口超时并给出修复方案。",
+      digest: "排查登录超时 → 从入口日志开始排查",
+      startedAt: minutesAgo(180),
+      endedAt: minutesAgo(176),
+      state: "done",
+      blocks: [
+        {
+          kind: "text",
+          id: "t-earlier-1",
+          text: "我先从入口网关日志和数据库慢查询开始看，定位超时落在哪一段。",
+        },
+      ],
+    },
+  ],
+];
+
+const SAMPLE_PNG_BLUE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDElEQVR4nO3RsQmAMAAAweyPtRs4mVUWsE5j4wASeA5ugIcfx3kRNrYX8Kt38D0fYgyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4LjPYKoMjls8sXrZ42rUPwAAAABJRU5ErkJggg==";
+
+const SAMPLE_PNG_WARM =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDUlEQVR4nO3RsQmAMAAAweyPtRu4lROkcoQ0Ng4ggefgBnj4cZwXYWN7Ab96Bz/zJsbgOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI77DKbK4LgFcZW8rI1Z9d0AAAAASUVORK5CYII=";
+
+/** A session with prompt attachments, turn images, and shared files (HTML stays downloadable, never rendered as HTML). */
+function withTurnMedia(): HubSnapshot {
+  const snap = baseSnapshot();
+  const id = "claude:s-slog";
+  const detail = snap.details[id];
+  if (detail) {
+    detail.turns.push({
+      id: "turn-media-1",
+      cause: "you",
+      prompt: "对比一下改版前后的截图，把压测报告也发给我。",
+      attachments: [
+        { id: "m-prompt-img", name: "layout-before.png", mime: "image/png", size: 42_000, width: 160, height: 100, url: SAMPLE_PNG_BLUE },
+        {
+          id: "m-prompt-pdf",
+          name: "spec.pdf",
+          mime: "application/pdf",
+          size: 245_760,
+          url: "/v1/blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?session=my-mac%2Fnative%2Fclaude%3As-slog",
+        },
+      ],
+      digest: "对比改版截图并输出报告 → 已对比截图并分享压测报告",
+      startedAt: minutesAgo(4),
+      endedAt: minutesAgo(2),
+      state: "done",
+      blocks: [
+        {
+          kind: "files",
+          id: "b-turn-images",
+          files: [{ id: "m-agent-img", name: "layout-after.png", mime: "image/png", size: 48_000, width: 160, height: 100, url: SAMPLE_PNG_WARM }],
+        },
+        { kind: "text", id: "b-media-text", text: "截图对好了，两栏间距和对齐都没问题。完整压测报告和原始数据放在下面：" },
+        {
+          kind: "files",
+          id: "b-shared-files",
+          files: [
+            {
+              id: "m-shared-html",
+              name: "report.html",
+              mime: "text/html",
+              size: 36_864,
+              url: "/v1/blobs/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?session=my-mac%2Fnative%2Fclaude%3As-slog",
+            },
+            {
+              id: "m-shared-json",
+              name: "metrics.json",
+              mime: "application/json",
+              size: 12_288,
+              url: "/v1/blobs/cccccccccccccccccccccccccccccccc?session=my-mac%2Fnative%2Fclaude%3As-slog",
+            },
+          ],
+        },
+      ],
+    });
+  }
+  return snap;
+}
+
+/** A session waiting on a JSON Schema form card (protocol FormRequest, §7.1–7.2), plus a resolved form turn. */
+function withFormCard(): HubSnapshot {
+  const snap = baseSnapshot();
+  const id = "claude:s-slog";
+  const session = snap.sessions.find((s) => s.id === id);
+  const detail = snap.details[id];
+  const schemaJson = JSON.stringify({
+    type: "object",
+    required: ["target", "reason"],
+    properties: {
+      target: {
+        type: "string",
+        title: "目标环境",
+        oneOf: [
+          { const: "staging", title: "预发环境" },
+          { const: "prod", title: "线上环境" },
+        ],
+        default: "staging",
+      },
+      reason: { type: "string", title: "变更说明", description: "会写入发布流水记录", minLength: 2 },
+      retries: { type: "integer", title: "失败重试次数", minimum: 0, maximum: 5, default: 2 },
+      dryRun: { type: "boolean", title: "先只演练不落库", default: true },
+    },
+  });
+  if (session && detail) {
+    session.attention = "waiting";
+    session.escalation = {
+      text: "发布前确认参数：选好目标环境并填变更说明",
+      card: { sessionId: id, interactionId: "ix-form-deploy" },
+      at: minutesAgo(1),
+    };
+    session.brief = { goal: session.title, now: "等着填发布表单", ask: "发布前确认参数" };
+    detail.turns.push({
+      id: "turn-form-1",
+      cause: "you",
+      prompt: "帮我准备这次 slog 改造的发布配置。",
+      startedAt: minutesAgo(2),
+      state: "running",
+      blocks: [
+        { kind: "text", id: "b-form-intro", text: "改动都测过了，发布前需要你确认几个参数：" },
+        {
+          kind: "interaction",
+          id: "b-form-card",
+          interaction: {
+            kind: "form",
+            id: "ix-form-deploy",
+            title: "发布前确认参数",
+            message: "选好目标环境并填变更说明，提交后继续执行。",
+            schemaJson,
+            state: "pending",
+          },
+        },
+      ],
+    });
+  }
+  return snap;
+}
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
   streaming: {
@@ -302,6 +499,19 @@ export const SCENARIOS = {
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
   "no-fire-keeper": { title: "还没有 Fire Keeper（真的 Firelink 上总是这样）", snapshot: noFireKeeper },
+  earlier: {
+    title: "有更早的对话（按需翻页，不跳滚动条）",
+    snapshot: withEarlierTurns,
+    fake: { earlier: { "claude:l-login": EARLIER_PAGES } },
+  },
+  media: {
+    title: "轮次里的图片和文件（HTML 只作文件下载，不渲染）",
+    snapshot: withTurnMedia,
+  },
+  form: {
+    title: "表单卡片（JSON Schema 校验、提交、拒绝与取消）",
+    snapshot: withFormCard,
+  },
   arrives: {
     title: "过 4 秒来一件要你回答的（读屏念一次；按着、滚着时先不进来）",
     snapshot: baseSnapshot,

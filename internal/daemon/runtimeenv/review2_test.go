@@ -1375,7 +1375,9 @@ func TestReview2ExecCloseAndRunOnceWithEscapedGrandchild(t *testing.T) {
 	script := `use POSIX; if (fork()==0) { POSIX::setsid(); sleep 6; exit 0 } $|=1; print "hi\n"; sleep 30`
 
 	// 1. Ported from zz_exec_probe_test.go: Exec.Close MUST return within bounded wait (< 2.5s), NOT 6s!
-	ctx1, cancel1 := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// Cancelled only after "hi": a fixed timeout could fire before perl
+	// printed it on a slow runner.
+	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
 	st, err := h.Exec(ctx1, runtime.LaunchSpec{Argv: []string{perlPath, "-e", script}})
 	if err != nil {
@@ -1385,7 +1387,7 @@ func TestReview2ExecCloseAndRunOnceWithEscapedGrandchild(t *testing.T) {
 	if err != nil || string(line) != "hi" {
 		t.Fatalf("ReadLine = (%q, %v), want (\"hi\", nil)", string(line), err)
 	}
-	<-ctx1.Done()
+	cancel1()
 	start := time.Now()
 	_ = st.Close()
 	if elapsed := time.Since(start); elapsed > 2500*time.Millisecond {

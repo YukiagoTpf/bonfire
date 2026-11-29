@@ -168,6 +168,7 @@ export function answerData(snapshot: HubSnapshot, session: SessionView): AnswerD
     if (interaction.kind === "permission") return interaction.destructive || !interaction.scopes.includes("once") ? { kind: "open", label: "打开会话" } : { kind: "allow" };
     if (interaction.kind === "dialog") return { kind: "choose", choices: interaction.options.map((o) => ({ label: o.label })) };
     if (interaction.kind === "plan") return { kind: "open", label: "看计划" };
+    if (interaction.kind === "form") return { kind: "open", label: "填写表单" };
     const only = interaction.questions.length === 1 ? interaction.questions[0] : undefined;
     if (only && !only.multiSelect) return { kind: "choose", choices: quick(only.options) };
   }
@@ -221,7 +222,7 @@ function picked(data: Pick<WaitingCardData, "answer" | "subject" | "card">, pick
   return { interaction: { kind: "question", id: "", questions: [], state: "pending" }, resolution: { kind: "answer", text: label } };
 }
 
-const DONE_WORD: Record<Resolution["kind"], string> = { permission: "已允许", answer: "已回答", dialog: "已选", plan: "已批准" };
+const DONE_WORD: Record<Resolution["kind"], string> = { permission: "已允许", answer: "已回答", dialog: "已选", plan: "已批准", form: "已提交" };
 
 /** What a card says once its answer went through (ui-guidelines 5.11): the button's word and the line, as on the session page. */
 export function answeredWords(data: Pick<WaitingCardData, "answer" | "subject" | "card">, pick: AnswerPick): { word: string; line: string } {

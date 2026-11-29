@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 
 import { useTransport } from "@/model/hub";
 import type { Delivery, SessionView as Session } from "@/model/types";
-import { failureText, putBack } from "@/model/transport";
+import { appendWithdrawn, failureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
 import { cn } from "@/ui/cn";
 import { enterAction, escapeAction } from "@/ui/enterToSend";
@@ -24,6 +24,8 @@ export const SENT_WORDS: Record<Sent, string> = {
 
 export interface SendBoxHandle {
   focus: () => void;
+  /** Puts a withdrawn queued message back without clobbering an unsaved draft. */
+  appendDraft: (text: string) => void;
 }
 
 /**
@@ -57,7 +59,17 @@ export const SendBox = forwardRef<SendBoxHandle, {
   const field = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const compositionEndedAt = useRef(0);
-  useImperativeHandle(ref, () => ({ focus: () => field.current?.focus() }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => field.current?.focus(),
+      appendDraft: (text: string) => {
+        setValue((cur) => appendWithdrawn(cur, text));
+        field.current?.focus();
+      },
+    }),
+    [],
+  );
   useEffect(() => {
     if (focusOnMount) field.current?.focus();
   }, [focusOnMount]);

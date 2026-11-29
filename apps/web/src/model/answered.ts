@@ -2,6 +2,7 @@
 // 5.11, 6.4): the home page's cards, a Leader's brief and the session page
 // all take their words from here. Pure; tests in answered.test.ts.
 
+import { summarizeFormContent } from "./formSchema";
 import type { Resolution } from "./transport";
 import type { InteractionView, PermissionScope } from "./types";
 
@@ -30,6 +31,12 @@ export function answeredLine(interaction: InteractionView): string {
       return interaction.state === "rejected" ? "已打回计划" : "已批准计划";
     case "dialog":
       return `已选：${interaction.chosen ?? ""}`;
+    case "form": {
+      if (interaction.state === "declined") return "已拒绝表单";
+      if (interaction.state === "cancelled") return "已取消表单";
+      const summary = summarizeFormContent(interaction.schemaJson, interaction.contentJson);
+      return summary ? `已提交：${summary}` : "已提交表单";
+    }
   }
 }
 
@@ -44,6 +51,11 @@ export function resolved(interaction: InteractionView, resolution: Resolution): 
   if (interaction.kind === "plan" && resolution.kind === "plan") return { ...interaction, state: resolution.approve ? "approved" : "rejected" };
   if (interaction.kind === "dialog" && resolution.kind === "dialog") {
     return { ...interaction, state: "chosen", chosen: interaction.options.find((o) => o.key === resolution.key)?.label ?? resolution.key };
+  }
+  if (interaction.kind === "form" && resolution.kind === "form") {
+    if (resolution.action === "accept") return { ...interaction, state: "accepted", contentJson: resolution.contentJson };
+    if (resolution.action === "decline") return { ...interaction, state: "declined", contentJson: undefined };
+    return { ...interaction, state: "cancelled", contentJson: undefined };
   }
   return interaction;
 }
@@ -66,6 +78,12 @@ export function failedLine(resolution: Resolution, reason: string): string {
           ? resolution.approve
             ? "没批准成"
             : "没打回成"
-          : "没选成";
+          : resolution.kind === "form"
+            ? resolution.action === "accept"
+              ? "没提交成"
+              : resolution.action === "decline"
+                ? "没拒绝成"
+                : "没取消成"
+            : "没选成";
   return `${what}：${reason}`;
 }

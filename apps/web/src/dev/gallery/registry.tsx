@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
-import { TerminalOverlay } from "@/screens/terminal/TerminalOverlay";
 import type { TerminalStatus } from "@/model/terminal";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
@@ -91,7 +90,7 @@ function terminalState(title: string, terminal: TerminalStatus): GalleryState {
   const session = scenario.snapshot().sessions.find((s) => s.id === AGENT_SHOWCASE.claude);
   return showcase(title, () => (
     <Demo scenario={scenario}>
-      <TerminalOverlay initial={session} />
+      <MainScreen initial={{ page: "agents", session: session?.id }} initialTerminal={session} />
     </Demo>
   ));
 }
@@ -121,6 +120,9 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "superagent-streaming": sessionState("Fire Keeper 正在回答（先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
       "leader-asks": sessionState("Leader：Worker 的请求经它转上来", "default", "claude:l-index"),
       streaming: sessionState("正在流式输出", "streaming", "claude:l-login"),
+      earlier: sessionState("更早的对话：顶部按钮按需翻页，保持滚动位置", "earlier", "claude:l-login"),
+      media: sessionState("图片和文件：提示附件、轮次图片、分享文件（HTML 不渲染）", "media", "claude:s-slog"),
+      form: sessionState("表单卡：按 JSON Schema 渲染字段，支持提交、拒绝和取消", "form", "claude:s-slog"),
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),

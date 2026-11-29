@@ -71,8 +71,9 @@ export function groupThings(turns: TurnView[], role: Role, keeperWord = "Keeper"
     if (!first || !last) continue;
     thing.running = thing.turns.some((t) => t.state === "running");
     thing.endedAt = thing.running ? undefined : last.endedAt;
-    if (first.cause === "you") thing.title = digestParts(first.digest).asked || firstLine(first.prompt);
-    else if (first.cause === "team") thing.title = teamTitle(role, thing.turns, keeperWord);
+    if (first.cause === "you") {
+      thing.title = digestParts(first.digest).asked || firstLine(first.prompt) || first.attachments?.[0]?.name || (first.attachments?.length ? "附件" : "");
+    } else if (first.cause === "team") thing.title = teamTitle(role, thing.turns, keeperWord);
     else thing.title = firstLine(first.prompt);
   }
   return things;

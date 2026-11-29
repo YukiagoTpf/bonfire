@@ -145,19 +145,48 @@ struct FoldTests {
     }
 
     @Test func activitySpinnerStopsWhileWaitingOnUser() {
-        // docs/ui-guidelines.md 9.7: waiting on the user is not working.
+        // docs/ui-guidelines.md 9.7: waiting on the user is not working,
+        // except a Leader whose Worker escalated (attention == waitingOnYou)
+        // while the Leader's own turn is still running.
         let working = SessionSummary.with { $0.state = .working; $0.attention = .running }
         let needsYou = SessionSummary.with { $0.state = .needsYou }
-        let waitingAttention = SessionSummary.with { $0.state = .working; $0.attention = .waitingOnYou }
+        let leaderEscalated = SessionSummary.with {
+            $0.role = .leader
+            $0.state = .working
+            $0.attention = .waitingOnYou
+            $0.pendingInteractions = 0
+            $0.escalation = .with { $0.text = "Worker asks" }
+        }
         let withPending = SessionSummary.with { $0.state = .working; $0.pendingInteractions = 1 }
 
         #expect(showsActivity(turnState: .running, session: working, pendingCards: 0))
         #expect(showsActivity(turnState: .running, session: nil, pendingCards: 0))
+        #expect(showsActivity(turnState: .running, session: leaderEscalated, pendingCards: 0))
+        #expect(!isWaitingOnUser(leaderEscalated, pendingCards: 0))
         #expect(!showsActivity(turnState: .done, session: working, pendingCards: 0))
         #expect(!showsActivity(turnState: .running, session: working, pendingCards: 1))
         #expect(!showsActivity(turnState: .running, session: needsYou, pendingCards: 0))
-        #expect(!showsActivity(turnState: .running, session: waitingAttention, pendingCards: 0))
         #expect(!showsActivity(turnState: .running, session: withPending, pendingCards: 0))
+
+        // Cards handledBy a Leader for one of its Workers do not count as the Leader's own cards.
+        let leaderRef = SessionRef.with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = "claude:leader" }
+        let workerRef = SessionRef.with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = "claude:worker" }
+        let workerCardHandledByLeader = Interaction.with {
+            $0.id = "w1"
+            $0.session = workerRef
+            $0.state = .pending
+            $0.handledBy = leaderRef
+        }
+        let leaderOwnCard = Interaction.with {
+            $0.id = "l1"
+            $0.session = leaderRef
+            $0.state = .pending
+        }
+        let leaderKey = leaderRef.key
+        #expect(ownPendingCards([workerCardHandledByLeader], sessionKey: leaderKey).isEmpty)
+        #expect(showsActivity(turnState: .running, session: leaderEscalated, pendingCards: ownPendingCards([workerCardHandledByLeader], sessionKey: leaderKey).count))
+        #expect(ownPendingCards([workerCardHandledByLeader, leaderOwnCard], sessionKey: leaderKey).count == 1)
+        #expect(!showsActivity(turnState: .running, session: leaderEscalated, pendingCards: ownPendingCards([workerCardHandledByLeader, leaderOwnCard], sessionKey: leaderKey).count))
     }
 
     @Test func spans() {

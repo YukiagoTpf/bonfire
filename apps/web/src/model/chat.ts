@@ -5,7 +5,7 @@
 // drawing differs. Pure; tests in chat.test.ts.
 
 import type { ProcessBlock } from "./process";
-import type { Block, ToolCall, ToolKind, TurnView } from "./types";
+import type { AttachmentView, Block, ToolCall, ToolKind, TurnView } from "./types";
 
 /** Above this gap inside one day, a time line: 「14:32」 (docs/layout.md 12.4). */
 export const TIME_LINE_GAP_MS = 15 * 60_000;
@@ -15,11 +15,11 @@ export type ReplyPart =
   | { kind: "bubble"; id: string; text: string; streaming: boolean; wide: boolean }
   | { kind: "card"; block: Exclude<Block, { kind: "text" | "thinking" | "tools" | "subagent" | "workflow" | "interjection" }> }
   /** Words the user sent while it worked: a bubble on their side, in place. */
-  | { kind: "interjection"; id: string; text: string };
+  | { kind: "interjection"; id: string; text: string; attachments?: AttachmentView[] };
 
 export type ChatItem =
   | { kind: "line"; id: string; text: string }
-  | { kind: "you"; id: string; text: string }
+  | { kind: "you"; id: string; text: string; attachments?: AttachmentView[] }
   /** Not the user's words: a wake-up, a background task. One small centred line. */
   | { kind: "cause"; id: string; text: string }
   | {
@@ -73,14 +73,14 @@ export function chatItems(turns: TurnView[], now: number): ChatItem[] {
     else if (at - last >= TIME_LINE_GAP_MS) items.push({ kind: "line", id: `time-${turn.id}`, text: clockOf(at) });
     last = turn.endedAt ?? at;
 
-    if (turn.cause === "you") items.push({ kind: "you", id: `you-${turn.id}`, text: turn.prompt });
+    if (turn.cause === "you") items.push({ kind: "you", id: `you-${turn.id}`, text: turn.prompt, ...(turn.attachments?.length ? { attachments: turn.attachments } : {}) });
     else items.push({ kind: "cause", id: `cause-${turn.id}`, text: turn.prompt });
 
     const parts: ReplyPart[] = [];
     const steps: ProcessBlock[] = [];
     for (const block of turn.blocks) {
       if (block.kind === "text") parts.push({ kind: "bubble", id: block.id, text: block.text, streaming: Boolean(block.streaming), wide: isWide(block.text) });
-      else if (block.kind === "interjection") parts.push({ kind: "interjection", id: block.id, text: block.text });
+      else if (block.kind === "interjection") parts.push({ kind: "interjection", id: block.id, text: block.text, ...(block.attachments?.length ? { attachments: block.attachments } : {}) });
       // Thinking is not shown in a chat; tools, subagents and workflows go to the tool line.
       else if (isStep(block)) {
         if (block.kind === "tools" || block.kind === "subagent") steps.push(block);

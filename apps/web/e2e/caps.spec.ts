@@ -101,3 +101,17 @@ test("withdrawing a queued message puts it back into the composer without clobbe
   await queued.getByRole("button", { name: "撤回「第二条排队消息」" }).click();
   await expect(box).toHaveValue("正在写的草稿\n第二条排队消息");
 });
+
+test("turn images open in lightbox and HTML files stay downloadable without iframe", async ({ page }) => {
+  await page.goto("/dev/frame/session/media?theme=light");
+  const thumb = page.getByRole("button", { name: "查看图片 layout-after.png" });
+  await expect(thumb).toBeVisible();
+  await thumb.click();
+  await expect(page.getByRole("dialog", { name: "layout-after.png" })).toBeVisible();
+  await page.getByRole("button", { name: "关闭图片预览" }).click();
+  await expect(page.getByRole("dialog", { name: "layout-after.png" })).toHaveCount(0);
+
+  const htmlLink = page.getByRole("link", { name: "下载 report.html" });
+  await expect(htmlLink).toHaveAttribute("download", "report.html");
+  await expect(page.locator("iframe")).toHaveCount(0);
+});

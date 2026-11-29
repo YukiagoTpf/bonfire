@@ -359,6 +359,69 @@ const EARLIER_PAGES: TurnView[][] = [
   ],
 ];
 
+const SAMPLE_PNG_BLUE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDElEQVR4nO3RsQmAMAAAweyPtRs4mVUWsE5j4wASeA5ugIcfx3kRNrYX8Kt38D0fYgyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4LjPYKoMjls8sXrZ42rUPwAAAABJRU5ErkJggg==";
+
+const SAMPLE_PNG_WARM =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDUlEQVR4nO3RsQmAMAAAweyPtRu4lROkcoQ0Ng4ggefgBnj4cZwXYWN7Ab96Bz/zJsbgOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI77DKbK4LgFcZW8rI1Z9d0AAAAASUVORK5CYII=";
+
+/** A session with prompt attachments, turn images, and shared files (HTML stays downloadable, never rendered as HTML). */
+function withTurnMedia(): HubSnapshot {
+  const snap = baseSnapshot();
+  const id = "claude:s-slog";
+  const detail = snap.details[id];
+  if (detail) {
+    detail.turns.push({
+      id: "turn-media-1",
+      cause: "you",
+      prompt: "对比一下改版前后的截图，把压测报告也发给我。",
+      attachments: [
+        { id: "m-prompt-img", name: "layout-before.png", mime: "image/png", size: 42_000, width: 160, height: 100, url: SAMPLE_PNG_BLUE },
+        {
+          id: "m-prompt-pdf",
+          name: "spec.pdf",
+          mime: "application/pdf",
+          size: 245_760,
+          url: "/v1/blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?session=my-mac%2Fnative%2Fclaude%3As-slog",
+        },
+      ],
+      digest: "对比改版截图并输出报告 → 已对比截图并分享压测报告",
+      startedAt: minutesAgo(4),
+      endedAt: minutesAgo(2),
+      state: "done",
+      blocks: [
+        {
+          kind: "files",
+          id: "b-turn-images",
+          files: [{ id: "m-agent-img", name: "layout-after.png", mime: "image/png", size: 48_000, width: 160, height: 100, url: SAMPLE_PNG_WARM }],
+        },
+        { kind: "text", id: "b-media-text", text: "截图对好了，两栏间距和对齐都没问题。完整压测报告和原始数据放在下面：" },
+        {
+          kind: "files",
+          id: "b-shared-files",
+          files: [
+            {
+              id: "m-shared-html",
+              name: "report.html",
+              mime: "text/html",
+              size: 36_864,
+              url: "/v1/blobs/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?session=my-mac%2Fnative%2Fclaude%3As-slog",
+            },
+            {
+              id: "m-shared-json",
+              name: "metrics.json",
+              mime: "application/json",
+              size: 12_288,
+              url: "/v1/blobs/cccccccccccccccccccccccccccccccc?session=my-mac%2Fnative%2Fclaude%3As-slog",
+            },
+          ],
+        },
+      ],
+    });
+  }
+  return snap;
+}
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
   streaming: {
@@ -380,6 +443,10 @@ export const SCENARIOS = {
     title: "有更早的对话（按需翻页，不跳滚动条）",
     snapshot: withEarlierTurns,
     fake: { earlier: { "claude:l-login": EARLIER_PAGES } },
+  },
+  media: {
+    title: "轮次里的图片和文件（HTML 只作文件下载，不渲染）",
+    snapshot: withTurnMedia,
   },
   arrives: {
     title: "过 4 秒来一件要你回答的（读屏念一次；按着、滚着时先不进来）",

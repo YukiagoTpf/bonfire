@@ -5,6 +5,7 @@ import { DeletedSchema, FleetUpdateSchema, SessionSnapshotSchema } from "@/proto
 import {
   AgentCapsSchema,
   AgentInfoSchema,
+  AttachmentSchema,
   Attention,
   BriefSchema,
   DialogOptionSchema,
@@ -12,6 +13,7 @@ import {
   EnvSchema,
   EscalationSchema,
   HostStatus,
+  ImageSchema,
   InteractionSchema,
   InteractionState,
   ItemKind,
@@ -259,6 +261,77 @@ describe("turns", () => {
       now: 0,
     });
     expect(snap.details["m1/native/claude:a"]!.turns.map((x) => x.id)).toEqual(["t1"]);
+  });
+
+  it("maps prompt attachments, interjection attachments, Turn.images, Item.image, and shared files into timeline blocks", () => {
+    const b1 = "11111111111111111111111111111111";
+    const b2 = "22222222222222222222222222222222";
+    const b3 = "33333333333333333333333333333333";
+    const b4 = "44444444444444444444444444444444";
+    const s = summary("claude:a");
+    const tSteps = turn({
+      turnId: "t1",
+      seqFrom: 1n,
+      seqTo: 8n,
+      prompt: "",
+      promptAttachments: [create(AttachmentSchema, { blobId: b1, name: "ui.png", mime: "image/png", size: 4096n, width: 800, height: 600 })],
+      interjections: ["看看这个"],
+      interjectionSeqs: [5n],
+      interjectionAttachments: [create(AttachmentSchema, { blobId: b2, name: "note.pdf", mime: "application/pdf", size: 2048n, seq: 5n })],
+      images: [create(AttachmentSchema, { blobId: b3, mime: "image/png", size: 8192n })],
+      shared: [create(AttachmentSchema, { blobId: b4, name: "report.html", mime: "text/html", size: 1024n, seq: 3n })],
+      steps: [
+        create(StepSchema, { kind: StepKind.TOOLS, seqFrom: 2n, seqTo: 4n, label: "Bash", tools: [create(ToolTallySchema, { kind: ToolKind.RUN, count: 1 })] }),
+        create(StepSchema, { kind: StepKind.TEXT, seqFrom: 6n, seqTo: 8n, text: "Done." }),
+      ],
+    });
+    const snapSteps = toSnapshot({
+      fleet: fleetOf({ sessions: [s] }),
+      sessions: new Map([[sessionKey(s.ref), loaded([tSteps])]]),
+      open: new Set([sessionKey(s.ref)]),
+      placed: new Map(),
+      hubName: "",
+      connected: true,
+      now: 0,
+    });
+    const tvSteps = snapSteps.details["m1/native/claude:a"]!.turns[0]!;
+    expect(tvSteps.cause).toBe("you");
+    expect(tvSteps.attachments).toEqual([
+      { id: b1, name: "ui.png", mime: "image/png", size: 4096, width: 800, height: 600, url: `/v1/blobs/${b1}?session=m1%2Fnative%2Fclaude%3Aa` },
+    ]);
+    const fileBlocksSteps = tvSteps.blocks.filter((b) => b.kind === "files");
+    expect(fileBlocksSteps.flatMap((b) => b.files.map((f) => f.id))).toEqual([b4, b3]);
+    const interjSteps = tvSteps.blocks.find((b) => b.kind === "interjection");
+    expect(interjSteps?.kind === "interjection" && interjSteps.attachments?.[0]).toMatchObject({
+      id: b2,
+      name: "note.pdf",
+      url: `/v1/blobs/${b2}?session=m1%2Fnative%2Fclaude%3Aa`,
+    });
+
+    // With full items loaded, ItemKind.IMAGE and Turn.shared still become files blocks without duplicating prompt attachments.
+    const items = [
+      item(1, { kind: ItemKind.IMAGE, role: Role.USER, image: create(ImageSchema, { blobId: b1, mime: "image/png", size: 4096n }) }),
+      item(2, { kind: ItemKind.TOOL_USE, toolUseId: "u1", toolKind: ToolKind.RUN, toolSummary: "bonfire share report.html" }),
+      item(3, { kind: ItemKind.TOOL_RESULT, toolUseId: "u1", text: "shared" }),
+      item(4, { kind: ItemKind.IMAGE, role: Role.ASSISTANT, image: create(ImageSchema, { blobId: b3, mime: "image/png", size: 8192n }) }),
+      item(5, { kind: ItemKind.TEXT, role: Role.USER, text: "看看这个", queued: true }),
+      item(6, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "Done." }),
+      item(8, { kind: ItemKind.MARKER }),
+    ];
+    const snapItems = toSnapshot({
+      fleet: fleetOf({ sessions: [s] }),
+      sessions: new Map([[sessionKey(s.ref), loaded([tSteps], items)]]),
+      open: new Set([sessionKey(s.ref)]),
+      placed: new Map(),
+      hubName: "",
+      connected: true,
+      now: 0,
+    });
+    const tvItems = snapItems.details["m1/native/claude:a"]!.turns[0]!;
+    const fileIds = tvItems.blocks.filter((b) => b.kind === "files").flatMap((b) => b.files.map((f) => f.id));
+    expect(fileIds).toContain(b3);
+    expect(fileIds).toContain(b4);
+    expect(fileIds).not.toContain(b1);
   });
 });
 

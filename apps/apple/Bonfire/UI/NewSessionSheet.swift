@@ -33,6 +33,7 @@ struct NewSessionSheet: View {
         let machineId: String
         let envId: String
         let label: String
+        let herdr: Bool
     }
 
     @State private var place: Place?
@@ -78,7 +79,7 @@ struct NewSessionSheet: View {
                 .map { e in
                     let m = h.fleet.machines[e.machineID]?.name ?? e.machineID
                     return Place(hubId: h.id, machineId: e.machineID, envId: e.envID,
-                                 label: e.envID == "native" ? m : "\(m) · \(e.envID)")
+                                 label: e.envID == "native" ? m : "\(m) · \(e.envID)", herdr: EnvCaps(e).herdr)
                 }
         }
     }
@@ -357,7 +358,7 @@ struct NewSessionSheet: View {
     }
 
     @ViewBuilder private var permissionChip: some View {
-        let modes = startPermissionModes(agent)
+        let modes = startPermissionModes(agent, herdr: place?.herdr == true)
         if !modes.isEmpty {
             let p = permission(agent, permissionMode)
             Menu {
@@ -498,10 +499,11 @@ private func launcherName(_ l: Bonfire_V1_Launcher) -> String {
 
 /// The permission modes a session may start in, by the agent's names;
 /// unlike switching, these include letting everything through.
-func startPermissionModes(_ agent: String) -> [String] {
+func startPermissionModes(_ agent: String, herdr: Bool = false) -> [String] {
     switch agent {
     case "claude": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]
     case "codex": ["on-request:read-only", "on-request:workspace-write", "on-request:workspace-write:auto_review", "never:danger-full-access"]
+    case "agy" where herdr: ["accept-edits", "auto", "plan"]
     default: []
     }
 }

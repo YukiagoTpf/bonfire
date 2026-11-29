@@ -173,6 +173,7 @@ func DefaultLaunchers() []agent.Launcher {
 		{Name: "claude", Agent: "claude", Command: []string{"claude"}, Description: "Claude Code"},
 		{Name: "codex", Agent: "codex", Command: []string{"codex"}, Description: "Codex"},
 		{Name: "pi", Agent: "pi", Command: []string{"pi"}, Description: "Pi"},
+		{Name: "agy", Agent: "agy", Command: []string{"agy"}, Description: "Antigravity CLI"},
 	}
 }
 

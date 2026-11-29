@@ -11,6 +11,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 
 /** UI words for the unified states (docs/architecture.md §6.3). */
 fun stateLabel(s: SessionState): String = when (s) {
@@ -39,6 +40,7 @@ fun agentLabel(agent: String): String = when (agent) {
     "claude" -> "Claude"
     "codex" -> "Codex"
     "pi" -> "Pi"
+    "agy" -> "Antigravity CLI"
     else -> agent
 }
 
@@ -59,6 +61,10 @@ fun SessionSummary.resumeCommand(): String? {
         "claude" -> "claude --resume $id"
         "codex" -> "codex resume $id"
         "pi" -> "pi --session-id $id"
+        "agy" -> {
+            if (runCatching { UUID.fromString(id).toString() }.getOrNull() != id) return null
+            "agy --conversation $id"
+        }
         else -> return null
     }
     return when {

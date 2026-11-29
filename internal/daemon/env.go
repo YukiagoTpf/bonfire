@@ -610,7 +610,14 @@ func (e *Env) Info() *pb.EnvInfo {
 		info.Status = pb.EnvStatus_ENV_STATUS_HOST_DOWN
 	}
 	for kind, ad := range e.adapters {
-		info.Agents = append(info.Agents, &pb.AgentInfo{Kind: kind, Actions: agent.Actions(ad)})
+		a := &pb.AgentInfo{Kind: kind, Actions: agent.Actions(ad)}
+		if kind == "agy" {
+			a.Caps = &pb.AgentCaps{
+				Resume: true, ReadNativeHistory: true, Interrupt: true,
+				Files: true, CustomDialog: true,
+			}
+		}
+		info.Agents = append(info.Agents, a)
 	}
 	slices.SortFunc(info.Agents, func(a, b *pb.AgentInfo) int { return strings.Compare(a.Kind, b.Kind) })
 	info.Setup = e.setup

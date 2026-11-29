@@ -746,7 +746,7 @@ fun permission(agent: String, mode: String): Permission? {
     }
     return when (mode) {
         "default" -> Permission("manual", Icons.Rounded.PanTool)
-        "acceptEdits" -> Permission("accept edits", Icons.Rounded.EditNote)
+        "acceptEdits", "accept-edits" -> Permission("accept edits", Icons.Rounded.EditNote)
         "plan" -> Permission("plan", Icons.Rounded.Checklist)
         "auto" -> Permission("auto", Icons.Rounded.AutoFixHigh)
         "dontAsk" -> Permission("don't ask", Icons.Rounded.DoNotTouch)

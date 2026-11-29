@@ -12,6 +12,7 @@ import bonfire.v1.SessionSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import app.bonfire.ui.resumeCommand
+import app.bonfire.ui.startPermissionModes
 import org.junit.Test
 
 class FleetTest {
@@ -65,6 +66,12 @@ class FleetTest {
         assertEquals("cd /d \"C:\\Users\\me\\proj\" && pi --session-id p1",
             s.copy(agent = "pi", cwd = "C:\\Users\\me\\proj", ref = s.ref?.copy(session_id = "pi:p1")).resumeCommand())
         assertNull(s.copy(agent = "codex", ref = s.ref?.copy(session_id = "codex:pane-w1:p1")).resumeCommand())
+        val agy = s.copy(agent = "agy", ref = s.ref?.copy(session_id = "agy:203b7784-8ad0-4f04-8047-3cd490241b88"))
+        assertEquals("cd '/home/me/my proj' && agy --conversation 203b7784-8ad0-4f04-8047-3cd490241b88", agy.resumeCommand())
+        assertNull(agy.copy(ref = s.ref?.copy(session_id = "agy:not-a-uuid")).resumeCommand())
+        assertEquals(false, Fleet().caps(agy).options)
+        assertEquals(listOf("accept-edits", "auto", "plan"), startPermissionModes("agy", herdr = true))
+        assertEquals(emptyList<String>(), startPermissionModes("agy"))
     }
 
     @Test

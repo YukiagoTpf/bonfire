@@ -60,6 +60,15 @@ struct FleetTests {
         s.agent = "codex"
         s.ref.sessionID = "codex:pane-w1:p1"
         #expect(s.resumeCommand == nil)
+        s.agent = "agy"
+        s.cwd = "/home/me/my proj"
+        s.ref.sessionID = "agy:203b7784-8ad0-4f04-8047-3cd490241b88"
+        #expect(s.resumeCommand == "cd '/home/me/my proj' && agy --conversation 203b7784-8ad0-4f04-8047-3cd490241b88")
+        s.ref.sessionID = "agy:not-a-uuid"
+        #expect(s.resumeCommand == nil)
+        #expect(!Fleet().caps(s).options)
+        #expect(startPermissionModes("agy", herdr: true) == ["accept-edits", "auto", "plan"])
+        #expect(startPermissionModes("agy").isEmpty)
     }
 
     @Test func roundTripsThroughTheCache() throws {

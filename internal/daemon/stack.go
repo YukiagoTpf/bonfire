@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/agy"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/agent/pi"
@@ -69,7 +70,16 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	if err != nil {
 		return nil, err
 	}
-	adapters := []agent.Adapter{&claude.Adapter{ConfigDir: claudeDir}, &codex.Adapter{Home: codexHome}, &pi.Adapter{SessionsDir: piSessions, Dir: piDir, WindowsKeys: pi.WindowsKeys()}}
+	agyBrain, err := agy.BrainDir()
+	if err != nil {
+		return nil, err
+	}
+	adapters := []agent.Adapter{
+		&claude.Adapter{ConfigDir: claudeDir},
+		&codex.Adapter{Home: codexHome},
+		&pi.Adapter{SessionsDir: piSessions, Dir: piDir, WindowsKeys: pi.WindowsKeys()},
+		&agy.Adapter{BrainDir: agyBrain},
+	}
 
 	exe, err := os.Executable()
 	if err != nil {

@@ -7,6 +7,7 @@ nonisolated func agentLabel(_ agent: String) -> String {
     case "claude": "Claude"
     case "codex": "Codex"
     case "pi": "Pi"
+    case "agy": "Antigravity CLI"
     default: agent
     }
 }

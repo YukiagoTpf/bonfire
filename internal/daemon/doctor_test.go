@@ -71,8 +71,8 @@ func TestDoctorAllGood(t *testing.T) {
 	if !s.HerdrOk || s.HerdrVersion != "0.9.5" || len(s.Notes) != 0 || r.Failed() {
 		t.Fatalf("setup %v", s)
 	}
-	want := []*pb.AgentSetup{{Name: "claude", Found: true, Version: "2.1.308", HooksOk: true}, {Name: "codex"}, {Name: "pi"}}
-	if len(s.Agents) != 3 {
+	want := []*pb.AgentSetup{{Name: "claude", Found: true, Version: "2.1.308", HooksOk: true}, {Name: "codex"}, {Name: "pi"}, {Name: "agy"}}
+	if len(s.Agents) != len(want) {
 		t.Fatalf("agents %v", s.Agents)
 	}
 	for i, a := range s.Agents {
@@ -151,7 +151,7 @@ func TestDoctorNothingInstalled(t *testing.T) {
 	if it := item(r, "agents"); it.State != "fail" {
 		t.Errorf("agents %+v", it)
 	}
-	if r.Setup.HerdrVersion != "" || r.Setup.HerdrOk || len(r.Setup.Agents) != 3 || r.Setup.Agents[0].Found {
+	if r.Setup.HerdrVersion != "" || r.Setup.HerdrOk || len(r.Setup.Agents) != 4 || r.Setup.Agents[0].Found {
 		t.Errorf("setup %v", r.Setup)
 	}
 }

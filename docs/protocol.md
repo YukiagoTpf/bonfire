@@ -453,7 +453,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 | --- | --- | --- |
 | `model`、`effort` | 会话摘要 | agent 自己的叫法：`claude-opus-5-5[1m]`、`xhigh`。客户端负责翻成人话。Claude 的 plan 模式写计划时会用 Opus，即使启动参数是 Haiku；批准计划后回到会话模型。摘要跟 assistant 消息里的 `model`，所以批准前会显示 opus |
 | `efforts` | 会话摘要 | 这个模型能选的强度，agent 自己的叫法。Codex 从它的模型缓存查，Pi 从它的模型库查；Claude 不报，客户端用自己的列表。每次报都整份替换 |
-| `permission_mode` | 会话摘要 | Claude 是 `default`、`acceptEdits`、`plan`、`auto`、`bypassPermissions`；Codex 是 `<approval_policy>:<sandbox>`，比如 `on-request:workspace-write`（0.166 起审批策略可能是对象，取它的键名，比如 `granular:workspace-write`）；Pi 没有 |
+| `permission_mode` | 会话摘要 | Claude 是 `default`、`acceptEdits`、`plan`、`auto`、`bypassPermissions`；Codex 是 `<approval_policy>:<sandbox>`，比如 `on-request:workspace-write`（0.166 起审批策略可能是对象，取它的键名，比如 `granular:workspace-write`）；Agy 是 `accept-edits`、`auto`、`plan`；Pi 没有 |
 | `context_tokens`、`context_window` | 会话摘要 | 最近一次回答后上下文里的 token 数、窗口大小（0 是不知道）。压缩以后先用压缩后的数 |
 | `compactions` | 会话摘要 | hub 数 `compacted` 通知条目 |
 | `cost_usd` | 会话摘要 | 这个会话花了多少钱，只有 Pi 报 |
@@ -731,7 +731,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | --- | --- |
 | `herdr_version` | 找到的 herdr 的版本；没找到是空 |
 | `herdr_ok` | herdr 找到了、不低于 0.9.2、在运行 |
-| `agents[]` | `AgentSetup{name, found, version, hooks_ok}`：`claude`、`codex`、`pi` 各一条。`found` 是 PATH 里找得到；`hooks_ok` 是 herdr 给它的集成（`herdr integration status` 里是 `current`）装好了、是新的 |
+| `agents[]` | `AgentSetup{name, found, version, hooks_ok}`：`claude`、`codex`、`pi`、`agy` 各一条。`found` 是 PATH 里找得到；`hooks_ok` 是 herdr 给它的集成（`herdr integration status` 里是 `current`）装好了、是新的。Agy 的集成名是 `antigravity-cli` |
 | `notes[]` | 有问题的项和修法，一项一行，英文（同 `bonfire doctor` 的输出） |
 | `checked_at_ms` | 查的时间 |
 
@@ -1056,6 +1056,8 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`：空，或者 `type_something`，选了要打字）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示）；无界面扩展弹窗另带 `dialog_kind`（`select`/`confirm`/`input`/`editor`）、`prefill`、`placeholder` |
 | `form` | `FormRequest{title, message, schema_json}`：agent 通过协议发起的通用 JSON Schema 表单（能力 `runtime`） |
 
+Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前重新读屏核对。
+
 **改不回来的权限**（`PermissionRequest.destructive`、`destructive_reason`，2026-11-29）：
 
 - daemon 填，三个来源都填：hook（Claude）、读屏（Codex 的审批）、无界面运行时（Claude、Codex、ACP）。判断在 `internal/danger`，只读命令，不执行。
@@ -1271,7 +1273,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 ### 8.2 按键和中断
 
 - `SendKeys{session, keys[], text}`：键名用统一的写法，比如 `esc`、`enter`、`up`、`ctrl+c`。
-- `Interrupt{session}`：发 agent 对应的中断键。三家的中断键都是 Esc，对话框、提问在屏幕上时会把它们一起取消：这个会话有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
+- `Interrupt{session}`：Claude、Codex、Pi 和 Agy 都发 Esc。有的对话框和提问也会被 Esc 取消。有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
 
 这两种都不检查草稿，只做窗格身份校验（`architecture.md` 第 8.5 节的第 1 项）。都回 `Ok`。`[policy] disable_send` 时 `SendKeys` 回 `forbidden`，`Interrupt` 照常。
 
@@ -1287,18 +1289,19 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | `ListCommands{session}` | `CommandList{commands[]}` | 命令面板要列的斜杠命令（`features.md` 第 3.7 节）：名字（不带斜杠）、一句说明、种类（`builtin`、`custom`、`skill`）。daemon 每次现读文件，最多 200 个 |
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的。Claude 的选择器会翻到底读全。Claude 启动时没开网关发现的，后面再列网关上它看不到的模型，带 `relaunch`：要结束会话、带 `--model` 恢复才能换（App 用 `EndSession{close_pane}` 加 `StartSession{resume_agent_session_id, model, permission_mode}`） |
 | `ListLaunchers{machine_id, env_id}` | `LauncherList{launchers[], takes_files}` | 那台电脑配好的启动配置（名字、agent、说明），新建会话时选（`deploy.md` 第 2.4 节）。只列这台 daemon 认得那种 agent 的。`takes_files`：首条消息能带文件（`StartSession{attachments}`，2026-11-04 起的 daemon）；旧 daemon 不认这个字段、会把文件丢掉，App 看到 false 就不显示欢迎页的「+」 |
-| `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个 `ModelOption` 带它支持的强度 `efforts`、是否支持图片 `supports_image` 与上下文窗口 `context_window`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库 |
+| `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个 `ModelOption` 带它支持的强度 `efforts`、是否支持图片 `supports_image` 与上下文窗口 `context_window`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库；Agy 用 `agy models` |
 | `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
-| `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
+| `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
 - 新建会话：`StartSession{machine_id, env_id, cwd, launcher, prompt, workspace, resume_agent_session_id, model, effort, permission_mode, sandbox_mode, attachments, role, parent_pane_id, task_title}`，应答是会话摘要。只有 owner 能发；电脑上的本机配置 `[policy] disable_start_session` 打开时回 `forbidden`；`cwd` 要是绝对路径、本机配置允许的目录，否则回 `forbidden`。`role`、`parent_pane_id`、`task_title` 给队伍用（第 11.12 节），只由 hub 自己填：App 和串联来的 hub 发来的 `StartSession` 里这三个字段 hub 一律清掉再转；恢复队伍成员时 hub 自己填回（第 11.12 节「队伍里的位置」）。`model`、`effort`、`permission_mode`、`sandbox_mode` 是可选的启动参数，只作用于这个进程，不改用户的默认设置（`features.md` 第 3.9、3.11 节）：
   - Claude：`--model`、`--effort`、`--permission-mode`（`default` 换成 `manual`）。有网关时，Bonfire 启动的 Claude 环境里加 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`，它的 `/model` 选择器里就有网关上的模型。
   - Codex：`-m`；权限写成 `<approval>:<sandbox>`，拆成 `-a`、`-s`；强度没有启动参数，起来后 daemon 先打 `/model --reasoning=<强度>`，再发首条消息。
   - Pi：`--model <provider>/<模型>`、`--thinking`。
+  - Agy：`--model`、`--effort`、`--mode`。会话内切换返回 `unsupported`。
   - 三个值都只能是 120 字节以内、不带空格和 ASCII 控制字符的词，否则回 `invalid`。
 - 首条消息带文件（2026-11-04）：`StartSession{attachments}`，文件先用 `POST /v1/uploads?env=…` 传上去（第 3.4 节）。daemon 把它们放在收件箱的暂存目录 `inbox/new/<blob id>/`；agent 就绪、要发首条消息时挪进这个会话的收件箱，再和 `prompt` 一起照 `SendMessage{attachments}` 发（`features.md` 第 4.2 节）。`blob_id` 不对回 `invalid`。暂存目录里没用上的文件和收件箱一样 7 天后删。
-- 恢复已结束的会话：也用 `StartSession`。用户在电脑上自己开的会话没有启动配置，`launcher` 留空时 daemon 按会话 id 前面的 agent 用它的第一个启动配置；带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`；daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 在新窗格里接着原来那条会话，会话 id 不变，所以它在原来的页上复活。
+- 恢复已结束的会话：也用 `StartSession`。用户在电脑上自己开的会话没有启动配置，`launcher` 留空时 daemon 按会话 id 前面的 agent 用它的第一个启动配置；带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`。daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 或 `agy --conversation` 在新窗格恢复原来的会话 id。
   - 恢复之前 daemon 先现看一遍 herdr（`ui-research.md` R18）：这个会话已经在一个窗格里开着（比如刚在电脑上开的），就不再开第二份，直接回那个会话的摘要，App 接着往那里发；开在好几个窗格里、或者要带别的模型、强度、权限恢复，回 `refused`、`open_elsewhere`。两份 agent 写同一个对话记录会互相盖掉。
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。

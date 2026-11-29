@@ -120,7 +120,19 @@ func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Ada
 	if snap.PaneID == "" {
 		snap = herdr.Pane{PaneID: paneID, Cwd: ident.Cwd}
 	}
+	if ad.Kind() == "agy" {
+		// Agy's conversation ID comes from herdr. The cached pane may
+		// still name the previous conversation in the same process.
+		p, err := a.env.host.PaneGet(ctx, paneID)
+		if err != nil || p == nil || p.PaneID != paneID {
+			return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot confirm agy's pane")
+		}
+		snap = *p
+	}
 	now, err := ad.Identify(&snap, info)
+	if err == nil && ad.Kind() == "agy" && ident.PID != now.PID {
+		return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs a different agy process")
+	}
 	if err == nil && now.Provisional {
 		// Started by us and not written yet (Pi): known by our id.
 		if want := a.env.launchedSession(paneID); want != "" {
@@ -324,7 +336,7 @@ func (a *Actions) clearDraft(ctx context.Context, paneID string, ad agent.Adapte
 	}
 	time.Sleep(150 * time.Millisecond)
 	st, err := a.readScreen(ctx, paneID, ad)
-	if err != nil || st.Draft != "" || st.Dialog != nil {
+	if err != nil || !st.InputVisible || st.Draft != "" || st.Dialog != nil {
 		return refused(pb.Refusal_REFUSAL_INPUT_DRAFT, "the draft did not clear")
 	}
 	return nil
@@ -514,7 +526,7 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	return &pb.SessionSummary{
 		Ref:   &pb.SessionRef{EnvId: a.env.ID, SessionId: sid},
 		Agent: l.Agent, Cwd: cwd, Launcher: l.Name, PaneId: paneID,
-		HostStatus: pb.HostStatus_HOST_STATUS_UNKNOWN, LaunchedByBonfire: true, HooksAttached: true,
+		HostStatus: pb.HostStatus_HOST_STATUS_UNKNOWN, LaunchedByBonfire: true, HooksAttached: l.Agent != "agy",
 	}, nil
 }
 

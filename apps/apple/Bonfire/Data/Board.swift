@@ -126,13 +126,14 @@ extension Bonfire_V1_SetupCheck {
             } else if a.hooksOk {
                 out.append(SetupItem(name: name, detail: a.version, state: .ok))
             } else {
+                let integration = a.name == "agy" ? "antigravity-cli" : a.name
                 out.append(SetupItem(name: name, detail: [a.version, "hooks 没装好"].filter { !$0.isEmpty }.joined(separator: " · "),
-                                     state: .failed, fix: "herdr integration install \(a.name)"))
+                                     state: .failed, fix: "herdr integration install \(integration)"))
             }
         }
         if !agents.isEmpty && !agents.contains(where: \.found) {
             out.append(SetupItem(name: "agent", detail: "一个都没找到", state: .failed,
-                                 fix: "装 Claude Code、Codex 或 Pi，再运行 bonfire install"))
+                                 fix: "装 Claude Code、Codex、Pi 或 Antigravity CLI，再运行 bonfire install"))
         }
         return out
     }

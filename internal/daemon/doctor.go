@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent/agy"
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
@@ -33,7 +34,7 @@ import (
 var MinHerdr = [3]int{0, 9, 2}
 
 // DoctorAgents are the agents the check looks for.
-var DoctorAgents = []string{"claude", "codex", "pi"}
+var DoctorAgents = []string{"claude", "codex", "pi", "agy"}
 
 const (
 	doctorEvery   = time.Hour
@@ -234,18 +235,22 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 		out, _ := run(path, "--version")
 		_, a.Version, _ = parseVersion(out)
 		detail := strings.TrimSpace(a.Version + " " + path)
-		switch st := hooks[name]; {
+		integration := name
+		if name == "agy" {
+			integration = agy.Integration
+		}
+		switch st := hooks[integration]; {
 		case herdrPath == "":
 			add(CheckItem{State: "info", Name: name, Detail: detail + "; herdr's hooks unknown without herdr"})
 		case hooksErr != nil:
-			add(CheckItem{State: "fail", Name: name, Detail: detail + "; herdr could not say whether its hooks are in", Fix: "herdr update, then herdr integration install " + name})
+			add(CheckItem{State: "fail", Name: name, Detail: detail + "; herdr could not say whether its hooks are in", Fix: "herdr update, then herdr integration install " + integration})
 		case strings.HasPrefix(st, "current"):
 			a.HooksOk = true
 			add(CheckItem{State: "ok", Name: name, Detail: detail + ", herdr hooks " + st})
 		case st == "":
 			add(CheckItem{State: "fail", Name: name, Detail: detail + "; herdr has no integration for it", Fix: "herdr update"})
 		default:
-			add(CheckItem{State: "fail", Name: name, Detail: detail + "; herdr hooks " + st, Fix: "herdr integration install " + name})
+			add(CheckItem{State: "fail", Name: name, Detail: detail + "; herdr hooks " + st, Fix: "herdr integration install " + integration})
 		}
 	}
 	if found == 0 {

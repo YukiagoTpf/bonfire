@@ -11,7 +11,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := cfg.Launcher("claude"); !ok || len(cfg.Launchers) != 3 {
+	if _, ok := cfg.Launcher("claude"); !ok || len(cfg.Launchers) != 4 {
 		t.Fatalf("default launchers %+v", cfg.Launchers)
 	}
 	if !cfg.Avatars.PickingEmoji() {

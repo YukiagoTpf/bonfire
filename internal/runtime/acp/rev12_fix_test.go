@@ -426,3 +426,31 @@ func TestR12InterruptDuringSlowReplayEndsEveryTurn(t *testing.T) {
 		}
 	}
 }
+
+// M09: output without a promptId (Agy, generic) that arrives while the next
+// turn is owed must join that hold, so replay keeps arrival order (held "H",
+// then "P"). Same-frame processLines would otherwise emit P before the replay.
+func TestR12UnpromptedOutputWhileOwedKeepsArrivalOrder(t *testing.T) {
+	ctx, tr, r := r12Handoff(t, "h-r12f-m09")
+	release := r12ParkLoop(t, tr)
+	defer release()
+	if _, err := r.Interrupt(ctx); err != nil { // W settles, X owed with held "H"
+		t.Fatal(err)
+	}
+	r.handleSessionUpdate([]byte(`{"sessionId":"`+gsid+`","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"P"}}}`), nil)
+	release()
+	evs := collectForWindow(r.Events(), 300*time.Millisecond)
+	_ = tr.Detach()
+	text := r12Deltas(evs)
+	for _, ev := range evs {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok && ts.NativeAnchor == "task-completed-X" {
+			if text[ts.TurnID] != "HP" {
+				rev2Dump(t, evs)
+				t.Fatalf("X text %q, want held output then the unprompted chunk", text[ts.TurnID])
+			}
+			return
+		}
+	}
+	rev2Dump(t, evs)
+	t.Fatal("owed turn X never started")
+}

@@ -2199,7 +2199,8 @@ const (
 // still the active turn here (both entered its queue within milliseconds), and
 // the wake's output carries the wake's promptId. Grok writes some tool updates
 // without a promptId (recording 26): those of a tool started in held output are
-// held with it.
+// held with it. While the turn is owed, output without a promptId is held too
+// (Agy, generic), so it is not ordered before the replay.
 func (r *acpRunner) holdForPendingNext(env sessionUpdateEnvelope, kind string, params json.RawMessage) bool {
 	promptID := extractEnvelopePromptID(env)
 	var toolID string
@@ -2219,8 +2220,11 @@ func (r *acpRunner) holdForPendingNext(env sessionUpdateEnvelope, kind string, p
 	}
 	if ps := r.owedStartForActiveLocked(); ps != nil {
 		// The turn is open, but its held output is still to be replayed on
-		// readLoop: its newer output goes after it (round 12 L-1).
-		if (promptID != "" && promptID == ps.nativeAnchor) || (promptID == "" && kind == "tool_call_update" && toolID != "" && ps.held.ToolIDs[toolID]) {
+		// readLoop: its newer output goes after it (round 12 L-1), including
+		// unprompted chunks (Agy, generic) that cannot be matched by promptId.
+		hold := promptID == "" || promptID == ps.nativeAnchor ||
+			(kind == "tool_call_update" && toolID != "" && ps.held.ToolIDs[toolID])
+		if hold {
 			ps.held.add(kind, toolID, params)
 			return true
 		}

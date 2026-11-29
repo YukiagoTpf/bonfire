@@ -166,6 +166,25 @@ func (g *relayGate) closeDevice(device string) {
 	}
 }
 
+func (g *relayGate) closeSpace(space string) {
+	if space == "" {
+		return
+	}
+	g.mu.Lock()
+	var list []*relayHandle
+	for _, set := range g.byDevice {
+		for rh := range set {
+			if rh.space == space {
+				list = append(list, rh)
+			}
+		}
+	}
+	g.mu.Unlock()
+	for _, rh := range list {
+		rh.close()
+	}
+}
+
 func (g *relayGate) closeAll() {
 	g.mu.Lock()
 	var list []*relayHandle
@@ -276,8 +295,8 @@ func relayTargetMatch(remoteID, rawURL, host, port string) bool {
 
 func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
 	type cand struct {
-		url, remoteID, relayAddr string
-		tailcat                  bool
+		name, url, remoteID, relayAddr string
+		welcomed                       bool
 	}
 	h.mu.Lock()
 	var cs []cand
@@ -285,25 +304,29 @@ func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
 		if !u.cfg.Relay {
 			continue
 		}
-		cs = append(cs, cand{u.cfg.URL, u.remoteID, u.relayAddr, u.cfg.Tailcat != nil})
+		cs = append(cs, cand{u.cfg.Name, u.cfg.URL, u.remoteID, u.relayAddr, u.welcomed})
 	}
 	h.mu.Unlock()
 	for _, c := range cs {
 		if !relayTargetMatch(c.remoteID, c.url, host, port) {
 			continue
 		}
-		dial := c.relayAddr
-		if dial == "" && !c.tailcat {
-			dial, _ = relayTCPAddr(c.url)
+		row, rerr := h.store.Link(c.name)
+		if rerr != nil {
+			h.log.Warn("reading link for relay failed", "link", c.name, "err", rerr)
+			return "", "", errRelayDown
+		}
+		if row.Off || row.Status == LinkDropped || row.Status == LinkRevoked {
+			return "", "", errRelayForbidden
 		}
 		space := c.remoteID
 		if space == "" {
 			space = host
 		}
-		if dial == "" {
+		if !c.welcomed || c.relayAddr == "" {
 			return "", space, errRelayDown
 		}
-		return dial, space, nil
+		return c.relayAddr, space, nil
 	}
 	return "", "", errRelayForbidden
 }

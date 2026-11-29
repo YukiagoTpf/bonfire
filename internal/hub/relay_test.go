@@ -600,3 +600,87 @@ func TestRelayClosedOnRevocationAndDrain(t *testing.T) {
 	}
 	assertClosed("after Drain", c3)
 }
+
+func TestRelayRequiresActiveWelcomedLink(t *testing.T) {
+	th := newTestHub(t)
+	echoAddr := startEchoListener(t)
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+	_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+	u := &uplink{
+		h: th.Hub, cfg: LinkConfig{Name: "work", URL: "https://" + echoAddr, Relay: true},
+		log: th.log, remoteID: "hwork1", remoteName: "work",
+		welcomed: false, relayAddr: "",
+		machines: map[string]*daemonConn{},
+		wake:     make(chan struct{}, 1), done: make(chan struct{}),
+	}
+	th.mu.Lock()
+	th.uplinks = append(th.uplinks, u)
+	th.mu.Unlock()
+
+	// 1. Unwelcomed direct-URL link must NOT relay (502 space unreachable).
+	if code, _, conn := bonfireCONNECT(t, srv.URL, echoAddr, tok); code != http.StatusBadGateway {
+		conn.Close()
+		t.Fatalf("unwelcomed link host:port got %d, want 502", code)
+	} else {
+		conn.Close()
+	}
+
+	// 2. Once welcomed with relayAddr, CONNECT succeeds via both host:port and remoteID:443.
+	th.mu.Lock()
+	u.welcomed = true
+	u.relayAddr = echoAddr
+	th.mu.Unlock()
+	for _, target := range []string{echoAddr, "hwork1:443"} {
+		code, _, conn := bonfireCONNECT(t, srv.URL, target, tok)
+		conn.Close()
+		if code != http.StatusOK {
+			t.Fatalf("active welcomed link %s got %d, want 200", target, code)
+		}
+	}
+
+	// 3. Dropped in store (even before detach() runs) refuses CONNECT immediately (403).
+	if err := th.store.SetLinkOff("work", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{echoAddr, "hwork1:443"} {
+		code, _, conn := bonfireCONNECT(t, srv.URL, target, tok)
+		conn.Close()
+		if code != http.StatusForbidden {
+			t.Fatalf("dropped link (pre-detach) %s got %d, want 403", target, code)
+		}
+	}
+
+	// 4. After detach(), still refused (403) and remoteID cleared.
+	if !u.detach() {
+		t.Fatal("expected detach to report dropped")
+	}
+	for _, target := range []string{echoAddr, "hwork1:443"} {
+		code, _, conn := bonfireCONNECT(t, srv.URL, target, tok)
+		conn.Close()
+		if code != http.StatusForbidden {
+			t.Fatalf("dropped link (post-detach) %s got %d, want 403", target, code)
+		}
+	}
+
+	// 5. Re-enabled in store but marked LinkRevoked refuses CONNECT (403).
+	if err := th.store.SetLinkOff("work", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := th.store.SetLinkStatus("work", LinkRevoked, "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	th.mu.Lock()
+	u.welcomed = true
+	u.remoteID = "hwork1"
+	u.relayAddr = echoAddr
+	th.mu.Unlock()
+	for _, target := range []string{echoAddr, "hwork1:443"} {
+		code, _, conn := bonfireCONNECT(t, srv.URL, target, tok)
+		conn.Close()
+		if code != http.StatusForbidden {
+			t.Fatalf("revoked link %s got %d, want 403", target, code)
+		}
+	}
+}

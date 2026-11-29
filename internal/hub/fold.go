@@ -212,17 +212,22 @@ func (f *folder) updateCall(t *pb.Turn, call foldedCall, update *pb.Item) {
 	if merged == call.item {
 		return
 	}
-	step := t.Steps[call.step]
-	if tallyKind(merged.ToolKind) != tallyKind(call.item.ToolKind) {
-		kind := tallyKind(call.item.ToolKind)
-		i := slices.IndexFunc(step.Tools, func(c *pb.ToolTally) bool { return c.Kind == kind })
-		if step.Tools[i].Count--; step.Tools[i].Count == 0 {
-			step.Tools = slices.Delete(step.Tools, i, i+1)
+	// The step the call was counted in. Never index blindly: a fold that
+	// lost track keeps its counts rather than crash the hub.
+	if call.step >= 0 && call.step < len(t.Steps) {
+		step := t.Steps[call.step]
+		if tallyKind(merged.ToolKind) != tallyKind(call.item.ToolKind) {
+			kind := tallyKind(call.item.ToolKind)
+			if i := slices.IndexFunc(step.Tools, func(c *pb.ToolTally) bool { return c.Kind == kind }); i >= 0 {
+				if step.Tools[i].Count--; step.Tools[i].Count == 0 {
+					step.Tools = slices.Delete(step.Tools, i, i+1)
+				}
+			}
+			tally(step, merged.ToolKind)
 		}
-		tally(step, merged.ToolKind)
-	}
-	if merged.ToolName != call.item.ToolName {
-		addToolLabel(step, merged.ToolName)
+		if merged.ToolName != call.item.ToolName {
+			addToolLabel(step, merged.ToolName)
+		}
 	}
 	call.item = merged
 	f.calls[update.ToolUseId] = call

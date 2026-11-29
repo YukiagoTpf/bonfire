@@ -45,6 +45,7 @@ export function Notice({
   children,
   onRetry,
   retryLabel,
+  retryText,
   onDismiss,
   onOpen,
   live: speaks = true,
@@ -55,6 +56,8 @@ export function Notice({
   onRetry?: () => void;
   /** 「重试发送」: verb + object (1.2). */
   retryLabel?: string;
+  /** Optional visible short button label (e.g. 「重连」) in place of an icon-only retry button. */
+  retryText?: string;
   onDismiss?: () => void;
   /** Goes somewhere else: the whole row is the button, with a ›. */
   onOpen?: () => void;
@@ -84,7 +87,16 @@ export function Notice({
     <div role={tone === "error" ? "alert" : "status"} aria-live={live} className={row({ openable: false })}>
       <ToneIcon tone={tone} />
       {text}
-      {onRetry && retryLabel ? (
+      {onRetry && retryText ? (
+        <button
+          type="button"
+          aria-label={retryLabel ?? retryText}
+          onClick={onRetry}
+          className="-my-1 -mr-1 shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-text transition-colors duration-fast outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          {retryText}
+        </button>
+      ) : onRetry && retryLabel ? (
         <span className="-my-1 -mr-2">
           <IconButton icon={RetryIcon} label={retryLabel} size="sm" onClick={onRetry} />
         </span>

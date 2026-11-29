@@ -840,4 +840,87 @@ describe("HubTransport", () => {
     await flush();
     expect(t.getSnapshot().pluginApprovals).toHaveLength(0);
   });
+
+  it("connects a cross-origin extra space via /v1/ws-ticket, loads media with Authorization, and never puts token in URL", async () => {
+    const { sockets, make } = socketFactory();
+    const fetchCalls: Array<{ url: string; auth: string | null; creds: RequestCredentials | undefined }> = [];
+    const created: string[] = [];
+    const revoked: string[] = [];
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => {
+      const next = `blob:test-${created.length + 1}`;
+      created.push(next);
+      return next;
+    };
+    URL.revokeObjectURL = (u: string) => {
+      revoked.push(u);
+    };
+
+    try {
+      const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const h = new Headers(init?.headers);
+        fetchCalls.push({ url, auth: h.get("Authorization"), creds: init?.credentials });
+        if (url.endsWith("/v1/ws-ticket")) {
+          return new Response(JSON.stringify({ ticket: "single-use-tk", expires_at_ms: Date.now() + 30_000 }), { status: 200 });
+        }
+        return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "Content-Type": "image/png" } });
+      }) as unknown as typeof fetch;
+
+      const t = new HubTransport({
+        spaceId: "space-work",
+        baseUrl: "https://work.example.com:8443",
+        authToken: "secret-work-token",
+        url: "wss://work.example.com:8443/v1/client",
+        deviceId: "dev-work",
+        hubName: "公司",
+        appVersion: "dev",
+        socket: make,
+        fetch: fetcher,
+        random: () => 0,
+      });
+
+      // Cross-origin space starts disconnected until Welcome arrives.
+      expect(t.crossOrigin).toBe(true);
+      expect(t.getSnapshot().hub.connected).toBe(false);
+
+      t.start();
+      await flush();
+      expect(fetchCalls[0]).toEqual({
+        url: "https://work.example.com:8443/v1/ws-ticket",
+        auth: "Bonfire secret-work-token",
+        creds: "omit",
+      });
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0]!.url).toBe("wss://work.example.com:8443/v1/client?ticket=single-use-tk");
+      expect(sockets[0]!.url).not.toContain("secret-work-token");
+
+      await sockets[0]!.welcome("公司", { role: DeviceRole.OWNER });
+      await flush();
+      expect(t.getSnapshot().hub.connected).toBe(true);
+
+      // Media GETs use Authorization header and return a cached local blob: URL.
+      const blob1 = await t.resolveMediaUrl("/v1/personas/fire_keeper?v=img1");
+      const blob2 = await t.resolveMediaUrl("/v1/personas/fire_keeper?v=img1");
+      expect(blob1).toBe("blob:test-1");
+      expect(blob2).toBe("blob:test-1");
+      expect(fetchCalls).toHaveLength(2);
+      expect(fetchCalls[1]).toEqual({
+        url: "https://work.example.com:8443/v1/personas/fire_keeper?v=img1",
+        auth: "Bonfire secret-work-token",
+        creds: "omit",
+      });
+
+      // Avatar writes are refused on cross-origin extra spaces (GET-only CORS).
+      await expect(t.uploadFireKeeperAvatar(new Blob([new Uint8Array([1])], { type: "image/png" }))).rejects.toThrow("网页地址");
+
+      // Stopping revokes cached object URLs.
+      t.stop();
+      expect(revoked).toEqual(["blob:test-1"]);
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
 });

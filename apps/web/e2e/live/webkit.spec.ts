@@ -6,7 +6,7 @@ import { test } from "./firelink";
 
 const COOKIE = "__Host-bonfire";
 const PAIR_SCREEN = "连上 Firelink";
-const CONNECT_POLICY = /(?:^|;\s*)connect-src 'self'(?:;|$)/u;
+const CONNECT_POLICY = /(?:^|;\s*)connect-src 'self' https: wss:(?:;|$)/u;
 
 function watchConnection(page: Page, url: string, errors: string[]) {
   page.on("pageerror", (error) => errors.push(error.message));

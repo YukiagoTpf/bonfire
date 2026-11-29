@@ -13,6 +13,7 @@ import { Notice } from "@/ui/Notice";
 
 import { eligibleFireKeeperEnvs } from "../../project/projectState";
 import { SessionView } from "../../session/SessionView";
+import { ConnectionLine } from "../parts";
 import { leaderGroups } from "./fleet";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { StartFireKeeperSheet } from "./StartFireKeeperSheet";
@@ -34,6 +35,7 @@ export function FireKeeperPage({
   elsewhere,
   initialStartSheet = false,
   onOpenPlugins,
+  showConnection = true,
 }: {
   newChat: boolean;
   onDismissNewChat: () => void;
@@ -43,6 +45,8 @@ export function FireKeeperPage({
   /** Gallery hook to preview the open 「开一个 Fire Keeper」 sheet. */
   initialStartSheet?: boolean;
   onOpenPlugins?: () => void;
+  /** Shows the offline cache line above the conversation (off on Layout I, which renders it at shell level). */
+  showConnection?: boolean;
 }) {
   const hub = useHub();
   const [startOpen, setStartOpen] = useState(initialStartSheet);
@@ -55,7 +59,8 @@ export function FireKeeperPage({
 
   if (running) {
     return (
-      <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-full min-h-0 flex-col bg-bg">
+        {showConnection ? <ConnectionLine /> : null}
         <HubPluginApprovalNotice onOpen={onOpenPlugins} />
         <div className="min-h-0 flex-1">
           <SessionView

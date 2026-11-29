@@ -215,6 +215,12 @@ func serveCmd(args []string) error {
 		h.SetWeb(web)
 		log.Info("web client on", "dir", cfg.Web.Dir)
 	}
+	if len(cfg.Web.AllowedOrigins) > 0 {
+		if err := h.SetAllowedOrigins(cfg.Web.AllowedOrigins); err != nil {
+			return err
+		}
+		log.Info("web cross-origin access on", "allowed_origins", len(cfg.Web.AllowedOrigins))
+	}
 	blobsMax := int64(hub.DefaultBlobsMax)
 	if cfg.FilesMaxMB > 0 {
 		blobsMax = int64(cfg.FilesMaxMB) << 20

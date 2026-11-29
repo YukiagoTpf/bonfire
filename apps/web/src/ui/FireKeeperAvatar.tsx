@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { resolveFireKeeperAvatar } from "@/model/avatarImage";
-import { useFireKeeperAvatar } from "@/model/hub";
+import { useFireKeeperAvatar, useMediaUrl } from "@/model/hub";
 import type { FireKeeperAvatarView } from "@/model/types";
 
 import { cn } from "./cn";
@@ -47,7 +47,9 @@ export function FireKeeperAvatar({
   const synced = useFireKeeperAvatar();
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const resolved = resolveFireKeeperAvatar(avatar === undefined ? synced : (avatar ?? undefined));
-  const customUrl = resolved.kind === "custom" && failedUrl !== resolved.url ? resolved.url : null;
+  const rawCustomUrl = resolved.kind === "custom" ? resolved.url : undefined;
+  const media = useMediaUrl(rawCustomUrl);
+  const customUrl = media.url && !media.failed && failedUrl !== media.url ? media.url : null;
 
   return (
     <span

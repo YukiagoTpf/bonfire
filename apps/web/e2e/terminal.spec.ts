@@ -8,7 +8,7 @@ test("opens a herdr terminal in mirror mode and gives it back", async ({ page })
   await page.goto("/dev/frame/session/claude");
   const policy = page.locator('meta[http-equiv="Content-Security-Policy"]');
   await expect(policy).toHaveAttribute("content", /(?:^|; )script-src 'self';/u);
-  await expect(policy).toHaveAttribute("content", /(?:^|; )connect-src 'self';/u);
+  await expect(policy).toHaveAttribute("content", /(?:^|; )connect-src 'self' https: wss:;/u);
   await page.getByRole("button", { name: "打开终端", exact: true }).click({ timeout: 8_000 });
   await expect(page.getByText("镜像", { exact: true })).toBeVisible();
   const grid = page.locator(".xterm-rows");

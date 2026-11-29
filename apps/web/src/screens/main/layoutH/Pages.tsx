@@ -175,6 +175,6 @@ export function RoutePage({
     case "solo":
       return <SoloPage asks={asks} onOpen={onOpen} onBack={onBack} short={short} />;
     case "manage":
-      return <ManagePage onBack={onBack} short={short} initialPlugins={route.plugins} />;
+      return <ManagePage onBack={onBack} short={short} initialPlugins={route.plugins} initialAddSpace={route.addSpaceSheet} />;
   }
 }

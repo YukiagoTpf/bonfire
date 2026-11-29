@@ -15,7 +15,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `src/styles/` | `tokens.css`（颜色、圆角、动效、字重，浅深两套）；`index.css` 只引入 |
 | `src/ui/` | 原语。页面只用它们拼 |
 | `src/model/` | 视图类型（含按 proto 映射的项目、任务、账本、Fire Keeper 转交与环境视图）、`Transport` 接口、排序分组、格式化 |
-| `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`）、fleet、会话、账本（`ledgerData.ts`）和机器插件（`pluginData.ts`）的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
+| `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`，支持同源与跨域票据解析）、fleet、会话、账本（`ledgerData.ts`）和机器插件（`pluginData.ts`）的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
+| `src/spaces/` | 多空间模型与可复用 UI（`SpaceManager`、持久化 `storage.ts`、`SpacesProvider`、`SpaceSwitcher`、`SpaceSettingsCard`，供 Web 与桌面端共用） |
 | `src/screens/cards/` | 可复用的卡片（Leader 简报、要你回答的卡、Leader 状态行）：一个文件一个，props 只收数据和回调，不读 hub |
 | `src/screens/` | 页面：会话页（`session/`）、项目页与账本（`project/`，按需懒加载）、插件管理页（`plugins/`，按需懒加载）、主界面（`main/`：`MainScreen` 按宽度挑布局 H 的 `layoutH/` 或布局 I 的 `layoutI/`，`layout.md` 第 12 节）；把 hub 的状态经 `src/model/` 算成页面要的数据 |
 | `src/app/` | 生产的 App：配对页、连上以后的主界面 |
@@ -92,7 +93,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP；按路由和重模块拆包（配对入口与已配对主程序 `ConnectedApp`、布局 H 与布局 I、项目页 `LazyProjectPage`、插件页 `LazyPluginsPage`、`LazyMarkdown`、终端 `TerminalPage` 按需加载），加载态留出高度不跳动（5.3、9.1、9.7）；所有懒加载块都包了错误边界且不缓存失败 promise，主程序/布局失败提示刷新页面，Markdown 保持纯文本可读，项目页、插件页与终端在原区域提供重试和返回（5.10） |
 | `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；预览包的 CSP 允许嵌同源的演示页；`npm run preview` 起服务 |
 
-`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、没有内联 `<script>`（满足 `script-src 'self'`）、所有 JS 块都不超过 500 kB、首屏入口不打入 hub 连接/项目页/Markdown/终端重模块、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的东西（`BONFIRE_DEV_`、加 token 的请求头）。
+`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、没有内联 `<script>`（满足 `script-src 'self'`）、所有 JS 块都不超过 500 kB、首屏入口不打入 hub 连接/项目页/插件页/Markdown/终端重模块、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的代码与硬编码 token（`BONFIRE_DEV_`、`devProxyAllows`）。
 
 ## 7. 检查
 
@@ -133,7 +134,11 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 401、429、连不上各一句话（ui-guidelines 5.4）；403 分两种：电脑的码（要 `firelink kindle device` 的码），或者页面不是 Firelink 自己发的。被 hub 拒绝（4401、4410）回配对页，说为什么；4400、4409 停在一页说明上，不再连。被拒绝、移除时只删掉存着的配对里属于这个标签页的那一份：别的标签页重新配对存下的不动。
 - 「管理」页最后一行「移除这个 Firelink」：确认后 `POST /v1/web/logout`，成了回配对页；没成在下面一行说（ui-guidelines 1.5、6.1、5.10）。hub 撤销时用 4410 关掉这个浏览器的所有连接：发起移除的标签页不提示，别的标签页回配对页、说「被移除了」。只有真的 App 有（`AccountContext`），gallery 里没有。
 - `platform` 是 `web` 时，同一台设备可以开几个标签页，hub 不挤掉旧的。
-- 页面的 CSP：构建时写进 `<meta>`（`vite.config.ts`），和 hub 发页面时的响应头一样（少 `frame-ancestors`，`<meta>` 设不了）；两份都生效，取交集。WebSocket 连本页的 host，`connect-src 'self'` 就够。
+- 页面的 CSP：构建时写进 `<meta>`（`vite.config.ts`），和 hub 发页面时的响应头一样（少 `frame-ancestors`，`<meta>` 设不了）；两份都生效，取交集。`connect-src 'self' https: wss:` 允许同源连接及直连用户在多空间里配对的其它 HTTPS hub；`img-src` / `media-src` 放行 `blob:` 以展示跨域空间拉回的图片与附件。
+- **多空间（`src/spaces/`、`spaces.md` 第 2.3 节）**：
+  - 发网页的主空间始终排第一位，沿用同源 cookie；额外空间在「管理 / 设置 → 空间 → 添加空间」输入目标地址与一次性设备码（或贴 `bonfire://kindle?...` 链接），跨域 `POST <目标>/v1/pair`（`credentials: "omit"`）拿回 web 设备 token 存 `localStorage`（`bonfire.spaces.v1`），另存当前空间（`bonfire.activeSpace.v1`）与主空间外观（`bonfire.space.serving.v1`）。
+  - `SpaceManager` 为每个空间各自运行一条独立的 `HubTransport`：额外空间拨号前先以 `Authorization: Bonfire <token>` 调 `POST /v1/ws-ticket` 换 30 秒单次票据，再连 `wss://<目标>/v1/client?ticket=<票据>`（token 永不进 URL）；文件和头像经 `resolveMediaUrl` 带 `Authorization` 拉取并转成本地 `blob:` URL 缓存（`stop()` 时统一 `revokeObjectURL`）；跨域空间隐藏 Fire Keeper 头像写操作和主空间「移除这个 Firelink」（1.11）。
+  - 启动、每 2 分钟及 `online` 事件时探测额外空间可达性：可达才出现在侧栏顶部 `SpaceSwitcher`（仅 1 个空间可见时隐藏），不可达仅在设置中标「现在连不上」。当前额外空间断线先保留缓存显示「连不上 <空间>，显示的是 HH:mm 的缓存」与「重连」，若下一次探测仍断则切回主空间。各空间的草稿、滚动位置、上次停留页和置顶项目完全按空间隔离，移除额外空间只清本机数据。
 - 端到端（cookie、配对、两个标签页、移除）要 HTTPS：`__Host-` cookie 在 http 上存不下。用 hub 的 `[web] dir` 指向 `dist/`，`tls.mode = "self"`，浏览器忽略证书错误；开发服务器的 token 方式（8.4）不受影响。
 - WebKit 端到端检查在 `apps/web` 运行 `npx playwright install webkit`（首次）和 `npm run test:webkit`。它构建生产网页和 Firelink，在回环地址的随机端口启动临时 HTTPS hub，退出时关闭进程并清理数据。不进默认的 `npm run scan`。
 - 这个检查验证响应头和页面内两份 CSP 同时生效时，WebKit 能保存 `__Host-bonfire` cookie、通过同源 WSS 连接、让两个标签页同时在线，并在移除配对后返回配对页。
@@ -216,4 +221,4 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
   - 没发成：下面一行「没回答成：<原因>」，字放回输入框。`MaybeDoneError` 照它的原话说，字不放回（`failureText`、`putBack`，5.4、5.7）。这一行开着时一直留着，好让你看到这条提示；关掉提示、收起、打开别的行、或者换了新问题时放开（`failedToRelease`）。
 - 还没有 Fire Keeper 时：hub 报了 `ledger` 且为 owner、存在在线本机 `runtime` 环境时显示主按钮「开一个 Fire Keeper」（及已结束会话的「看上次的对话 ›」只读入口），无运行时或非 owner 时隐去开启按钮并给出说明（`layout.md` 第 12.7 节）；旧 hub 或降级路径照旧保留「去 Agents」/「去 <项目> Smith」。
 - 项目页、账本、任务和 Fire Keeper 已按 `layout.md` 第 12.7 节接通真实协议与 dev gallery。
-- gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`main/custom-avatar`、`main/custom-avatar-non-owner`、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`）、`fire-keeper/*`（`avatar-default`/`avatar-custom`/`avatar-calm`/`avatar-non-owner`/`manage-default`/`manage-custom`/`manage-non-owner`/`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）、`plugins/*`（`empty`/`installed`/`preview`/`preview-expired`/`config`/`secrets`/`secret-tls-error`/`non-owner`/`no-cap`）；互动端到端用例见 `e2e/ledger.spec.ts`、`e2e/f28.spec.ts` 与 `e2e/plugins.spec.ts`。
+- gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`main/custom-avatar`、`main/custom-avatar-non-owner`、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`）、`fire-keeper/*`（`avatar-default`/`avatar-custom`/`avatar-calm`/`avatar-non-owner`/`manage-default`/`manage-custom`/`manage-non-owner`/`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）、`plugins/*`（`empty`/`installed`/`preview`/`preview-expired`/`config`/`secrets`/`secret-tls-error`/`non-owner`/`no-cap`）、`spaces/*`（`two-spaces`/`red-dot`/`unreachable-cache`/`single-space`/`manage`/`manage-add`）；互动端到端用例见 `e2e/ledger.spec.ts`、`e2e/f28.spec.ts`、`e2e/plugins.spec.ts` 与 `e2e/spaces.spec.ts`。

@@ -54,6 +54,11 @@ type WebConfig struct {
 	// Dir is apps/web's build (its dist/); relative to the config file.
 	// Empty serves nothing at the hub's root.
 	Dir string `toml:"dir"`
+	// AllowedOrigins lists exact https origins (plus http://localhost and
+	// http://127.0.0.1 on any port for development; no wildcards) permitted
+	// cross-origin access to this hub as an extra space (docs/spaces.md §2.3,
+	// docs/protocol.md §3.7). Empty disables cross-origin access.
+	AllowedOrigins []string `toml:"allowed_origins"`
 }
 
 // LinkConfig is a remote hub to chain ([[links]]). Its token comes from
@@ -245,6 +250,9 @@ func loadConfig(path string) (*Config, error) {
 	case "off":
 	default:
 		return nil, fmt.Errorf("tls: unknown mode %q", cfg.TLS.Mode)
+	}
+	if err := hub.ValidateAllowedOrigins(cfg.Web.AllowedOrigins); err != nil {
+		return nil, fmt.Errorf("web.allowed_origins: %w", err)
 	}
 	if err := cfg.checkLinks(); err != nil {
 		return nil, err

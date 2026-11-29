@@ -468,9 +468,15 @@ func (u *uplink) hello(m *pb.LinkHello) (*pb.DaemonWelcome, error) {
 	h.mu.Unlock()
 
 	listed := map[string]bool{}
-	for _, lm := range m.Machines {
-		if id := u.attach(lm); id != "" {
-			listed[id] = true
+	if u.cfg.Relay {
+		if len(m.Machines) > 0 {
+			u.log.Warn("ignoring machines on relay-only link", "remote_hub", m.HubId, "count", len(m.Machines))
+		}
+	} else {
+		for _, lm := range m.Machines {
+			if id := u.attach(lm); id != "" {
+				listed[id] = true
+			}
 		}
 	}
 	// Machines the remote hub no longer passes on.
@@ -612,6 +618,14 @@ func (u *uplink) daemon(remoteID string) *daemonConn {
 // HandleEvent applies what the remote hub reports, as its machines'
 // daemons would.
 func (u *uplink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
+	if u.cfg.Relay {
+		if b, ok := ev.Body.(*pb.Envelope_LinkAttention); ok {
+			u.applyAttention(b.LinkAttention)
+			return
+		}
+		u.log.Warn("dropping non-attention event on relay-only link", "body", fmt.Sprintf("%T", ev.Body))
+		return
+	}
 	h := u.h
 	switch b := ev.Body.(type) {
 	case *pb.Envelope_LinkMachine:

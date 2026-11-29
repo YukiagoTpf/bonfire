@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"context"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -164,5 +166,100 @@ func TestStoreLinkWaiting(t *testing.T) {
 	list, err := th.store.Links()
 	if err != nil || len(list) != 1 || list[0].Waiting != 3 {
 		t.Fatalf("list %+v %v", list, err)
+	}
+}
+
+type nopProtocolTransport struct{}
+
+func (nopProtocolTransport) ReadFrame(ctx context.Context) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+func (nopProtocolTransport) WriteFrame(context.Context, []byte) error { return nil }
+func (nopProtocolTransport) Close(string) error                       { return nil }
+
+func TestRelayOnlyUplinkEnforcesScope(t *testing.T) {
+	logs := &syncBuf{}
+	th := newTestHub(t)
+	th.log = slog.New(slog.NewTextHandler(logs, nil))
+	u := &uplink{
+		h: th.Hub, cfg: LinkConfig{Name: "company", URL: "https://work.example.com:8443", Relay: true},
+		log: th.log, machines: map[string]*daemonConn{},
+		wake: make(chan struct{}, 1), done: make(chan struct{}),
+	}
+	u.t = nopProtocolTransport{}
+	u.conn = protocol.NewConn(u.t, u, th.log)
+
+	w, err := u.hello(&pb.LinkHello{
+		ProtocolVersion: protocol.Version,
+		HubId:           "hcompany1",
+		HubName:         "Company",
+		Machines: []*pb.LinkMachine{{
+			Machine: &pb.Machine{MachineId: "mwork1", Name: "work-box", Online: true},
+			Envs:    []*pb.EnvInfo{{EnvId: "native", Name: "work-box", Status: pb.EnvStatus_ENV_STATUS_ONLINE}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("hello: %v", err)
+	}
+	if len(w.GetCursors()) != 0 {
+		t.Fatalf("relay-only welcome returned %d cursors, want 0", len(w.GetCursors()))
+	}
+
+	const (
+		secretTitle = "CONFIDENTIAL_COMPANY_TITLE_99"
+		secretBody  = "CONFIDENTIAL_COMPANY_SECRET_99"
+		secretQ     = "CONFIDENTIAL_COMPANY_QUESTION_99"
+	)
+	u.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_LinkMachine{LinkMachine: &pb.LinkMachine{
+		Machine: &pb.Machine{MachineId: "mwork2", Name: "work-box-2", Online: true},
+	}}})
+	u.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{
+		MachineId: "mwork1", EnvId: "native",
+		Sessions: []*pb.DaemonSession{{SessionId: "claude:secret1", Agent: "claude", Title: secretTitle, HostStatus: pb.HostStatus_HOST_STATUS_IDLE}},
+	}}})
+	u.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		MachineId: "mwork1", EnvId: "native", SessionId: "claude:secret1", History: "h1", Cursor: "1",
+		Items: []*pb.Item{{Seq: 1, Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: secretBody}},
+	}}})
+	u.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+		Interaction: &pb.Interaction{
+			Id:      "ix-secret",
+			Session: &pb.SessionRef{MachineId: "mwork1", EnvId: "native", SessionId: "claude:secret1"},
+			Title:   secretQ,
+		},
+	}}})
+
+	// Nothing from fleet/session/item frames may be stored or attached.
+	th.mu.Lock()
+	machCount := len(th.machines)
+	sessCount := len(th.sessions)
+	ixCount := len(th.ixs)
+	th.mu.Unlock()
+	if machCount != 0 || sessCount != 0 || ixCount != 0 {
+		t.Fatalf("relay-only uplink stored remote state: machines=%d sessions=%d ixs=%d", machCount, sessCount, ixCount)
+	}
+	if items, err := th.store.Items("hcompany1:mwork1/native/claude:secret1", 1, 10, 10); err != nil || len(items) != 0 {
+		t.Fatalf("relay-only uplink stored company items: len=%d err=%v", len(items), err)
+	}
+
+	// Logs must record the drops without leaking any remote content.
+	out := logs.String()
+	for _, secret := range []string{secretTitle, secretBody, secretQ} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("logs leaked remote content %q:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "relay-only") {
+		t.Fatalf("expected drop warning in logs, got:\n%s", out)
+	}
+
+	// LinkAttention is still accepted and recorded.
+	u.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_LinkAttention{LinkAttention: &pb.LinkAttention{
+		HubId: "hcompany1", HubName: "Company", Waiting: 2,
+	}}})
+	row, err := th.store.Link("company")
+	if err != nil || row.Waiting != 2 {
+		t.Fatalf("LinkAttention on relay-only uplink: row=%+v err=%v", row, err)
 	}
 }

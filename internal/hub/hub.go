@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -80,12 +81,13 @@ type Hub struct {
 	// one (hublink_peer.go), and this hub's links to others (hublink.go).
 	peers   map[*linkPeer]bool
 	uplinks []*uplink
-	// CONNECT relays (relay.go): tests replace dial; relays tracks limits.
-	relayDial func(context.Context, string, string) (net.Conn, error)
-	relays    relayGate
+	// CONNECT relays (relay.go): tests replace dial/lookup; relays tracks limits.
+	relayDial   func(context.Context, string, string) (net.Conn, error)
+	relayLookup func(context.Context, string) ([]netip.Addr, error)
+	relays      relayGate
 	// Zero means the defaults in relay.go.
-	relayMaxPerDevice, relayMaxPerSpace, relayBytesPerSec int
-	relayIdle                                             time.Duration
+	relayMaxPerDevice, relayMaxPerSpace, relayMaxTotal, relayBytesPerSec int
+	relayIdle                                                            time.Duration
 
 	// Port forwarding (tunnels.go), apart from the fleet lock: by the
 	// hub's id, and the hub's id by the phone's.
@@ -345,6 +347,7 @@ func (h *Hub) Run(ctx context.Context) {
 // Drain waits, up to d, for the connections being served to end: after
 // Serve returns their handlers still write what the ends changed.
 func (h *Hub) Drain(d time.Duration) {
+	h.relays.closeAll()
 	done := make(chan struct{})
 	go func() {
 		h.serving.Wait()
@@ -433,6 +436,9 @@ func (h *Hub) closeRevoked() {
 	h.mu.Unlock()
 	for _, f := range gone {
 		f()
+	}
+	for id := range revoked {
+		h.relays.closeDevice(id)
 	}
 }
 

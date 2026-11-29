@@ -210,7 +210,7 @@ message Error {
 | --- | --- | --- |
 | `GET /v1/health` | 不需要 | `{"ok":true}`；数据库连不上回 503 `{"ok":false}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」；同源或 `[web] allowed_origins` 白名单内的网页端见第 3.7 节 |
-| `POST /v1/ws-ticket` | `Authorization: Bonfire <token>`（owner 或 limited 的 `web` 设备） | 换一张供跨域浏览器升级 `/v1/client?ticket=` 使用的一次性随机票据：`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`。30 秒有效、仅用一次、绑定设备（及签发时的 `Origin`），不接受 cookie、机器、hublink 或非 `web` 平台 token。见第 3.7 节 |
+| `POST /v1/ws-ticket` | `Authorization: Bonfire <token>`（owner 或 limited 的 `web` 设备） | 换一张供跨域浏览器升级 `/v1/client?ticket=` 使用的一次性随机票据：`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`。必须带本 hub 同源或 `[web] allowed_origins` 白名单内的 `Origin`（缺失或不符回 403）；30 秒有效、仅用一次、严格绑定设备与签发时的 `Origin`，不接受 cookie、机器、hublink 或非 `web` 平台 token。见第 3.7 节 |
 | `POST /v1/web/logout` | 浏览器的 cookie | 浏览器退出：吊销这台设备、清掉 cookie，回 204。见第 3.7 节 |
 | `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token，或浏览器的 cookie（第 3.7 节，下同） | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；交给机器时出别的错回 502；会话不存在回 404；hub 关掉了文件区回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
 | `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token 或 cookie | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404，超过 512 MB 回 413，hub 放不下回 507，取的时候出别的错回 502；机器的 token 回 403。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，`Cache-Control: private, max-age=31536000, immutable`。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
@@ -225,7 +225,7 @@ message Error {
 | `GET /v1/install/{code}` | 一次性码（在路径里） | 一键装电脑的 sh 脚本（macOS、Linux），第 9.7 节。`code` 要是没用过、没过期的**机器**码；下载脚本**不用掉**码，脚本里的 `bonfire kindle` 才用掉。码不对、过期、用过或不是机器码都回 401，计入失败限频；hub 配置里没写 `url` 回 404。`Content-Type: text/plain; charset=utf-8`，`Cache-Control: no-store` |
 | `GET /v1/install/{code}.ps1` | 同上 | 同上，Windows PowerShell 的脚本 |
 | `GET /v1/install/{code}/bonfire/{platform}` | 同上 | 脚本下载的程序：这个平台最新的 bonfire（`bonfire-<系统>-<架构>`，同 `/v1/app/latest`）。不用掉码。没有这个平台的版本回 404。支持 `Range`，`ETag` 是 `"<sha256>"` |
-| `CONNECT <host>:<port>` | 本 hub 的 owner / limited 设备，`Proxy-Authorization` | 中转到 `[[links]]` 里 `relay = true` 的空间（第 11.7 节）。标准 HTTPS 代理。目标是空间自己的 `host:port`（缺省端口 443），也认 `<hub_id>:443`。认证：`Basic` base64(`<device_id>:<token>`)，也认 `Bonfire <token>`。没 token 或 token / device_id 对不上回 407，`Proxy-Authenticate: Basic realm="bonfire-relay"`；吊销、机器、hublink、未列出的目标回 403；链路拨不回去 502；并发超限回 429 |
+| `CONNECT <host>:<port>` | 本 hub 的 owner / limited 设备，`Proxy-Authorization` | 中转到 `[[links]]` 里 `relay = true` 的空间（第 11.7 节）。标准 HTTPS 代理。目标是空间自己的 `host:port`（缺省端口 443），也认 `<hub_id>:443`。认证：`Basic` base64(`<device_id>:<token>`)，也认 `Bonfire <token>`。没 token、token 无效、`device_id` 对不上、已吊销、机器或 hublink 统一回 407，`Proxy-Authenticate: Basic realm="bonfire-relay"`，并计入失败限频（超限回 429）；已认证但目标未列出回 403；链路拨不回去 502；并发超限回 429 |
 
 这几个接口的错误体都是 `{"error": "..."}`（`CONNECT` 是纯文本）；token 不对回 401，和 WebSocket 认证一起计入失败限频。「token（任何角色）」不含 `hublink`：串联的 token 调 HTTP 接口一律 401（第 11.7 节）。`CONNECT` 只认 `Proxy-Authorization`，不认 `Authorization`。个人 hub 的凭据只放在代理认证头里，不放进隧道内的请求头。
 
@@ -239,7 +239,7 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。`Cache-Control: no-store`。
 - `platform` 是 `web`（浏览器）时：只收 owner、limited 的码；同源 `Origin` 时体里没有 `token`（放在 `HttpOnly` cookie 里）；来源在 `[web] allowed_origins` 白名单内且跨域时，不写 cookie，把 `token` 放在 JSON 体里供网页本地存为额外空间凭据。见第 3.7 节。
 - `platform` 是 `desktop` 时同样只收 owner、limited 的码。成功在响应体返回 token。用机器码或串联码回 403，原码仍可用。
-- 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（浏览器 `Origin` 不对，或浏览器和桌面提交了非设备码）、429（失败太多）。错误体是 `{"error": "..."}`。
+- 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（请求带了既非本 hub 同源也不在白名单内的 `Origin`，不限 `platform` 且不查码不消耗码；或允许跨域来源提交了非 `web` 平台；或浏览器和桌面提交了非设备码）、429（失败太多）。错误体是 `{"error": "..."}`。
 - 同一个地址 10 分钟内失败 10 次后，这个地址的配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。一个地址的失败不会把别的地址锁掉。
 - 另有一道针对猜凭证的总闸：10 分钟内，带了但配对不上的码、token、cookie、安装票合计 100 次，没在这窗口里认证成功过的地址回 429。空请求、格式不对（400）、没带 token 的，只算进这个地址自己的 10 次，不算总闸。已经认证成功过的地址（比如机主的手机）总闸锁不住。已吊销的 token 仍不算猜；浏览器过期 cookie 同一窗口里同一个值只算一次（第 3.7 节）。
 
@@ -388,7 +388,7 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 - 白名单只接受精确的 `https://host[:port]`（本机开发例外仅限 `http://localhost` 和 `http://127.0.0.1` 的任意端口；默认端口与主机名大小写归一化，拒绝非回环 `http://`、通配符 `*`、路径、查询、片段、用户信息和 `null`）。为空时保持原有行为（不返回 CORS 头，`OPTIONS` 回 405）。
 - **CORS 仅对白名单内来源开放，且仅限四个接口**（不设置 `Access-Control-Allow-Credentials`，跨域不用 cookie，客户端一律带 `Authorization: Bonfire <token>`）：
   - `POST /v1/pair`（`OPTIONS` 放行 `POST`、`Content-Type`）：只允许 `"platform": "web"` 与 owner/limited 码（规则同同源配对）；成功后不设 cookie，在 `Cache-Control: no-store` 响应体中返回 `token`。
-  - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，绑定设备 ID 与签发时的 `Origin`，内存有每设备 16 / 全局 1024 上限并自动淘汰过期项）。
+  - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），**必须**携带本 hub 同源或 `allowed_origins` 白名单内的 `Origin`（缺头或不在白名单回 403），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，严格绑定设备 ID 与签发 `Origin`，内存有每设备 16 / 全局 1024 上限并自动淘汰过期项）。
   - `GET /v1/blobs/{id}` 与 `GET /v1/personas/{family}`（`OPTIONS` 放行 `GET` 及 `Authorization` / `If-None-Match` / `Range`，暴露 `ETag`）。
   - 其它接口（`/v1/health`、`/v1/web/logout`、`/v1/uploads`、`/v1/app/*` 等）永不输出 CORS 头。
 - **WebSocket 票据升级（`GET /v1/client?ticket=<票据>`）**：
@@ -1714,14 +1714,14 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 - 也认：`<hub_id>:443`。
 - 别的一律 403（不是开放代理）。没写端口按 443。
 
-认证（`Proxy-Authorization`，owner 或 limited；机器和 hublink 回 403）：
+认证（`Proxy-Authorization`，仅限 owner 或 limited，计入第 3.4 节失败限频）：
 
 | 方案 | 头 | 说明 |
 | --- | --- | --- |
 | Basic（给系统代理 API） | `Basic` base64(`<device_id>:<token>`) | `device_id` 必须是这个 token 的设备。URLSession `applyCredential`、OkHttp `proxyAuthenticator`、Electron `login` 走这条 |
 | Bonfire | `Bonfire <token>` | 继续认 |
 
-缺头、解不开、token 无效、`device_id` 对不上：407，带 `Proxy-Authenticate: Basic realm="bonfire-relay"`（挑战型客户端会带上凭据重试）。吊销：403。
+缺头、解不开、token 无效、`device_id` 对不上、已吊销、机器或 hublink：统一 407，带 `Proxy-Authenticate: Basic realm="bonfire-relay"`（挑战型客户端会带上凭据重试），并计入 IP 与全局失败限频（超限回 429）。403 仅用于已通过认证但目标未配置。
 
 流程：
 
@@ -1729,7 +1729,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 2. 个人 hub 按目标找到那条 relay 链路，拨它的 TCP 地址（直连用 `url` 的 host:port，tailcat 用本地转发端口）。
 3. 回 `HTTP/1.1 200 Connection Established`，之后双向拷贝，不看字节。
 4. 客户端在隧道里对**目标空间的地址**做 TLS（主机名和 pin 都按那个地址），用那个空间自己的设备 token 登 `/v1/client`。个人 hub 的凭据不进隧道。
-5. 每设备最多 4 条、每空间最多 8 条并发；合计约 2 MB/s；空闲 60 秒断开。结束时记一行日志（device、space、duration、bytes），不记内容。
+5. 每设备最多 4 条、每空间最多 8 条、全局最多 64 条并发；合计约 2 MB/s；空闲 60 秒断开。结束时记一行日志（device、space、duration、bytes），不记内容。
 
 客户端用个人 hub fleet 里的 `LinkedSpace{hub_id, relay}` 对上自己配对过的空间，把该空间存的地址当作 CONNECT 目标。
 

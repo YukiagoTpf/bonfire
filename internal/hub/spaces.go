@@ -14,6 +14,8 @@ import (
 // How long the remote hub waits to coalesce attention changes.
 var attentionDebounce = 500 * time.Millisecond
 
+const maxSpaceName = 64
+
 func (h *Hub) waitingCountLocked() uint32 {
 	seen := map[string]struct{}{}
 	for _, it := range h.ixs {
@@ -91,15 +93,16 @@ func (u *uplink) applyAttention(a *pb.LinkAttention) {
 	}
 	h := u.h
 	h.mu.Lock()
+	if !u.welcomed || !validID(u.remoteID) {
+		h.mu.Unlock()
+		return
+	}
 	prev := u.waiting
 	u.waiting = a.Waiting
 	if a.HubName != "" {
-		u.remoteName = logText(a.HubName)
+		u.remoteName = clipTo(logText(a.HubName), maxSpaceName)
 	}
 	name, id := u.remoteName, u.remoteID
-	if id == "" {
-		id = a.HubId
-	}
 	relay := u.cfg.Relay
 	h.mu.Unlock()
 	if err := h.store.SetLinkWaiting(u.cfg.Name, a.Waiting); err != nil {

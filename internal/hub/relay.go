@@ -7,11 +7,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -21,17 +23,21 @@ import (
 const (
 	defaultRelayMaxPerDevice = 4
 	defaultRelayMaxPerSpace  = 8
+	defaultRelayMaxTotal     = 64
 	defaultRelayBytesPerSec  = 2 << 20
 	defaultRelayIdle         = 60 * time.Second
 )
 
-func (h *Hub) relaySettings() (perDev, perSpace, bps int, idle time.Duration) {
-	perDev, perSpace, bps, idle = defaultRelayMaxPerDevice, defaultRelayMaxPerSpace, defaultRelayBytesPerSec, defaultRelayIdle
+func (h *Hub) relaySettings() (perDev, perSpace, maxTotal, bps int, idle time.Duration) {
+	perDev, perSpace, maxTotal, bps, idle = defaultRelayMaxPerDevice, defaultRelayMaxPerSpace, defaultRelayMaxTotal, defaultRelayBytesPerSec, defaultRelayIdle
 	if h.relayMaxPerDevice > 0 {
 		perDev = h.relayMaxPerDevice
 	}
 	if h.relayMaxPerSpace > 0 {
 		perSpace = h.relayMaxPerSpace
+	}
+	if h.relayMaxTotal > 0 {
+		maxTotal = h.relayMaxTotal
 	}
 	if h.relayBytesPerSec > 0 {
 		bps = h.relayBytesPerSec
@@ -43,48 +49,165 @@ func (h *Hub) relaySettings() (perDev, perSpace, bps int, idle time.Duration) {
 }
 
 var (
-	errRelayForbidden = errors.New("space not configured")
-	errRelayDown      = errors.New("space unreachable")
+	errRelayForbidden   = errors.New("space not configured")
+	errRelayDown        = errors.New("space unreachable")
+	errRelayBlockedAddr = errors.New("relay target address blocked")
 )
 
 const relayAuthenticate = `Basic realm="bonfire-relay"`
 const maxProxyAuth = 4096
 
-// relayGate counts concurrent CONNECT tunnels per device and per space.
-type relayGate struct {
+// relayHandle tracks one active CONNECT tunnel so revocation or shutdown can
+// close both ends immediately.
+type relayHandle struct {
+	device string
+	space  string
 	mu     sync.Mutex
-	device map[string]int
-	space  map[string]int
+	stop   context.CancelFunc
+	client net.Conn
+	remote net.Conn
+	closed bool
 }
 
-func (g *relayGate) acquire(device, space string, maxDev, maxSpace int) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.device == nil {
-		g.device, g.space = map[string]int{}, map[string]int{}
-	}
-	if g.device[device] >= maxDev || g.space[space] >= maxSpace {
+func (r *relayHandle) setConns(client, remote net.Conn) bool {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		if client != nil {
+			client.Close()
+		}
+		if remote != nil {
+			remote.Close()
+		}
 		return false
 	}
-	g.device[device]++
-	g.space[space]++
+	r.client, r.remote = client, remote
+	r.mu.Unlock()
 	return true
 }
 
-func (g *relayGate) release(device, space string) {
+func (r *relayHandle) close() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	stop, client, remote := r.stop, r.client, r.remote
+	r.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if client != nil {
+		client.Close()
+	}
+	if remote != nil {
+		remote.Close()
+	}
+}
+
+// relayGate counts and tracks active CONNECT tunnels per device, per space, and globally.
+type relayGate struct {
+	mu       sync.Mutex
+	total    int
+	device   map[string]int
+	space    map[string]int
+	byDevice map[string]map[*relayHandle]struct{}
+}
+
+func (g *relayGate) acquire(device, space string, maxDev, maxSpace, maxTotal int, stop context.CancelFunc) *relayHandle {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.device[device] > 0 {
-		g.device[device]--
-		if g.device[device] == 0 {
-			delete(g.device, device)
+	if g.device == nil {
+		g.device = map[string]int{}
+		g.space = map[string]int{}
+		g.byDevice = map[string]map[*relayHandle]struct{}{}
+	}
+	if g.device[device] >= maxDev || g.space[space] >= maxSpace || g.total >= maxTotal {
+		return nil
+	}
+	rh := &relayHandle{device: device, space: space, stop: stop}
+	g.total++
+	g.device[device]++
+	g.space[space]++
+	if g.byDevice[device] == nil {
+		g.byDevice[device] = map[*relayHandle]struct{}{}
+	}
+	g.byDevice[device][rh] = struct{}{}
+	return rh
+}
+
+func (g *relayGate) release(rh *relayHandle) {
+	if rh == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if set := g.byDevice[rh.device]; set != nil {
+		delete(set, rh)
+		if len(set) == 0 {
+			delete(g.byDevice, rh.device)
 		}
 	}
-	if g.space[space] > 0 {
-		g.space[space]--
-		if g.space[space] == 0 {
-			delete(g.space, space)
+	if g.total > 0 {
+		g.total--
+	}
+	if g.device[rh.device] > 0 {
+		g.device[rh.device]--
+		if g.device[rh.device] == 0 {
+			delete(g.device, rh.device)
 		}
+	}
+	if g.space[rh.space] > 0 {
+		g.space[rh.space]--
+		if g.space[rh.space] == 0 {
+			delete(g.space, rh.space)
+		}
+	}
+}
+
+func (g *relayGate) closeDevice(device string) {
+	g.mu.Lock()
+	var list []*relayHandle
+	for rh := range g.byDevice[device] {
+		list = append(list, rh)
+	}
+	g.mu.Unlock()
+	for _, rh := range list {
+		rh.close()
+	}
+}
+
+func (g *relayGate) closeSpace(space string) {
+	if space == "" {
+		return
+	}
+	g.mu.Lock()
+	var list []*relayHandle
+	for _, set := range g.byDevice {
+		for rh := range set {
+			if rh.space == space {
+				list = append(list, rh)
+			}
+		}
+	}
+	g.mu.Unlock()
+	for _, rh := range list {
+		rh.close()
+	}
+}
+
+func (g *relayGate) closeAll() {
+	g.mu.Lock()
+	var list []*relayHandle
+	for _, set := range g.byDevice {
+		for rh := range set {
+			list = append(list, rh)
+		}
+	}
+	g.mu.Unlock()
+	for _, rh := range list {
+		rh.close()
 	}
 }
 
@@ -143,7 +266,7 @@ func relayAuthority(r *http.Request) (host, port string, ok bool) {
 	if err != nil || n < 1 || n > 65535 {
 		return "", "", false
 	}
-	return host, strconv.Itoa(n), true
+	return strings.ToLower(host), strconv.Itoa(n), true
 }
 
 // relayTCPAddr is host:port of a hub URL for a raw TCP dial (the inner TLS
@@ -182,10 +305,17 @@ func relayTargetMatch(remoteID, rawURL, host, port string) bool {
 	return strings.EqualFold(strings.TrimSuffix(h, "."), host) && p == port
 }
 
-func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
+type relayTarget struct {
+	dial          string
+	space         string
+	configuredURL string
+	tailcat       bool
+}
+
+func (h *Hub) lookupRelay(host, port string) (relayTarget, error) {
 	type cand struct {
-		url, remoteID, relayAddr string
-		tailcat                  bool
+		name, url, remoteID, relayAddr string
+		welcomed, tailcat              bool
 	}
 	h.mu.Lock()
 	var cs []cand
@@ -193,68 +323,189 @@ func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
 		if !u.cfg.Relay {
 			continue
 		}
-		cs = append(cs, cand{u.cfg.URL, u.remoteID, u.relayAddr, u.cfg.Tailcat != nil})
+		cs = append(cs, cand{u.cfg.Name, u.cfg.URL, u.remoteID, u.relayAddr, u.welcomed, u.cfg.Tailcat != nil})
 	}
 	h.mu.Unlock()
 	for _, c := range cs {
 		if !relayTargetMatch(c.remoteID, c.url, host, port) {
 			continue
 		}
-		dial := c.relayAddr
-		if dial == "" && !c.tailcat {
-			dial, _ = relayTCPAddr(c.url)
+		row, rerr := h.store.Link(c.name)
+		if rerr != nil {
+			h.log.Warn("reading link for relay failed", "link", c.name, "err", rerr)
+			return relayTarget{}, errRelayDown
 		}
-		space := c.remoteID
-		if space == "" {
-			space = host
+		if row.Off || row.Status == LinkDropped || row.Status == LinkRevoked {
+			return relayTarget{}, errRelayForbidden
 		}
-		if dial == "" {
-			return "", space, errRelayDown
+		var space string
+		switch {
+		case c.remoteID != "" && validID(c.remoteID):
+			space = c.remoteID
+		case c.name != "":
+			space = strings.ToLower(c.name)
+		default:
+			space = strings.ToLower(host)
 		}
-		return dial, space, nil
+		if !c.welcomed || c.relayAddr == "" {
+			return relayTarget{space: space}, errRelayDown
+		}
+		return relayTarget{dial: c.relayAddr, space: space, configuredURL: c.url, tailcat: c.tailcat}, nil
 	}
-	return "", "", errRelayForbidden
+	return relayTarget{}, errRelayForbidden
 }
 
-func (h *Hub) dialRelay(ctx context.Context, addr string) (net.Conn, error) {
-	if h.relayDial != nil {
-		return h.relayDial(ctx, "tcp", addr)
+func isBlockedRelayIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return true
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, "tcp", addr)
+	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+func configuredLiteralAddr(rawURL string) (netip.Addr, string, bool) {
+	addr, err := relayTCPAddr(rawURL)
+	if err != nil {
+		return netip.Addr{}, "", false
+	}
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return netip.Addr{}, "", false
+	}
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return netip.Addr{}, "", false
+	}
+	return ip.Unmap(), p, true
+}
+
+func allowConfiguredLocalAddr(t relayTarget, ip netip.Addr, port string) bool {
+	if t.tailcat {
+		// Tailcat intentionally binds a local loopback forwarder (127.0.0.1:<ephemeral>).
+		return ip.Unmap().IsLoopback()
+	}
+	if t.configuredURL == "" {
+		// Synthetic test uplinks created via addRelayForTest set relayAddr directly.
+		return true
+	}
+	cfgIP, cfgPort, ok := configuredLiteralAddr(t.configuredURL)
+	return ok && cfgIP == ip.Unmap() && cfgPort == port
+}
+
+// dialRelay resolves a hostname at most once, rejects loopback/link-local/
+// unspecified/multicast targets unless the link itself was explicitly
+// configured with that exact address, and dials the validated IP directly so
+// DNS rebinding cannot occur between check and dial.
+func (h *Hub) dialRelay(ctx context.Context, t relayTarget) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(t.dial)
+	if err != nil {
+		return nil, err
+	}
+	dialLiteral := func(ip netip.Addr, allowLocal bool) (net.Conn, error) {
+		addr := net.JoinHostPort(ip.Unmap().String(), port)
+		if h.relayDial != nil {
+			return h.relayDial(ctx, "tcp", addr)
+		}
+		d := net.Dialer{
+			Control: func(network, address string, c syscall.RawConn) error {
+				if allowLocal {
+					return nil
+				}
+				ap, err := netip.ParseAddrPort(address)
+				if err != nil || isBlockedRelayIP(ap.Addr()) {
+					return errRelayBlockedAddr
+				}
+				return nil
+			},
+		}
+		return d.DialContext(ctx, "tcp", addr)
+	}
+
+	if ip, perr := netip.ParseAddr(host); perr == nil {
+		allowLocal := allowConfiguredLocalAddr(t, ip, port)
+		if isBlockedRelayIP(ip) && !allowLocal {
+			h.log.Warn("refusing relay dial to blocked address", "space", t.space)
+			return nil, errRelayBlockedAddr
+		}
+		return dialLiteral(ip, allowLocal)
+	}
+
+	lookup := h.relayLookup
+	if lookup == nil {
+		lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
+		}
+	}
+	ips, err := lookup(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var allowed []netip.Addr
+	for _, ip := range ips {
+		if !isBlockedRelayIP(ip) {
+			allowed = append(allowed, ip.Unmap())
+		}
+	}
+	if len(allowed) == 0 {
+		h.log.Warn("refusing relay dial: target resolved only to blocked addresses", "space", t.space)
+		return nil, errRelayBlockedAddr
+	}
+	var lastErr error
+	for _, ip := range allowed {
+		c, derr := dialLiteral(ip, false)
+		if derr == nil {
+			return c, nil
+		}
+		lastErr = derr
+	}
+	return nil, lastErr
 }
 
 // relay is HTTP CONNECT on the hub's TLS listener: a standard HTTPS proxy
 // so URLSession / OkHttp / Electron can use this hub as a proxy.
 func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	h := s.hub
+	ip := s.clientIP(r)
+	if s.fails.blocked(ip) {
+		relayError(w, http.StatusTooManyRequests, "too many attempts")
+		return
+	}
 	wantID, token, ok := parseProxyAuth(r)
 	if !ok {
+		s.fails.fail(ip)
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	}
 	dev, err := h.store.DeviceByToken(token)
 	switch {
-	case errors.Is(err, ErrRevoked):
-		relayError(w, http.StatusForbidden, "device revoked")
-		return
-	case err != nil:
+	case err != nil && !errors.Is(err, ErrRevoked):
 		h.log.Error("relay token lookup failed", "err", err)
 		relayError(w, http.StatusInternalServerError, "internal error")
 		return
-	case dev == nil || (wantID != "" && wantID != dev.ID):
+	case dev == nil && !errors.Is(err, ErrRevoked):
+		s.fails.failGuess(ip)
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
+		return
+	case dev != nil && wantID != "" && wantID != dev.ID:
+		s.fails.failGuess(ip)
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
+		return
+	case errors.Is(err, ErrRevoked):
+		s.fails.fail(ip)
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	case dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER && dev.Role != pb.DeviceRole_DEVICE_ROLE_LIMITED:
-		relayError(w, http.StatusForbidden, "this device may not relay")
+		s.fails.fail(ip)
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	}
+	s.fails.ok(ip)
 	host, port, ok := relayAuthority(r)
 	if !ok {
 		relayError(w, http.StatusForbidden, "space not configured")
 		return
 	}
-	addr, hubID, err := h.lookupRelay(host, port)
+	target, err := h.lookupRelay(host, port)
 	switch {
 	case errors.Is(err, errRelayForbidden):
 		relayError(w, http.StatusForbidden, "space not configured")
@@ -263,15 +514,24 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		relayError(w, http.StatusBadGateway, "space unreachable")
 		return
 	}
-	perDev, perSpace, bps, idle := h.relaySettings()
-	if !h.relays.acquire(dev.ID, hubID, perDev, perSpace) {
+	hubID := target.space
+	perDev, perSpace, maxTotal, bps, idle := h.relaySettings()
+	ctx, stop := context.WithCancel(r.Context())
+	defer stop()
+	rh := h.relays.acquire(dev.ID, hubID, perDev, perSpace, maxTotal, stop)
+	if rh == nil {
 		relayError(w, http.StatusTooManyRequests, "too many relays")
 		return
 	}
-	defer h.relays.release(dev.ID, hubID)
+	h.serving.Add(1)
+	defer h.serving.Done()
+	defer h.relays.release(rh)
+	defer rh.close()
+	stopWatch := context.AfterFunc(ctx, rh.close)
+	defer stopWatch()
 
-	dctx, cancel := context.WithTimeout(r.Context(), callTimeout)
-	remote, err := h.dialRelay(dctx, addr)
+	dctx, cancel := context.WithTimeout(ctx, callTimeout)
+	remote, err := h.dialRelay(dctx, target)
 	cancel()
 	if err != nil {
 		relayError(w, http.StatusBadGateway, "space unreachable")
@@ -290,6 +550,12 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer client.Close()
+	if !rh.setConns(client, remote) {
+		return
+	}
+	if idle > 0 {
+		_ = client.SetWriteDeadline(time.Now().Add(idle))
+	}
 	if _, err := buf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
@@ -304,8 +570,6 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var n atomic.Int64
 	rate := &byteRate{n: bps}
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
 	errc := make(chan error, 2)
 	go func() {
 		errc <- relayPump(ctx, remote, src, client, &n, idle, rate)
@@ -314,9 +578,7 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		errc <- relayPump(ctx, client, remote, remote, &n, idle, rate)
 	}()
 	<-errc
-	stop()
-	client.Close()
-	remote.Close()
+	rh.close()
 	<-errc
 	h.log.Info("relay closed", "device", dev.ID, "space", hubID,
 		"duration", time.Since(start).Round(time.Millisecond), "bytes", n.Load())
@@ -334,7 +596,9 @@ func relayPump(ctx context.Context, dst net.Conn, src io.Reader, readConn net.Co
 		nr, err := src.Read(buf)
 		if nr > 0 {
 			if rate != nil {
-				rate.take(nr)
+				if rerr := rate.take(ctx, nr); rerr != nil {
+					return rerr
+				}
 			}
 			if idle > 0 {
 				_ = dst.SetWriteDeadline(time.Now().Add(idle))
@@ -358,9 +622,9 @@ type byteRate struct {
 	at   time.Time
 }
 
-func (b *byteRate) take(n int) {
+func (b *byteRate) take(ctx context.Context, n int) error {
 	if b == nil || b.n <= 0 || n <= 0 {
-		return
+		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -369,6 +633,9 @@ func (b *byteRate) take(n int) {
 		b.at, b.left = now, b.n
 	}
 	for n > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if add := int(now.Sub(b.at).Nanoseconds() * int64(b.n) / int64(time.Second)); add > 0 {
 			b.left += add
 			if b.left > b.n {
@@ -382,7 +649,14 @@ func (b *byteRate) take(n int) {
 				wait = time.Millisecond
 			}
 			b.mu.Unlock()
-			time.Sleep(wait)
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				b.mu.Lock()
+				return ctx.Err()
+			case <-timer.C:
+			}
 			b.mu.Lock()
 			now = time.Now()
 			continue
@@ -394,4 +668,5 @@ func (b *byteRate) take(n int) {
 		b.left -= chunk
 		n -= chunk
 	}
+	return nil
 }

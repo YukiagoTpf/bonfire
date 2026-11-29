@@ -74,6 +74,9 @@ func parseOrigin(v string) (origin, bool) {
 		return origin{}, false
 	}
 	port := u.Port()
+	if port != "" && (port[0] < '1' || port[0] > '9') {
+		return origin{}, false
+	}
 	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
 		port = ""
 	}
@@ -271,6 +274,7 @@ func (h *Hub) closeDevice(id string) {
 	for _, c := range gone {
 		c.close(protocol.CloseRevoked, "revoked")
 	}
+	h.relays.closeDevice(id)
 }
 
 // pairAllows restricts browsers and the desktop app to client device codes.

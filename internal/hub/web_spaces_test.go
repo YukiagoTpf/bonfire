@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -82,6 +83,10 @@ func TestAllowedOriginsValidation(t *testing.T) {
 		"https://hub.example.com#frag",
 		"https://user@hub.example.com",
 		"https://hub.example.com:",
+		"https://hub.example.com:0443",
+		"https://hub.example.com:008443",
+		"http://localhost:080",
+		"http://127.0.0.1:08080",
 		"https://hub.example.com:99999",
 		" https://hub.example.com",
 		"https://hub.example.com ",
@@ -273,6 +278,63 @@ func TestWebCrossOriginPairAndMedia(t *testing.T) {
 	resp, _, _ := crossOriginWebPair(t, srv.URL, "https://evil.example.com", code)
 	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("evil origin pair: %d %v", resp.StatusCode, resp.Header)
+	}
+}
+
+func TestPairRejectsUntrustedOriginForAllPlatforms(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		allowed []string
+	}{
+		{"with_allowlist", []string{"https://hub.example.com:8443"}},
+		{"empty_allowlist", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := newTestHub(t)
+			if len(tc.allowed) > 0 {
+				if err := th.SetAllowedOrigins(tc.allowed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			srv := httptest.NewServer(th.Handler())
+			t.Cleanup(srv.Close)
+
+			for _, role := range []pb.DeviceRole{
+				pb.DeviceRole_DEVICE_ROLE_MACHINE,
+				pb.DeviceRole_DEVICE_ROLE_HUBLINK,
+				pb.DeviceRole_DEVICE_ROLE_OWNER,
+			} {
+				code, err := th.store.CreatePairCode(role, "target", time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, attempt := range []struct{ origin, platform string }{
+					{"https://evil.example.com", "cli"},
+					{"https://evil.example.com", "desktop"},
+					{"null", "darwin"},
+				} {
+					body, _ := json.Marshal(pairing.Request{Code: code, Platform: attempt.platform})
+					req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/pair", bytes.NewReader(body))
+					req.Header.Set("Content-Type", "text/plain")
+					req.Header.Set("Origin", attempt.origin)
+					resp, err := http.DefaultClient.Do(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusForbidden {
+						t.Fatalf("role=%v origin=%q platform=%q: status %d, want 403", role, attempt.origin, attempt.platform, resp.StatusCode)
+					}
+					if resp.Header.Get("Access-Control-Allow-Origin") != "" {
+						t.Fatalf("unexpected ACAO on untrusted origin %q", attempt.origin)
+					}
+				}
+				// Verify the pairing code was never consumed.
+				if _, _, err := th.store.RedeemPairCode(code, "linux"); err != nil {
+					t.Fatalf("role=%v code was consumed by rejected untrusted origin: %v", role, err)
+				}
+			}
+		})
 	}
 }
 
@@ -612,6 +674,278 @@ func TestWebSocketTicketScrubbedFromLogs(t *testing.T) {
 	if !strings.Contains(accessLogs, "ticket=REDACTED") {
 		t.Fatalf("expected ticket=REDACTED in access logs, got:\n%s", accessLogs)
 	}
+}
+
+func TestWebSocketTicketEncodedScrubAndDuplicates(t *testing.T) {
+	const allowed = "https://hub.example.com:8443"
+	var logBuf, accessBuf bytes.Buffer
+	var logMu sync.Mutex
+	lw := &lockedWriter{mu: &logMu, buf: &logBuf}
+	s, err := OpenStore(t.TempDir() + "/hub.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	logger := slog.New(slog.NewTextHandler(lw, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h, err := New(s, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetAllowedOrigins([]string{allowed}); err != nil {
+		t.Fatal(err)
+	}
+	inner := h.Handler()
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r)
+		logMu.Lock()
+		accessBuf.WriteString(r.Method + " " + r.URL.RequestURI() + " raw=" + r.RequestURI + "\n")
+		logMu.Unlock()
+	})
+	srv := httptest.NewServer(wrapped)
+	t.Cleanup(srv.Close)
+
+	code, _ := s.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "web", time.Minute)
+	_, out, _ := crossOriginWebPair(t, srv.URL, allowed, code)
+
+	mint := func() string {
+		t.Helper()
+		_, tk, _, _ := requestWSTicket(t, srv.URL, out.Token, allowed)
+		if tk == "" {
+			t.Fatal("empty ticket")
+		}
+		return tk
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Percent-encoded ?x=ticket&%74icket=<tk> must scrub live ticket from logs and access URI.
+	tk1 := mint()
+	if ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?x=ticket&%74icket="+tk1, "", allowed); err == nil {
+		ws.CloseNow()
+	}
+
+	// 2. Standalone ?%74icket=<tk> (no literal "ticket") must scrub in logs AND HTTPS redirect.
+	tk2 := mint()
+	if ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?%74icket="+tk2, "", allowed); err == nil {
+		ws.CloseNow()
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://work.example.com:8443/v1/client?%74icket="+tk2+"&foo=1", nil)
+	redirectHTTPS(rec, req)
+	if loc := rec.Header().Get("Location"); strings.Contains(loc, tk2) || !strings.Contains(loc, "REDACTED") {
+		t.Fatalf("redirect Location leaked or failed to scrub encoded ticket: %q", loc)
+	}
+
+	// 3. Duplicate ticket params in any encoding, casing, or separator must be rejected (CloseAuth) AND scrubbed.
+	tkDup1, tkDup2, tkDup3, tkDup4 := mint(), mint(), mint(), mint()
+	for _, tc := range []struct {
+		name, query, secret string
+	}{
+		{"plain_plus_encoded", "ticket=" + tkDup1 + "&%74icket=other1", tkDup1},
+		{"two_encoded_cases", "%74icket=" + tkDup2 + "&%54icket=other2", tkDup2},
+		{"upper_plus_lower", "Ticket=" + tkDup3 + "&ticket=" + tkDup3, tkDup3},
+		{"semicolon_plus_encoded", "ticket=" + tkDup4 + ";%74icket=other4", tkDup4},
+	} {
+		ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?"+tc.query, "", allowed)
+		if err != nil {
+			t.Fatalf("%s: dial failed: %v", tc.name, err)
+		}
+		if got := closeCode(ws); got != protocol.CloseAuth {
+			t.Fatalf("%s: close code %v, want CloseAuth (4401)", tc.name, got)
+		}
+	}
+
+	logMu.Lock()
+	hubLogs := logBuf.String()
+	accessLogs := accessBuf.String()
+	logMu.Unlock()
+	for _, secret := range []string{tk1, tk2, tkDup1, tkDup2, tkDup3, tkDup4, "other1", "other2", "other4"} {
+		if strings.Contains(hubLogs, secret) {
+			t.Fatalf("hub debug log leaked %q:\n%s", secret, hubLogs)
+		}
+		if strings.Contains(accessLogs, secret) {
+			t.Fatalf("access log leaked %q:\n%s", secret, accessLogs)
+		}
+	}
+}
+
+func TestDebugRequestLogScrubsURLSecrets(t *testing.T) {
+	logs := &syncBuf{}
+	th := newTestHub(t)
+	th.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+
+	const (
+		installCode = "SECRET-INSTALL-CODE-98765"
+		iosTicket   = "SECRET-IOS-TICKET-54321"
+		wsTicket    = "SECRET-WS-TICKET-11111"
+		wsEncTicket = "SECRET-WS-ENC-TICKET-22222"
+	)
+	for _, path := range []string{
+		"/v1/health",
+		"/v1/install/" + installCode,
+		"/v1/install/" + installCode + ".ps1",
+		"/v1/install/" + installCode + "/bonfire/linux-amd64",
+		"/v1/install/" + installCode + "/holder/linux-amd64",
+		"/v1/app/ios/42/manifest.plist?t=" + iosTicket,
+		"/v1/app/ios/42/package?t=" + iosTicket,
+		"/v1/client?ticket=" + wsTicket,
+		"/v1/client?%74icket=" + wsEncTicket,
+	} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		resp.Body.Close()
+	}
+
+	out := logs.String()
+	for _, secret := range []string{installCode, iosTicket, wsTicket, wsEncTicket} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("debug log leaked URL secret %q:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "/v1/health") {
+		t.Fatalf("expected non-secret path /v1/health in debug log:\n%s", out)
+	}
+}
+
+func TestWebSocketTicketRequiresOrigin(t *testing.T) {
+	const allowed = "https://hub.example.com:8443"
+	for _, tc := range []struct {
+		name    string
+		allowed []string
+	}{
+		{"with_allowlist", []string{allowed}},
+		{"empty_allowlist", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th, srv, _, _ := newTicketTestServer(t, tc.allowed)
+			code, err := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "web-owner", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, tok, err := th.store.RedeemPairCode(code, webPlatform)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Missing Origin header must be refused (403) and mint no ticket.
+			resp, tk, _, _ := requestWSTicket(t, srv.URL, tok, "")
+			if resp.StatusCode != http.StatusForbidden || tk != "" {
+				t.Fatalf("missing Origin on /v1/ws-ticket: status=%d ticket=%q, want 403 and empty", resp.StatusCode, tk)
+			}
+			// Origin: null must also be refused (403).
+			resp, tk, _, _ = requestWSTicket(t, srv.URL, tok, "null")
+			if resp.StatusCode != http.StatusForbidden || tk != "" {
+				t.Fatalf("Origin: null on /v1/ws-ticket: status=%d ticket=%q, want 403 and empty", resp.StatusCode, tk)
+			}
+			// Own origin still mints a ticket.
+			resp, tk, _, _ = requestWSTicket(t, srv.URL, tok, srv.URL)
+			if resp.StatusCode != http.StatusOK || tk == "" {
+				t.Fatalf("own Origin on /v1/ws-ticket: status=%d ticket=%q, want 200", resp.StatusCode, tk)
+			}
+		})
+	}
+}
+
+func TestHardeningL5(t *testing.T) {
+	// 1. Synchronous reject on ClientHello device mismatch: a follow-up ClientHello
+	// with the right device_id sent immediately must NEVER receive Welcome.
+	t.Run("sync_reject_client_hello_device_mismatch", func(t *testing.T) {
+		const allowed = "https://hub.example.com:8443"
+		_, srv, _, pairCross := newTicketTestServer(t, []string{allowed})
+		devA := pairCross(pb.DeviceRole_DEVICE_ROLE_OWNER, "web-a")
+		devB := pairCross(pb.DeviceRole_DEVICE_ROLE_OWNER, "web-b")
+		_, tk, _, _ := requestWSTicket(t, srv.URL, devA.Token, allowed)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?ticket="+tk, "", allowed)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		conn := protocol.NewConn(protocol.NewWebSocket(ws), &fakeDaemon{}, nil)
+		done := make(chan error, 1)
+		go func() { done <- conn.Run(context.Background()) }()
+
+		if _, err := conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
+			ProtocolVersion: protocol.Version, Platform: "web", DeviceId: devB.DeviceID,
+		}}}); err == nil {
+			t.Fatal("mismatched ClientHello succeeded")
+		}
+		// Immediately try a valid ClientHello before any delayed timer could fire.
+		if reply, err := conn.Call(ctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
+			ProtocolVersion: protocol.Version, Platform: "web", DeviceId: devA.DeviceID,
+		}}}); err == nil && reply.GetWelcome() != nil {
+			t.Fatalf("follow-up ClientHello succeeded after device mismatch: %v", reply.GetWelcome())
+		}
+		select {
+		case err := <-done:
+			if c := websocket.CloseStatus(err); c != protocol.CloseAuth {
+				t.Fatalf("close code %v, want CloseAuth (4401)", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("connection did not close")
+		}
+	})
+
+	// 2. Leading-zero ports rejected in both parseExactOrigin and parseOrigin.
+	t.Run("reject_leading_zero_ports", func(t *testing.T) {
+		for _, bad := range []string{
+			"https://hub.example.com:0443",
+			"https://hub.example.com:008443",
+			"http://localhost:080",
+			"http://127.0.0.1:08080",
+		} {
+			if _, ok := parseExactOrigin(bad); ok {
+				t.Fatalf("parseExactOrigin accepted leading-zero port %q", bad)
+			}
+			if _, ok := parseOrigin(bad); ok {
+				t.Fatalf("parseOrigin accepted leading-zero port %q", bad)
+			}
+		}
+	})
+
+	// 3. Pairing req.Platform sanitized with logText + length cap in store and logs.
+	t.Run("pair_platform_sanitized_and_capped", func(t *testing.T) {
+		logs := &syncBuf{}
+		th := newTestHub(t)
+		th.log = slog.New(slog.NewTextHandler(logs, nil))
+		srv := httptest.NewServer(th.Handler())
+		t.Cleanup(srv.Close)
+
+		code, err := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "dev", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		huge := strings.Repeat("p", 500) + "\xff\xfe"
+		body, _ := json.Marshal(pairing.Request{Code: code, Platform: huge})
+		resp, err := http.Post(srv.URL+"/v1/pair", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("pair status %d", resp.StatusCode)
+		}
+		var out pairing.Response
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		dev, err := th.store.DeviceByID(out.DeviceID)
+		if err != nil || dev == nil {
+			t.Fatalf("DeviceByID: %v %v", dev, err)
+		}
+		if !utf8.ValidString(dev.Platform) || utf8.RuneCountInString(dev.Platform) > 64 {
+			t.Fatalf("stored platform not valid/capped: len=%d runes=%d valid=%v",
+				len(dev.Platform), utf8.RuneCountInString(dev.Platform), utf8.ValidString(dev.Platform))
+		}
+		if strings.Contains(logs.String(), strings.Repeat("p", 100)) {
+			t.Fatalf("log wrote uncapped platform:\n%s", logs.String())
+		}
+	})
 }
 
 type lockedWriter struct {

@@ -266,8 +266,9 @@ func (t *wsTickets) consume(raw string, orig origin, now time.Time) (wsTicketEnt
 }
 
 // wsTicket: POST /v1/ws-ticket. Requires Authorization: Bonfire <token> for an
-// owner or limited web device and returns a random single-use ticket valid for
-// 30 s, bound to that device (and minting Origin when present).
+// owner or limited web device and a valid own or allowlisted Origin header,
+// returning a random single-use ticket valid for 30 s bound to that device and
+// minting Origin.
 func (s *server) wsTicket(w http.ResponseWriter, r *http.Request) {
 	dev := s.authenticate(w, r)
 	if dev == nil {
@@ -277,24 +278,19 @@ func (s *server) wsTicket(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusForbidden, "only web client devices may request a socket ticket")
 		return
 	}
-	var orig origin
-	var hasOrigin bool
-	if origHeader := r.Header.Get("Origin"); origHeader != "" {
-		if !s.isHubOrigin(r, origHeader) && !s.isAllowedOrigin(origHeader) {
-			s.fails.fail(s.clientIP(r))
-			jsonError(w, http.StatusForbidden, "cross-origin request")
-			return
-		}
-		var ok bool
-		orig, ok = parseExactOrigin(origHeader)
-		if !ok {
-			s.fails.fail(s.clientIP(r))
-			jsonError(w, http.StatusForbidden, "cross-origin request")
-			return
-		}
-		hasOrigin = true
+	origHeader := r.Header.Get("Origin")
+	if origHeader == "" || (!s.isHubOrigin(r, origHeader) && !s.isAllowedOrigin(origHeader)) {
+		s.fails.fail(s.clientIP(r))
+		jsonError(w, http.StatusForbidden, "cross-origin request")
+		return
 	}
-	tok, exp, ok := s.wsTickets.issue(dev.ID, orig, hasOrigin, s.hub.now())
+	orig, ok := parseExactOrigin(origHeader)
+	if !ok {
+		s.fails.fail(s.clientIP(r))
+		jsonError(w, http.StatusForbidden, "cross-origin request")
+		return
+	}
+	tok, exp, ok := s.wsTickets.issue(dev.ID, orig, true, s.hub.now())
 	if !ok {
 		jsonError(w, http.StatusServiceUnavailable, "too many pending tickets")
 		return

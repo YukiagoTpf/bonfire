@@ -209,7 +209,7 @@ message Error {
 | --- | --- | --- |
 | `GET /v1/health` | 不需要 | `{"ok":true}`；数据库连不上回 503 `{"ok":false}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」；同源或 `[web] allowed_origins` 白名单内的网页端见第 3.7 节 |
-| `POST /v1/ws-ticket` | `Authorization: Bonfire <token>`（owner 或 limited 的 `web` 设备） | 换一张供跨域浏览器升级 `/v1/client?ticket=` 使用的一次性随机票据：`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`。30 秒有效、仅用一次、绑定设备（及签发时的 `Origin`），不接受 cookie、机器、hublink 或非 `web` 平台 token。见第 3.7 节 |
+| `POST /v1/ws-ticket` | `Authorization: Bonfire <token>`（owner 或 limited 的 `web` 设备） | 换一张供跨域浏览器升级 `/v1/client?ticket=` 使用的一次性随机票据：`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`。必须带本 hub 同源或 `[web] allowed_origins` 白名单内的 `Origin`（缺失或不符回 403）；30 秒有效、仅用一次、严格绑定设备与签发时的 `Origin`，不接受 cookie、机器、hublink 或非 `web` 平台 token。见第 3.7 节 |
 | `POST /v1/web/logout` | 浏览器的 cookie | 浏览器退出：吊销这台设备、清掉 cookie，回 204。见第 3.7 节 |
 | `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token，或浏览器的 cookie（第 3.7 节，下同） | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；交给机器时出别的错回 502；会话不存在回 404；hub 关掉了文件区回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
 | `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token 或 cookie | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404，超过 512 MB 回 413，hub 放不下回 507，取的时候出别的错回 502；机器的 token 回 403。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，`Cache-Control: private, max-age=31536000, immutable`。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
@@ -387,7 +387,7 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 - 白名单只接受精确的 `https://host[:port]`（本机开发例外仅限 `http://localhost` 和 `http://127.0.0.1` 的任意端口；默认端口与主机名大小写归一化，拒绝非回环 `http://`、通配符 `*`、路径、查询、片段、用户信息和 `null`）。为空时保持原有行为（不返回 CORS 头，`OPTIONS` 回 405）。
 - **CORS 仅对白名单内来源开放，且仅限四个接口**（不设置 `Access-Control-Allow-Credentials`，跨域不用 cookie，客户端一律带 `Authorization: Bonfire <token>`）：
   - `POST /v1/pair`（`OPTIONS` 放行 `POST`、`Content-Type`）：只允许 `"platform": "web"` 与 owner/limited 码（规则同同源配对）；成功后不设 cookie，在 `Cache-Control: no-store` 响应体中返回 `token`。
-  - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，绑定设备 ID 与签发时的 `Origin`，内存有每设备 16 / 全局 1024 上限并自动淘汰过期项）。
+  - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），**必须**携带本 hub 同源或 `allowed_origins` 白名单内的 `Origin`（缺头或不在白名单回 403），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，严格绑定设备 ID 与签发 `Origin`，内存有每设备 16 / 全局 1024 上限并自动淘汰过期项）。
   - `GET /v1/blobs/{id}` 与 `GET /v1/personas/{family}`（`OPTIONS` 放行 `GET` 及 `Authorization` / `If-None-Match` / `Range`，暴露 `ETag`）。
   - 其它接口（`/v1/health`、`/v1/web/logout`、`/v1/uploads`、`/v1/app/*` 等）永不输出 CORS 头。
 - **WebSocket 票据升级（`GET /v1/client?ticket=<票据>`）**：

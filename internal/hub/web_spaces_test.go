@@ -806,6 +806,45 @@ func TestDebugRequestLogScrubsURLSecrets(t *testing.T) {
 	}
 }
 
+func TestWebSocketTicketRequiresOrigin(t *testing.T) {
+	const allowed = "https://hub.example.com:8443"
+	for _, tc := range []struct {
+		name    string
+		allowed []string
+	}{
+		{"with_allowlist", []string{allowed}},
+		{"empty_allowlist", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th, srv, _, _ := newTicketTestServer(t, tc.allowed)
+			code, err := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "web-owner", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, tok, err := th.store.RedeemPairCode(code, webPlatform)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Missing Origin header must be refused (403) and mint no ticket.
+			resp, tk, _, _ := requestWSTicket(t, srv.URL, tok, "")
+			if resp.StatusCode != http.StatusForbidden || tk != "" {
+				t.Fatalf("missing Origin on /v1/ws-ticket: status=%d ticket=%q, want 403 and empty", resp.StatusCode, tk)
+			}
+			// Origin: null must also be refused (403).
+			resp, tk, _, _ = requestWSTicket(t, srv.URL, tok, "null")
+			if resp.StatusCode != http.StatusForbidden || tk != "" {
+				t.Fatalf("Origin: null on /v1/ws-ticket: status=%d ticket=%q, want 403 and empty", resp.StatusCode, tk)
+			}
+			// Own origin still mints a ticket.
+			resp, tk, _, _ = requestWSTicket(t, srv.URL, tok, srv.URL)
+			if resp.StatusCode != http.StatusOK || tk == "" {
+				t.Fatalf("own Origin on /v1/ws-ticket: status=%d ticket=%q, want 200", resp.StatusCode, tk)
+			}
+		})
+	}
+}
+
 type lockedWriter struct {
 	mu  *sync.Mutex
 	buf *bytes.Buffer

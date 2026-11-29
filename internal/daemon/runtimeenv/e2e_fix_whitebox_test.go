@@ -178,3 +178,18 @@ func TestACPEarlyUserMessageFlushedBeforeTool(t *testing.T) {
 		t.Fatalf("items = %q, want the early user message then the tool", got)
 	}
 }
+
+// ACP: an assistant message while an early user message is held emits the
+// user message first.
+func TestACPEarlyUserMessageFlushedBeforeAssistantMessage(t *testing.T) {
+	e, _, s := endingEnv(t, &endingAdapter{})
+	s.ref.Agent = runtime.KindAgy
+	s.echo = newEchoGate(runtime.KindAgy)
+	ctx := context.Background()
+	e.handleEvent(ctx, s, nil, nil, runtime.MessageEvent{Role: runtime.RoleUser, Text: "early hi"})
+	e.handleEvent(ctx, s, nil, nil, runtime.MessageEvent{Role: runtime.RoleAssistant, Text: "hello"})
+	got := echoItemTexts(t, s)
+	if len(got) != 2 || got[0] != "ROLE_USER:early hi" || got[1] != "ROLE_ASSISTANT:hello" {
+		t.Fatalf("items = %q, want the early user message then the reply", got)
+	}
+}

@@ -527,7 +527,8 @@ func (g *echoGate) message(m runtime.MessageEvent) (drop bool, leftover *runtime
 		g.early = &cp
 		return true, leftover
 	}
-	return false, nil
+	// Any other message (the reply, an interjection) goes after the held one.
+	return false, g.takeEarly()
 }
 
 func (g *echoGate) takeEarly() *runtime.MessageEvent {

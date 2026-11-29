@@ -2,11 +2,13 @@ package hub
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -41,9 +43,12 @@ func (h *Hub) relaySettings() (perDev, perSpace, bps int, idle time.Duration) {
 }
 
 var (
-	errRelayUnknown = errors.New("space not configured")
-	errRelayDown    = errors.New("space unreachable")
+	errRelayForbidden = errors.New("space not configured")
+	errRelayDown      = errors.New("space unreachable")
 )
+
+const relayAuthenticate = `Basic realm="bonfire-relay"`
+const maxProxyAuth = 4096
 
 // relayGate counts concurrent CONNECT tunnels per device and per space.
 type relayGate struct {
@@ -85,28 +90,60 @@ func (g *relayGate) release(device, space string) {
 
 func relayError(w http.ResponseWriter, status int, msg string) {
 	if status == http.StatusProxyAuthRequired {
-		w.Header().Set("Proxy-Authenticate", "Bonfire")
+		w.Header().Set("Proxy-Authenticate", relayAuthenticate)
 	}
 	http.Error(w, msg, status)
 }
 
-func relayToken(r *http.Request) string {
+// parseProxyAuth reads Proxy-Authorization: Basic base64("device_id:token")
+// or Bonfire <token>. ok is false when the header is missing or malformed.
+func parseProxyAuth(r *http.Request) (deviceID, token string, ok bool) {
 	h := r.Header.Get("Proxy-Authorization")
-	if t, ok := strings.CutPrefix(h, "Bonfire "); ok {
-		return strings.TrimSpace(t)
+	if h == "" || len(h) > maxProxyAuth {
+		return "", "", false
 	}
-	return ""
+	if t, cut := strings.CutPrefix(h, "Bonfire "); cut {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return "", "", false
+		}
+		return "", t, true
+	}
+	raw, cut := strings.CutPrefix(h, "Basic ")
+	if !cut {
+		return "", "", false
+	}
+	raw = strings.TrimSpace(raw)
+	b, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(b) == 0 || len(b) > 1024 {
+		return "", "", false
+	}
+	id, tok, found := strings.Cut(string(b), ":")
+	if !found || id == "" || tok == "" {
+		return "", "", false
+	}
+	return id, tok, true
 }
 
-func relayHubID(r *http.Request) string {
-	host := r.Host
+func relayAuthority(r *http.Request) (host, port string, ok bool) {
+	host = r.URL.Host
 	if host == "" {
-		host = r.URL.Host
+		host = r.Host
 	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		return h
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || len(host) > 253 {
+		return "", "", false
 	}
-	return host
+	if h, p, err := net.SplitHostPort(host); err == nil {
+		host, port = strings.TrimSuffix(h, "."), p
+	} else {
+		port = "443"
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", "", false
+	}
+	return host, strconv.Itoa(n), true
 }
 
 // relayTCPAddr is host:port of a hub URL for a raw TCP dial (the inner TLS
@@ -114,7 +151,7 @@ func relayHubID(r *http.Request) string {
 func relayTCPAddr(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return "", errRelayDown
+		return "", errRelayForbidden
 	}
 	host := u.Host
 	if _, _, err := net.SplitHostPort(host); err != nil {
@@ -127,23 +164,56 @@ func relayTCPAddr(raw string) (string, error) {
 	return host, nil
 }
 
-func (h *Hub) lookupRelay(hubID string) (string, error) {
+func relayTargetMatch(remoteID, rawURL, host, port string) bool {
+	if remoteID != "" && strings.EqualFold(host, remoteID) && port == "443" {
+		return true
+	}
+	if rawURL == "" {
+		return false
+	}
+	addr, err := relayTCPAddr(rawURL)
+	if err != nil {
+		return false
+	}
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSuffix(h, "."), host) && p == port
+}
+
+func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
+	type cand struct {
+		url, remoteID, relayAddr string
+		tailcat                  bool
+	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	found := false
+	var cs []cand
 	for _, u := range h.uplinks {
-		if !u.cfg.Relay || u.remoteID != hubID {
+		if !u.cfg.Relay {
 			continue
 		}
-		found = true
-		if u.welcomed && u.relayAddr != "" {
-			return u.relayAddr, nil
+		cs = append(cs, cand{u.cfg.URL, u.remoteID, u.relayAddr, u.cfg.Tailcat != nil})
+	}
+	h.mu.Unlock()
+	for _, c := range cs {
+		if !relayTargetMatch(c.remoteID, c.url, host, port) {
+			continue
 		}
+		dial := c.relayAddr
+		if dial == "" && !c.tailcat {
+			dial, _ = relayTCPAddr(c.url)
+		}
+		space := c.remoteID
+		if space == "" {
+			space = host
+		}
+		if dial == "" {
+			return "", space, errRelayDown
+		}
+		return dial, space, nil
 	}
-	if found {
-		return "", errRelayDown
-	}
-	return "", errRelayUnknown
+	return "", "", errRelayForbidden
 }
 
 func (h *Hub) dialRelay(ctx context.Context, addr string) (net.Conn, error) {
@@ -155,12 +225,11 @@ func (h *Hub) dialRelay(ctx context.Context, addr string) (net.Conn, error) {
 }
 
 // relay is HTTP CONNECT on the hub's TLS listener: a standard HTTPS proxy
-// so URLSession / OkHttp / Electron can use this hub as a proxy. The
-// target host is a space hub_id (not DNS); port 443 is conventional.
+// so URLSession / OkHttp / Electron can use this hub as a proxy.
 func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	h := s.hub
-	token := relayToken(r)
-	if token == "" {
+	wantID, token, ok := parseProxyAuth(r)
+	if !ok {
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	}
@@ -173,22 +242,22 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("relay token lookup failed", "err", err)
 		relayError(w, http.StatusInternalServerError, "internal error")
 		return
-	case dev == nil:
+	case dev == nil || (wantID != "" && wantID != dev.ID):
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	case dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER && dev.Role != pb.DeviceRole_DEVICE_ROLE_LIMITED:
 		relayError(w, http.StatusForbidden, "this device may not relay")
 		return
 	}
-	hubID := relayHubID(r)
-	if !validID(hubID) {
-		relayError(w, http.StatusBadRequest, "bad target")
+	host, port, ok := relayAuthority(r)
+	if !ok {
+		relayError(w, http.StatusForbidden, "space not configured")
 		return
 	}
-	addr, err := h.lookupRelay(hubID)
+	addr, hubID, err := h.lookupRelay(host, port)
 	switch {
-	case errors.Is(err, errRelayUnknown):
-		relayError(w, http.StatusNotFound, "space not configured")
+	case errors.Is(err, errRelayForbidden):
+		relayError(w, http.StatusForbidden, "space not configured")
 		return
 	case err != nil:
 		relayError(w, http.StatusBadGateway, "space unreachable")

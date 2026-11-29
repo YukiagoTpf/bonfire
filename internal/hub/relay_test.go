@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
@@ -45,23 +46,28 @@ func testDeviceToken(t *testing.T, h *testHub, role pb.DeviceRole) (*Device, str
 	return dev, token
 }
 
-func readCONNECTResponse(r *bufio.Reader) (int, error) {
+func readCONNECTResponse(r *bufio.Reader) (int, http.Header, error) {
 	line, err := r.ReadString('\n')
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	var proto string
 	var code int
 	if _, err := fmt.Sscanf(line, "%s %d", &proto, &code); err != nil {
-		return 0, fmt.Errorf("bad status %q", line)
+		return 0, nil, fmt.Errorf("bad status %q", line)
 	}
+	hdr := make(http.Header)
 	for {
 		h, err := r.ReadString('\n')
 		if err != nil {
-			return code, err
+			return code, hdr, err
 		}
 		if h == "\r\n" || h == "\n" {
-			return code, nil
+			return code, hdr, nil
+		}
+		k, v, ok := strings.Cut(strings.TrimRight(h, "\r\n"), ":")
+		if ok {
+			hdr.Add(k, strings.TrimSpace(v))
 		}
 	}
 }
@@ -73,7 +79,11 @@ type readerConn struct {
 
 func (c readerConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-func doCONNECT(t *testing.T, base, hubID, header, token string) (int, net.Conn) {
+func basicProxyAuth(id, token string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(id+":"+token))
+}
+
+func doCONNECT(t *testing.T, base, target string, headers map[string]string) (int, http.Header, net.Conn) {
 	t.Helper()
 	u, err := url.Parse(base)
 	if err != nil {
@@ -83,13 +93,9 @@ func doCONNECT(t *testing.T, base, hubID, header, token string) (int, net.Conn) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := fmt.Sprintf("CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n", hubID, hubID)
-	if token != "" {
-		name := header
-		if name == "" {
-			name = "Proxy-Authorization"
-		}
-		req += name + ": Bonfire " + token + "\r\n"
+	req := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
+	for k, v := range headers {
+		req += k + ": " + v + "\r\n"
 	}
 	req += "\r\n"
 	if _, err := c.Write([]byte(req)); err != nil {
@@ -97,12 +103,17 @@ func doCONNECT(t *testing.T, base, hubID, header, token string) (int, net.Conn) 
 		t.Fatal(err)
 	}
 	br := bufio.NewReader(c)
-	code, err := readCONNECTResponse(br)
+	code, hdr, err := readCONNECTResponse(br)
 	if err != nil {
 		c.Close()
 		t.Fatal(err)
 	}
-	return code, readerConn{Conn: c, r: br}
+	return code, hdr, readerConn{Conn: c, r: br}
+}
+
+func bonfireCONNECT(t *testing.T, base, target, token string) (int, http.Header, net.Conn) {
+	t.Helper()
+	return doCONNECT(t, base, target, map[string]string{"Proxy-Authorization": "Bonfire " + token})
 }
 
 func TestRelayAuth(t *testing.T) {
@@ -130,27 +141,133 @@ func TestRelayAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	alias := space + ":443"
 	for _, c := range []struct {
-		name, header, token, target string
-		want                        int
+		name, target string
+		headers      map[string]string
+		want         int
 	}{
-		{"no token", "", "", space, http.StatusProxyAuthRequired},
-		{"unknown token", "Proxy-Authorization", "not-a-token", space, http.StatusProxyAuthRequired},
-		{"authorization header", "Authorization", owner, space, http.StatusProxyAuthRequired},
-		{"machine", "Proxy-Authorization", machine, space, http.StatusForbidden},
-		{"hublink", "Proxy-Authorization", hublink, space, http.StatusForbidden},
-		{"revoked", "Proxy-Authorization", revokedTok, space, http.StatusForbidden},
-		{"unknown space", "Proxy-Authorization", owner, "hmissing", http.StatusNotFound},
-		{"owner", "Proxy-Authorization", owner, space, http.StatusOK},
-		{"limited", "Proxy-Authorization", limited, space, http.StatusOK},
+		{"no token", alias, nil, http.StatusProxyAuthRequired},
+		{"unknown token", alias, map[string]string{"Proxy-Authorization": "Bonfire not-a-token"}, http.StatusProxyAuthRequired},
+		{"authorization header", alias, map[string]string{"Authorization": "Bonfire " + owner}, http.StatusProxyAuthRequired},
+		{"machine", alias, map[string]string{"Proxy-Authorization": "Bonfire " + machine}, http.StatusForbidden},
+		{"hublink", alias, map[string]string{"Proxy-Authorization": "Bonfire " + hublink}, http.StatusForbidden},
+		{"revoked", alias, map[string]string{"Proxy-Authorization": "Bonfire " + revokedTok}, http.StatusForbidden},
+		{"unknown space", "hmissing:443", map[string]string{"Proxy-Authorization": "Bonfire " + owner}, http.StatusForbidden},
+		{"owner", alias, map[string]string{"Proxy-Authorization": "Bonfire " + owner}, http.StatusOK},
+		{"limited", alias, map[string]string{"Proxy-Authorization": "Bonfire " + limited}, http.StatusOK},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			code, conn := doCONNECT(t, srv.URL, c.target, c.header, c.token)
+			code, hdr, conn := doCONNECT(t, srv.URL, c.target, c.headers)
 			conn.Close()
 			if code != c.want {
 				t.Fatalf("status %d, want %d", code, c.want)
 			}
+			if c.want == http.StatusProxyAuthRequired {
+				got := hdr.Get("Proxy-Authenticate")
+				if got != `Basic realm="bonfire-relay"` {
+					t.Fatalf("Proxy-Authenticate %q", got)
+				}
+			}
 		})
+	}
+}
+
+func TestRelayBasicAuth(t *testing.T) {
+	th := newTestHub(t)
+	space := "hspace1"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(backend.Close)
+	th.addRelayForTest(space, backend.Listener.Addr().String())
+	th.relayDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return net.Dial("tcp", backend.Listener.Addr().String())
+	}
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+	owner, ownerTok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	limited, limitedTok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_LIMITED)
+	other, _ := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	alias := space + ":443"
+
+	code, _, conn := doCONNECT(t, srv.URL, alias, map[string]string{
+		"Proxy-Authorization": basicProxyAuth(owner.ID, ownerTok),
+	})
+	conn.Close()
+	if code != http.StatusOK {
+		t.Fatalf("owner basic %d", code)
+	}
+	code, _, conn = doCONNECT(t, srv.URL, alias, map[string]string{
+		"Proxy-Authorization": basicProxyAuth(limited.ID, limitedTok),
+	})
+	conn.Close()
+	if code != http.StatusOK {
+		t.Fatalf("limited basic %d", code)
+	}
+	code, hdr, conn := doCONNECT(t, srv.URL, alias, map[string]string{
+		"Proxy-Authorization": basicProxyAuth(other.ID, ownerTok),
+	})
+	conn.Close()
+	if code != http.StatusProxyAuthRequired || hdr.Get("Proxy-Authenticate") != `Basic realm="bonfire-relay"` {
+		t.Fatalf("mismatched device_id %d authenticate %q", code, hdr.Get("Proxy-Authenticate"))
+	}
+	code, hdr, conn = doCONNECT(t, srv.URL, alias, map[string]string{
+		"Proxy-Authorization": "Basic not-base64",
+	})
+	conn.Close()
+	if code != http.StatusProxyAuthRequired || hdr.Get("Proxy-Authenticate") != `Basic realm="bonfire-relay"` {
+		t.Fatalf("bad basic %d authenticate %q", code, hdr.Get("Proxy-Authenticate"))
+	}
+}
+
+func TestRelayTarget(t *testing.T) {
+	th := newTestHub(t)
+	space := "hspace1"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(backend.Close)
+	th.addRelayForTest(space, backend.Listener.Addr().String())
+	th.mu.Lock()
+	th.uplinks[0].cfg.URL = "https://work.example.com:8443"
+	th.mu.Unlock()
+	th.relayDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return net.Dial("tcp", backend.Listener.Addr().String())
+	}
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+	_, token := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+	for _, c := range []struct {
+		name, target string
+		want         int
+	}{
+		{"configured host:port", "work.example.com:8443", http.StatusOK},
+		{"host case", "WORK.EXAMPLE.COM:8443", http.StatusOK},
+		{"hub_id alias", space + ":443", http.StatusOK},
+		{"wrong port on configured host", "work.example.com:443", http.StatusForbidden},
+		{"other host", "other.example.com:8443", http.StatusForbidden},
+		{"hub_id with other port", space + ":8443", http.StatusForbidden},
+		{"default port on unconfigured 443 url", "work.example.com", http.StatusForbidden},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, _, conn := bonfireCONNECT(t, srv.URL, c.target, token)
+			conn.Close()
+			if code != c.want {
+				t.Fatalf("CONNECT %s: %d, want %d", c.target, code, c.want)
+			}
+		})
+	}
+
+	th.mu.Lock()
+	th.uplinks[0].cfg.URL = "https://work.example.com"
+	th.mu.Unlock()
+	code, _, conn := bonfireCONNECT(t, srv.URL, "work.example.com:443", token)
+	conn.Close()
+	if code != http.StatusOK {
+		t.Fatalf("default port 443: %d", code)
+	}
+	code, _, conn = bonfireCONNECT(t, srv.URL, "work.example.com", token)
+	conn.Close()
+	if code != http.StatusOK {
+		t.Fatalf("CONNECT without port: %d", code)
 	}
 }
 
@@ -174,7 +291,7 @@ func TestRelayCopyTLS(t *testing.T) {
 	srv := httptest.NewServer(th.Handler())
 	t.Cleanup(srv.Close)
 
-	code, conn := doCONNECT(t, srv.URL, space, "", token)
+	code, _, conn := bonfireCONNECT(t, srv.URL, space+":443", token)
 	if code != http.StatusOK {
 		conn.Close()
 		t.Fatalf("CONNECT %d", code)
@@ -223,24 +340,24 @@ func TestRelayLimitsAndIdle(t *testing.T) {
 
 	th.relayMaxPerDevice, th.relayMaxPerSpace, th.relayIdle = 1, 1, 80*time.Millisecond
 
-	code, conn := doCONNECT(t, srv.URL, space, "", token)
+	code, _, conn := bonfireCONNECT(t, srv.URL, space+":443", token)
 	if code != http.StatusOK {
 		conn.Close()
 		t.Fatalf("first CONNECT %d", code)
 	}
-	code2, conn2 := doCONNECT(t, srv.URL, space, "", token)
+	code2, _, conn2 := bonfireCONNECT(t, srv.URL, space+":443", token)
 	conn2.Close()
 	if code2 != http.StatusTooManyRequests {
 		t.Fatalf("second CONNECT %d, want 429", code2)
 	}
 	conn.Close()
 	waitFor(t, "slot free", func() bool {
-		code, c := doCONNECT(t, srv.URL, space, "", token)
+		code, _, c := bonfireCONNECT(t, srv.URL, space+":443", token)
 		c.Close()
 		return code == http.StatusOK
 	})
 
-	code, idle := doCONNECT(t, srv.URL, space, "", token)
+	code, _, idle := bonfireCONNECT(t, srv.URL, space+":443", token)
 	if code != http.StatusOK {
 		idle.Close()
 		t.Fatalf("idle CONNECT %d", code)

@@ -883,7 +883,7 @@ sudo -u firelink firelink link list -config /etc/firelink/config.toml
 
 `link list` 的 RELAY 是 yes，WAITING 是公司空间等你回答的件数（没有内容）。STATE 是 connected 就可以中转。
 
-手机、桌面端：先直连公司 hub；连不上再把个人 hub 当 HTTPS 代理，`CONNECT <公司 hub_id>:443`，隧道里对公司 hub 做 TLS。公司 hub 不必放推送密钥：有事时个人 hub 推「公司有 N 件事要你回答」。
+手机、桌面端：先直连公司 hub；连不上再把个人 hub 当 HTTPS 代理，`CONNECT` 公司空间自己的 `host:port`（也认 `<hub_id>:443`），`Proxy-Authorization: Basic`（个人 hub 的 `device_id` 和 token）。隧道里对公司 hub 做 TLS。公司 hub 不必放推送密钥：有事时个人 hub 推「公司有 N 件事要你回答」。
 
 旧的 `-env` / `-all` 并表 token 仍能用，新部署不要签。
 

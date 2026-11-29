@@ -1,11 +1,14 @@
 package proc
 
 import (
+	"bufio"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -35,6 +38,9 @@ func TestSplitNUL(t *testing.T) {
 // binary: macOS keeps a system binary's environment to itself.
 func TestGetenvOfAChild(t *testing.T) {
 	if os.Getenv("BONFIRE_TEST_CHILD") != "" {
+		// Say the process is up, then stay alive so the parent has something
+		// to read the environment of.
+		fmt.Println(childReady)
 		time.Sleep(30 * time.Second)
 		return
 	}
@@ -43,6 +49,10 @@ func TestGetenvOfAChild(t *testing.T) {
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestGetenvOfAChild$")
 	cmd.Env = append(os.Environ(), "BONFIRE_TEST_CHILD=1", "BONFIRE_TEST_PINNED=xhigh")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +60,22 @@ func TestGetenvOfAChild(t *testing.T) {
 		cmd.Process.Kill()
 		cmd.Wait()
 	}()
+	// Wait for the child to say it runs. Until it is past exec, the
+	// environment the system keeps for it reads as empty or as the
+	// parent's, which is what this test used to hit.
+	line := make(chan string, 1)
+	go func() {
+		s, _ := bufio.NewReader(out).ReadString('\n')
+		line <- strings.TrimSpace(s)
+	}()
+	select {
+	case got := <-line:
+		if got != childReady {
+			t.Fatalf("child said %q, want %q", got, childReady)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("child did not say it is running")
+	}
 	if v, ok := Getenv(cmd.Process.Pid, "BONFIRE_TEST_PINNED"); !ok || v != "xhigh" {
 		t.Fatalf("got %q %v", v, ok)
 	}
@@ -57,3 +83,6 @@ func TestGetenvOfAChild(t *testing.T) {
 		t.Fatal("found a variable that is not set")
 	}
 }
+
+// childReady is what the child prints once it runs.
+const childReady = "ready"

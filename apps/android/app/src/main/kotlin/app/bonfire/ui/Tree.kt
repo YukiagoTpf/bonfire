@@ -78,6 +78,7 @@ fun projectTree(sessions: List<Placed>): List<TreeProject> =
 fun ProjectTreeScreen(
     updater: Updater, live: List<HubState>, onOpen: OpenSession, selected: String?, onPlus: (() -> Unit)?, onSolo: () -> Unit,
     onUpdates: () -> Unit, modifier: Modifier = Modifier, onBoard: (String) -> Unit = {}, onAddMachine: ((String) -> Unit)? = null,
+    onReconnect: ((String) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -98,6 +99,19 @@ fun ProjectTreeScreen(
         item("update") { UpdateHint(updater, onOpen = onUpdates) }
         for (h in steady.states) {
             hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg) } }
+        }
+        val activeHub = steady.states.firstOrNull()
+        app.bonfire.data.Spaces.unreachableNotice(activeHub, now)?.let { line ->
+            if (activeHub != null) {
+                item("away") {
+                    NoticeLine(
+                        line,
+                        NoticeKind.WARNING,
+                        onRetry = onReconnect?.let { reconnect -> { reconnect(activeHub.account.hubId) } },
+                        retryLabel = "重连",
+                    )
+                }
+            }
         }
         if (noMachines) item("empty") {
             val inviting = steady.states.firstOrNull { it.canInvite() }

@@ -13,6 +13,8 @@ import androidx.core.app.NotificationManagerCompat
 import app.bonfire.MainActivity
 import app.bonfire.R
 import app.bonfire.data.Fleet
+import app.bonfire.data.SpaceWaitingNotification
+import app.bonfire.data.Spaces
 import app.bonfire.live.Live
 import app.bonfire.live.LiveNotification
 import app.bonfire.ui.agentLabel
@@ -22,6 +24,7 @@ import app.bonfire.ui.theme.Ember
 import androidx.compose.ui.graphics.toArgb
 import bonfire.v1.Answer
 import bonfire.v1.Answers
+import bonfire.v1.Attention
 import bonfire.v1.DialogChoice
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
@@ -111,6 +114,7 @@ object Notifier {
 
     private fun cardTag(ix: String) = "i:$ix"
     private fun turnTag(hub: String, session: String) = "t:$hub/$session"
+    private fun spaceTag(hub: String) = "s:$hub"
 
     /** bonfire://warp/<hub>/<machine>/<env>/<session> */
     fun warpUri(hub: String, session: String): Uri {
@@ -126,13 +130,42 @@ object Notifier {
             "dismiss" -> d["ix"]?.let { NotificationManagerCompat.from(ctx).cancel(cardTag(it), 0) }
             "turn_done" -> turnDone(ctx, d)
             "plugin" -> plugin(ctx, d)
+            "space_waiting" -> spaceWaiting(ctx, d)
             // Not a notification of its own: the live one, the widget and the tile.
             "summary" -> Live.fromPush(ctx, d)
         }
     }
 
+    internal fun spaceWaitingContent(d: Map<String, String>): SpaceWaitingNotification? =
+        Spaces.parseSpaceWaiting(d)
+
+    private fun spaceWaiting(ctx: Context, d: Map<String, String>) {
+        val info = spaceWaitingContent(d) ?: return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.link), ctx, MainActivity::class.java)
+            .putExtra("hub_id", info.hubId)
+        val openIntent = PendingIntent.getActivity(
+            ctx,
+            "space:${info.hubId}".hashCode(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = NotificationCompat.Builder(ctx, NEEDS_YOU)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(Ember.toArgb())
+            .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentTitle(info.title)
+            .setContentText(info.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(info.text))
+            .setContentIntent(openIntent)
+            .addExtras(Bundle().apply { putString(EXTRA_HUB, info.hubId) })
+        post(ctx, spaceTag(info.hubId), b)
+    }
+
     private fun card(ctx: Context, d: Map<String, String>) {
-        val hub = d["hub"] ?: return
+        val hub = Spaces.pushHubId(d) ?: return
         val session = d["session"] ?: return
         val ix = d["ix"] ?: return
         val kind = d["ix_kind"].orEmpty()
@@ -171,7 +204,7 @@ object Notifier {
     }
 
     private fun turnDone(ctx: Context, d: Map<String, String>) {
-        val hub = d["hub"] ?: return
+        val hub = Spaces.pushHubId(d) ?: return
         val session = d["session"] ?: return
         val text = d["text"].orEmpty()
         val took = d["duration_ms"]?.toLongOrNull()?.let { "，用了 " + duration(it) }.orEmpty()
@@ -183,14 +216,14 @@ object Notifier {
     }
 
     private fun plugin(ctx: Context, d: Map<String, String>) {
-        val hub = d["hub"] ?: return
+        val hub = Spaces.pushHubId(d) ?: return
         val uri = d["session"]?.let { warpUri(hub, it) } ?: d["project_name"]?.let {
-            Uri.Builder().scheme("bonfire").authority("project").appendPath(it).build()
-        } ?: return
+            Uri.Builder().scheme("bonfire").authority("project").appendPath(it).appendQueryParameter("hub_id", hub).build()
+        } ?: Uri.Builder().scheme("bonfire").authority("space").appendPath(hub).build()
         val channel = if (d["level"] == "attention") NEEDS_YOU else TURN_DONE
         val text = d["text"].orEmpty()
-        val intent = Intent(Intent.ACTION_VIEW, uri, ctx, MainActivity::class.java)
-        val open = PendingIntent.getActivity(ctx, uri.hashCode(), intent,
+        val intent = Intent(Intent.ACTION_VIEW, uri, ctx, MainActivity::class.java).putExtra("hub_id", hub)
+        val open = PendingIntent.getActivity(ctx, "$hub|$uri".hashCode(), intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = base(ctx, channel, hub, d["session"].orEmpty(), d)
             .setContentTitle(d["title"])
@@ -212,7 +245,7 @@ object Notifier {
             .addExtras(Bundle().apply { putString(EXTRA_HUB, hub) })
 
     private fun open(ctx: Context, hub: String, session: String): PendingIntent {
-        val i = Intent(Intent.ACTION_VIEW, warpUri(hub, session), ctx, MainActivity::class.java)
+        val i = Intent(Intent.ACTION_VIEW, warpUri(hub, session), ctx, MainActivity::class.java).putExtra("hub_id", hub)
         return PendingIntent.getActivity(ctx, "$hub/$session".hashCode(), i,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -267,6 +300,11 @@ object Notifier {
                 tag.startsWith("t:") -> fleet.session(tag.removePrefix("t:$hub/"))?.state.let {
                     it != null && it != SessionState.SESSION_STATE_UNREAD
                 }
+                tag.startsWith("s:") -> fleet.rev > 0 &&
+                    fleet.interactions.values.none { it.state == InteractionState.INTERACTION_STATE_PENDING } &&
+                    fleet.sessions.values.none {
+                        it.state == SessionState.SESSION_STATE_NEEDS_YOU || it.attention == Attention.ATTENTION_WAITING_ON_YOU
+                    }
                 else -> false
             }
             if (handled) nm.cancel(tag, sbn.id)

@@ -88,7 +88,7 @@ class ListActions(
 @Composable
 fun ProjectsScreen(
     live: List<HubState>, pins: Pins, onOpen: OpenSession, onProject: (String) -> Unit, actions: ListActions,
-    selected: String?, selectedProject: String? = null,
+    selected: String?, selectedProject: String? = null, onReconnect: ((String) -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -116,6 +116,20 @@ fun ProjectsScreen(
                 }
             }
             item(key = "search") { SearchField(query, "搜索项目、会话、电脑", Modifier.animateItem()) { query = it } }
+            val activeHub = states.firstOrNull()
+            app.bonfire.data.Spaces.unreachableNotice(activeHub, now)?.let { line ->
+                if (activeHub != null) {
+                    item(key = "away") {
+                        NoticeLine(
+                            line,
+                            NoticeKind.WARNING,
+                            Modifier.animateItem().padding(top = Space.m),
+                            onRetry = onReconnect?.let { reconnect -> { reconnect(activeHub.account.hubId) } },
+                            retryLabel = "重连",
+                        )
+                    }
+                }
+            }
             if (searching) {
                 // What a search can do besides finding things (docs/ui-polish.md U10).
                 val found = searchActions(query, states, actions.onNewSession, actions.onNotifySettings, actions.onUpdates, actions.onAddHub, actions.onAvatars, actions.onHomeRules)

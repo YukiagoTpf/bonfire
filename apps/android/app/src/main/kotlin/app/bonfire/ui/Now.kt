@@ -95,9 +95,8 @@ fun NowScreen(
     }
     val connected = states.any { it.status is LinkStatus.Online }
     val connecting = !connected && states.none { it.stale(now) }
-    // Hubs out of reach (not turned away: those have their banner) and how many machines are missing with them.
-    val away = states.filter { it.stale(now) && it.status !is LinkStatus.Rejected }
-    val awayMachines = away.sumOf { h -> h.fleet.machines.values.count { states.shows(h, it.machine_id, now) } }
+    val activeHub = states.firstOrNull()
+    val awayNotice = app.bonfire.data.Spaces.unreachableNotice(activeHub, now)
     val noMachines = states.all { it.fleet.machines.isEmpty() }
     // Groups the user opened past their first four.
     var unfolded by rememberSaveable { mutableStateOf(setOf<String>()) }
@@ -117,11 +116,15 @@ fun NowScreen(
             for (h in states) {
                 hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg, Modifier.animateItem()) } }
             }
-            if (away.isNotEmpty()) {
+            if (awayNotice != null && activeHub != null) {
                 item("away") {
-                    val names = away.joinToString("、") { it.account.hubName.ifBlank { it.account.hubId } }
-                    val line = if (awayMachines > 0) "$names 连不上，那边 $awayMachines 台电脑的会话没算进来" else "$names 连不上"
-                    LinkLine(line, Modifier.animateItem(), onClick = onMachines)
+                    NoticeLine(
+                        awayNotice,
+                        NoticeKind.WARNING,
+                        Modifier.animateItem(),
+                        onRetry = { hubs.reconnect(activeHub.account.hubId) },
+                        retryLabel = "重连",
+                    )
                 }
             }
             when {

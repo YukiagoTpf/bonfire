@@ -49,10 +49,20 @@ import { socketFactory, type FakeSocket } from "./testing";
 const ref = (sessionId: string) => create(SessionRefSchema, { machineId: "m1", envId: "native", sessionId });
 const KEY = "m1/native/claude:a";
 
-function setup() {
+function setup(fetchMock?: typeof fetch) {
   const { sockets, make } = socketFactory();
   const rejected: number[] = [];
-  const t = new HubTransport({ url: "wss://hub.example.com/v1/client", deviceId: "dev1", hubName: "Firelink", appVersion: "dev", socket: make, random: () => 0, visible: () => true, onRejected: (c) => rejected.push(c) });
+  const t = new HubTransport({
+    url: "wss://hub.example.com/v1/client",
+    deviceId: "dev1",
+    hubName: "Firelink",
+    appVersion: "dev",
+    socket: make,
+    fetch: fetchMock,
+    random: () => 0,
+    visible: () => true,
+    onRejected: (c) => rejected.push(c),
+  });
   t.start();
   return { t, sockets, rejected, last: () => sockets.at(-1)! };
 }
@@ -537,5 +547,51 @@ describe("HubTransport", () => {
     last().serverClose(1006);
     await expect(maybe).rejects.toBeInstanceOf(MaybeDoneError);
     await expect(maybe).rejects.toThrow("可能已经发出去了，先看看对话里有没有");
+  });
+
+  it("uploads and deletes the Fire Keeper avatar over same-origin /v1/personas/fire_keeper", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calls.push({ url, init });
+      if (init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({ family: "fire_keeper", image_id: "abc123", mime: "image/webp", size: 2048, updated_at_ms: 9_000 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (init?.method === "DELETE") {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(null, { status: 403 });
+    };
+    const { t, last } = setup(fetchMock);
+    await last().welcome("Firelink", { capabilities: ["runtime", "ledger"], role: DeviceRole.OWNER });
+    await flush();
+    last().okAll("subscribe");
+
+    await t.uploadFireKeeperAvatar(new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" }));
+    await flush();
+    expect(calls[0]?.url).toBe("/v1/personas/fire_keeper");
+    expect(calls[0]?.init?.method).toBe("PUT");
+    expect(calls[0]?.init?.credentials).toBe("same-origin");
+    expect(t.getSnapshot().fireKeeperAvatar).toEqual({
+      imageId: "abc123",
+      url: "/v1/personas/fire_keeper?v=abc123",
+      size: 2048,
+      updatedAt: 9_000,
+    });
+
+    // DELETE treats 404 as idempotent success and clears snapshot avatar.
+    await t.deleteFireKeeperAvatar();
+    await flush();
+    expect(calls[1]?.url).toBe("/v1/personas/fire_keeper");
+    expect(calls[1]?.init?.method).toBe("DELETE");
+    expect(calls[1]?.init?.credentials).toBe("same-origin");
+    expect(t.getSnapshot().fireKeeperAvatar).toBeUndefined();
+
+    // Non-owner 403 surfaces a clear Chinese error.
+    const forbidden = setup(async () => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
+    await expect(forbidden.t.uploadFireKeeperAvatar(new Blob([new Uint8Array([1])], { type: "image/jpeg" }))).rejects.toThrow("只有 owner 设备可以换头像");
   });
 });

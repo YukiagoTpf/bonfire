@@ -1,7 +1,7 @@
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
-import { BonfireMark } from "@/ui/BonfireMark";
 import { cn } from "@/ui/cn";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { ComputerIcon, SettingsIcon } from "@/ui/icons";
 import { StatusDot } from "@/ui/StatusDot";
 import { Tooltip } from "@/ui/Tooltip";
@@ -79,7 +79,7 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
               view.kind === "fire-keeper" ? "bg-selected" : "hover:bg-hover",
             )}
           >
-            <BonfireMark ember />
+            <FireKeeperAvatar size="sm" />
             <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
           </button>
         </Tooltip>

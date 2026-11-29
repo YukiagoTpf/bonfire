@@ -1,14 +1,18 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import { useAccount } from "@/model/account";
-import { useHub } from "@/model/hub";
+import { prepareSquareAvatar, resolveFireKeeperAvatar } from "@/model/avatarImage";
+import { useHub, useTransport } from "@/model/hub";
+import { NAMES } from "@/model/names";
+import { failureText } from "@/model/transport";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, TerminalIcon, type Icon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
-import { Notice } from "@/ui/Notice";
+import { Notice, type NoticeTone } from "@/ui/Notice";
 
 /** Small icon badge for sidebar and management list rows. */
 export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
@@ -39,12 +43,13 @@ const MANAGE: ReadonlyArray<{ title: string; icon: Icon }> = [
   { title: "添加设备", icon: AddIcon },
 ];
 
-/** 管理: the rows the apps have there; the demo has none of their pages yet, and says so. */
+/** 管理: Fire Keeper avatar settings plus management rows and sign-out. */
 export function ManagePage({ onBack, short }: { onBack: () => void; short: boolean }) {
   const [said, setSaid] = useState<string | null>(null);
   return (
     <SubPage title="管理" onBack={onBack} short={short}>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-3">
+        <FireKeeperAvatarCard />
         <Card padding="none">
           <ul className="divide-y divide-border">
             {MANAGE.map((item) => (
@@ -62,6 +67,96 @@ export function ManagePage({ onBack, short }: { onBack: () => void; short: boole
         <RemoveFirelink />
       </div>
     </SubPage>
+  );
+}
+
+/**
+ * Fire Keeper avatar setting (docs/layout.md 12.3): synced across devices via
+ * /v1/personas/fire_keeper. Owner devices can pick an image (center-cropped to
+ * 512×512 under 512 KB) or restore the default app icon; non-owner devices see
+ * the avatar with no change control (ui-guidelines 1.11).
+ */
+function FireKeeperAvatarCard() {
+  const hub = useHub();
+  const transport = useTransport();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<"upload" | "delete" | null>(null);
+  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
+
+  const isOwner = hub.hub.role === "owner";
+  const hasCustom = resolveFireKeeperAvatar(hub.fireKeeperAvatar).kind === "custom";
+  const disabled = busy !== null || !hub.hub.connected;
+
+  const onPickFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setBusy("upload");
+    setNotice(null);
+    try {
+      const prepared = await prepareSquareAvatar(file);
+      await transport.uploadFireKeeperAvatar(prepared);
+      setNotice({ tone: "done", text: `已更新 ${NAMES.superAgent} 头像` });
+    } catch (e) {
+      setNotice({ tone: "error", text: failureText("没换成功", e) });
+    } finally {
+      input.value = "";
+      setBusy(null);
+    }
+  };
+
+  const onRestoreDefault = async () => {
+    setBusy("delete");
+    setNotice(null);
+    try {
+      await transport.deleteFireKeeperAvatar();
+      setNotice({ tone: "done", text: "已恢复默认头像" });
+    } catch (e) {
+      setNotice({ tone: "error", text: failureText("没恢复成", e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <FireKeeperAvatar size="lg" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-text">{`${NAMES.superAgent} 头像`}</p>
+            <p className="text-xs text-secondary">{hasCustom ? "自定义头像" : "默认应用图标"}</p>
+          </div>
+          {isOwner ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                tabIndex={-1}
+                aria-hidden="true"
+                data-fire-keeper-avatar-input=""
+                className="sr-only"
+                onChange={(e) => void onPickFile(e)}
+              />
+              <Button size="sm" variant="secondary" busy={busy === "upload"} disabled={disabled} onClick={() => fileRef.current?.click()}>
+                更换头像
+              </Button>
+              {hasCustom ? (
+                <Button size="sm" variant="ghost" busy={busy === "delete"} disabled={disabled} onClick={() => void onRestoreDefault()}>
+                  恢复默认
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        {notice ? (
+          <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
+            {notice.text}
+          </Notice>
+        ) : null}
+      </div>
+    </Card>
   );
 }
 

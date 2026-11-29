@@ -1,9 +1,11 @@
 import { createContext, use, useEffect, useSyncExternalStore, type ReactNode } from "react";
 
 import type { Transport } from "./transport";
-import type { HubSnapshot } from "./types";
+import type { FireKeeperAvatarView, HubSnapshot } from "./types";
 
 const TransportContext = createContext<Transport | null>(null);
+const NOOP_SUBSCRIBE = () => () => undefined;
+const NO_AVATAR = () => undefined;
 
 export function TransportProvider({ transport, children }: { transport: Transport; children: ReactNode }) {
   return <TransportContext value={transport}>{children}</TransportContext>;
@@ -22,6 +24,16 @@ export function useHub(): HubSnapshot {
     (listener) => transport.subscribe(listener),
     () => transport.getSnapshot(),
     () => transport.getSnapshot(),
+  );
+}
+
+/** Synced Fire Keeper avatar when inside a TransportProvider; undefined in standalone showcases. */
+export function useFireKeeperAvatar(): FireKeeperAvatarView | undefined {
+  const transport = use(TransportContext);
+  return useSyncExternalStore(
+    transport ? (listener) => transport.subscribe(listener) : NOOP_SUBSCRIBE,
+    transport ? () => transport.getSnapshot().fireKeeperAvatar : NO_AVATAR,
+    transport ? () => transport.getSnapshot().fireKeeperAvatar : NO_AVATAR,
   );
 }
 

@@ -5,6 +5,7 @@ import { NAMES } from "@/model/names";
 import { sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { EmptyState } from "@/ui/EmptyState";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 
 import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
@@ -60,6 +61,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
 
   const [view, setView] = useState<View>(() => {
+    if (initial?.manage) return { kind: "settings" };
     if (initialProjectRepo) return { kind: "repo", key: initialProjectRepo.key };
     if (start && initial?.page === "agents") return { kind: "repo", key: start.repo.key };
     return { kind: "fire-keeper" };
@@ -257,6 +259,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     main = (
       <div className="flex h-full min-h-0 flex-col">
         <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface px-4">
+          <FireKeeperAvatar size="xs" />
           <h1 className="text-sm font-medium text-text">{NAMES.superAgent}</h1>
           {line ? <span className="min-w-0 truncate text-xs text-secondary tabular-nums">· {line}</span> : null}
         </header>

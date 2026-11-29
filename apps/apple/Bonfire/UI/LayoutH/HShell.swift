@@ -121,7 +121,7 @@ struct HShell: View {
                 if resting { settle() }
             }
             .safeAreaBar(edge: .top) {
-                HBar(motion: motion, homeDot: HHome(hubs.listed()).asking > 0,
+                HBar(motion: motion, currentPage: page, homeDot: HHome(hubs.listed()).asking > 0,
                      onSidebar: { go(.sidebar) },
                      onPage: { go($0) },
                      onNew: { actions.newSession?(NewSessionSeed()) },
@@ -179,27 +179,42 @@ extension View {
     }
 }
 
-/// The strip's one bar over both pages (docs/layout.md 12.3): the avatar that
-/// brings the sidebar in, 「Fire Keeper | Agents」 whose selection follows the
-/// finger, and one button that turns from 「新建会话」 into 「派活」 as the
+/// What tapping one side of the Layout H top-bar capsule does (docs/layout.md 12.3).
+enum HBarTapAction: Equatable {
+    case openSidebar
+    case selectPage(HPage)
+}
+
+/// The strip's one bar over both pages (docs/layout.md 12.3): no left sidebar
+/// button; in the middle a capsule with the round Fire Keeper avatar on the
+/// left and 「Agents」 (plus its red dot) on the right, whose lens follows the
+/// finger (tapping the avatar while already on Fire Keeper opens the sidebar);
+/// on the right one button that turns from 「新建会话」 into 「派活」 as the
 /// pages move. Glass, in one container, so the pieces read as one bar;
 /// solid with Reduce Transparency (ui-guidelines 4.7).
 struct HBar: View {
     /// Round bar buttons stay 44 pt; cap their icons so accessibility text
     /// sizes never push them past the circle (docs/ui-guidelines.md 3.5).
     static let buttonSize: CGFloat = 44
-    static let sidebarIconMax: CGFloat = 26
     static let actionIconMax: CGFloat = 24
     static func cappedIconSize(_ scaled: CGFloat, max cap: CGFloat) -> CGFloat { min(scaled, cap) }
 
+    /// Tapping the Fire Keeper avatar while already on the Fire Keeper page
+    /// opens the sidebar so mouse / VoiceOver / Switch Control can reach it
+    /// without swiping (docs/layout.md 12.3).
+    static func capsuleTapAction(current: HPage, tapped: HPage) -> HBarTapAction {
+        if tapped == .fireKeeper && current == .fireKeeper { return .openSidebar }
+        return .selectPage(tapped)
+    }
+
     let motion: StripMotion
+    let currentPage: HPage
     let homeDot: Bool
     let onSidebar: () -> Void
     let onPage: (HPage) -> Void
     let onNew: () -> Void
     let onDispatch: () -> Void
 
-    @ScaledMetric(relativeTo: .title2) private var sidebarIcon: CGFloat = 22
     @ScaledMetric(relativeTo: .title3) private var actionIcon: CGFloat = 20
 
     var body: some View {
@@ -207,25 +222,27 @@ struct HBar: View {
         let onHome = p >= 0.5
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                Button(action: onSidebar) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.system(size: Self.cappedIconSize(sidebarIcon, max: Self.sidebarIconMax)))
-                        .frame(width: Self.buttonSize, height: Self.buttonSize)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .hGlass(.circle)
-                .accessibilityLabel("打开侧边栏：项目、电脑和管理")
+                // Balances the trailing 44 pt action circle so the middle capsule stays centered.
+                Color.clear
+                    .frame(width: Self.buttonSize, height: Self.buttonSize)
+                    .accessibilityHidden(true)
 
                 Spacer(minLength: 0)
-                // What the margins (16), the round buttons (44), the four gaps
-                // around the spacers (12) and the switch's own padding (4 + 4)
-                // leave: at large text sizes the switch narrows and its words
-                // shrink, else the bar outgrows the screen and pushes the
-                // strip aside (3.5).
-                HSegment(progress: max(0, min(1, p)), dot: homeDot,
-                         widest: max(56, (motion.width - 2 * (16 + Self.buttonSize) - 4 * 12 - 8) / 2), onSelect: onPage)
+                // What the margins (16), the balancing 44 pt slots, the four gaps
+                // around the spacers (12), the capsule's padding (4 + 4) and the
+                // 36 pt avatar circle leave for 「Agents」 at large text sizes (3.5).
+                HSegment(
+                    progress: max(0, min(1, p)),
+                    dot: homeDot,
+                    widestAgents: max(64, motion.width - 2 * (16 + Self.buttonSize) - 4 * 12 - 8 - HSegment.avatarSlotWidth),
+                    onSelect: { tapped in
+                        switch Self.capsuleTapAction(current: currentPage, tapped: tapped) {
+                        case .openSidebar: onSidebar()
+                        case .selectPage(let target): onPage(target)
+                        }
+                    },
+                    onSidebar: onSidebar
+                )
                 Spacer(minLength: 0)
 
                 Button(action: onHome ? onDispatch : onNew) {
@@ -279,53 +296,82 @@ private struct BarBackdrop: View {
     }
 }
 
-/// 「Fire Keeper | Agents」 on glass: the selection a lens that sits where the
-/// strip is, between the two while it slides. Two buttons to VoiceOver,
-/// the one shown selected.
+/// Capsule on glass (docs/layout.md 12.3): left a round Fire Keeper avatar,
+/// right 「Agents」 with its red dot when something waits. The selection lens
+/// smoothly follows the finger between the circular avatar slot and the Agents
+/// pill. VoiceOver exposes both buttons and a 「打开侧边栏」 custom action.
 struct HSegment: View {
+    static let capsuleHeight: CGFloat = 36
+    static let avatarSize: CGFloat = 30
+    static let avatarSlotWidth: CGFloat = 36
+
+    /// Linearly interpolates the sliding thumb between the avatar slot and the
+    /// Agents slot, clamped to [0, 1].
+    static func thumbFrame(progress: CGFloat, avatarWidth: CGFloat, agentsWidth: CGFloat) -> (offset: CGFloat, width: CGFloat) {
+        let p = max(0, min(1, progress))
+        return (offset: p * avatarWidth, width: avatarWidth + p * (agentsWidth - avatarWidth))
+    }
+
     /// 0 the Fire Keeper, 1 the home.
     let progress: CGFloat
     let dot: Bool
-    /// The widest a half may be, so the bar fits the screen.
-    var widest: CGFloat = .infinity
+    /// Maximum width available for the 「Agents」 slot so the bar fits the screen.
+    var widestAgents: CGFloat = .infinity
     let onSelect: (HPage) -> Void
+    var onSidebar: () -> Void = {}
 
-    @ScaledMetric(relativeTo: .subheadline) private var scaled: CGFloat = 104
-    private var segment: CGFloat { min(scaled, widest) }
+    @ScaledMetric(relativeTo: .subheadline) private var scaledAgents: CGFloat = 84
+    private var agentsWidth: CGFloat { min(scaledAgents + (dot ? 10 : 0), widestAgents) }
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
         let selected = progress < 0.5 ? HPage.fireKeeper : .home
+        let frame = Self.thumbFrame(progress: progress, avatarWidth: Self.avatarSlotWidth, agentsWidth: agentsWidth)
         ZStack(alignment: .leading) {
             Capsule()
                 .fill(solid ? Color(uiColor: .systemBackground) : Color.primary.opacity(0.1))
-                .frame(width: segment, height: 36)
-                .offset(x: progress * segment)
+                .frame(width: frame.width, height: Self.capsuleHeight)
+                .offset(x: frame.offset)
                 .accessibilityHidden(true)
             HStack(spacing: 0) {
-                item(HNames.fireKeeper, page: .fireKeeper, on: selected == .fireKeeper, dot: false)
-                item(HNames.agents, page: .home, on: selected == .home, dot: dot)
+                avatarItem(on: selected == .fireKeeper)
+                agentsItem(on: selected == .home, dot: dot)
             }
         }
         .padding(4)
         .hGlass(.capsule)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("页面")
+        .accessibilityAction(named: "打开侧边栏", onSidebar)
     }
 
-    private func item(_ title: String, page: HPage, on: Bool, dot: Bool) -> some View {
-        Button { onSelect(page) } label: {
-            HStack(spacing: 4) {
-                Text(title).lineLimit(1).minimumScaleFactor(0.4)
+    private func avatarItem(on: Bool) -> some View {
+        Button { onSelect(.fireKeeper) } label: {
+            FireKeeperAvatar(size: Self.avatarSize)
+                .opacity(on ? 1 : 0.78)
+                .frame(width: Self.avatarSlotWidth, height: Self.capsuleHeight)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "\(HNames.fireKeeper)，当前页" : HNames.fireKeeper)
+        .accessibilityHint(on ? "再点一次打开侧边栏" : "")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityAction(named: "打开侧边栏", onSidebar)
+    }
+
+    private func agentsItem(on: Bool, dot: Bool) -> some View {
+        Button { onSelect(.home) } label: {
+            HStack(spacing: 5) {
+                Text(HNames.agents).lineLimit(1).minimumScaleFactor(0.5)
                 if dot { HAskDot(size: 7).frame(width: 8, height: 8) }
             }
             .font(.subheadline.weight(on ? .semibold : .regular))
             .foregroundStyle(on ? Color.primary : Color.secondary)
-            .frame(width: segment, height: 36)
+            .frame(width: agentsWidth, height: Self.capsuleHeight)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(dot ? "\(title)，\(askSpoken())" : title)
+        .accessibilityLabel(dot ? "\(HNames.agents)，\(askSpoken())" : HNames.agents)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

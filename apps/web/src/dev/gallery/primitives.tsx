@@ -11,6 +11,7 @@ import { CountBadge } from "@/ui/CountBadge";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { EmptyState } from "@/ui/EmptyState";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import * as Icons from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
@@ -27,6 +28,8 @@ import { Spinner } from "@/ui/Spinner";
 import { StateCounts } from "@/ui/StateCounts";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
+
+import { SAMPLE_PNG_WARM } from "../fixtures/base";
 
 // The primitives in their states, for the gallery (docs/web-ui.md).
 
@@ -328,6 +331,24 @@ export function AvatarsShowcase() {
         <SessionAvatar project="web-shop" agent="claude" size="lg" />
         <span className="flex size-6 items-center justify-center rounded-full border border-border">
           <AgentMark agent="claude" />
+        </span>
+      </Shelf>
+      <Shelf title="Fire Keeper 圆形头像：默认应用图标与自定义图片（docs/layout.md 12.3）">
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <FireKeeperAvatar size="capsule" avatar={null} />
+          默认
+        </span>
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <FireKeeperAvatar size="lg" avatar={null} />
+          默认大图
+        </span>
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <FireKeeperAvatar size="capsule" avatar={{ imageId: "demo", url: SAMPLE_PNG_WARM }} />
+          自定义
+        </span>
+        <span className="flex flex-col items-center gap-1 text-xs text-secondary">
+          <FireKeeperAvatar size="lg" avatar={{ imageId: "demo", url: SAMPLE_PNG_WARM }} />
+          自定义大图
         </span>
       </Shelf>
     </Page>

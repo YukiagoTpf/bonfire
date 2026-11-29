@@ -48,13 +48,16 @@ enum PersonaFamilies {
     /// The family of models no rule knows; it may have a picture too.
     static let other = "other"
 
+    /// Reserved hub persona key for the Fire Keeper avatar (docs/layout.md 12.3).
+    nonisolated static let fireKeeper = "fire_keeper"
+
     /// What the settings offer before anything is imported.
     static let common = ["claude", "gpt", "deepseek", "gemini", "kimi", "qwen", "glm", "grok"]
 
     private static let names = [
         "claude": "Claude", "gpt": "GPT", "deepseek": "DeepSeek", "gemini": "Gemini", "kimi": "Kimi",
         "qwen": "Qwen", "glm": "GLM", "grok": "Grok", "mistral": "Mistral", "llama": "Llama", "minimax": "MiniMax",
-        "doubao": "豆包", other: "其它模型",
+        "doubao": "豆包", other: "其它模型", fireKeeper: "Fire Keeper",
     ]
 
     /// A session's family by its model as its agent names it

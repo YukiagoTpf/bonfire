@@ -759,7 +759,11 @@ struct SessionView: View {
     private var titleView: some View {
         HStack(spacing: 8) {
             if let s = summary {
-                SessionFace(hubId: hub.id, session: s, project: projectName(s), size: 28)
+                if s.isFireKeeper {
+                    FireKeeperAvatar(size: 28, hubId: hub.id)
+                } else {
+                    SessionFace(hubId: hub.id, session: s, project: projectName(s), size: 28)
+                }
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(summary.map { sessionTitle($0, project: projectName($0)) } ?? model.ref.sessionID).font(.headline).lineLimit(1)

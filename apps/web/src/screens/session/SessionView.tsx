@@ -8,11 +8,12 @@ import { useDraftId } from "@/model/messageId";
 import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
-import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
+import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { Composer } from "@/ui/Composer";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import {
   BackIcon,
   ChangesIcon,
@@ -315,7 +316,7 @@ function SessionHeader({
     <header className={short ? "flex min-h-12 items-center gap-2 border-b border-border bg-surface px-2 py-1" : "flex min-h-14 items-center gap-2 border-b border-border bg-surface px-2 py-1.5"}>
       {onBack ? <IconButton icon={BackIcon} label="回到列表" onClick={onBack} /> : <span className="w-2" />}
       {session.role === "super" ? (
-        <SuperAgentAvatar size="sm" />
+        <FireKeeperAvatar size="sm" />
       ) : (
         <SessionAvatar project={session.project} agent={session.agent} emoji={session.emoji} size="sm" />
       )}

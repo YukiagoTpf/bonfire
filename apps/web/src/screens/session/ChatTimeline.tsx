@@ -4,10 +4,10 @@ import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/
 import { clock, elapsed } from "@/model/format";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, HandoffView, TurnView } from "@/model/types";
-import { BonfireMark } from "@/ui/BonfireMark";
 import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { AlertIcon } from "@/ui/icons";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
@@ -126,11 +126,11 @@ function YourBubble({ text, attachments, tail = true }: { text: string; attachme
   );
 }
 
-/** One line of the agent's side: the avatar's place (the bonfire on the last bubble), then the content. */
+/** One line of the agent's side: the avatar's place (the Fire Keeper avatar on the last bubble), then the content. */
 function AgentRow({ avatar, children }: { avatar: boolean; children: ReactNode }) {
   return (
     <div className="flex items-end gap-2">
-      <span className="flex w-7 shrink-0 justify-center">{avatar ? <BonfireMark size="sm" ember /> : null}</span>
+      <span className="flex w-7 shrink-0 justify-center">{avatar ? <FireKeeperAvatar size="sm" /> : null}</span>
       <div className="flex min-w-0 flex-1">{children}</div>
       <span aria-hidden className="hidden shrink-0 @2xl:block @2xl:w-1/6" />
     </div>

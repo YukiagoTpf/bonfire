@@ -219,6 +219,48 @@ struct AvatarTests {
         #expect(throws: HubError.self) { try Personas.prepare(Data("not a picture".utf8)) }
     }
 
+    @Test func fireKeeperSquareCropAndPrepare() throws {
+        #expect(PersonaFamilies.fireKeeper == "fire_keeper")
+        #expect(PersonaFamilies.isValidKey(PersonaFamilies.fireKeeper))
+
+        // Center-crop square rects for landscape, portrait, and square images.
+        #expect(Personas.squareCropRect(width: 3000, height: 2000) == CGRect(x: 500, y: 0, width: 2000, height: 2000))
+        #expect(Personas.squareCropRect(width: 1200, height: 2400) == CGRect(x: 0, y: 600, width: 1200, height: 1200))
+        #expect(Personas.squareCropRect(width: 512, height: 512) == CGRect(x: 0, y: 0, width: 512, height: 512))
+
+        // Non-square photo is center-cropped to a 512×512 square under 512 KB.
+        let wide = try #require(picture(width: 1500, height: 900, opaque: true).jpegData(compressionQuality: 1))
+        let sq = try Personas.prepareSquare(wide)
+        #expect(sq.mime == "image/jpeg")
+        #expect(sq.data.count <= Personas.maxBytes)
+        let dims = try pixelSize(sq.data)
+        #expect(dims.width == 512 && dims.height == 512)
+
+        // Fire Keeper is excluded from the model-family list in AvatarSettings.
+        let listed = AvatarSettings.modelFamilies(hubPersonaKeys: ["fire_keeper", "claude", "mistral", "other"], added: ["fire_keeper", "llama"])
+        #expect(!listed.contains(PersonaFamilies.fireKeeper))
+        #expect(listed.contains("claude"))
+        #expect(listed.contains("mistral"))
+        #expect(listed.contains("llama"))
+        #expect(listed.last == "llama")
+    }
+
+    @Test func fireKeeperAvatarSourceSelection() {
+        #expect(Personas.resolveFireKeeperAvatar(custom: nil) == .appIcon)
+        let sample = picture(width: 64, height: 64, opaque: true)
+        #expect(Personas.resolveFireKeeperAvatar(custom: sample) == .custom)
+
+        let p1 = Persona.with { $0.family = PersonaFamilies.fireKeeper; $0.imageID = "img-1" }
+        let p2 = Persona.with { $0.family = PersonaFamilies.fireKeeper; $0.imageID = "img-2" }
+        let entries: [(hubId: String, personas: [String: Persona])] = [
+            ("hub-a", ["claude": .with { $0.family = "claude"; $0.imageID = "c1" }]),
+            ("hub-b", [PersonaFamilies.fireKeeper: p2]),
+        ]
+        #expect(Personas.selectFireKeeperPersona(from: entries, preferredHubId: "hub-a")?.hubId == "hub-b")
+        #expect(Personas.selectFireKeeperPersona(from: [("hub-a", [PersonaFamilies.fireKeeper: p1]), ("hub-b", [PersonaFamilies.fireKeeper: p2])], preferredHubId: "hub-a")?.persona.imageID == "img-1")
+        #expect(Personas.selectFireKeeperPersona(from: [("hub-a", [:])], preferredHubId: "hub-a") == nil)
+    }
+
     /// Noise, so that it does not compress to nothing.
     private func picture(width: Int, height: Int, opaque: Bool) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
@@ -237,10 +279,15 @@ struct AvatarTests {
     }
 
     private func longerSide(_ data: Data) throws -> Int {
+        let dims = try pixelSize(data)
+        return max(dims.width, dims.height)
+    }
+
+    private func pixelSize(_ data: Data) throws -> (width: Int, height: Int) {
         let src = try #require(CGImageSourceCreateWithData(data as CFData, nil))
         let props = try #require(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
         let w = props[kCGImagePropertyPixelWidth] as? Int ?? 0
         let h = props[kCGImagePropertyPixelHeight] as? Int ?? 0
-        return max(w, h)
+        return (w, h)
     }
 }

@@ -31,7 +31,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `Sheet` | 面板 | 窄屏从下面出，宽屏从右边出（8.7） |
 | `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
 | `ListRow` | 会话行、项目行、Keeper 行、「独行 ›」 | 整行可点；尾部最多一个控件（1.4）；`meta` 放只读的数目；`size="lg"` 加第三行 `detail`、右边只读的 `aside`；`qualifier` 不截（7.7）；`chevron` 去别处 |
-| `SessionAvatar`、`ProjectAvatar` | 头像 | 项目色按 `projectColorIndex`，和 iOS、Android 同算法 |
+| `SessionAvatar`、`ProjectAvatar`、`FireKeeperAvatar` | 头像 | 项目色按 `projectColorIndex`，和 iOS、Android 同算法；`FireKeeperAvatar` 圆形展示 hub 同步的 `fire_keeper` 人设图，缺省退回应用图标 `bonfire-mark` |
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
 | `Pill` | 模型、思考强度、权限模式、上下文 | 有 `menu` 才能点；没有就只显示值（1.11） |
 | `PillSummary` | 矮屏、窄栏的输入栏上方 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
@@ -45,7 +45,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `Composer` | 输入栏 | 组字的回车不发送（3.6）；发送不禁用输入框（8.6） |
 | `Markdown` | agent 的回答 | 不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
 | `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；带复制 |
-| `ShellPager`、`usePaneVisible` | 布局 H 的带子：侧边栏、Fire Keeper、Agents | 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼，`swipe.ts`、`shellSwipe.ts`，有单测），一次最多翻一步；能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回。几页一直挂着，藏起来的 `inert` + `aria-hidden`，页面经 `usePaneVisible` 知道自己看不看得见；拖动时收键盘。`ShellSegment` 是跟着手指走的分段，`ShellMorph` 是翻页时渐变的按钮。`ref` 的 `go` 给按钮用 |
+| `ShellPager`、`usePaneVisible` | 布局 H 的带子：侧边栏、Fire Keeper、Agents | 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼，`swipe.ts`、`shellSwipe.ts`，有单测），一次最多翻一步；能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回。几页一直挂着，藏起来的 `inert` + `aria-hidden`，页面经 `usePaneVisible` 知道自己看不看得见；拖动时收键盘。布局 H 顶栏（`TopBar`）用 `useShellProgress` 驱动中间胶囊（左圆 Fire Keeper 头像 + 右「Agents」及红点，已在 Fire Keeper 页时再点头像开侧边栏，旁附读屏「打开侧边栏」按钮），`ShellMorph` 负责翻页时右侧按钮渐变。`ref` 的 `go` 给按钮用 |
 | `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper：`SessionView` 的 `chat` 模式 | 对话画成聊天（`layout.md` 第 12.4 节）：你的话在右、Fire Keeper 的在左，气泡 `bg-bubble-out`、`bg-bubble-in`，圆角 `rounded-bubble`，一组最后一个留尾角、旁边是篝火；有代码、表格、图片的气泡撑满，里面横滚。不画轮次块、时间段、思考；工具收成气泡下面一行（「查了 3 个文件 · 记了 1 条」），点开列每一步，有出错时前面红三角。日期线、隔 15 分钟以上的时间线，气泡上不写时间。还没出字时是一个带转圈的空气泡（9.7），出字后转圈挪到下面一行。转交是单独的卡，点「发给 X Smith」才发，发完收成「已交给 … ›」。输入栏不放模型、强度胶囊，换成最多两个建议回复（点了填进框）和 `@项目`（「交给 X Smith ×」）。Smith、Leader 的会话照旧用 `Timeline` |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
 | `icons.tsx` | 图标 | 一个意思一个图标，照 1.9；页面不直接引 `lucide-react` |
@@ -171,8 +171,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 项目 | hub 报了 `ledger` 时直接取 `fleet.projects`（`ProjectView`，按 `SessionSummary.project_id` 归组，`project_id` 为空留在「独行」）；旧 hub 按工作区名或目录名兜底分组。L1 协议暂无服务端置顶写接口，前端用 `localStorage`（`bonfire.pinnedProjects.v1`）叠加在 `Project.pinned` 上 |
 | 任务、账本 | 任务直接读 `fleet.tasks`，随 `FleetUpdate` 和 `Deleted{kind:"task"}` 实时更新，证据经 `GET /v1/blobs/{id}?session=<leader_session_id>` 复用 `MediaBlock`/`Lightbox`。Git 流水由 daemon 上报，项目页打开时经 `useWatchLedger` 订阅 `ledger/<project_id>` 并拉取 `LedgerPage(20)` 与 `LedgerNotes`（`protocol.md` 第 5.9 节），重连时自动重订并重取；收到 `merged_into` 自动切往目标项目，收到 `refetch` 静默重取不覆盖正在编辑的沉淀草稿 |
 | Fire Keeper 与转交 | `SessionRole.FIRE_KEEPER` 映为 `role: "super"`；空态按 `hub.role` 与本机在线 `runtime` 环境（`env.host_kind == "runtime"`，检查 `env.caps` 是否报 `ledger` 决定是否显示必填工作目录）提供「开一个 Fire Keeper」面板，默认选中首个 `claude` 启动配置。`SessionSummary.handoffs` 按 `created_at_ms` 混排进聊天时间线，4 种状态（`draft`/`sending`/`sent`/`failed`）经 `ConfirmHandoff` 确认并按 5.4、5.7 处理 `MaybeDoneError` |
+| Fire Keeper 头像 | 读 `fleet.personas["fire_keeper"]` 映成 `HubSnapshot.fireKeeperAvatar`（同源 `/v1/personas/fire_keeper?v=<image_id>`，带 `__Host-bonfire` cookie 取图）。owner 在「管理」页（布局 I「设置」）选图后前端居中裁成正方形并缩放到 512×512、编码至 512 KB 以内（`avatarImage.ts`），经同源 `PUT /v1/personas/fire_keeper` 上传、「恢复默认」发 `DELETE /v1/personas/fire_keeper`（404 视为幂等成功），出错用提示行（5.4、5.10）；非 owner 只看不改（1.11） |
 
-还没接上的：人设图和仓库头像。
+还没接上的：模型家族人设图和仓库头像。
 
 运行时的实时与历史用户文字由 daemon 清理前置上下文，Web 直接显示收到的条目。排队使用原输入。
 
@@ -211,4 +212,4 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
   - 没发成：下面一行「没回答成：<原因>」，字放回输入框。`MaybeDoneError` 照它的原话说，字不放回（`failureText`、`putBack`，5.4、5.7）。这一行开着时一直留着，好让你看到这条提示；关掉提示、收起、打开别的行、或者换了新问题时放开（`failedToRelease`）。
 - 还没有 Fire Keeper 时：hub 报了 `ledger` 且为 owner、存在在线本机 `runtime` 环境时显示主按钮「开一个 Fire Keeper」（及已结束会话的「看上次的对话 ›」只读入口），无运行时或非 owner 时隐去开启按钮并给出说明（`layout.md` 第 12.7 节）；旧 hub 或降级路径照旧保留「去 Agents」/「去 <项目> Smith」。
 - 项目页、账本、任务和 Fire Keeper 已按 `layout.md` 第 12.7 节接通真实协议与 dev gallery。
-- gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`）、`fire-keeper/*`（`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）；互动端到端用例见 `e2e/ledger.spec.ts`。
+- gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`main/custom-avatar`、`main/custom-avatar-non-owner`、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`）、`fire-keeper/*`（`avatar-default`/`avatar-custom`/`avatar-calm`/`avatar-non-owner`/`manage-default`/`manage-custom`/`manage-non-owner`/`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）；互动端到端用例见 `e2e/ledger.spec.ts` 与 `e2e/f28.spec.ts`。

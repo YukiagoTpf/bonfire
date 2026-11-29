@@ -156,8 +156,15 @@ export const GALLERY: Record<string, GalleryScreen> = {
     },
   },
   "fire-keeper": {
-    title: "Fire Keeper（L3）",
+    title: "Fire Keeper（L3 / F28）",
     states: {
+      "avatar-default": placeState("顶栏胶囊：默认头像 + Agents 红点", "default", { page: "fire-keeper" }),
+      "avatar-custom": placeState("顶栏胶囊：自定义头像 + Agents 红点", "custom-avatar", { page: "fire-keeper" }),
+      "avatar-calm": placeState("顶栏胶囊：默认头像（无红点）", "calm", { page: "fire-keeper" }),
+      "avatar-non-owner": placeState("顶栏胶囊：非 owner 设备（自定义头像）", "custom-avatar-non-owner", { page: "fire-keeper" }),
+      "manage-default": placeState("管理页：默认头像（owner）", "default", { page: "fire-keeper", manage: true }),
+      "manage-custom": placeState("管理页：自定义头像（owner，含恢复默认）", "custom-avatar", { page: "fire-keeper", manage: true }),
+      "manage-non-owner": placeState("管理页：非 owner（只看头像无修改按钮）", "custom-avatar-non-owner", { page: "fire-keeper", manage: true }),
       handoffs: placeState("转交卡 4 状态（草稿 / 发送中 / 已发 / 失败）", "fire-keeper-handoffs", { page: "fire-keeper" }),
       start: placeState("空态：owner + 运行时 + 上次对话", "no-fire-keeper", { page: "fire-keeper" }),
       "start-sheet": placeState("开启 Fire Keeper 面板", "no-fire-keeper", { page: "fire-keeper", startFireKeeperSheet: true }),

@@ -116,6 +116,21 @@ function nothingWaiting(): HubSnapshot {
   for (const s of snap.sessions) {
     if (s.attention === "waiting" || s.attention === "new") s.attention = "quiet";
     if (s.brief) delete s.brief.ask;
+    delete s.escalation;
+    delete s.pendingCards;
+  }
+  for (const detail of Object.values(snap.details)) {
+    for (const turn of detail.turns) {
+      for (const block of turn.blocks) {
+        if (block.kind === "interaction" && block.interaction.state === "pending") {
+          if (block.interaction.kind === "permission") block.interaction.state = "allowed";
+          else if (block.interaction.kind === "question") block.interaction.state = "answered";
+          else if (block.interaction.kind === "plan") block.interaction.state = "approved";
+          else if (block.interaction.kind === "dialog") block.interaction.state = "chosen";
+          else if (block.interaction.kind === "form") block.interaction.state = "accepted";
+        }
+      }
+    }
   }
   return snap;
 }
@@ -580,8 +595,37 @@ function withFormCard(): HubSnapshot {
   return snap;
 }
 
+/** Custom Fire Keeper avatar synced from hub (with waiting Agents red dot). */
+function customFireKeeperAvatar(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.fireKeeperAvatar = {
+    imageId: "demo-fk-warm-01",
+    url: SAMPLE_PNG_WARM,
+    size: 2048,
+    updatedAt: minutesAgo(10),
+  };
+  return snap;
+}
+
+/** Custom Fire Keeper avatar viewed on a non-owner device (no edit/reset controls, 1.11). */
+function customFireKeeperAvatarNonOwner(): HubSnapshot {
+  const snap = customFireKeeperAvatar();
+  snap.hub = { ...snap.hub, role: "limited" };
+  return snap;
+}
+
+/** Non-owner device with default avatar and Agents red dot. */
+function nonOwnerDefault(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.hub = { ...snap.hub, role: "limited" };
+  return snap;
+}
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
+  "custom-avatar": { title: "自定义 Fire Keeper 头像（含 Agents 红点）", snapshot: customFireKeeperAvatar },
+  "custom-avatar-non-owner": { title: "自定义 Fire Keeper 头像（非 owner 设备，只看不改）", snapshot: customFireKeeperAvatarNonOwner },
+  "non-owner": { title: "非 owner 设备（默认头像）", snapshot: nonOwnerDefault },
   streaming: {
     title: "正在流式输出（Fire Keeper 先转圈 2 秒再出字）",
     snapshot: fireKeeperAsked,

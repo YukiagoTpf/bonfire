@@ -32,17 +32,19 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const startPage = initial?.page === "agents" || initial?.project ? HOME_PAGE : FIRE_KEEPER_PAGE;
   const given = initial?.page === "agents" && sessionById(hub, initial.session)?.role !== "super" ? initial.session : undefined;
   const [page, setPage] = useState(startPage);
-  const [route, setRoute] = useState<Route | null>(() =>
-    initial?.project
-      ? {
-          kind: "project",
-          id: initial.project,
-          tab: initial.projectTab,
-          conflictNoteId: initial.projectConflictNoteId,
-          sheet: initial.projectSheet,
-        }
-      : null,
-  );
+  const [route, setRoute] = useState<Route | null>(() => {
+    if (initial?.manage) return { kind: "manage" };
+    if (initial?.project) {
+      return {
+        kind: "project",
+        id: initial.project,
+        tab: initial.projectTab,
+        conflictNoteId: initial.projectConflictNoteId,
+        sheet: initial.projectSheet,
+      };
+    }
+    return null;
+  });
   const [sessionId, setSessionId] = useState(given);
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();

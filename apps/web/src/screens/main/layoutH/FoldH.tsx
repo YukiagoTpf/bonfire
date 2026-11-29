@@ -44,7 +44,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const startPage = initial?.page === "agents" || initial?.project ? HOME_PAGE : FIRE_KEEPER_PAGE;
   const [page, setPage] = useState(startPage);
   const [lastPage, setLastPage] = useState(startPage);
-  const [route, setRoute] = useState<Route | null>(null);
+  const [route, setRoute] = useState<Route | null>(() => (initial?.manage ? { kind: "manage" } : null));
   const [detail, setDetail] = useState<FoldDetail>(() => {
     if (initial?.project) {
       return {

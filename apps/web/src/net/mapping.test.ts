@@ -1,7 +1,7 @@
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 
-import { DeletedSchema, FleetUpdateSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
+import { DeletedSchema, FleetUpdateSchema, PersonaSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
 import {
   ProjectLocationSchema,
   ProjectSchema,
@@ -754,5 +754,52 @@ describe("L3 ledger, project, task and Fire Keeper mapping", () => {
     );
     expect(fleet.tasks.size).toBe(0);
     expect(fleet.projects.size).toBe(0);
+  });
+
+  it("maps the fire_keeper persona into HubSnapshot.fireKeeperAvatar and clears it on tombstone delete", () => {
+    let fleet = applyFleet(
+      EMPTY_FLEET,
+      create(FleetUpdateSchema, {
+        full: true,
+        rev: 1n,
+        personas: [
+          create(PersonaSchema, { family: "claude", imageId: "c111", mime: "image/png", size: 1200n, updatedAtMs: 1_000n }),
+          create(PersonaSchema, { family: "fire_keeper", imageId: "fk999", mime: "image/webp", size: 4096n, updatedAtMs: 5_000n }),
+        ],
+      }),
+    );
+    const snap1 = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 6_000,
+    });
+    expect(snap1.fireKeeperAvatar).toEqual({
+      imageId: "fk999",
+      url: "/v1/personas/fire_keeper?v=fk999",
+      size: 4096,
+      updatedAt: 5_000,
+    });
+
+    fleet = applyFleet(
+      fleet,
+      create(FleetUpdateSchema, {
+        rev: 2n,
+        deleted: [create(DeletedSchema, { kind: "persona", key: "fire_keeper" })],
+      }),
+    );
+    const snap2 = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 7_000,
+    });
+    expect(snap2.fireKeeperAvatar).toBeUndefined();
   });
 });

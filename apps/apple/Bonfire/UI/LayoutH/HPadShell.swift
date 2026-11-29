@@ -57,8 +57,12 @@ struct HPadShell: View {
 
         return List(selection: $selection) {
             Section {
-                Label(HNames.fireKeeper, systemImage: "flame")
-                    .tag(HPadDestination.fireKeeper)
+                HStack(spacing: 10) {
+                    FireKeeperAvatar(size: 24)
+                    Text(HNames.fireKeeper)
+                        .foregroundStyle(selection == .fireKeeper ? Color(uiColor: .systemBackground) : Color.primary)
+                }
+                .tag(HPadDestination.fireKeeper)
                 HStack(spacing: 8) {
                     Label(HNames.agents, systemImage: "person.2")
                     Spacer(minLength: 0)

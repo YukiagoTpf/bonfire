@@ -197,6 +197,7 @@ struct AvatarSettings: View {
 
     var body: some View {
         List {
+            ForEach(hubs.hubs) { h in fireKeeperSection(h) }
             Section {
                 Picker("头像风格", selection: $mode) {
                     Text("任务").tag(AvatarMode.task)
@@ -262,12 +263,62 @@ struct AvatarSettings: View {
         .padding(.vertical, 6)
     }
 
+    // MARK: - Fire Keeper avatar (docs/layout.md 12.3)
+
+    @ViewBuilder private func fireKeeperSection(_ h: Hub) -> some View {
+        let family = PersonaFamilies.fireKeeper
+        let p = h.personas[family]
+        let t = Target(hubId: h.id, family: family)
+        let editable = h.canEditPersonas && h.hasAvatars
+        let isBusy = busy.contains(t.id)
+        Section {
+            if let e = error, e.hubId == h.id, e.text.contains(HNames.fireKeeper) {
+                NoticeLine(kind: .error, text: e.text)
+                    .contentShape(.rect)
+                    .onTapGesture { error = nil }
+                    .accessibilityAction(named: "关掉提示") { error = nil }
+            }
+            HStack(spacing: 12) {
+                FireKeeperAvatar(size: 48, hubId: h.id)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(HNames.fireKeeper)
+                    Text(p.map(detail) ?? "默认应用图标")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if isBusy {
+                    ProgressView()
+                }
+            }
+            if editable {
+                Button("更换头像", systemImage: "photo") { pick(t) }
+                    .disabled(isBusy)
+                if p != nil {
+                    Button("恢复默认", systemImage: "arrow.uturn.backward") { delete(t) }
+                        .disabled(isBusy)
+                }
+            }
+        } header: {
+            Text(hubs.hubs.count > 1 ? "\(HNames.fireKeeper) 头像 · \(h.name)" : "\(HNames.fireKeeper) 头像")
+        } footer: {
+            Text(fireKeeperFooter(h, editable: editable))
+        }
+    }
+
+    private func fireKeeperFooter(_ h: Hub, editable: Bool) -> String {
+        let kept = "默认使用应用图标，修改后存在你的 Firelink 上并同步到各设备。"
+        if editable { return kept }
+        if h.canEditPersonas && !h.status.isOnline && !h.demo { return "Firelink 连不上，连上了才能改。" + kept }
+        if h.status.isOnline && !h.hasAvatars { return "这个 Firelink 的版本太旧，升级以后才能换头像。" }
+        return "只有 owner 设备能换头像。" + kept
+    }
+
     // MARK: - Persona pictures
 
     @ViewBuilder private func hubSection(_ h: Hub) -> some View {
         let editable = h.canEditPersonas && h.hasAvatars
         Section {
-            if let e = error, e.hubId == h.id {
+            if let e = error, e.hubId == h.id, !e.text.contains(HNames.fireKeeper) {
                 NoticeLine(kind: .error, text: e.text)
                     .contentShape(.rect)
                     .onTapGesture { error = nil }
@@ -300,13 +351,19 @@ struct AvatarSettings: View {
     }
 
     /// The common families, then the hub's others ("other" last), then
-    /// those added here.
-    private func families(_ h: Hub) -> [String] {
+    /// those added here. Excludes `fire_keeper`, which has its own section above.
+    static func modelFamilies(hubPersonaKeys: [String], added: [String]) -> [String] {
         let other = PersonaFamilies.other
-        let theirs = h.personas.keys.sorted { a, b in (a == other) != (b == other) ? b == other : a < b }
+        let theirs = hubPersonaKeys
+            .filter { $0 != PersonaFamilies.fireKeeper }
+            .sorted { a, b in (a == other) != (b == other) ? b == other : a < b }
         var out = PersonaFamilies.common
-        for f in theirs + (added[h.id] ?? []) where !out.contains(f) { out.append(f) }
+        for f in theirs + added where f != PersonaFamilies.fireKeeper && !out.contains(f) { out.append(f) }
         return out
+    }
+
+    private func families(_ h: Hub) -> [String] {
+        Self.modelFamilies(hubPersonaKeys: Array(h.personas.keys), added: added[h.id] ?? [])
     }
 
     private func row(_ h: Hub, _ f: String, editable: Bool) -> some View {
@@ -387,7 +444,8 @@ struct AvatarSettings: View {
                 }
                 try await personas.upload(data, family: t.family, to: h)
             } catch {
-                self.error = (t.hubId, failure("没传上 \(PersonaFamilies.name(t.family)) 的人设图", error))
+                let what = t.family == PersonaFamilies.fireKeeper ? "没换上 \(HNames.fireKeeper) 头像" : "没传上 \(PersonaFamilies.name(t.family)) 的人设图"
+                self.error = (t.hubId, failure(what, error))
             }
         }
     }
@@ -402,7 +460,8 @@ struct AvatarSettings: View {
                 try await personas.delete(t.family, on: h)
                 added[t.hubId]?.removeAll { $0 == t.family }
             } catch {
-                self.error = (t.hubId, failure("没删除 \(PersonaFamilies.name(t.family)) 的人设图", error))
+                let what = t.family == PersonaFamilies.fireKeeper ? "没恢复 \(HNames.fireKeeper) 默认头像" : "没删除 \(PersonaFamilies.name(t.family)) 的人设图"
+                self.error = (t.hubId, failure(what, error))
             }
         }
     }

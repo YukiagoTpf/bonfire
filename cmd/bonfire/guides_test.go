@@ -18,26 +18,37 @@ func TestEmbeddedGuideCommandsParse(t *testing.T) {
 		t.Fatal(err)
 	}
 	commands := regexp.MustCompile("`(bonfire [^`\\n]+)`")
+	placeholder := regexp.MustCompile(`<[^<>]+>|…`)
 	for _, guide := range []struct{ name, text string }{
 		{"Smith", team.Keeper}, {"Leader", team.Leader}, {"Fire Keeper", team.FireKeeper},
 	} {
 		t.Run(guide.name, func(t *testing.T) {
-			examples := commands.FindAllStringSubmatch(guide.text, -1)
-			if len(examples) == 0 {
-				t.Fatal("guide has no commands")
-			}
-			for _, example := range examples {
-				// The guides show literal examples with double-quoted arguments.
-				split := csv.NewReader(strings.NewReader(example[1]))
+			runnable := 0
+			for _, match := range commands.FindAllStringSubmatch(guide.text, -1) {
+				example := match[1]
+				// Usage templates show placeholders and ellipses.
+				if placeholder.MatchString(example) {
+					continue
+				}
+				switch example {
+				case "bonfire team", "bonfire answer", "bonfire share":
+					continue // Bare command references in prose.
+				}
+				runnable++
+				split := csv.NewReader(strings.NewReader(example))
 				split.Comma = ' '
 				split.TrimLeadingSpace = true
 				args, err := split.Read()
 				if err != nil || len(args) < 2 || args[0] != "bonfire" {
-					t.Errorf("invalid command %q: %v", example[1], err)
+					t.Errorf("invalid command %q: %v", example, err)
 					continue
 				}
-				checkGuideCommand(t, example[1], args[1:])
+				checkGuideCommand(t, example, args[1:])
 			}
+			if runnable == 0 {
+				t.Fatal("guide has no runnable command examples")
+			}
+			t.Logf("checked %d runnable command snippets", runnable)
 		})
 	}
 }

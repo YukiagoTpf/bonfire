@@ -143,16 +143,25 @@ func toProtoToolKind(k runtime.ToolKind) pb.ToolKind {
 	}
 }
 
-// toProtoAttachments lists the attachments the App can open. One with no
-// blob (a transcript's image read back as a path on the computer, Codex's
-// localImage) is left out: the App would offer a file it cannot fetch.
-func toProtoAttachments(atts []runtime.Attachment) []*pb.Attachment {
+// toProtoAttachments lists the attachments the App can open. A transcript
+// image that is only a path on the computer (Codex localImage) is shared
+// into blobs the same way a live image is, so the App can fetch it. A path
+// that cannot be shared is left out.
+func toProtoAttachments(atts []runtime.Attachment, files FileStore) []*pb.Attachment {
 	if len(atts) == 0 {
 		return nil
 	}
 	out := make([]*pb.Attachment, 0, len(atts))
 	for _, a := range atts {
 		if a.BlobID == "" {
+			if files == nil || a.Path == "" || !files.Fetchable(a.Path) {
+				continue
+			}
+			shared, err := files.Share(a.Path)
+			if err != nil || shared == nil || shared.GetBlobId() == "" {
+				continue
+			}
+			out = append(out, shared)
 			continue
 		}
 		out = append(out, &pb.Attachment{
@@ -357,7 +366,7 @@ func buildUsageMeta(u *runtime.TurnUsage) *pb.SessionMeta {
 }
 
 // translateTurnStarted maps TurnStartedEvent to the turn-opening proto Item.
-func translateTurnStarted(ev runtime.TurnStartedEvent, now time.Time) *pb.Item {
+func translateTurnStarted(ev runtime.TurnStartedEvent, files FileStore, now time.Time) *pb.Item {
 	it := &pb.Item{
 		TurnStart:   true,
 		ClientMsgId: ev.ClientMsgID,
@@ -379,7 +388,7 @@ func translateTurnStarted(ev runtime.TurnStartedEvent, now time.Time) *pb.Item {
 		it.Role = pb.Role_ROLE_USER
 		text, full := truncateUTF8(ev.Prompt, maxText)
 		it.Text, it.FullSize = text, full
-		it.Attachments = toProtoAttachments(ev.Attachments)
+		it.Attachments = toProtoAttachments(ev.Attachments, files)
 	}
 	return it
 }
@@ -467,7 +476,7 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 			Role:        toProtoRole(e.Role),
 			Text:        text,
 			FullSize:    full,
-			Attachments: toProtoAttachments(e.Attachments),
+			Attachments: toProtoAttachments(e.Attachments, files),
 			ClientMsgId: e.ClientMsgID,
 			Queued:      e.Interjection,
 		}
@@ -551,7 +560,7 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 			Text:         out,
 			FullSize:     full,
 			IsError:      e.IsError,
-			Attachments:  toProtoAttachments(e.Attachments),
+			Attachments:  toProtoAttachments(e.Attachments, files),
 			FilePath:     e.FilePath,
 			LinesAdded:   e.LinesAdded,
 			LinesRemoved: e.LinesRemoved,
@@ -680,6 +689,45 @@ func mergeAttachments(base, extra []*pb.Attachment) []*pb.Attachment {
 			seen[k] = true
 			out = append(out, a)
 		}
+	}
+	return out
+}
+
+// toolItemFilter keeps the last wire metadata for open calls, independent
+// of the replay buffer (whose acknowledged items are evicted).
+type toolItemFilter map[string]*pb.Item
+
+func (f *toolItemFilter) filter(items []*pb.Item) []*pb.Item {
+	var dropped bool
+	out := items[:0]
+	for _, it := range items {
+		if it.TurnStart || it.TurnEnd || it.NoticeKind == "branch" {
+			clear(*f)
+		}
+		if id := it.ToolUseId; id != "" {
+			switch it.Kind {
+			case pb.ItemKind_ITEM_KIND_TOOL_USE:
+				if prev := (*f)[id]; prev != nil {
+					next := protocol.MergeToolItem(prev, it)
+					if next == prev {
+						dropped = true
+						continue
+					}
+					(*f)[id] = next
+				} else if len(*f) < maxBufferedItems {
+					if *f == nil {
+						*f = make(toolItemFilter)
+					}
+					(*f)[id] = protocol.MergeToolItem(&pb.Item{}, it)
+				}
+			case pb.ItemKind_ITEM_KIND_TOOL_RESULT:
+				delete(*f, id)
+			}
+		}
+		out = append(out, it)
+	}
+	if dropped {
+		clear(items[len(out):])
 	}
 	return out
 }

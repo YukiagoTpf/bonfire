@@ -429,19 +429,23 @@ func TestGrokContractSuite(t *testing.T) {
 				Transport: handshakeEntries(grokInitResp, grokNewResp,
 					runtimetest.RecordingEntry{T: 10, Dir: "out", Line: `{"method":"session/prompt"}`},
 					runtimetest.RecordingEntry{T: 11, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"tool_call","toolCallId":"call-g1","title":"run_terminal_command","_meta":{"x.ai/tool":{"name":"run_terminal_command","kind":"execute"}}}}}`},
-					runtimetest.RecordingEntry{T: 12, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-g1","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"hi\n"}}],"rawOutput":{"type":"Bash","output":[104,105,10],"exit_code":0}}}}`},
+					runtimetest.RecordingEntry{T: 12, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-g1","status":"in_progress","title":"echo hi","content":[{"type":"content","content":{"type":"text","text":"hi\n"}}],"rawOutput":{"type":"Bash","output":[104,105,10],"exit_code":0}}}}`},
 					runtimetest.RecordingEntry{T: 13, Dir: "in", Line: `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sid + `","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-g1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hi\n"}}],"rawOutput":{"type":"Bash","output":[104,105,10],"exit_code":0}}}}`},
 					runtimetest.RecordingEntry{T: 14, Dir: "in", Line: `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`},
 				),
 			}
 		},
 		CheckToolEvents: func(t *testing.T, evs []runtime.Event) {
-			var sawDelta, sawDone bool
+			var sawDelta, sawUpdate, sawDone bool
 			for _, ev := range evs {
 				switch e := ev.(type) {
 				case runtime.ToolOutputDeltaEvent:
 					if e.ToolUseID == "call-g1" && e.Delta == "hi\n" {
 						sawDelta = true
+					}
+				case runtime.ToolUpdatedEvent:
+					if e.ToolUseID == "call-g1" && e.Summary == "echo hi" {
+						sawUpdate = true
 					}
 				case runtime.ToolCompletedEvent:
 					if e.ToolUseID == "call-g1" && e.ExitCode != nil && *e.ExitCode == 0 {
@@ -449,8 +453,8 @@ func TestGrokContractSuite(t *testing.T) {
 					}
 				}
 			}
-			if !sawDelta || !sawDone {
-				t.Errorf("expected ToolOutputDeltaEvent + ToolCompletedEvent (delta=%v done=%v)", sawDelta, sawDone)
+			if !sawDelta || !sawUpdate || !sawDone {
+				t.Errorf("expected tool output, metadata update and completion (delta=%v update=%v done=%v)", sawDelta, sawUpdate, sawDone)
 			}
 		},
 		Interactions: []runtimetest.InteractionScenario{

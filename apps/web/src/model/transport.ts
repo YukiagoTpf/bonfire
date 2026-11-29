@@ -1,4 +1,5 @@
 import type { QuestionAnswer } from "./choices";
+import type { ReturnedToComputer, TerminalAccess, TerminalConnection, TerminalListener } from "./terminal";
 import type { Delivery, HubSnapshot, PermissionScope } from "./types";
 
 /** How the user resolved a card (proto Resolution, simplified for now). */
@@ -48,6 +49,9 @@ export interface Transport {
   loadEarlier(sessionId: string): Promise<void>;
   /** 「重新连接 Firelink」: dial now rather than wait out the backoff. */
   reconnect(): void;
+  terminalAccess(sessionId: string): TerminalAccess;
+  openTerminal(sessionId: string, listener: TerminalListener): TerminalConnection;
+  returnToComputer(sessionId: string): Promise<ReturnedToComputer>;
   /**
    * While the agent works, `delivery` picks how it lands, among those its caps allow; default: the session's.
    * `messageId`: the draft's (model/messageId.ts), the same while the same words are retried, so they are typed once.

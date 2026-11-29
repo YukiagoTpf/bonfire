@@ -32,7 +32,7 @@
 | `tools_write_edit` | Write、Edit（带 `structuredPatch`） |
 | `permission_bash`、`permission_write` | 权限卡片，建议写进 `localSettings` / 切 `acceptEdits` |
 | `ask_question` | AskUserQuestion |
-| `plan_approve`、`plan_revise` | ExitPlanMode：一次写入批准并切模式；打回重写 |
+| `plan_approve`、`plan_revise` | ExitPlanMode：一次写入批准并切模式；打回重写。启动是 `--model haiku --permission-mode plan`：`system/init` 报 haiku，写计划的 assistant 消息报 `claude-opus-5-5`，批准后的执行轮回到 haiku。这是 Claude Code 的行为，不是适配器改模型 |
 | `interrupt`、`crash_midturn` | 中断；工具运行中被杀 |
 | `busy_steer`、`queue_parts` | 忙时不带 priority（插话）、`later`（排队）、撤回 |
 | `api_error` | 网络不通：`result.subtype` 仍是 `success`，`is_error` 为真 |

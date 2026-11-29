@@ -59,7 +59,7 @@ func (s *server) installCode(w http.ResponseWriter, r *http.Request, code string
 		return false
 	}
 	if !installCodeRe.MatchString(code) {
-		s.fails.fail(ip)
+		s.fails.failGuess(ip)
 		jsonError(w, http.StatusUnauthorized, ErrBadCode.Error())
 		return false
 	}
@@ -70,11 +70,12 @@ func (s *server) installCode(w http.ResponseWriter, r *http.Request, code string
 		return false
 	}
 	if err != nil || role != pb.DeviceRole_DEVICE_ROLE_MACHINE {
-		s.fails.fail(ip)
+		s.fails.failGuess(ip)
 		s.hub.log.Info("install script refused", "ip", ip)
 		jsonError(w, http.StatusUnauthorized, ErrBadCode.Error())
 		return false
 	}
+	s.fails.ok(ip)
 	return true
 }
 

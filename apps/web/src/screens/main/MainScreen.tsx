@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { TerminalOverlay } from "../terminal/TerminalOverlay";
 import { FoldH } from "./layoutH/FoldH";
 import { PhoneH } from "./layoutH/PhoneH";
 import { PcI } from "./layoutI/PcI";
@@ -26,5 +27,5 @@ export function MainScreen({ initial }: { initial?: Place }) {
   const form = useForm();
   const [place, setPlace] = useState<Place>(initial ?? { page: "fire-keeper" });
   const screen = form === "pc" ? <PcI key="pc" initial={place} onPlace={setPlace} /> : form === "fold" ? <FoldH key="fold" initial={place} onPlace={setPlace} /> : <PhoneH key="phone" initial={place} onPlace={setPlace} />;
-  return <DispatchDraftProvider>{screen}</DispatchDraftProvider>;
+  return <DispatchDraftProvider><TerminalOverlay>{screen}</TerminalOverlay></DispatchDraftProvider>;
 }

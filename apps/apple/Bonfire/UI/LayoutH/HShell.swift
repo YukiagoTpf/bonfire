@@ -185,12 +185,22 @@ extension View {
 /// pages move. Glass, in one container, so the pieces read as one bar;
 /// solid with Reduce Transparency (ui-guidelines 4.7).
 struct HBar: View {
+    /// Round bar buttons stay 44 pt; cap their icons so accessibility text
+    /// sizes never push them past the circle (docs/ui-guidelines.md 3.5).
+    static let buttonSize: CGFloat = 44
+    static let sidebarIconMax: CGFloat = 26
+    static let actionIconMax: CGFloat = 24
+    static func cappedIconSize(_ scaled: CGFloat, max cap: CGFloat) -> CGFloat { min(scaled, cap) }
+
     let motion: StripMotion
     let homeDot: Bool
     let onSidebar: () -> Void
     let onPage: (HPage) -> Void
     let onNew: () -> Void
     let onDispatch: () -> Void
+
+    @ScaledMetric(relativeTo: .title2) private var sidebarIcon: CGFloat = 22
+    @ScaledMetric(relativeTo: .title3) private var actionIcon: CGFloat = 20
 
     var body: some View {
         let p = motion.progress
@@ -200,8 +210,8 @@ struct HBar: View {
                 Button(action: onSidebar) {
                     Image(systemName: "person.crop.circle.fill")
                         .symbolRenderingMode(.hierarchical)
-                        .font(.title2)
-                        .frame(width: 44, height: 44)
+                        .font(.system(size: Self.cappedIconSize(sidebarIcon, max: Self.sidebarIconMax)))
+                        .frame(width: Self.buttonSize, height: Self.buttonSize)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
@@ -215,14 +225,14 @@ struct HBar: View {
                 // shrink, else the bar outgrows the screen and pushes the
                 // strip aside (3.5).
                 HSegment(progress: max(0, min(1, p)), dot: homeDot,
-                         widest: max(56, (motion.width - 2 * (16 + 44) - 4 * 12 - 8) / 2), onSelect: onPage)
+                         widest: max(56, (motion.width - 2 * (16 + Self.buttonSize) - 4 * 12 - 8) / 2), onSelect: onPage)
                 Spacer(minLength: 0)
 
                 Button(action: onHome ? onDispatch : onNew) {
                     Image(systemName: onHome ? "bubble.left" : "plus")
                         .contentTransition(.symbolEffect(.replace))
-                        .font(.title3.weight(.medium))
-                        .frame(width: 44, height: 44)
+                        .font(.system(size: Self.cappedIconSize(actionIcon, max: Self.actionIconMax), weight: .medium))
+                        .frame(width: Self.buttonSize, height: Self.buttonSize)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)

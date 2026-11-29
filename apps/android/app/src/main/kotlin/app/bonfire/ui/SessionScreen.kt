@@ -548,6 +548,7 @@ fun SessionScreen(
                 onRetry = if (canRetry) ({ retry() }) else null,
                 onQuote = { q -> draft = quote(q) + draft }, onContinued = continued?.let { k -> { onOpen(k) } },
                 seenAt = seenAt, now = now,
+                waiting = isWaitingOnUser(summary, cards.size),
                 leaders = if (me?.isKeeper == true) leadersByTurn(view.turns, team) else emptyMap(), onLeader = { onOpen(it.key) },
                 header = if (side || me == null) null else ({ brief(Modifier.padding(bottom = Space.s)) }))
         }
@@ -636,6 +637,8 @@ private fun TurnList(
     /** When the user last looked, for "新"; 0 when not known. */
     seenAt: Long = 0,
     now: Long = System.currentTimeMillis(),
+    /** Waiting on the user: no live activity spinner (docs/ui-guidelines.md 9.7). */
+    waiting: Boolean = false,
     /** A keeper's leaders, by the turn each shows after (docs/layout.md §11.3). */
     leaders: Map<String, List<Placed>> = emptyMap(),
     onLeader: (Placed) -> Unit = {},
@@ -734,14 +737,16 @@ private fun TurnList(
                 InteractionPanel(ix, agent) { r -> onAnswer(ix, r) }
             }
         }
-        // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
-        fun mine(from: Int, to: Int) = items(q.mine.subList(from, to).asReversed(), key = { "q-" + it.index }) { (i, text) ->
+        // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5, ui-guidelines 8.13).
+        fun mine(from: Int, to: Int) = items((from until to).toList().asReversed(), key = { "q-" + q.mine[it].index }) { pos ->
+            val (i, text) = q.mine[pos]
             val local = i >= hubQueued
             val index = if (local) i - hubQueued else i
+            val note = queuedLabel(pos, q.mine.size)
             if (queueActions.isNotEmpty()) {
-                QueuedBubble(text, queueActions, { kind -> onQueue(kind, index, text, local) }, Modifier.animateItem().padding(top = Space.m))
+                QueuedBubble(text, note, queueActions, { kind -> onQueue(kind, index, text, local) }, Modifier.animateItem().padding(top = Space.m))
             } else {
-                Bubble(text, note = "排队中", modifier = Modifier.animateItem().padding(top = Space.m))
+                Bubble(text, note = note, queued = true, modifier = Modifier.animateItem().padding(top = Space.m))
             }
         }
         // Bottom up: the user's after the team's line, the line where the team's first one is in the queue (a
@@ -766,7 +771,7 @@ private fun TurnList(
                     // What it writes now goes with the turn under way.
                     val tail = if (live && t.turn_id == lastTurn) liveTail else ""
                     TurnView(t, cwd, items, open, model::loadItems, onQuote, tail, onRetry = if (t.turn_id == lastTurn) onRetry else null,
-                        teamWords = r.teamWords) { text, note, files ->
+                        teamWords = r.teamWords, waiting = waiting) { text, note, files ->
                         if (note == null && onRewind != null) PromptBubble(text, files, rewindsCode) { code -> onRewind(t, code) } else Bubble(text, note, files)
                     }
                 }
@@ -798,11 +803,12 @@ private fun TurnList(
 @Composable
 internal fun Bubble(
     text: String, note: String? = null, attachments: List<Attachment> = emptyList(), modifier: Modifier = Modifier,
+    queued: Boolean = false,
     // With a menu, a long press opens it rather than selecting text.
     menu: (@Composable (open: Boolean, close: () -> Unit) -> Unit)? = null,
 ) {
     val p = palette
-    val waiting = note == "排队中"
+    val waiting = queued
     Column(modifier.fillMaxWidth().padding(start = 48.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         if (attachments.isNotEmpty()) AttachmentList(attachments)
         if (text.isNotBlank()) {
@@ -885,10 +891,10 @@ private fun TeamQueuedLine(n: Int, modifier: Modifier = Modifier) {
  * (docs/protocol.md §6.5).
  */
 @Composable
-private fun QueuedBubble(text: String, actions: Set<String>, onAction: (QueueActionKind) -> Unit, modifier: Modifier = Modifier) {
+private fun QueuedBubble(text: String, note: String, actions: Set<String>, onAction: (QueueActionKind) -> Unit, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
-    Bubble(text, note = "排队中", modifier = modifier) { open, close ->
+    Bubble(text, note = note, queued = true, modifier = modifier) { open, close ->
         LaunchedEffect(open) { if (open) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
         DropdownMenu(open, onDismissRequest = close) {
             if ("queue.send_now" in actions) DropdownMenuItem(
@@ -1116,8 +1122,8 @@ private fun Composer(
                     ) {
                         if (text.isEmpty()) {
                             Text(
-                                // While it works, what is sent waits its turn (docs/ui-research.md R20).
-                                if (working) "补充说明（会排队发送）" else "发给 agent",
+                                // While it works, say how it lands (docs/ui-guidelines.md 8.13).
+                                if (working) sendWhileWorking(session?.busy_default) else "发给 agent",
                                 style = MaterialTheme.typography.bodyLarge, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -1135,7 +1141,7 @@ private fun Composer(
                         )
                     }
                     RoundKey(
-                        if (stop) "中断这一轮" else "发送消息",
+                        if (stop) "中断这一轮" else if (working) sendWhileWorking(session?.busy_default) else "发送消息",
                         {
                             if (stop) {
                                 if (asking) confirmStop = true else interrupt()

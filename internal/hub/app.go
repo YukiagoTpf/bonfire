@@ -45,8 +45,7 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
 	}
 	dev, err := s.hub.store.DeviceByToken(strings.TrimSpace(token))
 	switch {
-	// A hublink token is for /v1/hublink only: its scope holds there.
-	case errors.Is(err, ErrRevoked), err == nil && (dev == nil || dev.Role == pb.DeviceRole_DEVICE_ROLE_HUBLINK):
+	case errors.Is(err, ErrRevoked):
 		s.fails.fail(ip)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return nil
@@ -54,7 +53,17 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
 		s.hub.log.Error("token lookup failed", "err", err)
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return nil
+	case dev == nil:
+		s.fails.failGuess(ip)
+		jsonError(w, http.StatusUnauthorized, "not authorized")
+		return nil
+	case dev.Role == pb.DeviceRole_DEVICE_ROLE_HUBLINK:
+		// A hublink token is for /v1/hublink only: its scope holds there.
+		s.fails.fail(ip)
+		jsonError(w, http.StatusUnauthorized, "not authorized")
+		return nil
 	}
+	s.fails.ok(ip)
 	return dev
 }
 

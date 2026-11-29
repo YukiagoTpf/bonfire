@@ -43,6 +43,35 @@ type openToolState struct {
 	TurnID    string           `json:"turn_id,omitempty"`
 }
 
+func (s openToolState) withUpdate(u toolCallPayload, path, diff string, added, removed uint32) openToolState {
+	if u.Kind != "" {
+		s.ToolKind = mapToolKind(u.Kind, s.ToolName)
+	}
+	if u.Title != "" {
+		s.Summary = u.Title
+	}
+	if path != "" {
+		s.FilePath = path
+	}
+	if diff != "" {
+		s.Diff, s.Added, s.Removed = boundString(diff, maxDiffBytes), added, removed
+	}
+	return s
+}
+
+func (s openToolState) updateEvent(m runtime.EventMeta) runtime.ToolUpdatedEvent {
+	return runtime.ToolUpdatedEvent{
+		EventMeta:    m,
+		ToolUseID:    s.ToolUseID,
+		ToolKind:     s.ToolKind,
+		Summary:      s.Summary,
+		FilePath:     s.FilePath,
+		LinesAdded:   s.Added,
+		LinesRemoved: s.Removed,
+		Diff:         s.Diff,
+	}
+}
+
 type pendingInteraction struct {
 	ID              string                         `json:"id"`
 	RPCID           json.RawMessage                `json:"rpc_id"`
@@ -2386,20 +2415,28 @@ func (r *acpRunner) oweStartLocked(ps *pendingStart) {
 }
 
 // runOwedStarts finishes, on readLoop, the turn starts handed off elsewhere.
+// When already inside a stdout frame, the replay is part of that frame and
+// the caller's finishFrame checkpoints it, so a crash after LastSeq advances
+// cannot skip the owed turn's output.
 func (r *acpRunner) runOwedStarts() {
 	r.mu.Lock()
 	owed := r.owedStarts
 	r.owedStarts = nil
 	seq := r.lastSeq
+	inFrame := r.inFrame
 	r.mu.Unlock()
 	if len(owed) == 0 {
 		return
 	}
-	r.beginFrame()
+	if !inFrame {
+		r.beginFrame()
+	}
 	for _, ps := range owed {
 		r.replayAndSettle(ps)
 	}
-	r.finishFrame(seq, nil, false)
+	if !inFrame {
+		r.finishFrame(seq, nil, false)
+	}
 }
 
 // replayAndSettle replays ps's held output and settles a turn already done.
@@ -2638,6 +2675,9 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, star
 			r.beginFrame()
 			lineBuf = append(lineBuf, f.Data...)
 			processLines()
+			// Interrupt (or another hand-off) may have owed a start while this
+			// frame was decoded. Replay it before LastSeq advances.
+			r.runOwedStarts()
 			r.finishFrame(f.Seq, lineBuf, true)
 		}
 	}
@@ -3537,13 +3577,14 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 		return
 	}
 
-	if r.flavor.HandleToolUpdate(r, sessionID, u) {
-		return
-	}
-
 	fp, added, removed, diff := extractDiff(u.Content)
 	if fp == "" && len(u.Locations) > 0 {
 		fp = u.Locations[0].Path
+	}
+	// A flavor may handle streaming output. The same frame can also
+	// amend the call's metadata.
+	if r.flavor.HandleToolUpdate(r, sessionID, u) && u.Kind == "" && u.Title == "" && fp == "" && diff == "" {
+		return
 	}
 
 	r.mu.Lock()
@@ -3560,20 +3601,8 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 			prev.TurnID = r.activeTurnID
 		}
 	}
-	if u.Kind != "" {
-		prev.ToolKind = mapToolKind(u.Kind, prev.ToolName)
-	}
-	if u.Title != "" {
-		prev.Summary = u.Title
-	}
-	if fp != "" {
-		prev.FilePath = fp
-	}
-	if diff != "" {
-		prev.Diff = boundString(diff, maxDiffBytes)
-		prev.Added = added
-		prev.Removed = removed
-	}
+	before := prev
+	prev = prev.withUpdate(u, fp, diff, added, removed)
 	r.openTools[u.ToolCallID] = prev
 	r.mu.Unlock()
 
@@ -3590,6 +3619,10 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 				LinesRemoved: prev.Removed,
 				Diff:         prev.Diff,
 			}
+		})
+	} else if prev != before {
+		r.emitWithTurnID(prev.TurnID, sessionID, func(m runtime.EventMeta) runtime.Event {
+			return prev.updateEvent(m)
 		})
 	}
 
@@ -3626,21 +3659,6 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 			}
 		})
 
-	default:
-		if u.Title != "" || fp != "" || diff != "" || u.Kind != "" {
-			r.emitWithTurnID(prev.TurnID, sessionID, func(m runtime.EventMeta) runtime.Event {
-				return runtime.ToolUpdatedEvent{
-					EventMeta:    m,
-					ToolUseID:    u.ToolCallID,
-					ToolKind:     prev.ToolKind,
-					Summary:      prev.Summary,
-					FilePath:     prev.FilePath,
-					LinesAdded:   prev.Added,
-					LinesRemoved: prev.Removed,
-					Diff:         prev.Diff,
-				}
-			})
-		}
 	}
 }
 

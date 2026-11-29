@@ -46,6 +46,7 @@ type DaemonHost struct {
 	now        func() time.Time
 	environ    func() []string
 	lookPath   func(string) (string, error)
+	executable func() (string, error)
 
 	// Per-session overrides for Spawn (used when spawning a session so the
 	// holder process receives the session's canonical ID, session token, and
@@ -106,6 +107,7 @@ func NewDaemonHost(opts HostOptions) *DaemonHost {
 		now:            opts.Now,
 		environ:        opts.Environ,
 		lookPath:       opts.LookPath,
+		executable:     os.Executable,
 		sessionContext: map[string]spawnSessionContext{},
 		sessionKeys:    map[string]string{},
 	}
@@ -186,7 +188,55 @@ func (h *DaemonHost) buildEnv(specEnv map[string]string, sessionID, token string
 	if token != "" {
 		merged["BONFIRE_SESSION_TOKEN"] = token
 	}
+	exe := ""
+	if h.executable != nil {
+		if p, err := h.executable(); err == nil {
+			exe = p
+		}
+	}
+	prependSelfDirToPath(merged, exe)
 	return merged
+}
+
+// prependSelfDirToPath puts the directory of the running bonfire first on PATH
+// so a daemon started from a shell still lets agents find `bonfire team`.
+// LaunchAgent copies the install-time PATH (which may already include
+// ~/.bonfire/bin); this covers the case that copy never ran. Windows keeps
+// the existing Path/PATH key.
+func prependSelfDirToPath(env map[string]string, exe string) {
+	if exe == "" {
+		return
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
+		exe = resolved
+	}
+	dir := filepath.Dir(exe)
+	if dir == "" || dir == "." {
+		return
+	}
+	key, rest := pathKeyAndValue(env)
+	sep := string(os.PathListSeparator)
+	if rest == "" {
+		env[key] = dir
+		return
+	}
+	if strings.Split(rest, sep)[0] == dir {
+		return
+	}
+	env[key] = dir + sep + rest
+}
+
+func pathKeyAndValue(env map[string]string) (key, value string) {
+	key = "PATH"
+	for k, v := range env {
+		if k == "PATH" {
+			return k, v
+		}
+		if strings.EqualFold(k, "PATH") {
+			key, value = k, v
+		}
+	}
+	return key, value
 }
 
 // Spawn launches a long-lived agent inside a holder process with sanitized env

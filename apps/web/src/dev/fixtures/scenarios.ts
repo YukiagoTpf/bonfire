@@ -1,3 +1,4 @@
+import type { TerminalStatus } from "@/model/terminal";
 import type { ModelOption } from "@/model/transport";
 import type { AgentKind, HubSnapshot, SessionView, TurnView } from "@/model/types";
 
@@ -10,6 +11,7 @@ export interface Scenario {
   snapshot: () => HubSnapshot;
   /** FakeTransport options for this scenario. */
   fake?: {
+    terminal?: TerminalStatus;
     /** One-off actions fail, to see the card come back (ui-guidelines 5.7). */
     failActions?: boolean;
     /** listModels fails, to see the model menu's retryable error (ui-guidelines 5.4). */

@@ -213,7 +213,7 @@ func (e *Env) ingestHistory(ctx context.Context, s *rtSession, batch *runtime.Hi
 		switch ev := ev.(type) {
 		case runtime.TurnStartedEvent:
 			echo = newPromptEcho(ev)
-			items = append(items, translateTurnStarted(ev, now))
+			items = append(items, translateTurnStarted(ev, e.files, now))
 			t := makeRecordedTurn(ev.TurnID, ev.NativeAnchor, ev.Prompt)
 			t.ClientMsgID = ev.ClientMsgID
 			turns = append(turns, t)

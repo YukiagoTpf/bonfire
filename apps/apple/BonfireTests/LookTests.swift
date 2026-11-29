@@ -29,6 +29,18 @@ struct LookTests {
         #expect(RowShape(.accessibility3).titleLines == 2)
     }
 
+    /// Layout-H bar icons stay well within their 44 pt glass circles even at
+    /// accessibility text sizes (docs/ui-guidelines.md 3.5).
+    @Test func layoutHBarIconsStayWithin44PtCircles() {
+        #expect(HBar.buttonSize == 44)
+        #expect(HBar.cappedIconSize(22, max: HBar.sidebarIconMax) == 22)
+        #expect(HBar.cappedIconSize(56, max: HBar.sidebarIconMax) == HBar.sidebarIconMax)
+        #expect(HBar.sidebarIconMax < HBar.buttonSize)
+        #expect(HBar.cappedIconSize(20, max: HBar.actionIconMax) == 20)
+        #expect(HBar.cappedIconSize(51, max: HBar.actionIconMax) == HBar.actionIconMax)
+        #expect(HBar.actionIconMax < HBar.buttonSize)
+    }
+
     /// The system's words stay out; the app's and the hub's go through (5.4).
     @Test func errorsInPlainWords() {
         #expect(plainReason(HubError(code: "env_offline", message: "那台电脑离线了")) == "那台电脑离线了")

@@ -110,7 +110,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, ErrBadCode) {
-		s.fails.fail(ip)
+		s.fails.failGuess(ip)
 		s.hub.log.Info("pairing refused", "ip", ip)
 		jsonError(w, http.StatusUnauthorized, err.Error())
 		return
@@ -120,6 +120,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	s.fails.ok(ip)
 	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", pairing.RoleName(dev.Role), "platform", req.Platform)
 	resp := pairing.Response{HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: pairing.RoleName(dev.Role), Token: token}
 	if web {
@@ -172,7 +173,9 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	var err error
 	var opts *websocket.AcceptOptions
 	cookie := ""
+	presented := false
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire "); ok && token != "" {
+		presented = true
 		dev, err = s.hub.store.DeviceByToken(strings.TrimSpace(token))
 	} else if token, ok := webToken(r); ok && kind == connClient {
 		// A browser: the upgrade must come from this hub's page. That
@@ -184,6 +187,7 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 			http.Error(w, "cross-origin request", http.StatusForbidden)
 			return
 		}
+		presented = true
 		dev, err = s.webDevice(token)
 		opts = &websocket.AcceptOptions{InsecureSkipVerify: true}
 		cookie = token
@@ -208,15 +212,18 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	}
 	if reject != 0 {
 		switch {
-		case cookie == "":
-			s.fails.fail(ip)
-		case reject == protocol.CloseAuth:
+		case cookie != "" && reject == protocol.CloseAuth:
 			s.fails.failOnce(ip, cookie)
+		case presented && reject == protocol.CloseAuth:
+			s.fails.failGuess(ip)
+		case reject == protocol.CloseAuth:
+			s.fails.fail(ip)
 		}
 		// A revoked device's token is no guess: not counted.
 		ws.Close(reject, "not authorized")
 		return
 	}
+	s.fails.ok(ip)
 	if s.conns.Add(1) > maxConns {
 		s.conns.Add(-1)
 		ws.Close(protocol.CloseTooMany, "too many connections")
@@ -271,11 +278,16 @@ func keepalive(ctx context.Context, ws *websocket.Conn, m *meter, every, timeout
 }
 
 // limiter counts failed pairings and logins per address in a fixed window.
+// Per-IP lockout uses byIP only. global counts credential guesses (a token,
+// cookie, code, or ticket that does not match) so a wide scan cannot walk
+// the pairing space unnoticed; it never blocks an address that already
+// authenticated in this window.
 type limiter struct {
 	mu     sync.Mutex
 	start  time.Time
 	byIP   map[string]int
 	global int
+	good   map[string]bool
 	// Hashes of the bad secrets counted this window (failOnce).
 	seen map[string]bool
 }
@@ -284,11 +296,13 @@ type limiter struct {
 // time again.
 const maxSeen = 4096
 
-func newLimiter() *limiter { return &limiter{byIP: map[string]int{}, seen: map[string]bool{}} }
+func newLimiter() *limiter {
+	return &limiter{byIP: map[string]int{}, good: map[string]bool{}, seen: map[string]bool{}}
+}
 
 func (l *limiter) roll() {
 	if time.Since(l.start) > failWindow {
-		l.start, l.byIP, l.global, l.seen = time.Now(), map[string]int{}, 0, map[string]bool{}
+		l.start, l.byIP, l.global, l.good, l.seen = time.Now(), map[string]int{}, 0, map[string]bool{}, map[string]bool{}
 	}
 }
 
@@ -296,10 +310,24 @@ func (l *limiter) blocked(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.roll()
-	return l.byIP[ip] >= failsPerIP || l.global >= failsGlobal
+	if l.byIP[ip] >= failsPerIP {
+		return true
+	}
+	return l.global >= failsGlobal && !l.good[ip]
 }
 
+// fail counts a request that presented no credential (empty body, no token).
+// It locks this address only.
 func (l *limiter) fail(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.roll()
+	l.byIP[ip]++
+}
+
+// failGuess counts a presented credential that did not match. It locks this
+// address and feeds the global guess guard.
+func (l *limiter) failGuess(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.roll()
@@ -323,6 +351,15 @@ func (l *limiter) failOnce(ip, secret string) {
 	}
 	l.byIP[ip]++
 	l.global++
+}
+
+// ok records that ip authenticated in this window, so a later global
+// guess flood does not lock it out.
+func (l *limiter) ok(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.roll()
+	l.good[ip] = true
 }
 
 // Serve serves handler on ln until ctx ends. With a TLS config, plain HTTP

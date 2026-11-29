@@ -312,6 +312,7 @@ type ToolOutputDeltaEvent struct {
 	ToolUseID string
 	Stream    StreamID // stdout | stderr
 	Delta     string
+	Reset     bool // replace the previous output snapshot
 }
 
 func (ToolOutputDeltaEvent) runtimeEvent() {}

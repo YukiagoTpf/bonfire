@@ -65,6 +65,8 @@ export const ALLOWED_WORDS = new Set(
     "w",
     // Keys, in hover labels.
     "esc",
+    "tab",
+    "c",
     "enter",
     "alt",
     "shift",

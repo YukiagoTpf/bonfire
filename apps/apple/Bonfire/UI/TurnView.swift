@@ -193,18 +193,24 @@ func toolKindChip(_ k: ToolKind, _ n: Int) -> String {
 }
 
 /// What the agent is doing (docs/ui-polish.md U1): a tool call in flight,
-/// or, with none, thinking.
+/// or, with none, thinking. Prose fields strip Markdown (docs/ui-guidelines.md 9.7).
 func activityLabel(_ k: ToolKind, _ about: String) -> String {
     switch k {
-    case .unspecified: "思考中"
-    case .read: "读 \(fileName(about))"
-    case .edit: "改 \(fileName(about))"
-    case .run: "运行 \(about)"
-    case .search: "搜索 \(about)"
-    case .web: "上网查 \(about)"
-    case .agent: "子 agent：\(about)"
-    case .tasks: "更新待办"
-    default: "调用 \(about)"
+    case .unspecified: return "思考中"
+    case .read: return "读 \(fileName(about))"
+    case .edit: return "改 \(fileName(about))"
+    case .run: return "运行 \(about)"
+    case .search: return "搜索 \(about)"
+    case .web:
+        let text = preview(about)
+        return text.isEmpty ? "上网查" : "上网查 \(text)"
+    case .agent:
+        let text = preview(about)
+        return text.isEmpty ? "子 agent" : "子 agent：\(text)"
+    case .tasks: return "更新待办"
+    default:
+        let text = preview(about)
+        return text.isEmpty ? "调用工具" : "调用 \(text)"
     }
 }
 
@@ -237,11 +243,13 @@ struct TurnView<B: View>: View {
     /// The team's words this turn starts a run of (TurnFold.teamWords):
     /// one line on top, in place of its prompt.
     var teamWords: [String] = []
+    /// The session waits on the user: no activity spinner (docs/ui-guidelines.md 9.7).
+    var waiting = false
     @ViewBuilder let bubble: (String, String?, [Attachment]) -> B
 
     var body: some View {
         if isCommand(turn) {
-            CommandLine(turn: turn)
+            CommandLine(turn: turn, waiting: waiting)
         } else {
             conversation
         }
@@ -251,6 +259,11 @@ struct TurnView<B: View>: View {
         let t = turn
         let running = t.state == .running
         let segs = Segment.of(t)
+        let hasOpenWork = segs.contains { seg in
+            if case .work = seg { return open.contains(key(seg)) }
+            return false
+        }
+        let tools = TurnTools(hasOpenWork ? (t.seqFrom...max(t.seqFrom, t.seqTo)).compactMap { items[$0] } : [])
         let lastWords = segs.lastIndex { if case .words = $0 { true } else { false } }
         let placed = Segment.placesInterjections(t)
         VStack(alignment: .leading, spacing: 10) {
@@ -270,8 +283,8 @@ struct TurnView<B: View>: View {
                         Task { await loadItems(s.seqFrom, s.seqFrom) }
                     }
                 case .work(let steps):
-                    WorkGroup(steps: steps, cwd: cwd, items: items, expanded: open.contains(key(seg)),
-                              live: running && i == segs.count - 1, open: $open) { toggle(seg, steps) }
+                    WorkGroup(steps: steps, cwd: cwd, items: items, tools: tools, expanded: open.contains(key(seg)),
+                              live: running && i == segs.count - 1, open: $open) { toggle(seg) }
                     // What it sent to the phone, where it sent it.
                     let sent = t.shared.filter { seg.holds($0.seq) }
                     if !sent.isEmpty { AttachmentList(attachments: sent, alignment: .leading) }
@@ -295,15 +308,15 @@ struct TurnView<B: View>: View {
             let unplaced = t.shared.filter { a in !segs.contains { $0.holds(a.seq) } }
             if !unplaced.isEmpty { AttachmentList(attachments: unplaced, alignment: .leading) }
             if running && !live.isEmpty { LiveWords(text: live) }
-            if running { Activity(turn: t, writing: !live.isEmpty) }
+            if running && !waiting { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
-                Tag("被中断")
+                Text(interruptedLine(t)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             if !running {
                 Summary(turn: t, cwd: cwd) { kind in
                     // A chip opens the work lines with that kind of call.
                     for seg in segs {
-                        if case .work(let steps) = seg, Tally(steps).has(kind), !open.contains(key(seg)) { toggle(seg, steps) }
+                        if case .work(let steps) = seg, Tally(steps).has(kind), !open.contains(key(seg)) { toggle(seg) }
                     }
                 }
             }
@@ -334,13 +347,13 @@ struct TurnView<B: View>: View {
         }
     }
 
-    private func toggle(_ seg: Segment, _ steps: [Step]) {
+    private func toggle(_ seg: Segment) {
         let k = key(seg)
         withAnimation(.snappy) {
             if open.contains(k) { open.remove(k) } else { open.insert(k) }
         }
-        if open.contains(k), let first = steps.first, let last = steps.last {
-            Task { await loadItems(first.seqFrom, last.seqTo) }
+        if open.contains(k) {
+            Task { await loadItems(turn.seqFrom, turn.seqTo) }
         }
     }
 }
@@ -360,6 +373,7 @@ func isUnchanged(_ t: Turn) -> Bool {
 /// Such a turn as one quiet line: the command and what it said.
 private struct CommandLine: View {
     let turn: Turn
+    var waiting = false
 
     var body: some View {
         let said = turn.steps.first { $0.label != "compacted" && !$0.text.isEmpty }?.text ?? ""
@@ -372,7 +386,7 @@ private struct CommandLine: View {
                 Text(turn.prompt).monospaced()
                 if !said.isEmpty {
                     Text(said.split(separator: "\n").first.map(String.init) ?? "").lineLimit(1).foregroundStyle(.tertiary)
-                } else if turn.state == .running {
+                } else if turn.state == .running && !waiting {
                     // No baseline of its own: its middle goes on the
                     // middle of the lowercase letters (F13).
                     ProgressView().controlSize(.mini)
@@ -466,6 +480,7 @@ private struct WorkGroup: View {
     let steps: [Step]
     let cwd: String
     let items: [UInt64: Item]
+    let tools: TurnTools
     let expanded: Bool
     let live: Bool
     /// The page's open lines: its tool calls' too, which an update to the
@@ -519,18 +534,15 @@ private struct WorkGroup: View {
     @ViewBuilder private var calls: some View {
         let from = steps.first?.seqFrom ?? 0, to = max(from, steps.last?.seqTo ?? 0)
         let inGroup = (from...to).compactMap { items[$0] }
-        let results = Dictionary(inGroup.filter { $0.kind == .toolResult && !$0.toolUseID.isEmpty }.map { ($0.toolUseID, $0) },
-                                 uniquingKeysWith: { a, _ in a })
-        let paired = Set(inGroup.filter { $0.kind == .toolUse }.compactMap { results[$0.toolUseID]?.seq })
         // Screenshots it took and images it read: here, not with the answers.
         let images = inGroup.filter { $0.kind == .image && !$0.image.blobID.isEmpty }.map { Attachment($0.image) }
         if inGroup.isEmpty { ProgressView().controlSize(.small) }
-        ForEach(inGroup.filter { !paired.contains($0.seq) }, id: \.seq) { it in
-            if it.kind == .toolUse {
-                ToolCall(use: it, result: results[it.toolUseID], cwd: cwd, open: callOpen(it.seq))
+        ForEach(inGroup, id: \.seq) { it in
+            if let call = tools.calls[it.seq] {
+                ToolCall(use: call, result: tools.results[call.toolUseID], cwd: cwd, open: callOpen(call.seq))
             } else if it.kind == .image && !it.image.blobID.isEmpty {
                 BlobImage(image: Attachment(it.image), height: 100, set: images)
-            } else {
+            } else if it.kind != .toolUse && !(it.kind == .toolResult && tools.results[it.toolUseID]?.seq == it.seq) {
                 StepItem(item: it)
             }
         }
@@ -551,7 +563,7 @@ private struct ToolCall: View {
         // an edit's "updated successfully" under its diff.
         let showResult = failed || (use.toolKind == .run && result != nil) || (open && use.diff.isEmpty)
         let ms = result.map { $0.tsMs > 0 && use.tsMs > 0 ? $0.tsMs - use.tsMs : 0 } ?? 0
-        let about = relPath(use.toolSummary, cwd)
+        let about = relPath(use.toolSummary.isEmpty ? use.filePath : use.toolSummary, cwd)
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -612,7 +624,7 @@ private struct StepItem: View {
 
 func noticeLabel(_ kind: String) -> String {
     switch kind {
-    case "interrupted": "被中断"
+    case "interrupted": "已中断"
     case "compacted": "上下文已压缩"
     case "task_notification": "后台任务"
     case "api_error": "API 出错"

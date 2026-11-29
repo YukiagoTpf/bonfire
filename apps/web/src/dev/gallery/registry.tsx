@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
+import { TerminalOverlay } from "@/screens/terminal/TerminalOverlay";
+import type { TerminalStatus } from "@/model/terminal";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { SCENARIOS, type Scenario, type ScenarioName } from "../fixtures/scenarios";
@@ -83,6 +85,17 @@ function sessionState(title: string, name: ScenarioName, sessionId: string): Gal
 
 const showcase = (title: string, node: () => ReactNode): GalleryState => ({ title, render: node });
 
+function terminalState(title: string, terminal: TerminalStatus): GalleryState {
+  const base = SCENARIOS.default;
+  const scenario: Scenario = { ...base, fake: { terminal } };
+  const session = scenario.snapshot().sessions.find((s) => s.id === AGENT_SHOWCASE.claude);
+  return showcase(title, () => (
+    <Demo scenario={scenario}>
+      <TerminalOverlay initial={session} />
+    </Demo>
+  ));
+}
+
 export const GALLERY: Record<string, GalleryScreen> = {
   main: {
     title: "主界面",
@@ -114,6 +127,16 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
+    },
+  },
+  terminal: {
+    title: "终端",
+    states: {
+      mirror: terminalState("镜像", { mode: "mirror" }),
+      control: terminalState("接管中", { mode: "control" }),
+      busy: terminalState("电脑上有程序占着", { mode: "busy" }),
+      taken: terminalState("电脑上的程序接管了终端", { mode: "taken", reason: "program" }),
+      ended: terminalState("连接超时", { mode: "ended", reason: "lease_expired" }),
     },
   },
   cards: {

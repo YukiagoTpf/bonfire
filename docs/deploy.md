@@ -364,6 +364,7 @@ bin/bonfire install
 - 当前环境里的 `PATH`、`BONFIRE_HOME`、`HTTPS_PROXY`、`NO_PROXY`、`CLAUDE_CONFIG_DIR` 会写进服务配置（macOS、Linux；Windows 的任务直接用用户的环境变量）。
   - 每次运行都重写：当时没设的变量，服务里也就没了。比如要绕过代理的机器，**每次**手动 `install` 之前都要先设好 `NO_PROXY`。装完会列出写进去的变量名，核对一下。
   - 自动更新只换程序，不重写服务配置。
+  - 无界面运行时给 agent 的 PATH 还会把当前 bonfire 所在目录放到最前。从 shell 直接跑 daemon、没走 `bonfire install` 时，Smith 仍能找到 `bonfire team`。
 
 Windows 的二进制在 Mac 或 Linux 上交叉编译：`make build-windows`，把 `bin/windows-amd64/` 整个拷过去再运行上面两条命令；目录里的 `bonfire-holder.exe` 和 `holder-linux` 分别给 Windows 原生和 WSL 用。凭据在 Windows 上用 DPAPI 加密保存。
 
@@ -405,6 +406,8 @@ bonfire watch <会话>
 bonfire keeper my-project "把 issue #22 做了"   # 跟项目的 Keeper 说；没有就开一个（architecture.md 第 5.8 节）
 bonfire                 # 不带参数：列出全部命令
 ```
+
+`bonfire watch` 在收到结果后打印一次工具调用，带上最新摘要。没有结果的调用等轮次结束或退出命令时打印。
 
 ### 2.3 更新
 

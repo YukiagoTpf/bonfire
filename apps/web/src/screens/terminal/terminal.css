@@ -1,0 +1,10 @@
+[data-terminal-grid] {
+  background-color: #12151b;
+}
+
+/* The pane keeps its original size in mirror mode. The outer viewport
+   scrolls across a wide pane without changing the computer's columns. */
+[data-terminal-grid] .xterm {
+  width: max-content;
+  min-width: 100%;
+}

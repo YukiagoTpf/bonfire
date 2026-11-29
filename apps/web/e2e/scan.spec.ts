@@ -47,21 +47,30 @@ for (const size of SIZES) {
     test(`gallery at ${size.name} ${theme}`, async ({ browser }) => {
       const list = await routes(browser);
       expect(list.length).toBeGreaterThan(10);
-      const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, colorScheme: theme, locale: "zh-CN", deviceScaleFactor: 1 });
+      const options = { viewport: { width: size.width, height: size.height }, colorScheme: theme, locale: "zh-CN", deviceScaleFactor: 1 };
+      const context = await browser.newContext(options);
+      // Clock installs its shim in the context. The emulator's async
+      // paint and write timers need a separate context with a live clock.
+      const terminalContext = await browser.newContext(options);
       const problems: string[] = [];
       let frames = 0;
       for (const href of list) {
         const [, , , screen = "", state = ""] = href.split("/");
-        const page = await context.newPage();
+        const page = await (screen === "terminal" ? terminalContext : context).newPage();
         const errors: string[] = [];
         page.on("console", (m) => {
           if (m.type() === "error") errors.push(m.text());
         });
         page.on("pageerror", (e) => errors.push(e.message));
-        await page.clock.install({ time: NOW });
-        await page.clock.pauseAt(NOW);
+        // Terminal fixtures contain a static grid. Leave the emulator's
+        // asynchronous write and paint timers running for those pages.
+        if (screen !== "terminal") {
+          await page.clock.install({ time: NOW });
+          await page.clock.pauseAt(NOW);
+        }
         await page.goto(`/dev/frame/${screen}/${state}?theme=${theme}`);
-        await page.locator("#root > *").first().waitFor();
+        const ready = screen === "terminal" ? "[data-terminal-frame=ready]" : "#root > *";
+        await page.locator(ready).first().waitFor({ timeout: 10_000 });
         await page.evaluate(() => document.fonts.ready);
         const where = `${screen}/${state} @${size.name} ${theme}`;
         const found = await page.evaluate(inspectPage);
@@ -81,6 +90,7 @@ for (const size of SIZES) {
         frames++;
       }
       await context.close();
+      await terminalContext.close();
       console.log(`${size.name} ${theme}: ${frames} states; ${COMPARE ? "screenshots compared" : "no baselines here, checks only"}`);
       expect([...new Set(problems)]).toEqual([]);
     });

@@ -227,39 +227,79 @@ func cloneTodos(in []*pb.TodoItem) []*pb.TodoItem {
 	return out
 }
 
-// applyRecent adds what a batch of items did to the last few lines, oldest
-// first: a tool call as its name and what it is about ("Edit
-// internal/hub/wall.go", paths under cwd made relative), an answer as its
-// last line. To-do calls are left out (the list shows them), and a line
-// that repeats the one before it.
-func applyRecent(recent []string, cwd string, items []*pb.Item) []string {
-	out := recent
-	add := func(line string) {
-		line = clipTo(strings.Join(strings.Fields(line), " "), maxRecentText)
-		if line == "" || (len(out) > 0 && out[len(out)-1] == line) {
-			return
-		}
-		out = append(slices.Clone(out), line)
-		if len(out) > maxRecent {
-			out = out[len(out)-maxRecent:]
+type recentChange struct {
+	item   *pb.Item
+	update bool
+}
+
+type recentLine struct {
+	seq  uint64 // first item of the call, or zero for an untracked line
+	text string
+}
+
+func restoreRecent(s *session, lines []recentLine) {
+	if len(s.sum.Recent) == 0 {
+		return
+	}
+	for _, text := range s.sum.Recent {
+		s.recent = append(s.recent, recentLine{text: text})
+	}
+	for i, j := len(s.recent)-1, len(lines)-1; i >= 0 && j >= 0 && s.recent[i].text == lines[j].text; i, j = i-1, j-1 {
+		s.recent[i].seq = lines[j].seq
+	}
+}
+
+// applyRecent keeps the last few activities at their original positions.
+// When a tool is amended, only its existing line can change.
+func (s *session) applyRecent(changes []recentChange) {
+	if len(changes) == 0 {
+		return
+	}
+	if s.recent == nil {
+		for _, text := range s.sum.Recent {
+			s.recent = append(s.recent, recentLine{text: text})
 		}
 	}
-	for _, it := range items {
-		switch {
-		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && it.ToolKind != pb.ToolKind_TOOL_KIND_TASKS:
-			add(toolLine(it, cwd))
-		case it.Kind == pb.ItemKind_ITEM_KIND_TEXT && it.Role == pb.Role_ROLE_ASSISTANT:
-			if ls := plainLines(it.Text); len(ls) > 0 {
-				add(ls[len(ls)-1])
+	for _, change := range changes {
+		it := change.item
+		var line string
+		if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE {
+			if it.ToolKind != pb.ToolKind_TOOL_KIND_TASKS {
+				line = toolLine(it, s.sum.Cwd)
 			}
+		} else if ls := plainLines(it.Text); len(ls) > 0 {
+			line = ls[len(ls)-1]
+		}
+		line = clipTo(strings.Join(strings.Fields(line), " "), maxRecentText)
+		if change.update {
+			for i := range s.recent {
+				if s.recent[i].seq == it.Seq {
+					s.recent[i].text = line
+					break
+				}
+			}
+			continue
+		}
+		if line == "" || (len(s.recent) > 0 && s.recent[len(s.recent)-1].text == line && it.ToolUseId == "") {
+			continue
+		}
+		if len(s.recent) == maxRecent {
+			s.recent = slices.Delete(s.recent, 0, 1)
+		}
+		s.recent = append(s.recent, recentLine{seq: it.Seq, text: line})
+	}
+	var lines []string
+	for _, line := range s.recent {
+		if line.text != "" && (len(lines) == 0 || lines[len(lines)-1] != line.text) {
+			lines = append(lines, line.text)
 		}
 	}
-	return out
+	s.sum.Recent = lines
 }
 
 // toolLine is a tool call in one line: its name and what it is about.
 func toolLine(it *pb.Item, cwd string) string {
-	sum := it.ToolSummary
+	sum := cmp.Or(it.ToolSummary, it.FilePath)
 	if cwd != "" {
 		sum = strings.NewReplacer(cwd+"/", "", cwd+`\`, "").Replace(sum)
 	}

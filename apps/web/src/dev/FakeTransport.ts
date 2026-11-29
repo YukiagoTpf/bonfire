@@ -1,6 +1,8 @@
 import type { ModelOption, Resolution, SessionOption, Transport } from "@/model/transport";
+import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type { Block, Delivery, HubSnapshot, SessionDetail, SessionView, TurnView } from "@/model/types";
 
+import { AGENT_SHOWCASE } from "./fixtures/base";
 import type { Scenario } from "./fixtures/scenarios";
 
 const REPLY =
@@ -81,6 +83,60 @@ export class FakeTransport implements Transport {
 
   /** Always connected, or never: the scenario says. */
   reconnect(): void {}
+
+  terminalAccess(sessionId: string): TerminalAccess {
+    if (sessionId !== AGENT_SHOWCASE.claude || this.session(sessionId)?.ended) return NO_TERMINAL;
+    return { mirror: true, control: true, focus: true };
+  }
+
+  openTerminal(sessionId: string, listener: TerminalListener): TerminalConnection {
+    if (!this.terminalAccess(sessionId).mirror) throw new Error("这个会话没有可打开的终端");
+    let mode = this.options.terminal?.mode ?? "mirror";
+    let typed = "";
+    const encoder = new TextEncoder();
+    const snapshot = (size: TerminalSize = { cols: 72, rows: 24 }) => {
+      listener.frame({
+        ...size,
+        full: true,
+        data: encoder.encode(
+          "\x1b[1;36macme-api\x1b[0m  \x1b[90m~/project\x1b[0m\r\n\r\n"
+          + "\x1b[32m❯\x1b[0m go test ./...\r\n"
+          + "ok  acme-api/internal/auth    0.24s\r\n"
+          + "ok  acme-api/internal/login   0.18s\r\n\r\n"
+          + "\x1b[32m❯\x1b[0m " + typed,
+        ),
+      });
+    };
+    const status = (next: TerminalStatus["mode"], fields: Omit<TerminalStatus, "mode"> = {}) => {
+      mode = next;
+      listener.status({ ...fields, mode, ready: true });
+    };
+    status(mode, this.options.terminal);
+    snapshot();
+    return {
+      take: async (size, force) => {
+        if (mode === "busy" && !force) return;
+        status("control");
+        snapshot(size);
+      },
+      release: () => { status("mirror"); snapshot(); },
+      resize: (size) => { if (mode === "control") snapshot(size); },
+      input: (text) => {
+        if (mode !== "control") return;
+        typed = (typed + text).slice(-8192);
+        listener.frame({ cols: 72, rows: 24, full: false, data: encoder.encode(text) });
+      },
+      scroll: () => undefined,
+      visibility: () => undefined,
+      retry: () => { status("mirror"); snapshot(); },
+      close: () => undefined,
+    };
+  }
+
+  async returnToComputer(sessionId: string) {
+    if (!this.terminalAccess(sessionId).focus) throw new Error("这个会话不能从网页切回电脑");
+    return { focused: true, handedBack: 1, released: false };
+  }
 
   /** Stops every pending timer (tests). */
   dispose(): void {

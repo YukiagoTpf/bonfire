@@ -605,6 +605,20 @@ function pushFiles(blocks: Block[], id: string, files: AttachmentView[]): void {
   else blocks.push({ kind: "files", id, files: [...files] });
 }
 
+function mergeToolItem(call: Item, update: Item): Item {
+  const result = update.kind === ItemKind.TOOL_RESULT;
+  const hasDiff = update.diff || update.linesAdded || update.linesRemoved;
+  return {
+    ...call,
+    toolName: (!result && update.toolName) || call.toolName,
+    toolInput: (!result && update.toolInput) || call.toolInput,
+    toolKind: (!result && update.toolKind) || call.toolKind,
+    toolSummary: (!result && update.toolSummary) || call.toolSummary,
+    filePath: update.filePath || call.filePath,
+    ...(hasDiff ? { diff: update.diff, linesAdded: update.linesAdded, linesRemoved: update.linesRemoved } : {}),
+  };
+}
+
 function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boolean, toolOutput?: { id: string; text: string }, session = ""): Block[] {
   const from = Number(t.seqFrom);
   const to = Number(t.seqTo);
@@ -614,10 +628,22 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
     if (item) list.push(item);
   }
   const results = new Map<string, Item>();
+  const calls = new Map<string, Item>();
   const children = new Map<string, Item[]>();
   for (const item of list) {
     if (item.kind === ItemKind.TOOL_RESULT && item.toolUseId) results.set(item.toolUseId, item);
-    if (item.parentToolUseId && item.kind === ItemKind.TOOL_USE) children.set(item.parentToolUseId, [...(children.get(item.parentToolUseId) ?? []), item]);
+    if (item.kind === ItemKind.TOOL_USE && item.toolUseId) {
+      const first = calls.get(item.toolUseId);
+      calls.set(item.toolUseId, first ? mergeToolItem(first, item) : item);
+    }
+  }
+  for (const raw of list) {
+    if (!raw.parentToolUseId || raw.kind !== ItemKind.TOOL_USE) continue;
+    const item = calls.get(raw.toolUseId) ?? raw;
+    if (item.seq !== raw.seq) continue;
+    const group = children.get(item.parentToolUseId);
+    if (group) group.push(item);
+    else children.set(item.parentToolUseId, [item]);
   }
   const interjectionAt = new Map<number, number[]>();
   t.interjectionSeqs.forEach((seq, i) => interjectionAt.set(Number(seq), [...(interjectionAt.get(Number(seq)) ?? []), i]));
@@ -637,8 +663,10 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
 
   const call = (item: Item): ToolCall => {
     const result = results.get(item.toolUseId);
+    if (result) item = mergeToolItem(item, result);
     const id = item.toolUseId || `seq-${item.seq}`;
-    const live = toolOutput && toolOutput.id === item.toolUseId ? toolOutput.text : undefined;
+    const live = toolOutput?.id === item.toolUseId ? toolOutput.text : undefined;
+    const output = result?.text ?? live;
     return {
       id,
       kind: toolKind(item.toolKind),
@@ -647,7 +675,7 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
       // Lines changed only once the edit went through (a Write waiting for permission changed nothing yet).
       ...(result && !result.isError && item.linesAdded ? { added: item.linesAdded } : {}),
       ...(result && !result.isError && item.linesRemoved ? { removed: item.linesRemoved } : {}),
-      ...(result?.text || live ? { output: result?.text || live } : {}),
+      ...(output ? { output } : {}),
       ...(result?.isError ? { failed: true } : {}),
       ...(!result && running ? { running: true } : {}),
       ...(item.tsMs ? { startedAt: ms(item.tsMs) } : {}),
@@ -666,7 +694,9 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
       pendingShared = [];
     }
   };
-  for (const item of list) {
+  for (const raw of list) {
+    const item = raw.kind === ItemKind.TOOL_USE ? calls.get(raw.toolUseId) ?? raw : raw;
+    if (item.seq !== raw.seq) continue;
     const seq = Number(item.seq);
     for (const i of interjectionAt.get(seq) ?? []) {
       close();

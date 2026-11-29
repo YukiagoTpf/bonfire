@@ -715,7 +715,7 @@ func TestClearAnswerAfterQueueUpdateCancelsWithIDs(t *testing.T) {
 }
 
 // Tool output: Pi sends the whole partial result each time; a growing snapshot is
-// streamed as deltas, anything else replaces the summary, and the checkpoint only
+// streamed as deltas, a revised snapshot replaces live output, and the checkpoint only
 // keeps a checksum of what was streamed.
 func TestToolOutputStreamsAsDeltas(t *testing.T) {
 	ctx := context.Background()
@@ -752,14 +752,21 @@ func TestToolOutputStreamsAsDeltas(t *testing.T) {
 		switch e := ev.(type) {
 		case runtime.ToolOutputDeltaEvent:
 			deltas = append(deltas, e.Delta)
+			if e.Delta == "tail only, and longer than what came before" {
+				if !e.Reset {
+					t.Error("revised output must replace the previous snapshot")
+				}
+				return true
+			}
 		case runtime.CheckpointEvent:
 			lastCP = e
 		case runtime.ToolUpdatedEvent:
-			return e.Summary == "tail only, and longer than what came before"
+			t.Errorf("output replaced the call summary: %q", e.Summary)
+			return true
 		}
 		return false
 	})
-	if !slices.Equal(deltas, []string{"OUTPUT-LINE-ONE", " OUTPUT-LINE-TWO"}) {
+	if !slices.Equal(deltas, []string{"OUTPUT-LINE-ONE", " OUTPUT-LINE-TWO", "tail only, and longer than what came before"}) {
 		t.Errorf("deltas = %q", deltas)
 	}
 	if strings.Contains(string(lastCP.State.AdapterState), "OUTPUT-LINE") {

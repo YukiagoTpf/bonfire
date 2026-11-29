@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -77,6 +78,7 @@ type digestTurn struct {
 	prompt  string
 	answer  string
 	files   []string
+	calls   map[string]*pb.Item
 	failed  bool
 	fresh   bool // the first after /clear and the like: no brief before it
 }
@@ -188,6 +190,7 @@ func (d *Digests) Observe(session string, base uint64, items []*pb.Item, reset b
 	}
 	var ended []*digestTurn
 	end := func(t *digestTurn) {
+		t.calls = nil
 		switch {
 		case t.command():
 			// Not a turn of its own; after /clear the brief starts over.
@@ -234,9 +237,23 @@ func (d *Digests) Observe(session string, base uint64, items []*pb.Item, reset b
 			} else {
 				t.prompt += "\n" + it.Text // said while it worked
 			}
-		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && it.ToolKind == pb.ToolKind_TOOL_KIND_EDIT && it.FilePath != "":
-			if !slices.Contains(t.files, it.FilePath) && len(t.files) < digestFiles {
-				t.files = append(t.files, it.FilePath)
+		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE:
+			if it.ToolUseId == "" {
+				t.addFile(it)
+			} else if call := t.calls[it.ToolUseId]; call != nil {
+				t.calls[it.ToolUseId] = protocol.MergeToolItem(call, it)
+			} else if len(t.files) < digestFiles && len(t.calls) < 256 {
+				if t.calls == nil {
+					t.calls = make(map[string]*pb.Item)
+				}
+				t.calls[it.ToolUseId] = it
+			}
+		case it.Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT:
+			if call := t.calls[it.ToolUseId]; call != nil {
+				delete(t.calls, it.ToolUseId)
+				if !it.IsError {
+					t.addFile(protocol.MergeToolItem(call, it))
+				}
 			}
 		case it.Kind == pb.ItemKind_ITEM_KIND_NOTICE && it.NoticeKind == "api_error":
 			t.failed = true
@@ -267,6 +284,13 @@ func (d *Digests) Observe(session string, base uint64, items []*pb.Item, reset b
 	select {
 	case d.wake <- struct{}{}:
 	default:
+	}
+}
+
+func (t *digestTurn) addFile(it *pb.Item) {
+	if it.ToolKind == pb.ToolKind_TOOL_KIND_EDIT && it.FilePath != "" && len(t.files) < digestFiles &&
+		!slices.Contains(t.files, it.FilePath) {
+		t.files = append(t.files, it.FilePath)
 	}
 }
 

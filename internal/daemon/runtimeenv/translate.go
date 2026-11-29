@@ -684,6 +684,45 @@ func mergeAttachments(base, extra []*pb.Attachment) []*pb.Attachment {
 	return out
 }
 
+// toolItemFilter keeps the last wire metadata for open calls, independent
+// of the replay buffer (whose acknowledged items are evicted).
+type toolItemFilter map[string]*pb.Item
+
+func (f *toolItemFilter) filter(items []*pb.Item) []*pb.Item {
+	var dropped bool
+	out := items[:0]
+	for _, it := range items {
+		if it.TurnStart || it.TurnEnd || it.NoticeKind == "branch" {
+			clear(*f)
+		}
+		if id := it.ToolUseId; id != "" {
+			switch it.Kind {
+			case pb.ItemKind_ITEM_KIND_TOOL_USE:
+				if prev := (*f)[id]; prev != nil {
+					next := protocol.MergeToolItem(prev, it)
+					if next == prev {
+						dropped = true
+						continue
+					}
+					(*f)[id] = next
+				} else if len(*f) < maxBufferedItems {
+					if *f == nil {
+						*f = make(toolItemFilter)
+					}
+					(*f)[id] = protocol.MergeToolItem(&pb.Item{}, it)
+				}
+			case pb.ItemKind_ITEM_KIND_TOOL_RESULT:
+				delete(*f, id)
+			}
+		}
+		out = append(out, it)
+	}
+	if dropped {
+		clear(items[len(out):])
+	}
+	return out
+}
+
 // buildPendingInteraction translates InteractionOpenedEvent into a proto
 // Interaction (with Via = INTERACTION_VIA_RUNTIME and dual new/legacy
 // permission fields) plus the reverse lookup state needed to resolve it.

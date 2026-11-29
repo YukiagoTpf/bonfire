@@ -323,8 +323,14 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 			curAt       time.Time
 			lastAt      = fallbackNow
 			openTools   = map[string]openToolState{}
+			toolStarts  = map[string]int{}
 			closedTools = map[string]bool{}
 		)
+
+		startTool := func(ev runtime.ToolStartedEvent) {
+			toolStarts[ev.ToolUseID] = len(events)
+			events = append(events, ev)
+		}
 
 		ensureStarted := func(trigger runtime.TurnTrigger, prompt string, at time.Time) {
 			if turnStarted {
@@ -476,7 +482,7 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 				}
 				openTools[u.ToolCallID] = st
 				delete(closedTools, u.ToolCallID)
-				events = append(events, runtime.ToolStartedEvent{
+				startTool(runtime.ToolStartedEvent{
 					EventMeta:    nextMeta(pf.at),
 					ToolUseID:    st.ToolUseID,
 					ToolName:     st.ToolName,
@@ -491,6 +497,7 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 				if u.Status == "completed" || u.Status == "failed" {
 					// Agy replays finished tools as one tool_call frame carrying the result.
 					delete(openTools, u.ToolCallID)
+					delete(toolStarts, u.ToolCallID)
 					closedTools[u.ToolCallID] = true
 					out, exitCode := extractToolOutput(u)
 					isErr := u.Status == "failed" || (exitCode != nil && *exitCode != 0)
@@ -534,19 +541,10 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 						Summary:   u.Title,
 					}
 				}
-				if u.Title != "" {
-					prev.Summary = u.Title
-				}
-				if fp != "" {
-					prev.FilePath = fp
-				}
-				if diff != "" {
-					prev.Diff = boundString(diff, maxDiffBytes)
-					prev.Added = added
-					prev.Removed = removed
-				}
+				before := prev
+				prev = prev.withUpdate(u, fp, diff, added, removed)
 				if !exists {
-					events = append(events, runtime.ToolStartedEvent{
+					startTool(runtime.ToolStartedEvent{
 						EventMeta:    nextMeta(pf.at),
 						ToolUseID:    prev.ToolUseID,
 						ToolName:     prev.ToolName,
@@ -557,9 +555,18 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 						LinesRemoved: prev.Removed,
 						Diff:         prev.Diff,
 					})
+				} else if prev != before {
+					// History cursors are event offsets. Enrich the start
+					// in place so old cursors still point to the same item.
+					i := toolStarts[u.ToolCallID]
+					start := events[i].(runtime.ToolStartedEvent)
+					start.ToolKind, start.Summary, start.FilePath = prev.ToolKind, prev.Summary, prev.FilePath
+					start.Diff, start.LinesAdded, start.LinesRemoved = prev.Diff, prev.Added, prev.Removed
+					events[i] = start
 				}
 				if u.Status == "completed" || u.Status == "failed" {
 					delete(openTools, u.ToolCallID)
+					delete(toolStarts, u.ToolCallID)
 					closedTools[u.ToolCallID] = true
 					out, exitCode := extractToolOutput(u)
 					isErr := u.Status == "failed" || (exitCode != nil && *exitCode != 0)

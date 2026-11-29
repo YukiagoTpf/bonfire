@@ -4,6 +4,7 @@ package main
 // (docs/architecture.md §16, M0).
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -395,11 +396,14 @@ func watchCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 		return err
 	}
 	lastState := s.State
+	watch := watchItems{print: printItem}
+	defer watch.flush()
 	for {
 		select {
 		case ev := <-c.Events():
 			switch {
 			case ev.GetSessionSnapshot() != nil:
+				watch.calls = nil // a rewritten transcript has its own sequence space
 				snap := ev.GetSessionSnapshot()
 				for _, t := range snap.Turns {
 					printTurn(t)
@@ -407,7 +411,7 @@ func watchCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 				fmt.Printf("── %d items so far\n", snap.ToSeq)
 			case ev.GetSessionItems() != nil:
 				for _, it := range ev.GetSessionItems().Items {
-					printItem(it)
+					watch.add(it)
 				}
 			case ev.GetTurnUpdate() != nil:
 				for _, t := range ev.GetTurnUpdate().Turns {
@@ -449,6 +453,51 @@ func watchCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []str
 	}
 }
 
+// watchItems holds running calls until their metadata is final. The watch
+// output is append-only, so it cannot revise a row that was already printed.
+type watchItems struct {
+	print func(*pb.Item)
+	calls map[string]*pb.Item
+}
+
+func (w *watchItems) add(it *pb.Item) {
+	if it.TurnStart || it.TurnEnd {
+		w.flush()
+	}
+	if id := it.ToolUseId; id != "" {
+		switch it.Kind {
+		case pb.ItemKind_ITEM_KIND_TOOL_USE:
+			if first := w.calls[id]; first != nil {
+				w.calls[id] = protocol.MergeToolItem(first, it)
+			} else {
+				if w.calls == nil {
+					w.calls = make(map[string]*pb.Item)
+				}
+				w.calls[id] = it
+			}
+			return
+		case pb.ItemKind_ITEM_KIND_TOOL_RESULT:
+			if call := w.calls[id]; call != nil {
+				w.print(protocol.MergeToolItem(call, it))
+				delete(w.calls, id)
+			}
+		}
+	}
+	w.print(it)
+}
+
+func (w *watchItems) flush() {
+	var calls []*pb.Item
+	for _, call := range w.calls {
+		calls = append(calls, call)
+	}
+	slices.SortFunc(calls, func(a, b *pb.Item) int { return cmp.Compare(a.Seq, b.Seq) })
+	for _, call := range calls {
+		w.print(call)
+	}
+	clear(w.calls)
+}
+
 func stats(t *pb.Turn) string {
 	return fmt.Sprintf("tools %d · thinking %d · %s", t.Stats.GetTools(), t.Stats.GetThinking(), time.Duration(t.Stats.GetDurationMs())*time.Millisecond)
 }
@@ -473,7 +522,13 @@ func printItem(it *pb.Item) {
 	text := it.Text
 	switch it.Kind {
 	case pb.ItemKind_ITEM_KIND_TOOL_USE:
-		text = it.ToolName + " " + it.ToolInput
+		text = strings.TrimSpace(it.ToolName + " " + cmp.Or(it.ToolSummary, it.FilePath, it.ToolInput))
+		if it.ToolKind != pb.ToolKind_TOOL_KIND_UNSPECIFIED {
+			text = "[" + enumName(it.ToolKind, "TOOL_KIND_") + "] " + text
+		}
+		if it.FilePath != "" && !strings.Contains(text, it.FilePath) {
+			text += " (" + it.FilePath + ")"
+		}
 	case pb.ItemKind_ITEM_KIND_NOTICE:
 		text = it.NoticeKind + ": " + it.Text
 	case pb.ItemKind_ITEM_KIND_MARKER:
@@ -486,6 +541,11 @@ func printItem(it *pb.Item) {
 		marks = " >"
 	}
 	fmt.Printf("%5d %-11s %-9s%s %s\n", it.Seq, kind, enumName(it.Role, "ROLE_"), marks, short(text, 120))
+	if it.Kind == pb.ItemKind_ITEM_KIND_TOOL_USE && it.Diff != "" {
+		for line := range strings.Lines(it.Diff) {
+			fmt.Printf("      %s\n", strings.TrimSuffix(line, "\n"))
+		}
+	}
 }
 
 // --- actions

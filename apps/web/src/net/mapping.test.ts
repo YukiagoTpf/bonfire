@@ -190,6 +190,24 @@ describe("sessions", () => {
 });
 
 describe("turns", () => {
+  it("keeps a tool at its first position and uses its latest details and result", () => {
+    const t = turn({ seqTo: 4n });
+    const items = [
+      item(1, { kind: ItemKind.TOOL_USE, toolUseId: "edit", toolName: "Edit", toolKind: ToolKind.OTHER }),
+      item(2, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "Working on it" }),
+      item(3, { kind: ItemKind.TOOL_USE, toolUseId: "edit", toolKind: ToolKind.EDIT, filePath: "a.txt", diff: "-old\n+new", linesAdded: 1, linesRemoved: 1 }),
+      item(4, { kind: ItemKind.TOOL_RESULT, toolUseId: "edit", diff: "+final", linesAdded: 1 }),
+    ];
+    const initial = loaded([t], items.slice(0, 2));
+    const blocks = turnView(t, addItems(initial, items.slice(2)), 0).blocks;
+    expect(blocks).toEqual(turnView(t, loaded([t], items), 0).blocks);
+    expect(blocks.map((b) => b.kind)).toEqual(["tools", "text"]);
+    const first = blocks[0];
+    expect(first?.kind === "tools" && first.calls).toEqual([
+      { id: "edit", kind: "edit", summary: "a.txt", diff: "+final", added: 1, startedAt: 1000, endedAt: 4000 },
+    ]);
+  });
+
   it("from items: words, tools with their results, a failed one, an interjection where it came", () => {
     const t = turn({ prompt: "Fix it", seqTo: 7n, interjections: ["also the docs"], interjectionSeqs: [5n], digest: "你：Fix it → fixed" });
     const items = [

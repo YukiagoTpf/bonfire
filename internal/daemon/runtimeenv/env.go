@@ -230,6 +230,7 @@ type rtSession struct {
 	itemCursor     uint64
 	hubCursor      uint64
 	items          []bufferedItem
+	toolItems      toolItemFilter
 	mentionedItems []string // in-memory ring for FetchFile path checks after ItemsAck pruning
 	bgTasks        map[string]runtime.BackgroundTask
 	live           liveTailState
@@ -4487,9 +4488,9 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 
 	case runtime.ToolOutputDeltaEvent:
 		e.mu.Lock()
-		if s.live.toolUseID != ev.ToolUseID {
+		if s.live.toolUseID != ev.ToolUseID || ev.Reset {
 			s.live.toolUseID = ev.ToolUseID
-			s.live.toolOutput = ev.Delta
+			s.live.toolOutput = truncateTailUTF8(ev.Delta, maxLiveTail)
 		} else {
 			s.live.toolOutput = truncateTailUTF8(s.live.toolOutput+ev.Delta, maxLiveTail)
 		}
@@ -5360,6 +5361,10 @@ func (e *Env) emitItemsNotifyLocked(
 	}
 	e.mu.Lock()
 	prevCur := s.itemCursor
+	if rewritten {
+		s.toolItems = nil
+	}
+	items = s.toolItems.filter(items)
 	for _, it := range items {
 		s.itemCursor++
 		if bi, err := encodeBufferedItem(s.itemCursor, it); err == nil {
@@ -5379,7 +5384,7 @@ func (e *Env) emitItemsNotifyLocked(
 	up := e.uplink
 	e.mu.Unlock()
 
-	if up == nil {
+	if up == nil || (len(items) == 0 && meta == nil && !todosSet && !rewritten) {
 		return
 	}
 	rep := &pb.ItemsReport{

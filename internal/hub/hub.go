@@ -138,6 +138,7 @@ type session struct {
 	edits map[string][]*pb.FileEdit
 	// To-do calls whose results are still to come, by tool_use_id.
 	todoCalls map[string]todoCall
+	recent    []recentLine
 	// LastTurnEndedAtMs when the turn that ended then was the team's and
 	// news to nobody (quietTurn): no push for it.
 	quietEnd int64
@@ -708,7 +709,33 @@ func (h *Hub) streamLocked(skey string, s *session) error {
 	}
 	s.stream, s.fold, s.loaded = st, &folder{}, true
 	if len(turns) == 1 {
-		s.fold.cur = turns[0]
+		t := turns[0]
+		s.fold.cur = t
+		// Recover open calls and their first positions when a running
+		// turn spans a hub restart. Bound the read under the hub lock.
+		const maxRestoreItems = 4096
+		if t.State == pb.TurnState_TURN_STATE_RUNNING && t.SeqTo-t.SeqFrom < maxRestoreItems {
+			items, err := h.store.Items(skey, t.SeqFrom, t.SeqTo, maxRestoreItems)
+			if err != nil {
+				s.loaded = false
+				return err
+			}
+			if len(items) > 0 && items[0].Seq == t.SeqFrom {
+				f := &folder{}
+				f.apply(items)
+				if f.cur != nil && f.cur.TurnId == t.TurnId {
+					f.cur.Digest, f.cur.Abandoned = t.Digest, t.Abandoned
+					f.cur.FromTeam, f.cur.TeamInterjections = t.FromTeam, t.TeamInterjections
+					// Link the persisted recent lines to their calls if
+					// they still match the suffix reconstructed here.
+					recent := session{sum: &pb.SessionSummary{Cwd: s.sum.Cwd}}
+					recent.applyRecent(f.recent)
+					restoreRecent(s, recent.recent)
+					f.recent, f.todos, f.started = nil, nil, nil
+					s.fold = f
+				}
+			}
+		}
 	}
 	return nil
 }

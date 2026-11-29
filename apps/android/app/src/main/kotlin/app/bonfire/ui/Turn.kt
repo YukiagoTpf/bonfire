@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.minimumInteractiveComponentSize
 import app.bonfire.ui.theme.LocalReducedMotion
+import app.bonfire.data.TurnTools
 import android.content.ClipData
 import android.content.Intent
 import android.os.Build
@@ -327,12 +328,16 @@ fun TurnView(
     val running = t.state == TurnState.TURN_STATE_RUNNING
     val writing = running && live.isNotBlank()
     val segs = remember(t.turn_id, t.rev) { segments(t) }
+    val hasOpenWork = segs.any { it is Segment.Work && open[t.turn_id + it.key] == true }
+    val tools = remember(items, t.seq_from, t.seq_to, hasOpenWork) {
+        TurnTools(if (hasOpenWork) (t.seq_from..t.seq_to).mapNotNull { items[it] } else emptyList())
+    }
     val lastWords = segs.indexOfLast { it is Segment.Words }
     val placed = placesInterjections(t)
     fun toggle(w: Segment.Work) {
         val now = open[t.turn_id + w.key] != true
         open[t.turn_id + w.key] = now
-        if (now) scope.launch { loadItems(w.from, w.to) }
+        if (now) scope.launch { loadItems(t.seq_from, t.seq_to) }
     }
     // Folded by an older hub, which did not say where they came: the user's as bubbles, then the team's as one
     // line (none in the team's own turn: the line on top has them).
@@ -360,7 +365,7 @@ fun TurnView(
                     scope.launch { loadItems(seg.step.seq_from, seg.step.seq_from) }
                 }
                 is Segment.Work -> {
-                    WorkGroup(seg, cwd, items, open[t.turn_id + seg.key] == true, live = running && i == segs.lastIndex, open = open) { toggle(seg) }
+                    WorkGroup(seg, cwd, items, tools, open[t.turn_id + seg.key] == true, live = running && i == segs.lastIndex, open = open) { toggle(seg) }
                     // What it sent to the phone, where it sent it.
                     val sent = t.shared.filter { seg.holds(it.seq) }
                     if (sent.isNotEmpty()) AttachmentList(sent, end = false)
@@ -479,7 +484,7 @@ private fun AnswerActions(text: String, onQuote: (String) -> Unit) {
  */
 @Composable
 private fun WorkGroup(
-    w: Segment.Work, cwd: String, items: Map<Long, Item>, expanded: Boolean, live: Boolean,
+    w: Segment.Work, cwd: String, items: Map<Long, Item>, tools: TurnTools, expanded: Boolean, live: Boolean,
     // The page's open lines: its tool calls' too, which an update to the turn would otherwise close
     // (docs/ui-research.md R8).
     open: MutableMap<String, Boolean>,
@@ -525,20 +530,18 @@ private fun WorkGroup(
                 Column(Modifier.padding(start = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     val inGroup = (w.from..w.to).mapNotNull { items[it] }
                     if (inGroup.isEmpty()) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = p.textTertiary)
-                    val results = inGroup.filter { it.kind == ItemKind.ITEM_KIND_TOOL_RESULT && it.tool_use_id.isNotEmpty() }
-                        .associateBy { it.tool_use_id }
-                    val paired = mutableSetOf<Long>()
                     // Screenshots it took and images it read: here, not with the answers.
                     val images = inGroup.mapNotNull { it.image?.takeIf { i -> it.kind == ItemKind.ITEM_KIND_IMAGE && i.blob_id.isNotEmpty() }?.toAttachment() }
                     for (it in inGroup) {
-                        if (it.kind == ItemKind.ITEM_KIND_TOOL_USE) {
-                            val r = results[it.tool_use_id]
-                            if (r != null) paired += r.seq
-                            val k = "call:${it.seq}"
-                            ToolCall(it, r, cwd, open[k] == true) { open[k] = open[k] != true }
+                        val call = tools.calls[it.seq]
+                        if (call != null) {
+                            val k = "call:${call.seq}"
+                            ToolCall(call, tools.results[call.tool_use_id], cwd, open[k] == true) { open[k] = open[k] != true }
                         } else if (it.kind == ItemKind.ITEM_KIND_IMAGE && it.image?.blob_id?.isNotEmpty() == true) {
                             BlobImage(it.image!!.toAttachment(), 100.dp, set = images)
-                        } else if (it.seq !in paired) {
+                        } else if (it.kind != ItemKind.ITEM_KIND_TOOL_USE &&
+                            !(it.kind == ItemKind.ITEM_KIND_TOOL_RESULT && tools.results[it.tool_use_id]?.seq == it.seq)
+                        ) {
                             StepItem(it)
                         }
                     }
@@ -569,7 +572,7 @@ private fun ToolCall(use: Item, result: Item?, cwd: String, open: Boolean, onTog
         ) {
             Icon(toolIcon(use.tool_kind), null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
             Text(
-                relPath(use.tool_summary, cwd).ifBlank { use.tool_name }, style = Mono, color = p.text,
+                relPath(use.tool_summary.ifBlank { use.file_path }, cwd).ifBlank { use.tool_name }, style = Mono, color = p.text,
                 maxLines = if (open) 12 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
             )
             if (use.lines_added + use.lines_removed > 0) {

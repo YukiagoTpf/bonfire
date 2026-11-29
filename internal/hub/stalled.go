@@ -67,7 +67,7 @@ func (h *Hub) closeStalledLocked() {
 		t.State, t.EndedAtMs = pb.TurnState_TURN_STATE_INTERRUPTED, now.UnixMilli()
 		t.Rev++
 		setActivity(t, nil, 0)
-		s.fold.open, s.fold.pending, s.fold.guessed = nil, nil, true
+		s.fold.guessed = true
 		if err := h.store.PutTurn(skey, t); err != nil {
 			h.log.Warn("storing a stalled turn failed", "session", skey, "err", err)
 		}

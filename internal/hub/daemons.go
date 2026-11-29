@@ -544,6 +544,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		sum.Background = nil
 		sum.Compactions, sum.CostUsd = 0, 0
 		sum.Todos, sum.Recent, s.todoCalls = nil, nil, nil
+		s.recent = nil
 	}
 	sum.Queued = applyQueue(sum.Queued, items)
 	sum.TeamQueued = h.teamQueuedLocked(skey, sum.Queued)
@@ -551,8 +552,8 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	if s.todoCalls == nil {
 		s.todoCalls = map[string]todoCall{}
 	}
-	sum.Todos = applyTodos(sum.Todos, s.todoCalls, items)
-	sum.Recent = applyRecent(sum.Recent, sum.Cwd, items)
+	sum.Todos = applyTodos(sum.Todos, s.todoCalls, fold.todos)
+	s.applyRecent(fold.recent)
 	h.tallyEditsLocked(skey, s, turns, r.Rewritten)
 	h.noteTurnsLocked(skey, turns, r.Rewritten)
 	if !r.Rewritten {

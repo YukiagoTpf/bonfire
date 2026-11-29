@@ -317,34 +317,23 @@ type wsTicketParam struct {
 	duplicate bool
 }
 
-// extractAndScrubTicket reads any ?ticket= query parameter, replaces every
-// ticket value in r.URL.RawQuery and r.RequestURI with REDACTED, and stores the
-// raw value in the request context so no downstream handler or access logger
-// can log the ticket.
+// extractAndScrubTicket reads any ?ticket= query parameter (including percent-
+// encoded keys), replaces every ticket value in r.URL.RawQuery and r.RequestURI
+// with REDACTED, and stores the raw value in the request context so no
+// downstream handler or access logger can log the ticket. Multiple ticket
+// parameters in any encoding or casing are rejected (duplicate=true).
 func extractAndScrubTicket(r *http.Request) *http.Request {
 	if r == nil || r.URL == nil {
 		return r
 	}
-	rawQuery := r.URL.RawQuery
-	if !rawQueryHasTicket(rawQuery) && !rawQueryHasTicket(queryPart(r.RequestURI)) {
-		return r
-	}
 	var p wsTicketParam
-	if rawQuery != "" {
-		vals, err := url.ParseQuery(rawQuery)
-		if err != nil {
-			// Malformed query containing ticket: fail closed and still scrub.
-			p.present = true
-			p.duplicate = true
-		} else if list, ok := vals["ticket"]; ok {
-			p.present = true
-			if len(list) == 1 {
-				p.raw = list[0]
-			} else {
-				p.duplicate = true
-			}
+	if r.URL.RawQuery != "" {
+		var scrubbed string
+		var changed bool
+		scrubbed, p, changed = parseAndScrubTicketQuery(r.URL.RawQuery)
+		if changed {
+			r.URL.RawQuery = scrubbed
 		}
-		r.URL.RawQuery = scrubRawQuery(rawQuery)
 	}
 	if r.RequestURI != "" {
 		r.RequestURI = scrubRequestURI(r.RequestURI)
@@ -360,60 +349,85 @@ func wsTicketFromRequest(r *http.Request) wsTicketParam {
 	return p
 }
 
-func queryPart(rawURI string) string {
-	_, q, ok := strings.Cut(rawURI, "?")
-	if !ok {
-		return ""
-	}
-	return q
-}
-
-func rawQueryHasTicket(q string) bool {
-	if q == "" {
-		return false
-	}
-	return strings.Contains(strings.ToLower(q), "ticket")
-}
-
-// scrubRawQuery replaces the value of every ticket parameter in a query string
-// with REDACTED, preserving non-secret parameters.
-func scrubRawQuery(rawQuery string) string {
-	if rawQuery == "" || !rawQueryHasTicket(rawQuery) {
-		return rawQuery
+// parseAndScrubTicketQuery parses a raw query string by URL-decoding every
+// parameter key (splitting on both '&' and legacy ';'), replaces every ticket
+// value with REDACTED, and returns the rebuilt query string plus extracted
+// ticket metadata. Any malformed percent-encoding fails closed by scrubbing the
+// value and marking the ticket unusable.
+func parseAndScrubTicketQuery(rawQuery string) (string, wsTicketParam, bool) {
+	if rawQuery == "" {
+		return "", wsTicketParam{}, false
 	}
 	parts := strings.Split(rawQuery, "&")
 	changed := false
-	for i, part := range parts {
-		// Also guard against legacy semicolon separators.
-		if strings.Contains(part, ";") {
-			subs := strings.Split(part, ";")
-			subChanged := false
-			for j, sub := range subs {
-				if k, _, hasEq := strings.Cut(sub, "="); strings.EqualFold(k, "ticket") {
-					if hasEq {
-						subs[j] = k + "=REDACTED"
-					}
-					subChanged = true
-				}
-			}
-			if subChanged {
-				parts[i] = strings.Join(subs, ";")
+	hasSemi := false
+	malformed := false
+	ticketCount := 0
+	var p wsTicketParam
+
+	scrubSeg := func(seg string) string {
+		rawKey, rawVal, hasEq := strings.Cut(seg, "=")
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			malformed = true
+			if hasEq {
 				changed = true
+				return rawKey + "=REDACTED"
 			}
+			return seg
+		}
+		if !strings.EqualFold(key, "ticket") {
+			return seg
+		}
+		ticketCount++
+		p.present = true
+		changed = true
+		if ticketCount == 1 && !hasSemi && key == "ticket" && hasEq {
+			val, verr := url.QueryUnescape(rawVal)
+			if verr != nil {
+				malformed = true
+			} else {
+				p.raw = val
+			}
+		} else {
+			p.duplicate = true
+			p.raw = ""
+		}
+		if hasEq {
+			return "ticket=REDACTED"
+		}
+		return "ticket"
+	}
+
+	for i, part := range parts {
+		if strings.Contains(part, ";") {
+			hasSemi = true
+			subs := strings.Split(part, ";")
+			for j, sub := range subs {
+				subs[j] = scrubSeg(sub)
+			}
+			parts[i] = strings.Join(subs, ";")
 			continue
 		}
-		k, _, hasEq := strings.Cut(part, "=")
-		if strings.EqualFold(k, "ticket") {
-			if hasEq {
-				parts[i] = k + "=REDACTED"
-			}
-			changed = true
-		}
+		parts[i] = scrubSeg(part)
+	}
+
+	if ticketCount > 1 || (p.present && (hasSemi || malformed)) {
+		p.duplicate = true
+		p.raw = ""
 	}
 	if !changed {
-		return rawQuery
+		return rawQuery, p, false
 	}
-	return strings.Join(parts, "&")
+	return strings.Join(parts, "&"), p, true
+}
+
+// scrubRawQuery replaces the value of every ticket parameter (in any casing or
+// percent-encoding) in a query string with REDACTED, preserving non-secret
+// parameters.
+func scrubRawQuery(rawQuery string) string {
+	scrubbed, _, _ := parseAndScrubTicketQuery(rawQuery)
+	return scrubbed
 }
 
 func scrubRequestURI(uri string) string {

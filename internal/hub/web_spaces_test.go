@@ -614,6 +614,99 @@ func TestWebSocketTicketScrubbedFromLogs(t *testing.T) {
 	}
 }
 
+func TestWebSocketTicketEncodedScrubAndDuplicates(t *testing.T) {
+	const allowed = "https://hub.example.com:8443"
+	var logBuf, accessBuf bytes.Buffer
+	var logMu sync.Mutex
+	lw := &lockedWriter{mu: &logMu, buf: &logBuf}
+	s, err := OpenStore(t.TempDir() + "/hub.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	logger := slog.New(slog.NewTextHandler(lw, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h, err := New(s, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SetAllowedOrigins([]string{allowed}); err != nil {
+		t.Fatal(err)
+	}
+	inner := h.Handler()
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner.ServeHTTP(w, r)
+		logMu.Lock()
+		accessBuf.WriteString(r.Method + " " + r.URL.RequestURI() + " raw=" + r.RequestURI + "\n")
+		logMu.Unlock()
+	})
+	srv := httptest.NewServer(wrapped)
+	t.Cleanup(srv.Close)
+
+	code, _ := s.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "web", time.Minute)
+	_, out, _ := crossOriginWebPair(t, srv.URL, allowed, code)
+
+	mint := func() string {
+		t.Helper()
+		_, tk, _, _ := requestWSTicket(t, srv.URL, out.Token, allowed)
+		if tk == "" {
+			t.Fatal("empty ticket")
+		}
+		return tk
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Percent-encoded ?x=ticket&%74icket=<tk> must scrub live ticket from logs and access URI.
+	tk1 := mint()
+	if ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?x=ticket&%74icket="+tk1, "", allowed); err == nil {
+		ws.CloseNow()
+	}
+
+	// 2. Standalone ?%74icket=<tk> (no literal "ticket") must scrub in logs AND HTTPS redirect.
+	tk2 := mint()
+	if ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?%74icket="+tk2, "", allowed); err == nil {
+		ws.CloseNow()
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://work.example.com:8443/v1/client?%74icket="+tk2+"&foo=1", nil)
+	redirectHTTPS(rec, req)
+	if loc := rec.Header().Get("Location"); strings.Contains(loc, tk2) || !strings.Contains(loc, "REDACTED") {
+		t.Fatalf("redirect Location leaked or failed to scrub encoded ticket: %q", loc)
+	}
+
+	// 3. Duplicate ticket params in any encoding, casing, or separator must be rejected (CloseAuth) AND scrubbed.
+	tkDup1, tkDup2, tkDup3, tkDup4 := mint(), mint(), mint(), mint()
+	for _, tc := range []struct {
+		name, query, secret string
+	}{
+		{"plain_plus_encoded", "ticket=" + tkDup1 + "&%74icket=other1", tkDup1},
+		{"two_encoded_cases", "%74icket=" + tkDup2 + "&%54icket=other2", tkDup2},
+		{"upper_plus_lower", "Ticket=" + tkDup3 + "&ticket=" + tkDup3, tkDup3},
+		{"semicolon_plus_encoded", "ticket=" + tkDup4 + ";%74icket=other4", tkDup4},
+	} {
+		ws, _, err := dialWeb(ctx, srv.URL, "/v1/client?"+tc.query, "", allowed)
+		if err != nil {
+			t.Fatalf("%s: dial failed: %v", tc.name, err)
+		}
+		if got := closeCode(ws); got != protocol.CloseAuth {
+			t.Fatalf("%s: close code %v, want CloseAuth (4401)", tc.name, got)
+		}
+	}
+
+	logMu.Lock()
+	hubLogs := logBuf.String()
+	accessLogs := accessBuf.String()
+	logMu.Unlock()
+	for _, secret := range []string{tk1, tk2, tkDup1, tkDup2, tkDup3, tkDup4, "other1", "other2", "other4"} {
+		if strings.Contains(hubLogs, secret) {
+			t.Fatalf("hub debug log leaked %q:\n%s", secret, hubLogs)
+		}
+		if strings.Contains(accessLogs, secret) {
+			t.Fatalf("access log leaked %q:\n%s", secret, accessLogs)
+		}
+	}
+}
+
 type lockedWriter struct {
 	mu  *sync.Mutex
 	buf *bytes.Buffer

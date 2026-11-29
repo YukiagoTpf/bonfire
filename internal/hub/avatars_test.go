@@ -93,10 +93,7 @@ func TestSessionEmoji(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("set again", "🔥", true, "🧩")
-	h2, err := New(th.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, th.store)
 	if s := h2.sessions[key].sum; s.Emoji != "🔥" || !s.EmojiByUser || s.AgentEmoji != "🧩" {
 		t.Fatalf("after a restart %v", s)
 	}
@@ -250,10 +247,7 @@ func TestPersonas(t *testing.T) {
 	}
 
 	// Kept across a restart.
-	h2, err := New(th.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, th.store)
 	if p := h2.personas["f0"]; len(h2.personas) != maxPersonas || p.GetImageId() != idOf(png(2)) {
 		t.Fatalf("after a restart: %d, %v", len(h2.personas), p)
 	}

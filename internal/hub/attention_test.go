@@ -92,10 +92,7 @@ func TestBriefsAndTurnDigests(t *testing.T) {
 	}
 
 	// A restarted hub has it all.
-	h2, err := New(th.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, th.store)
 	if g := h2.sessions[key].sum.GetBrief().GetGoal(); g != "agent 写的" {
 		t.Fatalf("after a restart: %q", g)
 	}
@@ -269,10 +266,7 @@ func TestAttentionRules(t *testing.T) {
 	if after != 5*time.Minute {
 		t.Fatalf("the teams escalate after %v", after)
 	}
-	h2, err := New(th.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, th.store)
 	if r := h2.AttentionRules(); r.ArchiveIdleHours != 2 || r.ArchiveTests || r.EscalateAfterMinutes != 5 {
 		t.Fatalf("after a restart %v", r)
 	}

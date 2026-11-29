@@ -454,10 +454,7 @@ func TestLedgerHandoffRecoveryKeepsOneEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := New(h.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	restarted := reloadHub(t, h.store)
 	got, err := restarted.confirmHandoff(draft.Id)
 	if err != nil || got.State != pb.HandoffState_HANDOFF_STATE_FAILED || !strings.Contains(got.Error, "uncertain") {
 		t.Fatal(got, err)

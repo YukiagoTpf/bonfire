@@ -3,6 +3,8 @@ package hub
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -307,6 +309,32 @@ func newTestHub(t *testing.T) *testHub {
 		t.Fatal(err)
 	}
 	return th
+}
+
+// reloadHub loads a Hub from a snapshot of s, as a process restart would
+// see the files, without writing s. New(s) on a live hub marks machines
+// offline and advances the store revision, so the live hub then logs
+// "fleet revision out of step".
+func reloadHub(t *testing.T, s *Store) *Hub {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), "hub.db")
+	if _, err := s.db.Exec("VACUUM INTO " + sqliteString(dst)); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	h, err := New(store, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func sqliteString(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func (th *testHub) connect(t *testing.T) *fakeDaemon {

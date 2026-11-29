@@ -1008,6 +1008,7 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 
 	// 2. Handle runningPromptId transitions (a wake that waited in the queue, or one
 	// that started directly).
+	lateTurnID, lateSteer := r.settleLateSteerFallbackLocked(p.RunningPromptID, p.RunningText)
 	if p.RunningPromptID != "" {
 		switch {
 		case p.RunningPromptID != v.nativePromptID && r.isRecentlySettledNativePromptLocked(p.RunningPromptID):
@@ -1084,7 +1085,13 @@ func (f *grokFlavor) handleQueueChanged(r *acpRunner, params json.RawMessage) {
 		r.sendRefusedForAgentQueue = false
 		idleAgain = startNow == nil && !r.inTurn && r.pendingUserTurn == nil && r.pendingNext == nil
 	}
+	if lateSteer != nil && r.steerSettledIdleLocked() {
+		idleAgain = true
+	}
 	r.mu.Unlock()
+	if lateSteer != nil {
+		r.sendEventLocked(lateTurnID, "", "", func(m runtime.EventMeta) runtime.Event { return withEventMeta(lateSteer, m) })
+	}
 	if idleAgain && !r.eventsClosed {
 		idle := true
 		ev := runtime.SessionMetaEvent{EventMeta: runtime.EventMeta{Seq: r.eventSeq.Add(1), At: r.host.Now()}, Idle: &idle}

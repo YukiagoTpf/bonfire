@@ -188,6 +188,7 @@ type adapterState struct {
 	ActivePromptText          string                            `json:"active_prompt_text,omitempty"`
 	ActiveNativePromptID      string                            `json:"active_native_prompt_id,omitempty"`
 	ActiveSteer               *pendingInterjectSend             `json:"active_steer,omitempty"`
+	UnclaimedSteerFallbacks   map[string]int64                  `json:"unclaimed_steer_fallbacks,omitempty"`
 	LastSettledNativePromptID string                            `json:"last_settled_native_prompt_id,omitempty"`
 	RecentlySettledPrompts    []string                          `json:"recently_settled_prompts,omitempty"`
 	IgnoredPreTurnWakeID      string                            `json:"ignored_pre_turn_wake_id,omitempty"`
@@ -285,6 +286,7 @@ type acpRunner struct {
 	activePromptText          string
 	activeNativePromptID      string
 	activeSteer               *pendingInterjectSend // the steer the running fallback turn runs (QueueStarted sent)
+	unclaimedSteerFallbacks   map[string]int64      // output-first fallback prompt ID to latest RPC ID at its start
 	lastSettledNativePromptID string
 	recentlySettledPrompts    []string
 	ignoredPreTurnWakeID      string
@@ -647,6 +649,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		activePromptText:          p.ActivePromptText,
 		activeNativePromptID:      p.ActiveNativePromptID,
 		activeSteer:               p.ActiveSteer,
+		unclaimedSteerFallbacks:   p.UnclaimedSteerFallbacks,
 		lastSettledNativePromptID: p.LastSettledNativePromptID,
 		recentlySettledPrompts:    append([]string(nil), p.RecentlySettledPrompts...),
 		ignoredPreTurnWakeID:      p.IgnoredPreTurnWakeID,
@@ -999,6 +1002,7 @@ func (r *acpRunner) snapshotStateLocked(eventSeq uint64) runtime.RunnerState {
 		ActivePromptText:          r.activePromptText,
 		ActiveNativePromptID:      r.activeNativePromptID,
 		ActiveSteer:               r.activeSteer,
+		UnclaimedSteerFallbacks:   maps.Clone(r.unclaimedSteerFallbacks),
 		LastSettledNativePromptID: r.lastSettledNativePromptID,
 		RecentlySettledPrompts:    append([]string(nil), r.recentlySettledPrompts...),
 		IgnoredPreTurnWakeID:      r.ignoredPreTurnWakeID,
@@ -1920,6 +1924,11 @@ func (r *acpRunner) emitLocked(turnID, parentTool, childSID string, build func(r
 	r.emitMu.Lock()
 	defer r.emitMu.Unlock()
 	r.flushOwedTurnStartLocked()
+	r.sendEventLocked(turnID, parentTool, childSID, build)
+}
+
+// sendEventLocked publishes an event with emitMu held and mu released.
+func (r *acpRunner) sendEventLocked(turnID, parentTool, childSID string, build func(runtime.EventMeta) runtime.Event) {
 	if r.eventsClosed {
 		return
 	}
@@ -2046,6 +2055,7 @@ func (r *acpRunner) recordRecentlySettledNativePromptLocked(promptID string) {
 	if !slices.Contains(r.recentlySettledPrompts, promptID) {
 		r.recentlySettledPrompts = append(r.recentlySettledPrompts, promptID)
 		for len(r.recentlySettledPrompts) > maxRecentlySettledPrompts {
+			delete(r.unclaimedSteerFallbacks, r.recentlySettledPrompts[0])
 			r.recentlySettledPrompts = r.recentlySettledPrompts[1:]
 		}
 	}
@@ -2508,15 +2518,18 @@ func (r *acpRunner) openAgentInitiatedTurn(trigger runtime.TurnTrigger, msgID, t
 	unclaimed := false
 	r.activeSteer = nil
 	if isGrokSteerFallback(msgID) {
-		// Opened from output, the prompt text is known only if a queue change
-		// named it. Without it, nothing tells which steer this is (never recorded:
-		// the queue change always came first); unclaimed, its steer is handed back
-		// later and delivered twice.
 		claim := grokWakeTurn(msgID, prompt)
 		unclaimed = !r.claimSteerFallbackLocked(claim)
 		trigger, clientMsgID, prompt = claim.Trigger, claim.ClientMsgID, claim.Text
 		if clientMsgID != "" {
 			r.activeSteer = &pendingInterjectSend{ClientMsgID: clientMsgID, Text: prompt}
+		} else if r.hasOpenSteersLocked() {
+			// Output identifies the fallback before queue/changed supplies its text.
+			// Only steers already written could have started this turn.
+			if r.unclaimedSteerFallbacks == nil {
+				r.unclaimedSteerFallbacks = make(map[string]int64)
+			}
+			r.unclaimedSteerFallbacks[msgID] = r.rpcIDSeq
 		}
 	}
 	r.inTurn = true

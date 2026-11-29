@@ -567,6 +567,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
   - 发队头时 daemon 被停掉、或者 holder 连接断了：不算失败，队头留在 `sending`；下次启动或重连上 holder 后按下一条处理（重连后也先等 3 秒让重放说话，再推一次队列）。
   - 重启时队头还是 `sending`：`turns.jsonl` 里有带它 `client_msg_id` 的轮就出队；agent 的轮不带 `client_msg_id` 的，看标成 `sending` 之后记下的轮里有没有同样的话（不算重放的旧轮）；接回活着的 holder 时先等 3 秒，让 holder 重放的帧说话；都没有就再发一次。
   - 中途补充 agent 没接住（`QueueDiscarded`、`QueueRefused`，或 `NotThisTurn` 重试仍忙）、斜杠命令忙时被拒：放回队头并说明（排在已经在队头等着的插话后面、按交还的先后，`queue` 文件里标 `steer`）；只认 runtimeenv 自己发出的插话（按 `client_msg_id`，没带的发之前补一个），agent 或扩展自己排的条目只记日志、不当成用户的话重发。发出的插话连 id 带原文存在会话记录里（最多 256 条、原文合计 1 MiB），重启后才交还的、交还时没带原文的也认得、能放回；交还过的立刻从记录里删掉，holder 重放同一条交还不会再排一次；agent 表示已经读到的（`QueueStarted`、`QueueCompleted`、带这个 `client_msg_id` 的插话消息或 `TurnStarted`）也删掉；那一轮结束时还留着的只留 id、不留原文（之后才交还的用 agent 带回的原文）。Pi 可能先交还（`QueueDiscarded`）、后来又报已经读到（`QueueStarted`）：以后到的为准，放回队头的那条拿掉（还在等着处理的交还直接作废），对话里说一声，不再发；正在发的那条由它自己的发送结果决定。`QueueCancelled` 是用户自己取消的（打断、清空）：不再发，对话里说一声。
+  - Grok ACP 补跑插话时，如果输出先到，适配器先开一轮续跑。`queue/changed` 后到时，用原生 `promptId` 和提示文字核对补跑开始前发出的插话。轮还在跑就报一条插话，轮已结束就报 `QueueCompleted`。确认过的插话从发送记录里删掉。
   - 撤回、清空只改本地队列；立即发送：agent 在忙按中途补充发（不支持的回 `unsupported`），空闲直接开新轮。按中途补充发的，适配器收下以后才出队；全部立即发送碰到一条没收下的就停，后面的留在它后面。结束会话时队里的标取消并说明。
   - 队里还有要发的，会话对 hub 一直报 `WORKING`，hub 不会清掉「排队中」，也不会先推「做完了」。
 - **轮次和锚点**：`turns.jsonl` 每轮记 `turn_id`、原生锚点、开头那句话（超 4 KiB 存前缀加全文 hash）和 `client_msg_id`。锚点轮结束才知道的，追加一条 `anchor` 记录。回退、分叉只按锚点交给适配器；老客户端的 `prompt + skip` 在这里翻成锚点，没有锚点回 `not_found`。

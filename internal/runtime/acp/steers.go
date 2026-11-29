@@ -31,7 +31,9 @@ import (
 //     running (claimSteerFallbackLocked, by its text). The turn's TurnStarted is
 //     its outcome: Trigger user, AgentInitiated, its ClientMsgID and text,
 //     preceded by QueueStarted and closed by QueueCompleted when that turn ends,
-//     the way the Claude adapter reports a late steer. Until then it waits
+//     the way the Claude adapter reports a late steer. If its output arrived
+//     before the queue text, report the steer when that text arrives (see
+//     settleLateSteerFallbackLocked). Until then it waits
 //     (AwaitingFallback once its turn ended, on its own or failed, or accepted
 //     while no turn ran), and Send(WhenNowIfIdle) answers ErrTurnBusy: a prompt
 //     sent meanwhile would run after the fallback and could not be told from it.
@@ -289,23 +291,50 @@ func isGrokSteerFallback(promptID string) bool {
 func (r *acpRunner) claimSteerFallbackLocked(next *pendingNextTurn) bool {
 	next.Trigger = runtime.TriggerContinuation
 	next.ClientMsgID = ""
-	i := r.openSteerByTextLocked(next.Text)
-	if i < 0 {
+	s, ok := r.takeSteerFallbackLocked(next.Text, r.rpcIDSeq)
+	if !ok {
 		return false
 	}
-	s := &r.pendingInterjects[i]
-	s.Closed, s.TurnEnds = true, 0
 	next.Trigger = runtime.TriggerUser
 	next.ClientMsgID = s.ClientMsgID
 	next.Text = s.Text
-	r.pruneSteersLocked()
 	return true
+}
+
+// settleLateSteerFallbackLocked handles queue text for a fallback already opened
+// from its output. Its TurnStarted has already been emitted. Attach may restore
+// the observation even after the turn ended (r.mu held).
+func (r *acpRunner) settleLateSteerFallbackLocked(promptID, text string) (string, runtime.Event) {
+	maxRPCID, seen := r.unclaimedSteerFallbacks[promptID]
+	if !seen {
+		return "", nil
+	}
+	s, ok := r.takeSteerFallbackLocked(text, maxRPCID)
+	if !ok {
+		return "", nil
+	}
+	delete(r.unclaimedSteerFallbacks, promptID)
+	if r.inTurn && r.activeNativePromptID == promptID {
+		return r.activeTurnID, steerTaken(s)
+	}
+	return "", steerHandback(s, runtime.QueueCompleted, "")
+}
+
+func (r *acpRunner) takeSteerFallbackLocked(text string, maxRPCID int64) (pendingInterjectSend, bool) {
+	i := r.openSteerByTextLocked(text, maxRPCID)
+	if i < 0 {
+		return pendingInterjectSend{}, false
+	}
+	s := r.pendingInterjects[i]
+	r.pendingInterjects[i].Closed, r.pendingInterjects[i].TurnEnds = true, 0
+	r.pruneSteersLocked()
+	return s, true
 }
 
 // markSteerFallbackQueuedLocked notes a fallback listed in Grok's queue entries
 // for the open steer with its text (r.mu held).
 func (r *acpRunner) markSteerFallbackQueuedLocked(text string) {
-	if i := r.openSteerByTextLocked(text); i >= 0 {
+	if i := r.openSteerByTextLocked(text, r.rpcIDSeq); i >= 0 {
 		r.pendingInterjects[i].FallbackQueued = true
 	}
 }
@@ -314,12 +343,12 @@ func (r *acpRunner) markSteerFallbackQueuedLocked(text string) {
 // stands for: the same text, else one it is a prefix of (Grok may cut a long text,
 // with or without an ellipsis). There is no other fallback: a fallback for a steer
 // already ended must not take another one's place (r.mu held).
-func (r *acpRunner) openSteerByTextLocked(text string) int {
+func (r *acpRunner) openSteerByTextLocked(text string, maxRPCID int64) int {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return -1
 	}
-	open := func(s pendingInterjectSend) bool { return s.Accepted && !s.Closed }
+	open := func(s pendingInterjectSend) bool { return s.Accepted && !s.Closed && s.RPCID <= maxRPCID }
 	if i := slices.IndexFunc(r.pendingInterjects, func(s pendingInterjectSend) bool {
 		return open(s) && matchesRunningPromptText(s.Text, text)
 	}); i >= 0 {

@@ -442,7 +442,7 @@ private struct PermissionForm: View {
         }
         // Each way to allow on its own row, with what it lets through.
         if destructive {
-            NoticeLine(kind: .warning, text: "这一步改不回来，允许前会再问一次").font(.footnote)
+            NoticeLine(kind: .warning, text: destructiveLine(p) + "。允许前会再问一次").font(.footnote)
         }
         OptionBox(options: [.init(label: "允许")] + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
             let scope: Bonfire_V1_PermissionScope = i == 0 ? .once : grants[i - 1].scope
@@ -456,7 +456,7 @@ private struct PermissionForm: View {
             }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("「\(p.summary.isEmpty ? p.toolName : p.summary)」做了就改不回来")
+            Text("「\(p.summary.isEmpty ? p.toolName : p.summary)」" + (p.destructiveReason.isEmpty ? "" : p.destructiveReason + "，") + "做了就改不回来")
         }
         // One field for the reason; the button says whether it goes along.
         HStack(spacing: 8) {

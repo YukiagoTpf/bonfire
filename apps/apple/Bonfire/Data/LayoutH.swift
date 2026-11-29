@@ -139,9 +139,17 @@ func permissionVerb(_ p: Bonfire_V1_PermissionRequest) -> String {
     ["edit", "write", "multiedit"].contains(p.toolName.lowercased()) ? "要改" : "要运行"
 }
 
-/// A permission whose action cannot be undone (PermissionOption.destructive).
+/// A permission whose action cannot be undone: the daemon says so for the
+/// request (PermissionRequest.destructive), or the agent for an option.
 func isDestructive(_ p: Bonfire_V1_PermissionRequest) -> Bool {
-    p.options.contains(where: \.destructive)
+    p.destructive || p.options.contains(where: \.destructive)
+}
+
+/// What a destructive permission's card says, with why when the daemon
+/// says (「这一步改不回来：会递归或强制删除文件」).
+func destructiveLine(_ p: Bonfire_V1_PermissionRequest) -> String {
+    let why = p.destructiveReason.trimmingCharacters(in: .whitespaces)
+    return why.isEmpty ? "这一步改不回来" : "这一步改不回来：\(why)"
 }
 
 /// A Worker of `leader` (not taken over) waiting on the user while the

@@ -193,6 +193,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         switch d["ix_kind"] {
         case "permission":
             r = .with { $0.permission = .with { $0.allow = key == "allow"; if key == "allow" { $0.scope = .once } } }
+        case "permission_destructive":
+            // Never allowed from a notification (docs/protocol.md §13.3).
+            guard key == "deny" else { return "请在 App 里回答" }
+            r = .with { $0.permission = .with { $0.allow = false } }
         case "dialog":
             r = .with { $0.dialog = .with { $0.optionKey = key; $0.rev = d["rev"] ?? "" } }
         case "question":

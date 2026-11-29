@@ -16,9 +16,10 @@ struct QuickAnswer: Identifiable {
 func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     switch ix.content {
     case .permission(let p):
+        // What cannot be undone is never allowed in one tap (ui-guidelines 6.4).
+        if isDestructive(p) { return [QuickAnswer(label: "拒绝", resolution: .with { $0.permission = .with { $0.allow = false } })] }
         var out = [QuickAnswer(label: "允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .once } }, primary: true)]
-        // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
-        for g in permissionGrants(p) where !(isDestructive(p) && g.scope == .always) {
+        for g in permissionGrants(p) {
             out.append(QuickAnswer(label: grantLabel(g.scope), resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = g.scope } }))
         }
         out.append(QuickAnswer(label: "拒绝", resolution: .with { $0.permission = .with { $0.allow = false } }))
@@ -84,7 +85,7 @@ func cardTitle(_ ix: Interaction, agent: String) -> String {
     let kind = switch ix.content {
     case .question: "question"
     case .plan: "plan"
-    case .permission: "permission"
+    case .permission(let p): isDestructive(p) ? "permission_destructive" : "permission"
     case .dialog: "dialog"
     case .form: "form"
     case nil: ""

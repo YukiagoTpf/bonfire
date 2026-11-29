@@ -136,4 +136,17 @@ struct ChatItemsTests {
         let ix = Interaction.with { $0.id = "i"; $0.permission = p }
         #expect(!quickAnswers(ix).contains { $0.resolution.permission.scope == .always })
     }
+
+    /// The daemon's own verdict counts as much as an option's: no allow in one tap.
+    @Test func aRequestMarkedDestructiveHasNoQuickAllow() {
+        let p = Bonfire_V1_PermissionRequest.with {
+            $0.toolName = "Bash"; $0.summary = "rm -rf build"
+            $0.destructive = true; $0.destructiveReason = "会递归或强制删除文件"
+        }
+        #expect(isDestructive(p))
+        #expect(destructiveLine(p) == "这一步改不回来：会递归或强制删除文件")
+        let ix = Interaction.with { $0.id = "i"; $0.permission = p }
+        #expect(!quickAnswers(ix).contains { $0.resolution.permission.allow })
+        #expect(!isDestructive(.with { $0.toolName = "Bash"; $0.summary = "ls" }))
+    }
 }

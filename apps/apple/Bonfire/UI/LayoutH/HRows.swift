@@ -426,7 +426,7 @@ struct HAskPanel: View {
                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 10))
                     .accessibilityLabel(permissionVerb(p) == "要改" ? "要改的文件：\(p.summary)" : "要运行的命令：\(p.summary)")
                 if ask.destructive {
-                    NoticeLine(kind: .warning, text: "这一步改不回来，打开会话看清楚再定").font(.footnote)
+                    NoticeLine(kind: .warning, text: destructiveLine(p) + "。打开会话看清楚再定").font(.footnote)
                 }
             }
         } else if let card = ask.card {

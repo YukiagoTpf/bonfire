@@ -106,7 +106,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	dev, token, err := s.hub.store.RedeemPairCodeAs(strings.TrimSpace(req.Code), req.Platform, pairAllows(req.Platform))
 	if errors.Is(err, ErrWrongRole) {
 		s.fails.fail(ip)
-		jsonError(w, http.StatusForbidden, "this code is not for a browser; make a device code")
+		jsonError(w, http.StatusForbidden, "this code is not for a client; make a device code")
 		return
 	}
 	if errors.Is(err, ErrBadCode) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -499,4 +500,103 @@ func TestLinkScopeRelay(t *testing.T) {
 	if protocol.CodeOf(err) != protocol.CodeForbidden {
 		t.Fatalf("relay HandleRequest: %v", err)
 	}
+}
+
+func startEchoListener(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_, _ = io.Copy(c, c)
+			}(c)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestRelayClosedOnRevocationAndDrain(t *testing.T) {
+	th := newTestHub(t)
+	echoAddr := startEchoListener(t)
+	const space = "hcomp1"
+	th.addRelayForTest(space, echoAddr)
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+
+	assertEcho := func(c net.Conn, msg string) {
+		t.Helper()
+		c.SetDeadline(time.Now().Add(time.Second))
+		defer c.SetDeadline(time.Time{})
+		if _, err := c.Write([]byte(msg)); err != nil {
+			t.Fatalf("write %q: %v", msg, err)
+		}
+		buf := make([]byte, len(msg))
+		if _, err := io.ReadFull(c, buf); err != nil || string(buf) != msg {
+			t.Fatalf("echo %q: got %q err=%v", msg, buf, err)
+		}
+	}
+	assertClosed := func(label string, c net.Conn) {
+		t.Helper()
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, 1)
+		n, err := c.Read(buf)
+		var ne net.Error
+		if err == nil || n > 0 || (errors.As(err, &ne) && ne.Timeout()) {
+			t.Fatalf("%s: expected closed tunnel, read %d bytes err=%v", label, n, err)
+		}
+	}
+
+	d1, tok1 := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	d2, tok2 := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	_, tok3 := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+	code1, _, c1 := bonfireCONNECT(t, srv.URL, space+":443", tok1)
+	if code1 != http.StatusOK {
+		t.Fatalf("c1 CONNECT: %d", code1)
+	}
+	defer c1.Close()
+	code2, _, c2 := bonfireCONNECT(t, srv.URL, space+":443", tok2)
+	if code2 != http.StatusOK {
+		t.Fatalf("c2 CONNECT: %d", code2)
+	}
+	defer c2.Close()
+
+	assertEcho(c1, "ok1\n")
+	assertEcho(c2, "ok2\n")
+
+	// 1. closeRevoked closes d1's tunnel without disturbing d2.
+	if err := th.store.RevokeDevice(d1.ID); err != nil {
+		t.Fatal(err)
+	}
+	th.closeRevoked()
+	assertClosed("after closeRevoked", c1)
+	assertEcho(c2, "still-ok2\n")
+
+	// 2. closeDevice closes d2's tunnel immediately.
+	th.closeDevice(d2.ID)
+	assertClosed("after closeDevice", c2)
+
+	// 3. Drain closes remaining active tunnels instead of waiting out the deadline.
+	code3, _, c3 := bonfireCONNECT(t, srv.URL, space+":443", tok3)
+	if code3 != http.StatusOK {
+		t.Fatalf("c3 CONNECT: %d", code3)
+	}
+	defer c3.Close()
+	assertEcho(c3, "ok3\n")
+
+	start := time.Now()
+	th.Drain(2 * time.Second)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Drain took %v waiting for active relay tunnel", elapsed)
+	}
+	assertClosed("after Drain", c3)
 }

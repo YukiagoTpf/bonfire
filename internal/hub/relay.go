@@ -50,41 +50,133 @@ var (
 const relayAuthenticate = `Basic realm="bonfire-relay"`
 const maxProxyAuth = 4096
 
-// relayGate counts concurrent CONNECT tunnels per device and per space.
-type relayGate struct {
+// relayHandle tracks one active CONNECT tunnel so revocation or shutdown can
+// close both ends immediately.
+type relayHandle struct {
+	device string
+	space  string
 	mu     sync.Mutex
-	device map[string]int
-	space  map[string]int
+	stop   context.CancelFunc
+	client net.Conn
+	remote net.Conn
+	closed bool
 }
 
-func (g *relayGate) acquire(device, space string, maxDev, maxSpace int) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.device == nil {
-		g.device, g.space = map[string]int{}, map[string]int{}
-	}
-	if g.device[device] >= maxDev || g.space[space] >= maxSpace {
+func (r *relayHandle) setConns(client, remote net.Conn) bool {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		if client != nil {
+			client.Close()
+		}
+		if remote != nil {
+			remote.Close()
+		}
 		return false
 	}
-	g.device[device]++
-	g.space[space]++
+	r.client, r.remote = client, remote
+	r.mu.Unlock()
 	return true
 }
 
-func (g *relayGate) release(device, space string) {
+func (r *relayHandle) close() {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	r.closed = true
+	stop, client, remote := r.stop, r.client, r.remote
+	r.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if client != nil {
+		client.Close()
+	}
+	if remote != nil {
+		remote.Close()
+	}
+}
+
+// relayGate counts and tracks active CONNECT tunnels per device and per space.
+type relayGate struct {
+	mu       sync.Mutex
+	device   map[string]int
+	space    map[string]int
+	byDevice map[string]map[*relayHandle]struct{}
+}
+
+func (g *relayGate) acquire(device, space string, maxDev, maxSpace int, stop context.CancelFunc) *relayHandle {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.device[device] > 0 {
-		g.device[device]--
-		if g.device[device] == 0 {
-			delete(g.device, device)
+	if g.device == nil {
+		g.device = map[string]int{}
+		g.space = map[string]int{}
+		g.byDevice = map[string]map[*relayHandle]struct{}{}
+	}
+	if g.device[device] >= maxDev || g.space[space] >= maxSpace {
+		return nil
+	}
+	rh := &relayHandle{device: device, space: space, stop: stop}
+	g.device[device]++
+	g.space[space]++
+	if g.byDevice[device] == nil {
+		g.byDevice[device] = map[*relayHandle]struct{}{}
+	}
+	g.byDevice[device][rh] = struct{}{}
+	return rh
+}
+
+func (g *relayGate) release(rh *relayHandle) {
+	if rh == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if set := g.byDevice[rh.device]; set != nil {
+		delete(set, rh)
+		if len(set) == 0 {
+			delete(g.byDevice, rh.device)
 		}
 	}
-	if g.space[space] > 0 {
-		g.space[space]--
-		if g.space[space] == 0 {
-			delete(g.space, space)
+	if g.device[rh.device] > 0 {
+		g.device[rh.device]--
+		if g.device[rh.device] == 0 {
+			delete(g.device, rh.device)
 		}
+	}
+	if g.space[rh.space] > 0 {
+		g.space[rh.space]--
+		if g.space[rh.space] == 0 {
+			delete(g.space, rh.space)
+		}
+	}
+}
+
+func (g *relayGate) closeDevice(device string) {
+	g.mu.Lock()
+	var list []*relayHandle
+	for rh := range g.byDevice[device] {
+		list = append(list, rh)
+	}
+	g.mu.Unlock()
+	for _, rh := range list {
+		rh.close()
+	}
+}
+
+func (g *relayGate) closeAll() {
+	g.mu.Lock()
+	var list []*relayHandle
+	for _, set := range g.byDevice {
+		for rh := range set {
+			list = append(list, rh)
+		}
+	}
+	g.mu.Unlock()
+	for _, rh := range list {
+		rh.close()
 	}
 }
 
@@ -278,13 +370,21 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	perDev, perSpace, bps, idle := h.relaySettings()
-	if !h.relays.acquire(dev.ID, hubID, perDev, perSpace) {
+	ctx, stop := context.WithCancel(r.Context())
+	defer stop()
+	rh := h.relays.acquire(dev.ID, hubID, perDev, perSpace, stop)
+	if rh == nil {
 		relayError(w, http.StatusTooManyRequests, "too many relays")
 		return
 	}
-	defer h.relays.release(dev.ID, hubID)
+	h.serving.Add(1)
+	defer h.serving.Done()
+	defer h.relays.release(rh)
+	defer rh.close()
+	stopWatch := context.AfterFunc(ctx, rh.close)
+	defer stopWatch()
 
-	dctx, cancel := context.WithTimeout(r.Context(), callTimeout)
+	dctx, cancel := context.WithTimeout(ctx, callTimeout)
 	remote, err := h.dialRelay(dctx, addr)
 	cancel()
 	if err != nil {
@@ -304,6 +404,9 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer client.Close()
+	if !rh.setConns(client, remote) {
+		return
+	}
 	if _, err := buf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
@@ -318,8 +421,6 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var n atomic.Int64
 	rate := &byteRate{n: bps}
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
 	errc := make(chan error, 2)
 	go func() {
 		errc <- relayPump(ctx, remote, src, client, &n, idle, rate)
@@ -328,9 +429,7 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		errc <- relayPump(ctx, client, remote, remote, &n, idle, rate)
 	}()
 	<-errc
-	stop()
-	client.Close()
-	remote.Close()
+	rh.close()
 	<-errc
 	h.log.Info("relay closed", "device", dev.ID, "space", hubID,
 		"duration", time.Since(start).Round(time.Millisecond), "bytes", n.Load())

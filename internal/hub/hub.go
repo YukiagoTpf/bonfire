@@ -345,6 +345,7 @@ func (h *Hub) Run(ctx context.Context) {
 // Drain waits, up to d, for the connections being served to end: after
 // Serve returns their handlers still write what the ends changed.
 func (h *Hub) Drain(d time.Duration) {
+	h.relays.closeAll()
 	done := make(chan struct{})
 	go func() {
 		h.serving.Wait()
@@ -433,6 +434,9 @@ func (h *Hub) closeRevoked() {
 	h.mu.Unlock()
 	for _, f := range gone {
 		f()
+	}
+	for id := range revoked {
+		h.relays.closeDevice(id)
 	}
 }
 

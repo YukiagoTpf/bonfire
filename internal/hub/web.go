@@ -271,6 +271,7 @@ func (h *Hub) closeDevice(id string) {
 	for _, c := range gone {
 		c.close(protocol.CloseRevoked, "revoked")
 	}
+	h.relays.closeDevice(id)
 }
 
 // pairAllows restricts browsers and the desktop app to client device codes.

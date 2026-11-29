@@ -129,9 +129,10 @@ type runner struct {
 	toolSeq        uint64
 	settledTools   []string // settled at turn end or exit, before Codex completed them; oldest first
 	fileNotes      map[string]string
-	steers         []steerMsg // accepted, not yet read; oldest first
-	noSteerTurn    string     // the active turn is a compaction: Codex takes no steer
-	interruptTurn  string     // the turn the user interrupted: its unread steers are cancelled
+	fileDeletes    map[string]string // item id -> a file its change deletes
+	steers         []steerMsg        // accepted, not yet read; oldest first
+	noSteerTurn    string            // the active turn is a compaction: Codex takes no steer
+	interruptTurn  string            // the turn the user interrupted: its unread steers are cancelled
 	turnUsage      map[string]*runtime.TurnUsage
 	turnDone       map[string]struct{}
 	bgTasks        map[string]runtime.BackgroundTask
@@ -177,6 +178,7 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		openIxs:        map[string]*openIx{},
 		openTools:      map[string]openTool{},
 		fileNotes:      map[string]string{},
+		fileDeletes:    map[string]string{},
 		turnUsage:      map[string]*runtime.TurnUsage{},
 		turnDone:       map[string]struct{}{},
 		bgTasks:        map[string]runtime.BackgroundTask{},

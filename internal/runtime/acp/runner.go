@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -2934,6 +2935,8 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 		if inputStr == "" {
 			inputStr = string(p.ToolCall.Args)
 		}
+		// Judged on the whole input: the card keeps only its start.
+		verdict := danger.Check(toolName, p.ToolCall.Kind, inputStr, p.ToolCall.Title)
 		opened := runtime.InteractionOpenedEvent{
 			ID:              ixID,
 			NativeRequestID: nativeKey,
@@ -2947,6 +2950,8 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 				Input:              boundString(inputStr, maxToolOutputBytes),
 				Options:            opts,
 				AllowRejectMessage: false,
+				Destructive:        verdict.Destructive,
+				DestructiveReason:  verdict.Line(),
 			},
 		}
 		if r.registerInteraction(pendingInteraction{

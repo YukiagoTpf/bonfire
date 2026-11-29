@@ -589,6 +589,11 @@ type PermissionReq struct {
 	Reason             string
 	Options            []PermissionOption
 	AllowRejectMessage bool // true for Claude/Codex; false for ACP
+	// The adapter's own verdict that allowing cannot be undone, when it
+	// knows more than the card shows (the full input, a patch's deletes);
+	// the daemon judges the card itself as well (docs/protocol.md §7.1).
+	Destructive       bool
+	DestructiveReason string
 }
 
 // QuestionOption is one selectable option in a structured Question.

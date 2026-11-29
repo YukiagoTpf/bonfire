@@ -628,6 +628,12 @@ func TestFix3StoredCardKeepsCommandOnce(t *testing.T) {
 		return ok && strings.Contains(string(c.State.AdapterState), o.ID)
 	}).(runtime.CheckpointEvent)
 	blob := string(cp.State.AdapterState)
+	// The destructive verdict names the command too, clipped to a line
+	// (danger.Verdict.Line): bounded, and not the command text kept.
+	if o.Permission.DestructiveReason == "" {
+		t.Fatal("rm -rf card without its verdict")
+	}
+	blob = strings.Replace(blob, o.Permission.DestructiveReason, "", 1)
 	if n := strings.Count(blob, "build-UNIQUE"); n != 1 {
 		t.Fatalf("command stored %d times: %s", n, blob)
 	}

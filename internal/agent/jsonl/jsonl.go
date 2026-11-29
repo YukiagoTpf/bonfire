@@ -72,11 +72,14 @@ type Reader struct {
 	// Meta, if set, adjusts what the lines said of the session's settings
 	// before it goes out.
 	Meta func(*pb.SessionMeta)
-	// MaxLineBytes rejects a record larger than this limit. Zero leaves
-	// the reader's existing unbounded line behavior in place.
+	// MaxLineBytes replaces a record larger than this limit with a notice.
+	// Zero leaves the reader's existing unbounded line behavior in place.
 	MaxLineBytes int
 	offset       int64
 	history      string
+	// Bytes already scanned from the oversized record at offset, while
+	// waiting for its newline. The public cursor stays at the record start.
+	discarded int64
 	// The settings of a transcript resumed midway were looked up.
 	backfilled bool
 	// Branches saw the lines before a resumed cursor.
@@ -88,8 +91,8 @@ type Reader struct {
 const backfillBytes = 2 << 20
 
 // Open prepares to read path. history identifies the file's content as
-// "<prefix>-<crc32 of the first line>"; if it matches, reading resumes at
-// cursor, otherwise from the beginning.
+// "<prefix>-<crc32 of the first line, capped at MaxLineBytes>"; if it
+// matches, reading resumes at cursor, otherwise from the beginning.
 func Open(path, prefix, history, cursor string, parse ParseFunc) *Reader {
 	r := &Reader{Path: path, prefix: prefix, parse: parse, history: history}
 	if off, err := strconv.ParseInt(cursor, 10, 64); err == nil && history != "" {
@@ -133,13 +136,13 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 	if hist != r.history || st.Size() < r.offset {
 		batch.Reset = r.history != "" || r.offset != 0
 		r.history, r.offset = hist, 0
+		r.discarded = 0
 		if r.Branches != nil {
 			r.Branches.Reset()
 		}
 	}
-
-	if _, err := f.Seek(r.offset, io.SeekStart); err != nil {
-		return nil, err
+	if r.discarded > st.Size()-r.offset {
+		r.discarded = 0
 	}
 	meta := &pb.SessionMeta{}
 	if !r.backfilled {
@@ -154,22 +157,40 @@ func (r *Reader) Read(budget int64) (*agent.Batch, error) {
 			return nil, err
 		}
 	}
-	br := bufio.NewReaderSize(f, 256<<10)
+	start := r.offset + r.discarded
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return nil, err
+	}
+	var input io.Reader = f
+	if r.MaxLineBytes > 0 {
+		// Do not chase a writer that keeps appending to an oversized record.
+		input = io.LimitReader(f, st.Size()-start)
+	}
+	br := bufio.NewReaderSize(input, 256<<10)
 	var read int64
 	for read < budget {
-		line, err := readLine(br, r.MaxLineBytes)
+		line, size, err := readLine(br, r.MaxLineBytes, r.discarded)
+		oversized := r.MaxLineBytes > 0 && size > int64(r.MaxLineBytes)
 		if errors.Is(err, io.EOF) {
+			if oversized {
+				r.discarded = size
+			}
 			break // partial or no line: wait for the rest
 		}
 		if err != nil {
 			if r.MaxLineBytes > 0 && read > 0 {
-				break // deliver complete records; retry this offset on the next read
+				break // deliver complete records before retrying an I/O error
 			}
 			return nil, err
 		}
 		off := r.offset
-		r.offset += int64(len(line))
-		read += int64(len(line))
+		r.offset += size
+		read += size
+		r.discarded = 0
+		if oversized {
+			batch.Items = append(batch.Items, oversizedNotice(off))
+			continue
+		}
 		if r.Branches != nil {
 			if from := r.Branches.See(bytes.TrimSpace(line), off); from >= 0 {
 				batch.Items = append(batch.Items, BranchMarker(from, off))
@@ -211,12 +232,14 @@ func (r *Reader) seeBefore(f File) error {
 	defer f.Seek(r.offset, io.SeekStart)
 	br := bufio.NewReaderSize(f, 256<<10)
 	for off := int64(0); off < r.offset; {
-		line, err := br.ReadBytes('\n')
+		line, size, err := readLine(br, r.MaxLineBytes, 0)
 		if err != nil {
 			return nil // shorter than the cursor: Read starts over
 		}
-		r.Branches.See(bytes.TrimSpace(line), off)
-		off += int64(len(line))
+		if line != nil {
+			r.Branches.See(bytes.TrimSpace(line), off)
+		}
+		off += size
 	}
 	return nil
 }
@@ -245,7 +268,9 @@ func (r *Reader) backfill(f File, meta *pb.SessionMeta) {
 		} else {
 			buf = nil
 		}
-		r.parse(bytes.TrimSpace(line), 0, meta)
+		if r.MaxLineBytes <= 0 || len(line) < r.MaxLineBytes { // newline was removed above
+			r.parse(bytes.TrimSpace(line), 0, meta)
+		}
 	}
 	meta.CostUsd = 0
 }
@@ -261,10 +286,18 @@ func hasImage(items []*pb.Item) bool {
 }
 
 func readFirstLine(f File, limit int) ([]byte, error) {
-	r := bufio.NewReader(f)
-	line, err := readLine(r, limit)
+	var input io.Reader = f
+	if limit > 0 {
+		// An oversized first record must not be read to its end for every
+		// batch. Use its bounded prefix to identify the history.
+		input = io.LimitReader(f, int64(limit))
+	}
+	line, err := bufio.NewReader(input).ReadBytes('\n')
 	if errors.Is(err, io.EOF) {
-		return nil, nil // no complete first line yet
+		if limit <= 0 || len(line) < limit {
+			return nil, nil // no complete first line or oversized prefix yet
+		}
+		err = nil
 	}
 	if _, serr := f.Seek(0, io.SeekStart); serr != nil {
 		return nil, serr
@@ -274,6 +307,11 @@ func readFirstLine(f File, limit int) ([]byte, error) {
 
 // Source names the n-th item parsed from the line at off.
 func Source(off int64, n int) string { return fmt.Sprintf("o%d#%d", off, n) }
+
+func oversizedNotice(off int64) *pb.Item {
+	return &pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM,
+		Text: "有一条对话记录超过大小上限，已跳过。", Source: Source(off, 0)}
+}
 
 // ReadAt re-reads the line an item came from, for its full text.
 func ReadAt(path, source string, parse ParseFunc) (*pb.Item, error) {
@@ -304,9 +342,23 @@ func readAtFile(f File, source string, limit int, parse ParseFunc) (*pb.Item, er
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return nil, err
 	}
-	line, err := readLine(bufio.NewReader(f), limit)
+	var input io.Reader = f
+	if limit > 0 {
+		st, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		input = io.LimitReader(f, st.Size()-off)
+	}
+	line, size, err := readLine(bufio.NewReader(input), limit, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
+	}
+	if limit > 0 && size > int64(limit) {
+		if err == nil && source == Source(off, 0) {
+			return oversizedNotice(off), nil
+		}
+		return nil, fmt.Errorf("no item at %s", source)
 	}
 	items, _ := parse(bytes.TrimSpace(line), off, nil)
 	for _, it := range items {
@@ -317,22 +369,27 @@ func readAtFile(f File, source string, limit int, parse ParseFunc) (*pb.Item, er
 	return nil, fmt.Errorf("no item at %s", source)
 }
 
-func readLine(r *bufio.Reader, limit int) ([]byte, error) {
+// readLine returns owned bytes and the total record size, including any
+// prefix already discarded. The bytes are nil once the limit is exceeded.
+func readLine(r *bufio.Reader, limit int, size int64) ([]byte, int64, error) {
 	if limit <= 0 {
-		return r.ReadBytes('\n')
+		line, err := r.ReadBytes('\n')
+		return line, int64(len(line)), err
 	}
 	var line []byte
 	for {
 		part, err := r.ReadSlice('\n')
-		if len(part) > limit-len(line) {
-			return nil, fmt.Errorf("transcript record exceeds %d bytes", limit)
+		size += int64(len(part))
+		switch {
+		case size > int64(limit):
+			line = nil
+		case len(line) == 0 && !errors.Is(err, bufio.ErrBufferFull):
+			return bytes.Clone(part), size, err
+		default:
+			line = append(line, part...)
 		}
-		if len(line) == 0 && !errors.Is(err, bufio.ErrBufferFull) {
-			return part, err
-		}
-		line = append(line, part...)
 		if !errors.Is(err, bufio.ErrBufferFull) {
-			return line, err
+			return line, size, err
 		}
 	}
 }

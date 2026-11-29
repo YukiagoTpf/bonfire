@@ -100,10 +100,22 @@ func TestTailPartialAndOversize(t *testing.T) {
 		t.Fatalf("complete records before limit = %+v, %v", batch, err)
 	}
 	cursor := reader.Cursor()
-	if _, err := reader.Read(maxRecordBytes); err == nil || cursor != reader.Cursor() {
-		t.Fatalf("oversized record advanced cursor, or accepted: %v", err)
+	if b, err := reader.Read(maxRecordBytes); err != nil || cursor != reader.Cursor() || len(b.Items) != 0 {
+		t.Fatalf("partial oversized record: batch=%+v error=%v", b, err)
 	}
-	if _, err := ad.ReadItem(path, "o"+cursor+"#0"); err == nil {
-		t.Fatal("source fetch accepted oversized record")
+	if err := os.WriteFile(path, append(append(bad, '\n'), data...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	batch, err = reader.Read(1)
+	if err != nil || len(batch.Items) != 1 || batch.Items[0].GetKind() != pb.ItemKind_ITEM_KIND_NOTICE {
+		t.Fatalf("oversized record notice: batch=%+v error=%v", batch, err)
+	}
+	full, err := ad.ReadItem(path, batch.Items[0].GetSource())
+	if err != nil || !proto.Equal(full, batch.Items[0]) {
+		t.Fatalf("oversized record notice by source = %v, %v", full, err)
+	}
+	batch, err = reader.Read(1)
+	if err != nil || len(batch.Items) != 1 || !batch.Items[0].GetTurnStart() {
+		t.Fatalf("record after oversized record: batch=%+v error=%v", batch, err)
 	}
 }

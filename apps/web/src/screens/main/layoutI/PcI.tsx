@@ -8,7 +8,7 @@ import { EmptyState } from "@/ui/EmptyState";
 
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
-import { RoutePage } from "../layoutH/Pages";
+import { ManagePage } from "../ManagePage";
 import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { IInspector } from "./Inspector";
@@ -217,7 +217,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       </div>
     );
   } else if (view.kind === "settings") {
-    main = <RoutePage route={{ kind: "manage" }} asks={asks} onOpen={openSession} onBack={() => (lastRepo ? goRepo(lastRepo) : setView({ kind: "fire-keeper" }))} short={false} />;
+    main = <ManagePage onBack={() => (lastRepo ? goRepo(lastRepo) : setView({ kind: "fire-keeper" }))} short={false} />;
   } else if (repo && layout) {
     main = <Workspace key={repo.key} repo={repo} layout={layout} onLayout={(change) => update(repo.key, change)} asks={asks} inspector={inspector} onInspector={() => setInspector((v) => !v)} />;
   } else {

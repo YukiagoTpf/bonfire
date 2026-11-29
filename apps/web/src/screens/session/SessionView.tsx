@@ -33,7 +33,7 @@ import { Pill, PillSummary } from "@/ui/Pill";
 import { Sheet } from "@/ui/Sheet";
 import { Spinner } from "@/ui/Spinner";
 import { Tabs } from "@/ui/Tabs";
-import { usePaneVisible } from "@/ui/ShellPager";
+import { usePaneVisible } from "@/ui/paneVisible";
 
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { composerIsCompact } from "./compactControls";

@@ -14,19 +14,11 @@ import {
 } from "react";
 
 import { cn } from "./cn";
+import { PaneVisible, usePaneVisible } from "./paneVisible";
 import { pageProgress, settleStrip, stripOffsets, stripPosition, type Strip } from "./shellSwipe";
 import { EDGE_GUARD_PX, childTakesDrag, lockAxis, velocityOf, type AxisLock, type Sample } from "./swipe";
 
-/** Whether the page this is in shows: false on the strip's hidden pages, true outside any strip. */
-const PaneVisible = createContext(true);
-
-/**
- * Inside a strip's page: false while the page is hidden. Pages hold back
- * what only counts when seen (marking a session seen) until it is true.
- */
-export function usePaneVisible(): boolean {
-  return use(PaneVisible);
-}
+export { usePaneVisible };
 
 function Pane({ visible, children }: { visible: boolean; children: ReactNode }) {
   return <PaneVisible value={visible}>{children}</PaneVisible>;

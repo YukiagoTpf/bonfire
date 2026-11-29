@@ -10,7 +10,7 @@ import type { Block, Role, TurnCause, TurnView } from "@/model/types";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { BackgroundTaskIcon, ContinuesIcon, TeamIcon, WakeIcon, type Icon } from "@/ui/icons";
-import { Markdown } from "@/ui/Markdown";
+import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { Spinner } from "@/ui/Spinner";
 
@@ -243,7 +243,7 @@ function BlockView({
     case "text":
       return (
         <div aria-busy={block.streaming || undefined}>
-          <Markdown>{block.text}</Markdown>
+          <LazyMarkdown>{block.text}</LazyMarkdown>
         </div>
       );
     // Folded into one process line by segments(); here only if one comes alone.

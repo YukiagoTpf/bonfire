@@ -9,7 +9,7 @@ import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { AlertIcon } from "@/ui/icons";
-import { Markdown } from "@/ui/Markdown";
+import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { Spinner } from "@/ui/Spinner";
 
@@ -118,7 +118,7 @@ function AgentRow({ avatar, children }: { avatar: boolean; children: ReactNode }
 function AgentBubble({ text, streaming, wide, tail }: { text: string; streaming: boolean; wide: boolean; tail: boolean }) {
   return (
     <div aria-busy={streaming || undefined} className={cn("min-w-0 rounded-bubble bg-bubble-in px-3 py-2 shadow-card", wide ? "w-full" : "w-fit max-w-full", tail && "rounded-bl-sm")}>
-      <Markdown>{text}</Markdown>
+      <LazyMarkdown>{text}</LazyMarkdown>
     </div>
   );
 }

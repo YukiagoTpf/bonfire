@@ -2,11 +2,12 @@ import { useHub } from "@/model/hub";
 import type { HubSnapshot } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { BonfireMark } from "@/ui/BonfireMark";
-import { ComputerIcon, HomeRulesIcon, type Icon } from "@/ui/icons";
+import { ComputerIcon, HomeRulesIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
+import { Glyph } from "../ManagePage";
 import { AskDot } from "./rows";
 import { asksUser, askSpoken } from "./useAsks";
 
@@ -77,13 +78,5 @@ export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
         </ul>
       </div>
     </div>
-  );
-}
-
-export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
-  return (
-    <span aria-hidden className="flex size-6 items-center justify-center rounded-lg bg-surface-sunken text-secondary">
-      <IconGlyph className="size-3.5" />
-    </span>
   );
 }

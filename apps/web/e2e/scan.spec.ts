@@ -71,6 +71,7 @@ for (const size of SIZES) {
         await page.goto(`/dev/frame/${screen}/${state}?theme=${theme}`);
         const ready = screen === "terminal" ? "[data-terminal-frame=ready]" : "#root > *";
         await page.locator(ready).first().waitFor({ timeout: 10_000 });
+        await expect(page.locator("[data-loading-chunk]")).toHaveCount(0, { timeout: 10_000 });
         await page.evaluate(() => document.fonts.ready);
         const where = `${screen}/${state} @${size.name} ${theme}`;
         const found = await page.evaluate(inspectPage);

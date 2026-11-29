@@ -1,15 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 
-import { AccountContext, type Account } from "@/model/account";
-import { TransportProvider } from "@/model/hub";
-import { HubTransport } from "@/net/HubTransport";
-import { CLOSE } from "@/net/link";
-import { clientUrl, forgetPairing, loadPairing, logout, savePairing, type Pairing } from "@/net/pairing";
-import { MainScreen } from "@/screens/main/MainScreen";
+import { CLOSE } from "@/net/closeCodes";
+import { forgetPairing, loadPairing, savePairing, type Pairing } from "@/net/pairing";
 import { EmptyState } from "@/ui/EmptyState";
-import { TooltipProvider } from "@/ui/Tooltip";
+import { lazyComponent } from "@/ui/lazyComponent";
+import { PageChunkError } from "@/ui/PageChunkError";
+import { Spinner } from "@/ui/Spinner";
 
 import { PairScreen } from "./PairScreen";
+
+/** Full-viewport placeholder while the paired app chunk loads (ui-guidelines 5.2, 5.3, 9.7). */
+function AppLoading() {
+  return (
+    <main data-loading-chunk="app" className="flex min-h-dvh items-center justify-center bg-bg">
+      <output className="flex items-center gap-2 text-sm text-secondary">
+        <Spinner size="sm" />
+        <span>正在连上 Firelink</span>
+      </output>
+    </main>
+  );
+}
+
+const connectedApp = lazyComponent<{
+  pairing: Pairing;
+  onSignedOut: () => void;
+  onTurnedAway: (code: number) => void;
+}>(
+  () => import("./ConnectedApp"),
+  () => <AppLoading />,
+  () => <PageChunkError />,
+);
 
 /**
  * The development server's pairing (vite.config.ts): with BONFIRE_DEV_TOKEN
@@ -61,8 +81,9 @@ export function App() {
       />
     );
   }
+  const ConnectedApp = connectedApp.Component;
   return (
-    <Connected
+    <ConnectedApp
       key={pairing.device_id}
       pairing={pairing}
       onSignedOut={() => {
@@ -80,60 +101,5 @@ export function App() {
         setPairing(undefined);
       }}
     />
-  );
-}
-
-function Connected({ pairing, onSignedOut, onTurnedAway }: { pairing: Pairing; onSignedOut: () => void; onTurnedAway: (code: number) => void }) {
-  const [transport, setTransport] = useState<HubTransport | null>(null);
-  const turnedAwayRef = useRef(onTurnedAway);
-  const signedOutRef = useRef(onSignedOut);
-  /** Signing out: the hub closes this browser's sockets with 4410 as it revokes it, which is not news here. */
-  const leaving = useRef(false);
-  useEffect(() => {
-    turnedAwayRef.current = onTurnedAway;
-    signedOutRef.current = onSignedOut;
-  });
-
-  // Made in an effect, so StrictMode's second mount gets a fresh one: a stopped link never dials again.
-  useEffect(() => {
-    const t = new HubTransport({
-      url: clientUrl(),
-      deviceId: pairing.device_id,
-      hubName: pairing.hub_name || "Firelink",
-      appVersion: BONFIRE_APP_VERSION,
-      onRejected: (code) => queueMicrotask(() => (leaving.current ? undefined : turnedAwayRef.current(code))),
-    });
-    t.start();
-    setTransport(t);
-    return () => t.stop();
-  }, [pairing]);
-
-  const account = useMemo<Account | null>(
-    () =>
-      transport && {
-        signOut: async () => {
-          leaving.current = true;
-          try {
-            await logout();
-          } catch (e) {
-            leaving.current = false;
-            throw e;
-          }
-          transport.stop();
-          signedOutRef.current();
-        },
-      },
-    [transport],
-  );
-
-  if (!transport) return null;
-  return (
-    <TooltipProvider>
-      <TransportProvider transport={transport}>
-        <AccountContext value={account}>
-          <MainScreen />
-        </AccountContext>
-      </TransportProvider>
-    </TooltipProvider>
   );
 }

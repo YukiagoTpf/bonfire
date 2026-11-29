@@ -24,6 +24,11 @@ func TestBackgroundTasks(t *testing.T) {
 		result("t2", "Monitor started (task b2, expires in 30m unless the source ends first)"),
 		call("t3", "Bash", `{"command":"ls"}`),
 		result("t3", "a.txt"), // not in the background
+		// A file whose text quotes a start phrase is not a task.
+		call("t4", "Read", `{"file_path":"/home/me/project/background.go"}`),
+		result("t4", "\"Monitor started (task\",\n// a task notification names it"),
+		call("t5", "Grep", `{"pattern":"Command running in background with ID:"}`),
+		result("t5", "cmd.go:12: Command running in background with ID: x."),
 	}, "", "1")
 	bg := func() []*pb.BackgroundTask {
 		th.mu.Lock()

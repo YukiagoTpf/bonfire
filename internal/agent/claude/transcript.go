@@ -21,7 +21,10 @@ type Transcript = jsonl.Reader
 // OpenTranscript prepares to read path. If history matches the file, reading
 // resumes at cursor; otherwise it starts from the beginning.
 func OpenTranscript(path, history, cursor string) *Transcript {
-	r := jsonl.Open(path, "c2", history, cursor, parseLine)
+	// The prefix changes when the hub must re-read every transcript: c2 for
+	// background tasks ended by task id, c3 for starts only from tools that
+	// can leave one running.
+	r := jsonl.Open(path, "c3", history, cursor, parseLine)
 	r.Images = lineImages
 	r.Branches = newBranches()
 	return r

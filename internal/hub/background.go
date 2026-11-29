@@ -49,9 +49,20 @@ func looksLikeStop(text string) bool {
 		strings.Contains(text, " is not running")
 }
 
+// startsBackground is whether a tool can leave a task running. Only these
+// count: a Read or Grep whose text quotes a start phrase is not a task.
+func startsBackground(tool string) bool {
+	switch tool {
+	case "Bash", "PowerShell", "Monitor", "Agent", "Task":
+		return true
+	}
+	return false
+}
+
 // backgroundStart reads a tool call's result for a task it left running.
 func backgroundStart(call, result *pb.Item) *pb.BackgroundTask {
-	if result.IsError || !slices.ContainsFunc(backgroundStarts, func(p string) bool { return strings.Contains(result.Text, p) }) {
+	if result.IsError || !startsBackground(call.ToolName) ||
+		!slices.ContainsFunc(backgroundStarts, func(p string) bool { return strings.Contains(result.Text, p) }) {
 		return nil
 	}
 	var in struct {

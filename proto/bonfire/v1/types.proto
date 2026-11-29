@@ -780,6 +780,13 @@ message Item {
   string client_msg_id = 29;
   // Native session/thread id of a subagent when exposed.
   string child_session_id = 30;
+  // Native background-task id (Claude's task-id / shell id), distinct from
+  // tool_use_id. Set on task_notification items and on background_start markers.
+  string task_id = 31;
+  // task_notification: true when the notice ends the task (it has a status, or
+  // a terminal monitor event such as expiry). False for intermediate monitor
+  // events, which must not close the running task.
+  bool task_ended = 32;
 }
 
 // A file on its way between a phone and an agent (docs/features.md §4).

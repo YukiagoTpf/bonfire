@@ -811,6 +811,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `parent_tool_use_id`、`child_session_id` | 子 agent 产出的条目归属：启动它的上级工具调用 id，以及子 agent 自己的会话/线程 id（agent 暴露时） |
 | `raw_type`、`raw_json` | 无界面运行时透传未识别事件时的原始事件类型与 JSON 负载（`notice_kind` 同时填 `raw:<type>`，老客户端原样显示） |
 | `client_msg_id` | 回显发消息时的 `SendMessage.client_msg_id`，方便客户端去重 |
+| `task_id`、`task_ended` | 后台任务通知（第 6.7 节）：Claude 的原生任务 id；`task_ended` 为真时这条通知结束该任务（有 `<status>`，或 Monitor 到期）。中间的 Monitor 事件带 `task_id`、`task_ended` 为假，不结束 |
 
 同一轮里，带同一个非空 `tool_use_id` 的 `tool_use` 条目表示一次调用。第一条定位置和开始时间；结果之前的后续条目按 `seq` 更新名称、输入、种类、摘要和路径。空字符串和未指定的种类保留旧值。带 `diff` 或任一非零行数时，差异和两个行数一起替换，另一项可以归零。`tool_result` 也可带最终路径、差异和行数。没有 id 的调用各算一次。
 
@@ -1016,8 +1017,8 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 
 | 谁 | 做什么 |
 | --- | --- |
-| daemon | Claude 的任务通知（`<task-notification>`）报成 `task_notification` 条目，正文是它的 `<summary>`，`tool_use_id` 是启动它的那次工具调用，失败时带 `is_error`。一轮结束后才收下的报成 `notice`（对话里显示「后台任务」）；干活中途收下的（`queued_command` 附件）报成 `marker`，不显示 |
-| hub | 工具结果里出现下面这些话，就算这次调用启动了后台任务，说明取调用的 `description`，没有就用命令：<br>- `Command running in background with ID:`（`run_in_background`）；<br>- `moved to the background (ID:`（Ctrl+B，或者第 6.5 节的立即发送）；<br>- `Monitor started (task`；<br>- `Async agent launched successfully`（后台子 agent）。<br>收到同一个 `tool_use_id` 的通知就结束：`failed`（带 `is_error`）、`stopped`（总结里有 killed、stopped）或 `completed`。对话记录被改写时清空 |
+| daemon | Claude 的任务通知（`<task-notification>`）报成 `task_notification` 条目，正文是它的 `<summary>`，`tool_use_id` 是启动它的那次工具调用（有的话），`task_id` 是 `<task-id>`。失败时带 `is_error`。有 `<status>`，或 `<event>` 以 `[Monitor expired` 开头，则 `task_ended` 为真；Monitor 的中间事件没有 status、只有普通 `<event>`，`task_ended` 为假。一轮结束后才收下的报成 `notice`（对话里显示「后台任务」）；干活中途收下的（`queued_command` 附件）报成 `marker`，不显示 |
+| hub | 工具结果里出现下面这些话，就算这次调用启动了后台任务，说明取调用的 `description`，没有就用命令，并从结果里读出原生 `task_id`：<br>- `Command running in background with ID:`（`run_in_background`）；<br>- `moved to the background (ID:`（Ctrl+B，或者第 6.5 节的立即发送）；<br>- `Monitor started (task`；<br>- `Async agent launched successfully`（后台子 agent）。<br>结束一条在跑的任务：结束通知点名它的 `tool_use_id` 或 `task_id`（`task_ended`，或者旧 daemon 只带了 `tool_use_id`）；`TaskStop` / `KillShell` / `KillBash` 的工具结果按 `task_id`（或 shell id）对上。状态：`failed`（`is_error` 或 status failed）、`stopped`（TaskStop/Kill，或总结里有 killed、stopped）、`completed`（含 Monitor 到期）。Monitor 中间事件不结束。对话记录被改写时清空并重折 |
 | 客户端 | 有在跑的（会话还在运行）就在控制条上显示「后台 N」，点开列出在跑的和结束了的：说明、种类、跑了多久或结束的时间、结束时的总结 |
 
 - 2026-11-02 实测的说法（Claude Code 2.1.308）。hub 开始跟这个会话之前就在跑的任务，看不到开始，也就不列。

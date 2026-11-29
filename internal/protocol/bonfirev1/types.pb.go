@@ -4494,8 +4494,15 @@ type Item struct {
 	ClientMsgId string `protobuf:"bytes,29,opt,name=client_msg_id,json=clientMsgId,proto3" json:"client_msg_id,omitempty"`
 	// Native session/thread id of a subagent when exposed.
 	ChildSessionId string `protobuf:"bytes,30,opt,name=child_session_id,json=childSessionId,proto3" json:"child_session_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Native background-task id (Claude's task-id / shell id), distinct from
+	// tool_use_id. Set on task_notification items and on background_start markers.
+	TaskId string `protobuf:"bytes,31,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	// task_notification: true when the notice ends the task (it has a status, or
+	// a terminal monitor event such as expiry). False for intermediate monitor
+	// events, which must not close the running task.
+	TaskEnded     bool `protobuf:"varint,32,opt,name=task_ended,json=taskEnded,proto3" json:"task_ended,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Item) Reset() {
@@ -4736,6 +4743,20 @@ func (x *Item) GetChildSessionId() string {
 		return x.ChildSessionId
 	}
 	return ""
+}
+
+func (x *Item) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *Item) GetTaskEnded() bool {
+	if x != nil {
+		return x.TaskEnded
+	}
+	return false
 }
 
 // A file on its way between a phone and an agent (docs/features.md §4).
@@ -7830,7 +7851,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\ablob_id\x18\x02 \x01(\tR\x06blobId\x12\x14\n" +
 	"\x05width\x18\x03 \x01(\rR\x05width\x12\x16\n" +
 	"\x06height\x18\x04 \x01(\rR\x06height\x12\x12\n" +
-	"\x04size\x18\x05 \x01(\x04R\x04size\"\xfc\a\n" +
+	"\x04size\x18\x05 \x01(\x04R\x04size\"\xb4\b\n" +
 	"\x04Item\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12(\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x14.bonfire.v1.ItemKindR\x04kind\x12$\n" +
@@ -7868,7 +7889,10 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\braw_type\x18\x1b \x01(\tR\arawType\x12\x19\n" +
 	"\braw_json\x18\x1c \x01(\tR\arawJson\x12\"\n" +
 	"\rclient_msg_id\x18\x1d \x01(\tR\vclientMsgId\x12(\n" +
-	"\x10child_session_id\x18\x1e \x01(\tR\x0echildSessionId\"\xa1\x01\n" +
+	"\x10child_session_id\x18\x1e \x01(\tR\x0echildSessionId\x12\x17\n" +
+	"\atask_id\x18\x1f \x01(\tR\x06taskId\x12\x1d\n" +
+	"\n" +
+	"task_ended\x18  \x01(\bR\ttaskEnded\"\xa1\x01\n" +
 	"\n" +
 	"Attachment\x12\x17\n" +
 	"\ablob_id\x18\x01 \x01(\tR\x06blobId\x12\x12\n" +

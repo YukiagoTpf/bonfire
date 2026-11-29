@@ -728,6 +728,7 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 				Kind:       pb.ItemKind_ITEM_KIND_MARKER,
 				NoticeKind: "background_start",
 				ToolUseId:  id,
+				TaskId:     t.TaskID,
 				ToolName:   string(t.Kind),
 				Text:       t.Description,
 			}
@@ -748,6 +749,8 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 			Role:       pb.Role_ROLE_SYSTEM,
 			NoticeKind: "task_notification",
 			ToolUseId:  id,
+			TaskId:     t.TaskID,
+			TaskEnded:  true,
 			Text:       text,
 			FullSize:   full,
 			IsError:    t.IsError || t.State == "failed",

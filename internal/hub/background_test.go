@@ -73,6 +73,164 @@ func TestBackgroundMarkers(t *testing.T) {
 	}
 }
 
+func TestBackgroundStartTaskID(t *testing.T) {
+	cases := []struct {
+		tool, input, text, id string
+	}{
+		{"Monitor", `{"description":"errors in the log"}`, "Monitor started (task b17rmr0jy, expires in 30m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event.", "b17rmr0jy"},
+		{"Bash", `{"command":"make build","description":"Build everything","run_in_background":true}`, "Command running in background with ID: bzeqal4x4. Output is being written to: /tmp/bzeqal4x4.output.", "bzeqal4x4"},
+		{"Bash", `{"command":"sleep 400"}`, "Command running in the foreground moved to the background (ID: butfhmezz)", "butfhmezz"},
+	}
+	for _, c := range cases {
+		got := backgroundStart(
+			&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, ToolUseId: "t", ToolName: c.tool, ToolInput: c.input},
+			&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, ToolUseId: "t", Text: c.text, TsMs: 1000},
+		)
+		if got == nil || got.TaskId != c.id || got.State != "running" {
+			t.Errorf("%s: %+v", c.id, got)
+		}
+	}
+}
+
+func TestBackgroundMonitorExpiry(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "watch", TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t2", ToolName: "Monitor", ToolInput: `{"description":"workers idle or reports written"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t2",
+			Text: "Monitor started (task bbattvhln, expires in 30m unless the source ends first)", TsMs: 1000},
+	}, "", "1")
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "task_notification",
+			TaskId: "bbattvhln", TaskEnded: true, Text: `Monitor event: "workers idle or reports written"`, TsMs: 2000},
+	}, "1", "2")
+	th.mu.Lock()
+	got := th.sessions[th.skey("claude:a")].sum.Background
+	th.mu.Unlock()
+	if len(got) != 1 || got[0].TaskId != "bbattvhln" || got[0].State != "completed" || got[0].EndedAtMs != 2000 {
+		t.Fatalf("expiry %v", got)
+	}
+}
+
+func TestBackgroundMonitorEventDoesNotEnd(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "watch", TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t2", ToolName: "Monitor", ToolInput: `{"description":"workers idle"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t2",
+			Text: "Monitor started (task bih30b9bs, expires in 30m unless the source ends first)", TsMs: 1000},
+		{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "task_notification",
+			TaskId: "bih30b9bs", Text: `Monitor event: "workers idle"`, TsMs: 1500},
+	}, "", "1")
+	th.mu.Lock()
+	got := th.sessions[th.skey("claude:a")].sum.Background
+	th.mu.Unlock()
+	if len(got) != 1 || got[0].State != "running" || got[0].EndedAtMs != 0 {
+		t.Fatalf("event ended the task: %v", got)
+	}
+}
+
+func TestBackgroundTaskStop(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "watch", TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t2", ToolName: "Monitor", ToolInput: `{"description":"workers idle"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t2",
+			Text: "Monitor started (task bjedmc8oe, expires in 30m unless the source ends first)", TsMs: 1000},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "stop1", ToolName: "TaskStop", ToolInput: `{"task_id":"bjedmc8oe"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "stop1",
+			Text: `{"message":"Successfully stopped task: bjedmc8oe (watch workers)","task_id":"bjedmc8oe","task_type":"local_bash","command":"watch"}`, TsMs: 2000},
+	}, "", "1")
+	th.mu.Lock()
+	got := th.sessions[th.skey("claude:a")].sum.Background
+	th.mu.Unlock()
+	if len(got) != 1 || got[0].State != "stopped" || got[0].EndedAtMs != 2000 || got[0].TaskId != "bjedmc8oe" {
+		t.Fatalf("TaskStop %v", got)
+	}
+}
+
+func TestBackgroundTaskStopNotRunning(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "watch", TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t2", ToolName: "Monitor", ToolInput: `{"description":"workers idle"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t2",
+			Text: "Monitor started (task b17rmr0jy, expires in 30m unless the source ends first)", TsMs: 1000},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "stop1", ToolName: "TaskStop", ToolInput: `{"task_id":"b17rmr0jy"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "stop1", IsError: true,
+			Text: `<tool_use_error>Task b17rmr0jy is not running (status: failed)</tool_use_error>`, TsMs: 2000},
+	}, "", "1")
+	th.mu.Lock()
+	got := th.sessions[th.skey("claude:a")].sum.Background
+	th.mu.Unlock()
+	if len(got) != 1 || got[0].State != "failed" || got[0].EndedAtMs != 2000 {
+		t.Fatalf("not running %v", got)
+	}
+}
+
+func TestBackgroundKillShell(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "sleep", TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t1", ToolName: "Bash",
+			ToolInput: `{"command":"sleep 400","run_in_background":true}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t1",
+			Text: "Command running in background with ID: bzeqal4x4. Output is being written to: /tmp/bzeqal4x4.output.", TsMs: 1000},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "kill1", ToolName: "KillShell", ToolInput: `{"shell_id":"bzeqal4x4"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "kill1",
+			Text: `{"message":"Successfully killed shell: bzeqal4x4","shell_id":"bzeqal4x4"}`, TsMs: 2000},
+	}, "", "1")
+	th.mu.Lock()
+	got := th.sessions[th.skey("claude:a")].sum.Background
+	th.mu.Unlock()
+	if len(got) != 1 || got[0].State != "stopped" || got[0].TaskId != "bzeqal4x4" || got[0].EndedAtMs != 2000 {
+		t.Fatalf("KillShell %v", got)
+	}
+}
+
+func TestBackgroundRefoldClosesStale(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	// Built the way a pre-fix hub did: start is recorded, the end never matched.
+	feedSession(t, d, []*pb.Item{
+		{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "watch", TurnStart: true},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t2", ToolName: "Monitor", ToolInput: `{"description":"workers idle"}`},
+		{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t2",
+			Text: "Monitor started (task bbattvhln, expires in 30m unless the source ends first)", TsMs: 1000},
+	}, "", "1")
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: "native", SessionId: "claude:a", History: "h2", Cursor: "2", Rewritten: true,
+		Items: []*pb.Item{
+			{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: "watch", TurnStart: true},
+			{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: "t2", ToolName: "Monitor", ToolInput: `{"description":"workers idle"}`},
+			{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: "t2",
+				Text: "Monitor started (task bbattvhln, expires in 30m unless the source ends first)", TsMs: 1000},
+			{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "task_notification",
+				TaskId: "bbattvhln", TaskEnded: true, Text: `Monitor event: "workers idle"`, TsMs: 4000},
+		},
+	}}})
+	if a := <-d.acks; a.Resync {
+		t.Fatalf("ack %v", a)
+	}
+	th.mu.Lock()
+	got := th.sessions[th.skey("claude:a")].sum.Background
+	th.mu.Unlock()
+	if len(got) != 1 || got[0].State != "completed" || got[0].EndedAtMs != 4000 {
+		t.Fatalf("refold %v", got)
+	}
+}
+
 func TestAPIErrorsInARow(t *testing.T) {
 	f := &folder{}
 	notice := func(seq uint64, status uint32, gaveUp bool) *pb.Item {

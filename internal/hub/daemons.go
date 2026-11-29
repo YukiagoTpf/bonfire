@@ -598,7 +598,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	}
 	sum.Queued = applyQueue(sum.Queued, items)
 	sum.TeamQueued = h.teamQueuedLocked(skey, sum.Queued)
-	sum.Background = applyBackground(sum.Background, fold.started, items)
+	sum.Background = applyBackground(sum.Background, fold.started, fold.stopped, items)
 	if s.todoCalls == nil {
 		s.todoCalls = map[string]todoCall{}
 	}

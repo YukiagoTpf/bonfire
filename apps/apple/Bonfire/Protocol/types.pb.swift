@@ -2752,6 +2752,21 @@ public nonisolated struct Bonfire_V1_Item: @unchecked Sendable {
     set {_uniqueStorage()._childSessionID = newValue}
   }
 
+  /// Native background-task id (Claude's task-id / shell id), distinct from
+  /// tool_use_id. Set on task_notification items and on background_start markers.
+  public var taskID: String {
+    get {_storage._taskID}
+    set {_uniqueStorage()._taskID = newValue}
+  }
+
+  /// task_notification: true when the notice ends the task (it has a status, or
+  /// a terminal monitor event such as expiry). False for intermediate monitor
+  /// events, which must not close the running task.
+  public var taskEnded: Bool {
+    get {_storage._taskEnded}
+    set {_uniqueStorage()._taskEnded = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -6249,7 +6264,7 @@ nonisolated extension Bonfire_V1_Image: SwiftProtobuf.Message, SwiftProtobuf._Me
 
 nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Item"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0\u{3}api_error\0\u{3}parent_tool_use_id\0\u{3}raw_type\0\u{3}raw_json\0\u{3}client_msg_id\0\u{3}child_session_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}seq\0\u{1}kind\0\u{1}role\0\u{1}text\0\u{3}full_size\0\u{3}tool_use_id\0\u{3}tool_name\0\u{3}tool_input\0\u{3}is_error\0\u{3}ts_ms\0\u{1}source\0\u{1}image\0\u{3}turn_start\0\u{3}turn_end\0\u{1}queued\0\u{3}notice_kind\0\u{3}tool_kind\0\u{3}tool_summary\0\u{3}file_path\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}compaction\0\u{1}attachments\0\u{1}diff\0\u{3}api_error\0\u{3}parent_tool_use_id\0\u{3}raw_type\0\u{3}raw_json\0\u{3}client_msg_id\0\u{3}child_session_id\0\u{3}task_id\0\u{3}task_ended\0")
 
   fileprivate class _StorageClass {
     var _seq: UInt64 = 0
@@ -6282,6 +6297,8 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
     var _rawJson: String = String()
     var _clientMsgID: String = String()
     var _childSessionID: String = String()
+    var _taskID: String = String()
+    var _taskEnded: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -6322,6 +6339,8 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       _rawJson = source._rawJson
       _clientMsgID = source._clientMsgID
       _childSessionID = source._childSessionID
+      _taskID = source._taskID
+      _taskEnded = source._taskEnded
     }
   }
 
@@ -6370,6 +6389,8 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         case 28: try { try decoder.decodeSingularStringField(value: &_storage._rawJson) }()
         case 29: try { try decoder.decodeSingularStringField(value: &_storage._clientMsgID) }()
         case 30: try { try decoder.decodeSingularStringField(value: &_storage._childSessionID) }()
+        case 31: try { try decoder.decodeSingularStringField(value: &_storage._taskID) }()
+        case 32: try { try decoder.decodeSingularBoolField(value: &_storage._taskEnded) }()
         default: break
         }
       }
@@ -6472,6 +6493,12 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
       if !_storage._childSessionID.isEmpty {
         try visitor.visitSingularStringField(value: _storage._childSessionID, fieldNumber: 30)
       }
+      if !_storage._taskID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._taskID, fieldNumber: 31)
+      }
+      if _storage._taskEnded != false {
+        try visitor.visitSingularBoolField(value: _storage._taskEnded, fieldNumber: 32)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -6511,6 +6538,8 @@ nonisolated extension Bonfire_V1_Item: SwiftProtobuf.Message, SwiftProtobuf._Mes
         if _storage._rawJson != rhs_storage._rawJson {return false}
         if _storage._clientMsgID != rhs_storage._clientMsgID {return false}
         if _storage._childSessionID != rhs_storage._childSessionID {return false}
+        if _storage._taskID != rhs_storage._taskID {return false}
+        if _storage._taskEnded != rhs_storage._taskEnded {return false}
         return true
       }
       if !storagesAreEqual {return false}

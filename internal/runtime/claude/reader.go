@@ -952,6 +952,23 @@ func taskKind(t string) runtime.BackgroundKind {
 	return runtime.BgShell
 }
 
+func taskNoticeEnded(status, event string) bool {
+	if status != "" {
+		return true
+	}
+	return strings.HasPrefix(strings.TrimSpace(event), "[Monitor expired")
+}
+
+// taskEventText reads task_notification's event, a string (Monitor body). The
+// same JSON key is an object on stream_event lines.
+func taskEventText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
 func taskStatus(status string) (string, bool) {
 	switch status {
 	case "completed":
@@ -1014,6 +1031,16 @@ func (r *runner) handleTask(l line, at time.Time) []runtime.Event {
 			}
 		}
 	case "task_notification":
+		if !taskNoticeEnded(l.statusText(), taskEventText(l.Event)) {
+			// Intermediate Monitor event: keep the task running.
+			if l.Summary != "" {
+				t.Task.Summary = l.Summary
+			}
+			if t.Shown {
+				return []runtime.Event{runtime.BackgroundTaskEvent{EventMeta: r.meta(at, l.ParentToolUseID), Task: t.Task}}
+			}
+			return nil
+		}
 		st, _ := taskStatus(l.statusText())
 		t.Task.State, t.Running = st, false
 		if st == "running" {
@@ -1125,8 +1152,8 @@ func workflowSteps(raw []json.RawMessage) []runtime.WorkflowStep {
 // --- model output ---
 
 func (r *runner) handleStream(l line, at time.Time) []runtime.Event {
-	ev := l.Event
-	if ev == nil || ev.Type != "content_block_delta" || ev.Delta == nil {
+	var ev streamEvent
+	if json.Unmarshal(l.Event, &ev) != nil || ev.Type != "content_block_delta" || ev.Delta == nil {
 		return nil // message/block start and stop frames carry nothing new
 	}
 	evs := r.ensureAutoTurnLocked(at, "", "")

@@ -25,9 +25,9 @@ type line struct {
 	Message       *apiMessage     `json:"message"`
 	ToolUseResult json.RawMessage `json:"tool_use_result"`
 
-	// stream_event
-	Event        *streamEvent `json:"event"`
-	APIMessageID string       `json:"api_message_id"`
+	// stream_event: object. task_notification: string (Monitor event body).
+	Event        json.RawMessage `json:"event"`
+	APIMessageID string          `json:"api_message_id"`
 
 	// control_request / control_response / control_cancel_request
 	RequestID string          `json:"request_id"`

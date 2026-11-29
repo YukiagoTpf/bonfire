@@ -8,10 +8,7 @@
 //   part of their directory, as iOS's projectName); tasks and the ledger
 //   have no proto and stay empty (docs/redesign.md 6, 7);
 // - images in a turn (Turn.images, shared files, a prompt's attachments)
-//   and form interactions (FormRequest) have no block type;
-// - a session's model list: the hub sends only the current model; the full
-//   list is ListModels, which drives the agent's own picker on the computer,
-//   so it is not asked for on every open.
+//   and form interactions (FormRequest) have no block type.
 
 import {
   Attention as PAttention,
@@ -808,10 +805,15 @@ function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<st
   return turns.map((t) => byId.get(t.id) ?? t);
 }
 
+/** A command that changed nothing (e.g. closing /model after ListModels): left out (protocol §8.3, iOS TurnView.isUnchanged). */
+function isUnchangedTurn(t: Turn): boolean {
+  return t.steps.length > 0 && t.steps.every((s) => s.kind === StepKind.NOTICE && s.label === "unchanged");
+}
+
 export function sessionDetail(s: SessionSummary, data: SessionData | undefined, fleet: Fleet, placed: Map<string, string>, open: boolean): SessionDetail {
   const key = sessionKey(s.ref);
   const seenAt = ms(s.seenAtMs);
-  const turns = (data?.turns ?? []).filter((t) => !t.abandoned).map((t) => turnView(t, data ?? { loaded: false, history: "", turns: [], items: new Map(), itemsTo: 0 }, seenAt));
+  const turns = (data?.turns ?? []).filter((t) => !t.abandoned && !isUnchangedTurn(t)).map((t) => turnView(t, data ?? { loaded: false, history: "", turns: [], items: new Map(), itemsTo: 0 }, seenAt));
   const suggestion = data?.live?.suggestion?.trim();
   return {
     turns: placeCards(key, turns, fleet, placed, open),

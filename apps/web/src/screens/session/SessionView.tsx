@@ -5,7 +5,7 @@ import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
 import { useDraftId } from "@/model/messageId";
-import { failureText, putBack, type SessionOption } from "@/model/transport";
+import { failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
@@ -25,10 +25,11 @@ import {
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
-import { Menu, MenuChoices, MenuItem, MenuSeparator } from "@/ui/Menu";
+import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { Sheet } from "@/ui/Sheet";
+import { Spinner } from "@/ui/Spinner";
 import { Tabs } from "@/ui/Tabs";
 import { usePaneVisible } from "@/ui/ShellPager";
 
@@ -407,20 +408,14 @@ function SessionComposer({
     );
   }
 
-  const change = (option: SessionOption) => (value: string) =>
-    transport.setOption(session.id, option, value).catch((e: unknown) => onNotice({ tone: "error", text: String(e) }));
+  const change = (option: SessionOption) => (value: string, options?: { relaunch?: boolean }) =>
+    transport.setOption(session.id, option, value, options).catch((e: unknown) => onNotice({ tone: "error", text: failureText("没换成功", e) }));
   const context = caps.contextWindow && session.context ? session.context.used / session.context.window : undefined;
   const level = context === undefined ? "normal" : meterLevel(context);
 
   const toolbar = (
     <>
-      <Pill
-        label="模型"
-        disabled={working}
-        menu={caps.liveModelSwitch ? <MenuChoices label="模型" value={session.model} options={session.models.map((m) => ({ value: m, label: modelName(m) }))} onChange={change("model")} /> : undefined}
-      >
-        {modelName(session.model)}
-      </Pill>
+      <ModelPill key={session.id} session={session} working={working} onPick={(value, relaunch) => change("model")(value, relaunch ? { relaunch: true } : undefined)} />
       {session.effort && session.efforts.length > 0 ? (
         <Pill
           label="思考强度"
@@ -537,6 +532,127 @@ function SessionComposer({
       }
       notice={noticeLine}
     />
+  );
+}
+
+/**
+ * The model pill (docs/protocol.md §8.3): lists models via ListModels ONLY
+ * when the user opens the menu (never on session open, because on a computer
+ * it opens the agent's own picker). Shows loading, retryable error, and
+ * confirms before relaunching into a gateway model (ui-guidelines 5.2–5.4, 6.1).
+ */
+function ModelPill({
+  session,
+  working,
+  onPick,
+}: {
+  session: Session;
+  working: boolean;
+  onPick: (value: string, relaunch: boolean) => Promise<void>;
+}) {
+  const transport = useTransport();
+  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [relaunching, setRelaunching] = useState<ModelOption | null>(null);
+  const reqId = useRef(0);
+
+  useEffect(
+    () => () => {
+      reqId.current++;
+    },
+    [],
+  );
+
+  const load = async () => {
+    const id = ++reqId.current;
+    setStatus("loading");
+    setError(null);
+    try {
+      const list = await transport.listModels(session.id);
+      if (reqId.current !== id) return;
+      setModels(list);
+      setStatus("ready");
+    } catch (e) {
+      if (reqId.current !== id) return;
+      setError(failureText("没读到模型列表", e));
+      setStatus("error");
+    }
+  };
+
+  const canSwitch = session.caps.liveModelSwitch;
+  if (!canSwitch && !session.model) return null;
+
+  const live = models.filter((m) => !m.relaunch);
+  const more = models.filter((m) => m.relaunch);
+  const current =
+    live.find((m) => m.current || (Boolean(session.model) && (m.value === session.model || m.value.endsWith(`/${session.model}`))))?.value ??
+    session.model;
+
+  const menu = canSwitch ? (
+    status === "error" ? (
+      <div className="p-1">
+        <Notice tone="error" onRetry={() => void load()} retryLabel="重试读模型列表">
+          {error}
+        </Notice>
+      </div>
+    ) : status === "ready" ? (
+      models.length === 0 ? (
+        <div className="flex min-h-12 items-center px-2 py-2 text-xs text-secondary">没有可换的模型</div>
+      ) : (
+        <>
+          {live.length > 0 ? (
+            <MenuChoices
+              label="模型"
+              value={current}
+              options={live.map((m) => ({ value: m.value, label: modelName(m.value), detail: m.description }))}
+              onChange={(value) => void onPick(value, false)}
+            />
+          ) : null}
+          {more.length > 0 ? (
+            <>
+              {live.length > 0 ? <MenuSeparator /> : null}
+              <MenuLabel>重开会话才能用</MenuLabel>
+              {more.map((m) => (
+                <MenuItem key={m.value} detail={m.description} onSelect={() => setRelaunching(m)}>
+                  {modelName(m.value)}
+                </MenuItem>
+              ))}
+            </>
+          ) : null}
+        </>
+      )
+    ) : (
+      <output className="flex min-h-12 items-center gap-2 px-2 py-2 text-xs text-secondary">
+        <Spinner size="sm" />
+        <span>正在读模型列表</span>
+      </output>
+    )
+  ) : undefined;
+
+  return (
+    <>
+      <Pill
+        label="模型"
+        disabled={working}
+        onOpenChange={(open) => {
+          if (open) void load();
+        }}
+        menu={menu}
+      >
+        {modelName(session.model) || "模型"}
+      </Pill>
+      <ConfirmDialog
+        open={relaunching !== null}
+        onOpenChange={(open) => {
+          if (!open) setRelaunching(null);
+        }}
+        title={relaunching ? `重开会话换成 ${modelName(relaunching.value)}？` : ""}
+        description="agent 先退出，再带着这个模型接着这段对话。"
+        confirmLabel="重开"
+        onConfirm={() => (relaunching ? onPick(relaunching.value, true) : undefined)}
+      />
+    </>
   );
 }
 

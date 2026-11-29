@@ -36,6 +36,8 @@ export function Pill({
   tone,
   menu,
   disabled = false,
+  open,
+  onOpenChange,
 }: {
   children: ReactNode;
   /** What the value is, for screen readers: 「模型」. */
@@ -44,6 +46,8 @@ export function Pill({
   menu?: ReactNode;
   /** Can't change now (the agent works): grey but still shows (1.11). */
   disabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   if (!menu) {
     return (
@@ -53,14 +57,14 @@ export function Pill({
     );
   }
   return (
-    <Base.Root disabled={disabled}>
+    <Base.Root disabled={disabled} open={open} onOpenChange={onOpenChange}>
       <Base.Trigger className={pill({ tone, interactive: !disabled })} aria-label={`换${label}，现在是 ${String(children)}`}>
         <span className="truncate">{children}</span>
         <ExpandIcon aria-hidden className="size-3 shrink-0 text-tertiary" />
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
-          <Base.Popup className="min-w-48 max-w-80 rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-lg outline-none transition-opacity duration-fast data-[ending-style]:opacity-0 data-[starting-style]:opacity-0">
+          <Base.Popup className="max-h-80 min-w-48 max-w-80 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-lg outline-none transition-opacity duration-fast data-[ending-style]:opacity-0 data-[starting-style]:opacity-0">
             {menu}
           </Base.Popup>
         </Base.Positioner>

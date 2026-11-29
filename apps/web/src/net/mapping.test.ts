@@ -238,6 +238,28 @@ describe("turns", () => {
   it("the team's words are not the user's", () => {
     expect(turnView(turn({ prompt: "Do part 2", fromTeam: true }), loaded([]), 0).cause).toBe("team");
   });
+
+  it("leaves out unchanged turns left behind by closing a model picker (§8.3)", () => {
+    const s = summary("claude:a");
+    const real = turn({ turnId: "t1", seqFrom: 1n, seqTo: 2n, prompt: "hello" });
+    const unchanged = turn({
+      turnId: "t2",
+      seqFrom: 3n,
+      seqTo: 4n,
+      prompt: "/model",
+      steps: [create(StepSchema, { kind: StepKind.NOTICE, label: "unchanged", text: "Kept model as Opus" })],
+    });
+    const snap = toSnapshot({
+      fleet: fleetOf({ sessions: [s] }),
+      sessions: new Map([[sessionKey(s.ref), loaded([real, unchanged])]]),
+      open: new Set([sessionKey(s.ref)]),
+      placed: new Map(),
+      hubName: "",
+      connected: true,
+      now: 0,
+    });
+    expect(snap.details["m1/native/claude:a"]!.turns.map((x) => x.id)).toEqual(["t1"]);
+  });
 });
 
 const permission = (fields: Partial<MessageInitShape<typeof InteractionSchema>> = {}): Interaction =>

@@ -43,3 +43,16 @@ test("permission modes travel as ids and read as the agent's names", async ({ pa
   const names = await page.getByRole("menuitemradio").allInnerTexts();
   expect(names.map((n) => n.trim())).toEqual(["default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"]);
 });
+
+test("model menu loads models on demand and shows retryable error on failure", async ({ page }) => {
+  await page.goto("/dev/frame/session/fresh?theme=light");
+  await page.getByRole("button", { name: "换模型，现在是 Sonnet 5.5" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Opus 5.5" })).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "Opus 5.5" }).click();
+  await expect(page.getByRole("button", { name: "换模型，现在是 Opus 5.5" })).toBeVisible();
+
+  await page.goto("/dev/frame/session/actions-fail?theme=light");
+  await page.getByRole("button", { name: "换模型，现在是 gpt-5.5" }).click();
+  await expect(page.getByRole("alert")).toContainText("没读到模型列表");
+  await expect(page.getByRole("button", { name: "重试读模型列表" })).toBeVisible();
+});

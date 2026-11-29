@@ -19,4 +19,20 @@ describe("FakeTransport", () => {
       t.dispose();
     }
   });
+
+  it("lists models on demand and respects failActions/failModels", async () => {
+    const snapshot = baseSnapshot();
+    const s = snapshot.sessions.find((x) => x.id === "claude:l-login")!;
+    const ok = new FakeTransport({ title: "test", snapshot: () => snapshot });
+    const failing = new FakeTransport({ title: "fail", snapshot: () => snapshot, fake: { failModels: true } });
+    try {
+      const models = await ok.listModels(s.id);
+      expect(models.map((m) => m.value)).toEqual(s.models);
+      expect(models.find((m) => m.current)?.value).toBe(s.model);
+      await expect(failing.listModels(s.id)).rejects.toThrow(/Firelink/u);
+    } finally {
+      ok.dispose();
+      failing.dispose();
+    }
+  });
 });

@@ -12,6 +12,18 @@ export type Resolution =
 
 export type SessionOption = "model" | "effort" | "permissionMode";
 
+/** One model the agent offers a session (protocol ModelOption, §8.3). */
+export interface ModelOption {
+  /** The agent's own id/label sent back in SetSessionOptions or StartSession. */
+  value: string;
+  /** Secondary description from the agent, when given. */
+  description?: string;
+  /** Marked current by the agent. */
+  current?: boolean;
+  /** Not in the live picker: switching ends and resumes the session with this model. */
+  relaunch?: boolean;
+}
+
 /**
  * The connection to a Firelink, as the screens see it. The real one
  * (src/net/HubTransport.ts) speaks the protocol over a WebSocket; FakeTransport (src/dev/) plays
@@ -40,7 +52,13 @@ export interface Transport {
   send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void>;
   interrupt(sessionId: string): Promise<void>;
   respond(sessionId: string, interactionId: string, resolution: Resolution): Promise<void>;
-  setOption(sessionId: string, option: SessionOption, value: string): Promise<void>;
+  /**
+   * The session's full model list (protocol §8.3). Call only when the user
+   * opens the model menu: on a computer it drives the agent's own picker,
+   * never on session open.
+   */
+  listModels(sessionId: string): Promise<ModelOption[]>;
+  setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void>;
   withdrawQueued(sessionId: string, queuedId: string): Promise<void>;
   sendQueuedNow(sessionId: string, queuedId: string): Promise<void>;
   stopTask(sessionId: string, taskId: string): Promise<void>;

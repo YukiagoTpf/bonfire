@@ -5,7 +5,7 @@
 
 import { create } from "@bufbuild/protobuf";
 
-import { MaybeDoneError, type Resolution, type SessionOption, type Transport } from "@/model/transport";
+import { MaybeDoneError, type ModelOption, type Resolution, type SessionOption, type Transport } from "@/model/transport";
 import type { Delivery, HubSnapshot } from "@/model/types";
 import {
   AskKeeperSchema,
@@ -13,6 +13,7 @@ import {
   EndSessionSchema,
   InterruptSchema,
   ItemsRequestSchema,
+  ListModelsSchema,
   MarkSeenSchema,
   QueueActionKind,
   QueueActionSchema,
@@ -294,7 +295,51 @@ export class HubTransport implements Transport {
     );
   }
 
-  async setOption(sessionId: string, option: SessionOption, value: string): Promise<void> {
+  /**
+   * Reads the session's full model list on demand (protocol §8.3). Never
+   * called on session open: on a computer this opens the agent's picker.
+   * Read-only, so a lost reply stays retryable (plain Error, not MaybeDoneError).
+   */
+  async listModels(sessionId: string): Promise<ModelOption[]> {
+    let reply: Envelope;
+    try {
+      reply = await this.link.call({ case: "listModels", value: create(ListModelsSchema, { session: refOf(sessionId) }) });
+    } catch (e) {
+      if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+    if (reply.body.case !== "modelList") return [];
+    return reply.body.value.models.map((m) => ({
+      value: m.label,
+      ...(m.description ? { description: m.description } : {}),
+      ...(m.current ? { current: true } : {}),
+      ...(m.relaunch ? { relaunch: true } : {}),
+    }));
+  }
+
+  async setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void> {
+    if (option === "model" && options?.relaunch) {
+      const s = this.summary(sessionId);
+      if (!s?.ref) throw new Error("已经不在了");
+      await plain(this.link.call({ case: "endSession", value: create(EndSessionSchema, { session: refOf(sessionId), closePane: true }) }));
+      await plain(
+        this.link.call({
+          case: "startSession",
+          value: create(StartSessionSchema, {
+            machineId: s.ref.machineId,
+            envId: s.ref.envId,
+            cwd: s.cwd,
+            launcher: s.launcher,
+            workspace: s.workspaceName,
+            resumeAgentSessionId: s.ref.sessionId,
+            model: value,
+            permissionMode: s.permissionMode,
+          }),
+        }),
+        MAYBE.resume,
+      );
+      return;
+    }
     const field = option === "permissionMode" ? { permissionMode: value } : option === "model" ? { model: value } : { effort: value };
     await plain(this.link.call({ case: "setSessionOptions", value: create(SetSessionOptionsSchema, { session: refOf(sessionId), ...field }) }));
   }

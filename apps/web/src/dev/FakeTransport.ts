@@ -1,4 +1,4 @@
-import type { Resolution, SessionOption, Transport } from "@/model/transport";
+import type { ModelOption, Resolution, SessionOption, Transport } from "@/model/transport";
 import type { Block, Delivery, HubSnapshot, SessionDetail, SessionView, TurnView } from "@/model/types";
 
 import type { Scenario } from "./fixtures/scenarios";
@@ -159,10 +159,24 @@ export class FakeTransport implements Transport {
     }
   }
 
-  async setOption(sessionId: string, option: SessionOption, value: string): Promise<void> {
+  async listModels(sessionId: string): Promise<ModelOption[]> {
+    await this.pause(200);
+    if (this.options.failModels || this.options.failActions) throw new Error("连不上 Firelink，再点一次");
+    const custom = this.options.models?.[sessionId];
+    if (custom) return structuredClone(custom);
+    const session = this.session(sessionId);
+    if (!session) throw new Error("会话不在了");
+    return session.models.map((m) => ({ value: m, ...(m === session.model ? { current: true } : {}) }));
+  }
+
+  async setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void> {
     await this.pause(300);
     this.update(sessionId, (s) => {
       s[option] = value;
+      if (option === "model" && options?.relaunch) {
+        s.ended = false;
+        s.sleeping = false;
+      }
     });
   }
 

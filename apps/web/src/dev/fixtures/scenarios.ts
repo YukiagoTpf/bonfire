@@ -1,3 +1,4 @@
+import type { ModelOption } from "@/model/transport";
 import type { AgentKind, HubSnapshot, SessionView } from "@/model/types";
 
 import { NOW, baseSnapshot, minutesAgo, todoList } from "./base";
@@ -11,6 +12,10 @@ export interface Scenario {
   fake?: {
     /** One-off actions fail, to see the card come back (ui-guidelines 5.7). */
     failActions?: boolean;
+    /** listModels fails, to see the model menu's retryable error (ui-guidelines 5.4). */
+    failModels?: boolean;
+    /** Per-session ModelOption list returned by FakeTransport.listModels. */
+    models?: Record<string, ModelOption[]>;
     /** Keep streaming into this session's running turn after it opens. */
     streamInto?: string;
     /** And this one, a while later, with these words (the Fire Keeper's reply in a chat). */

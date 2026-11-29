@@ -35,3 +35,47 @@ func TestCommandApprovalJudgedWhole(t *testing.T) {
 		t.Fatalf("card %v %q", p.Destructive, p.DestructiveReason)
 	}
 }
+
+// The v2 approval sends the command as a string; the older
+// execCommandApproval sends argv. Both show the command and are judged.
+func TestCommandApprovalStringOrArgv(t *testing.T) {
+	for _, c := range []struct {
+		method, command, summary string
+		destructive              bool
+		reason                   string
+	}{
+		{"item/commandExecution/requestApproval", `"rm -rf build"`, "rm -rf build", true, "rm -rf build"},
+		{"execCommandApproval", `["rm","-rf","build"]`, "rm -rf build", true, "rm -rf build"},
+		{"execCommandApproval", `["bash","-lc","git push --force origin main"]`, "bash -lc 'git push --force origin main'", true, "git push --force"},
+		{"execCommandApproval", `["ls","-la","my dir"]`, "ls -la 'my dir'", false, ""},
+		{"item/commandExecution/requestApproval", `"ls -la"`, "ls -la", false, ""},
+	} {
+		r, tr := openFixture(t, "turn.jsonl")
+		tr.PushStdoutLine(`{"method":"` + c.method + `","id":7,"params":{"conversationId":"thr","threadId":"thr","turnId":"t1","itemId":"exec-1","callId":"call-1","command":` + c.command + `,"cwd":"/home/me/project"}}`)
+		evs := drainUntil(t, r, func(ev runtime.Event) bool { _, ok := ev.(runtime.InteractionOpenedEvent); return ok })
+		p := evs[len(evs)-1].(runtime.InteractionOpenedEvent).Permission
+		if p.Summary != c.summary || p.Input != c.summary {
+			t.Errorf("%s %s: summary %q input %q", c.method, c.command, p.Summary, p.Input)
+		}
+		if p.Destructive != c.destructive || !strings.Contains(p.DestructiveReason, c.reason) {
+			t.Errorf("%s %s: destructive %v %q", c.method, c.command, p.Destructive, p.DestructiveReason)
+		}
+	}
+}
+
+func TestDisplayArgv(t *testing.T) {
+	for argv, want := range map[string]string{
+		`["echo","it's"]`:      `echo 'it'\''s'`,
+		`["printf",""]`:        `printf ''`,
+		`["a","$HOME","x;y"]`:  `a '$HOME' 'x;y'`,
+		`["/bin/ls","-l","."]`: `/bin/ls -l .`,
+	} {
+		var c approvalCommand
+		if err := c.UnmarshalJSON([]byte(argv)); err != nil {
+			t.Fatal(err)
+		}
+		if c.Text != want || c.Argv == nil {
+			t.Errorf("%s: %q %v", argv, c.Text, c.Argv)
+		}
+	}
+}

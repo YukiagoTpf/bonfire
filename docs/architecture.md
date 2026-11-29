@@ -558,7 +558,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
   - 进程属于别的用户（`EPERM`）：身份对得上才报没有权限，对不上就当已经不在。
   - agent 已经退出、只剩它进程组里的后台进程（比如开发服务器）：不杀，也不挡清理，和 agent 正常退出时一样。
   - 结束一个没接上 holder 的会话（出错或连不上）要先停掉 holder，卡死的要十来秒：`EndSession` 最多等 2 秒就回复，之后在后台收尾；停不掉时会话留着，对话里出一条提示说明原因。每一步都看调用方的 `ctx`，中途放弃时保留目录，下次再收尾。
-- **环境隔离与进程身份**：`DaemonHost` 只剥离 12 项嵌套会话/终端环境变量（`HERDR_*`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_MESSAGING_*`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_EXECPATH`、`CLAUDE_CODE_SSE_PORT`、`PI_SESSION_*`），保留网关与模型配置；短命只读命令走 `RunOnce`、短命双向查询走 `Exec`（取消 `ctx` 或 `Close` 时杀整组子进程、持续排空 stderr），所有短命子进程统一调用 `sysproc.HideWindow`。收件箱按不可变的 `sessionKey` 建目录，避免临时 ID 改名后附件越界。启动时注入 `BONFIRE_ENV_ID`、`BONFIRE_SESSION_ID`、`BONFIRE_HOME`、`BONFIRE_SOCKET` 与每会话随机 `BONFIRE_SESSION_TOKEN`（该会话凭证在整个会话存活期间有效，空闲释放后仍在运行的子孙进程在会话记录删除前仍可能持有该凭证）；`bonfire team` 凭凭证经本地 socket 鉴权，老 herdr 的 `HERDR_PANE_ID` / `BONFIRE_LAUNCH` 路径保持不变。
+- **环境隔离与进程身份**：`DaemonHost` 只剥离 12 项嵌套会话/终端环境变量（`HERDR_*`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_MESSAGING_*`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_EXECPATH`、`CLAUDE_CODE_SSE_PORT`、`PI_SESSION_*`），保留网关与模型配置；短命只读命令走 `RunOnce`、短命双向查询走 `Exec`（取消 `ctx` 或 `Close` 时杀整组子进程、持续排空 stderr），所有短命子进程统一调用 `sysproc.HideWindow`。收件箱按不可变的 `sessionKey` 建目录，避免临时 ID 改名后附件越界。启动时注入 `BONFIRE_ENV_ID`、`BONFIRE_SESSION_ID`、`BONFIRE_HOME`、`BONFIRE_SOCKET` 与每会话随机 `BONFIRE_SESSION_TOKEN`（该会话凭证在整个会话存活期间有效，空闲释放后仍在运行的子孙进程在会话记录删除前仍可能持有该凭证）；`bonfire team` 凭凭证经本地 socket 鉴权，老 herdr 的 `HERDR_PANE_ID` / `BONFIRE_LAUNCH` 路径保持不变。Spawn 还会把当前 bonfire 可执行文件所在目录放到 PATH 最前（Windows 上沿用已有的 `Path` 键），这样从 shell 启动、没有把 `~/.bonfire/bin` 写进服务 PATH 的 daemon，Smith 也能找到 `bonfire team`。
 
 ## 6. 数据模型
 
@@ -1221,6 +1221,7 @@ App、Telegram、推送都只认这一套状态，由 hub 计算（`internal/hub
 - **安装**：`bonfire install` 会写好上面这些。服务启动时的 PATH 很短，找不到 `herdr`，所以安装时把当前的 PATH 一起写进服务的环境变量。
   - 每次运行都按当前 shell 重写服务配置：PATH、`HTTPS_PROXY`、`NO_PROXY` 等都取当时的值，没设的就没了。手动重装前先把环境设好；装完会列出写进去的变量名。
   - 自动更新只换程序，不动服务配置。
+  - 无界面运行时拉起的 agent 另外会把正在跑的 bonfire 所在目录放到 PATH 最前，不依赖这次安装有没有写 PATH。
 - **文件位置**：
 
 | 内容 | 路径 |

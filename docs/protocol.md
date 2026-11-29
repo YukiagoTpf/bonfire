@@ -444,7 +444,7 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 
 | 字段 | 在哪 | 说明 |
 | --- | --- | --- |
-| `model`、`effort` | 会话摘要 | agent 自己的叫法：`claude-opus-5-5[1m]`、`xhigh`。客户端负责翻成人话 |
+| `model`、`effort` | 会话摘要 | agent 自己的叫法：`claude-opus-5-5[1m]`、`xhigh`。客户端负责翻成人话。Claude 的 plan 模式写计划时会用 Opus，即使启动参数是 Haiku；批准计划后回到会话模型。摘要跟 assistant 消息里的 `model`，所以批准前会显示 opus |
 | `efforts` | 会话摘要 | 这个模型能选的强度，agent 自己的叫法。Codex 从它的模型缓存查，Pi 从它的模型库查；Claude 不报，客户端用自己的列表。每次报都整份替换 |
 | `permission_mode` | 会话摘要 | Claude 是 `default`、`acceptEdits`、`plan`、`auto`、`bypassPermissions`；Codex 是 `<approval_policy>:<sandbox>`，比如 `on-request:workspace-write`（0.166 起审批策略可能是对象，取它的键名，比如 `granular:workspace-write`）；Pi 没有 |
 | `context_tokens`、`context_window` | 会话摘要 | 最近一次回答后上下文里的 token 数、窗口大小（0 是不知道）。压缩以后先用压缩后的数 |

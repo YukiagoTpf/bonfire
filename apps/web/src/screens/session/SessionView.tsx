@@ -16,12 +16,14 @@ import { EmptyState } from "@/ui/EmptyState";
 import {
   BackIcon,
   ChangesIcon,
+  ComputerIcon,
   DisbandIcon,
   EndSessionIcon,
   FaceIcon,
   MoreIcon,
   MuteIcon,
   RenameIcon,
+  TerminalIcon,
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
@@ -32,6 +34,7 @@ import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
 import { usePaneVisible } from "@/ui/ShellPager";
 
+import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { composerIsCompact } from "./compactControls";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
@@ -99,6 +102,7 @@ export function SessionView({
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
+  const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
   const [view, setView] = useState<"talk" | "team">("talk");
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
@@ -131,7 +135,12 @@ export function SessionView({
 
   return (
     <div ref={page} className="flex h-full min-h-0 flex-col bg-bg">
-      {header ? <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} short={shortHeader} /> : null}
+      {header ? <SessionHeader session={session} onBack={onBack} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} /> : terminal.open || terminal.focus ? (
+        <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-surface px-2 py-1">
+          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
+          {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" disabled={terminal.busy} onClick={terminal.focus} /> : null}
+        </div>
+      ) : null}
       {showConnection && !hub.hub.connected ? (
         <div className="border-b border-border bg-surface px-4 py-1.5">
           <Notice tone="warning">连不上 Firelink，正在重连</Notice>
@@ -273,12 +282,14 @@ function SessionHeader({
   actions,
   onError,
   short = false,
+  terminal,
 }: {
   session: Session;
   onBack?: () => void;
   actions?: ReactNode;
   onError: (text: string) => void;
   short?: boolean;
+  terminal: ReturnType<typeof useTerminalActions>;
 }) {
   const transport = useTransport();
   const names = useNames();
@@ -298,11 +309,13 @@ function SessionHeader({
         <SessionStateLine session={session} />
       </div>
       {actions}
+      {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" onClick={terminal.open} /> : null}
       <Menu trigger={<IconButton icon={MoreIcon} label={`${name}的更多操作`} noTooltip />}>
         <MenuItem icon={RenameIcon}>改名字</MenuItem>
         <MenuItem icon={FaceIcon}>换头像</MenuItem>
         <MenuItem icon={MuteIcon}>静音</MenuItem>
         <MenuItem icon={ChangesIcon}>看改动</MenuItem>
+        {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
         {session.caps.compact ? (
           <MenuItem disabled={session.attention === "working"}>
             压缩上下文

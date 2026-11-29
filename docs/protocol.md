@@ -1344,6 +1344,7 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
   - 否则从整帧开始重放。
   - hub 先推一个 `TerminalState`，再推重放的帧，之后实时推。
 - 客户端收到的 `seq` 不连续，或者 `epoch` 变了但这一帧不是整帧：丢掉本地网格，不带 `epoch` 重新订阅。
+- Web 断线后用最后的 `epoch` 和 `seq` 续读，重新连接时先镜像。接管要再点一次，免得抢走断线期间在别处取得的接管。
 
 ### 9.2 镜像和接管
 

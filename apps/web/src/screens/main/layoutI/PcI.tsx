@@ -101,6 +101,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const onKey = (e: KeyboardEvent) => {
+    if (document.querySelector("[data-terminal-page]")) return;
     const action = keyAction(e);
     if (!action) return;
     // Over an open dialog or menu, the page's keys stay out.

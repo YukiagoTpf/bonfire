@@ -442,4 +442,41 @@ struct LayoutHTests {
         let kept = HHome([item(session("news", .unread, project: "blog", attention: .new))], keep: [item(session("news")).id])
         #expect(kept.solo.map(\.session.ref.sessionID) == ["news"])
     }
+
+    // The user's call of 2026-11-29: a question asked in words (no card) is
+    // answered on its row by one typed line, sent to the session that asked.
+    @Test func aQuestionInWordsIsAnsweredOnItsRow() {
+        var k = session("k", .unread, role: .keeper, attention: .waitingOnYou)
+        k.escalation = .with { $0.text = "greeting.txt 写 hello 还是 hi？" }
+        let smith = HAsk(item: item(k), card: nil)
+        guard case .reply(let to) = smith.answer else { Issue.record("no reply line for a question in words"); return }
+        #expect(to.session.ref.sessionID == "k")
+        #expect(smith.line == "greeting.txt 写 hello 还是 hi？")
+        // A Worker's, on its Leader's row: the reply goes to the Worker.
+        var w = session("w", .needsYou, role: .worker, attention: .waitingOnYou, parent: "l")
+        w.escalation = .with { $0.text = "要不要加索引？" }
+        let leader = HAsk(item: item(session("l", .working, role: .leader, attention: .running)), card: nil, worker: item(w))
+        guard case .reply(let worker) = leader.answer else { Issue.record("no reply line for a Worker's question"); return }
+        #expect(worker.session.ref.sessionID == "w")
+        // A question passed up with its card, the card not here yet: the session.
+        k.escalation.interactionID = "ix-1"
+        guard case .open = HAsk(item: item(k), card: nil).answer else { Issue.record("replied to a card by message"); return }
+        // Waiting with nothing said: the session.
+        guard case .open = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: nil).answer else {
+            Issue.record("a reply line with no question"); return
+        }
+    }
+
+    @Test func aRetriedReplyKeepsItsMessageID() {
+        var d = ReplyDraft()
+        let first = d.id(for: "hello")
+        // Failed, sent again unchanged: the same id, taken once by the hub.
+        #expect(d.id(for: "hello") == first)
+        // Changed: another message.
+        let second = d.id(for: "hi")
+        #expect(second != first)
+        // Sent: the next words, even the same, are a new message.
+        d.sent()
+        #expect(d.id(for: "hi") != second)
+    }
 }

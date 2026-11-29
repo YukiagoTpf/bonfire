@@ -110,6 +110,10 @@ enum HAnswer {
     case allow(Resolution)
     /// One question, a few answers: each a button, the recommended first.
     case choose([QuickAnswer])
+    /// A question asked in words, no card (a Smith's or Leader's 「求助」):
+    /// one line typed right there, sent as a message to the session that
+    /// asked (docs/layout.md 12.1).
+    case reply(HubSession)
     /// Anything else: the session. A permission that cannot be undone, or
     /// that cannot be allowed just this once (its agent offers only wider
     /// grants, which take a second tap there: ui-guidelines 6.4), too.
@@ -134,8 +138,17 @@ struct HAsk {
     /// Cannot be undone: never one tap from a row (ui-guidelines 6.4).
     var destructive: Bool { permission.map(isDestructive) ?? false }
 
+    /// The session whose question in words this is (its escalation has no
+    /// card): a reply goes there as a message, and the hub takes the
+    /// question back when it does.
+    var replyTo: HubSession? {
+        let who = worker ?? item
+        let e = who.session.escalation
+        return card == nil && !e.text.trimmed.isEmpty && e.interactionID.isEmpty ? who : nil
+    }
+
     var answer: HAnswer {
-        guard let card else { return .open }
+        guard let card else { return replyTo.map(HAnswer.reply) ?? .open }
         if permission != nil {
             // Undoable, offered once, and its command shown: else the session (6.4).
             if !allowsOnceAway(card) { return .open }
@@ -182,6 +195,26 @@ struct HAsk {
         if let p = permission { return "已允许这一次：\(permissionSubject(p))" }
         return "已回答：\(picked ?? "")"
     }
+}
+
+/// One reply typed on a row, and the message id it goes with: the same
+/// words sent again (a retry after a failure) keep their id, so the hub
+/// takes them once (ui-guidelines 5.7); other words, or after it was sent,
+/// a new one.
+struct ReplyDraft: Equatable {
+    private var words = ""
+    private var id = ""
+
+    mutating func id(for text: String) -> String {
+        if text != words || id.isEmpty {
+            words = text
+            id = UUID().uuidString
+        }
+        return id
+    }
+
+    /// Sent: the next words are a new message.
+    mutating func sent() { self = ReplyDraft() }
 }
 
 /// A card in one line: a plan as 「计划要你批：<its title>」, not its

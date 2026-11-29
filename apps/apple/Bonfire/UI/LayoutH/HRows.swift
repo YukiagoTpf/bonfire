@@ -470,6 +470,9 @@ struct HAskPanel: View {
                     NoticeLine(kind: .info, text: "这里看不到要运行的命令，打开会话看清楚再定").font(.footnote)
                 }
             }
+        } else if let who = ask.replyTo {
+            // The whole question: it is answered right here.
+            Text(who.session.escalation.text.trimmed).font(.subheadline).lineLimit(8).textSelection(.enabled)
         } else if ask.isPlan {
             // Not the plan's markdown cut short: it is read whole on the session page.
             Text(ask.line).font(.subheadline)
@@ -481,6 +484,21 @@ struct HAskPanel: View {
     }
 
     @ViewBuilder private var answers: some View {
+        if case .reply(let who) = ask.answer {
+            VStack(alignment: .leading, spacing: 6) {
+                HReplyLine(hubs: hubs, to: who) { words in
+                    let result = "已回答：\(words)"
+                    asks.hold(ask.item.id, result, line: ask.line)
+                    AccessibilityNotification.Announcement(result).post()
+                }
+                openButton(prominent: false)
+            }
+        } else {
+            choices
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
         FlowLayout(spacing: 8) {
             switch ask.answer {
             case .allow(let r):
@@ -491,7 +509,7 @@ struct HAskPanel: View {
                     answerButton(optionLabel(o), o.resolution, result: ask.answered(optionLabel(o)), recommended: o.primary)
                 }
                 openButton(prominent: false)
-            case .open:
+            case .open, .reply:
                 openButton(prominent: true)
             }
         }
@@ -538,6 +556,77 @@ struct HAskPanel: View {
                 AccessibilityNotification.Announcement(result).post()
             }
             busy = nil
+        }
+    }
+}
+
+/// A question asked in words, answered in place (docs/layout.md 12.1): one
+/// line; return sends it as a message to the session that asked (not
+/// while the input method composes, 3.6). Sending, the arrow turns; sent,
+/// the row says so (5.11); a failure keeps the words and says why under
+/// them, and the next try keeps the message id, so it is not sent twice
+/// (5.7).
+struct HReplyLine: View {
+    let hubs: Hubs
+    let to: HubSession
+    let onSent: (String) -> Void
+
+    @State private var text = ""
+    @State private var draft = ReplyDraft()
+    @State private var busy = false
+    @State private var error: String?
+    @State private var failed = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                // One line: return sends; while pinyin is composing, return
+                // only commits the marked text (UIKit asks no submit then).
+                TextField("回答 \(HNames.of(to))", text: $text)
+                    .focused($focused)
+                    .submitLabel(.send)
+                    .onSubmit(send)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18, style: .continuous))
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 22, height: 22)
+                        .opacity(busy ? 0 : 1)
+                        .overlay { if busy { ProgressView().controlSize(.small) } }
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .disabled(text.trimmed.isEmpty || busy)
+                .accessibilityLabel("把回答发给 \(HNames.of(to))")
+            }
+            if let error {
+                NoticeLine(kind: .error, text: error, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil })
+                    .font(.footnote)
+            }
+        }
+        .sensoryFeedback(.error, trigger: failed)
+        .animation(.smooth, value: error)
+    }
+
+    private func send() {
+        let words = text.trimmed
+        guard !words.isEmpty, !busy else { return }
+        let id = draft.id(for: words)
+        busy = true
+        error = nil
+        Task {
+            if let e = await hubs.sendMessage(to.hubId, key: to.session.ref.key, text: words, msgID: id) {
+                error = "没发出去：\(e)"
+                failed += 1
+            } else {
+                draft.sent()
+                text = ""
+                focused = false
+                onSent(words)
+            }
+            busy = false
         }
     }
 }

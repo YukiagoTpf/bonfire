@@ -764,6 +764,48 @@ func TestWebSocketTicketEncodedScrubAndDuplicates(t *testing.T) {
 	}
 }
 
+func TestDebugRequestLogScrubsURLSecrets(t *testing.T) {
+	logs := &syncBuf{}
+	th := newTestHub(t)
+	th.log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+
+	const (
+		installCode = "SECRET-INSTALL-CODE-98765"
+		iosTicket   = "SECRET-IOS-TICKET-54321"
+		wsTicket    = "SECRET-WS-TICKET-11111"
+		wsEncTicket = "SECRET-WS-ENC-TICKET-22222"
+	)
+	for _, path := range []string{
+		"/v1/health",
+		"/v1/install/" + installCode,
+		"/v1/install/" + installCode + ".ps1",
+		"/v1/install/" + installCode + "/bonfire/linux-amd64",
+		"/v1/install/" + installCode + "/holder/linux-amd64",
+		"/v1/app/ios/42/manifest.plist?t=" + iosTicket,
+		"/v1/app/ios/42/package?t=" + iosTicket,
+		"/v1/client?ticket=" + wsTicket,
+		"/v1/client?%74icket=" + wsEncTicket,
+	} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		resp.Body.Close()
+	}
+
+	out := logs.String()
+	for _, secret := range []string{installCode, iosTicket, wsTicket, wsEncTicket} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("debug log leaked URL secret %q:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "/v1/health") {
+		t.Fatalf("expected non-secret path /v1/health in debug log:\n%s", out)
+	}
+}
+
 type lockedWriter struct {
 	mu  *sync.Mutex
 	buf *bytes.Buffer

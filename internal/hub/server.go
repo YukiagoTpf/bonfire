@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,9 +76,28 @@ func (h *Hub) Handler() http.Handler {
 			return
 		}
 		r = extractAndScrubTicket(r)
-		s.hub.log.Debug("http request", "method", r.Method, "url", r.URL.RequestURI(), "ip", s.clientIP(r))
+		s.hub.log.Debug("http request", "method", r.Method, "path", scrubLogPath(r.URL.Path), "ip", s.clientIP(r))
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// scrubLogPath returns a request path safe to log: query parameters are omitted
+// so ?ticket=, ?t=, or any future query secret never enters logs, and the
+// one-time code segment under /v1/install/ is replaced with REDACTED.
+func scrubLogPath(rawPath string) string {
+	cleaned := path.Clean("/" + rawPath)
+	if rest, ok := strings.CutPrefix(cleaned, "/v1/install/"); ok && rest != "" {
+		seg, tail, hasSlash := strings.Cut(rest, "/")
+		redacted := "REDACTED"
+		if strings.HasSuffix(seg, ".ps1") {
+			redacted = "REDACTED.ps1"
+		}
+		if hasSlash {
+			return "/v1/install/" + redacted + "/" + tail
+		}
+		return "/v1/install/" + redacted
+	}
+	return cleaned
 }
 
 type server struct {

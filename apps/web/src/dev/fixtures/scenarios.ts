@@ -1,6 +1,6 @@
 import type { TerminalStatus } from "@/model/terminal";
 import type { ModelOption } from "@/model/transport";
-import type { AgentKind, HubSnapshot, SessionView, TurnView } from "@/model/types";
+import type { AgentKind, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
 
 import { NOW, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM, baseSnapshot, minutesAgo, todoList } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
@@ -22,6 +22,10 @@ export interface Scenario {
     conflictNoteIds?: string[];
     /** confirmHandoff throws MaybeDoneError to test ambiguous-outcome handling (5.4, 5.7). */
     handoffMaybeDone?: boolean;
+    /** setPluginSecret fails with hub TLS-required error (ui-guidelines 6.5). */
+    pluginSecretTlsError?: boolean;
+    /** First confirmation token submission fails with expired error so E2E can test re-preview (6.6). */
+    pluginTokenExpiresOnce?: boolean;
     /** Per-session ModelOption list returned by FakeTransport.listModels. */
     models?: Record<string, ModelOption[]>;
     /** Per-session older turn pages returned one by one from FakeTransport.loadEarlier. */
@@ -474,8 +478,9 @@ function noFireKeeperNonOwner(): HubSnapshot {
 /** Legacy hub that did not advertise `ledger` capability: degrades cleanly (§12.7). */
 function legacyHubNoLedger(): HubSnapshot {
   const snap = baseSnapshot();
-  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, ledger: false } };
+  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, ledger: false, plugins: false } };
   snap.ledgers = {};
+  snap.plugins = {};
   snap.sessions = snap.sessions.filter((s) => s.id !== "claude:s-scratch");
   return snap;
 }
@@ -621,8 +626,102 @@ function nonOwnerDefault(): HubSnapshot {
   return snap;
 }
 
+/** Owner device with empty plugin catalog on my-mac (no installed plugins, no sources). */
+function pluginsEmpty(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.plugins = {
+    "m-1": { machineId: "m-1", revision: 1, online: true, supported: true, sources: [], installed: [], problems: [] },
+    "m-2": { machineId: "m-2", revision: 1, online: false, supported: true, sources: [], installed: [], problems: [] },
+  };
+  const devBox = snap.machines.find((m) => m.id === "m-2");
+  if (devBox) devBox.online = false;
+  return snap;
+}
+
+/** Owner device with installed plugins + problems + offline machine + unsupported machine. */
+function pluginsWithProblems(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.machines = [
+    { id: "m-1", name: "my-mac", online: true },
+    { id: "m-2", name: "dev-box", online: false },
+    { id: "m-3", name: "legacy-box", online: true },
+  ];
+  const m1 = snap.plugins["m-1"];
+  if (m1) {
+    m1.problems = ["有 1 个插件存在配置或密钥问题"];
+  }
+  snap.plugins["m-2"] = { machineId: "m-2", revision: 3, online: false, supported: true, sources: [], installed: [], problems: [] };
+  snap.plugins["m-3"] = { machineId: "m-3", revision: 1, online: true, supported: false, sources: [], installed: [], problems: [] };
+  return snap;
+}
+
+/** Owner device on a hub that lacks the `plugins` capability (entry hidden, 1.11). */
+function pluginsNoCapability(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, plugins: false } };
+  snap.plugins = {};
+  return snap;
+}
+
+export const SAMPLE_INSTALL_APPROVAL: PluginApprovalView = {
+  token: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  expiresAtMs: NOW + 120_000,
+  after: {
+    pluginId: "ops-alerts",
+    version: "0.4.0",
+    source: "internal",
+    commit: "deadbeef1234567890abcdef1234567890abcdef",
+    provides: ["agent_tools", "notify"],
+    permissions: ["fleet.read", "notify", "network:alerts.example.com"],
+    mcpServers: [{ name: "ops-alerts", roles: ["fire_keeper", "keeper"] }],
+    description: "把线上告警摘要同步到 Fire Keeper 与项目 Smith",
+  },
+  manifestSha256: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff",
+  packageSha256: "ffeeddccbbaa00998877665544332211ffeeddccbbaa00998877665544332211",
+};
+
+export const SAMPLE_UPGRADE_APPROVAL: PluginApprovalView = {
+  token: "ZYXWVUTSRQPONMLKJIHGFEDCBA",
+  expiresAtMs: NOW - 30_000,
+  before: {
+    pluginId: "work-im",
+    version: "0.2.0",
+    source: "internal",
+    commit: "a1b2c3d4e5f678901234567890abcdef12345678",
+    provides: ["agent_tools"],
+    permissions: ["fleet.read", "network:im.example.com"],
+    mcpServers: [{ name: "work-im", roles: ["fire_keeper"] }],
+    description: "把工作 IM 接给 Fire Keeper 的 MCP 服务",
+  },
+  after: {
+    pluginId: "work-im",
+    version: "0.3.0",
+    source: "internal",
+    commit: "f0e1d2c3b4a5968778695a4b3c2d1e0f12345678",
+    provides: ["agent_tools", "notify"],
+    permissions: ["fleet.read", "network:im.example.com", "notify", "ledger.write"],
+    mcpServers: [{ name: "work-im", roles: ["fire_keeper", "keeper"] }],
+    description: "把工作 IM 接给 Fire Keeper 的 MCP 服务",
+  },
+  manifestSha256: "aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa1111bbbb2222",
+  packageSha256: "9999888877776666555544443333222211110000aaaabbbbccccddddeeeeffff",
+};
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
+  "plugins-empty": { title: "插件管理：空列表（无已装插件与来源）", snapshot: pluginsEmpty },
+  "plugins-problems": { title: "插件管理：已安装含问题、离线电脑与不支持电脑", snapshot: pluginsWithProblems },
+  "plugins-no-cap": { title: "插件管理：旧 Firelink（无 plugins 能力）", snapshot: pluginsNoCapability },
+  "plugins-secret-tls": {
+    title: "插件管理：设置密钥时 Firelink 要求 TLS",
+    snapshot: pluginsWithProblems,
+    fake: { pluginSecretTlsError: true },
+  },
+  "plugins-token-expired": {
+    title: "插件管理：确认令牌过期后重新预览",
+    snapshot: pluginsWithProblems,
+    fake: { pluginTokenExpiresOnce: true },
+  },
   "custom-avatar": { title: "自定义 Fire Keeper 头像（含 Agents 红点）", snapshot: customFireKeeperAvatar },
   "custom-avatar-non-owner": { title: "自定义 Fire Keeper 头像（非 owner 设备，只看不改）", snapshot: customFireKeeperAvatarNonOwner },
   "non-owner": { title: "非 owner 设备（默认头像）", snapshot: nonOwnerDefault },

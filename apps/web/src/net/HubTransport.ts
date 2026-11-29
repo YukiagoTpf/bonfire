@@ -9,8 +9,10 @@ import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
 import {
   ConflictError,
   MaybeDoneError,
+  PluginApprovalExpiredError,
   type LauncherOption,
   type ModelOption,
+  type PluginChangeResult,
   type Resolution,
   type SaveLedgerNoteInput,
   type SessionOption,
@@ -25,6 +27,10 @@ import type {
   HubSnapshot,
   LedgerEntry,
   LedgerNote,
+  PluginAuditPageView,
+  PluginMachineStateView,
+  PluginManifestView,
+  PluginSourceView,
   ProjectLedgerState,
   ProjectView,
   SessionView,
@@ -64,6 +70,20 @@ import {
   RenameProjectSchema,
   SaveLedgerNoteSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
+import {
+  PluginAddSourceSchema,
+  PluginAuditSchema,
+  PluginGetStateSchema,
+  PluginInstallSchema,
+  PluginListAvailableSchema,
+  PluginRemoveSchema,
+  PluginRemoveSourceSchema,
+  PluginRequestSchema,
+  PluginSetConfigSchema,
+  PluginSetSecretSchema,
+  PluginUpgradeSchema,
+  type PluginRequest,
+} from "@/protocol/bonfire/v1/plugins_pb";
 import { Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
@@ -81,6 +101,17 @@ import {
 } from "./ledgerData";
 import { HubError, HubLink, type LinkStatus, type SocketLike } from "./link";
 import { handoffView, parseQueuedId, projectOf, projectView, sessionView, toSnapshot } from "./mapping";
+import {
+  applyPluginState,
+  formatPluginError,
+  mapPluginApproval,
+  mapPluginAuditPage,
+  mapPluginManifest,
+  mapPluginState,
+  PLUGIN_AUDIT_PAGE_LIMIT,
+  toProtoPluginSource,
+  wipeBytes,
+} from "./pluginData";
 import { resolutionOf } from "./resolution";
 import { addItems, applyItems, applyLive, applySnapshot, applyTurns, applyTurnsPage, EMPTY_SESSION, missingItems, resumePoint, setItemsCapped, type SessionData } from "./sessionData";
 
@@ -92,9 +123,11 @@ export const PLATFORM = "web";
  * structured capabilities and the whole queue, `terminal` streams, and
  * `ledger` for projects, tasks, ledger and Fire Keeper.
  */
-export const CAPABILITIES = ["runtime", "terminal", "ledger"];
+export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins"];
 
 const LEDGER_PAGE_LIMIT = 20;
+/** Hub forwards plugin requests to daemons with a 55 s timeout (protocol §11.13). */
+const PLUGIN_TIMEOUT = 60_000;
 const PINNED_STORAGE_KEY = "bonfire.pinnedProjects.v1";
 
 function loadPinnedOverrides(): Map<string, boolean> {
@@ -170,6 +203,7 @@ const MAYBE = {
   handoff: "可能已经发出去了，先看看对话里有没有",
   keeper: "可能已经交给 Keeper 了，先看看它的会话，再决定要不要重说",
   resume: "可能已经在恢复了，等一会儿看看会话",
+  plugin: "可能已经生效了，先看插件列表或审计记录",
 } as const;
 
 function reasonOf(e: unknown, maybe: string = MAYBE.done): string {
@@ -253,6 +287,8 @@ export class HubTransport implements Transport {
   private readonly ledgerFollows = new Map<string, number>();
   private readonly loadingMoreLedger = new Map<string, Promise<void>>();
   private readonly pinnedOverrides: Map<string, boolean> = loadPinnedOverrides();
+  private pluginStates: Record<string, PluginMachineStateView> = {};
+  private pluginWatchCount = 0;
   private readonly placed = new Map<string, string>();
   private hubName: string;
   private connected = true;
@@ -264,7 +300,7 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false };
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false };
   private role: ViewDeviceRole = "readonly";
 
   constructor(opts: HubTransportOptions) {
@@ -287,6 +323,7 @@ export class HubTransport implements Transport {
           teams: welcome.capabilities.includes("teams"),
           runtime: welcome.capabilities.includes("runtime"),
           terminal: welcome.capabilities.includes("terminal"),
+          plugins: welcome.capabilities.includes("plugins"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -300,6 +337,9 @@ export class HubTransport implements Transport {
         for (const key of this.follows.keys()) void this.subscribeSession(key);
         if (this.caps.ledger) {
           for (const projectId of this.ledgerFollows.keys()) void this.subscribeAndFetchLedger(projectId);
+        }
+        if (this.caps.plugins && this.role === "owner" && this.pluginWatchCount > 0) {
+          void this.subscribePlugins();
         }
         this.changed();
       }),
@@ -912,6 +952,182 @@ export class HubTransport implements Transport {
     }
   }
 
+  // --- Transport: machine plugins (docs/protocol.md §11.13, docs/layout.md §12.8) ---
+
+  watchPlugins(): () => void {
+    this.pluginWatchCount++;
+    if (this.pluginWatchCount === 1 && this.link.getStatus().kind === "online" && this.caps.plugins && this.role === "owner") {
+      void this.subscribePlugins();
+    }
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.pluginWatchCount = Math.max(0, this.pluginWatchCount - 1);
+      if (this.pluginWatchCount === 0) {
+        this.link.notify({ case: "unsubscribe", value: create(UnsubscribeSchema, { topic: "plugins" }) });
+      }
+    };
+  }
+
+  async refreshPluginState(machineId: string): Promise<PluginMachineStateView> {
+    const reply = await this.pluginCall(
+      create(PluginRequestSchema, { machineId, action: { case: "state", value: create(PluginGetStateSchema) } }),
+      false,
+    );
+    if (reply.body.case !== "pluginState") throw new Error("Firelink 返回的数据格式不对");
+    const mapped = mapPluginState(reply.body.value);
+    this.pluginStates = applyPluginState(this.pluginStates, mapped);
+    this.changed();
+    return this.pluginStates[mapped.machineId] ?? mapped;
+  }
+
+  async listAvailablePlugins(machineId: string, source: string): Promise<PluginManifestView[]> {
+    const reply = await this.pluginCall(
+      create(PluginRequestSchema, { machineId, action: { case: "available", value: create(PluginListAvailableSchema, { source }) } }),
+      false,
+    );
+    if (reply.body.case !== "pluginReply" || reply.body.value.result.case !== "available") {
+      throw new Error("Firelink 返回的数据格式不对");
+    }
+    return reply.body.value.result.value.plugins.map(mapPluginManifest);
+  }
+
+  async installPlugin(
+    machineId: string,
+    pluginId: string,
+    source: string,
+    confirmationToken = "",
+  ): Promise<PluginChangeResult> {
+    const reply = await this.pluginCall(
+      create(PluginRequestSchema, {
+        machineId,
+        action: { case: "install", value: create(PluginInstallSchema, { pluginId, source, confirmationToken }) },
+      }),
+      confirmationToken !== "",
+    );
+    if (reply.body.case !== "pluginReply") throw new Error("Firelink 返回的数据格式不对");
+    if (reply.body.value.result.case === "approval") {
+      return { kind: "approval", approval: mapPluginApproval(reply.body.value.result.value) };
+    }
+    return { kind: "done" };
+  }
+
+  async upgradePlugin(machineId: string, pluginId: string, confirmationToken = ""): Promise<PluginChangeResult> {
+    const reply = await this.pluginCall(
+      create(PluginRequestSchema, {
+        machineId,
+        action: { case: "upgrade", value: create(PluginUpgradeSchema, { pluginId, confirmationToken }) },
+      }),
+      true,
+    );
+    if (reply.body.case !== "pluginReply") throw new Error("Firelink 返回的数据格式不对");
+    if (reply.body.value.result.case === "approval") {
+      return { kind: "approval", approval: mapPluginApproval(reply.body.value.result.value) };
+    }
+    return { kind: "done" };
+  }
+
+  async removePlugin(machineId: string, pluginId: string, purge: boolean): Promise<void> {
+    await this.pluginCall(
+      create(PluginRequestSchema, { machineId, action: { case: "remove", value: create(PluginRemoveSchema, { pluginId, purge }) } }),
+      true,
+    );
+  }
+
+  async setPluginConfig(machineId: string, pluginId: string, name: string, value: string): Promise<void> {
+    await this.pluginCall(
+      create(PluginRequestSchema, {
+        machineId,
+        action: { case: "setConfig", value: create(PluginSetConfigSchema, { pluginId, name, value }) },
+      }),
+      true,
+    );
+  }
+
+  async setPluginSecret(machineId: string, pluginId: string, name: string, secretBytes: Uint8Array): Promise<boolean> {
+    const copy = new Uint8Array(secretBytes);
+    try {
+      const reply = await this.pluginCall(
+        create(PluginRequestSchema, {
+          machineId,
+          action: { case: "setSecret", value: create(PluginSetSecretSchema, { pluginId, name, value: copy }) },
+        }),
+        true,
+      );
+      if (reply.body.case === "pluginReply" && reply.body.value.result.case === "secretStatus") {
+        return reply.body.value.result.value.set;
+      }
+      return true;
+    } finally {
+      // Clear both caller's buffer and the copy in memory immediately (ui-guidelines 6.5).
+      wipeBytes(copy);
+      wipeBytes(secretBytes);
+    }
+  }
+
+  async addPluginSource(machineId: string, source: PluginSourceView): Promise<void> {
+    await this.pluginCall(
+      create(PluginRequestSchema, {
+        machineId,
+        action: { case: "addSource", value: create(PluginAddSourceSchema, { source: toProtoPluginSource(source) }) },
+      }),
+      true,
+    );
+  }
+
+  async removePluginSource(machineId: string, source: string): Promise<void> {
+    await this.pluginCall(
+      create(PluginRequestSchema, {
+        machineId,
+        action: { case: "removeSource", value: create(PluginRemoveSourceSchema, { source }) },
+      }),
+      true,
+    );
+  }
+
+  async listPluginAudit(beforeId = 0, limit = PLUGIN_AUDIT_PAGE_LIMIT): Promise<PluginAuditPageView> {
+    try {
+      const reply = await this.link.call(
+        { case: "pluginAudit", value: create(PluginAuditSchema, { beforeId: BigInt(beforeId), limit }) },
+        PLUGIN_TIMEOUT,
+      );
+      if (reply.body.case !== "pluginAuditPage") throw new Error("Firelink 返回的数据格式不对");
+      return mapPluginAuditPage(reply.body.value);
+    } catch (e) {
+      if (e instanceof HubError) throw new Error(formatPluginError(e.code, e.message), { cause: e });
+      throw e instanceof Error ? e : new Error(String(e));
+    }
+  }
+
+  private async pluginCall(request: PluginRequest, mutates: boolean): Promise<Envelope> {
+    try {
+      return await this.link.call({ case: "pluginRequest", value: request }, PLUGIN_TIMEOUT);
+    } catch (e) {
+      if (e instanceof HubError) {
+        if (e.code === "expired") {
+          throw new PluginApprovalExpiredError("expired", formatPluginError(e.code, e.message), { cause: e });
+        }
+        if (e.code === "prompt_changed") {
+          throw new PluginApprovalExpiredError("changed", formatPluginError(e.code, e.message), { cause: e });
+        }
+        if (mutates && (e.inFlight || e.code === "timeout")) {
+          throw new MaybeDoneError(MAYBE.plugin, { cause: e });
+        }
+        throw new Error(formatPluginError(e.code, e.message), { cause: e });
+      }
+      throw e instanceof Error ? e : new Error(String(e));
+    }
+  }
+
+  private async subscribePlugins(): Promise<void> {
+    try {
+      await this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "plugins" }) });
+    } catch {
+      // The next connection subscribes again when the Plugins page stays open.
+    }
+  }
+
   // --- the hub's side ------------------------------------------------------------
 
   private summary(key: string): SessionSummary | undefined {
@@ -1160,6 +1376,14 @@ export class HubTransport implements Transport {
         this.changed();
         return;
       }
+      case "pluginState": {
+        const next = applyPluginState(this.pluginStates, mapPluginState(b.value));
+        if (next !== this.pluginStates) {
+          this.pluginStates = next;
+          this.changed();
+        }
+        return;
+      }
       default:
         return; // handled separately (terminal), or not shown here yet
     }
@@ -1181,6 +1405,7 @@ export class HubTransport implements Transport {
       caps: this.caps,
       ledgers: this.ledgers,
       pinnedOverrides: this.pinnedOverrides,
+      plugins: this.pluginStates,
     });
   }
 

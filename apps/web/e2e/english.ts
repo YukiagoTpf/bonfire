@@ -76,6 +76,12 @@ export const ALLOWED_WORDS = new Set(
     // L3 ledger & Fire Keeper roles/sources (docs/layout.md §12.7).
     "git",
     "owner",
+    // P1b machine plugins (docs/layout.md §12.8).
+    "mcp",
+    "tls",
+    "https",
+    "wss",
+    "sha",
     // What agents and users wrote in the gallery's own samples
     // (src/dev/gallery/), which are not in the fixtures.
     "bun",

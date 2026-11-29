@@ -132,9 +132,16 @@ enum DemoFleet {
             $0.brief.ask = "推到 main 吗？"
         }
         add("docker", .working, .running, machine: "my-pc", project: "game-client",
-            title: "Fix the flaky asset bundle build on CI runners", agent: "codex", model: "gpt-5.5-codex", emoji: "🚨", at: 6)
+            title: "Fix the flaky asset bundle build on CI runners", agent: "codex", model: "gpt-5.5-codex", emoji: "🚨", at: 6) {
+            $0.queued = ["顺便把缓存目录也清一下", "跑完把日志发我"]
+            $0.activityKind = .other
+            $0.activity = "# 创建 a.txt"
+            $0.activitySinceMs = now - 15_000
+        }
         add("tests", .working, .running, project: "payments-api", title: "跑性能测试", agent: "pi",
-            model: "deepseek-v4-pro", emoji: "⏱️", at: 3)
+            model: "deepseek-v4-pro", emoji: "⏱️", at: 3) {
+            $0.queued = ["做完把耗时对比发我"]
+        }
         add("loop", .idle, .quiet, project: "bonfire", title: "每小时看一眼 CI", emoji: "🔁", at: 20) { $0.waiting = true }
         add("seen1", .idle, .quiet, project: "bonfire", title: "协议文档补 5.6 节", emoji: "📝", at: 30)
         add("seen2", .idle, .quiet, machine: "my-pc", project: "payments-api", title: "对账脚本", at: 55) { $0.muted = true }
@@ -395,6 +402,30 @@ enum DemoFleet {
         }
         if key.hasSuffix(fireKeeperSessionID) { return fireKeeperTurns(now: now) }
         if key.hasSuffix("claude:csv") { return events(now: now) }
+        if key.hasSuffix("codex:docker") {
+            var stopped = turn(1, "先把旧的构建缓存删了重跑", "正在检查缓存目录…", digest: "", at: 12)
+            stopped.state = .interrupted
+            stopped.endedAtMs = now - 8 * min
+            var active = turn(2, "先建个标记文件再跑 CI 检查", "", digest: "", at: 2, running: true)
+            active.activityKind = .other
+            active.activity = "# 创建 a.txt"
+            active.activitySinceMs = now - 15_000
+            return [stopped, active]
+        }
+        if key.hasSuffix("codex:perm") {
+            var waiting = turn(1, "在测试库上跑迁移脚本", "迁移脚本已经准备好，准备在测试库执行。", digest: "", at: 6, running: true)
+            waiting.activityKind = .other
+            waiting.activity = "# 执行迁移脚本"
+            waiting.activitySinceMs = now - 20_000
+            return [waiting]
+        }
+        if key.hasSuffix("pi:tests") {
+            var active = turn(1, "跑一下导入导出性能测试", "", digest: "", at: 3, running: true)
+            active.activityKind = .run
+            active.activity = "go test -bench=. ./..."
+            active.activitySinceMs = now - 12_000
+            return [active]
+        }
         if key.hasSuffix("claude:kb") {
             // A keeper: the user's asks, two leaders' questions in a row,
             // a leader's word taken in midway.

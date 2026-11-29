@@ -82,9 +82,9 @@ func (s *Store) AddSource(src Source) error {
 	if _, err := toml.Decode(string(combined), &cfg); err != nil {
 		// A valid inline array cannot be followed by an array-of-tables
 		// declaration. Preserve its values by rewriting the table.
-		return writeSources(path, data, append(sources, src))
+		return s.changed(writeSources(path, data, append(sources, src)))
 	}
-	return atomicWrite(path, combined)
+	return s.changed(atomicWrite(path, combined))
 }
 
 func (s *Store) RemoveSource(name string) error {
@@ -109,7 +109,7 @@ func (s *Store) RemoveSource(name string) error {
 		if err != nil {
 			return err
 		}
-		return writeSources(path, b, append(sources[:i:i], sources[i+1:]...))
+		return s.changed(writeSources(path, b, append(sources[:i:i], sources[i+1:]...)))
 	}
 	return fmt.Errorf("unknown source %q", name)
 }

@@ -234,19 +234,20 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	m := newMeter(protocol.NewWebSocket(ws), s.hub.log.With("device", dev.ID), ip)
+	secure := s.secureWebSocket(r)
 	name := "client"
 	switch kind {
 	case connMachine:
 		name = "machine"
 		go keepalive(ctx, ws, m, pingEvery, pingTimeout)
-		err = s.hub.ServeDaemon(ctx, m, dev)
+		err = s.hub.serveDaemon(ctx, m, dev, secure)
 	case connHubLink:
 		name = "hublink"
 		go keepalive(ctx, ws, m, pingEvery, pingTimeout)
 		err = s.hub.ServeLink(ctx, m, dev)
 	default:
 		go keepalive(ctx, ws, m, appPingEvery, appPingTimeout)
-		err = s.hub.ServeClient(ctx, m, dev)
+		err = s.hub.serveClient(ctx, m, dev, secure)
 	}
 	m.closed(name, err)
 	ws.CloseNow()

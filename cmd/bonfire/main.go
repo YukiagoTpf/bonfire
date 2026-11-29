@@ -68,6 +68,8 @@ func main() {
 		exit(doctorCmd(os.Args[2:]))
 	case "plugin":
 		exit(pluginCmd(os.Args[2:]))
+	case "plugins":
+		exit(pluginsCmd(os.Args[2:]))
 	case "env":
 		exit(envCmd(os.Args[2:]))
 	case "wsl":

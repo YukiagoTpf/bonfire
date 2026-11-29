@@ -65,6 +65,7 @@ type HubLink struct {
 	extra   []Environment
 	remotes *Remotes
 	ledger  *repogit.Tracker
+	plugins *machinePlugins
 	log     *slog.Logger
 	// update answers UpdateDaemon; nil when this daemon does not update
 	// itself, and then it does not say it can.
@@ -218,6 +219,9 @@ func (h *HubLink) session(ctx context.Context) error {
 	cursors := welcome.GetCursors()
 	locals := h.localEnvs()
 	up := newLedgerUplink(conn, welcome, h.ledger)
+	if h.plugins != nil && protocol.HasCap(welcome.GetCapabilities(), protocol.CapPlugins) {
+		defer h.plugins.publish(ctx, conn)()
+	}
 	for _, env := range locals {
 		up.local[env.ID()] = true
 	}
@@ -308,6 +312,9 @@ func (h *HubLink) hello() *pb.DaemonHello {
 	if h.update != nil {
 		addCap(protocol.CapUpdate)
 	}
+	if h.plugins != nil {
+		addCap(protocol.CapPlugins)
+	}
 	envs = append(envs, h.remotes.infos()...)
 	return &pb.DaemonHello{
 		ProtocolVersion: protocol.Version,
@@ -322,6 +329,12 @@ func (h *HubLink) hello() *pb.DaemonHello {
 // HandleRequest routes the hub's requests by environment
 // (docs/protocol.md §11).
 func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if r := req.GetPluginMachineRequest(); r != nil {
+		if h.plugins == nil {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "machine plugin management is unavailable")
+		}
+		return h.plugins.handle(ctx, r)
+	}
 	if req.GetUpdateDaemon() != nil {
 		// The machine's, not an environment's.
 		if h.update == nil {

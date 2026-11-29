@@ -51,18 +51,20 @@ type Hub struct {
 	ID      string
 	Name    string
 
-	mu       sync.Mutex
-	rev      uint64
-	gen      uint64
-	machines map[string]*pb.Machine
-	envs     map[string]*pb.Env  // machine/env
-	sessions map[string]*session // machine/env/session
-	ixs      map[string]*interaction
-	personas map[string]*pb.Persona // by family
-	daemons  map[string]*daemonConn
-	clients  map[*clientConn]bool
-	offline  map[string]time.Time // machine → when its daemon left
-	fleet    map[sink]bool
+	mu           sync.Mutex
+	rev          uint64
+	gen          uint64
+	machines     map[string]*pb.Machine
+	envs         map[string]*pb.Env  // machine/env
+	sessions     map[string]*session // machine/env/session
+	ixs          map[string]*interaction
+	personas     map[string]*pb.Persona // by family
+	daemons      map[string]*daemonConn
+	clients      map[*clientConn]bool
+	offline      map[string]time.Time // machine → when its daemon left
+	fleet        map[sink]bool
+	pluginStates map[string]*pb.PluginState
+	pluginRev    uint64
 	// Connected clients that can answer interactions.
 	answerers int
 	sent      map[string]sentEntry   // session + client_msg_id → outcome

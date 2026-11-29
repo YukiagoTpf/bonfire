@@ -10,6 +10,7 @@ import "bonfire/v1/terminal.proto";
 import "bonfire/v1/tunnel.proto";
 import "bonfire/v1/types.proto";
 import "bonfire/v1/ledger.proto";
+import "bonfire/v1/plugins.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
 
@@ -30,6 +31,7 @@ option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;b
 //   800–849 headless runtime
 //   850–899 projects, tasks, ledger and Fire Keeper
 //   900–949 reserved for mailbox and agent teams v2
+//   950–969 machine plugin management
 message Envelope {
   // Protocol major version; bumped only for incompatible changes.
   uint32 v = 1;
@@ -186,5 +188,12 @@ message Envelope {
     ProjectContextRequest project_context_request = 864;
     ProjectContextReply project_context_reply = 865;
     ReportGitCommits report_git_commits = 866;
+
+    PluginState plugin_state = 950;
+    PluginRequest plugin_request = 951;
+    PluginMachineRequest plugin_machine_request = 952;
+    PluginReply plugin_reply = 953;
+    PluginAudit plugin_audit = 954;
+    PluginAuditPage plugin_audit_page = 955;
   }
 }

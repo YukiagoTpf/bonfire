@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,12 +28,14 @@ type websocketCode = websocket.StatusCode
 
 // daemonConn is one machine's connection (docs/protocol.md §11).
 type daemonConn struct {
-	hub   *Hub
-	dev   *Device
-	t     protocol.Transport
-	conn  *protocol.Conn
-	log   *slog.Logger
-	hello atomic.Bool
+	hub     *Hub
+	dev     *Device
+	t       protocol.Transport
+	conn    *protocol.Conn
+	log     *slog.Logger
+	hello   atomic.Bool
+	helloMu sync.Mutex
+	secure  bool
 	// Set under hub.mu at hello.
 	gen   uint64
 	since time.Time
@@ -44,9 +48,13 @@ type daemonConn struct {
 
 // ServeDaemon runs a machine's connection until it ends.
 func (h *Hub) ServeDaemon(ctx context.Context, t protocol.Transport, dev *Device) error {
+	return h.serveDaemon(ctx, t, dev, false)
+}
+
+func (h *Hub) serveDaemon(ctx context.Context, t protocol.Transport, dev *Device, secure bool) error {
 	h.serving.Add(1)
 	defer h.serving.Done()
-	d := &daemonConn{hub: h, dev: dev, t: t, log: h.log.With("machine", dev.ID)}
+	d := &daemonConn{hub: h, dev: dev, t: t, secure: secure, log: h.log.With("machine", dev.ID)}
 	d.conn = protocol.NewConn(t, d, d.log)
 	go func() {
 		select {
@@ -124,6 +132,8 @@ func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		}()
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "protocol version %d is not supported", hello.ProtocolVersion)
 	}
+	d.helloMu.Lock()
+	defer d.helloMu.Unlock()
 	if d.hello.Load() {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")
 	}
@@ -163,10 +173,12 @@ func (d *daemonConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		h.terminalFrame(d, b.TerminalFrame)
 	case *pb.Envelope_TerminalState:
 		h.terminalStateReport(d, b.TerminalState)
+	case *pb.Envelope_PluginState:
+		h.pluginReport(d, b.PluginState)
 	case *pb.Envelope_TunnelData, *pb.Envelope_TunnelClose:
 		h.tunnelFromDaemon(d, ev)
 	default:
-		d.log.Debug("ignoring event", "body", ev.Body)
+		d.log.Debug("ignoring event", "body", fmt.Sprintf("%T", ev.Body))
 	}
 }
 
@@ -202,6 +214,9 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	h.gen++
 	d.gen, d.since, d.caps = h.gen, now, hello.Capabilities
 	h.daemons[m] = d
+	if h.pluginStates[m] != nil {
+		h.invalidatePluginsLocked(m, true, d.supportsPlugins())
+	}
 	delete(h.offline, m)
 
 	mach := h.machines[m]
@@ -246,6 +261,9 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	h.renewLiveWatches(m)
 
 	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync}}
+	if d.supportsPlugins() {
+		w.Capabilities = append(w.Capabilities, protocol.CapPlugins)
+	}
 	for skey, st := range cursors {
 		ref := splitKey(skey)
 		w.Cursors = append(w.Cursors, &pb.ItemCursor{EnvId: ref.EnvId, SessionId: ref.SessionId, History: st.History, Cursor: st.Cursor, NextSeq: max(st.NextSeq, 1)})
@@ -283,6 +301,9 @@ func (h *Hub) daemonGone(d *daemonConn) {
 		return // never said hello, or replaced
 	}
 	delete(h.daemons, m)
+	if d.supportsPlugins() {
+		h.invalidatePluginsLocked(m, false, false)
+	}
 	now := h.now()
 	h.offline[m] = now
 	var changed []proto.Message

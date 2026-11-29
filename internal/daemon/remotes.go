@@ -509,6 +509,9 @@ func (r *remoteEnv) forwardLedger(ctx context.Context, env string, req *pb.Envel
 // cards are its. Reports for another environment are dropped; a plugin's
 // must name its own.
 func (r *remoteEnv) HandleEvent(ctx context.Context, ev *pb.Envelope) {
+	if ev.GetPluginState() != nil {
+		return // Only the machine's own plugin store reports this catalog.
+	}
 	id := envOf(ev)
 	own := id == r.id || id == "" && r.plugin == nil
 	if u := ev.GetEnvUpdate(); u != nil {

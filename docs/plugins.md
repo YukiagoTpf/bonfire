@@ -149,17 +149,19 @@ env = { CLIENT_AGENT_TOKEN = "${secret.AGENT_TOKEN}" }
 - P1a 的角色名为 `fire_keeper`、`keeper`、`leader`、`worker` 和 `solo`。ACP 恢复会话也带上对应工具。Pi 会照常开会话并记录一条跳过 MCP 注入的日志。
 - `run.platform` 可以用 `darwin-arm64` 等键替换该平台的命令。相对命令和工作目录以插件目录为根，`path` 类型的设置可以指向外部绝对路径。MCP 的裸程序名也可以从 PATH 查找。
 
-**权限**：封闭的词表，按名字申请，hub 发给插件一个只认这些权限的令牌，插件退出就作废。
+**权限**：清单用固定的词表声明权限。daemon 比较安装前后的声明，决定升级是否需要确认。
 
 - 例：`fleet.read`、`session.send`、`ledger.write`、`notify`、`device.calendar.read`、`device.health.read`、`network:<域名>`。
-- 装插件、或者升级后权限变多，都要 owner 在客户端上确认一次。
-- 所有装、开、关、权限变化记进只增不改的审计表。
+- 管理本机用 `bonfire plugin`。用 owner 设备配对后，`bonfire plugins` 经 hub 管理指定电脑，机器 ID 可用 `bonfire fleet` 查。比如 `bonfire plugins available <machine-id> --from <source>` 查看来源，`bonfire plugins install <machine-id> echo --from <source>` 安装。
+- 远程安装和扩大权限的升级分两步。客户端先展示变更前后的提交、权限、MCP 服务和角色。确认后，客户端用 daemon 签发的单次令牌提交。`--yes` 省去终端提问，仍走两次请求。令牌仅两分钟有效。若目录源里的包在预览后换了，即使版本号没变也要重新预览。
+- `bonfire plugins secret set <machine-id> echo API_TOKEN` 从标准输入读取密钥。hub 经认证的 WSS 转发，客户端只看到是否已设置。
+- `bonfire plugins audit` 查看 hub 的只增审计，包含 owner 设备、电脑、动作、结果及插件 ID，含失败与预览。用 `--before <row-id>` 翻页。直接运行本机 `bonfire plugin` 的动作由本机处理，hub 只收到更新后的目录。
 
 **生命周期**：
 
 - 随宿主启动，不等它：hub、daemon 先起来，插件后接上。
 - 请求默认 30 秒超时；每 30 秒探一次活，连着 3 次没回就重启；崩了按 2 秒到 5 分钟退避重启。
-- 改了设置或密钥，重启插件，不热加载。
+- 机器上改完会更新目录。环境插件的运行配置在 daemon 启动时读取，重启 daemon 后生效。MCP 工具在启动新会话时读取当前设置。
 - 每个插件单独的日志（脱敏）、状态、出错计数，在客户端的「插件」页能看。
 
 ## 5. 界面：插件声明，客户端画

@@ -634,7 +634,7 @@ func (u *uplink) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 			h.tunnelFromDaemon(t.d, ev)
 		}
 	default:
-		u.log.Debug("ignoring event", "body", ev.Body)
+		u.log.Debug("ignoring event", "body", fmt.Sprintf("%T", ev.Body))
 	}
 }
 

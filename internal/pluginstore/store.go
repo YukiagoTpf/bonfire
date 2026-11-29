@@ -2,6 +2,7 @@ package pluginstore
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -171,7 +172,32 @@ func selectSources(sources []Source, from string) ([]Source, error) {
 // Returning an error leaves the active installation untouched.
 type Review func(manifest *Manifest, confirmationRequired bool) error
 
+// Change is the package staged under the store lock, immediately before
+// activation. Both previews and approvals inspect this same structure.
+type Change struct {
+	Before       *Installed
+	Manifest     *Manifest
+	Source       string
+	Commit       string
+	SourcePolicy string
+	ManifestHash string
+	PackageHash  string
+}
+
+type ChangeReview func(Change, bool) error
+
+func manifestReview(review Review) ChangeReview {
+	if review == nil {
+		return nil
+	}
+	return func(c Change, required bool) error { return review(c.Manifest, required) }
+}
+
 func (s *Store) Install(ctx context.Context, id, from string, review Review) (*Installed, error) {
+	return s.InstallWithReview(ctx, id, from, manifestReview(review))
+}
+
+func (s *Store) InstallWithReview(ctx context.Context, id, from string, review ChangeReview) (*Installed, error) {
 	if !ValidID(id) || !ValidID(from) {
 		return nil, errors.New("install requires a plugin id and --from <source>")
 	}
@@ -179,13 +205,17 @@ func (s *Store) Install(ctx context.Context, id, from string, review Review) (*I
 }
 
 func (s *Store) Upgrade(ctx context.Context, id string, review Review) (*Installed, error) {
+	return s.UpgradeWithReview(ctx, id, manifestReview(review))
+}
+
+func (s *Store) UpgradeWithReview(ctx context.Context, id string, review ChangeReview) (*Installed, error) {
 	if !ValidID(id) {
 		return nil, errors.New("invalid plugin id")
 	}
 	return s.change(ctx, id, "", true, review)
 }
 
-func (s *Store) change(ctx context.Context, id, from string, upgrade bool, review Review) (*Installed, error) {
+func (s *Store) change(ctx context.Context, id, from string, upgrade bool, review ChangeReview) (*Installed, error) {
 	unlock, err := s.lock()
 	if err != nil {
 		return nil, err
@@ -224,7 +254,7 @@ func (s *Store) change(ctx context.Context, id, from string, upgrade bool, revie
 		if c.Manifest.ID != id {
 			return nil
 		}
-		p, err := s.activate(ctx, c, source.fingerprint(), old, review)
+		p, err := s.activate(ctx, c, source, old, review)
 		installed = p
 		return err
 	})
@@ -273,7 +303,7 @@ func (s *Store) checkInstallData(id, sourceHash string) error {
 	return nil
 }
 
-func (s *Store) activate(ctx context.Context, c Candidate, sourceHash string, old *Installed, review Review) (*Installed, error) {
+func (s *Store) activate(ctx context.Context, c Candidate, source Source, old *Installed, review ChangeReview) (*Installed, error) {
 	id := c.Manifest.ID
 	dir := s.plugin(id)
 	revisions := filepath.Join(dir, "revisions")
@@ -290,7 +320,8 @@ func (s *Store) activate(ctx context.Context, c Candidate, sourceHash string, ol
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	if err := copyPackage(ctx, c.dir, stage); err != nil {
+	digest, err := copyPackage(ctx, c.dir, stage)
+	if err != nil {
 		return nil, err
 	}
 	m, raw, err := loadManifest(stage)
@@ -305,14 +336,17 @@ func (s *Store) activate(ctx context.Context, c Candidate, sourceHash string, ol
 		return nil, errors.New("plugin permissions require confirmation")
 	}
 	if review != nil {
-		if err := review(m, required); err != nil {
+		policy := append([]string{source.fingerprint(), source.Trust}, slices.Sorted(slices.Values(source.Commits))...)
+		plan := Change{Before: old, Manifest: m, Source: c.Source, Commit: c.Commit,
+			SourcePolicy: hashManifest([]byte(strings.Join(policy, "\x00"))), ManifestHash: hashManifest(raw), PackageHash: digest}
+		if err := review(plan, required); err != nil {
 			return nil, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	record := Record{ID: id, Source: c.Source, SourceHash: sourceHash, Commit: c.Commit, ManifestHash: hashManifest(raw),
+	record := Record{ID: id, Source: c.Source, SourceHash: source.fingerprint(), Commit: c.Commit, ManifestHash: hashManifest(raw),
 		Permissions: m.Permissions, Revision: filepath.Base(stage)}
 	data := filepath.Join(dir, "data")
 	if err := os.MkdirAll(data, 0o700); err != nil {
@@ -323,6 +357,7 @@ func (s *Store) activate(ctx context.Context, c Candidate, sourceHash string, ol
 	}
 	activated = true
 	_ = os.Remove(filepath.Join(dir, removedFile))
+	s.recordChange()
 	return &Installed{Record: record, Manifest: m, Dir: stage, Data: data}, nil
 }
 
@@ -351,15 +386,16 @@ func requiresReview(old, updated *Manifest) bool {
 	return false
 }
 
-func copyPackage(ctx context.Context, source, dest string) error {
+func copyPackage(ctx context.Context, source, dest string) (string, error) {
 	root, err := os.OpenRoot(source)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer root.Close()
 	var total int64
 	var n int
-	return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+	digest := sha256.New()
+	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == "." {
 			return err
 		}
@@ -378,6 +414,7 @@ func copyPackage(ctx context.Context, source, dest string) error {
 		}
 		dst := filepath.Join(dest, filepath.FromSlash(name))
 		if entry.IsDir() {
+			fmt.Fprintf(digest, "d%d:%s", len(name), name)
 			return os.Mkdir(dst, 0o700)
 		}
 		if !entry.Type().IsRegular() {
@@ -396,8 +433,17 @@ func copyPackage(ctx context.Context, source, dest string) error {
 			return errors.New("unsafe or oversized plugin file")
 		}
 		total += st.Size()
-		return copyFile(dst, io.LimitReader(f, st.Size()), st.Mode())
+		fmt.Fprintf(digest, "f%d:%s:%d:%d\n", len(name), name, st.Size(), st.Mode()&0o100)
+		in := &io.LimitedReader{R: f, N: st.Size()}
+		if err := copyFile(dst, io.TeeReader(in, digest), st.Mode()); err != nil {
+			return err
+		}
+		if in.N != 0 {
+			return errors.New("plugin file changed while copying")
+		}
+		return nil
 	})
+	return hex.EncodeToString(digest.Sum(nil)), err
 }
 
 func (s *Store) Remove(id string, purge bool) error {
@@ -433,6 +479,7 @@ func (s *Store) Remove(id string, purge bool) error {
 			return errors.New("plugin has no retained data")
 		}
 	}
+	defer s.recordChange() // the visible record can be gone even if cleanup fails
 	err = os.RemoveAll(filepath.Join(dir, "revisions"))
 	if purge {
 		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, "data")))
@@ -481,7 +528,7 @@ func (s *Store) SetConfig(id, name, value string) error {
 		return err
 	}
 	values[name] = value
-	return writeJSON(filepath.Join(p.Data, "config.json"), values)
+	return s.changed(writeJSON(filepath.Join(p.Data, "config.json"), values))
 }
 
 const MaxSecret = 64 << 10
@@ -511,7 +558,29 @@ func (s *Store) SetSecret(id, name string, in io.Reader) error {
 	if err != nil {
 		return err
 	}
-	return secret.WriteFile(p.secretPath(name), encoded)
+	return s.changed(secret.WriteFile(p.secretPath(name), encoded))
+}
+
+func (s *Store) changed(err error) error {
+	if err == nil {
+		s.recordChange()
+	}
+	return err
+}
+
+// A local CLI and its daemon share the store without sharing a process.
+// The stamp carries no plugin data and is only a hint to refresh.
+func (s *Store) recordChange() {
+	_ = atomicWrite(filepath.Join(s.Home, ".plugins-revision"), []byte(rand.Text()))
+}
+
+func (s *Store) Revision() string {
+	b, _ := readRegular(filepath.Join(s.Home, ".plugins-revision"), 128)
+	// Also notice manual edits to the source configuration.
+	if st, err := os.Stat(filepath.Join(s.Home, "config.toml")); err == nil {
+		return fmt.Sprintf("%s/%d/%d", b, st.ModTime().UnixNano(), st.Size())
+	}
+	return string(b)
 }
 
 func (p *Installed) readSecret(name string) (string, error) {

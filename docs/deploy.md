@@ -268,6 +268,7 @@ mode = "proxy"
 
 - hub 只说明文 HTTP，只听本机。`listen` 改成别的地址，启动时日志里有警告。
 - 客户端的地址（限频、日志用）从 `client_ip_header` 读，只认本机来的连接。
+- 远程设置机器插件密钥时，代理要覆盖 `X-Forwarded-Proto`，反映客户端和 daemon 各自进来的连接是否用了 HTTPS。hub 只信本机代理。
 - `tls` 下别的键（`domains`、`cloudflare_token_file` 等）不用写。
 
 Cloudflare Tunnel，手动配（`firelink setup` 选 Tunnel 时用 API 做这几步，第 1.2 节）：
@@ -291,6 +292,7 @@ location / {
     proxy_set_header Connection "upgrade";
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;    # 配 client_ip_header = "X-Real-IP"
+    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_read_timeout 1h;
     proxy_buffering off;
     proxy_request_buffering off;

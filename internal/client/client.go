@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"runtime"
 	"sort"
 	"strings"
@@ -65,12 +66,32 @@ type Client struct {
 
 // Dial connects and says hello. Events arrive on Events().
 func Dial(ctx context.Context, c *Credentials) (*Client, error) {
+	return dial(ctx, c, false)
+}
+
+// DialSecure requires TLS to the paired origin, with no redirects.
+func DialSecure(ctx context.Context, c *Credentials) (*Client, error) {
+	return dial(ctx, c, true)
+}
+
+func dial(ctx context.Context, c *Credentials, secure bool) (*Client, error) {
+	httpClient := certpin.Client(c.Pin)
+	if secure {
+		origin, err := url.Parse(c.HubURL)
+		if err != nil || origin.Scheme != "https" || origin.Host == "" || origin.User != nil ||
+			origin.RawQuery != "" || origin.Fragment != "" {
+			return nil, fmt.Errorf("plugin secrets require a paired HTTPS hub")
+		}
+		strict := *httpClient
+		strict.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &strict
+	}
 	u := strings.Replace(strings.Replace(c.HubURL, "https://", "wss://", 1), "http://", "ws://", 1)
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	ws, _, err := websocket.Dial(dctx, u+"/v1/client", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bonfire " + c.Token}},
-		HTTPClient: certpin.Client(c.Pin),
+		HTTPClient: httpClient,
 	})
 	if err != nil {
 		return nil, err
@@ -80,6 +101,7 @@ func Dial(ctx context.Context, c *Credentials) (*Client, error) {
 	go cl.conn.Run(context.WithoutCancel(ctx))
 	reply, err := cl.Call(dctx, &pb.Envelope{Body: &pb.Envelope_ClientHello{ClientHello: &pb.ClientHello{
 		ProtocolVersion: protocol.Version, AppVersion: version.Version, Platform: "cli/" + runtime.GOOS, DeviceId: c.DeviceID,
+		Capabilities: []string{protocol.CapPlugins},
 	}}})
 	if err != nil {
 		cl.Close()

@@ -43,6 +43,8 @@ const (
 	CapLedger = "ledger"
 	// Daemon ledger sync: project startup briefs, deltas and Git commits.
 	CapLedgerSync = "ledger_sync"
+	// Owner-only machine plugin management and state (docs/protocol.md §11.13).
+	CapPlugins = "plugins"
 )
 
 // What clients may do in an environment whose host is not herdr: a

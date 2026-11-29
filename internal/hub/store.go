@@ -146,7 +146,7 @@ func OpenStore(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // one writer; reads are short
-	if _, err := db.Exec(schema + ledgerSchema); err != nil {
+	if _, err := db.Exec(schema + ledgerSchema + pluginAuditSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}

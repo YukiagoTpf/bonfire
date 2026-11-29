@@ -86,3 +86,65 @@ func TestStalledTurnInterrupted(t *testing.T) {
 		t.Fatalf("an ended turn changed: %v", st)
 	}
 }
+
+// A stall marks the turn interrupted without a new item, so SeqTo stays
+// at the client's since. Re-subscribe must still send that turn.
+func TestStalledTurnResubscribeGetsInterrupted(t *testing.T) {
+	th := newTestHub(t)
+	d := th.connect(t)
+	key := th.skey("claude:a")
+	b, err := claude.OpenTranscript("../agent/claude/testdata/interrupted-early.jsonl", "", "").Read(1 << 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_WORKING}))
+	waitFor(t, "working", func() bool { return th.fleet.session(key).GetHostStatus() == pb.HostStatus_HOST_STATUS_WORKING })
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: "native", SessionId: "claude:a", History: "h1", Cursor: "1", Items: b.Items,
+	}}})
+	if a := <-d.acks; a.Resync {
+		t.Fatalf("ack %v", a)
+	}
+	turns, err := th.store.Turns(key, 0, 1)
+	if err != nil || len(turns) != 1 || turns[0].State != pb.TurnState_TURN_STATE_RUNNING {
+		t.Fatalf("running turn %v, %v", turns, err)
+	}
+	since := turns[0].SeqTo
+	topic := "session/" + key
+
+	c := th.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	if _, err := c.call(t, subscribe(topic, 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.take(t, 1)
+
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "claude:a", Agent: "claude", PaneId: "p1", HostStatus: pb.HostStatus_HOST_STATUS_DONE}))
+	waitFor(t, "done", func() bool { return th.fleet.session(key).GetHostStatus() == pb.HostStatus_HOST_STATUS_DONE })
+	th.clock.add(stallGrace + time.Second)
+	th.closeStalled()
+	got, err := th.store.Turns(key, 0, 1)
+	if err != nil || len(got) != 1 || got[0].State != pb.TurnState_TURN_STATE_INTERRUPTED {
+		t.Fatalf("stalled %v, %v", got, err)
+	}
+	if got[0].StateSeq <= since {
+		t.Fatalf("state_seq %d, want > since %d", got[0].StateSeq, since)
+	}
+
+	c2 := th.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	if _, err := c2.call(t, subscribe(topic, since, "h1")); err != nil {
+		t.Fatal(err)
+	}
+	snap := c2.take(t, 1)[0].GetSessionSnapshot()
+	if snap == nil {
+		t.Fatal("no snapshot")
+	}
+	found := false
+	for _, tn := range snap.Turns {
+		if tn.TurnId == got[0].TurnId && tn.State == pb.TurnState_TURN_STATE_INTERRUPTED {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("re-subscribe since=%d dropped the interrupted turn (seq_to=%d): %+v", since, got[0].SeqTo, snap.Turns)
+	}
+}

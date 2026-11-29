@@ -180,6 +180,7 @@ func (s *server) authenticateClient(w http.ResponseWriter, r *http.Request) *Dev
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return nil
 	}
+	s.fails.ok(ip)
 	return dev
 }
 
@@ -218,6 +219,7 @@ func (s *server) webLogout(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return
 	}
+	s.fails.ok(ip)
 	if err := s.hub.store.RevokeDevice(dev.ID); err != nil {
 		s.hub.log.Error("revoking a device failed", "device", dev.ID, "err", err)
 		jsonError(w, http.StatusInternalServerError, "internal error")

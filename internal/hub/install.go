@@ -72,12 +72,19 @@ func (s *server) withTicket(w http.ResponseWriter, r *http.Request, build int64)
 		jsonError(w, http.StatusTooManyRequests, "too many attempts")
 		return ticket{}, false
 	}
-	tk, ok := s.tickets.check(r.URL.Query().Get("t"), build, s.hub.now())
+	raw := r.URL.Query().Get("t")
+	tk, ok := s.tickets.check(raw, build, s.hub.now())
 	if !ok {
-		s.fails.fail(ip)
+		if raw == "" {
+			s.fails.fail(ip)
+		} else {
+			s.fails.failGuess(ip)
+		}
 		jsonError(w, http.StatusUnauthorized, "no valid ticket")
+		return ticket{}, false
 	}
-	return tk, ok
+	s.fails.ok(ip)
+	return tk, true
 }
 
 // iosRelease finds a published iOS build.

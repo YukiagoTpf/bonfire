@@ -227,7 +227,8 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。`Cache-Control: no-store`。
 - `platform` 是 `web`（浏览器）时：要同源的 `Origin`，只收 owner、limited 的码，体里没有 `token`，token 放在 cookie 里。见第 3.7 节。
 - 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（浏览器：`Origin` 不对，或者码不是给设备的）、429（失败太多）。错误体是 `{"error": "..."}`。
-- 同一个地址 10 分钟内失败 10 次后，配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。所有地址加起来 10 分钟内失败 100 次，所有地址都回 429。HTTP 接口的 token、iOS 安装票、一键装的码也算在里面；请求格式不对（400）也算一次失败。
+- 同一个地址 10 分钟内失败 10 次后，这个地址的配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。一个地址的失败不会把别的地址锁掉。
+- 另有一道针对猜凭证的总闸：10 分钟内，带了但配对不上的码、token、cookie、安装票合计 100 次，没在这窗口里认证成功过的地址回 429。空请求、格式不对（400）、没带 token 的，只算进这个地址自己的 10 次，不算总闸。已经认证成功过的地址（比如机主的手机）总闸锁不住。已吊销的 token 仍不算猜；浏览器过期 cookie 同一窗口里同一个值只算一次（第 3.7 节）。
 
 WebSocket 认证失败时，hub 先完成升级，再用关闭码告诉对方原因（第 3.3 节），这样客户端和 daemon 知道不要再重连。hub 怎么 ping 见第 3.2 节。
 
@@ -776,6 +777,7 @@ ACP 的运行中帧可同时带输出和工具更新，两者都处理。ACP 重
 | 字段 | 说明 |
 | --- | --- |
 | `turn_id`、`rev` | `rev` 每次更新都变。无界面运行时中在线 `turn_id` 只要求会话内跨进程唯一，不要求与原生历史重读 id 一致；原生锚点可在开轮时或轮结束时晚绑定，外部终端续写若无稳定锚点则触发 `rewritten: true` 整段重取 |
+| `state_seq` | 这一轮的状态在没有新条目时变了（卡住的一轮被标成 `interrupted`），记下当时下一个条目的 `seq`。老客户端忽略。见第 6.2 节 |
 | `prompt` | 用户的那句话 |
 | `answer` | 最后一段回答文字（全文） |
 | `steps` | 按顺序的每一步：一段话一步；连续的工具调用合成一步，连续的思考也是。每步带种类、数量、条目范围、开始和结束时间（从上一步结束算起）。文字步骤带这段话（`text`，截到 4 KB，截过的话 `text_full_size` 是全文字节数，全文在条目里）；工具步骤带按种类的计数（`tools`）；提示步骤（`notice`）的 `label` 是 `notice_kind`，`text` 同样截到 4 KB，压缩的带 `compaction`，模型报错的带 `api_error`（第 6.8 节） |
@@ -810,7 +812,7 @@ ACP 的运行中帧可同时带输出和工具更新，两者都处理。ACP 重
 - hub 的处理：
   - 带了 `history`，而它和 hub 的不一致（对话记录被改写了，比如 rewind），或者 since_seq 比 hub 上最后一个 `seq` 还大：快照带 `rewritten: true`，客户端丢掉这个会话的本地缓存。不带 `history` 的不算改写。
   - 补发 `seq > since_seq` 的条目，每批最多 500 条、1 MB，最多 8 批。还没补完时最后一批带 `more_after: true`，客户端改用分页接口取，或者直接跳到最新一页。
-  - 快照里的轮次：带了 since_seq 和 `history`、又没被改写时，只放 `seq_to > since_seq` 的轮次，加上被放弃的（第 6.6 节）。
+  - 快照里的轮次：带了 since_seq 和 `history`、又没被改写时，只放 `seq_to > since_seq` 的轮次，加上被放弃的（第 6.6 节），加上 `state_seq > since_seq` 的（状态变了但没有新条目，比如卡住的一轮被标成 `interrupted`）。
   - 不带 since_seq 的订阅（第一次打开会话页），和被改写的：快照照旧给最近 20 轮，条目从最新那一轮的第一条补起。带 since_seq、不带 `history` 的：快照给最近 20 轮，条目从 since_seq 后面补。
   - App 断线重连后按这个续：since_seq 是本地轮次里最大的 `seq_to`，`history` 是上次快照的。原来每次都从零订阅，hub 每次重发 20 轮，慢的蜂窝网络上一次几百 KB 发不完、连接被断、重连再发（`ui-polish.md` F14）。
 - 实时推的每一批都是 `SessionItems{session, history, from_seq, to_seq, items}`：

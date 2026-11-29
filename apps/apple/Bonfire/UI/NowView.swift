@@ -11,6 +11,7 @@ struct NowView: View {
 
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var hold = FleetHold()
     /// The page's one line of feedback, at the bottom (ui-guidelines 5.10).
     @State private var board = NoticeBoard()
@@ -205,20 +206,34 @@ struct NowView: View {
     }
 
     /// A row of the tree: a face, a name, and the state's dot (word for
-    /// VoiceOver: StateDot's label).
+    /// VoiceOver: StateDot's label). At accessibility text sizes, the time or
+    /// state dot moves below the title (docs/ui-guidelines.md 3.5).
     /// `lines`: two for a keeper saying where it runs, wrapped, not cut.
     private func treeRow(_ s: HubSession, _ home: HomeSections, title: String, size: CGFloat = 28,
                          lines: Int = 1, face: AnyView? = nil) -> some View {
-        Button { open(s) } label: {
-            HStack(spacing: 10) {
+        let shape = RowShape(typeSize)
+        return Button { open(s) } label: {
+            HStack(alignment: shape == .stacked ? .top : .center, spacing: 10) {
                 (face ?? AnyView(SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: size)))
                     .accessibilityHidden(true)
-                Text(title).font(size < 28 ? .subheadline : .body).lineLimit(lines)
-                Spacer(minLength: 4)
-                if s.role == .keeper {
-                    Text(ago(s.session.updatedAtMs)).font(.caption).foregroundStyle(.secondary)
+                if shape == .stacked {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(size < 28 ? .subheadline : .body).lineLimit(max(lines, shape.titleLines))
+                        if s.role == .keeper {
+                            Text(ago(s.session.updatedAtMs)).font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            StateDot(state: attentionState(s), size: 8)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    StateDot(state: attentionState(s), size: 8)
+                    Text(title).font(size < 28 ? .subheadline : .body).lineLimit(lines)
+                    Spacer(minLength: 4)
+                    if s.role == .keeper {
+                        Text(ago(s.session.updatedAtMs)).font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        StateDot(state: attentionState(s), size: 8)
+                    }
                 }
             }
             .frame(minHeight: 36)

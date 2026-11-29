@@ -24,6 +24,8 @@ struct ChatTimeline: View {
     let key: String
     let turns: [Turn]
     let live: String
+    /// Waiting on the user: no streaming spinner (ui-guidelines 9.7).
+    var waiting = false
     /// Opens another session of the hub (a Smith), by key.
     let onOpen: (String) -> Void
 
@@ -32,7 +34,7 @@ struct ChatTimeline: View {
     @Environment(Navigator.self) private var nav: Navigator?
 
     var body: some View {
-        let items = ChatItems.build(turns, live: live, sent: store.sent) + (store.drafts[key] ?? []).map(ChatItem.handoff)
+        let items = ChatItems.build(turns, live: live, sent: store.sent, waiting: waiting) + (store.drafts[key] ?? []).map(ChatItem.handoff)
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 row(item)
@@ -47,6 +49,7 @@ struct ChatTimeline: View {
     private func spacing(_ a: ChatItem, _ b: ChatItem) -> CGFloat {
         if case .bubble(let x) = a, case .bubble(let y) = b, !y.first, x.side == y.side { return 4 }
         if case .bubble = a, case .tools = b { return 6 }
+        if case .bubble = a, case .interrupted = b { return 6 }
         return 16
     }
 
@@ -72,6 +75,10 @@ struct ChatTimeline: View {
                 .padding(.leading, ChatBubbleRow.inset)
         case .streaming(_, let doing, let text):
             StreamingBubble(doing: doing, text: text)
+        case .interrupted(_, let at):
+            Text(interruptedLine(at: at))
+                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                .padding(.leading, ChatBubbleRow.inset)
         }
     }
 

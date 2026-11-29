@@ -128,6 +128,7 @@ struct SessionView: View {
 
     var body: some View {
         let cards = hub.fleet.pending.filter { $0.session.key == key }
+        let waiting = isWaitingOnUser(summary, pendingCards: cards.count)
         // Until the turn ends: the session's state may change before the
         // words reach the transcript, and the hub clears them once they have.
         let live = !model.liveTail.isEmpty && model.turns.last?.state == .running
@@ -150,7 +151,7 @@ struct SessionView: View {
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
                 if chat {
                     // The Fire Keeper: a chat, not an agent's turns (docs/layout.md 12.4).
-                    ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, live: live ? model.liveTail : "", onOpen: onOpen)
+                    ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, live: live ? model.liveTail : "", waiting: waiting, onOpen: onOpen)
                 } else {
                     // By what the user asked for, earlier conversations a line
                     // each, the last two events open (docs/layout.md §11.3).
@@ -161,7 +162,7 @@ struct SessionView: View {
                             withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
                         }
                         if openEarlier.contains(c.id) {
-                            events(c.events, current: nil, live: false)
+                            events(c.events, current: nil, live: false, waiting: waiting)
                                 .padding(.leading, 12)
                         }
                     }
@@ -169,7 +170,7 @@ struct SessionView: View {
                     ForEach(Array(now.events.enumerated()), id: \.element.id) { i, e in
                         VStack(alignment: .leading, spacing: 12) {
                             if i > 0 { Divider() }
-                            event(e, current: now, live: live)
+                            event(e, current: now, live: live, waiting: waiting)
                         }
                     }
                     // A keeper's leaders, as their briefs (§11.3).
@@ -461,14 +462,15 @@ struct SessionView: View {
 
     /// What waits for the agent to take it, under the turns.
     @ViewBuilder private var queue: some View {
-        // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5).
+        // Typed while it works: waiting in the agent's queue (docs/protocol.md §6.5, ui-guidelines 8.13).
         // Claude's queue shows in its transcript and can be worked from here.
         // The team's are one line, not the user's to withdraw (§11.3).
         let queued = summary.map(TurnFold.queued) ?? (yours: [], team: 0, teamAt: 0)
+        let total = queued.yours.count + model.pending.count
         ForEach(Array(queued.yours.enumerated()), id: \.element.0) { n, q in
             // The team's line where its first one is in the queue.
             if n == queued.teamAt && queued.team > 0 { TeamQueuedLine(count: queued.team).transition(.opacity) }
-            Bubble(text: q.1, note: "排队中", systemImage: "clock")
+            Bubble(text: q.1, note: queuedLabel(at: n, count: total), systemImage: "clock", queued: true)
                 .contextMenu { queueMenu(q.0, q.1) }
                 .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
         }
@@ -479,30 +481,30 @@ struct SessionView: View {
         // Sent from here while Codex or Pi worked: the app's own queue,
         // worked where the agent allows (AgentInfo.actions).
         ForEach(Array(model.pending.enumerated()), id: \.offset) { i, q in
-            Bubble(text: q, note: "排队中", systemImage: "clock")
+            Bubble(text: q, note: queuedLabel(at: queued.yours.count + i, count: total), systemImage: "clock", queued: true)
                 .contextMenu { queueMenu(i, q, local: true) }
                 .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
         }
     }
 
     /// Events one under another, a rule between them.
-    private func events(_ list: [TurnFold.Event], current: TurnFold.Conversation?, live: Bool) -> some View {
+    private func events(_ list: [TurnFold.Event], current: TurnFold.Conversation?, live: Bool, waiting: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
                 if i > 0 { Divider() }
-                event(e, current: current, live: live)
+                event(e, current: current, live: live, waiting: waiting)
             }
         }
     }
 
     /// An event, open as the user left it, else when one of the last two of
     /// this conversation.
-    private func event(_ e: TurnFold.Event, current: TurnFold.Conversation?, live: Bool) -> some View {
+    private func event(_ e: TurnFold.Event, current: TurnFold.Conversation?, live: Bool, waiting: Bool) -> some View {
         let open = TurnFold.isOpen(e, in: current, manual: manual)
         let team = TurnFold.teamWords(e)
         return EventView(event: e, seenAt: seenAt, open: open, team: teamTitle, teamNew: teamNew,
                          onToggle: { withAnimation(.snappy) { manual[e.id] = !open } }) { t in
-            turnView(t, live: live, teamWords: team[t.turnID] ?? [])
+            turnView(t, live: live, waiting: waiting, teamWords: team[t.turnID] ?? [])
         }
     }
 
@@ -578,14 +580,15 @@ struct SessionView: View {
     }
 
     /// A turn as it went, with its bubbles' menus.
-    private func turnView(_ t: Turn, live: Bool, teamWords: [String] = []) -> some View {
+    private func turnView(_ t: Turn, live: Bool, waiting: Bool = false, teamWords: [String] = []) -> some View {
         TurnView(turn: t, cwd: summary?.cwd ?? "", items: model.items, open: $open,
                  loadItems: { await model.loadItems(from: $0, to: $1) },
                  onQuote: { draft = quote($0) + draft },
                  // What it writes now goes with the turn under way.
                  live: live && t.turnID == model.turns.last?.turnID ? model.liveTail : "",
                  onRetry: t.turnID == model.turns.last?.turnID && canRetry ? { retry() } : nil,
-                 teamWords: teamWords) { text, note, files in
+                 teamWords: teamWords,
+                 waiting: waiting) { text, note, files in
             let bubble = Bubble(text: text, note: note, systemImage: note == nil ? "" : "text.bubble", attachments: files)
             if note == nil, canRewind {
                 bubble.contextMenu { promptMenu(t) }
@@ -830,17 +833,18 @@ struct Bubble: View {
     var note: String?
     var systemImage = ""
     var attachments: [Attachment] = []
+    var queued = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             if !attachments.isEmpty { AttachmentList(attachments: attachments) }
             if !text.isEmpty {
                 Text(text).lineLimit(30)
-                    .foregroundStyle(note == "排队中" ? .secondary : .primary)
+                    .foregroundStyle(queued ? .secondary : .primary)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 20))
                     .overlay {
-                        if note == "排队中" {
+                        if queued {
                             RoundedRectangle(cornerRadius: 20)
                                 .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
@@ -985,8 +989,8 @@ private struct Composer: View {
                         if caps.send {
                             HStack(alignment: .bottom, spacing: 10) {
                                 AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos, disabled: sending)
-                                // While it works, what is sent waits its turn (docs/ui-research.md R20).
-                                TextField(working ? "补充说明（会排队发送）" : chat ? "跟 \(HNames.fireKeeper) 说…" : "发给 agent", text: $text, axis: .vertical)
+                                // While it works, say how it lands (docs/ui-guidelines.md 8.13).
+                                TextField(working ? sendWhileWorking(session?.busyDefault) : chat ? "跟 \(HNames.fireKeeper) 说…" : "发给 agent", text: $text, axis: .vertical)
                                     .lineLimit(1...8)
                                     // Not disabled while sending: that took the
                                     // keyboard away and brought it back (F5, F6).
@@ -1066,7 +1070,7 @@ private struct Composer: View {
         .buttonBorderShape(.circle)
         .tint(stop ? Color.danger : .ink)
         .disabled(!(stop || canSend))
-        .accessibilityLabel(stop ? "中断这一轮" : "发送消息")
+        .accessibilityLabel(stop ? "中断这一轮" : working ? sendWhileWorking(session?.busyDefault) : "发送消息")
     }
 
     /// The page's notice, else why the page could not load (with a retry):

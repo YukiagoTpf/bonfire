@@ -193,18 +193,24 @@ func toolKindChip(_ k: ToolKind, _ n: Int) -> String {
 }
 
 /// What the agent is doing (docs/ui-polish.md U1): a tool call in flight,
-/// or, with none, thinking.
+/// or, with none, thinking. Prose fields strip Markdown (docs/ui-guidelines.md 9.7).
 func activityLabel(_ k: ToolKind, _ about: String) -> String {
     switch k {
-    case .unspecified: "思考中"
-    case .read: "读 \(fileName(about))"
-    case .edit: "改 \(fileName(about))"
-    case .run: "运行 \(about)"
-    case .search: "搜索 \(about)"
-    case .web: "上网查 \(about)"
-    case .agent: "子 agent：\(about)"
-    case .tasks: "更新待办"
-    default: "调用 \(about)"
+    case .unspecified: return "思考中"
+    case .read: return "读 \(fileName(about))"
+    case .edit: return "改 \(fileName(about))"
+    case .run: return "运行 \(about)"
+    case .search: return "搜索 \(about)"
+    case .web:
+        let text = preview(about)
+        return text.isEmpty ? "上网查" : "上网查 \(text)"
+    case .agent:
+        let text = preview(about)
+        return text.isEmpty ? "子 agent" : "子 agent：\(text)"
+    case .tasks: return "更新待办"
+    default:
+        let text = preview(about)
+        return text.isEmpty ? "调用工具" : "调用 \(text)"
     }
 }
 
@@ -237,11 +243,13 @@ struct TurnView<B: View>: View {
     /// The team's words this turn starts a run of (TurnFold.teamWords):
     /// one line on top, in place of its prompt.
     var teamWords: [String] = []
+    /// The session waits on the user: no activity spinner (docs/ui-guidelines.md 9.7).
+    var waiting = false
     @ViewBuilder let bubble: (String, String?, [Attachment]) -> B
 
     var body: some View {
         if isCommand(turn) {
-            CommandLine(turn: turn)
+            CommandLine(turn: turn, waiting: waiting)
         } else {
             conversation
         }
@@ -295,9 +303,9 @@ struct TurnView<B: View>: View {
             let unplaced = t.shared.filter { a in !segs.contains { $0.holds(a.seq) } }
             if !unplaced.isEmpty { AttachmentList(attachments: unplaced, alignment: .leading) }
             if running && !live.isEmpty { LiveWords(text: live) }
-            if running { Activity(turn: t, writing: !live.isEmpty) }
+            if running && !waiting { Activity(turn: t, writing: !live.isEmpty) }
             if t.state == .interrupted {
-                Tag("被中断")
+                Text(interruptedLine(t)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
             if !running {
                 Summary(turn: t, cwd: cwd) { kind in
@@ -360,6 +368,7 @@ func isUnchanged(_ t: Turn) -> Bool {
 /// Such a turn as one quiet line: the command and what it said.
 private struct CommandLine: View {
     let turn: Turn
+    var waiting = false
 
     var body: some View {
         let said = turn.steps.first { $0.label != "compacted" && !$0.text.isEmpty }?.text ?? ""
@@ -372,7 +381,7 @@ private struct CommandLine: View {
                 Text(turn.prompt).monospaced()
                 if !said.isEmpty {
                     Text(said.split(separator: "\n").first.map(String.init) ?? "").lineLimit(1).foregroundStyle(.tertiary)
-                } else if turn.state == .running {
+                } else if turn.state == .running && !waiting {
                     // No baseline of its own: its middle goes on the
                     // middle of the lowercase letters (F13).
                     ProgressView().controlSize(.mini)
@@ -612,7 +621,7 @@ private struct StepItem: View {
 
 func noticeLabel(_ kind: String) -> String {
     switch kind {
-    case "interrupted": "被中断"
+    case "interrupted": "已中断"
     case "compacted": "上下文已压缩"
     case "task_notification": "后台任务"
     case "api_error": "API 出错"

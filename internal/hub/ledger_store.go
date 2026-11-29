@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
   ref TEXT NOT NULL, dedupe TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS ledger_entries_page ON ledger_entries(project_id, seq);
+CREATE INDEX IF NOT EXISTS ledger_entries_source_ref ON ledger_entries(project_id, source, ref);
 CREATE TABLE IF NOT EXISTS ledger_notes (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind INTEGER NOT NULL,
   title TEXT NOT NULL, body TEXT NOT NULL, reviewed INTEGER NOT NULL,
@@ -90,6 +91,18 @@ func insertLedgerEntry(tx *sql.Tx, e *pb.LedgerEntry, dedupe string) (bool, erro
 	}
 	n, err := r.RowsAffected()
 	return n != 0, err
+}
+
+func insertGitLedgerEntry(tx *sql.Tx, e *pb.LedgerEntry) (bool, error) {
+	// A legacy or merged entry may retain an older dedupe key. Its current
+	// project and commit still identify it without changing its cursor.
+	var exists bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ledger_entries
+		WHERE project_id = ? AND source = ? AND ref = ?)`, e.ProjectId, e.Source, e.Ref).Scan(&exists)
+	if err != nil || exists {
+		return false, err
+	}
+	return insertLedgerEntry(tx, e, "git:"+e.ProjectId+":"+e.Ref)
 }
 
 func (s *Store) ledgerAnchor(project, id string, fallback int64) (int64, error) {

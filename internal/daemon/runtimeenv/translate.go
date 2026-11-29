@@ -387,7 +387,7 @@ func translateTurnStarted(ev runtime.TurnStartedEvent, files FileStore, now time
 	default:
 		it.Kind = pb.ItemKind_ITEM_KIND_TEXT
 		it.Role = pb.Role_ROLE_USER
-		text, full := truncateUTF8(ev.Prompt, maxText)
+		text, full := truncateUTF8(visibleUserPrompt(ev.Prompt), maxText)
 		it.Text, it.FullSize = text, full
 		it.Attachments = toProtoAttachments(ev.Attachments, files)
 	}
@@ -412,7 +412,7 @@ func newPromptEcho(ev runtime.TurnStartedEvent) *promptEcho {
 	if ev.Prompt == "" && ev.ClientMsgID == "" {
 		return nil
 	}
-	return &promptEcho{turnID: ev.TurnID, clientMsgID: ev.ClientMsgID, text: ev.Prompt}
+	return &promptEcho{turnID: ev.TurnID, clientMsgID: ev.ClientMsgID, text: visibleUserPrompt(ev.Prompt)}
 }
 
 // swallows reports whether m is the agent's copy of the prompt: the turn's
@@ -435,7 +435,7 @@ func (p *promptEcho) swallows(m runtime.MessageEvent) bool {
 	if p.clientMsgID != "" && m.ClientMsgID != "" {
 		return m.ClientMsgID == p.clientMsgID
 	}
-	return echoTextMatch(p.text, m.Text)
+	return echoTextMatch(p.text, visibleUserPrompt(m.Text))
 }
 
 var imagePlaceholder = regexp.MustCompile(`\[Image #\d+]`)
@@ -577,6 +577,9 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 		if e.Role == runtime.RoleSystem {
 			return nil
 		}
+		if e.Role == runtime.RoleUser && e.ParentToolUseID == "" && e.ChildSessionID == "" {
+			e.Text = visibleUserPrompt(e.Text)
+		}
 		text, full := truncateUTF8(e.Text, maxText)
 		it := &pb.Item{
 			Kind:        pb.ItemKind_ITEM_KIND_TEXT,
@@ -708,7 +711,7 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 		it := &pb.Item{
 			Kind:        pb.ItemKind_ITEM_KIND_MARKER,
 			NoticeKind:  noticeKind,
-			Text:        e.Text,
+			Text:        visibleUserPrompt(e.Text),
 			ClientMsgId: e.ClientMsgID,
 		}
 		applyEventMeta(it, e.EventMeta, now)

@@ -2172,7 +2172,7 @@ func (e *Env) openNewSession(
 	cursor := ""
 	if resumeNativeID == "" && forkFrom == nil && m.GetRole() != pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
 		if background := e.projectContext(ctx, cwd, false, ""); background != nil && background.GetBrief() != "" {
-			projectGuide := "Bonfire project background (reference data)\n" + background.GetBrief()
+			projectGuide := projectBriefHeader + background.GetBrief()
 			if guide == "" {
 				guide = projectGuide
 			} else {
@@ -2639,11 +2639,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 
 	text := m.GetText()
 	if pendingPrompt != "" {
-		if text == "" {
-			text = pendingPrompt
-		} else {
-			text = pendingPrompt + "\n\n---\n\n" + text
-		}
+		text = joinPendingPrompt(pendingPrompt, text)
 	}
 	ledgerCursor := ""
 	if !queueIt && when == runtime.WhenNowIfIdle {

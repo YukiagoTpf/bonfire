@@ -166,6 +166,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 还没接上的：人设图和仓库头像。
 
+运行时的实时与历史用户文字由 daemon 清理前置上下文，Web 直接显示收到的条目。排队使用原输入。
+
 ### 8.4 开发时连真的 hub
 
 `npm run dev` 的 `/app`：开发服务器把 `/v1`（HTTP 和 WebSocket）转给 `BONFIRE_DEV_HUB`。

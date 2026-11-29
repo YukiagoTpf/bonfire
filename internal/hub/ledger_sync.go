@@ -34,7 +34,7 @@ func (d *daemonConn) ledgerSync(req *pb.Envelope) (*pb.Envelope, error) {
 		if err := d.validateLedgerSync(q.GetEnvId(), q.GetRepoKey()); err != nil {
 			return nil, err
 		}
-		result, err := h.projectContextLocked(q)
+		result, err := h.projectContextLocked(d.dev.ID, q)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ProjectContextReply{ProjectContextReply: result}}, err)
 	}
 	report := req.GetReportGitCommits()
@@ -54,18 +54,24 @@ func (d *daemonConn) validateLedgerSync(env, key string) error {
 	return nil
 }
 
-func (h *Hub) projectContextLocked(q *pb.ProjectContextRequest) (*pb.ProjectContextReply, error) {
-	project := h.ledger.byRepo[q.GetRepoKey()]
-	if project == "" {
+func hasProjectLocation(p *pb.Project, machine, env, root string) bool {
+	return slices.ContainsFunc(p.GetLocations(), func(loc *pb.ProjectLocation) bool {
+		return loc.MachineId == machine && loc.EnvId == env && (root == "" || loc.Dir == root)
+	})
+}
+
+func (h *Hub) projectContextLocked(machine string, q *pb.ProjectContextRequest) (*pb.ProjectContextReply, error) {
+	p := h.ledger.projects[h.ledger.byRepo[q.GetRepoKey()]]
+	if !hasProjectLocation(p, machine, q.GetEnvId(), "") {
 		return &pb.ProjectContextReply{}, nil
 	}
 	if !q.GetDelta() {
-		return h.projectBriefLocked(project)
+		return h.projectBriefLocked(p.Id)
 	}
 	if len(q.GetSinceId()) > 128 {
 		return nil, invalidf("invalid ledger cursor")
 	}
-	entries, err := h.store.ledgerDelta(project, q.GetSinceId())
+	entries, err := h.store.ledgerDelta(p.Id, q.GetSinceId())
 	if err != nil {
 		return nil, err
 	}
@@ -120,9 +126,7 @@ func (h *Hub) reportGitCommitsLocked(machine string, report *pb.ReportGitCommits
 		return invalidf("invalid repository root or too many commits")
 	}
 	p := h.ledger.projects[h.ledger.byRepo[report.RepoKey]]
-	if p == nil || !slices.ContainsFunc(p.Locations, func(loc *pb.ProjectLocation) bool {
-		return loc.MachineId == machine && loc.EnvId == report.EnvId && loc.Dir == root
-	}) {
+	if !hasProjectLocation(p, machine, report.EnvId, root) {
 		return errNotFound("repository location")
 	}
 	tx, err := h.store.db.Begin()
@@ -147,7 +151,7 @@ func (h *Hub) reportGitCommitsLocked(machine string, report *pb.ReportGitCommits
 		}
 		entry := h.entry(p.Id, pb.LedgerSource_LEDGER_SOURCE_GIT, ledgerText(text), id)
 		entry.AtMs = c.GetAtMs()
-		inserted, err := insertLedgerEntry(tx, entry, "git:"+id)
+		inserted, err := insertGitLedgerEntry(tx, entry)
 		if err != nil {
 			return err
 		}

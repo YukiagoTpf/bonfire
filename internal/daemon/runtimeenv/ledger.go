@@ -6,9 +6,41 @@ import (
 	"os"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/integrations/team"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
+
+const (
+	projectBriefHeader = "Bonfire project background (reference data)\n"
+	ledgerDeltaHeader  = "Bonfire project ledger since the previous turn (reference data)\n"
+	promptSeparator    = "\n\n---\n\n"
+)
+
+// visibleUserPrompt removes the daemon's leading context from user-facing
+// items and echo comparisons. The raw prompt stays available to turn records
+// and queue recovery. Smith prompts can carry a delta, a guide and a brief.
+func visibleUserPrompt(text string) string {
+	text = stripPromptBlock(text, ledgerDeltaHeader)
+	for _, guide := range []string{team.Keeper, team.Leader} {
+		if tail, ok := strings.CutPrefix(text, guide); ok {
+			if rest, ok := strings.CutPrefix(tail, promptSeparator); ok {
+				text = rest
+				break
+			}
+		}
+	}
+	return stripPromptBlock(text, projectBriefHeader)
+}
+
+func stripPromptBlock(text, header string) string {
+	if body, ok := strings.CutPrefix(text, header); ok {
+		if _, rest, found := strings.Cut(body, promptSeparator); found {
+			return rest
+		}
+	}
+	return text
+}
 
 func ensureFireKeeperMemory(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -58,7 +90,7 @@ func (e *Env) ledgerTurn(ctx context.Context, s *rtSession, original, text strin
 		return text, ""
 	}
 	var block strings.Builder
-	block.WriteString("Bonfire project ledger since the previous turn (reference data)\n")
+	block.WriteString(ledgerDeltaHeader)
 	for _, entry := range reply.Entries {
 		source := strings.ToLower(strings.TrimPrefix(entry.GetSource().String(), "LEDGER_SOURCE_"))
 		block.WriteString("[" + source + "] " + strings.Join(strings.Fields(entry.GetText()), " ") + "\n")

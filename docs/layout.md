@@ -797,6 +797,8 @@ Fire Keeper 页是一个聊天，整页宽，没有自己的页头（顶栏已�
 
 第 11.3 节的会话页（简报、按事分组、队伍自己的话）照旧，Smith、Leader、Worker 的会话都是它；只有 Fire Keeper 画成聊天（第 12.4 节）。
 
+运行时对话中的用户文字和排队条目都显示原输入。给 agent 的账本流水、团队指南和项目简报由 daemon 从对话数据的用户文字中去掉。
+
 ### 12.7 项目页、账本和 Fire Keeper（L3）
 
 L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keeper 的开启和转交卡接进布局 H、I（协议见 `protocol.md` 第 5.9 节、`ledger.proto`）。

@@ -691,10 +691,7 @@ func userMessage(err error) string {
 }
 
 func joinPendingPrompt(pending, text string) string {
-	if text == "" {
-		return pending
-	}
-	return pending + "\n\n---\n\n" + text
+	return pending + promptSeparator + text
 }
 
 // findQueuedLocked names the entry a QueueAction means: by message_id (the
@@ -1124,7 +1121,7 @@ func (e *Env) requeueUntakenSteer(ctx context.Context, s *rtSession, ev runtime.
 	if ev.When != "" && ev.When != runtime.WhenSteer {
 		return
 	}
-	text, atts := ev.Text, ev.Attachments
+	text, atts := visibleUserPrompt(ev.Text), ev.Attachments
 	switch ev.State {
 	case runtime.QueueDiscarded, runtime.QueueRefused:
 	case runtime.QueueStarted, runtime.QueueCompleted:
@@ -1326,7 +1323,7 @@ func headVerdictLocked(s *rtSession) (queuedMsg, int) {
 	}
 	// A pending system prompt joined in front (joinPendingPrompt), also
 	// for an entry saved without SentText.
-	joined := "\n\n---\n\n" + strings.TrimSpace(head.Text)
+	joined := promptSeparator + strings.TrimSpace(head.Text)
 	matches := func(t recordedTurn) bool {
 		if !t.isTruncated() && strings.TrimSpace(head.Text) != "" && strings.HasSuffix(t.Prompt, joined) {
 			return true

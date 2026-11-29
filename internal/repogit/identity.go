@@ -160,7 +160,7 @@ func (b *gitOutput) Write(p []byte) (int, error) {
 
 // Run executes local, read-only Git commands with a bounded output buffer.
 func Run(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "core.fsmonitor=false", "-C", dir}, args...)...)
 	sysproc.HideWindow(cmd)
 	var out gitOutput
 	cmd.Stdout = &out

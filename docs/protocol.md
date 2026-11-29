@@ -747,12 +747,14 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，搬 keys、目录、会话、任务、流水和沉淀，对源项目发 fleet 墓碑。
 - owner 用 `StartSession{role: FIRE_KEEPER}` 在本 hub 的运行时环境开 Fire Keeper。hub 保证只有一个活着的 Fire Keeper，在会话摘要里记录身份。报了 `ledger` 的 daemon 收到该角色，在 `cwd` 省略时使用权限为 `0700` 的 Fire Keeper 记忆目录。旧 daemon 收到普通运行时启动，请求需带允许的工作目录；hub 保存角色。
 - Fire Keeper 用会话 token 发 `DraftHandoff` 只起草。会话摘要带最近的 `Handoff`。owner 明确发 `ConfirmHandoff` 才写用户流水和投递给目标项目的 Smith，没有就开一个。重复确认同一个 id 回已有状态；hub 重启后不补发结果不明的转交。
-- 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和仓库 key 要一份简报。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。未知仓库回空。
-- `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 验证仓库位置已登记给这台电脑和这个环境，并按提交 id 去重。完成整批持久化才回 `Ok`。
+- 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和仓库 key 要一份简报。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。仓库未知或项目没有登记这台电脑和这个环境的位置时回空。
+- `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 验证仓库位置已登记给这台电脑和这个环境，并按项目 id 与提交 id 去重。项目合并保留已有条目和游标，之后的提交上报按合并后的项目去重。完成整批持久化才回 `Ok`。
 
 ## 6. `session/<id>`：轮次和条目
 
 ### 6.1 三种数据
+
+运行时把对话转换成 `Item` 时，实时和历史记录都从用户文字开头去掉 daemon 附加的项目流水、团队指南和简报。队列交付核对仍使用实际送给 agent 的文字。
 
 | 类型 | 说明 | 存在哪 |
 | --- | --- | --- |

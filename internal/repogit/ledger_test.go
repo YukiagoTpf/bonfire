@@ -81,6 +81,14 @@ func TestRepositoryIdentityLocalAndOrigin(t *testing.T) {
 	}
 }
 
+func TestRunDisablesRepositoryFSMonitor(t *testing.T) {
+	root := initRepo(t)
+	gitRun(t, root, "config", "--local", "core.fsmonitor", "true")
+	if got := gitRun(t, root, "config", "--get", "core.fsmonitor"); got != "false" {
+		t.Fatalf("Git command sees core.fsmonitor = %q, want false", got)
+	}
+}
+
 func TestTrackerEnrichesSessionAfterCwdChanges(t *testing.T) {
 	tracker := NewTracker("", nil)
 	root := initRepo(t)

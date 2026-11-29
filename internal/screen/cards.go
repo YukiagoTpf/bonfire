@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -20,6 +21,8 @@ type Approval struct {
 	Tool string
 	// One line: the command, the file, the host.
 	Summary string
+	// The whole command, all its lines, when the dialog runs one.
+	Command string
 	// Why the agent asks, if it says.
 	Reason string
 	// What the dialog shows above its options.
@@ -52,7 +55,21 @@ func (a *Approval) Proto() *pb.PermissionRequest {
 		p.Scopes = append(p.Scopes, g.Scope)
 		p.Grants = append(p.Grants, &pb.PermissionGrant{Scope: g.Scope, Note: g.Note, AgentLabel: g.Label})
 	}
+	if v := a.verdict(); v.Destructive {
+		p.Destructive, p.DestructiveReason = true, v.Line()
+	}
 	return p
+}
+
+// verdict judges the approval on the command alone: the detail also holds
+// the agent's reason, whose words are not run. A patch's detail lists its
+// files.
+func (a *Approval) verdict() danger.Verdict {
+	in := a.Command
+	if in == "" && !strings.Contains(a.Tool, "exec") && a.Tool != "write_stdin" {
+		in = a.Detail
+	}
+	return danger.Check(a.Tool, "", in, a.Summary)
 }
 
 // Choose picks the option for a decision. then is what to send as a
@@ -67,6 +84,10 @@ func (a *Approval) Choose(d *pb.PermissionDecision) (key, then string, err error
 				return a.Once, "", nil
 			}
 		default:
+			// What cannot be undone is allowed once at most.
+			if a.verdict().Destructive {
+				return "", "", errors.New(danger.OnlyOnce)
+			}
 			for _, g := range a.Grants {
 				if g.Scope == d.GetScope() {
 					return g.Key, "", nil

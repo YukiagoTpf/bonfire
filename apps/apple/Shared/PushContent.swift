@@ -38,10 +38,16 @@ enum PushContent {
 
     /// The buttons a card's push can carry: permissions have their two, a
     /// dialog or a single question its options; plans need reading first.
+    /// What cannot be undone is never allowed from a notification: only
+    /// 「拒绝」 (docs/protocol.md §13.3).
     nonisolated static func options(_ d: [String: String]) -> [(key: String, label: String)] {
         switch d["ix_kind"] {
         case "permission":
             return [("allow", "允许"), ("deny", "拒绝")]
+        case "permission_destructive":
+            return [("deny", "拒绝")]
+        case "permission_open":
+            return [] // cannot be allowed just once: answered in the app
         case "question", "dialog":
             guard let b = d["options"]?.data(using: .utf8),
                   let arr = try? JSONSerialization.jsonObject(with: b) as? [[String: String]]
@@ -65,9 +71,12 @@ enum PushContent {
         }
     }
 
-    /// The categories the app always has: a permission's two buttons.
+    /// The categories the app always has: a permission's two buttons, and a
+    /// destructive one's 「拒绝」 alone.
     nonisolated static var fixedCategories: Set<UNNotificationCategory> {
-        [UNNotificationCategory(identifier: "permission", actions: actions(options(["ix_kind": "permission"])), intentIdentifiers: [])]
+        Set(["permission", "permission_destructive"].map { kind in
+            UNNotificationCategory(identifier: kind, actions: actions(options(["ix_kind": kind])), intentIdentifiers: [])
+        })
     }
 
     /// A category with this card's own options, or nil when it has none or

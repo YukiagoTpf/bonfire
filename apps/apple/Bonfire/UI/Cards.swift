@@ -16,13 +16,17 @@ struct QuickAnswer: Identifiable {
 func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     switch ix.content {
     case .permission(let p):
-        var out = [QuickAnswer(label: "允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .once } }, primary: true)]
-        // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
-        for g in permissionGrants(p) where !(isDestructive(p) && g.scope == .always) {
-            out.append(QuickAnswer(label: grantLabel(g.scope), resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = g.scope } }))
-        }
-        out.append(QuickAnswer(label: "拒绝", resolution: .with { $0.permission = .with { $0.allow = false } }))
-        return out
+        // Away from the session page only this once, and only what
+        // allowsOnceAway lets through; wider grants take the session page's
+        // whole card, a second tap there. What cannot be undone gets 「拒绝」
+        // alone (ui-guidelines 6.4).
+        let deny = QuickAnswer(label: "拒绝", resolution: .with { $0.permission = .with { $0.allow = false } })
+        if isDestructive(p) { return [deny] }
+        guard allowsOnceAway(ix) else { return [] }
+        return [
+            QuickAnswer(label: "允许", resolution: .with { $0.permission = .with { $0.allow = true; $0.scope = .once } }, primary: true),
+            deny,
+        ]
     case .plan:
         return [
             QuickAnswer(label: "批准，accept edits", resolution: .with { $0.plan = .with { $0.approve = true; $0.mode = .acceptEdits } }, primary: true),
@@ -45,6 +49,75 @@ func quickAnswers(_ ix: Interaction) -> [QuickAnswer] {
     case .form, nil:
         return []
     }
+}
+
+/// Whether a permission can be allowed just this once. A headless agent's
+/// card says so in its options (allow_once); the daemon refuses 「允许这一次」
+/// on one offering only wider grants (docs/protocol.md 7.2), and a runtime
+/// card with no options offers nothing to allow. A card from the screen or
+/// a hook says it in its scopes; none said: once.
+func offersOnce(_ p: Bonfire_V1_PermissionRequest, via: Bonfire_V1_InteractionVia = .unspecified) -> Bool {
+    if !p.options.isEmpty { return p.options.contains { $0.kind == "allow_once" } }
+    if via == .runtime { return false }
+    return p.scopes.isEmpty || p.scopes.contains(.once)
+}
+
+/// Whether one tap away from the session page (a row, a brief, a home
+/// card) may allow this card: a permission that can be undone, that its
+/// agent lets through just this once, and whose command, if it runs one,
+/// is shown (ui-guidelines 6.4).
+func allowsOnceAway(_ ix: Interaction) -> Bool {
+    guard case .permission(let p)? = ix.content else { return false }
+    return !isDestructive(p) && offersOnce(p, via: ix.via) && showsWhole(p)
+}
+
+/// The command a permission would run, from its input, whatever the tool
+/// is called: Claude's `command`, a headless agent's `cmd`, `CommandLine`,
+/// an argv array. Nil: its input names none (or is not JSON).
+func permissionCommand(_ p: Bonfire_V1_PermissionRequest) -> String? {
+    guard let data = p.input.data(using: .utf8),
+          let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    let keys = ["command", "cmd", "commandline", "command_line", "script", "argv", "args"]
+    for key in keys {
+        guard let value = obj.first(where: { $0.key.lowercased() == key })?.value else { continue }
+        if let c = value as? String, !c.trimmed.isEmpty { return c.trimmed }
+        if let parts = value as? [String], !parts.isEmpty { return parts.joined(separator: " ") }
+    }
+    return nil
+}
+
+/// A tool that runs a command, by its name (Bash, shell, exec_command,
+/// commandExecution, run_command, a terminal).
+func runsCommand(_ p: Bonfire_V1_PermissionRequest) -> Bool {
+    let name = p.toolName.lowercased()
+    return ["bash", "shell", "exec", "command", "terminal", "run"].contains { name.contains($0) }
+}
+
+/// Whether a card shows what one tap would let through. One that runs a
+/// command and has JSON input naming none (an ACP agent's card titled
+/// 「Run the tests」) shows only words about it: not allowed from afar.
+/// Input that is not JSON is the command or the agent's dialog itself.
+func showsWhole(_ p: Bonfire_V1_PermissionRequest) -> Bool {
+    guard runsCommand(p), permissionCommand(p) == nil else { return true }
+    let isJSON = p.input.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } is [String: Any]
+    return !isJSON
+}
+
+/// What a permission would run or change, as a card away from the
+/// session shows it before one tap allows it: the command itself, from the
+/// input. A headless Claude's or an ACP agent's card sums a command up in
+/// its own words (「Check whether style.txt exists」); those go beside it
+/// (permissionNote), never in its place.
+func permissionSubject(_ p: Bonfire_V1_PermissionRequest) -> String {
+    if let c = permissionCommand(p) { return c }
+    return p.summary.trimmed.isEmpty ? p.input : p.summary
+}
+
+/// The agent's own words for what it would run, when they differ from
+/// the command shown; nil otherwise.
+func permissionNote(_ p: Bonfire_V1_PermissionRequest) -> String? {
+    let s = p.summary.trimmed
+    return s.isEmpty || s == permissionSubject(p) ? nil : s
 }
 
 /// The ways a permission card allows beyond once, each with what it lets
@@ -84,12 +157,12 @@ func cardTitle(_ ix: Interaction, agent: String) -> String {
     let kind = switch ix.content {
     case .question: "question"
     case .plan: "plan"
-    case .permission: "permission"
+    case .permission(let p): isDestructive(p) ? "permission_destructive" : "permission"
     case .dialog: "dialog"
     case .form: "form"
     case nil: ""
     }
-    return cardHeadline(kind, agent: agent)
+    return HNames.cardHeadline(kind, agent: agent) ?? cardHeadline(kind, agent: agent)
 }
 
 /// One icon per kind of card.
@@ -188,18 +261,23 @@ struct NeedsYouCard: View {
             .accessibilityAction { onOpen?() }
             .accessibilityAction(named: "打开会话") { onOpen?() }
             if case .permission(let p) = ix.content {
-                Text(cardText(ix)).font(.mono).lineLimit(6)
+                // The command itself, the agent's words for it beside (6.4).
+                Text(permissionVerb(p)).font(.subheadline)
+                if let note = permissionNote(p) {
+                    Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Text(permissionSubject(p)).font(.mono).lineLimit(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
-                // What "always" lets through, before anyone taps it.
-                ForEach(Array(p.grants.enumerated()), id: \.offset) { _, g in
-                    Text("\(grantLabel(g.scope))：\(g.note)").font(.footnote).foregroundStyle(.secondary).lineLimit(3)
-                }
             } else {
                 Text(cardText(ix)).font(.subheadline).lineLimit(5)
             }
             let quick = quickAnswers(ix)
+            if quick.isEmpty, case .permission = ix.content, let onOpen {
+                // Not one tap from here: on the session page's whole card (6.4).
+                Button("打开会话", action: onOpen).answerStyle(primary: false)
+            }
             if !quick.isEmpty {
                 FlowLayout(spacing: 8) {
                     ForEach(Array(quick.enumerated()), id: \.element.id) { i, q in

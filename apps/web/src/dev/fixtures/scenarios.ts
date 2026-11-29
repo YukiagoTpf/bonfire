@@ -256,6 +256,33 @@ function codexAtWork(): HubSnapshot {
   return snap;
 }
 
+/** Questions asked in words, with no card (docs/web-ui.md 9): a solo session's and a Smith's, answered from the row with a line. */
+function askedInWords(): HubSnapshot {
+  const snap = baseSnapshot();
+  for (const s of snap.sessions) {
+    if (s.id === "grok:s-research") {
+      s.attention = "waiting";
+      s.escalation = { text: "对比写完了。要不要再补一段 async-std 的？", at: minutesAgo(1) };
+      s.updatedAt = minutesAgo(1);
+    }
+    if (s.id === "claude:k-acme") {
+      s.attention = "waiting";
+      s.escalation = { text: "登录超时修完了，要不要顺手把会话的过期时间也改成 7 天？", at: minutesAgo(2) };
+      s.updatedAt = minutesAgo(2);
+    }
+  }
+  return snap;
+}
+
+/** No Fire Keeper: a real Firelink has none yet (the protocol has no such role). */
+function noFireKeeper(): HubSnapshot {
+  const snap = baseSnapshot();
+  const fk = snap.sessions.find((s) => s.role === "super");
+  snap.sessions = snap.sessions.filter((s) => s.role !== "super");
+  if (fk) delete snap.details[fk.id];
+  return snap;
+}
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
   streaming: {
@@ -271,6 +298,8 @@ export const SCENARIOS = {
   many: { title: "200 个会话（12 个项目、40 个 Leader）", snapshot: manySessions },
   "actions-fail": { title: "回答、中断都失败", snapshot: baseSnapshot, fake: { failActions: true } },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
+  words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
+  "no-fire-keeper": { title: "还没有 Fire Keeper（真的 Firelink 上总是这样）", snapshot: noFireKeeper },
   arrives: {
     title: "过 4 秒来一件要你回答的（读屏念一次；按着、滚着时先不进来）",
     snapshot: baseSnapshot,

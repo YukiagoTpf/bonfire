@@ -143,6 +143,12 @@ describe("sessions", () => {
     expect(v.escalation).toEqual({ text: "Delete the old API?", card: { sessionId: "m1/native/claude:w", interactionId: "ix1" }, at: 5_000 });
   });
 
+  // A card the Firelink counts but that is not here yet (or a Leader handles) still means 「not a question in words」.
+  it("keeps how many cards wait on a session, as the Firelink counts them", () => {
+    expect(sessionView(summary("claude:a", { pendingInteractions: 2 }), fleetOf({})).pendingCards).toBe(2);
+    expect(sessionView(summary("claude:b"), fleetOf({})).pendingCards).toBeUndefined();
+  });
+
   it("takes the agent's own capabilities, and works out a herdr session's from its actions", () => {
     const env = create(EnvSchema, {
       machineId: "m1",
@@ -261,6 +267,20 @@ describe("cards", () => {
     });
     expect(interactionView(done)).toMatchObject({ state: "allowed", scope: "session" });
     expect(interactionView(permission({ state: InteractionState.EXPIRED }))).toBeUndefined();
+  });
+
+  it("a destructive permission, by the request's own flag or an option's", () => {
+    expect(interactionView(permission())).not.toHaveProperty("destructive");
+    const flagged = permission();
+    if (flagged.content.case === "permission") {
+      flagged.content.value.destructive = true;
+      flagged.content.value.destructiveReason = "会递归或强制删除文件";
+    }
+    expect(interactionView(flagged)).toMatchObject({ destructive: true, destructiveReason: "会递归或强制删除文件" });
+    const byOption = permission();
+    if (byOption.content.case === "permission") byOption.content.value.options[0]!.destructive = true;
+    expect(interactionView(byOption)).toMatchObject({ destructive: true });
+    expect(interactionView(byOption)).not.toHaveProperty("destructiveReason");
   });
 
   it("shows a session's cards in its latest turn, and keeps them there", () => {

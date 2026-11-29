@@ -173,7 +173,8 @@ enum DemoFleet {
             $0.permission = .with {
                 $0.toolName = "Bash"
                 $0.summary = "sudo systemctl restart gateway"
-                $0.scopes = [.session]
+                // As a real hook's card says it (once, or the session).
+                $0.scopes = [.once, .session]
             }
         }
         f.interactions["i-perm"] = .with {
@@ -184,7 +185,8 @@ enum DemoFleet {
             $0.permission = .with {
                 $0.toolName = "Bash"
                 $0.summary = "make migrate DB=test"
-                $0.scopes = [.session]
+                // As a real hook's card says it (once, or the session).
+                $0.scopes = [.once, .session]
             }
         }
         // What bonfire doctor found: my-pc's Codex lacks its hooks.

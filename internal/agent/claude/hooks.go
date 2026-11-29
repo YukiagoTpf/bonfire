@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -123,12 +124,14 @@ func (in *HookInput) Interaction(ref *pb.SessionRef, attempt string) *pb.Interac
 		if summary != "" {
 			it.Title += ": " + summary
 		}
-		it.Content = &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+		p := &pb.PermissionRequest{
 			ToolName: in.ToolName,
 			Summary:  summary,
 			Input:    compactJSON(in.ToolInput),
 			Scopes:   []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_ONCE, pb.PermissionScope_PERMISSION_SCOPE_SESSION},
-		}}
+		}
+		danger.Fill(p, "")
+		it.Content = &pb.Interaction_Permission{Permission: p}
 	}
 	return it
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allowNeedsConfirm, scopesOffered } from "./permission";
+import { allowNeedsConfirm, destructiveConfirm, destructiveLine, scopesOffered } from "./permission";
 import type { InteractionView } from "./types";
 
 type Permission = Extract<InteractionView, { kind: "permission" }>;
@@ -12,8 +12,9 @@ describe("scopesOffered", () => {
     expect(scopesOffered(base).map((s) => s.scope)).toEqual(["once", "session", "always"]);
     expect(scopesOffered({ ...base, scopes: ["once"] }).map((s) => s.scope)).toEqual(["once"]);
   });
-  it("never 以后都允许 for a destructive action", () => {
-    expect(scopesOffered({ ...base, destructive: true }).map((s) => s.scope)).toEqual(["once", "session"]);
+  it("only 允许这一次 for a destructive action", () => {
+    expect(scopesOffered({ ...base, destructive: true }).map((s) => s.scope)).toEqual(["once"]);
+    expect(scopesOffered({ ...base, destructive: true, scopes: ["session", "always"] })).toEqual([]);
   });
   it("marks allowing for good with its note and the warning colour", () => {
     expect(scopesOffered(base).at(-1)).toEqual({ scope: "always", detail: "以 npm 开头的命令", warning: true });
@@ -30,5 +31,21 @@ describe("review fixes", () => {
   it("asks before allowing what cannot be undone", () => {
     expect(allowNeedsConfirm({ ...base, destructive: true })).toBe(true);
     expect(allowNeedsConfirm(base)).toBe(false);
+  });
+});
+
+describe("destructiveLine", () => {
+  it("says why when the daemon does", () => {
+    expect(destructiveLine("会递归或强制删除文件")).toBe("这一步改不回来：会递归或强制删除文件");
+    expect(destructiveLine()).toBe("这一步改不回来");
+  });
+});
+
+describe("destructiveConfirm", () => {
+  it("names the command the daemon found, else the summary", () => {
+    expect(destructiveConfirm({ ...base, summary: "cd out", destructive: true, destructiveReason: "「rm -rf out」会递归或强制删除文件" })).toBe(
+      "「rm -rf out」会递归或强制删除文件，做了就改不回来。",
+    );
+    expect(destructiveConfirm({ ...base, destructive: true })).toBe("「npm test」做了就改不回来。");
   });
 });

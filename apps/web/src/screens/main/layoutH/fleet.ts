@@ -1,6 +1,8 @@
 import { keeperHome } from "@/model/selectors";
 import type { HubSnapshot, SessionView as Session } from "@/model/types";
 
+import { askTarget } from "../layoutI/model";
+
 export interface ProjectBranch {
   project: string;
   keepers: Array<{ keeper: Session; leaders: Session[] }>;
@@ -31,4 +33,44 @@ export function fleetBranches(snapshot: HubSnapshot): ProjectBranch[] {
       orphans: leaders.filter((l) => l.project === project && !ids.has(l.parentId ?? "")),
     };
   });
+}
+
+export interface SoloSplit {
+  asking: Session[];
+  folded: Session[];
+}
+
+/**
+ * The live solo sessions, split for layout H's Agents page (docs/layout.md
+ * 12.3): those that wait on the user get a row of their own, by when they
+ * started (7.10); every other one, new or unread ones too, folds into the
+ * one 「独行 · N 个会话」 row. `asks`: whether a row is one of those; the
+ * page's own rule (useAsks) also keeps a row the user is answering or
+ * writing on, and lets go of one just answered.
+ */
+export function soloSplit(snapshot: HubSnapshot, asks: (s: Session) => boolean = (s) => askTarget(snapshot, s) !== undefined): SoloSplit {
+  const solo = snapshot.sessions.filter((s) => s.role === "solo" && running(s)).sort(byStart);
+  return { asking: solo.filter(asks), folded: solo.filter((s) => !asks(s)) };
+}
+
+/** The N of 「独行 · N 个会话 ›」 (docs/layout.md 12.3): every live solo session, the asking ones too, since the row opens the whole list. */
+export function soloCount(split: SoloSplit): number {
+  return split.asking.length + split.folded.length;
+}
+
+/**
+ * The split while the pointer or the focus is in the group (7.10): the
+ * rows that asked stay where they were, also one that stopped asking; one
+ * that starts asking comes in after them, so nothing under the pointer
+ * moves. An ended one goes. `keep`: the asking rows' ids when it began;
+ * none, the live split.
+ */
+export function steadySplit(live: SoloSplit, keep: readonly string[] | null): SoloSplit {
+  if (!keep) return live;
+  const all = new Map([...live.asking, ...live.folded].map((s) => [s.id, s]));
+  const kept = keep.flatMap((id) => all.get(id) ?? []);
+  const held = new Set(kept.map((s) => s.id));
+  const asking = [...kept, ...live.asking.filter((s) => !held.has(s.id))];
+  const shown = new Set(asking.map((s) => s.id));
+  return { asking, folded: live.folded.filter((s) => !shown.has(s.id)) };
 }

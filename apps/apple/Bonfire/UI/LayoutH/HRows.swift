@@ -12,8 +12,42 @@ final class HAsks {
     var expanded: String?
     /// The Smith whose 「派活」 line is open.
     var dispatching: String?
-    /// What an answered row says for about two seconds, then it closes.
-    private(set) var held: [String: String] = [:]
+    /// What an answered row says for about two seconds, then it closes:
+    /// the outcome under it, and the question it answered on the row,
+    /// whose card is gone by then (ui-guidelines 5.11).
+    private(set) var held: [String: Held] = [:]
+
+    struct Held: Equatable {
+        let result: String
+        let line: String
+        /// A question in words answered by a message: held until the hub
+        /// takes it back (the row's question changes or goes), so its red
+        /// dot does not come back and invite a second answer.
+        var waitsFor: String? = nil
+        /// The question was taken back.
+        var gone = false
+        /// The two seconds of saying so are over.
+        var settled = false
+    }
+
+    /// A reply being typed on a row (docs/layout.md 12.1), kept here so it
+    /// outlives the row's panel folding away; it starts empty when the
+    /// row's question changes.
+    struct Reply: Equatable {
+        var question: String
+        var text = ""
+        var draft = ReplyDraft()
+    }
+    private(set) var replies: [String: Reply] = [:]
+
+    /// The row whose line (a reply, a 「派活」) is being typed in: while it
+    /// is, the page keeps its rows as they were (ui-guidelines 7.10).
+    var typing: String?
+
+    /// How long an answer is said on its row, and the longest a reply
+    /// waits there for the hub to take its question back.
+    @ObservationIgnored var saying: Duration = .seconds(2)
+    @ObservationIgnored var longest: Duration = .seconds(60)
     /// 「已发给 … Smith」 under a row, for about two seconds.
     private(set) var sent: [String: String] = [:]
     /// The delayed clears, by "held:"/"sent:" and the row: a new one for
@@ -30,14 +64,58 @@ final class HAsks {
         dispatching = dispatching == id ? nil : id
     }
 
-    func hold(_ id: String, _ line: String) {
-        held[id] = line
-        later("held:" + id) { [weak self] in
-            withAnimation(.smooth) {
-                self?.held[id] = nil
-                if self?.expanded == id { self?.expanded = nil }
-            }
+    /// Says an answer on its row for about two seconds (5.11). `until`: a
+    /// question in words answered by a message (its HAsk.key), held on
+    /// beyond that until the hub takes it back (`question(_:now:)`), at
+    /// most `longest`. `now`: what the row asks as this is said; the hub
+    /// may have taken the question back before the reply's answer came.
+    func hold(_ id: String, _ result: String, line: String, until question: String? = nil, now: String? = nil) {
+        held[id] = Held(result: result, line: line, waitsFor: question, gone: question != nil && now != question)
+        later("held:" + id, after: saying) { [weak self] in
+            guard let self, var h = self.held[id] else { return }
+            if h.waitsFor == nil || h.gone { return self.release(id) }
+            h.settled = true
+            self.held[id] = h
         }
+        if question != nil {
+            later("longest:" + id, after: longest) { [weak self] in self?.release(id) }
+        }
+    }
+
+    /// The row's question now (nil: it asks nothing): a reply held for its
+    /// question lets go once that is taken back, and not before it was said.
+    func question(_ id: String, now: String?) {
+        guard var h = held[id], let q = h.waitsFor, now != q, !h.gone else { return }
+        h.gone = true
+        held[id] = h
+        if h.settled { release(id) }
+    }
+
+    private func release(_ id: String) {
+        clears["held:" + id]?.cancel()
+        clears["longest:" + id]?.cancel()
+        withAnimation(.smooth) {
+            held[id] = nil
+            if expanded == id { expanded = nil }
+        }
+    }
+
+    /// The reply typed on a row for its question; a new question, an empty one.
+    func reply(_ id: String, question: String) -> Reply {
+        replies[id].flatMap { $0.question == question ? $0 : nil } ?? Reply(question: question)
+    }
+
+    func setReply(_ id: String, _ r: Reply) { replies[id] = r }
+
+    func dropReply(_ id: String) { replies[id] = nil }
+
+    /// A reply went: gone from the row, unless words were typed while it
+    /// went; those stay, as a new message.
+    func replySent(_ id: String, question: String, words: String) {
+        var left = reply(id, question: question)
+        guard left.text.trimmed != words else { return dropReply(id) }
+        left.draft.sent()
+        setReply(id, left)
     }
 
     func didSend(_ id: String, _ line: String) {
@@ -50,17 +128,20 @@ final class HAsks {
         }
     }
 
-    /// Leaving the page: nothing left to clear later.
+    /// Leaving the page: nothing left to clear later, nor held.
     func cancelClears() {
         clears.values.forEach { $0.cancel() }
         clears = [:]
+        held = [:]
+        sent = [:]
+        typing = nil
     }
 
-    /// Runs `clear` about two seconds from now, replacing one pending for `key`.
-    private func later(_ key: String, _ clear: @escaping () -> Void) {
+    /// Runs `clear` after a while (two seconds), replacing one pending for `key`.
+    private func later(_ key: String, after delay: Duration = .seconds(2), _ clear: @escaping () -> Void) {
         clears[key]?.cancel()
         clears[key] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             clear()
             self?.clears[key] = nil
@@ -71,6 +152,18 @@ final class HAsks {
     /// worked out (a Leader asks for its Worker too), else its own.
     func isOpen(_ s: HubSession, asking: Bool? = nil) -> Bool {
         expanded == s.id && ((asking ?? asksUser(s)) || held[s.id] != nil)
+    }
+
+    /// The rows saying their answer: kept on the page till they close.
+    var holding: Set<String> { Set(held.keys) }
+
+    /// A row's question as it shows: the one it asks now, or, just
+    /// answered, the one it asked, with its red dot until it closes (5.11).
+    func ask(_ s: HubSession, asking: Bool, _ make: () -> HAsk) -> (ask: HAsk, line: String)? {
+        if let h = held[s.id] { return (make(), h.line) }
+        guard asking else { return nil }
+        let a = make()
+        return (a, a.line)
     }
 }
 
@@ -110,7 +203,11 @@ struct HSmithRow: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let ask = asksUser(item) ? HAsk(item: item, card: card) : nil
+        let asking = asksUser(item)
+        let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: card) }
+        // What it asks now (card or words): a reply held for its question lets go once that changes.
+        let now = asking ? shown?.ask.key : nil
+        let ask = shown?.ask
         let name = [HNames.smith(item.project), place].compactMap { $0 }.joined(separator: " · ")
         let dispatching = asks.dispatching == item.id
         VStack(alignment: .leading, spacing: 10) {
@@ -123,8 +220,8 @@ struct HSmithRow: View {
                                 Text(name).font(.headline).lineLimit(place == nil ? 1 : 2)
                                 if ask != nil { HAskDot().transition(.symbolEffect(.disappear)) }
                             }
-                            if let ask {
-                                Text(ask.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
+                            if let shown {
+                                Text(shown.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
                             } else {
                                 stateLine.font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 3 : 1)
                             }
@@ -135,7 +232,7 @@ struct HSmithRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spoken(name, ask))
+                .accessibilityLabel(spoken(name, shown?.line))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint(ask != nil ? (asks.isOpen(item) ? "收起" : "在这里回答") : "打开对话")
 
@@ -169,22 +266,29 @@ struct HSmithRow: View {
             }
         }
         .padding(.vertical, 4)
+        .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
     /// 「2 个 Leader 在干 · 团队页的 hub 快好了」, after the state's dot.
+    /// Only the Leaders at work count: one idle, waiting on its Smith, is
+    /// not 「在干」 (as on the web).
     private var stateLine: Text {
-        let tone: SessionState = team.leaders > 0 || item.state == .working ? .working : .idle
-        let state = team.leaders > 0 ? "\(team.leaders) 个 Leader 在干" : item.state == .working ? "工作中" : "空闲"
+        let state = smithState(item, team: team)
+        let tone: SessionState = state == "空闲" ? .idle : .working
         let now = item.nowLine
         let dot = Text("\(Image(systemName: "circle.fill"))").font(.system(size: 7)).foregroundStyle(StateTone.of(tone).dot)
         return Text("\(dot) \(state + (now.isEmpty ? "" : " · " + now))")
     }
 
-    private func spoken(_ name: String, _ ask: HAsk?) -> String {
-        if let ask { return "\(name)，\(askSpoken())：\(ask.line)" }
-        let state = team.leaders > 0 ? "\(team.leaders) 个 Leader 在干" : item.state == .working ? "工作中" : "空闲"
-        return "\(name)，\(state)"
+    private func spoken(_ name: String, _ line: String?) -> String {
+        if let line { return "\(name)，\(askSpoken())：\(line)" }
+        return "\(name)，\(smithState(item, team: team))"
     }
+}
+
+/// A Smith's state in words: its Leaders at work, else its own.
+func smithState(_ s: HubSession, team: TeamLine) -> String {
+    team.leadersWorking > 0 ? "\(team.leadersWorking) 个 Leader 在干" : s.state == .working ? "工作中" : "空闲"
 }
 
 /// A Leader in two lines: its task's face and goal, the time on the right;
@@ -212,7 +316,11 @@ struct HLeaderRow: View {
 
     var body: some View {
         let w = worker
-        let ask = asksUser(item, children: children) ? HAsk(item: item, card: w?.card ?? card, worker: w?.session) : nil
+        let asking = asksUser(item, children: children)
+        let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: w?.card ?? card, worker: w?.session) }
+        // What it asks now (card or words): a reply held for its question lets go once that changes.
+        let now = asking ? shown?.ask.key : nil
+        let ask = shown?.ask
         let status = LeaderStatus(item, team: team)
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
@@ -229,8 +337,8 @@ struct HLeaderRow: View {
                                 HTime(item: item).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        if let ask {
-                            Text(ask.line).font(.footnote).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
+                        if let shown {
+                            Text(shown.line).font(.footnote).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
                         } else {
                             HStatusLine(item: item, status: status)
                         }
@@ -240,7 +348,7 @@ struct HLeaderRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken(ask, status))
+            .accessibilityLabel(spoken(shown?.line, status))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(ask != nil ? (asks.isOpen(item, asking: true) ? "收起" : "在这里回答") : "打开 Leader")
             if asks.isOpen(item, asking: ask != nil) {
@@ -251,6 +359,7 @@ struct HLeaderRow: View {
             }
         }
         .padding(.vertical, 2)
+        .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
     private func openAsker(_ worker: HubSession?) {
@@ -258,8 +367,8 @@ struct HLeaderRow: View {
         nav.open(.session(hub: worker.hubId, key: worker.session.ref.key))
     }
 
-    private func spoken(_ ask: HAsk?, _ status: LeaderStatus) -> String {
-        if let ask { return "\(item.goal)，\(askSpoken())：\(ask.line)" }
+    private func spoken(_ line: String?, _ status: LeaderStatus) -> String {
+        if let line { return "\(item.goal)，\(askSpoken())：\(line)" }
         return [item.goal, attentionLabel(item), status.spoken].filter { !$0.isEmpty }.joined(separator: "，")
     }
 }
@@ -322,7 +431,11 @@ struct HSoloRow: View {
     @Environment(HAsks.self) private var asks
 
     var body: some View {
-        let ask = asksUser(item) ? HAsk(item: item, card: card) : nil
+        let asking = asksUser(item)
+        let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: card) }
+        // What it asks now (card or words): a reply held for its question lets go once that changes.
+        let now = asking ? shown?.ask.key : nil
+        let ask = shown?.ask
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
                 HStack(spacing: 12) {
@@ -338,14 +451,14 @@ struct HSoloRow: View {
                                 HTime(item: item).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        Text(ask?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        Text(shown?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ask.map { "\(item.goal)，\(askSpoken())：\($0.line)" } ?? "\(item.goal)，\(where_)")
+            .accessibilityLabel(shown.map { "\(item.goal)，\(askSpoken())：\($0.line)" } ?? "\(item.goal)，\(where_)")
             .accessibilityAddTraits(.isButton)
             if asks.isOpen(item) {
                 HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
@@ -354,6 +467,7 @@ struct HSoloRow: View {
             }
         }
         .padding(.vertical, 2)
+        .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
     /// 「新进展 · payments-api · Codex」.
@@ -383,7 +497,7 @@ struct HAskPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let done = asks.held[ask.item.id] {
+            if let done = asks.held[ask.item.id]?.result {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark").foregroundStyle(StateTone.unread.text)
                         .symbolEffect(.bounce, value: answered)
@@ -415,20 +529,37 @@ struct HAskPanel: View {
     @ViewBuilder private var question: some View {
         if let p = ask.permission {
             VStack(alignment: .leading, spacing: 6) {
+                let subject = permissionSubject(p)
                 Text(permissionVerb(p) + (p.reason.trimmed.isEmpty ? "" : "：\(p.reason.trimmed)"))
                     .font(.subheadline)
-                Text(p.summary)
+                // The agent's own words for it, when the command says otherwise.
+                if let note = permissionNote(p) {
+                    Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Text(subject)
                     .font(.mono)
                     .lineLimit(6)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 10))
-                    .accessibilityLabel(permissionVerb(p) == "要改" ? "要改的文件：\(p.summary)" : "要运行的命令：\(p.summary)")
+                    .accessibilityLabel(permissionVerb(p) == "要改" ? "要改的文件：\(subject)" : "要运行的命令：\(subject)")
                 if ask.destructive {
-                    NoticeLine(kind: .warning, text: "这一步改不回来，打开会话看清楚再定").font(.footnote)
+                    NoticeLine(kind: .warning, text: destructiveLine(p) + "。打开会话看清楚再定").font(.footnote)
+                } else if !offersOnce(p, via: ask.card?.via ?? .unspecified) {
+                    // Only wider grants: chosen on the session page's whole card (6.4).
+                    NoticeLine(kind: .info, text: "这里不能只允许这一次，打开会话选范围").font(.footnote)
+                } else if !showsWhole(p) {
+                    // Words about a command, not the command: not allowed unseen.
+                    NoticeLine(kind: .info, text: "这里看不到要运行的命令，打开会话看清楚再定").font(.footnote)
                 }
             }
+        } else if let who = ask.replyTo {
+            // The whole question: it is answered right here.
+            Text(who.session.escalation.text.trimmed).font(.subheadline).lineLimit(8).textSelection(.enabled)
+        } else if ask.isPlan {
+            // Not the plan's markdown cut short: it is read whole on the session page.
+            Text(ask.line).font(.subheadline)
         } else if let card = ask.card {
             Text(cardText(card)).font(.subheadline).lineLimit(5).textSelection(.enabled)
         } else {
@@ -437,6 +568,22 @@ struct HAskPanel: View {
     }
 
     @ViewBuilder private var answers: some View {
+        if case .reply(let who) = ask.answer {
+            VStack(alignment: .leading, spacing: 6) {
+                HReplyLine(hubs: hubs, to: who, row: ask.item.id, asked: ask.key) { words, asked, now in
+                    let result = "已回答：\(words)"
+                    // Held until the hub takes the question back (layout 12.1).
+                    asks.hold(ask.item.id, result, line: ask.line, until: asked, now: now)
+                    AccessibilityNotification.Announcement(result).post()
+                }
+                openButton(prominent: false)
+            }
+        } else {
+            choices
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
         FlowLayout(spacing: 8) {
             switch ask.answer {
             case .allow(let r):
@@ -447,7 +594,7 @@ struct HAskPanel: View {
                     answerButton(optionLabel(o), o.resolution, result: ask.answered(optionLabel(o)), recommended: o.primary)
                 }
                 openButton(prominent: false)
-            case .open:
+            case .open, .reply:
                 openButton(prominent: true)
             }
         }
@@ -464,9 +611,14 @@ struct HAskPanel: View {
         .disabled(busy != nil)
     }
 
-    /// 「打开会话」: plain beside the answers; the one way on otherwise.
+    /// 「打开会话」 (「看计划」): plain beside the answers; the one way on
+    /// otherwise. The row closes behind it, so a card that comes later is
+    /// not found open on return.
     private func openButton(prominent: Bool) -> some View {
-        Button("打开会话", action: onOpen)
+        Button(ask.openLabel) {
+            asks.expanded = nil
+            onOpen()
+        }
             .buttonStyle(.borderless)
             .tint(.primary)
             .font(prominent ? .subheadline.weight(.medium) : .subheadline)
@@ -485,10 +637,116 @@ struct HAskPanel: View {
                 failed += 1
             } else {
                 answered += 1
-                asks.hold(ask.item.id, result)
+                asks.hold(ask.item.id, result, line: ask.line)
                 AccessibilityNotification.Announcement(result).post()
             }
             busy = nil
+        }
+    }
+}
+
+/// A question asked in words, answered in place (docs/layout.md 12.1): one
+/// line; return sends it as a message to the session that asked (not
+/// while the input method composes, 3.6). Sending, the arrow turns; sent,
+/// the row says so (5.11); a failure keeps the words and says why under
+/// them, and the next try keeps the message id, so it is not sent twice
+/// (5.7).
+struct HReplyLine: View {
+    let hubs: Hubs
+    let to: HubSession
+    /// The row it is on (HubSession.id): its reply and typing are kept there.
+    let row: String
+    /// What the row asks (HAsk.key) as the reply is typed.
+    let asked: String
+    /// Sent: the words, what they answer, and what the row asks now (nil:
+    /// nothing; the hub may have taken the question back already).
+    let onSent: (String, String, String?) -> Void
+
+    @Environment(HAsks.self) private var asks
+    @State private var busy = false
+    @State private var error: String?
+    @State private var failed = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                // One line: return sends; while pinyin is composing, return
+                // only commits the marked text (UIKit asks no submit then).
+                TextField("回答 \(HNames.of(to))", text: text)
+                    .focused($focused)
+                    .submitLabel(.send)
+                    .onSubmit(send)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 18, style: .continuous))
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 22, height: 22)
+                        .opacity(busy ? 0 : 1)
+                        .overlay { if busy { ProgressView().controlSize(.small) } }
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .disabled(reply.text.trimmed.isEmpty || busy)
+                .accessibilityLabel("把回答发给 \(HNames.of(to))")
+            }
+            if let error {
+                NoticeLine(kind: .error, text: error, action: NoticeAction(label: "关掉提示", symbol: "xmark") { self.error = nil })
+                    .font(.footnote)
+            }
+        }
+        .sensoryFeedback(.error, trigger: failed)
+        .animation(.smooth, value: error)
+        // While typing, the page keeps its rows still (7.10).
+        .onChange(of: focused) { _, on in
+            if on { asks.typing = row } else if asks.typing == row { asks.typing = nil }
+        }
+        .onDisappear { if asks.typing == row { asks.typing = nil } }
+    }
+
+    private var question: String { to.session.escalation.text.trimmed }
+
+    private var reply: HAsks.Reply { asks.reply(row, question: question) }
+
+    private var text: Binding<String> {
+        Binding(get: { reply.text }, set: { var r = reply; r.text = $0; asks.setReply(row, r) })
+    }
+
+    /// The session as the fleet has it now, and what it asks (HAsk.key);
+    /// nil when it asks nothing.
+    private func live() -> (session: HubSession, key: String?)? {
+        guard let s = hubs.listed().first(where: { $0.id == to.id }) else { return nil }
+        let card = hubs.hub(s.hubId)?.fleet.userCard(s.session)
+        return (s, asksUser(s) ? HAsk(item: s, card: card).key : nil)
+    }
+
+    private func send() {
+        var r = reply
+        let words = r.text.trimmed
+        guard !words.isEmpty, !busy else { return }
+        // Still the question typed for, in words only: else not into its agent.
+        guard let now = live(), now.key == asked, HAsk.repliable(now.session) else {
+            error = "问题变了，打开会话看看"
+            failed += 1
+            return
+        }
+        // The same words again (a retry) keep their message id: taken once (5.7).
+        let id = r.draft.id(for: words)
+        asks.setReply(row, r)
+        let q = question
+        busy = true
+        error = nil
+        Task {
+            if let e = await hubs.sendMessage(to.hubId, key: to.session.ref.key, text: words, msgID: id) {
+                error = "没发出去：\(e)"
+                failed += 1
+            } else {
+                asks.replySent(row, question: q, words: words)
+                focused = false
+                onSent(words, asked, live()?.key)
+            }
+            busy = false
         }
     }
 }
@@ -512,8 +770,12 @@ struct HDispatchLine: View {
     var body: some View {
         let name = HNames.smith(keeper.project)
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(keeper.machine.isEmpty ? "" : keeper.machine + " · ")\(keeper.state == .working ? "工作中，等这轮结束再发" : "空闲")")
-                .font(.caption).foregroundStyle(.secondary)
+            // Where it runs, and how a line lands while it works; its state
+            // is on the row just above (0.4).
+            let meta = [keeper.machine, keeper.state == .working ? "工作中，等这轮结束再发" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !meta.isEmpty {
+                Text(meta).font(.caption).foregroundStyle(.secondary)
+            }
             HStack(spacing: 8) {
                 TextField("派活给 \(name)", text: $text, axis: .vertical)
                     .lineLimit(1...4)
@@ -543,6 +805,11 @@ struct HDispatchLine: View {
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
         .onAppear { focused = true }
+        // While typing, the page keeps its rows still (7.10).
+        .onChange(of: focused) { _, on in
+            if on { asks.typing = keeper.id } else if asks.typing == keeper.id { asks.typing = nil }
+        }
+        .onDisappear { if asks.typing == keeper.id { asks.typing = nil } }
     }
 
     private func send() {

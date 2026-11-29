@@ -22,7 +22,7 @@ struct InteractionPanel: View {
             switch ix.content {
             case .question(let q): QuestionsForm(questions: q.questions, busy: busy, submit: answer)
             case .plan(let p): PlanForm(plan: p.planMarkdown, busy: busy, submit: answer)
-            case .permission(let p): PermissionForm(request: p, busy: busy, submit: answer)
+            case .permission(let p): PermissionForm(request: p, via: ix.via, busy: busy, submit: answer)
             case .dialog(let d): DialogForm(dialog: d, busy: busy, submit: answer)
             case .form(let f):
                 VStack(alignment: .leading, spacing: 6) {
@@ -414,6 +414,7 @@ private struct PlanForm: View {
 
 private struct PermissionForm: View {
     let request: Bonfire_V1_PermissionRequest
+    var via: Bonfire_V1_InteractionVia = .unspecified
     let busy: Bool
     let submit: (Resolution) -> Void
 
@@ -424,8 +425,12 @@ private struct PermissionForm: View {
     var body: some View {
         let p = request
         let destructive = isDestructive(p)
-        // Never 「以后都允许」 what cannot be undone (ui-guidelines 6.4).
-        let grants = permissionGrants(p).filter { !(destructive && $0.scope == .always) }
+        // What cannot be undone is allowed once at most (ui-guidelines 6.4):
+        // a session rule would let the next one through without a card.
+        let grants = destructive ? [] : permissionGrants(p)
+        // 「允许」 is this once, when the agent offers it: one offering only
+        // wider grants gets those (the daemon refuses once there, protocol 7.2).
+        let once = offersOnce(p, via: via)
         VStack(alignment: .leading, spacing: 6) {
             Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)
@@ -442,10 +447,10 @@ private struct PermissionForm: View {
         }
         // Each way to allow on its own row, with what it lets through.
         if destructive {
-            NoticeLine(kind: .warning, text: "这一步改不回来，允许前会再问一次").font(.footnote)
+            NoticeLine(kind: .warning, text: destructiveLine(p) + (once ? "。允许前会再问一次" : "。这里只能拒绝")).font(.footnote)
         }
-        OptionBox(options: [.init(label: "允许")] + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
-            let scope: Bonfire_V1_PermissionScope = i == 0 ? .once : grants[i - 1].scope
+        OptionBox(options: (once ? [.init(label: "允许")] : []) + grants.map { .init(label: grantLabel($0.scope), detail: $0.note) }, enabled: !busy) { i in
+            let scope: Bonfire_V1_PermissionScope = once ? (i == 0 ? .once : grants[i - 1].scope) : grants[i].scope
             // Cannot be undone: not one tap; a yes first.
             if destructive { confirming = scope } else { submit(.with { $0.permission = .with { $0.allow = true; $0.scope = scope } }) }
         }
@@ -456,7 +461,7 @@ private struct PermissionForm: View {
             }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("「\(p.summary.isEmpty ? p.toolName : p.summary)」做了就改不回来")
+            Text(destructiveConfirm(p))
         }
         // One field for the reason; the button says whether it goes along.
         HStack(spacing: 8) {

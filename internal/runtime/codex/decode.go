@@ -48,8 +48,22 @@ type threadItem struct {
 }
 
 type fileChange struct {
-	Path string `json:"path"`
-	Diff string `json:"diff"`
+	Path string          `json:"path"`
+	Diff string          `json:"diff"`
+	Kind json.RawMessage `json:"kind"`
+}
+
+// deletes: the change deletes its file; kind is {"type":"delete"} (or,
+// older, the bare string).
+func (c fileChange) deletes() bool {
+	var k struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(c.Kind, &k) == nil && k.Type != "" {
+		return k.Type == "delete"
+	}
+	s, _ := jsonString(c.Kind)
+	return s == "delete"
 }
 
 type userContent struct {

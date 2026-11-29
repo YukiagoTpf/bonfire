@@ -3151,6 +3151,14 @@ public nonisolated struct Bonfire_V1_PermissionRequest: Sendable {
 
   public var allowRejectMessage: Bool = false
 
+  /// Allowing it cannot be undone (rm -rf, git push --force, ...), by the
+  /// daemon's reading of the command or an option the agent marks
+  /// destructive. Clients never allow it in one tap (docs/protocol.md §7.1).
+  public var destructive: Bool = false
+
+  /// Why, in a few words for the card, e.g. "会递归或强制删除文件".
+  public var destructiveReason: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -7157,7 +7165,7 @@ nonisolated extension Bonfire_V1_PermissionOption: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".PermissionRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_name\0\u{1}summary\0\u{1}input\0\u{1}scopes\0\u{2}$grants\0\u{1}reason\0\u{1}options\0\u{3}allow_reject_message\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}tool_name\0\u{1}summary\0\u{1}input\0\u{1}scopes\0\u{2}$grants\0\u{1}reason\0\u{1}options\0\u{3}allow_reject_message\0\u{1}destructive\0\u{3}destructive_reason\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7173,6 +7181,8 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
       case 41: try { try decoder.decodeSingularStringField(value: &self.reason) }()
       case 42: try { try decoder.decodeRepeatedMessageField(value: &self.options) }()
       case 43: try { try decoder.decodeSingularBoolField(value: &self.allowRejectMessage) }()
+      case 44: try { try decoder.decodeSingularBoolField(value: &self.destructive) }()
+      case 45: try { try decoder.decodeSingularStringField(value: &self.destructiveReason) }()
       default: break
       }
     }
@@ -7203,6 +7213,12 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
     if self.allowRejectMessage != false {
       try visitor.visitSingularBoolField(value: self.allowRejectMessage, fieldNumber: 43)
     }
+    if self.destructive != false {
+      try visitor.visitSingularBoolField(value: self.destructive, fieldNumber: 44)
+    }
+    if !self.destructiveReason.isEmpty {
+      try visitor.visitSingularStringField(value: self.destructiveReason, fieldNumber: 45)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7215,6 +7231,8 @@ nonisolated extension Bonfire_V1_PermissionRequest: SwiftProtobuf.Message, Swift
     if lhs.reason != rhs.reason {return false}
     if lhs.options != rhs.options {return false}
     if lhs.allowRejectMessage != rhs.allowRejectMessage {return false}
+    if lhs.destructive != rhs.destructive {return false}
+    if lhs.destructiveReason != rhs.destructiveReason {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -123,6 +123,40 @@ func TestPushDialogOptions(t *testing.T) {
 	}
 }
 
+// A destructive permission comes as a kind of its own, which the apps give
+// no allow button, and so does one that cannot be allowed just once; an
+// ordinary one keeps "permission".
+func TestPushDestructivePermission(t *testing.T) {
+	once := []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_ONCE}
+	for _, c := range []struct {
+		perm *pb.PermissionRequest
+		kind string
+	}{
+		{&pb.PermissionRequest{ToolName: "Bash", Summary: "ls", Scopes: once}, "permission"},
+		{&pb.PermissionRequest{ToolName: "run_command", Summary: "ls", Options: []*pb.PermissionOption{{Id: "a", Kind: "allow_once"}, {Id: "d", Kind: "deny_once"}}}, "permission"},
+		{&pb.PermissionRequest{ToolName: "Bash", Summary: "rm -rf build", Destructive: true, Scopes: once}, "permission_destructive"},
+		{&pb.PermissionRequest{ToolName: "run_command", Summary: "x", Options: []*pb.PermissionOption{{Id: "a", Kind: "allow_once", Destructive: true}}}, "permission_destructive"},
+		// The daemon would refuse "allow once": no allow button.
+		{&pb.PermissionRequest{ToolName: "network", Summary: "example.com", Options: []*pb.PermissionOption{{Id: "h", Kind: "allow_always"}, {Id: "d", Kind: "deny_once"}}}, "permission_open"},
+		{&pb.PermissionRequest{ToolName: "run_command", Summary: "no options"}, "permission_open"},
+		{&pb.PermissionRequest{ToolName: "Bash", Summary: "session only", Scopes: []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_SESSION}}, "permission_open"},
+		{&pb.PermissionRequest{ToolName: "Bash", Summary: "rm -rf x", Destructive: true}, "permission_open"},
+	} {
+		r := newPushRig(t, nil)
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
+			EnvId: "native",
+			Interaction: &pb.Interaction{
+				Id: "p1", Session: &pb.SessionRef{SessionId: "claude:a"}, Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
+				Content: &pb.Interaction_Permission{Permission: c.perm},
+			},
+		}}})
+		waitFor(t, "card push", func() bool { return len(r.fs.kinds()) == 1 })
+		if d := r.fs.last().Data; d["ix_kind"] != c.kind {
+			t.Errorf("%s: ix_kind %q, want %q", c.perm.GetSummary(), d["ix_kind"], c.kind)
+		}
+	}
+}
+
 // A single choice gets its options as buttons, unless they have previews:
 // those are picked in the app, where the previews show.
 func TestPushQuestionOptions(t *testing.T) {

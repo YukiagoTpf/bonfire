@@ -9,13 +9,13 @@ import type { Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
-import { FireKeeperPage } from "./FireKeeperPage";
+import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { PhoneHome } from "./Home";
 import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
 import { NavSidebar, type Route } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
-import { asking, useAsks } from "./useAsks";
+import { useAsks } from "./useAsks";
 import { useScrollEdge } from "./useScrollEdge";
 
 /**
@@ -82,12 +82,12 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onSidebar={() => pager.current?.go(-1)}
           onNewChat={() => setNewChat(true)}
           onDispatch={() => setDispatching(true)}
-          homeDot={asking(hub).length > 0}
+          homeDot={asks.anyAsks}
           edge={edge}
         />
       }
       pages={[
-        { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} /> },
+        { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }} /> },
         {
           key: "home",
           label: PAGE_LABELS[HOME_PAGE],

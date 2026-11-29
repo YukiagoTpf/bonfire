@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -126,6 +127,12 @@ func (h *Hub) teamAnswer(caller string, op *pb.TeamAnswer) (*pb.TeamReply, error
 	if ws == nil || !h.descendantLocked(caller, ws) {
 		h.mu.Unlock()
 		return nil, forbiddenf("that card is not from your team")
+	}
+	// An agent never allows what cannot be undone: the card waits for the
+	// user, who was told of it when it opened (docs/architecture.md §5.8).
+	if p := it.ix.GetPermission(); danger.Of(p) && danger.Allows(p, op.GetResolution().GetPermission()) {
+		h.mu.Unlock()
+		return nil, forbiddenf("%s: only the user can allow this, in the app; the card waits for them. You may deny it (bonfire team answer %s deny <reason>) or wait", p.GetDestructiveReason(), op.InteractionId)
 	}
 	c := h.sessions[caller].sum
 	dev := &Device{ID: "team", Name: titleWord(roleName(c.Role)) + " " + memberName(c)}

@@ -613,6 +613,38 @@ extension Hubs {
         }
     }
 
+    /// Sends words to a session as its page does, by `msgID`: the hub takes
+    /// a retry with the same id once. Nil once it is there, else why not.
+    func sendMessage(_ hubId: String, key: String, text: String, msgID: String) async -> String? {
+        guard let h = hub(hubId) else { return "没连上 Firelink" }
+        #if DEBUG
+        if h.demo {
+            // As the hub does: a plain question answered by a message is taken back.
+            try? await Task.sleep(for: .milliseconds(400))
+            if h.fleet.sessions[key]?.escalation.interactionID.isEmpty == true { h.fleet.sessions[key]?.clearEscalation() }
+            h.fleet.sessions[key]?.attention = .running
+            h.fleet.sessions[key]?.state = .working
+            h.fleet.rev += 1
+            return nil
+        }
+        #endif
+        do {
+            let r = try await h.link.call(.with {
+                $0.sendMessage = .with { $0.session = SessionRef(key: key); $0.text = text; $0.clientMsgID = msgID }
+            })
+            if case .sendResult(let res) = r.body, res.delivery == .unknown {
+                return "不确定有没有发出去，再点一次不会重发"
+            }
+            return nil
+        } catch let e as HubError {
+            if e.code == "disconnected" { return "连不上 Firelink，再点一次" }
+            if let d = e.detail, case .refusal(let refusal)? = d.detail { return refusalText(refusal) }
+            return plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)
+        } catch {
+            return plainReason(error) ?? "再点一次"
+        }
+    }
+
     /// Tells a project's keeper something ("跟 Keeper 说"): the keeper's
     /// key once it has it, else why not.
     func askKeeper(_ hubId: String, project: String, machineId: String, envId: String, cwd: String,

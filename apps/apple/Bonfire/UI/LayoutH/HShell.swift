@@ -74,7 +74,7 @@ struct HShell: View {
                         .frame(width: sw)
                         .inert(page != .sidebar)
                         .id(HPage.sidebar)
-                    HFireKeeperPage(hubs: hubs)
+                    HFireKeeperPage(hubs: hubs, onAgents: { go(.home) })
                         .frame(width: w)
                         .inert(page != .fireKeeper)
                         // The sidebar in: a tap on what shows of the page takes it back.
@@ -209,7 +209,13 @@ struct HBar: View {
                 .accessibilityLabel("打开侧边栏：项目、电脑和管理")
 
                 Spacer(minLength: 0)
-                HSegment(progress: max(0, min(1, p)), dot: homeDot, onSelect: onPage)
+                // What the margins (16), the round buttons (44), the four gaps
+                // around the spacers (12) and the switch's own padding (4 + 4)
+                // leave: at large text sizes the switch narrows and its words
+                // shrink, else the bar outgrows the screen and pushes the
+                // strip aside (3.5).
+                HSegment(progress: max(0, min(1, p)), dot: homeDot,
+                         widest: max(56, (motion.width - 2 * (16 + 44) - 4 * 12 - 8) / 2), onSelect: onPage)
                 Spacer(minLength: 0)
 
                 Button(action: onHome ? onDispatch : onNew) {
@@ -270,9 +276,12 @@ struct HSegment: View {
     /// 0 the Fire Keeper, 1 the home.
     let progress: CGFloat
     let dot: Bool
+    /// The widest a half may be, so the bar fits the screen.
+    var widest: CGFloat = .infinity
     let onSelect: (HPage) -> Void
 
-    @ScaledMetric(relativeTo: .subheadline) private var segment: CGFloat = 104
+    @ScaledMetric(relativeTo: .subheadline) private var scaled: CGFloat = 104
+    private var segment: CGFloat { min(scaled, widest) }
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
@@ -297,7 +306,7 @@ struct HSegment: View {
     private func item(_ title: String, page: HPage, on: Bool, dot: Bool) -> some View {
         Button { onSelect(page) } label: {
             HStack(spacing: 4) {
-                Text(title).lineLimit(1).minimumScaleFactor(0.7)
+                Text(title).lineLimit(1).minimumScaleFactor(0.4)
                 if dot { HAskDot(size: 7).frame(width: 8, height: 8) }
             }
             .font(.subheadline.weight(on ? .semibold : .regular))

@@ -36,7 +36,10 @@ data class CardAnswer(
     val hub: String,
     val session: String,
     val ix: String,
-    /** question, permission or dialog (docs/protocol.md §13.3). */
+    /**
+     * question, permission, permission_destructive, permission_open or
+     * dialog (docs/protocol.md §13.3).
+     */
     val kind: String,
     val key: String,
     val label: String,
@@ -54,6 +57,8 @@ data class CardAnswer(
         } else {
             PermissionDecision(allow = false)
         })
+        // Never allowed from a notification (docs/protocol.md §13.3).
+        "permission_destructive" -> if (key == "deny") Resolution(permission = PermissionDecision(allow = false)) else null
         "dialog" -> Resolution(dialog = DialogChoice(option_key = key, rev = rev))
         "question" -> card?.question?.questions?.singleOrNull()?.let { q ->
             Resolution(answers = Answers(answers = listOf(Answer(question = q.question, selected = listOf(key)))))
@@ -148,9 +153,15 @@ object Notifier {
         NotificationManagerCompat.from(ctx).cancel(turnTag(hub, session), 0)
     }
 
-    /** The buttons: plans need reading, and typed answers the app. */
-    private fun options(kind: String, json: String?): List<Pair<String, String>> = when (kind) {
+    /**
+     * The buttons: plans need reading, and typed answers the app. What
+     * cannot be undone is never allowed from a notification: only 拒绝.
+     */
+    internal fun options(kind: String, json: String?): List<Pair<String, String>> = when (kind) {
         "permission" -> listOf("allow" to "允许", "deny" to "拒绝")
+        "permission_destructive" -> listOf("deny" to "拒绝")
+        // Cannot be allowed just once: answered in the app.
+        "permission_open" -> emptyList()
         "question", "dialog" -> runCatching {
             val arr = JSONArray(json ?: "[]")
             (0 until arr.length()).map { arr.getJSONObject(it).let { o -> o.getString("key") to displayLabel(o.getString("label")) } }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -681,12 +682,19 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 	toolName := "commandExecution"
 	summary := p.Command
 	input := p.Command
+	// Judged here on the whole command: a card kept across a restart keeps
+	// only its start.
+	verdict := danger.Check(toolName, "", p.Command, p.Command)
 	switch detail {
 	case "file":
 		toolName = "fileChange"
 		opts = fileChangeOptions()
 		summary = fileChangeSummary(p, r.noteFor(p.ItemID))
 		input = summary
+		verdict = danger.Verdict{}
+		if path := r.deletedBy(p.ItemID); path != "" {
+			verdict = danger.FileDelete(path)
+		}
 	case "permissions":
 		toolName = "permissions"
 		opts = []runtime.PermissionOption{
@@ -696,6 +704,7 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 		}
 		summary = strings.TrimSpace(p.Reason + " " + p.Cwd)
 		input = string(p.Permissions)
+		verdict = danger.Verdict{}
 	}
 	if len(opts) == 0 && detail == "command" {
 		// Do not invent decisions the server did not offer.
@@ -726,6 +735,8 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 			Reason:             p.Reason,
 			Options:            opts,
 			AllowRejectMessage: false,
+			Destructive:        verdict.Destructive,
+			DestructiveReason:  verdict.Line(),
 		},
 	}
 	r.rememberCard(ix.id, card)
@@ -799,6 +810,13 @@ func (r *runner) noteFor(itemID string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.fileNotes[itemID]
+}
+
+// deletedBy is a file the change being approved deletes; "" if none.
+func (r *runner) deletedBy(itemID string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fileDeletes[itemID]
 }
 
 func fileChangeSummary(p approvalParams, changes string) string {
@@ -1315,6 +1333,12 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 	if item.Type == "fileChange" {
 		r.mu.Lock()
 		r.fileNotes[item.ID] = strings.TrimSpace(path + " " + item.Command)
+		for _, c := range item.Changes {
+			if c.deletes() {
+				r.fileDeletes[item.ID] = c.Path
+				break
+			}
+		}
 		r.mu.Unlock()
 	}
 	if !done {
@@ -1338,6 +1362,7 @@ func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, n
 	r.mu.Lock()
 	delete(r.openTools, item.ID)
 	delete(r.fileNotes, item.ID)
+	delete(r.fileDeletes, item.ID)
 	settled := r.takeSettledLocked(item.ID)
 	r.mu.Unlock()
 	if settled {

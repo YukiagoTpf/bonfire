@@ -25,6 +25,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/client"
 	"github.com/YukiagoTpf/bonfire/internal/daemon"
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -858,6 +859,10 @@ func resolution(ix *pb.Interaction, args []string) (*pb.Resolution, error) {
 			d.Message = strings.Join(args[1:], " ")
 		default:
 			return nil, errors.New(`a permission takes "allow", "session", "always" or "deny [reason]"`)
+		}
+		// What cannot be undone is allowed once at most (docs/protocol.md §7.1).
+		if danger.Of(c.Permission) && danger.WiderThanOnce(c.Permission, d) {
+			return nil, fmt.Errorf("%s: it can only be allowed once (allow) or denied", c.Permission.GetDestructiveReason())
 		}
 		return &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: d}}, nil
 	case *pb.Interaction_Dialog:

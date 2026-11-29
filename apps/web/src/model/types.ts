@@ -115,6 +115,8 @@ export interface SessionView {
   brief?: Brief;
   /** Set while it waits on the user for something. */
   escalation?: EscalationView;
+  /** Cards waiting on the user for it, as the Firelink counts them: also ones not here yet, or that its Leader handles. */
+  pendingCards?: number;
   taskId?: string;
   /** Leader of a worker, keeper of a leader. */
   parentId?: string;
@@ -185,8 +187,13 @@ export type InteractionView =
       scopes: PermissionScope[];
       /** What allowing beyond once lets through, in the agent's words. */
       alwaysNote?: string;
-      /** Cannot be undone (proto PermissionOption.destructive): never allowed for good. */
+      /**
+       * Cannot be undone (proto PermissionRequest.destructive, or any
+       * option's): never allowed for good, nor in one tap.
+       */
       destructive?: boolean;
+      /** Why, in a few words for the card (proto destructive_reason). */
+      destructiveReason?: string;
       /** The agent takes a reason with a denial (allow_reject_message). */
       rejectWithMessage?: boolean;
       state: "pending" | "allowed" | "denied";

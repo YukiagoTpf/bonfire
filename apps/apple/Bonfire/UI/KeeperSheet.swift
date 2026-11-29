@@ -32,6 +32,10 @@ struct KeeperSheet: View {
 
     private var targets: [KeeperTarget] { Self.targets(hubs) }
 
+    /// Layout H's words: 「派活」 to a project's Smith (ui-guidelines 11.10).
+    private var h: Bool { AppLayout.current == .h }
+    private var keeperWord: String { h ? "Smith" : "Keeper" }
+
     var body: some View {
         let targets = targets
         let target = targets.first { $0.id == picked }
@@ -39,7 +43,7 @@ struct KeeperSheet: View {
             Form {
                 if targets.isEmpty {
                     Section {
-                        NoticeLine(kind: .info, text: "还没有能开 Keeper 的项目。先自己开一个会话，项目就有了").font(.subheadline)
+                        NoticeLine(kind: .info, text: "还没有能开 \(keeperWord) 的项目。先自己开一个会话，项目就有了").font(.subheadline)
                     }
                 } else {
                     Section {
@@ -55,7 +59,7 @@ struct KeeperSheet: View {
                         }
                     }
                     Section {
-                        TextField("想让 Keeper 做什么", text: $text, axis: .vertical)
+                        TextField(h ? "派活给 \(target.map { HNames.smith($0.project) } ?? "Smith")" : "想让 Keeper 做什么", text: $text, axis: .vertical)
                             .lineLimit(3...8)
                             .focused($focused)
                     }
@@ -64,7 +68,7 @@ struct KeeperSheet: View {
                     Section { NoticeLine(kind: .error, text: error).font(.subheadline) }
                 }
             }
-            .navigationTitle("跟 Keeper 说")
+            .navigationTitle(h ? "派活" : "跟 Keeper 说")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -72,7 +76,7 @@ struct KeeperSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button { send(target) } label: {
-                        if busy { ProgressView() } else { Label("发给 Keeper", systemImage: "arrow.up") }
+                        if busy { ProgressView() } else { Label("发给 \(h ? target.map { HNames.smith($0.project) } ?? "Smith" : "Keeper")", systemImage: "arrow.up") }
                     }
                     .disabled(busy || target == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -110,7 +114,7 @@ struct KeeperSheet: View {
             busy = false
             switch r {
             case .success(let key): onDone(t.hubId, key)
-            case .failure(let f): error = "没发给 Keeper：\(f.text)"
+            case .failure(let f): error = (h ? "没发出去：" : "没发给 Keeper：") + f.text
             }
         }
     }

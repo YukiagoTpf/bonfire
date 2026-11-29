@@ -30,10 +30,10 @@ const (
 	// Apps are pinged more often: a dead one still counts as in front, and
 	// the hub then neither pushes to it nor leaves the turns it watched
 	// unseen (docs/protocol.md §3.2).
-	appPingEvery   = 15 * time.Second
-	appPingTimeout = 20 * time.Second
-	failWindow     = 10 * time.Minute
-	failsPerIP     = 10
+	appPingEvery    = 15 * time.Second
+	appPingTimeout  = 20 * time.Second
+	failWindow      = 10 * time.Minute
+	failsPerIP      = 10
 	failsGlobal     = 100
 	maxPairBody     = 4 << 10
 	maxPairPlatform = 64

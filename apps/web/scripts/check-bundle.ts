@@ -76,6 +76,7 @@ if (failures.length === 0) {
     ["gfmAutolinkLiteral", "markdown parser"],
     ["xterm-screen", "terminal emulator"],
     ["记一条流水", "project page / ledger"],
+    ["已安装插件", "plugins management page"],
   ];
   for (const [marker, label] of LAZY_STACKS) {
     if (!production.includes(marker)) failures.push(`production build lacks "${marker}" (${label}): lazy-chunk check cannot verify it`);

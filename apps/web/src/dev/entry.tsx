@@ -4,6 +4,7 @@ import type { Root } from "react-dom/client";
 import { App } from "@/app/App";
 import { applyTheme } from "@/app/theme";
 import { preloadMainLayouts } from "@/screens/main/MainScreen";
+import { preloadPluginsPage } from "@/screens/plugins/LazyPluginsPage";
 import { preloadProjectPage } from "@/screens/project/LazyProjectPage";
 import { preloadMarkdown } from "@/ui/LazyMarkdown";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
@@ -62,7 +63,7 @@ export async function mountDev(root: Root) {
   if (window.location.pathname.startsWith("/dev/frame/")) {
     // Preload lazy layout, project page and markdown chunks before mounting frames so paused-clock
     // gallery scans never stall on React's Suspense fallback reveal timer.
-    await Promise.all([preloadMainLayouts(), preloadProjectPage(), preloadMarkdown()]);
+    await Promise.all([preloadMainLayouts(), preloadProjectPage(), preloadPluginsPage(), preloadMarkdown()]);
   }
   root.render(
     <StrictMode>

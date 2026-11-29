@@ -48,3 +48,9 @@ export function useWatchLedger(projectId: string | undefined): void {
   const transport = useTransport();
   useEffect(() => (projectId ? transport.watchLedger(projectId) : undefined), [transport, projectId]);
 }
+
+/** This page shows machine plugins: subscribes the owner-only `plugins` topic while mounted (docs/layout.md 12.8). */
+export function useWatchPlugins(enabled: boolean): void {
+  const transport = useTransport();
+  useEffect(() => (enabled ? transport.watchPlugins() : undefined), [transport, enabled]);
+}

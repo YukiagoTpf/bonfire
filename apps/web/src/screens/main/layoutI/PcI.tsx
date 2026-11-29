@@ -61,7 +61,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
 
   const [view, setView] = useState<View>(() => {
-    if (initial?.manage) return { kind: "settings" };
+    if (initial?.manage || initial?.plugins) return { kind: "settings" };
     if (initialProjectRepo) return { kind: "repo", key: initialProjectRepo.key };
     if (start && initial?.page === "agents") return { kind: "repo", key: start.repo.key };
     return { kind: "fire-keeper" };
@@ -278,7 +278,13 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       </div>
     );
   } else if (view.kind === "settings") {
-    main = <ManagePage onBack={() => (lastRepo ? goRepo(lastRepo) : setView({ kind: "fire-keeper" }))} short={false} />;
+    main = (
+      <ManagePage
+        onBack={() => (lastRepo ? goRepo(lastRepo) : setView({ kind: "fire-keeper" }))}
+        short={false}
+        initialPlugins={initial?.plugins}
+      />
+    );
   } else if (repo && layout) {
     main = (
       <Workspace

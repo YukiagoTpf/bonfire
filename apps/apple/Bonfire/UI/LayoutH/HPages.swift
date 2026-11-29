@@ -262,6 +262,9 @@ struct HSidebar: View {
                 }
             }
             Section {
+                if hubs.canManagePlugins {
+                    row("插件", "puzzlepiece.extension") { nav.open(.plugins()) }
+                }
                 if hubs.hubs.contains(where: \.hasBriefs) {
                     row(HNames.agentsRules, "line.3.horizontal.decrease") { nav.open(.homeRules) }
                 }

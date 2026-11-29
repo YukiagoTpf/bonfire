@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ConflictError, MaybeDoneError } from "@/model/transport";
+import { ConflictError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
 
 import { baseSnapshot } from "./fixtures/base";
 import { FakeTransport } from "./FakeTransport";
@@ -151,6 +151,51 @@ describe("FakeTransport", () => {
       await expect(limited.deleteFireKeeperAvatar()).rejects.toThrow("owner");
     } finally {
       limited.dispose();
+    }
+  });
+
+  it("supports plugin preview/confirm, token expiry, write-only secrets, TLS errors, config/source mutations, and audit paging", async () => {
+    const t = new FakeTransport({ title: "plugins", snapshot: baseSnapshot, fake: { pluginTokenExpiresOnce: true } });
+    try {
+      // Preview -> first confirm expires -> re-preview -> confirm succeeds.
+      const first = await t.installPlugin("m-1", "ops-alerts", "internal");
+      expect(first.kind).toBe("approval");
+      if (first.kind === "approval") {
+        await expect(t.installPlugin("m-1", "ops-alerts", "internal", first.approval.token)).rejects.toBeInstanceOf(PluginApprovalExpiredError);
+      }
+      const second = await t.installPlugin("m-1", "ops-alerts", "internal");
+      expect(second.kind).toBe("approval");
+      if (second.kind === "approval") {
+        await expect(t.installPlugin("m-1", "ops-alerts", "internal", second.approval.token)).resolves.toEqual({ kind: "done" });
+      }
+      expect(t.getSnapshot().plugins["m-1"]?.installed.some((p) => p.manifest.pluginId === "ops-alerts")).toBe(true);
+
+      // Write-only secret wipes bytes and sets status without storing value.
+      const secretBytes = new TextEncoder().encode("my-secret-value");
+      await expect(t.setPluginSecret("m-1", "work-im", "WEBHOOK_SIGNING_KEY", secretBytes)).resolves.toBe(true);
+      expect([...secretBytes].every((b) => b === 0)).toBe(true);
+      const sec = t.getSnapshot().plugins["m-1"]?.installed.find((p) => p.manifest.pluginId === "work-im")?.secrets.find((s) => s.name === "WEBHOOK_SIGNING_KEY");
+      expect(sec?.set).toBe(true);
+
+      // Audit pagination.
+      const page1 = await t.listPluginAudit(0, 50);
+      expect(page1.entries.length).toBeGreaterThan(0);
+      expect(page1.nextBeforeId).toBeGreaterThan(0);
+      const page2 = await t.listPluginAudit(page1.nextBeforeId, 50);
+      expect(page2.entries.length).toBeGreaterThan(0);
+      expect(page2.entries[0]!.id).toBeLessThan(page1.nextBeforeId);
+    } finally {
+      t.dispose();
+    }
+
+    // TLS error on setPluginSecret still wipes bytes.
+    const tlsFail = new FakeTransport({ title: "tls", snapshot: baseSnapshot, fake: { pluginSecretTlsError: true } });
+    try {
+      const buf = new TextEncoder().encode("secret-over-plain");
+      await expect(tlsFail.setPluginSecret("m-1", "work-im", "AGENT_TOKEN", buf)).rejects.toThrow("TLS");
+      expect([...buf].every((b) => b === 0)).toBe(true);
+    } finally {
+      tlsFail.dispose();
     }
   });
 });

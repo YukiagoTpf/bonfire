@@ -8,6 +8,11 @@ import type {
   LedgerNote,
   LedgerNoteKind,
   PermissionScope,
+  PluginApprovalView,
+  PluginAuditPageView,
+  PluginMachineStateView,
+  PluginManifestView,
+  PluginSourceView,
   ProjectView,
   SessionView,
 } from "./types";
@@ -42,6 +47,9 @@ export interface LauncherOption {
   agent: string;
   description?: string;
 }
+
+/** Result of a plugin install or upgrade request: either completed directly or awaiting approval. */
+export type PluginChangeResult = { kind: "done" } | { kind: "approval"; approval: PluginApprovalView };
 
 /** Input to create, update, confirm or soft-delete a project ledger note (SaveLedgerNote). */
 export interface SaveLedgerNoteInput {
@@ -132,6 +140,42 @@ export interface Transport {
   uploadFireKeeperAvatar(blob: Blob): Promise<void>;
   /** Restores the default Fire Keeper avatar (owner only, DELETE /v1/personas/fire_keeper). */
   deleteFireKeeperAvatar(): Promise<void>;
+  /** Subscribes to the owner-only `plugins` catalog topic while the Plugins page is open (protocol §11.13). */
+  watchPlugins(): () => void;
+  /** Queries a machine's current plugin catalog on demand (PluginRequest.state). */
+  refreshPluginState(machineId: string): Promise<PluginMachineStateView>;
+  /** Lists plugins available in one configured source on a machine (PluginRequest.available). */
+  listAvailablePlugins(machineId: string, source: string): Promise<PluginManifestView[]>;
+  /** Installs a plugin (preview first when confirmationToken is omitted; commits when token is provided). */
+  installPlugin(machineId: string, pluginId: string, source: string, confirmationToken?: string): Promise<PluginChangeResult>;
+  /** Upgrades a plugin (completes directly if permissions do not grow; returns approval otherwise). */
+  upgradePlugin(machineId: string, pluginId: string, confirmationToken?: string): Promise<PluginChangeResult>;
+  /** Removes an installed plugin; purge=true also deletes its config, secrets, and data. */
+  removePlugin(machineId: string, pluginId: string, purge: boolean): Promise<void>;
+  /** Sets one typed configuration entry for an installed plugin. */
+  setPluginConfig(machineId: string, pluginId: string, name: string, value: string): Promise<void>;
+  /** Sets a write-only secret for an installed plugin. Transport wipes secretBytes in finally and never logs it. */
+  setPluginSecret(machineId: string, pluginId: string, name: string, secretBytes: Uint8Array): Promise<boolean>;
+  /** Adds a git or dir plugin source on a machine. */
+  addPluginSource(machineId: string, source: PluginSourceView): Promise<void>;
+  /** Removes a configured plugin source from a machine. */
+  removePluginSource(machineId: string, source: string): Promise<void>;
+  /** Pages owner-only plugin audit entries in descending ID order (beforeId=0 starts at newest). */
+  listPluginAudit(beforeId?: number, limit?: number): Promise<PluginAuditPageView>;
+}
+
+/**
+ * Thrown when a plugin install/upgrade confirmation token expired, was already
+ * used, or no longer matches the source/manifest (protocol `expired` / `prompt_changed`).
+ */
+export class PluginApprovalExpiredError extends Error {
+  override name = "PluginApprovalExpiredError";
+  readonly reason: "expired" | "changed";
+
+  constructor(reason: "expired" | "changed", message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.reason = reason;
+  }
 }
 
 /**

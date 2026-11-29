@@ -427,4 +427,19 @@ struct LayoutHTests {
         // The tests run the tabs: the session page keeps its title there.
         #expect(sessionTitle(k, project: "acme") == "Keeper")
     }
+
+    // The user's call of 2026-11-29: only a solo session that asks has a
+    // row; one with news stays folded in 「独行 · N 个会话」 with the rest.
+    @Test func onlyAskingSoloSessionsGetRows() {
+        let home = HHome([
+            item(session("ask", .needsYou, project: "blog", attention: .waitingOnYou)),
+            item(session("news", .unread, project: "blog", attention: .new)),
+            item(session("busy", .working, project: "blog", attention: .running)),
+        ])
+        #expect(home.solo.map(\.session.ref.sessionID) == ["ask"])
+        #expect(home.soloCount == 3)
+        // Answered and back at work, or done with news: kept while it says so.
+        let kept = HHome([item(session("news", .unread, project: "blog", attention: .new))], keep: [item(session("news")).id])
+        #expect(kept.solo.map(\.session.ref.sessionID) == ["news"])
+    }
 }

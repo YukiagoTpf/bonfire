@@ -73,14 +73,13 @@ struct HHomePage: View {
                         HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
                             .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
+                    // All of them, those asking above too: it says 独行 itself,
+                    // so the group has no title (0.4).
                     NavigationLink(value: Route.solo) {
-                        Text(home.solo.isEmpty ? "独行 · \(home.soloCount) 个会话" : "全部 \(home.soloCount) 个独行会话")
+                        Text("独行 · \(home.soloCount) 个会话")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .frame(minHeight: 32)
                     }
-                } header: {
-                    // Only the row to all of them: it says 独行 itself (0.4).
-                    if !solo.isEmpty { header("独行") }
                 }
             }
             if home.isEmpty {

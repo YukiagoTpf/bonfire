@@ -283,13 +283,15 @@ struct LeaderStatus: Equatable {
 }
 
 /// Layout H's home (docs/layout.md 12.3, the phone): every Smith, the running
-/// Leaders by project, then the sessions on their own that ask or have
-/// news, and a row to the rest. The Fire Keeper is on its own page.
+/// Leaders by project, then the sessions on their own that ask, and one
+/// row to all of them. The Fire Keeper is on its own page.
 struct HHome: Equatable {
     var sections: HomeSections
-    /// On their own, asking or with news: rows of their own. A Worker the
-    /// user took over is on its own too: when it asks, it lights the
-    /// 「Agents」 dot (`asking`), so it needs a row to answer on.
+    /// On their own and asking: rows of their own, answered in place. The
+    /// rest, those with news too, are behind the one 「独行 · N 个会话 ›」
+    /// row (docs/layout.md 12.3, 2026-11-29). A Worker the user took over
+    /// is on its own too: when it asks, it lights the 「Agents」 dot
+    /// (`asking`), so it needs a row to answer on.
     var solo: [HubSession]
     /// All on their own, behind 「独行 · N 个会话 ›」.
     var soloCount: Int
@@ -301,7 +303,7 @@ struct HHome: Equatable {
         let mine = listed.filter { !$0.session.isFireKeeper }
         sections = HomeSections(mine)
         // `waiting` holds Workers only when taken over (HomeSections), so every one there that asks has a row.
-        solo = sections.waiting + sections.fresh + sections.solo.filter { keep.contains($0.id) }
+        solo = sections.waiting + (sections.fresh + sections.solo).filter { keep.contains($0.id) }
         soloCount = sections.solo.count + sections.fresh.count + sections.waiting.count
     }
 

@@ -35,6 +35,14 @@ export function fleetBranches(snapshot: HubSnapshot): ProjectBranch[] {
   });
 }
 
+/** Each project's live Leaders, by when they started, so a row stays where it first was (7.10); waiting ones stay in place too. */
+export function leaderGroups(hub: HubSnapshot, only?: string | null): Array<{ project: string; leaders: Session[] }> {
+  return fleetBranches(hub)
+    .filter((b) => !only || b.project === only)
+    .map((b) => ({ project: b.project, leaders: [...b.keepers.flatMap((k) => k.leaders), ...b.orphans] }))
+    .filter((g) => g.leaders.length > 0);
+}
+
 export interface SoloSplit {
   asking: Session[];
   folded: Session[];

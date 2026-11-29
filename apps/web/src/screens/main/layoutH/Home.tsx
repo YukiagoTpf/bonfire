@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
-import type { HubSnapshot, SessionView as Session } from "@/model/types";
+import type { HubSnapshot } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
@@ -11,23 +11,17 @@ import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { ConnectionLine, type OpenSession } from "../parts";
-import { fleetBranches, soloCount, soloSplit, steadySplit } from "./fleet";
+import { leaderGroups, soloCount, soloSplit, steadySplit } from "./fleet";
 import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
 import { Rise, useArrived } from "./Rise";
 import { HOME_PAGE } from "./TopBar";
 import { asksUser } from "./useAsks";
 import { useInside } from "./useInside";
 
+export { leaderGroups };
+
 /** A project's Leaders shown before 「还有 N 个」. */
 const FOLD_AFTER = 3;
-
-/** Each project's live Leaders, by when they started, so a row stays where it first was (7.10); waiting ones stay in place too. */
-export function leaderGroups(hub: HubSnapshot, only?: string | null): Array<{ project: string; leaders: Session[] }> {
-  return fleetBranches(hub)
-    .filter((b) => !only || b.project === only)
-    .map((b) => ({ project: b.project, leaders: [...b.keepers.flatMap((k) => k.leaders), ...b.orphans] }))
-    .filter((g) => g.leaders.length > 0);
-}
 
 /** No sessions anywhere but the Fire Keeper. */
 export function nothingAtAll(hub: HubSnapshot): boolean {

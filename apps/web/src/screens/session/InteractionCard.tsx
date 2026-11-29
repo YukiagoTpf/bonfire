@@ -15,7 +15,7 @@ import { BackIcon, PermissionIcon, PlanIcon, QuestionIcon, type Icon } from "@/u
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
-import { Markdown } from "@/ui/Markdown";
+import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Menu, MenuChoices, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Pill } from "@/ui/Pill";
@@ -431,7 +431,7 @@ function PlanBody({ markdown }: { markdown: string }) {
   return (
     <div className="mt-2 overflow-hidden rounded-lg border border-border bg-surface-sunken">
       <div className={long ? (open ? "max-h-150 overflow-y-auto px-3 py-2" : "max-h-60 overflow-hidden px-3 py-2") : "px-3 py-2"}>
-        <Markdown>{markdown}</Markdown>
+        <LazyMarkdown>{markdown}</LazyMarkdown>
       </div>
       {long ? (
         <button

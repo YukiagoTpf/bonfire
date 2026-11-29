@@ -166,10 +166,7 @@ func TestTeamSpawnRecordsTheTree(t *testing.T) {
 	})
 
 	// The tree survives a restart of the hub.
-	h2, err := New(r.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, r.store)
 	if s := h2.sessions[r.skey("claude:s2")].sum; s.Role != pb.SessionRole_SESSION_ROLE_WORKER || s.Parent.GetSessionId() != "claude:s1" {
 		t.Fatalf("after restart %v %v", s.Role, s.Parent)
 	}
@@ -661,10 +658,7 @@ func TestTeamRolesSurviveRestartAndReconnect(t *testing.T) {
 		"claude:s1": "SESSION_ROLE_LEADER/claude:k/false",
 		"claude:s2": "SESSION_ROLE_WORKER/claude:s1/false",
 	}
-	h2, err := New(r.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, r.store)
 	for id, w := range want {
 		s := h2.sessions[r.skey(id)].sum
 		if got := fmt.Sprintf("%v/%s/%v", s.Role, s.Parent.GetSessionId(), s.TakenOver); got != w {

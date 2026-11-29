@@ -7,11 +7,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -43,8 +45,9 @@ func (h *Hub) relaySettings() (perDev, perSpace, bps int, idle time.Duration) {
 }
 
 var (
-	errRelayForbidden = errors.New("space not configured")
-	errRelayDown      = errors.New("space unreachable")
+	errRelayForbidden   = errors.New("space not configured")
+	errRelayDown        = errors.New("space unreachable")
+	errRelayBlockedAddr = errors.New("relay target address blocked")
 )
 
 const relayAuthenticate = `Basic realm="bonfire-relay"`
@@ -293,10 +296,17 @@ func relayTargetMatch(remoteID, rawURL, host, port string) bool {
 	return strings.EqualFold(strings.TrimSuffix(h, "."), host) && p == port
 }
 
-func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
+type relayTarget struct {
+	dial          string
+	space         string
+	configuredURL string
+	tailcat       bool
+}
+
+func (h *Hub) lookupRelay(host, port string) (relayTarget, error) {
 	type cand struct {
 		name, url, remoteID, relayAddr string
-		welcomed                       bool
+		welcomed, tailcat              bool
 	}
 	h.mu.Lock()
 	var cs []cand
@@ -304,7 +314,7 @@ func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
 		if !u.cfg.Relay {
 			continue
 		}
-		cs = append(cs, cand{u.cfg.Name, u.cfg.URL, u.remoteID, u.relayAddr, u.welcomed})
+		cs = append(cs, cand{u.cfg.Name, u.cfg.URL, u.remoteID, u.relayAddr, u.welcomed, u.cfg.Tailcat != nil})
 	}
 	h.mu.Unlock()
 	for _, c := range cs {
@@ -314,10 +324,10 @@ func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
 		row, rerr := h.store.Link(c.name)
 		if rerr != nil {
 			h.log.Warn("reading link for relay failed", "link", c.name, "err", rerr)
-			return "", "", errRelayDown
+			return relayTarget{}, errRelayDown
 		}
 		if row.Off || row.Status == LinkDropped || row.Status == LinkRevoked {
-			return "", "", errRelayForbidden
+			return relayTarget{}, errRelayForbidden
 		}
 		var space string
 		switch {
@@ -329,19 +339,117 @@ func (h *Hub) lookupRelay(host, port string) (dial, space string, err error) {
 			space = strings.ToLower(host)
 		}
 		if !c.welcomed || c.relayAddr == "" {
-			return "", space, errRelayDown
+			return relayTarget{space: space}, errRelayDown
 		}
-		return c.relayAddr, space, nil
+		return relayTarget{dial: c.relayAddr, space: space, configuredURL: c.url, tailcat: c.tailcat}, nil
 	}
-	return "", "", errRelayForbidden
+	return relayTarget{}, errRelayForbidden
 }
 
-func (h *Hub) dialRelay(ctx context.Context, addr string) (net.Conn, error) {
-	if h.relayDial != nil {
-		return h.relayDial(ctx, "tcp", addr)
+func isBlockedRelayIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return true
 	}
-	var d net.Dialer
-	return d.DialContext(ctx, "tcp", addr)
+	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+func configuredLiteralAddr(rawURL string) (netip.Addr, string, bool) {
+	addr, err := relayTCPAddr(rawURL)
+	if err != nil {
+		return netip.Addr{}, "", false
+	}
+	h, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return netip.Addr{}, "", false
+	}
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return netip.Addr{}, "", false
+	}
+	return ip.Unmap(), p, true
+}
+
+func allowConfiguredLocalAddr(t relayTarget, ip netip.Addr, port string) bool {
+	if t.tailcat {
+		// Tailcat intentionally binds a local loopback forwarder (127.0.0.1:<ephemeral>).
+		return ip.Unmap().IsLoopback()
+	}
+	if t.configuredURL == "" {
+		// Synthetic test uplinks created via addRelayForTest set relayAddr directly.
+		return true
+	}
+	cfgIP, cfgPort, ok := configuredLiteralAddr(t.configuredURL)
+	return ok && cfgIP == ip.Unmap() && cfgPort == port
+}
+
+// dialRelay resolves a hostname at most once, rejects loopback/link-local/
+// unspecified/multicast targets unless the link itself was explicitly
+// configured with that exact address, and dials the validated IP directly so
+// DNS rebinding cannot occur between check and dial.
+func (h *Hub) dialRelay(ctx context.Context, t relayTarget) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(t.dial)
+	if err != nil {
+		return nil, err
+	}
+	dialLiteral := func(ip netip.Addr, allowLocal bool) (net.Conn, error) {
+		addr := net.JoinHostPort(ip.Unmap().String(), port)
+		if h.relayDial != nil {
+			return h.relayDial(ctx, "tcp", addr)
+		}
+		d := net.Dialer{
+			Control: func(network, address string, c syscall.RawConn) error {
+				if allowLocal {
+					return nil
+				}
+				ap, err := netip.ParseAddrPort(address)
+				if err != nil || isBlockedRelayIP(ap.Addr()) {
+					return errRelayBlockedAddr
+				}
+				return nil
+			},
+		}
+		return d.DialContext(ctx, "tcp", addr)
+	}
+
+	if ip, perr := netip.ParseAddr(host); perr == nil {
+		allowLocal := allowConfiguredLocalAddr(t, ip, port)
+		if isBlockedRelayIP(ip) && !allowLocal {
+			h.log.Warn("refusing relay dial to blocked address", "space", t.space)
+			return nil, errRelayBlockedAddr
+		}
+		return dialLiteral(ip, allowLocal)
+	}
+
+	lookup := h.relayLookup
+	if lookup == nil {
+		lookup = func(ctx context.Context, name string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
+		}
+	}
+	ips, err := lookup(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var allowed []netip.Addr
+	for _, ip := range ips {
+		if !isBlockedRelayIP(ip) {
+			allowed = append(allowed, ip.Unmap())
+		}
+	}
+	if len(allowed) == 0 {
+		h.log.Warn("refusing relay dial: target resolved only to blocked addresses", "space", t.space)
+		return nil, errRelayBlockedAddr
+	}
+	var lastErr error
+	for _, ip := range allowed {
+		c, derr := dialLiteral(ip, false)
+		if derr == nil {
+			return c, nil
+		}
+		lastErr = derr
+	}
+	return nil, lastErr
 }
 
 // relay is HTTP CONNECT on the hub's TLS listener: a standard HTTPS proxy
@@ -388,7 +496,7 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		relayError(w, http.StatusForbidden, "space not configured")
 		return
 	}
-	addr, hubID, err := h.lookupRelay(host, port)
+	target, err := h.lookupRelay(host, port)
 	switch {
 	case errors.Is(err, errRelayForbidden):
 		relayError(w, http.StatusForbidden, "space not configured")
@@ -397,6 +505,7 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		relayError(w, http.StatusBadGateway, "space unreachable")
 		return
 	}
+	hubID := target.space
 	perDev, perSpace, bps, idle := h.relaySettings()
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
@@ -413,7 +522,7 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	defer stopWatch()
 
 	dctx, cancel := context.WithTimeout(ctx, callTimeout)
-	remote, err := h.dialRelay(dctx, addr)
+	remote, err := h.dialRelay(dctx, target)
 	cancel()
 	if err != nil {
 		relayError(w, http.StatusBadGateway, "space unreachable")

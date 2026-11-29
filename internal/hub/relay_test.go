@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
@@ -327,7 +328,7 @@ func TestRelayTarget(t *testing.T) {
 	space := "hspace1"
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	t.Cleanup(backend.Close)
-	th.addRelayForTest(space, backend.Listener.Addr().String())
+	th.addRelayForTest(space, "198.51.100.10:8443")
 	th.mu.Lock()
 	th.uplinks[0].cfg.URL = "https://work.example.com:8443"
 	th.mu.Unlock()
@@ -690,7 +691,7 @@ func TestRelaySpaceQuotaCaseInsensitiveKey(t *testing.T) {
 	echoAddr := startEchoListener(t)
 	u := &uplink{
 		h: th.Hub, cfg: LinkConfig{Name: "work", URL: "https://work.example.com:8443", Relay: true},
-		log: th.log, remoteID: "", welcomed: true, relayAddr: echoAddr,
+		log: th.log, remoteID: "", welcomed: true, relayAddr: "198.51.100.10:8443",
 		machines: map[string]*daemonConn{},
 		wake:     make(chan struct{}, 1), done: make(chan struct{}),
 	}
@@ -746,4 +747,183 @@ func TestRelaySpaceQuotaCaseInsensitiveKey(t *testing.T) {
 			t.Fatalf("alias %s bypassed relayMaxPerSpace=1: got %d, want 429", alias, code)
 		}
 	}
+}
+
+func TestRelayDialGuardBlocksLocalAndRebinding(t *testing.T) {
+	echoAddr := startEchoListener(t)
+	_, echoPort, err := net.SplitHostPort(echoAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct link with a hostname that resolves to loopback, link-local, or
+	// unspecified must be refused (502) and never dialed.
+	for _, tc := range []struct {
+		name string
+		ip   string
+	}{
+		{"ipv4_loopback", "127.0.0.1"},
+		{"ipv6_loopback", "::1"},
+		{"ipv4_mapped_loopback", "::ffff:127.0.0.1"},
+		{"ipv4_link_local", "169.254.169.254"},
+		{"ipv6_link_local", "fe80::1"},
+		{"ipv4_unspecified", "0.0.0.0"},
+		{"ipv6_unspecified", "::"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := newTestHub(t)
+			dialed := false
+			th.relayLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr(tc.ip)}, nil
+			}
+			th.relayDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dialed = true
+				return net.Dial("tcp", echoAddr)
+			}
+			u := &uplink{
+				h: th.Hub, cfg: LinkConfig{Name: "work", URL: "https://work.example.com:" + echoPort, Relay: true},
+				log: th.log, remoteID: "hwork1", remoteName: "work",
+				welcomed: true, relayAddr: "work.example.com:" + echoPort,
+				machines: map[string]*daemonConn{},
+				wake:     make(chan struct{}, 1), done: make(chan struct{}),
+			}
+			th.mu.Lock()
+			th.uplinks = append(th.uplinks, u)
+			th.mu.Unlock()
+			srv := httptest.NewServer(th.Handler())
+			t.Cleanup(srv.Close)
+			_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+			code, _, c := bonfireCONNECT(t, srv.URL, "hwork1:443", tok)
+			c.Close()
+			if code != http.StatusBadGateway {
+				t.Fatalf("%s: got %d, want 502", tc.name, code)
+			}
+			if dialed {
+				t.Fatalf("%s: dialer was invoked for blocked IP %s", tc.name, tc.ip)
+			}
+		})
+	}
+
+	// 2. Single-resolution anti-rebinding: resolver is called ONCE and the dialer
+	// receives the resolved literal IP:port (never the hostname, never a 2nd lookup).
+	t.Run("resolve_once_dial_resolved_ip", func(t *testing.T) {
+		th := newTestHub(t)
+		lookups := 0
+		var dialedAddr string
+		th.relayLookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			lookups++
+			if lookups == 1 {
+				// Mix a blocked IP first to ensure filtering skips it and uses the allowed IP.
+				return []netip.Addr{
+					netip.MustParseAddr("127.0.0.1"),
+					netip.MustParseAddr("198.51.100.10"),
+				}, nil
+			}
+			// A second lookup would simulate DNS rebinding to loopback.
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+		th.relayDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dialedAddr = addr
+			return net.Dial("tcp", echoAddr)
+		}
+		u := &uplink{
+			h: th.Hub, cfg: LinkConfig{Name: "work", URL: "https://work.example.com:8443", Relay: true},
+			log: th.log, remoteID: "hwork1", remoteName: "work",
+			welcomed: true, relayAddr: "work.example.com:8443",
+			machines: map[string]*daemonConn{},
+			wake:     make(chan struct{}, 1), done: make(chan struct{}),
+		}
+		th.mu.Lock()
+		th.uplinks = append(th.uplinks, u)
+		th.mu.Unlock()
+		srv := httptest.NewServer(th.Handler())
+		t.Cleanup(srv.Close)
+		_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+		code, _, c := bonfireCONNECT(t, srv.URL, "hwork1:443", tok)
+		c.Close()
+		if code != http.StatusOK {
+			t.Fatalf("CONNECT got %d, want 200", code)
+		}
+		if lookups != 1 {
+			t.Fatalf("expected 1 DNS lookup, got %d", lookups)
+		}
+		if dialedAddr != "198.51.100.10:8443" {
+			t.Fatalf("dialed %q, want resolved literal IP 198.51.100.10:8443", dialedAddr)
+		}
+	})
+
+	// 3. Explicitly configured literal loopback URL (as used by tests / TestRelayE2E) is allowed.
+	t.Run("explicit_configured_loopback_allowed", func(t *testing.T) {
+		th := newTestHub(t)
+		u := &uplink{
+			h: th.Hub, cfg: LinkConfig{Name: "local", URL: "https://" + echoAddr, Relay: true},
+			log: th.log, remoteID: "hlocal1", remoteName: "local",
+			welcomed: true, relayAddr: echoAddr,
+			machines: map[string]*daemonConn{},
+			wake:     make(chan struct{}, 1), done: make(chan struct{}),
+		}
+		th.mu.Lock()
+		th.uplinks = append(th.uplinks, u)
+		th.mu.Unlock()
+		srv := httptest.NewServer(th.Handler())
+		t.Cleanup(srv.Close)
+		_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+		code, _, c := bonfireCONNECT(t, srv.URL, "hlocal1:443", tok)
+		c.Close()
+		if code != http.StatusOK {
+			t.Fatalf("explicitly configured loopback link got %d, want 200", code)
+		}
+	})
+
+	// 4. Tailcat link forwarding through local 127.0.0.1:<port> is allowed.
+	t.Run("tailcat_loopback_forwarder_allowed", func(t *testing.T) {
+		th := newTestHub(t)
+		u := &uplink{
+			h: th.Hub, cfg: LinkConfig{Name: "tc", Tailcat: &TailcatConfig{AddressFile: "/tmp/addr", Port: 8443}, Relay: true},
+			log: th.log, remoteID: "htc1", remoteName: "tc",
+			welcomed: true, relayAddr: echoAddr,
+			machines: map[string]*daemonConn{},
+			wake:     make(chan struct{}, 1), done: make(chan struct{}),
+		}
+		th.mu.Lock()
+		th.uplinks = append(th.uplinks, u)
+		th.mu.Unlock()
+		srv := httptest.NewServer(th.Handler())
+		t.Cleanup(srv.Close)
+		_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+		code, _, c := bonfireCONNECT(t, srv.URL, "htc1:443", tok)
+		c.Close()
+		if code != http.StatusOK {
+			t.Fatalf("tailcat loopback forwarder got %d, want 200", code)
+		}
+	})
+
+	// 5. Real OS resolver (no relayLookup override): hostname "localhost" resolving
+	// to loopback is refused because cfg.URL is a hostname, not a literal IP.
+	t.Run("hostname_localhost_os_resolver_blocked", func(t *testing.T) {
+		th := newTestHub(t)
+		u := &uplink{
+			h: th.Hub, cfg: LinkConfig{Name: "lh", URL: "https://localhost:" + echoPort, Relay: true},
+			log: th.log, remoteID: "hlh1", remoteName: "lh",
+			welcomed: true, relayAddr: "localhost:" + echoPort,
+			machines: map[string]*daemonConn{},
+			wake:     make(chan struct{}, 1), done: make(chan struct{}),
+		}
+		th.mu.Lock()
+		th.uplinks = append(th.uplinks, u)
+		th.mu.Unlock()
+		srv := httptest.NewServer(th.Handler())
+		t.Cleanup(srv.Close)
+		_, tok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+
+		code, _, c := bonfireCONNECT(t, srv.URL, "hlh1:443", tok)
+		c.Close()
+		if code != http.StatusBadGateway {
+			t.Fatalf("hostname localhost got %d, want 502", code)
+		}
+	})
 }

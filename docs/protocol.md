@@ -116,25 +116,25 @@ message Error {
 
 | 能力 | 谁报 | 意思 |
 | --- | --- | --- |
-| `terminal` | App（`ClientHello`）、hub（`Welcome`）、daemon（`DaemonHello`）、串联的两个 hub | 终端流（第 9 节） |
+| `terminal` | 客户端（网页、桌面、iOS、Android `ClientHello`）、hub（`Welcome`）、daemon（`DaemonHello`）、串联的两个 hub | 终端流（第 9 节） |
 | `update` | daemon | 会自己更新，接 `UpdateDaemon`（第 9.5 节） |
 | `tunnel` | daemon、串联的两个 hub | 端口转发（第 9.6 节） |
 | `summary_push` | hub，配了 FCM 时 | 摘要推送（第 13.4 节） |
-| `desktop_notify` | owner 桌面、接受该能力的 hub | 在线桌面状态与通知投递（第 13.6 节） |
+| `desktop_notify` | owner 桌面（`ClientHello`）、接受该能力的 hub（`Welcome`） | 在线桌面状态与通知投递（第 13.6 节） |
 | `live_activity` | hub，配了 APNs 时 | iPhone 的实时活动，接 `RegisterLiveActivity`（第 13.5 节） |
 | `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
 | `titles` | hub | 会话名字：接 `SetSessionTitle`（第 5.5 节） |
 | `invites` | hub，配置里写了 `url` 时 | App 里添加电脑和设备：接 `CreateInvite`（第 9.7 节），有一键装的 HTTP 接口（第 3.4 节） |
-| `hub_update` | App（`ClientHello`） | Firelink 有新版时，hub 给它推 `HubUpdate` 事件（第 3.6 节） |
+| `hub_update` | iOS、Android（`ClientHello`） | Firelink 有新版时，hub 给它推 `HubUpdate` 事件（第 3.6 节） |
 | `briefs` | hub | 简报和首页：会话摘要带 `brief`、`attention`，轮次带 `digest`；接 `SetSessionMuted`、`ArchiveSession`、`GetAttentionRules`、`AttentionRules`（第 5.7 节） |
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
-| `runtime` | daemon、hub、客户端 | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
-| `ledger` | hub（两种 Welcome）、客户端、daemon | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
-| `ledger_sync` | daemon、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
-| `plugins` | daemon、hub（两种 Welcome）、owner 客户端 | 机器插件目录、管理请求和审计（第 11.13 节） |
-| `hub_plugins` | daemon、hub、owner 客户端 | Firelink 插件目标、agent 工具和 owner 审批（第 11.14 节） |
-| `spaces` | hub（`Welcome`）、客户端（`ClientHello`） | 空间中转：`FleetUpdate.spaces`（`LinkedSpace`）、链路事件 `LinkAttention`（第 11.7 节，`spaces.md`） |
+| `runtime` | daemon（`DaemonHello`）、hub（两种 Welcome）、网页与桌面（`ClientHello`） | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
+| `ledger` | hub（两种 Welcome）、daemon（`DaemonHello`）、网页、桌面、iOS（`ClientHello`） | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
+| `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
+| `plugins` | daemon（`DaemonHello`）、hub（`DaemonWelcome`；`Welcome` 仅对报了此项的 owner 回）、网页、桌面、iOS、命令行（`ClientHello`） | 机器插件目录、管理请求和审计（第 11.13 节） |
+| `hub_plugins` | daemon（`DaemonHello`）、hub（`DaemonWelcome`；`Welcome` 仅在开了插件宿主且 owner 客户端报了此项时回）、网页、桌面、iOS、命令行（`ClientHello`） | Firelink 插件目标、agent 工具和 owner 审批（第 11.14 节） |
+| `spaces` | hub（`Welcome`）、iOS、Android、桌面（`ClientHello`） | 空间中转：`FleetUpdate.spaces`（`LinkedSpace`）、链路事件 `LinkAttention`（第 11.7 节，`spaces.md`） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。`LinkAttention` 是事件，老的一端忽略。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -155,7 +155,7 @@ message Error {
 | `protocol_version` | 1 |
 | `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`、`desktop`、`web`（浏览器，第 3.7 节）…… |
 | `device_id` | 配对时 hub 分配的 |
-| `capabilities` | App 报 `terminal`、`hub_update`，见第 2.3、2.4 节 |
+| `capabilities` | `ClientHello.capabilities` 按端报，不是统一两样。网页：`runtime`、`terminal`、`ledger`、`plugins`、`hub_plugins`；桌面在此之上加 `spaces`、`desktop_notify`；iOS：`terminal`、`hub_update`、`ledger`、`plugins`、`hub_plugins`、`spaces`；Android：`terminal`、`hub_update`、`spaces`；命令行：`plugins`、`hub_plugins`（见第 2.3、2.4 节） |
 | `drops` | 上次连上以后，这个 App 的连接都是怎么断的，最多 10 条，见第 3.5 节。可以不填 |
 
 - hub 回 `Welcome`：
@@ -163,7 +163,7 @@ message Error {
 | 字段 | 说明 |
 | --- | --- |
 | `hub_id`、`hub_name` | 见 `architecture.md`「多 hub」 |
-| `server_version`、`capabilities` | `capabilities`：`terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）、`spaces`（第 11.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了 FCM 加 `summary_push`（第 13.4 节）；配了 APNs 加 `live_activity`（第 13.5 节）；接受桌面通知能力时加 `desktop_notify`（第 13.6 节） |
+| `server_version`、`capabilities` | `capabilities` 固定带 `terminal`、`avatars`（第 5.2、5.3 节）、`titles`（第 5.5 节）、`teams`、`briefs`（第 5.7 节）、`runtime`、`ledger`（第 5.9 节）、`spaces`（第 11.7 节）；配置里写了 `url` 加 `invites`（第 9.7 节）；配了推送加 `summary_push`（第 13.4 节）/ `live_activity`（第 13.5 节）；owner 桌面报了 `desktop_notify` 才回这一项（第 13.6 节）；owner 且客户端报了才回 `plugins`（第 11.13 节），hub 开了插件宿主且客户端报了才再回 `hub_plugins`（第 11.14 节） |
 | `role` | 这个 token 的角色，见 `architecture.md`「配对和认证」 |
 | `device_id` | 这台设备在 hub 上的 id |
 | `update` | 有比这台 hub 新的 firelink 时：`HubUpdate{version, build}`。只给 owner 设备，没有时不设。见第 3.6 节 |
@@ -225,7 +225,7 @@ message Error {
 | `GET /v1/install/{code}` | 一次性码（在路径里） | 一键装电脑的 sh 脚本（macOS、Linux），第 9.7 节。`code` 要是没用过、没过期的**机器**码；下载脚本**不用掉**码，脚本里的 `bonfire kindle` 才用掉。码不对、过期、用过或不是机器码都回 401，计入失败限频；hub 配置里没写 `url` 回 404。`Content-Type: text/plain; charset=utf-8`，`Cache-Control: no-store` |
 | `GET /v1/install/{code}.ps1` | 同上 | 同上，Windows PowerShell 的脚本 |
 | `GET /v1/install/{code}/bonfire/{platform}` | 同上 | 脚本下载的程序：这个平台最新的 bonfire（`bonfire-<系统>-<架构>`，同 `/v1/app/latest`）。不用掉码。没有这个平台的版本回 404。支持 `Range`，`ETag` 是 `"<sha256>"` |
-| `CONNECT <host>:<port>` | 本 hub 的 owner / limited 设备，`Proxy-Authorization` | 中转到 `[[links]]` 里 `relay = true` 的空间（第 11.7 节）。标准 HTTPS 代理。目标是空间自己的 `host:port`（缺省端口 443），也认 `<hub_id>:443`。认证：`Basic` base64(`<device_id>:<token>`)，也认 `Bonfire <token>`。没 token、token 无效、`device_id` 对不上、已吊销、机器或 hublink 统一回 407，`Proxy-Authenticate: Basic realm="bonfire-relay"`，并计入失败限频（超限回 429）；已认证但目标未列出回 403；链路拨不回去 502；并发超限回 429 |
+| `CONNECT <host>:<port>` | 本 hub 的 owner / limited 设备，`Proxy-Authorization` | 中转到 `[[links]]` 里 `relay = true` 的空间（第 11.7 节）。标准 HTTPS 代理。目标是空间自己的 `host:port`（缺省端口 443），也认 `<hub_id>:443`。认证：`Basic` base64(`<device_id>:<token>`)，也认 `Bonfire <token>`。`CONNECT` 没有 401：缺代理认证头、机器或 hublink 回 407（只计入该地址失败次数）；token 无效或 `device_id` 对不上回 407（计入该地址与全局）；已吊销回 407（不计入），统一带 `Proxy-Authenticate: Basic realm="bonfire-relay"`，失败超限回 429 `too many attempts`；已认证但目标无 `relay = true` 链路或该链路已关闭、drop、revoke 回 403 `space not configured`；拨不回去或解析地址被拒（回环、链路本地、未指定、多播；tailcat 本机转发除外）回 502 `space unreachable`；查库失败或监听不能劫持连接回 500；并发超限回 429 `too many relays` |
 
 这几个接口的错误体都是 `{"error": "..."}`（`CONNECT` 是纯文本）；token 不对回 401，和 WebSocket 认证一起计入失败限频。「token（任何角色）」不含 `hublink`：串联的 token 调 HTTP 接口一律 401（第 11.7 节）。`CONNECT` 只认 `Proxy-Authorization`，不认 `Authorization`。个人 hub 的凭据只放在代理认证头里，不放进隧道内的请求头。
 
@@ -241,7 +241,7 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 - `platform` 是 `desktop` 时同样只收 owner、limited 的码。成功在响应体返回 token。用机器码或串联码回 403，原码仍可用。
 - 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（请求带了既非本 hub 同源也不在白名单内的 `Origin`，不限 `platform` 且不查码不消耗码；或允许跨域来源提交了非 `web` 平台；或浏览器和桌面提交了非设备码）、429（失败太多）。错误体是 `{"error": "..."}`。
 - 同一个地址 10 分钟内失败 10 次后，这个地址的配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。一个地址的失败不会把别的地址锁掉。
-- 另有一道针对猜凭证的总闸：10 分钟内，形状对但配对不上的码、token、cookie、安装票合计 100 次，之后再猜（没带上有效凭证）回 429。空请求、格式不对、没带 token 的，只算进这个地址自己的 10 次，不算总闸。带了**有效**凭证的请求（配对码、设备 token、cookie、安装票、中转 `Proxy-Authorization`）一律放行，总闸锁不住机主。已吊销的 token 仍不算猜；浏览器过期 cookie 同一窗口里同一个值只算一次（第 3.7 节）。
+- 另有一道针对猜凭证的总闸：10 分钟内，出示了但配对不上的码或 token（除一键装脚本入口按格式检查外不要求形状合法）以及未识别的 cookie 合计 100 次，之后再猜（没带上有效凭证）回 429。空请求、没带 token 的，只算进这个地址自己的 10 次，不算总闸。带了**有效**凭证的请求（配对码、设备 token、cookie、安装票、中转 `Proxy-Authorization`）一律放行，总闸锁不住机主。已吊销的 token 仍不算猜；浏览器过期 cookie 同一窗口里同一个值只算一次（第 3.7 节）。
 
 WebSocket 认证失败时，hub 先完成升级，再用关闭码告诉对方原因（第 3.3 节），这样客户端和 daemon 知道不要再重连。hub 怎么 ping 见第 3.2 节。
 
@@ -308,10 +308,11 @@ hub 不自己换程序，只告诉 owner 设备，由人在服务器上 `sudo fi
 
 **配对**：
 
-- `POST /v1/pair`，`"platform": "web"`。
-- 要带同源的 `Origin`（下面「同源」），否则 403。
-- 只收 owner、limited 的码。机器码、hublink 码回 403，码不用掉，还能拿去正常配。
-- 成功回 200，体里没有 `token`。token 在 cookie 里：
+- `POST /v1/pair`，`"platform": "web"`：
+  - 同源配对：必须带同源 `Origin`（下面「同源」），只收 owner、limited 的码，成功后回 200，token 只在 `__Host-bonfire` cookie 里、响应体不带 token；
+  - `[web] allowed_origins` 里的跨域来源：同样只接受 `platform: "web"` 的 owner、limited 码，不设 cookie，响应体返回 `token`（见下面「多空间跨域」）；
+  - 其它来源和机器码、hublink 码均回 403（码不用掉，还能拿去正常配）。
+- cookie（同源成功时发出）：
 
 ```
 Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict
@@ -383,17 +384,17 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 - 缓存：`assets/` 下的文件名带内容哈希，`Cache-Control: public, max-age=31536000, immutable`；`index.html` 和别的文件 `no-cache`。
 - 没写 `dir` 时和以前一样，`/` 回 404。
 
-**多空间跨域（`[web] allowed_origins`）**：当这台 hub 作为另一个网页客户端的额外空间时（`spaces.md` 第 2.3 节），在配置里写 `[web] allowed_origins = ["https://hub.example.com:8443"]`：
+**多空间跨域（`[web] allowed_origins`）**：当这台 hub 作为另一个网页客户端的额外空间时（`spaces.md` 第 2.3 节），在配置里写 `[web] allowed_origins = ["https://hub.example.com:8443"]`（最多 64 条）：
 
 - 白名单只接受精确的 `https://host[:port]`（本机开发例外仅限 `http://localhost` 和 `http://127.0.0.1` 的任意端口；默认端口与主机名大小写归一化，拒绝非回环 `http://`、通配符 `*`、路径、查询、片段、用户信息和 `null`）。为空时保持原有行为（不返回 CORS 头，`OPTIONS` 回 405）。
 - **CORS 仅对白名单内来源开放，且仅限四个接口**（不设置 `Access-Control-Allow-Credentials`，跨域不用 cookie，客户端一律带 `Authorization: Bonfire <token>`）：
   - `POST /v1/pair`（`OPTIONS` 放行 `POST`、`Content-Type`）：只允许 `"platform": "web"` 与 owner/limited 码（规则同同源配对）；成功后不设 cookie，在 `Cache-Control: no-store` 响应体中返回 `token`。
-  - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），**必须**携带本 hub 同源或 `allowed_origins` 白名单内的 `Origin`（缺头或不在白名单回 403），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，严格绑定设备 ID 与签发 `Origin`，内存有每设备 16 / 全局 1024 上限并自动淘汰过期项）。
-  - `GET /v1/blobs/{id}` 与 `GET /v1/personas/{family}`（`OPTIONS` 放行 `GET` 及 `Authorization` / `If-None-Match` / `Range`，暴露 `ETag`）。
+  - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），**必须**携带本 hub 同源或 `allowed_origins` 白名单内的 `Origin`（缺头或不在白名单回 403），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，严格绑定设备 ID 与签发 `Origin`；待用票据每设备上限 16 张、全局上限 1024 张，满了回 503 `too many pending tickets`）。
+  - `GET /v1/blobs/{id}`（`OPTIONS` 放行 `GET`、`Authorization`、`If-None-Match`、`Range`，暴露 `ETag`）与 `GET /v1/personas/{family}`（`OPTIONS` 放行 `GET`、`Authorization`、`If-None-Match`，没有 `Range`，暴露 `ETag`）。
   - 其它接口（`/v1/health`、`/v1/web/logout`、`/v1/uploads`、`/v1/app/*` 等）永不输出 CORS 头。
 - **WebSocket 票据升级（`GET /v1/client?ticket=<票据>`）**：
   - 设备 token 绝不放进 URL；浏览器先调 `POST /v1/ws-ticket`，再以 `?ticket=` 发起 WebSocket 升级。
-  - 升级前校验 `Origin`：必须是本 hub 同源，或位于 `allowed_origins` 且与签发票据时的 `Origin` 一致；否则升级前直接回 403。Cookie 认证仍严格仅限同源，不放宽到白名单来源。
+  - 升级前校验 `Origin`：必须是本 hub 同源，或位于 `allowed_origins` 且与签发票据时的 `Origin` 一致；升级时 `Origin` 与签发时不一致直接回 403，并且**不核销**这张票据。Cookie 认证仍严格仅限同源，不放宽到白名单来源。
   - 票据仅能消费一次（消费即原子删除）、30 秒过期，仅限 `/v1/client`；消费时实时查库校验设备未被吊销（已吊销回关闭码 `4410`）、仍是 `platform = web` 的 owner/limited；若同时携带了 `Authorization` 头或 `ClientHello.device_id` 与票据绑定设备不符，拒绝并以 `4401` 关闭。
   - **日志脱敏**：HTTP 入口在进入任何路由或日志前提取并就地将 `r.URL.RawQuery` 和 `r.RequestURI` 中的 `ticket` 参数值替换为 `REDACTED`（HTTP→HTTPS 重定向亦脱敏），hub 自身日志与外层访问日志均绝不记录票据原文。
 
@@ -1369,7 +1370,7 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 
 ## 9. 终端
 
-只在双方都声明了 `terminal` 能力时才用（第 2.3 节）。daemon 没声明时，hub 回 `unsupported`。
+只在双方都声明了 `terminal` 能力时才用（第 2.4 节）。daemon 没声明时，hub 回 `unsupported`。
 
 ### 9.1 帧
 
@@ -1504,7 +1505,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 [Net.ServicePointManager]::SecurityProtocol='Tls12'; iex ((New-Object Net.WebClient).DownloadString('https://hub.example.com:8443/v1/install/<码>.ps1'))
 ```
 
-- 自签证书的 hub：前面多一段 `ServerCertificateValidationCallback`，只认证书 DER 的 SHA-256 等于指纹的（同第 13.1 节的 `pin`）。脚本里的下载也在这个会话里，用同一个回调。
+- 自签证书的 hub：前面多一段 `ServerCertificateValidationCallback`，只认证书 DER 的 SHA-256 等于指纹的（见 `architecture.md` 第 13.1 节的 `pin`）。脚本里的下载也在这个会话里，用同一个回调。
 - 限制：这个回调是 PowerShell 脚本块，只在 Windows 自带的 Windows PowerShell 5.1（`powershell`）里可靠；PowerShell 7（`pwsh`）可能在没有 runspace 的线程上调它而失败（没测过），连自签 hub 用 `powershell`。
 - 脚本下载 `bonfire-windows-amd64`、用 `Get-FileHash` 核对，再运行同样三条命令。WSL 要另外 `bonfire wsl install <发行版>`（`deploy.md` 第 2.1 节），一键装不管。
 
@@ -1544,11 +1545,11 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `daemon_version` | |
 | `daemon_build` | build 号，本地编译的是 0 |
 | `hostname` | 配对时没起名字的话，hub 用它当机器名 |
-| `capabilities` | `terminal`（第 9 节）；`update`：会自己更新，接 `UpdateDaemon`（第 9.5 节）；`tunnel`：转发本机端口（第 9.6 节）；`runtime`：无界面运行时环境（第 8.5 节） |
+| `capabilities` | `DaemonHello.capabilities`：环境自己的（herdr 有终端和端口转发时带 `terminal`、`tunnel`；开了账本带 `ledger`、`ledger_sync`；无界面运行时带 `runtime`、`ledger`、`ledger_sync`，见第 8.5、9、9.6 节），会自更新时加 `update`（第 9.5 节），配了插件存储加 `plugins`（第 11.13 节），并且总是加 `hub_plugins`（第 11.14 节） |
 | `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，由适配器 `runtime.Caps` 与 daemon 运行时统一提供的 5 项本地排队字段 `queue_after_turn`/`withdraw_queued`/`clear_queue`/`queue_send_now`/`busy_default` 合成）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
-- hub 回 `DaemonWelcome`，里面带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。
+- hub 回 `DaemonWelcome`，其中 `capabilities` 固定带 `teams`、`runtime`、`ledger`、`ledger_sync`；daemon 报了 `plugins` 时再加 `plugins`；hub 开了插件宿主且 daemon 报了 `hub_plugins` 时再加 `hub_plugins`；并带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。
 - 同一台机器的新连接会挤掉旧连接（4409）。
 
 ### 11.2 daemon 推给 hub 的
@@ -1721,7 +1722,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 | Basic（给系统代理 API） | `Basic` base64(`<device_id>:<token>`) | `device_id` 必须是这个 token 的设备。URLSession `applyCredential`、OkHttp `proxyAuthenticator`、Electron `login` 走这条 |
 | Bonfire | `Bonfire <token>` | 继续认 |
 
-缺头、解不开、token 无效、`device_id` 对不上、已吊销、机器或 hublink：统一 407，带 `Proxy-Authenticate: Basic realm="bonfire-relay"`（挑战型客户端会带上凭据重试），并计入 IP 与全局失败限频（超限回 429）。403 仅用于已通过认证但目标未配置。
+缺代理认证头、机器或 hublink：407，只计入该地址的失败次数；token 无效或 `device_id` 对不上：407，计入该地址和全局；已吊销：407，不计入。均回 `Proxy-Authenticate: Basic realm="bonfire-relay"`（`CONNECT` 没有 401）。超过认证失败次数回 429 `too many attempts`。已认证但目标没有 `relay = true` 的链路，或该链路已关闭、drop、revoke：403 `space not configured`。链路在但拨不回去，或解析地址被拒绝（回环、链路本地、未指定、多播；tailcat 的本机转发除外）：502 `space unreachable`。查库失败或监听不能劫持连接：500。并发超限：429 `too many relays`。
 
 流程：
 
@@ -1939,7 +1940,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
   | 角色 | `task_title` | `parent_pane_id` |
   | --- | --- | --- |
   | Keeper | `Keeper` | 空 |
-  | Leader | 上次报的页签名，没有就用会话标题，截到 12 个字 | 空；上级 Keeper 不在了也照常，它的卡片照第 5.8 节往上转 |
+  | Leader | 上次报的页签名，没有就用会话标题，截到 12 个字 | 空；上级 Keeper 不在了也照常，它的卡片照第 5.7 节往上转 |
   | Worker | 会话标题，截到 12 个字 | 上级 Leader 现在运行的窗格（Leader 恢复过就是新窗格）；Leader 没在运行就空，daemon 把它开在自己的页签里，`team.json` 里没有上级窗格 |
   - `parent` 照 hub 原来的记录不动。
   - daemon 那边：恢复不算 `max_spawns_per_day`，也不受 `max_workers`、`max_workers_per_leader` 管（是接回原来的成员）；`[team] disable` 时当普通会话恢复，不报错。Codex、Pi 恢复时不再把队伍说明当首条消息发，Claude 照旧经 `--append-system-prompt` 带。
@@ -1977,7 +1978,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 ### 11.14 Firelink 插件与工具
 
-- Owner 客户端同时协商 `plugins` 和 `hub_plugins`，即可用 `PluginRequest.hub = true` 管理 Firelink 自己的插件，`machine_id` 留空。目录、审计用 `hub` 标记来源。hub 目标的设置密钥请求要求客户端 WSS。安装、扩大权限，以及增加可调用工具的角色沿用第 11.13 节的两步确认。
+- Owner 客户端同时协商 `plugins` 和 `hub_plugins`，即可用 `PluginRequest.hub = true` 管理 Firelink 自己的插件，`machine_id` 留空。目录、审计用 `hub` 标记来源。hub 目标的设置密钥请求要求客户端 WSS。安装、扩大权限、增加可调用工具的角色，以及已有工具把 `write` 从 true 改成 false（去掉每次调用前的 owner 确认，记入授权 `tool-without-confirmation:…`）都沿用第 11.13 节的两步确认。
 - `HubPluginHello`（970）是进程在 stdio 上发的首个请求。帧格式见第 11.4 节。版本匹配后，Firelink 回 `HubPluginWelcome`（971），含插件 ID、授权词表、进程令牌和解析后的非密钥配置。密钥只经环境传入。进程退出或重启时，旧令牌失效。Firelink 每 30 秒发 `HubPluginPing`（972），插件回 `Ok`。连续三次无响应会重启。
 - `HubPluginEvent`（973）只从 Firelink 推给已运行且有 `fleet.read` 的插件。包括提交后的 fleet 增量、卡片打开和关闭、轮次结束。摘要晚到时最多等待约 10 秒；仍没到时摘要留空。队列每进程 64 条，满了丢新来的事件并计数，重连不补发。
 - `HubPluginNotify`（974）携带进程令牌、标题、正文、级别和唯一会话或项目目标。Firelink 每插件每分钟最多接六条。提醒级别走「等你」偏好，普通级别走完成时总是推送的偏好。推送沿用前台和回到电脑的筛选规则。通知打开目标，没有操作按钮。

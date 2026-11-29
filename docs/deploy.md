@@ -1087,7 +1087,7 @@ sudo -u firelink firelink link list -config /etc/firelink/config.toml
 - 公司 hub 不用配 `[push]`。公司空间需要回答的会话数上升时，由个人 hub 向绑定的 **owner** 设备推送 `kind=space_waiting`（`limited` 设备不收，遵守设备的「免打扰」设置）。
 - 手机收到的通知标题是公司空间名，正文只写 `有 N 件事要你回答`，不含任何对话、文件或命令内容。
 - 在 iOS 和 Android 点击通知（深链 `bonfire://space/<hub_id>`）会打开 App 并先切换到公司空间。
-- 桌面端跨空间待办通知 **还没做**；网页端没有离线系统推送。
+- 桌面端在该空间打开了「优先桌面通知」、已握手、解锁且在后台时，按 `protocol.md` 第 13.6 节收这条空间的系统通知；投不出去再走手机。网页端没有离线系统推送。
 
 ### 9.5 日常管理
 
@@ -1101,13 +1101,11 @@ sudo -u firelink firelink link list -config /etc/firelink/config.toml
 
 | 现象 / HTTP 状态 | 原因（对应服务端与客户端逻辑） | 怎么查和改 |
 | --- | --- | --- |
-| 中转 `407`（`proxy authentication required`） | 缺 `Proxy-Authorization`、头格式不对、`Basic <device_id>:<token>` 里 id 与 token 不匹配，或个人 hub 认不出该 token（注：仅认 `Proxy-Authorization`，放在 `Authorization` 头也回 `407`） | 确认客户端在个人 hub 的配对有效（`firelink devices` 里仍在），或在 App 里去掉个人 hub 重配对 |
-| 中转 `403`：`space not configured` | 个人 hub 找不到目标匹配（公司 hub 的 `url` `host:port` 或 `<hub_id>:443`）且写了 `relay = true` 的 `[[links]]` | 核对个人 hub `[[links]]` 里的 `relay = true` 和 `url`（域名/端口须与客户端配对时的公司地址一致）；新增 `[[links]]` 后记得 `systemctl restart firelink` |
-| 中转 `403`：`this device may not relay` | 用了非 `owner`/`limited` 角色（如机器、hublink token）发起 `CONNECT` | 只用配对过的 owner 或 limited 客户端设备 |
-| 中转 `403`：`device revoked` | 这台设备在个人 hub 已被吊销 | 重新在个人 hub `kindle device` 配对这台设备 |
+| 中转 `407`（`proxy authentication required`） | 缺 `Proxy-Authorization`、格式不对、非 `owner`/`limited` 角色（如机器、hublink token）、已吊销设备、token 无效或 `device_id` 对不上（没有 `this device may not relay` 和 `device revoked`；仅认 `Proxy-Authorization`，放 `Authorization` 头也回 `407`；认证失败太多次回 `429 too many attempts`） | 确认客户端在个人 hub 配对有效且未吊销（`firelink devices` 里仍在、角色为 `owner`/`limited`），或在 App 里去掉个人 hub 重配对 |
+| 中转 `403`：`space not configured` | 个人 hub 找不到目标匹配（公司 hub 的 `url` `host:port` 或 `<hub_id>:443`）且写了 `relay = true` 的 `[[links]]`，或该链路已关闭、被 `link drop`、被吊销 | 核对个人 hub `[[links]]` 里的 `relay = true`、`url` 和链路状态（`firelink link list` / `link up`）；新增 `[[links]]` 后记得 `systemctl restart firelink` |
 | 中转 `404`（或 `405`） | `internal/hub/relay.go` 自身不返回 `404`。常见于个人 hub 前面挂了只转普通 HTTP 的反代 / Cloudflare Tunnel（`tls.mode = "proxy"`），或个人 hub 仍是未支持 `CONNECT` 的旧版 `firelink` | 升级个人 hub 的 `firelink`；不要让支持 `CONNECT` 的入口经过会吞掉 `CONNECT` 的 HTTP 反代，客户端直接连个人 hub 自己的 TLS 端口 |
-| 中转 `502`（`space unreachable`） | 匹配到 `relay = true` 链路，但拨公司 hub TCP 端口失败（`tailcat` 隧道未通、公司 hub 停服或端口被防火墙拦） | 在个人 hub 跑 `firelink link list` 看 `STATE` 和 `ERROR`；确认公司 hub 在跑、内网端口或 `firelink-tailcat` 通畅 |
-| 中转 `429`（`too many relays`） | 并发隧道超限（默认每设备 `4` 条、每空间 `8` 条；空闲 `60s` 断开） | 稍等旧连接关闭再重连，或检查是否有异常客户端循环建连接 |
+| 中转 `502`（`space unreachable`） | 匹配到 `relay = true` 链路，但拨公司 hub TCP 端口失败（`tailcat` 隧道未通、公司 hub 停服或端口被防火墙拦），或解析地址被拒（回环、链路本地、未指定、多播；tailcat 本机转发除外） | 在个人 hub 跑 `firelink link list` 看 `STATE` 和 `ERROR`；确认公司 hub 在跑、内网端口或 `firelink-tailcat` 通畅 |
+| 中转 `429`（`too many relays`） | 并发隧道超限（默认每设备 `4` 条、每空间 `8` 条、全局 `64` 条；合计约 `2 MB/s`；空闲 `60s` 断开） | 稍等旧连接关闭再重连，或检查是否有异常客户端循环建连接 |
 | 网页 `POST /v1/pair` 或 `OPTIONS` 回 `403`（`cross-origin request` / `origin not allowed`） | 公司 hub `[web] allowed_origins` 没写个人 hub 来源，或写了路径、末尾 `/`、端口不一致、通配符 `*` | 按浏览器地址栏精确填写 `scheme://host[:port]` 到公司 hub `[web] allowed_origins` 后重启 `firelink` |
 | 网页 `POST /v1/ws-ticket` 回 `401` / `403` / `404` | `401`：本地存的公司 token 已失效或被吊销（网页提示「配对已失效」）；`403`：来源不在 `allowed_origins` 或使用了非 `web` 设备凭据；`404`/`405`：公司 hub 版本过旧还没有 `/v1/ws-ticket` 或地址路径有误 | `401` 在「设置 / 管理 › 空间」移除后重新「添加空间」；`403` 核对 `allowed_origins`；`404`/`405` 升级公司 hub 并核对输入地址 |
 | 网页升级 `/v1/client?ticket=…` 回 `403` | 票据超过 `30s` 过期、已被用过一次、请求 `Origin` 与申请票据时不一致，或同设备待用票据超过 16 个挤掉了最早一张 | 关闭重开或让网页自动重试；若有前置反代，确认它原样透传 `Origin` 和 `Host` |

@@ -224,7 +224,7 @@ message Error {
 | `GET /v1/install/{code}` | 一次性码（在路径里） | 一键装电脑的 sh 脚本（macOS、Linux），第 9.7 节。`code` 要是没用过、没过期的**机器**码；下载脚本**不用掉**码，脚本里的 `bonfire kindle` 才用掉。码不对、过期、用过或不是机器码都回 401，计入失败限频；hub 配置里没写 `url` 回 404。`Content-Type: text/plain; charset=utf-8`，`Cache-Control: no-store` |
 | `GET /v1/install/{code}.ps1` | 同上 | 同上，Windows PowerShell 的脚本 |
 | `GET /v1/install/{code}/bonfire/{platform}` | 同上 | 脚本下载的程序：这个平台最新的 bonfire（`bonfire-<系统>-<架构>`，同 `/v1/app/latest`）。不用掉码。没有这个平台的版本回 404。支持 `Range`，`ETag` 是 `"<sha256>"` |
-| `CONNECT <host>:<port>` | 本 hub 的 owner / limited 设备，`Proxy-Authorization` | 中转到 `[[links]]` 里 `relay = true` 的空间（第 11.7 节）。标准 HTTPS 代理。目标是空间自己的 `host:port`（缺省端口 443），也认 `<hub_id>:443`。认证：`Basic` base64(`<device_id>:<token>`)，也认 `Bonfire <token>`。没 token 或 token / device_id 对不上回 407，`Proxy-Authenticate: Basic realm="bonfire-relay"`；吊销、机器、hublink、未列出的目标回 403；链路拨不回去 502；并发超限回 429 |
+| `CONNECT <host>:<port>` | 本 hub 的 owner / limited 设备，`Proxy-Authorization` | 中转到 `[[links]]` 里 `relay = true` 的空间（第 11.7 节）。标准 HTTPS 代理。目标是空间自己的 `host:port`（缺省端口 443），也认 `<hub_id>:443`。认证：`Basic` base64(`<device_id>:<token>`)，也认 `Bonfire <token>`。没 token、token 无效、`device_id` 对不上、已吊销、机器或 hublink 统一回 407，`Proxy-Authenticate: Basic realm="bonfire-relay"`，并计入失败限频（超限回 429）；已认证但目标未列出回 403；链路拨不回去 502；并发超限回 429 |
 
 这几个接口的错误体都是 `{"error": "..."}`（`CONNECT` 是纯文本）；token 不对回 401，和 WebSocket 认证一起计入失败限频。「token（任何角色）」不含 `hublink`：串联的 token 调 HTTP 接口一律 401（第 11.7 节）。`CONNECT` 只认 `Proxy-Authorization`，不认 `Authorization`。个人 hub 的凭据只放在代理认证头里，不放进隧道内的请求头。
 
@@ -1713,14 +1713,14 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 - 也认：`<hub_id>:443`。
 - 别的一律 403（不是开放代理）。没写端口按 443。
 
-认证（`Proxy-Authorization`，owner 或 limited；机器和 hublink 回 403）：
+认证（`Proxy-Authorization`，仅限 owner 或 limited，计入第 3.4 节失败限频）：
 
 | 方案 | 头 | 说明 |
 | --- | --- | --- |
 | Basic（给系统代理 API） | `Basic` base64(`<device_id>:<token>`) | `device_id` 必须是这个 token 的设备。URLSession `applyCredential`、OkHttp `proxyAuthenticator`、Electron `login` 走这条 |
 | Bonfire | `Bonfire <token>` | 继续认 |
 
-缺头、解不开、token 无效、`device_id` 对不上：407，带 `Proxy-Authenticate: Basic realm="bonfire-relay"`（挑战型客户端会带上凭据重试）。吊销：403。
+缺头、解不开、token 无效、`device_id` 对不上、已吊销、机器或 hublink：统一 407，带 `Proxy-Authenticate: Basic realm="bonfire-relay"`（挑战型客户端会带上凭据重试），并计入 IP 与全局失败限频（超限回 429）。403 仅用于已通过认证但目标未配置。
 
 流程：
 

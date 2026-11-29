@@ -150,9 +150,9 @@ func TestRelayAuth(t *testing.T) {
 		{"no token", alias, nil, http.StatusProxyAuthRequired},
 		{"unknown token", alias, map[string]string{"Proxy-Authorization": "Bonfire not-a-token"}, http.StatusProxyAuthRequired},
 		{"authorization header", alias, map[string]string{"Authorization": "Bonfire " + owner}, http.StatusProxyAuthRequired},
-		{"machine", alias, map[string]string{"Proxy-Authorization": "Bonfire " + machine}, http.StatusForbidden},
-		{"hublink", alias, map[string]string{"Proxy-Authorization": "Bonfire " + hublink}, http.StatusForbidden},
-		{"revoked", alias, map[string]string{"Proxy-Authorization": "Bonfire " + revokedTok}, http.StatusForbidden},
+		{"machine", alias, map[string]string{"Proxy-Authorization": "Bonfire " + machine}, http.StatusProxyAuthRequired},
+		{"hublink", alias, map[string]string{"Proxy-Authorization": "Bonfire " + hublink}, http.StatusProxyAuthRequired},
+		{"revoked", alias, map[string]string{"Proxy-Authorization": "Bonfire " + revokedTok}, http.StatusProxyAuthRequired},
 		{"unknown space", "hmissing:443", map[string]string{"Proxy-Authorization": "Bonfire " + owner}, http.StatusForbidden},
 		{"owner", alias, map[string]string{"Proxy-Authorization": "Bonfire " + owner}, http.StatusOK},
 		{"limited", alias, map[string]string{"Proxy-Authorization": "Bonfire " + limited}, http.StatusOK},
@@ -170,6 +170,108 @@ func TestRelayAuth(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRelayAuthThrottleAndUniform407(t *testing.T) {
+	th := newTestHub(t)
+	srv := httptest.NewServer(th.Handler())
+	t.Cleanup(srv.Close)
+
+	owner, ownerTok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	_, machineTok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_MACHINE)
+	_, hublinkFile := linkToken(t, th, srv.URL, "", LinkScope{Relay: true})
+	hublinkTok, err := readTokenFile(hublinkFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revDev, revokedTok := testDeviceToken(t, th, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	if err := th.store.RevokeDevice(revDev.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	probe := func(auth string) (int, http.Header, string) {
+		hdrs := map[string]string{}
+		if auth != "" {
+			hdrs["Proxy-Authorization"] = auth
+		}
+		code, hdr, conn := doCONNECT(t, srv.URL, "unknown.example.com:443", hdrs)
+		defer conn.Close()
+		b, _ := io.ReadAll(conn)
+		return code, hdr, strings.TrimSpace(string(b))
+	}
+
+	// Uniform 407 + Basic challenge + identical body for invalid, revoked
+	// (including wrong Basic username), mismatched device_id, and non-relay roles.
+	var wantBody string
+	for _, tc := range []struct {
+		name, auth string
+	}{
+		{"invalid", "Bonfire not-a-token"},
+		{"revoked", "Bonfire " + revokedTok},
+		{"revoked_wrong_id", basicProxyAuth("wrong-id", revokedTok)},
+		{"mismatched_id", basicProxyAuth("wrong-id", ownerTok)},
+		{"machine", "Bonfire " + machineTok},
+		{"hublink", "Bonfire " + hublinkTok},
+	} {
+		code, hdr, body := probe(tc.auth)
+		if code != http.StatusProxyAuthRequired {
+			t.Fatalf("%s: status %d, want 407 (body=%q)", tc.name, code, body)
+		}
+		if got := hdr.Get("Proxy-Authenticate"); got != `Basic realm="bonfire-relay"` {
+			t.Fatalf("%s: Proxy-Authenticate %q", tc.name, got)
+		}
+		if wantBody == "" {
+			wantBody = body
+		} else if body != wantBody {
+			t.Fatalf("%s: body %q differs from %q", tc.name, body, wantBody)
+		}
+	}
+
+	// Authenticated owner targeting unconfigured space still gets 403 (not 407).
+	code, _, _ := probe(basicProxyAuth(owner.ID, ownerTok))
+	if code != http.StatusForbidden {
+		t.Fatalf("authenticated unconfigured target: %d, want 403", code)
+	}
+
+	// Exhaust remaining per-IP failure budget via CONNECT: once >= failsPerIP, CONNECT returns 429.
+	th2 := newTestHub(t)
+	srv2 := httptest.NewServer(th2.Handler())
+	t.Cleanup(srv2.Close)
+	for i := 0; i < failsPerIP; i++ {
+		c, _, conn := doCONNECT(t, srv2.URL, "any.example.com:443", map[string]string{
+			"Proxy-Authorization": fmt.Sprintf("Bonfire bad-%d", i),
+		})
+		conn.Close()
+		if c != http.StatusProxyAuthRequired {
+			t.Fatalf("attempt %d: got %d, want 407", i, c)
+		}
+	}
+	c, _, conn := doCONNECT(t, srv2.URL, "any.example.com:443", map[string]string{
+		"Proxy-Authorization": "Bonfire bad-locked",
+	})
+	conn.Close()
+	if c != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after %d bad CONNECT attempts, got %d", failsPerIP, c)
+	}
+
+	// An IP already locked out on /v1/pair is also blocked (429) on CONNECT.
+	th3 := newTestHub(t)
+	srv3 := httptest.NewServer(th3.Handler())
+	t.Cleanup(srv3.Close)
+	for i := 0; i < failsPerIP; i++ {
+		resp, err := http.Post(srv3.URL+"/v1/pair", "application/json", strings.NewReader(`{"code":"bad","platform":"cli"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	c, _, conn = doCONNECT(t, srv3.URL, "any.example.com:443", map[string]string{
+		"Proxy-Authorization": "Bonfire bad-after-pair-lockout",
+	})
+	conn.Close()
+	if c != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on CONNECT after /v1/pair lockout, got %d", c)
 	}
 }
 

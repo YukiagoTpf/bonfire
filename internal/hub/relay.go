@@ -228,27 +228,41 @@ func (h *Hub) dialRelay(ctx context.Context, addr string) (net.Conn, error) {
 // so URLSession / OkHttp / Electron can use this hub as a proxy.
 func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	h := s.hub
+	ip := s.clientIP(r)
+	if s.fails.blocked(ip) {
+		relayError(w, http.StatusTooManyRequests, "too many attempts")
+		return
+	}
 	wantID, token, ok := parseProxyAuth(r)
 	if !ok {
+		s.fails.fail(ip)
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	}
 	dev, err := h.store.DeviceByToken(token)
 	switch {
-	case errors.Is(err, ErrRevoked):
-		relayError(w, http.StatusForbidden, "device revoked")
-		return
-	case err != nil:
+	case err != nil && !errors.Is(err, ErrRevoked):
 		h.log.Error("relay token lookup failed", "err", err)
 		relayError(w, http.StatusInternalServerError, "internal error")
 		return
-	case dev == nil || (wantID != "" && wantID != dev.ID):
+	case dev == nil && !errors.Is(err, ErrRevoked):
+		s.fails.failGuess(ip)
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
+		return
+	case dev != nil && wantID != "" && wantID != dev.ID:
+		s.fails.failGuess(ip)
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
+		return
+	case errors.Is(err, ErrRevoked):
+		s.fails.fail(ip)
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	case dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER && dev.Role != pb.DeviceRole_DEVICE_ROLE_LIMITED:
-		relayError(w, http.StatusForbidden, "this device may not relay")
+		s.fails.fail(ip)
+		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	}
+	s.fails.ok(ip)
 	host, port, ok := relayAuthority(r)
 	if !ok {
 		relayError(w, http.StatusForbidden, "space not configured")

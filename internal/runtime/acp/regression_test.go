@@ -2326,16 +2326,12 @@ func TestRev3ReadHistoryToolsTimestampsAndPagination(t *testing.T) {
 	if gotAt := b1.Events[0].Meta().At.UTC().Format(time.RFC3339); gotAt != ts1 {
 		t.Errorf("page 1 event[0].At = %s, want %s", gotAt, ts1)
 	}
-	var sawToolStart, sawToolUpdate, sawToolComplete bool
+	var sawToolStart, sawToolComplete bool
 	for _, ev := range b1.Events {
 		switch e := ev.(type) {
 		case runtime.ToolStartedEvent:
-			if e.ToolUseID == "tc-h1" {
-				sawToolStart = true
-			}
-		case runtime.ToolUpdatedEvent:
 			if e.ToolUseID == "tc-h1" && e.Diff != "" {
-				sawToolUpdate = true
+				sawToolStart = true
 			}
 		case runtime.ToolCompletedEvent:
 			if e.ToolUseID == "tc-h1" && e.Diff != "" {
@@ -2343,8 +2339,8 @@ func TestRev3ReadHistoryToolsTimestampsAndPagination(t *testing.T) {
 			}
 		}
 	}
-	if !sawToolStart || !sawToolUpdate || !sawToolComplete {
-		t.Errorf("history missing preserved tool call (start=%v update=%v complete=%v)", sawToolStart, sawToolUpdate, sawToolComplete)
+	if !sawToolStart || !sawToolComplete {
+		t.Errorf("history lost final metadata (start=%v complete=%v)", sawToolStart, sawToolComplete)
 	}
 
 	// Page 2 resumes cleanly from b1.Cursor and reaches the end.

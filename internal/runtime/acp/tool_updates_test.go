@@ -12,11 +12,10 @@ import (
 
 func TestRecordedToolMetadataUpdates(t *testing.T) {
 	for _, tt := range []struct {
-		file    string
-		updates int
+		file, command string
 	}{
-		{"grok/03-tools-diff.jsonl", 3},
-		{"agy/03-tools-perm.jsonl", 2},
+		{"grok/03-tools-diff.jsonl", "Execute `cat a.txt`"},
+		{"agy/03-tools-perm.jsonl", "cat a.txt"},
 	} {
 		t.Run(tt.file, func(t *testing.T) {
 			entries, err := runtimetest.LoadRecording(filepath.Join("testdata", tt.file))
@@ -34,22 +33,26 @@ func TestRecordedToolMetadataUpdates(t *testing.T) {
 				}
 			}
 			events, _ := coalesceReplayHistory(frames, time.Unix(1, 0))
-			var starts, updates, diffs, results int
+			var starts, diffs, results int
+			var command string
 			for _, e := range events {
 				switch e := e.(type) {
 				case runtime.ToolStartedEvent:
 					starts++
-				case runtime.ToolUpdatedEvent:
-					updates++
 					if e.ToolKind == runtime.ToolEdit && e.Diff != "" && e.FilePath != "" {
 						diffs++
 					}
+					if e.ToolKind == runtime.ToolRun {
+						command = e.Summary
+					}
+				case runtime.ToolUpdatedEvent:
+					t.Fatal("history amendment shifted the event offsets")
 				case runtime.ToolCompletedEvent:
 					results++
 				}
 			}
-			if starts != 3 || updates != tt.updates || diffs != 2 || results != 3 {
-				t.Fatalf("starts=%d updates=%d with edit metadata=%d results=%d", starts, updates, diffs, results)
+			if starts != 3 || diffs != 2 || results != 3 || command != tt.command {
+				t.Fatalf("starts=%d with edit metadata=%d results=%d command=%q", starts, diffs, results, command)
 			}
 		})
 	}

@@ -3566,13 +3566,14 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 		return
 	}
 
-	if r.flavor.HandleToolUpdate(r, sessionID, u) {
-		return
-	}
-
 	fp, added, removed, diff := extractDiff(u.Content)
 	if fp == "" && len(u.Locations) > 0 {
 		fp = u.Locations[0].Path
+	}
+	// A flavor may handle streaming output. The same frame can also
+	// amend the call's metadata.
+	if r.flavor.HandleToolUpdate(r, sessionID, u) && u.Kind == "" && u.Title == "" && fp == "" && diff == "" {
+		return
 	}
 
 	r.mu.Lock()

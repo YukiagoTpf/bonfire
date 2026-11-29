@@ -2,6 +2,8 @@
 
 React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写法。界面的规矩还是 `ui-guidelines.md`；这里只写在 `apps/web` 里怎么落实。
 
+桌面入口用 `desktop.html`，通过桌面桥接给 `HubTransport` 注入连接。浏览器入口继续用同源 cookie。见 [桌面端设计](desktop.md)。
+
 ## 1. 技术
 
 - Vite + React + TypeScript（strict）+ Tailwind v4 + Base UI（`@base-ui/react`）。包管理用 npm，锁文件提交。Node 24 起。

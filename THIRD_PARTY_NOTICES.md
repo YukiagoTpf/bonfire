@@ -1,6 +1,6 @@
 # 第三方代码
 
-仓库里直接包含的第三方文件。通过包管理器引入的依赖不在这里列，见 `go.mod`、`apps/android/gradle/libs.versions.toml`、`apps/apple/project.yml` 和 `apps/web/package.json`（npm 依赖都钉了确切版本）。
+仓库里直接包含的第三方文件。完整依赖见 `go.mod`、`apps/android/gradle/libs.versions.toml`、`apps/apple/project.yml`、`apps/web/package.json` 和 `apps/desktop/package.json`（npm 依赖都钉了确切版本）。
 
 | 文件 | 来源 | 许可证 |
 | --- | --- | --- |
@@ -14,3 +14,7 @@
 | [ZXing](https://github.com/zxing/zxing) `com.google.zxing:core` 3.5.4 | Android App 把配对链接画成二维码（添加设备） | Apache-2.0 |
 | [@shadcn/lint](https://github.com/shadcn-ui/lint) 0.2.5（连同它依赖的 `cn` 0.4.0） | Web 客户端的 lint（`apps/web/.oxlintrc.json`），只在开发时用 | MIT |
 | [xterm.js](https://github.com/xtermjs/xterm.js)（`@xterm/xterm` 6.0.0、`@xterm/addon-fit` 0.11.0） | Web 的 herdr 终端与网格尺寸测量 | MIT |
+| [Electron](https://github.com/electron/electron/blob/main/LICENSE) 45.5.0 | 桌面运行时。安装包随 Electron 带第三方许可证 | MIT |
+| [electron-builder](https://github.com/electron-userland/electron-builder/blob/master/LICENSE) 26.18.1 | 桌面打包 | MIT |
+| [ws](https://github.com/websockets/ws/blob/master/LICENSE) 8.23.1 | 桌面主进程的 WebSocket 客户端 | MIT |
+| [jsQR](https://github.com/cozmo/jsQR/blob/master/LICENSE) 1.4.0 | 桌面读取本地配对二维码图片 | Apache-2.0 |

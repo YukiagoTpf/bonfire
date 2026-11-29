@@ -1,6 +1,8 @@
 import { keeperHome } from "@/model/selectors";
 import type { HubSnapshot, SessionView as Session } from "@/model/types";
 
+import { askTarget } from "../layoutI/model";
+
 export interface ProjectBranch {
   project: string;
   keepers: Array<{ keeper: Session; leaders: Session[] }>;
@@ -31,4 +33,17 @@ export function fleetBranches(snapshot: HubSnapshot): ProjectBranch[] {
       orphans: leaders.filter((l) => l.project === project && !ids.has(l.parentId ?? "")),
     };
   });
+}
+
+/**
+ * The live solo sessions, split for layout H's Agents page (docs/layout.md
+ * 12.3): those that wait on the user get a row of their own, by when they
+ * started (7.10); every other one, new or unread ones too, folds into the
+ * one 「独行 · N 个会话」 row. `held`: a row still saying how its answer
+ * went (5.11) keeps its place for those 2 s, though it no longer asks.
+ */
+export function soloSplit(snapshot: HubSnapshot, held: (id: string) => boolean = () => false): { asking: Session[]; folded: Session[] } {
+  const solo = snapshot.sessions.filter((s) => s.role === "solo" && running(s)).sort(byStart);
+  const asks = (s: Session) => held(s.id) || askTarget(snapshot, s) !== undefined;
+  return { asking: solo.filter(asks), folded: solo.filter((s) => !asks(s)) };
 }

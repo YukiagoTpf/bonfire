@@ -11,11 +11,11 @@ import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { ConnectionLine, type OpenSession } from "../parts";
-import { fleetBranches } from "./fleet";
-import { AskDot, LeaderRow, SmithRow, type AskControls } from "./rows";
+import { fleetBranches, soloSplit } from "./fleet";
+import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
 import { Rise, useArrived } from "./Rise";
 import { HOME_PAGE } from "./TopBar";
-import { askSpoken, asksUser } from "./useAsks";
+import { asksUser } from "./useAsks";
 
 /** A project's Leaders shown before 「还有 N 个」. */
 const FOLD_AFTER = 3;
@@ -48,37 +48,41 @@ export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
   );
 }
 
-/** 独行 in one row; a red dot when one of them asks. */
-export function SoloEntry({ onSolo }: { onSolo: () => void }) {
+/**
+ * 独行 (docs/layout.md 12.3): a solo session that waits on the user has a
+ * row of its own, with its red dot, answered right there like the
+ * Smiths' and the Leaders'; every other one, new or unread ones too, is
+ * counted in the one row 「独行 · N 个会话 ›」. Nothing when there is none.
+ */
+export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskControls; onOpen: OpenSession; onSolo: () => void; selectedId?: string }) {
   const hub = useHub();
-  const solo = hub.sessions.filter((s) => s.role === "solo" && !s.ended && s.attention !== "archived");
-  if (solo.length === 0) return null;
-  const asks = solo.filter((s) => asksUser(hub, s)).length;
+  const { asking, folded } = soloSplit(hub, asks.held);
+  if (asking.length === 0 && folded.length === 0) return null;
   return (
-    <Card padding="none" elevated>
-      <ListRow
-        title={
-          <>
-            {`独行 · ${solo.length} 个会话`}
-            {asks ? (
-              <span className="ml-1.5">
-                <AskDot inline />
-              </span>
-            ) : null}
-          </>
-        }
-        chevron
-        label={`独行，${solo.length} 个会话${asks ? `，${askSpoken(asks)}` : ""}`}
-        onOpen={onSolo}
-      />
-    </Card>
+    <section aria-label="独行">
+      <Card padding="none" elevated>
+        <ul className="divide-y divide-border">
+          {asking.map((s) => (
+            <li key={s.id}>
+              <SoloRow session={s} asks={asks} onOpen={onOpen} selected={s.id === selectedId} />
+            </li>
+          ))}
+          {folded.length ? (
+            <li>
+              <ListRow title={`独行 · ${folded.length} 个会话`} chevron label={`独行，${folded.length} 个会话`} onOpen={onSolo} />
+            </li>
+          ) : null}
+        </ul>
+      </Card>
+    </section>
   );
 }
 
 /**
  * Layout H's Agents page on a phone (docs/layout.md section 12): every
  * Smith with its 「派活」, then the running
- * Leaders by project in two lines, then 独行 in one row. What asks has a
+ * Leaders by project in two lines, then 独行: a row for each solo session that
+ * asks, the rest in one row. What asks has a
  * red dot on its own row and opens right there; nothing is listed twice.
  */
 export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskControls; onOpen: OpenSession; onSolo: () => void; onDispatch: () => void }) {
@@ -146,7 +150,7 @@ export function PhoneHome({ asks, onOpen, onSolo, onDispatch }: { asks: AskContr
 
           <Rise arrived={arrived} index={first + groups.length}>
             <div className="pt-1">
-              <SoloEntry onSolo={onSolo} />
+              <SoloGroup asks={asks} onOpen={onOpen} onSolo={onSolo} />
             </div>
           </Rise>
         </div>

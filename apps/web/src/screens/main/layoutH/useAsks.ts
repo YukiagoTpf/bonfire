@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { escalationCard, waitingCard, type AnswerPick, type WaitingCardData } from "@/model/cards";
-import { useHub } from "@/model/hub";
+import { useHub, useTransport } from "@/model/hub";
 import { keeperWhere } from "@/model/selectors";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
 import { NAMES } from "@/model/names";
@@ -28,6 +28,23 @@ export interface Ask {
   /** A permission that cannot be undone: never one click from a row (6.4); the row opens the session. */
   destructive: boolean;
   onAnswer: (pick: AnswerPick) => Promise<void>;
+  /**
+   * A question asked in words (repliesInWords): the user's own words, sent
+   * as a message to the session that asked, with the draft's message id
+   * (messageId.ts). Absent for a card.
+   */
+  reply?: (text: string, messageId: string) => Promise<void>;
+}
+
+/**
+ * A question asked in words, with no card: a Leader or a Smith asking in
+ * its reply, or the row's escalation without an interaction. Its row
+ * answers with a line of text, sent as a message (docs/web-ui.md 9), as
+ * layout I's pinned question does (PinnedAsk). A Worker's card passed up
+ * through its Leader is a card.
+ */
+export function repliesInWords(s: Session): boolean {
+  return s.attention === "waiting" && !s.escalation?.card && Boolean(s.escalation?.text || s.brief?.ask);
 }
 
 /**
@@ -91,9 +108,10 @@ export interface AskOptions {
 export function useAsks({ announce: speaks, openLabel }: AskOptions) {
   const hub = useHub();
   const answerFor = useAnswer();
+  const transport = useTransport();
   const announce = useAnnounce();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [answering, setAnswering] = useState<ReadonlyMap<string, { data: WaitingCardData; worker?: Session }>>(new Map());
+  const [answering, setAnswering] = useState<ReadonlyMap<string, { data: WaitingCardData; worker?: Session; words: boolean }>>(new Map());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const pending = timers.current;
@@ -124,6 +142,25 @@ export function useAsks({ announce: speaks, openLabel }: AskOptions) {
       return next;
     });
 
+  // The row keeps what it showed while the answer is sent and for 2 s after it went through (5.11); a failure lets it go at once.
+  const hold = (id: string, kept: { data: WaitingCardData; worker?: Session; words: boolean }, sending: Promise<void>) => {
+    setAnswering((now) => new Map(now).set(id, kept));
+    return sending.then(
+      () => {
+        const timer = setTimeout(() => {
+          timers.current.delete(timer);
+          release(id);
+          setExpanded((open) => (open === id ? null : open));
+        }, ANSWERED_MS);
+        timers.current.add(timer);
+      },
+      (e: unknown) => {
+        release(id);
+        throw e;
+      },
+    );
+  };
+
   const askOf = (s: Session): Ask | undefined => {
     const held = answering.get(s.id);
     const target = askTarget(hub, s);
@@ -134,29 +171,16 @@ export function useAsks({ announce: speaks, openLabel }: AskOptions) {
     // One that cannot be undone is never one click from a row (6.4): it only opens where the whole card is.
     const data = held?.data ?? (permission?.destructive && openLabel ? { ...fresh, answer: { kind: "open" as const, label: openLabel } } : fresh);
     const worker = held?.worker ?? target?.worker;
+    const words = held?.words ?? (!permission && repliesInWords(session));
+    const kept = { data, worker, words };
     return {
       session,
       worker,
       data,
       permission,
       destructive: Boolean(permission?.destructive),
-      onAnswer: (pick) => {
-        setAnswering((now) => new Map(now).set(s.id, { data, worker }));
-        return answerFor(session)(pick).then(
-          () => {
-            const timer = setTimeout(() => {
-              timers.current.delete(timer);
-              release(s.id);
-              setExpanded((open) => (open === s.id ? null : open));
-            }, ANSWERED_MS);
-            timers.current.add(timer);
-          },
-          (e: unknown) => {
-            release(s.id);
-            throw e;
-          },
-        );
-      },
+      onAnswer: (pick) => hold(s.id, kept, answerFor(session)(pick)),
+      reply: words ? (text, messageId) => hold(s.id, kept, transport.send(session.id, text, undefined, messageId)) : undefined,
     };
   };
 
@@ -165,6 +189,7 @@ export function useAsks({ announce: speaks, openLabel }: AskOptions) {
 
   return {
     askOf,
+    held: (id: string) => answering.has(id),
     expanded: open,
     toggle: (id: string) => setExpanded((now) => (now === id ? null : id)),
     collapse: () => setExpanded(null),

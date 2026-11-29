@@ -175,3 +175,15 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 转发时把 `Origin` 换成 hub 自己的：hub 只收同源的 WebSocket。
 - 带着 token 的代理等于一台 owner 设备，所以只放开发服务器自己的页面过去（`scripts/devHub.ts`）：Host 要是本机的名字（防 DNS 重绑定），Origin 要是同一个 host。没有 Origin 的只放读（GET、HEAD），不放写和 WebSocket；`Sec-Fetch-Site` 是 `cross-site`、`same-site` 的（别的网站的 `<img>`、`<script>` 引起的）一律不放。别的页面的请求回 403，WebSocket 回 404（Vite 在那里只能回 404）。
 - 这些只在开发服务器里，两种构建里都没有（`check-bundle.ts` 查）。
+
+## 9. 主界面：Web 这边的做法
+
+`layout.md` 第 12 节定排法；这里记 Web 怎么做到、用哪些代码。
+
+- 独行（布局 H 的 Agents 页、折叠屏的树底下，`SoloGroup`）：等你回答的独行会话各占一行（`SoloRow`，红点，点了在行下原地回答）；其余的（新进展、没看过的也算）都收在一行「独行 · N 个会话 ›」，N 只数收起来的，没有就不出这一行。谁算等你同 Smith、Leader 的行（`askTarget`）；刚答完、还在说「已回答：…」的那 2 秒行不挪（`soloSplit` 的 `held`，5.11）。布局 I 仓库里的独行列表本来就每个会话一行，原地回答同一个 `AskPanel`。
+- 用话问的（求助没有卡：Leader、Smith 在回复里问的，`repliesInWords`）：行下展开的回答里，有快捷回答照旧是按钮，下面多一行输入（`LineInput`，输入法选字时回车不发，3.6），写的字当消息发给问的那个会话；最后是「打开会话」。不再有只会打开会话的「回答」按钮。
+  - 同一段字一个 `client_msg_id`（`DraftId`），失败后再发不重打；发成了换新的。
+  - 发成了：问题那行换成「已回答：<写的字>」，读屏念一次，2 秒后收起（5.11）。
+  - 没发成：下面一行「没回答成：<原因>」；`MaybeDoneError` 照它的原话说，字不放回输入框（`failureText`、`putBack`，5.4、5.7）。
+- 还没有 Fire Keeper 时（真的 Firelink 上总是这样）：篝火、「Fire Keeper」、一句话和一个浅色按钮。布局 H 同 iOS：「还没有 Fire Keeper。派活找各项目的 Smith，在 Agents 页。」「去 Agents」翻到 Agents 页。布局 I 没有 Agents 页：「还没有 Fire Keeper。派活找各仓库的 Smith，在左边的仓库里。」按钮「去 <项目> Smith」打开上次的仓库（没有 Smith 就换第一个有的）的 Smith 标签；一个 Smith 都没有时不出按钮。
+- gallery：`main/words`（独行会话和 Smith 用话问的）、`main/no-fire-keeper`。

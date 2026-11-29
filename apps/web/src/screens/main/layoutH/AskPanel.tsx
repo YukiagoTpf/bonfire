@@ -1,9 +1,13 @@
 import { useState } from "react";
 
+import { useDraftId } from "@/model/messageId";
+import { failureText, putBack } from "@/model/transport";
 import { Button } from "@/ui/Button";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { CloseIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { LineInput } from "@/ui/LineInput";
+import { useAnnounce } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
 
 import { AnsweredLine } from "../../cards/AnsweredLine";
@@ -22,16 +26,58 @@ import type { Ask } from "./useAsks";
  * - One question with a few answers: the answers as buttons, the
  *   recommended first (8.12).
  * - A plan or several questions: the session.
+ * - A question asked in words (no card): its quick answers, if any, and a
+ *   line to answer in your own words, sent as a message to whoever asked.
  *
  * The outcome is said right here (5.11); a failure stays under it.
  * Answers are light buttons (1.6).
  */
 export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; onOpen: () => void; onClose: () => void; inset?: boolean }) {
   const { data, permission, destructive } = ask;
-  const { state, send, dismiss } = useCardAnswer(data, ask.onAnswer);
+  const { state: picking, send, dismiss } = useCardAnswer(data, ask.onAnswer);
+  const [replied, setReplied] = useState<string | null>(null);
+  const announce = useAnnounce();
+  // Answered in words: said as a card's answer is (5.11), 「已回答：…」.
+  const state = replied === null ? picking : { kind: "done" as const, word: "已回答", line: `已回答：${replied}` };
   const [picked, setPicked] = useState<number | null>(null);
   const busy = state.kind === "busy";
   const done = state.kind === "done" ? state.word : undefined;
+  const reply = ask.reply;
+  // The answers as light buttons; a question asked in words has no 「回答」 that only opens: the line below answers it.
+  const answers =
+    data.answer.kind === "allow" ? (
+      <Button size="sm" data-answer="" busy={busy} done={done} onClick={() => void send({ kind: "allow" })}>
+        允许这一次
+      </Button>
+    ) : data.answer.kind === "choose" ? (
+      data.answer.choices.map((choice, index) => (
+        <Button
+          key={choice.label}
+          size="sm"
+          data-answer={index === 0 ? "" : undefined}
+          busy={busy && picked === index}
+          done={done && picked === index ? done : undefined}
+          disabled={(busy || Boolean(done)) && picked !== index}
+          onClick={() => {
+            setPicked(index);
+            void send({ kind: "choose", index });
+          }}
+        >
+          {choice.recommended ? `${choice.label} · 推荐` : choice.label}
+        </Button>
+      ))
+    ) : reply ? null : (
+      <Button size="sm" data-answer="" onClick={onOpen}>
+        {data.answer.label}
+      </Button>
+    );
+  // 「打开会话」 beside the answers; when it answers in words, last, under the line.
+  const opens =
+    data.answer.kind !== "open" || reply ? (
+      <Button size="sm" variant="ghost" onClick={onOpen}>
+        打开会话
+      </Button>
+    ) : null;
   return (
     <section
       data-ask={ask.session.id}
@@ -65,39 +111,25 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
       ) : null}
       {data.files.length && state.kind !== "done" ? <FilesRow files={data.files} /> : null}
       {state.kind === "done" ? null : (
-        <div className="flex flex-wrap items-center gap-2">
-          {data.answer.kind === "allow" ? (
-            <Button size="sm" data-answer="" busy={busy} done={done} onClick={() => void send({ kind: "allow" })}>
-              允许这一次
-            </Button>
-          ) : data.answer.kind === "choose" ? (
-            data.answer.choices.map((choice, index) => (
-              <Button
-                key={choice.label}
-                size="sm"
-                data-answer={index === 0 ? "" : undefined}
-                busy={busy && picked === index}
-                done={done && picked === index ? done : undefined}
-                disabled={(busy || Boolean(done)) && picked !== index}
-                onClick={() => {
-                  setPicked(index);
-                  void send({ kind: "choose", index });
-                }}
-              >
-                {choice.recommended ? `${choice.label} · 推荐` : choice.label}
-              </Button>
-            ))
-          ) : (
-            <Button size="sm" data-answer="" onClick={onOpen}>
-              {data.answer.label}
-            </Button>
-          )}
-          {data.answer.kind !== "open" ? (
-            <Button size="sm" variant="ghost" onClick={onOpen}>
-              打开会话
-            </Button>
-          ) : null}
-        </div>
+        reply ? (
+          <>
+            {answers ? <div className="flex flex-wrap items-center gap-2">{answers}</div> : null}
+            <ReplyLine
+              title={data.title}
+              reply={reply}
+              onReplied={(text) => {
+                setReplied(text);
+                announce(`已回答：${text}`);
+              }}
+            />
+            <div>{opens}</div>
+          </>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {answers}
+            {opens}
+          </div>
+        )
       )}
       {state.kind === "failed" ? (
         <Notice tone="error" onDismiss={dismiss}>
@@ -105,5 +137,46 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
         </Notice>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Answering a question asked in words, in place: one line, Enter sends
+ * (not while the input method composes, 3.6). One message id per draft,
+ * so sending the same words again after a failure types them once
+ * (messageId.ts). A failure says why under it; the words go back in the
+ * line only when they surely did not go (5.7).
+ */
+function ReplyLine({ title, reply, onReplied }: { title: string; reply: (text: string, messageId: string) => Promise<void>; onReplied: (text: string) => void }) {
+  const [draft, setDraft] = useState("");
+  const draftId = useDraftId();
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <LineInput
+        value={draft}
+        onChange={setDraft}
+        placeholder="自己写回答"
+        sendLabel={`把回答发给 ${title}`}
+        onSend={(text) => {
+          setError(null);
+          reply(text, draftId.for(text)).then(
+            () => {
+              draftId.sent();
+              onReplied(text);
+            },
+            (e: unknown) => {
+              if (putBack(e)) setDraft(text);
+              setError(failureText("没回答成", e));
+            },
+          );
+        }}
+      />
+      {error ? (
+        <Notice tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </Notice>
+      ) : null}
+    </div>
   );
 }

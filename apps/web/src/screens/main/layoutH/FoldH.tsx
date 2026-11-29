@@ -11,9 +11,9 @@ import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
-import { FireKeeperPage } from "./FireKeeperPage";
+import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { fleetBranches } from "./fleet";
-import { NoSessionsH, nothingAtAll, SoloEntry } from "./Home";
+import { NoSessionsH, nothingAtAll, SoloGroup } from "./Home";
 import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
 import { LeaderRow, SmithRow, type AskControls } from "./rows";
@@ -106,7 +106,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             />
           }
           pages={[
-            { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} /> },
+            { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }} /> },
             { key: "home", label: PAGE_LABELS[HOME_PAGE], node: home },
           ]}
         />
@@ -122,7 +122,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   );
 }
 
-/** Each project's Smith with its Leaders one step in, a red dot on a row that asks; 独行 in one row at the foot. */
+/** Each project's Smith with its Leaders one step in, a red dot on a row that asks; 独行 at the foot: a row for each that asks, the rest in one. */
 function FoldTree({ asks, selectedId, onOpen, onSolo }: { asks: AskControls; selectedId?: string; onOpen: OpenSession; onSolo: () => void }) {
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
@@ -172,8 +172,8 @@ function FoldTree({ asks, selectedId, onOpen, onSolo }: { asks: AskControls; sel
         </ul>
       </div>
       {hub.sessions.some((s) => s.role === "solo" && !s.ended && s.attention !== "archived") ? (
-        <div className="shrink-0 border-t border-border p-2">
-          <SoloEntry onSolo={onSolo} />
+        <div className="max-h-1/2 shrink-0 overflow-y-auto border-t border-border p-2">
+          <SoloGroup asks={asks} onOpen={onOpen} onSolo={onSolo} selectedId={selectedId} />
         </div>
       ) : null}
     </div>

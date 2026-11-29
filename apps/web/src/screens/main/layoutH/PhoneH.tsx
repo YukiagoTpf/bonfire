@@ -9,7 +9,7 @@ import type { Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
-import { FireKeeperPage } from "./FireKeeperPage";
+import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
 import { PhoneHome } from "./Home";
 import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
@@ -87,7 +87,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         />
       }
       pages={[
-        { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} /> },
+        { key: "fire-keeper", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: <FireKeeperPage newChat={newChat} onDismissNewChat={() => setNewChat(false)} onOpen={open} elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }} /> },
         {
           key: "home",
           label: PAGE_LABELS[HOME_PAGE],

@@ -7,6 +7,7 @@ export type IAsk = Ask;
 
 export interface IAskControls {
   askOf: (s: Session) => IAsk | undefined;
+  held: (id: string) => boolean;
   expanded: string | null;
   toggle: (id: string) => void;
   collapse: () => void;

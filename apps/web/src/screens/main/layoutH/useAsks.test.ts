@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { baseSnapshot } from "@/dev/fixtures/base";
 
 import { askTarget, sessionState } from "../layoutI/model";
-import { asking, asksUser } from "./useAsks";
+import { asking, asksUser, repliesInWords } from "./useAsks";
 
 const hub = baseSnapshot();
 const get = (id: string) => {
@@ -41,5 +41,23 @@ describe("who asks, in layouts H and I", () => {
     expect(rows.filter((s) => s.id === login.id)).toHaveLength(1);
     expect(rows.find((s) => s.id === login.id)?.escalation?.card).toBeDefined();
     expect(rows.some((s) => s.role === "worker")).toBe(false);
+  });
+});
+
+// A question asked in words (an escalation with no card) is answered from the row with a line of text (docs/web-ui.md 9).
+describe("repliesInWords", () => {
+  it("is a question with no card: the web-shop Smith passing up a Leader's question", () => {
+    expect(repliesInWords(get("codex:k-shop"))).toBe(true);
+  });
+
+  it("is not a card: its own, or a Worker's passed up through its Leader", () => {
+    expect(repliesInWords(get("claude:s-plan"))).toBe(false);
+    expect(repliesInWords(get("grok:l-ci"))).toBe(false);
+    const target = askTarget(hub, get("claude:l-login"));
+    expect(target && repliesInWords(target.session)).toBe(false);
+  });
+
+  it("is not a session that does not wait", () => {
+    expect(repliesInWords(get("grok:s-research"))).toBe(false);
   });
 });

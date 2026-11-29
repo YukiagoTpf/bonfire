@@ -28,6 +28,8 @@ import { ANSWERED_MS, askLine, askSpoken, type Ask } from "./useAsks";
 /** What the rows of one list share: who has something to answer, which one is open. */
 export interface AskControls {
   askOf: (s: Session) => Ask | undefined;
+  /** A row still saying how its answer went (5.11): it keeps its place for those 2 s. */
+  held: (id: string) => boolean;
   expanded: string | null;
   toggle: (id: string) => void;
   collapse: () => void;

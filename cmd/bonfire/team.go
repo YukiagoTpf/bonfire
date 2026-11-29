@@ -157,12 +157,9 @@ func teamWait(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 // teamAnswer looks the card up among the team's open cards (the answer's
 // words depend on its kind), then answers it.
 func teamAnswer(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
-	pos, err := parseArgs(fs, args)
+	pos, err := parseTeamAnswerArgs(fs, args)
 	if err != nil {
 		return nil, err
-	}
-	if len(pos) < 2 {
-		return nil, errors.New("usage: bonfire team answer <card> <answer...>")
 	}
 	st, err := teamAsk(&pb.TeamRequest{Op: &pb.TeamRequest_Status{Status: &pb.TeamStatus{}}})
 	if err != nil {
@@ -177,6 +174,17 @@ func teamAnswer(fs *flag.FlagSet, args []string) (*pb.TeamRequest, error) {
 		return nil, err
 	}
 	return &pb.TeamRequest{Op: &pb.TeamRequest_Answer{Answer: &pb.TeamAnswer{InteractionId: ix.Id, Resolution: res}}}, nil
+}
+
+func parseTeamAnswerArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) < 2 {
+		return nil, errors.New("usage: bonfire team answer <card> <answer...>")
+	}
+	return pos, nil
 }
 
 // findCard finds an open card by id or id prefix.

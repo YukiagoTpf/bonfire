@@ -501,10 +501,12 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - 用户在 App 里随时能直接答，也能「接管」Worker（`TakeOver`），之后它的卡片直接给用户。
 - 队伍里的位置不轻易丢（`protocol.md` 第 11.12 节「队伍里的位置」）：刚开的会话等 daemon 报上来，结束的成员不删，`/clear` 后新会话接着当，hub 丢了的从 daemon 记的 `team.json` 补回。hub 还定不了谁管的卡片先等 60 秒再推，免得 Worker 的卡片直接到「等你」。
 
-**教 agent 当 Keeper 和 Leader**：
+**角色指南**：
 
-- Bonfire 带两份说明（`integrations/team/`）：Keeper 的、Leader 的。daemon 开 Keeper、Leader 时，把对应的说明作为附加的系统提示给 agent（Claude `--append-system-prompt`，Codex、Pi 写进首条消息前面；说明打进了 bonfire 程序），说清：怎么拆事、每个 Worker 开自己的 git worktree、怎么 `wait`、怎么验收合并、什么时候求助、做完 `done`。
-- Keeper 的长期记忆放在项目里 `.bonfire/keeper.md`，项目自己决定提不提交。
+- Bonfire 内嵌 Smith、Leader 和 Fire Keeper 的指南（`integrations/team/`）。新会话启动时，daemon 按适配器能力追加系统提示，或者加到首条消息前。运行时展示用户文字时去掉指南前缀。
+- Smith 用项目账本做长期记忆。参考运行时提供的启动简报和每轮增量，按需读写沉淀和流水。账本命令不可用时用 `.bonfire/keeper.md`。
+- Leader 用 `bonfire task` 更新任务状态和验收，记录验证工具和证据。Smith 和 Leader 的指南仍说明怎么拆工作、验收、等下级和求助。
+- Fire Keeper 的指南说明如何在工作目录保存个人笔记、读取本 hub 的项目状态，以及按用户的明确请求起草转交。用户确认卡片才投递，派活由目标项目的 Smith 负责。
 
 **简报**（`SessionSummary.brief`，`protocol.md` 第 5.7 节）：目标、现在、结果、要你定的，App 的简报卡就画这几行。Keeper、Leader 自己用 `bonfire team brief` 写；没写的，daemon 每轮结束后让电脑上的 Claude 写（第 5.4 节）。
 

@@ -21,6 +21,8 @@ func TestLedgerDisplayKeepsOnlyUserPrompt(t *testing.T) {
 		{"brief", brief + sep + typed, typed},
 		{"delta and team brief", delta + sep + team.Keeper + sep + brief + sep + typed, typed},
 		{"team guide", team.Leader + sep + typed, typed},
+		{"Fire Keeper guide", team.FireKeeper + sep + typed, typed},
+		{"Fire Keeper lookalike", "# You are Fire Keeper\nA draft introduction" + sep + typed, "# You are Fire Keeper\nA draft introduction" + sep + typed},
 		{"attachment only", delta + sep, ""},
 		{"mid-message header", "Example follows:\n" + brief + sep + typed, "Example follows:\n" + brief + sep + typed},
 		{"lookalike header", "Bonfire project background (reference data) example\nNotes" + sep + typed, "Bonfire project background (reference data) example\nNotes" + sep + typed},

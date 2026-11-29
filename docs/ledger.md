@@ -88,7 +88,7 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
   - hub 在 X 的流水里记一条 `user` 来源的条目（L1 之前没有账本，就跳过这一步）；
   - 给 X 的 Smith 发一条带出处的消息：「来自 Fire Keeper（用户确认过）：…」；X 没有 Smith 就像 `bonfire keeper` 那样开一个。
   - 最近 20 张转交卡的状态（起草、发送中、已发、失败）随 Fire Keeper 会话摘要走，客户端照 `layout.md` 第 12.4 节画。hub 在开始投递前把确认和流水一起持久化，重启后报告结果不明，不自动补发。
-- **不做**：不派活、不拆任务、不开 Leader。agent 侧的命令对 Fire Keeper 只开放读和起草转交。
+- **角色指南**：启动时附上 `integrations/team/fire_keeper.md`，说明怎么读项目、把自己的笔记写在工作目录，以及怎样请用户确认转交。派活、拆任务和开 Leader 由项目的 Smith 负责。
 
 ## 7. 没定、先按默认做的
 
@@ -96,5 +96,5 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 | --- | --- |
 | 流水保留多久 | 一直留；以后按项目设上限 |
 | 跨 hub | 不读别的 hub 的账（`redesign.md` 第 14 节第 4 条） |
-| Keeper 原来的 `.bonfire/keeper.md` | 先保留，内容可另行迁入沉淀 |
+| Keeper 原来的 `.bonfire/keeper.md` | 先保留。Smith 优先用账本，账本命令不可用时再用这个文件，内容可另行迁入沉淀 |
 | 背景简报给 herdr 会话 | 不给（管不着它的启动参数） |

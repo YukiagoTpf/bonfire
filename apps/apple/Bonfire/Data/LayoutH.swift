@@ -5,10 +5,12 @@ import Foundation
 // that asks, answered in place. Only the words on screen change: code,
 // fields and the protocol keep keeper.
 
-/// Which shell the app shows: the tabs, or layout H. Layout H is only in
-/// debug builds, behind BONFIRE_LAYOUT=h in the environment
-/// (SIMCTL_CHILD_BONFIRE_LAYOUT=h) or `-BONFIRE_LAYOUT h` as launch
-/// arguments; a release build always shows the tabs (docs/layout.md 12).
+/// Which shell the app shows: the tabs, or layout H (docs/layout.md 12).
+/// A release build shows layout H (from 2026-11-29); the user default
+/// BONFIRE_LAYOUT = "tabs" brings the tabs back. Debug builds, which the
+/// tests and the simulator drivers run, keep the tabs unless BONFIRE_LAYOUT=h
+/// is in the environment (SIMCTL_CHILD_BONFIRE_LAYOUT=h) or given as
+/// `-BONFIRE_LAYOUT h` at launch.
 enum AppLayout: Equatable {
     case tabs, h
 
@@ -17,7 +19,7 @@ enum AppLayout: Equatable {
         let v = ProcessInfo.processInfo.environment["BONFIRE_LAYOUT"] ?? UserDefaults.standard.string(forKey: "BONFIRE_LAYOUT")
         return v?.lowercased() == "h" ? .h : .tabs
         #else
-        return .tabs
+        return UserDefaults.standard.string(forKey: "BONFIRE_LAYOUT")?.lowercased() == "tabs" ? .tabs : .h
         #endif
     }()
 }

@@ -237,7 +237,7 @@ fun SessionScreen(
         val t = hubs.draft(hub.account.hubId, key)
         if (t != draft) draft = t
     }
-    val cards = hub.fleet.pending.filter { it.session.key() == key }
+    val cards = ownPendingCards(hub.fleet.pending, key)
     val state = summary?.state ?: SessionState.SESSION_STATE_UNKNOWN
     val ended = summary?.host_status == HostStatus.HOST_STATUS_NOT_RUNNING
     val p = palette

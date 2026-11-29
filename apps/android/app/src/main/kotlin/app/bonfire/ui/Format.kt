@@ -1,6 +1,6 @@
 package app.bonfire.ui
 
-import bonfire.v1.Attention
+import app.bonfire.data.key
 import bonfire.v1.Interaction
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
@@ -137,10 +137,23 @@ fun interruptedLine(t: Turn, zone: TimeZone = TimeZone.getDefault()): String {
     return if (at > 0) "已中断 · ${clock24(at, zone)}" else "已中断"
 }
 
-/** Whether the session waits on the user, not working (docs/ui-guidelines.md 9.7). */
+/**
+ * Pending cards that belong to this session itself (not a Worker's card whose
+ * `handled_by` points to its Leader).
+ */
+fun ownPendingCards(pending: List<Interaction>, sessionKey: String): List<Interaction> =
+    pending.filter { it.session.key() == sessionKey }
+
+/**
+ * Whether this session itself waits on a pending answer, not working
+ * (docs/ui-guidelines.md 9.7). Does not check `attention == WAITING_ON_YOU`,
+ * which a Leader gets when a Worker escalates while the Leader's own turn is
+ * still running; `pending_interactions` in the hub only counts this session's
+ * own pending cards.
+ */
 fun isWaitingOnUser(session: SessionSummary?, pendingCards: Int): Boolean =
     pendingCards > 0 || session?.state == SessionState.SESSION_STATE_NEEDS_YOU ||
-        (session?.pending_interactions ?: 0) > 0 || session?.attention == Attention.ATTENTION_WAITING_ON_YOU
+        (session?.pending_interactions ?: 0) > 0
 
 /** Whether a turn shows its live activity line and spinner (docs/ui-guidelines.md 9.7). */
 fun showsActivity(turnState: TurnState, session: SessionSummary?, pendingCards: Int): Boolean =

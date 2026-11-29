@@ -15,7 +15,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { CloseIcon, DisbandIcon, EndSessionIcon, ExpandIcon, ForwardIcon, InterjectIcon, MoreIcon, ReadOnlyIcon, StopIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
-import { Notice } from "@/ui/Notice";
+import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { CardTimeText } from "../../cards/StateText";
 import { EarlierTurns, useSessionScroll } from "../../session/EarlierTurns";
@@ -105,7 +105,7 @@ export function SessionPane({
   const [steer, setSteer] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const box = useRef<SendBoxHandle>(null);
   const { scroller, onScroll, beginHold, endHold } = useSessionScroll(session.id);
   useMarkSeen(session);
@@ -114,7 +114,8 @@ export function SessionPane({
   const shownWorker = workers.find((w) => w.id === worker);
   const working = session.attention === "working";
   const isLeader = session.role === "leader";
-  const fail = (e: unknown) => setNotice(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
+  const failText = (text: string) => setNotice({ tone: "error", text });
 
   if (!detail) return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
 
@@ -193,15 +194,23 @@ export function SessionPane({
               onOpenSession={(id) => (workers.some((w) => w.id === id) ? onWorker(id) : onOpen(id))}
               onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
             />
-            <BackgroundTasks session={session} tasks={detail.background} onError={setNotice} />
-            <QueuedList session={session} queued={detail.queued} onError={setNotice} />
+            <BackgroundTasks session={session} tasks={detail.background} onError={failText} />
+            <QueuedList
+              session={session}
+              queued={detail.queued}
+              onWithdrawn={(taken) => {
+                box.current?.appendDraft(taken);
+                setNotice({ tone: "done", text: "已撤回，放回输入框了" });
+              }}
+              onError={failText}
+            />
           </div>
         </div>
         <div className="shrink-0 border-t border-border bg-bg">
           <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
             {notice ? (
-              <Notice tone="error" onDismiss={() => setNotice(null)}>
-                {notice}
+              <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
+                {notice.text}
               </Notice>
             ) : null}
             <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />

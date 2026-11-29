@@ -58,4 +58,18 @@ describe("FakeTransport", () => {
       t.dispose();
     }
   });
+
+  it("withdrawQueued returns the withdrawn message's text", async () => {
+    const snapshot = baseSnapshot();
+    const id = "claude:l-login";
+    const first = snapshot.details[id]!.queued[0]!;
+    const t = new FakeTransport({ title: "withdraw", snapshot: () => snapshot });
+    try {
+      const taken = await t.withdrawQueued(id, first.id);
+      expect(taken).toBe(first.text);
+      expect(t.getSnapshot().details[id]!.queued.some((q) => q.id === first.id)).toBe(false);
+    } finally {
+      t.dispose();
+    }
+  });
 });

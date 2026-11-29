@@ -195,11 +195,17 @@ export class FakeTransport implements Transport {
     });
   }
 
-  async withdrawQueued(sessionId: string, queuedId: string): Promise<void> {
+  async withdrawQueued(sessionId: string, queuedId: string): Promise<string> {
     await this.pause(200);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    let taken = "";
     this.update(sessionId, (_s, d) => {
+      const found = d.queued.find((q) => q.id === queuedId);
+      if (found) taken = found.text;
       d.queued = d.queued.filter((q) => q.id !== queuedId);
     });
+    if (!taken) throw new Error("那条已经不在排队了");
+    return taken;
   }
 
   async sendQueuedNow(sessionId: string, queuedId: string): Promise<void> {

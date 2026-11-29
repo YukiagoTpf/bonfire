@@ -85,3 +85,19 @@ test("loading earlier turns prepends older turns and keeps scroll position", asy
   await expect(scroller.getByText("从入口日志开始排查")).toBeVisible();
   await expect(btn).toHaveCount(0);
 });
+
+test("withdrawing a queued message puts it back into the composer without clobbering an unsaved draft", async ({ page }) => {
+  await page.goto("/dev/frame/session/agy?theme=light");
+  const box = page.getByRole("textbox", { name: "等这轮结束再发" });
+  const queued = await queueOne(page, "第一条排队消息");
+  await queueOne(page, "第二条排队消息");
+
+  // Empty composer: withdrawn message fills it.
+  await queued.getByRole("button", { name: "撤回「第一条排队消息」" }).click();
+  await expect(box).toHaveValue("第一条排队消息");
+
+  // Unsaved draft already in composer: withdrawing another appends on a new line instead of clobbering.
+  await box.fill("正在写的草稿");
+  await queued.getByRole("button", { name: "撤回「第二条排队消息」" }).click();
+  await expect(box).toHaveValue("正在写的草稿\n第二条排队消息");
+});

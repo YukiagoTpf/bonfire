@@ -61,7 +61,8 @@ export interface Transport {
    */
   listModels(sessionId: string): Promise<ModelOption[]>;
   setOption(sessionId: string, option: SessionOption, value: string, options?: { relaunch?: boolean }): Promise<void>;
-  withdrawQueued(sessionId: string, queuedId: string): Promise<void>;
+  /** Withdraws a queued message and returns its full text so the composer can restore it (protocol §6.5). */
+  withdrawQueued(sessionId: string, queuedId: string): Promise<string>;
   sendQueuedNow(sessionId: string, queuedId: string): Promise<void>;
   stopTask(sessionId: string, taskId: string): Promise<void>;
   endSession(sessionId: string): Promise<void>;
@@ -93,4 +94,13 @@ export function failureText(what: string, e: unknown, after = ""): string {
  */
 export function putBack(e: unknown): boolean {
   return !(e instanceof MaybeDoneError);
+}
+
+/**
+ * Restores a withdrawn queued message into the composer without clobbering
+ * an unsaved draft already typed there (follows iOS SessionView.queue).
+ */
+export function appendWithdrawn(draft: string, taken: string): string {
+  if (!taken) return draft;
+  return draft.length === 0 ? taken : `${draft}\n${taken}`;
 }

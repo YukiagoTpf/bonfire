@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DeletedSchema, FleetUpdateSchema, ItemsPageSchema, ModelListSchema, ModelOptionSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema, TurnsPageSchema } from "@/protocol/bonfire/v1/client_pb";
+import { DeletedSchema, FleetUpdateSchema, ItemsPageSchema, ModelListSchema, ModelOptionSchema, QueueActionResultSchema, SendResultSchema, SessionItemsSchema, SessionSnapshotSchema, TurnsPageSchema } from "@/protocol/bonfire/v1/client_pb";
 import { Delivery, ItemSchema, Refusal, SendRefusalSchema, SessionRefSchema, SessionRole, SessionState, SessionSummarySchema, TurnSchema, TurnState } from "@/protocol/bonfire/v1/types_pb";
 
 import { MaybeDoneError } from "@/model/transport";
@@ -380,5 +380,22 @@ describe("HubTransport", () => {
     await flush();
     expect(last().requests("itemsRequest")).toHaveLength(8);
     expect(t.getSnapshot().details[KEY]!.hasEarlier).toBeFalsy();
+  });
+
+  it("withdrawQueued returns the full text from QueueActionResult and explains invalid withdraw", async () => {
+    const { t, last } = setup();
+    await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", queued: ["short preview"] })]);
+    const queuedId = t.getSnapshot().details[KEY]!.queued[0]!.id;
+
+    const taken = t.withdrawQueued(KEY, queuedId);
+    await flush();
+    const req = last().requests("queueAction")[0]!;
+    last().reply(req.id, { case: "queueActionResult", value: create(QueueActionResultSchema, { text: "full withdrawn text beyond summary" }) });
+    await expect(taken).resolves.toBe("full withdrawn text beyond summary");
+
+    const invalid = t.withdrawQueued(KEY, queuedId);
+    await flush();
+    last().replyError(last().requests("queueAction")[1]!.id, "invalid");
+    await expect(invalid).rejects.toThrow("排队里还有电脑上打的消息，没法只撤这一条");
   });
 });

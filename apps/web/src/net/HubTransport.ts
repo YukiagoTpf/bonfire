@@ -386,20 +386,26 @@ export class HubTransport implements Transport {
     await plain(this.link.call({ case: "setSessionOptions", value: create(SetSessionOptionsSchema, { session: refOf(sessionId), ...field }) }));
   }
 
-  async withdrawQueued(sessionId: string, queuedId: string): Promise<void> {
-    await this.queue(sessionId, queuedId, QueueActionKind.WITHDRAW);
+  async withdrawQueued(sessionId: string, queuedId: string): Promise<string> {
+    const reply = await this.queue(sessionId, queuedId, QueueActionKind.WITHDRAW);
+    if (reply.body.case === "queueActionResult" && reply.body.value.text) return reply.body.value.text;
+    return parseQueuedId(queuedId).text;
   }
 
   async sendQueuedNow(sessionId: string, queuedId: string): Promise<void> {
     await this.queue(sessionId, queuedId, QueueActionKind.SEND_NOW);
   }
 
-  private async queue(sessionId: string, queuedId: string, action: QueueActionKind) {
+  private async queue(sessionId: string, queuedId: string, action: QueueActionKind): Promise<Envelope> {
     const { index, text } = parseQueuedId(queuedId);
     try {
-      await this.link.call({ case: "queueAction", value: create(QueueActionSchema, { session: refOf(sessionId), action, index, text }) });
+      return await this.link.call({ case: "queueAction", value: create(QueueActionSchema, { session: refOf(sessionId), action, index, text }) });
     } catch (e) {
       if (e instanceof HubError && e.code === "not_found") throw new Error("那条已经不在排队了", { cause: e });
+      if (e instanceof HubError && e.code === "invalid" && action === QueueActionKind.WITHDRAW) {
+        throw new Error("排队里还有电脑上打的消息，没法只撤这一条", { cause: e });
+      }
+      if (e instanceof HubError && e.inFlight) throw new MaybeDoneError(reasonOf(e), { cause: e });
       throw new Error(reasonOf(e), { cause: e });
     }
   }

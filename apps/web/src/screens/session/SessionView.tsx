@@ -5,7 +5,7 @@ import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
 import { useDraftId } from "@/model/messageId";
-import { failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
+import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
@@ -101,8 +101,16 @@ export function SessionView({
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [view, setView] = useState<"talk" | "team">("talk");
   const { scroller, onScroll, beginHold, endHold } = useSessionScroll(sessionId);
+  const draft = drafts[sessionId] ?? "";
+  const setDraftFor = (id: string, next: string | ((cur: string) => string)) =>
+    setDrafts((all) => {
+      const cur = all[id] ?? "";
+      const val = typeof next === "function" ? next(cur) : next;
+      return val === cur ? all : { ...all, [id]: val };
+    });
   const page = useRef<HTMLDivElement>(null);
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
@@ -173,7 +181,15 @@ export function SessionView({
                 />
               )}
               <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
-              <QueuedList session={session} queued={detail.queued} onError={fail} />
+              <QueuedList
+                session={session}
+                queued={detail.queued}
+                onWithdrawn={(taken) => {
+                  setDraftFor(session.id, (cur) => appendWithdrawn(cur, taken));
+                  setNotice({ tone: "done", text: "已撤回，放回输入框了" });
+                }}
+                onError={fail}
+              />
             </>
           )}
         </div>
@@ -182,6 +198,8 @@ export function SessionView({
         <div className={chat ? "mx-auto max-w-180 px-4 pt-2 pb-3" : "mx-auto max-w-3xl px-4 pt-2 pb-3"}>
           <SessionComposer
             chat={chat}
+            draft={draft}
+            onDraft={(next) => setDraftFor(session.id, next)}
             suggestions={detail.suggestions ?? []}
             session={session}
             notice={notice}
@@ -327,6 +345,8 @@ const DANGEROUS_MODES = new Set(["auto", "full access", "bypassPermissions"]);
 /** Input bar and the pills above it, each by caps (1.11). */
 function SessionComposer({
   session,
+  draft,
+  onDraft,
   notice,
   onNotice,
   pointer,
@@ -335,6 +355,8 @@ function SessionComposer({
   suggestions,
 }: {
   session: Session;
+  draft: string;
+  onDraft: (next: string) => void;
   /** A chat's input: no pills; quick replies and 「@项目」 over it instead (ChatExtras). */
   chat: boolean;
   suggestions: readonly string[];
@@ -347,7 +369,6 @@ function SessionComposer({
 }) {
   const transport = useTransport();
   const names = useNames();
-  const [draft, setDraft] = useState("");
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
   const [target, setTarget] = useState<string | null>(null);
@@ -478,7 +499,7 @@ function SessionComposer({
   return (
     <Composer
       value={draft}
-      onChange={setDraft}
+      onChange={onDraft}
       placeholder={
         working
           ? sendLabel(session, way)
@@ -501,7 +522,7 @@ function SessionComposer({
           () => draftId.sent(),
           (e: unknown) => {
             if (putBack(e)) {
-              setDraft(text);
+              onDraft(text);
               setTarget(handTo);
             }
             onNotice({ tone: "error", text: failureText("没发出去", e) });
@@ -515,7 +536,7 @@ function SessionComposer({
       }
       onAttach={caps.images || caps.files ? () => onNotice({ tone: "info", text: "演示里还不能加文件" }) : undefined}
       toolbar={
-        chat ? <ChatExtras draft={draft} onDraft={setDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : controls
+        chat ? <ChatExtras draft={draft} onDraft={onDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : controls
       }
       notice={noticeLine}
     />

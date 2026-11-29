@@ -86,6 +86,13 @@ struct HFireKeeperPage: View {
                 // Distinct view identity per (hub, key) so switching spaces never mixes drafts or scroll state.
                 .id("\(hub.id)|\(key)")
                 .background { FireKeeperGlow() }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    HubPluginApprovalNoticeButton(hub: hub) {
+                        nav.open(.plugins(hubId: hub.id))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
         } else {
             emptyState
                 .background { FireKeeperGlow() }
@@ -109,6 +116,14 @@ struct HFireKeeperPage: View {
         let places = hubs.fireKeeperPlaces(in: activeSpaceId)
         let ended = hubs.endedFireKeeper(in: activeSpaceId)
 
+        VStack(spacing: 8) {
+            if let hub = hubs.hub(activeSpaceId ?? "") {
+                HubPluginApprovalNoticeButton(hub: hub) {
+                    nav.open(.plugins(hubId: hub.id))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
         ContentUnavailableView {
             VStack(spacing: 12) {
                 FireKeeperAvatar(size: 56, hubId: activeSpaceId, strict: activeSpaceId != nil)
@@ -150,6 +165,7 @@ struct HFireKeeperPage: View {
                     .padding(.top, 4)
                 }
             }
+        }
         }
     }
 }

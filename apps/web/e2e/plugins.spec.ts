@@ -123,4 +123,53 @@ test.describe("Machine plugins UI (docs/layout.md 12.8)", () => {
     await expect(page.getByText(/TLS/)).toBeVisible();
     await expect(input).toHaveValue("");
   });
+
+  test("lists Firelink first in the selector and shows hub secret TLS error", async ({ page }) => {
+    await page.setViewportSize({ width: 402, height: 874 });
+    await page.goto("/dev/frame/plugins/hub");
+    await expect(page.getByRole("heading", { name: "插件" })).toBeVisible();
+    const chips = page.getByRole("button", { name: /Firelink|my-mac|dev-box/ });
+    await expect(chips.first()).toHaveText(/Firelink/);
+
+    await page.goto("/dev/frame/plugins/hub-secret-tls");
+    await expect(page.getByText(/TLS/)).toBeVisible();
+    const hubInput = page.locator("#plugin-secret-input");
+    await hubInput.fill("plain-http-secret");
+    await page.getByRole("button", { name: "保存密钥" }).click();
+    await expect(page.getByText(/TLS/)).toBeVisible();
+    await expect(hubInput).toHaveValue("");
+  });
+
+  test("approves, denies, reports a lost race, times out, and refetches approvals", async ({ page }) => {
+    await page.setViewportSize({ width: 402, height: 874 });
+
+    await page.goto("/dev/frame/plugins/approvals");
+    await expect(page.getByText(/hello from Fire Keeper/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "批准" })).toBeVisible();
+    await page.getByRole("button", { name: "收起参数" }).click();
+    await expect(page.getByRole("button", { name: "批准" })).toHaveCount(0);
+    await page.getByRole("button", { name: "展开参数" }).click();
+    await page.getByRole("button", { name: "批准" }).click();
+    await expect(page.getByRole("button", { name: "批准" })).toHaveCount(0);
+
+    await page.goto("/dev/frame/plugins/approvals");
+    await page.getByRole("button", { name: "拒绝" }).click();
+    await expect(page.getByText(/hello from Fire Keeper/)).toHaveCount(0);
+
+    await page.goto("/dev/frame/plugins/approvals-lost");
+    await page.getByRole("button", { name: "批准" }).click();
+    await expect(page.getByText("已在别的设备上处理")).toBeVisible();
+
+    await page.goto("/dev/frame/plugins/approvals-timeout");
+    await expect(page.getByText(/hello from Fire Keeper/)).toBeVisible();
+    await expect(page.getByText(/hello from Fire Keeper/)).toHaveCount(0, { timeout: 4000 });
+
+    await page.goto("/dev/frame/plugins/approvals-reconnect");
+    await expect(page.getByText(/hello from Fire Keeper/)).toBeVisible({ timeout: 4000 });
+
+    await page.goto("/dev/frame/plugins/approvals-notice");
+    await expect(page.getByRole("button", { name: /Firelink 插件 hub-echo 要你批准 1 个操作/ })).toBeVisible();
+    await page.getByRole("button", { name: /Firelink 插件 hub-echo 要你批准 1 个操作/ }).click();
+    await expect(page.getByText(/hello from Fire Keeper/)).toBeVisible();
+  });
 });

@@ -424,7 +424,8 @@ final class HubLink {
                         // hub_update: a newer firelink comes as an event (docs/protocol.md §3.6).
                         // ledger: canonical projects, tasks, ledger and Fire Keeper (docs/protocol.md §5.9).
                         // plugins: owner-only machine plugin management (docs/protocol.md §11.13).
-                        $0.capabilities = ["terminal", "hub_update", "ledger", "plugins"]
+                        // hub_plugins: Firelink's own plugins and owner tool-call approvals (§11.14).
+                        $0.capabilities = ["terminal", "hub_update", "ledger", "plugins", "hub_plugins"]
                         $0.drops = told
                     }
                 })

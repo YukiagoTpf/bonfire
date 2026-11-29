@@ -4,9 +4,37 @@ import Observation
 // MARK: - Pure plugin access, revision ordering, validation & labels (docs/protocol.md §11.13, docs/layout.md §12.8)
 
 nonisolated enum PluginAccess {
+    /// Catalog / request key for Firelink's own plugins (matches hub `hubPluginTarget`).
+    static let hubKey = "@hub"
+    static let firelinkLabel = "Firelink"
+
     /// Owner devices on hubs advertising `plugins` capability may manage machine plugins (ui-guidelines 1.11).
     static func canManagePlugins(role: String, capabilities: [String]) -> Bool {
         role == "owner" && capabilities.contains("plugins")
+    }
+
+    /// Owner devices that also negotiated `hub_plugins` may manage Firelink itself (protocol §11.14).
+    static func canManageHubPlugins(role: String, capabilities: [String]) -> Bool {
+        canManagePlugins(role: role, capabilities: capabilities) && capabilities.contains("hub_plugins")
+    }
+
+    static func catalogKey(_ state: Bonfire_V1_PluginState) -> String {
+        state.hub ? hubKey : state.machineID
+    }
+
+    static func fillTarget(_ req: inout Bonfire_V1_PluginRequest, machineID: String) {
+        if machineID == hubKey {
+            req.machineID = ""
+            req.hub = true
+        } else {
+            req.machineID = machineID
+            req.hub = false
+        }
+    }
+
+    static func sourceLabel(hub: Bool, machineID: String, machineName: String) -> String {
+        if hub || machineID == hubKey { return firelinkLabel }
+        return machineName.isEmpty ? machineID : machineName
     }
 }
 
@@ -18,19 +46,78 @@ nonisolated struct PluginCatalogState: Equatable {
     /// (drops strictly older snapshots so out-of-order snapshot replies cannot clobber live pushes).
     @discardableResult
     mutating func apply(_ incoming: Bonfire_V1_PluginState) -> Bool {
-        guard !incoming.machineID.isEmpty else { return false }
-        if let existing = machines[incoming.machineID],
+        let key = PluginAccess.catalogKey(incoming)
+        guard !key.isEmpty else { return false }
+        if let existing = machines[key],
            existing.revision > 0, incoming.revision > 0,
            incoming.revision < existing.revision
         {
             return false
         }
-        machines[incoming.machineID] = incoming
+        machines[key] = incoming
         return true
     }
 
     func state(for machineID: String) -> Bonfire_V1_PluginState? {
         machines[machineID]
+    }
+}
+
+/// In-memory pending Firelink tool-call approvals (protocol §11.14). Not persisted.
+nonisolated struct HubPluginApprovalStore: Equatable {
+    private(set) var items: [Bonfire_V1_HubPluginToolApproval] = []
+
+    @discardableResult
+    mutating func apply(_ incoming: Bonfire_V1_HubPluginToolApproval) -> Bool {
+        guard !incoming.id.isEmpty else { return false }
+        if !incoming.pending {
+            let before = items.count
+            items.removeAll { $0.id == incoming.id }
+            return items.count != before
+        }
+        if let i = items.firstIndex(where: { $0.id == incoming.id }) {
+            items[i] = incoming
+            return true
+        }
+        items.append(incoming)
+        return true
+    }
+
+    mutating func replaceAll(_ page: [Bonfire_V1_HubPluginToolApproval]) {
+        var seen = Set<String>()
+        items = page.filter { item in
+            item.pending && !item.id.isEmpty && seen.insert(item.id).inserted
+        }
+    }
+
+    mutating func remove(_ id: String) {
+        items.removeAll { $0.id == id }
+    }
+
+    static func noticeText(_ items: [Bonfire_V1_HubPluginToolApproval]) -> String? {
+        let pending = items.filter(\.pending)
+        if pending.isEmpty { return nil }
+        if pending.count == 1 {
+            let name = pending[0].call.pluginID
+            return "Firelink 插件 \(name.isEmpty ? "插件" : name) 要你批准 1 个操作"
+        }
+        return "Firelink 插件要你批准 \(pending.count) 个操作"
+    }
+
+    static func prettyArgs(_ args: [String]) -> String {
+        let parsed: [Any] = args.map { raw in
+            if let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) {
+                return obj
+            }
+            return raw
+        }
+        if JSONSerialization.isValidJSONObject(parsed),
+           let data = try? JSONSerialization.data(withJSONObject: parsed, options: [.prettyPrinted, .sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            return text
+        }
+        return "[\n" + args.map { "  \($0)" }.joined(separator: ",\n") + "\n]"
     }
 }
 
@@ -436,7 +523,7 @@ final class PluginManager {
         do {
             let reply = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.state = Bonfire_V1_PluginGetState()
                 }
             }, timeout: Self.pluginTimeout)
@@ -458,7 +545,7 @@ final class PluginManager {
         do {
             let reply = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.available = .with { $0.source = source }
                 }
             }, timeout: Self.pluginTimeout)
@@ -482,7 +569,7 @@ final class PluginManager {
         do {
             let reply = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.install = .with {
                         $0.pluginID = pluginID
                         $0.source = source
@@ -517,7 +604,7 @@ final class PluginManager {
         do {
             let reply = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.upgrade = .with {
                         $0.pluginID = pluginID
                         $0.confirmationToken = token
@@ -551,7 +638,7 @@ final class PluginManager {
         do {
             _ = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.remove = .with { $0.pluginID = pluginID; $0.purge = purge }
                 }
             }, timeout: Self.pluginTimeout)
@@ -572,7 +659,7 @@ final class PluginManager {
         do {
             _ = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.setConfig = .with { $0.pluginID = pluginID; $0.name = name; $0.value = value }
                 }
             }, timeout: Self.pluginTimeout)
@@ -604,7 +691,7 @@ final class PluginManager {
         do {
             _ = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.setSecret = .with {
                         $0.pluginID = pluginID
                         $0.name = name
@@ -630,7 +717,7 @@ final class PluginManager {
         do {
             _ = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.addSource = .with { $0.source = source }
                 }
             }, timeout: Self.pluginTimeout)
@@ -651,7 +738,7 @@ final class PluginManager {
         do {
             _ = try await hub.link.call(.with {
                 $0.pluginRequest = .with {
-                    $0.machineID = machineID
+                    PluginAccess.fillTarget(&$0, machineID: machineID)
                     $0.removeSource = .with { $0.source = source }
                 }
             }, timeout: Self.pluginTimeout)
@@ -737,6 +824,7 @@ final class DemoPluginStore {
     private var states: [String: Bonfire_V1_PluginState] = [:]
     private var auditEntries: [Bonfire_V1_PluginAuditEntry] = []
     private var pendingTokens: [String: Bonfire_V1_PluginApproval] = [:]
+    private var pendingTools: [Bonfire_V1_HubPluginToolApproval] = []
     private var seq: UInt64 = 10
 
     init() {
@@ -754,6 +842,12 @@ final class DemoPluginStore {
                 $0.machineID = "my-pc"
                 $0.revision = 1
                 $0.online = false
+                $0.supported = true
+            }
+            states[PluginAccess.hubKey] = .with {
+                $0.hub = true
+                $0.revision = 1
+                $0.online = true
                 $0.supported = true
             }
         } else {
@@ -830,6 +924,38 @@ final class DemoPluginStore {
                 $0.online = true
                 $0.supported = false
             }
+            states[PluginAccess.hubKey] = .with {
+                $0.hub = true
+                $0.revision = 2
+                $0.online = true
+                $0.supported = true
+                $0.sources = [
+                    .with {
+                        $0.name = "internal"
+                        $0.kind = "git"
+                        $0.url = "https://git.example.com/acme/bonfire-extensions.git"
+                        $0.ref = "main"
+                        $0.trust = "ask"
+                    },
+                ]
+                $0.installed = [
+                    .with {
+                        $0.manifest = .with {
+                            $0.pluginID = "hub-echo"
+                            $0.version = "0.1.0"
+                            $0.source = "internal"
+                            $0.commit = "0123456789abcdef0123456789abcdef01234567"
+                            $0.provides = ["agent_tools"]
+                            $0.permissions = ["fleet.read"]
+                            $0.description_p = "Firelink 上的示例工具插件"
+                        }
+                        $0.secrets = [
+                            .with { $0.name = "ECHO_TOKEN"; $0.description_p = "调用回声接口的密钥"; $0.set = false },
+                        ]
+                    },
+                ]
+            }
+            pendingTools = [Self.sampleToolApproval()]
         }
 
         if emptyMode {
@@ -843,7 +969,32 @@ final class DemoPluginStore {
                 .with { $0.id = 104; $0.tsMs = now - 180 * 60_000; $0.deviceID = "owner-web"; $0.machineID = "my-mac"; $0.action = "add_source"; $0.result = "ok" },
                 .with { $0.id = 103; $0.tsMs = now - 360 * 60_000; $0.deviceID = "owner-mac"; $0.machineID = "my-mac"; $0.pluginID = "calendar-brief"; $0.action = "upgrade"; $0.result = "ok" },
                 .with { $0.id = 102; $0.tsMs = now - 720 * 60_000; $0.deviceID = "owner-mac"; $0.machineID = "my-pc"; $0.action = "state"; $0.result = "env_offline" },
+                .with { $0.id = 101; $0.tsMs = now - 1080 * 60_000; $0.deviceID = "owner-web"; $0.hub = true; $0.pluginID = "hub-echo"; $0.action = "set_secret"; $0.result = "ok" },
             ]
+        }
+    }
+
+    func pendingToolApprovals() -> [Bonfire_V1_HubPluginToolApproval] { pendingTools }
+
+    func decideTool(id: String, approve: Bool) -> String? {
+        let mode = ProcessInfo.processInfo.environment["BONFIRE_DEMO_PLUGIN_DECIDE"] ?? ""
+        pendingTools.removeAll { $0.id == id }
+        if mode == "lost" { return "已在别的设备上处理" }
+        _ = approve
+        return nil
+    }
+
+    static func sampleToolApproval() -> Bonfire_V1_HubPluginToolApproval {
+        .with {
+            $0.id = "appr-1"
+            $0.pending = true
+            $0.expiresAtMs = nowMs() + 120_000
+            $0.call = .with {
+                $0.pluginID = "hub-echo"
+                $0.command = "echo"
+                $0.args = [#"{"text":"hello from Fire Keeper","n":2}"#]
+                $0.session = .with { $0.machineID = "my-mac"; $0.envID = "native"; $0.sessionID = "claude:super" }
+            }
         }
     }
 
@@ -1065,7 +1216,11 @@ final class DemoPluginStore {
             $0.id = nextID
             $0.tsMs = nowMs()
             $0.deviceID = "owner-iphone"
-            $0.machineID = machineID
+            if machineID == PluginAccess.hubKey {
+                $0.hub = true
+            } else {
+                $0.machineID = machineID
+            }
             $0.pluginID = pluginID
             $0.action = action
             $0.result = result

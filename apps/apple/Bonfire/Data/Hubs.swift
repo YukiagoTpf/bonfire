@@ -37,6 +37,8 @@ final class Hub: Identifiable {
     @ObservationIgnored lazy var demoLedger = DemoLedgerStore()
     @ObservationIgnored lazy var demoPlugins = DemoPluginStore()
     #endif
+    var pluginApprovals = HubPluginApprovalStore()
+    @ObservationIgnored fileprivate var pluginApprovalSubscribed = false
 
     /// Current transport for this space (direct or via personal hub relay).
     var transport: SpaceTransport { link.transport }
@@ -403,6 +405,7 @@ final class Hubs {
             personal.demo = true
             personal.fleetLoaded = true
             personal.heardAt = Date.now.addingTimeInterval(-3 * 60)
+            personal.pluginApprovals.replaceAll(personal.demoPlugins.pendingToolApprovals())
 
             let companyOffline = ProcessInfo.processInfo.environment["BONFIRE_DEMO_COMPANY_OFFLINE"] == "1"
             let companyRelay = ProcessInfo.processInfo.environment["BONFIRE_DEMO_COMPANY_RELAY"] == "1"
@@ -413,6 +416,7 @@ final class Hubs {
             )
             company.demo = true
             company.fleetLoaded = true
+            company.pluginApprovals.replaceAll(company.demoPlugins.pendingToolApprovals())
             company.debugOffline = companyOffline
             // Fixed wall-clock cache timestamp (14:15) when offline demo is requested for screenshots.
             if companyOffline {
@@ -475,6 +479,7 @@ final class Hubs {
             if let r = registerPush { Task { await r(l) } }
             _ = try await l.call(.with { $0.subscribe = .with { $0.topic = "fleet"; $0.since = hub.fleet.rev } })
             hub.sendNewerDrafts()
+            if self.foreground { await hub.syncPluginApprovals() }
         }
         let statuses = link.statuses()
         hub.tasks.append(Task { [weak hub] in
@@ -496,6 +501,12 @@ final class Hubs {
                 guard let hub else { continue }
                 if case .hubUpdate(let u) = ev.body {
                     hub.takeFirelinkUpdate(u)
+                    continue
+                }
+                if case .hubPluginToolApproval(let a) = ev.body {
+                    var store = hub.pluginApprovals
+                    _ = store.apply(a)
+                    hub.pluginApprovals = store
                     continue
                 }
                 guard case .fleetUpdate(let u) = ev.body else { continue }
@@ -576,6 +587,9 @@ final class Hubs {
             if fg {
                 h.link.start()
                 h.link.kick()
+                Task { await h.syncPluginApprovals() }
+            } else {
+                h.unsubscribePluginApprovals()
             }
             h.link.notify(.with { $0.clientState = .with { $0.foreground = fg } })
         }
@@ -730,6 +744,90 @@ extension Hub {
             return PluginAccess.canManagePlugins(role: account.role, capabilities: w.capabilities)
         }
         return false
+    }
+
+    /// Firelink's own plugins and owner tool-call approvals (protocol §11.14).
+    var hasHubPlugins: Bool {
+        if demo {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_NO_HUB_PLUGINS"] == "1" { return false }
+            #endif
+            return hasPlugins
+        }
+        if case .online(let w) = link.status { return w.capabilities.contains("hub_plugins") }
+        return false
+    }
+
+    var canManageHubPlugins: Bool {
+        account.role == "owner" && hasPlugins && hasHubPlugins
+    }
+
+    func syncPluginApprovals() async {
+        #if DEBUG
+        if demo {
+            var store = pluginApprovals
+            store.replaceAll(demoPlugins.pendingToolApprovals())
+            pluginApprovals = store
+            return
+        }
+        #endif
+        guard canManageHubPlugins else { return }
+        do {
+            _ = try await link.call(.with { $0.subscribe = .with { $0.topic = "plugin_approvals" } })
+            pluginApprovalSubscribed = true
+            let reply = try await link.call(.with { $0.hubPluginApprovals = .init() })
+            if case .hubPluginApprovalPage(let page) = reply.body {
+                var store = pluginApprovals
+                store.replaceAll(page.approvals)
+                pluginApprovals = store
+            }
+        } catch {
+            // Reconnect or foreground return fetches again.
+        }
+    }
+
+    func unsubscribePluginApprovals() {
+        guard pluginApprovalSubscribed else { return }
+        pluginApprovalSubscribed = false
+        #if DEBUG
+        if demo { return }
+        #endif
+        link.send(.with { $0.unsubscribe = .with { $0.topic = "plugin_approvals" } })
+    }
+
+    /// nil = done; otherwise a message to show (lost race or maybe-done).
+    func decideHubPlugin(id: String, approve: Bool) async -> String? {
+        #if DEBUG
+        if demo {
+            let err = demoPlugins.decideTool(id: id, approve: approve)
+            var store = pluginApprovals
+            store.remove(id)
+            pluginApprovals = store
+            return err
+        }
+        #endif
+        do {
+            _ = try await link.call(.with {
+                $0.hubPluginDecide = .with { $0.id = id; $0.approve = approve }
+            }, timeout: .seconds(60))
+            var store = pluginApprovals
+            store.remove(id)
+            pluginApprovals = store
+            return nil
+        } catch let e as HubError {
+            if e.code == "expired" {
+                var store = pluginApprovals
+                store.remove(id)
+                pluginApprovals = store
+                return "已在别的设备上处理"
+            }
+            if e.detail?.inFlight == true || e.code == "timeout" {
+                return "可能已经处理了，先看这条调用还在不在"
+            }
+            return PluginValidation.errorMessage(code: e.code, message: e.message)
+        } catch {
+            return "操作没完成，再试一次"
+        }
     }
 }
 

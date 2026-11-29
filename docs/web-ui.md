@@ -147,7 +147,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ### 8.2 连接
 
-- `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（结构化的 `AgentCaps` 和完整队列）、`terminal`（herdr 终端流）、`ledger`（规范项目、任务、账本与 Fire Keeper）和 `plugins`（机器插件管理，仅 owner 生效），见 `protocol.md` 第 2.4、5.9、11.13 节。
+- `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（结构化的 `AgentCaps` 和完整队列）、`terminal`（herdr 终端流）、`ledger`（规范项目、任务、账本与 Fire Keeper）、`plugins`（机器插件管理，仅 owner 生效）和 `hub_plugins`（Firelink 自己的插件与写工具审批，仅 owner 生效），见 `protocol.md` 第 2.4、5.9、11.13、11.14 节。
 - 重连、关闭码、请求等连接、不重发写出去的请求：照 `protocol.md` 第 3.2、3.3 节，`link.ts` 有单测。退避在握手成功 10 秒后才重置（从拨号算的话，握手卡住的连接也会重置）。断线不到 5 秒 `hub.connected` 不变，界面不提示。
 - 写出去了、没等到回复的请求可能已经生效：错误是 `MaybeDoneError`，界面照它的原话说（「可能已经发出去了，先看看对话里有没有」），前面不加「没…成」，后面不加「再点一次」（`failureText`，ui-guidelines 5.4、5.7）。发消息打到一半出错（`delivery` 是 `unknown`，拒绝里的、应答里的都算）也是它；这时字不放回输入框（`putBack`），免得像没发出去一样再发一遍。
 - 发消息带 `client_msg_id`：输入框、派活框各自一个 `DraftId`（`model/messageId.ts`），同一段字失败后再发用同一个 id，hub 和 daemon 只打一次；字改了、发成了才换新的。转交卡用自己的 id。跟 Keeper 说（`AskKeeper`）没有这个字段，等 60 秒（同 iOS）。
@@ -175,6 +175,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | Fire Keeper 与转交 | `SessionRole.FIRE_KEEPER` 映为 `role: "super"`；空态按 `hub.role` 与本机在线 `runtime` 环境（`env.host_kind == "runtime"`，检查 `env.caps` 是否报 `ledger` 决定是否显示必填工作目录）提供「开一个 Fire Keeper」面板，默认选中首个 `claude` 启动配置。`SessionSummary.handoffs` 按 `created_at_ms` 混排进聊天时间线，4 种状态（`draft`/`sending`/`sent`/`failed`）经 `ConfirmHandoff` 确认并按 5.4、5.7 处理 `MaybeDoneError` |
 | Fire Keeper 头像 | 读 `fleet.personas["fire_keeper"]` 映成 `HubSnapshot.fireKeeperAvatar`（同源 `/v1/personas/fire_keeper?v=<image_id>`，带 `__Host-bonfire` cookie 取图）。owner 在「管理」页（布局 I「设置」）选图后前端居中裁成正方形并缩放到 512×512、编码至 512 KB 以内（`avatarImage.ts`），经同源 `PUT /v1/personas/fire_keeper` 上传、「恢复默认」发 `DELETE /v1/personas/fire_keeper`（404 视为幂等成功），出错用提示行（5.4、5.10）；非 owner 只看不改（1.11） |
 | 机器插件（P1b） | 仅 owner 且 hub 确认 `plugins` 能力时在「管理」页显示「插件」入口（布局 H 管理页、布局 I 设置，1.11）。打开后经 `useWatchPlugins` 订阅 `plugins` 主题接收各机 `PluginState`（按 `revision` 丢弃旧快照），支持按机刷新、来源增删与浏览可用插件、两步预览确认安装与权限扩大升级（令牌过期/内容变更触发 `PluginApprovalExpiredError` 并给出「重新预览」，6.6）、类型化配置表单、只写密钥安全输入（`type="password"` + `autocomplete="off"`，发送前后清空内存字节且不记日志，原样展示缺少 TLS 错误，6.5）、带「同时删除数据」选项的破坏性卸载（6.1、6.3）以及分页审计 `PluginAudit` |
+| Firelink 插件（P1b2） | owner 且 Welcome 确认 `hub_plugins` 时，选择器第一项是 Firelink（`PluginRequest.hub`，目录键 `@hub`）。前台订阅 `plugin_approvals` 并在（重）连时拉 `HubPluginApprovals`；插件页顶上是待批准卡（完整 JSON 参数，收起时无「批准」，6.7），Fire Keeper / Agents 页顶是提醒行。`HubPluginDecide` 的过期回「已在别的设备上处理」，途中丢回复是 `MaybeDoneError`。审批不进推送 |
 
 还没接上的：模型家族人设图和仓库头像。
 

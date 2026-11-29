@@ -1,6 +1,6 @@
 import type { TerminalStatus } from "@/model/terminal";
 import type { ModelOption } from "@/model/transport";
-import type { AgentKind, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
+import type { AgentKind, HubPluginToolApprovalView, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
 
 import { NOW, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM, baseSnapshot, minutesAgo, todoList } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
@@ -26,6 +26,14 @@ export interface Scenario {
     pluginSecretTlsError?: boolean;
     /** First confirmation token submission fails with expired error so E2E can test re-preview (6.6). */
     pluginTokenExpiresOnce?: boolean;
+    /** HubPluginDecide outcome for gallery/e2e (protocol §11.14). */
+    pluginApprovalDecide?: "ok" | "lost" | "timeout" | "in_flight";
+    /** Remove pending Firelink tool-approval cards after this many ms (timeout e2e). */
+    pluginApprovalTimeoutMs?: number;
+    /** Inject pending approvals after a delay (reconnect-refetch e2e). */
+    pluginApprovalsArrive?: { afterMs: number; approvals: HubPluginToolApprovalView[] };
+    /** Snapshot applied on Transport.reconnect (reconnect-refetch unit/e2e). */
+    pluginApprovalsOnReconnect?: HubPluginToolApprovalView[];
     /** Per-session ModelOption list returned by FakeTransport.listModels. */
     models?: Record<string, ModelOption[]>;
     /** Per-session older turn pages returned one by one from FakeTransport.loadEarlier. */
@@ -630,6 +638,16 @@ function nonOwnerDefault(): HubSnapshot {
 function pluginsEmpty(): HubSnapshot {
   const snap = baseSnapshot();
   snap.plugins = {
+    "@hub": {
+      machineId: "@hub",
+      hub: true,
+      revision: 1,
+      online: true,
+      supported: true,
+      sources: [],
+      installed: [],
+      problems: [],
+    },
     "m-1": { machineId: "m-1", revision: 1, online: true, supported: true, sources: [], installed: [], problems: [] },
     "m-2": { machineId: "m-2", revision: 1, online: false, supported: true, sources: [], installed: [], problems: [] },
   };
@@ -660,6 +678,22 @@ function pluginsNoCapability(): HubSnapshot {
   const snap = baseSnapshot();
   snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, plugins: false } };
   snap.plugins = {};
+  return snap;
+}
+
+export const SAMPLE_HUB_PLUGIN_APPROVAL: HubPluginToolApprovalView = {
+  id: "appr-1",
+  pluginId: "hub-echo",
+  command: "echo",
+  args: [JSON.stringify({ text: "hello from Fire Keeper", n: 2, nested: { ok: true } })],
+  sessionKey: "claude:super",
+  expiresAtMs: NOW + 120_000,
+  pending: true,
+};
+
+function pluginsWithHubApprovals(): HubSnapshot {
+  const snap = pluginsWithProblems();
+  snap.pluginApprovals = [structuredClone(SAMPLE_HUB_PLUGIN_APPROVAL)];
   return snap;
 }
 
@@ -721,6 +755,32 @@ export const SCENARIOS = {
     title: "插件管理：确认令牌过期后重新预览",
     snapshot: pluginsWithProblems,
     fake: { pluginTokenExpiresOnce: true },
+  },
+  "plugins-hub-approvals": {
+    title: "Firelink 插件：待批准的写工具调用",
+    snapshot: pluginsWithHubApprovals,
+  },
+  "plugins-hub-approve-lost": {
+    title: "Firelink 插件：批准时已在别的设备上处理",
+    snapshot: pluginsWithHubApprovals,
+    fake: { pluginApprovalDecide: "lost" },
+  },
+  "plugins-hub-timeout": {
+    title: "Firelink 插件：审批超时后卡片消失",
+    snapshot: pluginsWithHubApprovals,
+    fake: { pluginApprovalTimeoutMs: 800 },
+  },
+  "plugins-hub-reconnect": {
+    title: "Firelink 插件：重连后重新拉取待批准调用",
+    snapshot: pluginsWithProblems,
+    fake: {
+      pluginApprovalsArrive: { afterMs: 400, approvals: [structuredClone(SAMPLE_HUB_PLUGIN_APPROVAL)] },
+    },
+  },
+  "plugins-hub-secret-tls": {
+    title: "Firelink 插件：设置密钥时要求 TLS",
+    snapshot: pluginsWithProblems,
+    fake: { pluginSecretTlsError: true },
   },
   "custom-avatar": { title: "自定义 Fire Keeper 头像（含 Agents 红点）", snapshot: customFireKeeperAvatar },
   "custom-avatar-non-owner": { title: "自定义 Fire Keeper 头像（非 owner 设备，只看不改）", snapshot: customFireKeeperAvatarNonOwner },

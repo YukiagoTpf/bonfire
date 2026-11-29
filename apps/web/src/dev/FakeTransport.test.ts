@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { ConflictError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
+import { ConflictError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
 
 import { baseSnapshot } from "./fixtures/base";
+import { SAMPLE_HUB_PLUGIN_APPROVAL } from "./fixtures/scenarios";
 import { FakeTransport } from "./FakeTransport";
 
 // Round 2, 7: a refused send does not use up its message id, or the retry silently does nothing.
@@ -196,6 +197,52 @@ describe("FakeTransport", () => {
       expect([...buf].every((b) => b === 0)).toBe(true);
     } finally {
       tlsFail.dispose();
+    }
+  });
+
+  it("approves, denies, and reports a lost Firelink tool-approval race", async () => {
+    const snapshot = baseSnapshot();
+    snapshot.pluginApprovals = [structuredClone(SAMPLE_HUB_PLUGIN_APPROVAL), { ...SAMPLE_HUB_PLUGIN_APPROVAL, id: "appr-2" }];
+    const ok = new FakeTransport({ title: "ok", snapshot: () => structuredClone(snapshot) });
+    const lost = new FakeTransport({
+      title: "lost",
+      snapshot: () => structuredClone(snapshot),
+      fake: { pluginApprovalDecide: "lost" },
+    });
+    try {
+      await ok.decideHubPlugin("appr-1", true);
+      expect(ok.getSnapshot().pluginApprovals?.map((a) => a.id)).toEqual(["appr-2"]);
+      await ok.decideHubPlugin("appr-2", false);
+      expect(ok.getSnapshot().pluginApprovals).toEqual([]);
+
+      await expect(lost.decideHubPlugin("appr-1", true)).rejects.toBeInstanceOf(HubPluginDecideLostError);
+      expect(lost.getSnapshot().pluginApprovals?.some((a) => a.id === "appr-1")).toBe(false);
+
+      const hubSecret = new TextEncoder().encode("hub-secret");
+      await expect(ok.setPluginSecret("@hub", "hub-echo", "ECHO_TOKEN", hubSecret)).resolves.toBe(true);
+      expect([...hubSecret].every((b) => b === 0)).toBe(true);
+      expect(ok.getSnapshot().plugins["@hub"]?.installed[0]?.secrets[0]?.set).toBe(true);
+    } finally {
+      ok.dispose();
+      lost.dispose();
+    }
+  });
+
+  it("refetches pending approvals on reconnect", () => {
+    const snapshot = baseSnapshot();
+    snapshot.pluginApprovals = [];
+    const arrived = [{ ...SAMPLE_HUB_PLUGIN_APPROVAL, id: "appr-re" }];
+    const t = new FakeTransport({
+      title: "reconnect",
+      snapshot: () => snapshot,
+      fake: { pluginApprovalsOnReconnect: arrived },
+    });
+    try {
+      expect(t.getSnapshot().pluginApprovals).toEqual([]);
+      t.reconnect();
+      expect(t.getSnapshot().pluginApprovals?.map((a) => a.id)).toEqual(["appr-re"]);
+    } finally {
+      t.dispose();
     }
   });
 });

@@ -943,7 +943,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | --- | --- |
 | `answers` | 每题一个 `Answer`，按 `question_id` 或 `question`（问题原文）对上：选中的 `value`/label（`selected`，多选可以选多个），和自己填的文字（`text`，可以和选项一起给） |
 | `plan` | `approve` 与三态 `action`（`approve`/`revise`/`abandon`，空时退回读 `approve`）；批准且允许切换模式时带 `mode`；打回时带 `feedback` |
-| `permission` | `option_id`（新客户端直接回传选中的 `PermissionOption.id`）；老客户端填 `allow` + `scope`（`once`/`session`/`always`）；允许附言时可带 `message` |
+| `permission` | `option_id`（新客户端直接回传选中的 `PermissionOption.id`）；老客户端填 `allow` + `scope`（`once`/`session`/`always`）；允许附言时可带 `message`。<br>只有 `scope` 时，daemon 按这个范围找选项，没有就找更窄的（`always` → `session` → `once`），再没有就回 `invalid`，**不会换成更宽的**：只有「永久允许」的卡上点「允许这一次」不会变成永久规则。拒绝时依次找 `deny_once`、`cancel`，最后才是会留下规则的 `deny_always` |
 | `dialog` | `option_key`、`text`、`rev`；扩展弹窗另支持 `confirmed`/`has_confirmed`（确认框）与 `cancelled`（显式取消） |
 | `form` | `FormDecision{action, content_json}`：`action` 为 `accept`/`decline`/`cancel`，`accept` 时 `content_json` 为表单字段值的 JSON 对象 |
 | `hand_back` | 交回电脑上的终端处理（`via == runtime` 的无界面交互不支持，回 `unsupported`） |

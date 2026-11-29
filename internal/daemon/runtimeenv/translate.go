@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,7 +50,6 @@ type pendingInteraction struct {
 	// Permission compatibility maps (populated for InteractionPermission).
 	optionIDs    map[string]bool
 	allowByScope map[pb.PermissionScope]string
-	firstAllowID string
 	denyOptionID string
 
 	// Question metadata (for fallback matching by question text or ID).
@@ -751,16 +751,10 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 				if _, exists := pi.allowByScope[pb.PermissionScope_PERMISSION_SCOPE_ONCE]; !exists {
 					pi.allowByScope[pb.PermissionScope_PERMISSION_SCOPE_ONCE] = opt.ID
 				}
-				if pi.firstAllowID == "" {
-					pi.firstAllowID = opt.ID
-				}
 			case runtime.PermAllowSession:
 				addScope(pb.PermissionScope_PERMISSION_SCOPE_SESSION)
 				if _, exists := pi.allowByScope[pb.PermissionScope_PERMISSION_SCOPE_SESSION]; !exists {
 					pi.allowByScope[pb.PermissionScope_PERMISSION_SCOPE_SESSION] = opt.ID
-				}
-				if pi.firstAllowID == "" {
-					pi.firstAllowID = opt.ID
 				}
 				pbPerm.Grants = append(pbPerm.Grants, &pb.PermissionGrant{
 					Scope:      pb.PermissionScope_PERMISSION_SCOPE_SESSION,
@@ -772,9 +766,6 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 				addScope(pb.PermissionScope_PERMISSION_SCOPE_ALWAYS)
 				if _, exists := pi.allowByScope[pb.PermissionScope_PERMISSION_SCOPE_ALWAYS]; !exists {
 					pi.allowByScope[pb.PermissionScope_PERMISSION_SCOPE_ALWAYS] = opt.ID
-				}
-				if pi.firstAllowID == "" {
-					pi.firstAllowID = opt.ID
 				}
 				pbPerm.Grants = append(pbPerm.Grants, &pb.PermissionGrant{
 					Scope:      pb.PermissionScope_PERMISSION_SCOPE_ALWAYS,
@@ -796,13 +787,15 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 				}
 			}
 		}
+		// A plain deny is for this request: deny_always would leave a rule
+		// behind, so it is the last choice.
 		switch {
 		case denyOnce != "":
 			pi.denyOptionID = denyOnce
-		case denyAlways != "":
-			pi.denyOptionID = denyAlways
 		case cancelID != "":
 			pi.denyOptionID = cancelID
+		case denyAlways != "":
+			pi.denyOptionID = denyAlways
 		}
 		ix.Content = &pb.Interaction_Permission{Permission: pbPerm}
 
@@ -884,6 +877,27 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 	return pi
 }
 
+// narrowestAllow returns the allow option for scope, else for a narrower
+// scope (session, then once), else "": never one that grants more than
+// the user chose.
+func narrowestAllow(byScope map[pb.PermissionScope]string, scope pb.PermissionScope) string {
+	order := []pb.PermissionScope{
+		pb.PermissionScope_PERMISSION_SCOPE_ALWAYS,
+		pb.PermissionScope_PERMISSION_SCOPE_SESSION,
+		pb.PermissionScope_PERMISSION_SCOPE_ONCE,
+	}
+	i := slices.Index(order, scope)
+	if i < 0 {
+		return ""
+	}
+	for _, sc := range order[i:] {
+		if id, ok := byScope[sc]; ok {
+			return id
+		}
+	}
+	return ""
+}
+
 // toRuntimeResolution translates a proto Resolution into a runtime.Resolution,
 // including reverse-mapping legacy PermissionDecision{Allow, Scope} to the
 // exact native OptionID.
@@ -921,12 +935,15 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 				if scope == pb.PermissionScope_PERMISSION_SCOPE_UNSPECIFIED {
 					scope = pb.PermissionScope_PERMISSION_SCOPE_ONCE
 				}
-				if id, ok := pi.allowByScope[scope]; ok {
-					optID = id
-				} else if id, ok := pi.allowByScope[pb.PermissionScope_PERMISSION_SCOPE_ONCE]; ok {
-					optID = id
-				} else {
-					optID = pi.firstAllowID
+				// The scope asked for, else a narrower one; never a wider
+				// one: "allow once" must not become a rule the agent keeps
+				// (a card offering only allow_always is answered with that
+				// option's id, or not at all).
+				optID = narrowestAllow(pi.allowByScope, scope)
+				if optID == "" && len(pi.allowByScope) > 0 {
+					// Only wider grants are on offer: say so, the client
+					// can show them (grants[].option_id).
+					return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "这个请求不能只允许这一次，只能选更长久的允许；打开会话看 agent 给的选项")
 				}
 			} else {
 				optID = pi.denyOptionID

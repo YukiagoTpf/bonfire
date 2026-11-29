@@ -69,10 +69,7 @@ func TestSessionTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("set again", "篝火", true, "cherry-pick a PR")
-	h2, err := New(th.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, th.store)
 	if s := h2.sessions[key].sum; s.Title != "篝火" || !s.TitleByUser || s.AgentTitle != "cherry-pick a PR" {
 		t.Fatalf("after a restart %v", s)
 	}

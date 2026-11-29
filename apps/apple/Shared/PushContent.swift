@@ -24,10 +24,19 @@ enum PushContent {
         return nil
     }
 
-    /// Deep link to open when the user taps a notification (docs/spaces.md §3.3):
-    /// switches space first using `hub_id`/`hub`, then opens the session, project, or space.
+    /// Deep link to open when the user taps a notification (docs/protocol.md §11.7, docs/spaces.md §3.3):
+    /// switches space first using `hub_id`/`hub` (or `link` for `space_waiting`), then opens the
+    /// session, project, or space.
     nonisolated static func routeURL(_ d: [String: String]) -> URL? {
-        guard let hub = hubId(d) else { return nil }
+        if d["kind"] == "space_waiting" {
+            if let link = validSpaceLink(d["link"]) { return link }
+            if let hub = hubId(d) {
+                let encHub = hub.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? hub
+                return URL(string: "bonfire://space/\(encHub)")
+            }
+            return nil
+        }
+        guard let hub = hubId(d) else { return validSpaceLink(d["link"]) }
         let encHub = hub.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? hub
         if d["kind"] == "plugin", let project = d["project"], !project.isEmpty {
             let encProject = project.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? project
@@ -38,14 +47,39 @@ enum PushContent {
             let path = segs.map { $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0 }.joined(separator: "/")
             return URL(string: "bonfire://warp/" + path)
         }
+        if let link = validSpaceLink(d["link"]) { return link }
         // Content-free relayed space notification (e.g. "公司有 2 件事要你回答"): switch to that space.
         return URL(string: "bonfire://space/\(encHub)")
     }
 
+    /// Validates an explicit `bonfire://space/<hub_id>` link carried in a push payload (fail closed).
+    private nonisolated static func validSpaceLink(_ raw: String?) -> URL? {
+        guard let raw, !raw.isEmpty, let url = URL(string: raw),
+              url.scheme == "bonfire", url.host == "space"
+        else { return nil }
+        let parts = url.pathComponents.dropFirst().filter { !$0.isEmpty }
+        guard parts.count == 1 else { return nil }
+        return url
+    }
+
     /// Words a pushed notification: what it is about goes in the subtitle,
     /// with the machine; prefixes the title with the space name when present
-    /// (docs/spaces.md §3.3).
+    /// (docs/spaces.md §3.3). For `space_waiting` pushes (docs/protocol.md §11.7),
+    /// keeps title strictly as the space name with no session content.
     nonisolated static func dress(_ c: UNMutableNotificationContent, _ d: [String: String]) {
+        if d["kind"] == "space_waiting" {
+            let space = (d["space"] ?? d["hub_name"] ?? d["title"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !space.isEmpty { c.title = space }
+            c.subtitle = ""
+            if c.body.isEmpty {
+                if let text = d["text"], !text.isEmpty {
+                    c.body = text
+                } else if let n = Int(d["waiting"] ?? ""), n > 0 {
+                    c.body = "有 \(n) 件事要你回答"
+                }
+            }
+            return
+        }
         let space = (d["space"] ?? d["hub_name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !space.isEmpty {
             let prefix = "\(space) · "

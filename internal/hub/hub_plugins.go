@@ -248,7 +248,7 @@ func (h *Hub) pluginNotification(ctx context.Context, q *pb.HubPluginNotify) err
 		data["project"] = projectID
 		if project := h.ledger.projects[projectID]; project != nil {
 			exists = true
-			data["project_name"] = clip(project.GetName())
+			data["project_name"] = clip(redactSecrets(project.GetName()))
 		}
 	}
 	h.mu.Unlock()

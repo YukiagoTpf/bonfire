@@ -521,6 +521,8 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		return err
 	}
 	if got != rev {
+		// Another writer advanced the store, or this hub's memory lagged.
+		// Clients that reconnect with `since` can skip or reorder objects.
 		h.log.Error("fleet revision out of step", "want", rev, "got", got)
 	}
 	h.rev = got

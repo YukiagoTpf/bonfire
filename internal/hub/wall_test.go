@@ -205,10 +205,7 @@ func TestSessionWallFields(t *testing.T) {
 	want("second turn, running", 2, 10, 2, ":W:Fix | :P:Test", "Fixed. | Edit b.go | Edit a.go")
 
 	// A restart keeps them, and the next items add to what is stored.
-	h2, err := New(th.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, th.store)
 	if s := h2.sessions[key].sum; s.EditedFiles != 2 || s.LinesAdded != 10 || len(s.Todos) != 2 || len(s.Recent) != 3 {
 		t.Fatalf("after a restart %v", s)
 	}

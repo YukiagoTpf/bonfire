@@ -49,15 +49,12 @@ func TestDraftLatestEditWins(t *testing.T) {
 	if draft().GetText() != "next" {
 		t.Fatal("a report dropped the draft")
 	}
-	h2, err := New(r.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h2 := reloadHub(t, r.store)
 	if d := h2.sessions[key].sum.GetDraft(); d.GetText() != "next" || d.GetEditedAtMs() != 200 {
 		t.Fatalf("after restart %v", d)
 	}
 
-	err = r.saveDraft(phoneA, &pb.SaveDraft{Session: r.ref, Text: strings.Repeat("x", maxDraft+1), EditedAtMs: 300})
+	err := r.saveDraft(phoneA, &pb.SaveDraft{Session: r.ref, Text: strings.Repeat("x", maxDraft+1), EditedAtMs: 300})
 	if protocol.CodeOf(err) != protocol.CodeInvalid {
 		t.Fatalf("a huge draft: %v", err)
 	}

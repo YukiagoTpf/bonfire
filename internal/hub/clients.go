@@ -61,6 +61,8 @@ type clientConn struct {
 	spaces            atomic.Bool
 	plugins           atomic.Bool
 	hubPlugins        atomic.Bool
+	desktopNotify     bool // negotiated by a paired owner desktop; guarded by hub.mu
+	desktopReady      bool // eligible for system alerts; guarded by hub.mu
 	pluginSub         bool // guarded by hub.mu
 	pluginApprovalSub bool // guarded by hub.mu
 	secure            bool
@@ -115,6 +117,7 @@ func canAnswer(r pb.DeviceRole) bool {
 }
 
 func (c *clientConn) close(code websocketCode, reason string) {
+	c.dropped.Store(true)
 	if cc, ok := c.t.(codeCloser); ok {
 		cc.CloseWith(code, reason)
 	}
@@ -176,6 +179,12 @@ func (c *clientConn) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	case *pb.Envelope_TunnelData, *pb.Envelope_TunnelAck, *pb.Envelope_TunnelClose:
 		h.tunnelFromClient(c, ev)
 	case *pb.Envelope_ClientState:
+		if state := b.ClientState.GetDesktopNotify(); state != nil {
+			h.mu.Lock()
+			c.desktopReady = c.desktopNotify && state.GetUnlocked() && state.GetReady() && !state.GetForeground()
+			h.mu.Unlock()
+			return
+		}
 		c.foreground.Store(b.ClientState.GetForeground())
 		if b.ClientState.GetForeground() {
 			h.backAtPhone(c.dev.ID)
@@ -470,6 +479,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.spaces.Store(protocol.HasCap(hello.Capabilities, protocol.CapSpaces))
 	c.plugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapPlugins))
 	c.hubPlugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapHubPlugins))
+	desktopNotify := c.dev.Platform == desktopPlatform && c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER &&
+		hello.Platform == desktopPlatform && protocol.HasCap(hello.Capabilities, protocol.CapDesktopNotify)
+	c.desktopNotify = desktopNotify
 	if canAnswer(c.dev.Role) {
 		h.answerers++
 	}
@@ -482,6 +494,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger, protocol.CapSpaces}
+	if desktopNotify {
+		caps = append(caps, protocol.CapDesktopNotify)
+	}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.plugins.Load() {
 		caps = append(caps, protocol.CapPlugins)
 		if h.hubPlugins.host != nil && c.hubPlugins.Load() {
@@ -513,6 +528,7 @@ func (c *clientConn) replaceOlder() {
 	h.mu.Lock()
 	for o := range h.clients {
 		if o != c && o.dev.ID == c.dev.ID && o.platform != "" && !o.sideBySide() {
+			o.dropped.Store(true)
 			old = append(old, o)
 		}
 	}

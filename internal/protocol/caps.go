@@ -15,6 +15,8 @@ const (
 	// The hub sends summary pushes to Android phones that ask
 	// (PushPrefs.summary, §13.4).
 	CapSummaryPush = "summary_push"
+	// The hub can route an alert to an opted-in desktop (§13.6).
+	CapDesktopNotify = "desktop_notify"
 	// The hub keeps the iPhone's Live Activity up to date over APNs
 	// (§13.5): RegisterLiveActivity.
 	CapLiveActivity = "live_activity"

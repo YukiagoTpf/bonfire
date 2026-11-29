@@ -115,6 +115,7 @@ message Envelope {
     Invite invite = 289;
     MoveCard move_card = 290;
     HubUpdate hub_update = 291;
+    DesktopNotification desktop_notification = 292;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

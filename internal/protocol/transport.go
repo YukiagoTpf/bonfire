@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sync"
 
 	"github.com/coder/websocket"
@@ -108,46 +109,94 @@ func (s *Stream) Close(string) error {
 }
 
 // Pipe returns two connected in-memory transports, for tests.
+// After Close, WriteFrame fails and does not enqueue; ReadFrame still
+// returns frames already in the buffer (as a WebSocket would), then closed.
 func Pipe() (Transport, Transport) {
 	a, b := make(chan []byte, 64), make(chan []byte, 64)
-	done := make(chan struct{})
-	var once sync.Once
-	closeFn := func() { once.Do(func() { close(done) }) }
-	return &pipeEnd{in: a, out: b, done: done, close: closeFn},
-		&pipeEnd{in: b, out: a, done: done, close: closeFn}
+	st := &pipeState{done: make(chan struct{})}
+	return &pipeEnd{in: a, out: b, st: st}, &pipeEnd{in: b, out: a, st: st}
+}
+
+type pipeState struct {
+	mu     sync.Mutex
+	closed bool
+	done   chan struct{}
+	once   sync.Once
+}
+
+func (s *pipeState) shutdown() {
+	s.once.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		close(s.done)
+		s.mu.Unlock()
+	})
 }
 
 type pipeEnd struct {
 	in, out chan []byte
-	done    chan struct{}
-	close   func()
+	st      *pipeState
 }
 
 var errPipeClosed = errors.New("pipe closed")
 
 func (p *pipeEnd) ReadFrame(ctx context.Context) ([]byte, error) {
 	select {
+	case <-p.st.done:
+		return p.drainClosed()
+	default:
+	}
+	select {
 	case f := <-p.in:
 		return f, nil
-	case <-p.done:
-		return nil, errPipeClosed
+	case <-p.st.done:
+		return p.drainClosed()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		select {
+		case <-p.st.done:
+			return p.drainClosed()
+		default:
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (p *pipeEnd) drainClosed() ([]byte, error) {
+	select {
+	case f := <-p.in:
+		return f, nil
+	default:
+		return nil, errPipeClosed
 	}
 }
 
 func (p *pipeEnd) WriteFrame(ctx context.Context, frame []byte) error {
-	select {
-	case p.out <- append([]byte(nil), frame...):
-		return nil
-	case <-p.done:
-		return errPipeClosed
-	case <-ctx.Done():
-		return ctx.Err()
+	frame = append([]byte(nil), frame...)
+	for {
+		p.st.mu.Lock()
+		if p.st.closed {
+			p.st.mu.Unlock()
+			return errPipeClosed
+		}
+		select {
+		case p.out <- frame:
+			p.st.mu.Unlock()
+			return nil
+		default:
+			p.st.mu.Unlock()
+		}
+		select {
+		case <-p.st.done:
+			return errPipeClosed
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+			runtime.Gosched()
+		}
 	}
 }
 
 func (p *pipeEnd) Close(string) error {
-	p.close()
+	p.st.shutdown()
 	return nil
 }

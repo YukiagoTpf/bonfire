@@ -88,16 +88,16 @@ func glanceOf(hubID string, sessions map[string]*pb.SessionSummary, ixs map[stri
 			if s.ActivityKind != pb.ToolKind_TOOL_KIND_UNSPECIFIED {
 				e.Tool = enumWord(s.ActivityKind.String(), "TOOL_KIND_")
 			}
-			e.Text = s.Activity
+			e.Text = redactSecrets(s.Activity)
 			e.Since = firstSet(s.TurnStartedAtMs, s.ActivitySinceMs, s.UpdatedAtMs)
 		case pb.SessionState_SESSION_STATE_UNREAD:
 			g.Unseen++
-			e.State, e.Text = "unseen", plain(s.LastText)
+			e.State, e.Text = "unseen", plainRedacted(s.LastText)
 			e.Since = firstSet(s.LastTurnEndedAtMs, s.UpdatedAtMs)
 		default:
 			continue
 		}
-		e.Text, e.Since = clipTo(redactSecrets(e.Text), glanceText), e.Since/1000
+		e.Text, e.Since = clipTo(e.Text, glanceText), e.Since/1000
 		all = append(all, e)
 	}
 	// The most pressing first: waiting longest, working longest, done last.
@@ -123,17 +123,17 @@ func cardGlance(ix *pb.Interaction) (kind, text string) {
 	switch d := ix.Content.(type) {
 	case *pb.Interaction_Question:
 		if qs := d.Question.GetQuestions(); len(qs) > 0 {
-			return "question", qs[0].GetQuestion()
+			return "question", redactSecrets(qs[0].GetQuestion())
 		}
-		return "question", ix.GetTitle()
+		return "question", redactSecrets(ix.GetTitle())
 	case *pb.Interaction_Plan:
-		return "plan", plain(d.Plan.GetPlanMarkdown())
+		return "plan", plainRedacted(d.Plan.GetPlanMarkdown())
 	case *pb.Interaction_Permission:
-		return "permission", d.Permission.GetToolName() + ": " + d.Permission.GetSummary()
+		return "permission", redactSecrets(d.Permission.GetToolName() + ": " + d.Permission.GetSummary())
 	case *pb.Interaction_Dialog:
-		return "dialog", d.Dialog.GetQuestion()
+		return "dialog", redactSecrets(d.Dialog.GetQuestion())
 	}
-	return "", ix.GetTitle()
+	return "", redactSecrets(ix.GetTitle())
 }
 
 func firstSet(ts ...int64) int64 {

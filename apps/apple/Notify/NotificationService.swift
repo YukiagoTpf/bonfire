@@ -16,6 +16,12 @@ final class NotificationService: UNNotificationServiceExtension {
         let d = PushContent.data(content.userInfo)
         PushContent.dress(content, d)
         reply.set(content, contentHandler)
+        // Content-free relayed attention push (docs/protocol.md §11.7): never touch
+        // session state, categories, or network; deliver the dressed space notification as-is.
+        if d["kind"] == "space_waiting" {
+            reply.send()
+            return
+        }
         if d["kind"] == "needs_you" { replaceTurnDone(d) }
         guard let id = PushContent.cardCategory(d)?.identifier else {
             reply.send()

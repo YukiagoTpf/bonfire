@@ -232,8 +232,7 @@ async function smoke() {
 
     await a.getByRole('button', { name: '添加 Firelink' }).click();
     const b = await pair(a, beta.pair);
-    await switcher(b).waitFor();
-    assert.equal(await b.locator('nav > [data-space-switcher]:first-child').count(), 1);
+    await b.locator('nav > [data-space-switcher]:first-child').waitFor();
     const stateB = await bootstrap(b);
     assert.equal(stateB.active, stateB.current.id);
     assert.equal(stateB.current.label, 'desktop-beta');

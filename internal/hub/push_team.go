@@ -38,7 +38,7 @@ func (p *pusher) teamDecided(key string, ix *pb.Interaction, w *teamHold) {
 		return
 	}
 	delete(p.teamHeld, ix.Id)
-	push := p.cards[key][ix.Id] && p.shown[key] == ""
+	push := p.cards[key][ix.Id] && p.shown[key].id == ""
 	p.mu.Unlock()
 	if push {
 		p.pushCard(key, ix)

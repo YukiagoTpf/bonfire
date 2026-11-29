@@ -798,7 +798,7 @@ final class PluginManager {
 
     private func formatError(_ error: Error, mutates: Bool) -> String {
         if let e = error as? HubError {
-            if mutates && (e.detail?.inFlight == true || e.code == "timeout") {
+            if mutates && (e.inFlight || e.code == "timeout") {
                 return Self.maybeDoneText
             }
             return PluginValidation.errorMessage(code: e.code, message: e.message)

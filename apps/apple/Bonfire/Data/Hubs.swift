@@ -47,7 +47,7 @@ final class Hub: Identifiable {
     /// Drafts edited here and waiting to go to the hub, by session key.
     @ObservationIgnored private var draftSaves: [String: Task<Void, Never>] = [:]
 
-    fileprivate init(account: HubAccount, fleet: Fleet) {
+    init(account: HubAccount, fleet: Fleet = Fleet()) {
         self.account = account
         self.fleet = fleet
         personas = fleet.personas
@@ -805,6 +805,16 @@ extension Hub {
 
     /// nil = done; otherwise a message to show (lost race or maybe-done).
     func decideHubPlugin(id: String, approve: Bool) async -> String? {
+        await decideHubPlugin(id: id, approve: approve) { [link] body, timeout in
+            try await link.call(body, timeout: timeout)
+        }
+    }
+
+    func decideHubPlugin(
+        id: String,
+        approve: Bool,
+        send: (Envelope, Duration) async throws -> Envelope
+    ) async -> String? {
         #if DEBUG
         if demo {
             let err = demoPlugins.decideTool(id: id, approve: approve)
@@ -815,9 +825,9 @@ extension Hub {
         }
         #endif
         do {
-            _ = try await link.call(.with {
+            _ = try await send(.with {
                 $0.hubPluginDecide = .with { $0.id = id; $0.approve = approve }
-            }, timeout: .seconds(60))
+            }, .seconds(60))
             var store = pluginApprovals
             store.remove(id)
             pluginApprovals = store
@@ -829,7 +839,7 @@ extension Hub {
                 pluginApprovals = store
                 return "已在别的设备上处理"
             }
-            if e.detail?.inFlight == true || e.code == "timeout" {
+            if e.inFlight || e.code == "timeout" {
                 return "可能已经处理了，先看这条调用还在不在"
             }
             return PluginValidation.errorMessage(code: e.code, message: e.message)

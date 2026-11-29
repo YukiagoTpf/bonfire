@@ -6,8 +6,7 @@
 // Not mapped yet, for want of a source or a view type:
 // - projects come from the sessions (their herdr workspace, else the last
 //   part of their directory, as iOS's projectName); tasks and the ledger
-//   have no proto and stay empty (docs/redesign.md 6, 7);
-// - form interactions (FormRequest) have no card type yet.
+//   have no proto and stay empty (docs/redesign.md 6, 7).
 
 import {
   Attention as PAttention,
@@ -259,8 +258,18 @@ function fileKind(mime: string): "image" | "file" {
 function cardAsk(ix: Interaction): string {
   const c = ix.content;
   const words =
-    c.case === "question" ? c.value.questions[0]?.question : c.case === "dialog" ? c.value.question || c.value.header : c.case === "permission" ? c.value.summary : c.case === "plan" ? "计划要你批" : "";
-  return (words || ix.title || "").trim();
+    c.case === "question"
+      ? c.value.questions[0]?.question
+      : c.case === "dialog"
+        ? c.value.question || c.value.header
+        : c.case === "permission"
+          ? c.value.summary
+          : c.case === "plan"
+            ? "计划要你批"
+            : c.case === "form"
+              ? [c.value.title.trim(), c.value.message.trim()].filter(Boolean).join("：")
+              : "";
+  return (words || ix.title || (c.case === "form" ? "要你填写" : "")).trim();
 }
 
 /**
@@ -399,7 +408,7 @@ function settled(ix: Interaction): "pending" | "resolved" | undefined {
   return undefined; // expired, cancelled, handed back: gone from the page
 }
 
-/** A card as the screens draw it; undefined for one they cannot (a form) or one no longer there. */
+/** A card as the screens draw it; undefined for one no longer there or of an unknown kind. */
 export function interactionView(ix: Interaction): InteractionView | undefined {
   const state = settled(ix);
   if (!state) return undefined;
@@ -459,6 +468,21 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
         options: d.options.map((o) => ({ key: o.key, label: o.label })),
         state: state === "pending" ? "pending" : "chosen",
         ...(answer ? { chosen: d.options.find((o) => o.key === answer.optionKey)?.label ?? answer.text ?? answer.optionKey } : {}),
+      };
+    }
+    case "form": {
+      const f = c.value;
+      const answer = decision?.case === "form" ? decision.value : undefined;
+      const formState =
+        state === "pending" ? "pending" : answer?.action === "decline" ? "declined" : answer?.action === "cancel" ? "cancelled" : "accepted";
+      return {
+        kind: "form",
+        id: ix.id,
+        title: f.title.trim() || ix.title.trim() || "表单",
+        ...(f.message.trim() ? { message: f.message.trim() } : {}),
+        schemaJson: f.schemaJson,
+        state: formState,
+        ...(formState === "accepted" && answer?.contentJson ? { contentJson: answer.contentJson } : {}),
       };
     }
     default:

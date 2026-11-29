@@ -115,3 +115,17 @@ test("turn images open in lightbox and HTML files stay downloadable without ifra
   await expect(htmlLink).toHaveAttribute("download", "report.html");
   await expect(page.locator("iframe")).toHaveCount(0);
 });
+
+test("form card validates required fields and submits a FormDecision", async ({ page }) => {
+  await page.goto("/dev/frame/session/form?theme=light");
+  const submit = page.getByRole("button", { name: "提交表单" });
+  await expect(submit).toBeVisible();
+  // Missing required field blocks submit and shows a Chinese validation error.
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("请填写「变更说明」");
+
+  await page.getByRole("textbox", { name: /^变更说明/ }).fill("上线 slog 日志改造");
+  await page.getByRole("combobox", { name: /^目标环境/ }).selectOption("prod");
+  await submit.click();
+  await expect(page.locator("[data-session-scroller]").getByText(/已提交：.*线上环境.*上线 slog 日志改造/)).toBeVisible();
+});

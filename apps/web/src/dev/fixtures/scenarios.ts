@@ -422,6 +422,64 @@ function withTurnMedia(): HubSnapshot {
   return snap;
 }
 
+/** A session waiting on a JSON Schema form card (protocol FormRequest, §7.1–7.2), plus a resolved form turn. */
+function withFormCard(): HubSnapshot {
+  const snap = baseSnapshot();
+  const id = "claude:s-slog";
+  const session = snap.sessions.find((s) => s.id === id);
+  const detail = snap.details[id];
+  const schemaJson = JSON.stringify({
+    type: "object",
+    required: ["target", "reason"],
+    properties: {
+      target: {
+        type: "string",
+        title: "目标环境",
+        oneOf: [
+          { const: "staging", title: "预发环境" },
+          { const: "prod", title: "线上环境" },
+        ],
+        default: "staging",
+      },
+      reason: { type: "string", title: "变更说明", description: "会写入发布流水记录", minLength: 2 },
+      retries: { type: "integer", title: "失败重试次数", minimum: 0, maximum: 5, default: 2 },
+      dryRun: { type: "boolean", title: "先只演练不落库", default: true },
+    },
+  });
+  if (session && detail) {
+    session.attention = "waiting";
+    session.escalation = {
+      text: "发布前确认参数：选好目标环境并填变更说明",
+      card: { sessionId: id, interactionId: "ix-form-deploy" },
+      at: minutesAgo(1),
+    };
+    session.brief = { goal: session.title, now: "等着填发布表单", ask: "发布前确认参数" };
+    detail.turns.push({
+      id: "turn-form-1",
+      cause: "you",
+      prompt: "帮我准备这次 slog 改造的发布配置。",
+      startedAt: minutesAgo(2),
+      state: "running",
+      blocks: [
+        { kind: "text", id: "b-form-intro", text: "改动都测过了，发布前需要你确认几个参数：" },
+        {
+          kind: "interaction",
+          id: "b-form-card",
+          interaction: {
+            kind: "form",
+            id: "ix-form-deploy",
+            title: "发布前确认参数",
+            message: "选好目标环境并填变更说明，提交后继续执行。",
+            schemaJson,
+            state: "pending",
+          },
+        },
+      ],
+    });
+  }
+  return snap;
+}
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
   streaming: {
@@ -447,6 +505,10 @@ export const SCENARIOS = {
   media: {
     title: "轮次里的图片和文件（HTML 只作文件下载，不渲染）",
     snapshot: withTurnMedia,
+  },
+  form: {
+    title: "表单卡片（JSON Schema 校验、提交、拒绝与取消）",
+    snapshot: withFormCard,
   },
   arrives: {
     title: "过 4 秒来一件要你回答的（读屏念一次；按着、滚着时先不进来）",

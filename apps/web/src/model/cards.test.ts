@@ -49,10 +49,20 @@ describe("card data", () => {
     expect(waitingCard(snapshot, get("grok:l-ci"), "home").files.map((f) => f.name)).toEqual(["ci-timing.png", "ci.yml"]);
   });
 
-  it("answers follow the card: a question's options (recommended first), a dialog's, a plan opens", () => {
+  it("answers follow the card: a question's options (recommended first), a dialog's, a plan or form opens", () => {
     expect(answerData(snapshot, get("grok:l-ci"))).toEqual({ kind: "choose", choices: [{ label: "自建 S3", recommended: true }, { label: "GitHub Actions cache" }] });
     expect(answerData(snapshot, get("pi:s-notes"))).toEqual({ kind: "choose", choices: [{ label: "合成一篇" }, { label: "分开保留" }, { label: "这次不管" }] });
     expect(answerData(snapshot, get("claude:s-plan"))).toEqual({ kind: "open", label: "看计划" });
+    const withForm = structuredClone(snapshot);
+    const s = withForm.sessions.find((x) => x.id === "claude:s-slog")!;
+    s.attention = "waiting";
+    s.escalation = { text: "填写发布参数", card: { sessionId: s.id, interactionId: "ix-form-1" }, at: snapshot.now };
+    withForm.details[s.id]?.turns[0]?.blocks.push({
+      kind: "interaction",
+      id: "b-form-1",
+      interaction: { kind: "form", id: "ix-form-1", title: "发布参数", schemaJson: `{"type":"object"}`, state: "pending" },
+    });
+    expect(answerData(withForm, s)).toEqual({ kind: "open", label: "填写表单" });
   });
 
   it("a Keeper row: state words, latest words, faces of Leaders at work", () => {

@@ -12,6 +12,8 @@ import {
   DialogSchema,
   EnvSchema,
   EscalationSchema,
+  FormDecisionSchema,
+  FormRequestSchema,
   HostStatus,
   ImageSchema,
   InteractionSchema,
@@ -28,6 +30,7 @@ import {
   QuestionOptionSchema,
   QuestionSchema,
   QuestionsSchema,
+  ResolutionSchema,
   Role,
   SessionRefSchema,
   SessionRole,
@@ -438,6 +441,47 @@ describe("cards", () => {
     const dialog = create(InteractionSchema, { id: "d1", content: { case: "dialog", value: create(DialogSchema, { rev: "r9", options: [create(DialogOptionSchema, { key: "1", label: "Yes" })] }) } });
     expect(resolutionOf(dialog, { kind: "dialog", key: "1" }).decision).toMatchObject({ case: "dialog", value: { optionKey: "1", rev: "r9" } });
     expect(resolutionOf(dialog, { kind: "plan", approve: false, feedback: "smaller" }).decision).toMatchObject({ case: "plan", value: { approve: false, action: "revise", feedback: "smaller" } });
+
+    const form = create(InteractionSchema, {
+      id: "f1",
+      title: "部署表单",
+      state: InteractionState.PENDING,
+      content: {
+        case: "form",
+        value: create(FormRequestSchema, {
+          title: "部署参数",
+          message: "选好目标环境再继续",
+          schemaJson: `{"type":"object","properties":{"env":{"type":"string"}}}`,
+        }),
+      },
+    });
+    expect(interactionView(form)).toEqual({
+      kind: "form",
+      id: "f1",
+      title: "部署参数",
+      message: "选好目标环境再继续",
+      schemaJson: `{"type":"object","properties":{"env":{"type":"string"}}}`,
+      state: "pending",
+    });
+    expect(resolutionOf(form, { kind: "form", action: "accept", contentJson: `{"env":"staging"}` }).decision).toMatchObject({
+      case: "form",
+      value: { action: "accept", contentJson: `{"env":"staging"}` },
+    });
+    expect(resolutionOf(form, { kind: "form", action: "decline" }).decision).toMatchObject({
+      case: "form",
+      value: { action: "decline", contentJson: "" },
+    });
+    expect(resolutionOf(form, { kind: "form", action: "cancel" }).decision).toMatchObject({
+      case: "form",
+      value: { action: "cancel", contentJson: "" },
+    });
+
+    const resolvedForm = create(InteractionSchema, {
+      ...form,
+      state: InteractionState.RESOLVED,
+      resolution: create(ResolutionSchema, { decision: { case: "form", value: create(FormDecisionSchema, { action: "accept", contentJson: `{"env":"staging"}` }) } }),
+    });
+    expect(interactionView(resolvedForm)).toMatchObject({ kind: "form", state: "accepted", contentJson: `{"env":"staging"}` });
   });
 });
 

@@ -227,6 +227,15 @@ export type InteractionView =
       options: Array<{ key: string; label: string }>;
       state: "pending" | "chosen";
       chosen?: string;
+    }
+  | {
+      kind: "form";
+      id: string;
+      title: string;
+      message?: string;
+      schemaJson: string;
+      state: "pending" | "accepted" | "declined" | "cancelled";
+      contentJson?: string;
     };
 
 export interface WorkflowStep {

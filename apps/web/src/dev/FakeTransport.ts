@@ -155,6 +155,18 @@ export class FakeTransport implements Transport {
             ix.state = "chosen";
             ix.chosen = ix.options.find((o) => o.key === resolution.key)?.label ?? resolution.key;
           }
+          if (ix.kind === "form" && resolution.kind === "form") {
+            if (resolution.action === "accept") {
+              ix.state = "accepted";
+              ix.contentJson = resolution.contentJson ?? "{}";
+            } else if (resolution.action === "decline") {
+              ix.state = "declined";
+              delete ix.contentJson;
+            } else {
+              ix.state = "cancelled";
+              delete ix.contentJson;
+            }
+          }
         }
       }
       s.attention = "working";

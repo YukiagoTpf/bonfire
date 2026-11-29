@@ -156,12 +156,13 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 模型名与列表 | 只在显示时换：去掉 `/` 前面的服务商（网关、Pi 的），Claude 的 id 照 iOS 写成「Opus 5.5 · 1M」（`modelName`）；请求里照旧用 agent 的 id。完整列表只在用户点开模型胶囊时发 `ListModels`（它会打开电脑上 agent 的选择器，不在打开会话时问）；读取中转圈、出错在菜单里提示并可重试；带 `relaunch` 的模型确认后先结束再带新模型恢复 |
 | 改动的行数 | 改文件的工具调用要有结果、没出错才算（等着权限的 Write 还没改） |
 | 计划 | 批准时总带模式，同 iOS：「批准，accept edits」或「批准，逐个确认」（`default`）。不留空：herdr 上的 Claude 把空的当成 auto |
+| 表单卡片 | `FormRequest` 按 `schema_json` 渲染平铺表单字段（字符串含邮箱/网址/日期/密码、数字/整数、布尔、单选 `enum`/`oneOf`、多选数组），本地校验后发 `FormDecision`（`accept` 带 `content_json`，或 `decline`/`cancel`）；不支持的嵌套或超限 schema 失败关闭，只保留拒绝与取消，首页行只打开会话不一键提交 |
 | 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |
 | 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框；输入框已有未发送草稿时换行追加，不覆盖草稿（同 iOS） |
 | 项目 | 没有 proto：按会话的 herdr 工作区名（没有就用目录最后一段）分组 |
 | 任务、账本 | 没有 proto，是空的 |
 
-还没接上的：表单卡片（`FormRequest`）、人设图和仓库头像。
+还没接上的：人设图和仓库头像。
 
 ### 8.4 开发时连真的 hub
 

@@ -110,6 +110,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       streaming: sessionState("正在流式输出", "streaming", "claude:l-login"),
       earlier: sessionState("更早的对话：顶部按钮按需翻页，保持滚动位置", "earlier", "claude:l-login"),
       media: sessionState("图片和文件：提示附件、轮次图片、分享文件（HTML 不渲染）", "media", "claude:s-slog"),
+      form: sessionState("表单卡：按 JSON Schema 渲染字段，支持提交、拒绝和取消", "form", "claude:s-slog"),
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),

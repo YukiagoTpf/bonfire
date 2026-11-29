@@ -58,7 +58,9 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
       <div className="flex items-center gap-2 text-xs text-secondary">
         <StatusDot tone="waiting" />
         <span className="min-w-0 flex-1 truncate">
-          {item.kind === "worker" ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "要权限" : "要你回答"}` : `${nameOf(session)} 要你回答`}
+          {item.kind === "worker"
+            ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "要权限" : item.interaction.kind === "form" ? "要你填写" : "要你回答"}`
+            : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "form" ? "要你填写" : "要你回答"}`}
         </span>
         {items.length > 1 ? (
           <span className="flex shrink-0 items-center gap-0.5 tabular-nums">

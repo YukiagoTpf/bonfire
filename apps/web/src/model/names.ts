@@ -21,7 +21,7 @@ export interface Names {
    * The line above the input when a card waiting on the user is out of
    * view (ui-guidelines 8.14); `plan` is also the plan card's title.
    */
-  pending: Readonly<Record<"permission" | "question" | "plan" | "dialog", string>>;
+  pending: Readonly<Record<"permission" | "question" | "plan" | "dialog" | "form", string>>;
 }
 
 export const NAMES: Names = {
@@ -34,6 +34,7 @@ export const NAMES: Names = {
     question: "有一个提问要你回答",
     plan: "计划要你批",
     dialog: "有一个选择要你定",
+    form: "有一个表单要你填写",
   },
 };
 

@@ -8,7 +8,8 @@ export type Resolution =
   | { kind: "answer"; text: string; answers?: QuestionAnswer[] }
   /** Approved: how the agent goes on, `default` (asks each step) unless said; never left to the agent (it may take auto). */
   | { kind: "plan"; approve: boolean; mode?: "acceptEdits" | "default"; feedback?: string }
-  | { kind: "dialog"; key: string };
+  | { kind: "dialog"; key: string }
+  | { kind: "form"; action: "accept" | "decline" | "cancel"; contentJson?: string };
 
 export type SessionOption = "model" | "effort" | "permissionMode";
 

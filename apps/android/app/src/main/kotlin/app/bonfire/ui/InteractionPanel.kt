@@ -129,19 +129,32 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                         modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
                     )
                 }
-                // Each way to allow on its own row, with what it lets through. What
-                // cannot be undone is allowed once at most (a session rule would let
-                // the next one through without a card), and takes a yes first
+                // Each way to allow on its own row, with what it lets through. 「允许」
+                // is only shown when the agent offers once (docs/protocol.md §7.2); what
+                // cannot be undone is allowed once at most and takes a yes first
                 // (docs/ui-guidelines.md 6.1, 6.4).
                 val destructive = isDestructive(pm)
-                val grants = if (destructive) emptyList() else permissionGrants(pm)
-                var confirming by remember(ix.id) { mutableStateOf<PermissionScope?>(null) }
-                if (destructive) NoticeLine(destructiveLine(pm) + "。允许前会再问一次", NoticeKind.WARNING, filled = false)
-                OptionBox(listOf(OptionRow("允许", "")) + grants.map { OptionRow(grantLabel(it.scope), it.note) }, picked = emptySet(), enabled = !busy, pick = Pick.ACTION) { i ->
-                    val scope = if (i == 0) PermissionScope.PERMISSION_SCOPE_ONCE else grants[i - 1].scope
-                    if (destructive) confirming = scope else answer(Resolution(permission = PermissionDecision(allow = true, scope = scope)))
+                val once = offersOnce(pm, ix.via)
+                val choices = permissionChoices(ix)
+                var confirming by remember(ix.id) { mutableStateOf<PermissionChoice?>(null) }
+                if (destructive) {
+                    NoticeLine(
+                        destructiveLine(pm) + if (once) "。允许前会再问一次" else "。这里只能拒绝",
+                        NoticeKind.WARNING,
+                        filled = false,
+                    )
                 }
-                confirming?.let { scope ->
+                if (choices.isNotEmpty()) {
+                    OptionBox(choices.map { OptionRow(it.label, it.detail) }, picked = emptySet(), enabled = !busy, pick = Pick.ACTION) { i ->
+                        val choice = choices[i]
+                        if (destructive) {
+                            confirming = choice
+                        } else {
+                            answer(Resolution(permission = PermissionDecision(allow = true, scope = choice.scope, option_id = choice.optionId)))
+                        }
+                    }
+                }
+                confirming?.let { choice ->
                     AlertDialog(
                         onDismissRequest = { confirming = null },
                         title = { Text("允许这一步？") },
@@ -149,9 +162,9 @@ fun InteractionPanel(ix: Interaction, agent: String, onAnswer: suspend (Resoluti
                             Text(destructiveConfirm(pm))
                         },
                         confirmButton = {
-                            DangerButton(if (scope == PermissionScope.PERMISSION_SCOPE_ONCE) "允许这一次" else grantLabel(scope), {
+                            DangerButton(if (choice.scope == PermissionScope.PERMISSION_SCOPE_ONCE) "允许这一次" else choice.label, {
                                 confirming = null
-                                answer(Resolution(permission = PermissionDecision(allow = true, scope = scope)))
+                                answer(Resolution(permission = PermissionDecision(allow = true, scope = choice.scope, option_id = choice.optionId)))
                             })
                         },
                         dismissButton = { TextButton(onClick = { confirming = null }) { Text("取消") } },

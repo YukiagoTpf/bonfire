@@ -289,15 +289,15 @@ fun AnswerButton(hubs: Hubs, p: Placed, card: Interaction, onOpen: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var busy by remember(card.id) { mutableStateOf(false) }
-    // What cannot be undone is answered on the session page (docs/ui-guidelines.md 6.4).
-    val allow = card.permission?.let { !isDestructive(it) } ?: false
+    // What cannot be undone or cannot be allowed once is answered on the session page (docs/ui-guidelines.md 6.4).
+    val allow = allowsOnceAway(card)
     Capsule(
         if (allow) "允许" else "回答",
         onClick = {
             if (!allow) { onOpen(); return@Capsule }
+            val r = quickAnswers(card).firstOrNull() ?: run { onOpen(); return@Capsule }
             busy = true
             scope.launch {
-                val r = quickAnswers(card).first()
                 answerCard(hubs, p.hubId, card.id, r.resolution)?.let { Toast.makeText(context, "没允许成：$it", Toast.LENGTH_LONG).show() }
                 busy = false
             }

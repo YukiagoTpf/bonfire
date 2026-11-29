@@ -903,16 +903,20 @@ func resolution(ix *pb.Interaction, args []string) (*pb.Resolution, error) {
 		}
 		return nil, errors.New(`a plan takes "approve [mode]" or "reject <feedback>"`)
 	case *pb.Interaction_Permission:
+		p := c.Permission
 		d := &pb.PermissionDecision{Scope: pb.PermissionScope_PERMISSION_SCOPE_ONCE}
 		switch args[0] {
 		case "allow":
+			if !permissionOffersOnce(ix, p) {
+				return nil, fmt.Errorf("this card cannot be allowed just once; use %s", formatChoices(permissionChoices(p)))
+			}
 			d.Allow = true
 		case "session":
 			d.Allow, d.Scope = true, pb.PermissionScope_PERMISSION_SCOPE_SESSION
 		case "always":
 			// Cards without an "always" (Claude's) take it as this session.
 			d.Allow, d.Scope = true, pb.PermissionScope_PERMISSION_SCOPE_SESSION
-			if slices.Contains(c.Permission.GetScopes(), pb.PermissionScope_PERMISSION_SCOPE_ALWAYS) {
+			if permissionHasAlways(p) {
 				d.Scope = pb.PermissionScope_PERMISSION_SCOPE_ALWAYS
 			}
 		case "deny":
@@ -921,8 +925,8 @@ func resolution(ix *pb.Interaction, args []string) (*pb.Resolution, error) {
 			return nil, errors.New(`a permission takes "allow", "session", "always" or "deny [reason]"`)
 		}
 		// What cannot be undone is allowed once at most (docs/protocol.md §7.1).
-		if danger.Of(c.Permission) && danger.WiderThanOnce(c.Permission, d) {
-			return nil, fmt.Errorf("%s: it can only be allowed once (allow) or denied", c.Permission.GetDestructiveReason())
+		if danger.Of(p) && danger.WiderThanOnce(p, d) {
+			return nil, fmt.Errorf("%s: it can only be allowed once (allow) or denied", p.GetDestructiveReason())
 		}
 		return &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: d}}, nil
 	case *pb.Interaction_Dialog:
@@ -936,6 +940,67 @@ func resolution(ix *pb.Interaction, args []string) (*pb.Resolution, error) {
 		}}}, nil
 	}
 	return nil, errors.New("unknown card")
+}
+
+// permissionOffersOnce reports whether a permission card accepts "once":
+// runtime cards say so in their options (none without options); screen/hook
+// cards say so in their scopes (empty scopes default to once).
+func permissionOffersOnce(ix *pb.Interaction, p *pb.PermissionRequest) bool {
+	if opts := p.GetOptions(); len(opts) > 0 {
+		return slices.ContainsFunc(opts, func(o *pb.PermissionOption) bool { return o.GetKind() == "allow_once" })
+	}
+	if ix.GetVia() == pb.InteractionVia_INTERACTION_VIA_RUNTIME {
+		return false
+	}
+	scopes := p.GetScopes()
+	return len(scopes) == 0 || slices.Contains(scopes, pb.PermissionScope_PERMISSION_SCOPE_ONCE)
+}
+
+func permissionHasSession(p *pb.PermissionRequest) bool {
+	if opts := p.GetOptions(); len(opts) > 0 {
+		return slices.ContainsFunc(opts, func(o *pb.PermissionOption) bool { return o.GetKind() == "allow_session" })
+	}
+	if slices.Contains(p.GetScopes(), pb.PermissionScope_PERMISSION_SCOPE_SESSION) {
+		return true
+	}
+	return slices.ContainsFunc(p.GetGrants(), func(g *pb.PermissionGrant) bool { return g.GetScope() == pb.PermissionScope_PERMISSION_SCOPE_SESSION })
+}
+
+func permissionHasAlways(p *pb.PermissionRequest) bool {
+	if opts := p.GetOptions(); len(opts) > 0 {
+		return slices.ContainsFunc(opts, func(o *pb.PermissionOption) bool { return o.GetKind() == "allow_always" })
+	}
+	if slices.Contains(p.GetScopes(), pb.PermissionScope_PERMISSION_SCOPE_ALWAYS) {
+		return true
+	}
+	return slices.ContainsFunc(p.GetGrants(), func(g *pb.PermissionGrant) bool { return g.GetScope() == pb.PermissionScope_PERMISSION_SCOPE_ALWAYS })
+}
+
+// permissionChoices lists the CLI answers available when a permission card
+// cannot be allowed just once. Destructive cards cannot be allowed wider
+// than once, so only "deny" remains.
+func permissionChoices(p *pb.PermissionRequest) []string {
+	var out []string
+	if !danger.Of(p) {
+		if permissionHasSession(p) {
+			out = append(out, `"session"`)
+		}
+		if permissionHasAlways(p) {
+			out = append(out, `"always"`)
+		}
+	}
+	return append(out, `"deny"`)
+}
+
+func formatChoices(choices []string) string {
+	switch len(choices) {
+	case 0:
+		return ""
+	case 1:
+		return choices[0]
+	default:
+		return strings.Join(choices[:len(choices)-1], ", ") + " or " + choices[len(choices)-1]
+	}
 }
 
 func uuid() string {

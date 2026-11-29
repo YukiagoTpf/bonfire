@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { baseSnapshot } from "@/dev/fixtures/base";
 
 import { askTarget, sessionState } from "../layoutI/model";
-import { askKey, asking, asksUser, repliesInWords } from "./useAsks";
+import { ANSWERED_HOLD_MS, askKey, asking, asksUser, failedToRelease, repliesInWords, stillAnswered, writingOn } from "./useAsks";
 
 const hub = baseSnapshot();
 const get = (id: string) => {
@@ -97,5 +97,56 @@ describe("askKey", () => {
     const asked = (change: Partial<typeof shop>) => ({ ...hub, sessions: hub.sessions.map((s) => (s.id === shop.id ? { ...s, ...change } : s)) });
     expect(askKey(asked({ escalation: { text: "新的问题", at: (shop.escalation?.at ?? 0) + 1 } }), shop.id)).not.toBe(askKey(hub, shop.id));
     expect(askKey(asked({ attention: "working", escalation: undefined }), shop.id)).toBeUndefined();
+  });
+});
+
+// Review round 2, L1: an answer in words hides the red dot while the Firelink still shows the question, at most a minute (layout.md 12.3).
+describe("stillAnswered", () => {
+  const mark = { key: "1|要继续吗？", at: 1_000 };
+
+  it("holds while the same question shows, up to a minute", () => {
+    expect(stillAnswered(mark, mark.key, mark.at + ANSWERED_HOLD_MS - 1)).toBe(true);
+    expect(stillAnswered(mark, mark.key, mark.at + ANSWERED_HOLD_MS)).toBe(false);
+  });
+
+  it("goes once the question changed or went", () => {
+    expect(stillAnswered(mark, "2|别的", mark.at)).toBe(false);
+    expect(stillAnswered(mark, undefined, mark.at)).toBe(false);
+  });
+});
+
+// Review round 2, L3: a draft for a question that is gone keeps its words but holds nothing (no red dot, no send).
+describe("writingOn", () => {
+  const draft = { key: "1|要继续吗？", text: "先写一半", focused: false };
+
+  it("holds the row while the question it answers is the one shown", () => {
+    expect(writingOn(draft, draft.key)).toBe(true);
+    expect(writingOn({ ...draft, text: "", focused: true }, draft.key)).toBe(true);
+    expect(writingOn({ ...draft, text: "", focused: false }, draft.key)).toBe(false);
+  });
+
+  it("not once the question is gone or another one shows", () => {
+    expect(writingOn(draft, undefined)).toBe(false);
+    expect(writingOn(draft, "2|别的")).toBe(false);
+  });
+});
+
+// Review round 2, M4: an answer that may have gone through holds its row only while that row is open on that question.
+describe("failedToRelease", () => {
+  const failed = [{ id: "a", key: "1|q", phase: "failed" as const }];
+
+  it("lets go when another row opens or none is open", () => {
+    expect(failedToRelease(failed, "b", () => "1|q")).toEqual(["a"]);
+    expect(failedToRelease(failed, null, () => "1|q")).toEqual(["a"]);
+  });
+
+  it("lets go when a new question shows; keeps it open when the question just went", () => {
+    expect(failedToRelease(failed, "a", () => "2|new")).toEqual(["a"]);
+    expect(failedToRelease(failed, "a", () => undefined)).toEqual([]);
+    expect(failedToRelease(failed, "a", () => "1|q")).toEqual([]);
+  });
+
+  it("never touches one still on its way or just answered", () => {
+    expect(failedToRelease([{ id: "a", key: "1|q", phase: "sending" }], "b", () => undefined)).toEqual([]);
   });
 });

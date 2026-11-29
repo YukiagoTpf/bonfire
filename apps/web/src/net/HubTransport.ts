@@ -275,6 +275,8 @@ export class HubTransport implements Transport {
     if (reply.body.case === "sendResult" && reply.body.value.delivery === PDelivery.UNKNOWN) {
       throw new MaybeDoneError(MAYBE.sent);
     }
+    // Nothing was typed: not a success (no 「已回答」), and safe to send again.
+    if (reply.body.case === "sendResult" && reply.body.value.delivery === PDelivery.NONE) throw new Error("什么都没打进去");
   }
 
   async interrupt(sessionId: string): Promise<void> {

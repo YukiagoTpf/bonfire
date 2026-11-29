@@ -166,10 +166,47 @@ interface Draft {
   text: string;
   focused: boolean;
   ids: DraftId;
-  kept: Kept;
 }
 
-const writing = (d: Draft | undefined) => Boolean(d && (d.text !== "" || d.focused));
+/** At most this long a row answered in words goes without its red dot while the Firelink still shows the question (layout.md 12.3). */
+export const ANSWERED_HOLD_MS = 60_000;
+
+/** A row answered in words, by the question answered and when (hub time). */
+interface AnsweredMark {
+  key: string;
+  at: number;
+}
+
+/** Still answered: the same question shows, for at most a minute; a Firelink that never clears it gets its red dot back. */
+export function stillAnswered(mark: AnsweredMark | undefined, liveKey: string | undefined, now: number): boolean {
+  return mark !== undefined && liveKey === mark.key && now - mark.at < ANSWERED_HOLD_MS;
+}
+
+/**
+ * The user is on the row's line (words in it, or the focus) for the
+ * question shown now. A draft for a question that is gone keeps its words
+ * (it comes back if that question does) but holds nothing: no red dot,
+ * nothing to send to a session that no longer asks.
+ */
+export function writingOn(d: Pick<Draft, "key" | "text" | "focused"> | undefined, liveKey: string | undefined): boolean {
+  return Boolean(d && liveKey === d.key && (d.text !== "" || d.focused));
+}
+
+/**
+ * Answers that may have gone through (MaybeDoneError) hold their row only
+ * while it stays open on that question, for the notice to be read: let go
+ * once another row (or none) is open, or a new question shows. One whose
+ * question just went stays while open.
+ */
+export function failedToRelease(entries: ReadonlyArray<{ id: string; key: string; phase: Answering["phase"] }>, expanded: string | null, keyOf: (id: string) => string | undefined): string[] {
+  return entries
+    .filter((e) => {
+      if (e.phase !== "failed") return false;
+      const live = keyOf(e.id);
+      return expanded !== e.id || (live !== undefined && live !== e.key);
+    })
+    .map((e) => e.id);
+}
 
 function without<V>(map: ReadonlyMap<string, V>, ids: readonly string[]): ReadonlyMap<string, V> {
   const next = new Map(map);
@@ -194,7 +231,7 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
   const [answering, setAnswering] = useState<ReadonlyMap<string, Answering>>(new Map());
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
   // Rows answered in words, by the question answered: no red dot while the Firelink still shows it.
-  const [answered, setAnswered] = useState<ReadonlyMap<string, string>>(new Map());
+  const [answered, setAnswered] = useState<ReadonlyMap<string, AnsweredMark>>(new Map());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const pending = timers.current;
@@ -202,8 +239,14 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
   }, []);
 
   // Once the question changed or went, the answered mark goes; so does a line written for a question in words that another one replaced.
-  const staleAnswered = [...answered].filter(([id, key]) => askKey(hub, id) !== key).map(([id]) => id);
+  const staleAnswered = [...answered].filter(([id, mark]) => !stillAnswered(mark, askKey(hub, id), hub.now)).map(([id]) => id);
   if (staleAnswered.length) setAnswered((now) => without(now, staleAnswered));
+  const staleFailed = failedToRelease(
+    [...answering].map(([id, a]) => ({ id, key: a.key, phase: a.phase })),
+    expanded,
+    (id) => askKey(hub, id),
+  );
+  if (staleFailed.length) setAnswering((now) => without(now, staleFailed));
   const staleDrafts = [...drafts]
     .filter(([id, d]) => {
       const s = sessionById(hub, id);
@@ -246,8 +289,17 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
         phase(id, "done");
         const timer = setTimeout(() => {
           timers.current.delete(timer);
-          // Words are taken up by the agent's next turn, which the Firelink may show late: until then the row stays answered.
-          if (text !== undefined) setAnswered((now) => new Map(now).set(id, kept.key));
+          // Words are taken up by the agent's next turn, which the Firelink may show late: until then, at most a minute,
+          // the row stays answered. Only words that went in (delivery yes; none rejects in the transport).
+          if (text !== undefined) {
+            const mark = { key: kept.key, at: Date.now() };
+            setAnswered((now) => new Map(now).set(id, mark));
+            const expire = setTimeout(() => {
+              timers.current.delete(expire);
+              setAnswered((now) => (now.get(id) === mark ? without(now, [id]) : now));
+            }, ANSWERED_HOLD_MS);
+            timers.current.add(expire);
+          }
           release(id);
           setExpanded((open) => (open === id ? null : open));
         }, ANSWERED_MS);
@@ -264,7 +316,7 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
   const draftChange = (id: string, kept: Kept, change: Partial<Pick<Draft, "text" | "focused">>) =>
     setDrafts((now) => {
       const at = now.get(id);
-      const draft = at && at.key === kept.key ? at : { key: kept.key, text: "", focused: false, ids: new DraftId(), kept };
+      const draft = at && at.key === kept.key ? at : { key: kept.key, text: "", focused: false, ids: new DraftId() };
       return new Map(now).set(id, { ...draft, ...change });
     });
 
@@ -319,42 +371,32 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
     const target = askTarget(hub, s);
     if (target) {
       const kept = fresh(target);
-      return answered.get(s.id) === kept.key ? undefined : build(s.id, kept);
+      return stillAnswered(answered.get(s.id), kept.key, hub.now) ? undefined : build(s.id, kept);
     }
-    // The question went (answered elsewhere) while the user was writing: the line stays until it is sent or emptied.
-    const draft = drafts.get(s.id);
-    return draft && writing(draft) ? build(s.id, draft.kept) : undefined;
+    // The question went (answered elsewhere): no red dot, nothing to send; a draft keeps its words for when it comes back.
+    return undefined;
   };
 
-  const held = (id: string) => answering.has(id) || writing(drafts.get(id));
+  const held = (id: string) => answering.has(id) || writingOn(drafts.get(id), askKey(hub, id));
   // askOf's rule, without building the answers: has the row something to answer (or is the user on it)?
   const asksNow = (s: Session): boolean => {
     if (held(s.id)) return true;
     const target = askTarget(hub, s);
-    return target !== undefined && answered.get(s.id) !== questionKey(target.session);
+    return target !== undefined && !stillAnswered(answered.get(s.id), questionKey(target.session), hub.now);
   };
   // A row whose question went away by other means (answered on another device) closes, unless the user is on it.
   const openRow = expanded ? sessionById(hub, expanded) : undefined;
   const open = expanded && (held(expanded) || (openRow && asksNow(openRow))) ? expanded : null;
-  // Closing a row lets go of an answer that may have gone through: its notice was seen.
-  const close = (id: string | null) => {
-    if (id && answering.get(id)?.phase === "failed") release(id);
-  };
 
   return {
     askOf,
     held,
-    answered: (id: string) => !answering.has(id) && answered.has(id) && askKey(hub, id) === answered.get(id),
+    answered: (id: string) => !answering.has(id) && stillAnswered(answered.get(id), askKey(hub, id), hub.now),
     /** Something to answer anywhere, for the bar's red dot: not a question just answered in words. */
     anyAsks: list.some(asksNow),
     expanded: open,
-    toggle: (id: string) => {
-      if (open === id) close(id);
-      setExpanded((now) => (now === id ? null : id));
-    },
-    collapse: () => {
-      close(open);
-      setExpanded(null);
-    },
+    // Moving away from a row lets go of an answer there that may have gone through (failedToRelease): its notice was seen.
+    toggle: (id: string) => setExpanded((now) => (now === id ? null : id)),
+    collapse: () => setExpanded(null),
   };
 }

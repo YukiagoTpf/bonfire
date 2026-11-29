@@ -518,7 +518,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 | 名称 | Agent | 默认命令 |
 | --- | --- | --- |
-| `claude` | `claude` | `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool=stdio` |
+| `claude` | `claude` | `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool=stdio`。用户自己的命令行已经带了这些开关、但值不对（比如 `--input-format text`、`--permission-prompt-tool mcp__x`）时，适配器改成上面这些值，否则 stream-json 和权限卡会失效 |
 | `codex` | `codex` | `codex app-server --listen stdio://` |
 | `pi` | `pi` | `pi --mode rpc` |
 | `agy` | `agy` | `agy acp` |

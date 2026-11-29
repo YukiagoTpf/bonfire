@@ -214,18 +214,21 @@ func (ad *Adapter) plan(host runtime.Host, req runtime.OpenReq) (launchPlan, err
 }
 
 // protocolFlags are the flags the stream-json protocol needs, each with the
-// names it may already appear under in a launcher's command.
+// names it may already appear under in a launcher's command. value, when
+// set, is required: a launcher that already has the flag with another
+// value is rewritten so stream-json and stdio permission cards still work.
 var protocolFlags = []struct {
 	names []string
 	args  []string
+	value string
 }{
-	{[]string{"-p", "--print"}, []string{"-p"}},
-	{[]string{"--input-format"}, []string{"--input-format", "stream-json"}},
-	{[]string{"--output-format"}, []string{"--output-format", "stream-json"}},
-	{[]string{"--verbose"}, []string{"--verbose"}},
-	{[]string{"--include-partial-messages"}, []string{"--include-partial-messages"}},
-	{[]string{"--replay-user-messages"}, []string{"--replay-user-messages"}},
-	{[]string{"--permission-prompt-tool"}, []string{"--permission-prompt-tool=stdio"}},
+	{[]string{"-p", "--print"}, []string{"-p"}, ""},
+	{[]string{"--input-format"}, []string{"--input-format", "stream-json"}, "stream-json"},
+	{[]string{"--output-format"}, []string{"--output-format", "stream-json"}, "stream-json"},
+	{[]string{"--verbose"}, []string{"--verbose"}, ""},
+	{[]string{"--include-partial-messages"}, []string{"--include-partial-messages"}, ""},
+	{[]string{"--replay-user-messages"}, []string{"--replay-user-messages"}, ""},
+	{[]string{"--permission-prompt-tool"}, []string{"--permission-prompt-tool=stdio"}, "stdio"},
 }
 
 // hasFlag reports whether args already has one of names, alone or as name=value.
@@ -240,13 +243,43 @@ func hasFlag(args, names []string) bool {
 	return false
 }
 
+// setFlagValue rewrites the first occurrence of names so its value is want,
+// whether it was written as two args or as name=value. If the flag is
+// missing, extra is appended.
+func setFlagValue(args, names []string, want string, extra []string) []string {
+	for i, a := range args {
+		for _, n := range names {
+			if a == n {
+				if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+					args[i+1] = want
+					return args
+				}
+				out := make([]string, 0, len(args)+1)
+				out = append(out, args[:i+1]...)
+				out = append(out, want)
+				return append(out, args[i+1:]...)
+			}
+			if strings.HasPrefix(a, n+"=") {
+				args[i] = n + "=" + want
+				return args
+			}
+		}
+	}
+	return append(args, extra...)
+}
+
 func buildArgs(base []string, req runtime.OpenReq, p launchPlan, thinking bool) []string {
 	// Clip: Open reuses base for the fallback launch, so never append into its spare capacity.
 	args := slices.Clip(base)
 	// The default launcher's command already has them (docs/architecture.md
-	// §5.9); a bare "claude" gets them here. Once each.
+	// §5.9); a bare "claude" gets them here. Once each. A wrong value is
+	// replaced: presence alone is not enough for format and permission tool.
 	for _, f := range protocolFlags {
-		if !hasFlag(base, f.names) {
+		if f.value != "" {
+			args = setFlagValue(args, f.names, f.value, f.args)
+			continue
+		}
+		if !hasFlag(args, f.names) {
 			args = append(args, f.args...)
 		}
 	}

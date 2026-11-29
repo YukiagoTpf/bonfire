@@ -32,10 +32,12 @@ const usage = `usage:
   bonfire share <file>...                         send files to the phone (run by agents)
   bonfire warp [session]                          show a session used on the phone in herdr here
   bonfire team <command> ...                      manage an agent team (see below)
+  bonfire project|task|handoff ...               use the project ledger as an agent
   bonfire hook --agent <agent> --event <event>   (called by agent hooks)
 
 ` + clientUsage + `
 ` + teamUsage + `
+` + ledgerUsage + `
 Environment: BONFIRE_HOME (default ~/.bonfire), BONFIRE_LOG=debug.
 `
 
@@ -77,9 +79,13 @@ func main() {
 		exit(warpCmd(os.Args[2:]))
 	case "team":
 		exit(teamCmd(os.Args[2:]))
+	case "project", "task", "handoff":
+		exit(ledgerCmd(os.Args[1], os.Args[2:]))
+	case "fleet":
+		exit(fleetCommand(os.Args[2:]))
 	case "help", "-h", "--help":
 		fmt.Print(usage)
-	case "fleet", "watch", "send", "answer", "keys", "interrupt", "end", "screen", "term", "launchers", "models", "start", "keeper":
+	case "watch", "send", "answer", "keys", "interrupt", "end", "screen", "term", "launchers", "models", "start", "keeper":
 		exit(clientCmd(os.Args[1], os.Args[2:]))
 	default:
 		fmt.Fprint(os.Stderr, usage)

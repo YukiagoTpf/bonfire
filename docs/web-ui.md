@@ -199,5 +199,6 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
   - 发的时候：发送按钮转圈，快捷回答先灰着，输入框照样能写（8.6）。
   - 发成了：问题那行换成「已回答：<写的字>」，读屏念一次，焦点挪到面板的收起按钮，2 秒后收起（5.11）。之后 hub 还显示同一个问题（agent 还没接着做）时，行上不再出红点，写「已回答」，等问题变了、不等了、或者过了 1 分钟再照常（`stillAnswered`，同 `layout.md` 12.3）。hub 回 `delivery: none`（什么都没打进去）算没发成，不记「已回答」。
   - 没发成：下面一行「没回答成：<原因>」，字放回输入框。`MaybeDoneError` 照它的原话说，字不放回（`failureText`、`putBack`，5.4、5.7）。这一行开着时一直留着，好让你看到这条提示；关掉提示、收起、打开别的行、或者换了新问题时放开（`failedToRelease`）。
-- 还没有 Fire Keeper 时（真的 Firelink 上总是这样）：篝火、「Fire Keeper」、一句话和一个浅色按钮。布局 H 同 iOS：「还没有 Fire Keeper。派活找各项目的 Smith，在 Agents 页。」「去 Agents」翻到 Agents 页。布局 I 没有 Agents 页：「还没有 Fire Keeper。派活找各仓库的 Smith，在左边的仓库里。」按钮「去 <项目> Smith」打开上次的仓库（没有 Smith 就换第一个有的）的 Smith 标签；一个 Smith 都没有时不出按钮。
+- 还没有 Fire Keeper 时：篝火、「Fire Keeper」、一句话和一个浅色按钮。布局 H 同 iOS：「还没有 Fire Keeper。派活找各项目的 Smith，在 Agents 页。」「去 Agents」翻到 Agents 页。布局 I 没有 Agents 页：「还没有 Fire Keeper。派活找各仓库的 Smith，在左边的仓库里。」按钮「去 <项目> Smith」打开上次的仓库（没有 Smith 就换第一个有的）的 Smith 标签；一个 Smith 都没有时不出按钮。
+- 项目、任务、账本和 Fire Keeper 已有协议绑定。Web 的读取、确认转交和账本界面接入分别见 `ledger.md` 的 F1、L3。
 - gallery：`main/words`（独行会话和 Smith 用话问的）、`main/no-fire-keeper`。

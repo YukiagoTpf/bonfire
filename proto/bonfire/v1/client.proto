@@ -4,6 +4,7 @@ package bonfire.v1;
 
 import "bonfire/v1/terminal.proto";
 import "bonfire/v1/types.proto";
+import "bonfire/v1/ledger.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
 
@@ -123,6 +124,8 @@ message FleetUpdate {
   repeated Deleted deleted = 7;
   // The hub's persona images (docs/protocol.md §5.3).
   repeated Persona personas = 8;
+  repeated Project projects = 9;
+  repeated Task tasks = 10;
 }
 
 // A persona image the owner imported for a family of models

@@ -367,3 +367,90 @@ func TestR12RollbackHandsOffHeldWake(t *testing.T) {
 	rev2Dump(t, evs)
 	t.Fatal("X's held output not replayed in its turn after the rollback")
 }
+
+// L2: replay of an owed start takes longer than Interrupt's confirm timeout
+// (consumer not reading Events; replay stalled in testHookReplayHeld). A
+// local settle mid-replay must not open a turn that never ends: remaining
+// held output would otherwise land in a continuation with no TurnEnded.
+func TestR12InterruptDuringSlowReplayEndsEveryTurn(t *testing.T) {
+	ctx, tr, r := r12Handoff(t, "h-r12f-slowreplay")
+	release := r12ParkLoop(t, tr)
+	defer release()
+
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	hook := func() {
+		close(entered)
+		<-gate
+	}
+	testHookReplayHeld.Store(&hook)
+	defer testHookReplayHeld.Store(nil)
+
+	if _, err := r.Interrupt(ctx); err != nil { // W settles, X is owed
+		t.Fatal(err)
+	}
+	release()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("replay never started")
+	}
+	// Events are unread: the consumer is stuck. Interrupt times out (30 ms)
+	// while X's held output is still mid-replay.
+	if _, err := r.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+
+	evs := collectForWindow(r.Events(), 400*time.Millisecond)
+	_ = tr.Detach()
+	evs = append(evs, r12Drain(r)...)
+	started := map[string]string{}
+	ended := map[string]int{}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			started[e.TurnID] = e.NativeAnchor
+		case runtime.TurnEndedEvent:
+			ended[e.TurnID]++
+		}
+	}
+	if len(started) == 0 {
+		rev2Dump(t, evs)
+		t.Fatal("owed turn X never started")
+	}
+	for id, anchor := range started {
+		if ended[id] != 1 {
+			rev2Dump(t, evs)
+			t.Fatalf("turn %s (%s) ended %d times; a settle mid-replay opened a turn that never ended", id, anchor, ended[id])
+		}
+	}
+}
+
+// M09: output without a promptId (Agy, generic) that arrives while the next
+// turn is owed must join that hold, so replay keeps arrival order (held "H",
+// then "P"). Same-frame processLines would otherwise emit P before the replay.
+func TestR12UnpromptedOutputWhileOwedKeepsArrivalOrder(t *testing.T) {
+	ctx, tr, r := r12Handoff(t, "h-r12f-m09")
+	release := r12ParkLoop(t, tr)
+	defer release()
+	if _, err := r.Interrupt(ctx); err != nil { // W settles, X owed with held "H"
+		t.Fatal(err)
+	}
+	r.handleSessionUpdate([]byte(`{"sessionId":"`+gsid+`","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"P"}}}`), nil)
+	release()
+	evs := collectForWindow(r.Events(), 300*time.Millisecond)
+	_ = tr.Detach()
+	text := r12Deltas(evs)
+	for _, ev := range evs {
+		if ts, ok := ev.(runtime.TurnStartedEvent); ok && ts.NativeAnchor == "task-completed-X" {
+			if text[ts.TurnID] != "HP" {
+				rev2Dump(t, evs)
+				t.Fatalf("X text %q, want held output then the unprompted chunk", text[ts.TurnID])
+			}
+			return
+		}
+	}
+	rev2Dump(t, evs)
+	t.Fatal("owed turn X never started")
+}

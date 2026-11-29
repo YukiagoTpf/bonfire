@@ -37,7 +37,7 @@ const (
 //	760–779 presence (input idle)
 //	780–799 agent actions (background tasks)
 //	800–849 headless runtime
-//	850–899 reserved for projects, tasks and ledger
+//	850–899 projects, tasks, ledger and Fire Keeper
 //	900–949 reserved for mailbox and agent teams v2
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -166,6 +166,20 @@ type Envelope struct {
 	//	*Envelope_SideQuestion
 	//	*Envelope_SideQuestionReply
 	//	*Envelope_ReleaseSession
+	//	*Envelope_LedgerPage
+	//	*Envelope_LedgerPageReply
+	//	*Envelope_LedgerNotes
+	//	*Envelope_LedgerNotesReply
+	//	*Envelope_AddLedgerEntry
+	//	*Envelope_LedgerEntry
+	//	*Envelope_SaveLedgerNote
+	//	*Envelope_LedgerNote
+	//	*Envelope_RenameProject
+	//	*Envelope_MergeProjects
+	//	*Envelope_Project
+	//	*Envelope_LedgerUpdate
+	//	*Envelope_ConfirmHandoff
+	//	*Envelope_Handoff
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1298,6 +1312,132 @@ func (x *Envelope) GetReleaseSession() *ReleaseSession {
 	return nil
 }
 
+func (x *Envelope) GetLedgerPage() *LedgerPage {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LedgerPage); ok {
+			return x.LedgerPage
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLedgerPageReply() *LedgerPageReply {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LedgerPageReply); ok {
+			return x.LedgerPageReply
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLedgerNotes() *LedgerNotes {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LedgerNotes); ok {
+			return x.LedgerNotes
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLedgerNotesReply() *LedgerNotesReply {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LedgerNotesReply); ok {
+			return x.LedgerNotesReply
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetAddLedgerEntry() *AddLedgerEntry {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_AddLedgerEntry); ok {
+			return x.AddLedgerEntry
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLedgerEntry() *LedgerEntry {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LedgerEntry); ok {
+			return x.LedgerEntry
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSaveLedgerNote() *SaveLedgerNote {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SaveLedgerNote); ok {
+			return x.SaveLedgerNote
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLedgerNote() *LedgerNote {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LedgerNote); ok {
+			return x.LedgerNote
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRenameProject() *RenameProject {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RenameProject); ok {
+			return x.RenameProject
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMergeProjects() *MergeProjects {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_MergeProjects); ok {
+			return x.MergeProjects
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetProject() *Project {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_Project); ok {
+			return x.Project
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetLedgerUpdate() *LedgerUpdate {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_LedgerUpdate); ok {
+			return x.LedgerUpdate
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetConfirmHandoff() *ConfirmHandoff {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ConfirmHandoff); ok {
+			return x.ConfirmHandoff
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetHandoff() *Handoff {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_Handoff); ok {
+			return x.Handoff
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -1777,6 +1917,62 @@ type Envelope_ReleaseSession struct {
 	ReleaseSession *ReleaseSession `protobuf:"bytes,806,opt,name=release_session,json=releaseSession,proto3,oneof"`
 }
 
+type Envelope_LedgerPage struct {
+	LedgerPage *LedgerPage `protobuf:"bytes,850,opt,name=ledger_page,json=ledgerPage,proto3,oneof"`
+}
+
+type Envelope_LedgerPageReply struct {
+	LedgerPageReply *LedgerPageReply `protobuf:"bytes,851,opt,name=ledger_page_reply,json=ledgerPageReply,proto3,oneof"`
+}
+
+type Envelope_LedgerNotes struct {
+	LedgerNotes *LedgerNotes `protobuf:"bytes,852,opt,name=ledger_notes,json=ledgerNotes,proto3,oneof"`
+}
+
+type Envelope_LedgerNotesReply struct {
+	LedgerNotesReply *LedgerNotesReply `protobuf:"bytes,853,opt,name=ledger_notes_reply,json=ledgerNotesReply,proto3,oneof"`
+}
+
+type Envelope_AddLedgerEntry struct {
+	AddLedgerEntry *AddLedgerEntry `protobuf:"bytes,854,opt,name=add_ledger_entry,json=addLedgerEntry,proto3,oneof"`
+}
+
+type Envelope_LedgerEntry struct {
+	LedgerEntry *LedgerEntry `protobuf:"bytes,855,opt,name=ledger_entry,json=ledgerEntry,proto3,oneof"`
+}
+
+type Envelope_SaveLedgerNote struct {
+	SaveLedgerNote *SaveLedgerNote `protobuf:"bytes,856,opt,name=save_ledger_note,json=saveLedgerNote,proto3,oneof"`
+}
+
+type Envelope_LedgerNote struct {
+	LedgerNote *LedgerNote `protobuf:"bytes,857,opt,name=ledger_note,json=ledgerNote,proto3,oneof"`
+}
+
+type Envelope_RenameProject struct {
+	RenameProject *RenameProject `protobuf:"bytes,858,opt,name=rename_project,json=renameProject,proto3,oneof"`
+}
+
+type Envelope_MergeProjects struct {
+	MergeProjects *MergeProjects `protobuf:"bytes,859,opt,name=merge_projects,json=mergeProjects,proto3,oneof"`
+}
+
+type Envelope_Project struct {
+	Project *Project `protobuf:"bytes,860,opt,name=project,proto3,oneof"`
+}
+
+type Envelope_LedgerUpdate struct {
+	LedgerUpdate *LedgerUpdate `protobuf:"bytes,861,opt,name=ledger_update,json=ledgerUpdate,proto3,oneof"`
+}
+
+type Envelope_ConfirmHandoff struct {
+	ConfirmHandoff *ConfirmHandoff `protobuf:"bytes,862,opt,name=confirm_handoff,json=confirmHandoff,proto3,oneof"`
+}
+
+type Envelope_Handoff struct {
+	Handoff *Handoff `protobuf:"bytes,863,opt,name=handoff,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2013,12 +2209,40 @@ func (*Envelope_SideQuestionReply) isEnvelope_Body() {}
 
 func (*Envelope_ReleaseSession) isEnvelope_Body() {}
 
+func (*Envelope_LedgerPage) isEnvelope_Body() {}
+
+func (*Envelope_LedgerPageReply) isEnvelope_Body() {}
+
+func (*Envelope_LedgerNotes) isEnvelope_Body() {}
+
+func (*Envelope_LedgerNotesReply) isEnvelope_Body() {}
+
+func (*Envelope_AddLedgerEntry) isEnvelope_Body() {}
+
+func (*Envelope_LedgerEntry) isEnvelope_Body() {}
+
+func (*Envelope_SaveLedgerNote) isEnvelope_Body() {}
+
+func (*Envelope_LedgerNote) isEnvelope_Body() {}
+
+func (*Envelope_RenameProject) isEnvelope_Body() {}
+
+func (*Envelope_MergeProjects) isEnvelope_Body() {}
+
+func (*Envelope_Project) isEnvelope_Body() {}
+
+func (*Envelope_LedgerUpdate) isEnvelope_Body() {}
+
+func (*Envelope_ConfirmHandoff) isEnvelope_Body() {}
+
+func (*Envelope_Handoff) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\"\xf3<\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\"\x8eD\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -2167,7 +2391,23 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\x17importable_session_list\x18\xa3\x06 \x01(\v2!.bonfire.v1.ImportableSessionListH\x00R\x15importableSessionList\x12@\n" +
 	"\rside_question\x18\xa4\x06 \x01(\v2\x18.bonfire.v1.SideQuestionH\x00R\fsideQuestion\x12P\n" +
 	"\x13side_question_reply\x18\xa5\x06 \x01(\v2\x1d.bonfire.v1.SideQuestionReplyH\x00R\x11sideQuestionReply\x12F\n" +
-	"\x0frelease_session\x18\xa6\x06 \x01(\v2\x1a.bonfire.v1.ReleaseSessionH\x00R\x0ereleaseSessionB\x06\n" +
+	"\x0frelease_session\x18\xa6\x06 \x01(\v2\x1a.bonfire.v1.ReleaseSessionH\x00R\x0ereleaseSession\x12:\n" +
+	"\vledger_page\x18\xd2\x06 \x01(\v2\x16.bonfire.v1.LedgerPageH\x00R\n" +
+	"ledgerPage\x12J\n" +
+	"\x11ledger_page_reply\x18\xd3\x06 \x01(\v2\x1b.bonfire.v1.LedgerPageReplyH\x00R\x0fledgerPageReply\x12=\n" +
+	"\fledger_notes\x18\xd4\x06 \x01(\v2\x17.bonfire.v1.LedgerNotesH\x00R\vledgerNotes\x12M\n" +
+	"\x12ledger_notes_reply\x18\xd5\x06 \x01(\v2\x1c.bonfire.v1.LedgerNotesReplyH\x00R\x10ledgerNotesReply\x12G\n" +
+	"\x10add_ledger_entry\x18\xd6\x06 \x01(\v2\x1a.bonfire.v1.AddLedgerEntryH\x00R\x0eaddLedgerEntry\x12=\n" +
+	"\fledger_entry\x18\xd7\x06 \x01(\v2\x17.bonfire.v1.LedgerEntryH\x00R\vledgerEntry\x12G\n" +
+	"\x10save_ledger_note\x18\xd8\x06 \x01(\v2\x1a.bonfire.v1.SaveLedgerNoteH\x00R\x0esaveLedgerNote\x12:\n" +
+	"\vledger_note\x18\xd9\x06 \x01(\v2\x16.bonfire.v1.LedgerNoteH\x00R\n" +
+	"ledgerNote\x12C\n" +
+	"\x0erename_project\x18\xda\x06 \x01(\v2\x19.bonfire.v1.RenameProjectH\x00R\rrenameProject\x12C\n" +
+	"\x0emerge_projects\x18\xdb\x06 \x01(\v2\x19.bonfire.v1.MergeProjectsH\x00R\rmergeProjects\x120\n" +
+	"\aproject\x18\xdc\x06 \x01(\v2\x13.bonfire.v1.ProjectH\x00R\aproject\x12@\n" +
+	"\rledger_update\x18\xdd\x06 \x01(\v2\x18.bonfire.v1.LedgerUpdateH\x00R\fledgerUpdate\x12F\n" +
+	"\x0fconfirm_handoff\x18\xde\x06 \x01(\v2\x1a.bonfire.v1.ConfirmHandoffH\x00R\x0econfirmHandoff\x120\n" +
+	"\ahandoff\x18\xdf\x06 \x01(\v2\x13.bonfire.v1.HandoffH\x00R\ahandoffB\x06\n" +
 	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
@@ -2304,6 +2544,20 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*SideQuestion)(nil),           // 117: bonfire.v1.SideQuestion
 	(*SideQuestionReply)(nil),      // 118: bonfire.v1.SideQuestionReply
 	(*ReleaseSession)(nil),         // 119: bonfire.v1.ReleaseSession
+	(*LedgerPage)(nil),             // 120: bonfire.v1.LedgerPage
+	(*LedgerPageReply)(nil),        // 121: bonfire.v1.LedgerPageReply
+	(*LedgerNotes)(nil),            // 122: bonfire.v1.LedgerNotes
+	(*LedgerNotesReply)(nil),       // 123: bonfire.v1.LedgerNotesReply
+	(*AddLedgerEntry)(nil),         // 124: bonfire.v1.AddLedgerEntry
+	(*LedgerEntry)(nil),            // 125: bonfire.v1.LedgerEntry
+	(*SaveLedgerNote)(nil),         // 126: bonfire.v1.SaveLedgerNote
+	(*LedgerNote)(nil),             // 127: bonfire.v1.LedgerNote
+	(*RenameProject)(nil),          // 128: bonfire.v1.RenameProject
+	(*MergeProjects)(nil),          // 129: bonfire.v1.MergeProjects
+	(*Project)(nil),                // 130: bonfire.v1.Project
+	(*LedgerUpdate)(nil),           // 131: bonfire.v1.LedgerUpdate
+	(*ConfirmHandoff)(nil),         // 132: bonfire.v1.ConfirmHandoff
+	(*Handoff)(nil),                // 133: bonfire.v1.Handoff
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,   // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -2425,11 +2679,25 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	117, // 116: bonfire.v1.Envelope.side_question:type_name -> bonfire.v1.SideQuestion
 	118, // 117: bonfire.v1.Envelope.side_question_reply:type_name -> bonfire.v1.SideQuestionReply
 	119, // 118: bonfire.v1.Envelope.release_session:type_name -> bonfire.v1.ReleaseSession
-	119, // [119:119] is the sub-list for method output_type
-	119, // [119:119] is the sub-list for method input_type
-	119, // [119:119] is the sub-list for extension type_name
-	119, // [119:119] is the sub-list for extension extendee
-	0,   // [0:119] is the sub-list for field type_name
+	120, // 119: bonfire.v1.Envelope.ledger_page:type_name -> bonfire.v1.LedgerPage
+	121, // 120: bonfire.v1.Envelope.ledger_page_reply:type_name -> bonfire.v1.LedgerPageReply
+	122, // 121: bonfire.v1.Envelope.ledger_notes:type_name -> bonfire.v1.LedgerNotes
+	123, // 122: bonfire.v1.Envelope.ledger_notes_reply:type_name -> bonfire.v1.LedgerNotesReply
+	124, // 123: bonfire.v1.Envelope.add_ledger_entry:type_name -> bonfire.v1.AddLedgerEntry
+	125, // 124: bonfire.v1.Envelope.ledger_entry:type_name -> bonfire.v1.LedgerEntry
+	126, // 125: bonfire.v1.Envelope.save_ledger_note:type_name -> bonfire.v1.SaveLedgerNote
+	127, // 126: bonfire.v1.Envelope.ledger_note:type_name -> bonfire.v1.LedgerNote
+	128, // 127: bonfire.v1.Envelope.rename_project:type_name -> bonfire.v1.RenameProject
+	129, // 128: bonfire.v1.Envelope.merge_projects:type_name -> bonfire.v1.MergeProjects
+	130, // 129: bonfire.v1.Envelope.project:type_name -> bonfire.v1.Project
+	131, // 130: bonfire.v1.Envelope.ledger_update:type_name -> bonfire.v1.LedgerUpdate
+	132, // 131: bonfire.v1.Envelope.confirm_handoff:type_name -> bonfire.v1.ConfirmHandoff
+	133, // 132: bonfire.v1.Envelope.handoff:type_name -> bonfire.v1.Handoff
+	133, // [133:133] is the sub-list for method output_type
+	133, // [133:133] is the sub-list for method input_type
+	133, // [133:133] is the sub-list for extension type_name
+	133, // [133:133] is the sub-list for extension extendee
+	0,   // [0:133] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -2444,6 +2712,7 @@ func file_bonfire_v1_envelope_proto_init() {
 	file_bonfire_v1_terminal_proto_init()
 	file_bonfire_v1_tunnel_proto_init()
 	file_bonfire_v1_types_proto_init()
+	file_bonfire_v1_ledger_proto_init()
 	file_bonfire_v1_envelope_proto_msgTypes[0].OneofWrappers = []any{
 		(*Envelope_ClientHello)(nil),
 		(*Envelope_Welcome)(nil),
@@ -2563,6 +2832,20 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_SideQuestion)(nil),
 		(*Envelope_SideQuestionReply)(nil),
 		(*Envelope_ReleaseSession)(nil),
+		(*Envelope_LedgerPage)(nil),
+		(*Envelope_LedgerPageReply)(nil),
+		(*Envelope_LedgerNotes)(nil),
+		(*Envelope_LedgerNotesReply)(nil),
+		(*Envelope_AddLedgerEntry)(nil),
+		(*Envelope_LedgerEntry)(nil),
+		(*Envelope_SaveLedgerNote)(nil),
+		(*Envelope_LedgerNote)(nil),
+		(*Envelope_RenameProject)(nil),
+		(*Envelope_MergeProjects)(nil),
+		(*Envelope_Project)(nil),
+		(*Envelope_LedgerUpdate)(nil),
+		(*Envelope_ConfirmHandoff)(nil),
+		(*Envelope_Handoff)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

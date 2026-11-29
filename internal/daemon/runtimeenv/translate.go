@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -416,9 +417,11 @@ func newPromptEcho(ev runtime.TurnStartedEvent) *promptEcho {
 
 // swallows reports whether m is the agent's copy of the prompt: the turn's
 // user message, not an interjection, with the prompt's ClientMsgID (Pi
-// expands templates, so the words may differ) or, without ids, its words.
-// A subagent's message (a Claude sidechain, a Codex or Grok child) is never
-// the echo, even with the prompt's words.
+// expands templates, so the words may differ) or, without ids, its words
+// after attachment placeholders are stripped, or a Pi template expansion
+// whose known prefix ends in ". " and whose arguments are the prompt's
+// rest. A subagent's message (a Claude sidechain, a Codex or Grok child)
+// is never the echo, even with the prompt's words.
 func (p *promptEcho) swallows(m runtime.MessageEvent) bool {
 	if p == nil || m.Role != runtime.RoleUser || m.Interjection {
 		return false
@@ -432,7 +435,111 @@ func (p *promptEcho) swallows(m runtime.MessageEvent) bool {
 	if p.clientMsgID != "" && m.ClientMsgID != "" {
 		return m.ClientMsgID == p.clientMsgID
 	}
-	return strings.TrimSpace(m.Text) == strings.TrimSpace(p.text)
+	return echoTextMatch(p.text, m.Text)
+}
+
+var imagePlaceholder = regexp.MustCompile(`\[Image #\d+]`)
+
+func normalizeEchoText(s string) string {
+	return strings.Join(strings.Fields(imagePlaceholder.ReplaceAllString(s, "")), " ")
+}
+
+func echoTextMatch(prompt, echo string) bool {
+	p, e := strings.TrimSpace(prompt), strings.TrimSpace(echo)
+	if p == e {
+		return true
+	}
+	np, ne := normalizeEchoText(p), normalizeEchoText(e)
+	if np == ne && (np != "" || imagePlaceholder.MatchString(p) || imagePlaceholder.MatchString(e)) {
+		return true
+	}
+	return piTemplateMatch(p, e)
+}
+
+// piTemplateMatch reports a Pi prompt-template expansion: "/cmd args" echoed
+// as a one-line prose prefix that ends ". " plus the same args.
+func piTemplateMatch(prompt, echo string) bool {
+	cmd, rest, ok := strings.Cut(prompt, " ")
+	if !ok || !strings.HasPrefix(cmd, "/") || rest == "" {
+		return false
+	}
+	if !strings.HasSuffix(echo, rest) {
+		return false
+	}
+	prefix := strings.TrimSuffix(echo, rest)
+	return strings.HasSuffix(prefix, ". ") && !strings.Contains(prefix, "\n")
+}
+
+// echoGate drops the agent's copy of the prompt. earlyOK is set for ACP
+// flavours whose runner can emit the user message before TurnStarted;
+// others never buffer (Claude's out-of-turn user lines are real messages).
+type echoGate struct {
+	echo    *promptEcho
+	early   *runtime.MessageEvent
+	earlyOK bool
+}
+
+func buffersEarlyUserEcho(kind runtime.Kind) bool {
+	switch kind {
+	case runtime.KindGrok, runtime.KindAgy:
+		return true
+	}
+	return kind == runtime.Kind("acp")
+}
+
+func newEchoGate(kind runtime.Kind) echoGate {
+	return echoGate{earlyOK: buffersEarlyUserEcho(kind)}
+}
+
+func sessionKind(s *rtSession) runtime.Kind {
+	if s == nil {
+		return ""
+	}
+	return s.ref.Agent
+}
+
+func couldBePromptEcho(m runtime.MessageEvent) bool {
+	return m.Role == runtime.RoleUser && !m.Interjection && m.ParentToolUseID == "" && m.ChildSessionID == ""
+}
+
+func (g *echoGate) start(ev runtime.TurnStartedEvent) (leftover *runtime.MessageEvent) {
+	g.echo = newPromptEcho(ev)
+	if g.early == nil {
+		return nil
+	}
+	m := g.early
+	g.early = nil
+	if g.echo.swallows(*m) {
+		g.echo = nil
+		return nil
+	}
+	return m
+}
+
+func (g *echoGate) message(m runtime.MessageEvent) (drop bool, leftover *runtime.MessageEvent) {
+	if g.echo.swallows(m) {
+		g.echo = nil
+		return true, nil
+	}
+	if g.earlyOK && g.echo == nil && m.TurnID == "" && couldBePromptEcho(m) {
+		leftover = g.takeEarly()
+		cp := m
+		g.early = &cp
+		return true, leftover
+	}
+	// Any other message (the reply, an interjection) goes after the held one.
+	return false, g.takeEarly()
+}
+
+func (g *echoGate) takeEarly() *runtime.MessageEvent {
+	m := g.early
+	g.early = nil
+	return m
+}
+
+func (g *echoGate) end() (leftover *runtime.MessageEvent) {
+	g.echo = nil
+	return g.takeEarly()
 }
 
 // translateTurnEnded maps TurnEndedEvent to the turn-closing proto Item.

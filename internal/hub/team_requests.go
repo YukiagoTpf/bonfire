@@ -416,6 +416,7 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 		c.sum.Brief = b
 	}
 	h.publishLocked([]proto.Message{c.sum}, nil)
+	h.finishTaskLocked(c.sum)
 	self := cloneRef(c.sum.Ref)
 	h.mu.Unlock()
 	n, _ := h.endAll(below)

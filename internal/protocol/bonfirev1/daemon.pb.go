@@ -662,7 +662,8 @@ type DaemonSession struct {
 	// Idle runtime session whose process has been released and resumes on send.
 	Sleeping bool `protobuf:"varint,61,opt,name=sleeping,proto3" json:"sleeping,omitempty"`
 	// Default mid-turn delivery mode ("steer", "after_turn", or "").
-	BusyDefault   string `protobuf:"bytes,62,opt,name=busy_default,json=busyDefault,proto3" json:"busy_default,omitempty"`
+	BusyDefault   string  `protobuf:"bytes,62,opt,name=busy_default,json=busyDefault,proto3" json:"busy_default,omitempty"`
+	RepoKey       *string `protobuf:"bytes,63,opt,name=repo_key,json=repoKey,proto3,oneof" json:"repo_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -938,6 +939,13 @@ func (x *DaemonSession) GetSleeping() bool {
 func (x *DaemonSession) GetBusyDefault() string {
 	if x != nil {
 		return x.BusyDefault
+	}
+	return ""
+}
+
+func (x *DaemonSession) GetRepoKey() string {
+	if x != nil && x.RepoKey != nil {
+		return *x.RepoKey
 	}
 	return ""
 }
@@ -2209,6 +2217,7 @@ type TeamRequest struct {
 	//	*TeamRequest_Escalate
 	//	*TeamRequest_Done
 	//	*TeamRequest_Stop
+	//	*TeamRequest_Ledger
 	Op            isTeamRequest_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2346,6 +2355,15 @@ func (x *TeamRequest) GetStop() *TeamStop {
 	return nil
 }
 
+func (x *TeamRequest) GetLedger() *AgentLedgerRequest {
+	if x != nil {
+		if x, ok := x.Op.(*TeamRequest_Ledger); ok {
+			return x.Ledger
+		}
+	}
+	return nil
+}
+
 type isTeamRequest_Op interface {
 	isTeamRequest_Op()
 }
@@ -2386,6 +2404,10 @@ type TeamRequest_Stop struct {
 	Stop *TeamStop `protobuf:"bytes,18,opt,name=stop,proto3,oneof"`
 }
 
+type TeamRequest_Ledger struct {
+	Ledger *AgentLedgerRequest `protobuf:"bytes,19,opt,name=ledger,proto3,oneof"`
+}
+
 func (*TeamRequest_Spawn) isTeamRequest_Op() {}
 
 func (*TeamRequest_Send) isTeamRequest_Op() {}
@@ -2403,6 +2425,8 @@ func (*TeamRequest_Escalate) isTeamRequest_Op() {}
 func (*TeamRequest_Done) isTeamRequest_Op() {}
 
 func (*TeamRequest_Stop) isTeamRequest_Op() {}
+
+func (*TeamRequest_Ledger) isTeamRequest_Op() {}
 
 type TeamSpawn struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2888,7 +2912,9 @@ type TeamReply struct {
 	// For the agent to read, e.g. "started worker 写解析器 (claude:abc…)".
 	Message string `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	// TeamWait ran out of time.
-	TimedOut      bool `protobuf:"varint,3,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	TimedOut      bool              `protobuf:"varint,3,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	Ledger        *AgentLedgerReply `protobuf:"bytes,4,opt,name=ledger,proto3" json:"ledger,omitempty"`
+	LedgerFleet   *FleetUpdate      `protobuf:"bytes,5,opt,name=ledger_fleet,json=ledgerFleet,proto3" json:"ledger_fleet,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2942,6 +2968,20 @@ func (x *TeamReply) GetTimedOut() bool {
 		return x.TimedOut
 	}
 	return false
+}
+
+func (x *TeamReply) GetLedger() *AgentLedgerReply {
+	if x != nil {
+		return x.Ledger
+	}
+	return nil
+}
+
+func (x *TeamReply) GetLedgerFleet() *FleetUpdate {
+	if x != nil {
+		return x.LedgerFleet
+	}
+	return nil
 }
 
 type TeamMember struct {
@@ -3057,7 +3097,7 @@ var File_bonfire_v1_daemon_proto protoreflect.FileDescriptor
 const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\n" +
 	"\x17bonfire/v1/daemon.proto\x12\n" +
-	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xab\x03\n" +
+	"bonfire.v1\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x17bonfire/v1/client.proto\"\xab\x03\n" +
 	"\aEnvInfo\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
@@ -3100,7 +3140,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\xa9\t\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xd6\t\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
@@ -3145,7 +3185,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x0fturn_digest_seq\x189 \x01(\x04R\rturnDigestSeq\x12!\n" +
 	"\fboard_column\x18< \x01(\tR\vboardColumn\x12\x1a\n" +
 	"\bsleeping\x18= \x01(\bR\bsleeping\x12!\n" +
-	"\fbusy_default\x18> \x01(\tR\vbusyDefault\"\x95\x01\n" +
+	"\fbusy_default\x18> \x01(\tR\vbusyDefault\x12\x1e\n" +
+	"\brepo_key\x18? \x01(\tH\x00R\arepoKey\x88\x01\x01B\v\n" +
+	"\t_repo_key\"\x95\x01\n" +
 	"\x0eSessionsReport\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x125\n" +
 	"\bsessions\x18\x02 \x03(\v2\x19.bonfire.v1.DaemonSessionR\bsessions\x12\x16\n" +
@@ -3244,7 +3286,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x10InputIdleRequest\":\n" +
 	"\tInputIdle\x12\x14\n" +
 	"\x05known\x18\x01 \x01(\bR\x05known\x12\x17\n" +
-	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs\"\xef\x03\n" +
+	"\aidle_ms\x18\x02 \x01(\x04R\x06idleMs\"\xa9\x04\n" +
 	"\vTeamRequest\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x1d\n" +
 	"\n" +
@@ -3258,7 +3300,8 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\x05brief\x18\x0f \x01(\v2\x11.bonfire.v1.BriefH\x00R\x05brief\x126\n" +
 	"\bescalate\x18\x10 \x01(\v2\x18.bonfire.v1.TeamEscalateH\x00R\bescalate\x12*\n" +
 	"\x04done\x18\x11 \x01(\v2\x14.bonfire.v1.TeamDoneH\x00R\x04done\x12*\n" +
-	"\x04stop\x18\x12 \x01(\v2\x14.bonfire.v1.TeamStopH\x00R\x04stopB\x04\n" +
+	"\x04stop\x18\x12 \x01(\v2\x14.bonfire.v1.TeamStopH\x00R\x04stop\x128\n" +
+	"\x06ledger\x18\x13 \x01(\v2\x1e.bonfire.v1.AgentLedgerRequestH\x00R\x06ledgerB\x04\n" +
 	"\x02op\"\x85\x02\n" +
 	"\tTeamSpawn\x12+\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x17.bonfire.v1.SessionRoleR\x04role\x12\x1a\n" +
@@ -3293,11 +3336,13 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\bTeamDone\x12\x18\n" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\"$\n" +
 	"\bTeamStop\x12\x18\n" +
-	"\asession\x18\x01 \x01(\tR\asession\"t\n" +
+	"\asession\x18\x01 \x01(\tR\asession\"\xe6\x01\n" +
 	"\tTeamReply\x120\n" +
 	"\amembers\x18\x01 \x03(\v2\x16.bonfire.v1.TeamMemberR\amembers\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1b\n" +
-	"\ttimed_out\x18\x03 \x01(\bR\btimedOut\"\xe1\x02\n" +
+	"\ttimed_out\x18\x03 \x01(\bR\btimedOut\x124\n" +
+	"\x06ledger\x18\x04 \x01(\v2\x1c.bonfire.v1.AgentLedgerReplyR\x06ledger\x12:\n" +
+	"\fledger_fleet\x18\x05 \x01(\v2\x17.bonfire.v1.FleetUpdateR\vledgerFleet\"\xe1\x02\n" +
 	"\n" +
 	"TeamMember\x12(\n" +
 	"\x03ref\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x03ref\x12\x14\n" +
@@ -3394,8 +3439,11 @@ var file_bonfire_v1_daemon_proto_goTypes = []any{
 	(*AgentUsage)(nil),          // 53: bonfire.v1.AgentUsage
 	(*SessionRef)(nil),          // 54: bonfire.v1.SessionRef
 	(*Attachment)(nil),          // 55: bonfire.v1.Attachment
-	(SessionState)(0),           // 56: bonfire.v1.SessionState
-	(*TeamCounts)(nil),          // 57: bonfire.v1.TeamCounts
+	(*AgentLedgerRequest)(nil),  // 56: bonfire.v1.AgentLedgerRequest
+	(*AgentLedgerReply)(nil),    // 57: bonfire.v1.AgentLedgerReply
+	(*FleetUpdate)(nil),         // 58: bonfire.v1.FleetUpdate
+	(SessionState)(0),           // 59: bonfire.v1.SessionState
+	(*TeamCounts)(nil),          // 60: bonfire.v1.TeamCounts
 }
 var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	39, // 0: bonfire.v1.EnvInfo.status:type_name -> bonfire.v1.EnvStatus
@@ -3437,22 +3485,25 @@ var file_bonfire_v1_daemon_proto_depIdxs = []int32{
 	33, // 36: bonfire.v1.TeamRequest.escalate:type_name -> bonfire.v1.TeamEscalate
 	34, // 37: bonfire.v1.TeamRequest.done:type_name -> bonfire.v1.TeamDone
 	35, // 38: bonfire.v1.TeamRequest.stop:type_name -> bonfire.v1.TeamStop
-	45, // 39: bonfire.v1.TeamSpawn.role:type_name -> bonfire.v1.SessionRole
-	1,  // 40: bonfire.v1.TeamWait.until:type_name -> bonfire.v1.TeamWaitUntil
-	52, // 41: bonfire.v1.TeamAnswer.resolution:type_name -> bonfire.v1.Resolution
-	55, // 42: bonfire.v1.TeamEscalate.attachments:type_name -> bonfire.v1.Attachment
-	37, // 43: bonfire.v1.TeamReply.members:type_name -> bonfire.v1.TeamMember
-	54, // 44: bonfire.v1.TeamMember.ref:type_name -> bonfire.v1.SessionRef
-	45, // 45: bonfire.v1.TeamMember.role:type_name -> bonfire.v1.SessionRole
-	56, // 46: bonfire.v1.TeamMember.state:type_name -> bonfire.v1.SessionState
-	47, // 47: bonfire.v1.TeamMember.brief:type_name -> bonfire.v1.Brief
-	50, // 48: bonfire.v1.TeamMember.open:type_name -> bonfire.v1.Interaction
-	57, // 49: bonfire.v1.TeamMember.team:type_name -> bonfire.v1.TeamCounts
-	50, // [50:50] is the sub-list for method output_type
-	50, // [50:50] is the sub-list for method input_type
-	50, // [50:50] is the sub-list for extension type_name
-	50, // [50:50] is the sub-list for extension extendee
-	0,  // [0:50] is the sub-list for field type_name
+	56, // 39: bonfire.v1.TeamRequest.ledger:type_name -> bonfire.v1.AgentLedgerRequest
+	45, // 40: bonfire.v1.TeamSpawn.role:type_name -> bonfire.v1.SessionRole
+	1,  // 41: bonfire.v1.TeamWait.until:type_name -> bonfire.v1.TeamWaitUntil
+	52, // 42: bonfire.v1.TeamAnswer.resolution:type_name -> bonfire.v1.Resolution
+	55, // 43: bonfire.v1.TeamEscalate.attachments:type_name -> bonfire.v1.Attachment
+	37, // 44: bonfire.v1.TeamReply.members:type_name -> bonfire.v1.TeamMember
+	57, // 45: bonfire.v1.TeamReply.ledger:type_name -> bonfire.v1.AgentLedgerReply
+	58, // 46: bonfire.v1.TeamReply.ledger_fleet:type_name -> bonfire.v1.FleetUpdate
+	54, // 47: bonfire.v1.TeamMember.ref:type_name -> bonfire.v1.SessionRef
+	45, // 48: bonfire.v1.TeamMember.role:type_name -> bonfire.v1.SessionRole
+	59, // 49: bonfire.v1.TeamMember.state:type_name -> bonfire.v1.SessionState
+	47, // 50: bonfire.v1.TeamMember.brief:type_name -> bonfire.v1.Brief
+	50, // 51: bonfire.v1.TeamMember.open:type_name -> bonfire.v1.Interaction
+	60, // 52: bonfire.v1.TeamMember.team:type_name -> bonfire.v1.TeamCounts
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_daemon_proto_init() }
@@ -3461,6 +3512,9 @@ func file_bonfire_v1_daemon_proto_init() {
 		return
 	}
 	file_bonfire_v1_types_proto_init()
+	file_bonfire_v1_ledger_proto_init()
+	file_bonfire_v1_client_proto_init()
+	file_bonfire_v1_daemon_proto_msgTypes[5].OneofWrappers = []any{}
 	file_bonfire_v1_daemon_proto_msgTypes[25].OneofWrappers = []any{
 		(*TeamRequest_Spawn)(nil),
 		(*TeamRequest_Send)(nil),
@@ -3471,6 +3525,7 @@ func file_bonfire_v1_daemon_proto_init() {
 		(*TeamRequest_Escalate)(nil),
 		(*TeamRequest_Done)(nil),
 		(*TeamRequest_Stop)(nil),
+		(*TeamRequest_Ledger)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

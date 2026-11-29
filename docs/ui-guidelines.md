@@ -86,6 +86,11 @@
 | 扫码配对 | `qrcode.viewfinder` | `QrCodeScanner` | —（Web 还没用到） |
 | 粘贴配对链接 | `doc.on.clipboard` | `ContentPaste` | —（Web 还没用到） |
 | 就绪情况：就绪、没装、没就绪 | `checkmark.circle.fill`、`minus.circle`、`xmark.circle.fill` | `Check`、`Remove`、`Close`（`danger` 色） | —（Web 还没用到） |
+| 账本、沉淀（2026-11-29） | `book` | —（过渡期不做） | `LedgerIcon`（`BookOpen`） |
+| 流水（账本记录） | `list.bullet.rectangle` | —（过渡期不做） | `LogIcon`（`ScrollText`） |
+| 任务（验收清单） | `checklist` | —（过渡期不做） | `TaskIcon`（`ListChecks`） |
+| 提交（git 流水来源） | `arrow.triangle.branch` | —（过渡期不做） | `CommitIcon`（`GitCommitHorizontal`） |
+| 合并项目 | `arrow.triangle.merge` | —（过渡期不做） | `MergeIcon`（`GitMerge`） |
 
   各端用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准，Web 那列以 `src/ui/icons.tsx` 为准；Web 的页面只从那里取图标，不直接引 lucide）。
 
@@ -166,6 +171,7 @@
 - 5.11 在卡上答完，结果说在原地（2026-11-25）：
   - 按下：按钮转圈（1.8）。成功：按钮换成对勾（1.12），问题那行换成「已允许这一次：npm test」「已回答：自建 S3」，读屏念一次；停约 2 秒，卡再离开「等你」（布局 H、I：那一行的红点和展开的回答再收起）。会话页里的卡直接收成一行结果。
   - 失败：卡不动、按钮恢复，这张卡下面一行出错提示（5.10）：「没允许成：连不上 Firelink，再点一次」，右边关掉的图标。不放在页面顶上：一屏有几张卡时，看不出是哪张没成。不自动重发（5.7）。
+- 5.12 并发编辑冲突（2026-11-29）：保存或删除带版本号的内容（如账本沉淀 `SaveLedgerNote`）返回 `conflict` 时，不关编辑区、不丢用户刚改的字、不静默覆盖；重新拉取最新版本并更新基准版本号，在原编辑区用提醒行（5.10）说明已被别处改过并展示最新内容，由用户核对后再保存或放弃。若远端已删除，提示并允许另存为新条目或关闭。
 
 ## 6. 危险操作
 
@@ -287,13 +293,14 @@
   - 通知：只指推送；agent 在对话里发的提醒叫「提示」。
   - 欢迎页还没选时的空胶囊写「模型」「思考强度」「权限模式」。
   - hub 在界面上叫 Firelink（2026-11-04 用户定）：「没连上 Firelink」「添加 Firelink」。文档、代码、日志里还叫 hub。某一台的名字（Firelink、work）照它配置里写的显示；说到某一台时只写它的名字，不写成「Firelink（Firelink）」。
+  - 账本与任务（2026-11-29，`layout.md` 第 12.7 节）：项目账本分「流水」（只增记录，来源写「会话」「任务」「你」「git」「插件」）和「沉淀」（四类固定叫「决定」「约定」「待决」「踩坑」；未审标中性「待确认」，不用红点，4.3）。任务状态固定叫「规划中」「进行中」「等待」「待验收」「已完成」「失败」（失败用 `danger` 三角不用红点，5.10）；验收分「验收标准」和「证据」（未看标中性「未看」，不用红点，4.3）。Fire Keeper 交给项目的叫「转交」。
 - 11.9 不用界面实现的词（「卡片」「弹窗」「chip」「tooltip」）跟用户说话。
 - 11.10 **界面上的名字**（2026-11-27 用户定，`layout.md` 第 12 节；先用在 Web 的布局 H、I，iOS 的布局 H 跟着用）：
   - 用户自己的 agent 叫 **Fire Keeper**，中文界面也写英文，不翻译。
   - 项目的 Keeper 叫 **「<项目> Smith」**（「acme-api Smith」），不写「…的 Smith」。只说角色时写「Smith」（「3 个 Smith」「Smith 派的任务」）。
   - Smith 和 Leader 那一页叫 **Agents**，不叫「首页」「现在」。原来的「首页规则」叫「Agents 规则」。
   - 要你回答的状态写「要你回答」（「有 1 件要你回答」「有一个提问要你回答」「计划要你批」），不写「等你」。
-  - Leader、Worker 不变。代码、字段、协议照旧叫 `keeper`（用户自己的 agent 在协议里还没有角色）；这些名字只在界面上，和 bonfire、Firelink 这些魂系的名字一样（`CLAUDE.md` 命名）。
+  - Leader、Worker 不变。项目的角色在协议里叫 `keeper`，用户自己的 agent 叫 `fire_keeper`；界面叫法见 `layout.md` 第 12 节。
 
 ## 12. 两端
 

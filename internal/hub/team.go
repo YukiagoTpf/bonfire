@@ -117,6 +117,8 @@ func roleName(r pb.SessionRole) string {
 		return "leader"
 	case pb.SessionRole_SESSION_ROLE_WORKER:
 		return "worker"
+	case pb.SessionRole_SESSION_ROLE_FIRE_KEEPER:
+		return "Fire Keeper"
 	}
 	return "session"
 }
@@ -358,7 +360,7 @@ func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Me
 	back := map[*session]bool{}
 	for skey := range present {
 		s := h.sessions[skey]
-		if s == nil || s.teamHint == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || !running(s.sum) {
+		if s == nil || s.teamHint < pb.SessionRole_SESSION_ROLE_KEEPER || s.teamHint > pb.SessionRole_SESSION_ROLE_WORKER || !running(s.sum) {
 			continue
 		}
 		switch s.sum.Role {

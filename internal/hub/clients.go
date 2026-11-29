@@ -50,12 +50,14 @@ type clientConn struct {
 	hubUpdates bool
 	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
 	runtime atomic.Bool
+	ledger  atomic.Bool
 }
 
 // inFront reports whether the app is in the foreground.
 func (c *clientConn) inFront() bool { return c.foreground.Load() }
 
 func (c *clientConn) supportsRuntime() bool { return c.runtime.Load() }
+func (c *clientConn) supportsLedger() bool  { return c.ledger.Load() }
 
 // ServeClient runs a client's connection until it ends.
 func (h *Hub) ServeClient(ctx context.Context, t protocol.Transport, dev *Device) error {
@@ -177,6 +179,9 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_Unsubscribe:
 		c.unsubscribe(b.Unsubscribe.GetTopic())
 		return nil, nil
+	case *pb.Envelope_LedgerPage, *pb.Envelope_LedgerNotes, *pb.Envelope_AddLedgerEntry, *pb.Envelope_SaveLedgerNote,
+		*pb.Envelope_RenameProject, *pb.Envelope_MergeProjects, *pb.Envelope_ConfirmHandoff:
+		return c.ledgerRequest(req)
 	case *pb.Envelope_TurnsPageRequest:
 		p, err := h.turnsPage(b.TurnsPageRequest)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_TurnsPage{TurnsPage: p}}, err)
@@ -202,11 +207,22 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not start sessions")
 		}
 		m := b.StartSession
+		if m.GetRole() == fireKeeperRole {
+			if !c.supportsLedger() {
+				return nil, ledgerUnsupported()
+			}
+			s, err := h.startFireKeeper(m)
+			return wrap(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: s}}, err)
+		}
 		// Team roles come from the hub's own team requests only
 		// (docs/architecture.md §5.8), never from a device.
 		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
 		// A team member resumed keeps its place, from the hub's word.
 		h.mu.Lock()
+		if h.resumesFireKeeperLocked(m) {
+			h.mu.Unlock()
+			return nil, invalidf("start a new Fire Keeper instead of resuming the old session")
+		}
 		h.resumedPlaceLocked(m)
 		h.mu.Unlock()
 		reply, err := h.forward(m.MachineId, m.EnvId, req, startTimeout)
@@ -405,6 +421,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	h.mu.Lock()
 	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
 	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
+	c.ledger.Store(protocol.HasCap(hello.Capabilities, protocol.CapLedger))
 	if canAnswer(c.dev.Role) {
 		h.answerers++
 	}
@@ -416,7 +433,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.log.Info("client connected", "platform", c.platform, "app", c.app)
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
-	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime}
+	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger}
 	if h.address() != nil {
 		caps = append(caps, protocol.CapInvites)
 	}
@@ -477,6 +494,11 @@ func (c *clientConn) subscribe(s *pb.Subscribe) error {
 	switch topic := s.GetTopic(); {
 	case topic == "fleet":
 		return c.hub.subscribeFleet(c, s.Since)
+	case strings.HasPrefix(topic, ledgerTopic):
+		if !c.supportsLedger() {
+			return ledgerUnsupported()
+		}
+		return c.hub.subscribeLedger(c, strings.TrimPrefix(topic, ledgerTopic))
 	case strings.HasPrefix(topic, sessionTopic):
 		ref, ok := parseSessionTopic(topic)
 		if !ok {
@@ -503,6 +525,13 @@ func (c *clientConn) unsubscribe(topic string) {
 	defer h.mu.Unlock()
 	if topic == "fleet" {
 		delete(h.fleet, c)
+		return
+	}
+	if project, ok := strings.CutPrefix(topic, ledgerTopic); ok {
+		delete(h.ledger.subscribers[project], c)
+		if len(h.ledger.subscribers[project]) == 0 {
+			delete(h.ledger.subscribers, project)
+		}
 		return
 	}
 	if ref, ok := parseSessionTopic(topic); ok {

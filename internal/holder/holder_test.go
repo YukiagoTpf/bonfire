@@ -138,6 +138,15 @@ func TestHolderHelperAgent(t *testing.T) {
 		_ = os.Stdin.Close()
 		fmt.Fprintln(os.Stdout, "stdin-closed")
 		time.Sleep(300 * time.Millisecond)
+	case "echo-on-file":
+		stopFile := os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE")
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(stopFile); err == nil {
+				break
+			}
+		}
+		data, _ := io.ReadAll(os.Stdin)
+		fmt.Fprintf(os.Stdout, "echo:%s", data)
 	case "close-stdin-on-file":
 		stopFile := os.Getenv("GO_WANT_BONFIRE_HOLDER_STOP_FILE")
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
@@ -505,12 +514,20 @@ func TestTerminateWorksWhileTheDaemonIsSlowToRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := h.metadata.AgentPID
-	deadline := time.Now().Add(3 * time.Second)
-	for processExists(agent) {
-		if time.Now().After(deadline) {
-			t.Fatal("terminate waited for the daemon to read its output")
+	// The agent must go away without this test draining the socket. Wait
+	// for that progress (the pid gone) instead of assuming the kill
+	// finishes in 3s under load. Same cap as waitForSpool.
+	gone := false
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if !processExists(agent) {
+			gone = true
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if !gone {
+		t.Fatal("terminate waited for the daemon to read its output")
 	}
 
 	// Read it all now; the three inputs were answered among the records.
@@ -724,7 +741,10 @@ func TestInputQueueOverflowReportsErrorAndKeepsControlResponsive(t *testing.T) {
 // the agent in order after the ones before.
 func TestInputQueueOverflowRefusesOnlyThatWrite(t *testing.T) {
 	const queueBytes = 1 << 20
-	h := startHolder(t, holderOptions{mode: "delayed-echo", inputQueueBytes: queueBytes})
+	// The agent reads nothing until the file appears: with a fixed delay a
+	// slow runner let it drain the first write before the second came.
+	h := startHolder(t, holderOptions{mode: "echo-on-file", inputQueueBytes: queueBytes,
+		environment: map[string]string{"GO_WANT_BONFIRE_HOLDER_STOP_FILE": "read-stdin"}})
 	transport := connect(t, h, 0, "")
 	first := bytes.Repeat([]byte("a"), 600<<10)
 	if err := transport.Write(context.Background(), first); err != nil {
@@ -736,6 +756,9 @@ func TestInputQueueOverflowRefusesOnlyThatWrite(t *testing.T) {
 	}
 	if err := transport.Write(context.Background(), []byte("tail")); err != nil {
 		t.Fatalf("a write after an overflow: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(h.root, "read-stdin"), nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := transport.CloseStdin(); err != nil {
 		t.Fatal(err)

@@ -429,6 +429,12 @@ message SessionSummary {
   bool compacting = 75;
   // True when a silent-turn watchdog fired and session progress is uncertain.
   bool status_uncertain = 76;
+  // Repository identity reported by the daemon; empty outside a repository.
+  string repo_key = 77;
+  // Canonical project, assigned by this hub.
+  string project_id = 78;
+  // The latest handoffs from this Fire Keeper, including drafts.
+  repeated Handoff handoffs = 79;
   uint64 rev = 31;
 }
 
@@ -441,6 +447,25 @@ enum SessionRole {
   SESSION_ROLE_LEADER = 2;
   // Does a part of a leader's work, in a split of the leader's tab.
   SESSION_ROLE_WORKER = 3;
+  SESSION_ROLE_FIRE_KEEPER = 4;
+}
+
+enum HandoffState {
+  HANDOFF_STATE_UNSPECIFIED = 0;
+  HANDOFF_STATE_DRAFT = 1;
+  HANDOFF_STATE_SENDING = 2;
+  HANDOFF_STATE_SENT = 3;
+  HANDOFF_STATE_FAILED = 4;
+}
+
+message Handoff {
+  string id = 1;
+  string project_id = 2;
+  string text = 3;
+  HandoffState state = 4;
+  int64 created_at_ms = 5;
+  string error = 6;
+  SessionRef smith = 7;
 }
 
 message TeamCounts {

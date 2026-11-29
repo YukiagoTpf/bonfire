@@ -267,9 +267,9 @@ type rtSession struct {
 	// reload that does not list it (Codex leaves out a turn in progress).
 	activeTurnStart *pb.Item
 	activeTurnRec   recordedTurn
-	// echo is the running turn's prompt until the agent's copy of it
-	// arrives (promptEcho).
-	echo *promptEcho
+	// echo drops the agent's copy of the prompt, including an ACP user
+	// message that arrived before TurnStarted.
+	echo echoGate
 	// reloadCancel ends a reload under way (an interrupt does not wait for it).
 	reloadCancel context.CancelFunc
 	// turnsReloads counts reloads of the turns from the agent's transcript.
@@ -4407,7 +4407,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		s.turnsMu.Lock()
 		e.mu.Lock()
 		s.activeTurnStart = proto.Clone(it).(*pb.Item)
-		s.echo = newPromptEcho(ev)
+		early := s.echo.start(ev)
 		s.lastActivityAt = now
 		s.updatedAt = now
 		s.turnActive = true
@@ -4450,7 +4450,13 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		// A queued message the agent took leaves the queue before its turn shows.
 		e.dequeue(ctx, s, ev.ClientMsgID)
 		// Emit ItemsReport before transitioning SessionsReport to WORKING.
-		e.emitItems(ctx, s, []*pb.Item{it}, nil, nil, false, false)
+		startItems := []*pb.Item{it}
+		if early != nil {
+			if lit := translateCanonicalItem(*early, e.files, now); lit != nil {
+				startItems = []*pb.Item{lit, it}
+			}
+		}
+		e.emitItems(ctx, s, startItems, nil, nil, false, false)
 		e.mu.Lock()
 		if !e.hasOpenInteractionLocked(s.id) {
 			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
@@ -4460,8 +4466,13 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 
 	case runtime.TurnEndedEvent:
 		e.mu.Lock()
-		s.echo = nil
+		earlyEnd := s.echo.end()
 		e.mu.Unlock()
+		if earlyEnd != nil {
+			if lit := translateCanonicalItem(*earlyEnd, e.files, now); lit != nil {
+				e.emitItems(ctx, s, []*pb.Item{lit}, nil, nil, false, false)
+			}
+		}
 		e.handleTurnEnded(ctx, s, ev, now)
 
 	case runtime.TextDeltaEvent:
@@ -4572,11 +4583,13 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		}
 		if msg, ok := ev.(runtime.MessageEvent); ok {
 			e.mu.Lock()
-			echoed := s.echo.swallows(msg)
-			if echoed {
-				s.echo = nil
-			}
+			echoed, leftover := s.echo.message(msg)
 			e.mu.Unlock()
+			if leftover != nil {
+				if lit := translateCanonicalItem(*leftover, e.files, now); lit != nil {
+					e.emitItems(ctx, s, []*pb.Item{lit}, nil, nil, false, false)
+				}
+			}
 			if echoed {
 				return
 			}

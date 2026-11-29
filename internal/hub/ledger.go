@@ -209,7 +209,7 @@ func (h *Hub) ledgerNotesLocked(project string) (*pb.LedgerNotesReply, error) {
 	return h.store.ledgerNotes(project)
 }
 
-func (h *Hub) addLedgerLocked(project, text string) (*pb.LedgerEntry, error) {
+func (h *Hub) addLedgerLocked(project, text string, author *pb.SessionSummary) (*pb.LedgerEntry, error) {
 	if _, err := h.projectLocked(project); err != nil {
 		return nil, err
 	}
@@ -217,7 +217,12 @@ func (h *Hub) addLedgerLocked(project, text string) (*pb.LedgerEntry, error) {
 	if text == "" || !boundedText(text, ledgerTextMax) {
 		return nil, invalidf("entry must be 1 to %d characters", ledgerTextMax)
 	}
-	e := h.entry(project, pb.LedgerSource_LEDGER_SOURCE_USER, text, "")
+	var e *pb.LedgerEntry
+	if author == nil {
+		e = h.entry(project, pb.LedgerSource_LEDGER_SOURCE_USER, text, "")
+	} else {
+		e = h.sessionLedgerEntry(project, author, text)
+	}
 	return e, h.appendLedgerLocked(e, "")
 }
 
@@ -358,14 +363,17 @@ func mergeLedgerRows(tx *sql.Tx, source, target string) error {
 	return nil
 }
 
+func (h *Hub) sessionLedgerEntry(project string, s *pb.SessionSummary, text string) *pb.LedgerEntry {
+	return h.entry(project, pb.LedgerSource_LEDGER_SOURCE_SESSION, ledgerText(memberName(s)+": "+text), sessionKey(s.Ref))
+}
+
 func (h *Hub) recordTurnLedgerLocked(s *pb.SessionSummary, t *pb.Turn) error {
 	if s.ProjectId == "" || t.GetDigest() == "" || t.GetEndedAtMs() == 0 || t.GetTurnId() == "" || t.GetAbandoned() {
 		return nil
 	}
-	key := sessionKey(s.Ref)
-	e := h.entry(s.ProjectId, pb.LedgerSource_LEDGER_SOURCE_SESSION, ledgerText(memberName(s)+": "+t.GetDigest()), key)
+	e := h.sessionLedgerEntry(s.ProjectId, s, t.GetDigest())
 	e.AtMs = t.GetEndedAtMs()
-	return h.appendLedgerLocked(e, "turn:"+key+":"+t.GetTurnId())
+	return h.appendLedgerLocked(e, "turn:"+e.Ref+":"+t.GetTurnId())
 }
 
 func fleetFeatures(s sink) [2]bool {

@@ -1811,7 +1811,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
 
-- `bonfire project`、`bonfire task`、`bonfire handoff` 复用这个通道的 `ledger` 操作与回复。daemon 必须先验证会话 token，hub 用 daemon 的机器 id 和已验的环境、会话 id 定权限。普通会话只能读写自己项目的流水；只有 Smith 能写沉淀，只有 Leader 能编辑自己的任务。Fire Keeper 能读本 hub 各项目和起草转交。它的 `bonfire fleet` 走同一通道，回 `ledger_fleet` 快照。
+- `bonfire project`、`bonfire task`、`bonfire handoff` 复用这个通道的 `ledger` 操作与回复。daemon 必须先验证会话 token，hub 用 daemon 的机器 id 和已验的环境、会话 id 定权限。普通会话只能读写自己项目的流水；agent 新写的条目来源为 `session`，`ref` 是完整会话标识。只有 Smith 能写沉淀，只有 Leader 能编辑自己的任务。Fire Keeper 能读本 hub 各项目和起草转交。它的 `bonfire fleet` 走同一通道，回 `ledger_fleet` 快照。收到 hub 的 `forbidden` 时，`fleet` 改用配对设备身份。
 
 - hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。Worker 也能要 Worker（在它自己的窗格里分屏），hub 放行，由那台电脑的 `[team] allow_worker_spawn` 决定，没开回 `forbidden`。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
@@ -1934,7 +1934,7 @@ daemon 启动 agent 时：
 
 ### 12.4 `bonfire team`
 
-`{"kind":"team","launch":"<BONFIRE_LAUNCH>","pane":"<HERDR_PANE_ID>","op":{ /* TeamRequest 的 op，protojson */ }}`，应答 `{"reply":{ /* TeamReply，protojson */ },"error":"…"}`。
+`{"kind":"team","launch":"<BONFIRE_LAUNCH>","pane":"<HERDR_PANE_ID>","op":{ /* TeamRequest 的 op，protojson */ }}`，成功回 `{"reply":{ /* TeamReply，protojson */ }}`。失败回 `{"error":"…"}`，hub 返回的错误另带 `error_code`。
 
 - daemon 用 `launch` 认 Bonfire 启动的会话，没有时按 `pane` 找那个窗格里的会话；都认不出回 `error`。本机配置 `[team] disable` 时直接回 `error`，不发给 hub。
 - 命令行把应答打成 JSON（`--json`）或几行字（默认），给 agent 读。

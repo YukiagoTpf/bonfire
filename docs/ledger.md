@@ -49,7 +49,7 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 
 | 来源 | 怎么写 | 去重 |
 | --- | --- | --- |
-| `session` | hub 在一轮结束、有 `Turn.digest` 时写一条：「<会话名>：<摘要>」，`ref` 是会话 | 轮 id |
+| `session` | 一轮结束且有 `Turn.digest`，或 agent 用 `bonfire project add` 记一条。文字加上会话名，`ref` 是完整会话标识 | 摘要按轮 id；手动记的条目各自保存 |
 | `task` | 任务新建、状态变化、验收条目满足、加证据 | 任务 id + 事件 |
 | `user` | 客户端「记一条」；Fire Keeper 的转交（第 6 节） | — |
 | `git` | daemon 报主干上新的提交（第 5 节） | 提交号 |
@@ -81,7 +81,7 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 - **角色**：`SessionRole` 加 `SESSION_ROLE_FIRE_KEEPER`。一个用户一个（一个 hub 一个），在 owner 指定的电脑上用运行时跑。
 - **怎么开**：客户端在没有 Fire Keeper 时，「开一个 Fire Keeper」选电脑和 agent（默认 Claude），hub 记下这台电脑，`StartSession` 带角色。会话结束后再开就是新的会话，旧的留着可看。F1 的 hub 部分允许已有运行时启动普通会话，并由 hub 保存 Fire Keeper 角色；等 daemon 支持该角色和记忆目录后再把角色发给它。
 - **它的记忆**：daemon 给它一个目录（`~/.bonfire/fire-keeper/`），开会话时作为工作目录，它自己维护里面的文本文件。
-- **看**：它能用 `bonfire project log|notes <项目>` 查询本 hub 的任一项目，用 `bonfire fleet` 看本 hub 的状态快照。会话 token 只给这些查询和起草转交授权；配对后的设备命令照旧。
+- **看**：它能用 `bonfire project log|notes <项目>` 查询本 hub 的任一项目，用 `bonfire fleet` 看本 hub 的状态快照。会话 token 只给这些查询和起草转交授权。其他运行时会话用 `bonfire fleet` 时，hub 拒绝会话身份后，命令按设备配对信息连接。
 - **交给项目**：只有用户明确说「交给 X」时才做（`redesign.md` 第 8 节）。客户端的转交卡由 Fire Keeper 用 `bonfire handoff <项目> <内容>` 起草（这时不发），用户点「发给 X Smith」才发：
   - hub 在 X 的流水里记一条 `user` 来源的条目（L1 之前没有账本，就跳过这一步）；
   - 给 X 的 Smith 发一条带出处的消息：「来自 Fire Keeper（用户确认过）：…」；X 没有 Smith 就像 `bonfire keeper` 那样开一个。

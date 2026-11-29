@@ -512,6 +512,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **项目与任务**（`ledger.md`）：hub 按 daemon 报的仓库 key 认项目。队伍开 Leader 时创建任务，终止时收尾，显式失败保留。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
 
+agent 手动记的流水带会话名和会话标识，和轮次摘要用同一来源。
+
 **Fire Keeper**：owner 可在运行时环境开一个，hub 保留它的身份。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时就用项目最近的在线位置开一个。daemon 侧的记忆目录和客户端操作留给各自的阶段。
 
 ### 5.9 无界面运行时环境（`runtimeenv`）

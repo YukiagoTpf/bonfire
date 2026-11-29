@@ -32,7 +32,7 @@ func (c *clientConn) ledgerRequest(req *pb.Envelope) (*pb.Envelope, error) {
 		if !canAnswer(c.dev.Role) {
 			return nil, forbiddenf("this device may not write to the ledger")
 		}
-		e, err := h.addLedgerLocked(b.AddLedgerEntry.GetProjectId(), b.AddLedgerEntry.GetText())
+		e, err := h.addLedgerLocked(b.AddLedgerEntry.GetProjectId(), b.AddLedgerEntry.GetText(), nil)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_LedgerEntry{LedgerEntry: e}}, err)
 	case *pb.Envelope_SaveLedgerNote:
 		if !canAnswer(c.dev.Role) {
@@ -116,7 +116,7 @@ func (h *Hub) agentLedger(caller string, m *pb.AgentLedgerRequest) (*pb.TeamRepl
 		if err != nil {
 			return nil, err
 		}
-		entry, err := h.addLedgerLocked(id, op.Add.GetText())
+		entry, err := h.addLedgerLocked(id, op.Add.GetText(), s)
 		if err != nil {
 			return nil, err
 		}

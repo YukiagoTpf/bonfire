@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/YukiagoTpf/bonfire/internal/client"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -64,16 +65,18 @@ func ledgerCmd(command string, args []string) error {
 	return nil
 }
 
+func fleetCommand(args []string) error {
+	if os.Getenv("BONFIRE_SESSION_TOKEN") != "" {
+		err := agentFleetCmd(args)
+		var hubErr *teamHubError
+		if !errors.As(err, &hubErr) || hubErr.code != protocol.CodeForbidden {
+			return err
+		}
+	}
+	return clientCmd("fleet", args)
+}
+
 func agentFleetCmd(args []string) error {
-	fs := flag.NewFlagSet("fleet", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "print the hub's reply as JSON")
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 0 {
-		return errors.New("usage: bonfire fleet [-json]")
-	}
 	operation := &pb.AgentLedgerRequest{Operation: &pb.AgentLedgerRequest_Fleet{Fleet: true}}
 	reply, err := teamAsk(&pb.TeamRequest{Op: &pb.TeamRequest_Ledger{Ledger: operation}})
 	if err != nil {
@@ -82,6 +85,16 @@ func agentFleetCmd(args []string) error {
 	update := reply.GetLedgerFleet()
 	if update == nil {
 		return errors.New("the hub did not return local fleet status")
+	}
+
+	fs := flag.NewFlagSet("fleet", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print the hub's reply as JSON")
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return errors.New("usage: bonfire fleet [-json]")
 	}
 	if *asJSON {
 		b, err := protojson.MarshalOptions{Multiline: true}.Marshal(update)

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -33,5 +34,12 @@ func TestLedgerRequiresSessionToken(t *testing.T) {
 	}
 	if got := hub.last(); got.GetEnvId() != "runtime" || got.GetSessionId() != "claude:caller" || got.GetLedger().GetPage() == nil {
 		t.Fatal(got)
+	}
+
+	hub.reply = func(*pb.TeamRequest) (*pb.Envelope, error) {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "only Fire Keeper")
+	}
+	if res := rig.act.Team(rig.ctx, req); res.ErrorCode != protocol.CodeForbidden || res.Error != "only Fire Keeper" {
+		t.Fatalf("hub error: %+v", res)
 	}
 }

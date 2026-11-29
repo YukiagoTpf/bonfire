@@ -82,10 +82,7 @@ func main() {
 	case "project", "task", "handoff":
 		exit(ledgerCmd(os.Args[1], os.Args[2:]))
 	case "fleet":
-		if os.Getenv("BONFIRE_SESSION_TOKEN") != "" {
-			exit(agentFleetCmd(os.Args[2:]))
-		}
-		exit(clientCmd(os.Args[1], os.Args[2:]))
+		exit(fleetCommand(os.Args[2:]))
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	case "watch", "send", "answer", "keys", "interrupt", "end", "screen", "term", "launchers", "models", "start", "keeper":

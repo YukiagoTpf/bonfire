@@ -289,7 +289,8 @@ fun AnswerButton(hubs: Hubs, p: Placed, card: Interaction, onOpen: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var busy by remember(card.id) { mutableStateOf(false) }
-    val allow = card.permission != null
+    // What cannot be undone is answered on the session page (docs/ui-guidelines.md 6.4).
+    val allow = card.permission?.let { !isDestructive(it) } ?: false
     Capsule(
         if (allow) "允许" else "回答",
         onClick = {

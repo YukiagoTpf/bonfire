@@ -66,6 +66,8 @@ data class QuickAnswer(val label: String, val resolution: Resolution, val primar
  */
 fun quickAnswers(ix: Interaction): List<QuickAnswer> {
     ix.permission?.let { p ->
+        // What cannot be undone is never allowed in one tap (docs/ui-guidelines.md 6.4).
+        if (isDestructive(p)) return listOf(QuickAnswer("拒绝", Resolution(permission = PermissionDecision(allow = false))))
         val out = mutableListOf(
             QuickAnswer("允许", Resolution(permission = PermissionDecision(allow = true, scope = PermissionScope.PERMISSION_SCOPE_ONCE)), primary = true),
         )
@@ -110,6 +112,16 @@ fun permissionGrants(p: PermissionRequest): List<PermissionGrant> = p.grants.ifE
     if (PermissionScope.PERMISSION_SCOPE_SESSION in p.scopes) listOf(PermissionGrant(scope = PermissionScope.PERMISSION_SCOPE_SESSION)) else emptyList()
 }
 
+/**
+ * A permission whose action cannot be undone: the daemon says so for the
+ * request (PermissionRequest.destructive), or the agent for an option.
+ */
+fun isDestructive(p: PermissionRequest): Boolean = p.destructive || p.options.any { it.destructive }
+
+/** What a destructive permission's card says, with why when the daemon says. */
+fun destructiveLine(p: PermissionRequest): String =
+    p.destructive_reason.trim().let { if (it.isEmpty()) "这一步改不回来" else "这一步改不回来：$it" }
+
 /** A way to allow, in our words; its note says what it lets through. */
 fun grantLabel(scope: PermissionScope) = if (scope == PermissionScope.PERMISSION_SCOPE_ALWAYS) "总是允许" else "本会话都允许"
 
@@ -142,7 +154,7 @@ fun cardTitle(ix: Interaction, agent: String): String {
     return when {
         ix.question != null -> "$who 在问你"
         ix.plan != null -> "计划等你批准"
-        ix.permission != null -> "$who 请求授权"
+        ix.permission != null -> if (isDestructive(ix.permission!!)) "$who 请求授权，改不回来" else "$who 请求授权"
         ix.dialog != null -> "$who 等你选择"
         else -> "等你"
     }

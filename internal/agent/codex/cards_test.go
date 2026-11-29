@@ -194,3 +194,24 @@ func TestWrappedOptionAndFreeform(t *testing.T) {
 		t.Fatalf("keys %v text %q err %v", keys, text, err)
 	}
 }
+
+// The card is judged on the command alone, not on the reason beside it.
+func TestApprovalDestructive(t *testing.T) {
+	a := *screenOf(t, "approval_exec_prefix").Dialog.Approval
+	if p := a.Proto(); p.Destructive {
+		t.Fatalf("touch marked destructive: %v", p)
+	}
+	a.Summary, a.Command = "git push --force origin main", "git push --force origin main"
+	if p := a.Proto(); !p.Destructive || p.DestructiveReason == "" {
+		t.Fatalf("force push not destructive: %v", p)
+	}
+	a.Summary, a.Command = "ls", "ls"
+	a.Reason, a.Detail = "rm -rf would be faster", "$ ls\n\nReason: rm -rf would be faster"
+	if p := a.Proto(); p.Destructive {
+		t.Fatalf("the reason's words were read as a command: %v", p)
+	}
+	patch := screen.Approval{Tool: "apply_patch", Summary: "src/a.go", Detail: "• Deleted src/a.go (+0 -3)"}
+	if p := patch.Proto(); !p.Destructive {
+		t.Fatalf("a patch deleting a file: %v", p)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -20,6 +21,8 @@ type Approval struct {
 	Tool string
 	// One line: the command, the file, the host.
 	Summary string
+	// The whole command, all its lines, when the dialog runs one.
+	Command string
 	// Why the agent asks, if it says.
 	Reason string
 	// What the dialog shows above its options.
@@ -51,6 +54,15 @@ func (a *Approval) Proto() *pb.PermissionRequest {
 	for _, g := range a.Grants {
 		p.Scopes = append(p.Scopes, g.Scope)
 		p.Grants = append(p.Grants, &pb.PermissionGrant{Scope: g.Scope, Note: g.Note, AgentLabel: g.Label})
+	}
+	// Judged on the command alone: the detail also holds the agent's
+	// reason, whose words are not run. A patch's detail lists its files.
+	in := a.Command
+	if in == "" && !strings.Contains(a.Tool, "exec") && a.Tool != "write_stdin" {
+		in = a.Detail
+	}
+	if v := danger.Check(a.Tool, "", in, a.Summary); v.Destructive {
+		p.Destructive, p.DestructiveReason = true, v.Reason
 	}
 	return p
 }

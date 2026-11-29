@@ -5693,8 +5693,14 @@ type PermissionRequest struct {
 	// Dynamic options supplied by headless agents (runtime capability).
 	Options            []*PermissionOption `protobuf:"bytes,42,rep,name=options,proto3" json:"options,omitempty"`
 	AllowRejectMessage bool                `protobuf:"varint,43,opt,name=allow_reject_message,json=allowRejectMessage,proto3" json:"allow_reject_message,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Allowing it cannot be undone (rm -rf, git push --force, ...), by the
+	// daemon's reading of the command or an option the agent marks
+	// destructive. Clients never allow it in one tap (docs/protocol.md §7.1).
+	Destructive bool `protobuf:"varint,44,opt,name=destructive,proto3" json:"destructive,omitempty"`
+	// Why, in a few words for the card, e.g. "会递归或强制删除文件".
+	DestructiveReason string `protobuf:"bytes,45,opt,name=destructive_reason,json=destructiveReason,proto3" json:"destructive_reason,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PermissionRequest) Reset() {
@@ -5781,6 +5787,20 @@ func (x *PermissionRequest) GetAllowRejectMessage() bool {
 		return x.AllowRejectMessage
 	}
 	return false
+}
+
+func (x *PermissionRequest) GetDestructive() bool {
+	if x != nil {
+		return x.Destructive
+	}
+	return false
+}
+
+func (x *PermissionRequest) GetDestructiveReason() string {
+	if x != nil {
+		return x.DestructiveReason
+	}
+	return ""
 }
 
 type DialogOption struct {
@@ -7747,7 +7767,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1d\n" +
 	"\n" +
 	"scope_note\x18\x04 \x01(\tR\tscopeNote\x12 \n" +
-	"\vdestructive\x18\x05 \x01(\bR\vdestructive\"\xcc\x02\n" +
+	"\vdestructive\x18\x05 \x01(\bR\vdestructive\"\x9d\x03\n" +
 	"\x11PermissionRequest\x12\x1b\n" +
 	"\ttool_name\x18\x01 \x01(\tR\btoolName\x12\x18\n" +
 	"\asummary\x18\x02 \x01(\tR\asummary\x12\x14\n" +
@@ -7756,7 +7776,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x06grants\x18( \x03(\v2\x1b.bonfire.v1.PermissionGrantR\x06grants\x12\x16\n" +
 	"\x06reason\x18) \x01(\tR\x06reason\x126\n" +
 	"\aoptions\x18* \x03(\v2\x1c.bonfire.v1.PermissionOptionR\aoptions\x120\n" +
-	"\x14allow_reject_message\x18+ \x01(\bR\x12allowRejectMessage\"b\n" +
+	"\x14allow_reject_message\x18+ \x01(\bR\x12allowRejectMessage\x12 \n" +
+	"\vdestructive\x18, \x01(\bR\vdestructive\x12-\n" +
+	"\x12destructive_reason\x18- \x01(\tR\x11destructiveReason\"b\n" +
 	"\fDialogOption\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +

@@ -151,3 +151,16 @@ func TestHandBackPrintsNothing(t *testing.T) {
 		}
 	}
 }
+
+// A command that cannot be undone marks the card itself: Claude's options
+// never say so.
+func TestPermissionDestructive(t *testing.T) {
+	if p := decode(t, bashInput).Interaction(ref, "a1").GetPermission(); p.GetDestructive() || p.GetDestructiveReason() != "" {
+		t.Fatalf("npm run migrate marked destructive: %v", p)
+	}
+	in := decode(t, strings.Replace(bashInput, "npm run migrate", "rm -rf build", 1))
+	p := in.Interaction(ref, "a1").GetPermission()
+	if !p.GetDestructive() || p.GetDestructiveReason() == "" || p.GetSummary() != "rm -rf build" {
+		t.Fatalf("rm -rf build not destructive: %v", p)
+	}
+}

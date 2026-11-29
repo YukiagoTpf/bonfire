@@ -994,6 +994,12 @@ message PermissionRequest {
   // Dynamic options supplied by headless agents (runtime capability).
   repeated PermissionOption options = 42;
   bool allow_reject_message = 43;
+  // Allowing it cannot be undone (rm -rf, git push --force, ...), by the
+  // daemon's reading of the command or an option the agent marks
+  // destructive. Clients never allow it in one tap (docs/protocol.md §7.1).
+  bool destructive = 44;
+  // Why, in a few words for the card, e.g. "会递归或强制删除文件".
+  string destructive_reason = 45;
 }
 
 message DialogOption {

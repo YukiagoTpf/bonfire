@@ -98,3 +98,30 @@ func TestPermissionDenyPrefersThisRequest(t *testing.T) {
 		}
 	}
 }
+
+// Every runtime's permission card says itself whether it is destructive:
+// Claude and Codex never mark options, ACP agents sometimes do.
+func TestPermissionCardDestructive(t *testing.T) {
+	card := func(pr *runtime.PermissionReq) *pb.PermissionRequest {
+		return buildPendingInteraction("runtime", "claude:s1", runtime.InteractionOpenedEvent{
+			ID: "ix-1", Kind: runtime.InteractionPermission, Permission: pr,
+		}, time.Unix(0, 0)).proto.GetPermission()
+	}
+	if p := card(&runtime.PermissionReq{ToolName: "Bash", Summary: "ls", Input: `{"command":"ls"}`}); p.Destructive {
+		t.Fatalf("ls: %v", p)
+	}
+	if p := card(&runtime.PermissionReq{ToolName: "Bash", Summary: "rm -rf build", Input: `{"command":"rm -rf build"}`}); !p.Destructive || p.DestructiveReason == "" {
+		t.Fatalf("claude rm -rf: %v", p)
+	}
+	if p := card(&runtime.PermissionReq{ToolName: "commandExecution", Summary: "git reset --hard", Input: "git reset --hard"}); !p.Destructive {
+		t.Fatalf("codex reset --hard: %v", p)
+	}
+	if p := card(&runtime.PermissionReq{ToolName: "Execute `rm -rf x`", ToolKind: "execute", Input: `{"command":"rm -rf x"}`}); !p.Destructive {
+		t.Fatalf("acp execute: %v", p)
+	}
+	p := card(&runtime.PermissionReq{ToolName: "run_command", Input: `{"CommandLine":"ls"}`,
+		Options: []runtime.PermissionOption{{ID: "a", Kind: runtime.PermAllowOnce, Destructive: true}}})
+	if !p.Destructive || p.DestructiveReason == "" || !p.Options[0].Destructive {
+		t.Fatalf("an option the agent marks: %v", p)
+	}
+}

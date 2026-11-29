@@ -2942,6 +2942,7 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 			Title:           p.ToolCall.Title,
 			Permission: &runtime.PermissionReq{
 				ToolName:           toolName,
+				ToolKind:           p.ToolCall.Kind,
 				Summary:            p.ToolCall.Title,
 				Input:              boundString(inputStr, maxToolOutputBytes),
 				Options:            opts,

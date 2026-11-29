@@ -1023,9 +1023,20 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | --- | --- |
 | `question` | `questions[]`，每题有 `id`（agent 按 id 键回答时填）、`header`、`question`、`multi_select`、`allow_custom`、`is_secret`（敏感输入，遮蔽且不记日志）、`options[]`（`value`、`label`、`description`、`preview`）。`preview` 是选了它是什么样子，agent 自己画的等宽文字（比如 ASCII 线框图），按原样显示、不折行；没有是空的（2026-11-03） |
 | `plan` | `plan_markdown`；无界面运行时还带 `plan_file_path`、`allow_mode_switch`（批准时是否可切换权限模式）和 `allowed_modes[]` |
-| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`、`note`、`agent_label`、`option_id`）。无界面运行时同时带 agent 原样给出的动态选项列表 `options[]`（`PermissionOption{id, label, kind, scope_note, destructive}`）与 `allow_reject_message`；老字段 `scopes`/`grants` 仍填供旧端兼容 |
+| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`、`note`、`agent_label`、`option_id`）。无界面运行时同时带 agent 原样给出的动态选项列表 `options[]`（`PermissionOption{id, label, kind, scope_note, destructive}`）与 `allow_reject_message`；老字段 `scopes`/`grants` 仍填供旧端兼容。`destructive`、`destructive_reason`：允许了就改不回来，和一句中文的原因，见下面「改不回来的权限」 |
 | `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`：空，或者 `type_something`，选了要打字）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示）；无界面扩展弹窗另带 `dialog_kind`（`select`/`confirm`/`input`/`editor`）、`prefill`、`placeholder` |
 | `form` | `FormRequest{title, message, schema_json}`：agent 通过协议发起的通用 JSON Schema 表单（能力 `runtime`） |
+
+**改不回来的权限**（`PermissionRequest.destructive`、`destructive_reason`，2026-11-29）：
+
+- daemon 填，三个来源都填：hook（Claude）、读屏（Codex 的审批）、无界面运行时（Claude、Codex、ACP）。判断在 `internal/danger`，只读命令，不执行。
+- 看什么：
+  - 跑命令的工具（Claude `Bash`/`PowerShell`、Codex `exec`/`commandExecution`、Pi `bash`、ACP 的 `execute` 类）：命令按 `&&`、`||`、`;`、`|`、换行拆开，去掉 `sudo`、`env`、`time`、`nohup`、`xargs` 这些前缀，`sh -c`、`ssh`、`$(...)` 里的也看。
+  - 改文件的工具：写 `/etc`、`~/.ssh` 才算；删文件的工具（ACP 的 `delete` 类、补丁里删文件）算。
+- 算：`rm` 带 `-r`/`-f`、删整个目录、`find -delete`、`xargs rm`；`git push --force`/删远端分支、`reset --hard`、`clean -f`、`checkout -- .`、`restore`、`branch -D`、`stash drop/clear`；`dd of=`、`mkfs`、`shred`、`truncate -s 0`；大范围的 `chmod -R`/`chown -R`；`kill -1`、`pkill`、`killall`、关机重启；SQL 客户端里的 `DROP`/`TRUNCATE`/不带条件的 `DELETE`；`docker system prune`、删卷、`kubectl delete`、`terraform destroy`；`curl … | sh`；写 `/etc`、`~/.ssh`、磁盘设备。
+- 不算：`rm a.txt`、`git push`、`git checkout main`、`git restore --staged`、引号里、注释里、heredoc 正文里的字（`git commit -m "rm -rf …"`）。重定向截断项目里的文件也不算。
+- agent 自己把某个选项标成 `destructive`（ACP Agy 的安全警告）时，整张卡也是 `destructive`。
+- 客户端按「`destructive` 或任一选项 `destructive`」判断：不给「以后都允许」，行上、首页卡上、通知上都不给一下就允许，会话页上允许前再确认一次（`ui-guidelines.md` 6.4）；卡上写「这一步改不回来：<原因>」。
 
 ### 7.2 回答
 
@@ -1938,7 +1949,7 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 | `title` | 会话标题，没有就用目录名 |
 | `machine`、`agent` | 机器名、agent 种类 |
 | `ts` | 毫秒 |
-| `ix`、`ix_kind` | 卡片 id 和种类：`question`、`plan`、`permission`、`dialog` |
+| `ix`、`ix_kind` | 卡片 id 和种类：`question`、`plan`、`permission`、`permission_destructive`（改不回来的权限，第 7.1 节：通知上没有「允许」，只有「拒绝」；老 App 不认这个种类，一个按钮都不给）、`dialog` |
 | `text` | 卡片：问题、计划开头、权限的工具和命令、对话框的问题；一轮做完：最后一句回答。最多 200 字 |
 | `options` | JSON 数组 `[{"key","label"}]`，最多 4 个：对话框的选项（要打字的那种除外），或者只有一个单选问题时它的选项（选项带预览的不给：要在 App 里看了预览再选）。App 拿来做通知上的按钮 |
 | `rev` | 对话框卡片：回答时要带上 |
@@ -1958,7 +1969,7 @@ FCM 高优先级的 data 消息，值都是字符串。App 自己生成通知，
 | 其余字段 | 放在 `bonfire` 下，同上表，去掉已经在 `alert` 里的 `title`、`text`；选项文字最多 60 字 | 同左 |
 | 苹果保留多久 | 同上面的有效期 | 不保留 |
 
-- App 的通知扩展收到后改成 App 自己的说法（副标题「Claude 请求授权 · 机器」「做完了，用了 4 分 17 秒 · 机器」），并给卡片加按钮：授权固定是「允许」「拒绝」；对话框和单选问题的按钮按这张卡片的选项现做一个 category（`ix:<卡片 id>`），按钮的 id 是 `o:<选项 key>`。按按钮要先解锁。
+- App 的通知扩展收到后改成 App 自己的说法（副标题「Claude 请求授权 · 机器」「做完了，用了 4 分 17 秒 · 机器」），并给卡片加按钮：授权固定是「允许」「拒绝」，改不回来的授权（`permission_destructive`）只有「拒绝」；对话框和单选问题的按钮按这张卡片的选项现做一个 category（`ix:<卡片 id>`），按钮的 id 是 `o:<选项 key>`。按按钮要先解锁。
 - 收起不保留：手机关机时苹果只留最后一条推送，收起不能顶掉还没送到的卡片。收不到的收起，由 App 打开后按 fleet 补上：不再待处理的卡片、看过的会话，它们的通知都撤掉。
 - collapse id 最多 64 字节，超长的换成 `h:<哈希>`。
 

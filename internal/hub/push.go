@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -511,6 +512,11 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		data["text"] = clip(plain(d.Plan.GetPlanMarkdown()))
 	case *pb.Interaction_Permission:
 		data["ix_kind"] = "permission"
+		// No allow button on a notification for what cannot be undone
+		// (docs/protocol.md §13.3): a kind old apps give no buttons at all.
+		if danger.Of(d.Permission) {
+			data["ix_kind"] = "permission_destructive"
+		}
 		data["text"] = clip(d.Permission.GetToolName() + ": " + d.Permission.GetSummary())
 	case *pb.Interaction_Dialog:
 		data["ix_kind"] = "dialog"

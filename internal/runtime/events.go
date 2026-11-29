@@ -580,7 +580,10 @@ type PermissionOption struct {
 
 // PermissionReq asks the user to approve or deny a tool action.
 type PermissionReq struct {
-	ToolName           string
+	ToolName string
+	// The agent's kind for the tool when it gives one (ACP: "execute",
+	// "edit", "delete"); it helps judge whether allowing is destructive.
+	ToolKind           string
 	Summary            string
 	Input              string // JSON or command text
 	Reason             string

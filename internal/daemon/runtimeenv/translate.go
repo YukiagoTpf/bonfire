@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
@@ -797,6 +798,9 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 		case denyAlways != "":
 			pi.denyOptionID = denyAlways
 		}
+		// Request-level: Claude and Codex never mark options destructive, and
+		// a client must not need every option to know (docs/protocol.md §7.1).
+		danger.Fill(pbPerm, pr.ToolKind)
 		ix.Content = &pb.Interaction_Permission{Permission: pbPerm}
 
 	case runtime.InteractionQuestion:

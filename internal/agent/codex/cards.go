@@ -169,6 +169,7 @@ func readApproval(d *screen.Dialog, body []string, edits string) *screen.Approva
 			}
 		case strings.HasPrefix(line, "$ "):
 			a.Summary = strings.TrimPrefix(line, "$ ")
+			a.Command = strings.TrimPrefix(strings.TrimSpace(p), "$ ")
 		case strings.HasPrefix(line, "Input: "):
 			a.Summary = strings.TrimPrefix(line, "Input: ")
 		case strings.HasPrefix(line, "Permission rule: "):

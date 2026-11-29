@@ -39,11 +39,11 @@ func TestJ9HeldHandBackHoldsTheCheckpoint(t *testing.T) {
 // An attachment with no blob (a transcript's image on the computer) is not
 // offered to the App.
 func TestJ9AttachmentsWithoutBlobLeftOut(t *testing.T) {
-	got := toProtoAttachments([]runtime.Attachment{{Name: "shot.png", Path: "/home/me/shot.png"}, {BlobID: "b1", Name: "a.png"}})
+	got := toProtoAttachments([]runtime.Attachment{{Name: "shot.png", Path: "/home/me/shot.png"}, {BlobID: "b1", Name: "a.png"}}, nil)
 	if len(got) != 1 || got[0].GetBlobId() != "b1" {
 		t.Fatalf("attachments %v", got)
 	}
-	if toProtoAttachments([]runtime.Attachment{{Path: "/home/me/x.png"}}) != nil {
+	if toProtoAttachments([]runtime.Attachment{{Path: "/home/me/x.png"}}, nil) != nil {
 		t.Fatal("only blobless attachments still listed")
 	}
 }

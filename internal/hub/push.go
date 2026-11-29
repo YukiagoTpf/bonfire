@@ -425,7 +425,7 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 		return
 	}
 	data := p.base("turn_done", sum, machine)
-	data["text"] = clip(redactSecrets(plain(sum.LastText)))
+	data["text"] = clip(plainRedacted(sum.LastText))
 	data["duration_ms"] = strconv.FormatInt(sum.LastTurnDurationMs, 10)
 	dur := time.Duration(sum.LastTurnDurationMs) * time.Millisecond
 	inUse := p.h.computerInUseOnce(sum)
@@ -464,8 +464,8 @@ func (p *pusher) base(kind string, s *pb.SessionSummary, machine string) map[str
 		title = path.Base(s.GetCwd())
 	}
 	return map[string]string{
-		"v": "1", "kind": kind, "hub": p.h.ID, "hub_name": p.h.Name,
-		"session": sessionKey(s.GetRef()), "title": clip(redactSecrets(title)), "machine": machine, "agent": s.GetAgent(),
+		"v": "1", "kind": kind, "hub": p.h.ID, "hub_name": redactSecrets(p.h.Name),
+		"session": sessionKey(s.GetRef()), "title": clip(redactSecrets(title)), "machine": redactSecrets(machine), "agent": s.GetAgent(),
 		"ts": strconv.FormatInt(p.h.now().UnixMilli(), 10),
 	}
 }
@@ -502,15 +502,23 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		if qs := d.Question.GetQuestions(); len(qs) > 0 {
 			data["text"] = clip(redactSecrets(qs[0].GetQuestion()))
 			// Options with previews are picked in the app, where the previews show.
+			// Single-select question options use raw labels in Key for exact
+			// resolution, so if any option triggers redaction we omit inline options
+			// on that push and let the user choose inside the app.
 			if len(qs) == 1 && !qs[0].GetMultiSelect() && !hasPreviews(qs[0]) {
 				for _, o := range qs[0].GetOptions() {
-					opts = append(opts, pushOption{Key: o.GetLabel(), Label: redactSecrets(o.GetLabel())})
+					label := o.GetLabel()
+					if redactSecrets(label) != label {
+						opts = nil
+						break
+					}
+					opts = append(opts, pushOption{Key: label, Label: label})
 				}
 			}
 		}
 	case *pb.Interaction_Plan:
 		data["ix_kind"] = "plan"
-		data["text"] = clip(redactSecrets(plain(d.Plan.GetPlanMarkdown())))
+		data["text"] = clip(plainRedacted(d.Plan.GetPlanMarkdown()))
 	case *pb.Interaction_Permission:
 		data["ix_kind"] = "permission"
 		// No allow button on a notification for what cannot be undone, nor
@@ -530,6 +538,10 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		for _, o := range d.Dialog.GetOptions() {
 			if o.GetKind() == "type_something" {
 				continue // needs typing: done in the app
+			}
+			if redactSecrets(o.GetKey()) != o.GetKey() {
+				opts = nil
+				break
 			}
 			opts = append(opts, pushOption{Key: o.GetKey(), Label: redactSecrets(o.GetLabel())})
 		}
@@ -644,6 +656,26 @@ var (
 // no code blocks, no breaks.
 func plain(md string) string {
 	return strings.Join(plainLines(md), " ")
+}
+
+// plainRedacted flattens Markdown to one line after redacting secrets with line
+// boundaries preserved, so an unquoted header on one line cannot swallow the
+// next line.
+func plainRedacted(md string) string {
+	var b strings.Builder
+	for _, l := range plainLines(md) {
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l)
+		if b.Len() >= redactInputLimit {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return strings.ReplaceAll(redactSecrets(b.String()), "\n", " ")
 }
 
 // plainLines is Markdown's lines of text without marks, leaving out code

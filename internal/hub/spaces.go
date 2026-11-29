@@ -133,7 +133,7 @@ func (h *Hub) pushSpaceWaiting(spaceID, spaceName string, n uint32) {
 			owners[d.ID] = true
 		}
 	}
-	title := spaceName
+	title := redactSecrets(spaceName)
 	if title == "" {
 		title = spaceID
 	}

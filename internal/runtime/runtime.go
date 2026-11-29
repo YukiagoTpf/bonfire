@@ -75,8 +75,10 @@ func (r SessionRef) SessionID() string {
 //     MessageEvent with Interjection and the steer's ClientMsgID (read in the
 //     running turn) or, for a steer that came too late for its turn, an
 //     agent-initiated TurnStartedEvent with Trigger user and that ClientMsgID (the
-//     agent runs it as a turn of its own). One exception: Pi may report QueueStarted
-//     for a steer it already handed back as cleared (it took the item after all);
+//     agent runs it as a turn of its own). When Grok identifies a fallback steer
+//     after its turn already ended, QueueCompleted reports that it was taken.
+//     Pi may report QueueStarted for a steer it already handed back as cleared
+//     (it took the item after all);
 //     RuntimeEnv goes by the later word and takes the queued entry back out.
 //     QueueCancelled means
 //     the user cancelled it: when the user interrupts, steers the agent has not

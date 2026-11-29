@@ -78,11 +78,29 @@ enum HNames {
     }
 }
 
-/// A session's name on its page: a project's keeper as the shown layout
-/// calls it (「acme Smith」, 「acme Keeper」), not its agent's 「Keeper」;
-/// one the user named, by that name.
+/// A session's name on its page. Layout H: a project's keeper is
+/// 「acme Smith」, not its agent's 「Keeper」, unless the user named it. The
+/// tabs keep its title.
 func sessionTitle(_ s: SessionSummary, project: String) -> String {
-    s.role == .keeper && !s.titleByUser && !project.isEmpty ? HNames.keeper(project) : s.displayTitle
+    AppLayout.current == .h && s.role == .keeper && !s.titleByUser && !project.isEmpty ? HNames.smith(project) : s.displayTitle
+}
+
+/// Where each row first came on a page that keeps rows put (ui-guidelines
+/// 7.10): a row gets the next place when it first shows, and loses it when
+/// it leaves, so the record does not grow with every session ever seen.
+struct RowOrder: Equatable {
+    private(set) var places: [String: Int] = [:]
+    private var next = 0
+
+    /// The rows on the page now, in the order they come.
+    mutating func update(_ ids: [String]) {
+        let now = Set(ids)
+        places = places.filter { now.contains($0.key) }
+        for id in ids where places[id] == nil {
+            places[id] = next
+            next += 1
+        }
+    }
 }
 
 /// What a row on layout H's home has the user answer, worked out from its
@@ -118,8 +136,9 @@ struct HAsk {
 
     var answer: HAnswer {
         guard let card else { return .open }
-        if let p = permission {
-            if isDestructive(p) || !offersOnce(p) { return .open }
+        if permission != nil {
+            // Undoable, offered once, and its command shown: else the session (6.4).
+            if !allowsOnceAway(card) { return .open }
             return .allow(.with { $0.permission = .with { $0.allow = true; $0.scope = .once } })
         }
         if case .question = card.content {
@@ -173,6 +192,7 @@ func cardLine(_ card: Interaction) -> String {
         let title = planTitle(p.planMarkdown)
         return title.isEmpty ? "计划要你批" : "计划要你批：\(title)"
     }
+    if case .permission(let p)? = card.content { return "\(permissionVerb(p)) \(permissionSubject(p))" }
     return firstLine(cardText(card))
 }
 
@@ -188,39 +208,15 @@ func planTitle(_ markdown: String) -> String {
     return ""
 }
 
-/// Whether a permission can be allowed just this once. A headless agent's
-/// card says so in its options (allow_once); the daemon refuses 「允许这一次」
-/// on one offering only wider grants (docs/protocol.md 7.2). A card from
-/// the screen or a hook says it in its scopes; none said: once.
-func offersOnce(_ p: Bonfire_V1_PermissionRequest) -> Bool {
-    if !p.options.isEmpty { return p.options.contains { $0.kind == "allow_once" } }
-    return p.scopes.isEmpty || p.scopes.contains(.once)
-}
-
 /// An option's words without the 「（推荐）」 displayLabel adds: the row
 /// says 「推荐」 its own way (ui-guidelines 8.12).
 func optionLabel(_ q: QuickAnswer) -> String {
     q.label.replacingOccurrences(of: "（推荐）", with: "").trimmed
 }
 
-/// What a permission would run or change, as a row shows it before one
-/// tap allows it: a shell tool's command itself. A headless Claude's card
-/// sums a command up in the agent's own words (「Check whether style.txt
-/// exists」), the command only in its input; a row must not allow what it
-/// does not show.
-func permissionSubject(_ p: Bonfire_V1_PermissionRequest) -> String {
-    if ["bash", "shell", "exec_command", "run_shell_command"].contains(p.toolName.lowercased()),
-       let data = p.input.data(using: .utf8),
-       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-        if let c = obj["command"] as? String, !c.trimmed.isEmpty { return c.trimmed }
-        if let parts = obj["command"] as? [String], !parts.isEmpty { return parts.joined(separator: " ") }
-    }
-    return p.summary.trimmed.isEmpty ? p.input : p.summary
-}
-
 /// 「要运行」 a command, 「要改」 a file.
 func permissionVerb(_ p: Bonfire_V1_PermissionRequest) -> String {
-    ["edit", "write", "multiedit"].contains(p.toolName.lowercased()) ? "要改" : "要运行"
+    ["edit", "write", "multiedit", "notebookedit", "filechange", "apply_patch"].contains(p.toolName.lowercased()) ? "要改" : "要运行"
 }
 
 /// A permission whose action cannot be undone (PermissionOption.destructive).

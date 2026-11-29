@@ -22,7 +22,7 @@ struct InteractionPanel: View {
             switch ix.content {
             case .question(let q): QuestionsForm(questions: q.questions, busy: busy, submit: answer)
             case .plan(let p): PlanForm(plan: p.planMarkdown, busy: busy, submit: answer)
-            case .permission(let p): PermissionForm(request: p, busy: busy, submit: answer)
+            case .permission(let p): PermissionForm(request: p, via: ix.via, busy: busy, submit: answer)
             case .dialog(let d): DialogForm(dialog: d, busy: busy, submit: answer)
             case .form(let f):
                 VStack(alignment: .leading, spacing: 6) {
@@ -414,6 +414,7 @@ private struct PlanForm: View {
 
 private struct PermissionForm: View {
     let request: Bonfire_V1_PermissionRequest
+    var via: Bonfire_V1_InteractionVia = .unspecified
     let busy: Bool
     let submit: (Resolution) -> Void
 
@@ -428,7 +429,7 @@ private struct PermissionForm: View {
         let grants = permissionGrants(p).filter { !(destructive && $0.scope == .always) }
         // 「允许」 is this once, when the agent offers it: one offering only
         // wider grants gets those (the daemon refuses once there, protocol 7.2).
-        let once = offersOnce(p)
+        let once = offersOnce(p, via: via)
         VStack(alignment: .leading, spacing: 6) {
             Text(p.toolName).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             Text(p.summary.isEmpty ? p.input : p.summary).font(.mono).lineLimit(10)

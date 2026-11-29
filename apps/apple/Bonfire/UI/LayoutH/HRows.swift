@@ -57,10 +57,12 @@ final class HAsks {
         }
     }
 
-    /// Leaving the page: nothing left to clear later.
+    /// Leaving the page: nothing left to clear later, nor held.
     func cancelClears() {
         clears.values.forEach { $0.cancel() }
         clears = [:]
+        held = [:]
+        sent = [:]
     }
 
     /// Runs `clear` about two seconds from now, replacing one pending for `key`.
@@ -447,8 +449,8 @@ struct HAskPanel: View {
                 Text(permissionVerb(p) + (p.reason.trimmed.isEmpty ? "" : "：\(p.reason.trimmed)"))
                     .font(.subheadline)
                 // The agent's own words for it, when the command says otherwise.
-                if !p.summary.trimmed.isEmpty, p.summary.trimmed != subject {
-                    Text(p.summary.trimmed).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                if let note = permissionNote(p) {
+                    Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Text(subject)
                     .font(.mono)
@@ -460,9 +462,12 @@ struct HAskPanel: View {
                     .accessibilityLabel(permissionVerb(p) == "要改" ? "要改的文件：\(subject)" : "要运行的命令：\(subject)")
                 if ask.destructive {
                     NoticeLine(kind: .warning, text: "这一步改不回来，打开会话看清楚再定").font(.footnote)
-                } else if !offersOnce(p) {
+                } else if !offersOnce(p, via: ask.card?.via ?? .unspecified) {
                     // Only wider grants: chosen on the session page's whole card (6.4).
                     NoticeLine(kind: .info, text: "这里不能只允许这一次，打开会话选范围").font(.footnote)
+                } else if !showsWhole(p) {
+                    // Words about a command, not the command: not allowed unseen.
+                    NoticeLine(kind: .info, text: "这里看不到要运行的命令，打开会话看清楚再定").font(.footnote)
                 }
             }
         } else if ask.isPlan {

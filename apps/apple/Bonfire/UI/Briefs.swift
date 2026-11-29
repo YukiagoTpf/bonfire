@@ -64,7 +64,8 @@ struct BriefCard: View {
                 Text(item.goal)
                     .font(compact ? .subheadline.weight(.semibold) : .headline)
                     .lineLimit(size.isAccessibilitySize ? 3 : 1)
-                let second = waits ? (item.askLine ?? card.map { firstLine(cardText($0)) } ?? item.nowLine) : item.nowLine
+                // A permission as 「要运行 <the command>」, not the agent's words for it (6.4).
+                let second = waits ? (item.askLine ?? card.map(cardLine) ?? item.nowLine) : item.nowLine
                 if !second.isEmpty {
                     Text(second)
                         .font(compact ? .footnote : .subheadline)
@@ -124,6 +125,25 @@ struct BriefCard: View {
     }
 }
 
+/// What a waiting card's answer is: 「允许」 (this once) for a permission one
+/// tap may allow, a menu of a question's quick answers, else 「回答」 to the
+/// session. A permission never gets the menu: its wider grants are a second
+/// tap on the session page's whole card (ui-guidelines 6.4).
+enum CardReply {
+    case allow(QuickAnswer)
+    case menu([QuickAnswer])
+    case open
+}
+
+func cardReply(_ card: Interaction?) -> CardReply {
+    guard let card else { return .open }
+    let quick = quickAnswers(card)
+    if case .permission = card.content {
+        return allowsOnceAway(card) ? quick.first.map(CardReply.allow) ?? .open : .open
+    }
+    return quick.isEmpty ? .open : .menu(quick)
+}
+
 /// The answer on a waiting card: "允许" for a permission, a menu of the
 /// quick answers for a question, else "回答", which opens the session.
 struct CardAnswer: View {
@@ -137,15 +157,11 @@ struct CardAnswer: View {
 
     var body: some View {
         Group {
-            if let card, case .permission(let p) = card.content, isDestructive(p) {
-                // Cannot be undone: never one tap from a card (ui-guidelines 6.4).
-                Button(action: onOpen) { label("回答") }
-                    .accessibilityLabel("回答，打开会话：\(cardText(card))")
-            } else if let card, case .permission(let p) = card.content, offersOnce(p), let allow = quickAnswers(card).first {
-                // Only this once in one tap; wider grants are in the menu below (6.4).
+            switch cardReply(card) {
+            case .allow(let allow):
                 Button { run(allow.resolution) } label: { label("允许") }
-                    .accessibilityLabel("允许：\(cardText(card))")
-            } else if let card, case let quick = quickAnswers(card), !quick.isEmpty {
+                    .accessibilityLabel("允许：\(card.map(cardLine) ?? "")")
+            case .menu(let quick):
                 Menu {
                     ForEach(quick) { q in
                         Button(q.label) { run(q.resolution) }
@@ -153,10 +169,10 @@ struct CardAnswer: View {
                     Divider()
                     Button("打开会话", systemImage: "arrow.right") { onOpen() }
                 } label: { label("回答") }
-                .accessibilityLabel("回答：\(cardText(card))")
-            } else {
+                .accessibilityLabel("回答：\(card.map(cardLine) ?? "")")
+            case .open:
                 Button(action: onOpen) { label("回答") }
-                    .accessibilityLabel("回答，打开会话")
+                    .accessibilityLabel(card.map { "回答，打开会话：\(cardLine($0))" } ?? "回答，打开会话")
             }
         }
         .answerStyle(primary: false)

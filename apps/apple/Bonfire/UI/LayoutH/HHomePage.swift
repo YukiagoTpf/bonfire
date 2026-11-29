@@ -14,9 +14,9 @@ struct HHomePage: View {
     @State private var hold = FleetHold()
     @State private var unfolded: Set<String> = []
     /// Where each Leader first came, so rows stay put (ui-guidelines 7.10).
-    @State private var seen: [String: Int] = [:]
+    @State private var seen = RowOrder()
     /// The same for the rows on their own.
-    @State private var soloSeen: [String: Int] = [:]
+    @State private var soloSeen = RowOrder()
     /// The page's one line of feedback, at the bottom (ui-guidelines 5.10).
     @State private var board = NoticeBoard()
     /// The session whose end, or the Leader whose team's, waits for a yes (6.1).
@@ -24,7 +24,7 @@ struct HHomePage: View {
 
     var body: some View {
         let home = HHome(hubs.listed(hold.fleet), keep: asks.holding)
-        let solo = HHome.stable(home.solo, seen: soloSeen)
+        let solo = HHome.stable(home.solo, seen: soloSeen.places)
         List {
             if !home.sections.keepers.isEmpty {
                 Section {
@@ -38,7 +38,7 @@ struct HHomePage: View {
                     header("Smith")
                 }
             }
-            ForEach(Array(HHome.stable(home.sections.leaders, seen: seen).enumerated()), id: \.element.id) { i, g in
+            ForEach(Array(HHome.stable(home.sections.leaders, seen: seen.places).enumerated()), id: \.element.id) { i, g in
                 Section {
                     let all = unfolded.contains(g.id)
                     let shown = HHome.shown(g, unfolded: all, children: home.sections.children)
@@ -104,10 +104,10 @@ struct HHomePage: View {
         .animation(.smooth, value: home.asking)
         .holdsFleets(hold, hubs)
         .onChange(of: home.sections.leaders.flatMap { $0.leaders.map(\.id) }, initial: true) { _, ids in
-            for id in ids where seen[id] == nil { seen[id] = seen.count }
+            seen.update(ids)
         }
         .onChange(of: home.solo.map(\.id), initial: true) { _, ids in
-            for id in ids where soloSeen[id] == nil { soloSeen[id] = soloSeen.count }
+            soloSeen.update(ids)
         }
         .refreshable { await hubs.refresh() }
         .safeAreaInset(edge: .bottom) {

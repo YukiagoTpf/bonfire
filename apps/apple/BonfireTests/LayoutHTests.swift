@@ -225,9 +225,9 @@ struct LayoutHTests {
         let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
         guard case .open = ask.answer else { Issue.record("allowed once from a row on a card without once"); return }
         #expect(!ask.destructive)
-        let quick = quickAnswers(card)
-        #expect(!quick.contains { $0.resolution.permission.allow && $0.resolution.permission.scope == .once })
-        #expect(quick.contains { $0.resolution.permission.scope == .always })
+        // Nothing to tap away from the session: its grants are a second tap there.
+        #expect(quickAnswers(card).isEmpty)
+        guard case .open = cardReply(card) else { Issue.record("a brief answers a card without once"); return }
     }
 
     @Test func whetherACardOffersOnce() {
@@ -238,6 +238,9 @@ struct LayoutHTests {
         // A headless agent's: by its options.
         #expect(offersOnce(.with { $0.options = [.with { $0.kind = "allow_once" }, .with { $0.kind = "allow_always" }] }))
         #expect(!offersOnce(.with { $0.scopes = [.once]; $0.options = [.with { $0.kind = "allow_session" }] }))
+        // A runtime card with no options offers nothing to allow.
+        #expect(!offersOnce(.with { _ in }, via: .runtime))
+        #expect(offersOnce(.with { _ in }, via: .hook))
     }
 
     // A real hub's plan card: its markdown starts 「# 添加 LICENSE 文件」.
@@ -323,5 +326,105 @@ struct LayoutHTests {
         write.permission.input = #"{"file_path":"/home/me/proj/note.txt","content":"hi"}"#
         #expect(permissionSubject(write.permission) == "note.txt")
         #expect(HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: write).line == "要改 note.txt")
+    }
+
+    private func runtimeCard(_ p: Bonfire_V1_PermissionRequest) -> Interaction {
+        .with { $0.id = "r"; $0.state = .pending; $0.via = .runtime; $0.permission = p }
+    }
+
+    // The tabs' briefs and home cards (the release default) follow the same
+    // rule as layout H's rows: one tap allows only this once, only an
+    // undoable card offering once, only with its command shown; a wider
+    // grant is never one tap away from the session page (6.4).
+    @Test func briefsAndHomeCardsNeverAllowWiderInOneTap() {
+        let once = Bonfire_V1_PermissionOption.with { $0.id = "o"; $0.kind = "allow_once" }
+        let session = Bonfire_V1_PermissionOption.with { $0.id = "s"; $0.kind = "allow_session" }
+        let always = Bonfire_V1_PermissionOption.with { $0.id = "a"; $0.kind = "allow_always" }
+        let deny = Bonfire_V1_PermissionOption.with { $0.id = "d"; $0.kind = "deny_once" }
+        let cmd = #"{"command":"npm test"}"#
+        let cards: [(Interaction, Bool)] = [
+            // Offers once: 「允许」 this once.
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd; $0.scopes = [.once, .session]; $0.options = [once, session, deny] }), true),
+            // A hook's card: once by its scopes.
+            (permission("npm test"), true),
+            // Only wider grants.
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd; $0.scopes = [.always]; $0.options = [always, deny] }), false),
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd; $0.scopes = [.session]; $0.options = [session, deny] }), false),
+            // Cannot be undone.
+            (permission("rm -rf build", destructive: true), false),
+            // A runtime card with no options at all.
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd }), false),
+        ]
+        for (card, allows) in cards {
+            let quick = quickAnswers(card)
+            #expect(!quick.contains { $0.resolution.permission.scope == .session || $0.resolution.permission.scope == .always })
+            switch cardReply(card) {
+            case .allow(let q):
+                #expect(allows)
+                #expect(q.resolution.permission.allow && q.resolution.permission.scope == .once)
+            case .menu:
+                Issue.record("a permission got the menu of answers")
+            case .open:
+                #expect(!allows)
+            }
+        }
+    }
+
+    @Test func aBriefSaysTheCommandNotTheAgentsWords() {
+        var card = permission("Check whether style.txt already exists")
+        card.permission.input = #"{"command":"ls -la style.txt","description":"Check whether style.txt already exists"}"#
+        #expect(cardLine(card) == "要运行 ls -la style.txt")
+        #expect(permissionNote(card.permission) == "Check whether style.txt already exists")
+        // The same words: no note.
+        #expect(permissionNote(permission("npm test").permission) == nil)
+    }
+
+    // Whatever the tool is called, the command comes from the input; a
+    // command tool whose input names none is not allowed from afar.
+    @Test func theCommandFromAnyAgentsInput() {
+        func p(_ tool: String, _ input: String, _ summary: String = "Run the tests") -> Bonfire_V1_PermissionRequest {
+            .with { $0.toolName = tool; $0.input = input; $0.summary = summary }
+        }
+        #expect(permissionSubject(p("run_command", #"{"CommandLine":"go test ./...","Cwd":"/home/me/proj"}"#)) == "go test ./...")
+        #expect(permissionSubject(p("exec", #"{"cmd":"make build"}"#)) == "make build")
+        #expect(permissionSubject(p("Run the tests", #"{"argv":["npm","test"]}"#)) == "npm test")
+        #expect(permissionSubject(p("shell", #"{"command":["bash","-lc","ls"]}"#)) == "bash -lc ls")
+        // An ACP card titled in words, its input naming no command.
+        var titled = p("run_command", #"{"Blocking":true,"WaitMsBeforeAsync":500}"#)
+        #expect(!showsWhole(titled))
+        titled.options = [.with { $0.kind = "allow_once" }]
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: runtimeCard(titled))
+        guard case .open = ask.answer else { Issue.record("allowed a command it cannot show"); return }
+        // Codex's input is the command itself; a file's card is no command.
+        #expect(showsWhole(p("commandExecution", "npm test", "npm test")))
+        #expect(showsWhole(p("Write", #"{"file_path":"/home/me/proj/a.txt"}"#, "a.txt")))
+    }
+
+    @Test func rowsKeepTheirPlaceAndForgetThoseThatLeave() {
+        var order = RowOrder()
+        order.update(["a", "b"])
+        #expect(order.places == ["a": 0, "b": 1])
+        // b leaves: forgotten. c comes: after all that came before.
+        order.update(["a", "c"])
+        #expect(order.places == ["a": 0, "c": 2])
+        // b back: a new place, last; never the same number twice.
+        order.update(["b", "a", "c"])
+        #expect(order.places == ["a": 0, "c": 2, "b": 3])
+        #expect(Set(order.places.values).count == order.places.count)
+    }
+
+    @MainActor @Test func leavingThePageForgetsWhatWasHeld() {
+        let asks = HAsks()
+        asks.hold("x", "已回答：空格", line: "缩进用 Tab 还是空格？")
+        asks.didSend("k", "已发给 acme Smith")
+        asks.cancelClears()
+        #expect(asks.held.isEmpty && asks.sent.isEmpty && asks.holding.isEmpty)
+    }
+
+    @Test func theTabsKeepTheKeepersTitle() {
+        var k = session("k", role: .keeper)
+        k.title = "Keeper"
+        // The tests run the tabs: the session page keeps its title there.
+        #expect(sessionTitle(k, project: "acme") == "Keeper")
     }
 }

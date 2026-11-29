@@ -127,13 +127,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
               onOpenProject={openProject}
               elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
               initialStartSheet={initial?.startFireKeeperSheet}
+              onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
             />
           ),
         },
         {
           key: "home",
           label: PAGE_LABELS[HOME_PAGE],
-          node: <PhoneHome asks={asks} onOpen={open} onOpenProject={openProject} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => openDispatch()} />,
+          node: <PhoneHome asks={asks} onOpen={open} onOpenProject={openProject} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => openDispatch()} onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })} />,
         },
       ]}
     />

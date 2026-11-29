@@ -11,6 +11,7 @@ import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { SessionView } from "../../session/SessionView";
+import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
@@ -115,6 +116,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             onOpen={open}
             onOpenProject={(pid) => openProject(pid)}
             onSolo={() => setRoute({ kind: "solo" })}
+            onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
           />
         )}
       </aside>
@@ -198,6 +200,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                     onOpenProject={(pid) => openProject(pid)}
                     elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
                     initialStartSheet={initial?.startFireKeeperSheet}
+                    onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
                   />
                 ),
               },
@@ -232,6 +235,7 @@ function FoldTree({
   onOpen,
   onOpenProject,
   onSolo,
+  onOpenPlugins,
 }: {
   asks: AskControls;
   selectedId?: string;
@@ -239,11 +243,13 @@ function FoldTree({
   onOpen: OpenSession;
   onOpenProject: (projectId: string) => void;
   onSolo: () => void;
+  onOpenPlugins?: () => void;
 }) {
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <HubPluginApprovalNotice onOpen={onOpenPlugins} />
       <div className="min-h-0 flex-1 overflow-y-auto pb-3">
         <ul className="flex flex-col divide-y divide-border">
           {fleetBranches(hub).map((b) => {

@@ -26,6 +26,11 @@ import {
   ProjectSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
 import {
+  HubPluginAgentCallSchema,
+  HubPluginApprovalPageSchema,
+  HubPluginToolApprovalSchema,
+} from "@/protocol/bonfire/v1/hub_plugins_pb";
+import {
   InstalledPluginSchema,
   PluginApprovalSchema,
   PluginAuditEntrySchema,
@@ -51,7 +56,7 @@ import {
   TurnState,
 } from "@/protocol/bonfire/v1/types_pb";
 
-import { ConflictError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
+import { ConflictError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
 
 import { HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
@@ -727,5 +732,112 @@ describe("HubTransport", () => {
     unwatch();
     await flush();
     expect(last().requests("unsubscribe").some((e) => e.body.case === "unsubscribe" && e.body.value.topic === "plugins")).toBe(true);
+  });
+
+  it("negotiates hub_plugins, stores Firelink catalog at @hub, and refetches approvals on connect", async () => {
+    const { t, last } = setup();
+    await last().welcome("Firelink", {
+      capabilities: ["runtime", "ledger", "plugins", "hub_plugins"],
+      role: DeviceRole.OWNER,
+    });
+    await flush();
+    expect(lastBody(last(), "clientHello")).toMatchObject({ capabilities: expect.arrayContaining(["hub_plugins"]) });
+    expect(t.getSnapshot().hub.caps.hubPlugins).toBe(true);
+    last().okAll("subscribe");
+    await flush();
+
+    const pageReq = last().requests("hubPluginApprovals").at(-1)!;
+    last().reply(pageReq.id, {
+      case: "hubPluginApprovalPage",
+      value: create(HubPluginApprovalPageSchema, {
+        approvals: [
+          create(HubPluginToolApprovalSchema, {
+            id: "appr-1",
+            pending: true,
+            expiresAtMs: 200_000n,
+            call: create(HubPluginAgentCallSchema, {
+              pluginId: "hub-echo",
+              command: "echo",
+              args: ['{"text":"hi"}'],
+              session: ref("claude:super"),
+            }),
+          }),
+        ],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(1);
+    expect(t.getSnapshot().pluginApprovals?.[0]?.pluginId).toBe("hub-echo");
+
+    last().push({
+      case: "pluginState",
+      value: create(PluginStateSchema, {
+        hub: true,
+        revision: 4n,
+        online: true,
+        supported: true,
+        installed: [
+          create(InstalledPluginSchema, {
+            manifest: create(PluginManifestSchema, { pluginId: "hub-echo", version: "0.1.0" }),
+          }),
+        ],
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().plugins["@hub"]?.revision).toBe(4);
+    expect(t.getSnapshot().plugins["@hub"]?.hub).toBe(true);
+
+    const stateP = t.refreshPluginState("@hub");
+    await flush();
+    const stateReq = last().requests("pluginRequest").at(-1)!;
+    expect(stateReq.body.case).toBe("pluginRequest");
+    if (stateReq.body.case === "pluginRequest") {
+      expect(stateReq.body.value.hub).toBe(true);
+      expect(stateReq.body.value.machineId).toBe("");
+    }
+    last().reply(stateReq.id, {
+      case: "pluginState",
+      value: create(PluginStateSchema, { hub: true, revision: 5n, online: true, supported: true }),
+    });
+    await expect(stateP).resolves.toMatchObject({ machineId: "@hub", revision: 5 });
+
+    const decideP = t.decideHubPlugin("appr-1", true);
+    await flush();
+    last().okAll("hubPluginDecide");
+    await decideP;
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(0);
+
+    last().push({
+      case: "hubPluginToolApproval",
+      value: create(HubPluginToolApprovalSchema, {
+        id: "appr-2",
+        pending: true,
+        expiresAtMs: 300_000n,
+        call: create(HubPluginAgentCallSchema, { pluginId: "hub-echo", command: "ping", args: [] }),
+      }),
+    });
+    await flush();
+    expect(t.getSnapshot().pluginApprovals?.map((a) => a.id)).toEqual(["appr-2"]);
+
+    const lostP = t.decideHubPlugin("appr-2", true);
+    await flush();
+    const lostReq = last().requests("hubPluginDecide").at(-1)!;
+    last().replyError(lostReq.id, "expired", "tool approval expired");
+    await expect(lostP).rejects.toBeInstanceOf(HubPluginDecideLostError);
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(0);
+
+    last().push({
+      case: "hubPluginToolApproval",
+      value: create(HubPluginToolApprovalSchema, {
+        id: "appr-3",
+        pending: true,
+        expiresAtMs: 400_000n,
+        call: create(HubPluginAgentCallSchema, { pluginId: "hub-echo", command: "echo", args: [] }),
+      }),
+    });
+    await flush();
+    last().push({ case: "hubPluginToolApproval", value: create(HubPluginToolApprovalSchema, { id: "appr-3" }) });
+    await flush();
+    expect(t.getSnapshot().pluginApprovals).toHaveLength(0);
   });
 });

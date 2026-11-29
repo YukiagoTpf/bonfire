@@ -13,16 +13,23 @@ import type {
   PluginSourceTrust,
   PluginSourceView,
 } from "@/model/types";
+import { liveHubPluginApprovals } from "@/net/hubPluginData";
 import {
+  canManageHubPlugins,
   canManagePlugins,
+  FIRELINK_LABEL,
+  HUB_PLUGIN_KEY,
+  isHubPluginTarget,
   PLUGIN_AUDIT_PAGE_LIMIT,
   pluginAuditActionLabel,
   pluginAuditResultLabel,
   pluginProvideLabel,
   pluginRoleLabel,
+  pluginSourceLabel,
   shortCommit,
   validateSourceInput,
 } from "@/net/pluginData";
+import { BonfireMark } from "@/ui/BonfireMark";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
@@ -38,12 +45,14 @@ import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
 
 import { Glyph, SubPage } from "../main/ManagePage";
+import { HubPluginApprovalCard } from "./HubPluginApprovalCard";
 import { PluginApprovalSheet } from "./PluginApprovalSheet";
 import { PluginDetailView } from "./PluginDetailView";
 
 export interface PluginsInitial {
   machineId?: string;
   pluginId?: string;
+  toolApprovalId?: string;
   secretName?: string;
   secretError?: string;
   approval?: PluginApprovalView;
@@ -65,6 +74,7 @@ interface MachineChoice {
   name: string;
   online: boolean;
   chained: boolean;
+  hub?: boolean;
 }
 
 /**
@@ -79,19 +89,26 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
 
   useWatchPlugins(allowed);
 
-  // Merge machines from fleet and plugin states, online first then alphabetical.
+  // Firelink first when hub_plugins is confirmed, then machines online-first then alphabetical.
   const machines: MachineChoice[] = (() => {
+    const list: MachineChoice[] = [];
+    if (canManageHubPlugins(hub.hub)) {
+      list.push({ id: HUB_PLUGIN_KEY, name: FIRELINK_LABEL, online: hub.hub.connected, chained: false, hub: true });
+    }
     const byId = new Map<string, MachineChoice>();
     for (const m of hub.machines) {
       byId.set(m.id, { id: m.id, name: m.name, online: m.online, chained: Boolean(m.chained) });
     }
     for (const st of Object.values(hub.plugins)) {
+      if (st.hub || isHubPluginTarget(st.machineId)) continue;
       if (!byId.has(st.machineId)) {
         byId.set(st.machineId, { id: st.machineId, name: st.machineId, online: st.online, chained: false });
       }
     }
-    return [...byId.values()].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+    const rest = [...byId.values()].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+    return [...list, ...rest];
   })();
+  const pendingApprovals = liveHubPluginApprovals(hub.pluginApprovals, hub.now);
 
   const [selectedMachineId, setSelectedMachineId] = useState<string>(() => initial?.machineId ?? machines[0]?.id ?? "");
   const activeMachine = machines.find((m) => m.id === selectedMachineId) ?? machines[0];
@@ -216,24 +233,21 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
     }
   };
 
-  const openAvailable = useCallback(
-    async (srcName: string) => {
-      if (!machineId) return;
-      setAvailableSource(srcName);
-      setAvailableList([]);
-      setAvailableError(null);
-      setAvailableLoading(true);
-      try {
-        const plugins = await transport.listAvailablePlugins(machineId, srcName);
-        setAvailableList(plugins);
-      } catch (e) {
-        setAvailableError(failureText("没拉到可用插件", e));
-      } finally {
-        setAvailableLoading(false);
-      }
-    },
-    [machineId, transport],
-  );
+  const openAvailable = async (srcName: string) => {
+    if (!machineId) return;
+    setAvailableSource(srcName);
+    setAvailableList([]);
+    setAvailableError(null);
+    setAvailableLoading(true);
+    try {
+      const plugins = await transport.listAvailablePlugins(machineId, srcName);
+      setAvailableList(plugins);
+    } catch (e) {
+      setAvailableError(failureText("没拉到可用插件", e));
+    } finally {
+      setAvailableLoading(false);
+    }
+  };
 
   useEffect(() => {
     const srcName = initial?.availableSource;
@@ -265,9 +279,18 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
     );
   }
 
-  // Determine machine online & supported state from catalog + fleet.
-  const isOnline = activeMachine ? activeMachine.online && (machineState ? machineState.online : true) : false;
-  const isSupported = activeMachine ? !activeMachine.chained && (machineState ? machineState.supported : true) : false;
+  // Determine machine online & supported state from catalog + fleet. Firelink is the hub itself.
+  const isHubTarget = Boolean(activeMachine?.hub);
+  const isOnline = activeMachine
+    ? isHubTarget
+      ? hub.hub.connected
+      : activeMachine.online && (machineState ? machineState.online : true)
+    : false;
+  const isSupported = activeMachine
+    ? isHubTarget
+      ? true
+      : !activeMachine.chained && (machineState ? machineState.supported : true)
+    : false;
   const canWriteMachine = isOnline && isSupported && hub.hub.connected;
 
   // When a plugin detail is selected, render PluginDetailView.
@@ -295,7 +318,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
     setPageNotice(null);
     try {
       await transport.refreshPluginState(machineId);
-      setPageNotice({ tone: "done", text: `已刷新 ${machineName} 的插件目录` });
+      setPageNotice({ tone: "done", text: `已刷新 ${isHubTarget ? FIRELINK_LABEL : machineName} 的插件目录` });
     } catch (e) {
       setPageNotice({ tone: "error", text: failureText("没刷新成", e) });
     } finally {
@@ -399,6 +422,18 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
           <Notice tone="warning">没连上 Firelink，当前只读展示缓存的插件目录。</Notice>
         ) : null}
 
+        {pendingApprovals.length > 0 ? (
+          <section aria-label="待批准的 Firelink 插件调用" className="flex flex-col gap-2">
+            {pendingApprovals.map((item) => (
+              <HubPluginApprovalCard
+                key={item.id}
+                approval={item}
+                onLost={(text) => setPageNotice({ tone: "warning", text })}
+              />
+            ))}
+          </section>
+        ) : null}
+
         {machines.length === 0 ? (
           <EmptyState title="还没有连上电脑" detail="先在电脑上配对并启动 bonfire，之后就可以在这里管理插件。" />
         ) : (
@@ -438,7 +473,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                           : "border-border bg-surface text-secondary hover:bg-hover hover:text-text",
                       )}
                     >
-                      <ComputerIcon aria-hidden className="size-3.5 shrink-0" />
+                      {m.hub ? <BonfireMark size="sm" /> : <ComputerIcon aria-hidden className="size-3.5 shrink-0" />}
                       <span className="truncate">{m.name}</span>
                       <span className="text-xs">
                         <StateLabel tone={m.online ? "new" : "offline"}>{m.online ? "在线" : "离线"}</StateLabel>
@@ -455,10 +490,10 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
               </Notice>
             ) : null}
 
-            {/* Offline or unsupported machine states */}
-            {!isOnline ? (
+            {/* Offline or unsupported machine states (Firelink uses the hub disconnect notice). */}
+            {!isHubTarget && !isOnline ? (
               <Notice tone="info">这台电脑离线了，连上后才能管理插件。</Notice>
-            ) : !isSupported ? (
+            ) : !isHubTarget && !isSupported ? (
               <Notice tone="info">这台电脑不支持远程管理插件（需升级本机 bonfire，且不支持串联 Firelink 里的电脑）。</Notice>
             ) : (
               <>
@@ -482,7 +517,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                     </Card>
                   ) : machineState.installed.length === 0 ? (
                     <EmptyState
-                      title="这台电脑还没装插件"
+                      title={isHubTarget ? "Firelink 还没装插件" : "这台电脑还没装插件"}
                       detail={
                         machineState.sources.length > 0
                           ? "可以从下方已配置的来源里浏览并安装插件。"
@@ -677,8 +712,9 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                 <Card padding="none">
                   <ul className="divide-y divide-border">
                     {auditEntries.map((entry) => {
-                      const targetMachine = entry.machineId ? (machineNameById.get(entry.machineId) ?? entry.machineId) : "";
+                      const auditSource = pluginSourceLabel(entry.hub, entry.machineId, machineNameById.get(entry.machineId));
                       const failed = entry.result !== "ok" && entry.result !== "confirmation_required";
+                      const hubEntry = Boolean(entry.hub) || isHubPluginTarget(entry.machineId);
                       return (
                         <li key={entry.id} className="flex flex-col gap-1 px-4 py-2">
                           <div className="flex items-center justify-between gap-2">
@@ -694,12 +730,16 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                             </span>
                           </div>
                           <p className="truncate text-xs text-secondary">
-                            {targetMachine ? (
-                              <>
-                                电脑 <code className="font-mono">{targetMachine}</code>
-                              </>
+                            {auditSource ? (
+                              hubEntry ? (
+                                <>来源 {auditSource}</>
+                              ) : (
+                                <>
+                                  电脑 <code className="font-mono">{auditSource}</code>
+                                </>
+                              )
                             ) : null}
-                            {targetMachine && entry.deviceId ? " · " : null}
+                            {auditSource && entry.deviceId ? " · " : null}
                             {entry.deviceId ? (
                               <>
                                 设备 <code className="font-mono">{entry.deviceId}</code>

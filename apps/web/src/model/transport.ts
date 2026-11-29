@@ -162,6 +162,12 @@ export interface Transport {
   removePluginSource(machineId: string, source: string): Promise<void>;
   /** Pages owner-only plugin audit entries in descending ID order (beforeId=0 starts at newest). */
   listPluginAudit(beforeId?: number, limit?: number): Promise<PluginAuditPageView>;
+  /**
+   * Answers a pending Firelink plugin tool call (HubPluginDecide).
+   * Throws HubPluginDecideLostError when another owner already answered;
+   * throws MaybeDoneError when the reply is in-flight or timed out.
+   */
+  decideHubPlugin(id: string, approve: boolean): Promise<void>;
 }
 
 /**
@@ -176,6 +182,14 @@ export class PluginApprovalExpiredError extends Error {
     super(message, options);
     this.reason = reason;
   }
+}
+
+/**
+ * This device's HubPluginDecide lost the race: another owner answered first,
+ * or the call already expired (protocol §11.14).
+ */
+export class HubPluginDecideLostError extends Error {
+  override name = "HubPluginDecideLostError";
 }
 
 /**

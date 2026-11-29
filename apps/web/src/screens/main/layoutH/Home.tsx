@@ -11,6 +11,7 @@ import { ForwardIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
+import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { ConnectionLine, type OpenSession } from "../parts";
 import { leaderGroups, soloCount, soloSplit, steadySplit } from "./fleet";
 import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
@@ -97,12 +98,14 @@ export function PhoneHome({
   onOpenProject,
   onSolo,
   onDispatch,
+  onOpenPlugins,
 }: {
   asks: AskControls;
   onOpen: OpenSession;
   onOpenProject?: (projectId: string) => void;
   onSolo: () => void;
   onDispatch: () => void;
+  onOpenPlugins?: () => void;
 }) {
   const hub = useHub();
   const keepers = keeperHome(hub).keepers;
@@ -119,6 +122,7 @@ export function PhoneHome({
       <ConnectionLine />
       <div className="min-h-0 flex-1 overflow-y-auto pt-2 pb-6">
         <div className="flex flex-col gap-3 px-3">
+          <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
           {keepers.length ? (
             <Rise arrived={arrived} index={0}>
               <section aria-label="Smith" className="flex flex-col gap-2">

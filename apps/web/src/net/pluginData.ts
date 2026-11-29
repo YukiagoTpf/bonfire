@@ -34,6 +34,9 @@ import {
 export const MAX_PLUGIN_SECRET_BYTES = 64 * 1024;
 export const MAX_PLUGIN_CONFIG_BYTES = 16 * 1024;
 export const PLUGIN_AUDIT_PAGE_LIMIT = 50;
+/** Catalog / request key for Firelink's own plugins (matches hub `hubPluginTarget`). */
+export const HUB_PLUGIN_KEY = "@hub";
+export const FIRELINK_LABEL = "Firelink";
 
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/u;
 const COMMIT_HEX_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
@@ -46,17 +49,44 @@ export function canManagePlugins(hub: Pick<HubSnapshot["hub"], "role" | "caps">)
   return hub.role === "owner" && hub.caps.plugins;
 }
 
+/** Owner devices that also negotiated `hub_plugins` may manage Firelink's own plugins (protocol §11.14). */
+export function canManageHubPlugins(hub: Pick<HubSnapshot["hub"], "role" | "caps">): boolean {
+  return canManagePlugins(hub) && hub.caps.hubPlugins;
+}
+
+export function isHubPluginTarget(machineId: string): boolean {
+  return machineId === HUB_PLUGIN_KEY;
+}
+
+/** PluginRequest identity: Firelink uses hub=true and an empty machine_id. */
+export function pluginRequestTarget(machineId: string): { machineId: string; hub: boolean } {
+  if (isHubPluginTarget(machineId)) return { machineId: "", hub: true };
+  return { machineId, hub: false };
+}
+
+export function pluginCatalogKey(state: Pick<PluginMachineStateView, "machineId" | "hub">): string {
+  return state.hub ? HUB_PLUGIN_KEY : state.machineId;
+}
+
+/** Display name for a catalog or audit row: Firelink when the hub flag or @hub key is set. */
+export function pluginSourceLabel(hub: boolean | undefined, machineId: string, machineName?: string): string {
+  if (hub || isHubPluginTarget(machineId)) return FIRELINK_LABEL;
+  return machineName || machineId;
+}
+
 /** Applies a full-replacement PluginState snapshot if its revision is not older than the one already stored. */
 export function applyPluginState(
   current: Record<string, PluginMachineStateView>,
   incoming: PluginMachineStateView,
 ): Record<string, PluginMachineStateView> {
-  if (!incoming.machineId) return current;
-  const existing = current[incoming.machineId];
-  if (existing && existing.revision > 0 && incoming.revision > 0 && incoming.revision < existing.revision) {
+  const key = pluginCatalogKey(incoming);
+  if (!key) return current;
+  const stored: PluginMachineStateView = incoming.hub ? { ...incoming, machineId: HUB_PLUGIN_KEY } : incoming;
+  const existing = current[key];
+  if (existing && existing.revision > 0 && stored.revision > 0 && stored.revision < existing.revision) {
     return current;
   }
-  return { ...current, [incoming.machineId]: incoming };
+  return { ...current, [key]: stored };
 }
 
 function asSourceKind(raw: string): PluginSourceKind {
@@ -139,14 +169,16 @@ function mapInstalledPlugin(pb: PInstalledPlugin): InstalledPluginView {
 }
 
 export function mapPluginState(pb: PPluginState): PluginMachineStateView {
+  const hub = pb.hub;
   return {
-    machineId: pb.machineId,
+    machineId: hub ? pb.machineId || HUB_PLUGIN_KEY : pb.machineId,
     revision: Number(pb.revision),
     online: pb.online,
     supported: pb.supported,
     sources: pb.sources.map(mapPluginSource),
     installed: pb.installed.map(mapInstalledPlugin),
     problems: [...pb.problems],
+    ...(hub ? { hub: true } : {}),
   };
 }
 
@@ -172,6 +204,7 @@ function mapAuditEntry(pb: PPluginAuditEntry): PluginAuditEntryView {
     pluginId: pb.pluginId,
     action: pb.action,
     result: pb.result,
+    ...(pb.hub ? { hub: true } : {}),
   };
 }
 

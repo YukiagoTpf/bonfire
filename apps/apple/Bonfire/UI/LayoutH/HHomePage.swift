@@ -43,6 +43,14 @@ struct HHomePage: View {
             ?? HHome.stable(home.sections.leaders, seen: seen.places)
         let solo = SteadyRows.rows(HHome.stable(home.solo, seen: soloSeen.places), kept: kept?.solo, live: live)
         List {
+            if let hub = hubs.hub(activeSpaceId ?? ""),
+               HubPluginApprovalStore.noticeText(hub.pluginApprovals.items) != nil {
+                Section {
+                    HubPluginApprovalNoticeButton(hub: hub) {
+                        nav.open(.plugins(hubId: hub.id))
+                    }
+                }
+            }
             if !smiths.isEmpty {
                 Section {
                     ForEach(smiths) { k in

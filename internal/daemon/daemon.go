@@ -130,6 +130,18 @@ func Run(ctx context.Context, log *slog.Logger) error {
 		}
 	}
 
+	identity, localRuntime := localIdentity(creds), rtEnv
+	st.local.status = func() LocalStatus {
+		status := identity
+		counts := st.env.localAgentCounts()
+		if localRuntime != nil {
+			working, waiting := localRuntime.LocalAttention()
+			counts.Working += working
+			counts.Waiting += waiting
+		}
+		status.Agents = &counts
+		return status
+	}
 	st.run(ctx)
 
 	if creds == nil {

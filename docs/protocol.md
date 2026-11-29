@@ -1909,6 +1909,8 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 
+`bonfire status --json` 可在同一套本机 IPC 上发 `{"kind":"status"}`。新 daemon 返回 `version`、`build`，配对后还返回 `hub_id`、`machine_id`。`agents` 是可用的进程内环境计数（`working`、`waiting`），不含 WSL 等外部进程。响应不带机器 token 或 hub 地址。旧 daemon 可能回空对象，仍可确认 IPC 有响应。
+
 ### 12.1 socket 路径
 
 | 系统 | 路径 |

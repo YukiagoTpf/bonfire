@@ -1273,6 +1273,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 | 日志 | macOS、Windows：`~/.bonfire/daemon.log`；Linux：`journalctl --user -u bonfire` |
 
 - `~/.bonfire` 能用环境变量 `BONFIRE_HOME` 换掉。
+- 桌面读取 `bonfire status --json`，并用 `bonfire start-daemon` 启动已识别的服务。首次安装用 `bonfire install --fresh`，只在默认目录和系统服务名都空闲时排他创建。桌面退出不影响 daemon。见 [桌面端](desktop.md)。
 - daemon 自己不用数据库。会话的状态在内存里，重启后从 herdr 和对话记录重建，条目从 hub 给的游标接着报；上面表里的几个 JSON 文件（启动的窗格、队伍、摘要、emoji、仓库头像）存在盘上，重启后读回来。
 
 - **代理**：遵守 `HTTPS_PROXY` 环境变量。

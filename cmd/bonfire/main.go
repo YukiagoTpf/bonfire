@@ -21,7 +21,9 @@ const usage = `usage:
   bonfire kindle <hub url> <code>                 pair this machine with a hub
   bonfire kindle -device <hub url> <code>         pair the command-line client
   bonfire daemon [-log <file>]                    run the daemon (foreground)
-  bonfire install                                 run the daemon at login
+  bonfire install [--fresh]                       run the daemon at login
+  bonfire status [--json]                         check the local daemon
+  bonfire start-daemon                            start the installed local service
   bonfire uninstall
   bonfire doctor                                  check herdr, the agents and their hooks, the hub
   bonfire plugin <command> ...                    manage machine-local plugins
@@ -63,6 +65,10 @@ func main() {
 		exit(kindleCmd(os.Args[2:]))
 	case "install":
 		exit(installCmd(os.Args[2:]))
+	case "status":
+		exit(statusCmd(os.Args[2:], os.Stdout))
+	case "start-daemon":
+		exit(startDaemonCmd(os.Args[2:]))
 	case "uninstall":
 		exit(uninstallCmd(os.Args[2:]))
 	case "doctor":

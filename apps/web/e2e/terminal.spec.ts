@@ -52,8 +52,7 @@ test("runtime sessions have no terminal or computer handoff entry", async ({ pag
   await expect(page.getByRole("menuitem", { name: "回到电脑" })).toHaveCount(0);
 });
 
-test("desktop terminal stays inside its session pane and returns to the same draft", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test("desktop terminal stays inside its session pane and returns to the same draft", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/dev/frame/session/claude");
   const tabs = page.getByRole("tablist", { name: /的标签页/u });
@@ -69,9 +68,16 @@ test("desktop terminal stays inside its session pane and returns to the same dra
   await pane.getByRole("button", { name: "接管终端" }).click();
   await expect(pane.getByText("接管中", { exact: true })).toBeVisible();
   await expect(pane.getByRole("button", { name: "粘贴", exact: true })).toBeHidden();
-  await page.evaluate(() => navigator.clipboard.writeText("desktop paste"));
-  await pane.locator(".xterm-helper-textarea").focus();
-  await page.keyboard.press("ControlOrMeta+v");
+  // The browser turns the shortcut into a paste event that xterm takes; headless
+  // Chromium on Linux does not always read the system clipboard for it, so send
+  // the event itself.
+  const input = pane.locator(".xterm-helper-textarea");
+  await input.focus();
+  await input.evaluate((target) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "desktop paste");
+    target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
   await expect(pane.locator(".xterm-rows")).toContainText("desktop paste");
   await page.keyboard.press("Shift+Escape");
   await expect(pane.getByRole("button", { name: "回到会话" })).toBeFocused();

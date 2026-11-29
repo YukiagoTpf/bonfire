@@ -39,7 +39,7 @@ const (
 // also allows blob: media, which the meta policy as of this writing does
 // not (its media-src falls back to default-src 'self').
 const webCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; " +
+	"img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' https: wss:; " +
 	"frame-src blob:; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'none'; " +
 	"form-action 'none'; frame-ancestors 'none'"
 
@@ -86,10 +86,7 @@ func parseOrigin(v string) (origin, bool) {
 func (s *server) isHubOrigin(r *http.Request, header string) bool {
 	// An Origin is scheme://host[:port] and nothing else; "null" (a
 	// sandboxed frame, a file) is no origin.
-	if u, err := url.Parse(header); err != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return false
-	}
-	o, ok := parseOrigin(header)
+	o, ok := parseExactOrigin(header)
 	if !ok {
 		return false
 	}

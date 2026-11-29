@@ -687,6 +687,26 @@ func (s *Store) DeviceByToken(token string) (*Device, error) {
 	return d, nil
 }
 
+// DeviceByID looks up a device by its id: nil if unknown, ErrRevoked if revoked.
+func (s *Store) DeviceByID(id string) (*Device, error) {
+	d := &Device{}
+	var role, revoked int
+	var created, seen int64
+	err := s.db.QueryRow(`SELECT id, name, role, platform, created_ms, last_seen_ms, revoked, scope FROM devices WHERE id = ?`,
+		id).Scan(&d.ID, &d.Name, &role, &d.Platform, &created, &seen, &revoked, &d.Scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if revoked != 0 {
+		return nil, ErrRevoked
+	}
+	d.Role, d.Created, d.LastSeen = pb.DeviceRole(role), time.UnixMilli(created), time.UnixMilli(seen)
+	return d, nil
+}
+
 // TouchDevice records that a device connected.
 func (s *Store) TouchDevice(id string) error {
 	_, err := s.db.Exec(`UPDATE devices SET last_seen_ms = ? WHERE id = ?`, time.Now().UnixMilli(), id)

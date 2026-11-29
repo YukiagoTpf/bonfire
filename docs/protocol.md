@@ -206,7 +206,8 @@ message Error {
 | 方法和路径 | 认证 | 说明 |
 | --- | --- | --- |
 | `GET /v1/health` | 不需要 | `{"ok":true}`；数据库连不上回 503 `{"ok":false}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
-| `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」 |
+| `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」；同源或 `[web] allowed_origins` 白名单内的网页端见第 3.7 节 |
+| `POST /v1/ws-ticket` | `Authorization: Bonfire <token>`（owner 或 limited 的 `web` 设备） | 换一张供跨域浏览器升级 `/v1/client?ticket=` 使用的一次性随机票据：`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`。30 秒有效、仅用一次、绑定设备（及签发时的 `Origin`），不接受 cookie、机器、hublink 或非 `web` 平台 token。见第 3.7 节 |
 | `POST /v1/web/logout` | 浏览器的 cookie | 浏览器退出：吊销这台设备、清掉 cookie，回 204。见第 3.7 节 |
 | `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token，或浏览器的 cookie（第 3.7 节，下同） | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；交给机器时出别的错回 502；会话不存在回 404；hub 关掉了文件区回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
 | `GET /v1/blobs/{id}?session=<机器>/<环境>/<会话>` | 客户端设备的 token 或 cookie | 文件：发过的附件、对话记录里的图。`id` 是内容 SHA-256 的前 32 位十六进制。hub 没有时按 `session` 去那台机器取一次（第 11.8 节），之后存着；机器离线回 503，机器上也没有回 404，超过 512 MB 回 413，hub 放不下回 507，取的时候出别的错回 502；机器的 token 回 403。支持 `Range`；`ETag` 是 `"<id>"`，内容不会变，`Cache-Control: private, max-age=31536000, immutable`。带 `Content-Security-Policy: sandbox`，不会被当成网页执行 |
@@ -232,7 +233,7 @@ App 的更新流程见 `architecture.md` 第 14.3 节。
 
 - 请求：`{"code": "<一次性码>", "platform": "darwin"}`。
 - 成功（200）：`{"hub_id", "hub_name", "device_id", "role", "token"}`。`role` 是 `machine`、`owner`、`limited` 或 `hublink`（hub 串联，第 11.7 节）。`Cache-Control: no-store`。
-- `platform` 是 `web`（浏览器）时：要同源的 `Origin`，只收 owner、limited 的码，体里没有 `token`，token 放在 cookie 里。见第 3.7 节。
+- `platform` 是 `web`（浏览器）时：只收 owner、limited 的码；同源 `Origin` 时体里没有 `token`（放在 `HttpOnly` cookie 里）；来源在 `[web] allowed_origins` 白名单内且跨域时，不写 cookie，把 `token` 放在 JSON 体里供网页本地存为额外空间凭据。见第 3.7 节。
 - 失败：401（码不对、过期或已用过）、400（请求格式不对）、403（浏览器：`Origin` 不对，或者码不是给设备的）、429（失败太多）。错误体是 `{"error": "..."}`。
 - 同一个地址 10 分钟内失败 10 次后，这个地址的配对和 WebSocket 认证都回 429，直到这 10 分钟过去。地址是对方的 IP；hub 在代理后面（`tls.mode = "proxy"`）时，是代理放在头里的客户端地址，只认本机来的连接（`architecture.md` 第 13.1 节）。一个地址的失败不会把别的地址锁掉。
 - 另有一道针对猜凭证的总闸：10 分钟内，带了但配对不上的码、token、cookie、安装票合计 100 次，没在这窗口里认证成功过的地址回 429。空请求、格式不对（400）、没带 token 的，只算进这个地址自己的 10 次，不算总闸。已经认证成功过的地址（比如机主的手机）总闸锁不住。已吊销的 token 仍不算猜；浏览器过期 cookie 同一窗口里同一个值只算一次（第 3.7 节）。
@@ -366,16 +367,30 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 - 以 `.` 开头的文件和目录不发；路径里带 `~` 的也不发（Windows 的短文件名，比如 `ENV~1`，可能就是 `.env`）；目录以外的文件拿不到，经符号链接也不行（`os.Root`）。
 - 只有 GET、HEAD。
 - 每个回应都带：
-  - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-src blob:; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`；
+  - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' https: wss:; frame-src blob:; worker-src 'none'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`；
   - `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。
 - 这份 CSP 和 `index.html` 里 meta 的那份（`apps/web/vite.config.ts`）同时生效，浏览器只放行两份都允许的：
   - `style-src 'unsafe-inline'` 是页面要的，`frame-src blob:` 给沙盒里的 agent HTML；
-  - `connect-src` 收窄到 `'self'`，只连这个 hub（CSP 3 的 `'self'` 包括同一主机的 `wss:`）；
+  - `connect-src` 放行 `'self' https: wss:`，允许浏览器直连用户在网页端配对的其它 HTTPS hub（额外空间）；
   - `frame-ancestors` 在 meta 里不生效，只能放在头里；
   - 网页不用 worker，`worker-src 'none'`；
-  - 头里放行 `blob:` 的音视频，meta 那份现在没写 `media-src`（退回 `default-src 'self'`），所以 `blob:` 的音视频还是被挡；要用时两份都得放行。
+  - 头里和 meta 均放行 `blob:` 的图片与音视频，跨域空间拉回的文件和头像转成本地 `blob:` URL 展示。
 - 缓存：`assets/` 下的文件名带内容哈希，`Cache-Control: public, max-age=31536000, immutable`；`index.html` 和别的文件 `no-cache`。
 - 没写 `dir` 时和以前一样，`/` 回 404。
+
+**多空间跨域（`[web] allowed_origins`）**：当这台 hub 作为另一个网页客户端的额外空间时（`spaces.md` 第 2.3 节），在配置里写 `[web] allowed_origins = ["https://hub.example.com:8443"]`：
+
+- 白名单只接受精确的 `scheme://host[:port]`（默认端口与主机名大小写归一化，拒绝通配符 `*`、路径、查询、片段、用户信息和 `null`）。为空时保持原有行为（不返回 CORS 头，`OPTIONS` 回 405）。
+- **CORS 仅对白名单内来源开放，且仅限四个接口**（不设置 `Access-Control-Allow-Credentials`，跨域不用 cookie，客户端一律带 `Authorization: Bonfire <token>`）：
+  - `POST /v1/pair`（`OPTIONS` 放行 `POST`、`Content-Type`）：只允许 `"platform": "web"` 与 owner/limited 码（规则同同源配对）；成功后不设 cookie，在 `Cache-Control: no-store` 响应体中返回 `token`。
+  - `POST /v1/ws-ticket`（`OPTIONS` 放行 `POST`、`Authorization, Content-Type`）：只接受 `Authorization: Bonfire <token>` 且设备为 `platform = web` 的 owner/limited（不认 cookie、机器、hublink、原生 App token），签发 32 字节随机 base64url 一次性票据（`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`，有效期 30 秒，绑定设备 ID 与签发时的 `Origin`，内存有每设备 16 / 全局 1024 上限并自动淘汰过期项）。
+  - `GET /v1/blobs/{id}` 与 `GET /v1/personas/{family}`（`OPTIONS` 放行 `GET` 及 `Authorization` / `If-None-Match` / `Range`，暴露 `ETag`）。
+  - 其它接口（`/v1/health`、`/v1/web/logout`、`/v1/uploads`、`/v1/app/*` 等）永不输出 CORS 头。
+- **WebSocket 票据升级（`GET /v1/client?ticket=<票据>`）**：
+  - 设备 token 绝不放进 URL；浏览器先调 `POST /v1/ws-ticket`，再以 `?ticket=` 发起 WebSocket 升级。
+  - 升级前校验 `Origin`：必须是本 hub 同源，或位于 `allowed_origins` 且与签发票据时的 `Origin` 一致；否则升级前直接回 403。Cookie 认证仍严格仅限同源，不放宽到白名单来源。
+  - 票据仅能消费一次（消费即原子删除）、30 秒过期，仅限 `/v1/client`；消费时实时查库校验设备未被吊销（已吊销回关闭码 `4410`）、仍是 `platform = web` 的 owner/limited；若同时携带了 `Authorization` 头或 `ClientHello.device_id` 与票据绑定设备不符，拒绝并以 `4401` 关闭。
+  - **日志脱敏**：HTTP 入口在进入任何路由或日志前提取并就地将 `r.URL.RawQuery` 和 `r.RequestURI` 中的 `ticket` 参数值替换为 `REDACTED`（HTTP→HTTPS 重定向亦脱敏），hub 自身日志与外层访问日志均绝不记录票据原文。
 
 **本机开发**：
 

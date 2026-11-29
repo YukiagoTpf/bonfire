@@ -430,6 +430,13 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 		}()
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "protocol version %d is not supported", hello.ProtocolVersion)
 	}
+	if hello.DeviceId != "" && hello.DeviceId != c.dev.ID {
+		go func() {
+			time.Sleep(100 * time.Millisecond) // let the error reply go out
+			c.close(protocol.CloseAuth, "wrong device")
+		}()
+		return nil, protocol.Errorf(protocol.CodeUnauthenticated, "wrong device")
+	}
 	c.foreground.Store(true)
 	if !c.hello.CompareAndSwap(false, true) {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "already said hello")

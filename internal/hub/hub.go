@@ -107,8 +107,11 @@ type Hub struct {
 	proxied     bool
 	proxyHeader string
 	// The built web client served at the root; nil serves nothing there
-	// (web.go).
-	web *Web
+	// (web.go). allowedOrigins lists exact web origins permitted cross-origin
+	// access to pairing, socket tickets, blobs, personas and ticket upgrades
+	// (web_spaces.go).
+	web            *Web
+	allowedOrigins map[origin]bool
 
 	// Files between phones and machines; nil turns them off.
 	blobs *Blobs

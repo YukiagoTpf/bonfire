@@ -64,7 +64,7 @@ tailcat_address_file = "/etc/firelink/lab.tailcat"
 }
 
 func TestConfigWeb(t *testing.T) {
-	path := writeConfig(t, baseConfig+"[web]\ndir = \"web/dist\"\n")
+	path := writeConfig(t, baseConfig+"[web]\ndir = \"web/dist\"\nallowed_origins = [\"https://hub.example.com:8443\", \"https://app.example.com\"]\n")
 	cfg, err := loadConfig(path)
 	if err != nil {
 		t.Fatal(err)
@@ -72,9 +72,23 @@ func TestConfigWeb(t *testing.T) {
 	if want := filepath.Join(filepath.Dir(path), "web", "dist"); cfg.Web.Dir != want {
 		t.Fatalf("web dir %q, want %q", cfg.Web.Dir, want)
 	}
+	if len(cfg.Web.AllowedOrigins) != 2 || cfg.Web.AllowedOrigins[0] != "https://hub.example.com:8443" {
+		t.Fatalf("web allowed_origins %v", cfg.Web.AllowedOrigins)
+	}
 	cfg, err = loadConfig(writeConfig(t, baseConfig))
-	if err != nil || cfg.Web.Dir != "" {
-		t.Fatalf("default web dir %q %v", cfg.Web.Dir, err)
+	if err != nil || cfg.Web.Dir != "" || len(cfg.Web.AllowedOrigins) != 0 {
+		t.Fatalf("default web %+v %v", cfg.Web, err)
+	}
+	for _, bad := range []string{
+		`[web]` + "\n" + `allowed_origins = ["*"]`,
+		`[web]` + "\n" + `allowed_origins = ["https://*.example.com"]`,
+		`[web]` + "\n" + `allowed_origins = ["https://hub.example.com/path"]`,
+		`[web]` + "\n" + `allowed_origins = ["hub.example.com"]`,
+		`[web]` + "\n" + `allowed_origins = ["null"]`,
+	} {
+		if _, err := loadConfig(writeConfig(t, baseConfig+bad)); err == nil {
+			t.Errorf("accepted bad web.allowed_origins %q", bad)
+		}
 	}
 }
 

@@ -2,7 +2,7 @@
 
 首发 macOS arm64 和 Windows x64。Linux 后做。桌面是 Electron 和 `apps/web` 的同一套 React 界面。每个 Firelink 是独立空间。Daemon、holder 和 agent 由本机服务管理，关窗口或退出桌面都不停止它们。
 
-0.2.0 支持独立空间、托盘和 `bonfire://warp`。桌面先看本机，能检查、启动已识别的 daemon，也能在空白环境首次安装。系统通知和 `bonfire warp` 的命令行接入后续补齐。
+0.3.0 支持独立空间、中转、托盘和 `bonfire://warp`。桌面先看本机，能检查、启动已识别的 daemon，也能在空白环境首次安装。系统通知和 `bonfire warp` 的命令行接入后续补齐。
 
 ## 1. 进程与安全
 
@@ -20,6 +20,8 @@
 - 手输 Firelink 地址和一次性设备码，也可读配对二维码。二维码链接先展示地址和指纹，再确认使用。按原生方式 `POST /v1/pair`，只接受 owner、limited 的返回。支持 `desktop` 校验的 Firelink 在兑换前拒绝机器码和串联码。旧 Firelink 仍可用设备码配对。
 - main 用 `safeStorage` 和系统 Keychain / DPAPI 保存每个空间的独立设备 token。解密失败要重新配对。浏览器继续走同源 `HttpOnly` cookie。桌面去掉本机空间只清本机凭据，服务端吊销走 Firelink 的设备管理。[Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)
 - main 握持 WSS，用 `Authorization: Bonfire …`。附件和头像走同一个经过验证的 HTTP 客户端。普通证书走系统信任，无效证书失败。配对给了指纹时，在送出码或 token 前核对叶证书 DER 的 SHA-256。每个 hub 独立验证，拒绝重定向。指纹变化要重新确认配对。
+- 配对走直连。每次拨 WSS 先直连。直连握手失败后，从已配对、在线且通过 `LinkedSpace.relay` 列出目标空间的来源里选中转。主进程核对 `Welcome` 的 hub id 并直接从连接读取 fleet。支持 `spaces` 的 Firelink 每次重连都取全量 fleet，补上掉线期间的中转和待答变化。
+- 中转先验证来源空间的 TLS，再用其设备凭据发 HTTPS CONNECT，目标用配对地址的 `host:port`。隧道内按目标主机名和指纹（如配置）重新验证 TLS。目标的 WSS、附件和头像走同一条路由，只带目标自己的 token。来源掉线、重新配对或撤回中转时，释放这条路由。已发出的 HTTP 请求不自动重发。见 [协议第 11.7 节](protocol.md#117-hub-串联hub--hub)。
 - 用 `hub_id` 保存空间表和当前空间。每个空间各有连接、会话键、草稿和资源缓存。切换只展示所选空间。晚到的事件按空间与连接代数丢弃。各空间使用独立 token，最多各一条连接。无网络仍能打开包内界面并切换空间。
 - 沿用 `Transport` 的续传、能力和错误模型。旧 hub 缺能力时逐项隐藏。写出未应答仍是「可能已执行」，同一草稿用同一个 `client_msg_id`。版本、认证和吊销关闭码按 [协议第 3 节](protocol.md#3-客户端连接) 处理。
 
@@ -45,9 +47,10 @@
 
 ## 5. 桌面行为
 
-- 启动时优先打开本机 daemon 配对的空间。宽窗的侧栏顶部有「本机」，窄窗用工具栏入口。该空间的本机会话和可用的启动环境排在前面。其它空间仍可浏览和操作。见 [布局 I](layout.md#125-布局-i电脑)。
+- 启动时优先打开本机 daemon 配对的空间。多个已配对空间时，宽窗的布局 I 侧栏与窄窗的布局 H 抽屉顶部复用 Web 的空间切换器。只显示当前空间的名字，其他空间用小图标和待答红点。其他空间掉线时，红点来自在线中转来源的 `LinkedSpace.waiting`。当前经中转连接时，名字旁边有图标，读屏念「经〈来源名〉中转」。见 [空间界面](spaces.md#3-界面)。
+- 宽窗的侧栏有「本机」，窄窗用工具栏入口。本机 daemon 所在空间的本机会话和可用启动环境排在前面。见 [布局 I](layout.md#125-布局-i电脑)。
 - 托盘显示本机 daemon 状态、工作中和等你数量，以及当前空间的连接和待处理数量。关窗后继续读本机 IPC。没有 Firelink 连接时，数量只含 daemon 进程内环境，WSL 等外部环境等连上再汇总。开机自启在托盘单独可选，首次默认关。关窗或退出桌面不会停止 daemon 或 agent。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
-- 只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。Hub 已在用前台订阅判断有人在看。旧 hub 上隐藏时断开连接，避免后台桌面成为唯一回答端。
+- 窗口显示时，并行连接已配对空间以发现中转。其他空间的窗口隐藏并报告后台。只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。整套界面隐藏、最小化、锁屏或休眠时断开各空间连接。
 - 本机通知由 hub 按事件选一路。桌面在线、解锁并就绪时，经协商可优先使用桌面。发出桌面投递决定前失去桌面才走手机。默认手机。旧 hub 没有这项能力时，桌面显示徽标。通知点击打开会话，回答仍在卡上。没有待显示内容的重连不补发通知。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
 - `bonfire://warp/<hub>/<machine>/<env>/<session>` 只打开已配对空间的会话。macOS 捕获 `open-url`，Windows 用首个进程参数和 `second-instance`。按单实例处理，校验完整路径和每段。运行时的 `bonfire warp` 由本机 daemon 返回确切会话链接再交系统打开。Herdr 的 `warp` 继续聚焦窗格。[Electron 深链](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)
 - Windows 安装时给当前用户注册链接。已有同名处理器时保留。卸载只移除仍指向当前安装的链接。
@@ -65,7 +68,7 @@
 | --- | --- |
 | D0 外壳、配对 | 离线能开，两空间分开。临时 Firelink 验证自签、错指纹、HTTP 资源、断线和吊销。Web 构建与 cookie 回归 |
 | D1 安装、托盘、通知 | 新装、接入已有 daemon、版本不降级。关窗后 agent 继续。显示、锁屏和手机通知不重复 |
-| D2 Windows | Mac 本地交叉产出 x64 安装器。Windows 真机验当前用户安装/卸载、登录、WSL、更新与全链路无黑框 |
+| D2 空间中转与 Windows | 打包应用用两个临时 Firelink 验证直连回落、中转和媒体。重建 arm64 ZIP、x64 安装器。Windows 真机验当前用户安装/卸载、登录、WSL、更新与全链路无黑框 |
 | D3 界面更新 | 验签后才激活，坏包和旧签名包拒绝。断电、渲染崩溃、旧 Firelink 和离线可回退 |
 
 待定事项包括 Windows 签名证书的采购方式、Linux 的优先级和公司 Firelink 的默认发布渠道。

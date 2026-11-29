@@ -5,7 +5,7 @@ import { TransportProvider } from "@/model/hub";
 import { LocalMachine, runsOnMachine } from "@/model/localMachine";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
-import { TooltipProvider } from "@/ui/Tooltip";
+import { SpaceSwitcher } from "@/spaces/SpaceSwitcher";
 
 import type { DesktopBridge, LocalStatus, Space } from "./bridge";
 import LocalPanel, { localLabel } from "./LocalPanel";
@@ -53,6 +53,7 @@ export default function ConnectedSpace(props: Props) {
 
   if (!transport || rejected) return (
     <>
+      <SpaceSwitcher className="max-w-56 border-r bg-surface-sunken" />
       <div role={rejected ? "alert" : undefined} className="p-6 text-sm text-secondary">
         {!rejected ? "正在打开连接" : rejected === 4400 ? "Firelink 协议版本不兼容" : "Firelink 拒绝连接，请重新配对"}
       </div>
@@ -81,22 +82,20 @@ function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHu
   const envs = snapshot.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
   const openSession = (id: string) => { setRoute(id); setLaunching(false); setLocalOpen(false); };
   return (
-    <TooltipProvider>
-      <TransportProvider transport={transport}>
-        <AccountContext value={{ signOut: () => bridge.forget() }}>
-          <LocalMachine value={{ machineId, label: localLabel[local.state], open: () => setLocalOpen(true) }}>
-            <div className="h-full" inert={localOpen}>
-              <MainScreen key={target ?? "workspace"} initial={target ? { page: "agents", session: target } : undefined} />
-            </div>
-            {localOpen && <div hidden={launching}>
-              <LocalPanel local={local} machineId={machineId} snapshot={snapshot} homeHub={homeHub} bridge={bridge}
-                close={() => setLocalOpen(false)} openSession={openSession}
-                newSession={connected && snapshot.hub.role === "owner" && envs.length ? () => setLaunching(true) : undefined} />
-            </div>}
-            {launching && <NewSession envs={envs} machineId={machineId} transport={transport} close={() => setLaunching(false)} opened={openSession} />}
-          </LocalMachine>
-        </AccountContext>
-      </TransportProvider>
-    </TooltipProvider>
+    <TransportProvider transport={transport}>
+      <AccountContext value={{ signOut: () => bridge.forget() }}>
+        <LocalMachine value={{ machineId, label: localLabel[local.state], open: () => setLocalOpen(true) }}>
+          <div className="h-full" inert={localOpen}>
+            <MainScreen key={target ?? "workspace"} initial={target ? { page: "agents", session: target } : undefined} />
+          </div>
+          {localOpen && <div hidden={launching}>
+            <LocalPanel local={local} machineId={machineId} snapshot={snapshot} homeHub={homeHub} bridge={bridge}
+              close={() => setLocalOpen(false)} openSession={openSession}
+              newSession={connected && snapshot.hub.role === "owner" && envs.length ? () => setLaunching(true) : undefined} />
+          </div>}
+          {launching && <NewSession envs={envs} machineId={machineId} transport={transport} close={() => setLaunching(false)} opened={openSession} />}
+        </LocalMachine>
+      </AccountContext>
+    </TransportProvider>
   );
 }

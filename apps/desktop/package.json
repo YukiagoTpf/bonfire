@@ -1,6 +1,6 @@
 {
   "name": "bonfire-desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Bonfire desktop client",
   "author": "Bonfire",
   "private": true,
@@ -32,7 +32,7 @@
       "onlyLoadAppFromAsar": true,
       "grantFileProtocolExtraPrivileges": false
     },
-    "files": ["src/**", "package.json"],
+    "files": ["src/**", "resources/relay/*.cjs", "package.json"],
     "extraResources": [{"from": "resources/ui", "to": "ui"}],
     "protocols": [{"name": "Bonfire", "schemes": ["bonfire"]}],
     "mac": {

@@ -10,6 +10,8 @@ export interface DesktopState {
   active: string | null;
   spaces: Space[];
   current: Space | null;
+  attention: string[];
+  relay?: string;
   focused: boolean;
   homeHub: string | null;
   local: LocalStatus;

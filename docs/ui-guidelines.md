@@ -94,7 +94,7 @@
 | 插件（2026-11-29） | `puzzlepiece.extension` | —（过渡期不做） | `PluginIcon`（`Puzzle`） |
 | 密钥（插件只写密钥，2026-11-29） | `key` | —（过渡期不做） | `SecretIcon`（`KeyRound`） |
 | 空间：个人、公司（2026-11-29） | `house`、`building.2` | — | `SpaceHomeIcon`（`Home`）、`SpaceWorkIcon`（`Building2`） |
-| 经……中转（2026-11-30） | `arrow.triangle.branch` | `AutoMirrored.AltRoute` | — |
+| 经……中转（2026-11-30） | `arrow.triangle.branch` | `AutoMirrored.AltRoute` | `SpaceRelayIcon`（`Route`） |
 
   各端用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准，Web 那列以 `src/ui/icons.tsx` 为准；Web 的页面只从那里取图标，不直接引 lucide）。
 

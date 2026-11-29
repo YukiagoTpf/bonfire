@@ -2,7 +2,7 @@ import { useHub } from "@/model/hub";
 import { sessionProjectKey } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
 import { canManagePlugins } from "@/net/pluginData";
-import { SpaceSwitcher, useSpaces } from "@/spaces";
+import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { ComputerIcon, HomeRulesIcon } from "@/ui/icons";
@@ -36,18 +36,14 @@ export function projectAsks(hub: HubSnapshot, projectId: string): number {
  */
 export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
   const hub = useHub();
-  const spaces = useSpaces();
-  const showSwitcher = Boolean(spaces && spaces.visible.length > 1);
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
-      {showSwitcher ? (
-        <SpaceSwitcher variant="drawer" />
-      ) : (
+      <SpaceSwitcher variant="drawer" fallback={
         <div className="flex min-h-14 items-center gap-2 px-4 py-2">
           <BonfireMark />
           <h2 className="text-base font-medium text-text">Bonfire</h2>
         </div>
-      )}
+      } />
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
         <SectionHeader title="项目" />
         <ul>

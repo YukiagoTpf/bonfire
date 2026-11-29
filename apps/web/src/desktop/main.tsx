@@ -2,9 +2,13 @@ import { lazy, StrictMode, Suspense, useEffect, useState, type FormEvent } from 
 import { createRoot } from "react-dom/client";
 
 import { applyTheme } from "@/app/theme";
+import { projectColorIndex } from "@/model/projectColor";
+import { SpaceSwitcherOverrides, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
+import { SPACE_COLORS } from "@/spaces/types";
 import { Button } from "@/ui/Button";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { WorkspaceVisible } from "@/ui/paneVisible";
+import { TooltipProvider } from "@/ui/Tooltip";
 import "@/styles/index.css";
 
 import type { DesktopState, PairInput } from "./bridge";
@@ -14,7 +18,7 @@ import "./desktop.css";
 
 const ConnectedSpace = lazy(() => import("./ConnectedSpace"));
 const bridge = window.bonfireDesktop;
-const emptyState: DesktopState = { active: null, current: null, spaces: [], focused: false, homeHub: null,
+const emptyState: DesktopState = { active: null, current: null, spaces: [], attention: [], focused: false, homeHub: null,
   local: { state: "unknown", installed: false, running: false, ipcReachable: false, busy: false, action: null } };
 
 function Desktop() {
@@ -22,6 +26,7 @@ function Desktop() {
   const [loaded, setLoaded] = useState(false);
   const [adding, setAdding] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -39,23 +44,25 @@ function Desktop() {
   const machineId = state.current?.id === state.homeHub ? state.local.machineId : undefined;
   const otherHome = state.current?.id !== state.homeHub && state.spaces.some((space) => space.id === state.homeHub)
     ? state.homeHub : null;
+  const switchSpace = (id: string) => {
+    setError("");
+    setSwitching(true);
+    void bridge.switchSpace(id).catch(() => setError("无法切换 Firelink 空间")).finally(() => setSwitching(false));
+  };
+  const visible = state.spaces.map((space): SpaceSwitcherEntry => ({
+    id: space.id,
+    name: space.label,
+    icon: space.id === state.homeHub ? "laptop" : "globe",
+    color: SPACE_COLORS[projectColorIndex(space.id) % SPACE_COLORS.length]?.id ?? "slate",
+    hasWaiting: state.attention.includes(space.id),
+  }));
+  const active = visible.find((space) => space.id === state.current?.id);
+  const switcher = active ? {
+    snapshot: { active, visible }, onSelect: switchSpace, relayedBy: state.relay, disabled: switching,
+  } : null;
   return (
     <div data-desktop-shell="">
       <header data-desktop-toolbar="" className="border-b border-border bg-surface">
-        {state.spaces.length > 0 && (
-          <select
-            aria-label="Firelink 空间"
-            className="min-w-32 max-w-80 rounded-md border border-border bg-bg px-3 py-1"
-            value={state.current?.id ?? ""}
-            onChange={(event) => {
-              setError("");
-              void bridge.switchSpace(event.currentTarget.value).catch(() => setError("无法切换 Firelink 空间"));
-            }}
-          >
-            {!state.current && <option value="" disabled>选择 Firelink</option>}
-            {state.spaces.map((space) => <option key={space.id} value={space.id}>{space.label} · {space.origin.replace("https://", "")}{space.id === state.homeHub ? " · 本机" : ""}</option>)}
-          </select>
-        )}
         {state.current && <button type="button" className="rounded-md px-2 py-1 hover:bg-bg" onClick={() => setAdding((value) => !value)}>
           {adding ? "收起配对" : "添加 Firelink"}
         </button>}
@@ -65,10 +72,14 @@ function Desktop() {
       <div data-desktop-content="">
         {state.current && (
           <WorkspaceVisible value={state.focused && !adding && !localOpen}>
-            <Suspense fallback={<div className="p-6 text-sm text-secondary">正在打开空间</div>}>
-              <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
-                machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} />
-            </Suspense>
+            <TooltipProvider>
+              <SpaceSwitcherOverrides value={switcher}>
+                <Suspense fallback={<div className="p-6 text-sm text-secondary">正在打开空间</div>}>
+                  <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
+                    machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} />
+                </Suspense>
+              </SpaceSwitcherOverrides>
+            </TooltipProvider>
           </WorkspaceVisible>
         )}
         {(adding || !state.current) && (

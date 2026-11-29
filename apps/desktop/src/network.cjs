@@ -1,9 +1,59 @@
 const https = require('node:https');
 const tls = require('node:tls');
 const { createHash, timingSafeEqual } = require('node:crypto');
+const { isIP } = require('node:net');
 const WebSocket = require('ws');
 
 const maxFrame = 2 * 1024 * 1024;
+const tlsTimeout = 10_000;
+
+function tlsHost(url) {
+  return url.hostname.replace(/^\[|\]$/g, '');
+}
+
+function trustedRoots() {
+  const roots = tls.getCACertificates;
+  return roots && [...new Set([...roots('default'), ...roots('system')])];
+}
+
+function fingerprint(pin) {
+  if (!pin) return null;
+  if (!/^sha256:[0-9a-f]{64}$/.test(pin)) throw new Error('证书指纹格式无效');
+  return Buffer.from(pin.slice(7), 'hex');
+}
+
+function verifiedTLS(options, expected, hostname, complete) {
+  const socket = tls.connect({ ...options, rejectUnauthorized: !expected });
+  const timeout = setTimeout(() => socket.destroy(new Error('TLS handshake timed out')), tlsTimeout);
+  const closed = () => failed(new Error('TLS connection closed before verification'));
+  const failed = (error) => {
+    clearTimeout(timeout);
+    socket.removeListener('close', closed);
+    socket.destroy();
+    complete(error);
+  };
+  socket.once('error', failed);
+  socket.once('close', closed);
+  socket.once('secureConnect', () => {
+    clearTimeout(timeout);
+    socket.removeListener('error', failed);
+    socket.removeListener('close', closed);
+    if (expected) {
+      const cert = socket.getPeerCertificate();
+      if (!cert.raw || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
+        failed(new Error('Firelink 证书指纹不匹配'));
+        return;
+      }
+      const mismatch = hostname && tls.checkServerIdentity(hostname, cert);
+      if (mismatch) {
+        failed(mismatch);
+        return;
+      }
+    }
+    complete(null, socket);
+  });
+  return socket;
+}
 
 function pairDetails(input) {
   if (!input || typeof input.address !== 'string' || input.address.length > 2048 ||
@@ -22,36 +72,87 @@ function pairDetails(input) {
   return { origin: url.origin, code, pin };
 }
 
-function verifiedAgent(pin) {
-  if (!pin) {
-    const roots = tls.getCACertificates;
-    const ca = roots && [...new Set([...roots('default'), ...roots('system')])];
-    return new https.Agent({ keepAlive: true, maxSockets: 12, ...(ca ? { ca } : {}) });
-  }
-  if (!/^sha256:[0-9a-f]{64}$/.test(pin)) throw new Error('证书指纹格式无效');
-  const expected = Buffer.from(pin.slice(7), 'hex');
+function verifiedAgent(pin, hostname) {
+  const expected = fingerprint(pin);
+  if (!expected) return new https.Agent({ keepAlive: true, maxSockets: 12, ca: trustedRoots(), rejectUnauthorized: true });
   const agent = new https.Agent({ keepAlive: true, maxSockets: 12, maxCachedSessions: 0 });
   // Give the HTTP agent its socket only after the pinned handshake succeeds.
   // Node's usual checkServerIdentity runs only after CA verification.
   agent.createConnection = (options, complete) => {
-    const socket = tls.connect({ ...options, rejectUnauthorized: false });
-    const failed = (error) => {
-      socket.destroy();
-      complete(error);
-    };
-    socket.once('error', failed);
-    socket.setTimeout(10_000, () => socket.destroy(new Error('TLS handshake timed out')));
-    socket.once('secureConnect', () => {
-      socket.removeListener('error', failed);
-      socket.setTimeout(0);
-      const cert = socket.getPeerCertificate();
-      if (!cert.raw || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
-        failed(new Error('Firelink 证书指纹不匹配'));
+    verifiedTLS(options, expected, hostname, complete);
+  };
+  return agent;
+}
+
+function connectTunnel(proxy, agent, authority, authorization, signal) {
+  const host = tlsHost(proxy);
+  return new Promise((resolve, reject) => {
+    const req = https.request(proxy, {
+      agent, signal, method: 'CONNECT', path: authority,
+      servername: isIP(host) ? '' : host, maxHeaderSize: 8 * 1024,
+      headers: { Host: authority, 'Proxy-Authorization': authorization },
+    });
+    req.once('connect', (response, socket, head) => {
+      if (response.statusCode !== 200 || head.length) {
+        socket.destroy();
+        reject(new Error('Firelink relay rejected CONNECT'));
         return;
       }
-      complete(null, socket);
+      resolve(socket);
     });
-    return undefined;
+    req.once('error', reject);
+    req.end();
+  });
+}
+
+function relayAgent(space, offer, token) {
+  const target = new URL(space.origin);
+  const host = tlsHost(target);
+  const authority = `${target.hostname}:${target.port || 443}`;
+  const proxy = new URL(offer.proxy.origin);
+  const expected = fingerprint(space.pin);
+  const ca = expected ? undefined : trustedRoots();
+  const proxyAgent = verifiedAgent(offer.proxy.pin, tlsHost(proxy));
+  const authorization = 'Basic ' + Buffer.from(`${offer.proxy.deviceId}:${token}`).toString('base64');
+  const controller = new AbortController();
+  // The hub allows four tunnels per proxy device. WSS takes one; leave room for it.
+  const agent = new https.Agent({ keepAlive: true, maxSockets: 3, maxCachedSessions: 0 });
+  agent.createConnection = (_options, complete) => {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(tlsTimeout)]);
+    const dial = async () => {
+      signal.throwIfAborted();
+      if (!offer.eligible()) throw new Error('Firelink relay no longer available');
+      const outer = await connectTunnel(proxy, proxyAgent, authority, authorization, signal);
+      try {
+        signal.throwIfAborted();
+        if (!offer.eligible()) throw new Error('Firelink relay no longer available');
+        const inner = await new Promise((resolve, reject) => {
+          const inner = verifiedTLS({ socket: outer, host, servername: isIP(host) ? '' : host, ca }, expected, host,
+            (error, socket) => {
+              signal.removeEventListener('abort', cancel);
+              if (error) reject(error);
+              else resolve(socket);
+            });
+          const cancel = () => inner.destroy(signal.reason);
+          signal.addEventListener('abort', cancel, { once: true });
+        });
+        if (signal.aborted || !offer.eligible()) {
+          inner.destroy();
+          throw new Error('Firelink relay no longer available');
+        }
+        return inner;
+      } catch (error) {
+        outer.destroy();
+        throw error;
+      }
+    };
+    void dial().then((socket) => complete(null, socket), complete);
+  };
+  const destroy = agent.destroy.bind(agent);
+  agent.destroy = () => {
+    controller.abort();
+    proxyAgent.destroy();
+    destroy();
   };
   return agent;
 }
@@ -120,4 +221,42 @@ function clientSocket(space, agent, token) {
   });
 }
 
-module.exports = { clientSocket, maxFrame, pairDetails, redeem, request, verifiedAgent };
+function trySocket(space, token, route, signal, open) {
+  if (signal.aborted) return Promise.resolve(1001);
+  return new Promise((resolve) => {
+    const socket = clientSocket(space, route.agent, token);
+    const abort = () => socket.terminate();
+    signal.addEventListener('abort', abort, { once: true });
+    socket.on('error', () => {}); // The close code is what HubLink handles.
+    socket.once('open', () => {
+      open(socket, route);
+      resolve(null);
+    });
+    socket.once('close', (code) => {
+      signal.removeEventListener('abort', abort);
+      resolve(code);
+    });
+  });
+}
+
+async function connectSpace(space, agent, token, { signal, relays, open }) {
+  let code = await trySocket(space, token, { agent }, signal, open);
+  if (code !== 1006 || signal.aborted) return code;
+  for (const offer of relays()) {
+    if (signal.aborted) break;
+    let tunnel;
+    try {
+      const proxyToken = await offer.token();
+      if (signal.aborted || !offer.eligible()) continue;
+      tunnel = relayAgent(space, offer, proxyToken);
+      code = await trySocket(space, token, { agent: tunnel, relay: offer.proxy, eligible: offer.eligible }, signal, open);
+      if (code === null) return code;
+    } catch {
+      // A bad or retired proxy credential does not prevent trying the next offer.
+    }
+    tunnel?.destroy();
+  }
+  return code;
+}
+
+module.exports = { clientSocket, connectSpace, maxFrame, pairDetails, redeem, request, verifiedAgent };

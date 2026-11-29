@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -34,9 +35,19 @@ func (h *Hub) cardHandlerLocked(skey string) *session {
 	return h.liveLocked(s.sum.Parent)
 }
 
+// cardLeaderLocked is who answers this card first: its session's handler,
+// except that a permission which cannot be undone goes to the user alone
+// (docs/architecture.md §5.8).
+func (h *Hub) cardLeaderLocked(ix *pb.Interaction) *session {
+	if danger.Of(ix.GetPermission()) {
+		return nil
+	}
+	return h.cardHandlerLocked(sessionKey(ix.Session))
+}
+
 // routeCardLocked hands a card just opened to its session's leader.
 func (h *Hub) routeCardLocked(ix *pb.Interaction, now time.Time) {
-	if hd := h.cardHandlerLocked(sessionKey(ix.Session)); hd != nil {
+	if hd := h.cardLeaderLocked(ix); hd != nil {
 		h.handToLocked(ix, hd, now)
 	}
 }

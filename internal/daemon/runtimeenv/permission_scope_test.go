@@ -125,3 +125,30 @@ func TestPermissionCardDestructive(t *testing.T) {
 		t.Fatalf("an option the agent marks: %v", p)
 	}
 }
+
+// A destructive card is allowed once at most: by scope or by an option
+// whose kind keeps a rule, the daemon refuses.
+func TestPermissionDestructiveOnlyOnce(t *testing.T) {
+	pi := buildPendingInteraction("runtime", "claude:s1", runtime.InteractionOpenedEvent{
+		ID: "ix-1", Kind: runtime.InteractionPermission,
+		Permission: &runtime.PermissionReq{ToolName: "Bash", Summary: "rm -rf build", Input: `{"command":"rm -rf build"}`, Options: []runtime.PermissionOption{
+			{ID: "once", Kind: runtime.PermAllowOnce}, {ID: "sess", Kind: runtime.PermAllowSession}, {ID: "always", Kind: runtime.PermAllowAlways}, {ID: "no", Kind: runtime.PermDenyOnce},
+		}},
+	}, time.Unix(0, 0))
+	for _, scope := range []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_SESSION, pb.PermissionScope_PERMISSION_SCOPE_ALWAYS} {
+		if _, err := resolveScope(pi, true, scope); err == nil {
+			t.Errorf("scope %v allowed on a destructive card", scope)
+		}
+	}
+	for _, id := range []string{"sess", "always"} {
+		if _, err := pi.toRuntimeResolution(&pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: id}}}); err == nil {
+			t.Errorf("option %s allowed on a destructive card", id)
+		}
+	}
+	if id, err := resolveScope(pi, true, pb.PermissionScope_PERMISSION_SCOPE_ONCE); err != nil || id != "once" {
+		t.Errorf("once: %q %v", id, err)
+	}
+	if id, err := resolveScope(pi, false, pb.PermissionScope_PERMISSION_SCOPE_UNSPECIFIED); err != nil || id != "no" {
+		t.Errorf("deny: %q %v", id, err)
+	}
+}

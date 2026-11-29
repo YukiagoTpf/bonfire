@@ -205,6 +205,13 @@ func TestApprovalDestructive(t *testing.T) {
 	if p := a.Proto(); !p.Destructive || p.DestructiveReason == "" {
 		t.Fatalf("force push not destructive: %v", p)
 	}
+	// Allowed once at most: the "commands that start with" rule is refused.
+	if _, _, err := a.Choose(&pb.PermissionDecision{Allow: true, Scope: pb.PermissionScope_PERMISSION_SCOPE_ALWAYS}); err == nil {
+		t.Fatal("always allowed on a destructive approval")
+	}
+	if key, _, err := a.Choose(&pb.PermissionDecision{Allow: true, Scope: pb.PermissionScope_PERMISSION_SCOPE_ONCE}); err != nil || key != "1" {
+		t.Fatalf("once: %q %v", key, err)
+	}
 	a.Summary, a.Command = "ls", "ls"
 	a.Reason, a.Detail = "rm -rf would be faster", "$ ls\n\nReason: rm -rf would be faster"
 	if p := a.Proto(); p.Destructive {

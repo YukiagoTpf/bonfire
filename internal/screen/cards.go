@@ -55,16 +55,21 @@ func (a *Approval) Proto() *pb.PermissionRequest {
 		p.Scopes = append(p.Scopes, g.Scope)
 		p.Grants = append(p.Grants, &pb.PermissionGrant{Scope: g.Scope, Note: g.Note, AgentLabel: g.Label})
 	}
-	// Judged on the command alone: the detail also holds the agent's
-	// reason, whose words are not run. A patch's detail lists its files.
+	if v := a.verdict(); v.Destructive {
+		p.Destructive, p.DestructiveReason = true, v.Line()
+	}
+	return p
+}
+
+// verdict judges the approval on the command alone: the detail also holds
+// the agent's reason, whose words are not run. A patch's detail lists its
+// files.
+func (a *Approval) verdict() danger.Verdict {
 	in := a.Command
 	if in == "" && !strings.Contains(a.Tool, "exec") && a.Tool != "write_stdin" {
 		in = a.Detail
 	}
-	if v := danger.Check(a.Tool, "", in, a.Summary); v.Destructive {
-		p.Destructive, p.DestructiveReason = true, v.Reason
-	}
-	return p
+	return danger.Check(a.Tool, "", in, a.Summary)
 }
 
 // Choose picks the option for a decision. then is what to send as a
@@ -79,6 +84,10 @@ func (a *Approval) Choose(d *pb.PermissionDecision) (key, then string, err error
 				return a.Once, "", nil
 			}
 		default:
+			// What cannot be undone is allowed once at most.
+			if a.verdict().Destructive {
+				return "", "", errors.New(danger.OnlyOnce)
+			}
 			for _, g := range a.Grants {
 				if g.Scope == d.GetScope() {
 					return g.Key, "", nil

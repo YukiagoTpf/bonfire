@@ -251,3 +251,28 @@ func TestKnownLaunch(t *testing.T) {
 		t.Fatal("knownLaunch")
 	}
 }
+
+// A destructive hook card is allowed once at most: a session rule from
+// Claude's hook would let later such commands through without a card.
+func TestHookDestructiveOnlyOnce(t *testing.T) {
+	r := newHookRig(t)
+	up := &fakeUplink{}
+	r.ix.SetUplink(r.ctx, up)
+	ch := r.runHook("PermissionRequest", strings.Replace(hookBash, "npm run migrate", "rm -rf build", 1))
+	var ix *pb.Interaction
+	waitFor(t, "interaction opened", func() bool { ix = openedIx(up); return ix != nil })
+	if !ix.GetPermission().GetDestructive() {
+		t.Fatalf("card %v", ix)
+	}
+	session := &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{Allow: true, Scope: pb.PermissionScope_PERMISSION_SCOPE_SESSION}}}
+	if err := r.ix.Resolve(r.ctx, ix.Id, session); protocol.CodeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("session scope: %v, want invalid", err)
+	}
+	once := &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{Allow: true, Scope: pb.PermissionScope_PERMISSION_SCOPE_ONCE}}}
+	if err := r.ix.Resolve(r.ctx, ix.Id, once); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitHook(t, ch); strings.Contains(got.out, "updatedPermissions") || !strings.Contains(got.out, `"allow"`) {
+		t.Fatalf("hook output %q", got.out)
+	}
+}

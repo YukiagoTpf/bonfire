@@ -1030,13 +1030,21 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 **改不回来的权限**（`PermissionRequest.destructive`、`destructive_reason`，2026-11-29）：
 
 - daemon 填，三个来源都填：hook（Claude）、读屏（Codex 的审批）、无界面运行时（Claude、Codex、ACP）。判断在 `internal/danger`，只读命令，不执行。
+  - 卡上的 `input` 可能被截短（ACP 4 KB、Codex 重启后留的卡）：适配器在截之前按完整的输入判断（`runtime.PermissionReq.destructive`）。
+  - hub 收到没带这个标的卡（老 daemon），自己再判断一次。
+- `destructive_reason` 点名算数的那条命令或那个文件：「「rm -rf out」会递归或强制删除文件」。一行里几条命令、几行的脚本，点的是真正危险的那条，不一定是 `summary` 那一行。
 - 看什么：
-  - 跑命令的工具（Claude `Bash`/`PowerShell`、Codex `exec`/`commandExecution`、Pi `bash`、ACP 的 `execute` 类）：命令按 `&&`、`||`、`;`、`|`、换行拆开，去掉 `sudo`、`env`、`time`、`nohup`、`xargs` 这些前缀，`sh -c`、`ssh`、`$(...)` 里的也看。
-  - 改文件的工具：写 `/etc`、`~/.ssh` 才算；删文件的工具（ACP 的 `delete` 类、补丁里删文件）算。
-- 算：`rm` 带 `-r`/`-f`、删整个目录、`find -delete`、`xargs rm`；`git push --force`/删远端分支、`reset --hard`、`clean -f`、`checkout -- .`、`restore`、`branch -D`、`stash drop/clear`；`dd of=`、`mkfs`、`shred`、`truncate -s 0`；大范围的 `chmod -R`/`chown -R`；`kill -1`、`pkill`、`killall`、关机重启；SQL 客户端里的 `DROP`/`TRUNCATE`/不带条件的 `DELETE`；`docker system prune`、删卷、`kubectl delete`、`terraform destroy`；`curl … | sh`；写 `/etc`、`~/.ssh`、磁盘设备。
-- 不算：`rm a.txt`、`git push`、`git checkout main`、`git restore --staged`、引号里、注释里、heredoc 正文里的字（`git commit -m "rm -rf …"`）。重定向截断项目里的文件也不算。
+  - 跑命令的工具（Claude `Bash`/`PowerShell`、Codex `exec`/`commandExecution`、Pi `bash`、ACP 的 `execute` 类）：命令按 `&&`、`||`、`;`、`|`、换行拆开，去掉 `sudo`、`env`（含 `-S`）、`time`、`nohup`、`xargs`、`wsl` 这些前缀；`sh -c`、`su -c`、`ssh`、`eval`、`cmd /c`、`powershell`（`-Command`、`-EncodedCommand`、直接跟命令）、`$(...)`、PowerShell 的 `(...)`、函数体、喂给 shell 的 heredoc 和 `echo '…' | sh` 里的也看。
+  - 有反斜杠、反引号的命令再按 PowerShell、cmd 的规则读一遍（`C:\dir\"`、反引号续行）。
+  - 输入是 `{"command": "rm", "args": [...]}` 的，命令和参数连起来看。
+  - 改文件的工具：写 `/etc`、`~/.ssh`（也认 `C:\Users\me\.ssh`、`$env:USERPROFILE\.ssh`）、Windows 系统目录才算；删文件的工具（ACP 的 `delete` 类、补丁里删文件、Codex `fileChange` 里 `kind` 是 `delete` 的）算。
+  - 超过 64 KB 的命令、套了 4 层以上的命令不看，直接算改不回来（原因写「命令太长」「套得太深」）。
+- 算：`rm -r`、删整个目录、按通配符删（`rm *.ts`）、`rm -f` 删几个文件、`find -delete`、`xargs rm`、管道喂给删除（`gci | Remove-Item`）、`rd /s`、`del /s`（开关可以连写 `/s/q`）、`rimraf`、`python -c` 里的 `shutil.rmtree`、`node -e` 里的 `fs.rmSync` 和递归删；`git push --force`/删远端分支、`reset --hard`、`clean -f`、`checkout -- .`、`restore`、`branch -D`、`stash drop/clear`、`worktree remove --force`、`update-ref -d`；`dd of=/dev/…`、`mkfs`、`shred`、`truncate -s 0`；大范围的 `chmod -R`/`chown -R`；`kill -1`、`kill 0`、关机重启；SQL 客户端里的 `DROP`/`TRUNCATE`/不带条件的 `DELETE`；`docker system prune`、删卷、`kubectl delete`、`terraform destroy`；`curl … | sh`、`iex (irm …)`；写 `/etc`、`~/.ssh`、磁盘设备。
+- 不算：`rm a.txt`、`rm -f a.txt`（一个普通文件）、`git push`、`git checkout main`、`git restore --staged`、`pkill`、`killall`、`kill <pid>`、`taskkill /PID`（进程能再起）、`dd` 写普通文件、引号里、注释里、heredoc 正文里的字（`git commit -m "rm -rf …"`）。重定向截断项目里的文件也不算。
 - agent 自己把某个选项标成 `destructive`（ACP Agy 的安全警告）时，整张卡也是 `destructive`。
-- 客户端按「`destructive` 或任一选项 `destructive`」判断：不给「以后都允许」，行上、首页卡上、通知上都不给一下就允许，会话页上允许前再确认一次（`ui-guidelines.md` 6.4）；卡上写「这一步改不回来：<原因>」。
+- 客户端按「`destructive` 或任一选项 `destructive`」判断：只给「允许这一次」，没有「这个会话里都允许」「以后都允许」；行上、首页卡上、通知上都不给一下就允许，会话页上允许前再确认一次（`ui-guidelines.md` 6.4）；卡上写「这一步改不回来：<destructive_reason>」。
+- 只能允许一次：回答带 `session`/`always` 范围、或选了 `allow_session`/`allow_always` 选项的，hub 和 daemon 都回 `invalid`「这一步改不回来，只能允许这一次」。原因：Claude 的 hook 按会话允许时会退成整个工具都放行，之后同样的命令不再出卡片。
+- 队伍里（第 11.12 节）：这种卡片不交给 Leader、Keeper，直接给用户；agent 用 `bonfire team answer` 允许它，hub 回 `forbidden`，卡片留给用户；拒绝可以。
 
 ### 7.2 回答
 
@@ -1781,7 +1789,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - 会话的写法：id、id 前缀（可以省掉 `claude:` 这种前缀）或标题，只在调用者的后代里找；对上几个时回 `invalid`。
 - `spawn`：hub 在目标电脑上 `StartSession{role, parent_pane_id, task_title, workspace, …}`，记下 `parent`。没给的取调用者的：电脑和环境、目录、启动配置、工作区（项目）。`task_title` 是 `title`，没给时取任务第一行，都截到 12 个字。Worker 的 `parent_pane_id` 是 Leader 的窗格。daemon 按 `role` 摆 herdr 布局：Keeper 在项目工作区的第 1 个页签；Leader 新开页签；Worker 在 `parent_pane_id` 那个页签里分屏。本机 `[team]` 的上限由开它的 daemon 查，超了回 `forbidden`。
 - `wait`：hub 挂着这个请求，等到条件满足或超时（默认 300 秒，最长 600 秒，agent 再调一次接着等）。`done`：做完一轮或结束了；`needs`：开了卡片；`any`（默认）：都算。每一轮、每张卡片对一个调用者只报一次；还没报过的，`wait` 马上返回（hub 重启后从头算）。daemon 和 hub 之间的请求超时按 `timeout_s` 放宽。
-- `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者；`stop` 带 `force`（见下面「结束队伍成员」）。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。`stop` 连它的后代一起结束。
+- `send`、`answer`、`stop`：和 App 的 `SendMessage`、`ResolveInteraction`、`EndSession{close_pane}` 一样走，只是身份是调用者；`stop` 带 `force`（见下面「结束队伍成员」）。`answer` 的 `resolved_by` 是 `team` 设备，名字是「Leader <名字>」这样。改不回来的权限（第 7.1 节）`answer` 只能拒绝，允许回 `forbidden`，卡片留给用户。`stop` 连它的后代一起结束。
 - `brief`：写进调用者自己的 `brief`，`source = agent`；只盖掉给了的字段。
 - `escalate`：交给上一级。调用者的上级还在运行（Leader 的 Keeper）：带卡片时卡片的 `handled_by` 改成上级，不带时 hub 往上级的输入框送一句「Leader <名字> 求助：…（回答用 bonfire team send <id> …）」。没有上级（Keeper、没有 Keeper 的 Leader）：写调用者的 `escalation`，卡片的 `handled_by` 清掉，出现在首页「等你」。
   - 带文件：`TeamEscalate.attachments`（命令行 `--file`，像 `bonfire share` 那样先拷进 shared），加上调用者当前这一轮（还在跑，或结束不到 1 分钟）`Turn.shared` 里的，按 `blob_id` 去重。写进 `escalation` 时 `files_from` 是调用者。

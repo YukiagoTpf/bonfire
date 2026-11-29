@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -25,6 +26,9 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 	m := d.dev.ID
 	ix.Session = &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: ix.Session.SessionId}
 	ix.ResolvedBy, ix.Resolution, ix.HandledBy = nil, nil, nil
+	// A daemon too old to judge leaves the flag unset: judge it here, so
+	// new apps still never allow it in one tap (docs/protocol.md §7.1).
+	danger.Fill(ix.GetPermission(), "")
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -57,7 +61,7 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 			ix.Via == pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT ||
 			ix.Via == pb.InteractionVia_INTERACTION_VIA_RUNTIME
 		// A worker's leader answers it (team.go).
-		if d.link == nil && !h.canAnswerLocked() && !noHandBack && h.cardHandlerLocked(sessionKey(ix.Session)) == nil {
+		if d.link == nil && !h.canAnswerLocked() && !noHandBack && h.cardLeaderLocked(ix) == nil {
 			// Nobody could answer: let the agent ask in its terminal.
 			go h.deliver(d, &interaction{ix: ix, machine: m}, &pb.Resolution{Decision: &pb.Resolution_HandBack{HandBack: &pb.HandBack{}}})
 			return
@@ -197,6 +201,11 @@ func (h *Hub) resolveFor(dev *Device, req *pb.ResolveInteraction, runtimeOK bool
 	if res.GetHandBack() != nil && it.ix.Via == pb.InteractionVia_INTERACTION_VIA_RUNTIME {
 		h.mu.Unlock()
 		return protocol.Errorf(protocol.CodeUnsupported, "这个问题要在新版 App 里回答")
+	}
+	// What cannot be undone is allowed once at most, whoever answers.
+	if p := it.ix.GetPermission(); danger.Of(p) && danger.WiderThanOnce(p, res.GetPermission()) {
+		h.mu.Unlock()
+		return protocol.Errorf(protocol.CodeInvalid, danger.OnlyOnce)
 	}
 	d := h.daemons[it.machine]
 	if d == nil {

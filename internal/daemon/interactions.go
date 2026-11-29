@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/danger"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -249,6 +250,11 @@ func (m *Interactions) Resolve(ctx context.Context, id string, res *pb.Resolutio
 	m.mu.Unlock()
 	if p == nil {
 		return protocol.Errorf(protocol.CodeExpired, "interaction %s is not waiting", id)
+	}
+	// What cannot be undone is allowed once at most: a session rule would
+	// let every later such call through without a card (docs/protocol.md §7.1).
+	if perm := p.ix.GetPermission(); danger.Of(perm) && danger.WiderThanOnce(perm, res.GetPermission()) {
+		return protocol.Errorf(protocol.CodeInvalid, danger.OnlyOnce)
 	}
 	select {
 	case p.answer <- res:

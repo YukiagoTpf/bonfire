@@ -58,3 +58,22 @@ func TestResolution(t *testing.T) {
 		t.Fatal("handback")
 	}
 }
+
+// A destructive card is allowed once or denied, never for the session or
+// for good.
+func TestResolutionDestructiveOnlyOnce(t *testing.T) {
+	ix := &pb.Interaction{Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+		ToolName: "Bash", Summary: "rm -rf build", Destructive: true, DestructiveReason: "「rm -rf build」会递归或强制删除文件",
+		Scopes: []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_ONCE, pb.PermissionScope_PERMISSION_SCOPE_SESSION, pb.PermissionScope_PERMISSION_SCOPE_ALWAYS},
+	}}}
+	for _, a := range []string{"session", "always"} {
+		if _, err := resolution(ix, []string{a}); err == nil {
+			t.Errorf("%s on a destructive card was accepted", a)
+		}
+	}
+	for _, a := range []string{"allow", "deny"} {
+		if _, err := resolution(ix, []string{a}); err != nil {
+			t.Errorf("%s: %v", a, err)
+		}
+	}
+}

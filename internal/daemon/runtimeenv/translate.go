@@ -726,6 +726,8 @@ func buildPendingInteraction(envID, sessionID string, ev runtime.InteractionOpen
 			Input:              pr.Input,
 			Reason:             pr.Reason,
 			AllowRejectMessage: pr.AllowRejectMessage,
+			Destructive:        pr.Destructive,
+			DestructiveReason:  pr.DestructiveReason,
 		}
 		pi.optionIDs = make(map[string]bool, len(pr.Options))
 		pi.allowByScope = make(map[pb.PermissionScope]string)
@@ -927,6 +929,10 @@ func (pi *pendingInteraction) toRuntimeResolution(r *pb.Resolution) (runtime.Res
 		d := r.GetPermission()
 		if d == nil {
 			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, "缺少权限选择结果")
+		}
+		// What cannot be undone is allowed once at most (docs/protocol.md §7.1).
+		if p := pi.proto.GetPermission(); danger.Of(p) && danger.WiderThanOnce(p, d) {
+			return runtime.Resolution{}, protocol.Errorf(protocol.CodeInvalid, danger.OnlyOnce)
 		}
 		optID := d.GetOptionId()
 		if optID != "" {

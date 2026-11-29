@@ -81,15 +81,15 @@
 | 首页规则（Web 叫 Agents 规则，11.10） | `line.3.horizontal.decrease` | `Rule` | `HomeRulesIcon`（`ListFilter`） |
 | 看板（2026-11-06） | `rectangle.split.3x1` | `ViewKanban` | `BoardIcon`（`Columns3`） |
 | 把卡片移到别的列 | `arrow.right.square` | `AutoMirrored.DriveFileMove` | —（Web 还没用到） |
-| 添加电脑 | `desktopcomputer.and.arrow.down` | `Computer`（「添加第一台电脑」用 `Add`） | —（Web 还没用到） |
-| 添加设备、配对二维码 | `qrcode` | `Devices` | —（Web 还没用到） |
+| 添加电脑 | `desktopcomputer.and.arrow.down` | `Computer`（「添加第一台电脑」用 `Add`） | `ComputerIcon`（`Monitor`） |
+| 添加设备、配对二维码 | `qrcode` | `Devices` | `AddIcon`（`Plus`） |
 | 扫码配对 | `qrcode.viewfinder` | `QrCodeScanner` | —（Web 还没用到） |
 | 粘贴配对链接 | `doc.on.clipboard` | `ContentPaste` | —（Web 还没用到） |
 | 就绪情况：就绪、没装、没就绪 | `checkmark.circle.fill`、`minus.circle`、`xmark.circle.fill` | `Check`、`Remove`、`Close`（`danger` 色） | —（Web 还没用到） |
-| 账本、沉淀（2026-11-29） | `book` | —（过渡期不做） | `LedgerIcon`（`BookOpen`） |
+| 账本、沉淀（2026-11-29） | `book.closed` | —（过渡期不做） | `LedgerIcon`（`BookOpen`） |
 | 流水（账本记录） | `list.bullet.rectangle` | —（过渡期不做） | `LogIcon`（`ScrollText`） |
 | 任务（验收清单） | `checklist` | —（过渡期不做） | `TaskIcon`（`ListChecks`） |
-| 提交（git 流水来源） | `arrow.triangle.branch` | —（过渡期不做） | `CommitIcon`（`GitCommitHorizontal`） |
+| 提交（git 流水来源） | `point.3.connected.trianglepath.dotted` | —（过渡期不做） | `CommitIcon`（`GitCommitHorizontal`） |
 | 合并项目 | `arrow.triangle.merge` | —（过渡期不做） | `MergeIcon`（`GitMerge`） |
 | 插件（2026-11-29） | `puzzlepiece.extension` | —（过渡期不做） | `PluginIcon`（`Puzzle`） |
 | 密钥（插件只写密钥，2026-11-29） | `key` | —（过渡期不做） | `SecretIcon`（`KeyRound`） |

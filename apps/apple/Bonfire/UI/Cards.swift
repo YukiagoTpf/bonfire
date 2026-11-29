@@ -127,9 +127,15 @@ func permissionGrants(_ p: Bonfire_V1_PermissionRequest) -> [Bonfire_V1_Permissi
     return p.scopes.contains(.session) ? [.with { $0.scope = .session }] : []
 }
 
-/// A way to allow, in our words; its note says what it lets through.
+/// A way to allow on the session card, in our words (ui-guidelines 6.4);
+/// its note says what it lets through.
 func grantLabel(_ scope: Bonfire_V1_PermissionScope) -> String {
-    scope == .always ? "总是允许" : "本会话都允许"
+    switch scope {
+    case .once: "允许这一次"
+    case .session: "这个会话里都允许"
+    case .always: "以后都允许"
+    default: "这个会话里都允许"
+    }
 }
 
 /// The text a card shows: the question, plan, command or dialog.

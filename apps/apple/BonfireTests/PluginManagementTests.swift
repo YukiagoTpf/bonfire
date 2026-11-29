@@ -305,5 +305,48 @@ struct PluginManagementTests {
         let afterRemove = store.allStates().first(where: { $0.machineID == "my-mac" })
         #expect(afterRemove?.installed.contains(where: { $0.manifest.pluginID == "ops-alerts" }) == false)
     }
+
+    @Test @MainActor func decideHubPluginTreatsWrittenDisconnectAndTimeoutAsMaybeDone() async {
+        let approval = Bonfire_V1_HubPluginToolApproval.with {
+            $0.id = "appr-disconnect"
+            $0.pending = true
+            $0.call = .with { $0.pluginID = "hub-echo"; $0.command = "echo" }
+        }
+        let account = HubAccount(url: "https://hub.example.com", hubId: "h1", hubName: "Firelink", deviceId: "d1", role: "owner", token: "tok")
+        let hub = Hub(account: account)
+        hub.pluginApprovals.replaceAll([approval])
+
+        // 1. Written request whose socket drops before reply throws disconnected with inFlight == true.
+        let link = HubLink(url: account.url, token: account.token, deviceId: account.deviceId)
+        let disconnectMsg = await hub.decideHubPlugin(id: approval.id, approve: true) { _, _ in
+            try await withCheckedThrowingContinuation { c in
+                link.enqueuePendingForTest(conn: 1, c)
+                link.failPending(for: 1)
+            }
+        }
+        #expect(disconnectMsg == "可能已经处理了，先看这条调用还在不在")
+        #expect(hub.pluginApprovals.items.map(\.id) == [approval.id])
+
+        // 2. Timeout also reports maybe-done and keeps the pending card.
+        let timeoutMsg = await hub.decideHubPlugin(id: approval.id, approve: true) { _, _ in
+            throw HubError(code: "timeout", message: "Firelink 没有回应", inFlight: true)
+        }
+        #expect(timeoutMsg == "可能已经处理了，先看这条调用还在不在")
+        #expect(hub.pluginApprovals.items.map(\.id) == [approval.id])
+
+        // 3. Disconnect before the request could be written is not in-flight.
+        let notSentMsg = await hub.decideHubPlugin(id: approval.id, approve: true) { _, _ in
+            throw HubError.disconnected
+        }
+        #expect(notSentMsg == "连不上 Firelink，再试一次")
+        #expect(hub.pluginApprovals.items.map(\.id) == [approval.id])
+
+        // 4. Expired approval clears locally and says another device answered.
+        let lostMsg = await hub.decideHubPlugin(id: approval.id, approve: true) { _, _ in
+            throw HubError(code: "expired", message: "expired")
+        }
+        #expect(lostMsg == "已在别的设备上处理")
+        #expect(hub.pluginApprovals.items.isEmpty)
+    }
     #endif
 }

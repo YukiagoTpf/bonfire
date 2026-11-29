@@ -158,9 +158,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 发消息带 `client_msg_id`：输入框、派活框各自一个 `DraftId`（`model/messageId.ts`），同一段字失败后再发用同一个 id，hub 和 daemon 只打一次；字改了、发成了才换新的。转交卡用自己的 id。跟 Keeper 说（`AskKeeper`）没有这个字段，等 60 秒（同 iOS）。
 - 浏览器发不了 WebSocket ping，也看不到 hub 的 ping（浏览器自己回 pong）。所以：
   - 收到任何帧都算活着；安静 20 秒发一个 `GetAttentionRules`（hub 从内存回，任何角色都能发），60 秒什么都没收到就当断了，马上重拨；
-  - 页面回到前台（`visibilitychange`）、点「重新连接 Firelink」：先发一个，3 秒没有任何帧就重拨，不等退避。
+  - 页面回到前台（`visibilitychange`）、点断线行的「重连」（读屏「重连 <空间>」）：先发一个，3 秒没有任何帧就重拨，不等退避。
 - 页面前后台随 `ClientState{foreground}` 告诉 hub（握手后一次，之后每次变）。不报的话，藏在后台的标签页也算「有人开着会话页」，hub 就扣着手机的推送（`protocol.md` 第 13 节）。
-- 桌面入口另报 `desktop_notify`。桌面主进程通过已验证的空间连接上报系统通知状态、接收通知事件。网页连接只报原有的前后台状态。见 `protocol.md` 第 13.6 节。
+- 桌面入口在网页那一组之外另报 `spaces` 和 `desktop_notify`。桌面主进程通过已验证的空间连接上报系统通知状态、接收通知事件。网页连接只报原有的前后台状态。见 `protocol.md` 第 13.6 节。
 
 ### 8.3 数据怎么来
 

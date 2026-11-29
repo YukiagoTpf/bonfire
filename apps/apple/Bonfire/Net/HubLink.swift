@@ -16,11 +16,20 @@ typealias Envelope = Bonfire_V1_Envelope
 struct HubError: LocalizedError {
     let code: String
     let message: String
+    let inFlight: Bool
     var detail: Bonfire_V1_Error?
+
+    init(code: String, message: String, inFlight: Bool = false, detail: Bonfire_V1_Error? = nil) {
+        self.code = code
+        self.message = message
+        self.inFlight = inFlight || (detail?.inFlight == true)
+        self.detail = detail
+    }
 
     var errorDescription: String? { message }
 
     static let disconnected = HubError(code: "disconnected", message: "没有连上 Firelink")
+    static let disconnectedInFlight = HubError(code: "disconnected", message: "等回复时和 Firelink 断开了", inFlight: true)
 }
 
 /// Close codes (docs/protocol.md §3.3).
@@ -493,10 +502,7 @@ final class HubLink {
         pinger.cancel()
         if socket === task { socket = nil }
         if !welcomed { freshSocket = true }
-        for (id, p) in pending where p.conn == me {
-            pending[id] = nil
-            p.reply.resume(throwing: HubError.disconnected)
-        }
+        failPending(for: me)
         let end = ending.removeValue(forKey: me) ?? (failure.map { "receive failed: \(Self.describe($0))" } ?? "closed", .now)
         let reason = end.why
         let now = NetworkWatch.shared.now
@@ -587,6 +593,21 @@ final class HubLink {
         return false
     }
 
+    /// Fails all in-flight requests still awaiting replies on `connID` when the socket drops.
+    func failPending(for connID: Int) {
+        for (id, p) in pending where p.conn == connID {
+            pending[id] = nil
+            p.reply.resume(throwing: HubError.disconnectedInFlight)
+        }
+    }
+
+    #if DEBUG
+    func enqueuePendingForTest(conn connID: Int, _ reply: CheckedContinuation<Envelope, Error>) {
+        ids += 1
+        pending[ids] = (conn: connID, reply: reply)
+    }
+    #endif
+
     /// One request on the connection there is now.
     private func request(_ body: Envelope, timeout: Duration = callTimeout) async throws -> Envelope {
         guard let task = socket else { throw NotSent() }
@@ -599,7 +620,7 @@ final class HubLink {
         let data: Data = try env.serializedBytes()
         let timer = Task {
             try await Task.sleep(for: timeout)
-            pending.removeValue(forKey: id)?.reply.resume(throwing: HubError(code: "timeout", message: "Firelink 没有回应"))
+            pending.removeValue(forKey: id)?.reply.resume(throwing: HubError(code: "timeout", message: "Firelink 没有回应", inFlight: true))
         }
         defer { timer.cancel() }
         let reply = try await withCheckedThrowingContinuation { c in
@@ -608,9 +629,9 @@ final class HubLink {
                 guard let err else { return }
                 let why = "send failed: \(Self.describe(err))"
                 Task { @MainActor in
-                    // A connection that cannot write is dead.
-                    self.drop(task, why)
+                    // Never left the phone: resolve as NotSent before dropping the connection.
                     self.pending.removeValue(forKey: id)?.reply.resume(throwing: NotSent())
+                    self.drop(task, why)
                 }
             }
         }

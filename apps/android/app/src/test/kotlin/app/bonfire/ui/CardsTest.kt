@@ -24,7 +24,7 @@ class CardsTest {
         assertTrue(allowsOnceAway(ix))
         assertEquals(listOf("允许", "拒绝"), quickAnswers(ix).map { it.label })
         val choices = permissionChoices(ix)
-        assertEquals(listOf("允许", "总是允许"), choices.map { it.label })
+        assertEquals(listOf("允许这一次", "以后都允许"), choices.map { it.label })
         assertEquals(PermissionScope.PERMISSION_SCOPE_ALWAYS, choices[1].scope)
         assertEquals("以 `npm test` 开头的命令以后都不再问", choices[1].detail)
     }
@@ -36,7 +36,7 @@ class CardsTest {
         assertTrue(allowsOnceAway(ix))
         assertEquals(listOf("允许", "拒绝"), quickAnswers(ix).map { it.label })
         assertEquals("", permissionGrants(p).single().note)
-        assertEquals(listOf("允许", "本会话都允许"), permissionChoices(ix).map { it.label })
+        assertEquals(listOf("允许这一次", "这个会话里都允许"), permissionChoices(ix).map { it.label })
     }
 
     @Test
@@ -51,7 +51,7 @@ class CardsTest {
             assertTrue(isDestructive(p))
             assertFalse(allowsOnceAway(Interaction(permission = p)))
             assertEquals(listOf("拒绝"), quickAnswers(Interaction(permission = p)).map { it.label })
-            assertEquals(listOf("允许"), permissionChoices(Interaction(permission = p)).map { it.label })
+            assertEquals(listOf("允许这一次"), permissionChoices(Interaction(permission = p)).map { it.label })
         }
         assertEquals("这一步改不回来：会递归或强制删除文件", destructiveLine(byRequest))
         assertEquals("这一步改不回来", destructiveLine(byOption))
@@ -97,7 +97,7 @@ class CardsTest {
         assertEquals("host", grants[0].option_id)
         // Session page offers the grant with its note and option id, never "允许" (once).
         val choices = permissionChoices(ix)
-        assertEquals(listOf(PermissionChoice("总是允许", "以后允许访问 example.com", PermissionScope.PERMISSION_SCOPE_ALWAYS, "host")), choices)
+        assertEquals(listOf(PermissionChoice("以后都允许", "以后允许访问 example.com", PermissionScope.PERMISSION_SCOPE_ALWAYS, "host")), choices)
 
         // Runtime card with no options offers nothing to allow anywhere.
         val noOptions = Interaction(

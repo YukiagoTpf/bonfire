@@ -50,7 +50,7 @@
 - 启动时优先打开本机 daemon 配对的空间。多个已配对空间时，宽窗的布局 I 侧栏与窄窗的布局 H 抽屉顶部复用 Web 的空间切换器。只显示当前空间的名字，其他空间用小图标和待答红点。其他空间掉线时，红点来自在线中转来源的 `LinkedSpace.waiting`。当前经中转连接时，名字旁边有图标，读屏念「经〈来源名〉中转」。见 [空间界面](spaces.md#3-界面)。
 - 宽窗的侧栏有「本机」，窄窗用工具栏入口。本机 daemon 所在空间的本机会话和可用启动环境排在前面。见 [布局 I](layout.md#125-布局-i电脑)。
 - 托盘显示本机 daemon 状态、工作中和等你数量。每个空间单列连接和「N 件要你回答」。离线时用中转来源的数目，两路都断开时标出上次数目。macOS 菜单栏图标旁显示各空间的合计。关窗后继续读本机 IPC。没有 Firelink 连接时，本机数量只含 daemon 进程内环境，WSL 等外部环境等连上再汇总。开机自启在托盘单独可选，首次默认关。关窗或退出桌面不会停止 daemon 或 agent。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
-- 窗口显示时，并行连接已配对空间以发现中转。其他空间的窗口隐藏并报告后台。只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。整套界面隐藏、最小化、锁屏或休眠时断开各空间连接。
+- 窗口显示时，并行连接已配对空间以发现中转。其他空间的窗口隐藏并报告后台。只有实际显示的会话窗格才报 `MarkSeen`。窗口隐藏、锁屏、切换或终端接管失焦就撤可见状态。最小化、关进托盘、锁屏或休眠时断开各空间连接；macOS 上只隐藏窗口（Cmd+H）不断开，只改前台状态。
 - 默认走手机。owner 可在托盘的空间菜单打开「优先桌面通知」。桌面在已握手的连接上报告解锁、就绪和前台状态。窗口可见、未最小化、空间已连接且系统通知可用时才就绪。切到其他应用后，hub 可为本空间的新事件选择桌面。旧 hub 未协商时，桌面仍显示徽标。系统通知报错后，桌面撤回就绪状态。系统通知需在系统设置中允许。
 - 投递决定发出前桌面失去连接或就绪状态时，按原规则走手机。桌面通知的标题以空间名开头。点通知打开该空间的会话，回答在会话里完成。直连和中转用同一个协议，重连不补发。见 [协议第 13.6 节](protocol.md#136-桌面通知)。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
 - `bonfire://warp/<hub>/<machine>/<env>/<session>` 只打开已配对空间的会话。macOS 捕获 `open-url`，Windows 用首个进程参数和 `second-instance`。按单实例处理，校验完整路径和每段。运行时的 `bonfire warp` 由本机 daemon 返回确切会话链接再交系统打开。Herdr 的 `warp` 继续聚焦窗格。[Electron 深链](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)

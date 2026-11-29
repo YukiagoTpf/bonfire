@@ -405,12 +405,11 @@ func simRound(t *testing.T, seed int64, ops int, withTemplates bool) (*fakePi, r
 	}
 	res := &simResult{sends: map[string]*simSend{}}
 	var evMu sync.Mutex
-	evDone := make(chan struct{})
+	var events []runtime.Event
 	go func() {
-		defer close(evDone)
 		for ev := range r.Events() {
 			evMu.Lock()
-			res.events = append(res.events, ev)
+			events = append(events, ev)
 			evMu.Unlock()
 		}
 	}()
@@ -490,7 +489,7 @@ func simRound(t *testing.T, seed int64, ops int, withTemplates bool) (*fakePi, r
 	}
 	time.Sleep(30 * time.Millisecond)
 	evMu.Lock()
-	res.events = append([]runtime.Event(nil), res.events...)
+	res.events = append([]runtime.Event(nil), events...)
 	evMu.Unlock()
 	return p, r, res
 }

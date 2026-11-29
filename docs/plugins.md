@@ -1,6 +1,6 @@
 # 小核心和插件：设计草案
 
-> 草案（2026-11-29）。第 9 节的问题用户已经答了（同日），设计按答复改好；没开工。
+> 2026-11-29 定稿（第 9 节是用户的答复），开工，从 P1a 做起。
 > 定稿后替换 `redesign.md` 第 10 节；`architecture.md` 第 5.7 节跟着改。
 
 ## 1. 目标
@@ -62,8 +62,28 @@
 | hub（firelink） | `/etc/firelink/config.toml` 的 `[[plugins]]`（新） | Telegram、推送分级、账本的外部数据源、定时摘要 |
 | 手机 | **不跑插件代码** | 手机只画插件声明的界面（第 5 节） |
 
-- 只能在那台机器的本机配置里装。不做市场、远程安装、自动升级（以后要做再加签名）。
+- 从「源」装（第 3.4 节）。装、升级、卸载都要 owner 发起；不做公开市场、不从手机给的任意地址装。
 - hub 上的插件以 firelink 的用户跑，不能读 hub 的数据库文件，只能走插件接口。
+
+### 3.4 源：插件从哪来（2026-11-29 用户定：要能设多个源）
+
+一个源是一处放插件的地方。可以同时设几个，比如一个内部的、一个外部的。
+
+| 字段 | 说明 |
+| --- | --- |
+| `name` | 自己起的名字，`internal`、`personal` |
+| `kind` | `git`（一个仓库，按分支或标签取）或 `dir`（本机目录，开发时用） |
+| `url` / `path` | 仓库地址或目录。私有仓库用这台机器自己的 git 凭据（ssh key、credential helper），Bonfire 不存仓库的密码 |
+| `ref` | 分支或标签，默认 `main` |
+| `trust` | `ask`（默认：每装一个、每次权限变多都要 owner 确认）或 `pinned`（只认清单里列出的提交号） |
+
+- 源登记在宿主的本机配置里：电脑在 `~/.bonfire/config.toml` 的 `[[plugin_sources]]`，hub 在 `/etc/firelink/config.toml`。命令行 `bonfire plugin source add|list|remove`、`firelink plugin source …`。
+- 源的格式：仓库根目录下每个插件一个目录，目录里一份 `bonfire-plugin.toml`（第 4 节）。根目录可以有一份 `bonfire-plugins.toml` 列出来、写说明，没有就扫一层目录。
+- 同一个插件 id 在两个源里都有：装的时候要说从哪个源装，记下来，以后只从那个源升级。
+- 装下来的东西放在 `~/.bonfire/plugins/<id>/`（hub 上 `/var/lib/firelink/plugins/<id>/`），记下源、提交号、清单的哈希。升级是把新提交拿下来，比较权限，权限变多就等 owner 确认。
+- 第一版不做签名；`trust = pinned` 和仓库本身的访问权限就是边界。以后要从不信任的地方装再加签名。
+
+Bonfire 自己的插件放在单独的私有仓库 `bonfire-extensions`（作为一个源），不放在这个仓库里。
 
 ### 3.3 合同：插件能做的事（扩展点）
 
@@ -90,10 +110,40 @@
 | --- | --- |
 | `id`、`version` | `calendar-brief`、`0.3.0` |
 | `protocol` | 插件协议的主版本，`1` |
+| `host` | `machine` 或 `hub` |
 | `provides` | 用到的扩展点，`["tools", "ui"]` |
+| `run` | 外部插件怎么起：`command`（相对插件目录或配置项里的路径）、`args`、按系统分的程序（`bin/darwin-arm64/…`）。只有 `agent_tools` 的插件可以没有 |
 | `permissions` | 要的权限，见下 |
-| `config` | 设置项的说明（JSON Schema 的一个子集），客户端据此画设置页 |
-| `secrets` | 要的密钥的名字（值在宿主那边加密存，插件启动时拿到） |
+| `config` | 设置项：名字、类型（`string`、`path`、`bool`、`int`）、说明、默认值。客户端据此画设置页 |
+| `secrets` | 要的密钥的名字和说明。值由 owner 填，宿主那边存（文件 0600，不进日志），插件启动时经环境变量拿到 |
+
+`agent_tools` 的写法（例：给 Fire Keeper 接一个本机已装好的 MCP 服务）：
+
+```toml
+id = "work-im"
+version = "0.1.0"
+protocol = 1
+host = "machine"
+provides = ["agent_tools"]
+
+[config.client_dir]
+type = "path"
+description = "本机客户端插件的目录"
+
+[secrets.AGENT_TOKEN]
+description = "客户端给 agent 用的 token"
+
+[[agent_tools.mcp]]
+name = "work-im"
+roles = ["fire_keeper"]          # 只接给这些角色的会话
+command = "node"
+args = ["${config.client_dir}/server/server.mjs"]
+cwd = "${config.client_dir}"
+env = { CLIENT_AGENT_TOKEN = "${secret.AGENT_TOKEN}" }
+```
+
+- 宿主开会话时，只给 `roles` 里的角色接上：Claude 用 `--mcp-config`（生成一份只有这些服务的配置），Codex 用它的 MCP 配置覆盖，ACP（agy、Grok）在 `session/new` 里带 `mcpServers`。不支持 MCP 的 agent（Pi）不接，会话照开，日志里记一句。
+- `${secret.*}` 只在起 MCP 服务时代进环境变量，不出现在命令行参数、日志、会话记录里。
 
 **权限**：封闭的词表，按名字申请，hub 发给插件一个只认这些权限的令牌，插件退出就作废。
 
@@ -167,7 +217,8 @@
 | 期 | 内容 |
 | --- | --- |
 | P0 | 核心边界：架构测试（核心不 import 插件包）；列出要过接口的调用（摸底报告里的耦合点） |
-| P1 | 插件协议 v1：清单、权限令牌、hub 侧宿主、`events`、`notify`、`tools`、`agent_tools`；第一个插件：给 Fire Keeper 接工作 IM；echo 插件和合同自检命令更新 |
+| P1a | 电脑这边：清单、源（`git`、`dir`，可设多个）、装卸升级、设置和密钥、`agent_tools`；把现有 `[[plugins]]` 环境插件并进清单；第一个插件（`bonfire-extensions` 里给 Fire Keeper 接工作 IM） |
+| P1b | hub 这边：hub 上的源和宿主、权限令牌、`events`、`notify`、`tools`；客户端「插件」页（列表、装卸、设置、填密钥、看状态） |
 | P2 | 主手机：设置里指定、iOS 提供日历和健康运动（含锁屏快照）、`bonfire device …` 只给 Fire Keeper；Fire Keeper 的清单（`bonfire keeper-out`），Smith 只读 |
 | P3 | 声明式界面 v1（第 5 节），三端一起画 |
 | P4 | 把内置功能挪到插件接口后面：看板、实时活动、人设图、终端、隧道、串联、账本数据源；最后队伍 |

@@ -33,6 +33,7 @@ final class Hub: Identifiable {
     fileprivate(set) var demoTeams = true
     #if DEBUG
     @ObservationIgnored lazy var demoLedger = DemoLedgerStore()
+    @ObservationIgnored lazy var demoPlugins = DemoPluginStore()
     #endif
 
     @ObservationIgnored fileprivate var tasks: [Task<Void, Never>] = []
@@ -572,6 +573,27 @@ extension Hub {
 
     /// May rename/merge projects, confirm handoffs, and start Fire Keeper (owner only).
     var canManageProjects: Bool { hasLedger && account.role == "owner" }
+
+    /// The hub supports machine plugin management (docs/protocol.md §11.13).
+    var hasPlugins: Bool {
+        if demo {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_NO_PLUGINS"] == "1" { return false }
+            #endif
+            return demoTeams
+        }
+        if case .online(let w) = link.status { return w.capabilities.contains("plugins") }
+        return false
+    }
+
+    /// Owner devices on hubs confirming `plugins` capability may manage plugins (ui-guidelines 1.11).
+    var canManagePlugins: Bool {
+        if demo { return account.role == "owner" && hasPlugins }
+        if case .online(let w) = link.status {
+            return PluginAccess.canManagePlugins(role: account.role, capabilities: w.capabilities)
+        }
+        return false
+    }
 }
 
 /// An online local runtime environment eligible to host a Fire Keeper (docs/layout.md §12.7).

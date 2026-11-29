@@ -45,6 +45,8 @@ enum Route: Hashable {
     /// Adding a machine or a device with a code from the hub (§9.7).
     case addMachine(hub: String)
     case addDevice(hub: String)
+    /// Owner-only machine plugin management (docs/layout.md §12.8).
+    case plugins(hubId: String? = nil)
 
     var isBoard: Bool {
         if case .board = self { true } else { false }
@@ -248,6 +250,8 @@ struct RouteView: View {
             AddMachineView(hubs: hubs, hubId: hubId)
         case .addDevice(let hubId):
             AddDeviceView(hubs: hubs, hubId: hubId)
+        case .plugins(let hubId):
+            PluginsPage(hubs: hubs, initialHubId: hubId)
         }
     }
 }
@@ -330,4 +334,7 @@ extension Hubs {
 
     /// Whether this device may start sessions somewhere.
     var canStart: Bool { hubs.contains { $0.account.role == "owner" } }
+
+    /// Whether any paired hub permits managing machine plugins (owner + `plugins` cap, ui-guidelines 1.11).
+    var canManagePlugins: Bool { hubs.contains(where: \.canManagePlugins) }
 }

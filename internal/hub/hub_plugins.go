@@ -237,7 +237,7 @@ func (h *Hub) pluginNotification(ctx context.Context, q *pb.HubPluginNotify) err
 		return protocol.Errorf(protocol.CodeInvalid, "invalid plugin notification target")
 	}
 	data := map[string]string{"v": "1", "kind": "plugin", "hub": h.ID, "hub_name": h.Name,
-		"title": clip(q.GetTitle()), "text": clip(q.GetBody()), "ts": strconv.FormatInt(h.now().UnixMilli(), 10)}
+		"title": clip(redactSecrets(q.GetTitle())), "text": clip(redactSecrets(q.GetBody())), "ts": strconv.FormatInt(h.now().UnixMilli(), 10)}
 	h.mu.Lock()
 	var exists bool
 	if ref != nil {

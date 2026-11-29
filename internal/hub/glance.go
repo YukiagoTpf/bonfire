@@ -72,7 +72,7 @@ func glanceOf(hubID string, sessions map[string]*pb.SessionSummary, ixs map[stri
 	g := Glance{Sessions: []GlanceSession{}}
 	var all []GlanceSession
 	for key, s := range sessions {
-		e := GlanceSession{Hub: hubID, Session: key, Title: clipTo(sessionTitle(s), glanceTitle),
+		e := GlanceSession{Hub: hubID, Session: key, Title: clipTo(redactSecrets(sessionTitle(s)), glanceTitle),
 			Machine: machines[s.GetRef().GetMachineId()], Agent: s.Agent}
 		switch s.State {
 		case pb.SessionState_SESSION_STATE_NEEDS_YOU:
@@ -97,7 +97,7 @@ func glanceOf(hubID string, sessions map[string]*pb.SessionSummary, ixs map[stri
 		default:
 			continue
 		}
-		e.Text, e.Since = clipTo(e.Text, glanceText), e.Since/1000
+		e.Text, e.Since = clipTo(redactSecrets(e.Text), glanceText), e.Since/1000
 		all = append(all, e)
 	}
 	// The most pressing first: waiting longest, working longest, done last.

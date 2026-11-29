@@ -425,7 +425,7 @@ func (p *pusher) turnDone(key string, endedAt int64) {
 		return
 	}
 	data := p.base("turn_done", sum, machine)
-	data["text"] = clip(plain(sum.LastText))
+	data["text"] = clip(redactSecrets(plain(sum.LastText)))
 	data["duration_ms"] = strconv.FormatInt(sum.LastTurnDurationMs, 10)
 	dur := time.Duration(sum.LastTurnDurationMs) * time.Millisecond
 	inUse := p.h.computerInUseOnce(sum)
@@ -465,7 +465,7 @@ func (p *pusher) base(kind string, s *pb.SessionSummary, machine string) map[str
 	}
 	return map[string]string{
 		"v": "1", "kind": kind, "hub": p.h.ID, "hub_name": p.h.Name,
-		"session": sessionKey(s.GetRef()), "title": clip(title), "machine": machine, "agent": s.GetAgent(),
+		"session": sessionKey(s.GetRef()), "title": clip(redactSecrets(title)), "machine": machine, "agent": s.GetAgent(),
 		"ts": strconv.FormatInt(p.h.now().UnixMilli(), 10),
 	}
 }
@@ -494,23 +494,23 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 	}
 	data := p.base("needs_you", s, machine)
 	data["ix"] = ix.Id
-	data["text"] = clip(ix.GetTitle())
+	data["text"] = clip(redactSecrets(ix.GetTitle()))
 	var opts []pushOption
 	switch d := ix.Content.(type) {
 	case *pb.Interaction_Question:
 		data["ix_kind"] = "question"
 		if qs := d.Question.GetQuestions(); len(qs) > 0 {
-			data["text"] = clip(qs[0].GetQuestion())
+			data["text"] = clip(redactSecrets(qs[0].GetQuestion()))
 			// Options with previews are picked in the app, where the previews show.
 			if len(qs) == 1 && !qs[0].GetMultiSelect() && !hasPreviews(qs[0]) {
 				for _, o := range qs[0].GetOptions() {
-					opts = append(opts, pushOption{Key: o.GetLabel(), Label: o.GetLabel()})
+					opts = append(opts, pushOption{Key: o.GetLabel(), Label: redactSecrets(o.GetLabel())})
 				}
 			}
 		}
 	case *pb.Interaction_Plan:
 		data["ix_kind"] = "plan"
-		data["text"] = clip(plain(d.Plan.GetPlanMarkdown()))
+		data["text"] = clip(redactSecrets(plain(d.Plan.GetPlanMarkdown())))
 	case *pb.Interaction_Permission:
 		data["ix_kind"] = "permission"
 		// No allow button on a notification for what cannot be undone, nor
@@ -522,16 +522,16 @@ func (p *pusher) needsYou(ix *pb.Interaction) int {
 		case danger.Of(d.Permission):
 			data["ix_kind"] = "permission_destructive"
 		}
-		data["text"] = clip(d.Permission.GetToolName() + ": " + d.Permission.GetSummary())
+		data["text"] = clip(redactSecrets(d.Permission.GetToolName() + ": " + d.Permission.GetSummary()))
 	case *pb.Interaction_Dialog:
 		data["ix_kind"] = "dialog"
-		data["text"] = clip(d.Dialog.GetQuestion())
+		data["text"] = clip(redactSecrets(d.Dialog.GetQuestion()))
 		data["rev"] = d.Dialog.GetRev()
 		for _, o := range d.Dialog.GetOptions() {
 			if o.GetKind() == "type_something" {
 				continue // needs typing: done in the app
 			}
-			opts = append(opts, pushOption{Key: o.GetKey(), Label: o.GetLabel()})
+			opts = append(opts, pushOption{Key: o.GetKey(), Label: redactSecrets(o.GetLabel())})
 		}
 	}
 	if len(opts) > pushOptions {

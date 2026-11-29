@@ -86,21 +86,21 @@ func BuildFleetSummary(sessions []*pb.SessionSummary, pending []*pb.Interaction,
 		}
 		k := sessionKey(s.GetRef())
 		e := SummaryEntry{
-			Session: k, Title: clipTo(sessionTitle(s), summaryTitle), Machine: machines[s.GetRef().GetMachineId()],
+			Session: k, Title: clipTo(redactSecrets(sessionTitle(s)), summaryTitle), Machine: machines[s.GetRef().GetMachineId()],
 			Agent: s.GetAgent(), State: enumWord(s.GetState().String(), "SESSION_STATE_"),
 		}
 		switch s.GetState() {
 		case pb.SessionState_SESSION_STATE_NEEDS_YOU:
 			sum.NeedsYou++
 			if c := cards[k]; c != nil {
-				e.Since, e.Text = c.GetCreatedAtMs(), clipTo(cardText(c), summaryText)
+				e.Since, e.Text = c.GetCreatedAtMs(), clipTo(redactSecrets(cardText(c)), summaryText)
 			}
 		case pb.SessionState_SESSION_STATE_WORKING:
 			sum.Working++
 			e.Since = s.GetTurnStartedAtMs()
 		case pb.SessionState_SESSION_STATE_UNREAD:
 			sum.Unread++
-			e.Since, e.Text = s.GetLastTurnEndedAtMs(), clipTo(plain(s.GetLastText()), summaryText)
+			e.Since, e.Text = s.GetLastTurnEndedAtMs(), clipTo(redactSecrets(plain(s.GetLastText())), summaryText)
 		}
 		rank[k] = r
 		all = append(all, e)

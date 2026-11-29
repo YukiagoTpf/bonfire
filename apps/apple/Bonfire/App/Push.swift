@@ -127,7 +127,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled, let hub else { return }
             await remove(because: "handled on hub \(hub.id)") { d in
-                guard PushContent.hubId(d) == hub.id else { return false }
+                let targetHub = PushContent.hubId(d)
+                if d["kind"] == "space_waiting", let targetHub {
+                    if targetHub == hub.id, !hub.isStale {
+                        return HHome(hubs.listed(hubId: hub.id)).asking == 0
+                    }
+                    if let linked = hub.fleet.linkedSpaces[targetHub] {
+                        return linked.waitingCount == 0
+                    }
+                    return false
+                }
+                guard targetHub == hub.id else { return false }
                 switch d["kind"] {
                 case "needs_you":
                     return hub.fleet.interactions[d["ix"] ?? ""]?.state != .pending
@@ -155,11 +165,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// A tap switches space and opens the session/project/space; a button answers the card.
     fileprivate func respond(_ d: [String: String], action: String, title: String, subtitle: String, thread: String) async {
-        guard let hub = PushContent.hubId(d) else { return }
         if action == UNNotificationDefaultActionIdentifier {
             if let url = PushContent.routeURL(d) { inbox.take(url) }
             return
         }
+        guard let hub = PushContent.hubId(d) else { return }
         guard d["session"] != nil else { return }
         guard action.hasPrefix(PushContent.optionPrefix), let ix = d["ix"] else { return }
         let task = UIApplication.shared.beginBackgroundTask(withName: "bonfire.answer", expirationHandler: nil)

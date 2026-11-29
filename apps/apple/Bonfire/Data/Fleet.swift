@@ -32,8 +32,7 @@ struct Fleet: Equatable {
     var projects: [String: HubProject] = [:]
     /// Tasks across projects, by id (docs/protocol.md §5.9).
     var tasks: [String: HubTask] = [:]
-    /// Other spaces advertised by this hub over a relay link, by target `hubId` (docs/spaces.md §2.2).
-    /// TODO(spaces-s1): decode from `FleetUpdate.linked_spaces` once `wt/spaces-s1` lands.
+    /// Other spaces advertised by this hub over a relay link, by target `hubId` (docs/protocol.md §11.7).
     var linkedSpaces: [String: LinkedSpace] = [:]
 
     func applying(_ u: Bonfire_V1_FleetUpdate) -> Fleet {
@@ -45,7 +44,14 @@ struct Fleet: Equatable {
         for p in u.personas { f.personas[p.family] = p }
         for p in u.projects { f.projects[p.id] = p }
         for t in u.tasks { f.tasks[t.id] = t }
-        // TODO(spaces-s1): apply `u.linkedSpaces` and `d.kind == "linked_space"` here once S1 proto lands.
+        // Protocol §11.7: full snapshot lists every relay space; non-empty list on an
+        // incremental update replaces the client's copy; empty on incremental means unchanged.
+        if u.full || !u.spaces.isEmpty {
+            f.linkedSpaces = Dictionary(
+                u.spaces.filter { !$0.hubID.isEmpty }.map { ($0.hubID, LinkedSpace($0)) },
+                uniquingKeysWith: { _, newer in newer }
+            )
+        }
         for d in u.deleted {
             switch d.kind {
             case "machine": f.machines[d.key] = nil
@@ -55,6 +61,7 @@ struct Fleet: Equatable {
             case "persona": f.personas[d.key] = nil
             case "project": f.projects[d.key] = nil
             case "task": f.tasks[d.key] = nil
+            case "linked_space": f.linkedSpaces[d.key] = nil
             default: break
             }
         }
@@ -85,6 +92,7 @@ struct Fleet: Equatable {
             $0.personas = Array(personas.values)
             $0.projects = Array(projects.values)
             $0.tasks = Array(tasks.values)
+            $0.spaces = linkedSpaces.values.sorted { $0.hubId < $1.hubId }.map(\.proto)
         }
     }
 

@@ -2,6 +2,8 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, us
 
 import { useTransport } from "@/model/hub";
 import type { Delivery, SessionView as Session } from "@/model/types";
+import { failureText, putBack } from "@/model/transport";
+import { useDraftId } from "@/model/messageId";
 import { cn } from "@/ui/cn";
 import { enterAction, escapeAction } from "@/ui/enterToSend";
 import { CloseIcon, SendIcon, StopIcon } from "@/ui/icons";
@@ -47,6 +49,8 @@ export const SendBox = forwardRef<SendBoxHandle, {
   onCancel?: () => void;
 }>(function SendBox({ session, name, steer = false, onSteerOff, line = false, focusOnMount = false, onSent, onCancel }, ref) {
   const transport = useTransport();
+  // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
+  const draftId = useDraftId();
   const [value, setValue] = useState("");
   const [said, setSaid] = useState<Sent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,21 +85,22 @@ export const SendBox = forwardRef<SendBoxHandle, {
     setValue("");
     setError(null);
     field.current?.focus();
-    transport.send(session.id, text, working ? way : undefined).then(
+    transport.send(session.id, text, working ? way : undefined, draftId.for(text)).then(
       () => {
+        draftId.sent();
         setSaid(how);
         if (how === "steer") onSteerOff?.();
         onSent?.(how);
       },
       (e: unknown) => {
-        setValue(text);
-        setError(`没发出去：${e instanceof Error ? e.message : String(e)}`);
+        if (putBack(e)) setValue(text);
+        setError(failureText("没发出去", e));
       },
     );
   };
 
   const interrupt = () =>
-    transport.interrupt(session.id).catch((e: unknown) => setError(`没中断成：${e instanceof Error ? e.message : String(e)}`));
+    transport.interrupt(session.id).catch((e: unknown) => setError(failureText("没中断成", e)));
 
   const placeholder = !working
     ? `跟「${name}」说…`

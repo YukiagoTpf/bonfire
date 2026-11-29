@@ -89,3 +89,24 @@ export function percent(fraction: number): string {
 export function meterLevel(fraction: number): "normal" | "warning" | "danger" {
   return fraction >= 0.95 ? "danger" : fraction >= 0.8 ? "warning" : "normal";
 }
+
+/**
+ * A model as people call it, as iOS shows it (Controls.swift modelName):
+ * Claude's "claude-opus-5-5[1m]" is 「Opus 5.5 · 1M」; others stay as the
+ * agent says (ui-guidelines 11.2). A provider in front ("<gateway>/…",
+ * Pi's "deepseek/…") is taken off first. Only for showing: requests keep
+ * the agent's id.
+ */
+export function modelName(model: string): string {
+  let m = model.slice(model.lastIndexOf("/") + 1);
+  const long = m.toLowerCase().endsWith("[1m]");
+  if (long) m = m.slice(0, -4);
+  if (m.startsWith("claude-")) {
+    const parts = m.slice(7).split("-");
+    // Numbers make the version; a date at the end does not count.
+    const version = parts.filter((p) => p.length < 8 && /^\d+$/u.test(p)).join(".");
+    const family = parts.find((p) => !/^\d+$/u.test(p));
+    if (family) m = family.charAt(0).toUpperCase() + family.slice(1) + (version ? ` ${version}` : "");
+  }
+  return long ? `${m} · 1M` : m;
+}

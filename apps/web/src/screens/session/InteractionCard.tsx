@@ -3,12 +3,13 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { answerText, answerWords, answered, choicesOf, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
 import { useNames } from "@/model/names";
-import { SCOPE_WORDS, scopesOffered } from "@/model/permission";
-import type { Resolution } from "@/model/transport";
+import { allowNeedsConfirm, SCOPE_WORDS, scopesOffered } from "@/model/permission";
+import { MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { BackIcon, PermissionIcon, PlanIcon, QuestionIcon, type Icon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -46,7 +47,7 @@ export function InteractionCard({
       await onRespond(resolution);
       announce(resolutionLine(interaction, resolution));
     } catch (e) {
-      setError(failedLine(resolution, e instanceof Error ? e.message : String(e)));
+      setError(e instanceof MaybeDoneError ? e.message : failedLine(resolution, e instanceof Error ? e.message : String(e)));
     } finally {
       setBusy(null);
     }
@@ -79,7 +80,7 @@ function PendingCard({
     case "permission":
       return <PermissionCard interaction={interaction} busy={busy} act={act} />;
     case "question":
-      return <QuestionCard interaction={interaction} busy={busy !== null} onAnswer={(text) => act("answer", { kind: "answer", text })()} />;
+      return <QuestionCard interaction={interaction} busy={busy !== null} onAnswer={(text, answers) => act("answer", { kind: "answer", text, answers })()} />;
     case "plan":
       return <PlanCard interaction={interaction} busy={busy} act={act} />;
     case "dialog":
@@ -116,10 +117,14 @@ function PermissionCard({
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
   const offered = scopesOffered(interaction);
-  const [scope, setScope] = useState<PermissionScope>("once");
+  // Narrowest first; a runtime agent may have no 「只这一次」, or no way to allow at all (only 拒绝 then, 1.11).
+  const [scope, setScope] = useState<PermissionScope>(offered[0]?.scope ?? "once");
   const [explaining, setExplaining] = useState(false);
   const [why, setWhy] = useState("");
+  // Cannot be undone: a yes first, not one click (6.1, 6.4).
+  const [confirming, setConfirming] = useState(false);
   const deny = act("deny", { kind: "permission", allow: false });
+  const allow = act("allow", { kind: "permission", allow: true, scope });
   return (
     <Card padding="sm" accent="waiting">
       <CardTitle icon={PermissionIcon}>{interaction.tool === "edit" ? "要改文件" : interaction.tool === "shell" ? "要运行命令" : `要用 ${interaction.tool}`}</CardTitle>
@@ -164,9 +169,11 @@ function PermissionCard({
             </Pill>
           ) : null}
           <span className="ml-auto flex gap-2">
-            <Button size="sm" busy={busy === "allow"} onClick={act("allow", { kind: "permission", allow: true, scope })}>
-              {SCOPE_WORDS[scope].allow}
-            </Button>
+            {offered.length > 0 ? (
+              <Button size="sm" busy={busy === "allow"} onClick={allowNeedsConfirm(interaction) ? () => setConfirming(true) : allow}>
+                {SCOPE_WORDS[scope].allow}
+              </Button>
+            ) : null}
             {interaction.rejectWithMessage ? (
               <Menu
                 trigger={
@@ -186,6 +193,14 @@ function PermissionCard({
           </span>
         </div>
       )}
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title="允许这一步？"
+        description={`「${interaction.summary}」做了就改不回来。`}
+        confirmLabel={SCOPE_WORDS[scope].allow}
+        onConfirm={allow}
+      />
     </Card>
   );
 }
@@ -215,7 +230,7 @@ function QuestionCard({
 }: {
   interaction: Extract<InteractionView, { kind: "question" }>;
   busy: boolean;
-  onAnswer: (text: string) => Promise<void>;
+  onAnswer: (text: string, answers: QuestionAnswer[]) => Promise<void>;
 }) {
   const questions = interaction.questions.map((q) => ({ ...q, choices: choicesOf(q.options) }));
   const count = questions.length;
@@ -239,7 +254,7 @@ function QuestionCard({
   };
   const set = (index: number, change: Partial<QuestionAnswer>) =>
     setAnswers((all) => all.map((a, i) => (i === index ? { ...a, ...change } : a)));
-  const submit = (final = answers) => onAnswer(answerText(final));
+  const submit = (final = answers) => onAnswer(answerText(final), final);
 
   const onlyOne = count === 1;
   const q = questions[step];
@@ -381,8 +396,12 @@ function PlanCard({
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" busy={busy === "approve"} onClick={act("approve", { kind: "plan", approve: true })}>
-            批准计划
+          {/* How it goes on, in the agent's own words (11.2); never left for the agent to pick (iOS PlanForm). */}
+          <Button size="sm" busy={busy === "approve-edits"} onClick={act("approve-edits", { kind: "plan", approve: true, mode: "acceptEdits" })}>
+            批准，accept edits
+          </Button>
+          <Button size="sm" busy={busy === "approve-each"} onClick={act("approve-each", { kind: "plan", approve: true, mode: "default" })}>
+            批准，逐个确认
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setRejecting(true)}>
             打回

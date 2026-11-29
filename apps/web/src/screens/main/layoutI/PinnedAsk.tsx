@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
 import type { SessionView as Session } from "@/model/types";
+import { failureText } from "@/model/transport";
 import { Button } from "@/ui/Button";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { BackIcon, ForwardIcon } from "@/ui/icons";
@@ -126,7 +127,7 @@ function MessageAsk({ session }: { session: Session }) {
                 transport
                   .send(session.id, label)
                   .then(() => setSent(label))
-                  .catch((e: unknown) => setError(`没回答成：${e instanceof Error ? e.message : String(e)}`))
+                  .catch((e: unknown) => setError(failureText("没回答成", e)))
                   .finally(() => setBusy(null));
               }}
             >

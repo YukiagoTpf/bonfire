@@ -4,7 +4,8 @@ import { useHub, useTransport } from "@/model/hub";
 import { leaderStatus } from "@/model/leaderStatus";
 import { lastWords } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
-import { AGENT_NAME } from "@/model/words";
+import { agentName } from "@/model/words";
+import { failureText } from "@/model/transport";
 import { cn } from "@/ui/cn";
 import { InterjectIcon, StopIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -117,7 +118,7 @@ function BoardRow({
             <StateMark state={state} />
             <span className={cn("min-w-0 truncate text-sm text-text", state === "unseen" && "font-medium")}>{name}</span>
             <span className="shrink-0 text-xs text-secondary">
-              {AGENT_NAME[session.agent]} · <CardTimeText time={ask ? { since: session.escalation?.at ?? session.updatedAt, now: hub.now, style: "ago" } : status.time} />
+              {agentName(session.agent)} · <CardTimeText time={ask ? { since: session.escalation?.at ?? session.updatedAt, now: hub.now, style: "ago" } : status.time} />
             </span>
           </span>
           <span className="truncate pl-4 text-xs text-secondary">{line}</span>
@@ -138,7 +139,7 @@ function BoardRow({
                   transport
                     .interrupt(session.id)
                     .then(() => setSaid("stopped"))
-                    .catch((e: unknown) => setError(`没中断成：${e instanceof Error ? e.message : String(e)}`))
+                    .catch((e: unknown) => setError(failureText("没中断成", e)))
                     .finally(() => setStopping(false));
                 }}
               />

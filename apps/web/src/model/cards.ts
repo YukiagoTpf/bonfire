@@ -164,7 +164,8 @@ export function answerData(snapshot: HubSnapshot, session: SessionView): AnswerD
   const interaction = escalationCard(snapshot, session);
   if (interaction?.state === "pending") {
     // One that cannot be undone is never allowed from a card away from it (ui-guidelines 6.4): it opens the session.
-    if (interaction.kind === "permission") return interaction.destructive ? { kind: "open", label: "打开会话" } : { kind: "allow" };
+    // The row's 「允许」 is this once: a card that cannot (a runtime agent's) or must not be (6.4) opens the session.
+    if (interaction.kind === "permission") return interaction.destructive || !interaction.scopes.includes("once") ? { kind: "open", label: "打开会话" } : { kind: "allow" };
     if (interaction.kind === "dialog") return { kind: "choose", choices: interaction.options.map((o) => ({ label: o.label })) };
     if (interaction.kind === "plan") return { kind: "open", label: "看计划" };
     const only = interaction.questions.length === 1 ? interaction.questions[0] : undefined;

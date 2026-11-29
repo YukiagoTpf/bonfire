@@ -14,6 +14,11 @@ export const AGENT_NAME: Record<AgentKind, string> = {
   agy: "Agy",
 };
 
+/** An agent's name; one the screens do not know (a plugin's) keeps its own. */
+export function agentName(agent: AgentKind): string {
+  return (AGENT_NAME as Partial<Record<string, string>>)[agent] ?? agent;
+}
+
 export const ATTENTION_WORD: Record<Attention, string> = {
   waiting: "要你回答",
   new: "新进展",

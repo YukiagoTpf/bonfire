@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { scopesOffered } from "./permission";
+import { allowNeedsConfirm, scopesOffered } from "./permission";
 import type { InteractionView } from "./types";
 
 type Permission = Extract<InteractionView, { kind: "permission" }>;
@@ -17,5 +17,18 @@ describe("scopesOffered", () => {
   });
   it("marks allowing for good with its note and the warning colour", () => {
     expect(scopesOffered(base).at(-1)).toEqual({ scope: "always", detail: "以 npm 开头的命令", warning: true });
+  });
+});
+
+describe("review fixes", () => {
+  // H2: a runtime card may not allow just this once; it offers only what it has.
+  it("offers only the scopes the card has, once included", () => {
+    expect(scopesOffered({ ...base, scopes: ["session"] }).map((s) => s.scope)).toEqual(["session"]);
+    expect(scopesOffered({ ...base, scopes: [] })).toEqual([]);
+  });
+  // L5: allowing what cannot be undone takes a yes first, as on iOS (6.1, 6.4).
+  it("asks before allowing what cannot be undone", () => {
+    expect(allowNeedsConfirm({ ...base, destructive: true })).toBe(true);
+    expect(allowNeedsConfirm(base)).toBe(false);
   });
 });

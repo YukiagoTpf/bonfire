@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { meterLevel, percent, tokens } from "@/model/format";
-import { useHub, useTransport } from "@/model/hub";
+import { meterLevel, modelName, percent, tokens } from "@/model/format";
+import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, workersOf } from "@/model/selectors";
-import type { SessionOption } from "@/model/transport";
+import { useDraftId } from "@/model/messageId";
+import { failureText, putBack, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar, SuperAgentAvatar } from "@/ui/Avatar";
@@ -105,6 +106,7 @@ export function SessionView({
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
 
+  useWatch(sessionId);
   // Seen once open (新进展 → quiet); not while it sits on the strip's hidden page.
   const visible = usePaneVisible();
   useEffect(() => {
@@ -358,6 +360,8 @@ function SessionComposer({
   const transport = useTransport();
   const names = useNames();
   const [draft, setDraft] = useState("");
+  // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
+  const draftId = useDraftId();
   const [target, setTarget] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -390,6 +394,8 @@ function SessionComposer({
             setResuming(true);
             try {
               await transport.resumeSession(session.id);
+            } catch (e) {
+              onNotice({ tone: "error", text: failureText("没恢复成", e) });
             } finally {
               setResuming(false);
             }
@@ -411,9 +417,9 @@ function SessionComposer({
       <Pill
         label="模型"
         disabled={working}
-        menu={caps.liveModelSwitch ? <MenuChoices label="模型" value={session.model} options={session.models.map((m) => ({ value: m, label: m }))} onChange={change("model")} /> : undefined}
+        menu={caps.liveModelSwitch ? <MenuChoices label="模型" value={session.model} options={session.models.map((m) => ({ value: m, label: modelName(m) }))} onChange={change("model")} /> : undefined}
       >
-        {session.model}
+        {modelName(session.model)}
       </Pill>
       {session.effort && session.efforts.length > 0 ? (
         <Pill
@@ -468,7 +474,7 @@ function SessionComposer({
     </>
   );
 
-  const summary: Array<{ key: string; text: string; tone?: "default" | "warning" | "danger" }> = [{ key: "model", text: session.model }];
+  const summary: Array<{ key: string; text: string; tone?: "default" | "warning" | "danger" }> = session.model ? [{ key: "model", text: modelName(session.model) }] : [];
   if (session.effort && session.efforts.length > 0) summary.push({ key: "effort", text: session.effort });
   if (caps.permissionModes.length > 0 && session.permissionMode) {
     summary.push({ key: "mode", text: permissionModeName(session.permissionMode), tone: DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default" });
@@ -508,11 +514,17 @@ function SessionComposer({
       onSend={(text, other) => {
         const handTo = chat ? target : null;
         setTarget(null);
-        transport.send(session.id, withTarget(text, handTo), working ? (other ? otherWay : way) : undefined).catch((e: unknown) => {
-          setDraft(text);
-          setTarget(handTo);
-          onNotice({ tone: "error", text: `没发出去：${e instanceof Error ? e.message : String(e)}` });
-        });
+        const words = withTarget(text, handTo);
+        transport.send(session.id, words, working ? (other ? otherWay : way) : undefined, draftId.for(words)).then(
+          () => draftId.sent(),
+          (e: unknown) => {
+            if (putBack(e)) {
+              setDraft(text);
+              setTarget(handTo);
+            }
+            onNotice({ tone: "error", text: failureText("没发出去", e) });
+          },
+        );
       }}
       onInterrupt={
         caps.interrupt

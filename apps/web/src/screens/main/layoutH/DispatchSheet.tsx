@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useHub, useTransport } from "@/model/hub";
 import { projectKeepers } from "@/model/selectors";
 import { NAMES } from "@/model/names";
+import { failureText, putBack } from "@/model/transport";
 import { LineInput } from "@/ui/LineInput";
 import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
@@ -51,8 +52,8 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
                 transport.askKeeper(project, text).then(
                   () => setResult({ tone: "done", text: `已发给 ${name}` }),
                   (e: unknown) => {
-                    setDraft(text);
-                    setResult({ tone: "error", text: `没发出去：${e instanceof Error ? e.message : String(e)}` });
+                    if (putBack(e)) setDraft(text);
+                    setResult({ tone: "error", text: failureText("没发出去", e) });
                   },
                 );
               }}

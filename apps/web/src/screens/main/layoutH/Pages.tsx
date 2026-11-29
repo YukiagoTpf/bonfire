@@ -1,11 +1,14 @@
 import { useState, type ReactNode } from "react";
 
+import { useAccount } from "@/model/account";
 import { useHub } from "@/model/hub";
 import { isListed, projectKeepers } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
+import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
 import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, TerminalIcon, type Icon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -158,8 +161,46 @@ function ManagePage({ onBack, short }: { onBack: () => void; short: boolean }) {
             {`演示里还没有「${said}」这一页`}
           </Notice>
         ) : null}
+        <RemoveFirelink />
       </div>
     </SubPage>
+  );
+}
+
+/**
+ * The web app's sign-out: revokes this browser on the Firelink and goes
+ * back to pairing. Last on the page, red, asked first (ui-guidelines 1.5,
+ * 6.1); a failure says so under it (5.10). Only where the app is paired.
+ */
+function RemoveFirelink() {
+  const account = useAccount();
+  const hub = useHub();
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!account) return null;
+  return (
+    <div className="mt-4 flex flex-col items-start gap-2">
+      <Button variant="danger" onClick={() => setAsking(true)}>
+        移除这个 Firelink
+      </Button>
+      {error ? (
+        <Notice tone="error" onDismiss={() => setError(null)}>
+          {`没移除成：${error}`}
+        </Notice>
+      ) : null}
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={`从这个浏览器移除 ${hub.hub.name}？`}
+        description="这个浏览器上的配对会失效，再用要重新配对。电脑和别的设备不受影响。"
+        confirmLabel="移除"
+        onConfirm={() =>
+          account.signOut().catch((e: unknown) => {
+            setError(e instanceof Error ? e.message : String(e));
+          })
+        }
+      />
+    </div>
   );
 }
 

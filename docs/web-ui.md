@@ -88,7 +88,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | --- | --- |
 | `npm run dev` | 开发：gallery、fixtures；`/app` 是真的 App，连 `BONFIRE_DEV_HUB`（第 8.4 节） |
 | `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP |
-| `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；`npm run preview` 起服务 |
+| `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；预览包的 CSP 允许嵌同源的演示页；`npm run preview` 起服务 |
 
 `scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的东西（`BONFIRE_DEV_`、加 token 的请求头）。
 
@@ -178,8 +178,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ## 9. 主界面：Web 这边的做法
 
-- 终端按钮打开会话上方的独立页；会话留在原处，覆盖时不可点。页面按现有协议订阅 `terminal/<会话>`，用 xterm.js 画原始帧。接管期间才发送按键、粘贴和尺寸；Shift+Esc 把焦点从网格移回返回按钮。页面和 WebSocket 继续用同源 CSP。
-- Gallery 的 `terminal` 有镜像、接管、被占用、被抢占、流结束五种假数据。控制权与「回到电脑」依设备角色和环境判断。
+- 布局 H 的终端按钮打开独立页。布局 I 在该会话的格内打开终端，侧栏、标签栏和其它格照常可用。两种布局都保留被覆盖的会话。页面按现有协议订阅 `terminal/<会话>`，用 xterm.js 画原始帧。接管期间才发送按键、粘贴和尺寸。主指针为粗指针时显示触控按键栏；键盘设备在终端里用系统粘贴。Shift+Esc 把焦点从网格移回返回按钮。页面和 WebSocket 继续用同源 CSP。
+- Gallery 的 `terminal` 有镜像、接管、被占用、被抢占、流结束五种假数据。同一路径按视口宽度显示布局 H 或 I；在手机或开启触控模拟的浏览器里看接管键栏。控制权与「回到电脑」依设备角色和环境判断。
 
 `layout.md` 第 12 节定排法；这里记 Web 怎么做到、用哪些代码。
 

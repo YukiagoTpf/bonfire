@@ -1372,6 +1372,7 @@ daemon 转发 herdr 的终端流（`herdr terminal session observe` 或 `control
 规则在 `architecture.md`「交接规则」，协议上是这样：
 
 - App 离开终端页：发 `TerminalRelease{session}` 事件，再退订。驾驶者不发 `TerminalRelease` 直接退订，也立即放手。
+  - Web 桌面关闭或换走终端所在的格时，同样放手再退订。
 - App 进后台：发 `TerminalRelease{session, after_seconds: 25}`。25 秒内重新接管（订阅时带 `control`，或者 `TerminalControl`），hub 就取消这次放手。
 - 连接断了：hub 等 25 秒的宽限期再放手。
 - 没人看了，hub 发 `TerminalClose` 让 daemon 关流。

@@ -7,6 +7,7 @@ import { NAMES } from "@/model/names";
 import { EmptyState } from "@/ui/EmptyState";
 
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
+import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { RoutePage } from "../layoutH/Pages";
 import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
@@ -101,7 +102,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const onKey = (e: KeyboardEvent) => {
-    if (document.querySelector("[data-terminal-page]")) return;
+    if (e.target instanceof Element && e.target.closest("[data-terminal-page]")) return;
     const action = keyAction(e);
     if (!action) return;
     // Over an open dialog or menu, the page's keys stay out.
@@ -209,7 +210,9 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           {line ? <span className="min-w-0 truncate text-xs text-secondary tabular-nums">· {line}</span> : null}
         </header>
         <div className="min-h-0 flex-1">
-          <FireKeeperPage newChat={false} onDismissNewChat={() => undefined} onOpen={openSession} elsewhere={elsewhere} />
+          <TerminalDock sessionId={hub.sessions.find((session) => session.role === "super")?.id}>
+            <FireKeeperPage newChat={false} onDismissNewChat={() => undefined} onOpen={openSession} elsewhere={elsewhere} />
+          </TerminalDock>
         </div>
       </div>
     );

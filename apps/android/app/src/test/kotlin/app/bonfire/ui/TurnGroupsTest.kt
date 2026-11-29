@@ -132,6 +132,7 @@ class TurnGroupsTest {
         // Running, no answer yet: what it does now.
         assertEquals("工作中", turnResult(turn("1", "x", state = TurnState.TURN_STATE_RUNNING)))
         assertEquals("改 jp.go", turnResult(turn("1", "x", state = TurnState.TURN_STATE_RUNNING).copy(activity_kind = ToolKind.TOOL_KIND_EDIT, activity = "parser/jp.go")))
+        assertEquals("已中断", turnResult(turn("1", "x", state = TurnState.TURN_STATE_INTERRUPTED)))
         assertEquals("", turnResult(turn("1", "x")))
     }
 

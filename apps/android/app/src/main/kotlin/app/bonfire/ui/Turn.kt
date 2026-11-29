@@ -317,10 +317,12 @@ fun TurnView(
     onRetry: (() -> Unit)? = null,
     // The team's words this turn starts a run of (teamWords): one line on top, in place of its prompt.
     teamWords: List<String> = emptyList(),
+    // The session is waiting on the user: no activity spinner (docs/ui-guidelines.md 9.7).
+    waiting: Boolean = false,
     bubble: @Composable (String, String?, List<bonfire.v1.Attachment>) -> Unit,
 ) {
     if (isCommand(t)) {
-        CommandLine(t)
+        CommandLine(t, waiting)
         return
     }
     val scope = rememberCoroutineScope()
@@ -385,9 +387,13 @@ fun TurnView(
         val unplaced = t.shared.filter { a -> segs.none { it is Segment.Work && it.holds(a.seq) } }
         if (unplaced.isNotEmpty()) AttachmentList(unplaced, end = false)
         if (writing) LiveWords(live)
-        if (running) Activity(t, writing)
+        if (running && !waiting) Activity(t, writing)
         if (t.state == TurnState.TURN_STATE_INTERRUPTED) {
-            Tag("被中断")
+            Text(
+                interruptedLine(t),
+                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                color = palette.textSecondary,
+            )
         }
         if (!running) {
             Summary(t, cwd) { kind ->
@@ -411,7 +417,7 @@ fun isUnchanged(t: Turn) = isCommand(t) && t.steps.isNotEmpty() && t.steps.all {
 
 /** Such a turn as one quiet line: the command and what it said. */
 @Composable
-private fun CommandLine(t: Turn) {
+private fun CommandLine(t: Turn, waiting: Boolean = false) {
     val p = palette
     val said = t.steps.firstOrNull { it.label != "compacted" && it.text.isNotEmpty() }?.text?.lineSequence()?.first().orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -421,7 +427,7 @@ private fun CommandLine(t: Turn) {
             Text(t.prompt, style = Mono, color = p.textSecondary, maxLines = 1)
             when {
                 said.isNotEmpty() -> Text(said, style = MaterialTheme.typography.labelSmall, color = p.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                t.state == TurnState.TURN_STATE_RUNNING -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = p.textTertiary)
+                t.state == TurnState.TURN_STATE_RUNNING && !waiting -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = p.textTertiary)
             }
         }
     }
@@ -626,7 +632,7 @@ private fun StepItem(it: Item) {
 }
 
 fun noticeLabel(kind: String) = when (kind) {
-    "interrupted" -> "被中断"
+    "interrupted" -> "已中断"
     "compacted" -> "上下文已压缩"
     "task_notification" -> "后台任务"
     "api_error" -> "API 出错"

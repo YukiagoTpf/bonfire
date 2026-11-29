@@ -1,9 +1,16 @@
 package app.bonfire.ui
 
+import bonfire.v1.Attention
 import bonfire.v1.Interaction
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import bonfire.v1.ToolKind
+import bonfire.v1.Turn
+import bonfire.v1.TurnState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /** UI words for the unified states (docs/architecture.md §6.3). */
 fun stateLabel(s: SessionState): String = when (s) {
@@ -96,7 +103,7 @@ fun fileName(path: String): String = path.trimEnd('/').substringAfterLast('/').i
 
 /**
  * What the agent is doing (docs/ui-polish.md U1): a tool call in flight,
- * or, with none, thinking.
+ * or, with none, thinking. Prose fields strip Markdown (docs/ui-guidelines.md 9.7).
  */
 fun activityLabel(kind: ToolKind, about: String): String = when (kind) {
     ToolKind.TOOL_KIND_UNSPECIFIED -> "思考中"
@@ -104,11 +111,40 @@ fun activityLabel(kind: ToolKind, about: String): String = when (kind) {
     ToolKind.TOOL_KIND_EDIT -> "改 ${fileName(about)}"
     ToolKind.TOOL_KIND_RUN -> "运行 $about"
     ToolKind.TOOL_KIND_SEARCH -> "搜索 $about"
-    ToolKind.TOOL_KIND_WEB -> "上网查 $about"
-    ToolKind.TOOL_KIND_AGENT -> "子 agent：$about"
+    ToolKind.TOOL_KIND_WEB -> preview(about).let { if (it.isEmpty()) "上网查" else "上网查 $it" }
+    ToolKind.TOOL_KIND_AGENT -> preview(about).let { if (it.isEmpty()) "子 agent" else "子 agent：$it" }
     ToolKind.TOOL_KIND_TASKS -> "更新待办"
-    else -> "调用 $about"
+    else -> preview(about).let { if (it.isEmpty()) "调用工具" else "调用 $it" }
 }
+
+/** A queued message's note (docs/ui-guidelines.md 8.13): 「等这轮结束」 alone; 「下一条」「第 2 条」 with more. */
+fun queuedLabel(index: Int, count: Int): String = when {
+    count <= 1 -> "等这轮结束"
+    index == 0 -> "下一条"
+    else -> "第 ${index + 1} 条"
+}
+
+/** The composer's placeholder and send label while the agent works (docs/ui-guidelines.md 8.13). */
+fun sendWhileWorking(busyDefault: String?): String = if (busyDefault == "steer") "立即发送" else "等这轮结束再发"
+
+/** "14:32", 24-hour clock (docs/ui-guidelines.md 11.6). */
+fun clock24(ms: Long, zone: TimeZone = TimeZone.getDefault()): String =
+    SimpleDateFormat("HH:mm", Locale.ROOT).apply { timeZone = zone }.format(Date(ms))
+
+/** End line of a user-interrupted turn (docs/ui-guidelines.md 9.7): 「已中断 · 14:32」, or 「已中断」 without a time. */
+fun interruptedLine(t: Turn, zone: TimeZone = TimeZone.getDefault()): String {
+    val at = t.ended_at_ms.takeIf { it > 0 } ?: t.started_at_ms
+    return if (at > 0) "已中断 · ${clock24(at, zone)}" else "已中断"
+}
+
+/** Whether the session waits on the user, not working (docs/ui-guidelines.md 9.7). */
+fun isWaitingOnUser(session: SessionSummary?, pendingCards: Int): Boolean =
+    pendingCards > 0 || session?.state == SessionState.SESSION_STATE_NEEDS_YOU ||
+        (session?.pending_interactions ?: 0) > 0 || session?.attention == Attention.ATTENTION_WAITING_ON_YOU
+
+/** Whether a turn shows its live activity line and spinner (docs/ui-guidelines.md 9.7). */
+fun showsActivity(turnState: TurnState, session: SessionSummary?, pendingCards: Int): Boolean =
+    turnState == TurnState.TURN_STATE_RUNNING && !isWaitingOnUser(session, pendingCards)
 
 /** A kind of tool call, short: "跑命令". */
 fun toolKindName(kind: ToolKind): String = when (kind) {
@@ -138,12 +174,21 @@ private val mdLead = Regex("""^(#+|[-*+>]|\d+[.)])\s+""")
 private val mdLink = Regex("""!?\[([^\]]*)]\([^)]*\)""")
 private val mdMarks = Regex("""\*\*|__|~~|`""")
 
+private fun stripMdLead(line: String): String {
+    var s = line
+    while (true) {
+        val next = mdLead.replace(s, "")
+        if (next == s) return s
+        s = next
+    }
+}
+
 /** An agent's last words as one plain paragraph: no Markdown marks, no code blocks, no breaks. */
 fun preview(markdown: String): String {
     var fence = false
     return markdown.lineSequence().map { it.trim() }.filter { l ->
         if (l.startsWith("```")) { fence = !fence; false } else !fence && l.isNotEmpty() && l.trim('-', '*', '_', '|', ':', ' ').isNotEmpty()
-    }.joinToString(" ") { mdMarks.replace(mdLink.replace(mdLead.replace(it, ""), "$1"), "") }
+    }.joinToString(" ") { mdMarks.replace(mdLink.replace(stripMdLead(it), "$1"), "") }
 }
 
 /**

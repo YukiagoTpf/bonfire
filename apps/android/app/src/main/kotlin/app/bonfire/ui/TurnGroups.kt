@@ -166,6 +166,7 @@ fun turnResult(t: Turn): String {
     val cause = causeOf(t)
     digestHalves(t, cause)?.let { (asked, got) -> return got.ifEmpty { asked } }
     if (t.answer.isBlank()) {
+        if (t.state == TurnState.TURN_STATE_INTERRUPTED) return "已中断"
         if (t.state != TurnState.TURN_STATE_RUNNING) return ""
         return if (t.activity.isBlank() && t.activity_kind == ToolKind.TOOL_KIND_UNSPECIFIED) "工作中" else activityLabel(t.activity_kind, t.activity)
     }

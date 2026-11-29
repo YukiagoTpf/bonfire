@@ -303,8 +303,9 @@ type acpRunner struct {
 	owedSteerEvents           []runtime.Event // see takeOwedSteerEvents
 	owedStarts                []*pendingStart // see finishPendingTurnStart
 	loopWake                  chan struct{}
-	replayingHeld             bool       // replayAndSettle is replaying held output (readLoop only)
-	heldForPendingNext        heldOutput // output of the wake in pendingNext (holdForPendingNext)
+	replayingHeld             bool          // replayAndSettle is replaying held output (readLoop only)
+	replayingPS               *pendingStart // the owed start replayAndSettle is in (readLoop only)
+	heldForPendingNext        heldOutput    // output of the wake in pendingNext (holdForPendingNext)
 	pendingNext               *pendingNextTurn
 	rpcWaiters                map[string]chan rpcMessage
 	openTools                 map[string]openToolState
@@ -2211,6 +2212,11 @@ func (r *acpRunner) holdForPendingNext(env sessionUpdateEnvelope, kind string, p
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.replayingHeld {
+		// The updates being replayed (or newer output on readLoop once replay
+		// has started): process them, do not put them back on the hold.
+		return false
+	}
 	if ps := r.owedStartForActiveLocked(); ps != nil {
 		// The turn is open, but its held output is still to be replayed on
 		// readLoop: its newer output goes after it (round 12 L-1).
@@ -2253,9 +2259,15 @@ func (h *heldOutput) add(kind, toolID string, params json.RawMessage) {
 
 // owedStartForActiveLocked returns the start of the active turn when it was handed
 // off to readLoop and its held output is not replayed yet (r.mu held).
+// runOwedStarts copies owedStarts and nils the slice before replay; replayingPS
+// keeps the turn visible so a local Interrupt settle sets preDone instead of
+// opening a turn that never ends (held output landing after the slot is free).
 func (r *acpRunner) owedStartForActiveLocked() *pendingStart {
 	if !r.inTurn {
 		return nil
+	}
+	if r.replayingPS != nil && r.replayingPS.turnID == r.activeTurnID {
+		return r.replayingPS
 	}
 	for _, ps := range r.owedStarts {
 		if ps.turnID == r.activeTurnID {
@@ -2441,19 +2453,23 @@ func (r *acpRunner) runOwedStarts() {
 
 // replayAndSettle replays ps's held output and settles a turn already done.
 func (r *acpRunner) replayAndSettle(ps *pendingStart) {
+	// Mark the turn owed for the whole replay, including the test hook, so an
+	// Interrupt that times out while emit is blocked still sees it.
+	r.mu.Lock()
+	r.replayingHeld = true
+	r.replayingPS = ps
+	r.mu.Unlock()
 	if h := testHookReplayHeld.Load(); h != nil {
 		(*h)()
 	}
 	// Held output belongs to this turn even when tagged with a superseded wake's
 	// promptId, which is settled by now (deferNextLocked).
-	r.mu.Lock()
-	r.replayingHeld = true
-	r.mu.Unlock()
 	for _, u := range ps.held.Updates {
 		r.handleSessionUpdate(u, nil)
 	}
 	r.mu.Lock()
 	r.replayingHeld = false
+	r.replayingPS = nil
 	r.mu.Unlock()
 	if n := ps.held.DroppedBytes; n > 0 {
 		r.emit(func(m runtime.EventMeta) runtime.Event {

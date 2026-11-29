@@ -261,9 +261,17 @@ func TestPushPrefsAndDeadTokens(t *testing.T) {
 	r.fs.gone["tok2"] = true
 	r.fs.mu.Unlock()
 	openQuestion(r.d, t, "q2")
+	// The token is deleted first and the count is refreshed after it, in
+	// another goroutine, so waiting for the store alone can read the old
+	// count.
 	waitFor(t, "dead token forgotten", func() bool {
 		ts, _ := r.store.PushTargets()
-		return len(ts) == 0
+		if len(ts) != 0 {
+			return false
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.pushable == 0
 	})
 	r.mu.Lock()
 	pushable := r.pushable

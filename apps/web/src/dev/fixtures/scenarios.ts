@@ -2,7 +2,7 @@ import type { TerminalStatus } from "@/model/terminal";
 import type { ModelOption } from "@/model/transport";
 import type { AgentKind, HubSnapshot, SessionView, TurnView } from "@/model/types";
 
-import { NOW, baseSnapshot, minutesAgo, todoList } from "./base";
+import { NOW, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM, baseSnapshot, minutesAgo, todoList } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
 
 export interface Scenario {
@@ -18,6 +18,10 @@ export interface Scenario {
     failModels?: boolean;
     /** loadEarlier fails, to see the earlier-turns error and retry. */
     failEarlier?: boolean;
+    /** Note ids whose first saveLedgerNote throws ConflictError (ui-guidelines 5.12). */
+    conflictNoteIds?: string[];
+    /** confirmHandoff throws MaybeDoneError to test ambiguous-outcome handling (5.4, 5.7). */
+    handoffMaybeDone?: boolean;
     /** Per-session ModelOption list returned by FakeTransport.listModels. */
     models?: Record<string, ModelOption[]>;
     /** Per-session older turn pages returned one by one from FakeTransport.loadEarlier. */
@@ -46,7 +50,16 @@ function withLongTitles(): HubSnapshot {
     if (s.id === "grok:l-ci") long(s, LONG_EN);
     if (s.id === "pi:s-notes") long(s, `${LONG_ZH}（${LONG_EN}）`);
   }
-  snap.projects.push({ id: "a-really-long-project-name-for-the-monorepo-tooling", name: "a-really-long-project-name-for-the-monorepo-tooling", machines: ["dev-box"], dirs: ["/home/me/a-really-long-project-name-for-the-monorepo-tooling"] });
+  snap.projects.push({
+    id: "a-really-long-project-name-for-the-monorepo-tooling",
+    name: "a-really-long-project-name-for-the-monorepo-tooling",
+    keys: ["path:m-2/native/home/me/a-really-long-project-name-for-the-monorepo-tooling"],
+    locations: [{ machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/a-really-long-project-name-for-the-monorepo-tooling" }],
+    machines: ["dev-box"],
+    dirs: ["/home/me/a-really-long-project-name-for-the-monorepo-tooling"],
+    createdAt: minutesAgo(60 * 24),
+    rev: 1,
+  });
   const task = snap.tasks.find((t) => t.id === "t-checkout");
   if (task) task.goal = LONG_ZH;
   return snap;
@@ -94,7 +107,7 @@ function emptyHub(): HubSnapshot {
   snap.sessions = [];
   snap.details = {};
   snap.tasks = [];
-  snap.ledger = { entries: [], notes: [] };
+  snap.ledgers = {};
   return snap;
 }
 
@@ -109,7 +122,7 @@ function nothingWaiting(): HubSnapshot {
 
 function disconnected(): HubSnapshot {
   const snap = baseSnapshot();
-  snap.hub = { name: "Firelink", connected: false, cachedAt: minutesAgo(15) };
+  snap.hub = { ...snap.hub, connected: false, cachedAt: minutesAgo(15) };
   return snap;
 }
 
@@ -121,6 +134,7 @@ const RECENT = ["Read src/index.ts", "Edit src/handlers.ts", "Bash npm test", "G
 
 function generated(fields: Partial<SessionView> & Pick<SessionView, "id" | "title" | "project" | "machine" | "agent" | "role" | "attention">): SessionView {
   return {
+    projectId: fields.projectId ?? fields.project,
     model: MODELS[fields.agent].models[0] ?? "",
     models: MODELS[fields.agent].models,
     efforts: MODELS[fields.agent].efforts,
@@ -149,7 +163,16 @@ function manySessions(): HubSnapshot {
     const name = `service-${String(p + 1).padStart(2, "0")}`;
     const machine = p % 2 ? "dev-box" : "my-mac";
     projects.push(name);
-    snap.projects.push({ id: name, name, machines: [machine], dirs: [`/home/me/${name}`] });
+    snap.projects.push({
+      id: name,
+      name,
+      keys: [`path:${p % 2 ? "m-2" : "m-1"}/native/home/me/${name}`],
+      locations: [{ machineId: p % 2 ? "m-2" : "m-1", machineName: machine, envId: "native", dir: `/home/me/${name}` }],
+      machines: [machine],
+      dirs: [`/home/me/${name}`],
+      createdAt: NOW - (p + 20) * 3_600_000,
+      rev: 1,
+    });
     const agent = AGENTS[p % AGENTS.length] ?? "claude";
     add(
       generated({
@@ -361,11 +384,86 @@ const EARLIER_PAGES: TurnView[][] = [
   ],
 ];
 
-const SAMPLE_PNG_BLUE =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDElEQVR4nO3RsQmAMAAAweyPtRs4mVUWsE5j4wASeA5ugIcfx3kRNrYX8Kt38D0fYgyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4LjPYKoMjls8sXrZ42rUPwAAAABJRU5ErkJggg==";
+/** Fire Keeper with all 4 handoff states (draft, sending, sent, failed) interleaved in chat. */
+function fireKeeperAllHandoffs(): HubSnapshot {
+  const snap = baseSnapshot();
+  const fk = snap.sessions.find((s) => s.role === "super");
+  if (!fk) return snap;
+  fk.handoffs = [
+    {
+      id: "fk-handoff-sent",
+      projectId: "web-shop",
+      text: "首页红点在手机上太小、看不清。请把它放大到和状态点一样，并在 360 宽的屏幕上截一张图给我看。",
+      state: "sent",
+      createdAt: minutesAgo(68),
+      smithId: "codex:k-shop",
+    },
+    {
+      id: "fk-handoff-failed",
+      projectId: "notes",
+      text: "把 11 月读书清单按主题整理完，顺便加上本周的新笔记链接。",
+      state: "failed",
+      error: "电脑 my-mac 离线，未能送达",
+      createdAt: minutesAgo(50),
+      smithId: "claude:k-notes",
+    },
+    {
+      id: "fk-handoff-sending",
+      projectId: "acme-api",
+      text: "CI 依赖缓存方案确认用自建 S3，请让 Leader 补齐配置并跑一次计时。",
+      state: "sending",
+      createdAt: minutesAgo(42),
+      smithId: "claude:k-acme",
+    },
+    {
+      id: "fk-handoff-draft",
+      projectId: "acme-api",
+      text:
+        "两件和登录有关的事，一起看：\n" +
+        "1. 登录页加「记住我」：勾上以后 30 天内不用再登录；没勾的照旧关浏览器就退出。\n" +
+        "2. 上周说的登录太慢：手机上从点「登录」到进首页要 4 秒多，先查是哪一步慢。",
+      state: "draft",
+      createdAt: minutesAgo(34),
+      smithId: "claude:k-acme",
+    },
+  ];
+  return snap;
+}
 
-const SAMPLE_PNG_WARM =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDUlEQVR4nO3RsQmAMAAAweyPtRu4lROkcoQ0Ng4ggefgBnj4cZwXYWN7Ab96Bz/zJsbgOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI77DKbK4LgFcZW8rI1Z9d0AAAAASUVORK5CYII=";
+/** No running Fire Keeper, owner + online runtime env + an ended previous Fire Keeper session. */
+function noFireKeeperWithEnded(): HubSnapshot {
+  const snap = baseSnapshot();
+  const fk = snap.sessions.find((s) => s.role === "super");
+  if (fk) {
+    fk.ended = true;
+    fk.attention = "quiet";
+    fk.updatedAt = minutesAgo(60 * 12);
+  }
+  return snap;
+}
+
+/** No running Fire Keeper, owner without any online local runtime env (herdr only). */
+function noFireKeeperNoRuntime(): HubSnapshot {
+  const snap = noFireKeeper();
+  snap.envs = snap.envs.filter((e) => e.hostKind !== "runtime");
+  return snap;
+}
+
+/** No running Fire Keeper, non-owner (limited) device role. */
+function noFireKeeperNonOwner(): HubSnapshot {
+  const snap = noFireKeeper();
+  snap.hub = { ...snap.hub, role: "limited" };
+  return snap;
+}
+
+/** Legacy hub that did not advertise `ledger` capability: degrades cleanly (§12.7). */
+function legacyHubNoLedger(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, ledger: false } };
+  snap.ledgers = {};
+  snap.sessions = snap.sessions.filter((s) => s.id !== "claude:s-scratch");
+  return snap;
+}
 
 /** A session with prompt attachments, turn images, and shared files (HTML stays downloadable, never rendered as HTML). */
 function withTurnMedia(): HubSnapshot {
@@ -498,7 +596,16 @@ export const SCENARIOS = {
   "actions-fail": { title: "回答、中断都失败", snapshot: baseSnapshot, fake: { failActions: true } },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
-  "no-fire-keeper": { title: "还没有 Fire Keeper（真的 Firelink 上总是这样）", snapshot: noFireKeeper },
+  "no-fire-keeper": { title: "还没有 Fire Keeper（owner 且有运行时）", snapshot: noFireKeeperWithEnded },
+  "no-fire-keeper-no-runtime": { title: "还没有 Fire Keeper（无在线运行时）", snapshot: noFireKeeperNoRuntime },
+  "no-fire-keeper-non-owner": { title: "还没有 Fire Keeper（非 owner 设备）", snapshot: noFireKeeperNonOwner },
+  "fire-keeper-handoffs": { title: "Fire Keeper 转交卡 4 种状态（草稿/发送中/已发/失败）", snapshot: fireKeeperAllHandoffs },
+  "note-conflict": {
+    title: "沉淀保存版本冲突（5.12 对照最新内容）",
+    snapshot: baseSnapshot,
+    fake: { conflictNoteIds: ["ln-1"] },
+  },
+  "legacy-hub": { title: "旧 Firelink（无 ledger 能力，降级显示）", snapshot: legacyHubNoLedger },
   earlier: {
     title: "有更早的对话（按需翻页，不跳滚动条）",
     snapshot: withEarlierTurns,

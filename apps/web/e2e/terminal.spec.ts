@@ -62,7 +62,7 @@ test("desktop terminal stays inside its session pane and returns to the same dra
   await pane.locator("textarea").fill("保留这段草稿");
   await pane.getByRole("button", { name: "打开终端" }).click();
   await expect(tabs).toBeVisible();
-  await expect(page.getByRole("navigation", { name: /仓库和设置/u })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: /(?:项目|仓库)和设置/u })).toBeVisible();
   await expect(selected).toHaveAttribute("aria-label", tabName!);
   await expect(pane.getByRole("region", { name: "终端", exact: true })).toBeVisible();
   await pane.getByRole("button", { name: "接管终端" }).click();

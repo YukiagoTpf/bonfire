@@ -5,7 +5,7 @@ import { Elapsed } from "@/ui/Elapsed";
 import { resolutionLine } from "@/model/answered";
 import { answerData, escalationCard } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
-import { sessionById, sessionName, taskById } from "@/model/selectors";
+import { sessionById, sessionName, taskOfSession } from "@/model/selectors";
 import type { BackgroundTaskView, Delivery, QueuedMessage, SessionView } from "@/model/types";
 import { useNames } from "@/model/names";
 import { failureText } from "@/model/transport";
@@ -294,7 +294,7 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
 export function SessionStateLine({ session }: { session: SessionView }) {
   const hub = useHub();
   const names = useNames();
-  const task = taskById(hub, session.taskId);
+  const task = taskOfSession(hub, session);
   // Working: its time runs by the minute (ui-guidelines 7.8).
   const state =
     session.attention === "working" && session.turnStartedAt ? (

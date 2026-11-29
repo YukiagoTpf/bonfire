@@ -4,7 +4,7 @@
 
 import { NAMES } from "./names";
 import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
-import type { HubSnapshot, SessionView, TaskView } from "./types";
+import type { HubSnapshot, ProjectView, SessionView, TaskView } from "./types";
 
 export function byAttention(a: SessionView, b: SessionView): number {
   return ATTENTION_RANK[a.attention] - ATTENTION_RANK[b.attention] || b.updatedAt - a.updatedAt;
@@ -19,12 +19,32 @@ export function sessionById(snapshot: HubSnapshot, id: string | undefined): Sess
   return id ? snapshot.sessions.find((s) => s.id === id) : undefined;
 }
 
+export function projectById(snapshot: HubSnapshot, id: string | undefined): ProjectView | undefined {
+  return id ? snapshot.projects.find((p) => p.id === id) : undefined;
+}
+
+/**
+ * The project key a session belongs to: when the hub supports `ledger`,
+ * strictly its canonical `projectId` (empty stays in 独行, docs/layout.md 12.7);
+ * on legacy hubs without `ledger`, falls back to the derived `project` name.
+ */
+export function sessionProjectKey(snapshot: HubSnapshot, s: SessionView): string | undefined {
+  if (snapshot.hub.caps.ledger) return s.projectId || undefined;
+  return s.project || undefined;
+}
+
 export function taskById(snapshot: HubSnapshot, id: string | undefined): TaskView | undefined {
   return id ? snapshot.tasks.find((t) => t.id === id) : undefined;
 }
 
-export function projectKeepers(snapshot: HubSnapshot, project: string): SessionView[] {
-  return snapshot.sessions.filter((s) => s.project === project && s.role === "keeper" && !s.ended);
+/** The canonical task owned by a Leader session (matched by leaderSessionId, or legacy taskId fallback). */
+export function taskOfSession(snapshot: HubSnapshot, session: SessionView | undefined): TaskView | undefined {
+  if (!session) return undefined;
+  return snapshot.tasks.find((t) => t.leaderSessionId === session.id) ?? taskById(snapshot, session.taskId);
+}
+
+export function projectKeepers(snapshot: HubSnapshot, projectId: string): SessionView[] {
+  return snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId && s.role === "keeper" && !s.ended);
 }
 
 export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[] {
@@ -67,9 +87,13 @@ export function keeperHome(snapshot: HubSnapshot): KeeperHome {
   const sessions = snapshot.sessions.filter(live);
   // By project, the pinned first, then by computer: never by state, so a row stays put (ui-guidelines 7.10).
   const pinned = new Set(snapshot.projects.filter((p) => p.pinned).map((p) => p.id));
+  const isPinned = (s: SessionView) => {
+    const key = sessionProjectKey(snapshot, s);
+    return key ? pinned.has(key) : false;
+  };
   const keepers = sessions
     .filter((s) => s.role === "keeper")
-    .sort((a, b) => Number(pinned.has(b.project)) - Number(pinned.has(a.project)) || a.project.localeCompare(b.project) || a.machine.localeCompare(b.machine));
+    .sort((a, b) => Number(isPinned(b)) - Number(isPinned(a)) || a.project.localeCompare(b.project) || a.machine.localeCompare(b.machine));
   const leaders = sessions.filter((s) => s.role === "leader");
   const solo = sessions.filter((s) => s.role === "solo");
   // The team's questions first, then solo sessions; the longest waiting first.
@@ -79,7 +103,8 @@ export function keeperHome(snapshot: HubSnapshot): KeeperHome {
   ];
   const groups = new Map<string, SessionView[]>();
   for (const leader of leaders.filter((s) => s.attention !== "waiting")) {
-    groups.set(leader.project, [...(groups.get(leader.project) ?? []), leader]);
+    const groupKey = sessionProjectKey(snapshot, leader) ?? leader.project;
+    groups.set(groupKey, [...(groups.get(groupKey) ?? []), leader]);
   }
   return {
     superAgent: sessions.find((s) => s.role === "super"),
@@ -99,7 +124,8 @@ export function leadersOf(snapshot: HubSnapshot, keeperId: string): SessionView[
 
 /** Where a Keeper runs, when its project has more than one: the words that tell them apart (ui-guidelines 7.7). */
 export function keeperWhere(snapshot: HubSnapshot, keeper: SessionView): string | undefined {
-  const same = snapshot.sessions.filter((s) => s.role === "keeper" && s.project === keeper.project && live(s));
+  const key = sessionProjectKey(snapshot, keeper);
+  const same = snapshot.sessions.filter((s) => s.role === "keeper" && sessionProjectKey(snapshot, s) === key && live(s));
   return same.length > 1 ? keeper.machine : undefined;
 }
 

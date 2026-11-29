@@ -1,9 +1,10 @@
 import { useState } from "react";
 
 import { clock, rowTime } from "@/model/format";
-import { useHub, useTransport } from "@/model/hub";
-import type { LedgerEntry, LedgerNote } from "@/model/types";
-import { AlertIcon, AskKeeperIcon, CommitIcon, LedgerIcon, TaskIcon, TerminalIcon, type Icon } from "@/ui/icons";
+import { useHub, useTransport, useWatchLedger } from "@/model/hub";
+import type { LedgerEntry } from "@/model/types";
+import { LEDGER_NOTE_KIND_WORD, LEDGER_SOURCE_WORD } from "@/model/words";
+import { AskKeeperIcon, CommitIcon, LedgerIcon, TaskIcon, TerminalIcon, type Icon } from "@/ui/icons";
 import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
 
@@ -33,16 +34,20 @@ export function ConnectionLine() {
   );
 }
 
-const SOURCE_WORD: Record<LedgerEntry["source"], string> = { session: "会话", task: "任务", git: "git", user: "你", plugin: "插件" };
 const SOURCE_ICON: Record<LedgerEntry["source"], Icon> = { session: TerminalIcon, task: TaskIcon, git: CommitIcon, user: AskKeeperIcon, plugin: LedgerIcon };
-const NOTE_WORD: Record<LedgerNote["kind"], string> = { decision: "定过的事", convention: "约定", open: "没了结的", pitfall: "踩过的坑" };
 
-/** The ledger: 流水 (what happened) and 沉淀 (what was learned), docs/redesign.md section 7. */
+/** Compact ledger quick view (used by Layout I ⌘I inspector, docs/layout.md 12.7). */
 export function LedgerView({ projectIds }: { projectIds: string[] }) {
   const hub = useHub();
+  const primaryId = projectIds[0];
+  useWatchLedger(hub.hub.caps.ledger ? primaryId : undefined);
   const [tab, setTab] = useState<"log" | "notes">("log");
-  const entries = hub.ledger.entries.filter((e) => projectIds.includes(e.projectId)).sort((a, b) => b.at - a.at);
-  const notes = hub.ledger.notes.filter((n) => projectIds.includes(n.projectId));
+  const entries = projectIds
+    .flatMap((id) => hub.ledgers[id]?.entries ?? [])
+    .sort((a, b) => b.at - a.at);
+  const notes = projectIds
+    .flatMap((id) => hub.ledgers[id]?.notes ?? [])
+    .filter((n) => !n.deleted);
   const many = projectIds.length > 1;
   return (
     <section aria-label="账本" className="flex flex-col gap-2">
@@ -59,43 +64,40 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
       </div>
       {tab === "log" ? (
         entries.length === 0 ? (
-          <p className="px-4 py-2 text-sm text-secondary">还没有记下什么。会话、任务、提交会自己记进来。</p>
+          <p className="px-4 py-2 text-sm text-secondary">还没有流水。会话、任务、提交会自己记进来。</p>
         ) : (
           <ol className="flex flex-col">
-            {entries.map((e) => {
+            {entries.slice(0, 12).map((e) => {
               const IconGlyph = SOURCE_ICON[e.source];
               return (
                 <li key={e.id} className="flex items-start gap-3 px-4 py-2">
-                  <IconGlyph aria-label={SOURCE_WORD[e.source]} className="mt-0.5 size-4 shrink-0 text-tertiary" />
+                  <IconGlyph aria-label={LEDGER_SOURCE_WORD[e.source]} className="mt-0.5 size-4 shrink-0 text-tertiary" />
                   <span className="min-w-0 flex-1 text-sm text-text select-text">
                     {many ? <span className="text-secondary">{e.projectId} · </span> : null}
                     {e.text}
                   </span>
-                  <span className="shrink-0 font-mono text-xs text-secondary">{rowTime(e.at, hub.now)}</span>
+                  <span className="shrink-0 font-mono text-xs text-secondary tabular-nums">{rowTime(e.at, hub.now)}</span>
                 </li>
               );
             })}
           </ol>
         )
       ) : notes.length === 0 ? (
-        <p className="px-4 py-2 text-sm text-secondary">还没有沉淀。任务结束时 Smith 会写进来，要你审。</p>
+        <p className="px-4 py-2 text-sm text-secondary">还没有沉淀。Smith 会在任务结束后整理进来。</p>
       ) : (
         <ul className="flex flex-col gap-2 px-4">
           {notes.map((n) => (
             <li key={n.id} className="rounded-lg border border-border bg-surface px-3 py-2">
               <div className="flex items-center gap-2 text-xs text-secondary">
-                <span>{NOTE_WORD[n.kind]}</span>
+                <span>{LEDGER_NOTE_KIND_WORD[n.kind]}</span>
                 {many ? <span>· {n.projectId}</span> : null}
                 <span className="flex-1" />
                 {n.reviewed ? null : (
-                  <span className="flex items-center gap-1 text-warning">
-                    <AlertIcon aria-hidden className="size-3" />
-                    要你审
-                  </span>
+                  <span className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">待确认</span>
                 )}
               </div>
               <p className="mt-1 text-sm text-text">{n.title}</p>
-              <p className="mt-0.5 text-xs text-secondary select-text">{n.body}</p>
+              {n.body ? <p className="mt-0.5 line-clamp-3 text-xs text-secondary select-text">{n.body}</p> : null}
             </li>
           ))}
         </ul>
@@ -107,10 +109,15 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
 /**
  * Where the user is on the main screen, so a window resized across a
  * breakpoint opens the other form at the same place: on the Fire Keeper
- * or on the Agents side, and which session is open there. The Fire
+ * or on the Agents side, and which session or project is open there. The Fire
  * Keeper's own conversation is never `session`: it has its page.
  */
 export interface Place {
   page: "fire-keeper" | "agents";
   session?: string;
+  project?: string;
+  projectTab?: "sessions" | "log" | "notes" | "tasks";
+  projectConflictNoteId?: string;
+  projectSheet?: "rename" | "merge";
+  startFireKeeperSheet?: boolean;
 }

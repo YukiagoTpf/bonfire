@@ -75,11 +75,11 @@ export class FakeSocket implements SocketLike {
   }
 
   /** Opens and says welcome to the hello; resolves once the page took it in. */
-  async welcome(hubName = "Firelink"): Promise<void> {
+  async welcome(hubName = "Firelink", extra: Omit<MessageInitShape<typeof WelcomeSchema>, "hubId" | "hubName" | "deviceId"> = {}): Promise<void> {
     this.open();
     const hello = this.requests("clientHello").at(-1);
     if (!hello) throw new Error("no hello");
-    this.reply(hello.id, { case: "welcome", value: create(WelcomeSchema, { hubId: "hub1", hubName, deviceId: "dev1" }) });
+    this.reply(hello.id, { case: "welcome", value: create(WelcomeSchema, { ...extra, hubId: "hub1", hubName, deviceId: "dev1" } as MessageInitShape<typeof WelcomeSchema>) });
     for (let i = 0; i < 5; i++) await Promise.resolve();
   }
 

@@ -3,8 +3,30 @@
 
 import type { Repo } from "./model";
 
-/** The Smith's tab, always first; every other tab is a session id. */
+/** The primary Smith's tab; additional Smiths in a multi-machine canonical project use `smith:<sessionId>`. */
 export const SMITH_TAB = "smith";
+/** Fixed 「项目」 tab on canonical projects when hub supports `ledger` (docs/layout.md §12.7). */
+export const PROJECT_TAB = "project";
+
+export const smithTabId = (sessionId: string) => `smith:${sessionId}`;
+export const isSmithTab = (key: string) => key === SMITH_TAB || key.startsWith("smith:");
+export const isPinnedTab = (key: string) => key === PROJECT_TAB || isSmithTab(key);
+
+/** Which tab opens first in a workspace: Smith when present, else 「项目」 (ledger) or first solo session. */
+export function defaultTabOf(repo: Repo, hasLedger = false): string {
+  if (repo.isSolo) return repo.solo[0]?.id ?? repo.leaders[0]?.id ?? SMITH_TAB;
+  if (hasLedger) {
+    const smithCount = repo.smiths ? repo.smiths.length : repo.smith ? 1 : 0;
+    return smithCount > 0 ? SMITH_TAB : PROJECT_TAB;
+  }
+  return SMITH_TAB;
+}
+
+export function smithTabOf(repo: Repo, sessionId: string): string {
+  const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
+  const idx = smiths.findIndex((s) => s.id === sessionId);
+  return idx <= 0 ? SMITH_TAB : smithTabId(sessionId);
+}
 
 export interface PaneAt {
   col: number;
@@ -36,14 +58,29 @@ export interface RepoLayout {
 export const MAX_COLUMNS = 2;
 export const MAX_ROWS = 2;
 
-export function initialLayout(): RepoLayout {
-  return { opened: [], closed: [], grid: [[SMITH_TAB]], focus: { col: 0, row: 0 }, worker: {}, workerFocused: false, folded: [], zoomed: false };
+export function initialLayout(firstTab = SMITH_TAB): RepoLayout {
+  return { opened: [], closed: [], grid: [[firstTab]], focus: { col: 0, row: 0 }, worker: {}, workerFocused: false, folded: [], zoomed: false };
 }
 
-/** The repo's tabs in order: the Smith, its Leaders (ended ones too, with a check), then other opened sessions. */
-export function tabsOf(layout: RepoLayout, repo: Repo): string[] {
+/**
+ * The repo's tabs in order:
+ * - Canonical project (`hasLedger && !repo.isSolo`): Smith tab(s) (if any), fixed 「项目」 tab
+ *   (first tab when there is no Smith, docs/layout.md §12.7), Leaders, opened solo sessions.
+ * - 「独行」 bucket (`repo.isSolo`): its solo & leader sessions.
+ * - Legacy hub: Smith, Leaders, opened solo sessions.
+ */
+export function tabsOf(layout: RepoLayout, repo: Repo, hasLedger = false): string[] {
   const leaders = repo.leaders.map((l) => l.id).filter((id) => !layout.closed.includes(id));
+  if (repo.isSolo) {
+    const allSolo = repo.solo.map((s) => s.id).filter((id) => !layout.closed.includes(id));
+    return [...allSolo, ...leaders];
+  }
   const others = layout.opened.filter((id) => !leaders.includes(id) && !layout.closed.includes(id) && repo.solo.some((s) => s.id === id));
+  if (hasLedger) {
+    const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
+    const smithTabs = smiths.map((s, i) => (i === 0 ? SMITH_TAB : smithTabId(s.id)));
+    return [...smithTabs, PROJECT_TAB, ...leaders, ...others];
+  }
   return [SMITH_TAB, ...leaders, ...others];
 }
 
@@ -68,7 +105,7 @@ export function paneCount(layout: RepoLayout): number {
 }
 
 function reopen(layout: RepoLayout, key: string): Pick<RepoLayout, "opened" | "closed"> {
-  if (key === SMITH_TAB) return { opened: layout.opened, closed: layout.closed };
+  if (isPinnedTab(key)) return { opened: layout.opened, closed: layout.closed };
   return { opened: layout.opened.includes(key) ? layout.opened : [...layout.opened, key], closed: layout.closed.filter((k) => k !== key) };
 }
 
@@ -89,13 +126,13 @@ export function closePane(layout: RepoLayout, at: PaneAt): RepoLayout {
   return { ...layout, grid, focus: { col, row }, zoomed: false, workerFocused: false };
 }
 
-/** Close a tab: the session keeps running. A pane showing it goes, or shows the Smith when it is the only one. */
-export function closeTab(layout: RepoLayout, key: string): RepoLayout {
-  if (key === SMITH_TAB) return layout;
+/** Close a tab: the session keeps running. A pane showing it goes, or shows the fallback tab when it is the only one. */
+export function closeTab(layout: RepoLayout, key: string, fallbackTab = SMITH_TAB): RepoLayout {
+  if (isPinnedTab(key)) return layout;
   let next: RepoLayout = { ...layout, closed: layout.closed.includes(key) ? layout.closed : [...layout.closed, key], opened: layout.opened.filter((k) => k !== key) };
   for (let at = findPane(next, key); at; at = findPane(next, key)) {
     if (paneCount(next) > 1) next = closePane(next, at);
-    else next = { ...next, grid: [[SMITH_TAB]], focus: { col: 0, row: 0 } };
+    else next = { ...next, grid: [[fallbackTab]], focus: { col: 0, row: 0 } };
   }
   return next;
 }

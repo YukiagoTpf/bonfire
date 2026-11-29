@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/model/chat";
 import { clock, elapsed } from "@/model/format";
 import type { Resolution } from "@/model/transport";
-import type { AttachmentView, TurnView } from "@/model/types";
+import type { AttachmentView, HandoffView, TurnView } from "@/model/types";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
@@ -13,7 +13,7 @@ import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { Spinner } from "@/ui/Spinner";
 
-import { HandoffCard } from "./HandoffCard";
+import { HandoffCard, handoffFromBlock } from "./HandoffCard";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
@@ -34,24 +34,36 @@ import { ProcessSteps } from "./ToolCalls";
  */
 export function ChatTimeline({
   turns,
+  handoffs,
   live,
   now,
   onRespond,
   onOpenSession,
+  onOpenProject,
 }: {
   turns: TurnView[];
+  handoffs?: readonly HandoffView[];
   live: boolean;
   now: number;
   onRespond: (interactionId: string, resolution: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
 }) {
-  const items = chatItems(turns, now);
+  const items = chatItems(turns, now, handoffs);
   return (
     // A size container: on a wide column bubbles stop at 80% of it (docs/layout.md 12.4).
     <ol aria-label="对话" className="@container flex flex-col gap-4">
       {items.map((item) => (
         <li key={item.id} className="flex flex-col">
-          <ChatRow item={item} turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
+          <ChatRow
+            item={item}
+            turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined}
+            live={live}
+            now={now}
+            onRespond={onRespond}
+            onOpenSession={onOpenSession}
+            onOpenProject={onOpenProject}
+          />
         </li>
       ))}
     </ol>
@@ -65,6 +77,7 @@ function ChatRow({
   now,
   onRespond,
   onOpenSession,
+  onOpenProject,
 }: {
   item: ChatItem;
   turn?: TurnView;
@@ -72,6 +85,7 @@ function ChatRow({
   now: number;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
 }) {
   switch (item.kind) {
     case "line":
@@ -84,8 +98,16 @@ function ChatRow({
       return <p className="text-center text-xs text-secondary">{item.text}</p>;
     case "you":
       return <YourBubble text={item.text} attachments={item.attachments} />;
+    case "handoff":
+      return (
+        <AgentRow avatar={false}>
+          <div className="min-w-0 flex-1">
+            <HandoffCard handoff={item.handoff} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
+          </div>
+        </AgentRow>
+      );
     case "reply":
-      return turn ? <Reply item={item} turn={turn} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} /> : null;
+      return turn ? <Reply item={item} turn={turn} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} /> : null;
   }
 }
 
@@ -146,6 +168,7 @@ function Reply({
   now,
   onRespond,
   onOpenSession,
+  onOpenProject,
 }: {
   item: Extract<ChatItem, { kind: "reply" }>;
   turn: TurnView;
@@ -153,6 +176,7 @@ function Reply({
   now: number;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
 }) {
   const working = item.running && live;
   const bubbles = item.parts.filter((p) => p.kind === "bubble");
@@ -164,7 +188,7 @@ function Reply({
   return (
     <div className="flex flex-col gap-1">
       {item.parts.map((part, index) => (
-        <Part key={partKey(part, index)} part={part} last={part === lastBubble && !waitingForWords} onRespond={onRespond} onOpenSession={onOpenSession} />
+        <Part key={partKey(part, index)} part={part} last={part === lastBubble && !waitingForWords} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
       ))}
       {waitingForWords ? (
         <AgentRow avatar>
@@ -198,11 +222,13 @@ function Part({
   last,
   onRespond,
   onOpenSession,
+  onOpenProject,
 }: {
   part: ReplyPart;
   last: boolean;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
+  onOpenProject?: (projectId: string) => void;
 }) {
   switch (part.kind) {
     case "bubble":
@@ -221,7 +247,7 @@ function Part({
     case "card": {
       const block = part.block;
       let card: ReactNode = null;
-      if (block.kind === "handoff") card = <HandoffCard block={block} onOpenSession={onOpenSession} />;
+      if (block.kind === "handoff") card = <HandoffCard handoff={handoffFromBlock(block)} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />;
       else if (block.kind === "interaction") card = <InteractionCard interaction={block.interaction} onRespond={(r) => onRespond(block.interaction.id, r)} />;
       else if (block.kind === "notice") card = <Notice tone={block.tone}>{block.text}</Notice>;
       else if (block.kind === "files") card = <MediaBlock files={block.files} />;

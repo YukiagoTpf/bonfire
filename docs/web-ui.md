@@ -12,10 +12,10 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | --- | --- |
 | `src/styles/` | `tokens.css`（颜色、圆角、动效、字重，浅深两套）；`index.css` 只引入 |
 | `src/ui/` | 原语。页面只用它们拼 |
-| `src/model/` | 视图类型、`Transport` 接口、排序分组、格式化。项目、任务、账本是临时类型，以后从 proto 来 |
-| `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`）、fleet 和会话的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
+| `src/model/` | 视图类型（含按 proto 映射的项目、任务、账本、Fire Keeper 转交与环境视图）、`Transport` 接口、排序分组、格式化 |
+| `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`）、fleet、会话和账本（`ledgerData.ts`）的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
 | `src/screens/cards/` | 可复用的卡片（Leader 简报、要你回答的卡、Leader 状态行）：一个文件一个，props 只收数据和回调，不读 hub |
-| `src/screens/` | 页面：会话页（`session/`）、主界面（`main/`：`MainScreen` 按宽度挑布局 H 的 `layoutH/` 或布局 I 的 `layoutI/`，`layout.md` 第 12 节）；把 hub 的状态经 `src/model/` 算成页面要的数据 |
+| `src/screens/` | 页面：会话页（`session/`）、项目页与账本（`project/`，按需懒加载）、主界面（`main/`：`MainScreen` 按宽度挑布局 H 的 `layoutH/` 或布局 I 的 `layoutI/`，`layout.md` 第 12 节）；把 hub 的状态经 `src/model/` 算成页面要的数据 |
 | `src/app/` | 生产的 App：配对页、连上以后的主界面 |
 | `src/dev/` | fixtures、`FakeTransport`、gallery。生产构建里没有 |
 
@@ -87,10 +87,10 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 命令 | 结果 |
 | --- | --- |
 | `npm run dev` | 开发：gallery、fixtures；`/app` 是真的 App，连 `BONFIRE_DEV_HUB`（第 8.4 节） |
-| `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP；按路由和重模块拆包（配对入口与已配对主程序 `ConnectedApp`、布局 H 与布局 I、`LazyMarkdown`、终端 `TerminalPage` 按需加载），加载态留出高度不跳动（5.3、9.1、9.7）；所有懒加载块都包了错误边界且不缓存失败 promise，主程序/布局失败提示刷新页面，Markdown 保持纯文本可读，终端在原区域提供重试和回到会话（5.10） |
+| `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP；按路由和重模块拆包（配对入口与已配对主程序 `ConnectedApp`、布局 H 与布局 I、项目页 `LazyProjectPage`、`LazyMarkdown`、终端 `TerminalPage` 按需加载），加载态留出高度不跳动（5.3、9.1、9.7）；所有懒加载块都包了错误边界且不缓存失败 promise，主程序/布局失败提示刷新页面，Markdown 保持纯文本可读，项目页与终端在原区域提供重试和返回（5.10） |
 | `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；预览包的 CSP 允许嵌同源的演示页；`npm run preview` 起服务 |
 
-`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、没有内联 `<script>`（满足 `script-src 'self'`）、所有 JS 块都不超过 500 kB、首屏入口不打入 hub 连接/Markdown/终端重模块、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的东西（`BONFIRE_DEV_`、加 token 的请求头）。
+`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、没有内联 `<script>`（满足 `script-src 'self'`）、所有 JS 块都不超过 500 kB、首屏入口不打入 hub 连接/项目页/Markdown/终端重模块、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的东西（`BONFIRE_DEV_`、加 token 的请求头）。
 
 ## 7. 检查
 
@@ -138,7 +138,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ### 8.2 连接
 
-- `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（结构化的 `AgentCaps` 和完整队列）和 `terminal`（herdr 终端流），见 `protocol.md` 第 2.4 节。
+- `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（结构化的 `AgentCaps` 和完整队列）、`terminal`（herdr 终端流）和 `ledger`（规范项目、任务、账本与 Fire Keeper），见 `protocol.md` 第 2.4、5.9 节。
 - 重连、关闭码、请求等连接、不重发写出去的请求：照 `protocol.md` 第 3.2、3.3 节，`link.ts` 有单测。退避在握手成功 10 秒后才重置（从拨号算的话，握手卡住的连接也会重置）。断线不到 5 秒 `hub.connected` 不变，界面不提示。
 - 写出去了、没等到回复的请求可能已经生效：错误是 `MaybeDoneError`，界面照它的原话说（「可能已经发出去了，先看看对话里有没有」），前面不加「没…成」，后面不加「再点一次」（`failureText`，ui-guidelines 5.4、5.7）。发消息打到一半出错（`delivery` 是 `unknown`，拒绝里的、应答里的都算）也是它；这时字不放回输入框（`putBack`），免得像没发出去一样再发一遍。
 - 发消息带 `client_msg_id`：输入框、派活框各自一个 `DraftId`（`model/messageId.ts`），同一段字失败后再发用同一个 id，hub 和 daemon 只打一次；字改了、发成了才换新的。转交卡用自己的 id。跟 Keeper 说（`AskKeeper`）没有这个字段，等 60 秒（同 iOS）。
@@ -161,8 +161,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 表单卡片 | `FormRequest` 按 `schema_json` 渲染平铺表单字段（字符串含邮箱/网址/日期/密码、数字/整数、布尔、单选 `enum`/`oneOf`、多选数组），本地校验后发 `FormDecision`（`accept` 带 `content_json`，或 `decline`/`cancel`）；不支持的嵌套或超限 schema 失败关闭，只保留拒绝与取消，首页行只打开会话不一键提交 |
 | 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |
 | 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框；输入框已有未发送草稿时换行追加，不覆盖草稿（同 iOS） |
-| 项目 | 没有 proto：按会话的 herdr 工作区名（没有就用目录最后一段）分组 |
-| 任务、账本 | 没有 proto，是空的 |
+| 项目 | hub 报了 `ledger` 时直接取 `fleet.projects`（`ProjectView`，按 `SessionSummary.project_id` 归组，`project_id` 为空留在「独行」）；旧 hub 按工作区名或目录名兜底分组。L1 协议暂无服务端置顶写接口，前端用 `localStorage`（`bonfire.pinnedProjects.v1`）叠加在 `Project.pinned` 上 |
+| 任务、账本 | 任务直接读 `fleet.tasks`，随 `FleetUpdate` 和 `Deleted{kind:"task"}` 实时更新，证据经 `GET /v1/blobs/{id}?session=<leader_session_id>` 复用 `MediaBlock`/`Lightbox`。项目页打开时经 `useWatchLedger` 订阅 `ledger/<project_id>` 并拉取 `LedgerPage(20)` 与 `LedgerNotes`，重连时自动重订并重取；收到 `merged_into` 自动切往目标项目，收到 `refetch` 静默重取不覆盖正在编辑的沉淀草稿 |
+| Fire Keeper 与转交 | `SessionRole.FIRE_KEEPER` 映为 `role: "super"`；空态按 `hub.role` 与本机在线 `runtime` 环境（`env.host_kind == "runtime"`，检查 `env.caps` 是否报 `ledger` 决定是否显示必填工作目录）提供「开一个 Fire Keeper」面板，默认选中首个 `claude` 启动配置。`SessionSummary.handoffs` 按 `created_at_ms` 混排进聊天时间线，4 种状态（`draft`/`sending`/`sent`/`failed`）经 `ConfirmHandoff` 确认并按 5.4、5.7 处理 `MaybeDoneError` |
 
 还没接上的：人设图和仓库头像。
 
@@ -199,6 +200,6 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
   - 发的时候：发送按钮转圈，快捷回答先灰着，输入框照样能写（8.6）。
   - 发成了：问题那行换成「已回答：<写的字>」，读屏念一次，焦点挪到面板的收起按钮，2 秒后收起（5.11）。之后 hub 还显示同一个问题（agent 还没接着做）时，行上不再出红点，写「已回答」，等问题变了、不等了、或者过了 1 分钟再照常（`stillAnswered`，同 `layout.md` 12.3）。hub 回 `delivery: none`（什么都没打进去）算没发成，不记「已回答」。
   - 没发成：下面一行「没回答成：<原因>」，字放回输入框。`MaybeDoneError` 照它的原话说，字不放回（`failureText`、`putBack`，5.4、5.7）。这一行开着时一直留着，好让你看到这条提示；关掉提示、收起、打开别的行、或者换了新问题时放开（`failedToRelease`）。
-- 还没有 Fire Keeper 时：篝火、「Fire Keeper」、一句话和一个浅色按钮。布局 H 同 iOS：「还没有 Fire Keeper。派活找各项目的 Smith，在 Agents 页。」「去 Agents」翻到 Agents 页。布局 I 没有 Agents 页：「还没有 Fire Keeper。派活找各仓库的 Smith，在左边的仓库里。」按钮「去 <项目> Smith」打开上次的仓库（没有 Smith 就换第一个有的）的 Smith 标签；一个 Smith 都没有时不出按钮。
-- 项目、任务、账本和 Fire Keeper 已有协议绑定。Web 的读取、确认转交和账本界面接入分别见 `ledger.md` 的 F1、L3。
-- gallery：`main/words`（独行会话和 Smith 用话问的）、`main/no-fire-keeper`。
+- 还没有 Fire Keeper 时：hub 报了 `ledger` 且为 owner、存在在线本机 `runtime` 环境时显示主按钮「开一个 Fire Keeper」（及已结束会话的「看上次的对话 ›」只读入口），无运行时或非 owner 时隐去开启按钮并给出说明（`layout.md` 第 12.7 节）；旧 hub 或降级路径照旧保留「去 Agents」/「去 <项目> Smith」。
+- 项目页、账本、任务和 Fire Keeper 已按 `layout.md` 第 12.7 节接通真实协议与 dev gallery。
+- gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`）、`fire-keeper/*`（`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）；互动端到端用例见 `e2e/ledger.spec.ts`。

@@ -1,5 +1,8 @@
-import { workersOf } from "@/model/selectors";
+import { sessionProjectKey, workersOf } from "@/model/selectors";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
+
+/** Synthetic sidebar workspace key for ungrouped solo sessions on a `ledger` hub (docs/layout.md §12.7). */
+export const SOLO_REPO_KEY = "__solo__";
 
 /**
  * Where a session or a repo stands in layout I's desktop (docs/layout.md
@@ -18,22 +21,27 @@ export function mostPressing(states: Iterable<IState>): IState {
   return best;
 }
 
-/** A repo: a project on the computer its Smith runs on, with the Smith's Leaders and the project's solo sessions there. */
+/** A repo: a canonical Project (when hub has `ledger`), the bottom 「独行」 bucket, or a legacy project@computer workspace. */
 export interface Repo {
   /**
-   * Unique among the repos and steady while it is open: project@computer
-   * (`base`); a second Smith of the project on that computer adds its
-   * directory (its id when it has none). So a Smith that stops or comes
-   * back with a new id leaves the key as it was.
+   * Unique among the repos and steady while it is open: canonical `Project.id`
+   * (or `SOLO_REPO_KEY`) when hub has `ledger`; legacy `project@computer`.
    */
   key: string;
-  /** project@computer. */
+  /** Base match key across minor moves. */
   base: string;
+  /** Canonical Project.id when hub has `ledger` and this is not the 「独行」 bucket. */
+  projectId?: string;
+  /** True for the bottom 「独行」 workspace on a `ledger` hub. */
+  isSolo?: boolean;
   project: string;
   machine: string;
   /** Tells it from another repo of the project on the same computer (ui-guidelines 7.7): its directory's last part. */
   where?: string;
+  /** Primary Smith (first live Smith in this workspace). */
   smith?: Session;
+  /** All live Smiths in this workspace (multiple when a canonical project runs Smiths on more than one computer). */
+  smiths?: Session[];
   /** Its Leaders in the order they started, the ended ones too (their tabs show a check). */
   leaders: Session[];
   solo: Session[];
@@ -124,16 +132,18 @@ export function sessionState(hub: HubSnapshot, s: Session, own = false): IState 
   return "idle";
 }
 
-/** Everything in the repo rolled up: its Smith, its Leaders and their Workers, its solo sessions: the most pressing state of them all (docs/layout.md 12.5). */
+const repoSmiths = (repo: Repo): Session[] => (repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : []);
+
+/** Everything in the repo rolled up: its Smith(s), its Leaders and their Workers, its solo sessions: the most pressing state of them all (docs/layout.md 12.5). Unreviewed notes/evidence never raise a red dot (4.3). */
 export function repoState(hub: HubSnapshot, repo: Repo): IState {
-  const all = [...(repo.smith ? [repo.smith] : []), ...repo.leaders.filter((l) => !l.ended), ...repo.solo.filter((s) => !s.ended)];
+  const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => !l.ended), ...repo.solo.filter((s) => !s.ended)];
   const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
   return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
 }
 
 /** Things in the repo to answer, for the screen reader's 「有 2 件要你回答」. */
 export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
-  const own = [...(repo.smith ? [repo.smith] : []), ...repo.leaders, ...repo.solo].filter((s) => !s.ended && s.attention === "waiting").length;
+  const own = [...repoSmiths(repo), ...repo.leaders, ...repo.solo].filter((s) => !s.ended && s.attention === "waiting").length;
   // A Worker's card that its Leader does not pass up itself still counts once.
   const fromWorkers = repo.leaders
     .filter((l) => !l.ended && l.attention !== "waiting")
@@ -144,13 +154,55 @@ export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 
 /**
- * The repos, as the sidebar lists them: a project once per computer its
- * Smith runs on; a project with no Smith once, on the computer its
- * sessions (or the project) say. Leaders go to the Smith that opened
- * them; solo sessions to the repo on their computer, else the first.
+ * The repos, as the sidebar lists them:
+ * - On an L1+ hub (`hub.hub.caps.ledger`): one row per canonical `Project`
+ *   (multi-machine locations merged into one row, pinned first then by name),
+ *   plus a bottom 「独行」 workspace for sessions with empty `projectId`
+ *   (docs/layout.md §12.7).
+ * - On a legacy hub: one repo per project × computer as in §12.5.
  */
 export function reposOf(hub: HubSnapshot): Repo[] {
-  const sessions = hub.sessions.filter((s) => s.attention !== "archived" && s.role !== "super");
+  const sessions = hub.sessions.filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
+  if (hub.hub.caps.ledger) {
+    const out: Repo[] = [];
+    const knownIds = new Set(hub.projects.map((p) => p.id));
+    for (const p of hub.projects) {
+      const mine = sessions.filter((s) => sessionProjectKey(hub, s) === p.id);
+      const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(byStart);
+      const leaders = mine.filter((s) => s.role === "leader").sort(byStart);
+      const solo = mine.filter((s) => s.role === "solo").sort(byStart);
+      const machines = [...new Set([...p.machines, ...mine.map((s) => s.machine).filter(Boolean)])];
+      out.push({
+        key: p.id,
+        base: p.id,
+        projectId: p.id,
+        project: p.name,
+        machine: machines.join(" · "),
+        smith: smiths[0],
+        smiths,
+        leaders,
+        solo,
+      });
+    }
+    const ungrouped = sessions.filter((s) => {
+      const pid = sessionProjectKey(hub, s);
+      return !pid || !knownIds.has(pid);
+    });
+    if (ungrouped.length > 0) {
+      out.push({
+        key: SOLO_REPO_KEY,
+        base: SOLO_REPO_KEY,
+        isSolo: true,
+        project: "独行",
+        machine: "",
+        smiths: [],
+        leaders: ungrouped.filter((s) => s.role === "leader").sort(byStart),
+        solo: ungrouped.filter((s) => s.role !== "leader").sort(byStart),
+      });
+    }
+    return out;
+  }
+
   const projects = [...new Set([...hub.projects.map((p) => p.id), ...sessions.map((s) => s.project).filter(Boolean)])];
   const out: Repo[] = [];
   for (const project of projects) {
@@ -159,11 +211,10 @@ export function reposOf(hub: HubSnapshot): Repo[] {
     const leaders = mine.filter((s) => s.role === "leader").sort(byStart);
     const solo = mine.filter((s) => s.role === "solo").sort(byStart);
     if (smiths.length === 0) {
-      // Where its last Smith ran, so the repo that Smith had open keeps its key.
       const lastSmith = mine.filter((s) => s.role === "keeper").sort(byStart).at(-1);
       const machine = lastSmith?.machine ?? mine[0]?.machine ?? hub.projects.find((p) => p.id === project)?.machines[0] ?? "";
       const base = `${project}@${machine}`;
-      out.push({ key: base, base, project, machine, leaders, solo });
+      out.push({ key: base, base, project, machine, smiths: [], leaders, solo });
       continue;
     }
     const smithIds = new Set(smiths.map((k) => k.id));
@@ -174,13 +225,13 @@ export function reposOf(hub: HubSnapshot): Repo[] {
       const twins = smiths.filter((k) => k.machine === smith.machine);
       const nth = twins.indexOf(smith);
       out.push({
-        // The first Smith on a computer keeps project@computer; a second (another checkout) adds its directory.
         key: nth === 0 ? base : `${base}@${smith.cwd ?? smith.id}`,
         base,
         where: twins.length > 1 ? dirTail(smith.cwd) ?? `#${nth + 1}` : undefined,
         project,
         machine: smith.machine,
         smith,
+        smiths: [smith],
         leaders: leaders.filter(owns),
         solo: solo.filter((s) => s.machine === smith.machine || (first && !smiths.some((k) => k.machine === s.machine))),
       });
@@ -204,11 +255,11 @@ export function findRepo(repos: Repo[], key: string | undefined, sessions: reado
   const exact = repos.find((r) => r.key === key);
   if (exact) return exact;
   const same = repos.filter((r) => key === r.base || key.startsWith(`${r.base}@`));
-  const holds = (r: Repo) => sessions.some((id) => r.smith?.id === id || r.leaders.some((l) => l.id === id) || r.solo.some((x) => x.id === id));
+  const holds = (r: Repo) => sessions.some((id) => repoSmiths(r).some((k) => k.id === id) || r.leaders.some((l) => l.id === id) || r.solo.some((x) => x.id === id));
   return same.find(holds) ?? same[0];
 }
 
-/** The repos by computer, the computers in the hub's order, then any only the sessions name. */
+/** The repos by computer (legacy hubs without `ledger` capability). */
 export function reposByMachine(hub: HubSnapshot): Array<{ machine: string; online: boolean; repos: Repo[] }> {
   const repos = reposOf(hub);
   const names = [...new Set([...hub.machines.map((m) => m.name), ...repos.map((r) => r.machine)])];
@@ -226,7 +277,7 @@ export function repoOfSession(hub: HubSnapshot, repos: Repo[], id: string | unde
   const s = hub.sessions.find((x) => x.id === id);
   if (!s) return undefined;
   const target = s.role === "worker" ? (hub.sessions.find((x) => x.id === s.parentId) ?? s) : s;
-  return repos.find((r) => r.smith?.id === target.id || r.leaders.some((l) => l.id === target.id) || r.solo.some((x) => x.id === target.id));
+  return repos.find((r) => repoSmiths(r).some((k) => k.id === target.id) || r.leaders.some((l) => l.id === target.id) || r.solo.some((x) => x.id === target.id));
 }
 
 /** Live Leaders: the count beside a repo's name. */

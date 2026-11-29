@@ -1,4 +1,5 @@
 import { useHub } from "@/model/hub";
+import { sessionProjectKey } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { BonfireMark } from "@/ui/BonfireMark";
@@ -7,22 +8,28 @@ import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
+import type { ProjectSegment } from "../../project/ProjectPage";
 import { Glyph } from "../ManagePage";
 import { AskDot } from "./rows";
 import { asksUser, askSpoken } from "./useAsks";
 
-/** Where the sidebar leads on a phone or a Fold: a page pushed over the strip. */
-export type Route = { kind: "project"; id: string } | { kind: "machine"; name: string } | { kind: "solo" } | { kind: "manage" };
+/** Where the sidebar leads on a phone or a Fold: a page pushed over the strip (or Fold right pane for project). */
+export type Route =
+  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
+  | { kind: "machine"; name: string }
+  | { kind: "solo" }
+  | { kind: "manage" };
 
-/** How many things a project has for the user to answer. */
-export function projectAsks(hub: HubSnapshot, project: string): number {
-  return hub.sessions.filter((s) => s.project === project && asksUser(hub, s)).length;
+/** How many things a project has for the user to answer. Unreviewed notes/evidence never raise a red dot (4.3). */
+export function projectAsks(hub: HubSnapshot, projectId: string): number {
+  return hub.sessions.filter((s) => sessionProjectKey(hub, s) === projectId && asksUser(hub, s)).length;
 }
 
 /**
  * The strip's sidebar on a phone and a Fold (layout H): 项目, 电脑 and
  * 管理, each row to its page. No counts: a project with something to
- * answer has a red dot (docs/layout.md section 12).
+ * answer has a red dot (docs/layout.md 12.3, 12.7). Multi-machine projects
+ * list their machine names as subtitle (e.g. `my-mac · dev-box`).
  */
 export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
   const hub = useHub();
@@ -37,14 +44,16 @@ export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
         <ul>
           {hub.projects.map((p) => {
             const dot = projectAsks(hub, p.id);
+            const machines = p.machines.length > 1 ? p.machines.join(" · ") : undefined;
             return (
               <li key={p.id}>
                 <ListRow
                   avatar={<ProjectAvatar project={p.name} size="sm" />}
                   title={p.name}
+                  subtitle={machines}
                   meta={dot > 0 ? <AskDot /> : undefined}
                   chevron
-                  label={`项目 ${p.name}${dot ? `，${askSpoken(dot)}` : ""}`}
+                  label={[`项目 ${p.name}`, machines ?? "", dot ? askSpoken(dot) : ""].filter(Boolean).join("，")}
                   onOpen={() => onRoute({ kind: "project", id: p.id })}
                 />
               </li>

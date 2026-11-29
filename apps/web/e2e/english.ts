@@ -73,6 +73,9 @@ export const ALLOWED_WORDS = new Set(
     // The Fire Keeper's shortcut: ⌘J, Ctrl+J (ShellPager).
     "ctrl",
     "j",
+    // L3 ledger & Fire Keeper roles/sources (docs/layout.md §12.7).
+    "git",
+    "owner",
     // What agents and users wrote in the gallery's own samples
     // (src/dev/gallery/), which are not in the fixtures.
     "bun",

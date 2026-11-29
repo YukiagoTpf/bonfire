@@ -1,9 +1,12 @@
-import { keeperHome } from "@/model/selectors";
+import { keeperHome, projectById, sessionProjectKey } from "@/model/selectors";
 import type { HubSnapshot, SessionView as Session } from "@/model/types";
 
 import { askTarget } from "../layoutI/model";
 
 export interface ProjectBranch {
+  /** Canonical Project.id when hub has `ledger`, else legacy project name. */
+  projectId: string;
+  /** Display name of the project. */
   project: string;
   keepers: Array<{ keeper: Session; leaders: Session[] }>;
   /** Leaders whose Smith is gone. */
@@ -18,28 +21,39 @@ const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.lo
  * Project → Smith → its running Leaders. The order never follows state,
  * so a row stays where it first was (ui-guidelines 7.10): projects as
  * keeperHome orders the Smiths (pinned first, then by name), Leaders by
- * when they started.
+ * when they started. On a `ledger` hub, groups strictly by `projectId`
+ * (empty `projectId` stays in 「独行」, docs/layout.md §12.7).
  */
 export function fleetBranches(snapshot: HubSnapshot): ProjectBranch[] {
   const keepers = keeperHome(snapshot).keepers;
   const leaders = snapshot.sessions.filter((s) => s.role === "leader" && running(s)).sort(byStart);
-  const order = [...new Set([...keepers.map((k) => k.project), ...leaders.map((l) => l.project).sort()])];
-  return order.map((project) => {
-    const own = keepers.filter((k) => k.project === project);
+  const keyOf = (s: Session) => sessionProjectKey(snapshot, s);
+  const nameOfKey = (key: string) => projectById(snapshot, key)?.name ?? key;
+
+  const keeperKeys = keepers.map(keyOf).filter((k): k is string => Boolean(k));
+  const leaderKeys = leaders
+    .map(keyOf)
+    .filter((k): k is string => Boolean(k))
+    .sort((a, b) => nameOfKey(a).localeCompare(nameOfKey(b)));
+  const order = [...new Set([...keeperKeys, ...leaderKeys])];
+
+  return order.map((projectId) => {
+    const own = keepers.filter((k) => keyOf(k) === projectId);
     const ids = new Set(own.map((k) => k.id));
     return {
-      project,
+      projectId,
+      project: nameOfKey(projectId),
       keepers: own.map((keeper) => ({ keeper, leaders: leaders.filter((l) => l.parentId === keeper.id) })),
-      orphans: leaders.filter((l) => l.project === project && !ids.has(l.parentId ?? "")),
+      orphans: leaders.filter((l) => keyOf(l) === projectId && !ids.has(l.parentId ?? "")),
     };
   });
 }
 
 /** Each project's live Leaders, by when they started, so a row stays where it first was (7.10); waiting ones stay in place too. */
-export function leaderGroups(hub: HubSnapshot, only?: string | null): Array<{ project: string; leaders: Session[] }> {
+export function leaderGroups(hub: HubSnapshot, only?: string | null): Array<{ projectId: string; project: string; leaders: Session[] }> {
   return fleetBranches(hub)
-    .filter((b) => !only || b.project === only)
-    .map((b) => ({ project: b.project, leaders: [...b.keepers.flatMap((k) => k.leaders), ...b.orphans] }))
+    .filter((b) => !only || b.projectId === only || b.project === only)
+    .map((b) => ({ projectId: b.projectId, project: b.project, leaders: [...b.keepers.flatMap((k) => k.leaders), ...b.orphans] }))
     .filter((g) => g.leaders.length > 0);
 }
 
@@ -50,11 +64,9 @@ export interface SoloSplit {
 
 /**
  * The live solo sessions, split for layout H's Agents page (docs/layout.md
- * 12.3): those that wait on the user get a row of their own, by when they
+ * 12.3, 12.7): those that wait on the user get a row of their own, by when they
  * started (7.10); every other one, new or unread ones too, folds into the
- * one 「独行 · N 个会话」 row. `asks`: whether a row is one of those; the
- * page's own rule (useAsks) also keeps a row the user is answering or
- * writing on, and lets go of one just answered.
+ * one 「独行 · N 个会话」 row.
  */
 export function soloSplit(snapshot: HubSnapshot, asks: (s: Session) => boolean = (s) => askTarget(snapshot, s) !== undefined): SoloSplit {
   const solo = snapshot.sessions.filter((s) => s.role === "solo" && running(s)).sort(byStart);

@@ -20,9 +20,16 @@ import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
 export const NOW = new Date(2026, 10, 24, 14, 30).getTime();
 export const minutesAgo = (m: number) => NOW - m * 60_000;
 
+export const SAMPLE_PNG_BLUE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDElEQVR4nO3RsQmAMAAAweyPtRs4mVUWsE5j4wASeA5ugIcfx3kRNrYX8Kt38D0fYgyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4DiD4wyOMzjO4LjPYKoMjls8sXrZ42rUPwAAAABJRU5ErkJggg==";
+
+export const SAMPLE_PNG_WARM =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDUlEQVR4nO3RsQmAMAAAweyPtRu4lROkcoQ0Ng4ggefgBnj4cZwXYWN7Ab96Bz/zJsbgOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI77DKbK4LgFcZW8rI1Z9d0AAAAASUVORK5CYII=";
+
 function session(fields: Partial<SessionView> & Pick<SessionView, "id" | "title" | "project" | "machine" | "agent" | "role" | "attention">): SessionView {
   const { models, efforts } = MODELS[fields.agent];
   return {
+    projectId: fields.projectId ?? fields.project,
     model: models[0] ?? "",
     effort: efforts[2] ?? efforts[0],
     permissionMode: CAPS[fields.agent].permissionModes[0],
@@ -399,16 +406,54 @@ const sessions: SessionView[] = [
     brief: { goal: "查 Rust 和 Go 的协程调度差别", now: "写了一页对比" },
     updatedAt: minutesAgo(90),
   }),
-  // The user's own agent: no project, never a list row (docs/redesign.md 8).
+  // Solo session outside any git repository: empty projectId stays in 「独行」 (§12.7).
+  session({
+    id: "claude:s-scratch",
+    title: "写个一次性数据清洗脚本",
+    project: "",
+    projectId: "",
+    machine: "my-mac",
+    agent: "claude",
+    role: "solo",
+    attention: "quiet",
+    emoji: "🧹",
+    brief: { goal: "写个一次性数据清洗脚本", now: "整理了 CSV 列名，还没跑" },
+    startedAt: minutesAgo(75),
+    updatedAt: minutesAgo(45),
+  }),
+  // The user's own agent: no project, never a list row (docs/redesign.md 8, docs/layout.md 12.7).
   session({
     id: "claude:super",
-    title: "SuperAgent",
+    title: "Fire Keeper",
     project: "",
+    projectId: "",
     machine: "my-mac",
     agent: "claude",
     role: "super",
     attention: "quiet",
-    brief: { goal: "SuperAgent", now: "记下了，周五 10:00 提醒你。" },
+    brief: { goal: "Fire Keeper", now: "记下了，周五 10:00 提醒你。" },
+    handoffs: [
+      {
+        id: "fk-handoff-sent",
+        projectId: "web-shop",
+        text: "首页红点在手机上太小、看不清。请把它放大到和状态点一样，并在 360 宽的屏幕上截一张图给我看。",
+        state: "sent",
+        createdAt: minutesAgo(68),
+        smithId: "codex:k-shop",
+      },
+      {
+        id: "fk-handoff-draft",
+        projectId: "acme-api",
+        text:
+          "两件和登录有关的事，一起看：\n" +
+          "1. 登录页加「记住我」：勾上以后 30 天内不用再登录；没勾的照旧关浏览器就退出。\n" +
+          "2. 上周说的登录太慢：手机上从点「登录」到进首页要 4 秒多，先查是哪一步慢。\n" +
+          "做不做、先做哪件由你定；拆好了在账本里记一条，我会转告。",
+        state: "draft",
+        createdAt: minutesAgo(34),
+        smithId: "claude:k-acme",
+      },
+    ],
     startedAt: minutesAgo(60 * 24 * 30),
     updatedAt: minutesAgo(35),
   }),
@@ -911,16 +956,6 @@ const details: Record<string, SessionDetail> = {
         blocks: [
           tools(read("ledger/web-shop.md")),
           text("写好了，你看一下再发："),
-          {
-            kind: "handoff",
-            id: "fk-handoff-sent",
-            project: "web-shop",
-            keeperId: "codex:k-shop",
-            machine: "dev-box",
-            text: "首页红点在手机上太小、看不清。请把它放大到和状态点一样，并在 360 宽的屏幕上截一张图给我看。",
-            files: [{ name: "home-red-dot.png", kind: "image" }],
-            sentAt: minutesAgo(68),
-          },
         ],
       }),
       turn({
@@ -933,18 +968,6 @@ const details: Record<string, SessionDetail> = {
         blocks: [
           tools(read("notes/ideas.md"), read("ledger/acme-api.md")),
           text("写好了，你看一下再发："),
-          {
-            kind: "handoff",
-            id: "fk-handoff-draft",
-            project: "acme-api",
-            keeperId: "claude:k-acme",
-            machine: "my-mac",
-            text:
-              "两件和登录有关的事，一起看：\n" +
-              "1. 登录页加「记住我」：勾上以后 30 天内不用再登录；没勾的照旧关浏览器就退出。\n" +
-              "2. 上周说的登录太慢：手机上从点「登录」到进首页要 4 秒多，先查是哪一步慢。\n" +
-              "做不做、先做哪件由你定；拆好了在账本里记一条，我会转告。",
-          },
         ],
       }),
       turn({
@@ -1063,6 +1086,21 @@ const details: Record<string, SessionDetail> = {
     queued: [],
     background: [],
   },
+  "claude:s-scratch": {
+    turns: [
+      turn({
+        cause: "you",
+        prompt: "帮我写个脚本把 exports.csv 里的重复邮箱去掉。",
+        digest: "CSV 去重脚本 → 整理了列名",
+        startedAt: minutesAgo(50),
+        endedAt: minutesAgo(45),
+        state: "done",
+        blocks: [text("写好了 `dedupe.py`，按小写邮箱去重并保留最新一行。")],
+      }),
+    ],
+    queued: [],
+    background: [],
+  },
   "claude:k-acme": {
     turns: [
       turn({
@@ -1097,16 +1135,58 @@ const details: Record<string, SessionDetail> = {
 
 export function baseSnapshot(): HubSnapshot {
   return {
-    hub: { name: "Firelink", connected: true },
+    hub: {
+      name: "Firelink",
+      connected: true,
+      role: "owner",
+      caps: { ledger: true, teams: true, runtime: true, terminal: true },
+    },
     now: NOW,
     machines: [
       { id: "m-1", name: "my-mac", online: true },
       { id: "m-2", name: "dev-box", online: true },
     ],
+    envs: [
+      { machineId: "m-1", machineName: "my-mac", envId: "native", name: "本机", online: true, hostKind: "runtime", caps: [] },
+      { machineId: "m-1", machineName: "my-mac", envId: "herdr", name: "herdr", online: true, hostKind: "herdr", caps: [] },
+      { machineId: "m-2", machineName: "dev-box", envId: "native", name: "本机", online: true, hostKind: "runtime", caps: ["ledger"] },
+    ],
     projects: [
-      { id: "acme-api", name: "acme-api", machines: ["my-mac", "dev-box"], dirs: ["/home/me/acme-api"], pinned: true },
-      { id: "web-shop", name: "web-shop", machines: ["dev-box"], dirs: ["/home/me/web-shop"] },
-      { id: "notes", name: "notes", machines: ["my-mac"], dirs: ["/home/me/notes"] },
+      {
+        id: "acme-api",
+        name: "acme-api",
+        keys: ["git:github.com/acme/acme-api"],
+        locations: [
+          { machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/acme-api" },
+          { machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/acme-api" },
+          { machineId: "m-2", machineName: "dev-box", envId: "wsl:Ubuntu", dir: "/home/me/work/acme-api" },
+        ],
+        machines: ["my-mac", "dev-box"],
+        dirs: ["/home/me/acme-api", "/home/me/work/acme-api"],
+        createdAt: minutesAgo(60 * 24 * 30),
+        pinned: true,
+        rev: 3,
+      },
+      {
+        id: "web-shop",
+        name: "web-shop",
+        keys: ["git:github.com/acme/web-shop"],
+        locations: [{ machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/web-shop" }],
+        machines: ["dev-box"],
+        dirs: ["/home/me/web-shop"],
+        createdAt: minutesAgo(60 * 24 * 20),
+        rev: 2,
+      },
+      {
+        id: "notes",
+        name: "notes",
+        keys: ["path:m-1/native/home/me/notes"],
+        locations: [{ machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/notes" }],
+        machines: ["my-mac"],
+        dirs: ["/home/me/notes"],
+        createdAt: minutesAgo(60 * 24 * 10),
+        rev: 1,
+      },
     ],
     tasks: [
       {
@@ -1114,60 +1194,147 @@ export function baseSnapshot(): HubSnapshot {
         projectId: "acme-api",
         goal: "修登录超时",
         state: "working",
-        leaderId: "claude:l-login",
-        sessionIds: ["claude:l-login", "codex:w-login-1", "claude:w-login-2"],
+        leaderSessionId: "claude:l-login",
         dir: "/home/me/acme-api/.worktrees/login-timeout",
         acceptance: {
           criteria: [
             { text: "高峰期登录 p95 低于 800 ms", met: true },
-            { text: "回归测试覆盖超时返回 503" },
-            { text: "不改对外的接口" , met: true },
+            { text: "回归测试覆盖超时返回 503", met: false },
+            { text: "不改对外的接口", met: true },
           ],
           tools: ["npm test", "k6 压测脚本 bench/login.js"],
           evidence: [
-            { id: "e-1", kind: "report", title: "压测结果", note: "p95 620 ms，p99 910 ms，1000 并发 5 分钟", checked: false },
+            {
+              blobId: "11111111111111111111111111111111",
+              attachment: {
+                id: "11111111111111111111111111111111",
+                name: "bench-login.png",
+                mime: "image/png",
+                size: 42_000,
+                width: 160,
+                height: 100,
+                url: SAMPLE_PNG_BLUE,
+              },
+              kind: "压测图",
+              note: "p95 620 ms，p99 910 ms，1000 并发 5 分钟",
+              reviewed: false,
+            },
           ],
         },
         edits: [
           { path: "src/db/sessions.ts", added: 3, removed: 1 },
           { path: "test/login-timeout.test.ts", added: 6, removed: 0 },
         ],
+        createdAt: minutesAgo(130),
         updatedAt: minutesAgo(1),
+        rev: 4,
       },
       {
         id: "t-ci",
         projectId: "acme-api",
         goal: "CI 提速到 5 分钟内",
         state: "waiting",
-        leaderId: "grok:l-ci",
-        sessionIds: ["grok:l-ci"],
+        leaderSessionId: "grok:l-ci",
         dir: "/home/me/acme-api/.worktrees/ci-speed",
         acceptance: {
-          criteria: [{ text: "main 上一次 CI 不超过 5 分钟" }, { text: "缓存失效时也能跑完" }],
+          criteria: [
+            { text: "main 上一次 CI 不超过 5 分钟", met: false },
+            { text: "缓存失效时也能跑完", met: false },
+          ],
           tools: ["gh run view"],
           evidence: [],
         },
         edits: [{ path: ".github/workflows/ci.yml", added: 18, removed: 4 }],
+        createdAt: minutesAgo(125),
         updatedAt: minutesAgo(4),
+        rev: 2,
+      },
+      {
+        id: "t-auth-review",
+        projectId: "acme-api",
+        goal: "登录失败限速审计",
+        state: "review",
+        leaderSessionId: "claude:l-index",
+        dir: "/home/me/acme-api/.worktrees/auth-audit",
+        acceptance: {
+          criteria: [
+            { text: "连续失败 5 次进入冷却", met: true },
+            { text: "审计日志带上来源 IP", met: true },
+          ],
+          tools: ["npm test -- auth"],
+          evidence: [
+            {
+              blobId: "22222222222222222222222222222222",
+              attachment: {
+                id: "22222222222222222222222222222222",
+                name: "auth-audit.png",
+                mime: "image/png",
+                size: 48_000,
+                width: 160,
+                height: 100,
+                url: SAMPLE_PNG_WARM,
+              },
+              kind: "截图",
+              note: "冷却提示与审计日志核对",
+              reviewed: false,
+            },
+          ],
+        },
+        createdAt: minutesAgo(90),
+        updatedAt: minutesAgo(8),
+        rev: 3,
+      },
+      {
+        id: "t-plan-trace",
+        projectId: "acme-api",
+        goal: "补齐登录链路追踪埋点",
+        state: "planning",
+        leaderSessionId: "",
+        dir: "/home/me/acme-api",
+        acceptance: {
+          criteria: [{ text: "登录到数据库查询全程带 trace id", met: false }],
+          tools: [],
+          evidence: [],
+        },
+        createdAt: minutesAgo(35),
+        updatedAt: minutesAgo(20),
+        rev: 1,
       },
       {
         id: "t-node",
         projectId: "acme-api",
         goal: "升级 Node 到 24",
         state: "done",
-        sessionIds: [],
+        leaderSessionId: "",
         dir: "/home/me/acme-api",
         acceptance: { criteria: [{ text: "CI 全绿", met: true }], tools: ["npm test"], evidence: [] },
         edits: [],
+        createdAt: minutesAgo(60 * 10),
         updatedAt: minutesAgo(60 * 6),
+        rev: 2,
+      },
+      {
+        id: "t-cron-fail",
+        projectId: "acme-api",
+        goal: "迁移旧定时任务到队列",
+        state: "failed",
+        leaderSessionId: "m-2/native/claude:old-cron",
+        dir: "/home/me/acme-api/.worktrees/cron-queue",
+        acceptance: {
+          criteria: [{ text: "旧 cron 任务零重复触发", met: false }],
+          tools: ["npm test -- cron"],
+          evidence: [],
+        },
+        createdAt: minutesAgo(60 * 14),
+        updatedAt: minutesAgo(60 * 11),
+        rev: 2,
       },
       {
         id: "t-checkout",
         projectId: "web-shop",
         goal: "结账页改版",
         state: "review",
-        leaderId: "agy:l-checkout",
-        sessionIds: ["agy:l-checkout"],
+        leaderSessionId: "agy:l-checkout",
         dir: "/home/me/web-shop/.worktrees/checkout",
         acceptance: {
           criteria: [
@@ -1177,37 +1344,146 @@ export function baseSnapshot(): HubSnapshot {
           ],
           tools: ["npm run e2e", "截图脚本"],
           evidence: [
-            { id: "e-2", kind: "screenshot", title: "手机 360", note: "结账页全貌，优惠券展开" },
-            { id: "e-3", kind: "screenshot", title: "桌面 1280", note: "两栏，右边订单摘要" },
-            { id: "e-4", kind: "recording", title: "下单录屏", note: "从购物车到支付成功，42 秒" },
+            {
+              blobId: "33333333333333333333333333333333",
+              attachment: {
+                id: "33333333333333333333333333333333",
+                name: "checkout-360.png",
+                mime: "image/png",
+                size: 42_000,
+                width: 160,
+                height: 100,
+                url: SAMPLE_PNG_BLUE,
+              },
+              kind: "截图",
+              note: "手机 360：结账页全貌，优惠券展开",
+              reviewed: false,
+            },
+            {
+              blobId: "44444444444444444444444444444444",
+              attachment: {
+                id: "44444444444444444444444444444444",
+                name: "checkout-1280.png",
+                mime: "image/png",
+                size: 48_000,
+                width: 160,
+                height: 100,
+                url: SAMPLE_PNG_WARM,
+              },
+              kind: "截图",
+              note: "桌面 1280：两栏，右边订单摘要",
+              reviewed: true,
+            },
+            {
+              blobId: "55555555555555555555555555555555",
+              attachment: {
+                id: "55555555555555555555555555555555",
+                name: "checkout-flow.json",
+                mime: "application/json",
+                size: 12_288,
+                url: "/v1/blobs/55555555555555555555555555555555?session=agy%3Al-checkout",
+              },
+              kind: "报告",
+              note: "e2e 4 个用例全部通过",
+              reviewed: true,
+            },
           ],
         },
         edits: [{ path: "src/pages/checkout.tsx", added: 2, removed: 0 }],
+        createdAt: minutesAgo(60 * 5),
         updatedAt: minutesAgo(6),
+        rev: 3,
       },
     ],
     sessions: structuredClone(sessions),
     details: structuredClone(details),
-    ledger: {
-      entries: [
-        { id: "le-1", projectId: "acme-api", at: minutesAgo(30), source: "session", text: "修登录超时：压测 p95 620 ms，达标", ref: "claude:l-login" },
-        { id: "le-2", projectId: "acme-api", at: minutesAgo(40), source: "session", text: "修登录超时：sessions.find 加了 2 秒上限，超时记告警", ref: "claude:l-login" },
-        { id: "le-3", projectId: "acme-api", at: minutesAgo(55), source: "task", text: "CI 提速：等你定缓存放哪", ref: "t-ci" },
-        { id: "le-4", projectId: "acme-api", at: minutesAgo(130), source: "task", text: "新任务：修登录超时、CI 提速到 5 分钟内", ref: "t-login" },
-        { id: "le-5", projectId: "acme-api", at: minutesAgo(60 * 6), source: "git", text: "main 合并：升级 Node 到 24", ref: "a1b2c3d" },
-        { id: "le-6", projectId: "acme-api", at: minutesAgo(60 * 7), source: "user", text: "想法：登录页加「记住我」" },
-        { id: "le-7", projectId: "acme-api", at: minutesAgo(60 * 9), source: "plugin", text: "CI：main 第 1024 次构建 9 分 12 秒" },
-        { id: "le-8", projectId: "web-shop", at: minutesAgo(18), source: "task", text: "结账页改版到了验收", ref: "t-checkout" },
-        { id: "le-9", projectId: "web-shop", at: minutesAgo(60), source: "session", text: "结账页改版：e2e 4 个都过，截了图", ref: "agy:l-checkout" },
-        { id: "le-10", projectId: "notes", at: minutesAgo(90), source: "session", text: "写了 tokio 和 goroutine 调度的对比", ref: "grok:s-research" },
-      ],
-      notes: [
-        { id: "ln-1", projectId: "acme-api", kind: "decision", title: "数据库调用一律 2 秒超时", body: "高峰期连接池会被慢查询占满。超时返回 503，客户端会重试。", updatedAt: minutesAgo(40), reviewed: false },
-        { id: "ln-2", projectId: "acme-api", kind: "convention", title: "测试用 npm test，压测用 k6", body: "压测脚本在 bench/，跑之前先起 redis。", updatedAt: minutesAgo(60 * 30), reviewed: true },
-        { id: "ln-3", projectId: "acme-api", kind: "open", title: "sessions 表要不要加索引", body: "Worker 在查；加索引要停写 2 分钟。", updatedAt: minutesAgo(12), reviewed: false },
-        { id: "ln-4", projectId: "acme-api", kind: "pitfall", title: "本地跑测试前要先起 redis", body: "不起会卡在连接上 30 秒才失败，看着像测试挂了。", updatedAt: minutesAgo(60 * 50), reviewed: true },
-        { id: "ln-5", projectId: "web-shop", kind: "convention", title: "截图要 360 和 1280 两种宽度", body: "验收时两张都看。", updatedAt: minutesAgo(60 * 48), reviewed: true },
-      ],
+    ledgers: {
+      "acme-api": {
+        entries: [
+          { id: "le-1", projectId: "acme-api", at: minutesAgo(30), source: "session", text: "修登录超时：压测 p95 620 ms，达标", ref: "claude:l-login" },
+          { id: "le-2", projectId: "acme-api", at: minutesAgo(40), source: "session", text: "修登录超时：sessions.find 加了 2 秒上限，超时记告警", ref: "claude:l-login" },
+          { id: "le-3", projectId: "acme-api", at: minutesAgo(55), source: "task", text: "CI 提速：等你定缓存放哪", ref: "t-ci" },
+          { id: "le-4", projectId: "acme-api", at: minutesAgo(130), source: "task", text: "新任务：修登录超时、CI 提速到 5 分钟内", ref: "t-login" },
+          { id: "le-5", projectId: "acme-api", at: minutesAgo(60 * 6), source: "git", text: "main 合并：升级 Node 到 24", ref: "a1b2c3d4e5f6" },
+          { id: "le-6", projectId: "acme-api", at: minutesAgo(60 * 7), source: "user", text: "想法：登录页加「记住我」", ref: "handoff:internal-99" },
+          { id: "le-7", projectId: "acme-api", at: minutesAgo(60 * 9), source: "plugin", text: "CI：main 第 1024 次构建 9 分 12 秒", ref: "run-1024" },
+        ],
+        moreBefore: true,
+        notes: [
+          {
+            id: "ln-1",
+            projectId: "acme-api",
+            kind: "decision",
+            title: "数据库调用一律 2 秒超时",
+            body: "高峰期连接池会被慢查询占满。超时返回 503，客户端会重试。",
+            updatedAt: minutesAgo(40),
+            reviewed: false,
+            rev: 2,
+          },
+          {
+            id: "ln-2",
+            projectId: "acme-api",
+            kind: "convention",
+            title: "测试用 npm test，压测用 k6",
+            body: "压测脚本在 bench/，跑之前先起 redis。",
+            updatedAt: minutesAgo(60 * 30),
+            reviewed: true,
+            rev: 1,
+          },
+          {
+            id: "ln-3",
+            projectId: "acme-api",
+            kind: "open",
+            title: "sessions 表要不要加索引",
+            body: "Worker 在查；加索引要走 CONCURRENTLY，避免锁表。",
+            updatedAt: minutesAgo(12),
+            reviewed: false,
+            rev: 1,
+          },
+          {
+            id: "ln-4",
+            projectId: "acme-api",
+            kind: "pitfall",
+            title: "本地跑测试前要先起 redis",
+            body: "不起会卡在连接上 30 秒才失败，看着像测试挂了。",
+            updatedAt: minutesAgo(60 * 50),
+            reviewed: true,
+            rev: 1,
+          },
+        ],
+        loaded: true,
+        cachedAt: NOW,
+      },
+      "web-shop": {
+        entries: [
+          { id: "le-8", projectId: "web-shop", at: minutesAgo(18), source: "task", text: "结账页改版到了验收", ref: "t-checkout" },
+          { id: "le-9", projectId: "web-shop", at: minutesAgo(60), source: "session", text: "结账页改版：e2e 4 个都过，截了图", ref: "agy:l-checkout" },
+        ],
+        moreBefore: false,
+        notes: [
+          {
+            id: "ln-5",
+            projectId: "web-shop",
+            kind: "convention",
+            title: "截图要 360 和 1280 两种宽度",
+            body: "验收时两张都看。",
+            updatedAt: minutesAgo(60 * 48),
+            reviewed: true,
+            rev: 1,
+          },
+        ],
+        loaded: true,
+        cachedAt: NOW,
+      },
+      notes: {
+        entries: [
+          { id: "le-10", projectId: "notes", at: minutesAgo(90), source: "session", text: "写了 tokio 和 goroutine 调度的对比", ref: "grok:s-research" },
+        ],
+        moreBefore: false,
+        notes: [],
+        loaded: true,
+        cachedAt: NOW,
+      },
     },
   };
 }

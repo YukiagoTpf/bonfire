@@ -5,9 +5,29 @@
 
 import { create } from "@bufbuild/protobuf";
 
-import { MaybeDoneError, type ModelOption, type Resolution, type SessionOption, type Transport } from "@/model/transport";
+import {
+  ConflictError,
+  MaybeDoneError,
+  type LauncherOption,
+  type ModelOption,
+  type Resolution,
+  type SaveLedgerNoteInput,
+  type SessionOption,
+  type Transport,
+} from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalListener } from "@/model/terminal";
-import type { Delivery, HubSnapshot } from "@/model/types";
+import type {
+  Delivery,
+  DeviceRole as ViewDeviceRole,
+  HandoffView,
+  HubCapabilities,
+  HubSnapshot,
+  LedgerEntry,
+  LedgerNote,
+  ProjectLedgerState,
+  ProjectView,
+  SessionView,
+} from "@/model/types";
 import {
   AskKeeperSchema,
   ClientStateSchema,
@@ -15,6 +35,7 @@ import {
   EndSessionSchema,
   InterruptSchema,
   ItemsRequestSchema,
+  ListLaunchersSchema,
   ListModelsSchema,
   MarkSeenSchema,
   QueueActionKind,
@@ -31,12 +52,33 @@ import {
   UnsubscribeSchema,
 } from "@/protocol/bonfire/v1/client_pb";
 import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
+import {
+  AddLedgerEntrySchema,
+  ConfirmHandoffSchema,
+  LedgerNoteSchema,
+  LedgerNotesSchema,
+  LedgerPageSchema,
+  MergeProjectsSchema,
+  RenameProjectSchema,
+  SaveLedgerNoteSchema,
+} from "@/protocol/bonfire/v1/ledger_pb";
 import { Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
 import { HubTerminal } from "./HubTerminal";
+import {
+  applyAddedEntry,
+  applyLedgerNotes,
+  applyLedgerPage,
+  applyLedgerUpdate,
+  applySavedNote,
+  EMPTY_LEDGER,
+  mapLedgerEntry,
+  mapLedgerNote,
+  PROTO_NOTE_KIND,
+} from "./ledgerData";
 import { HubError, HubLink, type LinkStatus, type SocketLike } from "./link";
-import { parseQueuedId, projectOf, toSnapshot } from "./mapping";
+import { handoffView, parseQueuedId, projectOf, projectView, sessionView, toSnapshot } from "./mapping";
 import { resolutionOf } from "./resolution";
 import { addItems, applyItems, applyLive, applySnapshot, applyTurns, applyTurnsPage, EMPTY_SESSION, missingItems, resumePoint, setItemsCapped, type SessionData } from "./sessionData";
 
@@ -45,9 +87,38 @@ export const PLATFORM = "web";
 
 /**
  * What it can take (docs/protocol.md §2.4): `runtime`, for the agents'
- * structured capabilities and the whole queue, and `terminal` streams.
+ * structured capabilities and the whole queue, `terminal` streams, and
+ * `ledger` for projects, tasks, ledger and Fire Keeper.
  */
-export const CAPABILITIES = ["runtime", "terminal"];
+export const CAPABILITIES = ["runtime", "terminal", "ledger"];
+
+const LEDGER_PAGE_LIMIT = 20;
+const PINNED_STORAGE_KEY = "bonfire.pinnedProjects.v1";
+
+function loadPinnedOverrides(): Map<string, boolean> {
+  try {
+    const raw = typeof window !== "undefined" ? window.localStorage.getItem(PINNED_STORAGE_KEY) : null;
+    if (!raw) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return new Map();
+    const out = new Map<string, boolean>();
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "boolean") out.set(k, v);
+    }
+    return out;
+  } catch {
+    return new Map();
+  }
+}
+
+function savePinnedOverrides(map: ReadonlyMap<string, boolean>): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(Object.fromEntries(map)));
+  } catch {
+    // Ignore storage quota / private mode failures.
+  }
+}
 
 /** Older turns' items fetched per pass, at most this many pages of 500. */
 const ITEM_PAGES = 6;
@@ -93,6 +164,7 @@ const refOf = (key: string) => create(SessionRefSchema, refParts(key));
 const MAYBE = {
   done: "可能已经生效了，先看看会话里的情况",
   sent: "可能已经发出去了，先看看对话里有没有，再决定要不要重发",
+  handoff: "可能已经发出去了，先看看对话里有没有",
   keeper: "可能已经交给 Keeper 了，先看看它的会话，再决定要不要重说",
   resume: "可能已经在恢复了，等一会儿看看会话",
 } as const;
@@ -131,6 +203,7 @@ const CODE: Record<string, string> = {
   unsupported: "这个 agent 还不能在这里做这件事",
   invalid: "这个会话没有这个选项",
   not_found: "已经不在了",
+  conflict: "内容已被别处修改",
   env_offline: "那台电脑离线了",
   expired: "这件事已经不在等了",
   prompt_changed: "电脑上的对话框变了，看看新的",
@@ -158,6 +231,10 @@ export class HubTransport implements Transport {
   private readonly data = new Map<string, SessionData>();
   private readonly follows = new Map<string, Follow>();
   private readonly loadingEarlier = new Map<string, Promise<void>>();
+  private readonly ledgers = new Map<string, ProjectLedgerState>();
+  private readonly ledgerFollows = new Map<string, number>();
+  private readonly loadingMoreLedger = new Map<string, Promise<void>>();
+  private readonly pinnedOverrides: Map<string, boolean> = loadPinnedOverrides();
   private readonly placed = new Map<string, string>();
   private hubName: string;
   private connected = true;
@@ -169,8 +246,8 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private terminalSupported = false;
-  private owner = false;
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false };
+  private role: ViewDeviceRole = "readonly";
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
@@ -187,12 +264,25 @@ export class HubTransport implements Transport {
       this.link.onEvent((env) => this.event(env)),
       this.link.onStatus((status) => this.status(status)),
       this.link.onOnline((welcome) => {
-        this.terminalSupported = welcome.capabilities.includes("terminal");
-        this.owner = welcome.role === DeviceRole.OWNER;
+        this.caps = {
+          ledger: welcome.capabilities.includes("ledger"),
+          teams: welcome.capabilities.includes("teams"),
+          runtime: welcome.capabilities.includes("runtime"),
+          terminal: welcome.capabilities.includes("terminal"),
+        };
+        this.role =
+          welcome.role === DeviceRole.OWNER
+            ? "owner"
+            : welcome.role === DeviceRole.LIMITED
+              ? "limited"
+              : "readonly";
         if (welcome.hubName) this.hubName = welcome.hubName;
         this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
         void this.subscribeFleet();
         for (const key of this.follows.keys()) void this.subscribeSession(key);
+        if (this.caps.ledger) {
+          for (const projectId of this.ledgerFollows.keys()) void this.subscribeAndFetchLedger(projectId);
+        }
         this.changed();
       }),
     );
@@ -309,7 +399,8 @@ export class HubTransport implements Transport {
     const env = this.fleet.envs.get(`${ref.machineId}/${ref.envId}`);
     const herdr = env?.hostKind ? env.hostKind === "herdr" : ref.envId === "native" || ref.envId.startsWith("wsl:");
     if (!herdr || ref.envId === "runtime") return NO_TERMINAL;
-    return { mirror: this.terminalSupported, control: this.terminalSupported && this.owner, focus: this.owner };
+    const owner = this.role === "owner";
+    return { mirror: this.caps.terminal, control: this.caps.terminal && owner, focus: owner };
   }
 
   openTerminal(sessionId: string, listener: TerminalListener) {
@@ -495,23 +586,255 @@ export class HubTransport implements Transport {
    * Keeper's, else where the project last ran (docs/layout.md 11.2).
    */
   async askKeeper(projectId: string, text: string): Promise<void> {
-    const inProject = [...this.fleet.sessions.values()].filter((s) => projectOf(s) === projectId);
+    const project = this.fleet.projects.get(projectId);
+    const inProject = [...this.fleet.sessions.values()].filter((s) =>
+      this.caps.ledger ? s.projectId === projectId || projectOf(s) === projectId : projectOf(s) === projectId,
+    );
     const keeper = inProject.find((s) => s.role === SessionRole.KEEPER && s.hostStatus !== HostStatus.NOT_RUNNING);
     const last = [...inProject].sort((a, b) => Number(b.updatedAtMs - a.updatedAtMs))[0];
     const where = keeper ?? last;
+    const loc = project?.locations[0];
     await plain(
       this.link.call({
         case: "askKeeper",
         value: create(AskKeeperSchema, {
-          project: projectId,
-          machineId: where?.ref?.machineId ?? "",
-          envId: where?.ref?.envId ?? "",
-          cwd: keeper ? "" : (last?.cwd ?? ""),
+          project: where?.workspaceName || project?.name || projectId,
+          machineId: where?.ref?.machineId ?? loc?.machineId ?? "",
+          envId: where?.ref?.envId ?? loc?.envId ?? "",
+          cwd: keeper ? "" : (last?.cwd ?? loc?.dir ?? ""),
           text,
         }),
       }, KEEPER_TIMEOUT),
       MAYBE.keeper,
     );
+  }
+
+  // --- Transport: ledger, projects and Fire Keeper (L3) ----------------------
+
+  watchLedger(projectId: string): () => void {
+    const count = (this.ledgerFollows.get(projectId) ?? 0) + 1;
+    this.ledgerFollows.set(projectId, count);
+    if (count === 1) {
+      if (this.link.getStatus().kind === "online" && this.caps.ledger) {
+        void this.subscribeAndFetchLedger(projectId);
+      }
+      this.changed();
+    }
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const cur = this.ledgerFollows.get(projectId) ?? 0;
+      if (cur > 1) {
+        this.ledgerFollows.set(projectId, cur - 1);
+        return;
+      }
+      this.ledgerFollows.delete(projectId);
+      if (this.caps.ledger) {
+        this.link.notify({ case: "unsubscribe", value: create(UnsubscribeSchema, { topic: `ledger/${projectId}` }) });
+      }
+    };
+  }
+
+  async refreshLedger(projectId: string): Promise<void> {
+    if (!this.caps.ledger) return;
+    await this.subscribeAndFetchLedger(projectId);
+  }
+
+  loadMoreLedger(projectId: string): Promise<void> {
+    const running = this.loadingMoreLedger.get(projectId);
+    if (running) return running;
+    const task = this.loadMoreLedgerOnce(projectId).finally(() => {
+      this.loadingMoreLedger.delete(projectId);
+    });
+    this.loadingMoreLedger.set(projectId, task);
+    return task;
+  }
+
+  private async loadMoreLedgerOnce(projectId: string): Promise<void> {
+    const cur = this.ledgers.get(projectId);
+    const oldest = cur?.entries.at(-1);
+    if (!cur?.moreBefore || !oldest) return;
+    let reply: Envelope;
+    try {
+      reply = await this.link.call({
+        case: "ledgerPage",
+        value: create(LedgerPageSchema, { projectId, beforeId: oldest.id, limit: LEDGER_PAGE_LIMIT }),
+      });
+    } catch (e) {
+      if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+    if (reply.body.case === "ledgerPageReply") {
+      this.ledgers.set(projectId, applyLedgerPage(this.ledgers.get(projectId) ?? EMPTY_LEDGER, reply.body.value, true, Date.now()));
+      this.changed();
+    }
+  }
+
+  async addLedgerEntry(projectId: string, text: string): Promise<LedgerEntry> {
+    const reply = await plain(
+      this.link.call({ case: "addLedgerEntry", value: create(AddLedgerEntrySchema, { projectId, text }) }),
+      MAYBE.done,
+    );
+    if (reply.body.case !== "ledgerEntry") throw new Error("Firelink 没有返回这条流水");
+    const entry = reply.body.value;
+    this.ledgers.set(projectId, applyAddedEntry(this.ledgers.get(projectId) ?? EMPTY_LEDGER, entry, Date.now()));
+    this.changed();
+    return mapLedgerEntry(entry);
+  }
+
+  async saveLedgerNote(projectId: string, note: SaveLedgerNoteInput): Promise<LedgerNote> {
+    let reply: Envelope;
+    try {
+      reply = await this.link.call({
+        case: "saveLedgerNote",
+        value: create(SaveLedgerNoteSchema, {
+          projectId,
+          note: create(LedgerNoteSchema, {
+            id: note.id ?? "",
+            projectId,
+            kind: PROTO_NOTE_KIND[note.kind],
+            title: note.title,
+            body: note.body,
+            reviewed: note.reviewed,
+            rev: BigInt(note.rev ?? 0),
+            deleted: Boolean(note.deleted),
+          }),
+        }),
+      });
+    } catch (e) {
+      if (e instanceof HubError && e.code === "conflict") throw new ConflictError("这条沉淀刚被别处改过", { cause: e });
+      if (e instanceof HubError && e.inFlight) throw new MaybeDoneError(MAYBE.done, { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+    if (reply.body.case !== "ledgerNote") throw new Error("Firelink 没有返回这条沉淀");
+    const saved = reply.body.value;
+    this.ledgers.set(projectId, applySavedNote(this.ledgers.get(projectId) ?? EMPTY_LEDGER, saved, Date.now()));
+    this.changed();
+    return mapLedgerNote(saved);
+  }
+
+  async fetchLedgerNotes(projectId: string): Promise<LedgerNote[]> {
+    let reply: Envelope;
+    try {
+      reply = await this.link.call({ case: "ledgerNotes", value: create(LedgerNotesSchema, { projectId }) });
+    } catch (e) {
+      if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+    if (reply.body.case !== "ledgerNotesReply") return [];
+    const next = applyLedgerNotes(this.ledgers.get(projectId) ?? EMPTY_LEDGER, reply.body.value, Date.now());
+    this.ledgers.set(projectId, next);
+    this.changed();
+    return next.notes;
+  }
+
+  async renameProject(projectId: string, name: string): Promise<ProjectView> {
+    const reply = await plain(
+      this.link.call({ case: "renameProject", value: create(RenameProjectSchema, { projectId, name }) }),
+      MAYBE.done,
+    );
+    if (reply.body.case !== "project") throw new Error("Firelink 没有返回改名结果");
+    const projects = new Map(this.fleet.projects);
+    projects.set(reply.body.value.id, reply.body.value);
+    this.fleet = { ...this.fleet, projects };
+    this.changed();
+    return projectView(reply.body.value, this.fleet, this.pinnedOverrides.get(reply.body.value.id));
+  }
+
+  async mergeProjects(sourceId: string, targetId: string): Promise<ProjectView> {
+    const reply = await plain(
+      this.link.call({ case: "mergeProjects", value: create(MergeProjectsSchema, { sourceId, targetId }) }),
+      MAYBE.done,
+    );
+    if (reply.body.case !== "project") throw new Error("Firelink 没有返回合并结果");
+    const projects = new Map(this.fleet.projects);
+    projects.delete(sourceId);
+    projects.set(reply.body.value.id, reply.body.value);
+    this.fleet = { ...this.fleet, projects };
+    this.changed();
+    return projectView(reply.body.value, this.fleet, this.pinnedOverrides.get(reply.body.value.id));
+  }
+
+  setProjectPinned(projectId: string, pinned: boolean): void {
+    this.pinnedOverrides.set(projectId, pinned);
+    savePinnedOverrides(this.pinnedOverrides);
+    this.changed();
+  }
+
+  async listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]> {
+    let reply: Envelope;
+    try {
+      reply = await this.link.call({ case: "listLaunchers", value: create(ListLaunchersSchema, { machineId, envId }) });
+    } catch (e) {
+      if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+    if (reply.body.case !== "launcherList") return [];
+    return reply.body.value.launchers.map((l) => ({
+      name: l.name,
+      agent: l.agent,
+      ...(l.description ? { description: l.description } : {}),
+    }));
+  }
+
+  async startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
+    let reply: Envelope;
+    try {
+      reply = await this.link.call(
+        {
+          case: "startSession",
+          value: create(StartSessionSchema, {
+            machineId: input.machineId,
+            envId: input.envId,
+            launcher: input.launcher,
+            cwd: input.cwd ?? "",
+            role: SessionRole.FIRE_KEEPER,
+          }),
+        },
+        KEEPER_TIMEOUT,
+      );
+    } catch (e) {
+      if (e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });
+      if (e instanceof HubError && e.inFlight) throw new MaybeDoneError("可能已经在开启了，稍等看看对话", { cause: e });
+      throw new Error(reasonOf(e), { cause: e });
+    }
+    if (reply.body.case !== "sessionSummary") throw new Error("Firelink 没有返回开启结果");
+    const sum = reply.body.value;
+    const key = sessionKey(sum.ref);
+    if (key) {
+      const sessions = new Map(this.fleet.sessions);
+      sessions.set(key, sum);
+      this.fleet = { ...this.fleet, sessions };
+      this.changed();
+    }
+    return sessionView(sum, this.fleet, Date.now(), this.caps.ledger);
+  }
+
+  async confirmHandoff(handoffId: string): Promise<HandoffView> {
+    const reply = await plain(
+      this.link.call({ case: "confirmHandoff", value: create(ConfirmHandoffSchema, { handoffId }) }, KEEPER_TIMEOUT),
+      MAYBE.handoff,
+    );
+    if (reply.body.case !== "handoff") throw new Error("Firelink 没有返回转交结果");
+    const updated = reply.body.value;
+    // Reflect the updated handoff immediately on the Fire Keeper summary until FleetUpdate arrives.
+    const sessions = new Map(this.fleet.sessions);
+    let touched = false;
+    for (const [key, sum] of sessions) {
+      const idx = sum.handoffs.findIndex((h) => h.id === updated.id);
+      if (idx >= 0) {
+        const nextHandoffs = sum.handoffs.map((h, i) => (i === idx ? updated : h));
+        sessions.set(key, { ...sum, handoffs: nextHandoffs });
+        touched = true;
+        break;
+      }
+    }
+    if (touched) {
+      this.fleet = { ...this.fleet, sessions };
+      this.changed();
+    }
+    return handoffView(updated);
   }
 
   // --- the hub's side ------------------------------------------------------------
@@ -546,7 +869,42 @@ export class HubTransport implements Transport {
 
   private applyFleet(u: Parameters<typeof applyFleet>[1]) {
     this.fleet = applyFleet(this.fleet, u);
-    for (const d of u.deleted) if (d.kind === "session") this.data.delete(d.key);
+    for (const d of u.deleted) {
+      if (d.kind === "session") this.data.delete(d.key);
+      if (d.kind === "project") this.ledgerFollows.delete(d.key);
+    }
+    this.changed();
+  }
+
+  /** Subscribes to ledger/<projectId> first, then fetches initial page (20) and notes (docs/layout.md 12.7). */
+  private async subscribeAndFetchLedger(projectId: string): Promise<void> {
+    const prev = this.ledgers.get(projectId) ?? EMPTY_LEDGER;
+    this.ledgers.set(projectId, { ...prev, loading: true, error: undefined });
+    this.changed();
+    try {
+      await this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: `ledger/${projectId}` }) });
+      if (!this.ledgerFollows.has(projectId)) return;
+      await this.fetchLedgerInitial(projectId);
+    } catch (e) {
+      if (!this.ledgerFollows.has(projectId)) return;
+      const cur = this.ledgers.get(projectId) ?? EMPTY_LEDGER;
+      this.ledgers.set(projectId, { ...cur, loading: false, error: reasonOf(e) });
+      this.changed();
+    }
+  }
+
+  /** Refetches initial page (20) and notes without dropping cached items or open note editor drafts. */
+  private async fetchLedgerInitial(projectId: string): Promise<void> {
+    const [pageReply, notesReply] = await Promise.all([
+      this.link.call({ case: "ledgerPage", value: create(LedgerPageSchema, { projectId, limit: LEDGER_PAGE_LIMIT }) }),
+      this.link.call({ case: "ledgerNotes", value: create(LedgerNotesSchema, { projectId }) }),
+    ]);
+    if (!this.ledgerFollows.has(projectId)) return;
+    const now = Date.now();
+    let cur = this.ledgers.get(projectId) ?? EMPTY_LEDGER;
+    if (pageReply.body.case === "ledgerPageReply") cur = applyLedgerPage(cur, pageReply.body.value, false, now);
+    if (notesReply.body.case === "ledgerNotesReply") cur = applyLedgerNotes(cur, notesReply.body.value, now);
+    this.ledgers.set(projectId, cur);
     this.changed();
   }
 
@@ -715,6 +1073,18 @@ export class HubTransport implements Transport {
         this.changed();
         return;
       }
+      case "ledgerUpdate": {
+        const u = b.value;
+        const { state, needRefetch, mergedInto } = applyLedgerUpdate(this.ledgers.get(u.projectId) ?? EMPTY_LEDGER, u, Date.now());
+        this.ledgers.set(u.projectId, state);
+        if (mergedInto) {
+          this.ledgerFollows.delete(u.projectId);
+        } else if (needRefetch && this.ledgerFollows.has(u.projectId)) {
+          void this.fetchLedgerInitial(u.projectId).catch(() => undefined);
+        }
+        this.changed();
+        return;
+      }
       default:
         return; // handled separately (terminal), or not shown here yet
     }
@@ -732,6 +1102,10 @@ export class HubTransport implements Transport {
       connected: this.connected,
       cachedAt: this.heardAt,
       now: Date.now(),
+      role: this.role,
+      caps: this.caps,
+      ledgers: this.ledgers,
+      pinnedOverrides: this.pinnedOverrides,
     });
   }
 

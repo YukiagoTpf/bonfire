@@ -21,6 +21,7 @@ export function useHub(): HubSnapshot {
   return useSyncExternalStore(
     (listener) => transport.subscribe(listener),
     () => transport.getSnapshot(),
+    () => transport.getSnapshot(),
   );
 }
 
@@ -28,4 +29,10 @@ export function useHub(): HubSnapshot {
 export function useWatch(sessionId: string | undefined): void {
   const transport = useTransport();
   useEffect(() => (sessionId ? transport.watch(sessionId) : undefined), [transport, sessionId]);
+}
+
+/** This page shows a project's ledger: subscribes ledger/<projectId> and fetches while mounted (docs/layout.md 12.7). */
+export function useWatchLedger(projectId: string | undefined): void {
+  const transport = useTransport();
+  useEffect(() => (projectId ? transport.watchLedger(projectId) : undefined), [transport, projectId]);
 }

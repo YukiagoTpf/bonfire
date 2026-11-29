@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { ConflictError, MaybeDoneError } from "@/model/transport";
+
 import { baseSnapshot } from "./fixtures/base";
 import { FakeTransport } from "./FakeTransport";
 
@@ -70,6 +72,57 @@ describe("FakeTransport", () => {
       expect(t.getSnapshot().details[id]!.queued.some((q) => q.id === first.id)).toBe(false);
     } finally {
       t.dispose();
+    }
+  });
+
+  it("supports L3 ledger entry add, paging, note conflict, rename/merge, Fire Keeper start, and handoff confirm", async () => {
+    const snapshot = baseSnapshot();
+    const t = new FakeTransport({ title: "l3", snapshot: () => snapshot, fake: { conflictNoteIds: ["ln-1"] } });
+    try {
+      const added = await t.addLedgerEntry("acme-api", "手动记一条验证");
+      expect(t.getSnapshot().ledgers["acme-api"]?.entries[0]?.id).toBe(added.id);
+
+      await t.loadMoreLedger("acme-api");
+      expect(t.getSnapshot().ledgers["acme-api"]?.moreBefore).toBe(false);
+
+      await expect(
+        t.saveLedgerNote("acme-api", { id: "ln-1", kind: "decision", title: "x", body: "y", rev: 2, reviewed: true }),
+      ).rejects.toBeInstanceOf(ConflictError);
+      const latest = await t.fetchLedgerNotes("acme-api");
+      const updatedRev = latest.find((n) => n.id === "ln-1")!.rev;
+      expect(updatedRev).toBe(3);
+      const saved = await t.saveLedgerNote("acme-api", {
+        id: "ln-1",
+        kind: "decision",
+        title: "数据库调用一律 2 秒超时",
+        body: "合并后内容",
+        rev: updatedRev,
+        reviewed: true,
+      });
+      expect(saved.rev).toBe(4);
+      expect(saved.reviewed).toBe(true);
+
+      const confirmed = await t.confirmHandoff("fk-handoff-draft");
+      expect(confirmed.state).toBe("sent");
+
+      await expect(t.startFireKeeper({ machineId: "m-1", envId: "native", launcher: "claude-default" })).rejects.toBeInstanceOf(
+        ConflictError,
+      );
+
+      await t.renameProject("notes", "reading-notes");
+      expect(t.getSnapshot().projects.find((p) => p.id === "notes")?.name).toBe("reading-notes");
+      await t.mergeProjects("notes", "acme-api");
+      expect(t.getSnapshot().projects.some((p) => p.id === "notes")).toBe(false);
+      expect(t.getSnapshot().ledgers["notes"]?.mergedInto).toBe("acme-api");
+    } finally {
+      t.dispose();
+    }
+
+    const maybe = new FakeTransport({ title: "maybe", snapshot: baseSnapshot, fake: { handoffMaybeDone: true } });
+    try {
+      await expect(maybe.confirmHandoff("fk-handoff-draft")).rejects.toBeInstanceOf(MaybeDoneError);
+    } finally {
+      maybe.dispose();
     }
   });
 });

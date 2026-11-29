@@ -5,7 +5,7 @@
 // drawing differs. Pure; tests in chat.test.ts.
 
 import type { ProcessBlock } from "./process";
-import type { AttachmentView, Block, ToolCall, ToolKind, TurnView } from "./types";
+import type { AttachmentView, Block, HandoffView, ToolCall, ToolKind, TurnView } from "./types";
 
 /** Above this gap inside one day, a time line: 「14:32」 (docs/layout.md 12.4). */
 export const TIME_LINE_GAP_MS = 15 * 60_000;
@@ -22,6 +22,8 @@ export type ChatItem =
   | { kind: "you"; id: string; text: string; attachments?: AttachmentView[] }
   /** Not the user's words: a wake-up, a background task. One small centred line. */
   | { kind: "cause"; id: string; text: string }
+  /** A hub-tracked Fire Keeper handoff placed in the timeline by created_at_ms (docs/layout.md 12.7). */
+  | { kind: "handoff"; id: string; handoff: HandoffView }
   | {
       kind: "reply";
       id: string;
@@ -63,14 +65,35 @@ export function isWide(markdown: string): boolean {
 const isStep = (block: Block): block is ProcessBlock | Extract<Block, { kind: "workflow" }> =>
   block.kind === "thinking" || block.kind === "tools" || block.kind === "subagent" || block.kind === "workflow";
 
-/** The turns as chat items, with a day line at each new day and a time line after a long gap. */
-export function chatItems(turns: TurnView[], now: number): ChatItem[] {
+/**
+ * The turns and hub-tracked handoffs as chat items, ordered by time with a day
+ * line at each new day and a time line after a long gap (docs/layout.md 12.4, 12.7).
+ */
+export function chatItems(turns: TurnView[], now: number, handoffs: readonly HandoffView[] = []): ChatItem[] {
   const items: ChatItem[] = [];
   let last: number | undefined;
-  for (const turn of turns) {
+  const pushDateLine = (id: string, at: number) => {
+    if (last === undefined || dayStart(at) !== dayStart(last)) items.push({ kind: "line", id: `day-${id}`, text: dayLabel(at, now) });
+    else if (at - last >= TIME_LINE_GAP_MS) items.push({ kind: "line", id: `time-${id}`, text: clockOf(at) });
+  };
+
+  type Entry = { kind: "turn"; at: number; order: number; turn: TurnView } | { kind: "handoff"; at: number; order: number; handoff: HandoffView };
+  const timeline: Entry[] = [
+    ...turns.map((turn, order): Entry => ({ kind: "turn", at: turn.startedAt, order, turn })),
+    ...handoffs.map((handoff, i): Entry => ({ kind: "handoff", at: handoff.createdAt, order: turns.length + i, handoff })),
+  ].sort((a, b) => a.at - b.at || a.order - b.order);
+
+  for (const entry of timeline) {
+    if (entry.kind === "handoff") {
+      const h = entry.handoff;
+      pushDateLine(`handoff-${h.id}`, h.createdAt);
+      last = h.createdAt;
+      items.push({ kind: "handoff", id: `handoff-${h.id}`, handoff: h });
+      continue;
+    }
+    const turn = entry.turn;
     const at = turn.startedAt;
-    if (last === undefined || dayStart(at) !== dayStart(last)) items.push({ kind: "line", id: `day-${turn.id}`, text: dayLabel(at, now) });
-    else if (at - last >= TIME_LINE_GAP_MS) items.push({ kind: "line", id: `time-${turn.id}`, text: clockOf(at) });
+    pushDateLine(turn.id, at);
     last = turn.endedAt ?? at;
 
     if (turn.cause === "you") items.push({ kind: "you", id: `you-${turn.id}`, text: turn.prompt, ...(turn.attachments?.length ? { attachments: turn.attachments } : {}) });

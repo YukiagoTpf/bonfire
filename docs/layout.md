@@ -820,7 +820,7 @@ L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keepe
 - **头部**：项目头像（第 5 节）、`Project.name`、位置列表（每处一行：`my-mac · /home/me/project`，非本机环境加环境名如 `my-mac · wsl:Ubuntu · /home/me/project`；路径用等宽且可复制，3.3、3.7；超过 2 处先显前 2 处加「还有 N 处」展开）。
 - **头部操作**（右上角「⋯」菜单，1.4、1.5、1.11）：
   - 「派活给 <项目> Smith」（有 `teams` 且可写）或「在这个项目里新建会话」；
-  - 「置顶项目 / 取消置顶」（`PinIcon` / `pin`）；
+  - 「置顶项目 / 取消置顶」（`PinIcon` / `pin`；L1 协议尚无置顶写接口，客户端先记本地覆盖并叠加在 `Project.pinned` 上）；
   - 仅 owner 显示：「改项目名」（`RenameIcon` / `character.cursor.ibeam`），最后红色一项「合并到别的项目…」（`MergeIcon` / `arrow.triangle.merge`，仅当本 hub 有至少 2 个项目时显示）。
 - **改名**（`RenameProject`，owner）：面板输入新名字（1–128 字，预填现名），点「保存项目名」；成功关闭面板，失败在面板内用提示行说原因（5.4、5.10）。
 - **合并**（`MergeProjects`，owner）：先选本 hub 的目标项目（不含自己），再弹确认框（6.1、6.3）：「把「<源项目>」合并到「<目标项目>」？流水、沉淀、任务、会话和目录都会搬过去，合并后不能撤销。」红色动词按钮「合并项目」加「取消」。成功后切到目标项目页，底下一行提示「已合并到 <目标项目>」（5.10、11.5）。
@@ -898,7 +898,7 @@ L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keepe
 - **开启面板**（sheet，8.2、8.7）：
   - **电脑与环境**：只列在线本机 `runtime` 环境，默认选最近用过的一台。
   - **agent（启动配置）**：选定环境后调 `ListLaunchers`，**默认选 Claude**（第一个 `agent == "claude"` 的配置，没有则选第一个）。
-  - **工作目录**：当所选电脑的 daemon 尚未报 `ledger` 能力（当前 daemon，尚未实现 `~/.bonfire/fire-keeper/`）时，显示必填的工作目录输入框（等宽 3.3，占位如 `/home/me/fire-keeper`，记住上次填过的路径）；daemon 已报 `ledger` 能力后隐藏该项，由 daemon 自动落到 `~/.bonfire/fire-keeper/`。
+  - **工作目录**：`FleetUpdate` 中 `Machine` 不带能力列表，客户端按所选环境的 `env.caps` 是否报 `ledger` 能力判断——尚未报（当前 daemon，尚未实现 `~/.bonfire/fire-keeper/`）时，显示必填的工作目录输入框（等宽 3.3，占位如 `~/.bonfire/fire-keeper`，记住上次填过的路径）；环境报出 `ledger` 能力后隐藏该项，由 daemon 自动落到 `~/.bonfire/fire-keeper/`。
   - 提交按钮「开启 Fire Keeper」（面板内实心主按钮 1.6，转圈不变宽 1.8）发 `StartSession{machine_id, env_id, launcher, cwd, role: SESSION_ROLE_FIRE_KEEPER}`。遇 `conflict`（已在运行或启动中）关闭面板并切到已有的 Fire Keeper；其他错误留在面板内提示（5.4、5.10）。成功后按 9.5、9.6 过渡到聊天。
 - **转交卡状态映射**（Fire Keeper `SessionSummary.handoffs` 映到第 12.4 节独立卡，按 `created_at_ms` 排入聊天时间线，项目名取 `fleet.projects[project_id].name`）：
 

@@ -1,15 +1,17 @@
 import { useState } from "react";
 
 import { useHub } from "@/model/hub";
-import { isListed, projectKeepers } from "@/model/selectors";
+import { isListed } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ATTENTION_WORD } from "@/model/words";
-import { NAMES } from "@/model/names";
+import { ProjectAvatar } from "@/ui/Avatar";
 import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
+import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
+import { LazyProjectPage } from "../../project/LazyProjectPage";
 import { ManagePage, SubPage } from "../ManagePage";
 import type { OpenSession } from "../parts";
 import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
@@ -44,31 +46,27 @@ function Group({ title, sessions, ...rest }: { title?: string; sessions: Session
   );
 }
 
-/** A project: its Smith(s), its Leaders, its solo sessions (docs/layout.md 11.4). */
-function ProjectPage({ project, asks, onOpen, onBack, short }: { project: string; asks: AskControls; onOpen: OpenSession; onBack: () => void; short: boolean }) {
-  const hub = useHub();
-  const [dispatchTo, setDispatchTo] = useState<string | null>(null);
-  const keepers = projectKeepers(hub, project);
-  const leaders = hub.sessions.filter((s) => s.project === project && s.role === "leader" && live(s)).sort(byStart);
-  const solo = hub.sessions.filter((s) => s.project === project && s.role === "solo" && live(s)).sort(byStart);
-  const shared = { asks, onOpen, dispatchTo, onDispatchTo: setDispatchTo };
-  return (
-    <SubPage title={project} onBack={onBack} short={short}>
-      <div className="flex flex-col gap-3">
-        {keepers.length ? <Group sessions={keepers} {...shared} /> : <p className="px-1 text-sm text-secondary">{`还没有 ${NAMES.keeper(project)}。派活给它时会开一个。`}</p>}
-        <Group title="Leader" sessions={leaders} {...shared} />
-        <Group title="独行" sessions={solo} {...shared} />
-      </div>
-    </SubPage>
-  );
-}
-
-/** A computer: what runs there. */
-function MachinePage({ name, asks, onOpen, onBack, short }: { name: string; asks: AskControls; onOpen: OpenSession; onBack: () => void; short: boolean }) {
+/** A computer: its projects (clickable to project page, §12.7) and what runs there. */
+function MachinePage({
+  name,
+  asks,
+  onOpen,
+  onOpenProject,
+  onBack,
+  short,
+}: {
+  name: string;
+  asks: AskControls;
+  onOpen: OpenSession;
+  onOpenProject?: (projectId: string) => void;
+  onBack: () => void;
+  short: boolean;
+}) {
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
   const machine = hub.machines.find((m) => m.name === name);
   const here = hub.sessions.filter((s) => s.machine === name && live(s)).sort(byStart);
+  const projectsHere = hub.projects.filter((p) => p.machines.includes(name));
   const shared = { asks, onOpen, dispatchTo, onDispatchTo: setDispatchTo };
   return (
     <SubPage title={name} onBack={onBack} short={short}>
@@ -76,6 +74,27 @@ function MachinePage({ name, asks, onOpen, onBack, short }: { name: string; asks
         <p className="px-1 text-xs text-secondary">
           <StateLabel tone={machine?.online ? "new" : "offline"}>{machine?.online ? "在线" : "离线"}</StateLabel>
         </p>
+        {projectsHere.length > 0 && onOpenProject ? (
+          <section aria-label="项目" className="flex flex-col gap-2">
+            <SectionHeader inset title="项目" />
+            <Card padding="none">
+              <ul className="divide-y divide-border">
+                {projectsHere.map((p) => (
+                  <li key={p.id}>
+                    <ListRow
+                      avatar={<ProjectAvatar project={p.name} size="sm" />}
+                      title={p.name}
+                      subtitle={p.locations.find((l) => l.machineName === name)?.dir}
+                      chevron
+                      label={`打开项目 ${p.name}`}
+                      onOpen={() => onOpenProject(p.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </section>
+        ) : null}
         {here.length === 0 ? <EmptyState title="这台电脑上没有在跑的会话" /> : null}
         <Group title="Smith" sessions={here.filter((s) => s.role === "keeper")} {...shared} />
         <Group title="Leader" sessions={here.filter((s) => s.role === "leader")} {...shared} />
@@ -116,12 +135,43 @@ function SoloPage({ asks, onOpen, onBack, short }: { asks: AskControls; onOpen: 
 }
 
 /** The page a sidebar row leads to. */
-export function RoutePage({ route, asks, onOpen, onBack, short }: { route: Route; asks: AskControls; onOpen: OpenSession; onBack: () => void; short: boolean }) {
+export function RoutePage({
+  route,
+  asks,
+  onOpen,
+  onOpenProject,
+  onDispatch,
+  onBack,
+  short,
+}: {
+  route: Route;
+  asks: AskControls;
+  onOpen: OpenSession;
+  onOpenProject?: (projectId: string) => void;
+  onDispatch?: (projectId: string) => void;
+  onBack: () => void;
+  short: boolean;
+}) {
   switch (route.kind) {
     case "project":
-      return <ProjectPage project={route.id} asks={asks} onOpen={onOpen} onBack={onBack} short={short} />;
+      return (
+        <LazyProjectPage
+          key={route.id}
+          projectId={route.id}
+          mode="page"
+          initialTab={route.tab}
+          initialConflictNoteId={route.conflictNoteId}
+          initialSheet={route.sheet}
+          asks={asks}
+          onBack={onBack}
+          short={short}
+          onOpenSession={onOpen}
+          onOpenProject={onOpenProject}
+          onDispatch={onDispatch}
+        />
+      );
     case "machine":
-      return <MachinePage name={route.name} asks={asks} onOpen={onOpen} onBack={onBack} short={short} />;
+      return <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onBack={onBack} short={short} />;
     case "solo":
       return <SoloPage asks={asks} onOpen={onOpen} onBack={onBack} short={short} />;
     case "manage":

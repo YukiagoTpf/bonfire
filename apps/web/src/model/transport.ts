@@ -1,6 +1,16 @@
 import type { QuestionAnswer } from "./choices";
 import type { ReturnedToComputer, TerminalAccess, TerminalConnection, TerminalListener } from "./terminal";
-import type { Delivery, HubSnapshot, PermissionScope } from "./types";
+import type {
+  Delivery,
+  HandoffView,
+  HubSnapshot,
+  LedgerEntry,
+  LedgerNote,
+  LedgerNoteKind,
+  PermissionScope,
+  ProjectView,
+  SessionView,
+} from "./types";
 
 /** How the user resolved a card (proto Resolution, simplified for now). */
 export type Resolution =
@@ -24,6 +34,26 @@ export interface ModelOption {
   current?: boolean;
   /** Not in the live picker: switching ends and resumes the session with this model. */
   relaunch?: boolean;
+}
+
+/** One launcher configured on a machine environment (protocol Launcher). */
+export interface LauncherOption {
+  name: string;
+  agent: string;
+  description?: string;
+}
+
+/** Input to create, update, confirm or soft-delete a project ledger note (SaveLedgerNote). */
+export interface SaveLedgerNoteInput {
+  /** Empty / omitted to create a new note. */
+  id?: string;
+  kind: LedgerNoteKind;
+  title: string;
+  body: string;
+  reviewed: boolean;
+  /** Current revision when updating or deleting; ignored on create. */
+  rev?: number;
+  deleted?: boolean;
 }
 
 /**
@@ -74,6 +104,38 @@ export interface Transport {
   resumeSession(sessionId: string): Promise<void>;
   markSeen(sessionId: string): void;
   askKeeper(projectId: string, text: string): Promise<void>;
+  /** Subscribes to ledger/<projectId> and loads initial entries (20) and notes (docs/layout.md 12.7). */
+  watchLedger(projectId: string): () => void;
+  /** Refetches initial ledger page and notes (retry after failure or manual reload). */
+  refreshLedger(projectId: string): Promise<void>;
+  /** Pages older ledger entries before the oldest currently loaded entry. */
+  loadMoreLedger(projectId: string): Promise<void>;
+  /** Appends a manual user ledger entry (AddLedgerEntry). */
+  addLedgerEntry(projectId: string, text: string): Promise<LedgerEntry>;
+  /** Creates, updates, confirms, or deletes a ledger note (SaveLedgerNote). Throws ConflictError on rev mismatch. */
+  saveLedgerNote(projectId: string, note: SaveLedgerNoteInput): Promise<LedgerNote>;
+  /** Fetches the latest notes directly (used on version conflict before re-saving, ui-guidelines 5.12). */
+  fetchLedgerNotes(projectId: string): Promise<LedgerNote[]>;
+  /** Renames a canonical project (owner only, RenameProject). */
+  renameProject(projectId: string, name: string): Promise<ProjectView>;
+  /** Merges source project into target project (owner only, MergeProjects). */
+  mergeProjects(sourceId: string, targetId: string): Promise<ProjectView>;
+  /** Toggles pinned state for a project locally (honoring hub Project.pinned as initial value). */
+  setProjectPinned(projectId: string, pinned: boolean): void;
+  /** Lists launchers configured on an environment (ListLaunchers). */
+  listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]>;
+  /** Starts the hub's Fire Keeper session (owner only, StartSession{role: FIRE_KEEPER}). Throws ConflictError if already running/starting. */
+  startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView>;
+  /** Confirms a draft Fire Keeper handoff (owner only, ConfirmHandoff). Throws MaybeDoneError if in-flight on drop/timeout. */
+  confirmHandoff(handoffId: string): Promise<HandoffView>;
+}
+
+/**
+ * Thrown when the hub rejects an optimistic-concurrency write (SaveLedgerNote
+ * rev mismatch, ui-guidelines 5.12) or a concurrent StartSession for Fire Keeper.
+ */
+export class ConflictError extends Error {
+  override name = "ConflictError";
 }
 
 /**

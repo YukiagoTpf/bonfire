@@ -20,7 +20,34 @@ final class HAsks {
     struct Held: Equatable {
         let result: String
         let line: String
+        /// A question in words answered by a message: held until the hub
+        /// takes it back (the row's question changes or goes), so its red
+        /// dot does not come back and invite a second answer.
+        var waitsFor: String? = nil
+        /// The question was taken back.
+        var gone = false
+        /// The two seconds of saying so are over.
+        var settled = false
     }
+
+    /// A reply being typed on a row (docs/layout.md 12.1), kept here so it
+    /// outlives the row's panel folding away; it starts empty when the
+    /// row's question changes.
+    struct Reply: Equatable {
+        var question: String
+        var text = ""
+        var draft = ReplyDraft()
+    }
+    private(set) var replies: [String: Reply] = [:]
+
+    /// The row whose line (a reply, a 「派活」) is being typed in: while it
+    /// is, the page keeps its rows as they were (ui-guidelines 7.10).
+    var typing: String?
+
+    /// How long an answer is said on its row, and the longest a reply
+    /// waits there for the hub to take its question back.
+    @ObservationIgnored var saying: Duration = .seconds(2)
+    @ObservationIgnored var longest: Duration = .seconds(60)
     /// 「已发给 … Smith」 under a row, for about two seconds.
     private(set) var sent: [String: String] = [:]
     /// The delayed clears, by "held:"/"sent:" and the row: a new one for
@@ -37,15 +64,48 @@ final class HAsks {
         dispatching = dispatching == id ? nil : id
     }
 
-    func hold(_ id: String, _ result: String, line: String) {
-        held[id] = Held(result: result, line: line)
-        later("held:" + id) { [weak self] in
-            withAnimation(.smooth) {
-                self?.held[id] = nil
-                if self?.expanded == id { self?.expanded = nil }
-            }
+    /// Says an answer on its row for about two seconds (5.11). `until`: a
+    /// question in words answered by a message, held on beyond that until
+    /// the hub takes it back (`question(_:now:)`), at most `longest`.
+    func hold(_ id: String, _ result: String, line: String, until question: String? = nil) {
+        held[id] = Held(result: result, line: line, waitsFor: question)
+        later("held:" + id, after: saying) { [weak self] in
+            guard let self, var h = self.held[id] else { return }
+            if h.waitsFor == nil || h.gone { return self.release(id) }
+            h.settled = true
+            self.held[id] = h
+        }
+        if question != nil {
+            later("longest:" + id, after: longest) { [weak self] in self?.release(id) }
         }
     }
+
+    /// The row's question now (nil: it asks nothing): a reply held for its
+    /// question lets go once that is taken back, and not before it was said.
+    func question(_ id: String, now: String?) {
+        guard var h = held[id], let q = h.waitsFor, now != q, !h.gone else { return }
+        h.gone = true
+        held[id] = h
+        if h.settled { release(id) }
+    }
+
+    private func release(_ id: String) {
+        clears["held:" + id]?.cancel()
+        clears["longest:" + id]?.cancel()
+        withAnimation(.smooth) {
+            held[id] = nil
+            if expanded == id { expanded = nil }
+        }
+    }
+
+    /// The reply typed on a row for its question; a new question, an empty one.
+    func reply(_ id: String, question: String) -> Reply {
+        replies[id].flatMap { $0.question == question ? $0 : nil } ?? Reply(question: question)
+    }
+
+    func setReply(_ id: String, _ r: Reply) { replies[id] = r }
+
+    func dropReply(_ id: String) { replies[id] = nil }
 
     func didSend(_ id: String, _ line: String) {
         withAnimation(.smooth) {
@@ -63,13 +123,14 @@ final class HAsks {
         clears = [:]
         held = [:]
         sent = [:]
+        typing = nil
     }
 
-    /// Runs `clear` about two seconds from now, replacing one pending for `key`.
-    private func later(_ key: String, _ clear: @escaping () -> Void) {
+    /// Runs `clear` after a while (two seconds), replacing one pending for `key`.
+    private func later(_ key: String, after delay: Duration = .seconds(2), _ clear: @escaping () -> Void) {
         clears[key]?.cancel()
         clears[key] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             clear()
             self?.clears[key] = nil
@@ -131,7 +192,10 @@ struct HSmithRow: View {
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
-        let shown = asks.ask(item, asking: asksUser(item)) { HAsk(item: item, card: card) }
+        let asking = asksUser(item)
+        let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: card) }
+        // The question it asks in words now: a reply held for it lets go once it changes.
+        let now = asking ? shown?.ask.replyTo.map { $0.session.escalation.text.trimmed } : nil
         let ask = shown?.ask
         let name = [HNames.smith(item.project), place].compactMap { $0 }.joined(separator: " · ")
         let dispatching = asks.dispatching == item.id
@@ -191,6 +255,7 @@ struct HSmithRow: View {
             }
         }
         .padding(.vertical, 4)
+        .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
     /// 「2 个 Leader 在干 · 团队页的 hub 快好了」, after the state's dot.
@@ -240,7 +305,10 @@ struct HLeaderRow: View {
 
     var body: some View {
         let w = worker
-        let shown = asks.ask(item, asking: asksUser(item, children: children)) { HAsk(item: item, card: w?.card ?? card, worker: w?.session) }
+        let asking = asksUser(item, children: children)
+        let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: w?.card ?? card, worker: w?.session) }
+        // The question it asks in words now: a reply held for it lets go once it changes.
+        let now = asking ? shown?.ask.replyTo.map { $0.session.escalation.text.trimmed } : nil
         let ask = shown?.ask
         let status = LeaderStatus(item, team: team)
         VStack(alignment: .leading, spacing: 10) {
@@ -280,6 +348,7 @@ struct HLeaderRow: View {
             }
         }
         .padding(.vertical, 2)
+        .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
     private func openAsker(_ worker: HubSession?) {
@@ -351,7 +420,10 @@ struct HSoloRow: View {
     @Environment(HAsks.self) private var asks
 
     var body: some View {
-        let shown = asks.ask(item, asking: asksUser(item)) { HAsk(item: item, card: card) }
+        let asking = asksUser(item)
+        let shown = asks.ask(item, asking: asking) { HAsk(item: item, card: card) }
+        // The question it asks in words now: a reply held for it lets go once it changes.
+        let now = asking ? shown?.ask.replyTo.map { $0.session.escalation.text.trimmed } : nil
         let ask = shown?.ask
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
@@ -384,6 +456,7 @@ struct HSoloRow: View {
             }
         }
         .padding(.vertical, 2)
+        .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
     /// 「新进展 · payments-api · Codex」.
@@ -486,9 +559,10 @@ struct HAskPanel: View {
     @ViewBuilder private var answers: some View {
         if case .reply(let who) = ask.answer {
             VStack(alignment: .leading, spacing: 6) {
-                HReplyLine(hubs: hubs, to: who) { words in
+                HReplyLine(hubs: hubs, to: who, row: ask.item.id) { words, question in
                     let result = "已回答：\(words)"
-                    asks.hold(ask.item.id, result, line: ask.line)
+                    // Held until the hub takes the question back (layout 12.1).
+                    asks.hold(ask.item.id, result, line: ask.line, until: question)
                     AccessibilityNotification.Announcement(result).post()
                 }
                 openButton(prominent: false)
@@ -569,10 +643,12 @@ struct HAskPanel: View {
 struct HReplyLine: View {
     let hubs: Hubs
     let to: HubSession
-    let onSent: (String) -> Void
+    /// The row it is on (HubSession.id): its reply and typing are kept there.
+    let row: String
+    /// Sent: the words, and the question they answer.
+    let onSent: (String, String) -> Void
 
-    @State private var text = ""
-    @State private var draft = ReplyDraft()
+    @Environment(HAsks.self) private var asks
     @State private var busy = false
     @State private var error: String?
     @State private var failed = 0
@@ -583,7 +659,7 @@ struct HReplyLine: View {
             HStack(spacing: 8) {
                 // One line: return sends; while pinyin is composing, return
                 // only commits the marked text (UIKit asks no submit then).
-                TextField("回答 \(HNames.of(to))", text: $text)
+                TextField("回答 \(HNames.of(to))", text: text)
                     .focused($focused)
                     .submitLabel(.send)
                     .onSubmit(send)
@@ -598,7 +674,7 @@ struct HReplyLine: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
-                .disabled(text.trimmed.isEmpty || busy)
+                .disabled(reply.text.trimmed.isEmpty || busy)
                 .accessibilityLabel("把回答发给 \(HNames.of(to))")
             }
             if let error {
@@ -608,12 +684,29 @@ struct HReplyLine: View {
         }
         .sensoryFeedback(.error, trigger: failed)
         .animation(.smooth, value: error)
+        // While typing, the page keeps its rows still (7.10).
+        .onChange(of: focused) { _, on in
+            if on { asks.typing = row } else if asks.typing == row { asks.typing = nil }
+        }
+        .onDisappear { if asks.typing == row { asks.typing = nil } }
+    }
+
+    private var question: String { to.session.escalation.text.trimmed }
+
+    private var reply: HAsks.Reply { asks.reply(row, question: question) }
+
+    private var text: Binding<String> {
+        Binding(get: { reply.text }, set: { var r = reply; r.text = $0; asks.setReply(row, r) })
     }
 
     private func send() {
-        let words = text.trimmed
+        var r = reply
+        let words = r.text.trimmed
         guard !words.isEmpty, !busy else { return }
-        let id = draft.id(for: words)
+        // The same words again (a retry) keep their message id: taken once (5.7).
+        let id = r.draft.id(for: words)
+        asks.setReply(row, r)
+        let asked = question
         busy = true
         error = nil
         Task {
@@ -621,10 +714,9 @@ struct HReplyLine: View {
                 error = "没发出去：\(e)"
                 failed += 1
             } else {
-                draft.sent()
-                text = ""
+                asks.dropReply(row)
                 focused = false
-                onSent(words)
+                onSent(words, asked)
             }
             busy = false
         }
@@ -685,6 +777,11 @@ struct HDispatchLine: View {
         .sensoryFeedback(.success, trigger: sent)
         .sensoryFeedback(.error, trigger: failed)
         .onAppear { focused = true }
+        // While typing, the page keeps its rows still (7.10).
+        .onChange(of: focused) { _, on in
+            if on { asks.typing = keeper.id } else if asks.typing == keeper.id { asks.typing = nil }
+        }
+        .onDisappear { if asks.typing == keeper.id { asks.typing = nil } }
     }
 
     private func send() {

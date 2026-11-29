@@ -15,20 +15,27 @@ struct HHomePage: View {
     @State private var unfolded: Set<String> = []
     /// Where each Leader first came, so rows stay put (ui-guidelines 7.10).
     @State private var seen = RowOrder()
-    /// The same for the rows on their own.
+    /// The same for the rows on their own, and the Smiths: one starting
+    /// or stopping to ask does not jump to the top.
     @State private var soloSeen = RowOrder()
+    @State private var smithSeen = RowOrder()
+    /// The page as it was when a line on a row (a reply, a 「派活」) got
+    /// focus: while it is typed in, rows neither come, go nor move under
+    /// it; the page catches up when typing ends (7.10).
+    @State private var frozen: HHome?
     /// The page's one line of feedback, at the bottom (ui-guidelines 5.10).
     @State private var board = NoticeBoard()
     /// The session whose end, or the Leader whose team's, waits for a yes (6.1).
     @State private var ending: HubSession?
 
     var body: some View {
-        let home = HHome(hubs.listed(hold.fleet), keep: asks.holding)
+        let live = HHome(hubs.listed(hold.fleet), keep: asks.holding)
+        let home = asks.typing != nil ? frozen ?? live : live
         let solo = HHome.stable(home.solo, seen: soloSeen.places)
         List {
             if !home.sections.keepers.isEmpty {
                 Section {
-                    ForEach(home.sections.keepers) { k in
+                    ForEach(HHome.stable(home.sections.keepers, seen: smithSeen.places)) { k in
                         HSmithRow(hubs: hubs, item: k, team: home.sections.team(k), card: card(k),
                                   place: home.sections.saysPlace(k) ? hubs.placeName(k) : nil,
                                   onOpen: { open(k) })
@@ -107,6 +114,12 @@ struct HHomePage: View {
         }
         .onChange(of: home.solo.map(\.id), initial: true) { _, ids in
             soloSeen.update(ids)
+        }
+        .onChange(of: home.sections.keepers.map(\.id), initial: true) { _, ids in
+            smithSeen.update(ids)
+        }
+        .onChange(of: asks.typing != nil) { _, on in
+            frozen = on ? HHome(hubs.listed(hold.fleet), keep: asks.holding) : nil
         }
         .refreshable { await hubs.refresh() }
         .safeAreaInset(edge: .bottom) {

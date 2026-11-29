@@ -479,4 +479,69 @@ struct LayoutHTests {
         d.sent()
         #expect(d.id(for: "hi") != second)
     }
+
+    // A reply to a question in words stays said on its row until the hub
+    // takes the question back, not just two seconds: else the same
+    // question and red dot come back with an empty line.
+    @MainActor @Test func aReplyIsHeldUntilTheQuestionIsTakenBack() async throws {
+        let asks = HAsks()
+        asks.saying = .milliseconds(40)
+        asks.longest = .seconds(5)
+        asks.hold("k", "已回答：spaces", line: "Tabs or spaces?", until: "Tabs or spaces?")
+        try await Task.sleep(for: .milliseconds(150))
+        // Said, but the hub is slow: still held.
+        asks.question("k", now: "Tabs or spaces?")
+        #expect(asks.held["k"] != nil)
+        // Taken back: let go.
+        asks.question("k", now: nil)
+        #expect(asks.held["k"] == nil)
+
+        // Taken back at once: said for its two seconds all the same.
+        asks.hold("k", "已回答：tabs", line: "Q", until: "Q")
+        asks.question("k", now: nil)
+        #expect(asks.held["k"] != nil)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] == nil)
+
+        // Another question in its place lets go too.
+        asks.hold("k", "已回答：hi", line: "Q", until: "Q")
+        try await Task.sleep(for: .milliseconds(150))
+        asks.question("k", now: "Another question?")
+        #expect(asks.held["k"] == nil)
+        asks.cancelClears()
+    }
+
+    @MainActor @Test func aHeldReplyLetsGoAtTheLatest() async throws {
+        let asks = HAsks()
+        asks.saying = .milliseconds(20)
+        asks.longest = .milliseconds(120)
+        asks.hold("k", "已回答：hi", line: "Q", until: "Q")
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(asks.held["k"] != nil)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(asks.held["k"] == nil)
+        // A card's answer: just its two seconds.
+        asks.hold("c", "已允许这一次：ls", line: "要运行 ls")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["c"] == nil)
+    }
+
+    // A reply's words outlive its row folding away, keep their message id,
+    // and start empty for another question.
+    @MainActor @Test func aReplyIsKeptPerRowAndQuestion() {
+        let asks = HAsks()
+        var r = asks.reply("k", question: "Q")
+        #expect(r.text.isEmpty)
+        r.text = "spa"
+        let id = r.draft.id(for: "spa")
+        asks.setReply("k", r)
+        // The panel folded and came back: the same words, the same id.
+        var again = asks.reply("k", question: "Q")
+        #expect(again.text == "spa")
+        #expect(again.draft.id(for: "spa") == id)
+        // Another question: empty.
+        #expect(asks.reply("k", question: "Q2").text.isEmpty)
+        asks.dropReply("k")
+        #expect(asks.reply("k", question: "Q").text.isEmpty)
+    }
 }

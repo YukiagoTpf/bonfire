@@ -50,16 +50,15 @@ func psPinCallback(pin string) string {
 // up. Writes the error and returns false otherwise.
 func (s *server) installCode(w http.ResponseWriter, r *http.Request, code string) bool {
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		jsonError(w, http.StatusTooManyRequests, "too many attempts")
-		return false
-	}
 	if s.hub.address() == nil {
 		jsonError(w, http.StatusNotFound, "the hub's url is not configured")
 		return false
 	}
 	if !installCodeRe.MatchString(code) {
-		s.fails.failGuess(ip)
+		if s.failLockedOut(w, ip) {
+			return false
+		}
+		s.fails.fail(ip)
 		jsonError(w, http.StatusUnauthorized, ErrBadCode.Error())
 		return false
 	}
@@ -70,6 +69,9 @@ func (s *server) installCode(w http.ResponseWriter, r *http.Request, code string
 		return false
 	}
 	if err != nil || role != pb.DeviceRole_DEVICE_ROLE_MACHINE {
+		if s.failLockedOut(w, ip) {
+			return false
+		}
 		s.fails.failGuess(ip)
 		s.hub.log.Info("install script refused", "ip", ip)
 		jsonError(w, http.StatusUnauthorized, ErrBadCode.Error())

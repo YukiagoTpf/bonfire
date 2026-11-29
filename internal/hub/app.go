@@ -33,12 +33,11 @@ func (h *Hub) AllowDaemonUploads(on bool) { h.daemonUploads = on }
 // missing or bad.
 func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		jsonError(w, http.StatusTooManyRequests, "too many attempts")
-		return nil
-	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire ")
 	if !ok || strings.TrimSpace(token) == "" {
+		if s.failLockedOut(w, ip) {
+			return nil
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return nil
@@ -46,7 +45,9 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
 	dev, err := s.hub.store.DeviceByToken(strings.TrimSpace(token))
 	switch {
 	case errors.Is(err, ErrRevoked):
-		s.fails.fail(ip)
+		if s.failLockedOut(w, ip) {
+			return nil
+		}
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return nil
 	case err != nil:
@@ -54,6 +55,9 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) *Device {
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return nil
 	case dev == nil:
+		if s.failLockedOut(w, ip) {
+			return nil
+		}
 		s.fails.failGuess(ip)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return nil

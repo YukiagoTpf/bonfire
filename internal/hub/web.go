@@ -153,11 +153,10 @@ func (s *server) authenticateClient(w http.ResponseWriter, r *http.Request) *Dev
 		return s.authenticate(w, r)
 	}
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		jsonError(w, http.StatusTooManyRequests, "too many attempts")
-		return nil
-	}
 	if !s.webRequestOK(r, changes(r)) {
+		if s.failLockedOut(w, ip) {
+			return nil
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusForbidden, "cross-origin request")
 		return nil
@@ -172,6 +171,9 @@ func (s *server) authenticateClient(w http.ResponseWriter, r *http.Request) *Dev
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return nil
 	case err == nil && dev == nil:
+		if s.failLockedOut(w, ip) {
+			return nil
+		}
 		s.fails.failOnce(ip, token)
 		setWebCookie(w, "", -1)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
@@ -189,17 +191,19 @@ func (s *server) authenticateClient(w http.ResponseWriter, r *http.Request) *Dev
 // connections close with 4410 at once.
 func (s *server) webLogout(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		jsonError(w, http.StatusTooManyRequests, "too many attempts")
-		return
-	}
 	token, ok := webToken(r)
 	if !ok {
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusUnauthorized, "not authorized")
 		return
 	}
 	if !s.webRequestOK(r, true) {
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusForbidden, "cross-origin request")
 		return
@@ -215,6 +219,9 @@ func (s *server) webLogout(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "internal error")
 		return
 	case dev == nil:
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.failOnce(ip, token)
 		setWebCookie(w, "", -1)
 		jsonError(w, http.StatusUnauthorized, "not authorized")

@@ -122,20 +122,22 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		jsonError(w, http.StatusTooManyRequests, "too many attempts")
-		return
-	}
 	origHeader := r.Header.Get("Origin")
 	sameOrigin := s.webRequestOK(r, true)
 	crossOrigin := !sameOrigin && origHeader != "" && s.isAllowedOrigin(origHeader)
 	if origHeader != "" && !sameOrigin && !crossOrigin {
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusForbidden, "cross-origin request")
 		return
 	}
 	var req pairing.Request
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPairBody)).Decode(&req); err != nil || req.Code == "" {
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusBadRequest, "bad request")
 		return
@@ -145,23 +147,35 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	web := rawPlatform == webPlatform
 	if web {
 		if !sameOrigin && !crossOrigin {
+			if s.failLockedOut(w, ip) {
+				return
+			}
 			s.fails.fail(ip)
 			jsonError(w, http.StatusForbidden, "cross-origin request")
 			return
 		}
 	} else if crossOrigin {
 		// Cross-origin calls from an allowlisted web origin may only pair web devices.
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusForbidden, "cross-origin pairing is for web devices only")
 		return
 	}
 	dev, token, err := s.hub.store.RedeemPairCodeAs(strings.TrimSpace(req.Code), platform, pairAllows(rawPlatform))
 	if errors.Is(err, ErrWrongRole) {
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.fail(ip)
 		jsonError(w, http.StatusForbidden, "this code is not for a client; make a device code")
 		return
 	}
 	if errors.Is(err, ErrBadCode) {
+		if s.failLockedOut(w, ip) {
+			return
+		}
 		s.fails.failGuess(ip)
 		s.hub.log.Info("pairing refused", "ip", ip)
 		jsonError(w, http.StatusUnauthorized, err.Error())
@@ -192,6 +206,17 @@ func jsonError(w http.ResponseWriter, status int, msg string) {
 	json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
+// failLockedOut answers 429 when this address is already over the per-IP
+// or global guess limit. Callers that have a valid credential must not
+// use it: they call ok and proceed.
+func (s *server) failLockedOut(w http.ResponseWriter, ip string) bool {
+	if !s.fails.blocked(ip) {
+		return false
+	}
+	jsonError(w, http.StatusTooManyRequests, "too many attempts")
+	return true
+}
+
 // The kinds of WebSocket connections, each for its own token role.
 type connKind int
 
@@ -217,10 +242,6 @@ func (k connKind) accepts(r pb.DeviceRole) bool {
 // and daemons know to stop retrying (docs/protocol.md §3.3).
 func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) {
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		http.Error(w, "too many attempts", http.StatusTooManyRequests)
-		return
-	}
 	var dev *Device
 	var err error
 	var opts *websocket.AcceptOptions
@@ -233,12 +254,20 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 		// upgrade (docs/protocol.md §3.7).
 		origHeader := r.Header.Get("Origin")
 		if !s.isHubOrigin(r, origHeader) && !s.isAllowedOrigin(origHeader) {
+			if s.fails.blocked(ip) {
+				http.Error(w, "too many attempts", http.StatusTooManyRequests)
+				return
+			}
 			s.fails.fail(ip)
 			http.Error(w, "cross-origin request", http.StatusForbidden)
 			return
 		}
 		orig, ok := parseExactOrigin(origHeader)
 		if !ok {
+			if s.fails.blocked(ip) {
+				http.Error(w, "too many attempts", http.StatusTooManyRequests)
+				return
+			}
 			s.fails.fail(ip)
 			http.Error(w, "cross-origin request", http.StatusForbidden)
 			return
@@ -249,6 +278,10 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 			entry, status := s.wsTickets.consume(tkParam.raw, orig, s.hub.now())
 			switch status {
 			case wsTicketWrongOrigin:
+				if s.fails.blocked(ip) {
+					http.Error(w, "too many attempts", http.StatusTooManyRequests)
+					return
+				}
 				s.fails.fail(ip)
 				http.Error(w, "cross-origin request", http.StatusForbidden)
 				return
@@ -268,6 +301,10 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 		// scheme too) and also takes the configured url, so it replaces
 		// it.
 		if !s.webRequestOK(r, true) {
+			if s.fails.blocked(ip) {
+				http.Error(w, "too many attempts", http.StatusTooManyRequests)
+				return
+			}
 			s.fails.fail(ip)
 			http.Error(w, "cross-origin request", http.StatusForbidden)
 			return
@@ -288,6 +325,13 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 	case dev == nil || !kind.accepts(dev.Role):
 		reject = protocol.CloseAuth
 	}
+	known := err == nil && dev != nil
+	if reject == 0 {
+		s.fails.ok(ip)
+	} else if !known && s.fails.blocked(ip) {
+		http.Error(w, "too many attempts", http.StatusTooManyRequests)
+		return
+	}
 	if cookie != "" && reject != 0 {
 		setWebCookie(w, "", -1)
 	}
@@ -299,6 +343,8 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 		switch {
 		case cookie != "" && reject == protocol.CloseAuth:
 			s.fails.failOnce(ip, cookie)
+		case known && reject == protocol.CloseAuth:
+			s.fails.fail(ip)
 		case presented && reject == protocol.CloseAuth:
 			s.fails.failGuess(ip)
 		case reject == protocol.CloseAuth:
@@ -308,7 +354,6 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request, kind connKind) 
 		ws.Close(reject, "not authorized")
 		return
 	}
-	s.fails.ok(ip)
 	if s.conns.Add(1) > maxConns {
 		s.conns.Add(-1)
 		ws.Close(protocol.CloseTooMany, "too many connections")
@@ -392,6 +437,9 @@ func (l *limiter) roll() {
 	}
 }
 
+// blocked reports whether this address is locked out for unauthenticated
+// work. Requests that already presented a valid credential call ok and
+// proceed; they must not consult blocked.
 func (l *limiter) blocked(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

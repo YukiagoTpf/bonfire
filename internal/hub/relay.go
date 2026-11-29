@@ -466,12 +466,12 @@ func (h *Hub) dialRelay(ctx context.Context, t relayTarget) (net.Conn, error) {
 func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 	h := s.hub
 	ip := s.clientIP(r)
-	if s.fails.blocked(ip) {
-		relayError(w, http.StatusTooManyRequests, "too many attempts")
-		return
-	}
 	wantID, token, ok := parseProxyAuth(r)
 	if !ok {
+		if s.fails.blocked(ip) {
+			relayError(w, http.StatusTooManyRequests, "too many attempts")
+			return
+		}
 		s.fails.fail(ip)
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
@@ -483,15 +483,26 @@ func (s *server) relay(w http.ResponseWriter, r *http.Request) {
 		relayError(w, http.StatusInternalServerError, "internal error")
 		return
 	case dev == nil && !errors.Is(err, ErrRevoked):
+		if s.fails.blocked(ip) {
+			relayError(w, http.StatusTooManyRequests, "too many attempts")
+			return
+		}
 		s.fails.failGuess(ip)
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	case dev != nil && wantID != "" && wantID != dev.ID:
+		if s.fails.blocked(ip) {
+			relayError(w, http.StatusTooManyRequests, "too many attempts")
+			return
+		}
 		s.fails.failGuess(ip)
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	case errors.Is(err, ErrRevoked):
-		s.fails.fail(ip)
+		if s.fails.blocked(ip) {
+			relayError(w, http.StatusTooManyRequests, "too many attempts")
+			return
+		}
 		relayError(w, http.StatusProxyAuthRequired, "proxy authentication required")
 		return
 	case dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER && dev.Role != pb.DeviceRole_DEVICE_ROLE_LIMITED:

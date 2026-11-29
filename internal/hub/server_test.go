@@ -130,9 +130,12 @@ func TestServerLimitsFailures(t *testing.T) {
 			t.Fatalf("attempt %d: %d", i, status)
 		}
 	}
-	code, _ := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "phone", time.Minute)
-	if _, status := pairHTTP(t, srv.URL, code); status != http.StatusTooManyRequests {
+	if _, status := pairHTTP(t, srv.URL, "wrong"); status != http.StatusTooManyRequests {
 		t.Fatalf("after %d failures: %d", failsPerIP, status)
+	}
+	code, _ := th.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_OWNER, "phone", time.Minute)
+	if _, status := pairHTTP(t, srv.URL, code); status != http.StatusOK {
+		t.Fatalf("valid code after per-IP lock: %d", status)
 	}
 }
 

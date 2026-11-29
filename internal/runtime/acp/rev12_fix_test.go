@@ -257,6 +257,43 @@ func TestR12OwedStartBeforeReadyFrame(t *testing.T) {
 	}
 }
 
+// M10: Interrupt owes X; a prompt_complete for X arrives in the next stdout
+// frame. After replay, X ends Completed (end_turn), not Cancelled: the
+// interrupt settled W, not X.
+func TestR12OwedTurnEndIsCompleted(t *testing.T) {
+	ctx, tr, r := r12Handoff(t, "h-r12f-m10")
+	release := r12ParkLoop(t, tr)
+	defer release()
+	if _, err := r.Interrupt(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tr.PushStdoutLine(`{"jsonrpc":"2.0","method":"_x.ai/session/prompt_complete","params":{"sessionId":"` + gsid + `","promptId":"task-completed-X","stopReason":"end_turn"}}`)
+	release()
+	evs := collectForWindow(r.Events(), 400*time.Millisecond)
+	_ = tr.Detach()
+	var xEnd *runtime.TurnEndedEvent
+	anchors := map[string]string{}
+	for _, ev := range evs {
+		switch e := ev.(type) {
+		case runtime.TurnStartedEvent:
+			anchors[e.TurnID] = e.NativeAnchor
+		case runtime.TurnEndedEvent:
+			if anchors[e.TurnID] == "task-completed-X" {
+				cp := e
+				xEnd = &cp
+			}
+		}
+	}
+	if xEnd == nil {
+		rev2Dump(t, evs)
+		t.Fatal("owed turn X never ended")
+	}
+	if xEnd.Status != runtime.TurnCompleted {
+		rev2Dump(t, evs)
+		t.Fatalf("owed turn X status %s, want Completed (interrupt settled W, X ran to end_turn)", xEnd.Status)
+	}
+}
+
 // r12FailingWrite fails the armed Write after the test lets it go on.
 type r12FailingWrite struct {
 	*runtimetest.ReplayTransport

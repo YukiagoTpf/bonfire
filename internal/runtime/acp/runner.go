@@ -2415,20 +2415,28 @@ func (r *acpRunner) oweStartLocked(ps *pendingStart) {
 }
 
 // runOwedStarts finishes, on readLoop, the turn starts handed off elsewhere.
+// When already inside a stdout frame, the replay is part of that frame and
+// the caller's finishFrame checkpoints it, so a crash after LastSeq advances
+// cannot skip the owed turn's output.
 func (r *acpRunner) runOwedStarts() {
 	r.mu.Lock()
 	owed := r.owedStarts
 	r.owedStarts = nil
 	seq := r.lastSeq
+	inFrame := r.inFrame
 	r.mu.Unlock()
 	if len(owed) == 0 {
 		return
 	}
-	r.beginFrame()
+	if !inFrame {
+		r.beginFrame()
+	}
 	for _, ps := range owed {
 		r.replayAndSettle(ps)
 	}
-	r.finishFrame(seq, nil, false)
+	if !inFrame {
+		r.finishFrame(seq, nil, false)
+	}
 }
 
 // replayAndSettle replays ps's held output and settles a turn already done.
@@ -2667,6 +2675,9 @@ func (r *acpRunner) readLoop(startupFrames []rpcMessage, isLoadReplay bool, star
 			r.beginFrame()
 			lineBuf = append(lineBuf, f.Data...)
 			processLines()
+			// Interrupt (or another hand-off) may have owed a start while this
+			// frame was decoded. Replay it before LastSeq advances.
+			r.runOwedStarts()
 			r.finishFrame(f.Seq, lineBuf, true)
 		}
 	}

@@ -35,6 +35,8 @@ struct BonfireMark: View {
 /// bonfire on top of the conversation and the ember's glow behind it.
 struct HFireKeeperPage: View {
     let hubs: Hubs
+    /// Turns the strip to the Agents page.
+    var onAgents: () -> Void = {}
 
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
@@ -47,11 +49,21 @@ struct HFireKeeperPage: View {
                         lead: AnyView(FireKeeperHero()))
                 .background { FireKeeperGlow() }
         } else {
+            // No hub has one yet: the protocol has no role for the user's own
+            // agent (ui-guidelines 11.10), so there is nothing to set up. Say
+            // what the page is for and where the work is now (5.1).
             ContentUnavailableView {
-                Label("没有 \(HNames.fireKeeper)", systemImage: "flame")
+                VStack(spacing: 12) {
+                    BonfireMark(size: 56)
+                    Text(HNames.fireKeeper).font(.title3.weight(.semibold))
+                }
             } description: {
-                Text("在 Firelink 上配好以后，\(HNames.fireKeeper) 在这里记想法、答问题。")
+                Text("还没有 \(HNames.fireKeeper)。派活找各项目的 Smith，在 \(HNames.agents) 页。")
+            } actions: {
+                Button("去 \(HNames.agents)", action: onAgents)
+                    .buttonStyle(.glass)
             }
+            .background { FireKeeperGlow() }
         }
     }
 }

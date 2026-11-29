@@ -10,21 +10,37 @@ struct HHomePage: View {
 
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
+    @Environment(HAsks.self) private var asks
     @State private var hold = FleetHold()
     @State private var unfolded: Set<String> = []
     /// Where each Leader first came, so rows stay put (ui-guidelines 7.10).
-    @State private var seen: [String: Int] = [:]
+    @State private var seen = RowOrder()
+    /// The same for the rows on their own, and the Smiths: one starting
+    /// or stopping to ask does not jump to the top.
+    @State private var soloSeen = RowOrder()
+    @State private var smithSeen = RowOrder()
+    /// The rows as they were when a line on one (a reply, a 「派活」) got
+    /// focus, ids only: while it is typed in they keep their places; the
+    /// sessions are the live ones (7.10, SteadyRows).
+    @State private var steady: SteadyRows?
     /// The page's one line of feedback, at the bottom (ui-guidelines 5.10).
     @State private var board = NoticeBoard()
     /// The session whose end, or the Leader whose team's, waits for a yes (6.1).
     @State private var ending: HubSession?
 
     var body: some View {
-        let home = HHome(hubs.listed(hold.fleet))
+        let listed = hubs.listed(hold.fleet)
+        let home = HHome(listed, keep: asks.holding)
+        let live = SteadyRows.live(listed)
+        let kept = asks.typing != nil ? steady : nil
+        let smiths = SteadyRows.rows(HHome.stable(home.sections.keepers, seen: smithSeen.places), kept: kept?.smiths, live: live)
+        let groups = kept.map { $0.groups(HHome.stable(home.sections.leaders, seen: seen.places), live: live) }
+            ?? HHome.stable(home.sections.leaders, seen: seen.places)
+        let solo = SteadyRows.rows(HHome.stable(home.solo, seen: soloSeen.places), kept: kept?.solo, live: live)
         List {
-            if !home.sections.keepers.isEmpty {
+            if !smiths.isEmpty {
                 Section {
-                    ForEach(home.sections.keepers) { k in
+                    ForEach(smiths) { k in
                         HSmithRow(hubs: hubs, item: k, team: home.sections.team(k), card: card(k),
                                   place: home.sections.saysPlace(k) ? hubs.placeName(k) : nil,
                                   onOpen: { open(k) })
@@ -34,7 +50,7 @@ struct HHomePage: View {
                     header("Smith")
                 }
             }
-            ForEach(Array(HHome.stable(home.sections.leaders, seen: seen).enumerated()), id: \.element.id) { i, g in
+            ForEach(Array(groups.enumerated()), id: \.element.id) { i, g in
                 Section {
                     let all = unfolded.contains(g.id)
                     let shown = HHome.shown(g, unfolded: all, children: home.sections.children)
@@ -65,17 +81,17 @@ struct HHomePage: View {
             }
             if home.soloCount > 0 {
                 Section {
-                    ForEach(home.solo) { s in
+                    ForEach(solo) { s in
                         HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
                             .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
+                    // All of them, those asking above too: it says 独行 itself,
+                    // so the group has no title (0.4).
                     NavigationLink(value: Route.solo) {
-                        Text(home.solo.isEmpty ? "独行 · \(home.soloCount) 个会话" : "全部 \(home.soloCount) 个独行会话")
+                        Text("独行 · \(home.soloCount) 个会话")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .frame(minHeight: 32)
                     }
-                } header: {
-                    header("独行")
                 }
             }
             if home.isEmpty {
@@ -99,7 +115,16 @@ struct HHomePage: View {
         .animation(.smooth, value: home.asking)
         .holdsFleets(hold, hubs)
         .onChange(of: home.sections.leaders.flatMap { $0.leaders.map(\.id) }, initial: true) { _, ids in
-            for id in ids where seen[id] == nil { seen[id] = seen.count }
+            seen.update(ids)
+        }
+        .onChange(of: home.solo.map(\.id), initial: true) { _, ids in
+            soloSeen.update(ids)
+        }
+        .onChange(of: home.sections.keepers.map(\.id), initial: true) { _, ids in
+            smithSeen.update(ids)
+        }
+        .onChange(of: asks.typing != nil) { _, on in
+            steady = on ? SteadyRows(smiths: smiths, groups: groups, solo: solo) : nil
         }
         .refreshable { await hubs.refresh() }
         .safeAreaInset(edge: .bottom) {

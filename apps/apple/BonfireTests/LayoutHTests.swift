@@ -209,4 +209,424 @@ struct LayoutHTests {
         let destructive = asks.filter(\.destructive).count
         #expect(allows >= 1 && chooses >= 1 && destructive >= 1)
     }
+
+    // A headless agent's card offering only wider grants (a Codex network
+    // request): the daemon refuses 「允许这一次」 there (protocol 7.2), so the
+    // row offers the session, and no card anywhere allows once in one tap.
+    @Test func aPermissionOfferingOnlyWiderGrantsOpensTheSession() {
+        var card = permission("curl example.com")
+        card.permission.scopes = [.always]
+        card.permission.options = [
+            .with { $0.id = "a"; $0.kind = "allow_always" },
+            .with { $0.id = "d"; $0.kind = "deny_once" },
+        ]
+        card.permission.grants = [.with { $0.scope = .always; $0.optionID = "a" }]
+        #expect(!offersOnce(card.permission))
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
+        guard case .open = ask.answer else { Issue.record("allowed once from a row on a card without once"); return }
+        #expect(!ask.destructive)
+        // Nothing to tap away from the session: its grants are a second tap there.
+        #expect(quickAnswers(card).isEmpty)
+        guard case .open = cardReply(card) else { Issue.record("a brief answers a card without once"); return }
+    }
+
+    @Test func whetherACardOffersOnce() {
+        // From the screen or a hook: by its scopes; none said is once.
+        #expect(offersOnce(.with { $0.scopes = [.once, .session] }))
+        #expect(offersOnce(.with { _ in }))
+        #expect(!offersOnce(.with { $0.scopes = [.session] }))
+        // A headless agent's: by its options.
+        #expect(offersOnce(.with { $0.options = [.with { $0.kind = "allow_once" }, .with { $0.kind = "allow_always" }] }))
+        #expect(!offersOnce(.with { $0.scopes = [.once]; $0.options = [.with { $0.kind = "allow_session" }] }))
+        // A runtime card with no options offers nothing to allow.
+        #expect(!offersOnce(.with { _ in }, via: .runtime))
+        #expect(offersOnce(.with { _ in }, via: .hook))
+    }
+
+    // A real hub's plan card: its markdown starts 「# 添加 LICENSE 文件」.
+    @Test func aPlanSaysItWantsApprovalByItsTitleAndOpensTheSession() {
+        let card = Interaction.with {
+            $0.id = "p"
+            $0.state = .pending
+            $0.plan = .with { $0.planMarkdown = "\n# 添加 **LICENSE** 文件\n\n## Context\n目录是空的。" }
+        }
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
+        #expect(ask.line == "计划要你批：添加 LICENSE 文件")
+        #expect(ask.isPlan && ask.openLabel == "看计划")
+        guard case .open = ask.answer else { Issue.record("a plan answered on a row"); return }
+        #expect(planTitle("") == "")
+        #expect(cardLine(.with { $0.plan = .with { $0.planMarkdown = "  " } }) == "计划要你批")
+    }
+
+    // Answered on its row, a session on its own is back at work: it would
+    // leave the page at once, its 「已允许这一次」 unseen (5.11). Kept, it
+    // stays till the line closes.
+    @Test func anAnsweredSoloRowStaysWhileItSaysSo() {
+        let answered = item(session("s1", .working, project: "blog", attention: .running))
+        let asking = item(session("s2", .needsYou, project: "blog", attention: .waitingOnYou))
+        #expect(HHome([answered, asking]).solo.map(\.session.ref.sessionID) == ["s2"])
+        let kept = HHome([answered, asking], keep: [answered.id])
+        #expect(kept.solo.map(\.session.ref.sessionID).sorted() == ["s1", "s2"])
+        #expect(kept.soloCount == 2)
+        #expect(kept.asking == 1)
+    }
+
+    @Test func soloRowsStayWhereTheyFirstCame() {
+        let a = item(session("a", .unread, attention: .new))
+        let b = item(session("b", .needsYou, attention: .waitingOnYou))
+        // HomeSections puts the waiting first; a came first, so it stays first.
+        #expect(HHome.stable([b, a], seen: [a.id: 0, b.id: 1]).map(\.session.ref.sessionID) == ["a", "b"])
+        // One not seen yet goes last.
+        let c = item(session("c", .needsYou, attention: .waitingOnYou))
+        #expect(HHome.stable([c, b, a], seen: [a.id: 0, b.id: 1]).map(\.session.ref.sessionID) == ["a", "b", "c"])
+    }
+
+    @MainActor @Test func anAnsweredRowKeepsItsQuestionAndDotUntilItCloses() {
+        let asks = HAsks()
+        let s = item(session("s", .working, attention: .running))
+        // Not asking, nothing held: no question on the row.
+        #expect(asks.ask(s, asking: false) { HAsk(item: s, card: nil) }.map { $0.line } == nil)
+        asks.hold(s.id, "已允许这一次：npm test", line: "要运行 npm test")
+        // The card is gone, the row still says what it answered.
+        #expect(asks.ask(s, asking: false) { HAsk(item: s, card: nil) }?.line == "要运行 npm test")
+        #expect(asks.holding == [s.id])
+        asks.cancelClears()
+    }
+
+    @Test func layoutHWordsOnlyInLayoutH() {
+        // The tests run the tabs: their words stay.
+        #expect(AppLayout.current == .tabs)
+        #expect(HNames.waiting == "等你")
+        #expect(HNames.cardHeadline("plan", agent: "claude") == nil)
+    }
+
+    @Test func aSmithCountsOnlyItsLeadersAtWork() {
+        let k = item(session("k", role: .keeper))
+        var team = TeamLine()
+        team.leaders = 1
+        // Its one Leader waits on it, idle: the Smith is not busy.
+        #expect(smithState(k, team: team) == "空闲")
+        team.leadersWorking = 1
+        #expect(smithState(k, team: team) == "1 个 Leader 在干")
+        #expect(smithState(item(session("k2", .working, role: .keeper)), team: TeamLine()) == "工作中")
+    }
+
+    // A real headless Claude's Bash card: its summary is the agent's
+    // description, the command only in the input. The row shows and
+    // allows the command, not the description.
+    @Test func aRowShowsTheCommandNotTheAgentsDescriptionOfIt() {
+        var card = permission("Check whether style.txt already exists")
+        card.permission.input = #"{"command":"ls -la style.txt","description":"Check whether style.txt already exists"}"#
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: card)
+        #expect(ask.line == "要运行 ls -la style.txt")
+        #expect(ask.answered() == "已允许这一次：ls -la style.txt")
+        // A file's card keeps its summary (the path, shortened).
+        var write = permission("note.txt")
+        write.permission.toolName = "Write"
+        write.permission.input = #"{"file_path":"/home/me/proj/note.txt","content":"hi"}"#
+        #expect(permissionSubject(write.permission) == "note.txt")
+        #expect(HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: write).line == "要改 note.txt")
+    }
+
+    private func runtimeCard(_ p: Bonfire_V1_PermissionRequest) -> Interaction {
+        .with { $0.id = "r"; $0.state = .pending; $0.via = .runtime; $0.permission = p }
+    }
+
+    // The tabs' briefs and home cards (the release default) follow the same
+    // rule as layout H's rows: one tap allows only this once, only an
+    // undoable card offering once, only with its command shown; a wider
+    // grant is never one tap away from the session page (6.4).
+    @Test func briefsAndHomeCardsNeverAllowWiderInOneTap() {
+        let once = Bonfire_V1_PermissionOption.with { $0.id = "o"; $0.kind = "allow_once" }
+        let session = Bonfire_V1_PermissionOption.with { $0.id = "s"; $0.kind = "allow_session" }
+        let always = Bonfire_V1_PermissionOption.with { $0.id = "a"; $0.kind = "allow_always" }
+        let deny = Bonfire_V1_PermissionOption.with { $0.id = "d"; $0.kind = "deny_once" }
+        let cmd = #"{"command":"npm test"}"#
+        let cards: [(Interaction, Bool)] = [
+            // Offers once: 「允许」 this once.
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd; $0.scopes = [.once, .session]; $0.options = [once, session, deny] }), true),
+            // A hook's card: once by its scopes.
+            (permission("npm test"), true),
+            // Only wider grants.
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd; $0.scopes = [.always]; $0.options = [always, deny] }), false),
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd; $0.scopes = [.session]; $0.options = [session, deny] }), false),
+            // Cannot be undone.
+            (permission("rm -rf build", destructive: true), false),
+            // A runtime card with no options at all.
+            (runtimeCard(.with { $0.toolName = "Bash"; $0.input = cmd }), false),
+        ]
+        for (card, allows) in cards {
+            let quick = quickAnswers(card)
+            #expect(!quick.contains { $0.resolution.permission.scope == .session || $0.resolution.permission.scope == .always })
+            switch cardReply(card) {
+            case .allow(let q):
+                #expect(allows)
+                #expect(q.resolution.permission.allow && q.resolution.permission.scope == .once)
+            case .menu:
+                Issue.record("a permission got the menu of answers")
+            case .open:
+                #expect(!allows)
+            }
+        }
+    }
+
+    @Test func aBriefSaysTheCommandNotTheAgentsWords() {
+        var card = permission("Check whether style.txt already exists")
+        card.permission.input = #"{"command":"ls -la style.txt","description":"Check whether style.txt already exists"}"#
+        #expect(cardLine(card) == "要运行 ls -la style.txt")
+        #expect(permissionNote(card.permission) == "Check whether style.txt already exists")
+        // The same words: no note.
+        #expect(permissionNote(permission("npm test").permission) == nil)
+    }
+
+    // Whatever the tool is called, the command comes from the input; a
+    // command tool whose input names none is not allowed from afar.
+    @Test func theCommandFromAnyAgentsInput() {
+        func p(_ tool: String, _ input: String, _ summary: String = "Run the tests") -> Bonfire_V1_PermissionRequest {
+            .with { $0.toolName = tool; $0.input = input; $0.summary = summary }
+        }
+        #expect(permissionSubject(p("run_command", #"{"CommandLine":"go test ./...","Cwd":"/home/me/proj"}"#)) == "go test ./...")
+        #expect(permissionSubject(p("exec", #"{"cmd":"make build"}"#)) == "make build")
+        #expect(permissionSubject(p("Run the tests", #"{"argv":["npm","test"]}"#)) == "npm test")
+        #expect(permissionSubject(p("shell", #"{"command":["bash","-lc","ls"]}"#)) == "bash -lc ls")
+        // An ACP card titled in words, its input naming no command.
+        var titled = p("run_command", #"{"Blocking":true,"WaitMsBeforeAsync":500}"#)
+        #expect(!showsWhole(titled))
+        titled.options = [.with { $0.kind = "allow_once" }]
+        let ask = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: runtimeCard(titled))
+        guard case .open = ask.answer else { Issue.record("allowed a command it cannot show"); return }
+        // Codex's input is the command itself; a file's card is no command.
+        #expect(showsWhole(p("commandExecution", "npm test", "npm test")))
+        #expect(showsWhole(p("Write", #"{"file_path":"/home/me/proj/a.txt"}"#, "a.txt")))
+    }
+
+    @Test func rowsKeepTheirPlaceAndForgetThoseThatLeave() {
+        var order = RowOrder()
+        order.update(["a", "b"])
+        #expect(order.places == ["a": 0, "b": 1])
+        // b leaves: forgotten. c comes: after all that came before.
+        order.update(["a", "c"])
+        #expect(order.places == ["a": 0, "c": 2])
+        // b back: a new place, last; never the same number twice.
+        order.update(["b", "a", "c"])
+        #expect(order.places == ["a": 0, "c": 2, "b": 3])
+        #expect(Set(order.places.values).count == order.places.count)
+    }
+
+    @MainActor @Test func leavingThePageForgetsWhatWasHeld() {
+        let asks = HAsks()
+        asks.hold("x", "已回答：空格", line: "缩进用 Tab 还是空格？")
+        asks.didSend("k", "已发给 acme Smith")
+        asks.cancelClears()
+        #expect(asks.held.isEmpty && asks.sent.isEmpty && asks.holding.isEmpty)
+    }
+
+    @Test func theTabsKeepTheKeepersTitle() {
+        var k = session("k", role: .keeper)
+        k.title = "Keeper"
+        // The tests run the tabs: the session page keeps its title there.
+        #expect(sessionTitle(k, project: "acme") == "Keeper")
+    }
+
+    // The user's call of 2026-11-29: only a solo session that asks has a
+    // row; one with news stays folded in 「独行 · N 个会话」 with the rest.
+    @Test func onlyAskingSoloSessionsGetRows() {
+        let home = HHome([
+            item(session("ask", .needsYou, project: "blog", attention: .waitingOnYou)),
+            item(session("news", .unread, project: "blog", attention: .new)),
+            item(session("busy", .working, project: "blog", attention: .running)),
+        ])
+        #expect(home.solo.map(\.session.ref.sessionID) == ["ask"])
+        #expect(home.soloCount == 3)
+        // Answered and back at work, or done with news: kept while it says so.
+        let kept = HHome([item(session("news", .unread, project: "blog", attention: .new))], keep: [item(session("news")).id])
+        #expect(kept.solo.map(\.session.ref.sessionID) == ["news"])
+    }
+
+    // The user's call of 2026-11-29: a question asked in words (no card) is
+    // answered on its row by one typed line, sent to the session that asked.
+    @Test func aQuestionInWordsIsAnsweredOnItsRow() {
+        var k = session("k", .unread, role: .keeper, attention: .waitingOnYou)
+        k.escalation = .with { $0.text = "greeting.txt 写 hello 还是 hi？" }
+        let smith = HAsk(item: item(k), card: nil)
+        guard case .reply(let to) = smith.answer else { Issue.record("no reply line for a question in words"); return }
+        #expect(to.session.ref.sessionID == "k")
+        #expect(smith.line == "greeting.txt 写 hello 还是 hi？")
+        // A Worker's, on its Leader's row: not answered there, the session opens.
+        var w = session("w", .needsYou, role: .worker, attention: .waitingOnYou, parent: "l")
+        w.escalation = .with { $0.text = "要不要加索引？" }
+        let leader = HAsk(item: item(session("l", .working, role: .leader, attention: .running)), card: nil, worker: item(w))
+        guard case .open = leader.answer else { Issue.record("a reply line for a Worker's question on its Leader's row"); return }
+        // A card pending in the session, not here yet: the session, no typing into its menu.
+        var busy = k
+        busy.pendingInteractions = 1
+        guard case .open = HAsk(item: item(busy), card: nil).answer else { Issue.record("a reply line while a card is pending"); return }
+        // A question passed up with its card, the card not here yet: the session.
+        k.escalation.interactionID = "ix-1"
+        guard case .open = HAsk(item: item(k), card: nil).answer else { Issue.record("replied to a card by message"); return }
+        // Waiting with nothing said: the session.
+        guard case .open = HAsk(item: item(session("s", .needsYou, attention: .waitingOnYou)), card: nil).answer else {
+            Issue.record("a reply line with no question"); return
+        }
+    }
+
+    @Test func aRetriedReplyKeepsItsMessageID() {
+        var d = ReplyDraft()
+        let first = d.id(for: "hello")
+        // Failed, sent again unchanged: the same id, taken once by the hub.
+        #expect(d.id(for: "hello") == first)
+        // Changed: another message.
+        let second = d.id(for: "hi")
+        #expect(second != first)
+        // Sent: the next words, even the same, are a new message.
+        d.sent()
+        #expect(d.id(for: "hi") != second)
+    }
+
+    // A reply to a question in words stays said on its row until the hub
+    // takes the question back, not just two seconds: else the same
+    // question and red dot come back with an empty line.
+    @MainActor @Test func aReplyIsHeldUntilTheQuestionIsTakenBack() async throws {
+        let asks = HAsks()
+        asks.saying = .milliseconds(40)
+        asks.longest = .seconds(5)
+        asks.hold("k", "已回答：spaces", line: "Tabs or spaces?", until: "Tabs or spaces?", now: "Tabs or spaces?")
+        try await Task.sleep(for: .milliseconds(150))
+        // Said, but the hub is slow: still held.
+        asks.question("k", now: "Tabs or spaces?")
+        #expect(asks.held["k"] != nil)
+        // Taken back: let go.
+        asks.question("k", now: nil)
+        #expect(asks.held["k"] == nil)
+
+        // Taken back at once: said for its two seconds all the same.
+        asks.hold("k", "已回答：tabs", line: "Q", until: "Q", now: "Q")
+        asks.question("k", now: nil)
+        #expect(asks.held["k"] != nil)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] == nil)
+
+        // Another question in its place lets go too.
+        asks.hold("k", "已回答：hi", line: "Q", until: "Q", now: "Q")
+        try await Task.sleep(for: .milliseconds(150))
+        asks.question("k", now: "Another question?")
+        #expect(asks.held["k"] == nil)
+        asks.cancelClears()
+    }
+
+    @MainActor @Test func aHeldReplyLetsGoAtTheLatest() async throws {
+        let asks = HAsks()
+        asks.saying = .milliseconds(20)
+        asks.longest = .milliseconds(120)
+        asks.hold("k", "已回答：hi", line: "Q", until: "Q", now: "Q")
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(asks.held["k"] != nil)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(asks.held["k"] == nil)
+        // A card's answer: just its two seconds.
+        asks.hold("c", "已允许这一次：ls", line: "要运行 ls")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["c"] == nil)
+    }
+
+    // A reply's words outlive its row folding away, keep their message id,
+    // and start empty for another question.
+    @MainActor @Test func aReplyIsKeptPerRowAndQuestion() {
+        let asks = HAsks()
+        var r = asks.reply("k", question: "Q")
+        #expect(r.text.isEmpty)
+        r.text = "spa"
+        let id = r.draft.id(for: "spa")
+        asks.setReply("k", r)
+        // The panel folded and came back: the same words, the same id.
+        var again = asks.reply("k", question: "Q")
+        #expect(again.text == "spa")
+        #expect(again.draft.id(for: "spa") == id)
+        // Another question: empty.
+        #expect(asks.reply("k", question: "Q2").text.isEmpty)
+        asks.dropReply("k")
+        #expect(asks.reply("k", question: "Q").text.isEmpty)
+    }
+
+    // The hub takes the question back and says so before the reply's own
+    // answer comes: the row must not then hold 「已回答」 for a minute.
+    @MainActor @Test func aReplyTakenBackBeforeItsAnswerCameLetsGo() async throws {
+        let asks = HAsks()
+        asks.saying = .milliseconds(30)
+        asks.longest = .seconds(5)
+        // Taken back already: what the row asks is nothing.
+        asks.hold("k", "已回答：hi", line: "Q", until: "words:|Q", now: nil)
+        #expect(asks.held["k"] != nil)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] == nil)
+        // A card came in its place: let go too.
+        asks.hold("k", "已回答：hi", line: "Q", until: "words:|Q", now: "card:ix-2")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] == nil)
+        // Still asked: held on.
+        asks.hold("k", "已回答：hi", line: "Q", until: "words:|Q", now: "words:|Q")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(asks.held["k"] != nil)
+        asks.question("k", now: "card:ix-3")
+        #expect(asks.held["k"] == nil)
+        asks.cancelClears()
+    }
+
+    @Test func whatARowAsksChangesWithItsCard() {
+        var k = session("k", .needsYou, role: .keeper, attention: .waitingOnYou)
+        k.escalation = .with { $0.text = "Q" }
+        let words = HAsk(item: item(k), card: nil).key
+        #expect(words == "words:|Q")
+        #expect(HAsk(item: item(k), card: permission("ls")).key == "card:i")
+        k.escalation.text = "Q2"
+        #expect(HAsk(item: item(k), card: nil).key != words)
+    }
+
+    @MainActor @Test func wordsTypedWhileAReplyWentStay() {
+        let asks = HAsks()
+        var r = asks.reply("k", question: "Q")
+        r.text = "spaces"
+        let id = r.draft.id(for: "spaces")
+        asks.setReply("k", r)
+        // Sent as typed: gone.
+        asks.replySent("k", question: "Q", words: "spaces")
+        #expect(asks.reply("k", question: "Q").text.isEmpty)
+        // More typed while it went: kept, as a new message.
+        r = asks.reply("k", question: "Q")
+        r.text = "spaces, 4 wide"
+        _ = r.draft.id(for: "spaces")
+        asks.setReply("k", r)
+        asks.replySent("k", question: "Q", words: "spaces")
+        var left = asks.reply("k", question: "Q")
+        #expect(left.text == "spaces, 4 wide")
+        #expect(left.draft.id(for: "spaces") != id)
+    }
+
+    // While a line is typed in, rows keep their places (ids only); the
+    // sessions are the live ones: a new red dot shows, an ended one goes.
+    @Test func steadyRowsKeepPlacesWithLiveSessions() {
+        let a = item(session("a", .needsYou, project: "blog", attention: .waitingOnYou))
+        let b = item(session("b", .needsYou, project: "blog", attention: .waitingOnYou))
+        let steady = SteadyRows(smiths: [], groups: [], solo: [a, b])
+        // a stopped asking and is busy; b ended; c started asking.
+        let a2 = item(session("a", .working, project: "blog", attention: .running))
+        let c = item(session("c", .needsYou, project: "blog", attention: .waitingOnYou))
+        let live = SteadyRows.live([a2, c])
+        let rows = SteadyRows.rows([c], kept: steady.solo, live: live)
+        #expect(rows.map(\.session.ref.sessionID) == ["a", "c"])
+        // The live a: its state now, not as it was.
+        #expect(rows.first?.session.state == .working)
+        // Not typing: the live rows as they are.
+        #expect(SteadyRows.rows([c], kept: nil, live: live).map(\.session.ref.sessionID) == ["c"])
+
+        // Leaders: a kept group first, its kept leader first; a new group after.
+        let l1 = item(session("l1", .working, project: "zeta", role: .leader, attention: .running))
+        let l2 = item(session("l2", .needsYou, project: "zeta", role: .leader, attention: .waitingOnYou))
+        let n1 = item(session("n1", .needsYou, project: "acme-api", role: .leader, attention: .waitingOnYou))
+        let s2 = SteadyRows(smiths: [], groups: [LeaderGroup(project: "zeta", leaders: [l1])], solo: [])
+        let now = [LeaderGroup(project: "acme-api", leaders: [n1]), LeaderGroup(project: "zeta", leaders: [l2, l1])]
+        let g = s2.groups(now, live: SteadyRows.live([l1, l2, n1]))
+        #expect(g.map(\.project) == ["zeta", "acme-api"])
+        #expect(g[0].leaders.map(\.session.ref.sessionID) == ["l1", "l2"])
+    }
 }

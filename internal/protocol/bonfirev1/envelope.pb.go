@@ -180,6 +180,9 @@ type Envelope struct {
 	//	*Envelope_LedgerUpdate
 	//	*Envelope_ConfirmHandoff
 	//	*Envelope_Handoff
+	//	*Envelope_ProjectContextRequest
+	//	*Envelope_ProjectContextReply
+	//	*Envelope_ReportGitCommits
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1438,6 +1441,33 @@ func (x *Envelope) GetHandoff() *Handoff {
 	return nil
 }
 
+func (x *Envelope) GetProjectContextRequest() *ProjectContextRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ProjectContextRequest); ok {
+			return x.ProjectContextRequest
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetProjectContextReply() *ProjectContextReply {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ProjectContextReply); ok {
+			return x.ProjectContextReply
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetReportGitCommits() *ReportGitCommits {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ReportGitCommits); ok {
+			return x.ReportGitCommits
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -1973,6 +2003,18 @@ type Envelope_Handoff struct {
 	Handoff *Handoff `protobuf:"bytes,863,opt,name=handoff,proto3,oneof"`
 }
 
+type Envelope_ProjectContextRequest struct {
+	ProjectContextRequest *ProjectContextRequest `protobuf:"bytes,864,opt,name=project_context_request,json=projectContextRequest,proto3,oneof"`
+}
+
+type Envelope_ProjectContextReply struct {
+	ProjectContextReply *ProjectContextReply `protobuf:"bytes,865,opt,name=project_context_reply,json=projectContextReply,proto3,oneof"`
+}
+
+type Envelope_ReportGitCommits struct {
+	ReportGitCommits *ReportGitCommits `protobuf:"bytes,866,opt,name=report_git_commits,json=reportGitCommits,proto3,oneof"`
+}
+
 func (*Envelope_ClientHello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2237,12 +2279,18 @@ func (*Envelope_ConfirmHandoff) isEnvelope_Body() {}
 
 func (*Envelope_Handoff) isEnvelope_Body() {}
 
+func (*Envelope_ProjectContextRequest) isEnvelope_Body() {}
+
+func (*Envelope_ProjectContextReply) isEnvelope_Body() {}
+
+func (*Envelope_ReportGitCommits) isEnvelope_Body() {}
+
 var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\"\x8eD\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\"\x93F\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -2407,7 +2455,10 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\aproject\x18\xdc\x06 \x01(\v2\x13.bonfire.v1.ProjectH\x00R\aproject\x12@\n" +
 	"\rledger_update\x18\xdd\x06 \x01(\v2\x18.bonfire.v1.LedgerUpdateH\x00R\fledgerUpdate\x12F\n" +
 	"\x0fconfirm_handoff\x18\xde\x06 \x01(\v2\x1a.bonfire.v1.ConfirmHandoffH\x00R\x0econfirmHandoff\x120\n" +
-	"\ahandoff\x18\xdf\x06 \x01(\v2\x13.bonfire.v1.HandoffH\x00R\ahandoffB\x06\n" +
+	"\ahandoff\x18\xdf\x06 \x01(\v2\x13.bonfire.v1.HandoffH\x00R\ahandoff\x12\\\n" +
+	"\x17project_context_request\x18\xe0\x06 \x01(\v2!.bonfire.v1.ProjectContextRequestH\x00R\x15projectContextRequest\x12V\n" +
+	"\x15project_context_reply\x18\xe1\x06 \x01(\v2\x1f.bonfire.v1.ProjectContextReplyH\x00R\x13projectContextReply\x12M\n" +
+	"\x12report_git_commits\x18\xe2\x06 \x01(\v2\x1c.bonfire.v1.ReportGitCommitsH\x00R\x10reportGitCommitsB\x06\n" +
 	"\x04bodyBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
@@ -2558,6 +2609,9 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*LedgerUpdate)(nil),           // 131: bonfire.v1.LedgerUpdate
 	(*ConfirmHandoff)(nil),         // 132: bonfire.v1.ConfirmHandoff
 	(*Handoff)(nil),                // 133: bonfire.v1.Handoff
+	(*ProjectContextRequest)(nil),  // 134: bonfire.v1.ProjectContextRequest
+	(*ProjectContextReply)(nil),    // 135: bonfire.v1.ProjectContextReply
+	(*ReportGitCommits)(nil),       // 136: bonfire.v1.ReportGitCommits
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,   // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -2693,11 +2747,14 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	131, // 130: bonfire.v1.Envelope.ledger_update:type_name -> bonfire.v1.LedgerUpdate
 	132, // 131: bonfire.v1.Envelope.confirm_handoff:type_name -> bonfire.v1.ConfirmHandoff
 	133, // 132: bonfire.v1.Envelope.handoff:type_name -> bonfire.v1.Handoff
-	133, // [133:133] is the sub-list for method output_type
-	133, // [133:133] is the sub-list for method input_type
-	133, // [133:133] is the sub-list for extension type_name
-	133, // [133:133] is the sub-list for extension extendee
-	0,   // [0:133] is the sub-list for field type_name
+	134, // 133: bonfire.v1.Envelope.project_context_request:type_name -> bonfire.v1.ProjectContextRequest
+	135, // 134: bonfire.v1.Envelope.project_context_reply:type_name -> bonfire.v1.ProjectContextReply
+	136, // 135: bonfire.v1.Envelope.report_git_commits:type_name -> bonfire.v1.ReportGitCommits
+	136, // [136:136] is the sub-list for method output_type
+	136, // [136:136] is the sub-list for method input_type
+	136, // [136:136] is the sub-list for extension type_name
+	136, // [136:136] is the sub-list for extension extendee
+	0,   // [0:136] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -2846,6 +2903,9 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_LedgerUpdate)(nil),
 		(*Envelope_ConfirmHandoff)(nil),
 		(*Envelope_Handoff)(nil),
+		(*Envelope_ProjectContextRequest)(nil),
+		(*Envelope_ProjectContextReply)(nil),
+		(*Envelope_ReportGitCommits)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

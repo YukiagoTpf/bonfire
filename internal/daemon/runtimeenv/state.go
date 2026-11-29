@@ -141,6 +141,7 @@ type SessionRecord struct {
 	FaultErr            string                           `json:"fault_err,omitempty"`
 	AttachAttempts      int                              `json:"attach_attempts,omitempty"`
 	PendingPrompt       string                           `json:"pending_system_prompt,omitempty"`
+	LedgerCursor        string                           `json:"ledger_cursor,omitempty"`
 	SessionToken        string                           `json:"session_token,omitempty"`
 	ItemCursor          uint64                           `json:"item_cursor,omitempty"`
 	HubCursor           uint64                           `json:"hub_cursor,omitempty"`

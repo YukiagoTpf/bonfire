@@ -514,12 +514,13 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 agent 手动记的流水带会话名和会话标识，和轮次摘要用同一来源。
 
-**Fire Keeper**：owner 可在运行时环境开一个，hub 保留它的身份。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时就用项目最近的在线位置开一个。daemon 侧的记忆目录和客户端操作留给各自的阶段。
+**Fire Keeper**：owner 可在运行时环境开一个，hub 和支持 `ledger` 的 daemon 都保留它的角色。省略工作目录时运行时创建权限为 `0700` 的 `~/.bonfire/fire-keeper/`。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时就用项目最近的在线位置开一个，优先使用仓库根目录。
 
 ### 5.9 无界面运行时环境（`runtimeenv`）
 
 `internal/daemon/runtimeenv` 实现 `daemon.Environment`，通过 `internal/runtime` 适配器直接驱动无界面 coding agent，与 herdr 环境（`native`）在同一 daemon 的 `HubLink` 上并存。
 
+- **项目账本**：herdr 和运行时的会话报告携带仓库身份和根目录，daemon 按 Git 检出位置扫描主干并保存游标。hub 按已登记的机器和环境授权读取项目上下文。新运行时会话通过适配器获得项目简报，Smith 开新一轮前读流水增量，交付后将游标写进会话记录。daemon 清理上报给客户端的用户文字，保留用于交付核对的原始轮次记录。Git 扫描和运行时的读取限制见 `ledger.md` 第 5 节。
 - **配置开关与默认行为**：在 `~/.bonfire/config.toml` 的 `[runtime]` 表配置，**默认关闭（`enabled = false`）**，不影响线上既有 herdr 路径。开启后注册为独立环境（默认 `env_id = "runtime"`，禁止复用 `"native"`），`host_kind = "runtime"`。
 - **默认启动配置**：内置五家无界面默认 launcher，用户可在 `[[runtime.launchers]]` 覆盖命令行与环境变量：
 

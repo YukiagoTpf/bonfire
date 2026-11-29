@@ -549,6 +549,15 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
   /// Clears the value of `repoKey`. Subsequent reads from it will return its default value.
   public mutating func clearRepoKey() {_uniqueStorage()._repoKey = nil}
 
+  public var repoRoot: String {
+    get {_storage._repoRoot ?? String()}
+    set {_uniqueStorage()._repoRoot = newValue}
+  }
+  /// Returns true if `repoRoot` has been explicitly set.
+  public var hasRepoRoot: Bool {_storage._repoRoot != nil}
+  /// Clears the value of `repoRoot`. Subsequent reads from it will return its default value.
+  public mutating func clearRepoRoot() {_uniqueStorage()._repoRoot = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1791,7 +1800,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{4}\u{3}board_column\0\u{1}sleeping\0\u{3}busy_default\0\u{3}repo_key\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{4}\u{3}board_column\0\u{1}sleeping\0\u{3}busy_default\0\u{3}repo_key\0\u{3}repo_root\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1830,6 +1839,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _sleeping: Bool = false
     var _busyDefault: String = String()
     var _repoKey: String? = nil
+    var _repoRoot: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1876,6 +1886,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _sleeping = source._sleeping
       _busyDefault = source._busyDefault
       _repoKey = source._repoKey
+      _repoRoot = source._repoRoot
     }
   }
 
@@ -1930,6 +1941,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 61: try { try decoder.decodeSingularBoolField(value: &_storage._sleeping) }()
         case 62: try { try decoder.decodeSingularStringField(value: &_storage._busyDefault) }()
         case 63: try { try decoder.decodeSingularStringField(value: &_storage._repoKey) }()
+        case 64: try { try decoder.decodeSingularStringField(value: &_storage._repoRoot) }()
         default: break
         }
       }
@@ -2050,6 +2062,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       try { if let v = _storage._repoKey {
         try visitor.visitSingularStringField(value: v, fieldNumber: 63)
       } }()
+      try { if let v = _storage._repoRoot {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 64)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2095,6 +2110,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._sleeping != rhs_storage._sleeping {return false}
         if _storage._busyDefault != rhs_storage._busyDefault {return false}
         if _storage._repoKey != rhs_storage._repoKey {return false}
+        if _storage._repoRoot != rhs_storage._repoRoot {return false}
         return true
       }
       if !storagesAreEqual {return false}

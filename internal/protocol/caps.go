@@ -41,6 +41,8 @@ const (
 	CapRuntime = "runtime"
 	// Projects, tasks, ledger, and Fire Keeper (docs/protocol.md §5.9).
 	CapLedger = "ledger"
+	// Daemon ledger sync: project startup briefs, deltas and Git commits.
+	CapLedgerSync = "ledger_sync"
 )
 
 // What clients may do in an environment whose host is not herdr: a

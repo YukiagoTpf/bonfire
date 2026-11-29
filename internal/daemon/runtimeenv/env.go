@@ -192,6 +192,7 @@ type rtSession struct {
 	role           pb.SessionRole
 	parentSession  string
 	pendingPrompt  string
+	ledgerCursor   string
 	createdAt      time.Time
 	updatedAt      time.Time
 	lastActivityAt time.Time
@@ -507,7 +508,9 @@ func (e *Env) Host() *DaemonHost { return e.host }
 func (e *Env) ID() string { return e.id }
 
 // Capabilities returns the DaemonHello capabilities for this environment.
-func (e *Env) Capabilities() []string { return []string{protocol.CapRuntime} }
+func (e *Env) Capabilities() []string {
+	return []string{protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync}
+}
 
 // Info describes the headless runtime environment for DaemonHello / EnvUpdate.
 func (e *Env) Info() *pb.EnvInfo {
@@ -1008,6 +1011,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 		historyID:      hist,
 		token:          rec.SessionToken,
 		role:           pb.SessionRole(rec.Role),
+		ledgerCursor:   rec.LedgerCursor,
 		parentSession:  rec.ParentSessionID,
 		pendingPrompt:  rec.PendingPrompt,
 		createdAt:      rec.CreatedAt,
@@ -2041,7 +2045,12 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	if ad == nil {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "这台电脑未启用 %s", l.Agent)
 	}
-	cwd := filepath.Clean(m.GetCwd())
+	cwd := m.GetCwd()
+	useMemoryDir := m.GetRole() == pb.SessionRole_SESSION_ROLE_FIRE_KEEPER && cwd == ""
+	if useMemoryDir {
+		cwd = filepath.Join(e.host.homeDir, "fire-keeper")
+	}
+	cwd = filepath.Clean(cwd)
 	if !filepath.IsAbs(cwd) || !e.policy.DirAllowed(cwd) {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑不允许在该目录新建会话")
 	}
@@ -2053,6 +2062,12 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	for _, at := range m.GetAttachments() {
 		if !protocol.ValidBlobID(at.GetBlobId()) {
 			return nil, protocol.Errorf(protocol.CodeInvalid, "附件编号无效")
+		}
+	}
+	if useMemoryDir {
+		if err := ensureFireKeeperMemory(cwd); err != nil {
+			e.log.Warn("cannot open Fire Keeper memory directory", "err", err)
+			return nil, protocol.Errorf(protocol.CodeForbidden, "无法打开 Fire Keeper 的记忆目录")
 		}
 	}
 
@@ -2153,6 +2168,20 @@ func (e *Env) openNewSession(
 	guide := ""
 	if e.teamGuide != nil && m != nil && m.GetRole() != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && resumeNativeID == "" {
 		guide = e.teamGuide(m.GetRole())
+	}
+	cursor := ""
+	if resumeNativeID == "" && forkFrom == nil && m.GetRole() != pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
+		if background := e.projectContext(ctx, cwd, false, ""); background != nil && background.GetBrief() != "" {
+			projectGuide := projectBriefHeader + background.GetBrief()
+			if guide == "" {
+				guide = projectGuide
+			} else {
+				guide = joinPendingPrompt(guide, projectGuide)
+			}
+			if m.GetRole() == pb.SessionRole_SESSION_ROLE_KEEPER {
+				cursor = background.GetLastId()
+			}
+		}
 	}
 
 	// B9: key the attachment inbox by the immutable sessionKey so ExtraReadDirs
@@ -2263,6 +2292,7 @@ func (e *Env) openNewSession(
 		role:           role,
 		parentSession:  parent,
 		pendingPrompt:  pendingPrompt,
+		ledgerCursor:   cursor,
 		createdAt:      now,
 		updatedAt:      now,
 		lastActivityAt: now,
@@ -2609,11 +2639,11 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 
 	text := m.GetText()
 	if pendingPrompt != "" {
-		if text == "" {
-			text = pendingPrompt
-		} else {
-			text = pendingPrompt + "\n\n---\n\n" + text
-		}
+		text = joinPendingPrompt(pendingPrompt, text)
+	}
+	ledgerCursor := ""
+	if !queueIt && when == runtime.WhenNowIfIdle {
+		text, ledgerCursor = e.ledgerTurn(ctx, s, m.GetText(), text, atts)
 	}
 
 	// Review #16 / R3 #5: reject messages whose estimated encoded wire size exceeds
@@ -2667,7 +2697,8 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		// idle turn. If the agent is busy again by then, the message waits
 		// at the head of the queue instead (contract v4).
 		input.When = runtime.WhenNowIfIdle
-		_, sendErr = runner.Send(ctx, input)
+		input.Text, ledgerCursor = e.ledgerTurn(ctx, s, m.GetText(), text, atts)
+		sendRes, sendErr = runner.Send(ctx, input)
 		if errors.Is(sendErr, runtime.ErrTurnBusy) {
 			return e.queueMessage(ctx, s, queuedMsg{ClientMsgID: msgID, Text: m.GetText(), Attachments: atts}, true, msgQueueSteerMissed)
 		}
@@ -2717,6 +2748,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 		s.pendingPrompt = ""
 	}
 	e.mu.Unlock()
+	e.keepLedgerCursor(s, ledgerCursor, sendRes)
 
 	res := &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}
 	if msgID != "" {
@@ -5752,6 +5784,7 @@ func (e *Env) persistSessionStateOpts(s *rtSession, st runtime.RunnerState, clea
 		FaultErr:            faultErr,
 		AttachAttempts:      attachAttempts,
 		PendingPrompt:       s.pendingPrompt,
+		LedgerCursor:        s.ledgerCursor,
 		SessionToken:        s.token,
 		ItemCursor:          s.itemCursor,
 		HubCursor:           s.hubCursor,

@@ -438,6 +438,12 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	if req.GetTeamRequest() != nil {
 		return r.forwardTeam(ctx, req)
 	}
+	if q := req.GetProjectContextRequest(); q != nil {
+		return r.forwardLedger(ctx, q.GetEnvId(), req)
+	}
+	if q := req.GetReportGitCommits(); q != nil {
+		return r.forwardLedger(ctx, q.GetEnvId(), req)
+	}
 	hello := req.GetDaemonHello()
 	if hello == nil {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
@@ -458,7 +464,26 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	r.board = r.plugin != nil && protocol.HasCap(hello.GetCapabilities(), protocol.CapBoard)
 	r.mu.Unlock()
 	r.w.log.Info("environment up", "env", r.id, "by", r.String(), "version", hello.GetDaemonVersion())
-	return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: &pb.DaemonWelcome{Cursors: cursors}}}, nil
+	welcome := &pb.DaemonWelcome{Cursors: cursors}
+	if up, ok := r.w.uplink().(*connUplink); r.plugin == nil && ok && up.ledger != nil {
+		welcome.MachineId = up.machine
+		welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedger)
+		if up.syncLedger {
+			welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedgerSync)
+		}
+	}
+	return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: welcome}}, nil
+}
+
+func (r *remoteEnv) forwardLedger(ctx context.Context, env string, req *pb.Envelope) (*pb.Envelope, error) {
+	if r.plugin != nil || env != r.id {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "ledger requests only for the environment's own repositories")
+	}
+	up, ok := r.w.uplink().(*connUplink)
+	if !ok || !up.syncLedger {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "ledger sync is unavailable")
+	}
+	return up.Call(ctx, req)
 }
 
 // HandleEvent passes the environment's reports on to the hub, noting which

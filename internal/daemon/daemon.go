@@ -139,6 +139,7 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	upd.life = ctx
 	st.local.update = upd.CheckNow
 	link := newHubLink(creds, st, log)
+	link.ledger = st.ledger
 	if rtEnv != nil {
 		if err := link.AddEnv(rtEnv); err != nil {
 			log.Error("failed to register headless runtime env on hub link; continuing with herdr only", "err", err)

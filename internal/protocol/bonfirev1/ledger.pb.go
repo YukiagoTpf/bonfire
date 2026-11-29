@@ -1911,6 +1911,272 @@ func (*AgentLedgerReply_Task) isAgentLedgerReply_Result() {}
 
 func (*AgentLedgerReply_Handoff) isAgentLedgerReply_Result() {}
 
+// These requests are only for authenticated daemon connections (ledger_sync).
+type ProjectContextRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	EnvId   string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	RepoKey string                 `protobuf:"bytes,2,opt,name=repo_key,json=repoKey,proto3" json:"repo_key,omitempty"`
+	// When true, return the next page of entries instead of the startup brief.
+	Delta         bool   `protobuf:"varint,3,opt,name=delta,proto3" json:"delta,omitempty"`
+	SinceId       string `protobuf:"bytes,4,opt,name=since_id,json=sinceId,proto3" json:"since_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectContextRequest) Reset() {
+	*x = ProjectContextRequest{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectContextRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectContextRequest) ProtoMessage() {}
+
+func (x *ProjectContextRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectContextRequest.ProtoReflect.Descriptor instead.
+func (*ProjectContextRequest) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ProjectContextRequest) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *ProjectContextRequest) GetRepoKey() string {
+	if x != nil {
+		return x.RepoKey
+	}
+	return ""
+}
+
+func (x *ProjectContextRequest) GetDelta() bool {
+	if x != nil {
+		return x.Delta
+	}
+	return false
+}
+
+func (x *ProjectContextRequest) GetSinceId() string {
+	if x != nil {
+		return x.SinceId
+	}
+	return ""
+}
+
+type ProjectContextReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Brief         string                 `protobuf:"bytes,1,opt,name=brief,proto3" json:"brief,omitempty"`
+	Entries       []*LedgerEntry         `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	LastId        string                 `protobuf:"bytes,3,opt,name=last_id,json=lastId,proto3" json:"last_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectContextReply) Reset() {
+	*x = ProjectContextReply{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectContextReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectContextReply) ProtoMessage() {}
+
+func (x *ProjectContextReply) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectContextReply.ProtoReflect.Descriptor instead.
+func (*ProjectContextReply) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ProjectContextReply) GetBrief() string {
+	if x != nil {
+		return x.Brief
+	}
+	return ""
+}
+
+func (x *ProjectContextReply) GetEntries() []*LedgerEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *ProjectContextReply) GetLastId() string {
+	if x != nil {
+		return x.LastId
+	}
+	return ""
+}
+
+type ReportGitCommits struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	RepoKey       string                 `protobuf:"bytes,2,opt,name=repo_key,json=repoKey,proto3" json:"repo_key,omitempty"`
+	RepoRoot      string                 `protobuf:"bytes,3,opt,name=repo_root,json=repoRoot,proto3" json:"repo_root,omitempty"`
+	Commits       []*GitCommit           `protobuf:"bytes,4,rep,name=commits,proto3" json:"commits,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReportGitCommits) Reset() {
+	*x = ReportGitCommits{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReportGitCommits) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReportGitCommits) ProtoMessage() {}
+
+func (x *ReportGitCommits) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReportGitCommits.ProtoReflect.Descriptor instead.
+func (*ReportGitCommits) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ReportGitCommits) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *ReportGitCommits) GetRepoKey() string {
+	if x != nil {
+		return x.RepoKey
+	}
+	return ""
+}
+
+func (x *ReportGitCommits) GetRepoRoot() string {
+	if x != nil {
+		return x.RepoRoot
+	}
+	return ""
+}
+
+func (x *ReportGitCommits) GetCommits() []*GitCommit {
+	if x != nil {
+		return x.Commits
+	}
+	return nil
+}
+
+type GitCommit struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	AtMs          int64                  `protobuf:"varint,2,opt,name=at_ms,json=atMs,proto3" json:"at_ms,omitempty"`
+	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	Author        string                 `protobuf:"bytes,4,opt,name=author,proto3" json:"author,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitCommit) Reset() {
+	*x = GitCommit{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitCommit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitCommit) ProtoMessage() {}
+
+func (x *GitCommit) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitCommit.ProtoReflect.Descriptor instead.
+func (*GitCommit) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *GitCommit) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GitCommit) GetAtMs() int64 {
+	if x != nil {
+		return x.AtMs
+	}
+	return 0
+}
+
+func (x *GitCommit) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *GitCommit) GetAuthor() string {
+	if x != nil {
+		return x.Author
+	}
+	return ""
+}
+
 var File_bonfire_v1_ledger_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_ledger_proto_rawDesc = "" +
@@ -2047,7 +2313,26 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x04note\x18\x04 \x01(\v2\x16.bonfire.v1.LedgerNoteH\x00R\x04note\x12&\n" +
 	"\x04task\x18\x05 \x01(\v2\x10.bonfire.v1.TaskH\x00R\x04task\x12/\n" +
 	"\ahandoff\x18\x06 \x01(\v2\x13.bonfire.v1.HandoffH\x00R\ahandoffB\b\n" +
-	"\x06result*\xb3\x01\n" +
+	"\x06result\"z\n" +
+	"\x15ProjectContextRequest\x12\x15\n" +
+	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x19\n" +
+	"\brepo_key\x18\x02 \x01(\tR\arepoKey\x12\x14\n" +
+	"\x05delta\x18\x03 \x01(\bR\x05delta\x12\x19\n" +
+	"\bsince_id\x18\x04 \x01(\tR\asinceId\"w\n" +
+	"\x13ProjectContextReply\x12\x14\n" +
+	"\x05brief\x18\x01 \x01(\tR\x05brief\x121\n" +
+	"\aentries\x18\x02 \x03(\v2\x17.bonfire.v1.LedgerEntryR\aentries\x12\x17\n" +
+	"\alast_id\x18\x03 \x01(\tR\x06lastId\"\x92\x01\n" +
+	"\x10ReportGitCommits\x12\x15\n" +
+	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x19\n" +
+	"\brepo_key\x18\x02 \x01(\tR\arepoKey\x12\x1b\n" +
+	"\trepo_root\x18\x03 \x01(\tR\brepoRoot\x12/\n" +
+	"\acommits\x18\x04 \x03(\v2\x15.bonfire.v1.GitCommitR\acommits\"b\n" +
+	"\tGitCommit\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
+	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x18\n" +
+	"\asubject\x18\x03 \x01(\tR\asubject\x12\x16\n" +
+	"\x06author\x18\x04 \x01(\tR\x06author*\xb3\x01\n" +
 	"\tTaskState\x12\x1a\n" +
 	"\x16TASK_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TASK_STATE_PLANNING\x10\x01\x12\x16\n" +
@@ -2083,36 +2368,40 @@ func file_bonfire_v1_ledger_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_bonfire_v1_ledger_proto_goTypes = []any{
-	(TaskState)(0),             // 0: bonfire.v1.TaskState
-	(LedgerSource)(0),          // 1: bonfire.v1.LedgerSource
-	(LedgerNoteKind)(0),        // 2: bonfire.v1.LedgerNoteKind
-	(*Project)(nil),            // 3: bonfire.v1.Project
-	(*ProjectLocation)(nil),    // 4: bonfire.v1.ProjectLocation
-	(*Task)(nil),               // 5: bonfire.v1.Task
-	(*TaskAcceptance)(nil),     // 6: bonfire.v1.TaskAcceptance
-	(*TaskCriterion)(nil),      // 7: bonfire.v1.TaskCriterion
-	(*TaskEvidence)(nil),       // 8: bonfire.v1.TaskEvidence
-	(*LedgerEntry)(nil),        // 9: bonfire.v1.LedgerEntry
-	(*LedgerNote)(nil),         // 10: bonfire.v1.LedgerNote
-	(*LedgerPage)(nil),         // 11: bonfire.v1.LedgerPage
-	(*LedgerPageReply)(nil),    // 12: bonfire.v1.LedgerPageReply
-	(*LedgerNotes)(nil),        // 13: bonfire.v1.LedgerNotes
-	(*LedgerNotesReply)(nil),   // 14: bonfire.v1.LedgerNotesReply
-	(*LedgerUpdate)(nil),       // 15: bonfire.v1.LedgerUpdate
-	(*AddLedgerEntry)(nil),     // 16: bonfire.v1.AddLedgerEntry
-	(*SaveLedgerNote)(nil),     // 17: bonfire.v1.SaveLedgerNote
-	(*RenameProject)(nil),      // 18: bonfire.v1.RenameProject
-	(*MergeProjects)(nil),      // 19: bonfire.v1.MergeProjects
-	(*EditTask)(nil),           // 20: bonfire.v1.EditTask
-	(*TaskTools)(nil),          // 21: bonfire.v1.TaskTools
-	(*DraftHandoff)(nil),       // 22: bonfire.v1.DraftHandoff
-	(*ConfirmHandoff)(nil),     // 23: bonfire.v1.ConfirmHandoff
-	(*AgentLedgerRequest)(nil), // 24: bonfire.v1.AgentLedgerRequest
-	(*AgentLedgerReply)(nil),   // 25: bonfire.v1.AgentLedgerReply
-	(*Attachment)(nil),         // 26: bonfire.v1.Attachment
-	(*Handoff)(nil),            // 27: bonfire.v1.Handoff
+	(TaskState)(0),                // 0: bonfire.v1.TaskState
+	(LedgerSource)(0),             // 1: bonfire.v1.LedgerSource
+	(LedgerNoteKind)(0),           // 2: bonfire.v1.LedgerNoteKind
+	(*Project)(nil),               // 3: bonfire.v1.Project
+	(*ProjectLocation)(nil),       // 4: bonfire.v1.ProjectLocation
+	(*Task)(nil),                  // 5: bonfire.v1.Task
+	(*TaskAcceptance)(nil),        // 6: bonfire.v1.TaskAcceptance
+	(*TaskCriterion)(nil),         // 7: bonfire.v1.TaskCriterion
+	(*TaskEvidence)(nil),          // 8: bonfire.v1.TaskEvidence
+	(*LedgerEntry)(nil),           // 9: bonfire.v1.LedgerEntry
+	(*LedgerNote)(nil),            // 10: bonfire.v1.LedgerNote
+	(*LedgerPage)(nil),            // 11: bonfire.v1.LedgerPage
+	(*LedgerPageReply)(nil),       // 12: bonfire.v1.LedgerPageReply
+	(*LedgerNotes)(nil),           // 13: bonfire.v1.LedgerNotes
+	(*LedgerNotesReply)(nil),      // 14: bonfire.v1.LedgerNotesReply
+	(*LedgerUpdate)(nil),          // 15: bonfire.v1.LedgerUpdate
+	(*AddLedgerEntry)(nil),        // 16: bonfire.v1.AddLedgerEntry
+	(*SaveLedgerNote)(nil),        // 17: bonfire.v1.SaveLedgerNote
+	(*RenameProject)(nil),         // 18: bonfire.v1.RenameProject
+	(*MergeProjects)(nil),         // 19: bonfire.v1.MergeProjects
+	(*EditTask)(nil),              // 20: bonfire.v1.EditTask
+	(*TaskTools)(nil),             // 21: bonfire.v1.TaskTools
+	(*DraftHandoff)(nil),          // 22: bonfire.v1.DraftHandoff
+	(*ConfirmHandoff)(nil),        // 23: bonfire.v1.ConfirmHandoff
+	(*AgentLedgerRequest)(nil),    // 24: bonfire.v1.AgentLedgerRequest
+	(*AgentLedgerReply)(nil),      // 25: bonfire.v1.AgentLedgerReply
+	(*ProjectContextRequest)(nil), // 26: bonfire.v1.ProjectContextRequest
+	(*ProjectContextReply)(nil),   // 27: bonfire.v1.ProjectContextReply
+	(*ReportGitCommits)(nil),      // 28: bonfire.v1.ReportGitCommits
+	(*GitCommit)(nil),             // 29: bonfire.v1.GitCommit
+	(*Attachment)(nil),            // 30: bonfire.v1.Attachment
+	(*Handoff)(nil),               // 31: bonfire.v1.Handoff
 }
 var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	4,  // 0: bonfire.v1.Project.locations:type_name -> bonfire.v1.ProjectLocation
@@ -2120,7 +2409,7 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	6,  // 2: bonfire.v1.Task.acceptance:type_name -> bonfire.v1.TaskAcceptance
 	7,  // 3: bonfire.v1.TaskAcceptance.criteria:type_name -> bonfire.v1.TaskCriterion
 	8,  // 4: bonfire.v1.TaskAcceptance.evidence:type_name -> bonfire.v1.TaskEvidence
-	26, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
+	30, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
 	1,  // 6: bonfire.v1.LedgerEntry.source:type_name -> bonfire.v1.LedgerSource
 	2,  // 7: bonfire.v1.LedgerNote.kind:type_name -> bonfire.v1.LedgerNoteKind
 	9,  // 8: bonfire.v1.LedgerPageReply.entries:type_name -> bonfire.v1.LedgerEntry
@@ -2142,12 +2431,14 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	9,  // 24: bonfire.v1.AgentLedgerReply.entry:type_name -> bonfire.v1.LedgerEntry
 	10, // 25: bonfire.v1.AgentLedgerReply.note:type_name -> bonfire.v1.LedgerNote
 	5,  // 26: bonfire.v1.AgentLedgerReply.task:type_name -> bonfire.v1.Task
-	27, // 27: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
-	28, // [28:28] is the sub-list for method output_type
-	28, // [28:28] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	31, // 27: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
+	9,  // 28: bonfire.v1.ProjectContextReply.entries:type_name -> bonfire.v1.LedgerEntry
+	29, // 29: bonfire.v1.ReportGitCommits.commits:type_name -> bonfire.v1.GitCommit
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_ledger_proto_init() }
@@ -2186,7 +2477,7 @@ func file_bonfire_v1_ledger_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_ledger_proto_rawDesc), len(file_bonfire_v1_ledger_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   23,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

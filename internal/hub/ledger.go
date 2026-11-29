@@ -98,7 +98,7 @@ func (h *Hub) projectByNameLocked(name string) (*pb.Project, error) {
 }
 
 // Reported keys identify projects. Workspace names are display names only.
-func (h *Hub) assignProjectLocked(s *pb.SessionSummary, key string) error {
+func (h *Hub) assignProjectLocked(s *pb.SessionSummary, key, root string) error {
 	if s.Role == pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
 		s.RepoKey, s.ProjectId = "", ""
 		return nil
@@ -133,7 +133,10 @@ func (h *Hub) assignProjectLocked(s *pb.SessionSummary, key string) error {
 		}
 		p = &pb.Project{Id: ledgerID(), Name: clipTo(name, 128), Keys: []string{key}, CreatedAtMs: h.now().UnixMilli()}
 	}
-	if dir := s.Cwd; dir != "" && len(dir) <= 4096 && len(p.Locations) < 500 {
+	if root != "" && !validProjectRoot(root) {
+		return invalidf("invalid repository root")
+	}
+	if dir := orElse(root, s.Cwd); dir != "" && len(dir) <= 4096 && len(p.Locations) < 500 {
 		loc := &pb.ProjectLocation{MachineId: s.Ref.MachineId, EnvId: s.Ref.EnvId, Dir: dir}
 		if !slices.ContainsFunc(p.Locations, func(old *pb.ProjectLocation) bool { return proto.Equal(old, loc) }) {
 			p = proto.CloneOf(p)

@@ -12,7 +12,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | --- | --- |
 | `src/styles/` | `tokens.css`（颜色、圆角、动效、字重，浅深两套）；`index.css` 只引入 |
 | `src/ui/` | 原语。页面只用它们拼 |
-| `src/model/` | 视图类型、`Transport` 接口、排序分组、格式化。项目、任务、账本是临时类型，以后从 proto 来 |
+| `src/model/` | 视图类型、`Transport` 接口、排序分组、格式化。项目、任务、账本的临时视图类型在 L3 接入协议数据 |
 | `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`）、fleet 和会话的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
 | `src/screens/cards/` | 可复用的卡片（Leader 简报、要你回答的卡、Leader 状态行）：一个文件一个，props 只收数据和回调，不读 hub |
 | `src/screens/` | 页面：会话页（`session/`）、主界面（`main/`：`MainScreen` 按宽度挑布局 H 的 `layoutH/` 或布局 I 的 `layoutI/`，`layout.md` 第 12 节）；把 hub 的状态经 `src/model/` 算成页面要的数据 |
@@ -161,10 +161,12 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 表单卡片 | `FormRequest` 按 `schema_json` 渲染平铺表单字段（字符串含邮箱/网址/日期/密码、数字/整数、布尔、单选 `enum`/`oneOf`、多选数组），本地校验后发 `FormDecision`（`accept` 带 `content_json`，或 `decline`/`cancel`）；不支持的嵌套或超限 schema 失败关闭，只保留拒绝与取消，首页行只打开会话不一键提交 |
 | 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |
 | 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框；输入框已有未发送草稿时换行追加，不覆盖草稿（同 iOS） |
-| 项目 | 没有 proto：按会话的 herdr 工作区名（没有就用目录最后一段）分组 |
-| 任务、账本 | 没有 proto，是空的 |
+| 项目 | 当前按会话的工作区名（没有就用目录最后一段）分组。L3 用 hub 的 `Project` 和 `SessionSummary.project_id` |
+| 任务、账本 | L3 接入 hub 的任务和流水。Git 流水由 daemon 上报，浏览器用账本分页和订阅读取（`protocol.md` 第 5.9 节） |
 
 还没接上的：人设图和仓库头像。
+
+运行时的实时与历史用户文字由 daemon 清理前置上下文，Web 直接显示收到的条目。排队使用原输入。
 
 ### 8.4 开发时连真的 hub
 

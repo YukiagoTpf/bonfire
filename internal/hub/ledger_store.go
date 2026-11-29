@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"slices"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
   ref TEXT NOT NULL, dedupe TEXT UNIQUE
 );
 CREATE INDEX IF NOT EXISTS ledger_entries_page ON ledger_entries(project_id, seq);
+CREATE INDEX IF NOT EXISTS ledger_entries_source_ref ON ledger_entries(project_id, source, ref);
 CREATE TABLE IF NOT EXISTS ledger_notes (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind INTEGER NOT NULL,
   title TEXT NOT NULL, body TEXT NOT NULL, reviewed INTEGER NOT NULL,
@@ -91,6 +93,18 @@ func insertLedgerEntry(tx *sql.Tx, e *pb.LedgerEntry, dedupe string) (bool, erro
 	return n != 0, err
 }
 
+func insertGitLedgerEntry(tx *sql.Tx, e *pb.LedgerEntry) (bool, error) {
+	// A legacy or merged entry may retain an older dedupe key. Its current
+	// project and commit still identify it without changing its cursor.
+	var exists bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ledger_entries
+		WHERE project_id = ? AND source = ? AND ref = ?)`, e.ProjectId, e.Source, e.Ref).Scan(&exists)
+	if err != nil || exists {
+		return false, err
+	}
+	return insertLedgerEntry(tx, e, "git:"+e.ProjectId+":"+e.Ref)
+}
+
 func (s *Store) ledgerAnchor(project, id string, fallback int64) (int64, error) {
 	if id == "" {
 		return fallback, nil
@@ -135,6 +149,56 @@ func (s *Store) ledgerPage(p *pb.LedgerPage) (*pb.LedgerPageReply, error) {
 		out.Entries = append(out.Entries, e)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) ledgerDelta(project, sinceID string) ([]*pb.LedgerEntry, error) {
+	since, err := s.ledgerAnchor(project, sinceID, 0)
+	// A persisted session can move to a different project or a new hub.
+	// Start at the current project's recent entries if its old cursor is gone.
+	if sinceID == "" || protocol.CodeOf(err) == protocol.CodeNotFound {
+		page, err := s.ledgerPage(&pb.LedgerPage{ProjectId: project, Limit: 30})
+		if err != nil {
+			return nil, err
+		}
+		slices.Reverse(page.Entries)
+		return page.Entries, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT id, at_ms, source, text, ref FROM ledger_entries
+		WHERE project_id = ? AND seq > ? ORDER BY seq ASC LIMIT 30`, project, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []*pb.LedgerEntry
+	for rows.Next() {
+		e := &pb.LedgerEntry{ProjectId: project}
+		if err := rows.Scan(&e.Id, &e.AtMs, &e.Source, &e.Text, &e.Ref); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
+func (s *Store) briefNotes(project string) ([]*pb.LedgerNote, error) {
+	rows, err := s.db.Query("SELECT "+noteFields+` FROM ledger_notes WHERE project_id = ? AND deleted = 0
+		ORDER BY reviewed DESC, updated_at_ms DESC, id LIMIT 20`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var notes []*pb.LedgerNote
+	for rows.Next() {
+		n, err := scanLedgerNote(rows)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, n)
+	}
+	return notes, rows.Err()
 }
 
 const noteFields = `id, project_id, kind, title, body, reviewed, updated_at_ms, rev, deleted`

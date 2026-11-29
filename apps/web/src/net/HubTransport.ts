@@ -6,10 +6,12 @@
 import { create } from "@bufbuild/protobuf";
 
 import { MaybeDoneError, type Resolution, type SessionOption, type Transport } from "@/model/transport";
+import { NO_TERMINAL, type TerminalAccess, type TerminalListener } from "@/model/terminal";
 import type { Delivery, HubSnapshot } from "@/model/types";
 import {
   AskKeeperSchema,
   ClientStateSchema,
+  DeviceRole,
   EndSessionSchema,
   InterruptSchema,
   ItemsRequestSchema,
@@ -17,6 +19,7 @@ import {
   QueueActionKind,
   QueueActionSchema,
   ResolveInteractionSchema,
+  ReturnToComputerSchema,
   SendMessageSchema,
   SetSessionOptionsSchema,
   StartSessionSchema,
@@ -29,6 +32,7 @@ import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
 import { Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
+import { HubTerminal } from "./HubTerminal";
 import { HubError, HubLink, type LinkStatus, type SocketLike } from "./link";
 import { parseQueuedId, projectOf, toSnapshot } from "./mapping";
 import { resolutionOf } from "./resolution";
@@ -39,10 +43,9 @@ export const PLATFORM = "web";
 
 /**
  * What it can take (docs/protocol.md §2.4): `runtime`, for the agents'
- * structured capabilities and the whole queue. No terminal yet, and no
- * page for a newer Firelink.
+ * structured capabilities and the whole queue, and `terminal` streams.
  */
-export const CAPABILITIES = ["runtime"];
+export const CAPABILITIES = ["runtime", "terminal"];
 
 /** Older turns' items fetched for show, at most this many pages of 500. */
 const ITEM_PAGES = 6;
@@ -160,6 +163,9 @@ export class HubTransport implements Transport {
   private dirty = false;
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
+  private terminal?: HubTerminal;
+  private terminalSupported = false;
+  private owner = false;
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
@@ -176,6 +182,8 @@ export class HubTransport implements Transport {
       this.link.onEvent((env) => this.event(env)),
       this.link.onStatus((status) => this.status(status)),
       this.link.onOnline((welcome) => {
+        this.terminalSupported = welcome.capabilities.includes("terminal");
+        this.owner = welcome.role === DeviceRole.OWNER;
         if (welcome.hubName) this.hubName = welcome.hubName;
         this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
         void this.subscribeFleet();
@@ -203,6 +211,7 @@ export class HubTransport implements Transport {
 
   /** For good: signed out, or turned away. */
   stop(): void {
+    void this.terminal?.close();
     clearInterval(this.ticker);
     for (const off of this.offs) off();
     this.offs.length = 0;
@@ -248,6 +257,33 @@ export class HubTransport implements Transport {
 
   reconnect(): void {
     this.link.kick();
+  }
+
+  terminalAccess(sessionId: string): TerminalAccess {
+    const session = this.fleet.sessions.get(sessionId);
+    const ref = session?.ref;
+    if (!ref || session.hostStatus === HostStatus.NOT_RUNNING) return NO_TERMINAL;
+    const env = this.fleet.envs.get(`${ref.machineId}/${ref.envId}`);
+    const herdr = env?.hostKind ? env.hostKind === "herdr" : ref.envId === "native" || ref.envId.startsWith("wsl:");
+    if (!herdr || ref.envId === "runtime") return NO_TERMINAL;
+    return { mirror: this.terminalSupported, control: this.terminalSupported && this.owner, focus: this.owner };
+  }
+
+  openTerminal(sessionId: string, listener: TerminalListener) {
+    if (!this.terminalAccess(sessionId).mirror) throw new Error("这个会话没有可打开的终端");
+    const previous = this.terminal?.close();
+    this.terminal = new HubTerminal(this.link, refOf(sessionId), listener, previous);
+    return this.terminal;
+  }
+
+  async returnToComputer(sessionId: string) {
+    if (!this.terminalAccess(sessionId).focus) throw new Error("这个会话不能从网页切回电脑");
+    const reply = await plain(
+      this.link.callOnline({ case: "returnToComputer", value: create(ReturnToComputerSchema, { session: refOf(sessionId), focus: true }) }),
+      "可能已经切过去了，先看看电脑上的会话",
+    );
+    if (reply.body.case !== "returnedToComputer") throw new Error("Firelink 没有返回切换结果");
+    return reply.body.value;
   }
 
   // --- Transport: actions ------------------------------------------------------
@@ -553,7 +589,7 @@ export class HubTransport implements Transport {
         return;
       }
       default:
-        return; // not shown here yet (hub updates, terminal, tunnels)
+        return; // handled separately (terminal), or not shown here yet
     }
   }
 

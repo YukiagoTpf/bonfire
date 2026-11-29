@@ -136,7 +136,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ### 8.2 连接
 
-- `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（拿结构化的 `AgentCaps` 和整个排队，`protocol.md` 第 2.4 节）。
+- `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（结构化的 `AgentCaps` 和完整队列）和 `terminal`（herdr 终端流），见 `protocol.md` 第 2.4 节。
 - 重连、关闭码、请求等连接、不重发写出去的请求：照 `protocol.md` 第 3.2、3.3 节，`link.ts` 有单测。退避在握手成功 10 秒后才重置（从拨号算的话，握手卡住的连接也会重置）。断线不到 5 秒 `hub.connected` 不变，界面不提示。
 - 写出去了、没等到回复的请求可能已经生效：错误是 `MaybeDoneError`，界面照它的原话说（「可能已经发出去了，先看看对话里有没有」），前面不加「没…成」，后面不加「再点一次」（`failureText`，ui-guidelines 5.4、5.7）。发消息打到一半出错（`delivery` 是 `unknown`，拒绝里的、应答里的都算）也是它；这时字不放回输入框（`putBack`），免得像没发出去一样再发一遍。
 - 发消息带 `client_msg_id`：输入框、派活框各自一个 `DraftId`（`model/messageId.ts`），同一段字失败后再发用同一个 id，hub 和 daemon 只打一次；字改了、发成了才换新的。转交卡用自己的 id。跟 Keeper 说（`AskKeeper`）没有这个字段，等 60 秒（同 iOS）。
@@ -177,6 +177,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 这些只在开发服务器里，两种构建里都没有（`check-bundle.ts` 查）。
 
 ## 9. 主界面：Web 这边的做法
+
+- 终端按钮打开会话上方的独立页；会话留在原处，覆盖时不可点。页面按现有协议订阅 `terminal/<会话>`，用 xterm.js 画原始帧。接管期间才发送按键、粘贴和尺寸；Shift+Esc 把焦点从网格移回返回按钮。页面和 WebSocket 继续用同源 CSP。
+- Gallery 的 `terminal` 有镜像、接管、被占用、被抢占、流结束五种假数据。控制权与「回到电脑」依设备角色和环境判断。
 
 `layout.md` 第 12 节定排法；这里记 Web 怎么做到、用哪些代码。
 

@@ -12,15 +12,16 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
-import { CloseIcon, DisbandIcon, EndSessionIcon, ExpandIcon, ForwardIcon, InterjectIcon, MoreIcon, ReadOnlyIcon, StopIcon } from "@/ui/icons";
+import { CloseIcon, ComputerIcon, DisbandIcon, EndSessionIcon, ExpandIcon, ForwardIcon, InterjectIcon, MoreIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
-import { Notice } from "@/ui/Notice";
+import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { CardTimeText } from "../../cards/StateText";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
+import { useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { LeaderBoard } from "./LeaderBoard";
 import { sessionState, type Repo } from "./model";
@@ -120,6 +121,8 @@ export function SessionPane({
   const [stopping, setStopping] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
+  const terminal = useTerminalActions(session, (tone, text) => setTerminalNotice({ tone, text }));
   const box = useRef<SendBoxHandle>(null);
   const { scroller, onScroll } = useFollow();
   useMarkSeen(session);
@@ -184,7 +187,9 @@ export function SessionPane({
               ) : null}
             </>
           )}
+          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${name}的更多操作`} noTooltip />}>
+            {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
             {!session.ended ? (
               <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
                 {isLeader ? "解散队伍" : "结束会话"}
@@ -212,6 +217,7 @@ export function SessionPane({
         </div>
         <div className="shrink-0 border-t border-border bg-bg">
           <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
+            {terminalNotice ? <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice> : null}
             {notice ? (
               <Notice tone="error" onDismiss={() => setNotice(null)}>
                 {notice}
@@ -349,6 +355,8 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   const detail = hub.details[worker.id];
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
+  const terminal = useTerminalActions(worker, (tone, text) => setTerminalNotice({ tone, text }));
   const { scroller, onScroll } = useFollow();
   useMarkSeen(worker);
   useWatch(worker.id);
@@ -383,8 +391,11 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
             <StopIcon aria-hidden />中断
           </Button>
         ) : null}
+        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
+        {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" disabled={terminal.busy} onClick={terminal.focus} /> : null}
         <IconButton icon={CloseIcon} size="sm" label={`关掉 Worker ${name}`} onClick={onClose} />
       </header>
+      {terminalNotice ? <div className="px-3 pt-2"><Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice></div> : null}
       {error ? (
         <div className="px-3 pt-2">
           <Notice tone="error" onDismiss={() => setError(null)}>

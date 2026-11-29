@@ -47,6 +47,7 @@ import bonfire.v1.Answer
 import bonfire.v1.Answers
 import bonfire.v1.DialogChoice
 import bonfire.v1.Interaction
+import bonfire.v1.InteractionVia
 import bonfire.v1.PermissionDecision
 import bonfire.v1.PermissionGrant
 import bonfire.v1.PermissionRequest
@@ -66,16 +67,16 @@ data class QuickAnswer(val label: String, val resolution: Resolution, val primar
  */
 fun quickAnswers(ix: Interaction): List<QuickAnswer> {
     ix.permission?.let { p ->
+        val deny = QuickAnswer("拒绝", Resolution(permission = PermissionDecision(allow = false)))
         // What cannot be undone is never allowed in one tap (docs/ui-guidelines.md 6.4).
-        if (isDestructive(p)) return listOf(QuickAnswer("拒绝", Resolution(permission = PermissionDecision(allow = false))))
-        val out = mutableListOf(
+        if (isDestructive(p)) return listOf(deny)
+        // Away from the session page only this once; wider grants are chosen on
+        // the session page's full card (docs/ui-guidelines.md 6.4).
+        if (!allowsOnceAway(ix)) return emptyList()
+        return listOf(
             QuickAnswer("允许", Resolution(permission = PermissionDecision(allow = true, scope = PermissionScope.PERMISSION_SCOPE_ONCE)), primary = true),
+            deny,
         )
-        for (g in permissionGrants(p)) {
-            out += QuickAnswer(grantLabel(g.scope), Resolution(permission = PermissionDecision(allow = true, scope = g.scope)))
-        }
-        out += QuickAnswer("拒绝", Resolution(permission = PermissionDecision(allow = false)))
-        return out
     }
     ix.plan?.let {
         return listOf(
@@ -105,11 +106,83 @@ fun quickAnswers(ix: Interaction): List<QuickAnswer> {
 }
 
 /**
- * The ways a permission card allows beyond once, each with what it lets
- * through. Claude's "this session" comes without a note.
+ * Whether a permission can be allowed just this once. A headless agent's card
+ * says so in its options (allow_once); the daemon refuses once on one offering
+ * only wider grants (docs/protocol.md §7.2), and a runtime card with no
+ * options offers nothing to allow. A card from the screen or a hook says it
+ * in its scopes; none said: once.
  */
-fun permissionGrants(p: PermissionRequest): List<PermissionGrant> = p.grants.ifEmpty {
-    if (PermissionScope.PERMISSION_SCOPE_SESSION in p.scopes) listOf(PermissionGrant(scope = PermissionScope.PERMISSION_SCOPE_SESSION)) else emptyList()
+fun offersOnce(p: PermissionRequest, via: InteractionVia = InteractionVia.INTERACTION_VIA_UNSPECIFIED): Boolean {
+    if (p.options.isNotEmpty()) return p.options.any { it.kind == "allow_once" }
+    if (via == InteractionVia.INTERACTION_VIA_RUNTIME) return false
+    return p.scopes.isEmpty() || PermissionScope.PERMISSION_SCOPE_ONCE in p.scopes
+}
+
+/**
+ * Whether one tap away from the session page (a brief, a home card) may allow
+ * this card: a permission that can be undone and that its agent lets through
+ * just this once (docs/ui-guidelines.md 6.4).
+ */
+fun allowsOnceAway(ix: Interaction): Boolean {
+    val p = ix.permission ?: return false
+    return !isDestructive(p) && offersOnce(p, ix.via)
+}
+
+/**
+ * The ways a permission card allows beyond once, each with what it lets
+ * through. Uses explicit grants first, then runtime options (allow_session,
+ * allow_always), else falls back to scopes (Claude's "this session" comes
+ * without a note).
+ */
+fun permissionGrants(p: PermissionRequest): List<PermissionGrant> {
+    if (p.grants.isNotEmpty()) return p.grants
+    if (p.options.isNotEmpty()) {
+        return p.options.mapNotNull { o ->
+            val scope = when (o.kind) {
+                "allow_session" -> PermissionScope.PERMISSION_SCOPE_SESSION
+                "allow_always" -> PermissionScope.PERMISSION_SCOPE_ALWAYS
+                else -> null
+            } ?: return@mapNotNull null
+            PermissionGrant(scope = scope, note = o.scope_note, agent_label = o.label, option_id = o.id)
+        }
+    }
+    return buildList {
+        if (PermissionScope.PERMISSION_SCOPE_SESSION in p.scopes) add(PermissionGrant(scope = PermissionScope.PERMISSION_SCOPE_SESSION))
+        if (PermissionScope.PERMISSION_SCOPE_ALWAYS in p.scopes) add(PermissionGrant(scope = PermissionScope.PERMISSION_SCOPE_ALWAYS))
+    }
+}
+
+/** One allow choice on the session page's permission card. */
+data class PermissionChoice(
+    val label: String,
+    val detail: String,
+    val scope: PermissionScope,
+    val optionId: String = "",
+)
+
+/**
+ * The allow rows on the session page's permission card: 「允许」 (this once)
+ * only when offered, then the agent's wider grants with their notes. What
+ * cannot be undone allows once at most (docs/ui-guidelines.md 6.4).
+ */
+fun permissionChoices(ix: Interaction): List<PermissionChoice> {
+    val p = ix.permission ?: return emptyList()
+    val destructive = isDestructive(p)
+    val once = offersOnce(p, ix.via)
+    val grants = if (destructive) emptyList() else permissionGrants(p)
+    return buildList {
+        if (once) add(PermissionChoice("允许", "", PermissionScope.PERMISSION_SCOPE_ONCE))
+        for (g in grants) {
+            add(
+                PermissionChoice(
+                    label = grantLabel(g.scope),
+                    detail = g.note.ifBlank { g.agent_label },
+                    scope = g.scope,
+                    optionId = g.option_id,
+                ),
+            )
+        }
+    }
 }
 
 /**
@@ -239,18 +312,17 @@ fun NeedsYouCard(
                     cardText(ix), style = Mono, maxLines = 6, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(p.well).padding(Space.m),
                 )
-                // What "always" lets through, before anyone taps it.
-                for (g in ix.permission!!.grants) {
-                    Text("${grantLabel(g.scope)}：${g.note}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
             } else {
                 Text(cardText(ix), style = MaterialTheme.typography.bodyMedium, maxLines = 5, overflow = TextOverflow.Ellipsis)
             }
             val quick = quickAnswers(ix)
-            if (quick.isNotEmpty()) {
+            if (quick.isEmpty() && ix.permission != null) {
+                // Not one tap from here: answered on the session page's full card (docs/ui-guidelines.md 6.4).
+                Capsule("打开会话", onOpen, emphasized = false)
+            } else if (quick.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                     quick.forEachIndexed { i, q ->
-                        Capsule(q.label, { answer(q.label, q.resolution) }, emphasized = emphasized && i == 0, enabled = busy == null, busy = busy == q.label)
+                        Capsule(q.label, { answer(q.label, q.resolution) }, emphasized = emphasized && i == 0 && q.primary, enabled = busy == null, busy = busy == q.label)
                     }
                 }
             }

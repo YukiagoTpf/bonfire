@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -75,5 +76,99 @@ func TestResolutionDestructiveOnlyOnce(t *testing.T) {
 		if _, err := resolution(ix, []string{a}); err != nil {
 			t.Errorf("%s: %v", a, err)
 		}
+	}
+}
+
+// A card that does not offer allow_once (e.g. Codex network approvals or a
+// runtime card with no options) refuses plain "allow" with the choices it
+// actually has instead of letting the daemon reject "once".
+func TestResolutionPermissionWithoutOnce(t *testing.T) {
+	codexNet := &pb.Interaction{
+		Via: pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+		Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+			ToolName: "network",
+			Summary:  "example.com",
+			Scopes:   []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_ALWAYS},
+			Options: []*pb.PermissionOption{
+				{Id: "host", Label: "Allow host", Kind: "allow_always"},
+				{Id: "deny", Label: "Deny", Kind: "deny_once"},
+			},
+		}},
+	}
+	if _, err := resolution(codexNet, []string{"allow"}); err == nil {
+		t.Fatal(`plain "allow" on an allow_always-only card should fail`)
+	} else if !strings.Contains(err.Error(), "always") {
+		t.Fatalf(`error %q should name "always"`, err)
+	}
+	if r, err := resolution(codexNet, []string{"always"}); err != nil {
+		t.Fatalf("always: %v", err)
+	} else if r.GetPermission().GetScope() != pb.PermissionScope_PERMISSION_SCOPE_ALWAYS {
+		t.Fatalf("always scope = %v", r.GetPermission().GetScope())
+	}
+	if r, err := resolution(codexNet, []string{"deny"}); err != nil || r.GetPermission().GetAllow() {
+		t.Fatalf("deny: %v, %v", r, err)
+	}
+
+	both := &pb.Interaction{
+		Via: pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+		Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+			ToolName: "exec",
+			Options: []*pb.PermissionOption{
+				{Id: "s", Kind: "allow_session"},
+				{Id: "a", Kind: "allow_always"},
+				{Id: "d", Kind: "deny_once"},
+			},
+		}},
+	}
+	if _, err := resolution(both, []string{"allow"}); err == nil {
+		t.Fatal(`plain "allow" on session+always card should fail`)
+	} else if !strings.Contains(err.Error(), "session") || !strings.Contains(err.Error(), "always") {
+		t.Fatalf(`error %q should name "session" and "always"`, err)
+	}
+	if r, err := resolution(both, []string{"always"}); err != nil {
+		t.Fatalf("always without Scopes mirror: %v", err)
+	} else if r.GetPermission().GetScope() != pb.PermissionScope_PERMISSION_SCOPE_ALWAYS {
+		t.Fatalf("always scope = %v, want ALWAYS", r.GetPermission().GetScope())
+	}
+
+	noOptions := &pb.Interaction{
+		Via:     pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+		Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{ToolName: "run_command"}},
+	}
+	if _, err := resolution(noOptions, []string{"allow"}); err == nil {
+		t.Fatal(`plain "allow" on a runtime card with no options should fail`)
+	} else if !strings.Contains(err.Error(), "deny") || strings.Contains(err.Error(), "always") || strings.Contains(err.Error(), "session") {
+		t.Fatalf(`error %q should name only "deny"`, err)
+	}
+
+	sessionOnly := &pb.Interaction{
+		Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
+		Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+			ToolName: "Bash",
+			Scopes:   []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_SESSION},
+		}},
+	}
+	if _, err := resolution(sessionOnly, []string{"allow"}); err == nil {
+		t.Fatal(`plain "allow" on a session-only hook card should fail`)
+	} else if !strings.Contains(err.Error(), "session") {
+		t.Fatalf(`error %q should name "session"`, err)
+	}
+
+	destructiveAlwaysOnly := &pb.Interaction{
+		Via: pb.InteractionVia_INTERACTION_VIA_RUNTIME,
+		Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{
+			ToolName:    "Bash",
+			Summary:     "rm -rf build",
+			Destructive: true,
+			Options: []*pb.PermissionOption{
+				{Id: "a", Kind: "allow_always"},
+				{Id: "d", Kind: "deny_once"},
+			},
+		}},
+	}
+	if _, err := resolution(destructiveAlwaysOnly, []string{"allow"}); err == nil {
+		t.Fatal(`plain "allow" on a destructive card without allow_once should fail`)
+	} else if strings.Contains(err.Error(), "always") || !strings.Contains(err.Error(), "deny") {
+		t.Fatalf(`error %q should not offer "always" on a destructive card`, err)
 	}
 }

@@ -1,6 +1,11 @@
 package app.bonfire.ui
 
 import bonfire.v1.Attention
+import bonfire.v1.Escalation
+import bonfire.v1.Interaction
+import bonfire.v1.InteractionState
+import bonfire.v1.SessionRef
+import bonfire.v1.SessionRole
 import bonfire.v1.SessionState
 import bonfire.v1.SessionSummary
 import bonfire.v1.ToolKind
@@ -71,18 +76,47 @@ class FormatTest {
 
     @Test
     fun activitySpinnerStopsWhileWaitingOnUser() {
-        // docs/ui-guidelines.md 9.7: waiting on the user is not working.
+        // docs/ui-guidelines.md 9.7: waiting on the user is not working,
+        // except a Leader whose Worker escalated (attention == WAITING_ON_YOU)
+        // while the Leader's own turn is still running.
         val working = SessionSummary(state = SessionState.SESSION_STATE_WORKING, attention = Attention.ATTENTION_RUNNING)
         val needsYou = SessionSummary(state = SessionState.SESSION_STATE_NEEDS_YOU)
-        val waitingAttention = SessionSummary(state = SessionState.SESSION_STATE_WORKING, attention = Attention.ATTENTION_WAITING_ON_YOU)
+        val leaderEscalated = SessionSummary(
+            role = SessionRole.SESSION_ROLE_LEADER,
+            state = SessionState.SESSION_STATE_WORKING,
+            attention = Attention.ATTENTION_WAITING_ON_YOU,
+            pending_interactions = 0,
+            escalation = Escalation(text = "Worker asks"),
+        )
         val withPending = SessionSummary(state = SessionState.SESSION_STATE_WORKING, pending_interactions = 1)
 
         assertTrue(showsActivity(TurnState.TURN_STATE_RUNNING, working, 0))
         assertTrue(showsActivity(TurnState.TURN_STATE_RUNNING, null, 0))
+        assertTrue(showsActivity(TurnState.TURN_STATE_RUNNING, leaderEscalated, 0))
+        assertFalse(isWaitingOnUser(leaderEscalated, 0))
         assertFalse(showsActivity(TurnState.TURN_STATE_DONE, working, 0))
         assertFalse(showsActivity(TurnState.TURN_STATE_RUNNING, working, 1))
         assertFalse(showsActivity(TurnState.TURN_STATE_RUNNING, needsYou, 0))
-        assertFalse(showsActivity(TurnState.TURN_STATE_RUNNING, waitingAttention, 0))
         assertFalse(showsActivity(TurnState.TURN_STATE_RUNNING, withPending, 0))
+
+        // Cards handled_by a Leader for one of its Workers do not count as the Leader's own cards.
+        val leaderRef = SessionRef(machine_id = "m1", env_id = "native", session_id = "claude:leader")
+        val workerRef = SessionRef(machine_id = "m1", env_id = "native", session_id = "claude:worker")
+        val workerCardHandledByLeader = Interaction(
+            id = "w1",
+            session = workerRef,
+            state = InteractionState.INTERACTION_STATE_PENDING,
+            handled_by = leaderRef,
+        )
+        val leaderOwnCard = Interaction(
+            id = "l1",
+            session = leaderRef,
+            state = InteractionState.INTERACTION_STATE_PENDING,
+        )
+        val leaderKey = "m1/native/claude:leader"
+        assertEquals(0, ownPendingCards(listOf(workerCardHandledByLeader), leaderKey).size)
+        assertTrue(showsActivity(TurnState.TURN_STATE_RUNNING, leaderEscalated, ownPendingCards(listOf(workerCardHandledByLeader), leaderKey).size))
+        assertEquals(1, ownPendingCards(listOf(workerCardHandledByLeader, leaderOwnCard), leaderKey).size)
+        assertFalse(showsActivity(TurnState.TURN_STATE_RUNNING, leaderEscalated, ownPendingCards(listOf(workerCardHandledByLeader, leaderOwnCard), leaderKey).size))
     }
 }

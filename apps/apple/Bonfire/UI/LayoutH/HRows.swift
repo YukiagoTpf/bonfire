@@ -322,6 +322,7 @@ struct HLeaderRow: View {
         let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
         let status = LeaderStatus(item, team: team)
+        let shape = RowShape(size)
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
                 HStack(alignment: .top, spacing: 12) {
@@ -329,20 +330,27 @@ struct HLeaderRow: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(item.goal).font(.body).lineLimit(size.isAccessibilitySize ? 3 : 1)
-                            Spacer(minLength: 4)
-                            if ask != nil {
-                                HAskDot().transition(.symbolEffect(.disappear))
-                            } else {
-                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                            Text(item.goal).font(.body).lineLimit(shape == .stacked ? 3 : shape.titleLines)
+                            if shape == .inline || ask != nil {
+                                Spacer(minLength: 4)
+                                if ask != nil {
+                                    HAskDot().transition(.symbolEffect(.disappear))
+                                } else {
+                                    HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
+                        // At accessibility text sizes the time moves below the title (ui-guidelines 3.5).
+                        if shape == .stacked && ask == nil {
+                            HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                        }
                         if let shown {
-                            Text(shown.line).font(.footnote).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
+                            Text(shown.line).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
                         } else {
                             HStatusLine(item: item, status: status)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(.rect)
             }
@@ -380,28 +388,60 @@ struct HStatusLine: View {
     let item: HubSession
     let status: LeaderStatus
 
+    @Environment(\.dynamicTypeSize) private var size
+
     var body: some View {
-        HStack(spacing: 4) {
-            StateDot(state: attentionState(item), size: 6).accessibilityHidden(true)
-            Text(attentionLabel(item) + (status.doing.isEmpty ? "" : " · " + status.doing))
-                .lineLimit(1)
-                .layoutPriority(0)
-            Group {
-                if status.todoTotal > 0 {
-                    Text("· \(Image(systemName: "checklist")) \(status.todoDone)/\(status.todoTotal)")
+        let stateText = attentionLabel(item) + (status.doing.isEmpty ? "" : " · " + status.doing)
+        Group {
+            if RowShape(size) == .stacked {
+                // At accessibility text sizes let the text and metrics wrap within
+                // the row instead of letting fixedSize() push the whole row off-screen (3.5).
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        StateDot(state: attentionState(item), size: 6).accessibilityHidden(true)
+                        Text(stateText).lineLimit(3)
+                    }
+                    if status.todoTotal > 0 || status.added + status.removed > 0 || status.workers > 0 {
+                        FlowLayout(spacing: 6) {
+                            if status.todoTotal > 0 {
+                                Text("\(Image(systemName: "checklist")) \(status.todoDone)/\(status.todoTotal)")
+                            }
+                            if status.added + status.removed > 0 {
+                                let added = Text("+\(status.added)").foregroundStyle(Color.diffAdded)
+                                let removed = Text("−\(status.removed)").foregroundStyle(Color.diffRemoved)
+                                Text("\(added) \(removed)")
+                            }
+                            if status.workers > 0 {
+                                let failed = Text(status.failed > 0 ? " · \(status.failed) 错" : "").foregroundStyle(Color.danger)
+                                Text("\(status.workers)W\(failed)")
+                            }
+                        }
+                    }
                 }
-                if status.added + status.removed > 0 {
-                    let added = Text("+\(status.added)").foregroundStyle(Color.diffAdded)
-                    let removed = Text("−\(status.removed)").foregroundStyle(Color.diffRemoved)
-                    Text("· \(added) \(removed)")
-                }
-                if status.workers > 0 {
-                    let failed = Text(status.failed > 0 ? " · \(status.failed) 错" : "").foregroundStyle(Color.danger)
-                    Text("· \(status.workers)W\(failed)")
+            } else {
+                HStack(spacing: 4) {
+                    StateDot(state: attentionState(item), size: 6).accessibilityHidden(true)
+                    Text(stateText)
+                        .lineLimit(1)
+                        .layoutPriority(0)
+                    Group {
+                        if status.todoTotal > 0 {
+                            Text("· \(Image(systemName: "checklist")) \(status.todoDone)/\(status.todoTotal)")
+                        }
+                        if status.added + status.removed > 0 {
+                            let added = Text("+\(status.added)").foregroundStyle(Color.diffAdded)
+                            let removed = Text("−\(status.removed)").foregroundStyle(Color.diffRemoved)
+                            Text("· \(added) \(removed)")
+                        }
+                        if status.workers > 0 {
+                            let failed = Text(status.failed > 0 ? " · \(status.failed) 错" : "").foregroundStyle(Color.danger)
+                            Text("· \(status.workers)W\(failed)")
+                        }
+                    }
+                    .fixedSize()
+                    .layoutPriority(1)
                 }
             }
-            .fixedSize()
-            .layoutPriority(1)
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
@@ -429,6 +469,7 @@ struct HSoloRow: View {
     let onOpen: () -> Void
 
     @Environment(HAsks.self) private var asks
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let asking = asksUser(item)
@@ -436,23 +477,31 @@ struct HSoloRow: View {
         // What it asks now (card or words): a reply held for its question lets go once that changes.
         let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
+        let shape = RowShape(size)
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
-                HStack(spacing: 12) {
+                HStack(alignment: shape == .stacked ? .top : .center, spacing: 12) {
                     SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: 32)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(item.goal).lineLimit(1)
-                            Spacer(minLength: 4)
-                            if ask != nil {
-                                HAskDot().transition(.symbolEffect(.disappear))
-                            } else {
-                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                            Text(item.goal).lineLimit(shape == .stacked ? 3 : shape.titleLines)
+                            if shape == .inline || ask != nil {
+                                Spacer(minLength: 4)
+                                if ask != nil {
+                                    HAskDot().transition(.symbolEffect(.disappear))
+                                } else {
+                                    HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
-                        Text(shown?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        // At accessibility text sizes the time moves below the title (ui-guidelines 3.5).
+                        if shape == .stacked && ask == nil {
+                            HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(shown?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(.rect)
             }

@@ -95,6 +95,7 @@ message Error {
 | 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节） |
 | 900–949 | 预留：信箱与队伍 v2 |
 | 950–969 | 机器插件管理（第 11.13 节）。单独分段，因为它同时走客户端和机器连接，且与环境自己的 400 段请求分开协商 |
+| 970–989 | Firelink 插件进程合同、agent 工具调用和 owner 审批（第 11.14 节） |
 
 消息里后加的字段也有跳号的，比如 `Machine.hub_id` 50、`PushPrefs.summary` 70、`SessionSummary.turn_started_at_ms` 70、`AgentInfo.actions` 90、`AgentInfo.caps` 91、`Env.board` 30。
 
@@ -131,6 +132,7 @@ message Error {
 | `ledger` | hub（两种 Welcome）、客户端、daemon | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
 | `ledger_sync` | daemon、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
 | `plugins` | daemon、hub（两种 Welcome）、owner 客户端 | 机器插件目录、管理请求和审计（第 11.13 节） |
+| `hub_plugins` | daemon、hub、owner 客户端 | Firelink 插件目标、agent 工具和 owner 审批（第 11.14 节） |
 
 - 串联时两个 hub 只报、只认 `terminal` 和 `tunnel`（第 11.7 节）。
 - 某种 agent 在某台电脑上能做什么（排队、回退、停后台任务）不是能力，是 `AgentInfo.actions`（第 11.1 节）。
@@ -1893,6 +1895,15 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - 安装或扩大权限的升级先发不带令牌的请求。daemon 返回前后清单、来源提交、清单和暂存包的 SHA-256，以及两分钟有效的令牌。owner 确认后重发同一请求并带令牌。daemon 校验 owner 设备、动作、插件、来源、之前安装的版本记录和信任配置，并重新从来源校验 pin 和暂存包。令牌只用一次，daemon 重启后失效。过期或用过回 `expired`，不匹配回 `prompt_changed`。未扩大权限的升级可以直接完成。
 - `set_secret` 的值经认证的两段 WSS 传递。代理模式下，hub 只认来自本机代理且由代理覆盖为 `https` 的 `X-Forwarded-Proto`。hub 只转发值，答复和目录只带是否已设置。日志、fleet、数据库和审计都没有密钥值。
 - hub 为每次已认证的 `PluginRequest` 追加一条审计。行只含时间、设备、已知的电脑、插件 ID、动作和结果，预览记为 `confirmation_required`。读审计本身不追加行。收到 `in_flight` 时先看目录或审计，避免重复操作。
+
+### 11.14 Firelink 插件与工具
+
+- Owner 客户端同时协商 `plugins` 和 `hub_plugins`，即可用 `PluginRequest.hub = true` 管理 Firelink 自己的插件，`machine_id` 留空。目录、审计用 `hub` 标记来源。hub 目标的设置密钥请求要求客户端 WSS。安装、扩大权限，以及增加可调用工具的角色沿用第 11.13 节的两步确认。
+- `HubPluginHello`（970）是进程在 stdio 上发的首个请求。帧格式见第 11.4 节。版本匹配后，Firelink 回 `HubPluginWelcome`（971），含插件 ID、授权词表、进程令牌和解析后的非密钥配置。密钥只经环境传入。进程退出或重启时，旧令牌失效。Firelink 每 30 秒发 `HubPluginPing`（972），插件回 `Ok`。连续三次无响应会重启。
+- `HubPluginEvent`（973）只从 Firelink 推给已运行且有 `fleet.read` 的插件。包括提交后的 fleet 增量、卡片打开和关闭、轮次结束。摘要晚到时最多等待约 10 秒；仍没到时摘要留空。队列每进程 64 条，满了丢新来的事件并计数，重连不补发。
+- `HubPluginNotify`（974）携带进程令牌、标题、正文、级别和唯一会话或项目目标。Firelink 每插件每分钟最多接六条。提醒级别走「等你」偏好，普通级别走完成时总是推送的偏好。推送沿用前台和回到电脑的筛选规则。通知打开目标，没有操作按钮。
+- `HubPluginAgentCall`（975）从已认证的直连 daemon 到 Firelink，包含根据本机会话令牌确定的环境和会话。Firelink 补机器 ID，按当前会话角色检查清单。授权后，hub 给同一个插件进程发 `HubPluginInvoke`（976），等待 `HubPluginToolResult`（977），最多 30 秒。
+- 写调用先放进内存审批表。Owner 可以发 `HubPluginApprovals`（978）收 `HubPluginApprovalPage`（979），也可订阅 `plugin_approvals` 接 `HubPluginToolApproval`（980）。`HubPluginDecide`（981）回答这条调用。首次及时的 owner 答复生效。参数与调用绑定，审批不进入 fleet、推送和数据库。拒绝、超时、会话角色改变或旧进程退出会结束请求。插件调用途中丢回复时，可能已经执行。
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 

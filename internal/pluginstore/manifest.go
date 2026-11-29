@@ -1,4 +1,4 @@
-// Package pluginstore installs and configures machine-local Bonfire plugins.
+// Package pluginstore installs and configures machine and hub plugins.
 package pluginstore
 
 import (
@@ -39,6 +39,7 @@ type Manifest struct {
 	Config      map[string]Setting
 	Secrets     map[string]Secret
 	AgentTools  struct{ MCP []MCP } `toml:"agent_tools"`
+	Tools       []Tool
 }
 
 type Run struct {
@@ -63,9 +64,17 @@ type Setting struct {
 
 type Secret struct{ Description string }
 
+type Tool struct {
+	Name        string
+	Description string
+	Roles       []string
+	Write       bool
+}
+
 var points = []string{"environment", "agent", "ledger_source", "tools", "agent_tools", "ui", "events", "notify"}
 var roles = []string{"fire_keeper", "keeper", "leader", "worker", "solo"}
 var permissions = []string{"fleet.read", "session.send", "ledger.write", "notify", "device.calendar.read", "device.health.read"}
+var hubPermissions = []string{"fleet.read", "ledger.read", "ledger.write", "notify", "session.send"}
 
 func ParseManifest(data []byte) (*Manifest, error) {
 	if len(data) > maxManifest {
@@ -118,9 +127,16 @@ func (m *Manifest) validate() error {
 		}
 	}
 	for _, p := range m.Permissions {
-		if !slices.Contains(permissions, p) && !networkPattern.MatchString(p) {
+		if m.Host == "machine" && !slices.Contains(permissions, p) && !networkPattern.MatchString(p) {
 			return fmt.Errorf("unknown permission %q", p)
 		}
+	}
+	if m.Host == "hub" {
+		if err := m.validateHub(); err != nil {
+			return err
+		}
+	} else if len(m.Tools) != 0 {
+		return errors.New("plugin commands require the hub host")
 	}
 	for name, cfg := range m.Config {
 		if !keyPattern.MatchString(name) || !slices.Contains([]string{"string", "path", "bool", "int"}, cfg.Type) {
@@ -160,6 +176,42 @@ func (m *Manifest) validate() error {
 		}
 		if err := m.validateRun(server.Run); err != nil {
 			return fmt.Errorf("MCP server %s: %w", server.Name, err)
+		}
+	}
+	return nil
+}
+
+func (m *Manifest) validateHub() error {
+	for _, point := range m.Provides {
+		if !slices.Contains([]string{"events", "notify", "tools"}, point) {
+			return fmt.Errorf("unsupported hub extension point %q", point)
+		}
+	}
+	for _, permission := range m.Permissions {
+		if !slices.Contains(hubPermissions, permission) {
+			return fmt.Errorf("unknown hub permission %q", permission)
+		}
+	}
+	if m.ProvidesPoint("events") && !slices.Contains(m.Permissions, "fleet.read") {
+		return errors.New("events require fleet.read")
+	}
+	if m.ProvidesPoint("notify") && !slices.Contains(m.Permissions, "notify") {
+		return errors.New("notify requires its permission")
+	}
+	if m.ProvidesPoint("tools") != (len(m.Tools) != 0) || len(m.Tools) > 64 {
+		return errors.New("tools require between one and 64 commands")
+	}
+	seen := map[string]bool{}
+	for _, tool := range m.Tools {
+		if !ValidID(tool.Name) || seen[tool.Name] || len(tool.Description) > 2048 ||
+			len(tool.Roles) == 0 || len(tool.Roles) > len(roles) {
+			return errors.New("invalid or duplicate command")
+		}
+		seen[tool.Name] = true
+		for _, role := range tool.Roles {
+			if !slices.Contains(roles, role) {
+				return fmt.Errorf("invalid tool role %q", role)
+			}
 		}
 	}
 	return nil

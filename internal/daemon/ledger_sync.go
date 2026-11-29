@@ -15,10 +15,12 @@ type connUplink struct {
 	local      map[string]bool
 	machine    string
 	syncLedger bool
+	hubPlugins bool
 }
 
 func newLedgerUplink(conn *protocol.Conn, welcome *pb.DaemonWelcome, tracker *repogit.Tracker) *connUplink {
-	u := &connUplink{conn: conn, local: map[string]bool{}, machine: welcome.GetMachineId()}
+	u := &connUplink{conn: conn, local: map[string]bool{}, machine: welcome.GetMachineId(),
+		hubPlugins: protocol.HasCap(welcome.GetCapabilities(), protocol.CapHubPlugins)}
 	if u.machine != "" && protocol.HasCap(welcome.GetCapabilities(), protocol.CapLedger) {
 		u.ledger = tracker
 		u.syncLedger = protocol.HasCap(welcome.GetCapabilities(), protocol.CapLedgerSync)

@@ -35,6 +35,7 @@ func (h *Hub) pluginReport(d *daemonConn, report *pb.PluginState) {
 		return
 	}
 	state.MachineId, state.Online, state.Supported = d.dev.ID, true, true
+	state.Hub = false
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.daemons[d.dev.ID] == d && d.supportsPlugins() {
@@ -48,7 +49,11 @@ func (h *Hub) publishPluginsLocked(state *pb.PluginState) {
 	if h.pluginStates == nil {
 		h.pluginStates = make(map[string]*pb.PluginState)
 	}
-	h.pluginStates[state.MachineId] = state
+	key := state.MachineId
+	if state.GetHub() {
+		key = hubPluginTarget
+	}
+	h.pluginStates[key] = state
 	h.pushPluginsLocked(state)
 }
 
@@ -66,7 +71,7 @@ func (h *Hub) pushPluginsLocked(state *pb.PluginState) {
 	state.Revision = h.pluginRev
 	ev := pluginStateEnvelope(state)
 	for c := range h.clients {
-		if c.pluginSub {
+		if c.pluginSub && (!state.GetHub() || c.hubPlugins.Load()) {
 			c.push(ev)
 		}
 	}
@@ -90,7 +95,10 @@ func (c *clientConn) subscribePlugins() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, id := range slices.Sorted(maps.Keys(h.pluginStates)) {
-		c.push(pluginStateEnvelope(h.pluginStates[id]))
+		state := h.pluginStates[id]
+		if !state.GetHub() || c.hubPlugins.Load() {
+			c.push(pluginStateEnvelope(state))
+		}
 	}
 	c.pluginSub = true
 	return nil
@@ -99,6 +107,7 @@ func (c *clientConn) subscribePlugins() error {
 func (c *clientConn) pluginRequest(ctx context.Context, req *pb.PluginRequest) (*pb.Envelope, error) {
 	h := c.hub
 	entry := &pb.PluginAuditEntry{DeviceId: c.dev.ID, TsMs: h.now().UnixMilli()}
+	entry.Hub = req.GetHub()
 	entry.Action, entry.PluginId = pluginAction(req)
 	if !protocol.ValidPluginID(entry.PluginId) {
 		entry.PluginId = ""
@@ -158,6 +167,9 @@ func (c *clientConn) routePluginRequest(ctx context.Context, req *pb.PluginReque
 	}
 	if !protocol.ValidPluginRequest(req) {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "invalid plugin request")
+	}
+	if req.GetHub() {
+		return c.manageHubPlugin(ctx, req)
 	}
 	if d == nil {
 		if exists {
@@ -263,8 +275,12 @@ CREATE TABLE IF NOT EXISTS plugin_audit (
 `
 
 func (s *Store) appendPluginAudit(e *pb.PluginAuditEntry) error {
+	machine := e.MachineId
+	if e.GetHub() {
+		machine = hubPluginTarget
+	}
 	_, err := s.db.Exec(`INSERT INTO plugin_audit (ts_ms, device_id, machine_id, plugin_id, action, result)
-		VALUES (?, ?, ?, ?, ?, ?)`, e.TsMs, e.DeviceId, e.MachineId, e.PluginId, e.Action, e.Result)
+		VALUES (?, ?, ?, ?, ?, ?)`, e.TsMs, e.DeviceId, machine, e.PluginId, e.Action, e.Result)
 	return err
 }
 
@@ -279,15 +295,15 @@ func (c *clientConn) pluginAudit(req *pb.PluginAudit) (*pb.Envelope, error) {
 	if limit == 0 {
 		limit = 50
 	}
-	page, err := c.hub.store.pluginAuditPage(before, int(limit))
+	page, err := c.hub.store.pluginAuditPage(before, int(limit), c.hubPlugins.Load())
 	return wrap(&pb.Envelope{Body: &pb.Envelope_PluginAuditPage{PluginAuditPage: page}}, err)
 }
 
-func (s *Store) pluginAuditPage(before int64, limit int) (*pb.PluginAuditPage, error) {
-	query := `SELECT id, ts_ms, device_id, machine_id, plugin_id, action, result FROM plugin_audit`
-	var args []any
+func (s *Store) pluginAuditPage(before int64, limit int, includeHub bool) (*pb.PluginAuditPage, error) {
+	query := `SELECT id, ts_ms, device_id, machine_id, plugin_id, action, result FROM plugin_audit WHERE (? OR machine_id != ?)`
+	args := []any{includeHub, hubPluginTarget}
 	if before > 0 {
-		query += ` WHERE id < ?`
+		query += ` AND id < ?`
 		args = append(args, before)
 	}
 	query += ` ORDER BY id DESC LIMIT ?`
@@ -301,6 +317,9 @@ func (s *Store) pluginAuditPage(before int64, limit int) (*pb.PluginAuditPage, e
 		e := &pb.PluginAuditEntry{}
 		if err := rows.Scan(&e.Id, &e.TsMs, &e.DeviceId, &e.MachineId, &e.PluginId, &e.Action, &e.Result); err != nil {
 			return nil, err
+		}
+		if e.MachineId == hubPluginTarget {
+			e.MachineId, e.Hub = "", true
 		}
 		if len(page.Entries) == limit {
 			page.NextBeforeId = page.Entries[limit-1].Id

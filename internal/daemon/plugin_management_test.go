@@ -19,6 +19,8 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/certpin"
 	"github.com/YukiagoTpf/bonfire/internal/client"
 	"github.com/YukiagoTpf/bonfire/internal/hub"
+	"github.com/YukiagoTpf/bonfire/internal/pluginmanage"
+	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -57,13 +59,13 @@ func TestPluginManagementOverTLS(t *testing.T) {
 	}
 	device, machineToken := pair(pb.DeviceRole_DEVICE_ROLE_MACHINE, "machine")
 	pin := certpin.Of(server.Certificate().Raw)
-	m, err := newMachinePlugins(t.TempDir())
+	store, err := pluginstore.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ticks atomic.Int64
 	ticks.Store(time.Now().UnixMilli())
-	m.now = func() time.Time { return time.UnixMilli(ticks.Load()) }
+	m := pluginmanage.New(store, func() time.Time { return time.UnixMilli(ticks.Load()) })
 	link := NewHubLinkWithEnvs(&Credentials{HubURL: server.URL, Pin: pin, MachineID: device.ID, Token: machineToken}, logger)
 	link.plugins = m
 	machineCtx, stopMachine := context.WithCancel(ctx)
@@ -172,12 +174,12 @@ func TestPluginManagementOverTLS(t *testing.T) {
 	if first.GetToken() == "" || first.GetAfter().GetPluginId() != "echo" || first.GetPackageSha256() == "" {
 		t.Fatal("install did not return an approval")
 	}
-	if _, err := m.store.Get("echo"); err == nil {
+	if _, err := store.Get("echo"); err == nil {
 		t.Fatal("preview installed the plugin")
 	}
 	install(other, "fixture", first.GetToken(), protocol.CodePromptChanged)
 	install(c, "another", first.GetToken(), protocol.CodePromptChanged)
-	ticks.Add(pluginApprovalTTL.Milliseconds())
+	ticks.Add(pluginmanage.ApprovalTTL.Milliseconds())
 	install(c, "fixture", first.GetToken(), protocol.CodeExpired)
 	beforeEdit := install(c, "fixture", "", "")
 	write(asset, "two")
@@ -299,7 +301,7 @@ func TestPluginSourceURLDisplay(t *testing.T) {
 		"git@code.example:path":                          "code.example:path",
 		"https://user:pw@code.example/path?token=x#frag": "https://code.example/path",
 	} {
-		if got := displaySourceURL(in); got != want {
+		if got := pluginmanage.DisplaySourceURL(in); got != want {
 			t.Errorf("display URL = %q, want %q", got, want)
 		}
 	}

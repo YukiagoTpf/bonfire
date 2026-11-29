@@ -138,6 +138,14 @@ func (s *Store) scan(ctx context.Context, source Source, visit func(Candidate) e
 	if err != nil {
 		return err
 	}
+	if s.hubConfig != "" && source.Kind == "dir" {
+		dir, dirErr := filepath.EvalSymlinks(source.Path)
+		home, homeErr := filepath.EvalSymlinks(s.Home)
+		if dirErr != nil || homeErr != nil || containsPath(dir, home) || containsPath(home, dir) {
+			return errors.New("a hub directory source must be outside the hub data directory")
+		}
+		source.Path = dir
+	}
 	root, commit, clean, err := s.snapshot(ctx, source)
 	if err != nil {
 		return fmt.Errorf("source %s: %w", source.Name, err)
@@ -173,6 +181,11 @@ func (s *Store) scan(ctx context.Context, source Source, visit func(Candidate) e
 		}
 	}
 	return nil
+}
+
+func containsPath(root, name string) bool {
+	rel, err := filepath.Rel(root, name)
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
 func sourceEntries(root string) ([]indexEntry, error) {

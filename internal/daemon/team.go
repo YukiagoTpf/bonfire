@@ -70,6 +70,7 @@ type TeamLocalResponse struct {
 	Reply     json.RawMessage `json:"reply,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	ErrorCode string          `json:"error_code,omitempty"`
+	InFlight  bool            `json:"in_flight,omitempty"`
 }
 
 const (
@@ -461,6 +462,9 @@ func (e *Env) hubCaller() hubCaller {
 }
 
 func (u *connUplink) Call(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if req.GetHubPluginAgentCall() != nil && !u.hubPlugins {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "hub plugin tools are unavailable")
+	}
 	return u.conn.Call(ctx, req)
 }
 
@@ -479,6 +483,16 @@ func (r *remoteEnv) forwardTeam(ctx context.Context, req *pb.Envelope) (*pb.Enve
 // Team asks the daemon at socketPath for `bonfire team`; wait is how long
 // the hub may take.
 func Team(socketPath string, req TeamLocalRequest, wait time.Duration) (*TeamLocalResponse, error) {
+	req.Kind = "team"
+	return callLocalAgent(socketPath, req, wait)
+}
+
+func CallPluginTool(socketPath string, req TeamLocalRequest) (*TeamLocalResponse, error) {
+	req.Kind = "plugin_tool"
+	return callLocalAgent(socketPath, req, protocol.HubPluginApprovalWait+protocol.HubPluginCallTimeout)
+}
+
+func callLocalAgent(socketPath string, req TeamLocalRequest, wait time.Duration) (*TeamLocalResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	c, err := dialLocal(ctx, socketPath)
 	cancel()
@@ -487,7 +501,6 @@ func Team(socketPath string, req TeamLocalRequest, wait time.Duration) (*TeamLoc
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(wait + 2*callTimeout))
-	req.Kind = "team"
 	if err := writeJSON(c, req); err != nil {
 		return nil, err
 	}

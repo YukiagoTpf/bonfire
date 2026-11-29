@@ -489,6 +489,7 @@ func (h *Hub) applyTurnDigestLocked(skey string, s *session, ds *pb.DaemonSessio
 			return
 		}
 	}
+	h.pluginTurnDigestLocked(skey, t)
 	if err := h.recordTurnLedgerLocked(s.sum, t); err != nil {
 		h.log.Error("writing turn to ledger failed", "err", err)
 		return // leave the digest cache untouched so the daemon can retry

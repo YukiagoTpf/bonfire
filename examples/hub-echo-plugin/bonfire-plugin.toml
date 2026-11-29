@@ -1,0 +1,22 @@
+id = "hub-echo"
+version = "0.1.0"
+protocol = 1
+host = "hub"
+provides = ["events", "notify", "tools"]
+permissions = ["fleet.read", "notify"]
+
+[config.binary]
+type = "path"
+description = "Absolute path to the built hub-echo-plugin executable"
+
+[config.title]
+type = "string"
+default = "Echo"
+
+[run]
+command = "${config.binary}"
+
+[[tools]]
+name = "echo"
+description = "Return the arguments unchanged"
+roles = ["fire_keeper", "keeper", "leader", "worker", "solo"]

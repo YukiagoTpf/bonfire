@@ -1,4 +1,5 @@
-package daemon
+// Package pluginmanage implements owner plugin operations for both hosts.
+package pluginmanage
 
 import (
 	"bytes"
@@ -21,11 +22,11 @@ import (
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-const pluginApprovalTTL = 2 * time.Minute
+const ApprovalTTL = 2 * time.Minute
 const maxPluginApprovals = 128
 const pluginPollEvery = time.Second
 
-type machinePlugins struct {
+type Manager struct {
 	store   *pluginstore.Store
 	now     func() time.Time
 	changed chan struct{}
@@ -48,16 +49,15 @@ type pluginPending struct {
 	expires time.Time
 }
 
-func newMachinePlugins(home string) (*machinePlugins, error) {
-	store, err := pluginstore.New(home)
-	if err != nil {
-		return nil, err
+func New(store *pluginstore.Store, now func() time.Time) *Manager {
+	if now == nil {
+		now = time.Now
 	}
-	return &machinePlugins{store: store, now: time.Now, changed: make(chan struct{}, 1),
-		pending: make(map[string]pluginPending)}, nil
+	return &Manager{store: store, now: now, changed: make(chan struct{}, 1),
+		pending: make(map[string]pluginPending)}
 }
 
-func (m *machinePlugins) refresh() {
+func (m *Manager) refresh() {
 	select {
 	case m.changed <- struct{}{}:
 	default:
@@ -66,7 +66,9 @@ func (m *machinePlugins) refresh() {
 
 // publish starts one worker per hub connection. It never sends an older
 // snapshot after a newer one and also notices mutations by the local CLI.
-func (m *machinePlugins) publish(ctx context.Context, up Uplink) func() {
+func (m *Manager) Publish(ctx context.Context, up interface {
+	Notify(context.Context, *pb.Envelope) error
+}) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -79,9 +81,9 @@ func (m *machinePlugins) publish(ctx context.Context, up Uplink) func() {
 				return
 			}
 			if rev := m.store.Revision(); refresh || rev != last {
-				state := m.snapshot(ctx)
+				state := m.Snapshot(ctx)
 				if rev == m.store.Revision() && ctx.Err() == nil {
-					ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
+					ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 					err := up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_PluginState{PluginState: state}})
 					cancel()
 					if err == nil {
@@ -101,7 +103,7 @@ func (m *machinePlugins) publish(ctx context.Context, up Uplink) func() {
 	return func() { cancel(); <-done }
 }
 
-func (m *machinePlugins) snapshot(ctx context.Context) *pb.PluginState {
+func (m *Manager) Snapshot(ctx context.Context) *pb.PluginState {
 	state := &pb.PluginState{}
 	sources, err := m.store.Sources()
 	if err != nil {
@@ -109,7 +111,7 @@ func (m *machinePlugins) snapshot(ctx context.Context) *pb.PluginState {
 	}
 	for _, source := range sources {
 		state.Sources = append(state.Sources, &pb.PluginSource{Name: source.Name, Kind: source.Kind,
-			Url: displaySourceURL(source.URL), Path: source.Path, Ref: source.Ref, Trust: source.Trust, Commits: source.Commits})
+			Url: DisplaySourceURL(source.URL), Path: source.Path, Ref: source.Ref, Trust: source.Trust, Commits: source.Commits})
 	}
 	installed, err := m.store.Installed()
 	if err != nil {
@@ -151,7 +153,7 @@ func (m *machinePlugins) snapshot(ctx context.Context) *pb.PluginState {
 	return state
 }
 
-func displaySourceURL(raw string) string {
+func DisplaySourceURL(raw string) string {
 	if filepath.IsAbs(raw) {
 		return raw
 	}
@@ -185,12 +187,13 @@ func pluginManifest(m *pluginstore.Manifest, source, commit string) *pb.PluginMa
 	for _, server := range m.AgentTools.MCP {
 		out.McpServers = append(out.McpServers, &pb.PluginTool{Name: server.Name, Roles: server.Roles})
 	}
+	for _, tool := range m.Tools {
+		out.Tools = append(out.Tools, &pb.PluginTool{Name: tool.Name, Description: tool.Description, Roles: tool.Roles, Write: tool.Write})
+	}
 	return out
 }
 
-func (m *machinePlugins) handle(ctx context.Context, forwarded *pb.PluginMachineRequest) (*pb.Envelope, error) {
-	req := forwarded.GetRequest()
-	owner := forwarded.GetRequesterId()
+func (m *Manager) Handle(ctx context.Context, owner string, req *pb.PluginRequest) (*pb.Envelope, error) {
 	if owner == "" || len(owner) > 128 || !protocol.ValidPluginRequest(req) {
 		return nil, protocol.Errorf(protocol.CodeInvalid, "invalid plugin request")
 	}
@@ -264,7 +267,7 @@ func (m *machinePlugins) handle(ctx context.Context, forwarded *pb.PluginMachine
 
 var errPluginPreview = errors.New("plugin activation paused for confirmation")
 
-func (m *machinePlugins) change(ctx context.Context, choice pluginChoice, token string) (*pb.Envelope, error) {
+func (m *Manager) change(ctx context.Context, choice pluginChoice, token string) (*pb.Envelope, error) {
 	var pending pluginPending
 	if token != "" {
 		var err error
@@ -315,7 +318,7 @@ func (m *machinePlugins) change(ctx context.Context, choice pluginChoice, token 
 	return pluginReply(&pb.PluginReply{}), nil
 }
 
-func (m *machinePlugins) issueToken(choice pluginChoice, basis pluginBasis, c pluginstore.Change) (*pb.PluginApproval, error) {
+func (m *Manager) issueToken(choice pluginChoice, basis pluginBasis, c pluginstore.Change) (*pb.PluginApproval, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
@@ -327,17 +330,17 @@ func (m *machinePlugins) issueToken(choice pluginChoice, basis pluginBasis, c pl
 	if len(m.pending) >= maxPluginApprovals {
 		return nil, protocol.Errorf(protocol.CodeRateLimited, "too many pending plugin confirmations")
 	}
-	approval := &pb.PluginApproval{Token: rand.Text(), ExpiresAtMs: now.Add(pluginApprovalTTL).UnixMilli(),
+	approval := &pb.PluginApproval{Token: rand.Text(), ExpiresAtMs: now.Add(ApprovalTTL).UnixMilli(),
 		Before: installedManifest(c.Before), After: pluginManifest(c.Manifest, c.Source, c.Commit),
 		ManifestSha256: c.ManifestHash, PackageSha256: c.PackageHash}
 	if proto.Size(approval) > protocol.MaxPluginStateBytes {
 		return nil, protocol.Errorf(protocol.CodeTooLarge, "plugin approval exceeds the size limit")
 	}
-	m.pending[approval.Token] = pluginPending{choice: choice, basis: basis, expires: now.Add(pluginApprovalTTL)}
+	m.pending[approval.Token] = pluginPending{choice: choice, basis: basis, expires: now.Add(ApprovalTTL)}
 	return approval, nil
 }
 
-func (m *machinePlugins) takeToken(token string, choice pluginChoice) (pluginPending, error) {
+func (m *Manager) takeToken(token string, choice pluginChoice) (pluginPending, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.pending[token]

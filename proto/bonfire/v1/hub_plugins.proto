@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+import "bonfire/v1/client.proto";
+import "bonfire/v1/daemon.proto";
+import "bonfire/v1/types.proto";
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+message HubPluginHello {
+  uint32 protocol_version = 1;
+}
+
+message HubPluginWelcome {
+  string plugin_id = 1;
+  string token = 2;
+  repeated string permissions = 3;
+  map<string, string> config = 4;
+}
+
+message HubPluginPing {}
+
+message HubPluginTurnEnded {
+  SessionRef session = 1;
+  string turn_id = 2;
+  int64 ended_at_ms = 3;
+  string digest = 4;
+}
+
+message HubPluginEvent {
+  oneof event {
+    FleetUpdate fleet = 1;
+    HubPluginTurnEnded turn_ended = 2;
+    InteractionOpened interaction_opened = 3;
+    InteractionClosed interaction_closed = 4;
+  }
+}
+
+enum HubPluginNotificationLevel {
+  HUB_PLUGIN_NOTIFICATION_LEVEL_UNSPECIFIED = 0;
+  HUB_PLUGIN_NOTIFICATION_LEVEL_INFO = 1;
+  HUB_PLUGIN_NOTIFICATION_LEVEL_ATTENTION = 2;
+}
+
+message HubPluginNotify {
+  string token = 1;
+  string title = 2;
+  string body = 3;
+  HubPluginNotificationLevel level = 4;
+  oneof target {
+    SessionRef session = 5;
+    string project_id = 6;
+  }
+}
+
+// The authenticated daemon sets the environment and session from the agent's
+// local token. The hub supplies the machine and resolves the current role.
+message HubPluginAgentCall {
+  SessionRef session = 1;
+  string plugin_id = 2;
+  string command = 3;
+  repeated string args = 4;
+}
+
+message HubPluginInvoke {
+  SessionRef session = 1;
+  string role = 2;
+  string command = 3;
+  repeated string args = 4;
+}
+
+message HubPluginToolResult {
+  string output = 1;
+}
+
+message HubPluginApprovals {}
+
+message HubPluginApprovalPage {
+  repeated HubPluginToolApproval approvals = 1;
+}
+
+message HubPluginToolApproval {
+  string id = 1;
+  HubPluginAgentCall call = 2;
+  int64 expires_at_ms = 3;
+  bool pending = 4;
+}
+
+message HubPluginDecide {
+  string id = 1;
+  bool approve = 2;
+}

@@ -148,6 +148,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	}
 	s.local.warp = s.actions.Warp
 	s.local.team = s.actions.Team
+	s.local.tool = s.actions.PluginTool
 	log.Info("environment ready", "env", id, "herdr", sock)
 	return s, nil
 }

@@ -117,6 +117,8 @@ type PluginTool struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Roles         []string               `protobuf:"bytes,2,rep,name=roles,proto3" json:"roles,omitempty"`
+	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	Write         bool                   `protobuf:"varint,4,opt,name=write,proto3" json:"write,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,6 +167,20 @@ func (x *PluginTool) GetRoles() []string {
 	return nil
 }
 
+func (x *PluginTool) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *PluginTool) GetWrite() bool {
+	if x != nil {
+		return x.Write
+	}
+	return false
+}
+
 type PluginManifest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PluginId      string                 `protobuf:"bytes,1,opt,name=plugin_id,json=pluginId,proto3" json:"plugin_id,omitempty"`
@@ -175,6 +191,7 @@ type PluginManifest struct {
 	Permissions   []string               `protobuf:"bytes,6,rep,name=permissions,proto3" json:"permissions,omitempty"`
 	McpServers    []*PluginTool          `protobuf:"bytes,7,rep,name=mcp_servers,json=mcpServers,proto3" json:"mcp_servers,omitempty"`
 	Description   string                 `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
+	Tools         []*PluginTool          `protobuf:"bytes,9,rep,name=tools,proto3" json:"tools,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -263,6 +280,13 @@ func (x *PluginManifest) GetDescription() string {
 		return x.Description
 	}
 	return ""
+}
+
+func (x *PluginManifest) GetTools() []*PluginTool {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
 }
 
 type PluginSetting struct {
@@ -407,6 +431,8 @@ type InstalledPlugin struct {
 	Config        []*PluginSetting       `protobuf:"bytes,2,rep,name=config,proto3" json:"config,omitempty"`
 	Secrets       []*PluginSecret        `protobuf:"bytes,3,rep,name=secrets,proto3" json:"secrets,omitempty"`
 	Problems      []string               `protobuf:"bytes,4,rep,name=problems,proto3" json:"problems,omitempty"`
+	RuntimeStatus string                 `protobuf:"bytes,5,opt,name=runtime_status,json=runtimeStatus,proto3" json:"runtime_status,omitempty"`
+	DroppedEvents uint64                 `protobuf:"varint,6,opt,name=dropped_events,json=droppedEvents,proto3" json:"dropped_events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -469,6 +495,20 @@ func (x *InstalledPlugin) GetProblems() []string {
 	return nil
 }
 
+func (x *InstalledPlugin) GetRuntimeStatus() string {
+	if x != nil {
+		return x.RuntimeStatus
+	}
+	return ""
+}
+
+func (x *InstalledPlugin) GetDroppedEvents() uint64 {
+	if x != nil {
+		return x.DroppedEvents
+	}
+	return 0
+}
+
 // Machine snapshots live on the owner-only plugins topic and are also
 // available on demand. Only the hub sets the identity and revision.
 type PluginState struct {
@@ -480,6 +520,7 @@ type PluginState struct {
 	Sources       []*PluginSource        `protobuf:"bytes,5,rep,name=sources,proto3" json:"sources,omitempty"`
 	Installed     []*InstalledPlugin     `protobuf:"bytes,6,rep,name=installed,proto3" json:"installed,omitempty"`
 	Problems      []string               `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`
+	Hub           bool                   `protobuf:"varint,8,opt,name=hub,proto3" json:"hub,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -561,6 +602,13 @@ func (x *PluginState) GetProblems() []string {
 		return x.Problems
 	}
 	return nil
+}
+
+func (x *PluginState) GetHub() bool {
+	if x != nil {
+		return x.Hub
+	}
+	return false
 }
 
 type PluginGetState struct {
@@ -1018,6 +1066,7 @@ func (x *PluginRemoveSource) GetSource() string {
 type PluginRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	Hub       bool                   `protobuf:"varint,2,opt,name=hub,proto3" json:"hub,omitempty"`
 	// Types that are valid to be assigned to Action:
 	//
 	//	*PluginRequest_State
@@ -1069,6 +1118,13 @@ func (x *PluginRequest) GetMachineId() string {
 		return x.MachineId
 	}
 	return ""
+}
+
+func (x *PluginRequest) GetHub() bool {
+	if x != nil {
+		return x.Hub
+	}
+	return false
 }
 
 func (x *PluginRequest) GetAction() isPluginRequest_Action {
@@ -1603,6 +1659,7 @@ type PluginAuditEntry struct {
 	PluginId      string                 `protobuf:"bytes,5,opt,name=plugin_id,json=pluginId,proto3" json:"plugin_id,omitempty"`
 	Action        string                 `protobuf:"bytes,6,opt,name=action,proto3" json:"action,omitempty"`
 	Result        string                 `protobuf:"bytes,7,opt,name=result,proto3" json:"result,omitempty"`
+	Hub           bool                   `protobuf:"varint,8,opt,name=hub,proto3" json:"hub,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1686,6 +1743,13 @@ func (x *PluginAuditEntry) GetResult() string {
 	return ""
 }
 
+func (x *PluginAuditEntry) GetHub() bool {
+	if x != nil {
+		return x.Hub
+	}
+	return false
+}
+
 type PluginAuditPage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Entries       []*PluginAuditEntry    `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
@@ -1751,11 +1815,13 @@ const file_bonfire_v1_plugins_proto_rawDesc = "" +
 	"\x04path\x18\x04 \x01(\tR\x04path\x12\x10\n" +
 	"\x03ref\x18\x05 \x01(\tR\x03ref\x12\x14\n" +
 	"\x05trust\x18\x06 \x01(\tR\x05trust\x12\x18\n" +
-	"\acommits\x18\a \x03(\tR\acommits\"6\n" +
+	"\acommits\x18\a \x03(\tR\acommits\"n\n" +
 	"\n" +
 	"PluginTool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05roles\x18\x02 \x03(\tR\x05roles\"\x90\x02\n" +
+	"\x05roles\x18\x02 \x03(\tR\x05roles\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x14\n" +
+	"\x05write\x18\x04 \x01(\bR\x05write\"\xbe\x02\n" +
 	"\x0ePluginManifest\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\tR\bpluginId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +
@@ -1765,7 +1831,8 @@ const file_bonfire_v1_plugins_proto_rawDesc = "" +
 	"\vpermissions\x18\x06 \x03(\tR\vpermissions\x127\n" +
 	"\vmcp_servers\x18\a \x03(\v2\x16.bonfire.v1.PluginToolR\n" +
 	"mcpServers\x12 \n" +
-	"\vdescription\x18\b \x01(\tR\vdescription\"\xba\x01\n" +
+	"\vdescription\x18\b \x01(\tR\vdescription\x12,\n" +
+	"\x05tools\x18\t \x03(\v2\x16.bonfire.v1.PluginToolR\x05tools\"\xba\x01\n" +
 	"\rPluginSetting\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12 \n" +
@@ -1777,12 +1844,14 @@ const file_bonfire_v1_plugins_proto_rawDesc = "" +
 	"\fPluginSecret\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x10\n" +
-	"\x03set\x18\x03 \x01(\bR\x03set\"\xcc\x01\n" +
+	"\x03set\x18\x03 \x01(\bR\x03set\"\x9a\x02\n" +
 	"\x0fInstalledPlugin\x126\n" +
 	"\bmanifest\x18\x01 \x01(\v2\x1a.bonfire.v1.PluginManifestR\bmanifest\x121\n" +
 	"\x06config\x18\x02 \x03(\v2\x19.bonfire.v1.PluginSettingR\x06config\x122\n" +
 	"\asecrets\x18\x03 \x03(\v2\x18.bonfire.v1.PluginSecretR\asecrets\x12\x1a\n" +
-	"\bproblems\x18\x04 \x03(\tR\bproblems\"\x89\x02\n" +
+	"\bproblems\x18\x04 \x03(\tR\bproblems\x12%\n" +
+	"\x0eruntime_status\x18\x05 \x01(\tR\rruntimeStatus\x12%\n" +
+	"\x0edropped_events\x18\x06 \x01(\x04R\rdroppedEvents\"\x9b\x02\n" +
 	"\vPluginState\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1a\n" +
@@ -1791,7 +1860,8 @@ const file_bonfire_v1_plugins_proto_rawDesc = "" +
 	"\tsupported\x18\x04 \x01(\bR\tsupported\x122\n" +
 	"\asources\x18\x05 \x03(\v2\x18.bonfire.v1.PluginSourceR\asources\x129\n" +
 	"\tinstalled\x18\x06 \x03(\v2\x1b.bonfire.v1.InstalledPluginR\tinstalled\x12\x1a\n" +
-	"\bproblems\x18\a \x03(\tR\bproblems\"\x10\n" +
+	"\bproblems\x18\a \x03(\tR\bproblems\x12\x10\n" +
+	"\x03hub\x18\b \x01(\bR\x03hub\"\x10\n" +
 	"\x0ePluginGetState\"-\n" +
 	"\x13PluginListAvailable\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\"s\n" +
@@ -1816,10 +1886,11 @@ const file_bonfire_v1_plugins_proto_rawDesc = "" +
 	"\x0fPluginAddSource\x120\n" +
 	"\x06source\x18\x01 \x01(\v2\x18.bonfire.v1.PluginSourceR\x06source\",\n" +
 	"\x12PluginRemoveSource\x12\x16\n" +
-	"\x06source\x18\x01 \x01(\tR\x06source\"\xd0\x04\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\"\xe2\x04\n" +
 	"\rPluginRequest\x12\x1d\n" +
 	"\n" +
-	"machine_id\x18\x01 \x01(\tR\tmachineId\x122\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x10\n" +
+	"\x03hub\x18\x02 \x01(\bR\x03hub\x122\n" +
 	"\x05state\x18\n" +
 	" \x01(\v2\x1a.bonfire.v1.PluginGetStateH\x00R\x05state\x12?\n" +
 	"\tavailable\x18\v \x01(\v2\x1f.bonfire.v1.PluginListAvailableH\x00R\tavailable\x125\n" +
@@ -1855,7 +1926,7 @@ const file_bonfire_v1_plugins_proto_rawDesc = "" +
 	"\x06result\"@\n" +
 	"\vPluginAudit\x12\x1b\n" +
 	"\tbefore_id\x18\x01 \x01(\x03R\bbeforeId\x12\x14\n" +
-	"\x05limit\x18\x02 \x01(\rR\x05limit\"\xc0\x01\n" +
+	"\x05limit\x18\x02 \x01(\rR\x05limit\"\xd2\x01\n" +
 	"\x10PluginAuditEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x13\n" +
 	"\x05ts_ms\x18\x02 \x01(\x03R\x04tsMs\x12\x1b\n" +
@@ -1864,7 +1935,8 @@ const file_bonfire_v1_plugins_proto_rawDesc = "" +
 	"machine_id\x18\x04 \x01(\tR\tmachineId\x12\x1b\n" +
 	"\tplugin_id\x18\x05 \x01(\tR\bpluginId\x12\x16\n" +
 	"\x06action\x18\x06 \x01(\tR\x06action\x12\x16\n" +
-	"\x06result\x18\a \x01(\tR\x06result\"o\n" +
+	"\x06result\x18\a \x01(\tR\x06result\x12\x10\n" +
+	"\x03hub\x18\b \x01(\bR\x03hub\"o\n" +
 	"\x0fPluginAuditPage\x126\n" +
 	"\aentries\x18\x01 \x03(\v2\x1c.bonfire.v1.PluginAuditEntryR\aentries\x12$\n" +
 	"\x0enext_before_id\x18\x02 \x01(\x03R\fnextBeforeIdBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
@@ -1911,34 +1983,35 @@ var file_bonfire_v1_plugins_proto_goTypes = []any{
 }
 var file_bonfire_v1_plugins_proto_depIdxs = []int32{
 	1,  // 0: bonfire.v1.PluginManifest.mcp_servers:type_name -> bonfire.v1.PluginTool
-	2,  // 1: bonfire.v1.InstalledPlugin.manifest:type_name -> bonfire.v1.PluginManifest
-	3,  // 2: bonfire.v1.InstalledPlugin.config:type_name -> bonfire.v1.PluginSetting
-	4,  // 3: bonfire.v1.InstalledPlugin.secrets:type_name -> bonfire.v1.PluginSecret
-	0,  // 4: bonfire.v1.PluginState.sources:type_name -> bonfire.v1.PluginSource
-	5,  // 5: bonfire.v1.PluginState.installed:type_name -> bonfire.v1.InstalledPlugin
-	0,  // 6: bonfire.v1.PluginAddSource.source:type_name -> bonfire.v1.PluginSource
-	7,  // 7: bonfire.v1.PluginRequest.state:type_name -> bonfire.v1.PluginGetState
-	8,  // 8: bonfire.v1.PluginRequest.available:type_name -> bonfire.v1.PluginListAvailable
-	9,  // 9: bonfire.v1.PluginRequest.install:type_name -> bonfire.v1.PluginInstall
-	10, // 10: bonfire.v1.PluginRequest.upgrade:type_name -> bonfire.v1.PluginUpgrade
-	11, // 11: bonfire.v1.PluginRequest.remove:type_name -> bonfire.v1.PluginRemove
-	12, // 12: bonfire.v1.PluginRequest.set_config:type_name -> bonfire.v1.PluginSetConfig
-	13, // 13: bonfire.v1.PluginRequest.set_secret:type_name -> bonfire.v1.PluginSetSecret
-	14, // 14: bonfire.v1.PluginRequest.add_source:type_name -> bonfire.v1.PluginAddSource
-	15, // 15: bonfire.v1.PluginRequest.remove_source:type_name -> bonfire.v1.PluginRemoveSource
-	16, // 16: bonfire.v1.PluginMachineRequest.request:type_name -> bonfire.v1.PluginRequest
-	2,  // 17: bonfire.v1.PluginAvailable.plugins:type_name -> bonfire.v1.PluginManifest
-	2,  // 18: bonfire.v1.PluginApproval.before:type_name -> bonfire.v1.PluginManifest
-	2,  // 19: bonfire.v1.PluginApproval.after:type_name -> bonfire.v1.PluginManifest
-	18, // 20: bonfire.v1.PluginReply.available:type_name -> bonfire.v1.PluginAvailable
-	19, // 21: bonfire.v1.PluginReply.approval:type_name -> bonfire.v1.PluginApproval
-	20, // 22: bonfire.v1.PluginReply.secret_status:type_name -> bonfire.v1.PluginSecretStatus
-	23, // 23: bonfire.v1.PluginAuditPage.entries:type_name -> bonfire.v1.PluginAuditEntry
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	1,  // 1: bonfire.v1.PluginManifest.tools:type_name -> bonfire.v1.PluginTool
+	2,  // 2: bonfire.v1.InstalledPlugin.manifest:type_name -> bonfire.v1.PluginManifest
+	3,  // 3: bonfire.v1.InstalledPlugin.config:type_name -> bonfire.v1.PluginSetting
+	4,  // 4: bonfire.v1.InstalledPlugin.secrets:type_name -> bonfire.v1.PluginSecret
+	0,  // 5: bonfire.v1.PluginState.sources:type_name -> bonfire.v1.PluginSource
+	5,  // 6: bonfire.v1.PluginState.installed:type_name -> bonfire.v1.InstalledPlugin
+	0,  // 7: bonfire.v1.PluginAddSource.source:type_name -> bonfire.v1.PluginSource
+	7,  // 8: bonfire.v1.PluginRequest.state:type_name -> bonfire.v1.PluginGetState
+	8,  // 9: bonfire.v1.PluginRequest.available:type_name -> bonfire.v1.PluginListAvailable
+	9,  // 10: bonfire.v1.PluginRequest.install:type_name -> bonfire.v1.PluginInstall
+	10, // 11: bonfire.v1.PluginRequest.upgrade:type_name -> bonfire.v1.PluginUpgrade
+	11, // 12: bonfire.v1.PluginRequest.remove:type_name -> bonfire.v1.PluginRemove
+	12, // 13: bonfire.v1.PluginRequest.set_config:type_name -> bonfire.v1.PluginSetConfig
+	13, // 14: bonfire.v1.PluginRequest.set_secret:type_name -> bonfire.v1.PluginSetSecret
+	14, // 15: bonfire.v1.PluginRequest.add_source:type_name -> bonfire.v1.PluginAddSource
+	15, // 16: bonfire.v1.PluginRequest.remove_source:type_name -> bonfire.v1.PluginRemoveSource
+	16, // 17: bonfire.v1.PluginMachineRequest.request:type_name -> bonfire.v1.PluginRequest
+	2,  // 18: bonfire.v1.PluginAvailable.plugins:type_name -> bonfire.v1.PluginManifest
+	2,  // 19: bonfire.v1.PluginApproval.before:type_name -> bonfire.v1.PluginManifest
+	2,  // 20: bonfire.v1.PluginApproval.after:type_name -> bonfire.v1.PluginManifest
+	18, // 21: bonfire.v1.PluginReply.available:type_name -> bonfire.v1.PluginAvailable
+	19, // 22: bonfire.v1.PluginReply.approval:type_name -> bonfire.v1.PluginApproval
+	20, // 23: bonfire.v1.PluginReply.secret_status:type_name -> bonfire.v1.PluginSecretStatus
+	23, // 24: bonfire.v1.PluginAuditPage.entries:type_name -> bonfire.v1.PluginAuditEntry
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_plugins_proto_init() }

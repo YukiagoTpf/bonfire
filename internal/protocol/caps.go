@@ -45,6 +45,8 @@ const (
 	CapLedgerSync = "ledger_sync"
 	// Owner-only machine plugin management and state (docs/protocol.md §11.13).
 	CapPlugins = "plugins"
+	// The local hub plugin host, tool calls and owner approvals (§11.14).
+	CapHubPlugins = "hub_plugins"
 )
 
 // What clients may do in an environment whose host is not herdr: a

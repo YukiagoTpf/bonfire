@@ -20,6 +20,7 @@ type LocalServer struct {
 	warp func(ctx context.Context, target string) WarpResponse
 	// `bonfire team`; nil answers nothing.
 	team func(ctx context.Context, req TeamLocalRequest) TeamLocalResponse
+	tool func(ctx context.Context, req TeamLocalRequest) TeamLocalResponse
 	// `bonfire update`; nil when not paired.
 	update func(ctx context.Context) (string, error)
 
@@ -117,6 +118,15 @@ func (s *LocalServer) handle(ctx context.Context, c net.Conn) {
 		io.Copy(io.Discard, r)
 		cancel()
 	}()
+	if req.Kind == "plugin_tool" {
+		var t TeamLocalRequest
+		resp := TeamLocalResponse{Error: "plugin tools unavailable"}
+		if s.tool != nil && len(line) <= 128<<10 && json.Unmarshal(line, &t) == nil {
+			resp = s.tool(reqCtx, t)
+		}
+		writeJSON(c, resp)
+		return
+	}
 
 	var resp HookResponse
 	switch req.Kind {

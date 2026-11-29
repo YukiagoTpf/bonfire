@@ -11,6 +11,7 @@ import "bonfire/v1/tunnel.proto";
 import "bonfire/v1/types.proto";
 import "bonfire/v1/ledger.proto";
 import "bonfire/v1/plugins.proto";
+import "bonfire/v1/hub_plugins.proto";
 
 option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
 
@@ -32,6 +33,7 @@ option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;b
 //   850–899 projects, tasks, ledger and Fire Keeper
 //   900–949 reserved for mailbox and agent teams v2
 //   950–969 machine plugin management
+//   970–989 hub plugin runtime and tool approvals
 message Envelope {
   // Protocol major version; bumped only for incompatible changes.
   uint32 v = 1;
@@ -195,5 +197,18 @@ message Envelope {
     PluginReply plugin_reply = 953;
     PluginAudit plugin_audit = 954;
     PluginAuditPage plugin_audit_page = 955;
+
+    HubPluginHello hub_plugin_hello = 970;
+    HubPluginWelcome hub_plugin_welcome = 971;
+    HubPluginPing hub_plugin_ping = 972;
+    HubPluginEvent hub_plugin_event = 973;
+    HubPluginNotify hub_plugin_notify = 974;
+    HubPluginAgentCall hub_plugin_agent_call = 975;
+    HubPluginInvoke hub_plugin_invoke = 976;
+    HubPluginToolResult hub_plugin_tool_result = 977;
+    HubPluginApprovals hub_plugin_approvals = 978;
+    HubPluginApprovalPage hub_plugin_approval_page = 979;
+    HubPluginToolApproval hub_plugin_tool_approval = 980;
+    HubPluginDecide hub_plugin_decide = 981;
   }
 }

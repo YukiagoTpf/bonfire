@@ -19,7 +19,9 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/certs"
 	"github.com/YukiagoTpf/bonfire/internal/hub"
+	"github.com/YukiagoTpf/bonfire/internal/hubplugin"
 	"github.com/YukiagoTpf/bonfire/internal/pairing"
+	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/push/apns"
 	"github.com/YukiagoTpf/bonfire/internal/push/fcm"
@@ -36,6 +38,7 @@ const usage = `usage:
   firelink release <dist directory>                publish bonfire builds for machines to update to
   firelink update [-check]                         install a newer firelink (as root)
   firelink link token|add|list|drop|up ...         chain hubs (firelink link for more)
+  firelink plugin <command> ...                   manage plugins on this hub
   firelink revoke <device id>
   firelink version
 
@@ -71,6 +74,10 @@ func main() {
 		err = initCmd(args)
 	case "serve":
 		err = serveCmd(args)
+	case "plugin":
+		err = firelinkPluginCmd(args)
+	case hubplugin.BootstrapCommand:
+		err = hubplugin.SandboxExec(args)
 	case "kindle":
 		err = kindleCmd(args)
 	case "devices":
@@ -186,6 +193,11 @@ func serveCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	plugins, err := pluginstore.NewHub(cfg.DataDir, cfg.path)
+	if err != nil {
+		return err
+	}
+	defer h.StartHubPlugins(ctx, plugins)()
 	rel, err := hub.OpenReleases(filepath.Join(cfg.DataDir, "releases"))
 	if err != nil {
 		return err

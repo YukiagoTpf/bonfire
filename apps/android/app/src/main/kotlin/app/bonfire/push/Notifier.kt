@@ -125,6 +125,7 @@ object Notifier {
             "needs_you" -> card(ctx, d)
             "dismiss" -> d["ix"]?.let { NotificationManagerCompat.from(ctx).cancel(cardTag(it), 0) }
             "turn_done" -> turnDone(ctx, d)
+            "plugin" -> plugin(ctx, d)
             // Not a notification of its own: the live one, the widget and the tile.
             "summary" -> Live.fromPush(ctx, d)
         }
@@ -179,6 +180,24 @@ object Notifier {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         post(ctx, turnTag(hub, session), b)
+    }
+
+    private fun plugin(ctx: Context, d: Map<String, String>) {
+        val hub = d["hub"] ?: return
+        val uri = d["session"]?.let { warpUri(hub, it) } ?: d["project_name"]?.let {
+            Uri.Builder().scheme("bonfire").authority("project").appendPath(it).build()
+        } ?: return
+        val channel = if (d["level"] == "attention") NEEDS_YOU else TURN_DONE
+        val text = d["text"].orEmpty()
+        val intent = Intent(Intent.ACTION_VIEW, uri, ctx, MainActivity::class.java)
+        val open = PendingIntent.getActivity(ctx, uri.hashCode(), intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = base(ctx, channel, hub, d["session"].orEmpty(), d)
+            .setContentTitle(d["title"])
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+        post(ctx, "p:$hub/${d["session"] ?: d["project"]}", b)
     }
 
     private fun base(ctx: Context, channel: String, hub: String, session: String, d: Map<String, String>) =

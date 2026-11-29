@@ -2,9 +2,11 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, pr
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { defaultSpace, LocalDaemon } = require('./local-daemon.cjs');
-const { clientSocket, maxFrame, redeem, verifiedAgent } = require('./network.cjs');
+const { connectSpace, maxFrame, redeem, verifiedAgent } = require('./network.cjs');
 const { page, serveUI } = require('./protocol.cjs');
+const { online, relayOffers, updateLinks } = require('./relay.cjs');
 const { Spaces } = require('./spaces.cjs');
+const { relayMessage } = require('../resources/relay/protocol.cjs');
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'bonfire-app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
@@ -34,9 +36,23 @@ function withSender(event) {
 
 function state(context) {
   const view = spaces.view();
+  const attention = view.spaces.filter(({ id }) => {
+    const target = spaceContext(spaces.find(id));
+    if (online(target)) return target.waiting > 0;
+    return offersFor(spaces.find(id)).some((offer) => offer.waiting > 0);
+  }).map(({ id }) => id);
   return { ...view, current: view.spaces.find((space) => space.id === context.record?.id) ?? null,
     homeHub: daemon.status.machineId ? daemon.status.hubId : null, local: daemon.view(),
+    attention, relay: online(context) ? context.wire.relay?.label : undefined,
     route: context.route, focused: visible === context && available() && context.win.isFocused() };
+}
+
+function spaceContext(record) {
+  return [...contexts.values()].find((item) => !item.retired && item.record === record);
+}
+
+function offersFor(record) {
+  return relayOffers(record, contexts.values(), (id) => spaces.find(id));
 }
 
 function available() {
@@ -53,7 +69,7 @@ function publishState() {
 function retire(context) {
   context.retired = true;
   stopWire(context);
-  context.agent?.destroy();
+  context.directAgent?.destroy();
   context.session.clearStorageData().catch(() => {});
   context.win.destroy();
 }
@@ -62,15 +78,31 @@ function stopWire(context) {
   const wire = context.wire;
   context.wire = null;
   context.connected = false;
-  if (wire?.socket) wire.socket.terminate();
+  wire?.controller.abort();
+  if (wire?.relay) wire.agent.destroy();
+  return wire;
 }
 
 function parkWires() {
   for (const context of contexts.values()) {
-    const wire = context.wire;
-    stopWire(context);
+    const wire = stopWire(context);
     if (wire) emitWire(context, wire, { type: 'close', code: 1001 });
   }
+  publishState();
+}
+
+function routeChanged() {
+  // Dropping a source can also remove another space's ability to relay.
+  let removed;
+  do {
+    removed = false;
+    for (const context of contexts.values()) {
+      if (context.wire?.eligible && !context.wire.eligible()) {
+        emitWire(context, stopWire(context), { type: 'close', code: 1001 });
+        removed = true;
+      }
+    }
+  } while (removed);
   publishState();
 }
 
@@ -86,7 +118,7 @@ function createSpaceWindow(record) {
       webviewTag: false, navigateOnDragDrop: false, spellcheck: false, devTools: !app.isPackaged,
     },
   });
-  const context = { win, session: isolated, record, agent: record && verifiedAgent(record.pin), wire: null, waiting: 0, connected: false };
+  const context = { win, session: isolated, record, directAgent: record && verifiedAgent(record.pin), wire: null, waiting: 0, connected: false };
   contexts.set(win.webContents.id, context);
   const id = win.webContents.id;
   const uiRoot = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.join(__dirname, '../resources/ui');
@@ -113,9 +145,10 @@ function createSpaceWindow(record) {
   win.on('closed', () => {
     context.retired = true;
     stopWire(context);
-    context.agent?.destroy();
+    context.directAgent?.destroy();
     contexts.delete(id);
     if (visible === context) visible = null;
+    if (!quitting) routeChanged();
   });
   context.loaded = win.loadURL(page).catch(() => {
     if (!context.retired) dialog.showErrorBox('Bonfire', '桌面界面无法加载');
@@ -127,7 +160,7 @@ function showSpace(id) {
   if (quitting) return;
   const record = id ? spaces.find(id) : null;
   if (id && !record) return;
-  const target = [...contexts.values()].find((item) => !item.retired && item.record === record) ?? createSpaceWindow(record);
+  const target = spaceContext(record) ?? createSpaceWindow(record);
   if (visible && visible !== target && !visible.win.isDestroyed()) visible.win.hide();
   visible = target;
   void target.loaded.then(() => {
@@ -135,6 +168,10 @@ function showSpace(id) {
     if (target.win.isMinimized()) target.win.restore();
     target.win.show();
     target.win.focus();
+    // A saved space can need a relay that the user has not visited this run.
+    for (const item of spaces.records) {
+      if (!spaceContext(item)) createSpaceWindow(item);
+    }
     publishState();
   });
   return target;
@@ -147,32 +184,59 @@ function emitWire(context, wire, body) {
 async function startWire(context, id) {
   if (!validWireId(id) || !context.record || context.retired || spaces.find(context.record.id) !== context.record) return false;
   if (!available()) return false;
-  stopWire(context);
-  const wire = { id };
+  if (stopWire(context)) routeChanged();
+  const wire = { id, controller: new AbortController(), linked: new Map() };
   context.wire = wire;
+  const { record } = context;
+  let code = 4401;
   try {
-    const token = await spaces.token(context.record);
+    const token = await spaces.token(record);
     if (context.wire !== wire || context.retired) return false;
-    const socket = clientSocket(context.record, context.agent, token);
-    wire.socket = socket;
-    socket.on('open', () => { if (context.wire === wire) emitWire(context, wire, { type: 'open' }); });
-    socket.on('error', () => {}); // close carries the actionable state to HubLink.
-    socket.on('message', (data, binary) => {
-      if (context.wire === wire && binary) emitWire(context, wire, { type: 'message', data: Uint8Array.from(data).buffer });
+    code = await connectSpace(record, context.directAgent, token, {
+      signal: wire.controller.signal,
+      relays: () => offersFor(record).map(({ source }) => {
+        const proxy = source.record;
+        const sourceWire = source.wire;
+        return {
+          proxy,
+          token: () => spaces.token(proxy),
+          eligible: () => source.wire === sourceWire && online(source) && spaces.find(proxy.id) === proxy &&
+            sourceWire.linked.get(record.id)?.relay === true,
+        };
+      }),
+      open: (socket, route) => bindWire(context, wire, socket, route),
     });
-    socket.on('close', (code) => {
-      if (context.wire !== wire) return;
-      context.wire = null;
-      emitWire(context, wire, { type: 'close', code });
-      if (code === 4410) void forget(context).catch(() => {});
-    });
-    return true;
-  } catch {
-    if (context.wire !== wire || context.retired) return false;
-    context.wire = null;
-    emitWire(context, wire, { type: 'close', code: 4401 });
-    return true;
+  } catch {}
+  if (code !== null && context.wire === wire) closeWire(context, wire, code);
+  return true;
+}
+
+function bindWire(context, wire, socket, route) {
+  Object.assign(wire, route, { socket });
+  socket.once('close', (code) => { if (context.wire === wire) closeWire(context, wire, code); });
+  if (route.eligible && !route.eligible()) {
+    socket.terminate();
+    return;
   }
+  socket.on('message', (data, binary) => {
+    if (context.wire !== wire || !binary) return;
+    const info = relayMessage(data);
+    if (info?.case === 'welcome' && !wire.welcomed && info.value.hubId === context.record.id) {
+      wire.welcomed = true;
+      wire.supportsSpaces = info.value.capabilities.includes('spaces');
+      publishState();
+    }
+    if (info?.case === 'fleetUpdate' && wire.supportsSpaces && updateLinks(wire, info.value)) routeChanged();
+    emitWire(context, wire, { type: 'message', data: Uint8Array.from(data).buffer });
+  });
+  emitWire(context, wire, { type: 'open' });
+}
+
+function closeWire(context, wire, code) {
+  stopWire(context);
+  emitWire(context, wire, { type: 'close', code });
+  routeChanged();
+  if (code === 4410) void forget(context).catch(() => {});
 }
 
 async function forget(context) {
@@ -218,7 +282,10 @@ function registerBridge() {
   ipcMain.on('desktop:disconnect', (event, id) => {
     try {
       const context = withSender(event);
-      if (context.wire?.id === id) stopWire(context);
+      if (context.wire?.id === id) {
+        stopWire(context);
+        routeChanged();
+      }
     } catch {}
   });
   ipcMain.on('desktop:send', (event, id, data) => {
@@ -235,11 +302,13 @@ function registerBridge() {
     try {
       const context = withSender(event);
       if (typeof connected !== 'boolean' || !Number.isSafeInteger(count) || count < 0 || count > 100_000) return;
+      const changed = context.waiting !== count;
       context.connected = connected;
       context.waiting = count;
       context.localAgents = [localWorking, localWaiting].every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 100_000)
         ? { working: localWorking, waiting: localWaiting } : null;
-      refreshTray();
+      if (changed) publishState();
+      else refreshTray();
     } catch {}
   });
 }

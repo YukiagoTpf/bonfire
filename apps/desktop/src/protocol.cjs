@@ -27,7 +27,7 @@ function mediaOperation(url, method) {
 
 async function media(req, url, context, tokenFor) {
   if (context.retired || !context.record || !mediaOperation(url, req.method)) return new Response(null, { status: 404 });
-  const { record, agent } = context;
+  const { record } = context;
   const headers = { Authorization: `Bonfire ${await tokenFor(record)}` };
   for (const key of ['range', 'if-none-match', 'if-range', 'content-type']) {
     const value = req.headers.get(key);
@@ -58,6 +58,7 @@ async function media(req, url, context, tokenFor) {
     headers['Content-Length'] = body.length;
   }
   if (context.retired) return new Response(null, { status: 404 });
+  const agent = context.wire?.welcomed ? context.wire.agent : context.directAgent;
   const res = await request(record.origin, url.pathname + url.search, {
     agent, headers, method: req.method, body, signal: req.signal,
   });

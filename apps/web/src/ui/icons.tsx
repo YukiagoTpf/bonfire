@@ -69,6 +69,7 @@ export {
   GitMerge as MergeIcon,
   Puzzle as PluginIcon,
   KeyRound as SecretIcon,
+  Route as SpaceRelayIcon,
   // The user's Fire Keeper (docs/redesign.md section 8): it keeps ideas.
   Lightbulb as SuperAgentIcon,
   // The 「现在」 tab (the apps' flame: iOS `flame`, Android `LocalFireDepartment`).

@@ -315,7 +315,8 @@ export class HubTransport implements Transport {
       socket: opts.socket,
       random: opts.random,
       foreground: () => this.visible(),
-      hello: () => ({ appVersion: opts.appVersion, platform: opts.platform ?? PLATFORM, deviceId: opts.deviceId, capabilities: CAPABILITIES }),
+      hello: () => ({ appVersion: opts.appVersion, platform: opts.platform ?? PLATFORM, deviceId: opts.deviceId,
+        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces"] : CAPABILITIES }),
     });
     this.snapshot = this.build();
     this.offs.push(
@@ -337,7 +338,7 @@ export class HubTransport implements Transport {
               : "readonly";
         if (welcome.hubName) this.hubName = welcome.hubName;
         this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
-        void this.subscribeFleet();
+        void this.subscribeFleet(opts.platform === "desktop" && welcome.capabilities.includes("spaces"));
         for (const key of this.follows.keys()) void this.subscribeSession(key);
         if (this.caps.ledger) {
           for (const projectId of this.ledgerFollows.keys()) void this.subscribeAndFetchLedger(projectId);
@@ -1163,9 +1164,11 @@ export class HubTransport implements Transport {
     }
   }
 
-  private async subscribeFleet() {
+  private async subscribeFleet(refreshSpaces: boolean) {
     try {
-      const reply = await this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "fleet", since: this.fleet.rev }) });
+      // Link attention is live only; a delta after reconnect cannot replay it.
+      const since = refreshSpaces ? 0n : this.fleet.rev;
+      const reply = await this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "fleet", since }) });
       if (reply.body.case === "fleetUpdate") this.applyFleet(reply.body.value);
     } catch {
       // The next connection subscribes again.

@@ -86,11 +86,20 @@ function devHub(): UserConfig["server"] {
 //   left out (scripts/check-bundle.ts proves it);
 // - `vite build --mode preview`: the gallery and demo for the user to click
 //   through, in dist-preview/.
-export default defineConfig(({ mode, command }) => ({
+const source = fileURLToPath(new URL("./src", import.meta.url));
+
+export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
+  resolve: { alias: { "@": source } },
+  build: {
+    outDir: "../desktop/resources/relay",
+    emptyOutDir: true,
+    lib: { entry: fileURLToPath(new URL("./src/desktop/relayProtocol.ts", import.meta.url)), formats: ["cjs"], fileName: () => "protocol.cjs" },
+  },
+} : ({
   plugins: [react(), tailwindcss(), contentSecurityPolicy(mode === "preview")],
   server: command === "serve" ? devHub() : undefined,
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: { "@": source },
   },
   define: {
     BONFIRE_GALLERY: JSON.stringify(mode !== "production" && mode !== "desktop"),

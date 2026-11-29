@@ -1,5 +1,8 @@
+import { use } from "react";
+
 import { useHub } from "@/model/hub";
 import { sessionProjectKey } from "@/model/selectors";
+import { SidebarStart } from "@/model/sidebarStart";
 import type { HubSnapshot } from "@/model/types";
 import { canManagePlugins } from "@/net/pluginData";
 import { ProjectAvatar } from "@/ui/Avatar";
@@ -35,12 +38,13 @@ export function projectAsks(hub: HubSnapshot, projectId: string): number {
  */
 export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
   const hub = useHub();
+  const start = use(SidebarStart);
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
-      <div className="flex min-h-14 items-center gap-2 px-4 py-2">
+      {start ?? <div className="flex min-h-14 items-center gap-2 px-4 py-2">
         <BonfireMark />
         <h2 className="text-base font-medium text-text">Bonfire</h2>
-      </div>
+      </div>}
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
         <SectionHeader title="项目" />
         <ul>

@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:desktop": "vite build --mode desktop",
+    "build:desktop": "vite build --mode desktop && vite build --mode desktop-main",
     "build:preview": "vite build --mode preview",
     "preview": "vite preview --mode preview --outDir dist-preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",

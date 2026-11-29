@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
 const { mkdir, mkdtemp, readFile, realpath, rm, writeFile } = require('node:fs/promises');
-const { createServer } = require('node:net');
+const { connect, createServer } = require('node:net');
 const path = require('node:path');
 const { _electron } = require('../../web/node_modules/playwright');
 
@@ -27,12 +28,34 @@ function keepChild(proc, children) {
   children.push(async () => { if (proc.pid > 1) proc.kill('SIGTERM'); await closed; });
 }
 
-async function startHub(root, name, children) {
+async function startHub(root, name, children, { hideDirect = false, link } = {}) {
   const probe = createServer();
   await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
   const listen = `127.0.0.1:${probe.address().port}`;
   await new Promise((resolve) => probe.close(resolve));
-  const origin = `https://${listen}`;
+  let origin = `https://${listen}`;
+  let stopDirect;
+  if (hideDirect) {
+    const sockets = new Set();
+    const facade = createServer((client) => {
+      const upstream = connect(Number(listen.split(':')[1]), '127.0.0.1');
+      sockets.add(client);
+      client.once('close', () => { sockets.delete(client); upstream.destroy(); });
+      client.on('error', () => upstream.destroy());
+      upstream.once('close', () => client.destroy());
+      upstream.on('error', () => client.destroy());
+      upstream.pipe(client).pipe(upstream);
+    });
+    facade.listen(0, '127.0.0.1');
+    await once(facade, 'listening');
+    origin = `https://127.0.0.1:${facade.address().port}`;
+    stopDirect = async () => {
+      if (!facade.listening) return;
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => facade.close(resolve));
+    };
+    children.push(stopDirect);
+  }
   const config = path.join(root, `${name}.toml`);
   await writeFile(config, `name = "${name}"
 listen = "${listen}"
@@ -44,20 +67,50 @@ mode = "self"
 check = false
 `);
   const env = { ...process.env, BONFIRE_HOME: path.join(root, 'unused-bonfire-home'), FIRELINK_LOG: 'debug' };
+  const cli = (args) => execFileSync(firelink, args, { encoding: 'utf8', env });
+  if (link) {
+    const forward = path.join(root, 'fixture-tailcat');
+    const address = path.join(root, 'fixture-tailcat-address');
+    // The private endpoint is already on loopback. Stand in for tailcat's
+    // process and report that endpoint only to this disposable Firelink.
+    await writeFile(forward, `#!/bin/sh
+printf '# forwarding %s -> remote localhost\n' '${link.listen}' >&2
+exec /bin/sleep 3600
+`, { mode: 0o700 });
+    await writeFile(address, 'fixture-address\n', { mode: 0o600 });
+    await writeFile(config, `[[links]]
+name = "company"
+url = "${link.pair.address}"
+pin = "${link.pair.pin}"
+relay = true
+transport = "tailcat"
+tailcat_bin = "${forward}"
+tailcat_address_file = "${address}"
+`, { flag: 'a' });
+    cli(['link', 'add', '-config', config, 'company', link.linkCode()]);
+  }
   const proc = spawn(firelink, ['serve', '-config', config], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   let log = '';
+  let spawnError;
+  proc.once('error', (error) => { spawnError = error; });
   proc.stderr.on('data', (chunk) => { log += chunk; });
   keepChild(proc, children);
-  await until(() => /listening|serving hub/.test(log) || (() => {
-    try {
-      execFileSync('curl', ['--insecure', '--silent', '--max-time', '0.3', origin], { stdio: 'ignore' });
-      return true;
-    } catch { return false; }
-  })(), `fixture hub ${name} failed to start`);
-  const output = execFileSync(firelink, ['kindle', '-config', config, 'device', 'desktop-smoke'], { encoding: 'utf8', env });
+  await until(() => {
+    if (spawnError) throw spawnError;
+    if (proc.exitCode !== null || proc.signalCode !== null) throw new Error(log.trim());
+    return /firelink serving/.test(log);
+  }, `fixture hub ${name} failed to start`);
+  const output = cli(['kindle', '-config', config, 'device', 'desktop-smoke']);
   const invite = new URL(output.match(/bonfire:\/\/kindle\?[^\s]+/u)[0]);
   return {
+    listen, stopDirect,
     pair: { address: invite.searchParams.get('hub'), code: invite.searchParams.get('code'), pin: invite.searchParams.get('pin') },
+    linkCode: () => {
+      const out = cli(['link', 'token', '-config', config, '-relay', 'company']);
+      const match = out.match(/^\s*firelink link add company (\S+)/m);
+      assert.ok(match, 'fixture hub did not generate a relay link code');
+      return match[1];
+    },
     machineCode: (name) => {
       const out = execFileSync(firelink, ['kindle', '-config', config, 'machine', name], { encoding: 'utf8', env });
       const command = out.split('\n').map((line) => line.trim()).find((line) => /^bonfire kindle /.test(line));
@@ -66,6 +119,7 @@ check = false
     },
     connections: () => (log.match(/client connected[^\n]*platform=desktop/g) ?? []).length,
     drops: () => (log.match(/msg="link closed"[^\n]*\bkind=client\b/g) ?? []).length,
+    relays: () => (log.match(/msg="relay closed"/g) ?? []).length,
   };
 }
 
@@ -117,8 +171,8 @@ async function smoke() {
   const children = [];
   let instance;
   let local;
-  const open = async () => {
-    instance = await _electron.launch({ executablePath: binary, env: local.env, args: [`--user-data-dir=${profile}`, '--use-mock-keychain'] });
+  const open = async (env = local.env) => {
+    instance = await _electron.launch({ executablePath: binary, env, args: [`--user-data-dir=${profile}`, '--use-mock-keychain'] });
     assert.equal(await instance.evaluate(({ app }) => app.getPath('userData')), profile);
     return instance.firstWindow();
   };
@@ -131,9 +185,11 @@ async function smoke() {
     return next;
   };
   const bootstrap = (window) => window.evaluate(() => window.bonfireDesktop.bootstrap());
+  const switcher = (window) => window.getByRole('region', { name: '空间切换' });
+  const switchTo = (window, space) => switcher(window).getByRole('button', { name: '切换到空间 ' + space }).click();
   try {
-    const alpha = await startHub(root, 'desktop-alpha', children);
-    const beta = await startHub(root, 'desktop-beta', children);
+    const beta = await startHub(root, 'desktop-beta', children, { hideDirect: true });
+    const alpha = await startHub(root, 'desktop-alpha', children, { link: beta });
     const spareRoot = path.join(root, 'remote');
     await mkdir(spareRoot);
     const remote = await startDaemon(spareRoot, alpha, children, 'desktop-smoke-remote');
@@ -156,7 +212,8 @@ async function smoke() {
     console.log('Packaged app opened offline with only the restricted bridge');
 
     const a = await pair(empty, alpha.pair);
-    await a.getByRole('combobox', { name: 'Firelink 空间' }).waitFor();
+    await a.getByRole('button', { name: '添加 Firelink' }).waitFor();
+    assert.equal(await switcher(a).count(), 0);
     const stateA = await bootstrap(a);
     assert.equal(stateA.current.label, 'desktop-alpha');
     assert.equal(stateA.current.id, local.identity.hub_id);
@@ -175,7 +232,8 @@ async function smoke() {
 
     await a.getByRole('button', { name: '添加 Firelink' }).click();
     const b = await pair(a, beta.pair);
-    await b.getByRole('combobox', { name: 'Firelink 空间' }).waitFor();
+    await switcher(b).waitFor();
+    assert.equal(await b.locator('nav > [data-space-switcher]:first-child').count(), 1);
     const stateB = await bootstrap(b);
     assert.equal(stateB.active, stateB.current.id);
     assert.equal(stateB.current.label, 'desktop-beta');
@@ -193,13 +251,28 @@ async function smoke() {
     const ids = await Promise.all([aSession, bSession].map((item) => item.evaluate((win) => win.id)));
     assert.equal(await instance.evaluate(({ BrowserWindow }, [aId, bId]) =>
       BrowserWindow.fromId(aId).webContents.session === BrowserWindow.fromId(bId).webContents.session, ids), false);
-    await b.getByRole('combobox', { name: 'Firelink 空间' }).selectOption(stateA.current.id);
+    assert.equal((await bootstrap(b)).relay, undefined);
+    const directConnections = beta.connections();
+    await beta.stopDirect();
+    assert.throws(() => execFileSync('curl', ['--noproxy', '*', '--insecure', '--silent', '--max-time', '0.3', beta.pair.address], { stdio: 'ignore' }));
+    await until(async () => (await bootstrap(b)).relay === 'desktop-alpha', 'company space did not fall back to the personal relay');
+    assert.ok(beta.connections() > directConnections, 'company hub did not authenticate after its direct endpoint went down');
+    assert.equal(await persona(b), tagB);
+    await switcher(b).getByText('经desktop-alpha中转', { exact: true }).waitFor();
+    console.log('Company direct endpoint refused connections; the packaged app used the real Firelink CONNECT relay for WSS and media');
+    await bSession.evaluate((win) => win.setSize(480, 640));
+    await b.getByRole('button', { name: '打开侧边栏' }).press('Enter');
+    await switcher(b).getByRole('button', { name: '切换到空间 desktop-alpha' }).waitFor();
+    await bSession.evaluate((win) => win.setSize(1320, 880));
+    await b.locator('nav > [data-space-switcher]:first-child').waitFor();
+    await switchTo(b, 'desktop-alpha');
     await until(async () => (await bootstrap(a)).active === stateA.current.id, 'active space did not switch');
     assert.equal(await persona(a), tagA);
     console.log('Both hubs stay separate, including identical authenticated avatar URLs');
 
     await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('lock-screen'));
     await until(() => alpha.drops() && beta.drops(), 'locking did not disconnect both test hubs');
+    await until(alpha.relays, 'personal hub did not close a real relay tunnel');
     assert.equal((await bootstrap(a)).focused, false);
     await instance.evaluate(({ powerMonitor }) => powerMonitor.emit('unlock-screen'));
     await until(() => alpha.connections() > 1, 'active space did not reconnect after unlocking');
@@ -207,7 +280,7 @@ async function smoke() {
     await instance.evaluate(({ app }, url) => app.emit('open-url', { preventDefault() {} }, url), url);
     await until(async () => (await bootstrap(b)).active === stateB.current.id, 'warp did not activate its hub');
     assert.equal((await bootstrap(b)).route, 'test-machine/test-env/test-session');
-    await b.getByRole('combobox', { name: 'Firelink 空间' }).selectOption(stateA.current.id);
+    await switchTo(b, 'desktop-alpha');
     await until(async () => (await bootstrap(a)).active === stateA.current.id, 'active space did not switch back');
     console.log('Screen lock parked both hub connections, and a warp link selected its own space');
 
@@ -220,7 +293,7 @@ async function smoke() {
     await until(() => alpha.connections() > beforeOpen, 'activating Bonfire did not reconnect the space');
     console.log('Closing the window parked Bonfire in the tray, and reopening restored the active connection');
 
-    await a.getByRole('combobox', { name: 'Firelink 空间' }).selectOption(stateB.current.id);
+    await switchTo(a, 'desktop-beta');
     await until(async () => (await bootstrap(b)).active === stateB.current.id, 'other space selection did not persist');
     await instance.close();
     instance = undefined;
@@ -229,8 +302,14 @@ async function smoke() {
     assert.equal(saved.active, stateB.current.id);
     assert.equal(saved.spaces.length, 2);
     assert.ok(saved.spaces.every((space) => space.sealed && !Object.hasOwn(space, 'token')));
+    const cold = await open({ ...local.env, BONFIRE_HOME: path.join(root, 'unused-cold-home') });
+    await until(async () => (await bootstrap(cold)).relay === 'desktop-alpha', 'cold start did not discover the hidden paired relay');
+    assert.equal((await bootstrap(cold)).current.id, stateB.current.id);
+    assert.equal(await persona(cold), tagB);
+    await instance.close();
+    instance = undefined;
     const restarted = await open();
-    await restarted.getByRole('combobox', { name: 'Firelink 空间' }).waitFor();
+    await switcher(restarted).waitFor();
     assert.equal((await bootstrap(restarted)).current.id, stateA.current.id);
     assert.equal(await persona(restarted), tagA);
     console.log('The daemon survived desktop quit and restart preferred its paired space over the previous remote space');

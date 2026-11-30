@@ -130,6 +130,8 @@ data class NotificationRoute(
     val homeTab: Boolean = false,
     val homeNeedsYou: Boolean = false,
     val spaceOnly: Boolean = false,
+    val pairRequest: String? = null,
+    val approveLink: ApproveLink? = null,
 )
 
 /** Content-free waiting notice for another space (`kind = "space_waiting"`, docs/protocol.md §11.7). */
@@ -295,10 +297,21 @@ object Spaces {
                     uri.host == "home" -> {
                         return NotificationRoute(hubId = extraHub, homeTab = true, homeNeedsYou = seg.firstOrNull() == "needs_you")
                     }
+                    (uri.host == "pair-request" || uri.rawAuthority == "pair_request") && seg.size == 2 -> {
+                        return NotificationRoute(hubId = seg[0], pairRequest = seg[1])
+                    }
+                    uri.host == "approve" -> {
+                        parseApproveLink(effectiveUri)?.let { return NotificationRoute(approveLink = it) }
+                    }
                 }
             }
         }
         if (extraHub != null) {
+            if (extras["kind"] == "pair_request") {
+                extras["request_id"]?.trim()?.takeIf { it.isNotEmpty() }?.let { reqId ->
+                    return NotificationRoute(hubId = extraHub, pairRequest = reqId)
+                }
+            }
             if (extraSession != null) {
                 return NotificationRoute(hubId = extraHub, warp = "$extraHub|$extraSession")
             }

@@ -13,8 +13,10 @@ import androidx.core.app.NotificationManagerCompat
 import app.bonfire.MainActivity
 import app.bonfire.R
 import app.bonfire.data.Fleet
+import app.bonfire.data.PairRequestPush
 import app.bonfire.data.SpaceWaitingNotification
 import app.bonfire.data.Spaces
+import app.bonfire.data.parsePairRequestPush
 import app.bonfire.live.Live
 import app.bonfire.live.LiveNotification
 import app.bonfire.ui.agentLabel
@@ -28,6 +30,7 @@ import bonfire.v1.Attention
 import bonfire.v1.DialogChoice
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
+import bonfire.v1.PairRequest
 import bonfire.v1.PermissionDecision
 import bonfire.v1.PermissionScope
 import bonfire.v1.Resolution
@@ -115,6 +118,8 @@ object Notifier {
     private fun cardTag(ix: String) = "i:$ix"
     private fun turnTag(hub: String, session: String) = "t:$hub/$session"
     private fun spaceTag(hub: String) = "s:$hub"
+    internal fun pairRequestTag(requestId: String) = "p:$requestId"
+    internal fun dismissTag(ix: String): String = if (ix.startsWith("p:")) ix else cardTag(ix)
 
     /** bonfire://warp/<hub>/<machine>/<env>/<session> */
     fun warpUri(hub: String, session: String): Uri {
@@ -127,9 +132,10 @@ object Notifier {
     fun show(ctx: Context, d: Map<String, String>) {
         when (d["kind"]) {
             "needs_you" -> card(ctx, d)
-            "dismiss" -> d["ix"]?.let { NotificationManagerCompat.from(ctx).cancel(cardTag(it), 0) }
+            "dismiss" -> d["ix"]?.takeIf { it.isNotBlank() }?.let { NotificationManagerCompat.from(ctx).cancel(dismissTag(it), 0) }
             "turn_done" -> turnDone(ctx, d)
             "plugin" -> plugin(ctx, d)
+            "pair_request" -> pairRequest(ctx, d)
             "space_waiting" -> spaceWaiting(ctx, d)
             // Not a notification of its own: the live one, the widget and the tile.
             "summary" -> Live.fromPush(ctx, d)
@@ -138,6 +144,42 @@ object Notifier {
 
     internal fun spaceWaitingContent(d: Map<String, String>): SpaceWaitingNotification? =
         Spaces.parseSpaceWaiting(d)
+
+    internal fun pairRequestContent(d: Map<String, String>): PairRequestPush? =
+        parsePairRequestPush(d)
+
+    fun cancelPairRequest(ctx: Context, requestId: String) {
+        if (requestId.isBlank()) return
+        NotificationManagerCompat.from(ctx).cancel(pairRequestTag(requestId), 0)
+    }
+
+    private fun pairRequest(ctx: Context, d: Map<String, String>) {
+        val info = pairRequestContent(d) ?: return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.link), ctx, MainActivity::class.java)
+            .putExtra("hub_id", info.hubId)
+            .putExtra("request_id", info.requestId)
+            .putExtra("kind", "pair_request")
+        val openIntent = PendingIntent.getActivity(
+            ctx,
+            "pair_req:${info.hubId}:${info.requestId}".hashCode(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = NotificationCompat.Builder(ctx, NEEDS_YOU)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(Ember.toArgb())
+            .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentTitle(info.title)
+            .setContentText(info.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(info.text))
+            .setContentIntent(openIntent)
+            .addExtras(Bundle().apply { putString(EXTRA_HUB, info.hubId) })
+        if (info.subText.isNotEmpty()) b.setSubText(info.subText)
+        post(ctx, pairRequestTag(info.requestId), b)
+    }
 
     private fun spaceWaiting(ctx: Context, d: Map<String, String>) {
         val info = spaceWaitingContent(d) ?: return
@@ -284,7 +326,14 @@ object Notifier {
      * sessions seen or working again. Pushes skip a device in the
      * foreground, so its notifications are cleared here.
      */
-    fun sync(ctx: Context, hub: String, fleet: Fleet) {
+    fun sync(
+        ctx: Context,
+        hub: String,
+        fleet: Fleet,
+        pairRequests: List<PairRequest> = emptyList(),
+        pairRequestsKnown: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+    ) {
         if (!maybeShowing) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         val active = nm.activeNotifications
@@ -300,6 +349,8 @@ object Notifier {
                 tag.startsWith("t:") -> fleet.session(tag.removePrefix("t:$hub/"))?.state.let {
                     it != null && it != SessionState.SESSION_STATE_UNREAD
                 }
+                tag.startsWith("p:") && !tag.contains('/') -> pairRequestsKnown &&
+                    pairRequests.none { it.request_id == tag.removePrefix("p:") && (it.expires_at_ms <= 0L || it.expires_at_ms > now) }
                 tag.startsWith("s:") -> fleet.rev > 0 &&
                     fleet.interactions.values.none { it.state == InteractionState.INTERACTION_STATE_PENDING } &&
                     fleet.sessions.values.none {

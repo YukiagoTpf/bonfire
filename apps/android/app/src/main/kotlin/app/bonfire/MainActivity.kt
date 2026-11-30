@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import app.bonfire.data.ApproveLink
 import app.bonfire.data.Spaces
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LocalNetwork
@@ -29,6 +30,10 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     /** A pairing link this activity was opened with. */
     private val kindle = mutableStateOf<KindleLink?>(null)
+    /** A sign-in approval link (`bonfire://approve?...`) from a QR code. */
+    private val approveLink = mutableStateOf<ApproveLink?>(null)
+    /** A sign-in request to inspect (`hubId` to `requestId`) from a notification tap. */
+    private val pairRequest = mutableStateOf<Pair<String, String>?>(null)
     /** A session to open ("hubId|machine/env/session"), from a notification. */
     private val warp = mutableStateOf<String?>(null)
     private val project = mutableStateOf<String?>(null)
@@ -83,6 +88,8 @@ class MainActivity : ComponentActivity() {
                     home = home.value, onHomeHandled = { home.value = null },
                     project = project.value, onProjectHandled = { project.value = null },
                     space = space.value, onSpaceHandled = { space.value = null },
+                    approveLink = approveLink.value, onApproveLinkHandled = { approveLink.value = null },
+                    pairRequest = pairRequest.value, onPairRequestHandled = { pairRequest.value = null },
                 )
             }
         }
@@ -117,10 +124,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         val route = Spaces.parseNotificationRoute(data?.toString(), extras) ?: return
+        route.approveLink?.let {
+            approveLink.value = it
+            return
+        }
         route.hubId?.let { space.value = it }
         when {
             route.warp != null -> warp.value = route.warp
             route.project != null -> project.value = route.project
+            route.pairRequest != null && route.hubId != null -> pairRequest.value = route.hubId to route.pairRequest
             route.homeTab -> home.value = if (route.homeNeedsYou) HomeLink.NEEDS_YOU else HomeLink.NOW
         }
     }

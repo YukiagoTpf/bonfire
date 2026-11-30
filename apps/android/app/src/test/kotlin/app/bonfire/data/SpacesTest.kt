@@ -280,6 +280,22 @@ class SpacesTest {
             ),
         )
         assertEquals(NotificationRoute(hubId = "work", spaceOnly = true), spaceWaitingExtras)
+
+        val approveRoute = Spaces.parseNotificationRoute("bonfire://approve?hub=https://hub.example.com&req=r1&code=1234")
+        assertEquals(
+            NotificationRoute(approveLink = ApproveLink("https://hub.example.com", "r1", "1234")),
+            approveRoute,
+        )
+
+        val pairReqRoute = Spaces.parseNotificationRoute("bonfire://pair-request/work/req-9")
+        assertEquals(NotificationRoute(hubId = "work", pairRequest = "req-9"), pairReqRoute)
+        assertEquals(NotificationRoute(hubId = "work", pairRequest = "req-9"), Spaces.parseNotificationRoute("bonfire://pair_request/work/req-9"))
+
+        val pairReqExtras = Spaces.parseNotificationRoute(
+            null,
+            extras = mapOf("kind" to "pair_request", "hub" to "work", "request_id" to "req-10"),
+        )
+        assertEquals(NotificationRoute(hubId = "work", pairRequest = "req-10"), pairReqExtras)
     }
 
     @Test

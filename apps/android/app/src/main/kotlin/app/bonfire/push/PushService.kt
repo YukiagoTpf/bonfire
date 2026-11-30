@@ -10,9 +10,13 @@ import kotlinx.coroutines.launch
 class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val app = application as BonfireApp
-        val hub = Spaces.pushHubId(message.data) ?: return
-        // A hub this phone has left may still have the token.
-        if (!app.hubs.paired(hub)) return
+        val hub = Spaces.pushHubId(message.data)
+        if (hub != null) {
+            // A hub this phone has left may still have the token.
+            if (!app.hubs.paired(hub)) return
+        } else if (message.data["kind"] != "dismiss") {
+            return
+        }
         Notifier.show(this, message.data)
     }
 

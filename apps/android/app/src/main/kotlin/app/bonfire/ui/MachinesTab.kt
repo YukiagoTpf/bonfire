@@ -58,14 +58,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ViewKanban
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import app.bonfire.data.BoardLine
 import app.bonfire.data.canInvite
+import app.bonfire.data.canOfferScanApprove
 import app.bonfire.data.firelinkUpdateLine
 import app.bonfire.data.firelinkUpdates
+import app.bonfire.data.osDisplayName
 import app.bonfire.data.problemLine
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.bonfire.data.EnvCaps
@@ -90,12 +93,7 @@ import bonfire.v1.SessionState
 import kotlinx.coroutines.launch
 
 /** "macOS", "Linux", "Windows" for a machine's os. */
-fun osName(os: String): String = when (os.lowercase()) {
-    "darwin", "macos" -> "macOS"
-    "linux" -> "Linux"
-    "windows" -> "Windows"
-    else -> os
-}
+fun osName(os: String): String = osDisplayName(os)
 
 /** An environment's name and how it is, when that is worth a word: "WSL Ubuntu 休眠", "herdr 没在运行", "Acme 休眠". */
 private fun envLine(e: Env): String? {
@@ -137,7 +135,7 @@ private fun rememberUpdate(hubs: Hubs): (String, String) -> Unit {
 fun MachinesScreen(
     hubs: Hubs, updater: Updater, live: List<HubState>, onMachine: (String, String) -> Unit, actions: ListActions,
     selectedMachine: String? = null, onBoard: (String) -> Unit = {}, onAddMachine: ((String) -> Unit)? = null,
-    onAddDevice: ((String) -> Unit)? = null,
+    onAddDevice: ((String) -> Unit)? = null, onScanApprove: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -261,11 +259,15 @@ fun MachinesScreen(
                 val u by updater.state.collectAsStateWithLifecycle()
                 Column(Modifier.fillMaxWidth()) {
                     val adding = inviting.isNotEmpty() && onAddMachine != null && onAddDevice != null
+                    val scanApprove = onScanApprove != null && states.any { it.canOfferScanApprove() }
                     if (adding) {
                         ActionRow(Icons.Rounded.Computer, "添加电脑", first = true, last = false) { toHub(onAddMachine!!) }
                         ActionRow(Icons.Rounded.Devices, "添加设备", first = false, last = false) { toHub(onAddDevice!!) }
                     }
-                    ActionRow(Icons.Rounded.Add, "添加 Firelink", first = !adding, last = false, onClick = actions.onAddHub)
+                    if (scanApprove) {
+                        ActionRow(Icons.Rounded.QrCodeScanner, "扫码登录电脑", first = !adding, last = false) { onScanApprove() }
+                    }
+                    ActionRow(Icons.Rounded.Add, "添加 Firelink", first = !adding && !scanApprove, last = false, onClick = actions.onAddHub)
                     ActionRow(Icons.Rounded.Notifications, "通知", first = false, last = false, onClick = actions.onNotifySettings)
                     ActionRow(
                         Icons.Rounded.Face, "头像", first = false, last = false,

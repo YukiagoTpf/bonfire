@@ -56,12 +56,14 @@ import app.bonfire.data.key
 import app.bonfire.data.waitsOnYou
 import app.bonfire.data.placed
 import app.bonfire.data.shows
+import app.bonfire.data.visiblePairRequests
 import app.bonfire.net.LinkStatus
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.Radius
 import app.bonfire.ui.theme.Space
 import app.bonfire.ui.theme.palette
 import app.bonfire.update.Updater
+import bonfire.v1.PairRequest
 
 /** How many things wait on you, as the tab's badge counts them: what 现在 shows as 等你. */
 fun needsYouCount(states: List<HubState>, now: Long): Int = homeOf(states, now).waitingCount
@@ -81,6 +83,7 @@ fun NowScreen(
     hubs: Hubs, updater: Updater, live: List<HubState>, onOpen: OpenSession, selected: String?,
     onPlus: (() -> Unit)?, onAskKeeper: (() -> Unit)?, onSolo: () -> Unit, onProjects: () -> Unit, onMachines: () -> Unit,
     onUpdates: () -> Unit, toTop: Int = 0, onBoard: (String) -> Unit = {}, onAddMachine: ((String) -> Unit)? = null,
+    onOpenPairRequest: (String, PairRequest, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -117,6 +120,16 @@ fun NowScreen(
             item("update") { UpdateHint(updater, onOpen = onUpdates, Modifier.animateItem()) }
             for (h in states) {
                 hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg, Modifier.animateItem()) } }
+                for (req in visiblePairRequests(h, now)) {
+                    item("pair-req-${h.account.hubId}-${req.request_id}") {
+                        PairRequestHomeCard(
+                            req = req,
+                            onOpen = { limited -> onOpenPairRequest(h.account.hubId, req, limited) },
+                            onAnswer = { approve, limited -> hubs.answerPairRequest(h.account.hubId, req.request_id, approve, limited) },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
                 h.fireKeeperEntry()?.let { keeper ->
                     item("fire-keeper-${h.account.hubId}") {
                         MoreLine("Fire Keeper", Modifier.animateItem(), card = true) { onOpen(h.account.hubId, keeper.ref.key()) }

@@ -39,13 +39,12 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import app.bonfire.ui.theme.palette
 import androidx.compose.ui.unit.dp
+import app.bonfire.data.ApproveLink
+import app.bonfire.data.HubState
 import app.bonfire.data.Hubs
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LocalNetwork
 import app.bonfire.net.Pairing
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.launch
 
 /** How to set up a Firelink (docs/deploy.md), in the project's repository. */
@@ -54,20 +53,44 @@ const val DEPLOY_GUIDE = "https://github.com/YukiagoTpf/bonfire/blob/main/docs/d
 /**
  * Kindle: pair this phone with a hub by scanning the QR code that
  * `firelink kindle device` prints, or by pasting its link
- * (docs/architecture.md §13.3).
+ * (docs/architecture.md §13.3); also handles `bonfire://approve` sign-in QR
+ * codes against already-paired spaces (docs/protocol.md §9.8).
  */
 @Composable
-fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: (() -> Unit)?) {
+fun PairScreen(
+    hubs: Hubs,
+    pairedStates: List<HubState>,
+    incoming: KindleLink?,
+    incomingApprove: ApproveLink? = null,
+    onDone: () -> Unit,
+    onCancel: (() -> Unit)?,
+    onApproveHandled: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
     var link by remember { mutableStateOf(incoming) }
+    var approveTarget by remember { mutableStateOf<PairRequestSheetTarget?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var pasting by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
+    fun handleApprove(approve: ApproveLink) {
+        error = null
+        when (val resolved = resolveApproveTarget(approve, pairedStates)) {
+            is PairRequestSheetTarget.Failed -> error = resolved.message
+            else -> approveTarget = resolved
+        }
+    }
+
     LaunchedEffect(incoming) { if (incoming != null) link = incoming }
+    LaunchedEffect(incomingApprove) {
+        if (incomingApprove != null) {
+            handleApprove(incomingApprove)
+            onApproveHandled()
+        }
+    }
 
     fun redeem(k: KindleLink) {
         busy = true
@@ -122,6 +145,20 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                 "配对码在已配对的 Bonfire「电脑 › 管理 › 添加设备」里，或者在 Firelink 上运行 firelink kindle device <名字>。",
                 style = MaterialTheme.typography.bodySmall, color = palette.textSecondary,
             )
+            val targetSheet = approveTarget
+            if (targetSheet != null) {
+                PairRequestApprovalSheet(
+                    target = targetSheet,
+                    hubs = hubs,
+                    onDismiss = { approveTarget = null },
+                    onAnswered = {
+                        val answeredHub = targetSheet.hubId
+                        approveTarget = null
+                        if (answeredHub.isNotEmpty()) hubs.selectHub(answeredHub)
+                        onDone()
+                    },
+                )
+            }
             val k = link
             if (k != null) {
                 Text("要配对的 Firelink：", style = MaterialTheme.typography.labelLarge)
@@ -133,13 +170,19 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
             } else {
                 Button(
                     onClick = {
-                        val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-                        GmsBarcodeScanning.getClient(context, opts).startScan()
-                            .addOnSuccessListener { code ->
-                                val parsed = Pairing.parse(code.rawValue.orEmpty())
-                                if (parsed == null) error = "这不是 Bonfire 的配对二维码" else link = parsed
-                            }
-                            .addOnFailureListener { error = "扫码失败：${it.message}" }
+                        scanQrCode(
+                            context,
+                            onScanned = { raw ->
+                                val kindleLink = Pairing.parse(raw)
+                                val approve = if (kindleLink == null) Pairing.parseApprove(raw) else null
+                                when {
+                                    kindleLink != null -> { error = null; link = kindleLink }
+                                    approve != null -> handleApprove(approve)
+                                    else -> error = "这不是 Bonfire 的二维码"
+                                }
+                            },
+                            onFailure = { error = it },
+                        )
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -152,8 +195,13 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                         onClick = {
                             // The clipboard first: most of the time the link is there.
                             val clip = clipboard.getText()?.text.orEmpty()
-                            val parsed = Pairing.parse(clip.trim())
-                            if (parsed != null) link = parsed else { text = ""; pasting = true }
+                            val kindleLink = Pairing.parse(clip.trim())
+                            val approve = if (kindleLink == null) Pairing.parseApprove(clip.trim()) else null
+                            when {
+                                kindleLink != null -> { error = null; link = kindleLink }
+                                approve != null -> handleApprove(approve)
+                                else -> { text = ""; pasting = true }
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -164,9 +212,17 @@ fun PairScreen(hubs: Hubs, incoming: KindleLink?, onDone: () -> Unit, onCancel: 
                 } else {
                     Text("剪贴板里没有配对链接，贴在这里：", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     WellField(text, { text = it }, "bonfire://kindle?…")
-                    Capsule("配对这个链接", {
-                        val parsed = Pairing.parse(text.trim())
-                        if (parsed == null) error = "链接格式不对，应该是 bonfire://kindle?hub=…&code=…" else link = parsed
+                    Capsule("继续", {
+                        val trimmed = text.trim()
+                        val kindleLink = Pairing.parse(trimmed)
+                        val approve = if (kindleLink == null) Pairing.parseApprove(trimmed) else null
+                        when {
+                            kindleLink != null -> { error = null; link = kindleLink }
+                            approve != null -> handleApprove(approve)
+                            trimmed.startsWith("bonfire://approve", ignoreCase = true) ->
+                                error = "链接格式不对，应该是 bonfire://approve?hub=…&req=…&code=…"
+                            else -> error = "链接格式不对，应该是 bonfire://kindle?hub=…&code=…"
+                        }
                     }, enabled = text.isNotBlank())
                 }
                 if (firstRun) {

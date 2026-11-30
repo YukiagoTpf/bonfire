@@ -33,23 +33,45 @@ function readAll(dir: string): string {
 
 const failures: string[] = [];
 
-for (const dir of ["dist", "dist-preview"]) {
-  if (!existsSync(dir)) failures.push(`${dir}/ is missing: run npm run build and npm run build:preview first`);
+for (const dir of ["dist", "dist-preview", "dist-review"]) {
+  if (!existsSync(dir)) failures.push(`${dir}/ is missing: run npm run build, npm run build:preview and npm run build:review first`);
 }
 
 if (failures.length === 0) {
   const production = readAll("dist");
   const preview = readAll("dist-preview");
+  const review = readAll("dist-review");
   for (const marker of MARKERS) {
     if (production.includes(marker)) failures.push(`production build contains "${marker}": the gallery or fixtures leaked in`);
     if (!preview.includes(marker)) failures.push(`preview build lacks "${marker}": the check cannot see what it looks for`);
+    if (!review.includes(marker)) failures.push(`review build lacks "${marker}": the check cannot see what it looks for`);
   }
-  for (const [name, text] of [["production", production], ["preview", preview]] as const) {
+  for (const [name, text] of [["production", production], ["preview", preview], ["review", review]] as const) {
     for (const pattern of DEV_ONLY) {
       if (pattern.test(text)) failures.push(`${name} build matches ${pattern}: the dev server's hub access leaked in`);
     }
   }
   if (!production.includes("/v1/client")) failures.push("production build lacks /v1/client: the real connection is missing");
+  const reviewHtml = readFileSync("dist-review/index.html", "utf8");
+  if (!reviewHtml.includes('http-equiv="Content-Security-Policy"') || !reviewHtml.includes("frame-src 'self' blob:")) {
+    failures.push("dist-review/index.html has no Content-Security-Policy allowing same-origin review iframes");
+  }
+  const reviewScripts = [...reviewHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/giu)];
+  if (reviewScripts.length === 0) failures.push("dist-review/index.html has no <script> tag");
+  for (const [, attrs = "", body = ""] of reviewScripts) {
+    if (body.trim() !== "") failures.push("dist-review/index.html contains an inline <script>");
+    const src = /\bsrc="([^"]+)"/iu.exec(attrs)?.[1];
+    if (!src || !src.startsWith("./assets/")) {
+      failures.push(`dist-review/index.html <script> src must be relative ./assets/... for sub-path hosting, got "${src ?? ""}"`);
+    }
+  }
+  const reviewLinks = [...reviewHtml.matchAll(/<link\b([^>]*)>/giu)];
+  for (const [, attrs = ""] of reviewLinks) {
+    const href = /\bhref="([^"]+)"/iu.exec(attrs)?.[1];
+    if (href && href.startsWith("/")) {
+      failures.push(`dist-review/index.html <link> href must be relative for sub-path hosting, got "${href}"`);
+    }
+  }
   const html = readFileSync("dist/index.html", "utf8");
   if (!html.includes('http-equiv="Content-Security-Policy"') || !html.includes("script-src 'self'")) {
     failures.push("dist/index.html has no Content-Security-Policy with script-src 'self'");

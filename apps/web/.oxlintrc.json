@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["src/protocol/**", "dist/**", "dist-preview/**"],
+  "ignorePatterns": ["src/protocol/**", "dist/**", "dist-preview/**", "dist-review/**"],
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "react", "jsx-a11y"],
   "jsPlugins": ["./lint/plugin.ts", "@shadcn/lint"],
   "settings": {

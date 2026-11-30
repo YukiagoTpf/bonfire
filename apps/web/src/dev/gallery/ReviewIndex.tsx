@@ -1,0 +1,361 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { applyTheme } from "@/app/theme";
+import { Button } from "@/ui/Button";
+import { Tabs } from "@/ui/Tabs";
+
+import { frameHref, galleryHref, reviewHref } from "../routes";
+import { GALLERY } from "./registry";
+
+export type ReviewTheme = "light" | "dark";
+export type ReviewPresetId = "402" | "816" | "1440";
+
+export interface ReviewPreset {
+  id: ReviewPresetId;
+  label: string;
+  layout: string;
+  width: number;
+  height: number;
+}
+
+export const REVIEW_PRESETS: readonly ReviewPreset[] = [
+  { id: "402", label: "手机 402", layout: "布局 H", width: 402, height: 874 },
+  { id: "816", label: "折叠屏 816", layout: "布局 H", width: 816, height: 616 },
+  { id: "1440", label: "桌面 1440", layout: "布局 I", width: 1440, height: 900 },
+] as const;
+
+export interface ReviewItem {
+  screen: string;
+  state: string;
+  label: string;
+}
+
+export interface ReviewSection {
+  id: "controls" | "cards" | "pages" | "motion";
+  title: string;
+  items: readonly ReviewItem[];
+}
+
+export const REVIEW_SECTIONS: readonly ReviewSection[] = [
+  {
+    id: "controls",
+    title: "控件",
+    items: [
+      { screen: "primitives", state: "buttons", label: "按钮与图标" },
+      { screen: "primitives", state: "avatars", label: "头像与人设" },
+      { screen: "primitives", state: "controls", label: "胶囊、菜单、面板与折叠" },
+      { screen: "primitives", state: "composer", label: "输入栏" },
+      { screen: "primitives", state: "rows", label: "列表行、状态与卡片" },
+      { screen: "primitives", state: "notices", label: "提示行" },
+      { screen: "primitives", state: "markdown", label: "代码与 Markdown" },
+      { screen: "primitives", state: "loading", label: "加载与空态" },
+      { screen: "primitives", state: "agent", label: "Agent 原语" },
+    ],
+  },
+  {
+    id: "cards",
+    title: "卡片",
+    items: [
+      { screen: "cards", state: "home", label: "首页卡片（Leader / 待答）" },
+      { screen: "session", state: "destructive", label: "权限卡（破坏性操作）" },
+      { screen: "session", state: "questions", label: "提问卡（多题单选）" },
+      { screen: "session", state: "plan", label: "计划卡" },
+      { screen: "session", state: "form", label: "表单卡" },
+      { screen: "fire-keeper", state: "handoffs", label: "Fire Keeper 转交卡" },
+      { screen: "plugins", state: "approvals", label: "Firelink 插件待批准卡" },
+    ],
+  },
+  {
+    id: "pages",
+    title: "页面（按布局）",
+    items: [
+      { screen: "main", state: "default", label: "主界面：平常的一天" },
+      { screen: "avatars", state: "agents", label: "主界面：仓库头像与人设" },
+      { screen: "fire-keeper", state: "avatar-custom", label: "主界面：Fire Keeper 自定义头像" },
+      { screen: "spaces", state: "red-dot", label: "主界面：多空间切换与红点" },
+      { screen: "session", state: "claude", label: "会话页：Claude Leader" },
+      { screen: "session", state: "superagent", label: "会话页：Fire Keeper 聊天" },
+      { screen: "project", state: "log", label: "项目页与账本" },
+      { screen: "plugins", state: "installed", label: "插件管理" },
+      { screen: "terminal", state: "control", label: "终端镜像与接管" },
+    ],
+  },
+  {
+    id: "motion",
+    title: "动效",
+    items: [
+      { screen: "motion", state: "all", label: "全部动效（可重播 · 0.25× 慢放）" },
+      { screen: "motion", state: "reduced", label: "减弱动态效果对比" },
+    ],
+  },
+] as const;
+
+const ALL_PRESET_IDS: readonly ReviewPresetId[] = REVIEW_PRESETS.map((p) => p.id);
+
+export interface ReviewQuery {
+  theme: ReviewTheme;
+  screen: string;
+  state: string;
+  widths: ReviewPresetId[];
+}
+
+export function readReviewQuery(search: string): ReviewQuery {
+  const q = new URLSearchParams(search);
+  const theme: ReviewTheme = q.get("theme") === "dark" ? "dark" : "light";
+  const rawScreen = q.get("screen") ?? "main";
+  const rawState = q.get("state") ?? "default";
+  const valid = Boolean(GALLERY[rawScreen]?.states[rawState]);
+  const rawWidths = (q.get("widths") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s): s is ReviewPresetId => ALL_PRESET_IDS.includes(s as ReviewPresetId));
+  const widths = rawWidths.length > 0 ? [...new Set(rawWidths)] : [...ALL_PRESET_IDS];
+  return {
+    theme,
+    screen: valid ? rawScreen : "main",
+    state: valid ? rawState : "default",
+    widths,
+  };
+}
+
+/**
+ * Short UI review index page:
+ * - Four curated sections (controls, cards, pages per layout, motion).
+ * - Light / dark switch.
+ * - Phone (402), Fold (816), and Desktop (1440) presets rendered side by side in iframes.
+ * - Works from any static sub-path in `npm run build:review` via hash routes.
+ */
+export function ReviewIndex({ search, navigate }: { search: string; navigate: (path: string) => void }) {
+  const [query, setQuery] = useState(() => readReviewQuery(search));
+
+  useEffect(() => applyTheme(query.theme), [query.theme]);
+
+  const update = (patch: Partial<ReviewQuery>) => {
+    const next: ReviewQuery = { ...query, ...patch };
+    setQuery(next);
+    const params = new URLSearchParams({
+      theme: next.theme,
+      screen: next.screen,
+      state: next.state,
+      widths: next.widths.join(","),
+    });
+    window.history.replaceState(null, "", reviewHref(params));
+  };
+
+  const toggleWidth = (id: ReviewPresetId) => {
+    const has = query.widths.includes(id);
+    if (has && query.widths.length === 1) return;
+    const next = has ? query.widths.filter((w) => w !== id) : ALL_PRESET_IDS.filter((w) => w === id || query.widths.includes(w));
+    update({ widths: next });
+  };
+
+  const activePresets = REVIEW_PRESETS.filter((p) => query.widths.includes(p.id));
+  const selectedInfo = GALLERY[query.screen]?.states[query.state];
+  const fullGalleryUrl = galleryHref(query.screen, query.state, new URLSearchParams({ theme: query.theme, width: "1280", text: "100" }));
+
+  return (
+    <div data-review-index="" className="flex min-h-dvh flex-col bg-bg text-text">
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-surface px-4 py-2.5">
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <h1 className="shrink-0 text-sm font-medium text-text">Bonfire UI 审阅</h1>
+          <span className="min-w-0 truncate text-xs text-secondary">
+            {GALLERY[query.screen]?.title} · {selectedInfo?.title}
+          </span>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <fieldset aria-label="宽度预设" className="flex flex-wrap items-center gap-1">
+            {REVIEW_PRESETS.map((preset) => {
+              const active = query.widths.includes(preset.id);
+              return (
+                <Button
+                  key={preset.id}
+                  size="sm"
+                  variant={active ? "primary" : "secondary"}
+                  aria-pressed={active}
+                  onClick={() => toggleWidth(preset.id)}
+                >
+                  {preset.label}
+                </Button>
+              );
+            })}
+            {query.widths.length < REVIEW_PRESETS.length ? (
+              <Button size="sm" variant="ghost" onClick={() => update({ widths: [...ALL_PRESET_IDS] })}>
+                三屏并排
+              </Button>
+            ) : null}
+          </fieldset>
+          <Tabs
+            label="主题"
+            value={query.theme}
+            onChange={(theme) => update({ theme })}
+            items={[
+              { value: "light", label: "浅" },
+              { value: "dark", label: "深" },
+            ]}
+          />
+          <a
+            href={fullGalleryUrl}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(fullGalleryUrl);
+            }}
+            className="text-xs text-link underline underline-offset-2"
+          >
+            完整目录
+          </a>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <nav
+          aria-label="审阅索引"
+          className="shrink-0 border-b border-border bg-surface p-3 lg:w-64 lg:overflow-y-auto lg:border-r lg:border-b-0"
+        >
+          <div className="flex flex-col gap-4">
+            {REVIEW_SECTIONS.map((section) => (
+              <section key={section.id} data-review-section={section.id} aria-label={section.title}>
+                <h2 className="px-2 pb-1 text-xs font-medium text-secondary">{section.title}</h2>
+                <ul className="flex flex-col gap-0.5">
+                  {section.items.map((item) => {
+                    const active = item.screen === query.screen && item.state === query.state;
+                    const itemHref = reviewHref(
+                      new URLSearchParams({
+                        theme: query.theme,
+                        screen: item.screen,
+                        state: item.state,
+                        widths: query.widths.join(","),
+                      }),
+                    );
+                    return (
+                      <li key={`${item.screen}/${item.state}`}>
+                        <a
+                          href={itemHref}
+                          aria-current={active ? "page" : undefined}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            update({ screen: item.screen, state: item.state });
+                          }}
+                          className={
+                            active
+                              ? "block rounded-md bg-selected px-2 py-1.5 text-sm text-text"
+                              : "block rounded-md px-2 py-1.5 text-sm text-secondary hover:bg-hover hover:text-text"
+                          }
+                        >
+                          {item.label}
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </nav>
+
+        <main className="min-w-0 flex-1 overflow-auto bg-surface-sunken p-4">
+          <SideBySideFrames
+            presets={activePresets}
+            screen={query.screen}
+            state={query.state}
+            theme={query.theme}
+            title={`${GALLERY[query.screen]?.title ?? ""} ${selectedInfo?.title ?? ""}`}
+          />
+        </main>
+      </div>
+    </div>
+  );
+}
+
+const GAP_PX = 16;
+
+function SideBySideFrames({
+  presets,
+  screen,
+  state,
+  theme,
+  title,
+}: {
+  presets: readonly ReviewPreset[];
+  screen: string;
+  state: string;
+  theme: ReviewTheme;
+  title: string;
+}) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [stageWidth, setStageWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const measure = () => setStageWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const src = frameHref(screen, state, new URLSearchParams({ theme, text: "100" }));
+  const rowLayout = stageWidth >= 720;
+  const totalWidth = presets.reduce((sum, p) => sum + p.width, 0);
+  const rowScale =
+    rowLayout && totalWidth > 0
+      ? Math.min(1, Math.max(0.28, (stageWidth - GAP_PX * Math.max(0, presets.length - 1)) / totalWidth))
+      : 1;
+
+  return (
+    <div
+      ref={stage}
+      data-review-stage=""
+      className={rowLayout ? "flex items-start gap-4 overflow-x-auto pb-4" : "flex flex-col items-start gap-4 pb-4"}
+    >
+      {stageWidth > 0
+        ? presets.map((preset) => {
+            const scale = rowLayout ? rowScale : Math.min(1, stageWidth / preset.width);
+            const boxW = Math.max(1, Math.round(preset.width * scale));
+            const boxH = Math.max(1, Math.round(preset.height * scale));
+            return (
+              <div
+                key={preset.id}
+                data-review-viewport={preset.id}
+                className="flex shrink-0 flex-col gap-1.5"
+                style={{ width: boxW }}
+              >
+                <div className="flex items-center justify-between gap-2 px-1 text-xs text-secondary">
+                  <span className="truncate font-medium text-text">
+                    {preset.label} · {preset.layout}
+                  </span>
+                  <a
+                    href={src}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`单独打开 ${preset.label}`}
+                    className="shrink-0 text-link underline underline-offset-2"
+                  >
+                    打开
+                  </a>
+                </div>
+                <div
+                  className="relative overflow-hidden rounded-xl border border-border bg-bg shadow-card"
+                  style={{ width: boxW, height: boxH }}
+                >
+                  {/* oxlint-disable-next-line react/iframe-missing-sandbox -- same-origin review fixture frame; sandbox would block module scripts */}
+                  <iframe
+                    key={`${preset.id}:${src}`}
+                    data-review-frame={preset.id}
+                    src={src}
+                    title={`${title}（${preset.label}）`}
+                    className="block origin-top-left border-0 bg-bg"
+                    style={{
+                      width: preset.width,
+                      height: preset.height,
+                      transform: `scale(${scale})`,
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })
+        : null}
+    </div>
+  );
+}

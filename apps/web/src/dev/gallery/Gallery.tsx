@@ -4,6 +4,7 @@ import { applyTheme, type ThemeChoice } from "@/app/theme";
 import { Disclosure } from "@/ui/Disclosure";
 import { Tabs } from "@/ui/Tabs";
 
+import { frameHref, galleryHref, reviewHref } from "../routes";
 import { GALLERY } from "./registry";
 
 export interface GalleryQuery {
@@ -27,15 +28,25 @@ export function readQuery(search: string): GalleryQuery {
 
 function frameUrl(screen: string, state: string, query: GalleryQuery): string {
   const q = new URLSearchParams({ theme: query.theme, text: query.text });
-  return `/dev/frame/${screen}/${state}?${q}`;
+  return frameHref(screen, state, q);
 }
 
 /**
  * /dev/gallery: every screen in every state, each at a fixed address, in
  * a frame of the chosen width and theme (docs/web-ui.md section 5).
  */
-export function Gallery({ screen, state, navigate }: { screen: string; state: string; navigate: (path: string) => void }) {
-  const [query, setQuery] = useState(() => readQuery(window.location.search));
+export function Gallery({
+  screen,
+  state,
+  search = typeof window !== "undefined" ? window.location.search : "",
+  navigate,
+}: {
+  screen: string;
+  state: string;
+  search?: string;
+  navigate: (path: string) => void;
+}) {
+  const [query, setQuery] = useState(() => readQuery(search));
   const current = GALLERY[screen]?.states[state] ? { screen, state } : { screen: "main", state: "default" };
   const screenInfo = GALLERY[current.screen];
 
@@ -45,10 +56,13 @@ export function Gallery({ screen, state, navigate }: { screen: string; state: st
     const next = { ...query, ...patch };
     setQuery(next);
     const q = new URLSearchParams({ ...next });
-    window.history.replaceState(null, "", `/dev/gallery/${current.screen}/${current.state}?${q}`);
+    window.history.replaceState(null, "", galleryHref(current.screen, current.state, q));
   };
-  const go = (s: string, st: string) => navigate(`/dev/gallery/${s}/${st}?${new URLSearchParams({ ...query })}`);
+  const go = (s: string, st: string) => navigate(galleryHref(s, st, new URLSearchParams({ ...query })));
   const src = frameUrl(current.screen, current.state, query);
+  const reviewUrl = reviewHref(
+    new URLSearchParams({ theme: query.theme === "dark" ? "dark" : "light", screen: current.screen, state: current.state }),
+  );
 
   const index = (
     <ul className="flex flex-col gap-3 py-2">
@@ -61,7 +75,7 @@ export function Gallery({ screen, state, navigate }: { screen: string; state: st
               return (
                 <li key={stateName}>
                   <a
-                    href={`/dev/gallery/${name}/${stateName}`}
+                    href={galleryHref(name, stateName)}
                     aria-current={active ? "page" : undefined}
                     onClick={(e) => {
                       e.preventDefault();
@@ -91,6 +105,16 @@ export function Gallery({ screen, state, navigate }: { screen: string; state: st
         <span className="min-w-0 flex-1 truncate text-xs text-secondary">
           {screenInfo?.title} · {screenInfo?.states[current.state]?.title}
         </span>
+        <a
+          href={reviewUrl}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate(reviewUrl);
+          }}
+          className="text-xs text-link underline underline-offset-2"
+        >
+          审阅总览
+        </a>
         <div className="shrink-0">
           <Tabs
             label="主题"

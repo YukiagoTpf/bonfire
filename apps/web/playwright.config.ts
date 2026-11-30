@@ -37,7 +37,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], deviceScaleFactor: 1 } }],
   webServer: {
-    command: `npm run build:preview && npx vite preview --mode preview --outDir dist-preview --host 127.0.0.1 --port ${PORT} --strictPort`,
+    command: `npm run build:preview && npm run build:review && npx vite preview --mode preview --outDir dist-preview --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: `http://127.0.0.1:${PORT}/dev/gallery`,
     reuseExistingServer: false,
     timeout: 180_000,

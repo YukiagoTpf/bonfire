@@ -212,10 +212,11 @@ enum SpaceRules {
         hubId: String,
         isConnected: Bool,
         ownListed: [HubSession],
-        otherConnectedHubs: [(hubId: String, linkedSpaces: [String: LinkedSpace])]
+        otherConnectedHubs: [(hubId: String, linkedSpaces: [String: LinkedSpace])],
+        hasPairRequests: Bool = false
     ) -> Bool {
         if isConnected {
-            return HHome(ownListed).asking > 0
+            return HHome(ownListed).asking > 0 || hasPairRequests
         }
         for other in otherConnectedHubs where other.hubId != hubId {
             if let linked = other.linkedSpaces[hubId], linked.waitingCount > 0 {
@@ -232,7 +233,13 @@ enum SpaceRules {
         let others = hubs.hubs
             .filter { $0.id != hub.id && ($0.demo ? !$0.debugOffline : $0.status.isOnline) }
             .map { ($0.id, $0.fleet.linkedSpaces) }
-        return hasWaiting(hubId: hub.id, isConnected: connected, ownListed: ownListed, otherConnectedHubs: others)
+        return hasWaiting(
+            hubId: hub.id,
+            isConnected: connected,
+            ownListed: ownListed,
+            otherConnectedHubs: others,
+            hasPairRequests: !hub.visiblePairRequests.isEmpty
+        )
     }
 
     /// Status banner when the active space cannot be reached (docs/spaces.md §3.2).

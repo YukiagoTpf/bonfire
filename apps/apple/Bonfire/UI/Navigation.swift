@@ -150,6 +150,10 @@ struct AppActions: Equatable {
     var rename: (_ hubId: String, _ key: String) -> Void = { _, _ in }
     /// "跟 Keeper 说", about a project and where it runs, or one to pick.
     var askKeeper: (KeeperAsk) -> Void = { _ in }
+    /// Opens the owner-only QR scanner sheet to approve a desktop sign-in request.
+    var scanApprove: () -> Void = {}
+    /// Opens the sign-in approval details sheet for a pending request or scanned link.
+    var openPairApproval: (PairApprovalTarget) -> Void = { _ in }
 
     static func == (a: AppActions, b: AppActions) -> Bool { (a.newSession == nil) == (b.newSession == nil) }
 }

@@ -73,7 +73,7 @@ struct HPadShell: View {
         let activeHub = hubs.activeHub
         let listed = hubs.listed(hubId: spaceId)
         let projects = hubs.projects(hubId: spaceId)
-        let askingCount = HHome(listed).asking
+        let askingCount = HHome(listed).asking + (activeHub?.visiblePairRequests.count ?? 0)
         let machines = activeHub.map { h in hubs.machines(h, h.fleet) } ?? []
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -163,6 +163,9 @@ struct HPadShell: View {
                     if let activeHub, activeHub.canInvite {
                         Button { openFromSidebar(.addMachine(hub: activeHub.id)) } label: { Label("添加电脑", systemImage: "desktopcomputer.and.arrow.down") }
                         Button { openFromSidebar(.addDevice(hub: activeHub.id)) } label: { Label("添加设备", systemImage: "qrcode") }
+                    }
+                    if let activeHub, activeHub.account.role == "owner" {
+                        Button(action: actions.scanApprove) { Label("扫码登录电脑", systemImage: "qrcode.viewfinder") }
                     }
                     Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
                     Button(action: actions.addHub) { Label("添加 Firelink", systemImage: "plus") }

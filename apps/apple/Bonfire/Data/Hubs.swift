@@ -38,6 +38,10 @@ final class Hub: Identifiable {
     @ObservationIgnored lazy var demoPlugins = DemoPluginStore()
     #endif
     var pluginApprovals = HubPluginApprovalStore()
+    /// Pending desktop sign-in requests for this space (docs/protocol.md §9.8; owner only, in-memory).
+    var pairRequests = PairRequestStore()
+    /// True once this space has received a `PairRequestsUpdate` on the live session.
+    fileprivate(set) var pairRequestsLoaded = false
     var fireKeeperSwap: Bonfire_V1_FireKeeperSwapStatus?
     var fireKeeperSwapPending: String?
     var canSwapFireKeeper: Bool {
@@ -299,6 +303,8 @@ final class Hubs {
     @ObservationIgnored var registerPush: ((HubLink) async -> Void)?
     /// A hub's fleet changed; the push code takes down what was handled.
     @ObservationIgnored var onFleet: ((Hub) -> Void)?
+    /// A hub's pending sign-in requests changed; the push code takes down answered/expired notifications.
+    @ObservationIgnored var onPairRequests: ((Hub) -> Void)?
 
     private static let cacheDir: URL = {
         let d = URL.applicationSupportDirectory.appending(path: "fleet", directoryHint: .isDirectory)
@@ -543,6 +549,12 @@ final class Hubs {
                 if case .online(let w) = st {
                     hub.rename(w.hubName)
                     hub.takeFirelinkUpdate(w.hasUpdate ? w.update : nil)
+                    if hub.account.role != "owner" || !w.capabilities.contains("pair_requests") {
+                        var store = hub.pairRequests
+                        store.clear()
+                        hub.pairRequests = store
+                        hub.pairRequestsLoaded = false
+                    }
                 }
                 if st.isOnline { was = true } else if was { hub.heardAt = .now; was = false }
             }
@@ -561,6 +573,18 @@ final class Hubs {
                     var store = hub.pluginApprovals
                     _ = store.apply(a)
                     hub.pluginApprovals = store
+                    continue
+                }
+                if case .pairRequestsUpdate(let u) = ev.body {
+                    var store = hub.pairRequests
+                    if hub.account.role == "owner" {
+                        store.apply(u)
+                    } else {
+                        store.clear()
+                    }
+                    hub.pairRequests = store
+                    hub.pairRequestsLoaded = true
+                    self?.onPairRequests?(hub)
                     continue
                 }
                 if case .fireKeeperSwapStatus(let swap) = ev.body, hub.canSwapFireKeeper {

@@ -3,6 +3,8 @@ const { pairTarget, pairPost, pairedSpace } = require('./network.cjs');
 
 const newRequest = '/v1/pair/requests';
 const rateLimited = '申请太频繁，请稍后再试';
+// The hub takes Go's names (docs/protocol.md §9.8), not Node's win32.
+const hubOS = (platform = process.platform) => (platform === 'win32' ? 'windows' : platform);
 const deviceName = () => `${Array.from(hostname().trim()).slice(0, 28).join('') || 'Bonfire'} desktop`;
 
 function readTicket(ticket) {
@@ -74,7 +76,7 @@ class SignIn {
         entry.hubId = hubId;
       } else {
         entry.target = pairTarget(input);
-        const { status, reply } = await post(entry.target, newRequest, { name, platform: 'desktop', os: process.platform },
+        const { status, reply } = await post(entry.target, newRequest, { name, platform: 'desktop', os: hubOS() },
           { status: 201, timeout: 15_000, signal });
         // A legacy hub serving the web UI only matches this path with its GET catch-all.
         if (status === 404 || status === 405) return null;
@@ -127,4 +129,4 @@ class SignIn {
   }
 }
 
-module.exports = { SignIn, approvalLink };
+module.exports = { SignIn, approvalLink, hubOS };

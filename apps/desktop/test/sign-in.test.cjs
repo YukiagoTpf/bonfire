@@ -81,3 +81,9 @@ test('sign-in keeps the wait secret in main, verifies TLS and falls back on a le
   assert.equal(await signIn.wait(context, local.id), 'expired');
   assert.equal(saved.length, 1);
 });
+
+test('sign-in reports the hub\'s OS names', () => {
+  const { hubOS } = require('../src/sign-in.cjs');
+  assert.equal(hubOS('win32'), 'windows');
+  assert.equal(hubOS('darwin'), 'darwin');
+});

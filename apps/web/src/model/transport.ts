@@ -134,6 +134,7 @@ export interface Transport {
   listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]>;
   /** Starts the hub's Fire Keeper session (owner only, StartSession{role: FIRE_KEEPER}). Throws ConflictError if already running/starting. */
   startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView>;
+  swapFireKeeper(input: import("./types").FireKeeperSwapRequest): Promise<void>;
   /** Confirms a draft Fire Keeper handoff (owner only, ConfirmHandoff). Throws MaybeDoneError if in-flight on drop/timeout. */
   confirmHandoff(handoffId: string): Promise<HandoffView>;
   /** Uploads a custom Fire Keeper avatar (owner only, PUT /v1/personas/fire_keeper). */

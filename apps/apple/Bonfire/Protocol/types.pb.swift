@@ -2183,6 +2183,20 @@ public nonisolated struct Bonfire_V1_SessionSummary: @unchecked Sendable {
     set {_uniqueStorage()._handoffs = newValue}
   }
 
+  public var fireKeeperReplaces: Bonfire_V1_SessionRef {
+    get {_storage._fireKeeperReplaces ?? Bonfire_V1_SessionRef()}
+    set {_uniqueStorage()._fireKeeperReplaces = newValue}
+  }
+  /// Returns true if `fireKeeperReplaces` has been explicitly set.
+  public var hasFireKeeperReplaces: Bool {_storage._fireKeeperReplaces != nil}
+  /// Clears the value of `fireKeeperReplaces`. Subsequent reads from it will return its default value.
+  public mutating func clearFireKeeperReplaces() {_uniqueStorage()._fireKeeperReplaces = nil}
+
+  public var fireKeeperReplacedAgent: String {
+    get {_storage._fireKeeperReplacedAgent}
+    set {_uniqueStorage()._fireKeeperReplacedAgent = newValue}
+  }
+
   public var rev: UInt64 {
     get {_storage._rev}
     set {_uniqueStorage()._rev = newValue}
@@ -5009,7 +5023,7 @@ nonisolated extension Bonfire_V1_SessionRef: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SessionSummary"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0\u{3}busy_default\0\u{1}sleeping\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}status_uncertain\0\u{3}repo_key\0\u{3}project_id\0\u{1}handoffs\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ref\0\u{1}agent\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{1}state\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}last_text\0\u{3}pending_interactions\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{3}last_turn_ended_at_ms\0\u{3}seen_at_ms\0\u{3}last_turn_duration_ms\0\u{1}queued\0\u{3}activity_kind\0\u{1}activity\0\u{3}activity_since_ms\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{3}context_tokens\0\u{3}context_window\0\u{1}compactions\0\u{1}rev\0\u{3}cost_usd\0\u{3}account_id\0\u{1}efforts\0\u{1}draft\0\u{1}background\0\u{1}emoji\0\u{3}emoji_by_user\0\u{3}agent_emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{3}title_by_user\0\u{3}agent_title\0\u{1}group\0\u{1}subgroup\0\u{1}todos\0\u{3}edited_files\0\u{3}lines_added\0\u{3}lines_removed\0\u{1}recent\0\u{1}role\0\u{1}parent\0\u{1}team\0\u{1}brief\0\u{1}attention\0\u{3}archived_at_ms\0\u{1}muted\0\u{3}done_at_ms\0\u{1}escalation\0\u{3}taken_over\0\u{3}board_column\0\u{3}team_queued\0\u{4}\u{8}turn_started_at_ms\0\u{3}busy_default\0\u{1}sleeping\0\u{3}sandbox_mode\0\u{3}mcp_servers\0\u{1}compacting\0\u{3}status_uncertain\0\u{3}repo_key\0\u{3}project_id\0\u{1}handoffs\0\u{3}fire_keeper_replaces\0\u{3}fire_keeper_replaced_agent\0")
 
   fileprivate class _StorageClass {
     var _ref: Bonfire_V1_SessionRef? = nil
@@ -5083,6 +5097,8 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
     var _repoKey: String = String()
     var _projectID: String = String()
     var _handoffs: [Bonfire_V1_Handoff] = []
+    var _fireKeeperReplaces: Bonfire_V1_SessionRef? = nil
+    var _fireKeeperReplacedAgent: String = String()
     var _rev: UInt64 = 0
 
       // This property is used as the initial default value for new instances of the type.
@@ -5165,6 +5181,8 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       _repoKey = source._repoKey
       _projectID = source._projectID
       _handoffs = source._handoffs
+      _fireKeeperReplaces = source._fireKeeperReplaces
+      _fireKeeperReplacedAgent = source._fireKeeperReplacedAgent
       _rev = source._rev
     }
   }
@@ -5256,6 +5274,8 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         case 77: try { try decoder.decodeSingularStringField(value: &_storage._repoKey) }()
         case 78: try { try decoder.decodeSingularStringField(value: &_storage._projectID) }()
         case 79: try { try decoder.decodeRepeatedMessageField(value: &_storage._handoffs) }()
+        case 80: try { try decoder.decodeSingularMessageField(value: &_storage._fireKeeperReplaces) }()
+        case 81: try { try decoder.decodeSingularStringField(value: &_storage._fireKeeperReplacedAgent) }()
         default: break
         }
       }
@@ -5484,6 +5504,12 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
       if !_storage._handoffs.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._handoffs, fieldNumber: 79)
       }
+      try { if let v = _storage._fireKeeperReplaces {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 80)
+      } }()
+      if !_storage._fireKeeperReplacedAgent.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._fireKeeperReplacedAgent, fieldNumber: 81)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -5564,6 +5590,8 @@ nonisolated extension Bonfire_V1_SessionSummary: SwiftProtobuf.Message, SwiftPro
         if _storage._repoKey != rhs_storage._repoKey {return false}
         if _storage._projectID != rhs_storage._projectID {return false}
         if _storage._handoffs != rhs_storage._handoffs {return false}
+        if _storage._fireKeeperReplaces != rhs_storage._fireKeeperReplaces {return false}
+        if _storage._fireKeeperReplacedAgent != rhs_storage._fireKeeperReplacedAgent {return false}
         if _storage._rev != rhs_storage._rev {return false}
         return true
       }

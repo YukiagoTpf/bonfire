@@ -32,10 +32,12 @@ struct ChatTimeline: View {
     @State private var store = ChatHandoffs.shared
     @State private var openTools: Set<String> = []
     @Environment(Navigator.self) private var nav: Navigator?
+    private var readOnly: Bool { hub.fleet.sessions[key]?.hostStatus == .notRunning }
 
     var body: some View {
         let protoHandoffs = (hub.fleet.sessions[key]?.handoffs ?? []).map { ProtocolHandoff($0, projects: hub.fleet.projects) }
-        let items = ChatItems.build(turns, live: live, sent: store.sent, handoffs: protoHandoffs, waiting: waiting) + (store.drafts[key] ?? []).map(ChatItem.handoff)
+        let drafts = readOnly ? [] : (store.drafts[key] ?? []).map(ChatItem.handoff)
+        let items = ChatItems.build(turns, live: live, sent: store.sent, handoffs: protoHandoffs, waiting: waiting) + drafts
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 row(item)
@@ -63,7 +65,7 @@ struct ChatTimeline: View {
                 .padding(.vertical, 4)
                 .accessibilityAddTraits(.isHeader)
         case .bubble(let b):
-            ChatBubbleRow(bubble: b, smiths: smiths) { draft($0, text: b.text) }
+            ChatBubbleRow(bubble: b, smiths: readOnly ? [] : smiths) { draft($0, text: b.text) }
         case .tools(let id, let t):
             ChatToolsLine(tools: t, open: openTools.contains(id)) {
                 withAnimation(.smooth) { openTools.formSymmetricDifference([id]) }
@@ -75,7 +77,7 @@ struct ChatTimeline: View {
                         hubGone: there == nil, onOpen: { open($0, in: there ?? hub) })
                 .padding(.leading, ChatBubbleRow.inset)
         case .protocolHandoff(let h):
-            ProtocolHandoffCard(hubs: hubs, hub: hub, handoff: h, onOpenSmith: onOpen, onOpenProject: {
+            ProtocolHandoffCard(hubs: hubs, hub: hub, handoff: h, readOnly: readOnly, onOpenSmith: onOpen, onOpenProject: {
                 nav?.open(.project(h.projectName, hubId: hub.id, projectId: h.projectId))
             })
             .padding(.leading, ChatBubbleRow.inset)
@@ -450,6 +452,7 @@ struct ProtocolHandoffCard: View {
     let hubs: Hubs
     let hub: Hub
     let handoff: ProtocolHandoff
+    var readOnly = false
     let onOpenSmith: (String) -> Void
     let onOpenProject: () -> Void
 
@@ -504,7 +507,7 @@ struct ProtocolHandoffCard: View {
 
     private var card: some View {
         let inFlight = handoff.state == .sending || sending
-        let isOwner = hub.canManageProjects
+        let isOwner = hub.canManageProjects && !readOnly
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.turn.up.right").foregroundStyle(.secondary)

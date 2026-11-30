@@ -107,6 +107,10 @@ export interface SessionView {
   machine: string;
   /** Latest handoffs from a Fire Keeper session (proto SessionSummary.handoffs). */
   handoffs?: HandoffView[];
+  launcher?: string;
+  fireKeeperReplaces?: string;
+  fireKeeperReplacedAgent?: AgentKind;
+  fireKeeperBusy?: boolean;
   agent: AgentKind;
   /** The agent's own words (ui-guidelines 11.2). */
   model: string;
@@ -360,6 +364,24 @@ export interface HubCapabilities {
   plugins: boolean;
   /** Owner-only Firelink plugin target and tool-call approvals (protocol §11.14). */
   hubPlugins: boolean;
+  fireKeeperSwap?: boolean;
+}
+
+export type FireKeeperSwapChoice = "wait" | "interrupt" | "skip";
+
+export interface FireKeeperSwapRequest {
+  previous: string;
+  machineId: string;
+  envId: string;
+  launcher: string;
+  handoff: FireKeeperSwapChoice;
+}
+
+export interface FireKeeperSwapView {
+  phase: "waiting" | "handoff" | "ending" | "starting" | "succeeded" | "failed" | "unknown";
+  agent?: AgentKind;
+  handoffUnconfirmed?: boolean;
+  problem?: string;
 }
 
 export interface EnvView {
@@ -622,6 +644,7 @@ export interface PersonaView {
 
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
+  fireKeeperSwap?: FireKeeperSwapView;
   hub: {
     name: string;
     connected: boolean;

@@ -435,6 +435,8 @@ message SessionSummary {
   string project_id = 78;
   // The latest handoffs from this Fire Keeper, including drafts.
   repeated Handoff handoffs = 79;
+  SessionRef fire_keeper_replaces = 80;
+  string fire_keeper_replaced_agent = 81;
   uint64 rev = 31;
 }
 

@@ -35,7 +35,7 @@ func (h *Hub) startFireKeeper(m *pb.StartSession) (*pb.SessionSummary, error) {
 		return nil, invalidf("Fire Keeper starts as a new session")
 	}
 	h.mu.Lock()
-	if h.ledger.fireStarting {
+	if h.ledger.fireStarting || swapBlocksStart(h.ledger.fireSwap) {
 		h.mu.Unlock()
 		return nil, protocol.Errorf("conflict", "Fire Keeper is already starting")
 	}
@@ -64,6 +64,10 @@ func (h *Hub) startFireKeeper(m *pb.StartSession) (*pb.SessionSummary, error) {
 		h.mu.Unlock()
 	}()
 
+	return h.launchFireKeeper(m, wireRole, nil)
+}
+
+func (h *Hub) launchFireKeeper(m *pb.StartSession, wireRole bool, swap *pb.FireKeeperSwapStatus) (*pb.SessionSummary, error) {
 	// Fire Keeper is a hub-owned role. The current runtime can launch an
 	// ordinary session before it learns the role and its memory directory.
 	start := proto.CloneOf(m)
@@ -78,12 +82,21 @@ func (h *Hub) startFireKeeper(m *pb.StartSession) (*pb.SessionSummary, error) {
 	}
 	got := rep.GetSessionSummary()
 	if !validID(got.GetRef().GetSessionId()) {
+		if swap != nil {
+			return nil, errors.New("the machine did not say which Fire Keeper it started")
+		}
 		return nil, protocol.Errorf(protocol.CodeInternal, "the machine did not say which session it started")
 	}
 	ref := &pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: got.Ref.SessionId}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s := h.sessions[sessionKey(ref)]
+	if s == nil && swap != nil {
+		// A runtime may resolve a provisional id before the launch reply arrives.
+		if reported := h.reportedFireKeeperSwapLocked(swap); reported != nil {
+			s = h.sessions[sessionKey(reported.Ref)]
+		}
+	}
 	if s == nil {
 		s = h.sessionLocked(ref)
 		s.sum = proto.CloneOf(got)
@@ -91,6 +104,10 @@ func (h *Hub) startFireKeeper(m *pb.StartSession) (*pb.SessionSummary, error) {
 		s.teamStarted = h.now()
 	}
 	s.sum.Role, s.sum.Parent, s.sum.RepoKey, s.sum.ProjectId = fireKeeperRole, nil, "", ""
+	if swap != nil {
+		s.sum.FireKeeperReplaces = cloneRef(swap.GetRequest().GetPrevious())
+		s.sum.FireKeeperReplacedAgent = swap.GetPreviousAgent()
+	}
 	s.sum.State = h.stateLocked(s.sum)
 	if err := h.publishWithLocked([]proto.Message{s.sum}, nil, nil); err != nil {
 		return nil, err
@@ -248,6 +265,10 @@ func (h *Hub) confirmHandoff(id string) (*pb.Handoff, error) {
 	if err != nil || draft.State != pb.HandoffState_HANDOFF_STATE_DRAFT {
 		h.mu.Unlock()
 		return draft, err
+	}
+	if s := h.sessions[keeper]; s != nil && s.sum.Role == fireKeeperRole && !running(s.sum) {
+		h.mu.Unlock()
+		return nil, forbiddenf("the previous Fire Keeper is read-only")
 	}
 	draft.State = pb.HandoffState_HANDOFF_STATE_SENDING
 	entry := h.entry(draft.ProjectId, pb.LedgerSource_LEDGER_SOURCE_USER, ledgerText(draft.Text), id)

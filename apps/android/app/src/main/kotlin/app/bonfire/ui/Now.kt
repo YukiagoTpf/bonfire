@@ -51,6 +51,8 @@ import app.bonfire.data.Placed
 import app.bonfire.data.keeperPlace
 import app.bonfire.data.escalationFiles
 import app.bonfire.data.isLeader
+import app.bonfire.data.fireKeeperEntry
+import app.bonfire.data.key
 import app.bonfire.data.waitsOnYou
 import app.bonfire.data.placed
 import app.bonfire.data.shows
@@ -115,6 +117,11 @@ fun NowScreen(
             item("update") { UpdateHint(updater, onOpen = onUpdates, Modifier.animateItem()) }
             for (h in states) {
                 hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg, Modifier.animateItem()) } }
+                h.fireKeeperEntry()?.let { keeper ->
+                    item("fire-keeper-${h.account.hubId}") {
+                        MoreLine("Fire Keeper", Modifier.animateItem(), card = true) { onOpen(h.account.hubId, keeper.ref.key()) }
+                    }
+                }
             }
             if (awayNotice != null && activeHub != null) {
                 item("away") {

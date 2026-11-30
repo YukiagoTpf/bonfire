@@ -313,6 +313,21 @@ struct LedgerTests {
         #expect(idxH1 < idxT2)
     }
 
+    @Test func fireKeeperSwapPrefersAnotherAgentAndBlocksUncertainStart() {
+        let current = SessionSummary.with { $0.agent = "agy"; $0.launcher = "agy-local" }
+        let launchers: [Bonfire_V1_Launcher] = [
+            .with { $0.name = "agy-local"; $0.agent = "agy" },
+            .with { $0.name = "agy-other"; $0.agent = "agy" },
+            .with { $0.name = "claude"; $0.agent = "claude" },
+        ]
+        #expect(fireKeeperSwapLaunchers(launchers, current: current, samePlace: true).map(\.name) == ["claude", "agy-other"])
+        #expect(fireKeeperSwapLaunchers(launchers, current: current, samePlace: false).map(\.name) == ["claude", "agy-local", "agy-other"])
+        let unknown = Bonfire_V1_FireKeeperSwapStatus.with { $0.phase = .unknown }
+        #expect(unknown.blocksNewFireKeeper && unknown.displayText?.contains("可能") == true)
+        let done = Bonfire_V1_FireKeeperSwapStatus.with { $0.phase = .succeeded; $0.agent = "claude" }
+        #expect(!done.blocksNewFireKeeper && done.displayText == "已换成 Claude Code")
+    }
+
     @Test func ledgerTimestampAndGitHashFormatting() {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!

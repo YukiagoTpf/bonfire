@@ -35,6 +35,7 @@ import { ProcessSteps } from "./ToolCalls";
 export function ChatTimeline({
   turns,
   handoffs,
+  readOnly,
   live,
   now,
   onRespond,
@@ -43,6 +44,7 @@ export function ChatTimeline({
 }: {
   turns: TurnView[];
   handoffs?: readonly HandoffView[];
+  readOnly?: boolean;
   live: boolean;
   now: number;
   onRespond: (interactionId: string, resolution: Resolution) => Promise<void>;
@@ -59,6 +61,7 @@ export function ChatTimeline({
             item={item}
             turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined}
             live={live}
+            readOnly={readOnly}
             now={now}
             onRespond={onRespond}
             onOpenSession={onOpenSession}
@@ -72,6 +75,7 @@ export function ChatTimeline({
 
 function ChatRow({
   item,
+  readOnly,
   turn,
   live,
   now,
@@ -80,6 +84,7 @@ function ChatRow({
   onOpenProject,
 }: {
   item: ChatItem;
+  readOnly?: boolean;
   turn?: TurnView;
   live: boolean;
   now: number;
@@ -102,7 +107,7 @@ function ChatRow({
       return (
         <AgentRow avatar={false}>
           <div className="min-w-0 flex-1">
-            <HandoffCard handoff={item.handoff} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
+            <HandoffCard handoff={item.handoff} readOnly={readOnly} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
           </div>
         </AgentRow>
       );

@@ -119,6 +119,10 @@ import app.bonfire.data.Hubs
 import app.bonfire.data.OutgoingFile
 import app.bonfire.data.SendOutcome
 import app.bonfire.data.SessionModel
+import app.bonfire.data.blocksSwap
+import app.bonfire.data.canRequestFireKeeperSwap
+import app.bonfire.data.fireKeeperSwapEnvs
+import app.bonfire.data.isFireKeeper
 import app.bonfire.data.isImage
 import app.bonfire.data.key
 import app.bonfire.data.leftAfterSend
@@ -136,6 +140,7 @@ import app.bonfire.ui.theme.tint
 import bonfire.v1.AgentUsage
 import bonfire.v1.Attachment
 import bonfire.v1.HostStatus
+import bonfire.v1.FireKeeperSwapStatus
 import bonfire.v1.Interaction
 import bonfire.v1.Item
 import bonfire.v1.QueueActionKind
@@ -240,6 +245,13 @@ fun SessionScreen(
     val cards = ownPendingCards(hub.fleet.pending, key)
     val state = summary?.state ?: SessionState.SESSION_STATE_UNKNOWN
     val ended = summary?.host_status == HostStatus.HOST_STATUS_NOT_RUNNING
+    val fireKeeper = summary?.isFireKeeper == true
+    val canSwap = fireKeeper && !ended && canRequestFireKeeperSwap(hub.account.role, hub.status) &&
+        hub.fleet.fireKeeperSwapEnvs().any { it.machine_id == ref.machine_id && it.env_id == ref.env_id }
+    var swapSheet by remember(hub.account.hubId, key) { mutableStateOf(false) }
+    var swapSubmitted by remember(hub.account.hubId, key) { mutableStateOf<Pair<FireKeeperSwapStatus?, String>?>(null) }
+    val swapStatus = hub.fireKeeperSwap
+    val swapPending = swapSubmitted?.takeIf { it.first == swapStatus }?.second
     val p = palette
 
     // Back in front on this page: what finished meanwhile is seen now.
@@ -415,9 +427,14 @@ fun SessionScreen(
                 val rename = avatars?.takeIf { summary != null && hub.account.hubId in LocalAvatarLook.current.nameable }
                     ?.let { a -> { a.rename(hub.account.hubId, key) } }
                 val live = !ended && (caps.focus || caps.files || caps.end)
-                if (live || newSession != null || resumeCommand != null || changeAvatar != null || rename != null) Box {
+                if (live || newSession != null || resumeCommand != null || changeAvatar != null || rename != null || canSwap) Box {
                     RoundIcon(Icons.Rounded.MoreHoriz, "更多会话操作", { menu = true })
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (canSwap) DropdownMenuItem(
+                            text = { Text("换 agent") },
+                            enabled = swapPending == null && !swapStatus?.phase.blocksSwap(),
+                            onClick = { menu = false; swapSheet = true },
+                        )
                         // A new tab beside this one; this session stays as it is.
                         if (newSession != null) DropdownMenuItem(
                             text = { Text("新建会话") }, leadingIcon = { Icon(Icons.Rounded.Add, null) },
@@ -481,6 +498,27 @@ fun SessionScreen(
                 }
             },
         )
+        if (fireKeeper && summary != null) {
+            FireKeeperSwapNotice(swapStatus, swapPending, Modifier.padding(horizontal = Space.l))
+            if (summary.fire_keeper_replaced_agent.isNotEmpty()) {
+                Text("接替了 ${fireKeeperAgentName(summary.fire_keeper_replaced_agent)} 的 Fire Keeper",
+                    modifier = Modifier.padding(horizontal = Space.l), style = MaterialTheme.typography.labelMedium, color = p.textSecondary)
+            }
+            summary.fire_keeper_replaces?.let { old ->
+                TextButton(onClick = { onOpen(old.key()) }) { Text("看上次的对话") }
+            }
+            if (ended && swapStatus?.request?.previous?.key() == key) {
+                swapStatus.replacement?.let { replacement ->
+                    TextButton(onClick = { onOpen(replacement.key()) }) { Text("看新的 Fire Keeper") }
+                }
+            }
+            if (swapSheet && canSwap) {
+                FireKeeperSwapSheet(hub, summary, link, onDismiss = { swapSheet = false }, onSubmitted = {
+                    swapSubmitted = swapStatus to it
+                    swapSheet = false
+                })
+            }
+        }
         if (confirmEnd) {
             fun end(closePane: Boolean) {
                 confirmEnd = false
@@ -1056,7 +1094,7 @@ private fun Composer(
         if (ended) {
             // The session has ended: run the agent again with the same
             // conversation (docs/features.md §2.2), where its environment can.
-            if (caps.start) Box(
+            if (caps.start && session?.isFireKeeper != true) Box(
                 Modifier.widthIn(max = ReadableWidth).fillMaxWidth().align(Alignment.CenterHorizontally)
                     .heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.panel)).background(p.ink)
                     .clickable(enabled = !resuming && session != null) { resume() },

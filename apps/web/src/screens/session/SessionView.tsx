@@ -174,6 +174,7 @@ export function SessionView({
                 <ChatTimeline
                   turns={detail.turns}
                   handoffs={session.handoffs}
+                  readOnly={session.ended}
                   live={session.attention === "working"}
                   now={hub.now}
                   onOpenSession={onOpenSession}

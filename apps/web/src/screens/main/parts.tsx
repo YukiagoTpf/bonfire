@@ -128,6 +128,7 @@ export interface Place {
   projectConflictNoteId?: string;
   projectSheet?: "rename" | "merge";
   startFireKeeperSheet?: boolean;
+  swapFireKeeperSheet?: boolean;
   manage?: boolean;
   addSpaceSheet?: boolean;
   plugins?: PluginsInitial | true;

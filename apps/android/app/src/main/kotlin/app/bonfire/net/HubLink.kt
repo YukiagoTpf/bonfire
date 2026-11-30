@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -37,7 +36,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 /** An error reply from the hub (docs/protocol.md §10). */
-class HubError(val code: String, message: String, val detail: Error? = null) : Exception(message)
+class HubError(val code: String, message: String, val detail: Error? = null, val sent: Boolean = false) : Exception(message) {
+    val inFlight: Boolean get() = sent || detail?.in_flight == true
+}
 
 /** Close codes (docs/protocol.md §3.3). */
 object CloseCode {
@@ -219,7 +220,7 @@ class HubLink(
                     socket,
                     Envelope(client_hello = ClientHello(
                         protocol_version = PROTOCOL_VERSION, app_version = appVersion, platform = "android",
-                        device_id = deviceId, capabilities = listOf("terminal", HUB_UPDATE_CAP, SPACES_CAP),
+                        device_id = deviceId, capabilities = listOf("terminal", HUB_UPDATE_CAP, SPACES_CAP, "fire_keeper_swap"),
                     )),
                 )
                 val welcome = reply.welcome ?: throw HubError("internal", "no welcome")
@@ -241,7 +242,7 @@ class HubLink(
             if (ws === socket) ws = null
             activeHttp = client
             _transport.value = SpaceTransport.Direct
-            for ((_, d) in pending) d.completeExceptionally(HubError("disconnected", DISCONNECTED))
+            for ((_, d) in pending) d.completeExceptionally(HubError("disconnected", DISCONNECTED, sent = true))
             pending.clear()
         }
         return AttemptResult(code, welcomed)
@@ -301,7 +302,7 @@ class HubLink(
             throw NotSent()
         }
         val reply = try {
-            withTimeout(timeoutMs) { d.await() }
+            withTimeoutOrNull(timeoutMs) { d.await() } ?: throw HubError("timeout", "Firelink 没有回应", sent = true)
         } finally {
             pending.remove(id)
         }

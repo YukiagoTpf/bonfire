@@ -24,6 +24,9 @@ import {
   LedgerPageReplySchema,
   LedgerSource,
   LedgerUpdateSchema,
+  FireKeeperSwapHandoff,
+  FireKeeperSwapPhase,
+  FireKeeperSwapStatusSchema,
   ProjectSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
 import {
@@ -577,6 +580,25 @@ describe("HubTransport", () => {
     last().serverClose(1006);
     await expect(maybe).rejects.toBeInstanceOf(MaybeDoneError);
     await expect(maybe).rejects.toThrow("可能已经发出去了，先看看对话里有没有");
+  });
+
+  it("subscribes to Fire Keeper swap status and treats a lost swap response as ambiguous", async () => {
+    const { t, last } = setup();
+    await last().welcome("Firelink", { capabilities: ["ledger", "fire_keeper_swap"], role: DeviceRole.OWNER });
+    await flush();
+    expect(last().requests("subscribe").some((r) => r.body.case === "subscribe" && r.body.value.topic === "fire_keeper_swap")).toBe(true);
+    last().okAll("subscribe");
+
+    const result = t.swapFireKeeper({ previous: KEY, machineId: "m1", envId: "runtime", launcher: "claude", handoff: "interrupt" });
+    await flush();
+    expect(lastBody(last(), "swapFireKeeper")).toMatchObject({
+      previous: ref("claude:a"), machineId: "m1", envId: "runtime", launcher: "claude", handoff: FireKeeperSwapHandoff.INTERRUPT,
+    });
+    last().push({ case: "fireKeeperSwapStatus", value: create(FireKeeperSwapStatusSchema, { phase: FireKeeperSwapPhase.HANDOFF }) });
+    await flush();
+    expect(t.getSnapshot().fireKeeperSwap).toMatchObject({ phase: "handoff" });
+    last().serverClose(1006);
+    await expect(result).rejects.toBeInstanceOf(MaybeDoneError);
   });
 
   it("uploads and deletes the Fire Keeper avatar over same-origin /v1/personas/fire_keeper", async () => {

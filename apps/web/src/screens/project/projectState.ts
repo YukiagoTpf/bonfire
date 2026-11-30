@@ -121,3 +121,8 @@ export function eligibleFireKeeperEnvs(envs: readonly EnvView[]): EnvView[] {
 export function pickDefaultLauncher(launchers: readonly LauncherOption[]): string {
   return launchers.find((l) => l.agent === "claude")?.name ?? launchers[0]?.name ?? "";
 }
+
+export function fireKeeperSwapLaunchers(launchers: readonly LauncherOption[], current: string | undefined, agent: string, sameEnv: boolean) {
+  const eligible = launchers.filter((l) => !sameEnv || (current ? l.name !== current : l.agent !== agent));
+  return [...eligible.filter((l) => l.agent !== agent), ...eligible.filter((l) => l.agent === agent)];
+}

@@ -129,6 +129,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
               onOpenProject={openProject}
               elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
               initialStartSheet={initial?.startFireKeeperSheet}
+              initialSwapSheet={initial?.swapFireKeeperSheet}
               onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
             />
           ),

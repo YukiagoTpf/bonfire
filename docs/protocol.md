@@ -132,6 +132,7 @@ message Error {
 | `runtime` | daemon（`DaemonHello`）、hub（两种 Welcome）、网页与桌面（`ClientHello`） | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
 | `ledger` | hub（两种 Welcome）、daemon（`DaemonHello`）、网页、桌面、iOS（`ClientHello`） | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
 | `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
+| `fire_keeper_swap` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`）、daemon（运行时的 `EnvInfo.caps`） | 更换 Fire Keeper 的启动配置和查看进度（第 5.9 节） |
 | `plugins` | daemon（`DaemonHello`）、hub（`DaemonWelcome`；`Welcome` 仅对报了此项的 owner 回）、网页、桌面、iOS、命令行（`ClientHello`） | 机器插件目录、管理请求和审计（第 11.13 节） |
 | `hub_plugins` | daemon（`DaemonHello`）、hub（`DaemonWelcome`；`Welcome` 仅在开了插件宿主且 owner 客户端报了此项时回）、网页、桌面、iOS、命令行（`ClientHello`） | Firelink 插件目标、agent 工具和 owner 审批（第 11.14 节） |
 | `spaces` | hub（`Welcome`）、iOS、Android、桌面（`ClientHello`） | 空间中转：`FleetUpdate.spaces`（`LinkedSpace`）、链路事件 `LinkAttention`（第 11.7 节，`spaces.md`） |
@@ -773,6 +774,9 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，搬 keys、目录、会话、任务、流水和沉淀，对源项目发 fleet 墓碑。
 - owner 用 `StartSession{role: FIRE_KEEPER}` 在本 hub 的运行时环境开 Fire Keeper。hub 保证只有一个活着的 Fire Keeper，在会话摘要里记录身份。报了 `ledger` 的 daemon 收到该角色，在 `cwd` 省略时使用权限为 `0700` 的 Fire Keeper 记忆目录。旧 daemon 收到普通运行时启动，请求需带允许的工作目录；hub 保存角色。
 - Fire Keeper 用会话 token 发 `DraftHandoff` 只起草。会话摘要带最近的 `Handoff`。owner 明确发 `ConfirmHandoff` 才写用户流水和投递给目标项目的 Smith，没有就开一个。重复确认同一个 id 回已有状态；hub 重启后不补发结果不明的转交。
+- owner 客户端与 hub 协商 `fire_keeper_swap`。旧会话和目标都需在本 hub 在线、支持 `fire_keeper_swap` 的运行时环境。客户端发 `SwapFireKeeper{previous, machine_id, env_id, launcher, handoff}`（867）；`previous` 是打开面板时的会话，模式必填（`WAIT`、`INTERRUPT`、`SKIP`）。旧会话已换或另一次换 agent 在进行时回 `conflict`。hub 先持久化再回 `Ok`；已发但未收到回复时查看进度。
+- 订阅 `fire_keeper_swap` 得到最新 `FireKeeperSwapStatus`（868），此后按阶段推送，重连重新订阅。hub 先向目标发 `StartSession{validate_fire_keeper_swap: true}` 检查策略、目录和启动配置。交接消息用 `now_if_idle`，运行时有待答卡片或排队消息时拒绝该消息。hub 从对话确认交接轮结束，再发 `EndSession`。收到结束应答后还要看到旧会话已经停止，才能发启动请求。
+- 启动成功后由 hub 在新会话摘要记录 `fire_keeper_replaces` 和 `fire_keeper_replaced_agent`（80、81）。hub 重启后把中途停止的操作标为失败或结果不明，由目标环境上报的活会话核对已发的启动，结果不明时不再发启动。
 - 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和仓库 key 要一份简报。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。仓库未知或项目没有登记这台电脑和这个环境的位置时回空。
 - `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 验证仓库位置已登记给这台电脑和这个环境，并按项目 id 与提交 id 去重。项目合并保留已有条目和游标，之后的提交上报按合并后的项目去重。完成整批持久化才回 `Ok`。
 
@@ -1860,6 +1864,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 | `focus` | `FocusSession` |
 | `board` | `MoveCard`（看板，见下面） |
 | `ledger` | `StartSession` 带 `SESSION_ROLE_FIRE_KEEPER` 时可以不给 `cwd`，daemon 用它的 Fire Keeper 记忆目录（`ledger.md` 第 6 节）。只有运行时环境报 |
+| `fire_keeper_swap` | 运行时支持 Fire Keeper 换 agent 的启动预检和交接（第 5.9 节） |
 
 - 回答卡片不在里面：有卡片就能答。
 - `host_kind` 是 `herdr` 或空（老版本）时不看 `caps`，什么都能做。插件的环境 `caps` 为空表示只能看。

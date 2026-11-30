@@ -125,7 +125,7 @@ final class HubLink {
 
     static let protocolVersion: UInt32 = 1
     /// Capabilities advertised in `ClientHello` (docs/protocol.md §3.6, §5.9, §11.7, §11.13).
-    static let clientCapabilities: [String] = ["terminal", "hub_update", "ledger", "plugins", "hub_plugins", "spaces"]
+    static let clientCapabilities: [String] = ["terminal", "hub_update", "ledger", "plugins", "hub_plugins", "spaces", "fire_keeper_swap"]
     static let callTimeout: Duration = .seconds(40)
     private static let backoffMin = 1.0
     private static let backoffMax = 30.0

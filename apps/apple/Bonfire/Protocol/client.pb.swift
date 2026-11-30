@@ -820,6 +820,9 @@ public nonisolated struct Bonfire_V1_StartSession: Sendable {
   /// Separate sandbox mode axis for agents that expose one (Codex).
   public var sandboxMode: String = String()
 
+  /// Hub-only preflight for replacing a Fire Keeper. Never launches an agent.
+  public var validateFireKeeperSwap: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3315,7 +3318,7 @@ nonisolated extension Bonfire_V1_ItemFullRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".StartSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}launcher\0\u{1}prompt\0\u{1}workspace\0\u{3}resume_agent_session_id\0\u{1}model\0\u{1}effort\0\u{3}permission_mode\0\u{1}attachments\0\u{1}role\0\u{3}parent_pane_id\0\u{3}task_title\0\u{3}sandbox_mode\0\u{3}validate_fire_keeper_swap\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3338,6 +3341,7 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
       case 13: try { try decoder.decodeSingularStringField(value: &self.parentPaneID) }()
       case 14: try { try decoder.decodeSingularStringField(value: &self.taskTitle) }()
       case 15: try { try decoder.decodeSingularStringField(value: &self.sandboxMode) }()
+      case 16: try { try decoder.decodeSingularBoolField(value: &self.validateFireKeeperSwap) }()
       default: break
       }
     }
@@ -3389,6 +3393,9 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     if !self.sandboxMode.isEmpty {
       try visitor.visitSingularStringField(value: self.sandboxMode, fieldNumber: 15)
     }
+    if self.validateFireKeeperSwap != false {
+      try visitor.visitSingularBoolField(value: self.validateFireKeeperSwap, fieldNumber: 16)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3408,6 +3415,7 @@ nonisolated extension Bonfire_V1_StartSession: SwiftProtobuf.Message, SwiftProto
     if lhs.parentPaneID != rhs.parentPaneID {return false}
     if lhs.taskTitle != rhs.taskTitle {return false}
     if lhs.sandboxMode != rhs.sandboxMode {return false}
+    if lhs.validateFireKeeperSwap != rhs.validateFireKeeperSwap {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

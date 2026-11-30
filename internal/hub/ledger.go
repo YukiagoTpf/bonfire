@@ -28,6 +28,7 @@ type ledgerState struct {
 	byLeader     map[string]string
 	subscribers  map[string]map[sink]bool
 	fireStarting bool
+	fireSwap     *pb.FireKeeperSwapStatus
 	handoffRoute sync.Mutex
 }
 

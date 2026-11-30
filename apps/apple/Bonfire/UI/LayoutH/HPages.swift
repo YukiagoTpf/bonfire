@@ -74,38 +74,101 @@ struct HFireKeeperPage: View {
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
     @State private var startSheet = false
+    @State private var swapSheet: FireKeeperSwapTarget?
 
     private var activeSpaceId: String? { spaceId ?? hubs.activeHub?.id }
+    private var activeHub: Hub? { hubs.hub(activeSpaceId ?? "") }
+    private var swapBlocked: Bool {
+        activeHub?.fireKeeperSwapPending != nil || activeHub?.fireKeeperSwap?.blocksNewFireKeeper == true
+    }
 
     var body: some View {
-        if let (hub, key) = hubs.fireKeeper(in: activeSpaceId) {
-            SessionView(hubs: hubs, hub: hub, key: key,
-                        onOpen: { nav.open(.session(hub: hub.id, key: $0)) },
-                        onNewSession: hub.account.role == "owner" ? actions.newSession : nil,
-                        lead: AnyView(FireKeeperHero(hubId: hub.id)))
-                // Distinct view identity per (hub, key) so switching spaces never mixes drafts or scroll state.
-                .id("\(hub.id)|\(key)")
-                .background { FireKeeperGlow() }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    HubPluginApprovalNoticeButton(hub: hub) {
-                        nav.open(.plugins(hubId: hub.id))
+        Group {
+            if let (hub, key) = hubs.fireKeeper(in: activeSpaceId), let current = hub.fleet.sessions[key] {
+                SessionView(hubs: hubs, hub: hub, key: key,
+                            onOpen: { nav.open(.session(hub: hub.id, key: $0)) },
+                            onNewSession: hub.account.role == "owner" ? actions.newSession : nil,
+                            lead: AnyView(fireKeeperLead(hub, current: current)))
+                    // Distinct view identity per (hub, key) so switching spaces never mixes drafts or scroll state.
+                    .id("\(hub.id)|\(key)")
+                    .background { FireKeeperGlow() }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        VStack(spacing: 6) {
+                            HubPluginApprovalNoticeButton(hub: hub) {
+                                nav.open(.plugins(hubId: hub.id))
+                            }
+                            swapNotice(hub)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-        } else {
-            emptyState
-                .background { FireKeeperGlow() }
-                .sheet(isPresented: $startSheet) {
-                    HFireKeeperStartSheet(hubs: hubs, spaceId: activeSpaceId)
-                }
-                #if DEBUG
-                .onAppear {
-                    if ProcessInfo.processInfo.environment["BONFIRE_DEMO_FK_SHEET"] == "1" {
-                        startSheet = true
+            } else {
+                emptyState
+                    .background { FireKeeperGlow() }
+                    .sheet(isPresented: $startSheet) {
+                        HFireKeeperStartSheet(hubs: hubs, spaceId: activeSpaceId)
                     }
-                }
-                #endif
+                    #if DEBUG
+                    .onAppear {
+                        if ProcessInfo.processInfo.environment["BONFIRE_DEMO_FK_SHEET"] == "1" {
+                            startSheet = true
+                        }
+                    }
+                    #endif
+            }
+        }
+        .sheet(item: $swapSheet) { target in
+            HFireKeeperStartSheet(hubs: hubs, spaceId: target.hubId, previous: target.previous)
+        }
+        .onChange(of: activeSpaceId) { _, _ in swapSheet = nil }
+        #if DEBUG
+        .onAppear {
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_FK_SWAP"] == "sheet",
+               let (hub, key) = hubs.fireKeeper(in: activeSpaceId), let previous = hub.fleet.sessions[key] {
+                swapSheet = FireKeeperSwapTarget(hubId: hub.id, previous: previous)
+            }
+        }
+        #endif
+    }
+
+    private struct FireKeeperSwapTarget: Identifiable {
+        let hubId: String
+        let previous: SessionSummary
+        var id: String { "\(hubId)|\(previous.ref.key)" }
+    }
+
+    private func fireKeeperLead(_ hub: Hub, current: SessionSummary) -> some View {
+        let canSwap = hub.canSwapFireKeeper && hubs.fireKeeperPlaces(in: hub.id).contains {
+            $0.hasSwapCap && $0.machineId == current.ref.machineID && $0.envId == current.ref.envID
+        }
+        let replaced = current.hasFireKeeperReplaces ? hub.fleet.sessions[current.fireKeeperReplaces.key] : nil
+        let previous = replaced ?? hubs.endedFireKeeper(in: hub.id)?.session
+        return VStack(spacing: 8) {
+            FireKeeperHero(hubId: hub.id)
+            if !current.fireKeeperReplacedAgent.isEmpty {
+                Text("接替了 \(fireKeeperAgentName(current.fireKeeperReplacedAgent)) 的 Fire Keeper")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if canSwap {
+                Button("换 agent") { swapSheet = FireKeeperSwapTarget(hubId: hub.id, previous: current) }
+                    .buttonStyle(.bordered).disabled(swapBlocked)
+            }
+            if let previous, previous.hostStatus == .notRunning {
+                Button("看上次的对话") { nav.open(.session(hub: hub.id, key: previous.ref.key)) }
+                    .buttonStyle(.plain).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func swapNotice(_ hub: Hub) -> some View {
+        if let pending = hub.fireKeeperSwapPending {
+            NoticeLine(kind: .warning, text: pending)
+        } else if let swap = hub.fireKeeperSwap, let text = swap.displayText {
+            NoticeLine(kind: swap.phase == .failed ? .error : swap.phase == .unknown ? .warning : .info, text: text)
+            if swap.handoffUnconfirmed {
+                NoticeLine(kind: .warning, text: "旧 agent 的交接未确认，请查看原来的笔记。")
+            }
         }
     }
 
@@ -123,6 +186,8 @@ struct HFireKeeperPage: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
+                swapNotice(hub)
+                    .padding(.horizontal, 16)
             }
         ContentUnavailableView {
             VStack(spacing: 12) {
@@ -141,7 +206,7 @@ struct HFireKeeperPage: View {
             }
         } actions: {
             VStack(spacing: 10) {
-                if hasLedger && isOwner && !places.isEmpty {
+                if hasLedger && isOwner && !places.isEmpty && !swapBlocked {
                     Button { startSheet = true } label: {
                         Text("开一个 \(HNames.fireKeeper)").fixedSize()
                     }
@@ -166,6 +231,46 @@ struct HFireKeeperPage: View {
                 }
             }
         }
+        }
+    }
+}
+
+func fireKeeperAgentName(_ name: String) -> String {
+    switch name {
+    case "claude": "Claude Code"
+    case "codex": "Codex"
+    case "agy": "Agy"
+    case "pi": "Pi"
+    case "grok": "Grok"
+    default: name.isEmpty ? "新 agent" : name
+    }
+}
+
+extension Bonfire_V1_FireKeeperSwapStatus {
+    var blocksNewFireKeeper: Bool {
+        switch phase {
+        case .waiting, .handoff, .ending, .starting, .unknown: true
+        default: false
+        }
+    }
+
+    var displayText: String? {
+        switch phase {
+        case .waiting: "等这一轮结束…"
+        case .handoff: "正在交接…"
+        case .ending: "正在结束旧会话…"
+        case .starting: "正在启动新 agent…"
+        case .succeeded: "已换成 \(fireKeeperAgentName(agent))"
+        case .unknown: "新 agent 可能已经启动，请查看当前状态"
+        case .failed:
+            switch problem {
+            case "target_unavailable": "目标启动配置不可用，请检查这台电脑的运行时设置"
+            case "old_busy": "旧会话仍在工作，请等它结束或重新选择交接方式"
+            case "end_failed", "end_unconfirmed": "没确认旧会话结束，请查看当前状态"
+            case "start_failed": "没启动新 agent，请检查目标电脑后重新开启 Fire Keeper"
+            default: "没换成 agent，请查看当前会话"
+            }
+        default: nil
         }
     }
 }

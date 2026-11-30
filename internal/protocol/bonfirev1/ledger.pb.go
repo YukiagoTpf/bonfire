@@ -195,6 +195,122 @@ func (LedgerNoteKind) EnumDescriptor() ([]byte, []int) {
 	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{2}
 }
 
+type FireKeeperSwapHandoff int32
+
+const (
+	FireKeeperSwapHandoff_FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED FireKeeperSwapHandoff = 0
+	FireKeeperSwapHandoff_FIRE_KEEPER_SWAP_HANDOFF_WAIT        FireKeeperSwapHandoff = 1
+	FireKeeperSwapHandoff_FIRE_KEEPER_SWAP_HANDOFF_INTERRUPT   FireKeeperSwapHandoff = 2
+	FireKeeperSwapHandoff_FIRE_KEEPER_SWAP_HANDOFF_SKIP        FireKeeperSwapHandoff = 3
+)
+
+// Enum value maps for FireKeeperSwapHandoff.
+var (
+	FireKeeperSwapHandoff_name = map[int32]string{
+		0: "FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED",
+		1: "FIRE_KEEPER_SWAP_HANDOFF_WAIT",
+		2: "FIRE_KEEPER_SWAP_HANDOFF_INTERRUPT",
+		3: "FIRE_KEEPER_SWAP_HANDOFF_SKIP",
+	}
+	FireKeeperSwapHandoff_value = map[string]int32{
+		"FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED": 0,
+		"FIRE_KEEPER_SWAP_HANDOFF_WAIT":        1,
+		"FIRE_KEEPER_SWAP_HANDOFF_INTERRUPT":   2,
+		"FIRE_KEEPER_SWAP_HANDOFF_SKIP":        3,
+	}
+)
+
+func (x FireKeeperSwapHandoff) Enum() *FireKeeperSwapHandoff {
+	p := new(FireKeeperSwapHandoff)
+	*p = x
+	return p
+}
+
+func (x FireKeeperSwapHandoff) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FireKeeperSwapHandoff) Descriptor() protoreflect.EnumDescriptor {
+	return file_bonfire_v1_ledger_proto_enumTypes[3].Descriptor()
+}
+
+func (FireKeeperSwapHandoff) Type() protoreflect.EnumType {
+	return &file_bonfire_v1_ledger_proto_enumTypes[3]
+}
+
+func (x FireKeeperSwapHandoff) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FireKeeperSwapHandoff.Descriptor instead.
+func (FireKeeperSwapHandoff) EnumDescriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{3}
+}
+
+type FireKeeperSwapPhase int32
+
+const (
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED FireKeeperSwapPhase = 0
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_WAITING     FireKeeperSwapPhase = 1
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_HANDOFF     FireKeeperSwapPhase = 2
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_ENDING      FireKeeperSwapPhase = 3
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_STARTING    FireKeeperSwapPhase = 4
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_SUCCEEDED   FireKeeperSwapPhase = 5
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_FAILED      FireKeeperSwapPhase = 6
+	FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_UNKNOWN     FireKeeperSwapPhase = 7
+)
+
+// Enum value maps for FireKeeperSwapPhase.
+var (
+	FireKeeperSwapPhase_name = map[int32]string{
+		0: "FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED",
+		1: "FIRE_KEEPER_SWAP_PHASE_WAITING",
+		2: "FIRE_KEEPER_SWAP_PHASE_HANDOFF",
+		3: "FIRE_KEEPER_SWAP_PHASE_ENDING",
+		4: "FIRE_KEEPER_SWAP_PHASE_STARTING",
+		5: "FIRE_KEEPER_SWAP_PHASE_SUCCEEDED",
+		6: "FIRE_KEEPER_SWAP_PHASE_FAILED",
+		7: "FIRE_KEEPER_SWAP_PHASE_UNKNOWN",
+	}
+	FireKeeperSwapPhase_value = map[string]int32{
+		"FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED": 0,
+		"FIRE_KEEPER_SWAP_PHASE_WAITING":     1,
+		"FIRE_KEEPER_SWAP_PHASE_HANDOFF":     2,
+		"FIRE_KEEPER_SWAP_PHASE_ENDING":      3,
+		"FIRE_KEEPER_SWAP_PHASE_STARTING":    4,
+		"FIRE_KEEPER_SWAP_PHASE_SUCCEEDED":   5,
+		"FIRE_KEEPER_SWAP_PHASE_FAILED":      6,
+		"FIRE_KEEPER_SWAP_PHASE_UNKNOWN":     7,
+	}
+)
+
+func (x FireKeeperSwapPhase) Enum() *FireKeeperSwapPhase {
+	p := new(FireKeeperSwapPhase)
+	*p = x
+	return p
+}
+
+func (x FireKeeperSwapPhase) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FireKeeperSwapPhase) Descriptor() protoreflect.EnumDescriptor {
+	return file_bonfire_v1_ledger_proto_enumTypes[4].Descriptor()
+}
+
+func (FireKeeperSwapPhase) Type() protoreflect.EnumType {
+	return &file_bonfire_v1_ledger_proto_enumTypes[4]
+}
+
+func (x FireKeeperSwapPhase) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FireKeeperSwapPhase.Descriptor instead.
+func (FireKeeperSwapPhase) EnumDescriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{4}
+}
+
 type Project struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1603,6 +1719,175 @@ func (x *ConfirmHandoff) GetHandoffId() string {
 	return ""
 }
 
+type SwapFireKeeper struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Previous      *SessionRef            `protobuf:"bytes,1,opt,name=previous,proto3" json:"previous,omitempty"`
+	MachineId     string                 `protobuf:"bytes,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	EnvId         string                 `protobuf:"bytes,3,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Launcher      string                 `protobuf:"bytes,4,opt,name=launcher,proto3" json:"launcher,omitempty"`
+	Handoff       FireKeeperSwapHandoff  `protobuf:"varint,5,opt,name=handoff,proto3,enum=bonfire.v1.FireKeeperSwapHandoff" json:"handoff,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SwapFireKeeper) Reset() {
+	*x = SwapFireKeeper{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SwapFireKeeper) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SwapFireKeeper) ProtoMessage() {}
+
+func (x *SwapFireKeeper) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SwapFireKeeper.ProtoReflect.Descriptor instead.
+func (*SwapFireKeeper) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *SwapFireKeeper) GetPrevious() *SessionRef {
+	if x != nil {
+		return x.Previous
+	}
+	return nil
+}
+
+func (x *SwapFireKeeper) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+func (x *SwapFireKeeper) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *SwapFireKeeper) GetLauncher() string {
+	if x != nil {
+		return x.Launcher
+	}
+	return ""
+}
+
+func (x *SwapFireKeeper) GetHandoff() FireKeeperSwapHandoff {
+	if x != nil {
+		return x.Handoff
+	}
+	return FireKeeperSwapHandoff_FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED
+}
+
+// Latest owner-only status; a subscription also returns this on reconnect.
+type FireKeeperSwapStatus struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Request            *SwapFireKeeper        `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	Phase              FireKeeperSwapPhase    `protobuf:"varint,2,opt,name=phase,proto3,enum=bonfire.v1.FireKeeperSwapPhase" json:"phase,omitempty"`
+	Replacement        *SessionRef            `protobuf:"bytes,3,opt,name=replacement,proto3" json:"replacement,omitempty"`
+	Agent              string                 `protobuf:"bytes,4,opt,name=agent,proto3" json:"agent,omitempty"`
+	HandoffUnconfirmed bool                   `protobuf:"varint,5,opt,name=handoff_unconfirmed,json=handoffUnconfirmed,proto3" json:"handoff_unconfirmed,omitempty"`
+	Problem            string                 `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
+	PreviousAgent      string                 `protobuf:"bytes,7,opt,name=previous_agent,json=previousAgent,proto3" json:"previous_agent,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *FireKeeperSwapStatus) Reset() {
+	*x = FireKeeperSwapStatus{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FireKeeperSwapStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FireKeeperSwapStatus) ProtoMessage() {}
+
+func (x *FireKeeperSwapStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FireKeeperSwapStatus.ProtoReflect.Descriptor instead.
+func (*FireKeeperSwapStatus) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *FireKeeperSwapStatus) GetRequest() *SwapFireKeeper {
+	if x != nil {
+		return x.Request
+	}
+	return nil
+}
+
+func (x *FireKeeperSwapStatus) GetPhase() FireKeeperSwapPhase {
+	if x != nil {
+		return x.Phase
+	}
+	return FireKeeperSwapPhase_FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED
+}
+
+func (x *FireKeeperSwapStatus) GetReplacement() *SessionRef {
+	if x != nil {
+		return x.Replacement
+	}
+	return nil
+}
+
+func (x *FireKeeperSwapStatus) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+func (x *FireKeeperSwapStatus) GetHandoffUnconfirmed() bool {
+	if x != nil {
+		return x.HandoffUnconfirmed
+	}
+	return false
+}
+
+func (x *FireKeeperSwapStatus) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+func (x *FireKeeperSwapStatus) GetPreviousAgent() string {
+	if x != nil {
+		return x.PreviousAgent
+	}
+	return ""
+}
+
 type AgentLedgerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Operation:
@@ -1621,7 +1906,7 @@ type AgentLedgerRequest struct {
 
 func (x *AgentLedgerRequest) Reset() {
 	*x = AgentLedgerRequest{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[21]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1633,7 +1918,7 @@ func (x *AgentLedgerRequest) String() string {
 func (*AgentLedgerRequest) ProtoMessage() {}
 
 func (x *AgentLedgerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[21]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1646,7 +1931,7 @@ func (x *AgentLedgerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentLedgerRequest.ProtoReflect.Descriptor instead.
 func (*AgentLedgerRequest) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{21}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AgentLedgerRequest) GetOperation() isAgentLedgerRequest_Operation {
@@ -1782,7 +2067,7 @@ type AgentLedgerReply struct {
 
 func (x *AgentLedgerReply) Reset() {
 	*x = AgentLedgerReply{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[22]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1794,7 +2079,7 @@ func (x *AgentLedgerReply) String() string {
 func (*AgentLedgerReply) ProtoMessage() {}
 
 func (x *AgentLedgerReply) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[22]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1807,7 +2092,7 @@ func (x *AgentLedgerReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentLedgerReply.ProtoReflect.Descriptor instead.
 func (*AgentLedgerReply) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{22}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AgentLedgerReply) GetResult() isAgentLedgerReply_Result {
@@ -1925,7 +2210,7 @@ type ProjectContextRequest struct {
 
 func (x *ProjectContextRequest) Reset() {
 	*x = ProjectContextRequest{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[23]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1937,7 +2222,7 @@ func (x *ProjectContextRequest) String() string {
 func (*ProjectContextRequest) ProtoMessage() {}
 
 func (x *ProjectContextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[23]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1950,7 +2235,7 @@ func (x *ProjectContextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectContextRequest.ProtoReflect.Descriptor instead.
 func (*ProjectContextRequest) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{23}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ProjectContextRequest) GetEnvId() string {
@@ -1992,7 +2277,7 @@ type ProjectContextReply struct {
 
 func (x *ProjectContextReply) Reset() {
 	*x = ProjectContextReply{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[24]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2004,7 +2289,7 @@ func (x *ProjectContextReply) String() string {
 func (*ProjectContextReply) ProtoMessage() {}
 
 func (x *ProjectContextReply) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[24]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2017,7 +2302,7 @@ func (x *ProjectContextReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectContextReply.ProtoReflect.Descriptor instead.
 func (*ProjectContextReply) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{24}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ProjectContextReply) GetBrief() string {
@@ -2053,7 +2338,7 @@ type ReportGitCommits struct {
 
 func (x *ReportGitCommits) Reset() {
 	*x = ReportGitCommits{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[25]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2065,7 +2350,7 @@ func (x *ReportGitCommits) String() string {
 func (*ReportGitCommits) ProtoMessage() {}
 
 func (x *ReportGitCommits) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[25]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2078,7 +2363,7 @@ func (x *ReportGitCommits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportGitCommits.ProtoReflect.Descriptor instead.
 func (*ReportGitCommits) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{25}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ReportGitCommits) GetEnvId() string {
@@ -2121,7 +2406,7 @@ type GitCommit struct {
 
 func (x *GitCommit) Reset() {
 	*x = GitCommit{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[26]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2133,7 +2418,7 @@ func (x *GitCommit) String() string {
 func (*GitCommit) ProtoMessage() {}
 
 func (x *GitCommit) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[26]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2146,7 +2431,7 @@ func (x *GitCommit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitCommit.ProtoReflect.Descriptor instead.
 func (*GitCommit) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{26}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GitCommit) GetId() string {
@@ -2296,7 +2581,22 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x04text\x18\x02 \x01(\tR\x04text\"/\n" +
 	"\x0eConfirmHandoff\x12\x1d\n" +
 	"\n" +
-	"handoff_id\x18\x01 \x01(\tR\thandoffId\"\xd8\x02\n" +
+	"handoff_id\x18\x01 \x01(\tR\thandoffId\"\xd3\x01\n" +
+	"\x0eSwapFireKeeper\x122\n" +
+	"\bprevious\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\bprevious\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x02 \x01(\tR\tmachineId\x12\x15\n" +
+	"\x06env_id\x18\x03 \x01(\tR\x05envId\x12\x1a\n" +
+	"\blauncher\x18\x04 \x01(\tR\blauncher\x12;\n" +
+	"\ahandoff\x18\x05 \x01(\x0e2!.bonfire.v1.FireKeeperSwapHandoffR\ahandoff\"\xc5\x02\n" +
+	"\x14FireKeeperSwapStatus\x124\n" +
+	"\arequest\x18\x01 \x01(\v2\x1a.bonfire.v1.SwapFireKeeperR\arequest\x125\n" +
+	"\x05phase\x18\x02 \x01(\x0e2\x1f.bonfire.v1.FireKeeperSwapPhaseR\x05phase\x128\n" +
+	"\vreplacement\x18\x03 \x01(\v2\x16.bonfire.v1.SessionRefR\vreplacement\x12\x14\n" +
+	"\x05agent\x18\x04 \x01(\tR\x05agent\x12/\n" +
+	"\x13handoff_unconfirmed\x18\x05 \x01(\bR\x12handoffUnconfirmed\x12\x18\n" +
+	"\aproblem\x18\x06 \x01(\tR\aproblem\x12%\n" +
+	"\x0eprevious_agent\x18\a \x01(\tR\rpreviousAgent\"\xd8\x02\n" +
 	"\x12AgentLedgerRequest\x12,\n" +
 	"\x04page\x18\x01 \x01(\v2\x16.bonfire.v1.LedgerPageH\x00R\x04page\x12/\n" +
 	"\x05notes\x18\x02 \x01(\v2\x17.bonfire.v1.LedgerNotesH\x00R\x05notes\x12.\n" +
@@ -2353,7 +2653,21 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x19LEDGER_NOTE_KIND_DECISION\x10\x01\x12\x1f\n" +
 	"\x1bLEDGER_NOTE_KIND_CONVENTION\x10\x02\x12\x19\n" +
 	"\x15LEDGER_NOTE_KIND_OPEN\x10\x03\x12\x1c\n" +
-	"\x18LEDGER_NOTE_KIND_PITFALL\x10\x04BEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
+	"\x18LEDGER_NOTE_KIND_PITFALL\x10\x04*\xaf\x01\n" +
+	"\x15FireKeeperSwapHandoff\x12(\n" +
+	"$FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dFIRE_KEEPER_SWAP_HANDOFF_WAIT\x10\x01\x12&\n" +
+	"\"FIRE_KEEPER_SWAP_HANDOFF_INTERRUPT\x10\x02\x12!\n" +
+	"\x1dFIRE_KEEPER_SWAP_HANDOFF_SKIP\x10\x03*\xba\x02\n" +
+	"\x13FireKeeperSwapPhase\x12&\n" +
+	"\"FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eFIRE_KEEPER_SWAP_PHASE_WAITING\x10\x01\x12\"\n" +
+	"\x1eFIRE_KEEPER_SWAP_PHASE_HANDOFF\x10\x02\x12!\n" +
+	"\x1dFIRE_KEEPER_SWAP_PHASE_ENDING\x10\x03\x12#\n" +
+	"\x1fFIRE_KEEPER_SWAP_PHASE_STARTING\x10\x04\x12$\n" +
+	" FIRE_KEEPER_SWAP_PHASE_SUCCEEDED\x10\x05\x12!\n" +
+	"\x1dFIRE_KEEPER_SWAP_PHASE_FAILED\x10\x06\x12\"\n" +
+	"\x1eFIRE_KEEPER_SWAP_PHASE_UNKNOWN\x10\aBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
 	file_bonfire_v1_ledger_proto_rawDescOnce sync.Once
@@ -2367,78 +2681,88 @@ func file_bonfire_v1_ledger_proto_rawDescGZIP() []byte {
 	return file_bonfire_v1_ledger_proto_rawDescData
 }
 
-var file_bonfire_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_bonfire_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_bonfire_v1_ledger_proto_goTypes = []any{
 	(TaskState)(0),                // 0: bonfire.v1.TaskState
 	(LedgerSource)(0),             // 1: bonfire.v1.LedgerSource
 	(LedgerNoteKind)(0),           // 2: bonfire.v1.LedgerNoteKind
-	(*Project)(nil),               // 3: bonfire.v1.Project
-	(*ProjectLocation)(nil),       // 4: bonfire.v1.ProjectLocation
-	(*Task)(nil),                  // 5: bonfire.v1.Task
-	(*TaskAcceptance)(nil),        // 6: bonfire.v1.TaskAcceptance
-	(*TaskCriterion)(nil),         // 7: bonfire.v1.TaskCriterion
-	(*TaskEvidence)(nil),          // 8: bonfire.v1.TaskEvidence
-	(*LedgerEntry)(nil),           // 9: bonfire.v1.LedgerEntry
-	(*LedgerNote)(nil),            // 10: bonfire.v1.LedgerNote
-	(*LedgerPage)(nil),            // 11: bonfire.v1.LedgerPage
-	(*LedgerPageReply)(nil),       // 12: bonfire.v1.LedgerPageReply
-	(*LedgerNotes)(nil),           // 13: bonfire.v1.LedgerNotes
-	(*LedgerNotesReply)(nil),      // 14: bonfire.v1.LedgerNotesReply
-	(*LedgerUpdate)(nil),          // 15: bonfire.v1.LedgerUpdate
-	(*AddLedgerEntry)(nil),        // 16: bonfire.v1.AddLedgerEntry
-	(*SaveLedgerNote)(nil),        // 17: bonfire.v1.SaveLedgerNote
-	(*RenameProject)(nil),         // 18: bonfire.v1.RenameProject
-	(*MergeProjects)(nil),         // 19: bonfire.v1.MergeProjects
-	(*EditTask)(nil),              // 20: bonfire.v1.EditTask
-	(*TaskTools)(nil),             // 21: bonfire.v1.TaskTools
-	(*DraftHandoff)(nil),          // 22: bonfire.v1.DraftHandoff
-	(*ConfirmHandoff)(nil),        // 23: bonfire.v1.ConfirmHandoff
-	(*AgentLedgerRequest)(nil),    // 24: bonfire.v1.AgentLedgerRequest
-	(*AgentLedgerReply)(nil),      // 25: bonfire.v1.AgentLedgerReply
-	(*ProjectContextRequest)(nil), // 26: bonfire.v1.ProjectContextRequest
-	(*ProjectContextReply)(nil),   // 27: bonfire.v1.ProjectContextReply
-	(*ReportGitCommits)(nil),      // 28: bonfire.v1.ReportGitCommits
-	(*GitCommit)(nil),             // 29: bonfire.v1.GitCommit
-	(*Attachment)(nil),            // 30: bonfire.v1.Attachment
-	(*Handoff)(nil),               // 31: bonfire.v1.Handoff
+	(FireKeeperSwapHandoff)(0),    // 3: bonfire.v1.FireKeeperSwapHandoff
+	(FireKeeperSwapPhase)(0),      // 4: bonfire.v1.FireKeeperSwapPhase
+	(*Project)(nil),               // 5: bonfire.v1.Project
+	(*ProjectLocation)(nil),       // 6: bonfire.v1.ProjectLocation
+	(*Task)(nil),                  // 7: bonfire.v1.Task
+	(*TaskAcceptance)(nil),        // 8: bonfire.v1.TaskAcceptance
+	(*TaskCriterion)(nil),         // 9: bonfire.v1.TaskCriterion
+	(*TaskEvidence)(nil),          // 10: bonfire.v1.TaskEvidence
+	(*LedgerEntry)(nil),           // 11: bonfire.v1.LedgerEntry
+	(*LedgerNote)(nil),            // 12: bonfire.v1.LedgerNote
+	(*LedgerPage)(nil),            // 13: bonfire.v1.LedgerPage
+	(*LedgerPageReply)(nil),       // 14: bonfire.v1.LedgerPageReply
+	(*LedgerNotes)(nil),           // 15: bonfire.v1.LedgerNotes
+	(*LedgerNotesReply)(nil),      // 16: bonfire.v1.LedgerNotesReply
+	(*LedgerUpdate)(nil),          // 17: bonfire.v1.LedgerUpdate
+	(*AddLedgerEntry)(nil),        // 18: bonfire.v1.AddLedgerEntry
+	(*SaveLedgerNote)(nil),        // 19: bonfire.v1.SaveLedgerNote
+	(*RenameProject)(nil),         // 20: bonfire.v1.RenameProject
+	(*MergeProjects)(nil),         // 21: bonfire.v1.MergeProjects
+	(*EditTask)(nil),              // 22: bonfire.v1.EditTask
+	(*TaskTools)(nil),             // 23: bonfire.v1.TaskTools
+	(*DraftHandoff)(nil),          // 24: bonfire.v1.DraftHandoff
+	(*ConfirmHandoff)(nil),        // 25: bonfire.v1.ConfirmHandoff
+	(*SwapFireKeeper)(nil),        // 26: bonfire.v1.SwapFireKeeper
+	(*FireKeeperSwapStatus)(nil),  // 27: bonfire.v1.FireKeeperSwapStatus
+	(*AgentLedgerRequest)(nil),    // 28: bonfire.v1.AgentLedgerRequest
+	(*AgentLedgerReply)(nil),      // 29: bonfire.v1.AgentLedgerReply
+	(*ProjectContextRequest)(nil), // 30: bonfire.v1.ProjectContextRequest
+	(*ProjectContextReply)(nil),   // 31: bonfire.v1.ProjectContextReply
+	(*ReportGitCommits)(nil),      // 32: bonfire.v1.ReportGitCommits
+	(*GitCommit)(nil),             // 33: bonfire.v1.GitCommit
+	(*Attachment)(nil),            // 34: bonfire.v1.Attachment
+	(*SessionRef)(nil),            // 35: bonfire.v1.SessionRef
+	(*Handoff)(nil),               // 36: bonfire.v1.Handoff
 }
 var file_bonfire_v1_ledger_proto_depIdxs = []int32{
-	4,  // 0: bonfire.v1.Project.locations:type_name -> bonfire.v1.ProjectLocation
+	6,  // 0: bonfire.v1.Project.locations:type_name -> bonfire.v1.ProjectLocation
 	0,  // 1: bonfire.v1.Task.state:type_name -> bonfire.v1.TaskState
-	6,  // 2: bonfire.v1.Task.acceptance:type_name -> bonfire.v1.TaskAcceptance
-	7,  // 3: bonfire.v1.TaskAcceptance.criteria:type_name -> bonfire.v1.TaskCriterion
-	8,  // 4: bonfire.v1.TaskAcceptance.evidence:type_name -> bonfire.v1.TaskEvidence
-	30, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
+	8,  // 2: bonfire.v1.Task.acceptance:type_name -> bonfire.v1.TaskAcceptance
+	9,  // 3: bonfire.v1.TaskAcceptance.criteria:type_name -> bonfire.v1.TaskCriterion
+	10, // 4: bonfire.v1.TaskAcceptance.evidence:type_name -> bonfire.v1.TaskEvidence
+	34, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
 	1,  // 6: bonfire.v1.LedgerEntry.source:type_name -> bonfire.v1.LedgerSource
 	2,  // 7: bonfire.v1.LedgerNote.kind:type_name -> bonfire.v1.LedgerNoteKind
-	9,  // 8: bonfire.v1.LedgerPageReply.entries:type_name -> bonfire.v1.LedgerEntry
-	10, // 9: bonfire.v1.LedgerNotesReply.notes:type_name -> bonfire.v1.LedgerNote
-	9,  // 10: bonfire.v1.LedgerUpdate.entries:type_name -> bonfire.v1.LedgerEntry
-	10, // 11: bonfire.v1.LedgerUpdate.notes:type_name -> bonfire.v1.LedgerNote
-	10, // 12: bonfire.v1.SaveLedgerNote.note:type_name -> bonfire.v1.LedgerNote
+	11, // 8: bonfire.v1.LedgerPageReply.entries:type_name -> bonfire.v1.LedgerEntry
+	12, // 9: bonfire.v1.LedgerNotesReply.notes:type_name -> bonfire.v1.LedgerNote
+	11, // 10: bonfire.v1.LedgerUpdate.entries:type_name -> bonfire.v1.LedgerEntry
+	12, // 11: bonfire.v1.LedgerUpdate.notes:type_name -> bonfire.v1.LedgerNote
+	12, // 12: bonfire.v1.SaveLedgerNote.note:type_name -> bonfire.v1.LedgerNote
 	0,  // 13: bonfire.v1.EditTask.state:type_name -> bonfire.v1.TaskState
-	8,  // 14: bonfire.v1.EditTask.evidence:type_name -> bonfire.v1.TaskEvidence
-	21, // 15: bonfire.v1.EditTask.tools:type_name -> bonfire.v1.TaskTools
-	11, // 16: bonfire.v1.AgentLedgerRequest.page:type_name -> bonfire.v1.LedgerPage
-	13, // 17: bonfire.v1.AgentLedgerRequest.notes:type_name -> bonfire.v1.LedgerNotes
-	16, // 18: bonfire.v1.AgentLedgerRequest.add:type_name -> bonfire.v1.AddLedgerEntry
-	17, // 19: bonfire.v1.AgentLedgerRequest.save:type_name -> bonfire.v1.SaveLedgerNote
-	20, // 20: bonfire.v1.AgentLedgerRequest.task:type_name -> bonfire.v1.EditTask
-	22, // 21: bonfire.v1.AgentLedgerRequest.draft:type_name -> bonfire.v1.DraftHandoff
-	12, // 22: bonfire.v1.AgentLedgerReply.page:type_name -> bonfire.v1.LedgerPageReply
-	14, // 23: bonfire.v1.AgentLedgerReply.notes:type_name -> bonfire.v1.LedgerNotesReply
-	9,  // 24: bonfire.v1.AgentLedgerReply.entry:type_name -> bonfire.v1.LedgerEntry
-	10, // 25: bonfire.v1.AgentLedgerReply.note:type_name -> bonfire.v1.LedgerNote
-	5,  // 26: bonfire.v1.AgentLedgerReply.task:type_name -> bonfire.v1.Task
-	31, // 27: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
-	9,  // 28: bonfire.v1.ProjectContextReply.entries:type_name -> bonfire.v1.LedgerEntry
-	29, // 29: bonfire.v1.ReportGitCommits.commits:type_name -> bonfire.v1.GitCommit
-	30, // [30:30] is the sub-list for method output_type
-	30, // [30:30] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	10, // 14: bonfire.v1.EditTask.evidence:type_name -> bonfire.v1.TaskEvidence
+	23, // 15: bonfire.v1.EditTask.tools:type_name -> bonfire.v1.TaskTools
+	35, // 16: bonfire.v1.SwapFireKeeper.previous:type_name -> bonfire.v1.SessionRef
+	3,  // 17: bonfire.v1.SwapFireKeeper.handoff:type_name -> bonfire.v1.FireKeeperSwapHandoff
+	26, // 18: bonfire.v1.FireKeeperSwapStatus.request:type_name -> bonfire.v1.SwapFireKeeper
+	4,  // 19: bonfire.v1.FireKeeperSwapStatus.phase:type_name -> bonfire.v1.FireKeeperSwapPhase
+	35, // 20: bonfire.v1.FireKeeperSwapStatus.replacement:type_name -> bonfire.v1.SessionRef
+	13, // 21: bonfire.v1.AgentLedgerRequest.page:type_name -> bonfire.v1.LedgerPage
+	15, // 22: bonfire.v1.AgentLedgerRequest.notes:type_name -> bonfire.v1.LedgerNotes
+	18, // 23: bonfire.v1.AgentLedgerRequest.add:type_name -> bonfire.v1.AddLedgerEntry
+	19, // 24: bonfire.v1.AgentLedgerRequest.save:type_name -> bonfire.v1.SaveLedgerNote
+	22, // 25: bonfire.v1.AgentLedgerRequest.task:type_name -> bonfire.v1.EditTask
+	24, // 26: bonfire.v1.AgentLedgerRequest.draft:type_name -> bonfire.v1.DraftHandoff
+	14, // 27: bonfire.v1.AgentLedgerReply.page:type_name -> bonfire.v1.LedgerPageReply
+	16, // 28: bonfire.v1.AgentLedgerReply.notes:type_name -> bonfire.v1.LedgerNotesReply
+	11, // 29: bonfire.v1.AgentLedgerReply.entry:type_name -> bonfire.v1.LedgerEntry
+	12, // 30: bonfire.v1.AgentLedgerReply.note:type_name -> bonfire.v1.LedgerNote
+	7,  // 31: bonfire.v1.AgentLedgerReply.task:type_name -> bonfire.v1.Task
+	36, // 32: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
+	11, // 33: bonfire.v1.ProjectContextReply.entries:type_name -> bonfire.v1.LedgerEntry
+	33, // 34: bonfire.v1.ReportGitCommits.commits:type_name -> bonfire.v1.GitCommit
+	35, // [35:35] is the sub-list for method output_type
+	35, // [35:35] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_ledger_proto_init() }
@@ -2454,7 +2778,7 @@ func file_bonfire_v1_ledger_proto_init() {
 		(*EditTask_Evidence)(nil),
 		(*EditTask_Tools)(nil),
 	}
-	file_bonfire_v1_ledger_proto_msgTypes[21].OneofWrappers = []any{
+	file_bonfire_v1_ledger_proto_msgTypes[23].OneofWrappers = []any{
 		(*AgentLedgerRequest_Page)(nil),
 		(*AgentLedgerRequest_Notes)(nil),
 		(*AgentLedgerRequest_Add)(nil),
@@ -2463,7 +2787,7 @@ func file_bonfire_v1_ledger_proto_init() {
 		(*AgentLedgerRequest_Draft)(nil),
 		(*AgentLedgerRequest_Fleet)(nil),
 	}
-	file_bonfire_v1_ledger_proto_msgTypes[22].OneofWrappers = []any{
+	file_bonfire_v1_ledger_proto_msgTypes[24].OneofWrappers = []any{
 		(*AgentLedgerReply_Page)(nil),
 		(*AgentLedgerReply_Notes)(nil),
 		(*AgentLedgerReply_Entry)(nil),
@@ -2476,8 +2800,8 @@ func file_bonfire_v1_ledger_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_ledger_proto_rawDesc), len(file_bonfire_v1_ledger_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   27,
+			NumEnums:      5,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

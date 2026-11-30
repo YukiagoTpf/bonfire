@@ -81,19 +81,26 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 显示一个会话的轮次的页面调 `useWatch(id)`（会话页、布局 I 的会话格和 Worker 格）：真的连接这时才订阅它（`protocol.md` 第 6.2 节）；没人看的会话只有摘要和卡片。
 - `FakeTransport` 按场景演：发消息会流式回答；忙时按投递方式排队、中途补充或等这一轮结束；回答卡片会改状态；`failActions` 让一次性操作失败（5.7）。
 - 场景在 `src/dev/fixtures/scenarios.ts`，数据只用占位值（`my-mac`、`dev-box`、`acme-api`、`/home/me/…`）。
-- gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、字号。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。主界面只有一套，按 frame 的宽度自己挑形态：窄于 1100 是布局 H，1100 起是布局 I；要看哪一种就把 frame 开成那么宽（`?open=<会话>` 先开一个会话）。会话页的状态也是在主界面里开着那个会话。
-- 加一个状态：在 `scenarios.ts` 加场景（或在 `dev/gallery/primitives.tsx`、`cards.tsx` 加一个展示），再在 `dev/gallery/registry.tsx` 列出来。卡片只收数据，展示里直接写数据，不用假 hub。
+- gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、字号，并可点「审阅总览」进并排审阅页。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。主界面只有一套，按 frame 的宽度自己挑形态：窄于 1100 是布局 H，1100 起是布局 I；要看哪一种就把 frame 开成那么宽（`?open=<会话>` 先开一个会话）。会话页的状态也是在主界面里开着那个会话。
+- 加一个状态：在 `scenarios.ts` 加场景（或在 `dev/gallery/primitives.tsx`、`cards.tsx`、`motion.tsx` 加一个展示），再在 `dev/gallery/registry.tsx` 列出来。卡片只收数据，展示里直接写数据，不用假 hub。
 - gallery 里不再放布局候选（2026-11-27 定成布局 H、I，`layout.md` 第 12 节）。要试新的排法，在分支上改，不在 gallery 里并排放几套。
 
-## 6. 三种构建
+### 5.1 审阅总览与动效页
+
+- **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：一份简短的 UI 审阅入口，收成「控件」「卡片」「页面（按布局）」「动效」四组，顶部提供浅/深主题切换与宽度预设（手机 402×874 布局 H、折叠屏 816×616 布局 H、桌面 1440×900 布局 I），默认三屏在 iframe 中并排对比（也可按需单选/多选），并可直接跳进完整 gallery。
+- **动效**（`src/dev/gallery/motion.tsx`，`motion/all`、`motion/reduced`）：完整收录 Web 端全部 11 项真实动效——面板开合（`Sheet`）、布局 H 翻页与胶囊滑块（`ShellPager` + `TopBarCapsule` + `ShellMorph` + `Rise`）、侧边栏展开（`ShellPager` drawer + `NavSidebar`）、发送消息（`ChatTimeline` + `Composer`）、流式文本（`ChatTimeline` + `LazyMarkdown`）、转圈规则（`ui-guidelines 9.7`）、红点出现（`AskDot` + `TopBar` `@starting-style` 弹簧弹出）、卡片进出与行位稳定（`ui-guidelines 7.10` `SoloGroup` + `useInside` + `Reveal`）、提示行（`Notice` 2s/4s 自动消失与错误常驻）、空间切换（`SpaceSwitcher`）与中转标记（`SpaceSwitcher relayedBy` + `SpaceRelayIcon`）。全部直接复用真实组件与原版 CSS 过渡，提供逐项「重播」、**慢放 0.25×**（实时放大 `--duration-fast`/`--duration-base`/`--duration-slow`/`--animate-spin` 令牌为 4 倍）及 **减弱动态效果** 切换（自动跟随系统 `prefers-reduced-motion: reduce`，同时支持手动模拟 1ms 瞬时过渡且仅 `Spinner [data-essential-motion]` 保持旋转）。
+- **静态子路径托管**：`npm run build:review` 输出完全自包含的 `apps/web/dist-review/`（`base: "./"` 相对资源路径、仅运行 `FakeTransport` 演示数据、hash 路由 `#/review` / `#/gallery/...` / `#/frame/...`），无需 hub 或服务端 SPA 重写，直接丢进任意静态文件服务器的任意子路径即可打开。
+
+## 6. 四种构建
 
 | 命令 | 结果 |
 | --- | --- |
-| `npm run dev` | 开发：gallery、fixtures；`/app` 是真的 App，连 `BONFIRE_DEV_HUB`（第 8.4 节） |
+| `npm run dev` | 开发：gallery、审阅页、fixtures；`/app` 是真的 App，连 `BONFIRE_DEV_HUB`（第 8.4 节） |
 | `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP；按路由和重模块拆包（配对入口与已配对主程序 `ConnectedApp`、布局 H 与布局 I、项目页 `LazyProjectPage`、插件页 `LazyPluginsPage`、`LazyMarkdown`、终端 `TerminalPage` 按需加载），加载态留出高度不跳动（5.3、9.1、9.7）；所有懒加载块都包了错误边界且不缓存失败 promise，主程序/布局失败提示刷新页面，Markdown 保持纯文本可读，项目页、插件页与终端在原区域提供重试和返回（5.10） |
-| `npm run build:preview` | 给人看的预览（`dist-preview/`）：只有 gallery 和演示；预览包的 CSP 允许嵌同源的演示页；`npm run preview` 起服务 |
+| `npm run build:preview` | 给 `vite preview` 与 Playwright 扫描用的预览（`dist-preview/`）：包含 gallery、审阅页与演示，采用绝对路径 `/dev/*`；CSP 允许嵌同源演示页；`npm run preview` 起服务 |
+| `npm run build:review` | 给静态托管用的独立审阅包（`dist-review/`）：默认打开三屏并排的审阅总览页，采用相对资源路径 `./assets/*` 与 hash 路由，仅以 `FakeTransport` 运行（不连 hub），可部署到任意静态主机与任意子路径 |
 
-`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、没有内联 `<script>`（满足 `script-src 'self'`）、所有 JS 块都不超过 500 kB、首屏入口不打入 hub 连接/项目页/插件页/Markdown/终端重模块、有真的连接（`/v1/client`）；两种构建里都没有开发服务器连 hub 的代码与硬编码 token（`BONFIRE_DEV_`、`devProxyAllows`）。
+`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、没有内联 `<script>`（满足 `script-src 'self'`）、所有 JS 块都不超过 500 kB、首屏入口不打入 hub 连接/项目页/插件页/Markdown/终端重模块、有真的连接（`/v1/client`）；查 `dist-review/` 仅含相对资源路径、`frame-src 'self' blob:` CSP 且无内联脚本；三种构建里都没有开发服务器连 hub 的代码与硬编码 token（`BONFIRE_DEV_`、`devProxyAllows`）。
 
 ## 7. 检查
 
@@ -221,4 +228,4 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
   - 没发成：下面一行「没回答成：<原因>」，字放回输入框。`MaybeDoneError` 照它的原话说，字不放回（`failureText`、`putBack`，5.4、5.7）。这一行开着时一直留着，好让你看到这条提示；关掉提示、收起、打开别的行、或者换了新问题时放开（`failedToRelease`）。
 - 还没有 Fire Keeper 时：hub 报了 `ledger` 且为 owner、存在在线本机 `runtime` 环境时显示主按钮「开一个 Fire Keeper」（及已结束会话的「看上次的对话 ›」只读入口），无运行时或非 owner 时隐去开启按钮并给出说明（`layout.md` 第 12.7 节）；旧 hub 或降级路径照旧保留「去 Agents」/「去 <项目> Smith」。
 - 项目页、账本、任务和 Fire Keeper 已按 `layout.md` 第 12.7 节接通真实协议与 dev gallery。
-- gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`main/custom-avatar`、`main/custom-avatar-non-owner`、`main/avatars-custom`、`avatars/*`（`agents`/`project`）、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`）、`fire-keeper/*`（`avatar-default`/`avatar-custom`/`avatar-calm`/`avatar-non-owner`/`manage-default`/`manage-custom`/`manage-non-owner`/`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）、`plugins/*`（`empty`/`installed`/`preview`/`preview-expired`/`config`/`secrets`/`secret-tls-error`/`non-owner`/`no-cap`）、`spaces/*`（`two-spaces`/`red-dot`/`unreachable-cache`/`single-space`/`manage`/`manage-add`）；互动端到端用例见 `e2e/ledger.spec.ts`、`e2e/f28.spec.ts`、`e2e/avatars.spec.ts`、`e2e/plugins.spec.ts` 与 `e2e/spaces.spec.ts`。
+- gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`main/custom-avatar`、`main/custom-avatar-non-owner`、`main/avatars-custom`、`avatars/*`（`agents`/`project`）、`motion/*`（`all`/`reduced`）、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`）、`fire-keeper/*`（`avatar-default`/`avatar-custom`/`avatar-calm`/`avatar-non-owner`/`manage-default`/`manage-custom`/`manage-non-owner`/`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）、`plugins/*`（`empty`/`installed`/`preview`/`preview-expired`/`config`/`secrets`/`secret-tls-error`/`non-owner`/`no-cap`）、`spaces/*`（`two-spaces`/`red-dot`/`unreachable-cache`/`single-space`/`manage`/`manage-add`），审阅总览见 `/dev/review`（或静态包 `dist-review/` 的 `#/review`）；互动端到端用例见 `e2e/ledger.spec.ts`、`e2e/f28.spec.ts`、`e2e/avatars.spec.ts`、`e2e/plugins.spec.ts`、`e2e/spaces.spec.ts` 与 `e2e/review-motion.spec.ts`。

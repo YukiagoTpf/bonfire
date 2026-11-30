@@ -15,6 +15,7 @@ import {
 } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
 import { Demo } from "./Demo";
+import { MotionShowcase } from "./motion";
 import { SpacesDemo } from "./SpacesDemo";
 import {
   AgentPrimitivesShowcase,
@@ -316,6 +317,13 @@ export const GALLERY: Record<string, GalleryScreen> = {
     title: "卡片（只收数据）",
     states: {
       home: showcase("Leader、要你回答", () => <HomeCardsShowcase />),
+    },
+  },
+  motion: {
+    title: "动效",
+    states: {
+      all: showcase("全部动效（11 项可重播 · 0.25× 慢放）", () => <MotionShowcase />),
+      reduced: showcase("减弱动态效果（prefers-reduced-motion）", () => <MotionShowcase initialReduced />),
     },
   },
   primitives: {

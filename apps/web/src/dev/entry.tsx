@@ -1,7 +1,6 @@
-import { StrictMode, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 
-import { App } from "@/app/App";
 import { applyTheme } from "@/app/theme";
 import { preloadMainLayouts } from "@/screens/main/MainScreen";
 import { preloadPluginsPage } from "@/screens/plugins/LazyPluginsPage";
@@ -10,32 +9,55 @@ import { preloadMarkdown } from "@/ui/LazyMarkdown";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { TooltipProvider } from "@/ui/Tooltip";
 
+import "./gallery/motion.css";
 import { Gallery, readQuery } from "./gallery/Gallery";
 import { GALLERY } from "./gallery/registry";
+import { ReviewIndex } from "./gallery/ReviewIndex";
+import { parseDevRoute } from "./routes";
 
-// Development and preview builds only (src/main.tsx). Routes:
-//   /dev/gallery/<screen>/<state>  the gallery around a frame
-//   /dev/frame/<screen>/<state>    one state, full window (also the demo)
-//   /app                           the real app, dev server only (BONFIRE_DEV_HUB)
-//   anything else                  → /dev/gallery
+// Development, preview and static review builds only (src/main.tsx). Routes:
+//   /dev/review                     or #/review                     side-by-side review index
+//   /dev/gallery/<screen>/<state>   or #/gallery/<screen>/<state>   the gallery around a frame
+//   /dev/frame/<screen>/<state>     or #/frame/<screen>/<state>     one state, full window (also the demo)
+//   /app                            the real app, dev server only (BONFIRE_DEV_HUB)
 
-function usePath(): [string, (path: string) => void] {
-  const [path, setPath] = useState(() => window.location.pathname + window.location.search);
+const DevOnlyApp = import.meta.env.DEV ? lazy(() => import("@/app/App").then((m) => ({ default: m.App }))) : null;
+
+interface LocationParts {
+  pathname: string;
+  search: string;
+  hash: string;
+}
+
+function readLocation(): LocationParts {
+  return {
+    pathname: window.location.pathname,
+    search: window.location.search,
+    hash: window.location.hash,
+  };
+}
+
+function useDevLocation(): [LocationParts, (next: string) => void] {
+  const [loc, setLoc] = useState<LocationParts>(readLocation);
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname + window.location.search);
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
+    const sync = () => setLoc(readLocation());
+    window.addEventListener("popstate", sync);
+    window.addEventListener("hashchange", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener("hashchange", sync);
+    };
   }, []);
   const navigate = (next: string) => {
     window.history.pushState(null, "", next);
-    setPath(next);
+    setLoc(readLocation());
   };
-  return [path, navigate];
+  return [loc, navigate];
 }
 
-function Frame({ screen, state }: { screen: string; state: string }) {
-  const query = readQuery(window.location.search);
-  const open = new URLSearchParams(window.location.search).get("open") ?? undefined;
+function Frame({ screen, state, search }: { screen: string; state: string; search: string }) {
+  const query = readQuery(search);
+  const open = new URLSearchParams(search).get("open") ?? undefined;
   useEffect(() => applyTheme(query.theme), [query.theme]);
   useEffect(() => {
     document.documentElement.style.fontSize = query.text === "200" ? "200%" : "";
@@ -46,21 +68,47 @@ function Frame({ screen, state }: { screen: string; state: string }) {
 }
 
 function DevRoutes() {
-  const [path, navigate] = usePath();
-  const [pathname] = path.split("?");
-  const parts = (pathname ?? "").split("/").filter(Boolean);
-  // The real app on the dev server, against BONFIRE_DEV_HUB (vite.config.ts); not in the preview build.
-  if (import.meta.env.DEV && parts[0] === "app") return <App />;
-  if (parts[0] === "dev" && parts[1] === "frame") return <Frame screen={parts[2] ?? ""} state={parts[3] ?? ""} />;
-  return <Gallery key={pathname} screen={parts[2] ?? "main"} state={parts[3] ?? "default"} navigate={navigate} />;
+  const [loc, navigate] = useDevLocation();
+  const route = parseDevRoute(loc.pathname, loc.search, loc.hash, {
+    dev: import.meta.env.DEV,
+    reviewBuild: BONFIRE_REVIEW,
+  });
+  if (route.kind === "app") {
+    return DevOnlyApp ? (
+      <Suspense fallback={null}>
+        <DevOnlyApp />
+      </Suspense>
+    ) : null;
+  }
+  if (route.kind === "frame") {
+    return <Frame key={`${route.screen}/${route.state}${route.search}`} screen={route.screen} state={route.state} search={route.search} />;
+  }
+  if (route.kind === "review") {
+    return <ReviewIndex search={route.search} navigate={navigate} />;
+  }
+  return (
+    <Gallery
+      key={`${route.screen}/${route.state}`}
+      screen={route.screen}
+      state={route.state}
+      search={route.search}
+      navigate={navigate}
+    />
+  );
 }
 
 export async function mountDev(root: Root) {
+  const loc = readLocation();
+  const route = parseDevRoute(loc.pathname, loc.search, loc.hash, {
+    dev: import.meta.env.DEV,
+    reviewBuild: BONFIRE_REVIEW,
+  });
+  const search = route.kind === "app" ? loc.search : route.search;
   // Before the first paint, so nothing flashes or transitions from light.
-  const query = readQuery(window.location.search);
+  const query = readQuery(search);
   applyTheme(query.theme);
-  if (query.text === "200" && window.location.pathname.startsWith("/dev/frame/")) document.documentElement.style.fontSize = "200%";
-  if (window.location.pathname.startsWith("/dev/frame/")) {
+  if (route.kind === "frame") {
+    if (query.text === "200") document.documentElement.style.fontSize = "200%";
     // Preload lazy layout, project page and markdown chunks before mounting frames so paused-clock
     // gallery scans never stall on React's Suspense fallback reveal timer.
     await Promise.all([preloadMainLayouts(), preloadProjectPage(), preloadPluginsPage(), preloadMarkdown()]);

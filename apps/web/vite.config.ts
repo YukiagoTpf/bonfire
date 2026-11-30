@@ -80,12 +80,14 @@ function devHub(): UserConfig["server"] {
   };
 }
 
-// Three builds (docs/web-ui.md):
+// Four builds (docs/web-ui.md):
 // - `vite` (development): the app, the gallery and the fixtures;
 // - `vite build` (production): the app only; the gallery and fixtures are
 //   left out (scripts/check-bundle.ts proves it);
-// - `vite build --mode preview`: the gallery and demo for the user to click
-//   through, in dist-preview/.
+// - `vite build --mode preview`: the gallery and demo for Playwright scan &
+//   `vite preview`, in dist-preview/;
+// - `vite build --mode review`: self-contained static UI review bundle
+//   (relative asset URLs, hash routing, FakeTransport only) in dist-review/.
 const source = fileURLToPath(new URL("./src", import.meta.url));
 
 export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
@@ -96,23 +98,25 @@ export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
     lib: { entry: fileURLToPath(new URL("./src/desktop/relayProtocol.ts", import.meta.url)), formats: ["cjs"], fileName: () => "protocol.cjs" },
   },
 } : ({
-  plugins: [react(), tailwindcss(), contentSecurityPolicy(mode === "preview")],
+  base: mode === "review" ? "./" : "/",
+  plugins: [react(), tailwindcss(), contentSecurityPolicy(mode === "preview" || mode === "review")],
   server: command === "serve" ? devHub() : undefined,
   resolve: {
     alias: { "@": source },
   },
   define: {
     BONFIRE_GALLERY: JSON.stringify(mode !== "production" && mode !== "desktop"),
+    BONFIRE_REVIEW: JSON.stringify(mode === "review"),
     BONFIRE_DEV_DEVICE_ID: JSON.stringify(command === "serve" ? (process.env.BONFIRE_DEV_DEVICE_ID ?? "") : ""),
     BONFIRE_APP_VERSION: JSON.stringify(process.env.BONFIRE_VERSION ?? "dev"),
   },
   build: {
-    outDir: mode === "desktop" ? "dist-desktop" : mode === "preview" ? "dist-preview" : "dist",
+    outDir: mode === "desktop" ? "dist-desktop" : mode === "review" ? "dist-review" : mode === "preview" ? "dist-preview" : "dist",
     rolldownOptions: mode === "desktop" ? { input: fileURLToPath(new URL("./desktop.html", import.meta.url)) } : undefined,
     emptyOutDir: true,
     sourcemap: mode === "preview",
-    // The preview carries every fixture and screen in one bundle on purpose.
-    chunkSizeWarningLimit: mode === "preview" ? 2000 : 500,
+    // The preview and review builds carry every fixture and screen in one bundle on purpose.
+    chunkSizeWarningLimit: mode === "preview" || mode === "review" ? 2000 : 500,
   },
   test: {
     environment: "node",

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-preview/
+dist-review/
 dist-desktop/
 *.tsbuildinfo
 # lint/rules.test.ts writes its broken samples here, then deletes them.

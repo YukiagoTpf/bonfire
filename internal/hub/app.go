@@ -24,9 +24,8 @@ const maxReleaseMeta = 64 << 10
 // SetReleases turns on app updates from dir's releases.
 func (h *Hub) SetReleases(r *Releases) { h.releases = r }
 
-// AllowDaemonUploads lets owner devices publish bonfire builds over HTTP.
-// Machines run those builds without asking, so it is off unless the hub's
-// config turns it on.
+// AllowDaemonUploads lets owner devices publish bonfire, holder and desktop
+// builds over HTTP. It is off unless the hub's config turns it on.
 func (h *Hub) AllowDaemonUploads(on bool) { h.daemonUploads = on }
 
 // authenticate checks a request's token and answers it when the token is
@@ -173,7 +172,7 @@ func (s *server) appPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isSignedPlatform(meta.Platform) && !s.hub.daemonUploads {
-		jsonError(w, http.StatusForbidden, "this hub takes bonfire and holder builds only from firelink release on its own machine (releases.bonfire_uploads is off)")
+		jsonError(w, http.StatusForbidden, "this hub takes bonfire, holder and desktop builds only from firelink release on its own machine (releases.bonfire_uploads is off)")
 		return
 	}
 	part, err = mr.NextPart()

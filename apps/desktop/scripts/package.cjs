@@ -18,7 +18,13 @@ async function pack() {
   if (platform !== 'mac' && platform !== 'win') throw new Error('expected the mac or win target');
   const mac = platform === 'mac';
   const arch = mac ? 'arm64' : 'x64';
-  const args = [`--${platform}`, mac ? 'zip' : 'nsis', `--${arch}`, '--publish', 'never'];
+  const root = path.resolve(__dirname, '../../..');
+  const read = (file, args) => execFileSync(file, args, { cwd: root, encoding: 'utf8' }).trim();
+  const buildNumber = Number(process.env.BONFIRE_DESKTOP_BUILD || read('git', ['rev-list', '--count', 'HEAD']));
+  const releaseKeys = process.env.BONFIRE_DESKTOP_RELEASE_KEYS || read('go', ['run', './tools/releasekey', 'public-keys']);
+  if (!Number.isSafeInteger(buildNumber) || buildNumber <= 0) throw new Error('invalid desktop build number');
+  const args = [`--${platform}`, mac ? 'zip' : 'nsis', `--${arch}`, '--publish', 'never',
+    `--config.extraMetadata.bonfireBuild=${buildNumber}`, `--config.extraMetadata.bonfireReleaseKeys=${releaseKeys}`];
   if (mac) args.push(`-c.mac.identity=${macIdentity()}`);
 
   const cache = path.resolve('.cache/runtime');

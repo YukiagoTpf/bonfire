@@ -4,6 +4,7 @@
 //	go run ./tools/releasekey keygen <private key path>
 //	go run ./tools/releasekey sign <private key path> <dist directory>
 //	go run ./tools/releasekey verify <dist directory>
+//	go run ./tools/releasekey public-keys
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
 )
@@ -20,6 +22,7 @@ const usage = `usage:
   releasekey keygen <private key path>          make a key pair; prints the public key
   releasekey sign <private key path> <dist dir> write SHA256SUMS.sig
   releasekey verify <dist dir>                  check SHA256SUMS.sig and the files
+  releasekey public-keys                        print the trusted public keys, comma-separated
 `
 
 func main() {
@@ -31,6 +34,8 @@ func main() {
 		err = sign(os.Args[2], os.Args[3])
 	case len(os.Args) == 3 && os.Args[1] == "verify":
 		err = verify(os.Args[2])
+	case len(os.Args) == 2 && os.Args[1] == "public-keys":
+		err = publicKeys()
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
@@ -39,6 +44,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "releasekey:", err)
 		os.Exit(1)
 	}
+}
+
+func publicKeys() error {
+	keys, err := dist.PublicKeys()
+	if err != nil {
+		return err
+	}
+	encoded := make([]string, len(keys))
+	for i, key := range keys {
+		encoded[i] = dist.EncodePublicKey(key)
+	}
+	fmt.Println(strings.Join(encoded, ","))
+	return nil
 }
 
 // keygen writes a new private key, readable by its owner only, and prints

@@ -907,7 +907,7 @@ iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNE
 
 ## 8. 发布签名
 
-发的程序用 ed25519 签名，公钥编进 firelink 和 bonfire，daemon 自己更新只认签过名的（`architecture.md` 第 13.5 节）。
+发的程序用 Ed25519 签名。同一组公钥随 Firelink、daemon 和桌面打包。daemon 和桌面自动更新时都验签（`architecture.md` 第 13.5 节）。
 
 ### 8.1 签什么、谁来验
 
@@ -917,12 +917,13 @@ iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNE
 | 谁 | 什么时候 | 没有或不对时 |
 | --- | --- | --- |
 | hub 的一行装（`install.sh`） | 下载完，要 OpenSSL 3 以上 | 不装。没有 OpenSSL 3 时只核 sha256，打警告，说怎么手动核 |
-| `firelink release` | 发布前 | 拒绝。`-unsigned` 放行（开发用），存成没签名的 |
-| hub 收 `bonfire release dist` | 收到时 | 拒绝（400），没有例外 |
+| `firelink release` | 发布前 | 拒绝。开发时 `-unsigned` 只对 bonfire、holder 生效 |
+| hub 收网络上传 | 收到 bonfire、holder 或桌面包时 | 拒绝（400） |
 | daemon 自己更新、`bonfire update` | 下载前、下载后 | 不换，日志里写原因；`bonfire update` 告诉用户 |
+| 桌面自动更新 | 下载前、安装前 | 保留当前版本，日志里写原因 |
 
 - daemon 除了验签，还要下载的程序的 sha256 等于签过名的 `SHA256SUMS` 里这个平台那一行（bonfire 是 `bonfire-<系统>-<架构>`，holder 是 `holder-<系统>-<架构>`，Windows 都带 `.exe`）。
-- hub 把 `SHA256SUMS` 原文和签名跟每个 build 存在一起，给 daemon 的「最新 build」里带上（`protocol.md` 第 3.4 节）。
+- hub 把 `SHA256SUMS` 原文和签名跟每个 build 存在一起。`latest` 会带上它们。桌面还核对签名覆盖的 `dist.json`，确认 build 和桌面版本名（`protocol.md` 第 3.4 节）。
 - 手动验（OpenSSL 3 以上；`<公钥>` 见第 8.2 节）：
 
   ```sh
@@ -947,6 +948,8 @@ iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNE
 
 - 生成钥匙：`go run ./tools/releasekey keygen <路径>`。写 0600，只打印公钥，不覆盖已有的文件。
 - `make dist` 最后签名：`BONFIRE_SIGNING_KEY`（默认第 8.2 节的路径）在就签，不在就警告一句、不签。
+- 桌面发版在 Mac 跑 `make dist WITH_DESKTOP=1`。它把两个桌面包放进同一个 dist，再生成并签名 `SHA256SUMS`。两个包用同一个 Git build，版本名取桌面 `package.json`。默认 `make dist` 仍只打原来的包。
+- 先升级 Firelink，再在 hub 上运行 `firelink release <dist 目录>`。`SHA256SUMS` 列了桌面包就一并提供。没有桌面包的旧 dist 照常发布。
 - 签之前检查这把钥匙是编进程序的那把（`RELEASE_PUBKEYS`），不是就报错：签了也没用，程序会拒绝。
 - 单独签、验：`go run ./tools/releasekey sign <私钥> <dist 目录>`、`go run ./tools/releasekey verify <dist 目录>`。
 - CI（`.github/workflows/release.yml`）：
@@ -963,6 +966,7 @@ iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNE
   1. 升 hub：重跑一行装（第 1 节），它换 firelink、发布 Release 里签过名的 bonfire、重启 hub；或者按第 6.5 节手动。
   2. 老 daemon 30 分钟内换成新版，以后的更新都验签。
 - hub 上以前发的 build 没有签名，新 daemon 不会换成它们。它们本来就更旧，不影响。
+- 桌面先手动安装一次带整包更新的版本。以后由配对的 Firelink 提供更新。
 
 ### 8.5 fork：换成自己的钥匙
 
@@ -974,7 +978,7 @@ iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNE
 
 ### 8.6 信任的是谁
 
-- 签名保证程序是项目发的：hub 被攻破，也不能借自动更新把电脑上的 bonfire 换成别的程序。
+- 签名保证自动更新的 bonfire 和桌面包来自项目。桌面还核对签过名的 build 号，拒绝被标成新 build 的旧包。
 - 挡不住的：
   - hub 把旧的签名版当新版发：daemon 只看 hub 说的 build 号；
   - 一键装电脑的脚本（App 里「添加电脑」给的那行，`architecture.md` 第 13.3 节）只核 hub 给的 sha256、不验签：第一次装信任的是 hub，装上以后的更新才验签；

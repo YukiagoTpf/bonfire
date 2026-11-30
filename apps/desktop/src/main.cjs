@@ -7,6 +7,7 @@ const { notificationState, notificationDetails, waitingBadge } = require('./noti
 const { page, serveUI } = require('./protocol.cjs');
 const { online, relayOffers, updateLinks } = require('./relay.cjs');
 const { Spaces } = require('./spaces.cjs');
+const { Updater, updateSpace } = require('./updater.cjs');
 const { relayMessage, desktopNotifyState } = require('../resources/relay/protocol.cjs');
 
 protocol.registerSchemesAsPrivileged([{
@@ -26,6 +27,8 @@ let sleeping = false;
 let tray;
 let incoming;
 let notificationFailed = false;
+let updater;
+let updateNotice;
 const notices = new Set();
 const validWireId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
 
@@ -60,6 +63,29 @@ function offersFor(record) {
 
 function available() {
   return !quitting && !locked && !sleeping && !!visible?.win.isVisible() && !visible.win.isMinimized();
+}
+
+function windowVisible() {
+  const win = visible?.win;
+  return !!win && !win.isDestroyed() && (visible.presenting || (win.isVisible() && !win.isMinimized()));
+}
+
+const updateLabel = (build) => `有新版本 build ${build}，重启更新`;
+
+function updateChanged(build) {
+  refreshTray();
+  updateNotice?.close();
+  updateNotice = null;
+  if (!build || !windowVisible() || !Notification.isSupported()) return;
+  const notice = new Notification({ title: 'Bonfire', body: updateLabel(build), silent: true });
+  updateNotice = notice;
+  notice.once('click', () => {
+    if (updater.pending?.build === build) void updater.apply(true);
+  });
+  const clear = () => { if (updateNotice === notice) updateNotice = null; };
+  notice.once('close', clear);
+  notice.once('failed', clear);
+  notice.show();
 }
 
 function publishState() {
@@ -179,8 +205,14 @@ function createSpaceWindow(record) {
   });
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   for (const event of ['focus', 'blur', 'restore', 'show']) win.on(event, publishState);
-  win.on('minimize', () => { if (visible === context) parkWires(); });
-  win.on('hide', publishState);
+  win.on('minimize', () => {
+    if (visible === context) parkWires();
+    updater?.visibilityChanged();
+  });
+  win.on('hide', () => {
+    publishState();
+    updater?.visibilityChanged();
+  });
   win.on('close', (event) => {
     if (!quitting && tray) {
       event.preventDefault();
@@ -195,6 +227,7 @@ function createSpaceWindow(record) {
     contexts.delete(id);
     if (visible === context) visible = null;
     if (!quitting) routeChanged();
+    updater?.visibilityChanged();
   });
   context.loaded = win.loadURL(page).catch(() => {
     if (!context.retired) dialog.showErrorBox('Bonfire', '桌面界面无法加载');
@@ -207,9 +240,12 @@ function showSpace(id) {
   const record = id ? spaces.find(id) : null;
   if (id && !record) return;
   const target = spaceContext(record) ?? createSpaceWindow(record);
-  if (visible && visible !== target && !visible.win.isDestroyed()) visible.win.hide();
+  const previous = visible;
+  target.presenting = true;
   visible = target;
+  if (previous && previous !== target && !previous.win.isDestroyed()) previous.win.hide();
   void target.loaded.then(() => {
+    target.presenting = false;
     if (visible !== target || target.retired) return;
     if (target.win.isMinimized()) target.win.restore();
     target.win.show();
@@ -387,6 +423,7 @@ function refreshTray() {
   const login = app.isPackaged ? app.getLoginItemSettings() : null;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Bonfire', click: () => showSpace(spaces.active) },
+    ...(updater?.pending ? [{ label: updateLabel(updater.pending.build), click: () => void updater.apply(true) }] : []),
     { label: localLine, enabled: false },
     ...entries.map(({ record, status, enabled, supported }) => ({
       label: `${record.label} · ${status}`,
@@ -449,6 +486,8 @@ else {
   app.on('before-quit', () => {
     quitting = true;
     clearInterval(localPoll);
+    updater?.stop();
+    updateNotice?.close();
     for (const context of contexts.values()) stopWire(context);
   });
   app.on('window-all-closed', () => { if (!tray) app.quit(); });
@@ -485,6 +524,11 @@ else {
     ready = true;
     showSpace(spaces.active);
     route(incoming ?? process.argv.find((arg) => arg.startsWith('bonfire://')));
+    updater = new Updater({
+      app, space: () => updateSpace(spaces, daemon.status), token: (record) => spaces.token(record),
+      windowVisible, changed: updateChanged,
+    });
+    updater.start();
   }).catch(() => {
     dialog.showErrorBox('Bonfire', '桌面账户数据无法打开');
     app.quit();

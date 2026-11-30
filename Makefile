@@ -39,14 +39,17 @@ build-windows:
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/windows-amd64/holder-linux ./cmd/bonfire-holder
 
 # Everything a new network needs, in dist/<version>/ with SHA256SUMS: the
-# hub for Linux, bonfire and holder for every system (docs/deploy.md §6). Signed with
-# the key at BONFIRE_SIGNING_KEY when it is there (docs/deploy.md §8).
+# hub for Linux, bonfire and holder for every system (docs/deploy.md §6).
+# WITH_DESKTOP=1 adds both desktop packages. Signed with the key at
+# BONFIRE_SIGNING_KEY when it is there (docs/deploy.md §8).
 DIST := dist/$(VERSION)
 BONFIRE_SIGNING_KEY ?= $(HOME)/.config/bonfire/secrets/release-signing-ed25519.pem
+DESKTOP_ARCHIVES := desktop-darwin-arm64.zip desktop-windows-amd64.exe
 dist:
 	mkdir -p $(DIST)
 	rm -f $(DIST)/SHA256SUMS.sig
 	rm -f $(DIST)/bonfire-holder-* $(DIST)/holder-*
+	rm -f $(addprefix $(DIST)/,$(DESKTOP_ARCHIVES))
 	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-amd64 ./cmd/firelink
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/firelink-linux-arm64 ./cmd/firelink
 	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/bonfire-darwin-arm64 ./cmd/bonfire
@@ -60,8 +63,16 @@ dist:
 	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/holder-linux-arm64 ./cmd/bonfire-holder
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/holder-windows-amd64.exe ./cmd/bonfire-holder
 	cp deploy/firelink/firelink.service deploy/firelink/config.example.toml $(DIST)/
+ifeq ($(WITH_DESKTOP),1)
+	$(MAKE) desktop-package-mac BUILD="$(BUILD)" VERSION="$(VERSION)"
+	$(MAKE) desktop-package-win BUILD="$(BUILD)" VERSION="$(VERSION)"
+	cp "$(DESKTOP)/release/Bonfire-Desktop-$(DESKTOP_VERSION)-mac-arm64.zip" $(DIST)/desktop-darwin-arm64.zip
+	cp "$(DESKTOP)/release/Bonfire-Desktop-$(DESKTOP_VERSION)-win-x64.exe" $(DIST)/desktop-windows-amd64.exe
+	printf '{"version": "%s", "build": %s, "commit": "%s", "desktop_version": "%s"}\n' "$(VERSION)" "$(BUILD)" "$$(git rev-parse --short HEAD)" "$(DESKTOP_VERSION)" > $(DIST)/dist.json
+else
 	printf '{"version": "%s", "build": %s, "commit": "%s"}\n' "$(VERSION)" "$(BUILD)" "$$(git rev-parse --short HEAD)" > $(DIST)/dist.json
-	cd $(DIST) && shasum -a 256 firelink-* bonfire-* holder-* firelink.service config.example.toml dist.json > SHA256SUMS
+endif
+	cd $(DIST) && shasum -a 256 firelink-* bonfire-* holder-* firelink.service config.example.toml dist.json $(if $(filter 1,$(WITH_DESKTOP)),$(DESKTOP_ARCHIVES)) > SHA256SUMS
 	@if [ -f "$(BONFIRE_SIGNING_KEY)" ]; then \
 		go run -ldflags "$(LDFLAGS)" ./tools/releasekey sign "$(BONFIRE_SIGNING_KEY)" $(DIST); \
 	else \
@@ -128,10 +139,12 @@ desktop-daemon-win:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DESKTOP)/resources/daemon-win/holder-linux ./cmd/bonfire-holder
 
 desktop-package-mac: desktop desktop-deps desktop-daemon-mac
-	cd $(DESKTOP) && ELECTRON_BUILDER_CACHE="$$PWD/.cache/builder-mac" npm run package:mac
+	keys="$$(go run -ldflags "$(LDFLAGS)" ./tools/releasekey public-keys)" && cd $(DESKTOP) && \
+		BONFIRE_DESKTOP_BUILD="$(BUILD)" BONFIRE_DESKTOP_RELEASE_KEYS="$$keys" ELECTRON_BUILDER_CACHE="$$PWD/.cache/builder-mac" npm run package:mac
 
 desktop-package-win: desktop desktop-deps desktop-daemon-win
-	cd $(DESKTOP) && ELECTRON_BUILDER_CACHE="$$PWD/.cache/builder-win-mac" npm run package:win
+	keys="$$(go run -ldflags "$(LDFLAGS)" ./tools/releasekey public-keys)" && cd $(DESKTOP) && \
+		BONFIRE_DESKTOP_BUILD="$(BUILD)" BONFIRE_DESKTOP_RELEASE_KEYS="$$keys" ELECTRON_BUILDER_CACHE="$$PWD/.cache/builder-win-mac" npm run package:win
 
 # Run after packaging. The smoke test uses its own profile and Firelink stores.
 desktop-smoke-mac: web-deps

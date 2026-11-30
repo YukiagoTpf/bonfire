@@ -58,7 +58,7 @@ async function startSubpathServer(rootDir: string, prefix: string): Promise<{ se
 }
 
 test.describe("Motion showcase and UI review page", () => {
-  test("motion showcase renders all 11 real motions, scales real CSS durations at 0.25x, and replays interactively", async ({
+  test("motion showcase renders all 14 real motions, scales real CSS durations at 0.25x, and replays interactively", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -76,6 +76,9 @@ test.describe("Motion showcase and UI review page", () => {
       "notice",
       "space-switch",
       "relay-mark",
+      "desktop-sign-in",
+      "desktop-success",
+      "desktop-sheet",
     ];
     for (const id of ids) {
       await expect(page.locator(`[data-motion-demo="${id}"]`)).toBeVisible();
@@ -133,6 +136,17 @@ test.describe("Motion showcase and UI review page", () => {
     await relayCard.getByRole("button", { name: "切为直连" }).click();
     await expect(relayCard.locator("[data-motion-status]")).toHaveText("直连");
     await expect(relayCard.locator("[data-space-switcher]").getByText("经个人中转")).toHaveCount(0);
+
+    const desktop = page.locator('[data-motion-demo="desktop-success"]');
+    await desktop.getByRole("button", { name: "重播：桌面登录 · 已批准" }).click();
+    await expect(desktop.getByText("正在申请登录")).toBeVisible();
+    await expect(desktop.getByRole("img", { name: "Bonfire 登录二维码" })).toBeVisible();
+    await expect(desktop.getByRole("heading", { name: "已登录 Firelink" })).toBeVisible();
+    await expect(desktop.locator("[data-desktop-space-enter]")).toHaveText("个人空间");
+
+    await page.getByRole("button", { name: "重播：桌面面板开合" }).click();
+    await expect(page.getByRole("dialog", { name: "本机" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "本机" })).toBeHidden();
   });
 
   test("prefers-reduced-motion reduces transitions to 1ms while keeping essential Spinner rotating", async ({ page }) => {
@@ -162,13 +176,13 @@ test.describe("Motion showcase and UI review page", () => {
     });
   });
 
-  test("review index shows 4 curated sections, light/dark toggle, and 402/816/1440 iframes side by side", async ({
+  test("review index shows 5 curated sections, light/dark toggle, and 402/816/1440 iframes side by side", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await page.goto("/dev/review");
 
-    for (const id of ["controls", "cards", "pages", "motion"]) {
+    for (const id of ["controls", "cards", "pages", "desktop", "motion"]) {
       await expect(page.locator(`[data-review-section="${id}"]`)).toBeVisible();
     }
 
@@ -228,6 +242,28 @@ test.describe("Motion showcase and UI review page", () => {
       await expect(
         page.frameLocator('[data-review-frame="1440"]').getByRole("navigation", { name: /Fire Keeper/ }),
       ).toBeVisible({ timeout: 10_000 });
+
+      await page.getByRole("link", { name: "登录 · 等待手机批准" }).click();
+      const desktop = page.frameLocator('[data-review-frame="1440"]');
+      await expect(desktop.getByRole("img", { name: "Bonfire 登录二维码" })).toBeVisible();
+      await expect(desktop.getByRole("timer")).toHaveText(/^[45]:[0-5]\d$/u);
+      await desktop.getByRole("button", { name: "本机", exact: true }).click();
+      await expect(desktop.getByRole("dialog", { name: "本机" })).toBeVisible();
+      await desktop.getByRole("button", { name: "关闭", exact: true }).press("Escape");
+      await expect(desktop.getByRole("dialog")).toBeHidden();
+      await expect(desktop.getByRole("button", { name: "本机", exact: true })).toBeFocused();
+      await expect(desktop.getByRole("img", { name: "Bonfire 登录二维码" })).toBeVisible();
+
+      await page.getByRole("link", { name: "Windows 标题栏" }).click();
+      const add = desktop.getByRole("region", { name: "空间切换" }).getByRole("button", { name: "添加 Firelink…" });
+      await add.click();
+      await expect(desktop.getByRole("dialog", { name: "添加 Firelink" })).toBeVisible();
+      await desktop.getByLabel("Firelink 地址").fill("http://hub.example.com");
+      await desktop.getByRole("button", { name: "申请登录", exact: true }).press("Enter");
+      await expect(desktop.getByLabel("Firelink 地址")).toHaveAttribute("aria-invalid", "true");
+      await desktop.getByRole("button", { name: "关闭", exact: true }).click();
+      await expect(desktop.getByRole("dialog")).toBeHidden();
+      await expect(add).toBeFocused();
 
       // Switch to Motion inside the static sub-path build and navigate to full gallery via hash route.
       await page.getByRole("link", { name: /全部动效/ }).click();

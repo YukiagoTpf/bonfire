@@ -1,34 +1,36 @@
-import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { applyTheme } from "@/app/theme";
 import { projectColorIndex } from "@/model/projectColor";
-import { SpaceSwitcherOverrides, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
+import { SpaceSwitcher, SpaceSwitcherInToolbar, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
 import { SPACE_COLORS } from "@/spaces/types";
-import { Button } from "@/ui/Button";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
+import { Notice } from "@/ui/Notice";
 import { WorkspaceVisible } from "@/ui/paneVisible";
 import { TooltipProvider } from "@/ui/Tooltip";
 import "@/styles/index.css";
 
 import type { DesktopState, PairTarget } from "./bridge";
+import { DesktopFrame, DesktopSheet, type DesktopPlatform } from "./DesktopFrame";
 import LocalPanel from "./LocalPanel";
 import { PairForm } from "./PairForm";
-import "./desktop.css";
 
 const ConnectedSpace = lazy(() => import("./ConnectedSpace"));
 const bridge = window.bonfireDesktop;
-const emptyState: DesktopState = { active: null, current: null, spaces: [], attention: [], focused: false, homeHub: null,
-  local: { state: "unknown", installed: false, running: false, ipcReachable: false, busy: false, action: null } };
+const platform: DesktopPlatform = navigator.platform.startsWith("Mac") ? "mac" :
+  navigator.platform.startsWith("Win") ? "windows" : "other";
 
 function Desktop() {
-  const [state, setState] = useState<DesktopState>(emptyState);
-  const [loaded, setLoaded] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [state, setState] = useState<DesktopState>();
+  const [initialised, setInitialised] = useState(false);
+  const [panel, setPanel] = useState<"pair" | "local" | null>(null);
   const [localPairing, setLocalPairing] = useState<PairTarget>();
-  const [localOpen, setLocalOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState("");
+  const addRef = useRef<HTMLButtonElement>(null);
+  const localRef = useRef<HTMLButtonElement>(null);
+  const finishPairing = useCallback(() => setPanel((current) => current === "pair" ? null : current), []);
 
   useEffect(() => {
     let live = true;
@@ -37,20 +39,27 @@ function Desktop() {
       if (!live) return;
       setState(info);
       setLocalPairing(info.localPairing);
-      if (info.localPairing) setAdding(true);
-      setLoaded(true);
-    }).catch(() => { if (live) setError("无法读取桌面空间"); });
+      if (info.localPairing && info.current) setPanel("pair");
+      setInitialised(true);
+    }).catch(() => { if (live) setError("无法读取桌面空间，请重新打开 Bonfire"); });
     return () => { live = false; off(); };
   }, []);
 
-  if (!loaded) return <main className="p-8 text-secondary">{error || "正在打开 Bonfire"}</main>;
+  if (!initialised || !state) return (
+    <DesktopFrame platform={platform}>
+      <main className="mx-auto w-full max-w-md p-6">
+        <Notice tone={error ? "error" : "progress"}>{error || "正在打开 Bonfire"}</Notice>
+      </main>
+    </DesktopFrame>
+  );
+
   const machineId = state.current?.id === state.homeHub ? state.local.machineId : undefined;
   const otherHome = state.current?.id !== state.homeHub && state.spaces.some((space) => space.id === state.homeHub)
     ? state.homeHub : null;
   const switchSpace = (id: string) => {
     setError("");
     setSwitching(true);
-    void bridge.switchSpace(id).catch(() => setError("无法切换 Firelink 空间")).finally(() => setSwitching(false));
+    void bridge.switchSpace(id).catch(() => setError("无法切换 Firelink 空间，请重试")).finally(() => setSwitching(false));
   };
   const visible = state.spaces.map((space): SpaceSwitcherEntry => ({
     id: space.id,
@@ -60,57 +69,53 @@ function Desktop() {
     hasWaiting: state.attention.includes(space.id),
   }));
   const active = visible.find((space) => space.id === state.current?.id);
-  const switcher = active ? {
-    snapshot: { active, visible }, onSelect: switchSpace, relayedBy: state.relay, disabled: switching,
-  } : null;
+  const localOpen = panel === "local";
+  const closeLocal = () => setPanel(null);
+  const setLocalOpen = (open: boolean) => setPanel(open ? "local" : null);
   const closePairing = () => {
-    setAdding(false);
-    setLocalPairing(undefined);
-  };
-  const togglePairing = () => {
-    if (!adding) {
-      setAdding(true);
-      return;
-    }
-    closePairing();
+    setPanel(null);
     void bridge.cancelSignIn().catch(() => {});
   };
+  const switcher = active && (
+    <SpaceSwitcher variant="toolbar" snapshot={{ active, visible }} onSelect={switchSpace} relayedBy={state.relay}
+      disabled={switching} onAdd={() => setPanel("pair")} addRef={addRef} />
+  );
+  const local = <LocalPanel bridge={bridge} local={state.local} homeHub={otherHome} open={localOpen} close={closeLocal} finalFocus={localRef} />;
+
   return (
-    <div data-desktop-shell="">
-      <header data-desktop-toolbar="" className="border-b border-border bg-surface">
-        {state.current && <Button variant="ghost" size="sm" onClick={togglePairing}>
-          {adding ? "关闭配对" : "添加 Firelink"}
-        </Button>}
-        <Button variant="ghost" size="sm" data-desktop-local-compact={state.current && !adding ? "" : undefined} onClick={() => setLocalOpen(true)}>本机</Button>
-        {error && <span role="alert" className="text-danger">{error}</span>}
-      </header>
-      <div data-desktop-content="">
-        {state.current && (
-          <div className="h-full" inert={adding && !localOpen}>
-            <WorkspaceVisible value={state.focused && !adding && !localOpen}>
-              <TooltipProvider>
-                <SpaceSwitcherOverrides value={switcher}>
-                  <Suspense fallback={<div className="p-6 text-sm text-secondary">正在打开空间</div>}>
-                    <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
-                      machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} />
-                  </Suspense>
-                </SpaceSwitcherOverrides>
-              </TooltipProvider>
-            </WorkspaceVisible>
-          </div>
-        )}
-        {(adding || !state.current) && (
-          <div data-desktop-pair-area="" className="bg-bg" inert={localOpen}>
-            <PairForm bridge={bridge} local={localPairing} onDone={closePairing} />
-          </div>
-        )}
-        {!state.current && localOpen && <LocalPanel bridge={bridge} local={state.local} homeHub={otherHome} close={() => setLocalOpen(false)} />}
-      </div>
-    </div>
+    <DesktopFrame platform={platform} switcher={switcher} localRef={localRef} onLocal={() => setLocalOpen(true)}>
+      {error && <div className="absolute inset-x-4 top-4 z-20 mx-auto max-w-md"><Notice tone="error" onDismiss={() => setError("")}>{error}</Notice></div>}
+      {state.current ? (
+        <>
+          <WorkspaceVisible value={state.focused && !panel}>
+            <SpaceSwitcherInToolbar value>
+              <Suspense fallback={<>
+                <div className="p-6 text-sm text-secondary">正在打开空间</div>
+                {local}
+              </>}>
+                <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
+                  machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} localRef={localRef} />
+              </Suspense>
+            </SpaceSwitcherInToolbar>
+          </WorkspaceVisible>
+          <DesktopSheet title="添加 Firelink" open={panel === "pair"} finalFocus={addRef}
+            onOpenChange={(open) => { if (!open) closePairing(); }} onClosed={() => setLocalPairing(undefined)}>
+            <PairForm bridge={bridge} local={localPairing} onDone={finishPairing} inSheet />
+          </DesktopSheet>
+        </>
+      ) : (
+        <>
+          <main data-desktop-pair-area="" className="bg-bg p-6">
+            <PairForm bridge={bridge} local={localPairing} />
+          </main>
+          {local}
+        </>
+      )}
+    </DesktopFrame>
   );
 }
 
 const root = document.getElementById("root");
 if (!root || !bridge) throw new Error("missing desktop bridge");
 applyTheme("system");
-createRoot(root).render(<StrictMode><LiveRegionProvider><Desktop /></LiveRegionProvider></StrictMode>);
+createRoot(root).render(<StrictMode><LiveRegionProvider><TooltipProvider><Desktop /></TooltipProvider></LiveRegionProvider></StrictMode>);

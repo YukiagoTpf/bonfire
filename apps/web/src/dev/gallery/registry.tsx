@@ -15,6 +15,7 @@ import {
 } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
 import { Demo } from "./Demo";
+import { DesktopDemo } from "./DesktopDemo";
 import { MotionShowcase } from "./motion";
 import { SpacesDemo } from "./SpacesDemo";
 import {
@@ -307,6 +308,24 @@ export const GALLERY: Record<string, GalleryScreen> = {
       )),
     },
   },
+  desktop: {
+    title: "桌面端",
+    states: {
+      "sign-in": showcase("登录 · Firelink 地址", () => <DesktopDemo />),
+      requesting: showcase("登录 · 正在申请", () => <DesktopDemo signIn="requesting" />),
+      waiting: showcase("登录 · 等待手机批准", () => <DesktopDemo signIn="waiting" />),
+      approved: showcase("登录 · 已批准", () => <DesktopDemo signIn="approved" />),
+      denied: showcase("登录 · 已拒绝", () => <DesktopDemo signIn="denied" />),
+      expired: showcase("登录 · 已过期", () => <DesktopDemo signIn="expired" />),
+      retry: showcase("登录 · 申请失败", () => <DesktopDemo signIn="retry" />),
+      code: showcase("登录 · 旧 Firelink 配对码", () => <DesktopDemo signIn="code" />),
+      add: showcase("添加 Firelink", () => <DesktopDemo paired panel="add" />),
+      "local-paired": showcase("本机 · 已配对", () => <DesktopDemo paired panel="local" />),
+      "local-unpaired": showcase("本机 · 未配对", () => <DesktopDemo panel="local" />),
+      "chrome-mac": showcase("macOS 标题栏", () => <DesktopDemo paired />),
+      "chrome-windows": showcase("Windows 标题栏", () => <DesktopDemo paired platform="windows" />),
+    },
+  },
   terminal: {
     title: "终端",
     states: {
@@ -326,7 +345,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
   motion: {
     title: "动效",
     states: {
-      all: showcase("全部动效（11 项可重播 · 0.25× 慢放）", () => <MotionShowcase />),
+      all: showcase("全部动效（可重播 · 0.25× 慢放）", () => <MotionShowcase />),
       reduced: showcase("减弱动态效果（prefers-reduced-motion）", () => <MotionShowcase initialReduced />),
     },
   },

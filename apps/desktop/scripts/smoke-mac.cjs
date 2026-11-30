@@ -262,6 +262,9 @@ async function smoke() {
   const bootstrap = (window) => window.evaluate(() => window.bonfireDesktop.bootstrap());
   const switcher = (window) => window.getByRole('region', { name: '空间切换' });
   const switchTo = (window, space) => switcher(window).getByRole('button', { name: '切换到空间 ' + space }).click();
+  const add = (window) => switcher(window).getByRole('button', { name: '添加 Firelink…' });
+  const localButton = (window) => window.getByRole('button', { name: '本机', exact: true });
+  const close = (window) => window.getByRole('dialog').getByRole('button', { name: '关闭', exact: true });
   try {
     const wire = await phoneProtocol();
     const beta = await startHub(root, 'desktop-beta', children, { hideDirect: true });
@@ -273,18 +276,22 @@ async function smoke() {
     const empty = await open();
     const request = await approvalLink(instance, empty, alpha);
     const shell = await instance.browserWindow(empty);
+    assert.deepEqual(await shell.evaluate((win) => win.getWindowButtonPosition()), { x: 16, y: 16 });
     await shell.evaluate((win) => win.setSize(480, 640));
     for (const theme of ['dark', 'light']) {
       await empty.emulateMedia({ colorScheme: theme });
       await empty.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
-      assert.ok(await empty.getByRole('button', { name: '用配对码', exact: true }).isVisible());
+      assert.ok(await empty.getByRole('button', { name: '用配对码登录', exact: true }).isVisible());
     }
     assert.deepEqual(await empty.evaluate(() => [typeof require, typeof process, window.open('https://example.invalid')]),
       ['undefined', 'undefined', null]);
     assert.equal(await empty.evaluate(() => fetch('/v1/pair').then((r) => r.status)), 404);
-    await empty.getByRole('button', { name: '本机', exact: true }).click();
-    await empty.getByText('Daemon 运行中', { exact: true }).waitFor();
-    await empty.getByRole('button', { name: '关闭本机' }).click();
+    await localButton(empty).click();
+    await empty.getByRole('dialog', { name: '本机' }).getByText('Bonfire 本机服务', { exact: true }).waitFor();
+    await empty.keyboard.press('Escape');
+    await empty.getByRole('dialog').waitFor({ state: 'hidden' });
+    await empty.waitForFunction(() => document.activeElement?.textContent === '本机');
+    await empty.getByRole('heading', { name: '在手机上批准' }).waitFor();
     console.log('Packaged app opened with only the restricted bridge');
 
     const ownerA = await phone(alpha, children, wire);
@@ -293,7 +300,7 @@ async function smoke() {
     assert.equal(localRequest.machineId, local.identity.machine_id);
     assert.equal(localRequest.matchCode, request.code);
     await ownerA.answer(request.id, false);
-    await empty.getByText('登录请求已被拒绝').waitFor();
+    await empty.getByText('手机拒绝了登录请求，可以重新申请').waitFor();
     await empty.getByRole('button', { name: '重新申请' }).click();
     const retry = await approvalLink(instance, empty, alpha);
     assert.notEqual(retry.id, request.id);
@@ -301,33 +308,49 @@ async function smoke() {
     const nextA = instance.waitForEvent('window');
     await ownerA.answer(retry.id, true);
     const a = await nextA;
-    await a.getByRole('button', { name: '添加 Firelink' }).waitFor();
-    assert.equal(await switcher(a).count(), 0);
+    await empty.getByRole('heading', { name: '已登录 Firelink' }).waitFor();
+    assert.equal(await shell.evaluate((win) => win.isVisible()), true);
+    const aSession = await instance.browserWindow(a);
+    await until(() => aSession.evaluate((win) => win.isVisible()), 'the approved space did not open');
+    await add(a).waitFor();
+    assert.equal(await switcher(a).count(), 1);
     const stateA = await bootstrap(a);
     assert.equal(stateA.current.label, 'desktop-alpha');
     assert.equal(stateA.current.id, local.identity.hub_id);
     assert.equal(stateA.local.machineId, local.identity.machine_id);
-    await a.getByRole('button', { name: /本机.*运行中/ }).click();
-    await a.getByRole('heading', { name: /^本机 · / }).waitFor();
+    await localButton(a).click();
+    await a.getByRole('dialog', { name: '本机' }).getByText('desktop-smoke-local', { exact: true }).waitFor();
     await a.getByRole('button', { name: '新建会话' }).click();
     const destinations = a.getByLabel('电脑与环境');
     await destinations.locator(`option[value^="${remote.identity.machine_id}/"]`).waitFor({ state: 'attached' });
     assert.ok((await destinations.inputValue()).startsWith(`${local.identity.machine_id}/`));
-    await a.getByRole('button', { name: '取消', exact: true }).click();
-    await a.getByRole('button', { name: '关闭本机' }).click();
+    await a.getByRole('button', { name: '返回本机', exact: true }).click();
+    await close(a).click();
     await until(alpha.connections, 'first hub did not receive the desktop Hello');
     const tagA = await persona(a, '#bf3400');
     console.log('Local daemon sign-in: QR decoded, owner denied and approved on retry, desktop connected over pinned TLS');
 
-    await a.getByRole('button', { name: '添加 Firelink' }).click();
-    await a.getByRole('button', { name: '用配对码', exact: true }).click();
+    await add(a).click();
+    await a.getByRole('button', { name: '用配对码登录', exact: true }).click();
     assert.ok(await a.getByLabel('设备配对码').isVisible());
-    await a.getByRole('button', { name: '用手机批准', exact: true }).click();
-    await a.getByLabel('Firelink 地址').fill(beta.pair.address);
-    await a.getByRole('button', { name: '填写证书指纹' }).click();
-    await a.getByLabel('证书指纹（自签证书必填）').fill(beta.pair.pin);
-    await a.getByRole('button', { name: '申请登录', exact: true }).click();
-    const network = await approvalLink(instance, a, beta);
+    await a.getByRole('button', { name: '用配对码登录', exact: true }).click();
+    const requestNetworkSignIn = async () => {
+      await a.getByLabel('Firelink 地址').fill(beta.pair.address);
+      await a.getByRole('button', { name: '高级选项' }).click();
+      await a.getByLabel('证书指纹（自签证书必填）').fill(beta.pair.pin);
+      await a.getByRole('button', { name: '申请登录', exact: true }).click();
+      return approvalLink(instance, a, beta);
+    };
+    const cancelled = await requestNetworkSignIn();
+    await a.keyboard.press('Escape');
+    await a.getByRole('dialog').waitFor({ state: 'hidden' });
+    await a.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '添加 Firelink…');
+    assert.equal(await Promise.race([
+      a.evaluate((id) => window.bonfireDesktop.waitForSignIn(id), cancelled.id),
+      pause(3_000).then(() => 'still waiting'),
+    ]), 'expired');
+    await add(a).click();
+    const network = await requestNetworkSignIn();
     const ownerB = await phone(beta, children, wire);
     const networkRequest = await ownerB.get(network.id);
     assert.equal(networkRequest.origin, 1);
@@ -336,22 +359,21 @@ async function smoke() {
     const nextB = instance.waitForEvent('window');
     await ownerB.answer(network.id, true);
     const b = await nextB;
+    const bSession = await instance.browserWindow(b);
+    await until(() => bSession.evaluate((win) => win.isVisible()), 'the second approved space did not open');
     console.log('Network sign-in: address and pin submitted, QR decoded, owner approved, desktop opened the new space');
-    await b.locator('nav > [data-space-switcher]:first-child').waitFor();
+    await switcher(b).waitFor();
     const stateB = await bootstrap(b);
     assert.equal(stateB.active, stateB.current.id);
     assert.equal(stateB.current.label, 'desktop-beta');
     assert.deepEqual(stateB.spaces.map((space) => space.label), ['desktop-alpha', 'desktop-beta']);
-    await b.getByRole('button', { name: /本机.*运行中/ }).click();
+    await localButton(b).click();
     await b.getByRole('button', { name: '打开本机空间' }).waitFor();
-    assert.equal(await b.getByRole('heading', { name: /^本机 · / }).count(), 0);
-    await b.getByRole('button', { name: '关闭本机' }).click();
+    await close(b).click();
     await until(beta.connections, 'second hub did not receive the desktop Hello');
     const tagB = await persona(b, '#0010bf');
     assert.notEqual(tagA, tagB);
     assert.equal(await persona(a), tagA);
-    const aSession = await instance.browserWindow(a);
-    const bSession = await instance.browserWindow(b);
     const ids = await Promise.all([aSession, bSession].map((item) => item.evaluate((win) => win.id)));
     assert.equal(await instance.evaluate(({ BrowserWindow }, [aId, bId]) =>
       BrowserWindow.fromId(aId).webContents.session === BrowserWindow.fromId(bId).webContents.session, ids), false);
@@ -365,10 +387,9 @@ async function smoke() {
     await switcher(b).getByText('经desktop-alpha中转', { exact: true }).waitFor();
     console.log('Company direct endpoint refused connections; the packaged app used the real Firelink CONNECT relay for WSS and media');
     await bSession.evaluate((win) => win.setSize(480, 640));
-    await b.getByRole('button', { name: '打开侧边栏' }).press('Enter');
     await switcher(b).getByRole('button', { name: '切换到空间 desktop-alpha' }).waitFor();
     await bSession.evaluate((win) => win.setSize(1320, 880));
-    await b.locator('nav > [data-space-switcher]:first-child').waitFor();
+    await switcher(b).waitFor();
     await switchTo(b, 'desktop-alpha');
     await until(async () => (await bootstrap(a)).active === stateA.current.id, 'active space did not switch');
     assert.equal(await persona(a), tagA);

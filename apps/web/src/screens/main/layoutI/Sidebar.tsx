@@ -74,13 +74,6 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
   return (
     <nav aria-label={hasLedger ? `${NAMES.superAgent}、项目和设置` : `${NAMES.superAgent}、仓库和设置`} className="flex w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
       <SpaceSwitcher variant="rail" />
-      {local && <div data-desktop-local-sidebar="" className="shrink-0 px-2 pt-2">
-        <button type="button" onClick={local.open}
-          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus">
-          <ComputerIcon aria-hidden className="size-4 shrink-0 text-secondary" />
-          <span className="flex-1">本机</span><span className="text-xs text-secondary">{local.label}</span>
-        </button>
-      </div>}
       <div className="flex h-10 shrink-0 items-center px-2">
         <Tooltip label={`${NAMES.superAgent}（${MOD}J 来回切）`}>
           <button

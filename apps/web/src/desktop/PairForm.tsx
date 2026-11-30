@@ -1,45 +1,104 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { BonfireMark } from "@/ui/BonfireMark";
 import { Button } from "@/ui/Button";
+import { DoneIcon, ExpandIcon } from "@/ui/icons";
 import { Notice } from "@/ui/Notice";
+import { Reveal } from "@/ui/Reveal";
+import { Spinner } from "@/ui/Spinner";
 
 import type { DesktopBridge, PairInput, PairTarget, SignInTicket } from "./bridge";
 import { parseInvite, readInvite } from "./pairing";
 
-type Phase = "address" | "starting" | "waiting" | "retry" | "code";
+type Phase = "address" | "requesting" | "waiting" | "approved" | "denied" | "expired" | "retry" | "code";
 const emptyInput: PairInput = { address: "", pin: "", code: "" };
+const ticketSeconds = 300;
 
 function reason(error: unknown, fallback: string) {
   return (error instanceof Error && error.message.split("Error: ").at(-1)) || fallback;
 }
 
-export function PairForm({ bridge, local, onDone }: {
-  bridge: DesktopBridge;
+function validAddress(address: string) {
+  if (!address || address.length > 2048) return false;
+  try {
+    const url = new URL(address.includes("://") ? address : `https://${address}`);
+    return url.protocol === "https:" && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+function remaining(expiresAt: number) {
+  return Math.min(ticketSeconds, Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
+}
+
+function Countdown({ expiresAt }: { expiresAt: number }) {
+  const [seconds, setSeconds] = useState(() => remaining(expiresAt));
+  useEffect(() => {
+    const refresh = () => setSeconds(remaining(expiresAt));
+    refresh();
+    const timer = window.setInterval(refresh, 250);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-xs text-secondary">
+        <span>{seconds ? "剩余时间" : "正在确认结果"}</span>
+        <span role="timer" className="tabular-nums">{time}</span>
+      </div>
+      <progress data-desktop-countdown="" aria-label="登录请求剩余时间" max={ticketSeconds} value={seconds} />
+      <output className="sr-only" aria-live="polite">
+        {seconds === 0 ? "正在确认登录结果" : seconds <= 30 ? "登录请求即将到期" : "正在等待手机批准，登录请求 5 分钟内有效"}
+      </output>
+    </div>
+  );
+}
+
+function Disclosure({ open, onToggle, controls, children }: {
+  open: boolean; onToggle(): void; controls: string; children: string;
+}) {
+  return (
+    <button type="button" className="flex w-full items-center justify-between gap-2 rounded-md py-2 text-left text-sm text-secondary hover:text-text"
+      aria-expanded={open} aria-controls={controls} onClick={onToggle}>
+      {children}
+      <span data-open={open || undefined} className="transition-transform duration-fast data-open:rotate-180">
+        <ExpandIcon aria-hidden className="size-4" />
+      </span>
+    </button>
+  );
+}
+
+export function PairForm({ bridge, local, onDone, inSheet = false }: {
+  bridge: Pick<DesktopBridge, "startSignIn" | "waitForSignIn" | "cancelSignIn" | "pair">;
   local?: PairTarget;
-  onDone: () => void;
+  onDone?: () => void;
+  inSheet?: boolean;
 }) {
   const [input, setInput] = useState<PairInput>(() => ({ ...emptyInput, ...local }));
-  const [phase, setPhase] = useState<Phase>(local ? "starting" : "address");
+  const [phase, setPhase] = useState<Phase>(local ? "requesting" : "address");
   const [ticket, setTicket] = useState<SignInTicket>();
   const [message, setMessage] = useState("");
-  const [pinOpen, setPinOpen] = useState(false);
+  const [addressError, setAddressError] = useState("");
+  const [pinOpen, setPinOpen] = useState(() => Boolean(local?.pin));
   const [pairing, setPairing] = useState(false);
+  const [legacy, setLegacy] = useState(false);
   const autoStarted = useRef(false);
   const busy = useRef(false);
   const generation = useRef(0);
   const lastTarget = useRef<PairTarget | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const previousPhase = useRef(phase);
+  const addressID = useId();
+  const advancedID = useId();
+  const codeID = useId();
 
   const wait = async (next: SignInTicket, run: number) => {
     try {
       const result = await bridge.waitForSignIn(next.id);
       if (generation.current !== run) return;
       setTicket(undefined);
-      if (result === "approved") onDone();
-      else {
-        setMessage(result === "expired" ? "登录请求已过期" : "登录请求已被拒绝");
-        setPhase("retry");
-      }
+      setPhase(result);
     } catch (error) {
       if (generation.current === run) setMessage(reason(error, "无法读取批准结果，请继续等待"));
     }
@@ -50,21 +109,23 @@ export function PairForm({ bridge, local, onDone }: {
     busy.current = true;
     const run = ++generation.current;
     lastTarget.current = target;
-    setPhase("starting");
+    setPhase("requesting");
     setMessage("");
+    setLegacy(false);
     try {
       const next = await bridge.startSignIn(target);
       if (generation.current !== run) return;
       if (!next) {
+        setLegacy(true);
         setPhase("code");
         return;
       }
-      setTicket(next);
+      setTicket({ ...next, expiresAt: next.expiresAt ?? Date.now() + ticketSeconds * 1000 });
       setPhase("waiting");
       void wait(next, run);
     } catch (error) {
       if (generation.current === run) {
-        setMessage(reason(error, "无法申请登录，请重试"));
+        setMessage(reason(error, "无法申请登录，请重新申请"));
         setPhase(target ? "address" : "retry");
       }
     } finally {
@@ -79,35 +140,68 @@ export function PairForm({ bridge, local, onDone }: {
     }
   });
   useEffect(() => {
-    if (ticket?.id) heading.current?.focus();
-  }, [ticket?.id]);
+    if (phase !== previousPhase.current && phase !== "code" && previousPhase.current !== "code") heading.current?.focus();
+    if (phase === "code" && previousPhase.current !== "code" && previousPhase.current !== "address") {
+      document.getElementById(codeID)?.querySelector("input")?.focus();
+    }
+    previousPhase.current = phase;
+  }, [phase, codeID]);
+  useEffect(() => {
+    if (phase !== "approved" || !onDone) return;
+    const closeWhenHidden = () => { if (document.hidden) onDone(); };
+    // Clear the old pane even when Electron delays the visibility event.
+    const timeout = window.setTimeout(onDone, 1500);
+    document.addEventListener("visibilitychange", closeWhenHidden);
+    closeWhenHidden();
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", closeWhenHidden);
+    };
+  }, [phase, onDone]);
 
   const useCode = () => {
+    if (pairing) return;
     ++generation.current;
     busy.current = false;
     setMessage("");
+    setAddressError("");
     setTicket(undefined);
-    setPhase("code");
+    setLegacy(false);
+    setPhase(phase === "code" ? "address" : "code");
     void bridge.cancelSignIn().catch(() => {});
   };
 
   const change = (key: keyof PairInput, value: string) => {
+    if (key === "address") setAddressError("");
     setInput((current) => ({ ...current, [key]: value }));
+  };
+
+  const loadInvite = (invite: PairInput) => {
+    setInput(invite);
+    setPinOpen(Boolean(invite.pin));
+    setMessage("");
+    setAddressError("");
   };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (busy.current) return;
+    const address = input.address.trim();
+    if (!validAddress(address)) {
+      setAddressError("请输入 Firelink 的 HTTPS 地址");
+      document.getElementById(addressID)?.focus();
+      return;
+    }
     if (phase !== "code") {
-      void start({ address: input.address, pin: input.pin });
+      void start({ address, pin: input.pin });
       return;
     }
     busy.current = true;
     setPairing(true);
     setMessage("");
-    void bridge.pair(input).then(() => {
+    void bridge.pair({ ...input, address }).then(() => {
       setInput(emptyInput);
-      onDone();
+      setPhase("approved");
     }).catch((error: unknown) => {
       setMessage(reason(error, "无法配对，请检查 Firelink 地址和设备码"));
     }).finally(() => {
@@ -116,85 +210,109 @@ export function PairForm({ bridge, local, onDone }: {
     });
   };
 
-  const addressField = <label className="flex flex-col gap-1">
-    Firelink 地址
-    <input data-desktop-input="" required placeholder="https://hub.example.com" value={input.address} onChange={(e) => change("address", e.target.value)} />
-  </label>;
-  const pinField = <label className="flex flex-col gap-1">
-    证书指纹（自签证书必填）
-    <input data-desktop-input="" placeholder="sha256:…" value={input.pin} onChange={(e) => change("pin", e.target.value)} />
-  </label>;
+  const codeOpen = phase === "code";
+  const showAddress = phase === "address" || codeOpen;
+  const canRetry = phase === "denied" || phase === "expired" || phase === "retry";
+  const title = phase === "waiting" ? "在手机上批准" : phase === "approved" ? "已登录 Firelink" : "连接 Firelink";
+  const Heading = inSheet ? "h2" : "h1";
 
   return (
-    <main className="mx-auto mt-8 w-full max-w-md p-6">
-      {phase === "waiting" && ticket ? (
-        <section className="flex flex-col items-center gap-4">
-          <h1 ref={heading} tabIndex={-1} className="text-xl font-medium">在手机上批准</h1>
-          <p className="text-sm text-secondary">用 Bonfire 扫码，核对四位数后批准</p>
-          <p className="font-mono text-3xl tabular-nums" aria-label={ticket.code.split("").join(" ")}>{ticket.code}</p>
-          <img src={ticket.qr} alt="Bonfire 登录二维码" width={256} height={256} className="max-w-full h-auto rounded-lg" />
-          {message && <Notice tone="error" onRetry={() => {
-            setMessage("");
-            void wait(ticket, generation.current);
-          }} retryText="继续等待">{message}</Notice>}
-          <Button variant="ghost" onClick={useCode}>用配对码</Button>
-        </section>
-      ) : (
-        <>
-          <h1 className="mb-6 text-xl font-medium">连接 Firelink</h1>
-          {phase === "retry" || phase === "starting" ? (
-            <div className="flex flex-col gap-4">
-              {phase === "starting" ? <Notice tone="progress">正在申请登录</Notice> :
-                <>
-                  <Notice tone="error">{message}</Notice>
-                  <Button variant="primary" onClick={() => void start(lastTarget.current)}>重新申请</Button>
-                </>}
-              <Button variant="ghost" onClick={useCode}>用配对码</Button>
+    <section data-desktop-pair-card="" data-in-sheet={inSheet || undefined}
+      className="w-full max-w-md rounded-xl border border-border bg-surface p-6">
+      <div key={showAddress ? "input" : phase} data-desktop-sign-in={phase} className="flex flex-col gap-4">
+        <div className="flex flex-col items-center gap-2 text-center">
+          {phase === "approved" ? <span data-desktop-sign-in-hero="" className="flex size-14 items-center justify-center rounded-full bg-new-tint text-new-text">
+            <DoneIcon aria-hidden className="size-7" />
+          </span> : (phase === "requesting" ? <span className="flex size-14 items-center justify-center rounded-full bg-surface-sunken">
+            <Spinner size="lg" />
+          </span> : (!inSheet && phase === "address" && <BonfireMark size="md" ember />))}
+          <Heading ref={heading} tabIndex={-1} className="text-xl font-medium">{title}</Heading>
+          {phase === "address" && <p className="text-sm text-secondary">输入你的 Firelink 地址，在手机上批准登录。</p>}
+          {phase === "waiting" && <p className="text-sm text-secondary">用 Bonfire 扫码或打开手机上的登录请求，核对四位数。</p>}
+          {phase === "requesting" && <output className="text-sm text-secondary">正在申请登录</output>}
+          {phase === "approved" && <output className="text-sm text-secondary">正在打开空间</output>}
+        </div>
+        {phase === "waiting" && ticket && (
+          <div key={ticket.id} className="flex flex-col items-center gap-3">
+            <div data-desktop-sign-in-hero="" className="flex flex-col items-center gap-2">
+              <img src={ticket.qr} alt="Bonfire 登录二维码" width={176} height={176} className="h-auto max-w-full rounded-lg" />
+              <p className="text-3xl font-medium tracking-widest tabular-nums" aria-label={ticket.code.split("").join(" ")}>{ticket.code}</p>
             </div>
-          ) : (
-            <form className="flex flex-col gap-4" onSubmit={submit}>
-              {addressField}
-              {phase === "code" ? (
-                <>
-                  <label className="flex flex-col gap-1">
+            <Countdown expiresAt={ticket.expiresAt} />
+            {message && <Notice tone="error" onRetry={() => {
+              setMessage("");
+              void wait(ticket, generation.current);
+            }} retryText="继续等待">{message}</Notice>}
+          </div>
+        )}
+        {canRetry && (
+          <>
+            <Notice tone="error">{phase === "expired" ? "登录请求已过期，请重新申请" :
+              phase === "denied" ? "手机拒绝了登录请求，可以重新申请" : message}</Notice>
+            <Button variant="primary" onClick={() => void start(lastTarget.current)}>重新申请</Button>
+          </>
+        )}
+        {showAddress ? (
+          <form className="flex flex-col gap-3" onSubmit={submit}>
+            {legacy && <Notice tone="info">这个 Firelink 需要用配对码登录</Notice>}
+            <label className="flex flex-col gap-1 text-sm">
+              Firelink 地址
+              <input id={addressID} data-desktop-input="" placeholder="https://hub.example.com" value={input.address}
+                autoCapitalize="off" spellCheck={false} inputMode="url" aria-required="true" aria-invalid={!!addressError}
+                aria-describedby={addressError ? `${addressID}-error` : undefined} onChange={(e) => change("address", e.target.value)} />
+            </label>
+            {addressError && <div id={`${addressID}-error`}><Notice tone="error">{addressError}</Notice></div>}
+            {!codeOpen && <Button type="submit" variant="primary">申请登录</Button>}
+            <div>
+              <Disclosure open={codeOpen} controls={codeID} onToggle={useCode}>用配对码登录</Disclosure>
+              <Reveal open={codeOpen}>
+                <div id={codeID} className="flex flex-col gap-3 py-2">
+                  <label className="flex flex-col gap-1 text-sm">
                     设备配对码
-                    <input data-desktop-input="" required type="password" value={input.code} onChange={(e) => change("code", e.target.value)}
+                    <input data-desktop-input="" required={codeOpen} type="password" value={input.code} onChange={(e) => change("code", e.target.value)}
                       onPaste={(e) => {
                         const pasted = e.clipboardData.getData("text");
                         if (!pasted.trim().startsWith("bonfire:")) return;
                         e.preventDefault();
-                        try { setInput(parseInvite(pasted)); setMessage(""); } catch { setMessage("配对链接无效"); }
+                        try { loadInvite(parseInvite(pasted)); } catch { setMessage("配对链接无效，请重新复制"); }
                       }} />
                   </label>
-                  {pinField}
                   <label className="text-sm text-secondary">
-                    从二维码图片读入
+                    读取配对二维码图片
                     <input className="mt-1 block w-full" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => {
                       const file = e.currentTarget.files?.[0];
-                      if (file) void readInvite(file).then((invite) => {
-                        setInput(invite);
-                        setMessage("");
-                      }).catch(() => setMessage("无法读到 Firelink 配对二维码"));
+                      if (file) void readInvite(file).then(loadInvite).catch(() => setMessage("无法读取配对二维码，请检查图片"));
                     }} />
                   </label>
-                  <Button type="submit" variant="primary" busy={pairing}>配对</Button>
-                  <Button variant="ghost" disabled={pairing} onClick={() => {
-                    setMessage("");
-                    setPhase("address");
-                  }}>用手机批准</Button>
-                </>
-              ) : (
-                <>
-                  {pinOpen ? pinField : <Button variant="ghost" onClick={() => setPinOpen(true)}>填写证书指纹</Button>}
-                  <Button type="submit" variant="primary">申请登录</Button>
-                  <Button variant="ghost" onClick={useCode}>用配对码</Button>
-                </>
-              )}
-              {message && <Notice tone="error">{message}</Notice>}
-            </form>
-          )}
-        </>
-      )}
-    </main>
+                </div>
+              </Reveal>
+            </div>
+            <div className="border-t border-border pt-1">
+              <Disclosure open={pinOpen} controls={advancedID} onToggle={() => setPinOpen(!pinOpen)}>高级选项</Disclosure>
+              <Reveal open={pinOpen}>
+                <label id={advancedID} className="flex flex-col gap-1 pb-2 text-sm">
+                  证书指纹（自签证书必填）
+                  <input data-desktop-input="" placeholder="sha256:…" value={input.pin} onChange={(e) => change("pin", e.target.value)} />
+                </label>
+              </Reveal>
+            </div>
+            {message && <Notice tone="error">{message}</Notice>}
+            {codeOpen && <Button type="submit" variant="primary" busy={pairing}>配对</Button>}
+          </form>
+        ) : (phase !== "approved" && (
+          <div className="flex flex-col divide-y divide-border border-t border-border">
+            <Disclosure open={false} controls={codeID} onToggle={useCode}>用配对码登录</Disclosure>
+            <button type="button" onClick={() => {
+              ++generation.current;
+              busy.current = false;
+              setTicket(undefined);
+              setMessage("");
+              setPhase("address");
+              void bridge.cancelSignIn().catch(() => {});
+            }} className="rounded-md py-2 text-left text-sm text-secondary hover:text-text">更改 Firelink 地址</button>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

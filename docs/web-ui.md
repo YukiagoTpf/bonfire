@@ -87,7 +87,8 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ### 5.1 审阅总览与动效页
 
-- **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：一份简短的 UI 审阅入口，收成「控件」「卡片」「页面（按布局）」「动效」四组，顶部提供浅/深主题切换与宽度预设（手机 402×874 布局 H、折叠屏 816×616 布局 H、桌面 1440×900 布局 I），默认三屏在 iframe 中并排对比（也可按需单选/多选），并可直接跳进完整 gallery。
+- **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：分为「控件」「卡片」「页面（按布局）」「桌面端」「动效」。顶部可切换浅色、深色与宽度预设。默认并排展示 402、816、1440 三种宽度，可直接跳进完整 gallery。
+- **桌面端**（`desktop/*`）：登录各状态、「添加 Firelink」和已配对、未配对的「本机」面板。macOS 和 Windows 标题栏的系统按钮由审阅页模拟，其余复用桌面组件。登录与本机操作走审阅专用假 bridge。动效页另有登录状态切换、批准后打开空间和桌面面板开合。
 - **动效**（`src/dev/gallery/motion.tsx`，`motion/all`、`motion/reduced`）：完整收录 Web 端全部 11 项真实动效——面板开合（`Sheet`）、布局 H 翻页与胶囊滑块（`ShellPager` + `TopBarCapsule` + `ShellMorph` + `Rise`）、侧边栏展开（`ShellPager` drawer + `NavSidebar`）、发送消息（`ChatTimeline` + `Composer`）、流式文本（`ChatTimeline` + `LazyMarkdown`）、转圈规则（`ui-guidelines 9.7`）、红点出现（`AskDot` + `TopBar` `@starting-style` 弹簧弹出）、卡片进出与行位稳定（`ui-guidelines 7.10` `SoloGroup` + `useInside` + `Reveal`）、提示行（`Notice` 2s/4s 自动消失与错误常驻）、空间切换（`SpaceSwitcher`）与中转标记（`SpaceSwitcher relayedBy` + `SpaceRelayIcon`）。全部直接复用真实组件与原版 CSS 过渡，提供逐项「重播」、**慢放 0.25×**（实时放大 `--duration-fast`/`--duration-base`/`--duration-slow`/`--animate-spin` 令牌为 4 倍）及 **减弱动态效果** 切换（自动跟随系统 `prefers-reduced-motion: reduce`，同时支持手动模拟 1ms 瞬时过渡且仅 `Spinner [data-essential-motion]` 保持旋转）。
 - **静态子路径托管**：`npm run build:review` 输出完全自包含的 `apps/web/dist-review/`（`base: "./"` 相对资源路径、仅运行 `FakeTransport` 演示数据、hash 路由 `#/review` / `#/gallery/...` / `#/frame/...`），无需 hub 或服务端 SPA 重写，直接丢进任意静态文件服务器的任意子路径即可打开。
 

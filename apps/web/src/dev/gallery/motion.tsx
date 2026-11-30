@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import type { SignInResult } from "@/desktop/bridge";
+import LocalPanel from "@/desktop/LocalPanel";
+import { PairForm } from "@/desktop/PairForm";
 import { TransportProvider } from "@/model/hub";
 import type { Transport } from "@/model/transport";
 import type { HubSnapshot, TurnView } from "@/model/types";
@@ -27,6 +30,7 @@ import { FakeTransport } from "../FakeTransport";
 import { NOW } from "../fixtures/base";
 import { SCENARIOS } from "../fixtures/scenarios";
 import { Demo } from "./Demo";
+import { createDesktopReviewBridge, reviewLocal, reviewPairTarget } from "./DesktopDemo";
 
 type MotionSpeed = "1x" | "0.25x";
 type MotionMode = "normal" | "reduced";
@@ -967,6 +971,55 @@ function RelayMarkMotion({ factor, reduced }: { factor: number; reduced: boolean
   );
 }
 
+function DesktopSignInMotion({ factor, success }: { factor: number; success: boolean }) {
+  const { clear, after } = useReplayRunner();
+  const [sample, setSample] = useState<{ attempt: number; bridge: ReturnType<typeof createDesktopReviewBridge> }>();
+  const [entered, setEntered] = useState(false);
+  const replay = () => {
+    clear();
+    let completeRequest: (() => void) | undefined;
+    let completeApproval: ((result: SignInResult) => void) | undefined;
+    const request = new Promise<void>((resolve) => { completeRequest = resolve; });
+    const approval = new Promise<SignInResult>((resolve) => { completeApproval = resolve; });
+    setEntered(false);
+    setSample((previous) => ({
+      attempt: (previous?.attempt ?? 0) + 1,
+      bridge: createDesktopReviewBridge("waiting", { request, approval }),
+    }));
+    after(380 * factor, () => completeRequest?.());
+    after(1400 * factor, () => completeApproval?.(success ? "approved" : "denied"));
+    if (success) after(2250 * factor, () => setEntered(true));
+  };
+  const title = success ? "桌面登录 · 已批准" : "桌面登录 · 状态切换";
+  return (
+    <MotionCard id={success ? "desktop-success" : "desktop-sign-in"} title={title} replayLabel={title} onReplay={replay}
+      spec={success ? "手机批准 → 对勾 → 打开空间" : "申请 → 二维码和倒计时 → 重新申请"}>
+      {entered ? <div data-desktop-space-enter="" className="rounded-lg border border-border bg-bg p-6 text-sm">个人空间</div>
+        : sample && <PairForm key={sample.attempt} bridge={sample.bridge} local={reviewPairTarget} />}
+    </MotionCard>
+  );
+}
+
+function DesktopSheetMotion({ factor }: { factor: number }) {
+  const { clear, after } = useReplayRunner();
+  const [open, setOpen] = useState(false);
+  const [bridge] = useState(() => createDesktopReviewBridge("address"));
+  const replay = () => {
+    clear();
+    setOpen(false);
+    after(50, () => {
+      setOpen(true);
+      after(850 * factor, () => setOpen(false));
+    });
+  };
+  return (
+    <MotionCard id="desktop-sheet" title="桌面面板开合" replayLabel="桌面面板开合" onReplay={replay}
+      spec="本机面板覆盖原页面。收起后回到原入口。" status={open ? "已打开" : "已关闭"}>
+      <LocalPanel bridge={bridge} local={reviewLocal} open={open} close={() => setOpen(false)} />
+    </MotionCard>
+  );
+}
+
 // --- Page wrapper ------------------------------------------------------------
 
 /**
@@ -1067,6 +1120,9 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
         <NoticeMotion />
         <SpaceSwitchMotion factor={factor} reduced={effectiveReduced} />
         <RelayMarkMotion factor={factor} reduced={effectiveReduced} />
+        <DesktopSignInMotion factor={factor} success={false} />
+        <DesktopSignInMotion factor={factor} success />
+        <DesktopSheetMotion factor={factor} />
       </main>
     </div>
   );

@@ -24,6 +24,8 @@ import { NO_TERMINAL, type TerminalAccess, type TerminalListener } from "@/model
 import type {
   Delivery,
   DeviceRole as ViewDeviceRole,
+  FireKeeperSwapRequest,
+  FireKeeperSwapView,
   HandoffView,
   HubCapabilities,
   HubPluginToolApprovalView,
@@ -66,12 +68,15 @@ import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
 import {
   AddLedgerEntrySchema,
   ConfirmHandoffSchema,
+  FireKeeperSwapHandoff,
+  FireKeeperSwapPhase,
   LedgerNoteSchema,
   LedgerNotesSchema,
   LedgerPageSchema,
   MergeProjectsSchema,
   RenameProjectSchema,
   SaveLedgerNoteSchema,
+  SwapFireKeeperSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
 import {
   PluginAddSourceSchema,
@@ -135,7 +140,17 @@ export const PLATFORM = "web";
  * structured capabilities and the whole queue, `terminal` streams, and
  * `ledger` for projects, tasks, ledger and Fire Keeper.
  */
-export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins"];
+export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins", "fire_keeper_swap"];
+
+const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
+  [FireKeeperSwapPhase.WAITING]: "waiting",
+  [FireKeeperSwapPhase.HANDOFF]: "handoff",
+  [FireKeeperSwapPhase.ENDING]: "ending",
+  [FireKeeperSwapPhase.STARTING]: "starting",
+  [FireKeeperSwapPhase.SUCCEEDED]: "succeeded",
+  [FireKeeperSwapPhase.FAILED]: "failed",
+  [FireKeeperSwapPhase.UNKNOWN]: "unknown",
+};
 
 const LEDGER_PAGE_LIMIT = 20;
 /** Hub forwards plugin requests to daemons with a 55 s timeout (protocol §11.13). */
@@ -351,6 +366,7 @@ export class HubTransport implements Transport {
   private terminal?: HubTerminal;
   private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false };
   private role: ViewDeviceRole = "readonly";
+  private fireKeeperSwap?: FireKeeperSwapView;
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
@@ -397,6 +413,7 @@ export class HubTransport implements Transport {
           terminal: welcome.capabilities.includes("terminal"),
           plugins: welcome.capabilities.includes("plugins"),
           hubPlugins: welcome.capabilities.includes("hub_plugins"),
+          fireKeeperSwap: welcome.capabilities.includes("fire_keeper_swap"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -407,6 +424,11 @@ export class HubTransport implements Transport {
         if (welcome.hubName) this.hubName = welcome.hubName;
         this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
         void this.subscribeFleet(opts.platform === "desktop" && welcome.capabilities.includes("spaces"));
+        if (this.role === "owner" && this.caps.fireKeeperSwap) {
+          void this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "fire_keeper_swap" }) }).catch(() => undefined);
+        } else {
+          this.fireKeeperSwap = undefined;
+        }
         for (const key of this.follows.keys()) void this.subscribeSession(key);
         if (this.caps.ledger) {
           for (const projectId of this.ledgerFollows.keys()) void this.subscribeAndFetchLedger(projectId);
@@ -1024,6 +1046,22 @@ export class HubTransport implements Transport {
     return this.launchSession(input, SessionRole.FIRE_KEEPER);
   }
 
+  async swapFireKeeper(input: FireKeeperSwapRequest): Promise<void> {
+    const { previous, handoff, ...target } = input;
+    await plain(this.link.call({
+      case: "swapFireKeeper",
+      value: create(SwapFireKeeperSchema, {
+        ...target,
+        previous: create(SessionRefSchema, refParts(previous)),
+        handoff: {
+          wait: FireKeeperSwapHandoff.WAIT,
+          interrupt: FireKeeperSwapHandoff.INTERRUPT,
+          skip: FireKeeperSwapHandoff.SKIP,
+        }[handoff],
+      }),
+    }), "可能已经开始换 agent，请查看当前进度");
+  }
+
   startDesktopSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
     return this.launchSession(input, SessionRole.UNSPECIFIED);
   }
@@ -1581,6 +1619,18 @@ export class HubTransport implements Transport {
     this.heardAt = Date.now();
     const b = env.body;
     switch (b.case) {
+      case "fireKeeperSwapStatus": {
+        if (!this.caps.fireKeeperSwap || this.role !== "owner") return;
+        const phase = SWAP_PHASES[b.value.phase];
+        this.fireKeeperSwap = phase ? {
+          phase,
+          agent: (b.value.agent || undefined) as FireKeeperSwapView["agent"],
+          handoffUnconfirmed: b.value.handoffUnconfirmed,
+          problem: b.value.problem,
+        } : undefined;
+        this.changed();
+        return;
+      }
       case "fleetUpdate":
         this.applyFleet(b.value);
         return;
@@ -1651,7 +1701,7 @@ export class HubTransport implements Transport {
   // --- the snapshot ------------------------------------------------------------------
 
   private build(): HubSnapshot {
-    return toSnapshot({
+    return { ...toSnapshot({
       fleet: this.fleet,
       sessions: this.data,
       open: new Set(this.follows.keys()),
@@ -1666,7 +1716,7 @@ export class HubTransport implements Transport {
       pinnedOverrides: this.pinnedOverrides,
       plugins: this.pluginStates,
       pluginApprovals: this.pluginApprovals,
-    });
+    }), fireKeeperSwap: this.fireKeeperSwap };
   }
 
   /** A burst of frames makes one new snapshot. */

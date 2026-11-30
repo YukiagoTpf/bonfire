@@ -384,6 +384,10 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     ...(s.repoKey ? { repoKey: s.repoKey } : {}),
     ...(repoAvatar ? { repoAvatar } : {}),
     ...(handoffs ? { handoffs } : {}),
+    launcher: s.launcher || undefined,
+    fireKeeperReplaces: sessionKey(s.fireKeeperReplaces) || undefined,
+    fireKeeperReplacedAgent: (s.fireKeeperReplacedAgent || undefined) as AgentKind | undefined,
+    fireKeeperBusy: s.state === SessionState.WORKING || s.pendingInteractions > 0 || s.queued.length > 0 || s.compacting,
     machine: machine?.name || ref?.machineId || "",
     // An agent the screens have no name for keeps its own (the avatar shows its first letters).
     agent: s.agent as AgentKind,

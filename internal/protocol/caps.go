@@ -45,6 +45,8 @@ const (
 	CapLedger = "ledger"
 	// Daemon ledger sync: project startup briefs, deltas and Git commits.
 	CapLedgerSync = "ledger_sync"
+	// Fire Keeper replacement, also advertised by supporting runtime environments.
+	CapFireKeeperSwap = "fire_keeper_swap"
 	// Owner-only machine plugin management and state (docs/protocol.md §11.13).
 	CapPlugins = "plugins"
 	// The local hub plugin host, tool calls and owner approvals (§11.14).

@@ -178,6 +178,43 @@ message ConfirmHandoff {
   string handoff_id = 1;
 }
 
+enum FireKeeperSwapHandoff {
+  FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED = 0;
+  FIRE_KEEPER_SWAP_HANDOFF_WAIT = 1;
+  FIRE_KEEPER_SWAP_HANDOFF_INTERRUPT = 2;
+  FIRE_KEEPER_SWAP_HANDOFF_SKIP = 3;
+}
+
+message SwapFireKeeper {
+  SessionRef previous = 1;
+  string machine_id = 2;
+  string env_id = 3;
+  string launcher = 4;
+  FireKeeperSwapHandoff handoff = 5;
+}
+
+enum FireKeeperSwapPhase {
+  FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED = 0;
+  FIRE_KEEPER_SWAP_PHASE_WAITING = 1;
+  FIRE_KEEPER_SWAP_PHASE_HANDOFF = 2;
+  FIRE_KEEPER_SWAP_PHASE_ENDING = 3;
+  FIRE_KEEPER_SWAP_PHASE_STARTING = 4;
+  FIRE_KEEPER_SWAP_PHASE_SUCCEEDED = 5;
+  FIRE_KEEPER_SWAP_PHASE_FAILED = 6;
+  FIRE_KEEPER_SWAP_PHASE_UNKNOWN = 7;
+}
+
+// Latest owner-only status; a subscription also returns this on reconnect.
+message FireKeeperSwapStatus {
+  SwapFireKeeper request = 1;
+  FireKeeperSwapPhase phase = 2;
+  SessionRef replacement = 3;
+  string agent = 4;
+  bool handoff_unconfirmed = 5;
+  string problem = 6;
+  string previous_agent = 7;
+}
+
 message AgentLedgerRequest {
   oneof operation {
     LedgerPage page = 1;

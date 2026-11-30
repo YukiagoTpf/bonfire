@@ -275,6 +275,8 @@ message StartSession {
   string task_title = 14;
   // Separate sandbox mode axis for agents that expose one (Codex).
   string sandbox_mode = 15;
+  // Hub-only preflight for replacing a Fire Keeper. Never launches an agent.
+  bool validate_fire_keeper_swap = 16;
 }
 
 // Not used: files go up with POST /v1/uploads and are sent as attachments.

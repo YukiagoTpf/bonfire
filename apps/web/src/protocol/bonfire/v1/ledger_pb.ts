@@ -4,7 +4,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
-import type { Attachment, Handoff } from "./types_pb.ts";
+import type { Attachment, Handoff, SessionRef } from "./types_pb.ts";
 import { file_bonfire_v1_types } from "./types_pb.ts";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bonfire/v1/ledger.proto.
  */
 export const file_bonfire_v1_ledger: GenFile = /*@__PURE__*/
-  fileDesc("Chdib25maXJlL3YxL2xlZGdlci5wcm90bxIKYm9uZmlyZS52MSKVAQoHUHJvamVjdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtleXMYAyADKAkSLgoJbG9jYXRpb25zGAQgAygLMhsuYm9uZmlyZS52MS5Qcm9qZWN0TG9jYXRpb24SFQoNY3JlYXRlZF9hdF9tcxgFIAEoAxIOCgZwaW5uZWQYBiABKAgSCwoDcmV2GAcgASgEIkIKD1Byb2plY3RMb2NhdGlvbhISCgptYWNoaW5lX2lkGAEgASgJEg4KBmVudl9pZBgCIAEoCRILCgNkaXIYAyABKAki7QEKBFRhc2sSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRIMCgRnb2FsGAMgASgJEiQKBXN0YXRlGAQgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGUSGQoRbGVhZGVyX3Nlc3Npb25faWQYBSABKAkSCwoDZGlyGAYgASgJEi4KCmFjY2VwdGFuY2UYByABKAsyGi5ib25maXJlLnYxLlRhc2tBY2NlcHRhbmNlEhUKDWNyZWF0ZWRfYXRfbXMYCCABKAMSFQoNdXBkYXRlZF9hdF9tcxgJIAEoAxILCgNyZXYYCiABKAQieAoOVGFza0FjY2VwdGFuY2USKwoIY3JpdGVyaWEYASADKAsyGS5ib25maXJlLnYxLlRhc2tDcml0ZXJpb24SDQoFdG9vbHMYAiADKAkSKgoIZXZpZGVuY2UYAyADKAsyGC5ib25maXJlLnYxLlRhc2tFdmlkZW5jZSIqCg1UYXNrQ3JpdGVyaW9uEgwKBHRleHQYASABKAkSCwoDbWV0GAIgASgIImIKDFRhc2tFdmlkZW5jZRIkCgRibG9iGAEgASgLMhYuYm9uZmlyZS52MS5BdHRhY2htZW50EgwKBGtpbmQYAiABKAkSDAoEbm90ZRgDIAEoCRIQCghyZXZpZXdlZBgEIAEoCCKBAQoLTGVkZ2VyRW50cnkSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRINCgVhdF9tcxgDIAEoAxIoCgZzb3VyY2UYBCABKA4yGC5ib25maXJlLnYxLkxlZGdlclNvdXJjZRIMCgR0ZXh0GAUgASgJEgsKA3JlZhgGIAEoCSK6AQoKTGVkZ2VyTm90ZRIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEigKBGtpbmQYAyABKA4yGi5ib25maXJlLnYxLkxlZGdlck5vdGVLaW5kEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSEAoIcmV2aWV3ZWQYBiABKAgSFQoNdXBkYXRlZF9hdF9tcxgHIAEoAxILCgNyZXYYCCABKAQSDwoHZGVsZXRlZBgJIAEoCCJUCgpMZWRnZXJQYWdlEhIKCnByb2plY3RfaWQYASABKAkSEQoJYmVmb3JlX2lkGAIgASgJEg0KBWxpbWl0GAMgASgNEhAKCHNpbmNlX2lkGAQgASgJIlAKD0xlZGdlclBhZ2VSZXBseRIoCgdlbnRyaWVzGAEgAygLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeRITCgttb3JlX2JlZm9yZRgCIAEoCCIhCgtMZWRnZXJOb3RlcxISCgpwcm9qZWN0X2lkGAEgASgJIjkKEExlZGdlck5vdGVzUmVwbHkSJQoFbm90ZXMYASADKAsyFi5ib25maXJlLnYxLkxlZGdlck5vdGUimQEKDExlZGdlclVwZGF0ZRISCgpwcm9qZWN0X2lkGAEgASgJEigKB2VudHJpZXMYAiADKAsyFy5ib25maXJlLnYxLkxlZGdlckVudHJ5EiUKBW5vdGVzGAMgAygLMhYuYm9uZmlyZS52MS5MZWRnZXJOb3RlEhMKC21lcmdlZF9pbnRvGAQgASgJEg8KB3JlZmV0Y2gYBSABKAgiMgoOQWRkTGVkZ2VyRW50cnkSEgoKcHJvamVjdF9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJIkoKDlNhdmVMZWRnZXJOb3RlEhIKCnByb2plY3RfaWQYASABKAkSJAoEbm90ZRgCIAEoCzIWLmJvbmZpcmUudjEuTGVkZ2VyTm90ZSIxCg1SZW5hbWVQcm9qZWN0EhIKCnByb2plY3RfaWQYASABKAkSDAoEbmFtZRgCIAEoCSI1Cg1NZXJnZVByb2plY3RzEhEKCXNvdXJjZV9pZBgBIAEoCRIRCgl0YXJnZXRfaWQYAiABKAkitgEKCEVkaXRUYXNrEiYKBXN0YXRlGAEgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGVIABITCgljcml0ZXJpb24YAiABKAlIABINCgNtZXQYAyABKA1IABIsCghldmlkZW5jZRgEIAEoCzIYLmJvbmZpcmUudjEuVGFza0V2aWRlbmNlSAASJgoFdG9vbHMYBSABKAsyFS5ib25maXJlLnYxLlRhc2tUb29sc0gAQggKBmNoYW5nZSIaCglUYXNrVG9vbHMSDQoFdG9vbHMYASADKAkiLQoMRHJhZnRIYW5kb2ZmEg8KB3Byb2plY3QYASABKAkSDAoEdGV4dBgCIAEoCSIkCg5Db25maXJtSGFuZG9mZhISCgpoYW5kb2ZmX2lkGAEgASgJIqwCChJBZ2VudExlZGdlclJlcXVlc3QSJgoEcGFnZRgBIAEoCzIWLmJvbmZpcmUudjEuTGVkZ2VyUGFnZUgAEigKBW5vdGVzGAIgASgLMhcuYm9uZmlyZS52MS5MZWRnZXJOb3Rlc0gAEikKA2FkZBgDIAEoCzIaLmJvbmZpcmUudjEuQWRkTGVkZ2VyRW50cnlIABIqCgRzYXZlGAQgASgLMhouYm9uZmlyZS52MS5TYXZlTGVkZ2VyTm90ZUgAEiQKBHRhc2sYBSABKAsyFC5ib25maXJlLnYxLkVkaXRUYXNrSAASKQoFZHJhZnQYBiABKAsyGC5ib25maXJlLnYxLkRyYWZ0SGFuZG9mZkgAEg8KBWZsZWV0GAcgASgISABCCwoJb3BlcmF0aW9uIpQCChBBZ2VudExlZGdlclJlcGx5EisKBHBhZ2UYASABKAsyGy5ib25maXJlLnYxLkxlZGdlclBhZ2VSZXBseUgAEi0KBW5vdGVzGAIgASgLMhwuYm9uZmlyZS52MS5MZWRnZXJOb3Rlc1JlcGx5SAASKAoFZW50cnkYAyABKAsyFy5ib25maXJlLnYxLkxlZGdlckVudHJ5SAASJgoEbm90ZRgEIAEoCzIWLmJvbmZpcmUudjEuTGVkZ2VyTm90ZUgAEiAKBHRhc2sYBSABKAsyEC5ib25maXJlLnYxLlRhc2tIABImCgdoYW5kb2ZmGAYgASgLMhMuYm9uZmlyZS52MS5IYW5kb2ZmSABCCAoGcmVzdWx0IloKFVByb2plY3RDb250ZXh0UmVxdWVzdBIOCgZlbnZfaWQYASABKAkSEAoIcmVwb19rZXkYAiABKAkSDQoFZGVsdGEYAyABKAgSEAoIc2luY2VfaWQYBCABKAkiXwoTUHJvamVjdENvbnRleHRSZXBseRINCgVicmllZhgBIAEoCRIoCgdlbnRyaWVzGAIgAygLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeRIPCgdsYXN0X2lkGAMgASgJIm8KEFJlcG9ydEdpdENvbW1pdHMSDgoGZW52X2lkGAEgASgJEhAKCHJlcG9fa2V5GAIgASgJEhEKCXJlcG9fcm9vdBgDIAEoCRImCgdjb21taXRzGAQgAygLMhUuYm9uZmlyZS52MS5HaXRDb21taXQiRwoJR2l0Q29tbWl0EgoKAmlkGAEgASgJEg0KBWF0X21zGAIgASgDEg8KB3N1YmplY3QYAyABKAkSDgoGYXV0aG9yGAQgASgJKrMBCglUYXNrU3RhdGUSGgoWVEFTS19TVEFURV9VTlNQRUNJRklFRBAAEhcKE1RBU0tfU1RBVEVfUExBTk5JTkcQARIWChJUQVNLX1NUQVRFX1dPUktJTkcQAhIWChJUQVNLX1NUQVRFX1dBSVRJTkcQAxIVChFUQVNLX1NUQVRFX1JFVklFVxAEEhMKD1RBU0tfU1RBVEVfRE9ORRAFEhUKEVRBU0tfU1RBVEVfRkFJTEVEEAYqqQEKDExlZGdlclNvdXJjZRIdChlMRURHRVJfU09VUkNFX1VOU1BFQ0lGSUVEEAASGQoVTEVER0VSX1NPVVJDRV9TRVNTSU9OEAESFgoSTEVER0VSX1NPVVJDRV9UQVNLEAISFgoSTEVER0VSX1NPVVJDRV9VU0VSEAMSFQoRTEVER0VSX1NPVVJDRV9HSVQQBBIYChRMRURHRVJfU09VUkNFX1BMVUdJThAFKqsBCg5MZWRnZXJOb3RlS2luZBIgChxMRURHRVJfTk9URV9LSU5EX1VOU1BFQ0lGSUVEEAASHQoZTEVER0VSX05PVEVfS0lORF9ERUNJU0lPThABEh8KG0xFREdFUl9OT1RFX0tJTkRfQ09OVkVOVElPThACEhkKFUxFREdFUl9OT1RFX0tJTkRfT1BFThADEhwKGExFREdFUl9OT1RFX0tJTkRfUElURkFMTBAEQkVaQ2dpdGh1Yi5jb20vWXVraWFnb1RwZi9ib25maXJlL2ludGVybmFsL3Byb3RvY29sL2JvbmZpcmV2MTtib25maXJldjFiBnByb3RvMw", [file_bonfire_v1_types]);
+  fileDesc("Chdib25maXJlL3YxL2xlZGdlci5wcm90bxIKYm9uZmlyZS52MSKVAQoHUHJvamVjdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtleXMYAyADKAkSLgoJbG9jYXRpb25zGAQgAygLMhsuYm9uZmlyZS52MS5Qcm9qZWN0TG9jYXRpb24SFQoNY3JlYXRlZF9hdF9tcxgFIAEoAxIOCgZwaW5uZWQYBiABKAgSCwoDcmV2GAcgASgEIkIKD1Byb2plY3RMb2NhdGlvbhISCgptYWNoaW5lX2lkGAEgASgJEg4KBmVudl9pZBgCIAEoCRILCgNkaXIYAyABKAki7QEKBFRhc2sSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRIMCgRnb2FsGAMgASgJEiQKBXN0YXRlGAQgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGUSGQoRbGVhZGVyX3Nlc3Npb25faWQYBSABKAkSCwoDZGlyGAYgASgJEi4KCmFjY2VwdGFuY2UYByABKAsyGi5ib25maXJlLnYxLlRhc2tBY2NlcHRhbmNlEhUKDWNyZWF0ZWRfYXRfbXMYCCABKAMSFQoNdXBkYXRlZF9hdF9tcxgJIAEoAxILCgNyZXYYCiABKAQieAoOVGFza0FjY2VwdGFuY2USKwoIY3JpdGVyaWEYASADKAsyGS5ib25maXJlLnYxLlRhc2tDcml0ZXJpb24SDQoFdG9vbHMYAiADKAkSKgoIZXZpZGVuY2UYAyADKAsyGC5ib25maXJlLnYxLlRhc2tFdmlkZW5jZSIqCg1UYXNrQ3JpdGVyaW9uEgwKBHRleHQYASABKAkSCwoDbWV0GAIgASgIImIKDFRhc2tFdmlkZW5jZRIkCgRibG9iGAEgASgLMhYuYm9uZmlyZS52MS5BdHRhY2htZW50EgwKBGtpbmQYAiABKAkSDAoEbm90ZRgDIAEoCRIQCghyZXZpZXdlZBgEIAEoCCKBAQoLTGVkZ2VyRW50cnkSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRINCgVhdF9tcxgDIAEoAxIoCgZzb3VyY2UYBCABKA4yGC5ib25maXJlLnYxLkxlZGdlclNvdXJjZRIMCgR0ZXh0GAUgASgJEgsKA3JlZhgGIAEoCSK6AQoKTGVkZ2VyTm90ZRIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEigKBGtpbmQYAyABKA4yGi5ib25maXJlLnYxLkxlZGdlck5vdGVLaW5kEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSEAoIcmV2aWV3ZWQYBiABKAgSFQoNdXBkYXRlZF9hdF9tcxgHIAEoAxILCgNyZXYYCCABKAQSDwoHZGVsZXRlZBgJIAEoCCJUCgpMZWRnZXJQYWdlEhIKCnByb2plY3RfaWQYASABKAkSEQoJYmVmb3JlX2lkGAIgASgJEg0KBWxpbWl0GAMgASgNEhAKCHNpbmNlX2lkGAQgASgJIlAKD0xlZGdlclBhZ2VSZXBseRIoCgdlbnRyaWVzGAEgAygLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeRITCgttb3JlX2JlZm9yZRgCIAEoCCIhCgtMZWRnZXJOb3RlcxISCgpwcm9qZWN0X2lkGAEgASgJIjkKEExlZGdlck5vdGVzUmVwbHkSJQoFbm90ZXMYASADKAsyFi5ib25maXJlLnYxLkxlZGdlck5vdGUimQEKDExlZGdlclVwZGF0ZRISCgpwcm9qZWN0X2lkGAEgASgJEigKB2VudHJpZXMYAiADKAsyFy5ib25maXJlLnYxLkxlZGdlckVudHJ5EiUKBW5vdGVzGAMgAygLMhYuYm9uZmlyZS52MS5MZWRnZXJOb3RlEhMKC21lcmdlZF9pbnRvGAQgASgJEg8KB3JlZmV0Y2gYBSABKAgiMgoOQWRkTGVkZ2VyRW50cnkSEgoKcHJvamVjdF9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJIkoKDlNhdmVMZWRnZXJOb3RlEhIKCnByb2plY3RfaWQYASABKAkSJAoEbm90ZRgCIAEoCzIWLmJvbmZpcmUudjEuTGVkZ2VyTm90ZSIxCg1SZW5hbWVQcm9qZWN0EhIKCnByb2plY3RfaWQYASABKAkSDAoEbmFtZRgCIAEoCSI1Cg1NZXJnZVByb2plY3RzEhEKCXNvdXJjZV9pZBgBIAEoCRIRCgl0YXJnZXRfaWQYAiABKAkitgEKCEVkaXRUYXNrEiYKBXN0YXRlGAEgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGVIABITCgljcml0ZXJpb24YAiABKAlIABINCgNtZXQYAyABKA1IABIsCghldmlkZW5jZRgEIAEoCzIYLmJvbmZpcmUudjEuVGFza0V2aWRlbmNlSAASJgoFdG9vbHMYBSABKAsyFS5ib25maXJlLnYxLlRhc2tUb29sc0gAQggKBmNoYW5nZSIaCglUYXNrVG9vbHMSDQoFdG9vbHMYASADKAkiLQoMRHJhZnRIYW5kb2ZmEg8KB3Byb2plY3QYASABKAkSDAoEdGV4dBgCIAEoCSIkCg5Db25maXJtSGFuZG9mZhISCgpoYW5kb2ZmX2lkGAEgASgJIqQBCg5Td2FwRmlyZUtlZXBlchIoCghwcmV2aW91cxgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhISCgptYWNoaW5lX2lkGAIgASgJEg4KBmVudl9pZBgDIAEoCRIQCghsYXVuY2hlchgEIAEoCRIyCgdoYW5kb2ZmGAUgASgOMiEuYm9uZmlyZS52MS5GaXJlS2VlcGVyU3dhcEhhbmRvZmYi9QEKFEZpcmVLZWVwZXJTd2FwU3RhdHVzEisKB3JlcXVlc3QYASABKAsyGi5ib25maXJlLnYxLlN3YXBGaXJlS2VlcGVyEi4KBXBoYXNlGAIgASgOMh8uYm9uZmlyZS52MS5GaXJlS2VlcGVyU3dhcFBoYXNlEisKC3JlcGxhY2VtZW50GAMgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBWFnZW50GAQgASgJEhsKE2hhbmRvZmZfdW5jb25maXJtZWQYBSABKAgSDwoHcHJvYmxlbRgGIAEoCRIWCg5wcmV2aW91c19hZ2VudBgHIAEoCSKsAgoSQWdlbnRMZWRnZXJSZXF1ZXN0EiYKBHBhZ2UYASABKAsyFi5ib25maXJlLnYxLkxlZGdlclBhZ2VIABIoCgVub3RlcxgCIAEoCzIXLmJvbmZpcmUudjEuTGVkZ2VyTm90ZXNIABIpCgNhZGQYAyABKAsyGi5ib25maXJlLnYxLkFkZExlZGdlckVudHJ5SAASKgoEc2F2ZRgEIAEoCzIaLmJvbmZpcmUudjEuU2F2ZUxlZGdlck5vdGVIABIkCgR0YXNrGAUgASgLMhQuYm9uZmlyZS52MS5FZGl0VGFza0gAEikKBWRyYWZ0GAYgASgLMhguYm9uZmlyZS52MS5EcmFmdEhhbmRvZmZIABIPCgVmbGVldBgHIAEoCEgAQgsKCW9wZXJhdGlvbiKUAgoQQWdlbnRMZWRnZXJSZXBseRIrCgRwYWdlGAEgASgLMhsuYm9uZmlyZS52MS5MZWRnZXJQYWdlUmVwbHlIABItCgVub3RlcxgCIAEoCzIcLmJvbmZpcmUudjEuTGVkZ2VyTm90ZXNSZXBseUgAEigKBWVudHJ5GAMgASgLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeUgAEiYKBG5vdGUYBCABKAsyFi5ib25maXJlLnYxLkxlZGdlck5vdGVIABIgCgR0YXNrGAUgASgLMhAuYm9uZmlyZS52MS5UYXNrSAASJgoHaGFuZG9mZhgGIAEoCzITLmJvbmZpcmUudjEuSGFuZG9mZkgAQggKBnJlc3VsdCJaChVQcm9qZWN0Q29udGV4dFJlcXVlc3QSDgoGZW52X2lkGAEgASgJEhAKCHJlcG9fa2V5GAIgASgJEg0KBWRlbHRhGAMgASgIEhAKCHNpbmNlX2lkGAQgASgJIl8KE1Byb2plY3RDb250ZXh0UmVwbHkSDQoFYnJpZWYYASABKAkSKAoHZW50cmllcxgCIAMoCzIXLmJvbmZpcmUudjEuTGVkZ2VyRW50cnkSDwoHbGFzdF9pZBgDIAEoCSJvChBSZXBvcnRHaXRDb21taXRzEg4KBmVudl9pZBgBIAEoCRIQCghyZXBvX2tleRgCIAEoCRIRCglyZXBvX3Jvb3QYAyABKAkSJgoHY29tbWl0cxgEIAMoCzIVLmJvbmZpcmUudjEuR2l0Q29tbWl0IkcKCUdpdENvbW1pdBIKCgJpZBgBIAEoCRINCgVhdF9tcxgCIAEoAxIPCgdzdWJqZWN0GAMgASgJEg4KBmF1dGhvchgEIAEoCSqzAQoJVGFza1N0YXRlEhoKFlRBU0tfU1RBVEVfVU5TUEVDSUZJRUQQABIXChNUQVNLX1NUQVRFX1BMQU5OSU5HEAESFgoSVEFTS19TVEFURV9XT1JLSU5HEAISFgoSVEFTS19TVEFURV9XQUlUSU5HEAMSFQoRVEFTS19TVEFURV9SRVZJRVcQBBITCg9UQVNLX1NUQVRFX0RPTkUQBRIVChFUQVNLX1NUQVRFX0ZBSUxFRBAGKqkBCgxMZWRnZXJTb3VyY2USHQoZTEVER0VSX1NPVVJDRV9VTlNQRUNJRklFRBAAEhkKFUxFREdFUl9TT1VSQ0VfU0VTU0lPThABEhYKEkxFREdFUl9TT1VSQ0VfVEFTSxACEhYKEkxFREdFUl9TT1VSQ0VfVVNFUhADEhUKEUxFREdFUl9TT1VSQ0VfR0lUEAQSGAoUTEVER0VSX1NPVVJDRV9QTFVHSU4QBSqrAQoOTGVkZ2VyTm90ZUtpbmQSIAocTEVER0VSX05PVEVfS0lORF9VTlNQRUNJRklFRBAAEh0KGUxFREdFUl9OT1RFX0tJTkRfREVDSVNJT04QARIfChtMRURHRVJfTk9URV9LSU5EX0NPTlZFTlRJT04QAhIZChVMRURHRVJfTk9URV9LSU5EX09QRU4QAxIcChhMRURHRVJfTk9URV9LSU5EX1BJVEZBTEwQBCqvAQoVRmlyZUtlZXBlclN3YXBIYW5kb2ZmEigKJEZJUkVfS0VFUEVSX1NXQVBfSEFORE9GRl9VTlNQRUNJRklFRBAAEiEKHUZJUkVfS0VFUEVSX1NXQVBfSEFORE9GRl9XQUlUEAESJgoiRklSRV9LRUVQRVJfU1dBUF9IQU5ET0ZGX0lOVEVSUlVQVBACEiEKHUZJUkVfS0VFUEVSX1NXQVBfSEFORE9GRl9TS0lQEAMqugIKE0ZpcmVLZWVwZXJTd2FwUGhhc2USJgoiRklSRV9LRUVQRVJfU1dBUF9QSEFTRV9VTlNQRUNJRklFRBAAEiIKHkZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfV0FJVElORxABEiIKHkZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfSEFORE9GRhACEiEKHUZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfRU5ESU5HEAMSIwofRklSRV9LRUVQRVJfU1dBUF9QSEFTRV9TVEFSVElORxAEEiQKIEZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfU1VDQ0VFREVEEAUSIQodRklSRV9LRUVQRVJfU1dBUF9QSEFTRV9GQUlMRUQQBhIiCh5GSVJFX0tFRVBFUl9TV0FQX1BIQVNFX1VOS05PV04QB0JFWkNnaXRodWIuY29tL1l1a2lhZ29UcGYvYm9uZmlyZS9pbnRlcm5hbC9wcm90b2NvbC9ib25maXJldjE7Ym9uZmlyZXYxYgZwcm90bzM", [file_bonfire_v1_types]);
 
 /**
  * @generated from message bonfire.v1.Project
@@ -659,6 +659,92 @@ export const ConfirmHandoffSchema: GenMessage<ConfirmHandoff> = /*@__PURE__*/
   messageDesc(file_bonfire_v1_ledger, 20);
 
 /**
+ * @generated from message bonfire.v1.SwapFireKeeper
+ */
+export type SwapFireKeeper = Message<"bonfire.v1.SwapFireKeeper"> & {
+  /**
+   * @generated from field: bonfire.v1.SessionRef previous = 1;
+   */
+  previous?: SessionRef | undefined;
+
+  /**
+   * @generated from field: string machine_id = 2;
+   */
+  machineId: string;
+
+  /**
+   * @generated from field: string env_id = 3;
+   */
+  envId: string;
+
+  /**
+   * @generated from field: string launcher = 4;
+   */
+  launcher: string;
+
+  /**
+   * @generated from field: bonfire.v1.FireKeeperSwapHandoff handoff = 5;
+   */
+  handoff: FireKeeperSwapHandoff;
+};
+
+/**
+ * Describes the message bonfire.v1.SwapFireKeeper.
+ * Use `create(SwapFireKeeperSchema)` to create a new message.
+ */
+export const SwapFireKeeperSchema: GenMessage<SwapFireKeeper> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 21);
+
+/**
+ * Latest owner-only status; a subscription also returns this on reconnect.
+ *
+ * @generated from message bonfire.v1.FireKeeperSwapStatus
+ */
+export type FireKeeperSwapStatus = Message<"bonfire.v1.FireKeeperSwapStatus"> & {
+  /**
+   * @generated from field: bonfire.v1.SwapFireKeeper request = 1;
+   */
+  request?: SwapFireKeeper | undefined;
+
+  /**
+   * @generated from field: bonfire.v1.FireKeeperSwapPhase phase = 2;
+   */
+  phase: FireKeeperSwapPhase;
+
+  /**
+   * @generated from field: bonfire.v1.SessionRef replacement = 3;
+   */
+  replacement?: SessionRef | undefined;
+
+  /**
+   * @generated from field: string agent = 4;
+   */
+  agent: string;
+
+  /**
+   * @generated from field: bool handoff_unconfirmed = 5;
+   */
+  handoffUnconfirmed: boolean;
+
+  /**
+   * @generated from field: string problem = 6;
+   */
+  problem: string;
+
+  /**
+   * @generated from field: string previous_agent = 7;
+   */
+  previousAgent: string;
+};
+
+/**
+ * Describes the message bonfire.v1.FireKeeperSwapStatus.
+ * Use `create(FireKeeperSwapStatusSchema)` to create a new message.
+ */
+export const FireKeeperSwapStatusSchema: GenMessage<FireKeeperSwapStatus> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 22);
+
+/**
  * @generated from message bonfire.v1.AgentLedgerRequest
  */
 export type AgentLedgerRequest = Message<"bonfire.v1.AgentLedgerRequest"> & {
@@ -715,7 +801,7 @@ export type AgentLedgerRequest = Message<"bonfire.v1.AgentLedgerRequest"> & {
  * Use `create(AgentLedgerRequestSchema)` to create a new message.
  */
 export const AgentLedgerRequestSchema: GenMessage<AgentLedgerRequest> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_ledger, 21);
+  messageDesc(file_bonfire_v1_ledger, 23);
 
 /**
  * @generated from message bonfire.v1.AgentLedgerReply
@@ -768,7 +854,7 @@ export type AgentLedgerReply = Message<"bonfire.v1.AgentLedgerReply"> & {
  * Use `create(AgentLedgerReplySchema)` to create a new message.
  */
 export const AgentLedgerReplySchema: GenMessage<AgentLedgerReply> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_ledger, 22);
+  messageDesc(file_bonfire_v1_ledger, 24);
 
 /**
  * These requests are only for authenticated daemon connections (ledger_sync).
@@ -804,7 +890,7 @@ export type ProjectContextRequest = Message<"bonfire.v1.ProjectContextRequest"> 
  * Use `create(ProjectContextRequestSchema)` to create a new message.
  */
 export const ProjectContextRequestSchema: GenMessage<ProjectContextRequest> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_ledger, 23);
+  messageDesc(file_bonfire_v1_ledger, 25);
 
 /**
  * @generated from message bonfire.v1.ProjectContextReply
@@ -831,7 +917,7 @@ export type ProjectContextReply = Message<"bonfire.v1.ProjectContextReply"> & {
  * Use `create(ProjectContextReplySchema)` to create a new message.
  */
 export const ProjectContextReplySchema: GenMessage<ProjectContextReply> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_ledger, 24);
+  messageDesc(file_bonfire_v1_ledger, 26);
 
 /**
  * @generated from message bonfire.v1.ReportGitCommits
@@ -863,7 +949,7 @@ export type ReportGitCommits = Message<"bonfire.v1.ReportGitCommits"> & {
  * Use `create(ReportGitCommitsSchema)` to create a new message.
  */
 export const ReportGitCommitsSchema: GenMessage<ReportGitCommits> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_ledger, 25);
+  messageDesc(file_bonfire_v1_ledger, 27);
 
 /**
  * @generated from message bonfire.v1.GitCommit
@@ -895,7 +981,7 @@ export type GitCommit = Message<"bonfire.v1.GitCommit"> & {
  * Use `create(GitCommitSchema)` to create a new message.
  */
 export const GitCommitSchema: GenMessage<GitCommit> = /*@__PURE__*/
-  messageDesc(file_bonfire_v1_ledger, 26);
+  messageDesc(file_bonfire_v1_ledger, 28);
 
 /**
  * @generated from enum bonfire.v1.TaskState
@@ -1019,4 +1105,86 @@ export enum LedgerNoteKind {
  */
 export const LedgerNoteKindSchema: GenEnum<LedgerNoteKind> = /*@__PURE__*/
   enumDesc(file_bonfire_v1_ledger, 2);
+
+/**
+ * @generated from enum bonfire.v1.FireKeeperSwapHandoff
+ */
+export enum FireKeeperSwapHandoff {
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_HANDOFF_WAIT = 1;
+   */
+  WAIT = 1,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_HANDOFF_INTERRUPT = 2;
+   */
+  INTERRUPT = 2,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_HANDOFF_SKIP = 3;
+   */
+  SKIP = 3,
+}
+
+/**
+ * Describes the enum bonfire.v1.FireKeeperSwapHandoff.
+ */
+export const FireKeeperSwapHandoffSchema: GenEnum<FireKeeperSwapHandoff> = /*@__PURE__*/
+  enumDesc(file_bonfire_v1_ledger, 3);
+
+/**
+ * @generated from enum bonfire.v1.FireKeeperSwapPhase
+ */
+export enum FireKeeperSwapPhase {
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_WAITING = 1;
+   */
+  WAITING = 1,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_HANDOFF = 2;
+   */
+  HANDOFF = 2,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_ENDING = 3;
+   */
+  ENDING = 3,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_STARTING = 4;
+   */
+  STARTING = 4,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_SUCCEEDED = 5;
+   */
+  SUCCEEDED = 5,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_FAILED = 6;
+   */
+  FAILED = 6,
+
+  /**
+   * @generated from enum value: FIRE_KEEPER_SWAP_PHASE_UNKNOWN = 7;
+   */
+  UNKNOWN = 7,
+}
+
+/**
+ * Describes the enum bonfire.v1.FireKeeperSwapPhase.
+ */
+export const FireKeeperSwapPhaseSchema: GenEnum<FireKeeperSwapPhase> = /*@__PURE__*/
+  enumDesc(file_bonfire_v1_ledger, 4);
 

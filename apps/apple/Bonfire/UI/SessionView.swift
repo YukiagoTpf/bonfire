@@ -970,7 +970,7 @@ private struct Composer: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if ended {
                         // Run again where its environment can (docs/protocol.md §11.11).
-                        if caps.start { resumeButton }
+                        if caps.start && !chat { resumeButton }
                     } else {
                         if let session, !chat { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop, canChange: caps.options) }
                         // Nothing can be typed here: at most the key that stops the agent.

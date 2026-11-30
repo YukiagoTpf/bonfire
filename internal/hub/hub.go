@@ -259,6 +259,9 @@ func (h *Hub) load() error {
 		}
 	}
 	h.publishLocked(changed, nil)
+	if err := h.recoverFireKeeperSwapLocked(); err != nil {
+		return err
+	}
 	return h.recoverHandoffsLocked()
 }
 

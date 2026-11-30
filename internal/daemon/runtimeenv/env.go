@@ -97,6 +97,7 @@ var runtimeEnvCaps = []string{
 	// Clients read this to start a Fire Keeper without a working directory
 	// (the daemon uses its memory directory, docs/ledger.md §6).
 	protocol.CapLedger,
+	protocol.CapFireKeeperSwap,
 	protocol.EnvCapStart,
 	protocol.EnvCapSend,
 	protocol.EnvCapInterrupt,
@@ -1869,6 +1870,9 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 	switch b := req.Body.(type) {
 	case *pb.Envelope_StartSession:
 		sum, err := e.startSession(ctx, b.StartSession)
+		if b.StartSession.GetValidateFireKeeperSwap() {
+			return nil, err
+		}
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: sum}}, err)
 	case *pb.Envelope_SendMessage:
 		res, err := e.sendMessage(ctx, b.SendMessage)
@@ -2040,6 +2044,9 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	if e.policy.DisableStartSession {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑禁止新建会话")
 	}
+	if m.GetValidateFireKeeperSwap() && e.policy.DisableSend {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑禁止发送消息")
+	}
 	l, ok := e.findLauncher(m.GetLauncher(), m.GetResumeAgentSessionId(), m.GetRole())
 	if !ok {
 		if m.GetLauncher() == "" {
@@ -2075,6 +2082,15 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 			e.log.Warn("cannot open Fire Keeper memory directory", "err", err)
 			return nil, protocol.Errorf(protocol.CodeForbidden, "无法打开 Fire Keeper 的记忆目录")
 		}
+	}
+	if m.GetValidateFireKeeperSwap() {
+		if m.GetRole() != pb.SessionRole_SESSION_ROLE_FIRE_KEEPER || m.GetLauncher() == "" {
+			return nil, protocol.Errorf(protocol.CodeInvalid, "请选择 Fire Keeper 的启动配置")
+		}
+		if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "无法打开 Fire Keeper 的记忆目录")
+		}
+		return nil, nil
 	}
 
 	resumeNative := m.GetResumeAgentSessionId()
@@ -2617,6 +2633,7 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	// Queued messages go first, and a card still open holds the next turn:
 	// both make an after_turn message wait in the local queue.
 	mustWait := busy || len(s.queue) > 0 || e.hasOpenInteractionLocked(s.id)
+	fireKeeper := s.role == pb.SessionRole_SESSION_ROLE_FIRE_KEEPER
 	pendingPrompt := s.pendingPrompt
 	sessionKey := s.key
 	e.mu.Unlock()
@@ -2634,6 +2651,9 @@ func (e *Env) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResul
 	}
 	queueIt := false
 	afterTurn := when == whenAfterTurn
+	if fireKeeper && mustWait && when == runtime.WhenNowIfIdle {
+		return nil, refused(pb.Refusal_REFUSAL_BUSY, "会话正在工作或等待回复")
+	}
 	switch when {
 	case whenAfterTurn:
 		queueIt = mustWait

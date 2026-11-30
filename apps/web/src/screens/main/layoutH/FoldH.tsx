@@ -204,6 +204,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                     onOpenProject={(pid) => openProject(pid)}
                     elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
                     initialStartSheet={initial?.startFireKeeperSheet}
+                    initialSwapSheet={initial?.swapFireKeeperSheet}
                     onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
                   />
                 ),

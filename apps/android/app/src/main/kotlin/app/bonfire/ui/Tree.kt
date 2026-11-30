@@ -53,6 +53,8 @@ import app.bonfire.data.BoardEnv
 import app.bonfire.data.canInvite
 import app.bonfire.data.envKey
 import bonfire.v1.Attention
+import app.bonfire.data.fireKeeperEntry
+import app.bonfire.data.key
 
 /** One project in the tree: its keepers (one per hub, machine and env), its running leaders, its solo ones that wait or have news. */
 data class TreeProject(val name: String, val keepers: List<Placed>, val leaders: List<Placed>, val solo: List<Placed>) {
@@ -99,6 +101,11 @@ fun ProjectTreeScreen(
         item("update") { UpdateHint(updater, onOpen = onUpdates) }
         for (h in steady.states) {
             hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg) } }
+            h.fireKeeperEntry()?.let { keeper ->
+                item("fire-keeper-${h.account.hubId}") {
+                    MoreLine("Fire Keeper", card = true) { onOpen(h.account.hubId, keeper.ref.key()) }
+                }
+            }
         }
         val activeHub = steady.states.firstOrNull()
         app.bonfire.data.Spaces.unreachableNotice(activeHub, now)?.let { line ->

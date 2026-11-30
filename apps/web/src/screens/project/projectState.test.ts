@@ -4,6 +4,7 @@ import type { EnvView, LedgerNote, TaskView } from "@/model/types";
 
 import {
   eligibleFireKeeperEnvs,
+  fireKeeperSwapLaunchers,
   formatLocation,
   groupNotes,
   ledgerTime,
@@ -101,5 +102,13 @@ describe("projectState helpers", () => {
     expect(eligibleFireKeeperEnvs(envs).map((e) => `${e.machineId}/${e.envId}`)).toEqual(["m1/runtime"]);
     expect(pickDefaultLauncher([{ name: "codex-default", agent: "codex" }, { name: "claude-main", agent: "claude" }])).toBe("claude-main");
     expect(pickDefaultLauncher([{ name: "codex-default", agent: "codex" }])).toBe("codex-default");
+  });
+
+  it("prefers another agent and excludes the current launch configuration at the same place", () => {
+    const launchers = [
+      { name: "agy", agent: "agy" }, { name: "agy-other", agent: "agy" }, { name: "claude", agent: "claude" },
+    ];
+    expect(fireKeeperSwapLaunchers(launchers, "agy", "agy", true).map((l) => l.name)).toEqual(["claude", "agy-other"]);
+    expect(fireKeeperSwapLaunchers(launchers, "agy", "agy", false).map((l) => l.name)).toEqual(["claude", "agy", "agy-other"]);
   });
 });

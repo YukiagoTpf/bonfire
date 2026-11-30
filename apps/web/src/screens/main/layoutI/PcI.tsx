@@ -276,6 +276,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               onOpenProject={openProject}
               elsewhere={elsewhere}
               initialStartSheet={initial?.startFireKeeperSheet}
+              initialSwapSheet={initial?.swapFireKeeperSheet}
               onOpenPlugins={() => {
                 setOpenPlugins(true);
                 setView({ kind: "settings" });

@@ -30,6 +30,8 @@ import bonfire.v1.EndSession
 import bonfire.v1.MarkSeen
 import bonfire.v1.Envelope
 import bonfire.v1.FleetUpdate
+import bonfire.v1.FireKeeperSwapPhase
+import bonfire.v1.FireKeeperSwapStatus
 import bonfire.v1.HubUpdate
 import bonfire.v1.Interaction
 import bonfire.v1.ResolveInteraction
@@ -73,6 +75,7 @@ data class HubState(
     val heardAt: Long = 0,
     val firelinkUpdate: HubUpdate? = null,
     val transport: SpaceTransport = SpaceTransport.Direct,
+    val fireKeeperSwap: FireKeeperSwapStatus? = null,
 ) {
     /**
      * Out of reach for over 5 s, or turned away: the fleet is the cache, its states may be long gone
@@ -178,6 +181,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         val heard = MutableStateFlow(File(cacheDir, "${a.hubId}.pb").lastModified())
         // A newer firelink: from each hello, then from the hub's events (docs/protocol.md §3.6).
         val firelink = MutableStateFlow<HubUpdate?>(null)
+        val fireKeeperSwap = MutableStateFlow<FireKeeperSwapStatus?>(null)
         // The cache may hold drafts no update will bring again.
         mergeDrafts(a.hubId, fleet.value.sessions.values, send = false)
         val link = HubLink(
@@ -194,6 +198,11 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             if (!foreground) l.notify(Envelope(client_state = ClientState(foreground = false)))
             scope.launch { registerPush(l, a.hubId) }
             l.call(Envelope(subscribe = Subscribe(topic = "fleet", since = fleet.value.rev)))
+            if (canRequestFireKeeperSwap(a.role, l.status.value)) {
+                l.call(Envelope(subscribe = Subscribe(topic = FIRE_KEEPER_SWAP_CAP)))
+            } else {
+                fireKeeperSwap.value = null
+            }
             // What was edited here while away.
             scope.launch { mergeDrafts(a.hubId, drafts.sessions(a.hubId).mapNotNull { fleet.value.sessions[it] }) }
         }
@@ -203,6 +212,11 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             var save: Job? = null
             link.events.collect { ev ->
                 ev.hub_update?.let { firelink.value = it.offered() }
+                ev.fire_keeper_swap_status?.let {
+                    if (canRequestFireKeeperSwap(account.value.role, link.status.value)) {
+                        fireKeeperSwap.value = it.takeUnless { status -> status.phase == FireKeeperSwapPhase.FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED }
+                    }
+                }
                 val u = ev.fleet_update ?: return@collect
                 val prevRelayTargets = fleet.value.spaces.values.filter { it.relay }.map { it.hub_id }.toSet()
                 // First, so a page showing a session sees its new draft.
@@ -242,8 +256,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
             }
         }
         jobs += scope.launch {
-            combine(combine(link.status, link.transport, ::Pair), fleet, heard, account, firelink) { (st, tr), f, h, acc, up ->
-                HubState(acc, st, f, h, up, tr)
+            combine(combine(link.status, link.transport, ::Pair), fleet, heard, account, combine(firelink, fireKeeperSwap, ::Pair)) { (st, tr), f, h, acc, (up, swap) ->
+                HubState(acc, st, f, h, up, tr, swap)
             }.collect { hs ->
                 states[a.hubId] = hs
                 publish()

@@ -158,4 +158,20 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await expect(page.getByRole("menuitem", { name: "改项目名" })).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "合并到别的项目…" })).toHaveCount(0);
   });
+
+  for (const width of [390, 1280]) {
+    test(`Fire Keeper swap keeps its old conversation at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/dev/frame/fire-keeper/swap-sheet?theme=light");
+      const sheet = page.getByRole("dialog", { name: "换 agent" });
+      await expect(sheet.getByRole("radio", { name: "等这一轮结束" })).toBeChecked();
+      await sheet.getByRole("combobox", { name: "启动配置" }).selectOption("claude-default");
+      await sheet.getByRole("button", { name: "换", exact: true }).click();
+      await expect(page.getByText("正在交接…")).toBeVisible();
+      await expect(page.getByText("已换成 Claude Code")).toBeVisible();
+      await expect(page.getByText("接替了 Agy 的 Fire Keeper")).toBeVisible();
+      await page.getByRole("button", { name: "看上次的对话" }).click();
+      await expect(page.getByRole("heading", { name: "上次的 Fire Keeper 对话" })).toBeVisible();
+    });
+  }
 });

@@ -638,9 +638,38 @@ export class FakeTransport implements Transport {
   }
 
   async listLaunchers(_machineId: string, _envId: string): Promise<LauncherOption[]> {
-    await this.pause(100);
+    if (!this.state.hub.caps.fireKeeperSwap) await this.pause(100);
     if (this.options.failActions) throw new Error("连不上 Firelink，再点一次");
     return structuredClone(DEFAULT_LAUNCHERS);
+  }
+
+  async swapFireKeeper(input: import("@/model/types").FireKeeperSwapRequest): Promise<void> {
+    const previous = this.state.sessions.find((s) => s.id === input.previous && s.role === "super" && !s.ended);
+    if (!previous) throw new ConflictError("Fire Keeper 已经换了");
+    this.mutate((next) => { next.fireKeeperSwap = { phase: input.handoff === "skip" ? "ending" : "handoff" }; });
+    void this.finishFireKeeperSwap(input, previous);
+  }
+
+  private async finishFireKeeperSwap(input: import("@/model/types").FireKeeperSwapRequest, previous: SessionView) {
+    await this.pause(350);
+    this.mutate((next) => {
+      const old = next.sessions.find((s) => s.id === previous.id);
+      if (old) old.ended = true;
+      next.fireKeeperSwap = { phase: "starting" };
+    });
+    try {
+      const replacement = await this.startFireKeeper(input);
+      this.mutate((next) => {
+        const nextKeeper = next.sessions.find((s) => s.id === replacement.id);
+        if (nextKeeper) {
+          nextKeeper.fireKeeperReplaces = previous.id;
+          nextKeeper.fireKeeperReplacedAgent = previous.agent;
+        }
+        next.fireKeeperSwap = { phase: "succeeded", agent: replacement.agent };
+      });
+    } catch {
+      this.mutate((next) => { next.fireKeeperSwap = { phase: "failed", problem: "start_failed" }; });
+    }
   }
 
   async startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView> {
@@ -650,8 +679,8 @@ export class FakeTransport implements Transport {
     if (existing) throw new ConflictError("Fire Keeper 已经在运行");
     const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
     const machine = env?.machineName ?? this.state.machines.find((m) => m.id === input.machineId)?.name ?? "my-mac";
-    const id = `${input.machineId}/${input.envId}/claude:fire-keeper-new`;
     const agent = input.launcher.startsWith("codex") ? "codex" : input.launcher.startsWith("grok") ? "grok" : "claude";
+    const id = `${input.machineId}/${input.envId}/${agent}:fire-keeper-${this.state.sessions.filter((s) => s.role === "super").length}`;
     const created: SessionView = {
       id,
       title: "Fire Keeper",
@@ -660,6 +689,7 @@ export class FakeTransport implements Transport {
       machine,
       cwd: input.cwd,
       agent,
+      launcher: input.launcher,
       role: "super",
       attention: "quiet",
       model: MODELS[agent].models[0] ?? "",

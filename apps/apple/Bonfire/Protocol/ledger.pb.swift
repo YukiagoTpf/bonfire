@@ -170,6 +170,106 @@ public nonisolated enum Bonfire_V1_LedgerNoteKind: SwiftProtobuf.Enum, Swift.Cas
 
 }
 
+public nonisolated enum Bonfire_V1_FireKeeperSwapHandoff: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case wait // = 1
+  case interrupt // = 2
+  case skip // = 3
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .wait
+    case 2: self = .interrupt
+    case 3: self = .skip
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .wait: return 1
+    case .interrupt: return 2
+    case .skip: return 3
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_FireKeeperSwapHandoff] = [
+    .unspecified,
+    .wait,
+    .interrupt,
+    .skip,
+  ]
+
+}
+
+public nonisolated enum Bonfire_V1_FireKeeperSwapPhase: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case waiting // = 1
+  case handoff // = 2
+  case ending // = 3
+  case starting // = 4
+  case succeeded // = 5
+  case failed // = 6
+  case unknown // = 7
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .waiting
+    case 2: self = .handoff
+    case 3: self = .ending
+    case 4: self = .starting
+    case 5: self = .succeeded
+    case 6: self = .failed
+    case 7: self = .unknown
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .waiting: return 1
+    case .handoff: return 2
+    case .ending: return 3
+    case .starting: return 4
+    case .succeeded: return 5
+    case .failed: return 6
+    case .unknown: return 7
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_FireKeeperSwapPhase] = [
+    .unspecified,
+    .waiting,
+    .handoff,
+    .ending,
+    .starting,
+    .succeeded,
+    .failed,
+    .unknown,
+  ]
+
+}
+
 public nonisolated struct Bonfire_V1_Project: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -603,6 +703,77 @@ public nonisolated struct Bonfire_V1_ConfirmHandoff: Sendable {
   public init() {}
 }
 
+public nonisolated struct Bonfire_V1_SwapFireKeeper: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var previous: Bonfire_V1_SessionRef {
+    get {_previous ?? Bonfire_V1_SessionRef()}
+    set {_previous = newValue}
+  }
+  /// Returns true if `previous` has been explicitly set.
+  public var hasPrevious: Bool {self._previous != nil}
+  /// Clears the value of `previous`. Subsequent reads from it will return its default value.
+  public mutating func clearPrevious() {self._previous = nil}
+
+  public var machineID: String = String()
+
+  public var envID: String = String()
+
+  public var launcher: String = String()
+
+  public var handoff: Bonfire_V1_FireKeeperSwapHandoff = .unspecified
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _previous: Bonfire_V1_SessionRef? = nil
+}
+
+/// Latest owner-only status; a subscription also returns this on reconnect.
+public nonisolated struct Bonfire_V1_FireKeeperSwapStatus: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var request: Bonfire_V1_SwapFireKeeper {
+    get {_request ?? Bonfire_V1_SwapFireKeeper()}
+    set {_request = newValue}
+  }
+  /// Returns true if `request` has been explicitly set.
+  public var hasRequest: Bool {self._request != nil}
+  /// Clears the value of `request`. Subsequent reads from it will return its default value.
+  public mutating func clearRequest() {self._request = nil}
+
+  public var phase: Bonfire_V1_FireKeeperSwapPhase = .unspecified
+
+  public var replacement: Bonfire_V1_SessionRef {
+    get {_replacement ?? Bonfire_V1_SessionRef()}
+    set {_replacement = newValue}
+  }
+  /// Returns true if `replacement` has been explicitly set.
+  public var hasReplacement: Bool {self._replacement != nil}
+  /// Clears the value of `replacement`. Subsequent reads from it will return its default value.
+  public mutating func clearReplacement() {self._replacement = nil}
+
+  public var agent: String = String()
+
+  public var handoffUnconfirmed: Bool = false
+
+  public var problem: String = String()
+
+  public var previousAgent: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _request: Bonfire_V1_SwapFireKeeper? = nil
+  fileprivate var _replacement: Bonfire_V1_SessionRef? = nil
+}
+
 public nonisolated struct Bonfire_V1_AgentLedgerRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -838,6 +1009,14 @@ nonisolated extension Bonfire_V1_LedgerSource: SwiftProtobuf._ProtoNameProviding
 
 nonisolated extension Bonfire_V1_LedgerNoteKind: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0LEDGER_NOTE_KIND_UNSPECIFIED\0\u{1}LEDGER_NOTE_KIND_DECISION\0\u{1}LEDGER_NOTE_KIND_CONVENTION\0\u{1}LEDGER_NOTE_KIND_OPEN\0\u{1}LEDGER_NOTE_KIND_PITFALL\0")
+}
+
+nonisolated extension Bonfire_V1_FireKeeperSwapHandoff: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0FIRE_KEEPER_SWAP_HANDOFF_UNSPECIFIED\0\u{1}FIRE_KEEPER_SWAP_HANDOFF_WAIT\0\u{1}FIRE_KEEPER_SWAP_HANDOFF_INTERRUPT\0\u{1}FIRE_KEEPER_SWAP_HANDOFF_SKIP\0")
+}
+
+nonisolated extension Bonfire_V1_FireKeeperSwapPhase: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED\0\u{1}FIRE_KEEPER_SWAP_PHASE_WAITING\0\u{1}FIRE_KEEPER_SWAP_PHASE_HANDOFF\0\u{1}FIRE_KEEPER_SWAP_PHASE_ENDING\0\u{1}FIRE_KEEPER_SWAP_PHASE_STARTING\0\u{1}FIRE_KEEPER_SWAP_PHASE_SUCCEEDED\0\u{1}FIRE_KEEPER_SWAP_PHASE_FAILED\0\u{1}FIRE_KEEPER_SWAP_PHASE_UNKNOWN\0")
 }
 
 nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -1795,6 +1974,124 @@ nonisolated extension Bonfire_V1_ConfirmHandoff: SwiftProtobuf.Message, SwiftPro
 
   public static func ==(lhs: Bonfire_V1_ConfirmHandoff, rhs: Bonfire_V1_ConfirmHandoff) -> Bool {
     if lhs.handoffID != rhs.handoffID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_SwapFireKeeper: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".SwapFireKeeper"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}previous\0\u{3}machine_id\0\u{3}env_id\0\u{1}launcher\0\u{1}handoff\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._previous) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.launcher) }()
+      case 5: try { try decoder.decodeSingularEnumField(value: &self.handoff) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._previous {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.machineID.isEmpty {
+      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 2)
+    }
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 3)
+    }
+    if !self.launcher.isEmpty {
+      try visitor.visitSingularStringField(value: self.launcher, fieldNumber: 4)
+    }
+    if self.handoff != .unspecified {
+      try visitor.visitSingularEnumField(value: self.handoff, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_SwapFireKeeper, rhs: Bonfire_V1_SwapFireKeeper) -> Bool {
+    if lhs._previous != rhs._previous {return false}
+    if lhs.machineID != rhs.machineID {return false}
+    if lhs.envID != rhs.envID {return false}
+    if lhs.launcher != rhs.launcher {return false}
+    if lhs.handoff != rhs.handoff {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_FireKeeperSwapStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FireKeeperSwapStatus"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}request\0\u{1}phase\0\u{1}replacement\0\u{1}agent\0\u{3}handoff_unconfirmed\0\u{1}problem\0\u{3}previous_agent\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._request) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.phase) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._replacement) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.agent) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.handoffUnconfirmed) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.problem) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.previousAgent) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._request {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if self.phase != .unspecified {
+      try visitor.visitSingularEnumField(value: self.phase, fieldNumber: 2)
+    }
+    try { if let v = self._replacement {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    if !self.agent.isEmpty {
+      try visitor.visitSingularStringField(value: self.agent, fieldNumber: 4)
+    }
+    if self.handoffUnconfirmed != false {
+      try visitor.visitSingularBoolField(value: self.handoffUnconfirmed, fieldNumber: 5)
+    }
+    if !self.problem.isEmpty {
+      try visitor.visitSingularStringField(value: self.problem, fieldNumber: 6)
+    }
+    if !self.previousAgent.isEmpty {
+      try visitor.visitSingularStringField(value: self.previousAgent, fieldNumber: 7)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_FireKeeperSwapStatus, rhs: Bonfire_V1_FireKeeperSwapStatus) -> Bool {
+    if lhs._request != rhs._request {return false}
+    if lhs.phase != rhs.phase {return false}
+    if lhs._replacement != rhs._replacement {return false}
+    if lhs.agent != rhs.agent {return false}
+    if lhs.handoffUnconfirmed != rhs.handoffUnconfirmed {return false}
+    if lhs.problem != rhs.problem {return false}
+    if lhs.previousAgent != rhs.previousAgent {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

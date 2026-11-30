@@ -534,6 +534,8 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 
 **Fire Keeper**：owner 可在运行时环境开一个，hub 和支持 `ledger` 的 daemon 都保留它的角色。省略工作目录时运行时创建权限为 `0700` 的 `~/.bonfire/fire-keeper/`。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时就用项目最近的在线位置开一个，优先使用仓库根目录。
 
+换 agent 由 hub 执行和记录（`ledger.md` 第 6 节），进度独立于客户端连接。正在换 agent 时互斥普通开启和另一项换 agent。运行时确认旧会话已停止后才启动目标，会话历史仍按原标识读取。记忆目录随运行时位置，hub 不传输里面的文件。
+
 ### 5.9 无界面运行时环境（`runtimeenv`）
 
 `internal/daemon/runtimeenv` 实现 `daemon.Environment`，通过 `internal/runtime` 适配器直接驱动无界面 coding agent，与 herdr 环境（`native`）在同一 daemon 的 `HubLink` 上并存。

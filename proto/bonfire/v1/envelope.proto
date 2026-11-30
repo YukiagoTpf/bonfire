@@ -192,6 +192,8 @@ message Envelope {
     ProjectContextRequest project_context_request = 864;
     ProjectContextReply project_context_reply = 865;
     ReportGitCommits report_git_commits = 866;
+    SwapFireKeeper swap_fire_keeper = 867;
+    FireKeeperSwapStatus fire_keeper_swap_status = 868;
 
     PluginState plugin_state = 950;
     PluginRequest plugin_request = 951;

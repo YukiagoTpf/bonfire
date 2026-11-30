@@ -765,6 +765,33 @@ export const SAMPLE_UPGRADE_APPROVAL: PluginApprovalView = {
   packageSha256: "9999888877776666555544443333222211110000aaaabbbbccccddddeeeeffff",
 };
 
+function fireKeeperSwapFixture(phase?: "handoff" | "succeeded" | "failed"): HubSnapshot {
+  const hub = baseSnapshot();
+  hub.hub.caps.fireKeeperSwap = true;
+  const current = hub.sessions.find((s) => s.role === "super");
+  const env = hub.envs.find((e) => e.hostKind === "runtime" && e.online);
+  if (!current || !env) return hub;
+  env.caps.push("fire_keeper_swap");
+  const oldId = current.id;
+  current.id = `${env.machineId}/${env.envId}/agy:fire-keeper`;
+  current.agent = "agy";
+  current.launcher = "agy";
+  current.fireKeeperBusy = true;
+  const details = hub.details[oldId];
+  if (details) hub.details[current.id] = details;
+  if (phase) {
+    hub.fireKeeperSwap = { phase, agent: phase === "succeeded" ? "claude" : undefined, problem: phase === "failed" ? "start_failed" : undefined };
+  }
+  if (phase === "succeeded" || phase === "failed") {
+    current.ended = true;
+    if (phase === "succeeded") hub.sessions.push({
+      ...current, id: `${env.machineId}/${env.envId}/claude:replacement`, agent: "claude", launcher: "claude-default",
+      ended: false, fireKeeperBusy: false, fireKeeperReplaces: current.id, fireKeeperReplacedAgent: "agy",
+    });
+  }
+  return hub;
+}
+
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
   "plugins-empty": { title: "插件管理：空列表（无已装插件与来源）", snapshot: pluginsEmpty },
@@ -828,6 +855,10 @@ export const SCENARIOS = {
   "no-fire-keeper-no-runtime": { title: "还没有 Fire Keeper（无在线运行时）", snapshot: noFireKeeperNoRuntime },
   "no-fire-keeper-non-owner": { title: "还没有 Fire Keeper（非 owner 设备）", snapshot: noFireKeeperNonOwner },
   "fire-keeper-handoffs": { title: "Fire Keeper 转交卡 4 种状态（草稿/发送中/已发/失败）", snapshot: fireKeeperAllHandoffs },
+  "fire-keeper-swap": { title: "换 agent 面板", snapshot: () => fireKeeperSwapFixture() },
+  "fire-keeper-swapping": { title: "正在交接", snapshot: () => fireKeeperSwapFixture("handoff") },
+  "fire-keeper-swapped": { title: "已换成 Claude Code", snapshot: () => fireKeeperSwapFixture("succeeded") },
+  "fire-keeper-swap-failed": { title: "换 agent 失败", snapshot: () => fireKeeperSwapFixture("failed") },
   "note-conflict": {
     title: "沉淀保存版本冲突（5.12 对照最新内容）",
     snapshot: baseSnapshot,

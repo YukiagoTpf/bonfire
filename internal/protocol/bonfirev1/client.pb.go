@@ -1839,9 +1839,11 @@ type StartSession struct {
 	ParentPaneId string      `protobuf:"bytes,13,opt,name=parent_pane_id,json=parentPaneId,proto3" json:"parent_pane_id,omitempty"`
 	TaskTitle    string      `protobuf:"bytes,14,opt,name=task_title,json=taskTitle,proto3" json:"task_title,omitempty"`
 	// Separate sandbox mode axis for agents that expose one (Codex).
-	SandboxMode   string `protobuf:"bytes,15,opt,name=sandbox_mode,json=sandboxMode,proto3" json:"sandbox_mode,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SandboxMode string `protobuf:"bytes,15,opt,name=sandbox_mode,json=sandboxMode,proto3" json:"sandbox_mode,omitempty"`
+	// Hub-only preflight for replacing a Fire Keeper. Never launches an agent.
+	ValidateFireKeeperSwap bool `protobuf:"varint,16,opt,name=validate_fire_keeper_swap,json=validateFireKeeperSwap,proto3" json:"validate_fire_keeper_swap,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *StartSession) Reset() {
@@ -1977,6 +1979,13 @@ func (x *StartSession) GetSandboxMode() string {
 		return x.SandboxMode
 	}
 	return ""
+}
+
+func (x *StartSession) GetValidateFireKeeperSwap() bool {
+	if x != nil {
+		return x.ValidateFireKeeperSwap
+	}
+	return false
 }
 
 // Not used: files go up with POST /v1/uploads and are sent as attachments.
@@ -6010,7 +6019,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"more_after\x18\x04 \x01(\bR\tmoreAfter\"U\n" +
 	"\x0fItemFullRequest\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\x85\x04\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\xc0\x04\n" +
 	"\fStartSession\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
@@ -6029,7 +6038,8 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x0eparent_pane_id\x18\r \x01(\tR\fparentPaneId\x12\x1d\n" +
 	"\n" +
 	"task_title\x18\x0e \x01(\tR\ttaskTitle\x12!\n" +
-	"\fsandbox_mode\x18\x0f \x01(\tR\vsandboxMode\"5\n" +
+	"\fsandbox_mode\x18\x0f \x01(\tR\vsandboxMode\x129\n" +
+	"\x19validate_fire_keeper_swap\x18\x10 \x01(\bR\x16validateFireKeeperSwap\"5\n" +
 	"\vImageUpload\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\"\x9f\x02\n" +

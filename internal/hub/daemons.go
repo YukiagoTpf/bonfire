@@ -409,6 +409,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			// And its place in its team.
 			changed = append(changed, h.teamRenamedLocked(renamed, sum)...)
 			sum.RepoKey, sum.ProjectId = renamed.RepoKey, renamed.ProjectId
+			sum.FireKeeperReplaces, sum.FireKeeperReplacedAgent = renamed.FireKeeperReplaces, renamed.FireKeeperReplacedAgent
 			h.moveTaskLocked(sessionKey(renamed.Ref), skey)
 		}
 		prevAt, prevStatus := sum.UpdatedAtMs, sum.HostStatus
@@ -416,6 +417,12 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedTitle(sum, ds, d.link != nil)
 		sum.WorkspaceName, sum.TabName, sum.PaneId = ds.WorkspaceName, ds.TabName, ds.PaneId
 		sum.HostStatus, sum.LaunchedByBonfire, sum.HooksAttached = ds.HostStatus, ds.LaunchedByBonfire, ds.HooksAttached
+		if swap := h.ledger.fireSwap; d.link == nil && ds.TeamRole == fireKeeperRole &&
+			h.swapEnvironmentLocked(m, r.EnvId) && matchesFireKeeperSwap(sum, swap) {
+			sum.Role = fireKeeperRole
+			sum.FireKeeperReplaces = cloneRef(swap.Request.Previous)
+			sum.FireKeeperReplacedAgent = swap.PreviousAgent
+		}
 		sum.Waiting = ds.Waiting
 		sum.Repo, sum.RepoAvatar, sum.Group, sum.Subgroup = ds.Repo, ds.RepoAvatar, ds.Group, ds.Subgroup
 		sum.BoardColumn = ds.BoardColumn
@@ -522,6 +529,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		changed = append(changed, h.teamHintsLocked(present, at)...)
 	}
 	h.publishLocked(changed, dels)
+	h.reconcileFireKeeperSwapLocked()
 	for _, change := range changed {
 		if s, ok := change.(*pb.SessionSummary); ok {
 			h.taskAfterReportLocked(s)

@@ -2,8 +2,10 @@ import { useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
-import type { HubSnapshot } from "@/model/types";
+import type { FireKeeperSwapView, HubSnapshot } from "@/model/types";
 import { NAMES } from "@/model/names";
+import { agentName } from "@/model/words";
+import { refParts } from "@/net/fleet";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
@@ -34,6 +36,7 @@ export function FireKeeperPage({
   onOpenProject,
   elsewhere,
   initialStartSheet = false,
+  initialSwapSheet = false,
   onOpenPlugins,
   showConnection = true,
 }: {
@@ -44,47 +47,39 @@ export function FireKeeperPage({
   elsewhere?: { detail: string; label: string; go?: () => void };
   /** Gallery hook to preview the open 「开一个 Fire Keeper」 sheet. */
   initialStartSheet?: boolean;
+  initialSwapSheet?: boolean;
   onOpenPlugins?: () => void;
   /** Shows the offline cache line above the conversation (off on Layout I, which renders it at shell level). */
   showConnection?: boolean;
 }) {
   const hub = useHub();
   const [startOpen, setStartOpen] = useState(initialStartSheet);
+  const [swapOpen, setSwapOpen] = useState(initialSwapSheet);
   const [viewingEnded, setViewingEnded] = useState(false);
+  const [submitted, setSubmitted] = useState<{ message: string; before?: FireKeeperSwapView }>();
 
   const running = hub.sessions.find((s) => s.role === "super" && !s.ended);
-  const previous = hub.sessions
-    .filter((s) => s.role === "super" && s.ended)
-    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-
-  if (running) {
-    return (
-      <div className="flex h-full min-h-0 flex-col bg-bg">
-        {showConnection ? <ConnectionLine /> : null}
-        <HubPluginApprovalNotice onOpen={onOpenPlugins} />
-        <div className="min-h-0 flex-1">
-          <SessionView
-            sessionId={running.id}
-            header={false}
-            showConnection={false}
-            compactControls="auto"
-            teamTab={false}
-            chat
-            onOpenSession={onOpen}
-            onOpenProject={onOpenProject}
-            intro={<FireKeeperIntro empty={!hub.details[running.id]?.turns.length} />}
-            composerAccessory={
-              newChat ? (
-                <Notice tone="info" onDismiss={onDismissNewChat}>
-                  演示里还不能新建会话
-                </Notice>
-              ) : undefined
-            }
-          />
-        </div>
-      </div>
-    );
-  }
+  const ended = hub.sessions.filter((s) => s.role === "super" && s.ended);
+  const previous = ended.find((s) => s.id === running?.fireKeeperReplaces) ??
+    ended.sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const swap = hub.fireKeeperSwap;
+  const pending = submitted && swap === submitted.before ? submitted.message : undefined;
+  const blockStart = !!pending || !!swap && swap.phase !== "succeeded" && swap.phase !== "failed";
+  const current = running && refParts(running.id);
+  const runtimeEnvs = eligibleFireKeeperEnvs(hub.envs);
+  const hasLedger = hub.hub.caps.ledger;
+  const isOwner = hub.hub.role === "owner";
+  const canSwap = isOwner && hub.hub.caps.fireKeeperSwap && !!current && runtimeEnvs.some(
+    (env) => env.machineId === current.machineId && env.envId === current.envId && env.caps.includes("fire_keeper_swap"),
+  );
+  const swapNotice = <FireKeeperSwapLine swap={swap} pending={pending} />;
+  const historyLink = previous ? (
+    <button type="button" onClick={() => setViewingEnded(true)}
+      className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
+      <span>看上次的对话</span>
+      <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
+    </button>
+  ) : null;
 
   if (viewingEnded && previous) {
     return (
@@ -109,10 +104,56 @@ export function FireKeeperPage({
     );
   }
 
-  const hasLedger = hub.hub.caps.ledger;
-  const isOwner = hub.hub.role === "owner";
-  const runtimeEnvs = eligibleFireKeeperEnvs(hub.envs);
-  const canStart = hasLedger && isOwner && runtimeEnvs.length > 0;
+  if (running) {
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-bg">
+        {showConnection ? <ConnectionLine /> : null}
+        <HubPluginApprovalNotice onOpen={onOpenPlugins} />
+        {swapNotice}
+        <div className="min-h-0 flex-1">
+          <SessionView
+            key={running.id}
+            sessionId={running.id}
+            header={false}
+            showConnection={false}
+            compactControls="auto"
+            teamTab={false}
+            chat
+            onOpenSession={onOpen}
+            onOpenProject={onOpenProject}
+            intro={
+              <FireKeeperIntro empty={!hub.details[running.id]?.turns.length}>
+                {running.fireKeeperReplacedAgent ? (
+                  <p className="text-xs text-secondary">接替了 {agentName(running.fireKeeperReplacedAgent)} 的 Fire Keeper</p>
+                ) : null}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {canSwap ? (
+                    <Button variant="secondary" size="sm" disabled={blockStart || !hub.hub.connected} onClick={() => setSwapOpen(true)}>
+                      换 agent
+                    </Button>
+                  ) : null}
+                  {historyLink}
+                </div>
+              </FireKeeperIntro>
+            }
+            composerAccessory={newChat ? (
+              <Notice tone="info" onDismiss={onDismissNewChat}>演示里还不能新建会话</Notice>
+            ) : undefined}
+          />
+        </div>
+        {canSwap && swapOpen ? (
+          <StartFireKeeperSheet
+            open
+            swap={running}
+            onOpenChange={setSwapOpen}
+            onSubmitted={(message) => setSubmitted({ message, before: swap })}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  const canStart = hasLedger && isOwner && runtimeEnvs.length > 0 && !blockStart;
 
   let detail = elsewhere?.detail ?? `还没有 ${NAMES.superAgent}。`;
   if (hasLedger) {
@@ -124,6 +165,7 @@ export function FireKeeperPage({
   return (
     <div className="flex h-full flex-col">
       <HubPluginApprovalNotice onOpen={onOpenPlugins} />
+      {swapNotice}
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4">
       <FireKeeperAvatar size="xl" halo />
       <EmptyState
@@ -144,16 +186,7 @@ export function FireKeeperPage({
           </div>
         }
       />
-      {hasLedger && previous ? (
-        <button
-          type="button"
-          onClick={() => setViewingEnded(true)}
-          className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
-        >
-          <span>看上次的对话</span>
-          <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
-        </button>
-      ) : null}
+      {hasLedger ? historyLink : null}
       {canStart ? <StartFireKeeperSheet open={startOpen} onOpenChange={setStartOpen} /> : null}
     </div>
     </div>
@@ -167,7 +200,7 @@ export function fleetLine(hub: HubSnapshot): string {
   return [smiths ? `${smiths} 个 ${NAMES.keeperWord}` : "", leaders ? `${leaders} 个 Leader 在跑` : ""].filter(Boolean).join(" · ");
 }
 
-function FireKeeperIntro({ empty }: { empty: boolean }) {
+function FireKeeperIntro({ empty, children }: { empty: boolean; children?: React.ReactNode }) {
   const hub = useHub();
   const line = fleetLine(hub);
   return (
@@ -179,6 +212,36 @@ function FireKeeperIntro({ empty }: { empty: boolean }) {
         {/* Nothing said yet: what it is for, not 「暂无消息」 (5.1). */}
         {empty ? <p className="pt-2 text-sm text-secondary">随手记、问问题；说「交给某个项目」，我会转给它的 {NAMES.keeperWord}</p> : null}
       </div>
+      {children}
+    </div>
+  );
+}
+
+const SWAP_ERRORS: Record<string, string> = {
+  target_unavailable: "目标启动配置不可用，请检查这台电脑的运行时设置",
+  old_busy: "旧会话仍在工作，请等它结束或重新选择交接方式",
+  end_failed: "没结束旧会话，请查看上次的对话",
+  end_unconfirmed: "旧会话是否结束还不确定，请查看当前状态",
+  start_failed: "没启动新 agent，请检查目标电脑后重新开启 Fire Keeper",
+  hub_restarted: "Firelink 重启时中止了换 agent，请查看当前会话",
+};
+
+function FireKeeperSwapLine({ swap, pending }: { swap?: FireKeeperSwapView; pending?: string }) {
+  if (!swap && !pending) return null;
+  const phase = swap?.phase;
+  const message = pending ?? (phase === "waiting" ? "等这一轮结束…" :
+    phase === "handoff" ? "正在交接…" :
+    phase === "ending" ? "正在结束旧会话…" :
+    phase === "starting" ? "正在启动新 agent…" :
+    phase === "succeeded" ? `已换成 ${swap?.agent ? agentName(swap.agent) : "新 agent"}` :
+    phase === "unknown" ? "新 agent 可能已经启动，请查看当前状态" :
+    SWAP_ERRORS[swap?.problem ?? ""] ?? "没换成 agent，请查看当前会话");
+  return (
+    <div className="mx-auto w-full max-w-180 px-4 pt-2" aria-live="polite">
+      <Notice tone={pending || phase === "unknown" ? "warning" : phase === "failed" ? "error" : "info"}>
+        {message}
+      </Notice>
+      {swap?.handoffUnconfirmed ? <Notice tone="warning">旧 agent 的交接未确认，请查看原来的笔记。</Notice> : null}
     </div>
   );
 }

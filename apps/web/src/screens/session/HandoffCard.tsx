@@ -43,10 +43,12 @@ export function handoffFromBlock(block: HandoffBlock): HandoffView {
  */
 export function HandoffCard({
   handoff,
+  readOnly,
   onOpenSession,
   onOpenProject,
 }: {
   handoff: HandoffView;
+  readOnly?: boolean;
   onOpenSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
 }) {
@@ -60,7 +62,7 @@ export function HandoffCard({
 
   const projectName = projectById(hub, handoff.projectId)?.name ?? handoff.projectId;
   const smith = names.keeper(projectName);
-  const isOwner = hub.hub.role === "owner";
+  const isOwner = hub.hub.role === "owner" && !readOnly;
   const smithSession = handoff.smithId ? sessionById(hub, handoff.smithId) : undefined;
 
   if (handoff.state === "sent") {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
@@ -66,6 +67,43 @@ func TestLedgerStartFireKeeperWorkingDirectory(t *testing.T) {
 	custom := startLedgerSession(t, e, &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_FIRE_KEEPER, Cwd: explicit})
 	if custom.GetCwd() != explicit || custom.GetRole() != pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
 		t.Fatal(custom)
+	}
+}
+
+func TestFireKeeperSwapPreflightAndFirstPrompt(t *testing.T) {
+	home := t.TempDir()
+	agy, claude := newFakeAdapter(runtime.KindAgy), newFakeAdapter(runtime.KindClaude)
+	e := startLedgerEnv(t, runtimeenv.Config{
+		HomeDir: home, Holders: newFakeHolderManager(), Adapters: []runtime.Adapter{agy, claude},
+	}, nil)
+	if !protocol.HasCap(e.Info().GetCaps(), protocol.CapFireKeeperSwap) {
+		t.Fatal("runtime did not advertise swap support")
+	}
+	role := pb.SessionRole_SESSION_ROLE_FIRE_KEEPER
+	old := startLedgerSession(t, e, &pb.StartSession{Role: role, Launcher: "agy"})
+	note := filepath.Join(old.Cwd, "handoff.md")
+	if err := os.WriteFile(note, []byte("open thread"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	preflight := &pb.StartSession{Role: role, Launcher: "claude", Cwd: old.Cwd, ValidateFireKeeperSwap: true}
+	if sum := startLedgerSession(t, e, preflight); sum != nil {
+		t.Fatal("preflight launched a session", sum)
+	}
+	claude.mu.Lock()
+	openCount := claude.openCount
+	claude.mu.Unlock()
+	if openCount != 0 {
+		t.Fatal("preflight opened a process")
+	}
+	prompt := "请先读当前工作目录里的笔记和 handoff.md。"
+	start := &pb.StartSession{Role: role, Launcher: "claude", Cwd: old.Cwd, Prompt: prompt}
+	got := startLedgerSession(t, e, start)
+	claude.mu.Lock()
+	defer claude.mu.Unlock()
+	data, err := os.ReadFile(note)
+	if err != nil || string(data) != "open thread" || got.Cwd != old.Cwd ||
+		claude.lastOpenReq.Cwd != old.Cwd || claude.lastSendInput.Text != prompt {
+		t.Fatalf("replacement cwd=%q, prompt=%q, notes=%q, error=%v", got.Cwd, claude.lastSendInput.Text, data, err)
 	}
 }
 

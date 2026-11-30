@@ -38,7 +38,22 @@ final class Hub: Identifiable {
     @ObservationIgnored lazy var demoPlugins = DemoPluginStore()
     #endif
     var pluginApprovals = HubPluginApprovalStore()
+    var fireKeeperSwap: Bonfire_V1_FireKeeperSwapStatus?
+    var fireKeeperSwapPending: String?
+    var canSwapFireKeeper: Bool {
+        #if DEBUG
+        if demo { return account.role == "owner" && demoFireKeeperSwap }
+        #endif
+        guard account.role == "owner", case .online(let welcome) = status else { return false }
+        return welcome.capabilities.contains("fire_keeper_swap")
+    }
     @ObservationIgnored fileprivate var pluginApprovalSubscribed = false
+
+    #if DEBUG
+    var demoFireKeeperSwap: Bool {
+        ProcessInfo.processInfo.environment["BONFIRE_DEMO_FK_SWAP"] != nil
+    }
+    #endif
 
     /// Current transport for this space (direct or via personal hub relay).
     var transport: SpaceTransport { link.transport }
@@ -398,6 +413,25 @@ final class Hubs {
                               // Layout H's: a third Smith, Leaders' status, the Fire Keeper.
                               : AppLayout.current == .h ? DemoFleet.h() : DemoFleet.make())
             hub.demo = true
+            if hub.demoFireKeeperSwap, var keeper = hub.fleet.sessions.values.first(where: \.isFireKeeper) {
+                keeper.agent = "agy"
+                keeper.launcher = "agy"
+                keeper.hostStatus = .working
+                keeper.state = .working
+                hub.fleet.sessions[keeper.ref.key] = keeper
+                let envKey = "\(keeper.ref.machineID)/\(keeper.ref.envID)"
+                var env = hub.fleet.envs[envKey] ?? Bonfire_V1_Env.with {
+                    $0.machineID = keeper.ref.machineID
+                    $0.envID = keeper.ref.envID
+                }
+                env.status = .online
+                env.hostKind = "runtime"
+                env.caps = ["ledger", "fire_keeper_swap"]
+                hub.fleet.envs[envKey] = env
+                if ProcessInfo.processInfo.environment["BONFIRE_DEMO_FK_SWAP"] == "progress" {
+                    hub.fireKeeperSwap = .with { $0.phase = .handoff }
+                }
+            }
             hub.demoTeams = mode != "old"
             hub.fleetLoaded = true
             hubs.append(hub)
@@ -492,6 +526,12 @@ final class Hubs {
             if !foreground { l.notify(.with { $0.clientState = .with { $0.foreground = false } }) }
             if let r = registerPush { Task { await r(l) } }
             _ = try await l.call(.with { $0.subscribe = .with { $0.topic = "fleet"; $0.since = hub.fleet.rev } })
+            if hub.canSwapFireKeeper {
+                _ = try? await l.call(.with { $0.subscribe = .with { $0.topic = "fire_keeper_swap" } })
+            } else {
+                hub.fireKeeperSwap = nil
+                hub.fireKeeperSwapPending = nil
+            }
             hub.sendNewerDrafts()
             if self.foreground { await hub.syncPluginApprovals() }
         }
@@ -521,6 +561,11 @@ final class Hubs {
                     var store = hub.pluginApprovals
                     _ = store.apply(a)
                     hub.pluginApprovals = store
+                    continue
+                }
+                if case .fireKeeperSwapStatus(let swap) = ev.body, hub.canSwapFireKeeper {
+                    hub.fireKeeperSwap = swap.phase == .unspecified ? nil : swap
+                    hub.fireKeeperSwapPending = nil
                     continue
                 }
                 guard case .fleetUpdate(let u) = ev.body else { continue }
@@ -857,6 +902,7 @@ struct FireKeeperPlace: Identifiable, Hashable {
     let label: String
     /// True when the env advertises `ledger` capability (auto `~/.bonfire/fire-keeper/`).
     let hasLedgerCap: Bool
+    var hasSwapCap = false
 
     var id: String { "\(hubId)|\(machineId)/\(envId)" }
 }
@@ -879,7 +925,8 @@ func eligibleFireKeeperPlaces(hubId: String, isOnline: Bool, role: String, hasLe
             let name = (machineName?.isEmpty == false ? machineName! : env.machineID)
             let label = env.envID == "native" || env.envID == "runtime" ? name : "\(name) · \(env.envID)"
             return FireKeeperPlace(hubId: hubId, machineId: env.machineID, envId: env.envID,
-                                   label: label, hasLedgerCap: env.caps.contains("ledger"))
+                                   label: label, hasLedgerCap: env.caps.contains("ledger"),
+                                   hasSwapCap: env.caps.contains("fire_keeper_swap"))
         }
 }
 
@@ -1283,6 +1330,25 @@ extension Hubs {
             return (nil, ledgerErrorText(e, fallback: "没交成"), false)
         } catch {
             return (nil, plainReason(error) ?? "没交成", false)
+        }
+    }
+
+    /// Requests a hub-owned Fire Keeper replacement. Progress arrives on its subscription.
+    func swapFireKeeper(_ request: Bonfire_V1_SwapFireKeeper, in hubId: String) async -> String? {
+        guard let h = hub(hubId), h.canSwapFireKeeper else { return "没连上支持换 agent 的 Firelink" }
+        #if DEBUG
+        if h.demo { return "演示中无法换 agent" }
+        #endif
+        let before = h.fireKeeperSwap
+        do {
+            _ = try await h.link.call(.with { $0.swapFireKeeper = request })
+            if h.fireKeeperSwap == before { h.fireKeeperSwapPending = "正在准备换 agent…" }
+            return nil
+        } catch let error as HubError where error.inFlight {
+            if h.fireKeeperSwap == before { h.fireKeeperSwapPending = "可能已经开始换 agent，请查看当前进度" }
+            return nil
+        } catch {
+            return ledgerErrorText(error, fallback: "没开始换 agent")
         }
     }
 

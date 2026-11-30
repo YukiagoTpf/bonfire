@@ -58,6 +58,7 @@ type clientConn struct {
 	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
 	runtime           atomic.Bool
 	ledger            atomic.Bool
+	fireKeeperSwap    atomic.Bool
 	spaces            atomic.Bool
 	plugins           atomic.Bool
 	hubPlugins        atomic.Bool
@@ -65,6 +66,7 @@ type clientConn struct {
 	desktopReady      bool // eligible for system alerts; guarded by hub.mu
 	pluginSub         bool // guarded by hub.mu
 	pluginApprovalSub bool // guarded by hub.mu
+	fireKeeperSwapSub bool // guarded by hub.mu
 	secure            bool
 }
 
@@ -214,6 +216,11 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return c.hubPluginApprovals()
 	case *pb.Envelope_HubPluginDecide:
 		return nil, c.decideHubPlugin(b.HubPluginDecide)
+	case *pb.Envelope_SwapFireKeeper:
+		if err := c.checkFireKeeperSwap(); err != nil {
+			return nil, err
+		}
+		return nil, h.beginFireKeeperSwap(b.SwapFireKeeper)
 	case *pb.Envelope_LedgerPage, *pb.Envelope_LedgerNotes, *pb.Envelope_AddLedgerEntry, *pb.Envelope_SaveLedgerNote,
 		*pb.Envelope_RenameProject, *pb.Envelope_MergeProjects, *pb.Envelope_ConfirmHandoff:
 		return c.ledgerRequest(req)
@@ -242,6 +249,9 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, protocol.Errorf(protocol.CodeForbidden, "this device may not start sessions")
 		}
 		m := b.StartSession
+		if m.GetValidateFireKeeperSwap() {
+			return nil, forbiddenf("only the hub may validate a Fire Keeper swap")
+		}
 		if m.GetRole() == fireKeeperRole {
 			if !c.supportsLedger() {
 				return nil, ledgerUnsupported()
@@ -476,6 +486,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.platform, c.app = logText(hello.Platform), logText(hello.AppVersion)
 	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
 	c.ledger.Store(protocol.HasCap(hello.Capabilities, protocol.CapLedger))
+	c.fireKeeperSwap.Store(protocol.HasCap(hello.Capabilities, protocol.CapFireKeeperSwap))
 	c.spaces.Store(protocol.HasCap(hello.Capabilities, protocol.CapSpaces))
 	c.plugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapPlugins))
 	c.hubPlugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapHubPlugins))
@@ -494,6 +505,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger, protocol.CapSpaces}
+	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.fireKeeperSwap.Load() {
+		caps = append(caps, protocol.CapFireKeeperSwap)
+	}
 	if desktopNotify {
 		caps = append(caps, protocol.CapDesktopNotify)
 	}
@@ -568,6 +582,8 @@ func (c *clientConn) subscribe(s *pb.Subscribe) error {
 		return c.subscribePlugins()
 	case topic == "plugin_approvals":
 		return c.subscribeHubPluginApprovals()
+	case topic == protocol.CapFireKeeperSwap:
+		return c.subscribeFireKeeperSwap()
 	case strings.HasPrefix(topic, ledgerTopic):
 		if !c.supportsLedger() {
 			return ledgerUnsupported()
@@ -607,6 +623,10 @@ func (c *clientConn) unsubscribe(topic string) {
 	}
 	if topic == "plugin_approvals" {
 		c.pluginApprovalSub = false
+		return
+	}
+	if topic == protocol.CapFireKeeperSwap {
+		c.fireKeeperSwapSub = false
 		return
 	}
 	if project, ok := strings.CutPrefix(topic, ledgerTopic); ok {
@@ -895,6 +915,10 @@ func (h *Hub) queueAction(ref *pb.SessionRef, req *pb.Envelope, timeout time.Dur
 // remembers what was typed, so a retried client_msg_id never types twice
 // (docs/protocol.md §8.1).
 func (h *Hub) sendMessage(m *pb.SendMessage) (*pb.SendResult, error) {
+	return h.sendSessionMessage(m, false)
+}
+
+func (h *Hub) sendSessionMessage(m *pb.SendMessage, swapHandoffMessage bool) (*pb.SendResult, error) {
 	ref := m.GetSession()
 	skey := sessionKey(ref)
 	lock := h.sendLock(skey)
@@ -911,6 +935,13 @@ func (h *Hub) sendMessage(m *pb.SendMessage) (*pb.SendResult, error) {
 		if ok {
 			return e.result, e.err
 		}
+	}
+	h.mu.Lock()
+	swap := h.ledger.fireSwap
+	swapping := swapActive(swap) && sessionKey(swap.GetRequest().GetPrevious()) == skey
+	h.mu.Unlock()
+	if swapping && !swapHandoffMessage {
+		return nil, protocol.Errorf("conflict", "Fire Keeper is being replaced")
 	}
 	reply, err := h.forwardSession(ref, &pb.Envelope{Body: &pb.Envelope_SendMessage{SendMessage: m}})
 	res := reply.GetSendResult()

@@ -68,6 +68,7 @@ type Hub struct {
 	pluginStates map[string]*pb.PluginState
 	pluginRev    uint64
 	hubPlugins   hubPluginState
+	pairRequests pairRequestStore // guarded by mu
 	// Connected clients that can answer interactions.
 	answerers int
 	sent      map[string]sentEntry   // session + client_msg_id → outcome
@@ -211,6 +212,10 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 		tunnelIDs: map[tunnelKey]string{},
 		team:      newTeamState(),
 		ledger:    newLedgerState(),
+		pairRequests: pairRequestStore{
+			entries: make(map[string]*pairRequestEntry),
+			created: make(map[string][]time.Time),
+		},
 	}
 	h.team.escalateAfter = h.escalateAfterRuleLocked
 	if h.rev, err = store.Rev(); err != nil {
@@ -370,6 +375,7 @@ func (h *Hub) sweep() {
 	now := h.now()
 	var changed []proto.Message
 	var dels []*pb.Deleted
+	h.expirePairRequestsLocked(now)
 	touched := map[string]bool{}
 	for id, it := range h.ixs {
 		switch {

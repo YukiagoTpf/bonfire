@@ -59,15 +59,17 @@ type interactionOwner interface {
 // requests to the environments: the in-process ones (native + extra) and any
 // served by other processes (WSL, plugins).
 type HubLink struct {
-	creds   *Credentials
-	mu      sync.RWMutex
-	started bool
-	native  Environment
-	extra   []Environment
-	remotes *Remotes
-	ledger  *repogit.Tracker
-	plugins *pluginmanage.Manager
-	log     *slog.Logger
+	creds        *Credentials
+	mu           sync.RWMutex
+	started      bool
+	pairingConn  *protocol.Conn // guarded by mu
+	pairRequests bool           // guarded by mu
+	native       Environment
+	extra        []Environment
+	remotes      *Remotes
+	ledger       *repogit.Tracker
+	plugins      *pluginmanage.Manager
+	log          *slog.Logger
 	// update answers UpdateDaemon; nil when this daemon does not update
 	// itself, and then it does not say it can.
 	update func(context.Context) (*pb.UpdateStarted, error)
@@ -216,6 +218,15 @@ func (h *HubLink) session(ctx context.Context) error {
 		return fmt.Errorf("handshake: unexpected reply")
 	}
 	h.log.Info("connected to hub", "hub", welcome.GetHubId(), "machine", welcome.GetMachineId())
+	h.mu.Lock()
+	h.pairingConn = conn
+	h.pairRequests = protocol.HasCap(welcome.GetCapabilities(), protocol.CapPairRequests)
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		h.pairingConn, h.pairRequests = nil, false
+		h.mu.Unlock()
+	}()
 
 	cursors := welcome.GetCursors()
 	locals := h.localEnvs()

@@ -1533,10 +1533,10 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 
 **流程**
 
-1. 申请：hub 记下名字、平台、系统、来源 IP，机器来源还记下机器。给出 `request_id`、`secret`、四位 `match_code`，5 分钟有效。请求只放在内存里，hub 重启就作废。
+1. 申请：hub 记下名字、平台、系统、来源 IP，机器来源还记下机器。给出 `request_id`、`secret`、四位 `match_code`，5 分钟有效。两种来源共用限频，每个来源地址 10 分钟最多创建 5 个，全 hub 最多同时有 20 个待批。请求只放在内存里，hub 重启就作废。
 2. 等：桌面端用 `secret` 反复调 `wait`。`secret` 只在桌面端，二维码和推送里都没有。
 3. 批准：owner 扫码后发 `GetPairRequest`，或者直接看 `PairRequestsUpdate` 里的请求，再发 `AnswerPairRequest{approve, limited}`。只有 owner 能批；limited 设备和串联 token 回 `forbidden`。
-4. 拿 token：批准后 hub 像 `POST /v1/pair` 那样新建设备（平台 `desktop`，名字用请求里的，`limited` 按批准时选的），下一次 `wait` 把 token 交给桌面端，然后删掉请求。拒绝、过期也删掉，并给 owner 客户端推新的 `PairRequestsUpdate`。
+4. 拿 token：批准后 hub 像 `POST /v1/pair` 那样新建设备（平台 `desktop`，名字用请求里的，`limited` 按批准时选的）。批准、拒绝或过期都会从待批列表移除，并给 owner 客户端推新的 `PairRequestsUpdate`。批准或拒绝的结果留到一次有效的 `wait` 取走，最多留到请求过期。
 
 **批准界面要显示的**
 
@@ -1565,7 +1565,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `refused` | 往终端里打字的请求被拒（发消息、改设置、排队操作、回退……），原因见 `detail` 里的 `refusal`（第 8.1 节） |
 | `attach_busy` | 终端接管位被占 |
 | `too_large` | 帧超过 2 MB：发的一方自己不发，报这个错 |
-| `rate_limited` | 太频繁：现在只有 `CreateInvite`（第 9.7 节） |
+| `rate_limited` | 按频率限制暂时拒绝请求，例如 `CreateInvite`（第 9.7 节）和 `RequestLocalPairing`（第 9.8 节） |
 | `disconnected` | 等应答时连接断了，带 `in_flight`（可能已经执行）。hub 转给机器的请求遇到机器断线，客户端收到的也是它 |
 | `internal` | 其它，包括 hub 等机器的应答超时（第 11.10 节） |
 
@@ -2030,7 +2030,9 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 
 ## 12. 本机连接（hook、命令行 ↔ daemon）
 
-`bonfire status --json` 可在同一套本机 IPC 上发 `{"kind":"status"}`。新 daemon 返回 `version`、`build`，配对后还返回 `hub_id`、`machine_id`。`agents` 是可用的进程内环境计数（`working`、`waiting`），不含 WSL 等外部进程。响应不带机器 token 或 hub 地址。旧 daemon 可能回空对象，仍可确认 IPC 有响应。
+`bonfire status --json` 可在同一套本机 IPC 上发 `{"kind":"status"}`。新 daemon 返回 `version`、`build`，配对后还返回 `hub_id`、`machine_id`，有 HTTPS 配对地址时返回 `hub_url` 和可选的 `pin`。`agents` 是可用的进程内环境计数（`working`、`waiting`），不含 WSL 等外部进程。响应不带机器 token。旧 daemon 可能回空对象，仍可确认 IPC 有响应。
+
+桌面经 `bonfire desktop-pairing request <name>` 发 `{"kind":"request_pairing","name":"desktop","os":"darwin"}`。daemon 用已握手的机器连接发 `RequestLocalPairing`，在本机回 `{"ticket":{…},"hub_url":"…","pin":"…"}`。失败回 `{"error":"<协议错误码>"}`。票据里的 `secret` 只交给桌面主进程。
 
 ### 12.1 socket 路径
 

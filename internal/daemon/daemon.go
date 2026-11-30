@@ -142,9 +142,8 @@ func Run(ctx context.Context, log *slog.Logger) error {
 		status.Agents = &counts
 		return status
 	}
-	st.run(ctx)
-
 	if creds == nil {
+		st.run(ctx)
 		if rtEnv != nil {
 			go func(env *runtimeenv.Env) {
 				if serr := env.Start(ctx); serr != nil {
@@ -161,6 +160,8 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	upd.life = ctx
 	st.local.update = upd.CheckNow
 	link := newHubLink(creds, st, log)
+	st.local.pairing = link.requestLocalPairing
+	st.run(ctx)
 	link.ledger = st.ledger
 	if store, err := pluginstore.New(home); err == nil {
 		link.plugins = pluginmanage.New(store, nil)

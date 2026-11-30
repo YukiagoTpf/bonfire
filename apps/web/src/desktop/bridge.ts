@@ -16,6 +16,7 @@ export interface DesktopState {
   homeHub: string | null;
   local: LocalStatus;
   route?: string;
+  localPairing?: PairTarget;
 }
 
 export interface LocalStatus {
@@ -34,7 +35,10 @@ export interface LocalStatus {
 
 export type LocalAction = "start" | "install";
 
-export interface PairInput { address: string; code: string; pin: string }
+export interface PairTarget { address: string; pin: string }
+export interface PairInput extends PairTarget { code: string }
+export interface SignInTicket { id: string; code: string; qr: string }
+export type SignInResult = "approved" | "denied" | "expired";
 
 export type WireEvent = { id: string } & (
   | { type: "open" }
@@ -45,6 +49,9 @@ export type WireEvent = { id: string } & (
 export interface DesktopBridge {
   bootstrap(): Promise<DesktopState>;
   pair(input: PairInput): Promise<unknown>;
+  startSignIn(input: PairTarget | null): Promise<SignInTicket | null>;
+  waitForSignIn(id: string): Promise<SignInResult>;
+  cancelSignIn(): Promise<void>;
   switchSpace(id: string): Promise<void>;
   forget(): Promise<void>;
   connection(connected: boolean, waiting: number, localWorking?: number, localWaiting?: number): void;

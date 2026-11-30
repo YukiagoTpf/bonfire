@@ -19,7 +19,7 @@
 
 - 首选登录请求（`protocol.md` 第 9.8 节）：
   - 本机 daemon 已配对、桌面还没有它所在的空间时，打开就经 daemon 申请。显示「在手机上批准」、四位数和备用二维码。
-  - 「添加 Firelink」里填 hub 地址，桌面端直接申请，显示二维码让手机扫。
+  - 「添加 Firelink」里填 hub 地址，桌面端直接申请，显示二维码让手机扫。使用自签证书的 Firelink 可以另填指纹。
   - 等批准时一直调 `wait`，拿到 token 后和设备码配对一样保存。过期就重新申请。
   - hub 没有 `pair_requests` 能力时退回下面的设备码。
 - 手输 Firelink 地址和一次性设备码，也可读配对二维码。二维码链接先展示地址和指纹，再确认使用。按原生方式 `POST /v1/pair`，只接受 owner、limited 的返回。支持 `desktop` 校验的 Firelink 在兑换前拒绝机器码和串联码。旧 Firelink 仍可用设备码配对。
@@ -50,7 +50,7 @@
 | 有文件、凭据或服务，但状态不明 | 显示查到的原因，保留现有安装 |
 | 当前用户全新 | 用户点「安装 daemon」才运行随包的 `bonfire install --fresh`。macOS 新建 LaunchAgent，Windows 注册当前用户的登录任务 |
 
-- `bonfire status --json` 返回状态、`BONFIRE_HOME`、版本和 build、已配对的 `hub_id`、`machine_id`、IPC 可达性及可用的本机 agent 数量。返回里没有 token 或 hub 地址。旧 daemon 可继续用本机 IPC 和已有配对资料识别。自定义 `BONFIRE_HOME` 只探测自己的 IPC；系统服务标签由默认安装占用。
+- `bonfire status --json` 返回状态、`BONFIRE_HOME`、版本和 build、已配对的 `hub_id`、`machine_id`、IPC 可达性及可用的本机 agent 数量。有 HTTPS 配对地址时也返回 `hub_url` 和可选的 `pin`，供旧配对表单预填。返回里没有 token。旧 daemon 可继续用本机 IPC 和已有配对资料识别。自定义 `BONFIRE_HOME` 只探测自己的 IPC；系统服务标签由默认安装占用。
 - 安装前再次确认系统服务名和数据目录空闲，排他创建文件。Windows 用 Task Scheduler 的仅创建模式。Mac 只创建并加载新 plist。Windows 随包带 GUI 启动所需的程序、holder 和 WSL 二进制。机器配对单独用 `bonfire kindle`。
 - Daemon 自更继续由其已配对的 Firelink 管。更新桌面或关窗口时不动服务。卸载桌面默认留服务。另行确认且能核实服务仍归桌面安装时才调用 `bonfire uninstall`，留配置、凭据、文件和 WSL。
 

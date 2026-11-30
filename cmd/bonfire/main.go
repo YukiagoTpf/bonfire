@@ -67,6 +67,8 @@ func main() {
 		exit(installCmd(os.Args[2:]))
 	case "status":
 		exit(statusCmd(os.Args[2:], os.Stdout))
+	case "desktop-pairing":
+		exit(desktopPairingCmd(os.Args[2:], os.Stdout))
 	case "start-daemon":
 		exit(startDaemonCmd(os.Args[2:]))
 	case "uninstall":

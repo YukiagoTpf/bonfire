@@ -53,6 +53,7 @@ type PushMessage struct {
 	// A newer push with the same key replaces one not delivered yet.
 	CollapseKey string
 	TTL         time.Duration
+	expiresAt   time.Time // absolute expiry when retries must share one lifetime
 	// May wait until the phone is awake (FCM's normal priority): for news
 	// that does not need the phone now.
 	Normal bool
@@ -627,12 +628,22 @@ func (h *Hub) sendPhonePush(targets []PushTarget, m PushMessage, wants func(t Pu
 }
 
 func (h *Hub) deliverPush(s PushSender, t PushTarget, m PushMessage) {
+	h.deliverPushContext(context.Background(), s, t, m)
+}
+
+func (h *Hub) deliverPushContext(parent context.Context, s PushSender, t PushTarget, m PushMessage) {
 	backoff := time.Second
-	for i := 0; i < pushRetries; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
+	for i := 0; i < pushRetries && parent.Err() == nil; i++ {
+		if !m.expiresAt.IsZero() {
+			m.TTL = m.expiresAt.Sub(h.now())
+			if m.TTL <= 0 {
+				return
+			}
+		}
+		ctx, cancel := context.WithTimeout(parent, pushTimeout)
 		err := s.Send(ctx, t, m)
 		cancel()
-		if err == nil {
+		if err == nil || parent.Err() != nil {
 			return
 		}
 		if errors.Is(err, ErrPushTokenGone) {
@@ -648,7 +659,11 @@ func (h *Hub) deliverPush(s PushSender, t PushTarget, m PushMessage) {
 		} else {
 			h.log.Info("push failed", "device", t.DeviceID, "kind", m.Data["kind"], "err", err)
 		}
-		time.Sleep(backoff)
+		select {
+		case <-parent.Done():
+			return
+		case <-time.After(backoff):
+		}
 		backoff *= 4
 	}
 }

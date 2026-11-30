@@ -10,13 +10,14 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
 
-// LocalStatus identifies the process answering on the local socket. It
-// contains neither the machine token nor its hub address.
+// LocalStatus identifies the process answering on the local socket.
 type LocalStatus struct {
 	Version string            `json:"version"`
 	Build   int64             `json:"build"`
 	HubID   string            `json:"hub_id,omitempty"`
 	Machine string            `json:"machine_id,omitempty"`
+	HubURL  string            `json:"hub_url,omitempty"`
+	Pin     string            `json:"pin,omitempty"`
 	Agents  *LocalAgentCounts `json:"agents,omitempty"`
 }
 
@@ -49,6 +50,7 @@ func localIdentity(creds *Credentials) LocalStatus {
 	s := LocalStatus{Version: version.Version, Build: version.BuildNumber()}
 	if creds != nil {
 		s.HubID, s.Machine = creds.HubID, creds.MachineID
+		s.HubURL, s.Pin = creds.DesktopPairingAddress()
 	}
 	return s
 }

@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.bonfire.data.ApproveLink
 import app.bonfire.data.BlobSource
 import app.bonfire.data.Demo
 import app.bonfire.data.Hubs
@@ -49,13 +50,17 @@ import app.bonfire.data.Personas
 import app.bonfire.data.Placed
 import app.bonfire.data.Projects
 import app.bonfire.data.RepoFaces
+import app.bonfire.data.SpaceMatch
 import app.bonfire.data.Spaces
 import app.bonfire.data.canAskKeeper
+import app.bonfire.data.matchSpaceForApprove
 import app.bonfire.data.placed
 import app.bonfire.net.KindleLink
+import app.bonfire.net.Pairing
 import app.bonfire.ui.theme.Motion
 import app.bonfire.ui.theme.palette
 import app.bonfire.update.Updater
+import bonfire.v1.PairRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -74,6 +79,8 @@ fun AppRoot(
     home: HomeLink? = null, onHomeHandled: () -> Unit = {},
     project: String? = null, onProjectHandled: () -> Unit = {},
     space: String? = null, onSpaceHandled: () -> Unit = {},
+    approveLink: ApproveLink? = null, onApproveLinkHandled: () -> Unit = {},
+    pairRequest: Pair<String, String>? = null, onPairRequestHandled: () -> Unit = {},
 ) {
     val real by hubs.hubs.collectAsStateWithLifecycle()
     // Debug builds: the made-up hub instead, for screenshots (data/Demo.kt).
@@ -117,6 +124,7 @@ fun AppRoot(
     var avatarFor by rememberSaveable { mutableStateOf<String?>(null) }
     // The session being named ("hubId|key", docs/protocol.md §5.5).
     var renameFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var pairRequestSheet by remember { mutableStateOf<PairRequestSheetTarget?>(null) }
     val look = AvatarLook(
         mode = avatarPrefs.mode,
         personas = states.associate { it.account.hubId to it.fleet.personas },
@@ -147,13 +155,15 @@ fun AppRoot(
             askKeeper = null
             avatarFor = null
             renameFor = null
+            pairRequestSheet = null
             nav = nav.root(nav.tab)
         }
     }
     // Tapping a notification (or launcher shortcut) switches space first, then opens its destination.
-    LaunchedEffect(warp, space, project, home) {
-        if (warp == null && space == null && project == null && home == null) return@LaunchedEffect
-        val targetHub = space ?: warp?.substringBefore('|')?.takeIf { it.isNotEmpty() && it != warp }
+    LaunchedEffect(warp, space, project, home, approveLink, pairRequest) {
+        if (warp == null && space == null && project == null && home == null && approveLink == null && pairRequest == null) return@LaunchedEffect
+        val matchedApproveHub = approveLink?.let { (matchSpaceForApprove(it, allStates) as? SpaceMatch.Matched)?.hub?.account?.hubId }
+        val targetHub = matchedApproveHub ?: pairRequest?.first ?: space ?: warp?.substringBefore('|')?.takeIf { it.isNotEmpty() && it != warp }
         val knownTarget = targetHub == null || allStates.isEmpty() || allStates.any { it.account.hubId == targetHub }
         if (targetHub != null) {
             if (knownTarget && targetHub != activeId) {
@@ -163,10 +173,32 @@ fun AppRoot(
                 askKeeper = null
                 avatarFor = null
                 renameFor = null
+                pairRequestSheet = null
             }
             onSpaceHandled()
         }
         when {
+            approveLink != null -> {
+                if (allStates.isNotEmpty()) {
+                    adding = false
+                    open = null
+                    terminal = false
+                    creating = null
+                    nav = nav.root(Tab.NOW)
+                    pairRequestSheet = resolveApproveTarget(approveLink, allStates)
+                    onApproveLinkHandled()
+                }
+                // When unpaired (allStates.isEmpty()), PairScreen below consumes incomingApprove and reports "这台手机没有连这个 Firelink".
+            }
+            pairRequest != null -> {
+                adding = false
+                open = null
+                terminal = false
+                creating = null
+                nav = nav.root(Tab.NOW)
+                pairRequestSheet = resolvePushPairRequestTarget(pairRequest.first, pairRequest.second, allStates)
+                onPairRequestHandled()
+            }
             !knownTarget -> {
                 onWarpHandled()
                 onProjectHandled()
@@ -204,9 +236,13 @@ fun AppRoot(
 
     if (allStates.isEmpty() || adding || kindle != null) {
         PairScreen(
-            hubs, kindle,
-            onDone = { adding = false; onKindleHandled() },
+            hubs,
+            pairedStates = allStates,
+            incoming = kindle,
+            incomingApprove = approveLink,
+            onDone = { adding = false; onKindleHandled(); onApproveLinkHandled() },
             onCancel = if (allStates.isEmpty()) null else ({ adding = false; onKindleHandled() }),
+            onApproveHandled = onApproveLinkHandled,
         )
         return
     }
@@ -244,9 +280,42 @@ fun AppRoot(
             )
         }
     }
+    pairRequestSheet?.let { targetSheet ->
+        PairRequestApprovalSheet(
+            target = targetSheet,
+            hubs = hubs,
+            onDismiss = { pairRequestSheet = null },
+            onAnswered = { pairRequestSheet = null },
+        )
+    }
+
+    val openPairRequestCard: (String, PairRequest, Boolean) -> Unit = { hubId, req, initialLimited ->
+        val name = allStates.firstOrNull { it.account.hubId == hubId }?.let(Spaces::spaceName).orEmpty()
+        pairRequestSheet = PairRequestSheetTarget.Direct(hubId, name, req, initialLimited)
+    }
+
     // Adding a computer or a device to a hub (docs/protocol.md §9.7).
     val onAddMachine: (String) -> Unit = { nav = nav.push(ADD_MACHINE + it) }
     val onAddDevice: (String) -> Unit = { nav = nav.push(ADD_DEVICE + it) }
+    val onScanApprove: () -> Unit = {
+        scanQrCode(
+            context,
+            onScanned = { raw ->
+                val approve = Pairing.parseApprove(raw)
+                val kindleLink = if (approve == null) Pairing.parse(raw) else null
+                pairRequestSheet = when {
+                    approve != null -> resolveApproveTarget(approve, allStates).also { target ->
+                        if (target is PairRequestSheetTarget.Lookup && target.hubId != activeId) {
+                            switchSpace(target.hubId)
+                        }
+                    }
+                    kindleLink != null -> PairRequestSheetTarget.Failed("这是添加 Firelink 的二维码，请在「添加 Firelink」里扫描")
+                    else -> PairRequestSheetTarget.Failed("这不是登录请求二维码")
+                }
+            },
+            onFailure = { err -> pairRequestSheet = PairRequestSheetTarget.Failed(err) },
+        )
+    }
     val actions = ListActions(
         startNew, onNotifySettings = { notifySettings = true }, onUpdates = { updates = true }, onAddHub = { adding = true },
         onAvatars = { nav = nav.push(AVATARS) }, onHomeRules = { homeRules = true },
@@ -392,13 +461,14 @@ fun AppRoot(
                         s.tab == Tab.MACHINES -> MachinesScreen(
                             hubs, updater, states, onMachine = { h, mId -> nav = nav.push("$MACHINE$h|$mId") }, actions = actions,
                             onBoard = { nav = nav.push(BOARD + it) }, onAddMachine = onAddMachine, onAddDevice = onAddDevice,
+                            onScanApprove = onScanApprove,
                         )
                         // Unfolded: the projects as a tree, the session beside it (docs/layout.md §11.5).
                         panes != Panes.ONE -> ProjectTreeScreen(
-                            updater, states, onOpen = openSession, selected = selected, onPlus = plus,
+                            hubs, updater, states, onOpen = openSession, selected = selected, onPlus = plus,
                             onSolo = { nav = nav.push(SOLO) }, onUpdates = { updates = true },
                             onBoard = { nav = nav.push(BOARD + it) }, onAddMachine = onAddMachine,
-                            onReconnect = hubs::reconnect,
+                            onReconnect = hubs::reconnect, onOpenPairRequest = openPairRequestCard,
                         )
                         else -> NowScreen(
                             hubs, updater, states, onOpen = openSession, selected = selected,
@@ -407,6 +477,7 @@ fun AppRoot(
                             onProjects = { nav = nav.go(Tab.PROJECTS) }, onMachines = { nav = nav.go(Tab.MACHINES) },
                             onUpdates = { updates = true }, toTop = nowToTop,
                             onBoard = { nav = nav.push(BOARD + it) }, onAddMachine = onAddMachine,
+                            onOpenPairRequest = openPairRequestCard,
                         )
                     }
                 }

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.bonfire.data.Home
 import app.bonfire.data.HubState
+import app.bonfire.data.Hubs
 import app.bonfire.data.Placed
 import app.bonfire.data.ProjectHome
 import app.bonfire.data.Projects
@@ -52,7 +53,9 @@ import app.bonfire.update.Updater
 import app.bonfire.data.BoardEnv
 import app.bonfire.data.canInvite
 import app.bonfire.data.envKey
+import app.bonfire.data.visiblePairRequests
 import bonfire.v1.Attention
+import bonfire.v1.PairRequest
 import app.bonfire.data.fireKeeperEntry
 import app.bonfire.data.key
 
@@ -78,9 +81,10 @@ fun projectTree(sessions: List<Placed>): List<TreeProject> =
  */
 @Composable
 fun ProjectTreeScreen(
-    updater: Updater, live: List<HubState>, onOpen: OpenSession, selected: String?, onPlus: (() -> Unit)?, onSolo: () -> Unit,
+    hubs: Hubs, updater: Updater, live: List<HubState>, onOpen: OpenSession, selected: String?, onPlus: (() -> Unit)?, onSolo: () -> Unit,
     onUpdates: () -> Unit, modifier: Modifier = Modifier, onBoard: (String) -> Unit = {}, onAddMachine: ((String) -> Unit)? = null,
     onReconnect: ((String) -> Unit)? = null,
+    onOpenPairRequest: (String, PairRequest, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val listState = rememberLazyListState()
     val steady = rememberSteady(live, listState)
@@ -101,6 +105,16 @@ fun ProjectTreeScreen(
         item("update") { UpdateHint(updater, onOpen = onUpdates) }
         for (h in steady.states) {
             hubBanner(h)?.let { msg -> item("banner-${h.account.hubId}") { Banner(msg) } }
+            for (req in visiblePairRequests(h, now)) {
+                item("pair-req-${h.account.hubId}-${req.request_id}") {
+                    PairRequestHomeCard(
+                        req = req,
+                        onOpen = { limited -> onOpenPairRequest(h.account.hubId, req, limited) },
+                        onAnswer = { approve, limited -> hubs.answerPairRequest(h.account.hubId, req.request_id, approve, limited) },
+                        modifier = Modifier.padding(top = Space.m, bottom = Space.m),
+                    )
+                }
+            }
             h.fireKeeperEntry()?.let { keeper ->
                 item("fire-keeper-${h.account.hubId}") {
                     MoreLine("Fire Keeper", card = true) { onOpen(h.account.hubId, keeper.ref.key()) }

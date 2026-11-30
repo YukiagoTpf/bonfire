@@ -1,6 +1,7 @@
 package app.bonfire.net
 
 import app.bonfire.data.HUB_UPDATE_CAP
+import app.bonfire.data.PAIR_REQUESTS_CAP
 import app.bonfire.data.RelayRoute
 import app.bonfire.data.SPACES_CAP
 import app.bonfire.data.SpaceTransport
@@ -220,7 +221,7 @@ class HubLink(
                     socket,
                     Envelope(client_hello = ClientHello(
                         protocol_version = PROTOCOL_VERSION, app_version = appVersion, platform = "android",
-                        device_id = deviceId, capabilities = listOf("terminal", HUB_UPDATE_CAP, SPACES_CAP, "fire_keeper_swap"),
+                        device_id = deviceId, capabilities = CLIENT_CAPABILITIES,
                     )),
                 )
                 val welcome = reply.welcome ?: throw HubError("internal", "no welcome")
@@ -326,6 +327,7 @@ class HubLink(
 
     companion object {
         const val PROTOCOL_VERSION = 1
+        val CLIENT_CAPABILITIES = listOf("terminal", HUB_UPDATE_CAP, SPACES_CAP, "fire_keeper_swap", PAIR_REQUESTS_CAP)
         const val CALL_TIMEOUT = 40_000L
         const val BACKOFF_MIN = 1_000L
         const val BACKOFF_MAX = 30_000L

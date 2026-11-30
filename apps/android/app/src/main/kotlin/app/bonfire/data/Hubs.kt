@@ -13,14 +13,17 @@ import app.bonfire.net.RelayClient
 import app.bonfire.live.Live
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
+import bonfire.v1.AnswerPairRequest
 import bonfire.v1.ArchiveSession
 import bonfire.v1.CreateInvite
+import bonfire.v1.GetPairRequest
 import bonfire.v1.Invite
 import bonfire.v1.InviteKind
 import bonfire.v1.MoveCard
 import bonfire.v1.AskKeeper
 import bonfire.v1.AttentionRules
 import bonfire.v1.GetAttentionRules
+import bonfire.v1.PairRequest
 import bonfire.v1.SessionRole
 import bonfire.v1.SetSessionMuted
 import bonfire.v1.StopTeam
@@ -63,6 +66,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * What the app shows about one hub; heardAt is when it was last in reach (ms, 0 if never); firelinkUpdate a
@@ -76,6 +80,7 @@ data class HubState(
     val firelinkUpdate: HubUpdate? = null,
     val transport: SpaceTransport = SpaceTransport.Direct,
     val fireKeeperSwap: FireKeeperSwapStatus? = null,
+    val pairRequests: List<PairRequest> = emptyList(),
 ) {
     /**
      * Out of reach for over 5 s, or turned away: the fleet is the cache, its states may be long gone
@@ -122,7 +127,13 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     @Synchronized
     fun httpFor(pin: String): OkHttpClient = if (pin.isEmpty()) http else pinned.getOrPut(pin) { CertPin.client(http, pin) }
 
-    private class Open(val account: StateFlow<HubAccount>, val link: HubLink, val fleet: MutableStateFlow<Fleet>, val jobs: List<Job>)
+    private class Open(
+        val account: StateFlow<HubAccount>,
+        val link: HubLink,
+        val fleet: MutableStateFlow<Fleet>,
+        val pairRequests: MutableStateFlow<List<PairRequest>>,
+        val jobs: List<Job>,
+    )
 
     private val open = linkedMapOf<String, Open>()
     private val _hubs = MutableStateFlow<List<HubState>>(emptyList())
@@ -182,6 +193,8 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         // A newer firelink: from each hello, then from the hub's events (docs/protocol.md §3.6).
         val firelink = MutableStateFlow<HubUpdate?>(null)
         val fireKeeperSwap = MutableStateFlow<FireKeeperSwapStatus?>(null)
+        val pairRequests = MutableStateFlow<List<PairRequest>>(emptyList())
+        val pairRequestsKnown = AtomicBoolean(false)
         // The cache may hold drafts no update will bring again.
         mergeDrafts(a.hubId, fleet.value.sessions.values, send = false)
         val link = HubLink(
@@ -217,6 +230,12 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                         fireKeeperSwap.value = it.takeUnless { status -> status.phase == FireKeeperSwapPhase.FIRE_KEEPER_SWAP_PHASE_UNSPECIFIED }
                     }
                 }
+                ev.pair_requests_update?.let { u ->
+                    val next = applyPairRequestsUpdate(pairRequests.value, u, account.value.role == "owner")
+                    pairRequests.value = next
+                    pairRequestsKnown.set(true)
+                    Notifier.sync(context, a.hubId, fleet.value, next, pairRequestsKnown = true)
+                }
                 val u = ev.fleet_update ?: return@collect
                 val prevRelayTargets = fleet.value.spaces.values.filter { it.relay }.map { it.hub_id }.toSet()
                 // First, so a page showing a session sees its new draft.
@@ -226,7 +245,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 if (link.status.value is LinkStatus.Online) {
                     wakeNewRelays(a.hubId, nextRelayTargets - prevRelayTargets)
                 }
-                Notifier.sync(context, a.hubId, fleet.value)
+                Notifier.sync(context, a.hubId, fleet.value, pairRequests.value, pairRequestsKnown.get())
                 Live.fromFleet(context, a.hubId, fleet.value, a.hubId in summaryHubs)
                 save?.cancel()
                 save = scope.launch(Dispatchers.IO) {
@@ -243,21 +262,35 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                     was = true
                     rename(account, st.welcome.hub_name)
                     firelink.value = st.welcome.update.offered()
+                    if (account.value.role != "owner" || PAIR_REQUESTS_CAP !in st.welcome.capabilities) {
+                        pairRequests.value = emptyList()
+                        pairRequestsKnown.set(false)
+                    }
                     if (becameOnline) {
                         val targets = fleet.value.spaces.values.filter { it.relay }.map { it.hub_id }.toSet()
                         wakeNewRelays(a.hubId, targets)
                     }
-                } else if (was) {
-                    heard.value = System.currentTimeMillis()
-                    was = false
-                    // Nothing will keep its summary up now.
-                    if (a.hubId !in summaryHubs) Live.forget(context, a.hubId)
+                } else {
+                    pairRequestsKnown.set(false)
+                    if (st is LinkStatus.Rejected) pairRequests.value = emptyList()
+                    if (was) {
+                        heard.value = System.currentTimeMillis()
+                        was = false
+                        // Nothing will keep its summary up now.
+                        if (a.hubId !in summaryHubs) Live.forget(context, a.hubId)
+                    }
                 }
             }
         }
         jobs += scope.launch {
-            combine(combine(link.status, link.transport, ::Pair), fleet, heard, account, combine(firelink, fireKeeperSwap, ::Pair)) { (st, tr), f, h, acc, (up, swap) ->
-                HubState(acc, st, f, h, up, tr, swap)
+            combine(
+                combine(link.status, link.transport, ::Pair),
+                fleet,
+                heard,
+                account,
+                combine(firelink, fireKeeperSwap, pairRequests, ::Triple),
+            ) { (st, tr), f, h, acc, (up, swap, prs) ->
+                HubState(acc, st, f, h, up, tr, swap, prs)
             }.collect { hs ->
                 states[a.hubId] = hs
                 publish()
@@ -267,7 +300,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 }
             }
         }
-        open[a.hubId] = Open(account, link, fleet, jobs)
+        open[a.hubId] = Open(account, link, fleet, pairRequests, jobs)
         pairedIds = open.keys.toSet()
         if (connect) link.start()
     }
@@ -615,6 +648,34 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
                 "unsupported" -> "Firelink 的配置里没写 url，在 Firelink 上运行 firelink kindle"
                 else -> hubErrorText(e, "生成配对码")
             }))
+        }
+    }
+
+    /** Fetches one pending sign-in request after scanning a QR link or tapping a push (docs/protocol.md §9.8). */
+    suspend fun getPairRequest(hubId: String, requestId: String): Result<PairRequest> {
+        val o = open[hubId] ?: return Result.failure(IllegalStateException("这个 Firelink 已经移除了"))
+        if (o.account.value.role != "owner") return Result.failure(IllegalStateException("只有 owner 设备能批准登录"))
+        o.link.start()
+        return try {
+            val r = o.link.call(Envelope(get_pair_request = GetPairRequest(request_id = requestId))).pair_request
+                ?: return Result.failure(IllegalStateException("Firelink 没返回请求详情"))
+            Result.success(r)
+        } catch (e: HubError) {
+            Result.failure(IllegalStateException(pairRequestErrorText(e, "读取登录请求")))
+        }
+    }
+
+    /** Approves or denies a sign-in request; null when accepted, else error message (docs/protocol.md §9.8). */
+    suspend fun answerPairRequest(hubId: String, requestId: String, approve: Boolean, limited: Boolean): String? {
+        val o = open[hubId] ?: return "这个 Firelink 已经移除了"
+        if (o.account.value.role != "owner") return "只有 owner 设备能批准登录"
+        return try {
+            o.link.call(Envelope(answer_pair_request = AnswerPairRequest(request_id = requestId, approve = approve, limited = limited)))
+            o.pairRequests.update { removePairRequest(it, requestId) }
+            Notifier.cancelPairRequest(context, requestId)
+            null
+        } catch (e: HubError) {
+            pairRequestErrorText(e, if (approve) "允许登录" else "拒绝登录")
         }
     }
 

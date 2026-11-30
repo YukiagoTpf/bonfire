@@ -50,4 +50,43 @@ class NotifierTest {
         // Zero waiting suppresses the notification.
         assertNull(Notifier.spaceWaitingContent(payload + ("waiting" to "0")))
     }
+
+    @Test
+    fun pairRequestFormatsTitleTextLinkAndDismissTag() {
+        val payload = mapOf(
+            "v" to "1",
+            "kind" to "pair_request",
+            "request_id" to "req-42",
+            "name" to "my-mac desktop",
+            "os" to "darwin",
+            "machine" to "my-mac",
+            "match_code" to "0427",
+            "hub" to "work",
+            "hub_name" to "公司",
+        )
+        val parsed = Notifier.pairRequestContent(payload)!!
+        assertEquals("work", parsed.hubId)
+        assertEquals("req-42", parsed.requestId)
+        assertEquals("登录请求", parsed.title)
+        assertEquals("my-mac 上的桌面端想登录 · 核对 0427", parsed.text)
+        assertEquals("公司 · macOS", parsed.subText)
+        assertEquals("bonfire://pair-request/work/req-42", parsed.link)
+        assertEquals(
+            NotificationRoute(hubId = "work", pairRequest = "req-42"),
+            Spaces.parseNotificationRoute(parsed.link),
+        )
+
+        // Fallback when machine name is omitted.
+        val noMachine = Notifier.pairRequestContent(payload - "machine")!!
+        assertEquals("桌面端想登录 · 核对 0427", noMachine.text)
+
+        // Tag & dismiss mapping: p:<request_id> cancels pair_request without disturbing i:<ix> cards.
+        assertEquals("p:req-42", Notifier.pairRequestTag("req-42"))
+        assertEquals("p:req-42", Notifier.dismissTag("p:req-42"))
+        assertEquals("i:ix-1", Notifier.dismissTag("ix-1"))
+
+        assertNull(Notifier.pairRequestContent(payload - "request_id"))
+        assertNull(Notifier.pairRequestContent(payload - "match_code"))
+        assertNull(Notifier.pairRequestContent(payload - "hub"))
+    }
 }

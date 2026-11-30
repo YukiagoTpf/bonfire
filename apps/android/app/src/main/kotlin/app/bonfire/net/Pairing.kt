@@ -1,7 +1,10 @@
 package app.bonfire.net
 
-import android.net.Uri
+import app.bonfire.data.ApproveLink
 import app.bonfire.data.HubAccount
+import app.bonfire.data.normalizeHubUrl
+import app.bonfire.data.parseApproveLink
+import app.bonfire.data.parseQueryParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -9,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.URI
 
 /**
  * A pairing link from a QR code: bonfire://kindle?hub=<url>&code=<code>,
@@ -18,22 +22,22 @@ data class KindleLink(val hubUrl: String, val code: String, val pin: String = ""
 
 object Pairing {
     fun parse(text: String): KindleLink? {
-        val uri = runCatching { Uri.parse(text.trim()) }.getOrNull() ?: return null
-        if (uri.scheme != "bonfire" || uri.host != "kindle") return null
-        val hub = normalizeUrl(uri.getQueryParameter("hub") ?: return null) ?: return null
-        val code = uri.getQueryParameter("code")?.trim().orEmpty()
+        val uri = runCatching { URI.create(text.trim()) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("bonfire", ignoreCase = true) || !uri.host.equals("kindle", ignoreCase = true)) return null
+        val params = parseQueryParams(uri.rawQuery)
+        val hub = normalizeUrl(params["hub"] ?: return null) ?: return null
+        val code = params["code"]?.trim().orEmpty()
         if (code.isEmpty()) return null
-        val pin = uri.getQueryParameter("pin").orEmpty()
+        val pin = params["pin"]?.trim()?.lowercase().orEmpty()
         if (pin.isNotEmpty() && !CertPin.valid(pin)) return null
         return KindleLink(hub, code, pin)
     }
 
+    /** Parses `bonfire://approve?hub=<url>&req=<id>&code=<4-digits>[&pin=sha256:<hex>]`. */
+    fun parseApprove(text: String): ApproveLink? = parseApproveLink(text)
+
     /** https://host[:port] without a trailing slash, or null. */
-    fun normalizeUrl(s: String): String? {
-        val u = runCatching { Uri.parse(s.trim().trimEnd('/')) }.getOrNull() ?: return null
-        if ((u.scheme != "https" && u.scheme != "http") || u.host.isNullOrEmpty()) return null
-        return u.toString()
-    }
+    fun normalizeUrl(s: String): String? = normalizeHubUrl(s)
 
     /** Trades a one-time code for this device's token (docs/protocol.md §3.4). */
     suspend fun redeem(client: OkHttpClient, link: KindleLink): HubAccount = withContext(Dispatchers.IO) {

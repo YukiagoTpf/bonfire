@@ -15,19 +15,21 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // Manifest is dist.json.
 type Manifest struct {
-	Version string `json:"version"`
-	Build   int64  `json:"build"`
-	Commit  string `json:"commit"`
+	Version        string `json:"version"`
+	Build          int64  `json:"build"`
+	Commit         string `json:"commit"`
+	DesktopVersion string `json:"desktop_version,omitempty"`
 }
 
 // Build is one platform package in a dist directory.
 type Build struct {
-	// As the hub names it: "bonfire-<os>-<arch>" or "holder-<os>-<arch>".
+	// As the hub names it, e.g. "bonfire-linux-amd64".
 	Platform string
 	Path     string
 }
@@ -40,11 +42,28 @@ func Platform(goos, goarch string) string { return "bonfire-" + goos + "-" + goa
 // not mistake it for a daemon platform.
 func HolderPlatform(goos, goarch string) string { return "holder-" + goos + "-" + goarch }
 
+// DesktopPlatforms are the systems with a packaged desktop app.
+var DesktopPlatforms = []string{"desktop-darwin-arm64", "desktop-windows-amd64"}
+
+func desktopPlatform(name string) string {
+	for _, platform := range DesktopPlatforms {
+		if name == PlatformFile(platform) {
+			return platform
+		}
+	}
+	return ""
+}
+
+// IsDesktopPlatform reports whether this is a packaged desktop app.
+func IsDesktopPlatform(platform string) bool { return slices.Contains(DesktopPlatforms, platform) }
+
 // Dir is a dist directory, checked.
 type Dir struct {
-	Manifest Manifest
-	Builds   []Build
-	Holders  []Build
+	Manifest     Manifest
+	ManifestJSON []byte
+	Builds       []Build
+	Holders      []Build
+	Desktop      []Build
 	// Sums is SHA256SUMS as it is; Sig its signature, nil when the
 	// directory is unsigned (Open with allowUnsigned).
 	Sums []byte
@@ -63,12 +82,11 @@ func Read(dir string) (*Manifest, []Build, error) {
 
 // Open checks a dist directory: SHA256SUMS.sig against the release keys
 // this build trusts (docs/deploy.md §8), then the files SHA256SUMS lists.
-// dist.json and every bonfire build it lists must be there; the rest (the
-// holder builds, the hub for each architecture, its unit and config
-// example) are checked when they are. Holders lists only the holder builds
-// that are there: an install.sh from before holder distribution does not
-// download them. With allowUnsigned, a missing or bad signature leaves
-// Sig nil instead of failing: for development only.
+// dist.json and every bonfire or desktop package it lists must be there.
+// The holder builds, hubs, unit and config example are checked if present.
+// Holders lists only the builds that an install.sh actually downloaded.
+// With allowUnsigned, a missing or bad signature leaves Sig nil instead
+// of failing: for development only.
 func Open(dir string, allowUnsigned bool) (*Dir, error) {
 	sums, err := os.ReadFile(filepath.Join(dir, SumsFile))
 	if err != nil {
@@ -95,7 +113,7 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Dir{Sums: sums, Sig: sig}
+	d := &Dir{Sums: sums, Sig: sig, ManifestJSON: b}
 	if err := json.Unmarshal(b, &d.Manifest); err != nil || d.Manifest.Build <= 0 || d.Manifest.Version == "" {
 		return nil, fmt.Errorf("dist.json has no version or build")
 	}
@@ -108,7 +126,12 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 			if _, err := os.Stat(path); err == nil {
 				d.Holders = append(d.Holders, Build{Platform: p, Path: path})
 			}
+		} else if platform := desktopPlatform(name); platform != "" {
+			d.Desktop = append(d.Desktop, Build{Platform: platform, Path: filepath.Join(dir, name)})
 		}
+	}
+	if len(d.Desktop) > 0 && d.Manifest.DesktopVersion == "" {
+		return nil, fmt.Errorf("dist.json has no desktop_version")
 	}
 	if len(d.Builds) == 0 {
 		return nil, fmt.Errorf("no bonfire builds in %s", dir)
@@ -117,8 +140,8 @@ func Open(dir string, allowUnsigned bool) (*Dir, error) {
 }
 
 // checkFiles parses SHA256SUMS and checks the files it lists against it.
-// Unless every file must be there, only dist.json and the bonfire builds
-// must.
+// Unless every file must be there, only dist.json and the bonfire and
+// desktop packages must.
 func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) {
 	all, err := ParseSums(sums)
 	if err != nil {
@@ -132,6 +155,8 @@ func checkFiles(dir string, sums []byte, every bool) (map[string]string, error) 
 				return nil, fmt.Errorf("%s is missing", name)
 			case name == "dist.json" || strings.HasPrefix(name, "bonfire-"):
 				return nil, fmt.Errorf("%s is missing; download every bonfire build SHA256SUMS lists, and dist.json", name)
+			case desktopPlatform(name) != "":
+				return nil, fmt.Errorf("%s is missing; download every desktop package SHA256SUMS lists", name)
 			}
 			continue
 		}

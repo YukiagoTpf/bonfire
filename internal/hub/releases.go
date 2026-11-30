@@ -19,8 +19,8 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/dist"
 )
 
-// App releases on the hub (docs/architecture.md §14.3), and the builds of
-// bonfire that machines update themselves from (§14.2).
+// App releases on the hub (docs/architecture.md §14.3), and the bonfire
+// and holder builds that machines update themselves from (§14.2).
 const (
 	releasesKept = 3
 	maxPackage   = 512 << 20
@@ -50,10 +50,11 @@ type Release struct {
 	Size      int64  `json:"size"`
 	SHA256    string `json:"sha256"`
 	Published int64  `json:"published_at_ms"`
-	// A bonfire or holder build's SHA256SUMS as it is and that file's ed25519
-	// signature, which daemons check before running it (docs/deploy.md §8).
-	Sums    []byte `json:"sums,omitempty"`
-	SumsSig []byte `json:"sums_sig,omitempty"`
+	// The signed SHA256SUMS and, for desktop, its dist.json. The latter
+	// authenticates the build number as well as the package bytes.
+	Sums         []byte `json:"sums,omitempty"`
+	SumsSig      []byte `json:"sums_sig,omitempty"`
+	DistManifest []byte `json:"dist_manifest,omitempty"`
 }
 
 // ErrStaleBuild is returned for a release that is not newer than the
@@ -66,7 +67,7 @@ var ErrTooLarge = errors.New("package too large")
 // ErrBadRelease is returned for a release with missing or invalid fields.
 var ErrBadRelease = errors.New("bad release")
 
-// ErrUnsigned is returned for a bonfire or holder build without a valid signature
+// ErrUnsigned is returned for a signed platform without a valid signature
 // (docs/deploy.md §8). It wraps ErrBadRelease.
 var ErrUnsigned = fmt.Errorf("%w: no valid signature", ErrBadRelease)
 
@@ -84,6 +85,7 @@ type Releases struct {
 func OpenReleases(dir string) (*Releases, error) {
 	platforms := append(slices.Clone(AppPlatforms), DaemonPlatforms...)
 	platforms = append(platforms, HolderPlatforms...)
+	platforms = append(platforms, dist.DesktopPlatforms...)
 	for _, p := range platforms {
 		pd := filepath.Join(dir, p)
 		if err := os.MkdirAll(pd, 0o700); err != nil {
@@ -102,7 +104,7 @@ func validPlatform(p string) bool {
 }
 
 func isSignedPlatform(p string) bool {
-	return slices.Contains(DaemonPlatforms, p) || slices.Contains(HolderPlatforms, p)
+	return slices.Contains(DaemonPlatforms, p) || slices.Contains(HolderPlatforms, p) || dist.IsDesktopPlatform(p)
 }
 
 // list returns a platform's releases, newest first.
@@ -188,9 +190,9 @@ func (r *Releases) Package(platform string, build int64) (*Release, *os.File, er
 // platform, build, version, commit and notes. Size, hash and time are
 // the hub's own. Older releases beyond the last few are removed.
 //
-// A bonfire or holder build comes with the SHA256SUMS it is listed in and that
+// A signed platform comes with the SHA256SUMS it is listed in and that
 // file's signature, from a release key this hub trusts; the hub keeps
-// both beside it for the daemons (docs/deploy.md §8).
+// both beside it for the clients (docs/deploy.md §8).
 func (r *Releases) Publish(meta Release, pkg io.Reader) (*Release, error) {
 	return r.publish(meta, pkg, false)
 }
@@ -208,6 +210,10 @@ func (r *Releases) publish(meta Release, pkg io.Reader, allowUnsigned bool) (*Re
 	}
 	if meta.Build <= 0 {
 		return nil, fmt.Errorf("%w: build must be a positive number", ErrBadRelease)
+	}
+	desktop := dist.IsDesktopPlatform(meta.Platform)
+	if !desktop {
+		meta.DistManifest = nil
 	}
 	if err := r.checkNewer(meta); err != nil {
 		return nil, err
@@ -239,10 +245,21 @@ func (r *Releases) publish(meta Release, pkg io.Reader, allowUnsigned bool) (*Re
 	if !isSignedPlatform(meta.Platform) {
 		meta.Sums, meta.SumsSig = nil, nil
 	} else if err := dist.VerifyFile(meta.Sums, meta.SumsSig, dist.PlatformFile(meta.Platform), sum); err != nil {
-		if !allowUnsigned {
+		if !allowUnsigned || desktop {
 			return nil, fmt.Errorf("%w: %s: %v", ErrUnsigned, meta.Platform, err)
 		}
 		meta.Sums, meta.SumsSig = nil, nil
+	}
+	if desktop {
+		hash := sha256.Sum256(meta.DistManifest)
+		if err := dist.VerifyFile(meta.Sums, meta.SumsSig, "dist.json", hex.EncodeToString(hash[:])); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrBadRelease, err)
+		}
+		var manifest dist.Manifest
+		if err := json.Unmarshal(meta.DistManifest, &manifest); err != nil || manifest.Build != meta.Build ||
+			manifest.DesktopVersion == "" || manifest.DesktopVersion != meta.Version || manifest.Commit != meta.Commit {
+			return nil, fmt.Errorf("%w: desktop metadata does not match the signed dist.json", ErrBadRelease)
+		}
 	}
 
 	r.mu.Lock()

@@ -66,7 +66,9 @@ func WriteDist(t testing.TB, dir string, key ed25519.PrivateKey, build int64, fi
 	if files == nil {
 		files = map[string][]byte{}
 	}
-	files["dist.json"] = fmt.Appendf(nil, `{"version": "v%d", "build": %d, "commit": "abc1234"}`+"\n", build, build)
+	if _, ok := files["dist.json"]; !ok {
+		files["dist.json"] = fmt.Appendf(nil, `{"version": "v%d", "build": %d, "commit": "abc1234"}`+"\n", build, build)
+	}
 	for n, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, n), b, 0o755); err != nil {
 			t.Fatal(err)

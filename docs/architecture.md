@@ -1206,7 +1206,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
   - 只串联自己运维、或已获对方授权串联的 hub。
   - 远端 hub 开着自动更新时，汇聚 hub 的 owner 设备也能让远端的电脑现在更新（只能换成远端 hub 上已经发布的 build）。
 - **自动更新**（第 14.2 节）：hub 能给它的电脑换程序，被攻破时不用打字也能直接拿到这些电脑，本地策略也拦不住。缓解：
-  - 默认只有 hub 那台机器上的 `firelink release` 能发布 bonfire。hub 配置里打开 `releases.bonfire_uploads` 后，owner 设备也能经网络发布（`bonfire release dist`）。手机配对出来默认也是 owner，丢一台手机就等于能给所有电脑换程序，所以这个开关默认关；
+  - 默认只有 hub 那台机器上的 `firelink release` 能发布 bonfire、holder 和桌面包。hub 配置里打开 `releases.bonfire_uploads` 后，owner 设备也能经网络发布。手机配对出来默认也是 owner，所以这个开关默认关；
   - daemon 只接受比自己新的 build，核对大小和哈希，试运行后才换；
   - **发布签名**（2026-11-06 做了，`deploy.md` 第 8 节）：每次发版的 `SHA256SUMS` 带一个 ed25519 签名（`SHA256SUMS.sig`）。项目的公钥编进 firelink 和 bonfire：
     - hub 发布 bonfire 时验签，没有或不对就拒绝（`firelink release -unsigned` 例外，开发用；经网络发布的没有例外）；
@@ -1235,7 +1235,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
     1. 下载这个架构的 firelink 和整个 dist；
     2. 核对签名和 SHA-256，没签名或对不上就不换；
     3. 试运行新程序；
-    4. 以 firelink 用户 `firelink release` 发布 dist 里的 bonfire；
+    4. 以 firelink 用户 `firelink release` 发布 dist 里的 bonfire、holder 和可选的桌面包；
     5. 换掉 `/usr/local/bin/firelink`，旧的留成 `.old`；
     6. `systemctl restart firelink`。
   - 为什么不自己换：
@@ -1309,7 +1309,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 
 ### 14.3 App 的更新
 
-桌面安装包和界面更新见 [桌面端设计](desktop.md#3-界面与更新)。
+桌面整包沿用 Firelink 的发版接口。平台是 `desktop-darwin-arm64` 和 `desktop-windows-amd64`。桌面校验 Ed25519 签名、包哈希和签名覆盖的 build 号，只安装更新的 build。窗口收进托盘后可重启更新，daemon 和 agent 继续运行。见 [桌面端设计](desktop.md#3-界面与更新)。
 
 手机上要经常装新版本，不能每次都插线。新版本放到 hub 上，App 自己检查、下载、安装（2026-10-31 定，排在所有功能前面，见 `features.md` 第 5 节）。
 

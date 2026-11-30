@@ -161,9 +161,11 @@ func VerifyFile(sums, sig []byte, name, sum string) error {
 	return nil
 }
 
-// PlatformFile is the file in a dist directory with a platform's bonfire:
-// the platform name, with .exe on Windows.
+// PlatformFile is a platform's file name in a dist directory.
 func PlatformFile(platform string) string {
+	if platform == "desktop-darwin-arm64" {
+		return platform + ".zip"
+	}
 	if strings.HasSuffix(platform, "-windows-amd64") || strings.HasSuffix(platform, "-windows-arm64") {
 		return platform + ".exe"
 	}

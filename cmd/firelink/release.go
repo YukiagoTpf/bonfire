@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/YukiagoTpf/bonfire/internal/dist"
 	"github.com/YukiagoTpf/bonfire/internal/hub"
 )
 
-// releaseCmd publishes the bonfire and holder builds `make dist` made, checked
+// releaseCmd publishes bonfire, holder and desktop builds from `make dist`, checked
 // against SHA256SUMS and its signature; the hub's machines update
 // themselves to them (docs/architecture.md §14.2, docs/deploy.md §8).
 // The running hub needs no restart.
@@ -33,6 +34,9 @@ func releaseCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(d.Desktop) > 0 && d.Sig == nil {
+		return errors.New("desktop packages require a signed dist")
+	}
 	rels, err := hub.OpenReleases(filepath.Join(cfg.DataDir, "releases"))
 	if err != nil {
 		return err
@@ -43,13 +47,17 @@ func releaseCmd(args []string) error {
 		publish = rels.PublishUnsigned
 	}
 	m := d.Manifest
-	packages := append(append([]dist.Build(nil), d.Builds...), d.Holders...)
+	packages := slices.Concat(d.Builds, d.Holders, d.Desktop)
 	for _, b := range packages {
 		f, err := os.Open(b.Path)
 		if err != nil {
 			return err
 		}
 		meta := hub.Release{Platform: b.Platform, Build: m.Build, Version: m.Version, Commit: m.Commit, Sums: d.Sums, SumsSig: d.Sig}
+		if dist.IsDesktopPlatform(b.Platform) {
+			meta.Version = m.DesktopVersion
+			meta.DistManifest = d.ManifestJSON
+		}
 		_, err = publish(meta, f)
 		f.Close()
 		switch {
@@ -58,7 +66,7 @@ func releaseCmd(args []string) error {
 		case err != nil:
 			return fmt.Errorf("%s: %w", b.Platform, err)
 		default:
-			fmt.Printf("  %s: build %d (%s)\n", b.Platform, m.Build, m.Version)
+			fmt.Printf("  %s: build %d (%s)\n", b.Platform, meta.Build, meta.Version)
 		}
 	}
 	fmt.Println("Machines update themselves within 30 minutes; `bonfire update` on one does it now.")

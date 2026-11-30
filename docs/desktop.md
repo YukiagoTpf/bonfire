@@ -30,7 +30,11 @@
 - 首发把界面随程序打包。Firelink 的 `[web].dir` 继续服务浏览器。桌面只运行本机资源。
 - D3 加 `desktop-ui` 发布目标，沿用 Firelink 的 `latest/package` 和发布保留规则。从所选发布 Firelink 查询。复用现有 Ed25519 发布钥匙和 `SHA256SUMS.sig`。签名覆盖 UI 包内的 build、平台和 preload API 版本。下载后核对签名、大小、哈希和包内元数据。例：hub 把旧包标成高 build，包里的 build 会对不上。
 - UI 压缩包解到独立目录。拒绝越界路径、链接、重复路径和超限内容。验证后切到候选，首屏握手成功才记录为可用。失败回到上次可用版，再失败回内置版。记录已接受 build 的上限，恢复本机旧版时也保留上限。缺目标或 API 不兼容继续运行本地版。
-- macOS、Windows 的整包另行发布，首版下载后由人安装。Electron 自带 `autoUpdater` 走平台原生整包格式，Windows 有 MSIX / Squirrel 路径，macOS 的自动更新需要签名。这个版本用 NSIS 和独立的验签流程。[Electron autoUpdater](https://www.electronjs.org/docs/latest/api/auto-updater)
+- 整包更新支持 macOS arm64 ZIP 和 Windows x64 NSIS。启动后稍等片刻检查，以后每 6 小时检查一次。优先用本机 daemon 所在的已配对空间，否则用第一个已配对空间。用设备 token 和已验证的 HTTPS 直连，拒绝重定向。
+- 只安装更大的 build。build 是打包时的 Git 提交数，版本名来自桌面 `package.json`。桌面用与 daemon 相同的公钥验 `SHA256SUMS.sig`，再核包的大小、哈希和签名覆盖的 `dist.json`。旧包即使被标成更大 build 也会被拒绝。
+- 窗口可见时，托盘和系统通知显示「有新版本 build N，重启更新」。点提示或把窗口收进托盘就更新。只有托盘时直接更新。更新只重启桌面。
+- macOS 应用须在可写的系统或用户 `Applications` 目录里。桌面解包后核对应用 ID、版本和 build，退出后由助手替换并重新打开。替换失败时恢复旧包。Windows 从已安装的位置调用当前用户的 NSIS 安装器，静默安装后重启桌面。
+- 检查或校验失败时保留当前版本，记录原因，下次再查。坏包删除。旧 hub 仍可配对，升到支持桌面发版的版本后才提供整包更新。发布步骤见 [部署第 8 节](deploy.md#8-发布签名)。
 
 ## 4. 本机 daemon 与 CLI
 

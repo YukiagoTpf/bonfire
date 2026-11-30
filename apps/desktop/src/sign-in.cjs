@@ -76,7 +76,8 @@ class SignIn {
         entry.target = pairTarget(input);
         const { status, reply } = await post(entry.target, newRequest, { name, platform: 'desktop', os: process.platform },
           { status: 201, timeout: 15_000, signal });
-        if (status === 404) return null;
+        // A legacy hub serving the web UI only matches this path with its GET catch-all.
+        if (status === 404 || status === 405) return null;
         if (status === 429) throw new Error(rateLimited);
         if (status !== 201) throw new Error('Firelink 未接受登录请求，请重新申请');
         entry.ticket = readTicket(reply);

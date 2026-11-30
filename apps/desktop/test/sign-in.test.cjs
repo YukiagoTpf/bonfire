@@ -19,7 +19,7 @@ test('sign-in keeps the wait secret in main, verifies TLS and falls back on a le
   const pin = `sha256:${createHash('sha256').update(new X509Certificate(cert).raw).digest('hex')}`;
   const ticket = { request_id: 'fixture', secret: 'wait-secret', match_code: '0123', expires_at_ms: Date.now() + 300_000 };
   const received = [];
-  let legacy = true;
+  let createStatus = 404;
   let waitStatus = 200;
   let waits = 0;
   const server = https.createServer({ key, cert }, async (req, res) => {
@@ -27,7 +27,7 @@ test('sign-in keeps the wait secret in main, verifies TLS and falls back on a le
     for await (const chunk of req) chunks.push(chunk);
     received.push(JSON.parse(Buffer.concat(chunks)));
     if (req.url === '/v1/pair/requests') {
-      res.writeHead(legacy ? 404 : 201).end(JSON.stringify(ticket));
+      res.writeHead(createStatus).end(JSON.stringify(ticket));
     } else if (req.url === '/v1/pair/requests/fixture/wait') {
       const response = ++waits === 1 ? { state: 'pending' } : {
         state: 'approved', hub_id: 'fixture-hub', device_id: 'device', role: 'limited', token: 'device-token',
@@ -56,19 +56,21 @@ test('sign-in keeps the wait secret in main, verifies TLS and falls back on a le
   await assert.rejects(signIn.start(context, { address, pin: 'sha256:' + '0'.repeat(64) }), /证书/);
   assert.equal(received.length, 0);
   assert.equal(await signIn.start(context, { address, pin }), null);
-  legacy = false;
+  createStatus = 405;
+  assert.equal(await signIn.start(context, { address, pin }), null);
+  createStatus = 201;
   const display = await signIn.start(context, { address, pin });
   assert.deepEqual(display, { id: 'fixture', code: '0123', qr: 'test-qr' });
   assert.deepEqual([...links[0].searchParams], [['hub', address], ['req', 'fixture'], ['code', '0123'], ['pin', pin]]);
-  assert.equal(received[1].platform, 'desktop');
-  assert.notEqual(received[1].name, '');
+  assert.equal(received[2].platform, 'desktop');
+  assert.notEqual(received[2].name, '');
   assert.equal(signIn.wait({}, display.id), 'expired');
   const wait = signIn.wait(context, display.id);
   assert.equal(signIn.wait(context, display.id), wait);
   await assert.rejects(wait, /storage failure/);
   storageBusy = false;
   assert.equal(await signIn.wait(context, display.id), 'approved');
-  assert.deepEqual(received.slice(2), [{ secret: 'wait-secret' }, { secret: 'wait-secret' }]);
+  assert.deepEqual(received.slice(3), [{ secret: 'wait-secret' }, { secret: 'wait-secret' }]);
   assert.deepEqual(saved.map(({ id, token, role }) => ({ id, token, role })), [{ id: 'fixture-hub', token: 'device-token', role: 'limited' }]);
   assert.equal(signIn.wait(context, display.id), 'expired');
 

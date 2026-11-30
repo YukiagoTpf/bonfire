@@ -213,7 +213,7 @@ message Error {
 | --- | --- | --- |
 | `GET /v1/health` | 不需要 | `{"ok":true}`；数据库连不上回 503 `{"ok":false}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」；同源或 `[web] allowed_origins` 白名单内的网页端见第 3.7 节 |
-| `POST /v1/pair/requests` | 不需要 | 登录请求（第 9.8 节）。请求体 `{"name","platform","os"}`，`platform` 现在只收 `desktop`。回 201 `{"request_id","secret","match_code","expires_at_ms"}`，`Cache-Control: no-store`。同一地址 10 分钟最多 5 个、全 hub 最多 20 个待批，多了回 429；hub 没有 `pair_requests` 能力回 404 |
+| `POST /v1/pair/requests` | 不需要 | 登录请求（第 9.8 节）。请求体 `{"name","platform","os"}`，`platform` 现在只收 `desktop`。回 201 `{"request_id","secret","match_code","expires_at_ms"}`，`Cache-Control: no-store`。同一地址 10 分钟最多 5 个、全 hub 最多 20 个待批，多了回 429。旧 hub 未实现该端点，可能因网页的 `GET /` 路由回 405，或者回 404 |
 | `POST /v1/pair/requests/{id}/wait` | 请求体里的 `secret` | 等批准，最长挂 25 秒。回 200 `{"state":"pending"}`、`{"state":"denied"}`，或者批准后的 `{"state":"approved","token","device_id","role","hub_id","hub_name"}`。token 只给一次，给完请求就删掉。`secret` 不对回 401，计入配对失败限频；过期、不存在回 404 |
 | `POST /v1/ws-ticket` | `Authorization: Bonfire <token>`（owner 或 limited 的 `web` 设备） | 换一张供跨域浏览器升级 `/v1/client?ticket=` 使用的一次性随机票据：`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`。必须带本 hub 同源或 `[web] allowed_origins` 白名单内的 `Origin`（缺失或不符回 403）；30 秒有效、仅用一次、严格绑定设备与签发时的 `Origin`，不接受 cookie、机器、hublink 或非 `web` 平台 token。见第 3.7 节 |
 | `POST /v1/web/logout` | 浏览器的 cookie | 浏览器退出：吊销这台设备、清掉 cookie，回 204。见第 3.7 节 |

@@ -132,8 +132,9 @@ async function installedPath(app) {
   const executable = await fs.realpath(app.getPath('exe'));
   const dir = path.dirname(executable);
   if (process.platform === 'win32') {
+    // electron-builder names the uninstaller after win.executableName.
     if (path.basename(executable).toLowerCase() !== 'bonfiredesktop.exe' ||
-        !(await fs.stat(path.join(dir, 'Uninstall Bonfire.exe'))).isFile()) return null;
+        !(await fs.stat(path.join(dir, 'Uninstall BonfireDesktop.exe')).catch(() => null))?.isFile()) return null;
     // fs.access on Windows does not honor the directory's ACL.
     await fs.rmdir(await fs.mkdtemp(path.join(dir, '.bonfire-update-')));
     return executable;

@@ -8,6 +8,15 @@ struct KindleLink: Hashable {
     var pin: String? = nil
 }
 
+/// A sign-in approval link from a desktop QR code (docs/protocol.md §9.8):
+/// bonfire://approve?hub=<url>&req=<request_id>&code=<4 digits>[&pin=sha256:<hex>].
+struct ApproveLink: Hashable, Sendable {
+    let hubURL: String
+    let requestID: String
+    let code: String
+    var pin: String? = nil
+}
+
 struct PairingError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -26,6 +35,64 @@ enum Pairing {
         return KindleLink(hubURL: hub, code: code, pin: pin)
     }
 
+    /// Parses a desktop sign-in approval link (docs/protocol.md §9.8):
+    /// `bonfire://approve?hub=<url>&req=<request_id>&code=<4 digits>[&pin=sha256:<hex>]`.
+    static func parseApprove(_ text: String) -> ApproveLink? {
+        guard let c = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              c.scheme == "bonfire", c.host == "approve",
+              let items = c.queryItems
+        else { return nil }
+        func single(_ name: String) -> (present: Bool, value: String?)? {
+            let matches = items.filter { $0.name == name }
+            if matches.count > 1 { return nil }
+            guard let only = matches.first else { return (false, nil) }
+            return (true, only.value)
+        }
+        guard let hubItem = single("hub"), let rawHub = hubItem.value, let hub = normalizeURL(rawHub),
+              let reqItem = single("req"), let rawReq = reqItem.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawReq.isEmpty,
+              let codeItem = single("code"), let code = codeItem.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              isMatchCode(code),
+              let pinItem = single("pin")
+        else { return nil }
+        let pin: String?
+        if pinItem.present {
+            let rawPin = pinItem.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !rawPin.isEmpty, isPin(rawPin) else { return nil }
+            pin = rawPin
+        } else {
+            pin = nil
+        }
+        return ApproveLink(hubURL: hub, requestID: rawReq, code: code, pin: pin)
+    }
+
+    /// Four ASCII digits shown on both the requesting device and the approver's phone.
+    static func isMatchCode(_ s: String) -> Bool {
+        s.count == 4 && s.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+    }
+
+    /// Canonical (scheme, host, port, path) tuple for matching a hub URL across
+    /// paired spaces (case-insensitive scheme/host, default ports normalized, trailing slashes stripped).
+    nonisolated static func canonicalHubAddress(_ raw: String) -> (scheme: String, host: String, port: Int, path: String)? {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while t.hasSuffix("/") { t.removeLast() }
+        guard let u = URLComponents(string: t),
+              let rawScheme = u.scheme?.lowercased(),
+              let rawHost = u.host, !rawHost.isEmpty
+        else { return nil }
+        let scheme: String
+        switch rawScheme {
+        case "https", "wss": scheme = "https"
+        case "http", "ws": scheme = "http"
+        default: return nil
+        }
+        let port = u.port ?? (scheme == "http" ? 80 : 443)
+        guard (1...Int(UInt16.max)).contains(port) else { return nil }
+        var path = u.path
+        while path.hasSuffix("/") { path.removeLast() }
+        return (scheme: scheme, host: rawHost.lowercased(), port: port, path: path)
+    }
+
     /// sha256:<64 hex digits>, as firelink prints it.
     static func isPin(_ s: String) -> Bool {
         guard s.hasPrefix("sha256:") else { return false }
@@ -37,7 +104,8 @@ enum Pairing {
     static func normalizeURL(_ s: String) -> String? {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         while t.hasSuffix("/") { t.removeLast() }
-        guard let u = URLComponents(string: t), u.scheme == "https" || u.scheme == "http",
+        guard let u = URLComponents(string: t),
+              let scheme = u.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = u.host, !host.isEmpty
         else { return nil }
         return t

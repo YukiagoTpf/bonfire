@@ -43,6 +43,17 @@ struct HHomePage: View {
             ?? HHome.stable(home.sections.leaders, seen: seen.places)
         let solo = SteadyRows.rows(HHome.stable(home.solo, seen: soloSeen.places), kept: kept?.solo, live: live)
         List {
+            if let hub = hubs.hub(activeSpaceId ?? ""), !hub.visiblePairRequests.isEmpty {
+                Section {
+                    ForEach(hub.visiblePairRequests, id: \.requestID) { req in
+                        PairRequestCard(hub: hub, request: req) {
+                            actions.openPairApproval(.hubRequest(hubId: hub.id, requestId: req.requestID, prefetched: req))
+                        }
+                    }
+                } header: {
+                    header("登录请求")
+                }
+            }
             if let hub = hubs.hub(activeSpaceId ?? ""),
                HubPluginApprovalStore.noticeText(hub.pluginApprovals.items) != nil {
                 Section {

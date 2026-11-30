@@ -94,6 +94,9 @@ struct HFireKeeperPage: View {
                     .background { FireKeeperGlow() }
                     .safeAreaInset(edge: .top, spacing: 0) {
                         VStack(spacing: 6) {
+                            PairRequestNoticeButton(hub: hub) { req in
+                                actions.openPairApproval(.hubRequest(hubId: hub.id, requestId: req.requestID, prefetched: req))
+                            }
                             HubPluginApprovalNoticeButton(hub: hub) {
                                 nav.open(.plugins(hubId: hub.id))
                             }
@@ -181,11 +184,16 @@ struct HFireKeeperPage: View {
 
         VStack(spacing: 8) {
             if let hub = hubs.hub(activeSpaceId ?? "") {
+                PairRequestNoticeButton(hub: hub) { req in
+                    actions.openPairApproval(.hubRequest(hubId: hub.id, requestId: req.requestID, prefetched: req))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
                 HubPluginApprovalNoticeButton(hub: hub) {
                     nav.open(.plugins(hubId: hub.id))
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, hub.visiblePairRequests.isEmpty ? 8 : 0)
                 swapNotice(hub)
                     .padding(.horizontal, 16)
             }
@@ -441,6 +449,9 @@ struct HSidebar: View {
                     if let activeHub, activeHub.canInvite {
                         row("添加电脑", "desktopcomputer.and.arrow.down") { nav.open(.addMachine(hub: activeHub.id)) }
                         row("添加设备", "qrcode") { nav.open(.addDevice(hub: activeHub.id)) }
+                    }
+                    if let activeHub, activeHub.account.role == "owner" {
+                        row("扫码登录电脑", "qrcode.viewfinder", action: actions.scanApprove)
                     }
                     row("添加 Firelink", "plus", action: actions.addHub)
                     row("通知", "bell", action: actions.notifySettings)

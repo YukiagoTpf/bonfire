@@ -54,6 +54,7 @@ struct NowView: View {
     private func cards(_ home: HomeSections, _ boards: [BoardEntry]) -> some View {
         List {
             notices
+            pairRequestSection
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 Section { NoMachinesRow(hubs: hubs) }
             }
@@ -128,6 +129,7 @@ struct NowView: View {
     private func tree(_ home: HomeSections, _ boards: [BoardEntry]) -> some View {
         List {
             notices
+            pairRequestSection
             if hubs.hubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 Section { NoMachinesRow(hubs: hubs) }
             }
@@ -332,6 +334,29 @@ struct NowView: View {
                 .padding(.horizontal, 16).padding(.bottom, 8)
                 .transition(.blurReplace)
                 .id(n.id)
+        }
+    }
+
+    private struct PairRequestEntry: Identifiable {
+        let hub: Hub
+        let request: Bonfire_V1_PairRequest
+        var id: String { "\(hub.id)|\(request.requestID)" }
+    }
+
+    @ViewBuilder private var pairRequestSection: some View {
+        let items = hubs.hubs.flatMap { h in
+            h.visiblePairRequests.map { PairRequestEntry(hub: h, request: $0) }
+        }
+        if !items.isEmpty {
+            Section {
+                ForEach(items) { entry in
+                    PairRequestCard(hub: entry.hub, request: entry.request, showSpaceName: hubs.hubs.count > 1) {
+                        actions.openPairApproval(.hubRequest(hubId: entry.hub.id, requestId: entry.request.requestID, prefetched: entry.request))
+                    }
+                }
+            } header: {
+                header("登录请求", count: items.count)
+            }
         }
     }
 

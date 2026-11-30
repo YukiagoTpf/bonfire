@@ -12,12 +12,46 @@ struct PairView: View {
 
     @State private var text = ""
     @State private var link: KindleLink?
+    @State private var approveLink: ApproveLink?
     @State private var busy = false
     @State private var error: String?
     @State private var scanning = false
     @State private var paired = 0
 
     var body: some View {
+        Group {
+            if let approve = approveLink {
+                PairApprovalBody(hubs: hubs, target: .approveLink(approve), onBusyChange: { busy = $0 }, onDone: onDone)
+            } else {
+                pairForm
+            }
+        }
+        .toolbar {
+            if let onCancel {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消", role: .cancel, action: onCancel)
+                        .disabled(busy)
+                }
+            }
+        }
+        .interactiveDismissDisabled(busy)
+        .onAppear { if let incoming { link = incoming } }
+        .onChange(of: incoming) { _, k in if let k { link = k } }
+        .fullScreenCover(isPresented: $scanning) {
+            NavigationStack {
+                Scanner { code in
+                    scanning = false
+                    take(code)
+                }
+                .ignoresSafeArea()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消", role: .cancel) { scanning = false } }
+                }
+            }
+        }
+    }
+
+    private var pairForm: some View {
         Form {
             Section {
                 VStack(spacing: 10) {
@@ -79,33 +113,26 @@ struct PairView: View {
         .animation(.smooth, value: link)
         .animation(.snappy, value: error)
         .sensoryFeedback(.success, trigger: paired)
-        .toolbar {
-            if let onCancel {
-                ToolbarItem(placement: .cancellationAction) { Button("取消", role: .cancel, action: onCancel) }
-            }
-        }
-        .onAppear { if let incoming { link = incoming } }
-        .onChange(of: incoming) { _, k in if let k { link = k } }
-        .fullScreenCover(isPresented: $scanning) {
-            NavigationStack {
-                Scanner { code in
-                    scanning = false
-                    take(code)
-                }
-                .ignoresSafeArea()
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消", role: .cancel) { scanning = false } }
-                }
-            }
-        }
     }
 
     private func take(_ s: String) {
         if let k = Pairing.parse(s) {
             link = k
+            approveLink = nil
             error = nil
+        } else if let a = Pairing.parseApprove(s) {
+            switch hubs.matchSpace(for: a) {
+            case .notFound:
+                error = PairRequestMatcher.noMatchingSpaceMessage
+            case .notOwner:
+                error = PairRequestMatcher.notOwnerMessage
+            case .matched:
+                link = nil
+                error = nil
+                approveLink = a
+            }
         } else {
-            error = "这不是 Bonfire 的配对链接，应该是 bonfire://kindle?hub=…&code=…"
+            error = "这不是 Bonfire 的配对或登录链接，应该是 bonfire://kindle?… 或 bonfire://approve?…"
         }
     }
 

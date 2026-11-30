@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             self?.tidy(hub)
             self?.glances.changed()
         }
+        hubs.onPairRequests = { [weak self] hub in
+            self?.tidyPairRequests(hub)
+        }
         // Follows the activity's tokens from launch: a hub that started one
         // wakes the app for its token.
         _ = glances
@@ -56,11 +59,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         appLog.error("no push token: \(error.localizedDescription, privacy: .public)")
     }
 
-    /// A dismiss: the card was answered or went away.
+    /// A dismiss: the card or sign-in request was answered or went away.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         let d = PushContent.data(userInfo)
-        guard d["kind"] == "dismiss", let ix = d["ix"] else { return .noData }
-        await remove(because: "dismiss push") { $0["kind"] == "needs_you" && $0["ix"] == ix }
+        guard d["kind"] == "dismiss", let ix = d["ix"], !ix.isEmpty else { return .noData }
+        let dismissHub = PushContent.hubId(d)
+        await remove(because: "dismiss push") { PushContent.matchesDismiss($0, ix: ix, dismissHub: dismissHub) }
         return .newData
     }
 
@@ -147,6 +151,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 default:
                     return false
                 }
+            }
+        }
+    }
+
+    /// Takes down delivered `pair_request` notifications once `PairRequestsUpdate`
+    /// shows they have been answered or expired (docs/protocol.md §9.8, §13.3).
+    private func tidyPairRequests(_ hub: Hub) {
+        guard hub.pairRequestsLoaded else { return }
+        let hubId = hub.id
+        let pendingIDs = Set(hub.pairRequests.pending.map(\.requestID))
+        Task {
+            await remove(because: "pair_request update on hub \(hubId)") { d in
+                PushContent.shouldTidyPairRequest(d, hubId: hubId, pendingRequestIDs: pendingIDs)
             }
         }
     }

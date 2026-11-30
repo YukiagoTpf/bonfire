@@ -36,6 +36,17 @@ enum PushContent {
             }
             return nil
         }
+        if d["kind"] == "pair_request", let hub = hubId(d),
+           let req = d["request_id"]?.trimmingCharacters(in: .whitespacesAndNewlines), !req.isEmpty {
+            var comps = URLComponents()
+            comps.scheme = "bonfire"
+            comps.host = "pair-request"
+            comps.queryItems = [
+                URLQueryItem(name: "hub", value: hub),
+                URLQueryItem(name: "req", value: req),
+            ]
+            return comps.url
+        }
         guard let hub = hubId(d) else { return validSpaceLink(d["link"]) }
         let encHub = hub.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? hub
         if d["kind"] == "plugin", let project = d["project"], !project.isEmpty {
@@ -77,6 +88,26 @@ enum PushContent {
                 } else if let n = Int(d["waiting"] ?? ""), n > 0 {
                     c.body = "有 \(n) 件事要你回答"
                 }
+            }
+            return
+        }
+        if d["kind"] == "pair_request" {
+            // Keep the hub's alert text (docs/protocol.md §9.8); only fill empty
+            // fallbacks and prepend the space name when not already prefixed.
+            let space = (d["space"] ?? d["hub_name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if c.title.isEmpty {
+                c.title = space.isEmpty ? "登录请求" : "\(space) · 登录请求"
+            } else if !space.isEmpty {
+                let prefix = "\(space) · "
+                if !c.title.hasPrefix(prefix) && c.title != space {
+                    c.title = prefix + c.title
+                }
+            }
+            if c.body.isEmpty {
+                let name = (d["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let code = (d["match_code"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let who = name.isEmpty ? "新设备" : name
+                c.body = code.isEmpty ? "\(who) 请求登录" : "\(who) 请求登录 · 验证码 \(code)"
             }
             return
         }
@@ -146,6 +177,36 @@ enum PushContent {
         Set(["permission", "permission_destructive"].map { kind in
             UNNotificationCategory(identifier: kind, actions: actions(options(["ix_kind": kind])), intentIdentifiers: [])
         })
+    }
+
+    /// Returns true when a delivered notification should be removed by a `dismiss`
+    /// push with `ix` (`<interaction_id>` for `needs_you`, or `p:<request_id>` for
+    /// `pair_request`, docs/protocol.md §9.8, §13.2).
+    nonisolated static func matchesDismiss(_ delivered: [String: String], ix: String, dismissHub: String? = nil) -> Bool {
+        guard !ix.isEmpty else { return false }
+        if let dismissHub, !dismissHub.isEmpty, let deliveredHub = hubId(delivered), dismissHub != deliveredHub {
+            return false
+        }
+        switch delivered["kind"] {
+        case "needs_you":
+            return delivered["ix"] == ix
+        case "pair_request":
+            if delivered["ix"] == ix { return true }
+            guard let reqId = delivered["request_id"], !reqId.isEmpty else { return false }
+            return ix == "p:\(reqId)" || ix == reqId
+        default:
+            return false
+        }
+    }
+
+    /// Returns true when a delivered `pair_request` notification for `hubId` is no
+    /// longer in the hub's pending set and can be tidied on reconnect.
+    nonisolated static func shouldTidyPairRequest(_ delivered: [String: String], hubId: String, pendingRequestIDs: Set<String>) -> Bool {
+        guard delivered["kind"] == "pair_request",
+              PushContent.hubId(delivered) == hubId,
+              let reqId = delivered["request_id"], !reqId.isEmpty
+        else { return false }
+        return !pendingRequestIDs.contains(reqId)
     }
 
     /// A category with this card's own options, or nil when it has none or

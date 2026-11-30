@@ -5,6 +5,10 @@ import SwiftUI
 final class Inbox {
     /// A pairing link (bonfire://kindle).
     var kindle: KindleLink?
+    /// A desktop sign-in approval link (bonfire://approve?hub=&req=&code=[&pin=]).
+    var approveLink: ApproveLink?
+    /// A sign-in request tapped from a push notification (bonfire://pair-request?hub=&req=).
+    var pairRequest: PairRequestRef?
     /// A session to show (bonfire://warp): "hubId|machine/env/session".
     var warp: String?
     /// A canonical project to open (bonfire://project/<hub>/<projectId>?tab=...).
@@ -24,6 +28,20 @@ final class Inbox {
         guard url.scheme == "bonfire" else { return false }
         if url.host == "kindle", let k = Pairing.parse(url.absoluteString) {
             kindle = k
+            return true
+        }
+        if url.host == "approve", let a = Pairing.parseApprove(url.absoluteString) {
+            approveLink = a
+            return true
+        }
+        // bonfire://pair-request?hub=<hubId>&req=<requestId> (tapped pair_request push)
+        if url.host == "pair-request",
+           let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let hub = comps.queryItems?.first(where: { $0.name == "hub" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !hub.isEmpty,
+           let req = comps.queryItems?.first(where: { $0.name == "req" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !req.isEmpty {
+            pairRequest = PairRequestRef(hubId: hub, requestId: req)
             return true
         }
         // bonfire://warp/<hub>/<machine>/<env>/<session>
@@ -60,6 +78,8 @@ struct RootView: View {
 
     private enum Sheet: Identifiable {
         case pair
+        case scanApprove
+        case pairApproval(PairApprovalTarget)
         case newSession(NewSessionSeed)
         case notify
         case update
@@ -69,6 +89,8 @@ struct RootView: View {
         var id: String {
             switch self {
             case .pair: "pair"
+            case .scanApprove: "scanApprove"
+            case .pairApproval(let target): "pairApproval|" + target.id
             case .newSession(let seed): "new|" + seed.id
             case .notify: "notify"
             case .update: "update"
@@ -125,7 +147,10 @@ struct RootView: View {
     var body: some View {
         Group {
             if hubs.hubs.isEmpty {
-                WelcomeView(hubs: hubs, incoming: inbox.kindle, onDone: { inbox.kindle = nil })
+                WelcomeView(hubs: hubs, incoming: inbox.kindle,
+                            incomingUnmatchedApprove: inbox.approveLink != nil || inbox.pairRequest != nil,
+                            onDone: { inbox.kindle = nil },
+                            onApproveConsumed: { inbox.approveLink = nil; inbox.pairRequest = nil })
             } else if let id = firstMachine, hubs.hub(id) != nil {
                 // The first machine, before the tabs (docs/layout.md §11.6).
                 NavigationStack {
@@ -158,6 +183,10 @@ struct RootView: View {
                              onDone: { inbox.kindle = nil; sheet = nil },
                              onCancel: { inbox.kindle = nil; sheet = nil })
                 }
+            case .scanApprove:
+                ApproveScanSheet(hubs: hubs, onDone: { sheet = nil })
+            case .pairApproval(let target):
+                PairApprovalSheet(hubs: hubs, target: target, onDone: { sheet = nil })
             case .newSession(let seed):
                 NewSessionSheet(hubs: hubs, seed: seed) { st in
                     begin(st)
@@ -183,6 +212,22 @@ struct RootView: View {
         }
         .onChange(of: inbox.kindle) { _, k in
             if k != nil && !hubs.hubs.isEmpty { sheet = .pair }
+        }
+        .onChange(of: inbox.approveLink, initial: true) { _, a in
+            guard let a, !hubs.hubs.isEmpty else { return }
+            if case .matched(let hub) = hubs.matchSpace(for: a), AppLayout.current == .h {
+                hubs.selectSpace(hub.id)
+            }
+            sheet = .pairApproval(.approveLink(a))
+            inbox.approveLink = nil
+        }
+        .onChange(of: inbox.pairRequest, initial: true) { _, ref in
+            guard let ref, !hubs.hubs.isEmpty else { return }
+            if hubs.hub(ref.hubId) != nil, AppLayout.current == .h {
+                hubs.selectSpace(ref.hubId)
+            }
+            sheet = .pairApproval(.hubRequest(hubId: ref.hubId, requestId: ref.requestId))
+            inbox.pairRequest = nil
         }
         // A notification or warp: switch to that space first (docs/spaces.md §3.3), then open the session.
         .onChange(of: inbox.warp, initial: true) { _, w in
@@ -254,7 +299,7 @@ struct RootView: View {
             Tab("现在", systemImage: "flame", value: AppTab.now) {
                 page(.now) { NowView(hubs: hubs, updates: updates) }
             }
-            .badge(HomeSections(listed).waitingCount)
+            .badge(HomeSections(listed).waitingCount + hubs.hubs.reduce(0) { $0 + $1.visiblePairRequests.count })
             Tab("项目", systemImage: "folder", value: AppTab.projects) {
                 page(.projects) { ProjectsView(hubs: hubs) }
             }
@@ -306,7 +351,9 @@ struct RootView: View {
             select: { tab = $0 },
             changeAvatar: { sheet = .emoji(hubId: $0, key: $1) },
             rename: { sheet = .rename(hubId: $0, key: $1) },
-            askKeeper: { sheet = .keeper($0) }
+            askKeeper: { sheet = .keeper($0) },
+            scanApprove: { sheet = .scanApprove },
+            openPairApproval: { sheet = .pairApproval($0) }
         )
     }
 

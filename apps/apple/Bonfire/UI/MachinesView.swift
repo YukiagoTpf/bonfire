@@ -78,6 +78,9 @@ struct MachinesView: View {
                     addRow("添加电脑", symbol: "desktopcomputer.and.arrow.down", inviting) { .addMachine(hub: $0) }
                     addRow("添加设备", symbol: "qrcode", inviting) { .addDevice(hub: $0) }
                 }
+                if hubs.hasOwnerHub {
+                    Button(action: actions.scanApprove) { Label("扫码登录电脑", systemImage: "qrcode.viewfinder") }
+                }
                 Button(action: actions.addHub) { Label("添加 Firelink", systemImage: "plus") }
                 Button(action: actions.notifySettings) { Label("通知", systemImage: "bell") }
                 // What leaves the home page, on the hubs (docs/layout.md §11.5).

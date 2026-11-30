@@ -19,7 +19,9 @@ struct WelcomeView: View {
     let hubs: Hubs
     /// A link that came in from outside (a scanned code opened the app).
     var incoming: KindleLink?
+    var incomingUnmatchedApprove = false
     let onDone: () -> Void
+    var onApproveConsumed: () -> Void = {}
 
     @State private var link: KindleLink?
     @State private var scanning = false
@@ -81,8 +83,20 @@ struct WelcomeView: View {
                 }
             }
         }
-        .onAppear { if let incoming { link = incoming } }
+        .onAppear {
+            if let incoming { link = incoming }
+            if incomingUnmatchedApprove {
+                error = PairRequestMatcher.noMatchingSpaceMessage
+                onApproveConsumed()
+            }
+        }
         .onChange(of: incoming) { _, k in if let k { link = k } }
+        .onChange(of: incomingUnmatchedApprove) { _, hit in
+            if hit {
+                error = PairRequestMatcher.noMatchingSpaceMessage
+                onApproveConsumed()
+            }
+        }
     }
 
     private func scan() {
@@ -96,11 +110,14 @@ struct WelcomeView: View {
     }
 
     private func take(_ s: String) {
-        if let k = Pairing.parse(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let k = Pairing.parse(trimmed) {
             error = nil
             link = k
+        } else if Pairing.parseApprove(trimmed) != nil {
+            error = PairRequestMatcher.noMatchingSpaceMessage
         } else {
-            error = s.isEmpty ? "剪贴板里没有链接，先复制 Firelink 给的配对链接" : "这不是 Bonfire 的配对链接，应该是 bonfire://kindle?hub=…&code=…"
+            error = trimmed.isEmpty ? "剪贴板里没有链接，先复制 Firelink 给的配对链接" : "这不是 Bonfire 的配对链接，应该是 bonfire://kindle?hub=…&code=…"
         }
     }
 }

@@ -146,7 +146,7 @@ struct HShell: View {
             .safeAreaBar(edge: .top) {
                 HBar(motion: motion, currentPage: page,
                      hubId: spaceId,
-                     homeDot: HHome(hubs.listed(hubId: spaceId)).asking > 0,
+                     homeDot: HHome(hubs.listed(hubId: spaceId)).asking > 0 || !(activeHub?.visiblePairRequests.isEmpty ?? true),
                      onSidebar: { go(.sidebar) },
                      onPage: { go($0) },
                      onNew: { actions.newSession?(NewSessionSeed(hubId: spaceId)) },

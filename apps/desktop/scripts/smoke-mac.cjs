@@ -5,6 +5,9 @@ const { mkdir, mkdtemp, readFile, realpath, rm, writeFile } = require('node:fs/p
 const { connect, createServer } = require('node:net');
 const path = require('node:path');
 const { _electron } = require('../../web/node_modules/playwright');
+const jsQR = require('../../web/node_modules/jsqr');
+const WebSocket = require('ws');
+const { pairPost, verifiedAgent } = require('../src/network.cjs');
 
 const binary = path.resolve(process.argv[2] ?? 'release/mac-arm64/Bonfire.app/Contents/MacOS/Bonfire');
 const firelink = path.resolve('.cache/test/firelink');
@@ -135,7 +138,9 @@ async function startDaemon(root, hub, children, name) {
   assert.throws(() => execFileSync(bonfire, ['install', '--fresh'], { env, stdio: 'ignore' }), (e) => e.status === 1);
   const { address, pin } = hub.pair;
   execFileSync(bonfire, ['kindle', '-pin', pin, address, hub.machineCode(name)], { env, stdio: 'ignore' });
-  const proc = spawn(bonfire, ['daemon'], { env, stdio: 'ignore' });
+  const proc = spawn(bonfire, ['daemon'], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let log = '';
+  proc.stderr.on('data', (chunk) => { log += chunk; });
   keepChild(proc, children);
   const read = () => JSON.parse(execFileSync(bonfire, ['status', '--json'], { encoding: 'utf8', env }));
   const identity = await until(() => { const status = read(); return status.ipc_reachable && status.machine_id && status; }, 'temporary daemon IPC did not start');
@@ -143,7 +148,85 @@ async function startDaemon(root, hub, children, name) {
   assert.equal(identity.state, 'running');
   assert.ok(identity.version && identity.build > 0 && identity.agents);
   assert.ok(!Object.hasOwn(identity, 'token'));
+  assert.equal(identity.hub_url, address);
+  assert.equal(identity.pin, pin);
+  await until(() => /connected to hub/.test(log), 'temporary daemon did not connect to the fixture hub');
   return { env, identity, read };
+}
+
+async function phoneProtocol() {
+  const { create, fromBinary, toBinary } = await import('../../web/node_modules/@bufbuild/protobuf/dist/esm/index.js');
+  const { build } = await import('../../web/node_modules/vite/dist/node/index.js');
+  const [{ output: [bundle] }] = await build({
+    configFile: false, logLevel: 'silent',
+    build: { write: false, lib: { entry: path.resolve('../web/src/protocol/bonfire/v1/envelope_pb.ts'), formats: ['es'] } },
+  });
+  const { EnvelopeSchema } = await import('data:text/javascript;base64,' + Buffer.from(bundle.code).toString('base64'));
+  return {
+    encode: (value) => toBinary(EnvelopeSchema, create(EnvelopeSchema, value)),
+    decode: (bytes) => fromBinary(EnvelopeSchema, bytes),
+  };
+}
+
+async function phone(hub, children, wire) {
+  const { address: origin, code, pin } = hub.pair;
+  const { reply } = await pairPost({ origin, pin }, '/v1/pair', { code, platform: 'ios' }, { status: 200, timeout: 5_000 });
+  assert.equal(reply.role, 'owner');
+  const agent = verifiedAgent(pin);
+  const url = new URL('/v1/client', origin);
+  url.protocol = 'wss:';
+  const ws = new WebSocket(url, { agent, headers: { Authorization: 'Bonfire ' + reply.token } });
+  children.push(async () => { ws.terminate(); agent.destroy(); });
+  const incoming = [];
+  ws.on('message', (data) => incoming.push(wire.decode(data)));
+  ws.on('error', () => {}); // The await below reports failures during connect.
+  await once(ws, 'open');
+  let id = 0n;
+  const call = async (kind, value) => {
+    const request = ++id;
+    ws.send(wire.encode({ v: 1, id: request, body: { case: kind, value } }));
+    const response = await until(() => incoming.find((item) => item.replyTo === request), 'owner client did not receive reply');
+    assert.equal(response.error, undefined);
+    return response.body;
+  };
+  const welcome = await call('clientHello', { protocolVersion: 1, platform: 'ios', deviceId: reply.device_id, capabilities: ['pair_requests'] });
+  assert.ok(welcome.value.capabilities.includes('pair_requests'));
+  return {
+    get: async (requestId) => {
+      const update = await until(() => incoming.find((item) => item.body.case === 'pairRequestsUpdate' &&
+        item.body.value.pending.some((entry) => entry.requestId === requestId)), 'no owner update for desktop request');
+      assert.ok(incoming.findIndex((item) => item.body.case === 'welcome') < incoming.indexOf(update));
+      const info = await call('getPairRequest', { requestId });
+      assert.equal(info.case, 'pairRequest');
+      return info.value;
+    },
+    answer: async (requestId, approve) => {
+      const answer = await call('answerPairRequest', { requestId, approve });
+      assert.equal(answer.case, 'ok');
+    },
+  };
+}
+
+async function approvalLink(instance, window, hub) {
+  await window.getByRole('heading', { name: '在手机上批准' }).waitFor();
+  const qr = window.getByRole('img', { name: 'Bonfire 登录二维码' });
+  const src = await qr.getAttribute('src');
+  const png = await instance.evaluate(({ nativeImage }, data) => {
+    const image = nativeImage.createFromDataURL(data);
+    return { ...image.getSize(), bytes: image.toBitmap().toString('base64') };
+  }, src);
+  const scanned = jsQR(Uint8ClampedArray.from(Buffer.from(png.bytes, 'base64')), png.width, png.height);
+  assert.ok(scanned, 'desktop QR is readable');
+  const link = new URL(scanned.data);
+  assert.equal(link.protocol, 'bonfire:');
+  assert.equal(link.hostname, 'approve');
+  assert.deepEqual([...link.searchParams.keys()], ['hub', 'req', 'code', 'pin']);
+  assert.equal(link.searchParams.get('hub'), hub.pair.address);
+  assert.equal(link.searchParams.get('pin'), hub.pair.pin);
+  const code = link.searchParams.get('code');
+  assert.match(code, /^[0-9]{4}$/);
+  await window.getByText(code, { exact: true }).waitFor();
+  return { id: link.searchParams.get('req'), code };
 }
 
 async function persona(window, color) {
@@ -176,18 +259,11 @@ async function smoke() {
     assert.equal(await instance.evaluate(({ app }) => app.getPath('userData')), profile);
     return instance.firstWindow();
   };
-  const pair = async (window, { address, code, pin }) => {
-    await window.getByLabel('Firelink 地址').fill(address);
-    await window.getByLabel('设备配对码').fill(code);
-    await window.getByLabel('证书指纹（自签证书必填）').fill(pin);
-    const next = instance.waitForEvent('window');
-    await window.getByRole('button', { name: '配对', exact: true }).click();
-    return next;
-  };
   const bootstrap = (window) => window.evaluate(() => window.bonfireDesktop.bootstrap());
   const switcher = (window) => window.getByRole('region', { name: '空间切换' });
   const switchTo = (window, space) => switcher(window).getByRole('button', { name: '切换到空间 ' + space }).click();
   try {
+    const wire = await phoneProtocol();
     const beta = await startHub(root, 'desktop-beta', children, { hideDirect: true });
     const alpha = await startHub(root, 'desktop-alpha', children, { link: beta });
     const spareRoot = path.join(root, 'remote');
@@ -195,13 +271,13 @@ async function smoke() {
     const remote = await startDaemon(spareRoot, alpha, children, 'desktop-smoke-remote');
     local = await startDaemon(root, alpha, children, 'desktop-smoke-local');
     const empty = await open();
-    await empty.getByRole('heading', { name: '连接 Firelink' }).waitFor();
+    const request = await approvalLink(instance, empty, alpha);
     const shell = await instance.browserWindow(empty);
     await shell.evaluate((win) => win.setSize(480, 640));
     for (const theme of ['dark', 'light']) {
       await empty.emulateMedia({ colorScheme: theme });
       await empty.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
-      assert.ok(await empty.getByRole('button', { name: '配对', exact: true }).isVisible());
+      assert.ok(await empty.getByRole('button', { name: '用配对码', exact: true }).isVisible());
     }
     assert.deepEqual(await empty.evaluate(() => [typeof require, typeof process, window.open('https://example.invalid')]),
       ['undefined', 'undefined', null]);
@@ -209,9 +285,22 @@ async function smoke() {
     await empty.getByRole('button', { name: '本机', exact: true }).click();
     await empty.getByText('Daemon 运行中', { exact: true }).waitFor();
     await empty.getByRole('button', { name: '关闭本机' }).click();
-    console.log('Packaged app opened offline with only the restricted bridge');
+    console.log('Packaged app opened with only the restricted bridge');
 
-    const a = await pair(empty, alpha.pair);
+    const ownerA = await phone(alpha, children, wire);
+    const localRequest = await ownerA.get(request.id);
+    assert.equal(localRequest.origin, 2);
+    assert.equal(localRequest.machineId, local.identity.machine_id);
+    assert.equal(localRequest.matchCode, request.code);
+    await ownerA.answer(request.id, false);
+    await empty.getByText('登录请求已被拒绝').waitFor();
+    await empty.getByRole('button', { name: '重新申请' }).click();
+    const retry = await approvalLink(instance, empty, alpha);
+    assert.notEqual(retry.id, request.id);
+    assert.equal((await ownerA.get(retry.id)).machineId, local.identity.machine_id);
+    const nextA = instance.waitForEvent('window');
+    await ownerA.answer(retry.id, true);
+    const a = await nextA;
     await a.getByRole('button', { name: '添加 Firelink' }).waitFor();
     assert.equal(await switcher(a).count(), 0);
     const stateA = await bootstrap(a);
@@ -228,10 +317,26 @@ async function smoke() {
     await a.getByRole('button', { name: '关闭本机' }).click();
     await until(alpha.connections, 'first hub did not receive the desktop Hello');
     const tagA = await persona(a, '#bf3400');
-    console.log('First hub paired over pinned HTTPS and received desktop Hello over WSS');
+    console.log('Local daemon sign-in: QR decoded, owner denied and approved on retry, desktop connected over pinned TLS');
 
     await a.getByRole('button', { name: '添加 Firelink' }).click();
-    const b = await pair(a, beta.pair);
+    await a.getByRole('button', { name: '用配对码', exact: true }).click();
+    assert.ok(await a.getByLabel('设备配对码').isVisible());
+    await a.getByRole('button', { name: '用手机批准', exact: true }).click();
+    await a.getByLabel('Firelink 地址').fill(beta.pair.address);
+    await a.getByRole('button', { name: '填写证书指纹' }).click();
+    await a.getByLabel('证书指纹（自签证书必填）').fill(beta.pair.pin);
+    await a.getByRole('button', { name: '申请登录', exact: true }).click();
+    const network = await approvalLink(instance, a, beta);
+    const ownerB = await phone(beta, children, wire);
+    const networkRequest = await ownerB.get(network.id);
+    assert.equal(networkRequest.origin, 1);
+    assert.equal(networkRequest.machineId, '');
+    assert.equal(networkRequest.matchCode, network.code);
+    const nextB = instance.waitForEvent('window');
+    await ownerB.answer(network.id, true);
+    const b = await nextB;
+    console.log('Network sign-in: address and pin submitted, QR decoded, owner approved, desktop opened the new space');
     await b.locator('nav > [data-space-switcher]:first-child').waitFor();
     const stateB = await bootstrap(b);
     assert.equal(stateB.active, stateB.current.id);

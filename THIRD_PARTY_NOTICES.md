@@ -18,3 +18,4 @@
 | [electron-builder](https://github.com/electron-userland/electron-builder/blob/master/LICENSE) 26.18.1 | 桌面打包 | MIT |
 | [ws](https://github.com/websockets/ws/blob/master/LICENSE) 8.23.1 | 桌面主进程的 WebSocket 客户端 | MIT |
 | [jsQR](https://github.com/cozmo/jsQR/blob/master/LICENSE) 1.4.0 | 桌面读取本地配对二维码图片 | Apache-2.0 |
+| [go-qrcode](https://github.com/skip2/go-qrcode) `da1b6568686e` | Firelink 邀请和桌面登录请求的二维码 | MIT |

@@ -649,23 +649,37 @@ func (s *Store) RedeemPairCodeAs(code, platform string, allow func(pb.DeviceRole
 		tx.Commit() // still burn it
 		return nil, "", ErrBadCode
 	}
+	dev, token, err := insertPairedDevice(tx, pb.DeviceRole(role), name, platform, scope)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "", err
+	}
+	return dev, token, nil
+}
+
+func (s *Store) pairDevice(role pb.DeviceRole, name, platform string) (*Device, string, error) {
+	return insertPairedDevice(s.db, role, name, platform, "")
+}
+
+func insertPairedDevice(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, role pb.DeviceRole, name, platform, scope string) (*Device, string, error) {
 	token := NewSecret()
 	id := "d" + NewSecret()[:12]
-	switch pb.DeviceRole(role) {
+	switch role {
 	case pb.DeviceRole_DEVICE_ROLE_MACHINE:
 		id = "m" + NewSecret()[:12]
 	case pb.DeviceRole_DEVICE_ROLE_HUBLINK:
 		id = "l" + NewSecret()[:12]
 	}
 	now := time.Now()
-	if _, err := tx.Exec(`INSERT INTO devices (id, name, role, token_hash, platform, created_ms, scope) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := db.Exec(`INSERT INTO devices (id, name, role, token_hash, platform, created_ms, scope) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, name, role, hashSecret(token), platform, now.UnixMilli(), scope); err != nil {
 		return nil, "", err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, "", err
-	}
-	return &Device{ID: id, Name: name, Role: pb.DeviceRole(role), Platform: platform, Created: now, Scope: scope}, token, nil
+	return &Device{ID: id, Name: name, Role: role, Platform: platform, Created: now, Scope: scope}, token, nil
 }
 
 // DeviceByToken authenticates a token: nil for unknown tokens, ErrRevoked
@@ -751,6 +765,7 @@ func (s *Store) RevokeDevice(id string) error {
 // PushTarget is where a device gets pushes.
 type PushTarget struct {
 	DeviceID string
+	Role     pb.DeviceRole
 	Platform pb.PushPlatform
 	Token    string
 	AppID    string
@@ -791,7 +806,7 @@ func (s *Store) DeletePushTarget(deviceID string) error {
 
 // PushTargets lists the push targets of devices that are not revoked.
 func (s *Store) PushTargets() ([]PushTarget, error) {
-	rows, err := s.db.Query(`SELECT p.device_id, p.platform, p.token, p.app_id, p.prefs, p.sandbox FROM push_targets p
+	rows, err := s.db.Query(`SELECT p.device_id, d.role, p.platform, p.token, p.app_id, p.prefs, p.sandbox FROM push_targets p
 		JOIN devices d ON d.id = p.device_id WHERE d.revoked = 0 ORDER BY p.device_id`)
 	if err != nil {
 		return nil, err
@@ -802,7 +817,7 @@ func (s *Store) PushTargets() ([]PushTarget, error) {
 		var t PushTarget
 		var platform int
 		var prefs []byte
-		if err := rows.Scan(&t.DeviceID, &platform, &t.Token, &t.AppID, &prefs, &t.Sandbox); err != nil {
+		if err := rows.Scan(&t.DeviceID, &t.Role, &platform, &t.Token, &t.AppID, &prefs, &t.Sandbox); err != nil {
 			return nil, err
 		}
 		t.Platform, t.Prefs = pb.PushPlatform(platform), &pb.PushPrefs{}

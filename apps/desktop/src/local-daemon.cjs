@@ -15,7 +15,10 @@ function parseStatus(raw) {
     ? { working: raw.agents.working, waiting: raw.agents.waiting } : undefined;
   return { state: raw.state, installed: raw.installed, running: raw.service_running, ipcReachable: raw.ipc_reachable,
     finding: typeof raw.finding === 'string' ? raw.finding : '', version: raw.version.slice(0, 128), build: raw.build,
-    hubId: id(raw.hub_id), machineId: id(raw.machine_id), agents };
+    hubId: id(raw.hub_id), machineId: id(raw.machine_id),
+    hubURL: typeof raw.hub_url === 'string' && raw.hub_url.length <= 2048 ? raw.hub_url : '',
+    pin: typeof raw.pin === 'string' && /^sha256:[0-9a-f]{64}$/i.test(raw.pin) ? raw.pin : '',
+    agents };
 }
 
 function allowedAction(status) {
@@ -39,7 +42,8 @@ class LocalDaemon {
   }
 
   view() {
-    return { ...this.status, busy: this.busy, action: this.busy ? null : allowedAction(this.status) };
+    const { hubURL: _hubURL, pin: _pin, ...status } = this.status;
+    return { ...status, busy: this.busy, action: this.busy ? null : allowedAction(this.status) };
   }
 
   refresh() {
@@ -77,6 +81,18 @@ class LocalDaemon {
 
   run(args, timeout) {
     return runFile(this.executable, args, { timeout, windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 });
+  }
+
+  async requestPairing(name, signal) {
+    const { stdout } = await runFile(this.executable, ['desktop-pairing', 'request', name], {
+      timeout: 10_000, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024,
+    });
+    return JSON.parse(stdout);
+  }
+
+  async pairingQR(link) {
+    const { stdout } = await this.run(['desktop-pairing', 'qr', link], 5_000);
+    return `data:image/png;base64,${stdout.trim()}`;
   }
 }
 

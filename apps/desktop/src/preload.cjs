@@ -9,6 +9,9 @@ function listen(channel, callback) {
 contextBridge.exposeInMainWorld('bonfireDesktop', {
   bootstrap: () => ipcRenderer.invoke('desktop:bootstrap'),
   pair: (input) => ipcRenderer.invoke('desktop:pair', input),
+  startSignIn: (input) => ipcRenderer.invoke('desktop:sign-in-start', input),
+  waitForSignIn: (id) => ipcRenderer.invoke('desktop:sign-in-wait', id),
+  cancelSignIn: () => ipcRenderer.invoke('desktop:sign-in-cancel'),
   switchSpace: (id) => ipcRenderer.invoke('desktop:switch', id),
   forget: () => ipcRenderer.invoke('desktop:forget'),
   onState: (listener) => listen('desktop:state', listener),

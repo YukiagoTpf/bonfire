@@ -47,6 +47,8 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/health", s.health)
 	mux.HandleFunc("POST /v1/pair", s.cors("", s.pair))
 	mux.HandleFunc("OPTIONS /v1/pair", s.corsPreflight(http.MethodPost, "Content-Type"))
+	mux.HandleFunc("POST /v1/pair/requests", s.createPairRequest)
+	mux.HandleFunc("POST /v1/pair/requests/{id}/wait", s.waitPairRequest)
 	mux.HandleFunc("POST /v1/ws-ticket", s.cors("", s.wsTicket))
 	mux.HandleFunc("OPTIONS /v1/ws-ticket", s.corsPreflight(http.MethodPost, "Authorization, Content-Type"))
 	mux.HandleFunc("GET /v1/daemon", func(w http.ResponseWriter, r *http.Request) { s.connect(w, r, connMachine) })
@@ -187,8 +189,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fails.ok(ip)
-	s.hub.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", pairing.RoleName(dev.Role), "platform", platform)
-	resp := pairing.Response{HubID: s.hub.ID, HubName: s.hub.Name, DeviceID: dev.ID, Role: pairing.RoleName(dev.Role), Token: token}
+	resp := s.hub.pairResponse(dev, token)
 	if web && sameOrigin {
 		// Same-origin browser: the page never sees the token; scripts cannot read the cookie.
 		setWebCookie(w, token, webCookieAge)
@@ -198,6 +199,12 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(resp)
+}
+
+func (h *Hub) pairResponse(dev *Device, token string) pairing.Response {
+	role := pairing.RoleName(dev.Role)
+	h.log.Info("device paired", "device", dev.ID, "name", dev.Name, "role", role, "platform", dev.Platform)
+	return pairing.Response{HubID: h.ID, HubName: h.Name, DeviceID: dev.ID, Role: role, Token: token}
 }
 
 func jsonError(w http.ResponseWriter, status int, msg string) {

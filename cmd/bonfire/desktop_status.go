@@ -109,16 +109,19 @@ func inspectDesktop(ctx context.Context, home string, service func(context.Conte
 	if connected && err == nil {
 		status.LocalStatus = live
 		status.State, status.Running = "running", true
-		if live.Version != "" {
+		if live.Version != "" && (live.HubID == "" || live.HubURL != "") {
 			return status
 		}
 	}
-	if status.Installed {
+	if status.Installed && status.Version == "" {
 		status.Version, status.Build = desktopBuild(binary)
 	}
 	if info, e := os.Stat(daemon.CredentialsPath(home)); e == nil && info.Mode().IsRegular() && info.Size() <= 64<<10 {
 		if creds, e := daemon.LoadCredentials(daemon.CredentialsPath(home)); e == nil {
-			status.HubID, status.Machine = creds.HubID, creds.MachineID
+			if status.HubID == "" || (status.HubID == creds.HubID && status.Machine == creds.MachineID) {
+				status.HubID, status.Machine = creds.HubID, creds.MachineID
+				status.HubURL, status.Pin = creds.DesktopPairingAddress()
+			}
 		}
 	}
 	if status.Running {

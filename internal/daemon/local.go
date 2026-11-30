@@ -23,7 +23,8 @@ type LocalServer struct {
 	team func(ctx context.Context, req TeamLocalRequest) TeamLocalResponse
 	tool func(ctx context.Context, req TeamLocalRequest) TeamLocalResponse
 	// `bonfire update`; nil when not paired.
-	update func(ctx context.Context) (string, error)
+	update  func(ctx context.Context) (string, error)
+	pairing func(context.Context, *LocalPairingRequest) LocalPairingResponse
 
 	mu      sync.Mutex
 	closing bool
@@ -127,6 +128,15 @@ func (s *LocalServer) handle(ctx context.Context, c net.Conn) {
 		io.Copy(io.Discard, r)
 		cancel()
 	}()
+	if req.Kind == "request_pairing" {
+		var input LocalPairingRequest
+		resp := LocalPairingResponse{Error: "unsupported"}
+		if len(line) <= 4096 && s.pairing != nil && json.Unmarshal(line, &input) == nil {
+			resp = s.pairing(reqCtx, &input)
+		}
+		writeJSON(c, resp)
+		return
+	}
 	if req.Kind == "plugin_tool" {
 		var t TeamLocalRequest
 		resp := TeamLocalResponse{Error: "plugin tools unavailable"}

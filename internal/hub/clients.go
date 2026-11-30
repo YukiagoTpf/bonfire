@@ -67,6 +67,7 @@ type clientConn struct {
 	pluginSub         bool // guarded by hub.mu
 	pluginApprovalSub bool // guarded by hub.mu
 	fireKeeperSwapSub bool // guarded by hub.mu
+	pairRequestsReady bool // Welcome has been sent; guarded by hub.mu
 	secure            bool
 }
 
@@ -203,6 +204,17 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return nil, protocol.Errorf(protocol.CodeUnauthenticated, "say hello first")
 	}
 	switch b := req.Body.(type) {
+	case *pb.Envelope_GetPairRequest:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, forbiddenf("only owners may view sign-in requests")
+		}
+		r, err := h.getPairRequest(b.GetPairRequest.GetRequestId())
+		return wrap(&pb.Envelope{Body: &pb.Envelope_PairRequest_{PairRequest_: r}}, err)
+	case *pb.Envelope_AnswerPairRequest:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, forbiddenf("only owners may answer sign-in requests")
+		}
+		return nil, h.answerPairRequest(b.AnswerPairRequest)
 	case *pb.Envelope_Subscribe:
 		return nil, c.subscribe(b.Subscribe)
 	case *pb.Envelope_Unsubscribe:
@@ -511,6 +523,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	if desktopNotify {
 		caps = append(caps, protocol.CapDesktopNotify)
 	}
+	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(hello.Capabilities, protocol.CapPairRequests) {
+		caps = append(caps, protocol.CapPairRequests)
+	}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.plugins.Load() {
 		caps = append(caps, protocol.CapPlugins)
 		if h.hubPlugins.host != nil && c.hubPlugins.Load() {
@@ -527,6 +542,19 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 		HubId: h.ID, HubName: h.Name, ServerVersion: version.Version, Role: c.dev.Role, DeviceId: c.dev.ID,
 		Capabilities: append(caps, h.summaryCaps()...), Update: update,
 	}}}, nil
+}
+
+// ReplySent queues the initial snapshot after Welcome is on the wire.
+func (c *clientConn) ReplySent(reply *pb.Envelope) {
+	if !protocol.HasCap(reply.GetWelcome().GetCapabilities(), protocol.CapPairRequests) {
+		return
+	}
+	h := c.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.expirePairRequestsLocked(h.now())
+	c.pairRequestsReady = true
+	c.push(h.pairRequestsUpdateLocked())
 }
 
 // replaceOlder closes the app's other connections: it keeps one, so those

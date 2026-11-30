@@ -701,6 +701,8 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		return protocol.Errorf(protocol.CodeForbidden, "this link may not %s", what)
 	}
 	switch b := req.Body.(type) {
+	case *pb.Envelope_GetPairRequest, *pb.Envelope_AnswerPairRequest, *pb.Envelope_RequestLocalPairing:
+		return nil, forbidden("access sign-in requests")
 	case *pb.Envelope_SendMessage:
 		r, err := h.sendMessage(b.SendMessage)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: r}}, err)

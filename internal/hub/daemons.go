@@ -111,6 +111,10 @@ func (d *daemonConn) callCtx(ctx context.Context, req *pb.Envelope) (*pb.Envelop
 }
 
 func (d *daemonConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
+	if r := req.GetRequestLocalPairing(); r != nil {
+		ticket, err := d.requestLocalPairing(r)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_LocalPairingTicket{LocalPairingTicket: ticket}}, err)
+	}
 	if call := req.GetHubPluginAgentCall(); call != nil {
 		if !d.hello.Load() {
 			return nil, protocol.Errorf(protocol.CodeUnauthenticated, "say hello first")
@@ -266,7 +270,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	h.mu.Unlock()
 	h.renewLiveWatches(m)
 
-	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync}}
+	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync, protocol.CapPairRequests}}
 	if d.supportsPlugins() {
 		w.Capabilities = append(w.Capabilities, protocol.CapPlugins)
 	}

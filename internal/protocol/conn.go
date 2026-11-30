@@ -119,6 +119,11 @@ func (c *Conn) serve(ctx context.Context, req *pb.Envelope) {
 	}
 	if err := c.write(ctx, out); err != nil {
 		c.log.Debug("reply not sent", "id", req.GetId(), "err", err)
+		return
+	}
+	// A handler may queue follow-up events once its reply is on the wire.
+	if h, ok := c.h.(interface{ ReplySent(*pb.Envelope) }); ok {
+		h.ReplySent(out)
 	}
 }
 

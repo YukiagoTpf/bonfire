@@ -7,6 +7,7 @@ const { notificationState, notificationDetails, waitingBadge } = require('./noti
 const { page, serveUI } = require('./protocol.cjs');
 const { online, relayOffers, updateLinks } = require('./relay.cjs');
 const { Spaces } = require('./spaces.cjs');
+const { SignIn } = require('./sign-in.cjs');
 const { Updater, updateSpace } = require('./updater.cjs');
 const { relayMessage, desktopNotifyState } = require('../resources/relay/protocol.cjs');
 
@@ -18,6 +19,7 @@ const contexts = new Map();
 let visible = null;
 let spaces;
 let daemon;
+let signIn;
 let localPoll;
 let quitting = false;
 let ready = false;
@@ -49,6 +51,8 @@ function state(context) {
   }).map(({ id }) => id);
   return { ...view, current: view.spaces.find((space) => space.id === context.record?.id) ?? null,
     homeHub: daemon.status.machineId ? daemon.status.hubId : null, local: daemon.view(),
+    localPairing: context.offerLocalPairing && !spaces.find(daemon.status.hubId)
+      ? { address: daemon.status.hubURL ?? '', pin: daemon.status.pin ?? '' } : undefined,
     attention, relay: online(context) ? context.wire.relay?.label : undefined,
     route: context.route, focused: visible === context && available() && context.win.isFocused() };
 }
@@ -135,6 +139,7 @@ function showNotification(context, payload) {
 
 function retire(context) {
   context.retired = true;
+  signIn.cancel(context);
   stopWire(context);
   context.directAgent?.destroy();
   context.session.clearStorageData().catch(() => {});
@@ -200,6 +205,7 @@ function createSpaceWindow(record) {
   wc.on('will-frame-navigate', (event) => event.preventDefault());
   wc.on('will-attach-webview', (event) => event.preventDefault());
   wc.on('render-process-gone', () => {
+    signIn.cancel(context);
     stopWire(context);
     routeChanged();
   });
@@ -222,6 +228,7 @@ function createSpaceWindow(record) {
   });
   win.on('closed', () => {
     context.retired = true;
+    signIn.cancel(context);
     stopWire(context);
     context.directAgent?.destroy();
     contexts.delete(id);
@@ -339,22 +346,39 @@ function handle(name, action) {
   ipcMain.handle(`desktop:${name}`, async (event, input) => action(withSender(event), input));
 }
 
+async function savePairedSpace(next) {
+  await spaces.add(next);
+  const current = spaces.find(next.id);
+  for (const context of contexts.values()) {
+    if (!context.retired && context.record?.id === next.id && context.record !== current) retire(context);
+  }
+  showSpace(next.id);
+  return spaces.view();
+}
+
 function registerBridge() {
   handle('bootstrap', state);
-  handle('pair', async (_context, input) => {
+  handle('pair', async (context, input) => {
     if (pairing) throw new Error('已有配对正在进行');
+    context.offerLocalPairing = false;
+    signIn.cancel();
     pairing = true;
     try {
       await spaces.ready();
-      const next = await redeem(input);
-      const old = contexts.size && [...contexts.values()].find((c) => c.record?.id === next.id);
-      await spaces.add(next);
-      if (old) retire(old);
-      showSpace(next.id);
-      return spaces.view();
+      return await savePairedSpace(await redeem(input));
     } finally {
       pairing = false;
     }
+  });
+  handle('sign-in-start', (context, input) => {
+    if (context !== visible || pairing) throw new Error('请从当前窗口申请登录');
+    context.offerLocalPairing = false;
+    return signIn.start(context, input);
+  });
+  handle('sign-in-wait', (context, id) => signIn.wait(context, id));
+  handle('sign-in-cancel', (context) => {
+    context.offerLocalPairing = false;
+    signIn.cancel(context);
   });
   handle('switch', async (_context, id) => {
     if (typeof id !== 'string') throw new Error('无效的 Firelink 空间');
@@ -485,6 +509,7 @@ else {
   app.on('activate', () => { if (ready) showSpace(spaces.active); });
   app.on('before-quit', () => {
     quitting = true;
+    signIn?.cancel();
     clearInterval(localPoll);
     updater?.stop();
     updateNotice?.close();
@@ -498,6 +523,7 @@ else {
     const daemonDir = app.isPackaged ? path.join(process.resourcesPath, 'daemon')
       : path.join(__dirname, '../resources', process.platform === 'win32' ? 'daemon-win' : 'daemon-mac');
     daemon = new LocalDaemon(path.join(daemonDir, process.platform === 'win32' ? 'bonfire.exe' : 'bonfire'), publishState);
+    signIn = new SignIn(daemon, savePairedSpace, (id) => spaces.find(id), () => spaces.ready());
     await daemon.refresh();
     const initial = defaultSpace(spaces.view(), daemon.status);
     if (initial && initial !== spaces.active) await spaces.activate(initial);
@@ -522,7 +548,8 @@ else {
       refreshTray();
     }
     ready = true;
-    showSpace(spaces.active);
+    const initialWindow = showSpace(spaces.active);
+    initialWindow.offerLocalPairing = !!daemon.status.machineId && !!daemon.status.hubId && !spaces.find(daemon.status.hubId);
     route(incoming ?? process.argv.find((arg) => arg.startsWith('bonfire://')));
     updater = new Updater({
       app, space: () => updateSpace(spaces, daemon.status), token: (record) => spaces.token(record),

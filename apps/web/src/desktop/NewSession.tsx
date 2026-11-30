@@ -6,7 +6,6 @@ import type { HubTransport } from "@/net/HubTransport";
 import { pickDefaultLauncher } from "@/screens/project/projectState";
 import { Button } from "@/ui/Button";
 import { Notice } from "@/ui/Notice";
-import { Sheet } from "@/ui/Sheet";
 
 const keyOf = (env: EnvView) => `${env.machineId}/${env.envId}`;
 
@@ -56,28 +55,26 @@ export default function NewSession({ envs, machineId, transport, close, opened }
   };
   const field = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-focus";
   return (
-    <Sheet title="新建会话" open onOpenChange={(open) => { if (!open && !busy) close(); }}>
-      <div className="flex flex-col gap-4">
-        <label htmlFor={environmentID} className="flex flex-col gap-1 text-sm">电脑与环境
-          <select id={environmentID} className={field} value={selected} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
-            {envs.map((env) => <option key={keyOf(env)} value={keyOf(env)}>{env.machineName} · {env.name}{env.machineId === machineId ? " · 本机" : ""}</option>)}
-          </select>
-        </label>
-        <label htmlFor={launcherID} className="flex flex-col gap-1 text-sm">启动配置
-          <select id={launcherID} className={field} value={launcher} disabled={busy || !options?.list.length} onChange={(event) => setLauncher(event.target.value)}>
-            {!options?.list.length && <option value="">{options ? "没有可用配置" : "正在读取"}</option>}
-            {options?.list.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-          </select>
-        </label>
-        <label htmlFor={directoryID} className="flex flex-col gap-1 text-sm">工作目录
-          <input id={directoryID} className={field} value={cwd} disabled={busy} onChange={(event) => setCwd(event.target.value)} placeholder="输入所选环境里的绝对路径" />
-        </label>
-        {(error || options?.error) && <Notice tone="error">{error || options?.error}</Notice>}
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" disabled={busy} onClick={close}>取消</Button>
-          <Button variant="primary" busy={busy} disabled={!canStart} onClick={start}>开启会话</Button>
-        </div>
+    <div className="flex flex-col gap-4">
+      <label htmlFor={environmentID} className="flex flex-col gap-1 text-sm">电脑与环境
+        <select id={environmentID} className={field} value={selected} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
+          {envs.map((env) => <option key={keyOf(env)} value={keyOf(env)}>{env.machineName} · {env.name}{env.machineId === machineId ? " · 本机" : ""}</option>)}
+        </select>
+      </label>
+      <label htmlFor={launcherID} className="flex flex-col gap-1 text-sm">启动配置
+        <select id={launcherID} className={field} value={launcher} disabled={busy || !options?.list.length} onChange={(event) => setLauncher(event.target.value)}>
+          {!options?.list.length && <option value="">{options ? "没有可用配置" : "正在读取"}</option>}
+          {options?.list.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+        </select>
+      </label>
+      <label htmlFor={directoryID} className="flex flex-col gap-1 text-sm">工作目录
+        <input id={directoryID} className={field} value={cwd} disabled={busy} onChange={(event) => setCwd(event.target.value)} placeholder="输入所选环境里的绝对路径" />
+      </label>
+      {(error || options?.error) && <Notice tone="error">{error || options?.error}</Notice>}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" disabled={busy} onClick={close}>返回本机</Button>
+        <Button variant="primary" busy={busy} disabled={!canStart} onClick={start}>开启会话</Button>
       </div>
-    </Sheet>
+    </div>
   );
 }

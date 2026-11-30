@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, session, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, protocol, safeStorage, session, Tray } = require('electron');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { defaultSpace, LocalDaemon } = require('./local-daemon.cjs');
@@ -33,6 +33,14 @@ let updater;
 let updateNotice;
 const notices = new Set();
 const validWireId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
+const signInFeedbackMs = 900;
+
+function titleBarOverlay() {
+  // Keep these in sync with --surface and --text in web/src/styles/tokens.css.
+  return nativeTheme.shouldUseDarkColors
+    ? { color: '#18181b', symbolColor: '#f4f4f5', height: 44 }
+    : { color: '#ffffff', symbolColor: '#18181b', height: 44 };
+}
 
 function withSender(event) {
   const context = contexts.get(event.sender.id);
@@ -185,6 +193,9 @@ function createSpaceWindow(record) {
   isolated.setPermissionCheckHandler(() => false);
   const win = new BrowserWindow({
     title: 'Bonfire', width: 1320, height: 880, minWidth: 480, minHeight: 520, show: false,
+    backgroundColor: titleBarOverlay().color,
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 } } : {}),
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay(), autoHideMenuBar: true } : {}),
     webPreferences: {
       session: isolated, preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true,
       sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true,
@@ -237,7 +248,7 @@ function createSpaceWindow(record) {
     updater?.visibilityChanged();
   });
   context.loaded = win.loadURL(page).catch(() => {
-    if (!context.retired) dialog.showErrorBox('Bonfire', '桌面界面无法加载');
+    if (!quitting && !context.retired && !win.isDestroyed()) dialog.showErrorBox('Bonfire', '桌面界面无法加载');
   });
   return context;
 }
@@ -346,13 +357,33 @@ function handle(name, action) {
   ipcMain.handle(`desktop:${name}`, async (event, input) => action(withSender(event), input));
 }
 
-async function savePairedSpace(next) {
+async function savePairedSpace(next, approvalWindow) {
+  const attempt = approvalWindow?.signInAttempt;
   await spaces.add(next);
   const current = spaces.find(next.id);
+  let replaced = false;
   for (const context of contexts.values()) {
-    if (!context.retired && context.record?.id === next.id && context.record !== current) retire(context);
+    if (!context.retired && context.record?.id === next.id && context.record !== current) {
+      if (context === approvalWindow) {
+        // Keep the approval visible briefly, but stop using the replaced credentials now.
+        const wire = stopWire(context);
+        if (wire) emitWire(context, wire, { type: 'close', code: 4401 });
+        replaced = true;
+      } else retire(context);
+    }
   }
-  showSpace(next.id);
+  if (approvalWindow) {
+    // Load the next window behind the confirmation without overriding a space switch.
+    const target = spaceContext(current) ?? createSpaceWindow(current);
+    setTimeout(() => {
+      void target.loaded.then(() => {
+        const canPresent = !target.retired && visible === approvalWindow && available() && spaces.active === next.id;
+        if (canPresent && (approvalWindow.signInAttempt === attempt || replaced)) showSpace(next.id);
+        else if (!quitting) publishState();
+        if (replaced && !approvalWindow.retired) retire(approvalWindow);
+      });
+    }, signInFeedbackMs);
+  } else showSpace(next.id);
   return spaces.view();
 }
 
@@ -373,11 +404,13 @@ function registerBridge() {
   handle('sign-in-start', (context, input) => {
     if (context !== visible || pairing) throw new Error('请从当前窗口申请登录');
     context.offerLocalPairing = false;
+    context.signInAttempt = Symbol();
     return signIn.start(context, input);
   });
   handle('sign-in-wait', (context, id) => signIn.wait(context, id));
   handle('sign-in-cancel', (context) => {
     context.offerLocalPairing = false;
+    context.signInAttempt = null;
     signIn.cancel(context);
   });
   handle('switch', async (_context, id) => {
@@ -524,6 +557,10 @@ else {
       : path.join(__dirname, '../resources', process.platform === 'win32' ? 'daemon-win' : 'daemon-mac');
     daemon = new LocalDaemon(path.join(daemonDir, process.platform === 'win32' ? 'bonfire.exe' : 'bonfire'), publishState);
     signIn = new SignIn(daemon, savePairedSpace, (id) => spaces.find(id), () => spaces.ready());
+    if (process.platform === 'win32') nativeTheme.on('updated', () => {
+      const overlay = titleBarOverlay();
+      for (const { win } of contexts.values()) if (!win.isDestroyed()) win.setTitleBarOverlay(overlay);
+    });
     await daemon.refresh();
     const initial = defaultSpace(spaces.view(), daemon.status);
     if (initial && initial !== spaces.active) await spaces.activate(initial);

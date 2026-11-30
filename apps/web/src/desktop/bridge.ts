@@ -37,7 +37,7 @@ export type LocalAction = "start" | "install";
 
 export interface PairTarget { address: string; pin: string }
 export interface PairInput extends PairTarget { code: string }
-export interface SignInTicket { id: string; code: string; qr: string }
+export interface SignInTicket { id: string; code: string; qr: string; expiresAt: number }
 export type SignInResult = "approved" | "denied" | "expired";
 
 export type WireEvent = { id: string } & (

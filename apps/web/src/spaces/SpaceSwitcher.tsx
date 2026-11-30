@@ -1,7 +1,8 @@
-import { createContext, use, type ReactNode } from "react";
+import { createContext, use, type ReactNode, type RefObject } from "react";
 
 import { cn } from "@/ui/cn";
-import { SpaceRelayIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+import { AddIcon, SpaceRelayIcon } from "@/ui/icons";
 import { Tooltip } from "@/ui/Tooltip";
 
 import { useSpaceManager, useSpaces } from "./context";
@@ -16,7 +17,7 @@ interface SwitcherInput {
   disabled?: boolean;
 }
 
-export const SpaceSwitcherOverrides = createContext<SwitcherInput | null>(null);
+export const SpaceSwitcherInToolbar = createContext(false);
 
 /**
  * Sidebar-top space switcher (docs/spaces.md §3.1, docs/layout.md §12):
@@ -25,7 +26,7 @@ export const SpaceSwitcherOverrides = createContext<SwitcherInput | null>(null);
  * - Right: small icon buttons for other visible spaces, with a red dot
  *   only when something waits on the user there (never showing content).
  *
- * The desktop entry supplies its own snapshot and selection callback.
+ * The desktop toolbar also owns the add action, even with one space.
  */
 export function SpaceSwitcher({
   variant = "rail",
@@ -35,20 +36,24 @@ export function SpaceSwitcher({
   disabled: overrideDisabled,
   className,
   fallback = null,
+  onAdd,
+  addRef,
 }: SwitcherInput & {
-  variant?: "drawer" | "rail";
+  variant?: "drawer" | "rail" | "toolbar";
   className?: string;
   fallback?: ReactNode;
+  onAdd?: () => void;
+  addRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const ctxSnapshot = useSpaces();
   const manager = useSpaceManager();
-  const overrides = use(SpaceSwitcherOverrides);
-  const snapshot = overrideSnapshot ?? overrides?.snapshot ?? ctxSnapshot;
-  const select = overrideSelect ?? overrides?.onSelect ?? manager?.selectSpace;
-  const relayedBy = overrideRelay ?? overrides?.relayedBy;
-  const disabled = overrideDisabled ?? overrides?.disabled;
+  const inToolbar = use(SpaceSwitcherInToolbar);
+  const snapshot = overrideSnapshot ?? ctxSnapshot;
+  const select = overrideSelect ?? manager?.selectSpace;
+  const disabled = overrideDisabled;
+  const toolbar = variant === "toolbar";
 
-  if (!snapshot || snapshot.visible.length <= 1) return fallback;
+  if ((inToolbar && !toolbar) || !snapshot || (!onAdd && snapshot.visible.length <= 1)) return fallback;
 
   const { active, visible } = snapshot;
   const others = visible.filter((s) => s.id !== active.id);
@@ -60,8 +65,9 @@ export function SpaceSwitcher({
       data-space-switcher=""
       data-active-space={active.id}
       className={cn(
-        "flex shrink-0 items-center gap-2 border-b border-border",
-        isDrawer ? "min-h-14 px-4 py-2" : "min-h-11 px-2 py-1.5",
+        "flex items-center gap-2",
+        toolbar ? "min-w-0 max-w-full" : "shrink-0 border-b border-border",
+        !toolbar && (isDrawer ? "min-h-14 px-4 py-2" : "min-h-11 px-2 py-1.5"),
         className,
       )}
     >
@@ -70,14 +76,14 @@ export function SpaceSwitcher({
         <span className={cn("min-w-0 truncate font-medium text-text", isDrawer ? "text-base" : "text-sm")}>
           {active.name}
         </span>
-        {relayedBy ? (
+        {overrideRelay ? (
           <span className="shrink-0 text-secondary">
             <SpaceRelayIcon aria-hidden className="size-3.5" />
-            <span className="sr-only">经{relayedBy}中转</span>
+            <span className="sr-only">经{overrideRelay}中转</span>
           </span>
         ) : null}
       </div>
-      <div className="flex max-w-1/2 shrink-0 flex-wrap items-center justify-end gap-1">
+      <div className={cn("flex max-w-1/2 items-center gap-1", toolbar ? "min-w-0 overflow-x-auto" : "shrink-0 flex-wrap justify-end")}>
         {others.map((space) => {
           const label = space.hasWaiting ? `切换到空间 ${space.name}，有待回答` : `切换到空间 ${space.name}`;
           return (
@@ -109,6 +115,7 @@ export function SpaceSwitcher({
           );
         })}
       </div>
+      {onAdd && <IconButton ref={addRef} icon={AddIcon} label="添加 Firelink…" size="sm" onClick={onAdd} aria-haspopup="dialog" />}
     </section>
   );
 }

@@ -1,14 +1,13 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 
 import { AccountContext } from "@/model/account";
 import { TransportProvider } from "@/model/hub";
 import { LocalMachine, runsOnMachine } from "@/model/localMachine";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
-import { SpaceSwitcher } from "@/spaces/SpaceSwitcher";
 
 import type { DesktopBridge, LocalStatus, Space } from "./bridge";
-import LocalPanel, { localLabel } from "./LocalPanel";
+import LocalPanel from "./LocalPanel";
 import NewSession from "./NewSession";
 import { desktopSocket } from "./socket";
 
@@ -21,6 +20,7 @@ interface Props {
   homeHub: string | null;
   localOpen: boolean;
   setLocalOpen(open: boolean): void;
+  localRef: RefObject<HTMLButtonElement | null>;
 }
 
 export default function ConnectedSpace(props: Props) {
@@ -53,17 +53,17 @@ export default function ConnectedSpace(props: Props) {
 
   if (!transport || rejected) return (
     <>
-      <SpaceSwitcher className="max-w-56 border-r bg-surface-sunken" />
       <div role={rejected ? "alert" : undefined} className="p-6 text-sm text-secondary">
         {!rejected ? "正在打开连接" : rejected === 4400 ? "Firelink 协议版本不兼容" : "Firelink 拒绝连接，请重新配对"}
       </div>
-      {props.localOpen && <LocalPanel bridge={bridge} local={props.local} homeHub={props.homeHub} close={() => props.setLocalOpen(false)} />}
+      <LocalPanel bridge={bridge} local={props.local} homeHub={props.homeHub} open={props.localOpen}
+        close={() => props.setLocalOpen(false)} finalFocus={props.localRef} />
     </>
   );
   return <SpaceScreen transport={transport} {...props} />;
 }
 
-function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHub, localOpen, setLocalOpen }: Props & { transport: HubTransport }) {
+function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHub, localOpen, setLocalOpen, localRef }: Props & { transport: HubTransport }) {
   const snapshot = useSyncExternalStore(
     (listener) => transport.subscribe(listener),
     () => transport.getSnapshot(),
@@ -80,20 +80,19 @@ function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHu
   useEffect(() => bridge.connection(connected, waiting, localWorking, localWaiting), [bridge, connected, waiting, localWorking, localWaiting]);
   const target = route && snapshot.sessions.some((entry) => entry.id === route) ? route : undefined;
   const envs = snapshot.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
-  const openSession = (id: string) => { setRoute(id); setLaunching(false); setLocalOpen(false); };
+  const openSession = (id: string) => { setRoute(id); setLocalOpen(false); };
   return (
     <TransportProvider transport={transport}>
       <AccountContext value={{ signOut: () => bridge.forget() }}>
-        <LocalMachine value={{ machineId, label: localLabel[local.state], open: () => setLocalOpen(true) }}>
-          <div className="h-full" inert={localOpen}>
+        <LocalMachine value={{ machineId }}>
+          <div data-desktop-space-enter="" className="h-full">
             <MainScreen key={target ?? "workspace"} initial={target ? { page: "agents", session: target } : undefined} />
           </div>
-          {localOpen && <div hidden={launching}>
-            <LocalPanel local={local} machineId={machineId} snapshot={snapshot} homeHub={homeHub} bridge={bridge}
-              close={() => setLocalOpen(false)} openSession={openSession}
-              newSession={connected && snapshot.hub.role === "owner" && envs.length ? () => setLaunching(true) : undefined} />
-          </div>}
-          {launching && <NewSession envs={envs} machineId={machineId} transport={transport} close={() => setLaunching(false)} opened={openSession} />}
+          <LocalPanel local={local} machineId={machineId} snapshot={snapshot} homeHub={homeHub} bridge={bridge}
+            open={localOpen} close={() => setLocalOpen(false)} onClosed={() => setLaunching(false)} finalFocus={localRef}
+            openSession={openSession} newSession={connected && snapshot.hub.role === "owner" && envs.length ? () => setLaunching(true) : undefined}
+            launcher={launching ? <NewSession envs={envs} machineId={machineId} transport={transport}
+              close={() => setLaunching(false)} opened={openSession} /> : undefined} />
         </LocalMachine>
       </AccountContext>
     </TransportProvider>

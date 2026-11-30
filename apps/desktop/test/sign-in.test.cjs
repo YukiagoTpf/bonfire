@@ -60,7 +60,7 @@ test('sign-in keeps the wait secret in main, verifies TLS and falls back on a le
   assert.equal(await signIn.start(context, { address, pin }), null);
   createStatus = 201;
   const display = await signIn.start(context, { address, pin });
-  assert.deepEqual(display, { id: 'fixture', code: '0123', qr: 'test-qr' });
+  assert.deepEqual(display, { id: 'fixture', code: '0123', qr: 'test-qr', expiresAt: ticket.expires_at_ms });
   assert.deepEqual([...links[0].searchParams], [['hub', address], ['req', 'fixture'], ['code', '0123'], ['pin', pin]]);
   assert.equal(received[2].platform, 'desktop');
   assert.notEqual(received[2].name, '');

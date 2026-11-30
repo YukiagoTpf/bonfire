@@ -2,7 +2,7 @@ import { createContext, use } from "react";
 
 import type { HubSnapshot } from "./types";
 
-export const LocalMachine = createContext<{ machineId?: string; label: string; open(): void } | null>(null);
+export const LocalMachine = createContext<{ machineId?: string } | null>(null);
 
 export function useLocalMachine() {
   return use(LocalMachine);

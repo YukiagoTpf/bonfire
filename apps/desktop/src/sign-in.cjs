@@ -90,7 +90,7 @@ class SignIn {
       catch { throw new Error('无法生成登录二维码，请重新申请'); }
       signal.throwIfAborted();
       ready = true;
-      return { id: entry.ticket.request_id, code: entry.ticket.match_code, qr };
+      return { id: entry.ticket.request_id, code: entry.ticket.match_code, qr, expiresAt: entry.ticket.expires_at_ms };
     } finally {
       if (this.active === entry && !ready) this.cancel(context);
     }
@@ -123,7 +123,7 @@ class SignIn {
       entry.approved = space;
     }
     signal.throwIfAborted();
-    await this.save(entry.approved);
+    await this.save(entry.approved, entry.context);
     if (this.active === entry) this.cancel(entry.context);
     return 'approved';
   }

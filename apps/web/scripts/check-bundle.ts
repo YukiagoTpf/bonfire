@@ -8,7 +8,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const MARKERS = ["Bonfire gallery", "这是演示数据", "acme-api", "/home/me/"];
+const MARKERS = ["Bonfire gallery", "这是演示数据", "acme-api", "/home/me/", "data-desktop-review"];
 
 /**
  * Only ever on the development server (vite.config.ts devHub).

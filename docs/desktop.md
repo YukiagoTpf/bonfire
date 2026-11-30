@@ -17,6 +17,11 @@
 
 ## 2. 配对与独立空间
 
+- 首选登录请求（`protocol.md` 第 9.8 节）：
+  - 本机 daemon 已配对、桌面还没有它所在的空间时，打开就经 daemon 申请。显示「在手机上批准」、四位数和备用二维码。
+  - 「添加 Firelink」里填 hub 地址，桌面端直接申请，显示二维码让手机扫。
+  - 等批准时一直调 `wait`，拿到 token 后和设备码配对一样保存。过期就重新申请。
+  - hub 没有 `pair_requests` 能力时退回下面的设备码。
 - 手输 Firelink 地址和一次性设备码，也可读配对二维码。二维码链接先展示地址和指纹，再确认使用。按原生方式 `POST /v1/pair`，只接受 owner、limited 的返回。支持 `desktop` 校验的 Firelink 在兑换前拒绝机器码和串联码。旧 Firelink 仍可用设备码配对。
 - main 用 `safeStorage` 和系统 Keychain / DPAPI 保存每个空间的独立设备 token。解密失败要重新配对。浏览器继续走同源 `HttpOnly` cookie。桌面去掉本机空间只清本机凭据，服务端吊销走 Firelink 的设备管理。[Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)
 - main 握持 WSS，用 `Authorization: Bonfire …`。附件和头像走同一个经过验证的 HTTP 客户端。普通证书走系统信任，无效证书失败。配对给了指纹时，在送出码或 token 前核对叶证书 DER 的 SHA-256。每个 hub 独立验证，拒绝重定向。指纹变化要重新确认配对。

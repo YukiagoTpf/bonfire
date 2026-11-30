@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package bonfire.v1;
+
+option go_package = "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1";
+
+// Sign-in requests (docs/protocol.md §9.8): a new device asks to be paired
+// and an owner approves it on a phone, instead of typing a code into the
+// new device. The desktop starts one over HTTP (it has no token yet) or
+// through the computer's paired daemon; the owner scans the desktop's QR
+// code or answers a push. Hubs with the "pair_requests" capability take
+// these; owner clients that announce it get PairRequestsUpdate.
+
+// Where a request came from.
+enum PairRequestOrigin {
+  PAIR_REQUEST_ORIGIN_UNSPECIFIED = 0;
+  // POST /v1/pair/requests: anyone who can reach the hub. The approver must
+  // check the device in front of them shows the same code.
+  PAIR_REQUEST_ORIGIN_NETWORK = 1;
+  // RequestLocalPairing from a paired machine's daemon: the device runs on
+  // that computer, as its user.
+  PAIR_REQUEST_ORIGIN_MACHINE = 2;
+}
+
+// A pending request, as owners see it.
+message PairRequest {
+  string request_id = 1;
+  // The name the device asked for, e.g. "my-mac desktop".
+  string name = 2;
+  // The device's platform, "desktop" for now.
+  string platform = 3;
+  // "darwin" or "windows".
+  string os = 4;
+  PairRequestOrigin origin = 5;
+  // MACHINE origin: the paired machine it came through.
+  string machine_id = 6;
+  string machine_name = 7;
+  // The address the request came from, as the hub saw it.
+  string remote_ip = 8;
+  // Four digits the device also shows, so the approver can match them.
+  string match_code = 9;
+  int64 created_at_ms = 10;
+  int64 expires_at_ms = 11;
+}
+
+// Client → hub (owner): one request's details, for a scanned
+// bonfire://approve link. Reply: PairRequest, or Error not_found when it
+// is unknown, expired or already answered.
+message GetPairRequest {
+  string request_id = 1;
+}
+
+// Client → hub (owner): approve or deny a request. Approving pairs the
+// device as an owner, or limited when asked. Reply: Ok, or Error not_found.
+message AnswerPairRequest {
+  string request_id = 1;
+  bool approve = 2;
+  bool limited = 3;
+}
+
+// Hub → owner clients with "pair_requests": every pending request, sent
+// after Welcome and whenever the list changes. Empty when none are left.
+message PairRequestsUpdate {
+  repeated PairRequest pending = 1;
+}
+
+// Daemon → hub request on the machine connection: start a request for a
+// device on this computer (the desktop asks through local IPC). Reply:
+// LocalPairingTicket, or Error rate_limited / unsupported.
+message RequestLocalPairing {
+  string name = 1;
+  string platform = 2;
+  string os = 3;
+}
+
+// The same as POST /v1/pair/requests answers. The secret lets the device
+// wait for the answer; it never goes to the approver.
+message LocalPairingTicket {
+  string request_id = 1;
+  string secret = 2;
+  string match_code = 3;
+  int64 expires_at_ms = 4;
+}

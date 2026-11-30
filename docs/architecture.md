@@ -1161,6 +1161,13 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 1. 在已配对的 App（owner）里点「添加设备」（`CreateInvite{kind: device, limited}`，`protocol.md` 第 9.7 节），或者在 hub 上运行 `firelink kindle device <名字> [-limited]`，得到一个二维码：`bonfire://kindle?hub=<地址>&code=<一次性码>[&pin=<证书指纹>]`，还有给命令行客户端的 `bonfire kindle -device …`。
 2. 新设备的 App 扫码，调 `POST /v1/pair` 换到自己的 token，存进系统的钥匙串（iOS Keychain、Android Keystore）。带 `pin` 的，连同指纹一起存（第 13.1 节）。
 
+**加桌面（登录请求，2026-11-30）**：电脑没有摄像头，反过来让手机扫。
+
+1. 桌面端申请登录：已连上 Firelink 的电脑经本机 daemon 申请，手机收到推送；新电脑填 hub 地址，桌面端直接申请并显示二维码。
+2. owner 在手机上核对设备名、来源和四位数，点「允许」。
+3. 桌面端拿到自己的 token。手填码的老办法保留。
+4. 批准永远在 owner 设备上：机器的 token 只能发起，不能自己换出 owner（`protocol.md` 第 9.8 节）。
+
 **一次性码**：
 
 - 256 位随机数，hub 只存哈希；

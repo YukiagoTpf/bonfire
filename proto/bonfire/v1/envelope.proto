@@ -5,6 +5,7 @@ package bonfire.v1;
 import "bonfire/v1/client.proto";
 import "bonfire/v1/daemon.proto";
 import "bonfire/v1/live_activity.proto";
+import "bonfire/v1/pair_requests.proto";
 import "bonfire/v1/hublink.proto";
 import "bonfire/v1/terminal.proto";
 import "bonfire/v1/tunnel.proto";
@@ -156,6 +157,13 @@ message Envelope {
     TunnelAck tunnel_ack = 643;
     TunnelClose tunnel_close = 644;
 
+    // Sign-in requests (pair_requests.proto).
+    GetPairRequest get_pair_request = 700;
+    PairRequest pair_request = 701;
+    AnswerPairRequest answer_pair_request = 702;
+    PairRequestsUpdate pair_requests_update = 703;
+    RequestLocalPairing request_local_pairing = 704;
+    LocalPairingTicket local_pairing_ticket = 705;
     LinkHello link_hello = 720;
     LinkMachine link_machine = 721;
     LinkState link_state = 722;

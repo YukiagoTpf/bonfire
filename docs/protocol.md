@@ -87,6 +87,7 @@ message Error {
 | 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节） |
 | 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（daemon 发给 hub，第 11.12 节） |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
+| 700–719 | 登录请求（第 9.8 节）：`GetPairRequest` 700、`PairRequest` 701、`AnswerPairRequest` 702、`PairRequestsUpdate` 703（事件）、机器连接上的 `RequestLocalPairing` 704 和应答 `LocalPairingTicket` 705。和 950 段一样同时走客户端和机器连接 |
 | 720–739 | hub 串联 720–723（`LinkAttention` 723） |
 | 740–749 | 实时活动登记：现在只有 `RegisterLiveActivity` 740 |
 | 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
@@ -125,6 +126,7 @@ message Error {
 | `avatars` | hub | 会话头像：接 `SetSessionEmoji`（第 5.2 节），有人设图的 HTTP 接口（第 5.3 节） |
 | `titles` | hub | 会话名字：接 `SetSessionTitle`（第 5.5 节） |
 | `invites` | hub，配置里写了 `url` 时 | App 里添加电脑和设备：接 `CreateInvite`（第 9.7 节），有一键装的 HTTP 接口（第 3.4 节） |
+| `pair_requests` | hub（`Welcome` 只回报了此项的 owner；`DaemonWelcome` 都回）、iOS、Android、网页、桌面（`ClientHello`） | 登录请求：hub 接 `POST /v1/pair/requests`、`RequestLocalPairing`；owner 客户端收 `PairRequestsUpdate`，能发 `GetPairRequest`、`AnswerPairRequest`（第 9.8 节） |
 | `hub_update` | iOS、Android（`ClientHello`） | Firelink 有新版时，hub 给它推 `HubUpdate` 事件（第 3.6 节） |
 | `briefs` | hub | 简报和首页：会话摘要带 `brief`、`attention`，轮次带 `digest`；接 `SetSessionMuted`、`ArchiveSession`、`GetAttentionRules`、`AttentionRules`（第 5.7 节） |
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
@@ -211,6 +213,8 @@ message Error {
 | --- | --- | --- |
 | `GET /v1/health` | 不需要 | `{"ok":true}`；数据库连不上回 503 `{"ok":false}`。不返回版本号和 hub id，原因见 `architecture.md` 第 13.5 节。版本号在握手的 `Welcome` 里给 |
 | `POST /v1/pair` | 配对码 | 见 `architecture.md`「配对和认证」；同源或 `[web] allowed_origins` 白名单内的网页端见第 3.7 节 |
+| `POST /v1/pair/requests` | 不需要 | 登录请求（第 9.8 节）。请求体 `{"name","platform","os"}`，`platform` 现在只收 `desktop`。回 201 `{"request_id","secret","match_code","expires_at_ms"}`，`Cache-Control: no-store`。同一地址 10 分钟最多 5 个、全 hub 最多 20 个待批，多了回 429；hub 没有 `pair_requests` 能力回 404 |
+| `POST /v1/pair/requests/{id}/wait` | 请求体里的 `secret` | 等批准，最长挂 25 秒。回 200 `{"state":"pending"}`、`{"state":"denied"}`，或者批准后的 `{"state":"approved","token","device_id","role","hub_id","hub_name"}`。token 只给一次，给完请求就删掉。`secret` 不对回 401，计入配对失败限频；过期、不存在回 404 |
 | `POST /v1/ws-ticket` | `Authorization: Bonfire <token>`（owner 或 limited 的 `web` 设备） | 换一张供跨域浏览器升级 `/v1/client?ticket=` 使用的一次性随机票据：`{"ticket", "expires_at_ms"}`，`Cache-Control: no-store`。必须带本 hub 同源或 `[web] allowed_origins` 白名单内的 `Origin`（缺失或不符回 403）；30 秒有效、仅用一次、严格绑定设备与签发时的 `Origin`，不接受 cookie、机器、hublink 或非 `web` 平台 token。见第 3.7 节 |
 | `POST /v1/web/logout` | 浏览器的 cookie | 浏览器退出：吊销这台设备、清掉 cookie，回 204。见第 3.7 节 |
 | `POST /v1/uploads?session=<机器>/<环境>/<会话>&name=<文件名>` | owner、limited 设备的 token，或浏览器的 cookie（第 3.7 节，下同） | 发给 agent 的文件（`features.md` 第 4.2 节）。请求体就是文件，`Content-Type` 写类型。hub 存好后马上分块交给那台机器（第 11.8 节），机器收齐了才回 201：`{"blob_id","name","mime","size"}`。图片超过 20 MB、视频超过 500 MB、其它超过 100 MB 回 413；hub 放不下回 507；机器离线回 503；交给机器时出别的错回 502；会话不存在回 404；hub 关掉了文件区回 404。文件名会被清理：去掉目录，空白换成 `_`，去掉 Windows 不认的字符，最长 120 字节。<br>新建会话的首条消息带的文件，会话还没有：用 `env=<机器>/<环境>` 代替 `session`（2026-11-04），只有 owner 能用（不是回 403），环境不在线回 503，`env` 写错回 400。daemon 先放在暂存目录，`StartSession{attachments}` 时交给新会话（第 8.3 节） |
@@ -1514,6 +1518,39 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 - 限制：这个回调是 PowerShell 脚本块，只在 Windows 自带的 Windows PowerShell 5.1（`powershell`）里可靠；PowerShell 7（`pwsh`）可能在没有 runspace 的线程上调它而失败（没测过），连自签 hub 用 `powershell`。
 - 脚本下载 `bonfire-windows-amd64`、用 `Get-FileHash` 核对，再运行同样三条命令。WSL 要另外 `bonfire wsl install <发行版>`（`deploy.md` 第 2.1 节），一键装不管。
 
+### 9.8 登录请求（能力 `pair_requests`）
+
+新设备不再输码：它先向 hub 申请，owner 在手机上批准。现在只给桌面端用。
+
+**两种来源**
+
+| 来源 | 谁发起 | owner 怎么知道 |
+| --- | --- | --- |
+| 网络（`NETWORK`） | 桌面端直接 `POST /v1/pair/requests`。要先知道 hub 地址：用户填，或从本机 daemon 读 | 桌面端显示二维码 `bonfire://approve?hub=<地址>&req=<request_id>&code=<四位数>[&pin=<指纹>]`，用手机 App 扫 |
+| 机器（`MACHINE`） | 本机 daemon 经机器连接发 `RequestLocalPairing`，把 `LocalPairingTicket` 经本机 IPC 交给桌面端 | hub 推送 `pair_request` 给 owner 手机；连着的 owner 客户端收到 `PairRequestsUpdate` |
+
+机器来源的请求桌面端也显示同样的二维码，推送没到时可以扫。
+
+**流程**
+
+1. 申请：hub 记下名字、平台、系统、来源 IP，机器来源还记下机器。给出 `request_id`、`secret`、四位 `match_code`，5 分钟有效。请求只放在内存里，hub 重启就作废。
+2. 等：桌面端用 `secret` 反复调 `wait`。`secret` 只在桌面端，二维码和推送里都没有。
+3. 批准：owner 扫码后发 `GetPairRequest`，或者直接看 `PairRequestsUpdate` 里的请求，再发 `AnswerPairRequest{approve, limited}`。只有 owner 能批；limited 设备和串联 token 回 `forbidden`。
+4. 拿 token：批准后 hub 像 `POST /v1/pair` 那样新建设备（平台 `desktop`，名字用请求里的，`limited` 按批准时选的），下一次 `wait` 把 token 交给桌面端，然后删掉请求。拒绝、过期也删掉，并给 owner 客户端推新的 `PairRequestsUpdate`。
+
+**批准界面要显示的**
+
+- 设备名、系统；机器来源写「来自已连接的电脑 <机器名>」，网络来源写「来自 <IP>」并提醒「只批准你面前这台电脑上的请求」。
+- 四位 `match_code`，让用户和桌面上显示的对一下。
+- 「允许」「拒绝」，以及「受限设备」开关（默认关，桌面端要 owner 才能管电脑）。
+
+**为什么一定要手机批**
+
+- 桌面端拿到的是 owner 权限。机器的 token 权限低，不能让它自己换出 owner：一台电脑被攻破就等于整个 hub 被拿下。所以机器来源也只是「发起」，批准仍在 owner 设备上。
+- 网络来源谁都能发起。防的是有人拿自己电脑上的码骗你扫：界面显示 IP 和四位数，限频防刷。
+
+**推送**：`kind` 是 `pair_request`，带 `request_id`、`name`、`os`、`machine`（机器名）、`match_code`、`hub`、`hub_name`。只推机器来源的。collapse key `p:<request_id>`，有效期 5 分钟。批准、拒绝或过期后推 `dismiss`（`ix` 填 `p:<request_id>`）撤掉通知。
+
 ## 10. 错误码
 
 | code | 含义 |
@@ -2101,6 +2138,7 @@ daemon 启动 agent 时：
 | `needs_you` | 卡片变成待处理时立即推。一个会话在手机上只挂一条：这个会话已经有一条推出去、还没撤的，新卡片不再推。<br>有一台能回答的设备正在前台开着这个会话的页面时先不推：人已经看到了。没人开着这一页满 60 秒、卡片还在等，再推（`ui-research.md` R5）。<br>hub 还定不了谁管的卡片（队伍里的，第 11.12 节）等 60 秒再定 |
 | `dismiss` | 会话没有待处理的卡片了，撤掉它那一条（`ix` 是当初推的那张卡片）。在电脑上答掉的，等 3 秒再撤：读屏来的对话框一变（换到下一题、多打一个字）就是一张新卡片，3 秒内同一个会话又有新卡片，就当作同一件事，通知留着、不重推。会话里还有别的卡片时，挂着通知的那张在手机或别的设备上答掉了，撤掉它、给下一张推一条 |
 | `turn_done` | 一轮结束后等 60 秒。这期间有人看过（`seen_at` 不早于结束时间）、又开始干活、或者又结束了一轮，就不推。<br>推之前问那台电脑键盘鼠标多久没动（第 11.9 节）：2 分钟内动过、而且是这一轮开始 15 秒以后动的，算电脑前有人，不推；设备偏好开了 `push_at_computer` 的照推；点过「回到电脑」、还在 30 分钟静音期的设备不推（第 9.4 节）。<br>按首页规则也不推：队伍里的会话；静音的、插件看板上的只在等你时推（第 5.7 节） |
+| `pair_request` | 机器来源的登录请求建好时立即推给 owner 设备，见第 9.8 节 |
 
 ### 13.3 推送内容
 

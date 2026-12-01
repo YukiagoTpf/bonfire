@@ -37,7 +37,7 @@ describe("StateMark", () => {
   });
 
   it("gives every mark the same slot, so names line up", () => {
-    for (const state of ["asks", "error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).toContain("w-3");
+    for (const state of ["asks", "error", "working", "unseen", "idle", "ended"] as const) expect(mark(state)).toContain("size-2.5");
   });
 });
 

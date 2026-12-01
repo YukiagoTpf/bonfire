@@ -14,7 +14,7 @@ function LayoutSkeleton({ form }: { form: Form }) {
   if (form === "pc") {
     return (
       <div data-loading-chunk="layout" className="flex h-dvh min-h-0 bg-bg">
-        <div aria-hidden className="w-56 shrink-0 border-r border-border bg-surface" />
+        <div aria-hidden className="w-56 shrink-0 border-r border-border bg-surface-sunken" />
         <div className="min-w-0 flex-1 bg-bg" />
         <output className="sr-only">正在打开界面</output>
       </div>

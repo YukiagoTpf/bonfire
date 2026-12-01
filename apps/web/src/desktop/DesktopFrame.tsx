@@ -19,14 +19,14 @@ export function DesktopFrame({ platform, switcher, windowControls, localRef, onL
 }) {
   return (
     <div data-desktop-shell="" data-platform={platform}>
-      <header data-desktop-toolbar="" className="border-b border-border bg-surface">
+      <header data-desktop-toolbar="" className="bg-surface-sunken text-text">
         {windowControls}
-        <span className="flex shrink-0 items-center gap-2 text-sm font-medium">
+        <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-text">
           <BonfireMark size="sm" /><span data-desktop-app-name="">Bonfire</span>
         </span>
-        {switcher && <div data-desktop-switcher="" className="flex min-w-0 items-center border-l border-border pl-3">{switcher}</div>}
+        {switcher && <div data-desktop-switcher="" className="flex min-w-0 items-center pl-1">{switcher}</div>}
         <span className="flex-1" />
-        {onLocal && <Button ref={localRef} variant="ghost" onClick={onLocal} aria-haspopup="dialog">
+        {onLocal && <Button ref={localRef} size="sm" variant="ghost" onClick={onLocal} aria-haspopup="dialog">
           <ComputerIcon aria-hidden />本机
         </Button>}
       </header>

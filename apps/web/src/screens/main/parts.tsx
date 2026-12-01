@@ -5,6 +5,9 @@ import { useHub, useTransport, useWatchLedger } from "@/model/hub";
 import type { LedgerEntry } from "@/model/types";
 import { LEDGER_NOTE_KIND_WORD, LEDGER_SOURCE_WORD } from "@/model/words";
 import { useActiveSpace } from "@/spaces";
+import { Badge } from "@/ui/Badge";
+import { Card } from "@/ui/Card";
+import { EmptyState } from "@/ui/EmptyState";
 import { AskKeeperIcon, CommitIcon, LedgerIcon, TaskIcon, TerminalIcon, type Icon } from "@/ui/icons";
 import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
@@ -72,7 +75,7 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
       </div>
       {tab === "log" ? (
         entries.length === 0 ? (
-          <p className="px-4 py-2 text-sm text-secondary">还没有流水。会话、任务、提交会自己记进来。</p>
+          <EmptyState title="还没有流水" detail="会话、任务、提交会自己记进来。" />
         ) : (
           <ol className="flex flex-col">
             {entries.slice(0, 12).map((e) => {
@@ -91,21 +94,21 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
           </ol>
         )
       ) : notes.length === 0 ? (
-        <p className="px-4 py-2 text-sm text-secondary">还没有沉淀。Smith 会在任务结束后整理进来。</p>
+        <EmptyState title="还没有沉淀" detail="Smith 会在任务结束后整理进来。" />
       ) : (
         <ul className="flex flex-col gap-2 px-4">
           {notes.map((n) => (
-            <li key={n.id} className="rounded-lg border border-border bg-surface px-3 py-2">
-              <div className="flex items-center gap-2 text-xs text-secondary">
-                <span>{LEDGER_NOTE_KIND_WORD[n.kind]}</span>
-                {many ? <span>· {n.projectId}</span> : null}
-                <span className="flex-1" />
-                {n.reviewed ? null : (
-                  <span className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">待确认</span>
-                )}
-              </div>
-              <p className="mt-1 text-sm text-text">{n.title}</p>
-              {n.body ? <p className="mt-0.5 line-clamp-3 text-xs text-secondary select-text">{n.body}</p> : null}
+            <li key={n.id}>
+              <Card padding="sm" elevated={false}>
+                <div className="flex items-center gap-2 text-xs text-secondary">
+                  <span>{LEDGER_NOTE_KIND_WORD[n.kind]}</span>
+                  {many ? <span>· {n.projectId}</span> : null}
+                  <span className="flex-1" />
+                  {n.reviewed ? null : <Badge>待确认</Badge>}
+                </div>
+                <p className="mt-1 text-sm text-text">{n.title}</p>
+                {n.body ? <p className="mt-0.5 line-clamp-3 text-xs text-secondary select-text">{n.body}</p> : null}
+              </Card>
             </li>
           ))}
         </ul>

@@ -9,6 +9,7 @@ import { SPACE_COLORS } from "@/spaces/types";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
 import { WorkspaceVisible } from "@/ui/paneVisible";
+import { ToastProvider } from "@/ui/Toast";
 import { TooltipProvider } from "@/ui/Tooltip";
 import "@/styles/index.css";
 
@@ -120,4 +121,14 @@ const root = document.getElementById("root");
 if (!root || !bridge) throw new Error("missing desktop bridge");
 preventWindowFileDrop();
 applyTheme("system");
-createRoot(root).render(<StrictMode><LiveRegionProvider><TooltipProvider><Desktop /></TooltipProvider></LiveRegionProvider></StrictMode>);
+createRoot(root).render(
+  <StrictMode>
+    <LiveRegionProvider>
+      <ToastProvider>
+        <TooltipProvider>
+          <Desktop />
+        </TooltipProvider>
+      </ToastProvider>
+    </LiveRegionProvider>
+  </StrictMode>,
+);

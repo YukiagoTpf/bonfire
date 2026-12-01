@@ -5,6 +5,7 @@ import type { SessionView as Session } from "@/model/types";
 import { destructiveLine } from "@/model/permission";
 import { failureText } from "@/model/transport";
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { BackIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -33,16 +34,12 @@ export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): I
 
 /**
  * The question pinned above a Leader's input (docs/layout.md 12.5), its
- * Workers' too: one at a time, 「1 / 2」 to
- * step when there are more.
+ * Workers' too: one at a time, 「1 / 2」 to step when there are more.
  *
- * - The Leader's own card: the whole card (scope, 拒绝 and all), not in
- *   the conversation again (0.4).
- * - A Worker's card: the same, under the Worker's name, with 「去 Worker
- *   里看」. One that cannot be undone shows what it would run and only
- *   「进去看」, which opens the Worker beside (6.4).
- * - A question asked in words: its quick answers, sent as a message; or
- *   the input below.
+ * - The Leader's own card: InteractionCard (already a waiting Card), not nested (2.5).
+ * - A Worker's card: under the Worker's name (`text-sm`), with 「去 Worker 里看」.
+ *   Destructive permissions wrap in a compact waiting Card with 「进去看」 (6.4).
+ * - A question asked in words: compact waiting Card with quick answers as light buttons.
  */
 export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenWorker: (workerId: string) => void }) {
   const hub = useHub();
@@ -53,50 +50,72 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
   const at = Math.min(index, items.length - 1);
   const item = items[at];
   if (!item) return null;
+
+  const title =
+    item.kind === "worker"
+      ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "要权限" : item.interaction.kind === "form" ? "要你填写" : "要你回答"}`
+      : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "form" ? "要你填写" : "要你回答"}`;
+
+  const stepper =
+    items.length > 1 ? (
+      <span className="flex shrink-0 items-center gap-0.5 text-xs text-secondary tabular-nums">
+        <IconButton icon={BackIcon} size="compact" variant="ghost" label="上一件" disabled={at === 0} onClick={() => setIndex(at - 1)} />
+        {at + 1} / {items.length}
+        <IconButton icon={ForwardIcon} size="compact" variant="ghost" label="下一件" disabled={at === items.length - 1} onClick={() => setIndex(at + 1)} />
+      </span>
+    ) : null;
+
+  const destructiveWorker =
+    item.kind === "worker" && item.interaction.kind === "permission" && item.interaction.destructive
+      ? { worker: item.worker, interaction: item.interaction }
+      : null;
+  const usesOwnCard = item.kind === "message" || destructiveWorker !== null;
+
+  const headerLine = (
+    <div className="flex items-center gap-2">
+      <StatusDot tone="waiting" />
+      <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{title}</span>
+      {item.kind === "worker" && !destructiveWorker ? (
+        <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
+          去 Worker 里看
+        </Button>
+      ) : null}
+      {stepper}
+    </div>
+  );
+
   return (
     <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="flex max-h-80 flex-col gap-1.5 overflow-y-auto">
-      <div className="flex items-center gap-2 text-xs text-secondary">
-        <StatusDot tone="waiting" />
-        <span className="min-w-0 flex-1 truncate">
-          {item.kind === "worker"
-            ? `${nameOf(item.worker)}（Worker）${item.interaction.kind === "permission" ? "要权限" : item.interaction.kind === "form" ? "要你填写" : "要你回答"}`
-            : `${nameOf(session)} ${item.kind === "own" && item.interaction.kind === "form" ? "要你填写" : "要你回答"}`}
-        </span>
-        {items.length > 1 ? (
-          <span className="flex shrink-0 items-center gap-0.5 tabular-nums">
-            <IconButton icon={BackIcon} size="sm" label="上一件" disabled={at === 0} onClick={() => setIndex(at - 1)} />
-            {at + 1} / {items.length}
-            <IconButton icon={ForwardIcon} size="sm" label="下一件" disabled={at === items.length - 1} onClick={() => setIndex(at + 1)} />
-          </span>
-        ) : null}
-      </div>
-      {item.kind === "own" ? (
-        <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(session.id, item.interaction.id, r)} />
-      ) : item.kind === "worker" ? (
-        item.interaction.kind === "permission" && item.interaction.destructive ? (
-          <div key={item.key} className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
-            <CodeBlock code={item.interaction.summary} label="要运行的命令" lines={4} />
-            <Notice tone="warning" live={false}>
-              {`${destructiveLine(item.interaction.destructiveReason)}。进去看清楚再定`}
-            </Notice>
-            <div>
-              <Button size="sm" data-answer="" onClick={() => onOpenWorker(item.worker.id)}>
-                进去看
-              </Button>
-            </div>
+      {usesOwnCard ? (
+        <Card padding="sm" accent="waiting">
+          <div className="flex flex-col gap-2">
+            {headerLine}
+            {destructiveWorker ? (
+              <>
+                <CodeBlock code={destructiveWorker.interaction.summary} label="要运行的命令" lines={4} />
+                <Notice tone="warning" live={false}>
+                  {`${destructiveLine(destructiveWorker.interaction.destructiveReason)}。进去看清楚再定`}
+                </Notice>
+                <div>
+                  <Button size="sm" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
+                    进去看
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <MessageAsk key={item.key} session={session} />
+            )}
           </div>
-        ) : (
-          <div key={item.key} className="flex flex-col gap-1.5">
-            <InteractionCard interaction={item.interaction} onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)} />
-            <div>
-              <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
-                去 Worker 里看
-              </Button>
-            </div>
-          </div>
-        )
+        </Card>
       ) : (
-        <MessageAsk key={item.key} session={session} />
+        <>
+          {headerLine}
+          {item.kind === "own" ? (
+            <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(session.id, item.interaction.id, r)} />
+          ) : (
+            <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)} />
+          )}
+        </>
       )}
     </section>
   );
@@ -111,7 +130,7 @@ function MessageAsk({ session }: { session: Session }) {
   const text = session.escalation?.text ?? session.brief?.ask ?? "";
   const options = session.escalation?.options ?? [];
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+    <div className="flex flex-col gap-2">
       <p className="text-sm whitespace-pre-wrap text-text select-text">{text}</p>
       {sent ? (
         <Notice tone="done">{`已回答：${sent}`}</Notice>

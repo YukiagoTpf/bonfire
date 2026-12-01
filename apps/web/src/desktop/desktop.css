@@ -10,12 +10,30 @@
 }
 
 [data-desktop-toolbar] {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.75rem;
   padding-inline: 0.75rem;
   user-select: none;
   -webkit-app-region: drag;
+}
+
+/* Hairline only under the main area when the 224 px (14 rem) sidebar continues the sunken surface. */
+[data-desktop-toolbar]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--color-border);
+  pointer-events: none;
+}
+
+@media (width >= 1100px) {
+  [data-desktop-shell]:has([data-sidebar-open]) [data-desktop-toolbar]::after {
+    inset-inline-start: 14rem;
+  }
 }
 
 [data-desktop-toolbar] :is(button, a, input),

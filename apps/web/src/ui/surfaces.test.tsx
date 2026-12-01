@@ -1,0 +1,147 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { Card } from "./Card";
+import { CodeBlock } from "./CodeBlock";
+import { Disclosure } from "./Disclosure";
+import { EmptyState } from "./EmptyState";
+import { AddIcon } from "./icons";
+import { LazyMarkdown } from "./LazyMarkdown";
+import { ListRow } from "./ListRow";
+import { Markdown } from "./Markdown";
+import { Notice } from "./Notice";
+import { Reveal } from "./Reveal";
+import { SectionHeader } from "./SectionHeader";
+
+describe("Surface primitives", () => {
+  it("Card uses rounded-lg, shadow-card, waiting ring, selected ring, and opaque openable overlay without press", () => {
+    const base = renderToStaticMarkup(<Card>内容</Card>);
+    expect(base).toContain("rounded-lg");
+    expect(base).toContain("shadow-card");
+    expect(base).toContain("bg-surface");
+    expect(base).toContain("p-4");
+
+    const waiting = renderToStaticMarkup(
+      <Card padding="sm" accent="waiting" selected onOpen={() => {}} label="打开">
+        要你回答
+      </Card>,
+    );
+    expect(waiting).toContain("p-3");
+    expect(waiting).toContain("border-focus/60");
+    expect(waiting).toContain("ring-focus/10");
+    expect(waiting).toContain("hover:bg-hover");
+    expect(waiting).toContain("active:bg-selected");
+    expect(waiting).not.toContain("press");
+    expect(waiting).not.toContain("w-[3px]");
+
+    const onlyWaiting = renderToStaticMarkup(<Card accent="waiting">等待</Card>);
+    expect(onlyWaiting).toContain("border-waiting/50");
+    expect(onlyWaiting).toContain("ring-waiting/15");
+  });
+
+  it("ListRow omits transition-colors, uses ctl-row height, text-base titles, and inset/bleed styling", () => {
+    const md = renderToStaticMarkup(
+      <ListRow title="acme-api" subtitle="my-mac" chevron label="项目 acme-api" onOpen={() => {}} />,
+    );
+    expect(md).not.toContain("transition-colors");
+    expect(md).toContain("min-h-ctl-row");
+    expect(md).toContain("py-1.5");
+    expect(md).toContain("text-base");
+    expect(md).toContain("mx-1");
+    expect(md).toContain("rounded-md");
+    expect(md).toContain("px-2.5");
+    expect(md).toContain("active:bg-selected");
+    expect(md).toContain("size-3.5");
+
+    const lg = renderToStaticMarkup(
+      <ListRow size="lg" title="acme-api Smith" detail="正在跑" selected look="bleed" label="Smith" onOpen={() => {}} />,
+    );
+    expect(lg).toContain("py-2.5");
+    expect(lg).toContain("font-medium");
+    expect(lg).toContain("bg-selected");
+    expect(lg).toContain("px-4");
+  });
+
+  it("Notice uses motion-appear, neutral error surface, and Button/IconButton controls", () => {
+    const err = renderToStaticMarkup(
+      <Notice tone="error" onRetry={() => {}} retryText="重连">
+        连不上 Firelink
+      </Notice>,
+    );
+    expect(err).toContain("motion-appear");
+    expect(err).toContain("bg-surface");
+    expect(err).toContain("text-danger");
+    expect(err).toContain('role="alert"');
+    expect(err).toContain("重连");
+  });
+
+  it("Disclosure and Reveal use motion-collapse and updated trigger sizes", () => {
+    const quiet = renderToStaticMarkup(
+      <Disclosure summary={<span>过程</span>}>
+        <div>细节</div>
+      </Disclosure>,
+    );
+    expect(quiet).toContain("min-h-ctl-xs");
+    expect(quiet).toContain("text-sm");
+    expect(quiet).toContain("ease-standard");
+    expect(quiet).toContain("motion-collapse");
+
+    const row = renderToStaticMarkup(
+      <Disclosure look="row" summary={<span>事件</span>}>
+        <div>内容</div>
+      </Disclosure>,
+    );
+    expect(row).toContain("min-h-ctl-row");
+
+    const reveal = renderToStaticMarkup(
+      <Reveal open>
+        <span>展开项</span>
+      </Reveal>,
+    );
+    expect(reveal).toContain("motion-collapse");
+    expect(reveal).toContain("展开项");
+  });
+
+  it("CodeBlock renders header, text-sm mono body, and footer expand button", () => {
+    const longCode = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n");
+    const html = renderToStaticMarkup(<CodeBlock caption="a.ts" label="代码" code={longCode} />);
+    expect(html).toContain("rounded-lg");
+    expect(html).toContain("bg-surface-sunken");
+    expect(html).toContain("font-mono text-sm leading-5");
+    expect(html).toContain("py-2.5");
+    expect(html).toContain("显示全部 12 行");
+  });
+
+  it("Markdown and LazyMarkdown use text-md prose scale and updated element classes", () => {
+    const html = renderToStaticMarkup(
+      <Markdown>{"# 标题\n\n第一段\n\n- 列表\n\n> 引用\n\n`code`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n[链接](https://example.com)\n\n---"}</Markdown>,
+    );
+    expect(html).toContain("text-md");
+    expect(html).toContain("text-lg font-medium");
+    expect(html).toContain("marker:text-tertiary");
+    expect(html).toContain("border-border-strong");
+    expect(html).toContain("rounded-xs");
+    expect(html).toContain("text-sm");
+    expect(html).toContain("decoration-link/40");
+    expect(html).toContain("my-6");
+
+    const fallback = renderToStaticMarkup(<LazyMarkdown>加载前纯文本</LazyMarkdown>);
+    expect(fallback).toContain("text-md");
+  });
+
+  it("EmptyState and SectionHeader apply updated icon tile, motion-appear, and ctl-xs sizing", () => {
+    const empty = renderToStaticMarkup(<EmptyState icon={AddIcon} title="暂无任务" detail="先派发一个任务" />);
+    expect(empty).toContain("motion-appear");
+    expect(empty).toContain("size-10");
+    expect(empty).toContain("rounded-lg");
+    expect(empty).toContain("bg-surface-sunken");
+    expect(empty).toContain("text-tertiary");
+    expect(empty).toContain("text-base font-medium");
+    expect(empty).toContain("max-w-80");
+
+    const header = renderToStaticMarkup(<SectionHeader title="任务" count={3} trailing="全部" />);
+    expect(header).toContain("min-h-ctl-xs");
+    expect(header).toContain("text-xs font-medium text-secondary");
+    expect(header).toContain("tabular-nums");
+  });
+});

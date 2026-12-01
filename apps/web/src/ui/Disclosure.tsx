@@ -5,14 +5,16 @@ import type { ReactNode } from "react";
 import { ForwardIcon } from "./icons";
 
 const trigger = cva(
-  "group/disclosure flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-left outline-none select-none hover:bg-hover pointer-coarse:min-h-11",
+  "group/disclosure relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
   {
     variants: {
       look: {
         // A step of the agent's work: small, secondary (docs/layout.md 11.3).
-        quiet: "min-h-7 px-1.5 text-xs text-secondary",
+        // Invisible hit-area expansion keeps coarse touch targets >= 44 px without changing fine height.
+        quiet:
+          "min-h-ctl-xs px-1.5 text-sm text-secondary hover:text-text pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1.5",
         // A thing that happened (按事分组): a full row.
-        row: "min-h-9 px-2 text-sm text-text",
+        row: "min-h-ctl-row px-2 text-sm text-text",
       },
     },
     defaultVariants: { look: "quiet" },
@@ -50,13 +52,13 @@ export function Disclosure({
       <Base.Trigger className={trigger({ look })}>
         <ForwardIcon
           aria-hidden
-          className="size-3.5 shrink-0 text-tertiary transition-transform duration-fast group-data-[panel-open]/disclosure:rotate-90"
+          className="size-3.5 shrink-0 text-tertiary transition-transform duration-fast ease-standard group-data-[panel-open]/disclosure:rotate-90"
         />
         <span className="flex min-w-0 flex-1 items-center gap-1.5">{summary}</span>
       </Base.Trigger>
       <Base.Panel
         hiddenUntilFound
-        className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-base ease-standard data-ending-style:h-0 data-starting-style:h-0 [&[hidden]:not([hidden='until-found'])]:hidden"
+        className="motion-collapse [&[hidden]:not([hidden='until-found'])]:hidden"
       >
         {children}
       </Base.Panel>

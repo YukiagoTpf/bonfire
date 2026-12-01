@@ -21,13 +21,13 @@ import { useAnnounce } from "@/ui/LiveRegion";
 import { Markdown } from "@/ui/Markdown";
 import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
-import { Pill } from "@/ui/Pill";
+import { Pill, PillSummary } from "@/ui/Pill";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { Sheet } from "@/ui/Sheet";
-import { SkeletonRow, SkeletonText } from "@/ui/Skeleton";
+import { Skeleton, SkeletonRow, SkeletonText } from "@/ui/Skeleton";
 import { Spinner } from "@/ui/Spinner";
 import { StateCounts } from "@/ui/StateCounts";
-import { StateLabel } from "@/ui/StatusDot";
+import { StateLabel, StatusDot } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
 
 import { SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM } from "../fixtures/base";
@@ -157,37 +157,129 @@ export function AgentPrimitivesShowcase() {
 
 export function ButtonsShowcase() {
   const [busy, setBusy] = useState(false);
+  const sizes = ["lg", "md", "sm"] as const;
   return (
     <Page>
-      <Shelf title="Button：variant × size（一屏最多一个 primary，1.6）">
-        <Button variant="primary">跟 Fire Keeper 说</Button>
-        <Button>允许</Button>
-        <Button variant="ghost">打回</Button>
-        <Button variant="danger">结束</Button>
-        <Button size="sm">提交回答</Button>
-        <Button disabled>不能点</Button>
+      <Shelf title="Button：variant × size（lg / md / sm，一屏最多一个 primary，1.6）">
+        <div className="flex w-full flex-col gap-3">
+          {sizes.map((size) => (
+            <div key={size} className="flex flex-wrap items-center gap-3">
+              <span data-dev-note className="w-8 text-xs text-tertiary">
+                {size}
+              </span>
+              <Button variant="primary" size={size}>
+                跟 Fire Keeper 说
+              </Button>
+              <Button variant="secondary" size={size}>
+                允许
+              </Button>
+              <Button variant="ghost" size={size}>
+                打回
+              </Button>
+              <Button variant="danger" size={size}>
+                结束
+              </Button>
+              <Button variant="secondary" size={size}>
+                <Icons.AddIcon aria-hidden />
+                新建会话
+              </Button>
+            </div>
+          ))}
+        </div>
       </Shelf>
-      <Shelf title="正在执行：转圈、宽度不变、不能再点（1.8）">
-        <Button
-          busy={busy}
-          onClick={() => {
-            setBusy(true);
-            setTimeout(() => setBusy(false), 1500);
-          }}
-        >
-          压缩上下文
-        </Button>
-        <Button variant="primary" busy>
-          恢复会话
-        </Button>
+      <Shelf title="Button 状态：disabled、busy、done（1.8、1.12）">
+        <div className="flex w-full flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span data-dev-note className="w-16 text-xs text-tertiary">
+              disabled
+            </span>
+            <Button variant="primary" disabled>
+              不能点
+            </Button>
+            <Button variant="secondary" disabled>
+              不能点
+            </Button>
+            <Button variant="ghost" disabled>
+              不能点
+            </Button>
+            <Button variant="danger" disabled>
+              不能点
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span data-dev-note className="w-16 text-xs text-tertiary">
+              busy
+            </span>
+            <Button
+              busy={busy}
+              onClick={() => {
+                setBusy(true);
+                setTimeout(() => setBusy(false), 1500);
+              }}
+            >
+              压缩上下文
+            </Button>
+            <Button variant="primary" busy>
+              恢复会话
+            </Button>
+            <Button variant="danger" busy>
+              结束会话
+            </Button>
+            <Button size="sm" busy>
+              提交回答
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span data-dev-note className="w-16 text-xs text-tertiary">
+              done
+            </span>
+            <Button done="已允许">允许这一次</Button>
+            <Button variant="primary" done="已保存">
+              保存设置
+            </Button>
+            <Button size="sm" done="已复制">
+              复制命令
+            </Button>
+          </div>
+        </div>
       </Shelf>
-      <Shelf title="IconButton：只放图标，读屏名字是动词 + 对象（1.1、1.2）">
-        <IconButton icon={Icons.MoreIcon} label="acme-api Keeper 的更多操作" />
-        <IconButton icon={Icons.AddIcon} label="新建会话" variant="secondary" />
-        <IconButton icon={Icons.SendIcon} label="发送消息" variant="primary" shape="round" />
-        <IconButton icon={Icons.StopIcon} label="中断这一轮" variant="danger" shape="round" />
-        <IconButton icon={Icons.RetryIcon} label="重试发送" size="sm" />
-        <IconButton icon={Icons.CopyIcon} label="复制恢复命令" busy />
+      <Shelf title="IconButton：variant × size × shape × state（1.1、1.2）">
+        <div className="flex w-full flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span data-dev-note className="w-20 text-xs text-tertiary">
+              md square
+            </span>
+            <IconButton icon={Icons.MoreIcon} label="acme-api Keeper 的更多操作" />
+            <IconButton icon={Icons.AddIcon} label="新建会话" variant="secondary" />
+            <IconButton icon={Icons.SendIcon} label="发送消息" variant="primary" />
+            <IconButton icon={Icons.StopIcon} label="中断这一轮" variant="danger" />
+            <IconButton icon={Icons.ShareIcon} label="分享会话" variant="secondary" disabled />
+            <IconButton icon={Icons.CopyIcon} label="复制恢复命令" busy />
+            <IconButton icon={Icons.CopyIcon} label="已复制恢复命令" done />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span data-dev-note className="w-20 text-xs text-tertiary">
+              md round
+            </span>
+            <IconButton icon={Icons.MoreIcon} label="圆形更多操作" shape="round" />
+            <IconButton icon={Icons.AddIcon} label="圆形新建会话" variant="secondary" shape="round" />
+            <IconButton icon={Icons.SendIcon} label="圆形发送消息" variant="primary" shape="round" />
+            <IconButton icon={Icons.StopIcon} label="圆形中断这一轮" variant="danger" shape="round" />
+            <IconButton icon={Icons.SendIcon} label="禁用的发送消息" variant="primary" shape="round" disabled />
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span data-dev-note className="w-20 text-xs text-tertiary">
+              sm
+            </span>
+            <IconButton icon={Icons.RetryIcon} label="重试发送" size="sm" />
+            <IconButton icon={Icons.AddIcon} label="小号新建会话" variant="secondary" size="sm" />
+            <IconButton icon={Icons.SendIcon} label="小号发送消息" variant="primary" size="sm" shape="round" />
+            <IconButton icon={Icons.StopIcon} label="小号中断这一轮" variant="danger" size="sm" shape="round" />
+            <IconButton icon={Icons.RetryIcon} label="禁用的重试" size="sm" disabled />
+            <IconButton icon={Icons.CopyIcon} label="小号正在复制" size="sm" busy />
+            <IconButton icon={Icons.CopyIcon} label="小号已复制" size="sm" done />
+          </div>
+        </div>
       </Shelf>
       <Shelf title="图标（1.9 的意思）">
         {Object.entries(Icons)
@@ -288,14 +380,27 @@ export function RowsShowcase() {
           </li>
         ))}
       </ul>
-      <Note title="状态：点 + 字（4.3）" />
-      <div className="flex flex-wrap gap-4 px-4 py-2 text-sm">
+      <Note title="状态：点 + 字、状态数目、数字角标（4.1、4.3）" />
+      <div className="flex flex-wrap items-center gap-4 px-4 py-2">
         <StateLabel tone="waiting">要你回答</StateLabel>
         <StateLabel tone="working">工作中</StateLabel>
         <StateLabel tone="new">新进展</StateLabel>
         <StateLabel tone="idle">空闲</StateLabel>
         <StateLabel tone="offline">离线</StateLabel>
+      </div>
+      <div className="flex flex-wrap items-center gap-4 px-4 py-2">
+        <span className="inline-flex items-center gap-2">
+          <StatusDot tone="waiting" />
+          <StatusDot tone="working" />
+          <StatusDot tone="new" />
+          <StatusDot tone="idle" />
+          <StatusDot tone="offline" />
+        </span>
+        <StateCounts waiting={1} working={2} fresh={0} />
+        <StateCounts waiting={0} working={1} fresh={3} />
         <CountBadge count={3} label="3 件要你回答" />
+        <CountBadge count={12} label="12 件要你回答" />
+        <CountBadge count={128} label="128 件要你回答" />
       </div>
       <Note title="卡片（要你回答的左边红竖条）" />
       <div className="grid max-w-xl gap-3 px-4 pb-6">
@@ -389,17 +494,37 @@ export function AvatarsShowcase() {
 export function ControlsShowcase() {
   const [model, setModel] = useState("Opus 5.5");
   const [effort, setEffort] = useState("high");
-  const [tab, setTab] = useState<"talk" | "team">("talk");
+  const [tab, setTab] = useState<"talk" | "team" | "tasks">("talk");
+  const [stretchTab, setStretchTab] = useState<"log" | "notes" | "tasks">("notes");
+  const [choice, setChoice] = useState<string[]>(["first"]);
+  const [ownChoice, setOwnChoice] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [sheet, setSheet] = useState(false);
   return (
     <Page>
-      <Shelf title="胶囊：能换的带菜单；不能换的只显示值，不能点（1.11）">
+      <Shelf title="胶囊（幽灵态）与 PillSummary：能换的带菜单；不能换的只显示值（1.11）">
         <Pill label="模型" menu={<MenuChoices label="模型" value={model} options={["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"].map((m) => ({ value: m, label: m }))} onChange={setModel} />}>
           {model}
         </Pill>
         <Pill label="思考强度" menu={<MenuChoices label="思考强度" value={effort} options={["low", "medium", "high", "xhigh", "max"].map((m) => ({ value: m, label: m }))} onChange={setEffort} />}>
           {effort}
+        </Pill>
+        <Pill
+          label="权限模式"
+          tone="warning"
+          menu={
+            <MenuChoices
+              label="权限模式"
+              value="auto"
+              options={[
+                { value: "default", label: "default", detail: "逐个确认" },
+                { value: "auto", label: "auto", detail: "自动放行", warning: true },
+              ]}
+              onChange={() => {}}
+            />
+          }
+        >
+          auto
         </Pill>
         <Pill label="权限模式">read-only</Pill>
         <Pill label="权限模式" tone="warning">
@@ -414,23 +539,52 @@ export function ControlsShowcase() {
         <Pill label="模型" disabled menu={<MenuLabel>工作中不能换</MenuLabel>}>
           gpt-5.5
         </Pill>
+        <div className="w-full">
+          <PillSummary
+            label="改模型、思考强度和权限模式"
+            items={[
+              { key: "model", text: model },
+              { key: "effort", text: effort },
+              { key: "mode", text: "auto", tone: "warning" },
+              { key: "ctx", text: "上下文 97%", tone: "danger" },
+            ]}
+            onOpen={() => setSheet(true)}
+          />
+        </div>
       </Shelf>
-      <Shelf title="分段（Tabs）">
+      <Shelf title="分段（Tabs）：默认与 stretch、带数字角标">
         <Tabs
-          label="对话或队伍"
+          label="对话、队伍或任务"
           value={tab}
           onChange={setTab}
           items={[
             { value: "talk", label: "对话" },
             { value: "team", label: "队伍", count: 2 },
+            { value: "tasks", label: "任务", count: 12 },
           ]}
         />
+        <div className="w-full max-w-sm">
+          <Tabs
+            stretch
+            label="项目页签"
+            value={stretchTab}
+            onChange={setStretchTab}
+            items={[
+              { value: "log", label: "流水" },
+              { value: "notes", label: "沉淀", count: 4 },
+              { value: "tasks", label: "任务" },
+            ]}
+          />
+        </div>
       </Shelf>
-      <Shelf title="菜单、确认框、面板">
+      <Shelf title="菜单（含混排图标对齐）、确认框、面板">
         <Menu trigger={<Button>打开菜单</Button>} align="start">
           <MenuLabel>修登录超时</MenuLabel>
           <MenuItem icon={Icons.RenameIcon}>改名字</MenuItem>
-          <MenuItem icon={Icons.FaceIcon}>换头像</MenuItem>
+          <MenuItem icon={Icons.FaceIcon} detail="推荐">
+            换头像
+          </MenuItem>
+          <MenuItem detail="对齐占位">只留文字也对齐</MenuItem>
           <MenuItem icon={Icons.ChangesIcon} disabled>
             看改动（工作中灰着）
           </MenuItem>
@@ -438,6 +592,12 @@ export function ControlsShowcase() {
           <MenuItem icon={Icons.DisbandIcon} danger onSelect={() => setConfirm(true)}>
             解散队伍
           </MenuItem>
+        </Menu>
+        <Menu trigger={<Button variant="ghost">纯文字菜单</Button>} align="start">
+          <MenuItem detail="推荐">只这一次</MenuItem>
+          <MenuItem>这个会话里都允许</MenuItem>
+          <MenuSeparator />
+          <MenuItem>打开会话</MenuItem>
         </Menu>
         <Button onClick={() => setConfirm(true)}>结束会话…</Button>
         <Button onClick={() => setSheet(true)}>打开面板</Button>
@@ -452,6 +612,22 @@ export function ControlsShowcase() {
         <Sheet open={sheet} onOpenChange={setSheet} title="任务">
           <SkeletonText lines={4} />
         </Sheet>
+      </Shelf>
+      <Shelf title="LineInput 与 ChoiceList（单行输入与选项行）">
+        <div className="flex w-full max-w-md flex-col gap-3">
+          <LineInput placeholder="随手记一句…" sendLabel="记给 Fire Keeper" onSend={() => {}} onAttach={() => {}} />
+          <LineInput placeholder="为什么拒绝，让它怎么做" sendLabel="拒绝并发出说明" onSend={() => {}} busy />
+          <ChoiceList
+            label="引导放在哪一步？"
+            value={choice}
+            onChange={setChoice}
+            options={[
+              { value: "first", label: "第一次进首页", detail: "有内容可指，能跳过", recommended: true },
+              { value: "signup", label: "注册完马上", detail: "人人都看到，可能嫌烦" },
+            ]}
+            own={{ text: ownChoice, onText: setOwnChoice, onSubmit: () => setChoice([]) }}
+          />
+        </div>
       </Shelf>
       <Shelf title="折叠（最多两层，7.6）">
         <div className="w-full max-w-xl">
@@ -589,16 +765,41 @@ export function MarkdownShowcase() {
 export function LoadingShowcase() {
   return (
     <Page>
-      <Note title="没有缓存时的占位：静态，不闪（5.2、5.3、9.1）" />
+      <Note title="没有缓存时的占位：Skeleton 通用块、SkeletonRow、SkeletonText（静态，9.1）" />
+      <div className="flex max-w-xl flex-col gap-4 px-4 py-3">
+        <div className="flex items-center gap-3">
+          <Skeleton className="size-10 shrink-0" />
+          <div className="flex flex-1 flex-col gap-2">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-3 w-64 max-w-full" />
+          </div>
+        </div>
+        <SkeletonText lines={3} />
+      </div>
       <div className="max-w-xl bg-surface">
         <SkeletonRow />
         <SkeletonRow />
         <SkeletonRow />
       </div>
-      <Note title="转圈：和字的中线对齐（7.5）" />
-      <p className="flex items-center gap-2 px-4 text-sm text-secondary">
-        <Spinner /> 正在压缩上下文…
-      </p>
+      <Note title="转圈：SVG 轨道 + 90° 弧，sm / md / lg，和字的中线对齐（7.5、9.1）" />
+      <div className="flex flex-wrap items-center gap-6 px-4 py-3">
+        <span className="inline-flex items-center gap-2 text-xs text-secondary">
+          <Spinner size="sm" />
+          <span data-dev-note>sm (12)</span>
+        </span>
+        <span className="inline-flex items-center gap-2 text-sm text-secondary">
+          <Spinner size="md" />
+          正在压缩上下文…
+        </span>
+        <span className="inline-flex items-center gap-2 text-sm text-secondary">
+          <Spinner size="lg" />
+          <span data-dev-note>lg (24)</span>
+        </span>
+        <span className="inline-flex items-center gap-2 rounded-md bg-ink px-3 py-1.5 text-sm text-on-ink">
+          <Spinner size="md" tone="current" />
+          正在恢复…
+        </span>
+      </div>
       <Note title="空：说现在的情况，给下一步（5.1）" />
       <EmptyState title="都在自己跑，没有要你回答的" detail="新的进展和要你定的事会出现在这里。" action={<Button variant="primary">跟 Fire Keeper 说</Button>} />
     </Page>

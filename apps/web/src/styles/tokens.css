@@ -58,6 +58,11 @@
   /* Not a state (ui-guidelines 4.1) */
   --danger: #d1242f;
   --on-danger: #ffffff;
+  /* A solid red control (end, stop): white on deep red in both themes; the
+     dark theme's danger is a light red made for text, too pale to fill. */
+  --danger-solid: #c4282e;
+  --danger-solid-hover: #ad2228;
+  --on-danger-solid: #ffffff;
   --warning: #9a6700;
   --diff-added: #1a7f37;
   --diff-removed: #cf222e;
@@ -199,6 +204,9 @@
 
   --danger: #ff7b72;
   --on-danger: #18181b;
+  --danger-solid: #c4282e;
+  --danger-solid-hover: #d63a40;
+  --on-danger-solid: #ffffff;
   --warning: #d29922;
   --diff-added: #3fb950;
   --diff-removed: #f85149;
@@ -271,6 +279,9 @@
 
   --color-danger: var(--danger);
   --color-on-danger: var(--on-danger);
+  --color-danger-solid: var(--danger-solid);
+  --color-danger-solid-hover: var(--danger-solid-hover);
+  --color-on-danger-solid: var(--on-danger-solid);
   --color-warning: var(--warning);
   --color-diff-added: var(--diff-added);
   --color-diff-removed: var(--diff-removed);

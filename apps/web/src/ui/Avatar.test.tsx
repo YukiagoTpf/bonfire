@@ -6,7 +6,8 @@ import { baseSnapshot, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM } from "@/dev/fixtures/b
 import { TransportProvider } from "@/model/hub";
 import type { Transport } from "@/model/transport";
 
-import { ProjectAvatar, SessionAvatar } from "./Avatar";
+import { FireKeeperAvatar } from "./FireKeeperAvatar";
+import { ProjectAvatar, SessionAvatar, SuperAgentAvatar } from "./Avatar";
 
 const BLOB_A = `/v1/blobs/${"a".repeat(32)}?session=m1%2Fnative%2Fclaude%3Aa`;
 const PERSONA_CLAUDE = "/v1/personas/claude?v=11111111111111111111111111111111";
@@ -121,5 +122,21 @@ describe("SessionAvatar", () => {
     );
     expect(html).toContain('data-project-avatar="repo"');
     expect(html).toContain(SAMPLE_PNG_BLUE);
+  });
+});
+
+describe("Avatar radii", () => {
+  it("uses rounded-md on tiles, rounded-sm on xs, and rounded-full on FireKeeperAvatar", () => {
+    const mdHtml = renderToStaticMarkup(<ProjectAvatar project="acme-api" size="md" />);
+    expect(mdHtml).toContain("rounded-md");
+
+    const xsHtml = renderToStaticMarkup(<ProjectAvatar project="acme-api" size="xs" />);
+    expect(xsHtml).toContain("rounded-sm");
+
+    const superHtml = renderToStaticMarkup(<SuperAgentAvatar size="sm" />);
+    expect(superHtml).toContain("rounded-md");
+
+    const fkHtml = renderToStaticMarkup(<FireKeeperAvatar size="capsule" avatar={null} />);
+    expect(fkHtml).toContain("rounded-full");
   });
 });

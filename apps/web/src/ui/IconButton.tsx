@@ -8,23 +8,30 @@ import { Spinner } from "./Spinner";
 import { Tooltip } from "./Tooltip";
 
 const iconButton = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors duration-fast disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center outline-none select-none press press-icon focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-default [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        ghost: "text-secondary hover:bg-hover hover:text-text",
-        secondary: "border border-border bg-surface text-text hover:bg-hover",
+        ghost:
+          "text-secondary hover:bg-hover hover:text-text active:bg-selected disabled:hover:bg-transparent disabled:hover:text-secondary disabled:active:bg-transparent aria-disabled:hover:bg-transparent aria-disabled:hover:text-secondary aria-disabled:active:bg-transparent",
+        secondary:
+          "border border-border bg-surface text-text shadow-xs before:pointer-events-none before:absolute before:inset-0 before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
         // Send: the session page's one solid button (1.6).
-        primary: "bg-ink text-on-ink hover:bg-ink/88",
-        // Stop while the agent works (1.6).
-        danger: "bg-danger text-on-danger hover:bg-danger/88",
+        primary:
+          "bg-ink text-on-ink hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
+        // Stop while the agent works (1.6); a solid deep red in both themes (danger-solid).
+        danger:
+          "bg-danger-solid text-on-danger-solid hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
       },
       size: {
-        compact: "size-5 pointer-coarse:size-11 [&_svg]:size-3",
-        sm: "size-7 pointer-coarse:size-11 [&_svg]:size-4",
-        md: "size-9 pointer-coarse:size-11 [&_svg]:size-5",
+        // 20 px, for removing an attachment chip; a finger still gets 44x44 (2.2).
+        compact: "size-5 [&_svg]:size-3 pointer-coarse:after:absolute pointer-coarse:after:-inset-3",
+        // Coarse sm is 36 px; -inset-1 expands the invisible hit area to 44x44 (2.1, 2.2).
+        sm: "size-ctl-sm [&_svg]:size-4 pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
+        // 18 px icon in a 32 px desktop / 44 px touch box keeps visual weight proportional to sm.
+        md: "size-ctl-md [&_svg]:size-4.5",
       },
-      shape: { square: "", round: "rounded-full" },
+      shape: { square: "rounded-md before:rounded-md", round: "rounded-full before:rounded-full" },
     },
     defaultVariants: { variant: "ghost", size: "md", shape: "square" },
   },
@@ -68,6 +75,7 @@ export function IconButton({
     "aria-label": label,
     "aria-keyshortcuts": keyShortcuts,
     "aria-busy": busy || undefined,
+    "aria-disabled": busy ? true : undefined,
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
       if (busy) {
         event.preventDefault();
@@ -75,7 +83,11 @@ export function IconButton({
       }
       onClick?.(event);
     },
-    children: busy ? <Spinner tone="current" /> : done ? <DoneIcon aria-hidden /> : <IconGlyph aria-hidden />,
+    children: (
+      <span className="relative inline-flex items-center justify-center">
+        {busy ? <Spinner tone="current" /> : done ? <DoneIcon aria-hidden /> : <IconGlyph aria-hidden />}
+      </span>
+    ),
   };
   const element = useRender({ defaultTagName: "button", render, props: mergeProps<"button">(own, props) });
   return noTooltip ? element : <Tooltip label={hint ? `${label}（${hint}）` : label}>{element}</Tooltip>;

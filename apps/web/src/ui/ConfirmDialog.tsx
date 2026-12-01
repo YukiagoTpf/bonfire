@@ -15,6 +15,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  tone = "danger",
   onConfirm,
 }: {
   open: boolean;
@@ -23,6 +24,7 @@ export function ConfirmDialog({
   description?: string;
   /** A verb: 「结束」「删除」「解散」. */
   confirmLabel: string;
+  tone?: "danger" | "primary";
   onConfirm: () => Promise<void> | void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -43,20 +45,19 @@ export function ConfirmDialog({
       }}
     >
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-50 bg-overlay/40 transition-opacity duration-base data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Base.Backdrop className="fixed inset-0 z-50 bg-scrim motion-scrim" />
         <Base.Popup
           role="alertdialog"
-          // oxlint-disable-next-line bonfire/spacing-scale -- 20 px inside the dialog: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-          className="fixed top-1/2 left-1/2 z-50 w-[min(24rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-surface-raised p-5 shadow-lg outline-none transition-[opacity,scale] duration-base data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0"
+          // oxlint-disable-next-line bonfire/spacing-scale -- 20 px dialog padding per surface spec
+          className="fixed inset-0 z-50 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-dialog overflow-y-auto rounded-xl border border-border bg-surface-raised p-5 shadow-dialog outline-none motion-dialog"
         >
-          <Base.Title className="text-base font-medium text-text">{title}</Base.Title>
-          {description ? <Base.Description className="mt-2 text-sm text-secondary">{description}</Base.Description> : null}
-          {/* oxlint-disable-next-line bonfire/spacing-scale -- 20 px above the dialog's buttons: off the 2.4 scale; moving it changes the layout, so it waits for a decision */}
-          <div className="mt-5 flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Base.Title className="text-lg font-medium text-text">{title}</Base.Title>
+          {description ? <Base.Description className="mt-2 text-base text-secondary">{description}</Base.Description> : null}
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="secondary" size="md" onClick={() => onOpenChange(false)} disabled={busy}>
               取消
             </Button>
-            <Button variant="danger" busy={busy} onClick={confirm}>
+            <Button variant={tone} size="md" busy={busy} onClick={confirm}>
               {confirmLabel}
             </Button>
           </div>

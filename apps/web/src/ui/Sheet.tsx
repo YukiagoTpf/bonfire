@@ -34,19 +34,24 @@ export function Sheet({
   return (
     <Base.Root open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onClosed ? (next) => { if (!next) onClosed(); } : undefined}>
       <Base.Portal>
-        <Base.Backdrop data-sheet-below-titlebar={belowTitleBar || undefined} className="fixed inset-0 z-40 bg-overlay/40 transition-opacity duration-base data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
+        <Base.Backdrop data-sheet-below-titlebar={belowTitleBar || undefined} className="fixed inset-0 z-40 bg-scrim motion-scrim" />
         <Base.Popup
           finalFocus={finalFocus}
           data-sheet-below-titlebar={belowTitleBar || undefined}
           className={
             side === "start"
-              ? "fixed inset-y-0 left-0 z-40 flex w-80 max-w-full flex-col rounded-r-xl border border-border bg-surface-raised shadow-lg outline-none transition-transform duration-base ease-standard data-[ending-style]:-translate-x-full data-[starting-style]:-translate-x-full"
-              : "fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-xl border border-border bg-surface-raised shadow-lg outline-none transition-transform duration-base ease-standard data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-96 md:rounded-none md:rounded-l-xl md:data-[ending-style]:translate-x-full md:data-[ending-style]:translate-y-0 md:data-[starting-style]:translate-x-full md:data-[starting-style]:translate-y-0"
+              ? "fixed inset-y-0 left-0 z-40 flex w-80 max-w-full flex-col rounded-r-xl border border-border bg-surface-raised shadow-dialog outline-none motion-sheet-start"
+              : "fixed inset-x-0 bottom-0 z-40 flex max-h-[85dvh] flex-col rounded-t-xl border border-border bg-surface-raised shadow-dialog outline-none motion-sheet-bottom md:inset-y-0 md:right-0 md:left-auto md:max-h-none md:w-96 md:rounded-none md:rounded-l-xl md:motion-sheet-end"
           }
         >
-          <div className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-4">
-            <Base.Title className="min-w-0 flex-1 truncate text-base font-medium">{title}</Base.Title>
-            <Base.Close render={<IconButton icon={CloseIcon} label={closeLabel} noTooltip />} />
+          {side === "auto" ? (
+            <div aria-hidden className="flex shrink-0 justify-center pt-2 md:hidden">
+              <span className="h-1 w-9 rounded-full bg-border-strong" />
+            </div>
+          ) : null}
+          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+            <Base.Title className="min-w-0 flex-1 truncate text-lg font-medium text-text">{title}</Base.Title>
+            <Base.Close render={<IconButton icon={CloseIcon} label={closeLabel} size="sm" variant="ghost" noTooltip />} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
         </Base.Popup>

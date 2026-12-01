@@ -20,13 +20,17 @@ export interface ChoiceListHandle {
 }
 
 const row =
-  "flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-left outline-none transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+  "flex min-h-ctl-lg w-full cursor-pointer items-start gap-3 rounded-md border px-3 py-2 text-left outline-none select-none press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
-/** A row's number, for the keyboard; only with a mouse, never on touch screens (11.1). */
+/** A row's number, for the keyboard; only with a mouse, never on touch screens (8.11, 11.1). */
 function RowNumber({ n }: { n: number }) {
+  if (n > 9) return <span aria-hidden className="hidden min-w-4 shrink-0 pointer-fine:inline-block" />;
   return (
-    <span aria-hidden className="mt-0.5 hidden w-3 shrink-0 text-xs text-tertiary tabular-nums pointer-fine:inline">
-      {n <= 9 ? n : ""}
+    <span
+      aria-hidden
+      className="mt-0.5 hidden min-w-4 shrink-0 items-center justify-center rounded-xs border border-border bg-surface-sunken px-1 text-2xs text-tertiary tabular-nums pointer-fine:inline-flex"
+    >
+      {n}
     </span>
   );
 }
@@ -150,7 +154,7 @@ export function ChoiceList({
               rows.current[index] = el;
             }}
             onClick={() => choose(option.value)}
-            className={cn(row, on ? "border-focus bg-selected" : "border-border bg-surface hover:bg-hover")}
+            className={cn(row, on ? "border-focus/60 bg-selected" : "border-border bg-surface hover:bg-hover")}
           >
             <RowNumber n={index + 1} />
             <span className="flex min-w-0 flex-1 flex-col">

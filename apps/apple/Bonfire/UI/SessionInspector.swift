@@ -88,11 +88,6 @@ struct SessionInspectorView: View {
                 content
                     .navigationTitle("检视")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("关闭") { onDismissSheet() }
-                        }
-                    }
                     .navigationDestination(item: $pickedFile) { file in
                         FileDiffPage(file: file)
                     }

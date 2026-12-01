@@ -66,7 +66,7 @@ struct HHomePage: View {
                             hubs: hubs,
                             item: item,
                             card: card(item.worker ?? item.session),
-                            onOpen: { open(item.worker ?? item.session) }
+                            onOpen: { open(item.worker ?? item.session, atAsk: true) }
                         )
                     }
                 } header: {
@@ -190,8 +190,9 @@ struct HHomePage: View {
         return stayed + stable.filter { !stayIds.contains($0.id) }
     }
 
-    private func open(_ s: HubSession) {
-        nav.open(.session(hub: s.hubId, key: s.session.ref.key))
+    /// `atAsk`: from 「需要你」, scroll to the waiting card (layout.md 12.1).
+    private func open(_ s: HubSession, atAsk: Bool = false) {
+        nav.open(.session(hub: s.hubId, key: s.session.ref.key, openAtAsk: atAsk))
     }
 
     private func card(_ s: HubSession) -> Interaction? {

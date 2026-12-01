@@ -68,7 +68,7 @@ struct HPadShell: View {
             case .project(let name, _, let hubId, let projectId, let tab):
                 selection = .project(name: name, hubId: hubId, projectId: projectId, tab: tab)
                 nav.path = []
-            case .session(let hubId, let key):
+            case .session(let hubId, let key, _):
                 selection = .session(hubId: hubId, key: key)
                 nav.path = []
             case .solo:

@@ -1,43 +1,14 @@
 import SwiftUI
 
-/// Unified status mark for children summaries, sheet rows, and Smith dispatch lines
-/// (docs/layout.md 12.1; docs/ui-guidelines.md 4.3, 9.2).
+/// Status mark for children summaries, sheet rows, and Smith dispatch lines: the
+/// lists' HStateMark (docs/layout.md 12.1; docs/ui-guidelines.md 4.3, 9.1).
 struct SessionStateMark: View {
     let state: SessionMarkState
     var size: CGFloat = 10
 
-    @Environment(\.accessibilityReduceMotion) private var still
-
     var body: some View {
-        Group {
-            switch state {
-            case .asks:
-                Image(systemName: "circle")
-                    .font(.system(size: size, weight: .bold))
-                    .foregroundStyle(StateTone.needsYou.dot)
-                    .symbolEffect(.breathe.pulse, options: .repeat(.continuous), isActive: !still)
-            case .error:
-                Image(systemName: "circle.fill")
-                    .font(.system(size: size))
-                    .foregroundStyle(StateTone.needsYou.dot)
-            case .working:
-                Image(systemName: "circle.fill")
-                    .font(.system(size: size))
-                    .foregroundStyle(StateTone.working.dot)
-            case .unseen:
-                Image(systemName: "circle.fill")
-                    .font(.system(size: size))
-                    .foregroundStyle(StateTone.unread.dot)
-            case .idle:
-                Image(systemName: "circle.fill")
-                    .font(.system(size: size))
-                    .foregroundStyle(StateTone.idle.dot)
-            case .ended:
-                Circle()
-                    .strokeBorder(StateTone.offline.dot, lineWidth: 1.5)
-                    .frame(width: size, height: size)
-            }
-        }
+        // Same marks as the lists (HStateMark): a still red ring, never breathing (ui-guidelines 9.1).
+        HStateMark(kind: HStateMarkKind(rawValue: state.rawValue) ?? .idle, size: size)
         .frame(width: max(14, size * 1.4), height: max(14, size * 1.4))
         .accessibilityHidden(true)
     }
@@ -175,11 +146,6 @@ struct ChildrenSheet: View {
             .listStyle(.insetGrouped)
             .navigationTitle(sheetTitle)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { isPresented = false }
-                }
-            }
             .safeAreaInset(edge: .bottom) {
                 if let n = board.current {
                     NoticeLine(kind: n.kind, text: n.text, action: n.action)

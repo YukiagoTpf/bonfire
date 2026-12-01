@@ -208,8 +208,6 @@ describe("Session screens restyling", () => {
           <SessionPane
             session={leader}
             workerFocused={false}
-            folded={false}
-            onFold={() => {}}
             onWorker={() => {}}
             onWorkerFocus={() => {}}
             onOpen={() => {}}
@@ -220,6 +218,7 @@ describe("Session screens restyling", () => {
     expect(sessionHtml).toContain("data-scroll-bottom");
     expect(sessionHtml).toContain('aria-label="到最新"');
     expect(sessionHtml).toContain("bg-linear-to-t from-bg to-transparent");
+    expect(sessionHtml).toContain("2 个 Worker");
 
     const workerHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>

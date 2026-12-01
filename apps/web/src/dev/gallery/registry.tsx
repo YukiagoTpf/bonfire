@@ -161,12 +161,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
         projectConflictNoteId: "ln-1",
       }),
       tasks: placeState("任务（6 种状态、验收标准与证据）", "default", { page: "agents", project: "acme-api", projectTab: "tasks" }),
-      sessions: placeState("会话（布局 H 会话段）", "default", { page: "agents", project: "acme-api", projectTab: "sessions" }),
       rename: placeState("改项目名（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "rename" }),
       merge: placeState("合并项目（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "merge" }),
-      legacy: placeState("旧 Firelink 降级（无 ledger 能力）", "legacy-hub", { page: "agents", project: "acme-api", projectTab: "sessions" }),
-      "no-smith": placeState("还没有 Smith：派活开一个（布局 I 的 Smith 标签）", "no-smith", { page: "agents", project: "notes", projectTab: "sessions" }),
-      "smith-ended": placeState("Smith 已结束：看上次的对话、恢复或派活开新的", "no-smith", { page: "agents", project: "web-shop", projectTab: "sessions" }),
+      legacy: placeState("旧 Firelink 降级（无 ledger 能力）", "legacy-hub", { page: "agents", project: "acme-api", projectTab: "tasks" }),
+      "no-smith": placeState("还没有 Smith：派活开一个", "no-smith", { page: "agents", project: "notes" }),
+      "smith-ended": placeState("Smith 已结束：看上次的对话、恢复或派活开新的", "no-smith", { page: "agents", project: "web-shop" }),
     },
   },
   "fire-keeper": {
@@ -201,10 +200,10 @@ export const GALLERY: Record<string, GalleryScreen> = {
           </Demo>
         ),
       },
-      project: placeState("项目页：仓库头像与会话人设", "avatars-custom", {
+      project: placeState("项目页：仓库头像与任务", "avatars-custom", {
         page: "agents",
         project: "acme-api",
-        projectTab: "sessions",
+        projectTab: "tasks",
       }),
     },
   },

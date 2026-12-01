@@ -1,27 +1,36 @@
 import { useRef, useState } from "react";
 
-import { useHub } from "@/model/hub";
-import { keeperHome } from "@/model/selectors";
-import type { HubSnapshot } from "@/model/types";
-import { Button } from "@/ui/Button";
-import { EmptyState } from "@/ui/EmptyState";
+import { useHub, useTransport } from "@/model/hub";
+import { NAMES } from "@/model/names";
+import { projectById, smithMachine } from "@/model/selectors";
+import { failureText, putBack } from "@/model/transport";
+import type { HubSnapshot, SessionView as Session } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
-import { AskKeeperIcon, ForwardIcon } from "@/ui/icons";
+import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
+import { EmptyState } from "@/ui/EmptyState";
+import { AskKeeperIcon, BackIcon, ForwardIcon, ProjectIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+import { LineInput } from "@/ui/LineInput";
 import { ListRow } from "@/ui/ListRow";
-import { SectionHeader } from "@/ui/SectionHeader";
+import { Notice } from "@/ui/Notice";
+import { Reveal } from "@/ui/Reveal";
 
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { treeReposOf, type Repo } from "../layoutI/model";
+import { NeedYouList } from "../NeedYouList";
 import { ConnectionLine, type OpenSession } from "../parts";
 import { leaderGroups, soloCount, soloSplit, steadySplit } from "./fleet";
-import { LeaderRow, SmithRow, SoloRow, type AskControls } from "./rows";
+import { LeaderRow, ProjectTreeRow, SoloRow, type AskControls } from "./rows";
 import { Rise, useArrived } from "./Rise";
 import { HOME_PAGE } from "./TopBar";
 import { asksUser } from "./useAsks";
 import { useInside } from "./useInside";
+import { useScrollEdgeKey } from "./useScrollEdge";
 
 export { leaderGroups };
 
-/** A project's Leaders shown before 「还有 N 个」. */
+/** A project's live Leaders shown before 「还有 N 个」. */
 const FOLD_AFTER = 3;
 
 /** No sessions anywhere but the Fire Keeper. */
@@ -46,6 +55,21 @@ export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
 }
 
 /**
+ * 「需要你 N」 (IA-1 UPDATE): every conversation waiting on the user, listed at the
+ * top of PhoneHome and FoldTree; tapping jumps straight to that conversation.
+ */
+export function NeedYouGroup({
+  onOpen,
+  selectedId,
+}: {
+  onOpen: OpenSession;
+  selectedId?: string;
+  compact?: boolean;
+}) {
+  return <NeedYouList variant="list" activeSessionId={selectedId} onSelect={(item) => onOpen(item.session.id)} />;
+}
+
+/**
  * 独行 (docs/layout.md 12.3): a solo session that waits on the user has a
  * row of its own, with its red dot, answered right there like the
  * Smiths' and the Leaders'; every other one, new or unread ones too, stays
@@ -57,7 +81,6 @@ export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
 export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskControls; onOpen: OpenSession; onSolo: () => void; selectedId?: string }) {
   const hub = useHub();
   const live = soloSplit(hub, (s) => asks.askOf(s) !== undefined || asks.held(s.id));
-  // While the pointer or the focus is in the group its rows stay put (7.10): the order they had then.
   const group = useRef<HTMLElement>(null);
   const inside = useInside(group);
   const [keep, setKeep] = useState<string[] | null>(null);
@@ -74,7 +97,6 @@ export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskContr
             <SoloRow session={s} asks={asks} onOpen={onOpen} selected={s.id === selectedId} />
           </li>
         ))}
-        {/* The whole list, the asking ones too; no red dot of its own: those rows above have theirs. */}
         <li>
           <ListRow title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={onSolo} />
         </li>
@@ -83,37 +105,87 @@ export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskContr
   );
 }
 
+/** Folded 「已完成 N」 row indented under a project in layout H's tree (IA-1). */
+export function EndedLeadersDisclosure({
+  leaders,
+  asks,
+  selectedId,
+  onOpen,
+  compact = false,
+}: {
+  leaders: Session[];
+  asks: AskControls;
+  selectedId?: string;
+  onOpen: OpenSession;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  if (leaders.length === 0) return null;
+  return (
+    <div className="pl-8">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="mx-1 flex min-h-ctl-sm w-fit cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+      >
+        <span className="tabular-nums">{`已完成 ${leaders.length}`}</span>
+        <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>
+          <ForwardIcon aria-hidden className="size-3.5 text-tertiary" />
+        </span>
+      </button>
+      <Reveal open={open}>
+        {open ? (
+          <ul aria-label="已完成的 Leader" className="flex flex-col gap-0.5 pt-0.5">
+            {leaders.map((l) => (
+              <li key={l.id}>
+                <LeaderRow leader={l} asks={asks} onOpen={onOpen} selected={l.id === selectedId} parts={compact ? ["doing", "time"] : undefined} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </Reveal>
+    </div>
+  );
+}
+
 /**
- * Layout H's Agents page on a phone (docs/layout.md section 12): every
- * Smith with its 「派活」, then the running
- * Leaders by project in two lines, then 独行: a row for each solo session that
- * asks, the rest in one row. What asks has a
- * red dot on its own row and opens right there; nothing is listed twice.
+ * Layout H's Agents page on a phone (IA-1): the same project tree!
+ * Each project is a group header row (tap = Smith chat, trailing 派活 icon),
+ * its live Leaders indented under it (tap = Leader), 「已完成 N」 folded,
+ * then 独行 at the bottom. One state mark per row.
  */
 export function PhoneHome({
   asks,
   onOpen,
-  onOpenProject,
+  onOpenProjectChat,
   onSolo,
   onDispatch,
   onOpenPlugins,
 }: {
   asks: AskControls;
   onOpen: OpenSession;
-  onOpenProject?: (projectId: string) => void;
+  onOpenProjectChat?: (repo: Repo) => void;
   onSolo: () => void;
-  onDispatch: () => void;
+  onDispatch: (projectId?: string) => void;
   onOpenPlugins?: () => void;
 }) {
   const hub = useHub();
-  const keepers = keeperHome(hub).keepers;
-  const groups = leaderGroups(hub);
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const empty = nothingAtAll(hub);
   const arrived = useArrived(HOME_PAGE);
-  // The groups' order on the page, for their rise one after another.
-  const first = keepers.length ? 1 : 0;
+  const repos = empty ? [] : treeReposOf(hub);
+
+  const openChat = (repo: Repo) => {
+    if (onOpenProjectChat) {
+      onOpenProjectChat(repo);
+      return;
+    }
+    const target = repo.smith ?? repo.lastSmith;
+    if (target) onOpen(target.id);
+    else onDispatch(repo.projectId ?? repo.project);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
@@ -123,55 +195,58 @@ export function PhoneHome({
           <div className="px-1">
             <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
           </div>
-          {keepers.length ? (
-            <Rise arrived={arrived} index={0}>
-              <section aria-label="Smith" className="flex flex-col gap-1">
-                <SectionHeader title="Smith" />
-                <ul className="flex flex-col gap-0.5">
-                  {keepers.map((k) => (
-                    <li key={k.id}>
-                      <SmithRow keeper={k} asks={asks} onOpen={onOpen} dispatching={dispatchTo === k.id} onDispatch={(on) => setDispatchTo(on ? k.id : null)} />
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            </Rise>
-          ) : null}
 
-          {groups.map((group, index) => {
-            const all = unfolded.has(group.projectId);
-            // A Leader that asks is never folded away: its red dot must show.
-            const shown = all ? group.leaders : group.leaders.filter((l, i) => i < FOLD_AFTER || asksUser(hub, l));
-            const more = group.leaders.length - shown.length;
+          <NeedYouGroup onOpen={onOpen} />
+
+          {repos.map((repo, index) => {
+            const liveLeaders = repo.leaders.filter((l) => !l.ended);
+            const endedLeaders = repo.leaders.filter((l) => l.ended);
+            const all = unfolded.has(repo.key);
+            const shown = all ? liveLeaders : liveLeaders.filter((l, i) => i < FOLD_AFTER || asksUser(hub, l));
+            const more = liveLeaders.length - shown.length;
+            const liveSmith = repo.smith ?? repo.smiths?.[0];
             return (
-              <Rise key={group.projectId} arrived={arrived} index={first + index}>
-                <section aria-label={`${group.project} 的 Leader`} className="flex flex-col gap-1">
-                  <ProjectHeading
-                    project={group.project}
-                    projectId={group.projectId}
-                    trailing={index === 0 ? "在跑的 Leader" : undefined}
-                    onOpen={onOpenProject ? () => onOpenProject(group.projectId) : undefined}
+              <Rise key={repo.key} arrived={arrived} index={index}>
+                <section aria-label={repo.project} className="flex flex-col gap-0.5">
+                  <ProjectTreeRow
+                    repo={repo}
+                    asks={asks}
+                    dispatching={Boolean(liveSmith && dispatchTo === liveSmith.id)}
+                    onDispatch={(on) => {
+                      if (liveSmith) setDispatchTo(on ? liveSmith.id : null);
+                      else onDispatch(repo.projectId ?? repo.project);
+                    }}
+                    onOpenProjectChat={openChat}
+                    onOpenSession={onOpen}
                   />
-                  <ul className="flex flex-col gap-0.5">
-                    {shown.map((l) => (
-                      <li key={l.id}>
-                        <LeaderRow leader={l} asks={asks} onOpen={onOpen} />
-                      </li>
-                    ))}
-                    {more > 0 ? (
-                      <li>
-                        <ListRow title={`还有 ${more} 个`} chevron label={`${group.project} 还有 ${more} 个 Leader`} onOpen={() => setUnfolded((now) => new Set(now).add(group.projectId))} />
-                      </li>
-                    ) : null}
-                  </ul>
+                  {shown.length > 0 || more > 0 ? (
+                    <ul aria-label={`${repo.project} 的 Leader`} className="flex flex-col gap-0.5">
+                      {shown.map((l) => (
+                        <li key={l.id}>
+                          <LeaderRow leader={l} asks={asks} onOpen={onOpen} depth={1} />
+                        </li>
+                      ))}
+                      {more > 0 ? (
+                        <li className="pl-8">
+                          <ListRow
+                            title={`还有 ${more} 个`}
+                            chevron
+                            label={`${repo.project} 还有 ${more} 个 Leader`}
+                            onOpen={() => setUnfolded((now) => new Set(now).add(repo.key))}
+                          />
+                        </li>
+                      ) : null}
+                    </ul>
+                  ) : null}
+                  <EndedLeadersDisclosure leaders={endedLeaders} asks={asks} onOpen={onOpen} />
                 </section>
               </Rise>
             );
           })}
 
-          {empty ? <NoSessionsH onDispatch={onDispatch} /> : null}
+          {empty ? <NoSessionsH onDispatch={() => onDispatch()} /> : null}
 
-          <Rise arrived={arrived} index={first + groups.length}>
+          <Rise arrived={arrived} index={repos.length}>
             <div className="pt-2">
               <SoloGroup asks={asks} onOpen={onOpen} onSolo={onSolo} />
             </div>
@@ -182,35 +257,87 @@ export function PhoneHome({
   );
 }
 
-/**
- * A project's group title on the home: clickable with 「›」 to open the project page
- * (docs/layout.md §12.7), keeping small secondary styling (7.3).
- */
-function ProjectHeading({ project, projectId, trailing, onOpen }: { project: string; projectId?: string; trailing?: string; onOpen?: () => void }) {
-  if (!onOpen) {
-    return (
-      <div className="flex min-h-ctl-xs items-center gap-2 px-4 pt-3 pb-1">
-        <ProjectAvatar project={project} projectId={projectId} size="xs" />
-        <h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-xs font-medium text-secondary outline-none">
-          {project}
-        </h2>
-        {trailing ? <span className="shrink-0 text-xs text-tertiary">{trailing}</span> : null}
-      </div>
-    );
-  }
+/** Layout H view when opening a project that never had a Smith: dispatch line + 「项目」 button in header. */
+export function NoSmithPageH({
+  projectId,
+  projectName,
+  onBack,
+  onOpenProject,
+  onStarted,
+  short = false,
+}: {
+  projectId: string;
+  projectName: string;
+  onBack?: () => void;
+  onOpenProject?: (projectId: string) => void;
+  onStarted: (sessionId: string) => void;
+  short?: boolean;
+}) {
+  const hub = useHub();
+  const transport = useTransport();
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const name = NAMES.keeper(projectName);
+  const machine = smithMachine(hub, projectId);
+  const repoAvatar = projectById(hub, projectId)?.repoAvatar;
+  const { edge } = useScrollEdgeKey(`no-smith:${projectId}`);
+  const hasProject = Boolean(onOpenProject && projectById(hub, projectId));
+
   return (
-    <h2 className="flex flex-col pt-3">
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={`打开项目 ${project}`}
-        className="mx-1 flex min-h-ctl-row cursor-pointer items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      <header
+        className={cn(
+          "flex shrink-0 items-center gap-2 border-b bg-bg px-2 transition-colors duration-fast ease-out",
+          short ? "h-11" : "h-12",
+          edge ? "border-border" : "border-transparent",
+        )}
       >
-        <ProjectAvatar project={project} projectId={projectId} size="xs" />
-        <span className="min-w-0 flex-1 truncate">{project}</span>
-        {trailing ? <span className="shrink-0 text-xs font-normal text-tertiary">{trailing}</span> : null}
-        <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-      </button>
-    </h2>
+        {onBack ? <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到列表" onClick={onBack} /> : <span className="w-1" />}
+        <ProjectAvatar project={projectName} projectId={projectId} repoAvatar={repoAvatar} size="sm" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h1 className="truncate text-base font-medium text-text">{projectName}</h1>
+          {machine ? <span className="truncate text-xs text-secondary">{machine}</span> : null}
+        </div>
+        {hasProject ? (
+          <Button size="sm" variant="secondary" onClick={() => onOpenProject?.(projectId)}>
+            <ProjectIcon aria-hidden />
+            项目
+          </Button>
+        ) : null}
+      </header>
+      <div className="flex flex-1 items-center justify-center p-6">
+        <div className="flex w-full max-w-md flex-col gap-3">
+          <EmptyState title={`${projectName} 还没有 ${NAMES.keeperWord}`} detail={`派活给它，会在 ${machine ?? "这个项目的电脑"} 上开一个 ${name}，它拆成任务、开 Leader。`} />
+          <LineInput
+            value={draft}
+            onChange={setDraft}
+            busy={busy}
+            placeholder={`派活给 ${name}`}
+            sendLabel={`发给 ${name}，开一个 ${NAMES.keeperWord}`}
+            onSend={(text) => {
+              setBusy(true);
+              setError("");
+              transport
+                .askKeeper(projectId, text)
+                .then((id) => {
+                  if (id) onStarted(id);
+                })
+                .catch((e: unknown) => {
+                  if (putBack(e)) setDraft(text);
+                  setError(failureText("没开成", e));
+                })
+                .finally(() => setBusy(false));
+            }}
+          />
+          {busy ? <Notice tone="info">{`正在开 ${name}，可能要一分钟`}</Notice> : null}
+          {error ? (
+            <Notice tone="error" onDismiss={() => setError("")}>
+              {error}
+            </Notice>
+          ) : null}
+        </div>
+      </div>
+    </div>
   );
 }

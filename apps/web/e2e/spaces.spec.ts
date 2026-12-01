@@ -38,9 +38,10 @@ test("desktop Layout I: pairs a second space, switches with red dot, keeps same-
   await expect(page.locator('[data-space-dot="space-work"]')).toBeVisible();
 
   // No mixing: while on 「个人」, company session title and machine are completely absent.
-  await page.getByRole("button", { name: /^acme-api/ }).first().click();
-  await expect(page.getByRole("heading", { name: "acme-api · my-mac" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /修登录超时/ })).toBeVisible();
+  await page.getByRole("region", { name: "项目" }).getByRole("button", { name: /^acme-api/ }).click();
+  await expect(page.locator("[data-smith-pane] header").getByRole("heading", { name: "acme-api" })).toBeVisible();
+  await expect(page.locator("[data-smith-pane] header")).toContainText("my-mac");
+  await expect(page.locator('[data-tree-session="claude:l-login"]')).toBeVisible();
   await expect(page.getByText("公司内部 acme-api 权限审计")).toHaveCount(0);
   await expect(page.getByText("work-box")).toHaveCount(0);
 
@@ -60,9 +61,10 @@ test("desktop Layout I: pairs a second space, switches with red dot, keeps same-
   await page.locator("textarea").first().fill("公司空间的独立草稿");
 
   // Company `acme-api` shows ONLY company sessions and machine (`work-box`), never personal ones.
-  await page.getByRole("button", { name: /^acme-api/ }).first().click();
-  await expect(page.getByRole("heading", { name: "acme-api · work-box" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /公司内部 acme-api 权限审计/ })).toBeVisible();
+  await page.getByRole("region", { name: "项目" }).getByRole("button", { name: /^acme-api/ }).click();
+  await expect(page.locator("[data-smith-pane] header").getByRole("heading", { name: "acme-api" })).toBeVisible();
+  await expect(page.locator("[data-smith-pane] header")).toContainText("work-box");
+  await expect(page.locator("[data-tree-session]", { hasText: "公司内部 acme-api 权限审计" })).toBeVisible();
   await expect(page.getByText("修登录超时")).toHaveCount(0);
   await expect(page.getByText("my-mac")).toHaveCount(0);
 

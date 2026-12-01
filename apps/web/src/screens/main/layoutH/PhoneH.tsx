@@ -5,12 +5,13 @@ import { sessionById } from "@/model/selectors";
 import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 
 import { SessionView } from "../../session/SessionView";
+import type { Repo } from "../layoutI/model";
 import type { Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
-import { PhoneHome } from "./Home";
+import { NoSmithPageH, PhoneHome } from "./Home";
 import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
 import { NavSidebar, type Route } from "./Sidebar";
@@ -19,11 +20,10 @@ import { useAsks } from "./useAsks";
 import { useScrollEdge } from "./useScrollEdge";
 
 /**
- * Layout H on a phone and a Fold's cover (docs/layout.md 12.3, 12.7): one strip,
- * sidebar | Fire Keeper | home, opening on the Fire Keeper. A session,
- * or a page from the sidebar / project entry, is pushed over the strip, which
- * stays as it was underneath (scroll, drafts). Short windows (680 px high or less)
- * get 48 px headers.
+ * Layout H on a phone and a Fold's cover (IA-1, docs/layout.md 12.3, 12.7):
+ * one strip, sidebar | Fire Keeper | Agents (project tree). A session, no-Smith
+ * project view, or page from the sidebar / Smith header 「项目」 button is pushed
+ * over the strip, which stays as it was underneath (scroll, drafts).
  */
 export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
@@ -48,16 +48,16 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     return null;
   });
   const [sessionId, setSessionId] = useState(given);
+  const [noSmithProject, setNoSmithProject] = useState<{ projectId: string; projectName: string } | null>(null);
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
   const [newChat, setNewChat] = useState(false);
-  // The page under the sidebar: where the bar stays while the sidebar is in.
   const [lastPage, setLastPage] = useState(startPage);
   useReportPlace(
     {
-      page: lastPage === HOME_PAGE || sessionId || route?.kind === "project" ? "agents" : "fire-keeper",
+      page: lastPage === HOME_PAGE || sessionId || route?.kind === "project" || noSmithProject ? "agents" : "fire-keeper",
       session: sessionId,
-      project: route?.kind === "project" ? route.id : undefined,
+      project: route?.kind === "project" ? route.id : noSmithProject?.projectId,
     },
     initial,
     onPlace,
@@ -69,20 +69,31 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const asks = useAsks({ announce: true });
   const { edge, onScrollCapture } = useScrollEdge(lastPage);
   const session = sessionById(hub, sessionId);
-  const pushed = Boolean(route) || Boolean(session);
+  const pushed = Boolean(route) || Boolean(session) || Boolean(noSmithProject);
 
   const open = (id: string) => {
     const target = sessionById(hub, id);
     if (target?.role === "super" && !target.ended) {
       setSessionId(undefined);
+      setNoSmithProject(null);
       setRoute(null);
       pager.current?.go(FIRE_KEEPER_PAGE);
     } else {
+      setNoSmithProject(null);
       setSessionId(id);
     }
   };
+  const openProjectChat = (repo: Repo) => {
+    const target = repo.smith ?? repo.lastSmith;
+    if (target) {
+      open(target.id);
+    } else {
+      setSessionId(undefined);
+      setNoSmithProject({ projectId: repo.projectId ?? repo.project, projectName: repo.project });
+    }
+  };
   const openProject = (projectId: string) => {
-    setSessionId(undefined);
+    // Keep sessionId / noSmithProject underneath so returning from 「项目」 goes back to Smith chat.
     setRoute({ kind: "project", id: projectId });
   };
   const openDispatch = (projectId?: string) => {
@@ -137,7 +148,16 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         {
           key: "home",
           label: PAGE_LABELS[HOME_PAGE],
-          node: <PhoneHome asks={asks} onOpen={open} onOpenProject={openProject} onSolo={() => setRoute({ kind: "solo" })} onDispatch={() => openDispatch()} onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })} />,
+          node: (
+            <PhoneHome
+              asks={asks}
+              onOpen={open}
+              onOpenProjectChat={openProjectChat}
+              onSolo={() => setRoute({ kind: "solo" })}
+              onDispatch={(pid) => openDispatch(pid)}
+              onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
+            />
+          ),
         },
       ]}
     />
@@ -150,21 +170,23 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           {shell}
         </div>
       </Layer>
-      {route ? (
-        <Layer over hidden={Boolean(session)}>
-          <RoutePage
-            route={route}
-            asks={asks}
-            onOpen={open}
-            onOpenProject={openProject}
-            onDispatch={(pid) => openDispatch(pid)}
-            onBack={() => setRoute(null)}
+      {noSmithProject ? (
+        <Layer over hidden={Boolean(route) || Boolean(session)}>
+          <NoSmithPageH
+            projectId={noSmithProject.projectId}
+            projectName={noSmithProject.projectName}
             short={short}
+            onBack={() => setNoSmithProject(null)}
+            onOpenProject={openProject}
+            onStarted={(id) => {
+              setNoSmithProject(null);
+              open(id);
+            }}
           />
         </Layer>
       ) : null}
       {session ? (
-        <Layer over>
+        <Layer over hidden={Boolean(route)}>
           <SessionView
             key={session.id}
             sessionId={session.id}
@@ -173,6 +195,19 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
             onBack={() => setSessionId(undefined)}
             onOpenSession={open}
             onOpenProject={openProject}
+          />
+        </Layer>
+      ) : null}
+      {route ? (
+        <Layer over>
+          <RoutePage
+            route={route}
+            asks={asks}
+            onOpen={open}
+            onOpenProject={openProject}
+            onDispatch={(pid) => openDispatch(pid)}
+            onBack={() => setRoute(null)}
+            short={short}
           />
         </Layer>
       ) : null}

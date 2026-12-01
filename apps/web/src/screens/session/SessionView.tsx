@@ -3,10 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { meterLevel, modelName, percent, tokens } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
-import { sessionById, sessionName, sessionProjectKey, workersOf } from "@/model/selectors";
+import { projectById, sessionById, sessionProjectKey, workersOf } from "@/model/selectors";
 import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
-import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
+import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { Composer, type ComposerHandle } from "@/ui/Composer";
@@ -27,15 +27,14 @@ import {
   TerminalIcon,
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { ListRow } from "@/ui/ListRow";
 import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { Sheet } from "@/ui/Sheet";
 import { Spinner } from "@/ui/Spinner";
-import { Tabs } from "@/ui/Tabs";
 import { usePaneVisible } from "@/ui/paneVisible";
 
+import { PinnedAsk } from "../main/layoutI/PinnedAsk";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { composerIsCompact } from "./compactControls";
 import { useSpaceDraft } from "@/spaces";
@@ -46,6 +45,8 @@ import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
 import { Timeline } from "./Timeline";
+import { WorkerDisclosure } from "./WorkerDisclosure";
+import { WorkerPane } from "./WorkerPane";
 
 /**
  * The session page: the one the three layouts share (docs/layout.md 11.3).
@@ -112,7 +113,7 @@ export function SessionView({
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [draft, setDraft] = useSpaceDraft(`session:${sessionId}`);
   const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
-  const [view, setView] = useState<"talk" | "team">("talk");
+  const [openWorkerId, setOpenWorkerId] = useState<string | undefined>();
   const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(sessionId);
   const setDraftFor = (_id: string, next: string | ((cur: string) => string)) => setDraft(next);
   const page = useRef<HTMLDivElement>(null);
@@ -137,109 +138,112 @@ export function SessionView({
 
   const fail = (text: string) => setNotice({ tone: "error", text });
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
+  const shownWorker = teamTab ? workers.find((w) => w.id === openWorkerId) : undefined;
 
   return (
-    <div ref={page} {...files.dropHandlers} className="relative flex h-full min-h-0 flex-col bg-bg">
-      {header ? (
-        <SessionHeader session={session} onBack={onBack} onOpenProject={onOpenProject} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} />
-      ) : terminal.open || terminal.focus ? (
-        <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-bg px-2 py-1">
-          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
-          {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
-        </div>
-      ) : null}
-      {showConnection && !hub.hub.connected ? (
-        <div className="border-b border-border bg-bg">
-          <ConnectionLine />
-        </div>
-      ) : null}
-      <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6">
-          {intro}
-          {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
-          <BriefLines session={session} onOpenSession={onOpenSession} />
-          {teamTab && session.role === "leader" ? (
-            <Tabs
-              label="对话或队伍"
-              value={view}
-              onChange={setView}
-              items={[
-                { value: "talk", label: "对话" },
-                { value: "team", label: "队伍", count: workers.length },
-              ]}
-            />
-          ) : null}
-          {view === "team" && session.role === "leader" ? (
-            <TeamList workers={workers} onOpenSession={onOpenSession} />
-          ) : (
-            <>
-              <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
-              {chat ? (
-                <ChatTimeline
-                  turns={detail.turns}
-                  handoffs={session.handoffs}
-                  readOnly={session.ended}
-                  live={session.attention === "working"}
-                  now={hub.now}
-                  onOpenSession={onOpenSession}
-                  onOpenProject={onOpenProject}
-                  onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
-                />
-              ) : (
-                <Timeline
-                  turns={detail.turns}
-                  role={session.role}
-                  live={session.attention === "working"}
-                  now={hub.now}
-                  onOpenSession={onOpenSession}
-                  // A failure is said under the card that failed (ui-guidelines 5.11).
-                  onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
-                />
-              )}
-              <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
-              <QueuedList
-                session={session}
-                queued={detail.queued}
-                onWithdrawn={(taken) => {
-                  setDraftFor(session.id, (cur) => appendWithdrawn(cur, taken));
-                  setNotice({ tone: "done", text: "已撤回，放回输入框了" });
-                }}
-                onError={fail}
+    <div ref={page} {...files.dropHandlers} className="@container relative flex h-full min-h-0 bg-bg">
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {header ? (
+          <SessionHeader session={session} onBack={onBack} onOpenProject={onOpenProject} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} />
+        ) : terminal.open || terminal.focus ? (
+          <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-bg px-2 py-1">
+            {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+            {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
+          </div>
+        ) : null}
+        {showConnection && !hub.hub.connected ? (
+          <div className="border-b border-border bg-bg">
+            <ConnectionLine />
+          </div>
+        ) : null}
+        {teamTab && session.role === "leader" && workers.length > 0 ? (
+          <div className="shrink-0 px-4 pt-3 pb-1 sm:px-6">
+            <div className="mx-auto w-full max-w-chat">
+              <WorkerDisclosure
+                workers={workers}
+                openWorkerId={openWorkerId}
+                onOpenWorker={(id) => setOpenWorkerId((cur) => (cur === id ? undefined : id))}
               />
-            </>
-          )}
+            </div>
+          </div>
+        ) : null}
+        <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6">
+            {intro}
+            {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
+            <BriefLines session={session} onOpenSession={onOpenSession} />
+            <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
+            {chat ? (
+              <ChatTimeline
+                turns={detail.turns}
+                handoffs={session.handoffs}
+                readOnly={session.ended}
+                live={session.attention === "working"}
+                now={hub.now}
+                onOpenSession={onOpenSession}
+                onOpenProject={onOpenProject}
+                onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
+              />
+            ) : (
+              <Timeline
+                turns={detail.turns}
+                role={session.role}
+                live={session.attention === "working"}
+                now={hub.now}
+                onOpenSession={(id) => (teamTab && workers.some((w) => w.id === id) ? setOpenWorkerId(id) : onOpenSession?.(id))}
+                // A failure is said under the card that failed (ui-guidelines 5.11).
+                onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
+              />
+            )}
+            <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
+            <QueuedList
+              session={session}
+              queued={detail.queued}
+              onWithdrawn={(taken) => {
+                setDraftFor(session.id, (cur) => appendWithdrawn(cur, taken));
+                setNotice({ tone: "done", text: "已撤回，放回输入框了" });
+              }}
+              onError={fail}
+            />
+          </div>
         </div>
-      </div>
-      <div className="relative bg-bg">
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-        {view !== "team" ? <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} /> : null}
-        <div className="mx-auto w-full max-w-chat px-4 pt-2 pb-3 sm:px-6">
-          <SessionComposer
-            key={session.id}
-            field={composer}
-            files={files}
-            chat={chat}
-            draft={draft}
-            onDraft={setDraft}
-            suggestions={detail.suggestions ?? []}
-            session={session}
-            notice={notice}
-            onNotice={setNotice}
-            compact={compact}
-            pointer={
-              pendingOut ? (
-                // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
-                <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
-                  {names.pending[pendingOut]}
-                </Notice>
-              ) : (
-                (composerAccessory ?? null)
-              )
-            }
-          />
+        <div className="relative bg-bg">
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+          <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+          <div className="mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3 sm:px-6">
+            {session.role === "keeper" ? <PinnedAsk session={session} onOpenWorker={(id) => onOpenSession?.(id)} /> : null}
+            <SessionComposer
+              key={session.id}
+              field={composer}
+              files={files}
+              chat={chat}
+              draft={draft}
+              onDraft={setDraft}
+              suggestions={detail.suggestions ?? []}
+              session={session}
+              notice={notice}
+              onNotice={setNotice}
+              compact={compact}
+              pointer={
+                pendingOut ? (
+                  // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
+                  <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
+                    {names.pending[pendingOut]}
+                  </Notice>
+                ) : (
+                  (composerAccessory ?? null)
+                )
+              }
+            />
+          </div>
         </div>
+        {files.overlay}
       </div>
-      {files.overlay}
+      {shownWorker ? (
+        <div className="motion-fade flex shrink-0 flex-col border-l border-border bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120">
+          <WorkerPane worker={shownWorker} onClose={() => setOpenWorkerId(undefined)} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -318,10 +322,29 @@ function SessionHeader({
   const name = names.session(session);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const isLeader = session.role === "leader";
+  const isKeeper = session.role === "keeper";
   const projectKey = sessionProjectKey(hub, session);
+  const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? session.project;
+  const canOpenProject = Boolean(projectKey && onOpenProject && projectById(hub, projectKey));
+  const compactBack = Boolean(onBack && isLeader && projectName);
+  const heading = isKeeper && projectName ? projectName : compactBack ? name : isLeader && projectName ? `${projectName} › ${name}` : name;
   return (
     <header className={short ? "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2 py-1" : "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2 py-1.5"}>
-      {onBack ? <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到列表" onClick={onBack} /> : <span className="w-1" />}
+      {compactBack && onBack ? (
+        <button
+          type="button"
+          aria-label={`回到列表（${projectName}）`}
+          onClick={onBack}
+          className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          <BackIcon aria-hidden className="size-4 shrink-0" />
+          <span className="truncate">{projectName}</span>
+        </button>
+      ) : onBack ? (
+        <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到列表" onClick={onBack} />
+      ) : (
+        <span className="w-1" />
+      )}
       {session.role === "super" ? (
         <FireKeeperAvatar size="sm" />
       ) : (
@@ -336,9 +359,15 @@ function SessionHeader({
         />
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <h1 className="truncate text-base font-medium text-text">{name}</h1>
+        <h1 className="truncate text-base font-medium text-text">{heading}</h1>
         <SessionStateLine session={session} />
       </div>
+      {isKeeper && canOpenProject && projectKey ? (
+        <Button size="sm" variant="secondary" onClick={() => onOpenProject?.(projectKey)}>
+          <ProjectIcon aria-hidden />
+          项目
+        </Button>
+      ) : null}
       {actions}
       {terminal.open ? <IconButton icon={TerminalIcon} size="sm" variant="ghost" label="打开终端" onClick={terminal.open} /> : null}
       <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
@@ -715,36 +744,5 @@ function ModelPill({
         onConfirm={() => (relaunching ? onPick(relaunching.value, true) : undefined)}
       />
     </>
-  );
-}
-
-/** A Leader's Workers (11.3 「队伍」): small brief rows. */
-function TeamList({ workers, onOpenSession }: { workers: Session[]; onOpenSession?: (id: string) => void }) {
-  const names = useNames();
-  if (workers.length === 0) return <EmptyState title="还没有 Worker" detail="Leader 开了 Worker 以后列在这里。" />;
-  return (
-    <ul className="-mx-4 flex flex-col">
-      {workers.map((w) => (
-        <li key={w.id}>
-          <ListRow
-            avatar={
-              <SessionAvatar
-                project={w.project}
-                projectId={w.projectId}
-                agent={w.agent}
-                model={w.model}
-                emoji={w.emoji}
-                repoAvatar={w.repoAvatar}
-              />
-            }
-            title={sessionName(w)}
-            subtitle={`${names.attention(w.attention)} · ${w.brief?.now ?? ""}`}
-            tone={ATTENTION_TONE[w.attention]}
-            label={`Worker ${sessionName(w)}，${names.attention(w.attention)}`}
-            onOpen={() => onOpenSession?.(w.id)}
-          />
-        </li>
-      ))}
-    </ul>
   );
 }

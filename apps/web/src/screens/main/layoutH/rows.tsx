@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { keeperRow } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
-import { keeperState, sessionById } from "@/model/selectors";
+import { keeperState, projectById, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
@@ -20,6 +20,7 @@ import { Reveal } from "@/ui/Reveal";
 import { StateLabel, StatusDot } from "@/ui/StatusDot";
 
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
+import type { Repo } from "../layoutI/model";
 import type { OpenSession } from "../parts";
 import { AskPanel } from "./AskPanel";
 import { nameOf, smithName } from "./names";
@@ -282,6 +283,120 @@ export function LeaderRow({
         onOpen={() => (ask ? asks.toggle(leader.id) : onOpen(leader.id))}
       />
       <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(ask.worker?.id ?? leader.id)} onClose={asks.collapse} /> : null}</Reveal>
+    </div>
+  );
+}
+
+/**
+ * A project group header row in layout H's tree (IA-1):
+ * project avatar, project name, Smith state (or red dot when Smith asks — one
+ * mark per row), and trailing 「派活」 icon. Tap opens Smith chat (or expands
+ * AskPanel when Smith asks).
+ */
+export function ProjectTreeRow({
+  repo,
+  asks,
+  selected = false,
+  dispatching,
+  onDispatch,
+  onOpenProjectChat,
+  onOpenSession,
+  compact = false,
+}: {
+  repo: Repo;
+  asks: AskControls;
+  selected?: boolean;
+  dispatching: boolean;
+  onDispatch: (open: boolean) => void;
+  onOpenProjectChat: (repo: Repo) => void;
+  onOpenSession: OpenSession;
+  compact?: boolean;
+}) {
+  const hub = useHub();
+  const [sent, setSent] = useState<string | null>(null);
+  useEffect(() => {
+    if (!sent) return;
+    const timer = setTimeout(() => setSent(null), ANSWERED_MS);
+    return () => clearTimeout(timer);
+  }, [sent]);
+
+  const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
+  const askingSmith = smiths.find((s) => asks.askOf(s) !== undefined);
+  const liveSmith = askingSmith ?? smiths[0];
+  const anySmith = liveSmith ?? repo.lastSmith;
+  const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? anySmith?.repoAvatar;
+  const name = NAMES.keeper(repo.project);
+
+  const ask = liveSmith ? asks.askOf(liveSmith) : undefined;
+  const open = liveSmith && asks.expanded === liveSmith.id && ask;
+  const state = liveSmith
+    ? asks.answered(liveSmith.id)
+      ? { tone: "idle" as const, text: ANSWERED_WORD }
+      : keeperState(hub, liveSmith)
+    : repo.lastSmith
+      ? { tone: "offline" as const, text: "Smith 已结束" }
+      : { tone: "idle" as const, text: "还没有 Smith" };
+
+  return (
+    <div data-row={anySmith?.id ?? `project:${repo.key}`}>
+      <ListRow
+        size={compact ? "md" : "lg"}
+        avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size={compact ? "sm" : undefined} />}
+        title={repo.project}
+        subtitle={
+          ask ? (
+            <span className="text-sm text-waiting-text">
+              <span className="mr-1.5 inline-flex align-middle">
+                <AskDot inline />
+              </span>
+              {askLine(ask.data)}
+            </span>
+          ) : (
+            <span className={state.tone === "working" ? "text-working-text" : state.tone === "offline" ? "text-tertiary" : "text-idle-text"}>
+              <span className="mr-1.5 inline-flex align-middle">
+                <StatusDot tone={state.tone === "working" ? "working" : state.tone === "offline" ? "offline" : "idle"} />
+              </span>
+              {state.text}
+            </span>
+          )
+        }
+        trailing={
+          <IconButton
+            icon={dispatching ? CloseIcon : AskKeeperIcon}
+            label={dispatching ? `收起派活给 ${name} 的输入框` : `派活给 ${name}`}
+            aria-expanded={liveSmith ? dispatching : undefined}
+            size={compact ? "sm" : "md"}
+            onClick={() => onDispatch(!dispatching)}
+          />
+        }
+        selected={selected}
+        expanded={ask ? Boolean(open) : undefined}
+        label={`${repo.project}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}`}
+        onOpen={() => (ask && liveSmith ? asks.toggle(liveSmith.id) : onOpenProjectChat(repo))}
+      />
+      <Reveal open={Boolean(open)}>
+        {open && liveSmith ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpenSession(liveSmith.id)} onClose={asks.collapse} /> : null}
+      </Reveal>
+      {liveSmith ? (
+        <Reveal open={dispatching}>
+          {dispatching ? (
+            <DispatchLine
+              keeper={liveSmith}
+              onSent={(text) => {
+                onDispatch(false);
+                setSent(text);
+              }}
+            />
+          ) : null}
+        </Reveal>
+      ) : null}
+      {sent && liveSmith ? (
+        <div className="mx-1 pt-1 pb-2">
+          <Notice tone="done" onOpen={() => onOpenSession(liveSmith.id)}>
+            {`已发给 ${name}`}
+          </Notice>
+        </div>
+      ) : null}
     </div>
   );
 }

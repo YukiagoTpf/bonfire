@@ -1,81 +1,178 @@
+import { useState } from "react";
+
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
+import { projectById } from "@/model/selectors";
 import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, ComputerIcon, SettingsIcon } from "@/ui/icons";
+import { AddIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Separator } from "@/ui/Separator";
-import { StatusDot } from "@/ui/StatusDot";
 import { Tooltip } from "@/ui/Tooltip";
 
-import { askSpoken } from "../layoutH/useAsks";
-import { repoAskCount, repoState, reposByMachine, reposOf, runningLeaders, type Repo } from "./model";
-import { StateMark, STATE_WORDS } from "./StateMark";
+import { nameOf } from "../layoutH/names";
+import { askSpoken, type NeedYouItem } from "../layoutH/useAsks";
+import { NeedYouList } from "../NeedYouList";
 import { MOD } from "./keys";
+import { projectTreeAskCount, projectTreeState, sessionState, soloSessionsOf, treeReposOf, type Repo } from "./model";
+import { STATE_WORDS, StateMark } from "./StateMark";
 
-/** Which thing the main area shows. */
-export type View = { kind: "fire-keeper" } | { kind: "repo"; key: string } | { kind: "settings" };
+/** Which thing the main area shows in layout I. */
+export type View =
+  | { kind: "fire-keeper" }
+  | { kind: "project"; key: string; smithId?: string }
+  | { kind: "session"; id: string }
+  | { kind: "settings" };
 
 const navRow =
   "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
 
 /**
- * Layout I's sidebar, 224 px (docs/layout.md 12.5, 12.7):
- * - On an L1+ hub (`caps.ledger`): the Fire Keeper first, then canonical Projects
- *   (multi-machine locations merged into one row), the bottom 「独行」 bucket for
- *   sessions without `project_id`, and settings at the bottom.
- * - On a legacy hub: repos grouped by computer as in §12.5.
+ * Layout I's project tree sidebar, 224 px (IA-1 UPDATE):
+ * - Fire Keeper + 「新建会话」 (+) at the top.
+ * - 「需要你 N」: every conversation waiting for an answer, clicking jumps to its question.
+ * - 「项目」: one row per project; click opens Smith chat, chevron toggles nested Leaders + 「已完成 N」.
+ * - 「独行」: standalone solo sessions at the bottom.
+ * - 「设置」 pinned at the bottom.
  */
-export function RepoSidebar({ view, onView, onNewSession }: { view: View; onView: (view: View) => void; onNewSession?: () => void }) {
+export function RepoSidebar({
+  view,
+  expanded: controlledExpanded,
+  onToggleProject,
+  onView,
+  onJumpAsk,
+  onNewSession,
+}: {
+  view: View;
+  expanded?: Readonly<Record<string, boolean>>;
+  onToggleProject?: (key: string) => void;
+  onView: (view: View) => void;
+  onJumpAsk?: (item: NeedYouItem) => void;
+  onNewSession?: () => void;
+}) {
   const hub = useHub();
   const local = useLocalMachine();
-  const hasLedger = hub.hub.caps.ledger;
+  const [localExpanded, setLocalExpanded] = useState<Record<string, boolean>>({});
+  const expanded = controlledExpanded ?? localExpanded;
+  const toggleProject = (key: string) => {
+    if (onToggleProject) onToggleProject(key);
+    else setLocalExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
-  const renderRepoRow = (repo: Repo) => {
-    const state = repoState(hub, repo);
-    const count = repo.isSolo ? repo.solo.filter((s) => !s.ended).length + runningLeaders(repo) : runningLeaders(repo);
-    const asking = state === "asks" ? repoAskCount(hub, repo) : 0;
-    const current = view.kind === "repo" && view.key === repo.key;
-    const countSpoken = count ? (repo.isSolo ? `${count} 个会话` : `${count} 个 Leader`) : "";
+  const projects = treeReposOf(hub, local?.machineId);
+  const soloSessions = soloSessionsOf(hub, local?.machineId);
+  const selectedSessionId = view.kind === "session" ? view.id : undefined;
+  const activeNeedYouId =
+    selectedSessionId ??
+    (view.kind === "project" ? projects.find((r) => r.key === view.key)?.smith?.id : undefined);
+
+  const renderProject = (repo: Repo) => {
+    const liveLeaders = repo.leaders.filter((l) => !l.ended);
+    const endedLeaders = repo.leaders.filter((l) => l.ended);
+    const hasChildren = liveLeaders.length > 0 || endedLeaders.length > 0;
+    const isExpanded = hasChildren && Boolean(expanded[repo.key]);
+    const isAsking = projectTreeState(hub, repo) === "asks";
+    const askCount = isAsking ? projectTreeAskCount(hub, repo) : 0;
+    const current = view.kind === "project" && view.key === repo.key;
+    const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
+
     return (
-      <li key={repo.key} className="flex">
-        <button
-          type="button"
-          data-repo={repo.key}
-          aria-current={current ? "page" : undefined}
-          aria-label={[
-            repo.where ? `${repo.project} · ${repo.where}` : repo.project,
-            hasLedger && repo.machine ? repo.machine : "",
-            state === "asks" ? askSpoken(Math.max(asking, 1)) : state === "idle" ? "" : STATE_WORDS[state],
-            countSpoken,
-          ]
-            .filter(Boolean)
-            .join("，")}
-          onClick={() => onView({ kind: "repo", key: repo.key })}
-          className={cn(navRow, current ? "bg-selected" : "hover:bg-hover active:bg-selected")}
+      <li key={repo.key} className="flex flex-col">
+        <div
+          className={cn(
+            "mx-2 flex min-h-ctl-row items-center rounded-md",
+            current ? "bg-selected" : "hover:bg-hover active:bg-selected",
+          )}
         >
-          <StateMark state={state} />
-          {!repo.isSolo ? <ProjectAvatar project={repo.project} projectId={repo.projectId} size="xs" /> : null}
-          <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{repo.project}</span>
-          {/* What tells two checkouts of one project apart is never cut (7.7): the name gives way first. */}
-          {repo.where ? <span className="shrink-0 text-xs text-tertiary">{repo.where}</span> : null}
-          {count ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{count}</span> : null}
-        </button>
+          {hasChildren ? (
+            <button
+              type="button"
+              data-project-toggle={repo.key}
+              aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? "收起" : "展开"} ${repo.project} 的任务`}
+              onClick={() => toggleProject(repo.key)}
+              className="ml-1 flex h-ctl-row w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-tertiary outline-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+            >
+              <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
+                <ForwardIcon aria-hidden className="size-3.5" />
+              </span>
+            </button>
+          ) : (
+            <span aria-hidden className="ml-1 w-6 shrink-0" />
+          )}
+          <button
+            type="button"
+            data-repo={repo.key}
+            aria-current={current ? "page" : undefined}
+            aria-label={[
+              repo.project,
+              isAsking ? askSpoken(Math.max(askCount, 1)) : "",
+              !isExpanded && liveLeaders.length ? `${liveLeaders.length} 个 Leader` : "",
+            ]
+              .filter(Boolean)
+              .join("，")}
+            onClick={() => onView({ kind: "project", key: repo.key })}
+            className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-1 text-left text-base text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          >
+            <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
+            <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+            {isExpanded ? (
+              repo.machine ? (
+                <span className="max-w-16 shrink-0 truncate text-xs text-tertiary">{repo.machine.split(" · ")[0]}</span>
+              ) : null
+            ) : (
+              <>
+                {liveLeaders.length > 0 ? (
+                  <span className="shrink-0 text-xs text-tertiary tabular-nums">{liveLeaders.length}</span>
+                ) : null}
+                {isAsking ? <StateMark state="asks" slot={false} /> : null}
+              </>
+            )}
+          </button>
+        </div>
+        {isExpanded ? (
+          <ul aria-label={`${repo.project} 的任务`} className="flex flex-col gap-0.5 pt-0.5 pb-1">
+            {liveLeaders.map((l) => {
+              const state = sessionState(hub, l);
+              const active = selectedSessionId === l.id;
+              return (
+                <li key={l.id} className="flex">
+                  <button
+                    type="button"
+                    data-tree-session={l.id}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={`${nameOf(l)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}`}
+                    onClick={() => onView({ kind: "session", id: l.id })}
+                    className={cn(
+                      "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                      active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                    )}
+                  >
+                    <StateMark state={state} />
+                    <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(l)}</span>
+                  </button>
+                </li>
+              );
+            })}
+            {endedLeaders.length > 0 ? (
+              <EndedTreeLeaders
+                leaders={endedLeaders}
+                selectedId={selectedSessionId}
+                onOpen={(id) => onView({ kind: "session", id })}
+              />
+            ) : null}
+          </ul>
+        ) : null}
       </li>
     );
   };
 
-  const canonical = hasLedger ? reposOf(hub, local?.machineId) : [];
-  const projectRepos = canonical.filter((r) => !r.isSolo);
-  const soloRepo = canonical.find((r) => r.isSolo);
-  const legacyGroups = hasLedger ? [] : reposByMachine(hub, local?.machineId);
-
   return (
-    <nav aria-label={hasLedger ? `${NAMES.superAgent}、项目和设置` : `${NAMES.superAgent}、仓库和设置`} className="flex h-full w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
+    <nav aria-label={`${NAMES.superAgent}、项目和设置`} className="flex h-full w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
       <SpaceSwitcher variant="rail" />
       <div className="flex h-11 shrink-0 items-center gap-1 pr-2">
         <Tooltip label={`${NAMES.superAgent}（${MOD}J 来回切）`}>
@@ -92,47 +189,61 @@ export function RepoSidebar({ view, onView, onNewSession }: { view: View; onView
             <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
           </button>
         </Tooltip>
-        {/* A session of your own on any computer (owner): what the phone's 「新建会话」 does. */}
         {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
       </div>
-      <ScrollArea aria-label={hasLedger ? "项目列表" : "仓库列表"} className="min-h-0 flex-1" edgeFade fadeFrom="sunken">
+      <ScrollArea
+        aria-label="项目列表"
+        className="min-h-0 flex-1"
+        viewportClassName="*:min-w-0! *:w-full"
+        edgeFade
+        fadeFrom="sunken"
+      >
         <div className="pb-3">
-          {hasLedger ? (
-            <>
-              <section aria-label="项目">
-                <h2 className="px-3 pt-4 pb-1 text-xs font-medium text-secondary">项目</h2>
-                {projectRepos.length > 0 ? (
-                  <ul className="flex flex-col gap-0.5">{projectRepos.map(renderRepoRow)}</ul>
-                ) : (
-                  <p className="px-3 py-1 text-xs text-tertiary">还没有项目</p>
-                )}
-              </section>
-              {soloRepo ? (
-                <section aria-label="独行" className="pt-2">
-                  <div className="px-3 pb-2">
-                    <Separator />
-                  </div>
-                  <ul className="flex flex-col gap-0.5">{renderRepoRow(soloRepo)}</ul>
-                </section>
-              ) : null}
-            </>
-          ) : (
-            legacyGroups.map((g) => (
-              <section key={g.machine} aria-label={`电脑 ${g.machine}${g.online ? "" : "，离线"}`}>
-                <h2 className="flex items-center gap-1.5 px-3 pt-4 pb-1 text-xs font-medium text-secondary">
-                  <ComputerIcon aria-hidden className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">{g.machine}</span>
-                  {g.online ? null : (
-                    <span className="inline-flex shrink-0 items-center gap-1 font-normal">
-                      <StatusDot tone="offline" />
-                      离线
-                    </span>
-                  )}
-                </h2>
-                <ul className="flex flex-col gap-0.5">{g.repos.map(renderRepoRow)}</ul>
-              </section>
-            ))
-          )}
+          <NeedYouList
+            variant="tree"
+            activeSessionId={activeNeedYouId}
+            onSelect={(item) => (onJumpAsk ? onJumpAsk(item) : onView({ kind: "session", id: item.session.id }))}
+          />
+          <section aria-label="项目">
+            <h2 className="px-3 pt-4 pb-1 text-xs font-medium text-secondary">项目</h2>
+            {projects.length > 0 ? (
+              <ul className="flex flex-col gap-0.5">{projects.map(renderProject)}</ul>
+            ) : (
+              <p className="px-3 py-1 text-xs text-tertiary">还没有项目</p>
+            )}
+          </section>
+          {soloSessions.length > 0 ? (
+            <section aria-label="独行" className="pt-2">
+              <div className="px-3 pb-2">
+                <Separator />
+              </div>
+              <h2 className="px-3 pt-1 pb-1 text-xs font-medium text-secondary">独行</h2>
+              <ul className="flex flex-col gap-0.5">
+                {soloSessions.map((s) => {
+                  const state = sessionState(hub, s);
+                  const active = selectedSessionId === s.id;
+                  return (
+                    <li key={s.id} className="flex">
+                      <button
+                        type="button"
+                        data-tree-session={s.id}
+                        aria-current={active ? "page" : undefined}
+                        aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}`}
+                        onClick={() => onView({ kind: "session", id: s.id })}
+                        className={cn(
+                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-sm text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                          active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                        )}
+                      >
+                        <StateMark state={state} />
+                        <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
         </div>
       </ScrollArea>
       <div className="flex shrink-0 border-t border-border py-2">
@@ -147,5 +258,62 @@ export function RepoSidebar({ view, onView, onNewSession }: { view: View; onView
         </button>
       </div>
     </nav>
+  );
+}
+
+function EndedTreeLeaders({
+  leaders,
+  selectedId,
+  onOpen,
+}: {
+  leaders: ReturnType<typeof soloSessionsOf>;
+  selectedId?: string;
+  onOpen: (id: string) => void;
+}) {
+  const hasSelected = Boolean(selectedId && leaders.some((l) => l.id === selectedId));
+  const [open, setOpen] = useState(hasSelected);
+  if (hasSelected && !open) setOpen(true);
+
+  return (
+    <li className="flex flex-col">
+      <div className="flex">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="mx-2 flex min-h-ctl-xs min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pr-2 pl-8 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        >
+          <span className="tabular-nums">{`已完成 ${leaders.length}`}</span>
+          <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>
+            <ForwardIcon aria-hidden className="size-3.5 text-tertiary" />
+          </span>
+        </button>
+      </div>
+      {open ? (
+        <ul aria-label="已完成的 Leader" className="flex flex-col gap-0.5 pt-0.5">
+          {leaders.map((l) => {
+            const active = selectedId === l.id;
+            return (
+              <li key={l.id} className="flex">
+                <button
+                  type="button"
+                  data-tree-session={l.id}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={`${nameOf(l)}，已结束`}
+                  onClick={() => onOpen(l.id)}
+                  className={cn(
+                    "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-secondary outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                    active ? "bg-selected text-text" : "hover:bg-hover hover:text-text active:bg-selected",
+                  )}
+                >
+                  <StateMark state="ended" />
+                  <span className="min-w-0 flex-1 truncate">{nameOf(l)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </li>
   );
 }

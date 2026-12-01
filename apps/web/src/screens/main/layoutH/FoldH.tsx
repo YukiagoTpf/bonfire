@@ -2,10 +2,8 @@ import { useRef, useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { sessionById } from "@/model/selectors";
-import { ProjectAvatar } from "@/ui/Avatar";
-import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AskKeeperIcon, ForwardIcon } from "@/ui/icons";
+import { AskKeeperIcon } from "@/ui/icons";
 import { Separator } from "@/ui/Separator";
 import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 
@@ -13,16 +11,16 @@ import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { SessionView } from "../../session/SessionView";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { treeReposOf, type Repo } from "../layoutI/model";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
-import { fleetBranches } from "./fleet";
-import { NoSessionsH, nothingAtAll, SoloGroup } from "./Home";
+import { EndedLeadersDisclosure, NeedYouGroup, NoSessionsH, NoSmithPageH, nothingAtAll, SoloGroup } from "./Home";
 import { Layer } from "./Layer";
 import { RoutePage } from "./Pages";
-import { LeaderRow, SmithRow, type AskControls } from "./rows";
+import { LeaderRow, ProjectTreeRow, type AskControls } from "./rows";
 import { NavSidebar, type Route } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
 import { useAsks } from "./useAsks";
@@ -30,14 +28,16 @@ import { useScrollEdge } from "./useScrollEdge";
 
 type FoldDetail =
   | { kind: "session"; id: string }
+  | { kind: "no-smith"; projectId: string; project: string }
   | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
   | null;
 
 /**
- * Layout H on a Fold's inner screen (docs/layout.md 12.3, 12.7):
+ * Layout H on a Fold's inner screen (IA-1, docs/layout.md 12.3, 12.7):
  * - Same strip as phone: sidebar | Fire Keeper | Agents.
- * - Agents is a 264 px tree on the left and the detail pane on the right, showing
- *   either the selected session OR the selected ProjectPage (8.7).
+ * - Agents is a 264 px project tree on the left (project row -> Smith chat,
+ *   Leaders indented underneath, 「已完成 N」 folded, 独行 at the foot) and the
+ *   detail pane on the right, showing the selected session, no-Smith view, or ProjectPage.
  */
 export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
@@ -69,7 +69,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     {
       page: lastPage === HOME_PAGE ? "agents" : "fire-keeper",
       session: detail?.kind === "session" ? detail.id : undefined,
-      project: detail?.kind === "project" ? detail.id : undefined,
+      project: detail?.kind === "project" ? detail.id : detail?.kind === "no-smith" ? detail.projectId : undefined,
     },
     initial,
     onPlace,
@@ -80,7 +80,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const asks = useAsks({ announce: true });
   const { edge, onScrollCapture } = useScrollEdge(lastPage);
   const selectedSessionId = detail?.kind === "session" ? detail.id : undefined;
-  const selectedProjectId = detail?.kind === "project" ? detail.id : undefined;
+  const selectedProjectId = detail?.kind === "project" ? detail.id : detail?.kind === "no-smith" ? detail.projectId : undefined;
   const session = sessionById(hub, selectedSessionId);
 
   const turn = (next: number) => {
@@ -97,6 +97,16 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     setDetail({ kind: "session", id });
     pager.current?.go(HOME_PAGE);
   };
+  const openProjectChat = (repo: Repo) => {
+    const target = repo.smith ?? repo.lastSmith;
+    if (target) {
+      open(target.id);
+      return;
+    }
+    setRoute(null);
+    setDetail({ kind: "no-smith", projectId: repo.projectId ?? repo.project, project: repo.project });
+    pager.current?.go(HOME_PAGE);
+  };
   const openProject = (projectId: string, opts?: { tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }) => {
     setRoute(null);
     setDetail({ kind: "project", id: projectId, ...opts });
@@ -109,7 +119,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   const home = (
     <div className="flex h-full min-h-0">
-      <aside aria-label="Smith 和 Leader" className="flex w-66 shrink-0 flex-col bg-surface-sunken">
+      <aside aria-label="项目与任务" className="flex w-66 shrink-0 flex-col bg-surface-sunken">
         <ConnectionLine />
         {nothingAtAll(hub) ? (
           <NoSessionsH onDispatch={() => openDispatch()} />
@@ -119,7 +129,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             selectedId={selectedSessionId}
             selectedProjectId={selectedProjectId}
             onOpen={open}
-            onOpenProject={(pid) => openProject(pid)}
+            onOpenProjectChat={openProjectChat}
+            onDispatch={(pid) => openDispatch(pid)}
             onSolo={() => setRoute({ kind: "solo" })}
             onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
           />
@@ -128,7 +139,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       <Separator orientation="vertical" />
       <main className="flex min-w-0 flex-1 flex-col bg-bg">
         <div
-          key={detail?.kind === "project" ? `p:${detail.id}` : session ? `s:${session.id}` : "empty"}
+          key={detail?.kind === "project" ? `p:${detail.id}` : detail?.kind === "no-smith" ? `ns:${detail.projectId}` : session ? `s:${session.id}` : "empty"}
           className="motion-fade flex min-h-0 flex-1 flex-col"
         >
           {detail?.kind === "project" ? (
@@ -145,6 +156,14 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
               onOpenProject={(pid) => openProject(pid)}
               onDispatch={(pid) => openDispatch(pid)}
             />
+          ) : detail?.kind === "no-smith" ? (
+            <NoSmithPageH
+              projectId={detail.projectId}
+              projectName={detail.project}
+              short={short}
+              onOpenProject={(pid) => openProject(pid)}
+              onStarted={open}
+            />
           ) : session ? (
             <SessionView
               key={session.id}
@@ -157,7 +176,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             />
           ) : (
             <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={AskKeeperIcon} title="选一个项目、Smith 或 Leader" detail="左边是各项目的 Smith 和它们的 Leader，有红点的要你回答。" />
+              <EmptyState icon={AskKeeperIcon} title="选一个项目或 Leader" detail="左边是各个项目和它们的 Leader，有红点的要你回答。" />
             </div>
           )}
         </div>
@@ -178,7 +197,6 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
               <NavSidebar
                 onRoute={(next) => {
                   if (next.kind === "project") {
-                    // Fold opens projects in the right detail pane instead of covering the strip (§12.7).
                     openProject(next.id, { tab: next.tab, conflictNoteId: next.conflictNoteId, sheet: next.sheet });
                     return;
                   }
@@ -240,13 +258,14 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   );
 }
 
-/** Each project's clickable title, Smith with its Leaders one step in, red dot on asking rows; 独行 at the foot. */
+/** Project tree on a Fold: project row (tap = Smith chat), live Leaders indented underneath, 「已完成 N」 folded, 独行 at the foot. */
 function FoldTree({
   asks,
   selectedId,
   selectedProjectId,
   onOpen,
-  onOpenProject,
+  onOpenProjectChat,
+  onDispatch,
   onSolo,
   onOpenPlugins,
 }: {
@@ -254,70 +273,57 @@ function FoldTree({
   selectedId?: string;
   selectedProjectId?: string;
   onOpen: OpenSession;
-  onOpenProject: (projectId: string) => void;
+  onOpenProjectChat: (repo: Repo) => void;
+  onDispatch: (projectId?: string) => void;
   onSolo: () => void;
   onOpenPlugins?: () => void;
 }) {
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
+  const repos = treeReposOf(hub);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <HubPluginApprovalNotice onOpen={onOpenPlugins} />
       <div className="min-h-0 flex-1 overflow-y-auto py-2">
-        <ul className="flex flex-col gap-2">
-          {fleetBranches(hub).map((b) => {
-            const projectSelected = b.projectId === selectedProjectId;
+        <div className="flex flex-col gap-2">
+          <NeedYouGroup compact selectedId={selectedId} onOpen={onOpen} />
+          <ul className="flex flex-col gap-2">
+          {repos.map((repo) => {
+            const liveSmith = repo.smith ?? repo.smiths?.[0];
+            const smithSelected = Boolean(selectedId && ((repo.smiths && repo.smiths.some((s) => s.id === selectedId)) || repo.lastSmith?.id === selectedId));
+            const projectSelected = repo.projectId === selectedProjectId || smithSelected;
+            const liveLeaders = repo.leaders.filter((l) => !l.ended);
+            const endedLeaders = repo.leaders.filter((l) => l.ended);
             return (
-              <li key={b.projectId} className="flex flex-col gap-0.5">
-                <div className="px-1">
-                  <button
-                    type="button"
-                    aria-current={projectSelected ? "page" : undefined}
-                    aria-label={`打开项目 ${b.project}`}
-                    onClick={() => onOpenProject(b.projectId)}
-                    className={cn(
-                      "flex min-h-ctl-row w-full cursor-pointer items-center gap-2 rounded-md px-3 text-left text-xs font-medium outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-                      projectSelected ? "bg-selected text-text" : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
-                    )}
-                  >
-                    <ProjectAvatar project={b.project} projectId={b.projectId} size="xs" />
-                    <span className="min-w-0 flex-1 truncate">{b.project}</span>
-                    <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-                  </button>
-                </div>
-                {b.keepers.map(({ keeper, leaders }) => (
-                  <div key={keeper.id} className="flex flex-col gap-0.5">
-                    <SmithRow
-                      keeper={keeper}
-                      asks={asks}
-                      onOpen={onOpen}
-                      selected={keeper.id === selectedId}
-                      dispatching={dispatchTo === keeper.id}
-                      onDispatch={(on) => setDispatchTo(on ? keeper.id : null)}
-                      compact
-                    />
-                    <ul aria-label={`${b.project} 的 Leader`} className="flex flex-col gap-0.5">
-                      {leaders.map((l) => (
-                        <li key={l.id}>
-                          <LeaderRow leader={l} asks={asks} onOpen={onOpen} selected={l.id === selectedId} depth={1} parts={["doing", "time"]} />
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-                {b.orphans.length ? (
-                  <ul aria-label={`${b.project} 的 Leader`} className="flex flex-col gap-0.5">
-                    {b.orphans.map((l) => (
+              <li key={repo.key} className="flex flex-col gap-0.5">
+                <ProjectTreeRow
+                  repo={repo}
+                  asks={asks}
+                  selected={projectSelected}
+                  dispatching={Boolean(liveSmith && dispatchTo === liveSmith.id)}
+                  onDispatch={(on) => {
+                    if (liveSmith) setDispatchTo(on ? liveSmith.id : null);
+                    else onDispatch(repo.projectId ?? repo.project);
+                  }}
+                  onOpenProjectChat={onOpenProjectChat}
+                  onOpenSession={onOpen}
+                  compact
+                />
+                {liveLeaders.length > 0 ? (
+                  <ul aria-label={`${repo.project} 的 Leader`} className="flex flex-col gap-0.5">
+                    {liveLeaders.map((l) => (
                       <li key={l.id}>
                         <LeaderRow leader={l} asks={asks} onOpen={onOpen} selected={l.id === selectedId} depth={1} parts={["doing", "time"]} />
                       </li>
                     ))}
                   </ul>
                 ) : null}
+                <EndedLeadersDisclosure leaders={endedLeaders} asks={asks} selectedId={selectedId} onOpen={onOpen} compact />
               </li>
             );
           })}
-        </ul>
+          </ul>
+        </div>
       </div>
       {hub.sessions.some((s) => s.role === "solo" && !s.ended && s.attention !== "archived") ? (
         <>

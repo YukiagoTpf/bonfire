@@ -1,0 +1,4 @@
+/* TopBar safe-area inset for notched mobile screens (viewport-fit=cover). */
+[data-top-bar] {
+  padding-top: env(safe-area-inset-top, 0px);
+}

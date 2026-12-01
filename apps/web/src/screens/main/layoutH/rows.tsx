@@ -101,8 +101,8 @@ export function SmithRow({
         subtitle={
           ask ? (
             // The dot leads the question, as a state's dot leads its word; never alone on a line of its own in a narrow tree.
-            <span className="text-secondary">
-              <span className="mr-1.5">
+            <span className="text-sm text-waiting-text">
+              <span className="mr-1.5 inline-flex align-middle">
                 <AskDot inline />
               </span>
               {askLine(ask.data)}
@@ -122,6 +122,7 @@ export function SmithRow({
             icon={dispatching ? CloseIcon : AskKeeperIcon}
             label={dispatching ? `收起派活给 ${name} 的输入框` : `派活给 ${name}`}
             aria-expanded={dispatching}
+            size={compact ? "sm" : "md"}
             onClick={() => onDispatch(!dispatching)}
           />
         }
@@ -143,7 +144,7 @@ export function SmithRow({
         ) : null}
       </Reveal>
       {sent ? (
-        <div className="px-4 pb-3">
+        <div className="mx-1 pt-1 pb-2 in-[[data-card]]:mx-0 in-[[data-card]]:px-4 in-[[data-card]]:pt-0 in-[[data-card]]:pb-3">
           <Notice tone="done" onOpen={() => onOpen(keeper.id)}>
             {`已发给 ${name}`}
           </Notice>
@@ -169,8 +170,8 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
   const live = sessionById(hub, keeper.id) ?? keeper;
   const where = `${live.machine} · ${live.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}`;
   return (
-    <div className="flex flex-col gap-1.5 px-4 pb-3">
-      <span className="truncate text-xs text-secondary">{where}</span>
+    <div className="mx-1 mt-1 mb-2 flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3 in-[[data-card]]:mx-0 in-[[data-card]]:mt-0 in-[[data-card]]:mb-0 in-[[data-card]]:rounded-none in-[[data-card]]:border-0 in-[[data-card]]:bg-transparent in-[[data-card]]:px-4 in-[[data-card]]:pt-1 in-[[data-card]]:pb-3">
+      <span className="truncate text-xs text-tertiary">{where}</span>
       <LineInput
         value={draft}
         onChange={setDraft}
@@ -237,16 +238,9 @@ export function LeaderRow({
   const spoken = leaderStatusSpoken(status, new Set(parts));
   return (
     <div data-row={leader.id}>
-      <div className={cn("relative flex min-w-0 items-start gap-3 py-2 pr-4 transition-colors duration-fast", depth ? "pl-8" : "pl-4", selected ? "bg-selected" : "hover:bg-hover")}>
-        <button
-          type="button"
-          aria-label={`${name}${project ? `，${leader.project}` : ""}，${ask ? `${askSpoken()}：${line}` : `${word}${spoken ? `，${spoken}` : ""}`}`}
-          aria-current={selected ? "true" : undefined}
-          aria-expanded={ask ? Boolean(open) : undefined}
-          onClick={() => (ask ? asks.toggle(leader.id) : onOpen(leader.id))}
-          className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-        />
-        <span className="pointer-events-none pt-0.5">
+      <ListRow
+        inset={depth === 1}
+        avatar={
           <SessionAvatar
             project={leader.project}
             projectId={leader.projectId}
@@ -256,16 +250,14 @@ export function LeaderRow({
             repoAvatar={leader.repoAvatar}
             size={depth ? "sm" : "md"}
           />
-        </span>
-        <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 truncate text-sm text-text">{name}</span>
-            {project ? <span className="shrink-0 text-xs text-secondary">· {leader.project}</span> : null}
-          </span>
-          {ask ? (
+        }
+        title={name}
+        qualifier={project ? leader.project : undefined}
+        subtitle={
+          ask ? (
             // The red dot leads the question as a state's dot leads its word (the line below, otherwise).
-            <span className="min-w-0 truncate text-xs text-secondary">
-              <span className="mr-1.5">
+            <span className="text-sm text-waiting-text">
+              <span className="mr-1.5 inline-flex align-middle">
                 <AskDot inline />
               </span>
               {line}
@@ -282,9 +274,13 @@ export function LeaderRow({
                 <LeaderStatusLine status={status} parts={parts} />
               </span>
             </span>
-          )}
-        </span>
-      </div>
+          )
+        }
+        selected={selected}
+        expanded={ask ? Boolean(open) : undefined}
+        label={`${name}${project ? `，${leader.project}` : ""}，${ask ? `${askSpoken()}：${line}` : `${word}${spoken ? `，${spoken}` : ""}`}`}
+        onOpen={() => (ask ? asks.toggle(leader.id) : onOpen(leader.id))}
+      />
       <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(ask.worker?.id ?? leader.id)} onClose={asks.collapse} /> : null}</Reveal>
     </div>
   );
@@ -312,8 +308,22 @@ export function SoloRow({ session, asks, onOpen, selected = false }: { session: 
           />
         }
         title={name}
-        subtitle={ask ? askLine(ask.data) : `${word} · ${where}`}
-        tone={ask ? "waiting" : answered ? "idle" : ATTENTION_TONE[session.attention]}
+        subtitle={
+          ask ? (
+            <span className="text-sm text-waiting-text">
+              <span className="mr-1.5 inline-flex align-middle">
+                <AskDot inline />
+              </span>
+              {askLine(ask.data)}
+            </span>
+          ) : (
+            <>
+              <span className="text-secondary">{word}</span>
+              {where ? <span className="text-tertiary"> · {where}</span> : null}
+            </>
+          )
+        }
+        tone={ask ? undefined : answered ? "idle" : ATTENTION_TONE[session.attention]}
         selected={selected}
         expanded={ask ? Boolean(open) : undefined}
         label={`${name}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : word}`}

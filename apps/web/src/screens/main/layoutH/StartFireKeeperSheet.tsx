@@ -7,7 +7,11 @@ import type { FireKeeperSwapChoice, SessionView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { refParts } from "@/net/fleet";
 import { Button } from "@/ui/Button";
+import { Field } from "@/ui/Field";
+import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
+import { RadioGroup, RadioItem } from "@/ui/RadioGroup";
+import { Select } from "@/ui/Select";
 import { Sheet } from "@/ui/Sheet";
 import { Spinner } from "@/ui/Spinner";
 
@@ -51,9 +55,6 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
   const hub = useHub();
   const transport = useTransport();
   const localMachine = useLocalMachine()?.machineId;
-  const envSelectId = useId();
-  const launcherSelectId = useId();
-  const cwdInputId = useId();
 
   const envs = eligibleFireKeeperEnvs(hub.envs).filter((env) => !swap || env.caps.includes("fire_keeper_swap"));
   const current = swap && refParts(swap.id);
@@ -83,6 +84,7 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<FireKeeperSwapChoice>("wait");
+  const handoffLabelId = useId();
 
   useEffect(() => {
     if (!open || !machineId || !envId || !loadKey) return;
@@ -157,41 +159,34 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
   return (
     <Sheet open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }} title={swap ? "换 agent" : "开一个 Fire Keeper"}>
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={envSelectId} className="text-xs text-secondary">
-            电脑与环境
-          </label>
-          <select
-            id={envSelectId}
-            disabled={busy}
+        <Field label="电脑与环境" disabled={busy}>
+          <Select
             value={selectedEnv ? envKeyOf(selectedEnv) : ""}
-            onChange={(e) => {
-              setSelectedEnvKey(e.target.value);
+            onValueChange={(value) => {
+              setSelectedEnvKey(value);
               setError(null);
             }}
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-focus"
-          >
-            {envs.map((env) => (
-              <option key={envKeyOf(env)} value={envKeyOf(env)}>
-                {`${env.machineName} · ${env.name}${env.machineId === localMachine ? " · 本机" : ""}`}
-              </option>
-            ))}
-          </select>
-        </div>
+            options={envs.map((env) => ({
+              value: envKeyOf(env),
+              label: `${env.machineName} · ${env.name}${env.machineId === localMachine ? " · 本机" : ""}`,
+            }))}
+          />
+        </Field>
         {swap && selectedEnv && !sameEnv ? (
           <Notice tone="warning">笔记留在原来的电脑或环境。</Notice>
         ) : null}
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={launcherSelectId} className="text-xs text-secondary">
-            启动配置
-          </label>
-          {loadingLaunchers ? (
-            <output className="flex min-h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm text-secondary">
+        {loadingLaunchers ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-text">启动配置</span>
+            <output className="flex h-ctl-md items-center gap-2 rounded-md border border-border bg-surface px-3 text-sm text-secondary">
               <Spinner size="sm" />
               <span>正在读取启动配置</span>
             </output>
-          ) : launcherError ? (
+          </div>
+        ) : launcherError ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-text">启动配置</span>
             <Notice
               tone="error"
               onRetry={selectedEnv ? () => setRetryNonce((n) => n + 1) : undefined}
@@ -199,59 +194,56 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
             >
               {launcherError}
             </Notice>
-          ) : launchers.length === 0 ? (
+          </div>
+        ) : launchers.length === 0 ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-text">启动配置</span>
             <p className="text-sm text-secondary">{swap ? "这个环境没有可换的启动配置。" : "这台电脑的运行时没有可用的启动配置。"}</p>
-          ) : (
-            <select
-              id={launcherSelectId}
-              disabled={busy}
+          </div>
+        ) : (
+          <Field label="启动配置" disabled={busy}>
+            <Select
               value={launcher}
-              onChange={(e) => setPickedLauncher(e.target.value)}
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text outline-none focus:border-focus"
-            >
-              {launchers.map((l) => (
-                <option key={l.name} value={l.name}>
-                  {swap ? `${agentName(l.agent as SessionView["agent"])} · ${l.name}` : l.description ? `${l.name} · ${l.description}` : l.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+              onValueChange={setPickedLauncher}
+              options={launchers.map((l) => ({
+                value: l.name,
+                label: swap ? `${agentName(l.agent as SessionView["agent"])} · ${l.name}` : l.name,
+                detail: !swap ? l.description : undefined,
+              }))}
+            />
+          </Field>
+        )}
 
         {swap?.fireKeeperBusy ? (
-          <fieldset disabled={busy} className="flex flex-col gap-2 text-sm">
-            <legend className="mb-2 text-xs text-secondary">Fire Keeper 正在工作</legend>
-            {([
-              ["wait", "等这一轮结束"],
-              ["interrupt", "中断后交接"],
-              ["skip", "跳过交接并结束旧会话"],
-            ] as const).map(([choice, label]) => (
-              <label key={choice} className="flex min-h-9 items-center gap-2">
-                <input type="radio" name={launcherSelectId} checked={handoff === choice} onChange={() => setHandoff(choice)} />
-                {label}
-              </label>
-            ))}
-          </fieldset>
+          // Avoid wrapping RadioGroup in Field so Field.Label does not override each RadioItem's option label.
+          <div className="flex flex-col gap-1.5">
+            <span id={handoffLabelId} className="text-sm font-medium text-text">
+              Fire Keeper 正在工作
+            </span>
+            <RadioGroup aria-labelledby={handoffLabelId} value={handoff} onValueChange={setHandoff} disabled={busy}>
+              <RadioItem value="wait" label="等这一轮结束" />
+              <RadioItem value="interrupt" label="中断后交接" />
+              <RadioItem value="skip" label="跳过交接并结束旧会话" />
+            </RadioGroup>
+          </div>
         ) : null}
 
         {needsCwd ? (
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={cwdInputId} className="text-xs text-secondary">
-              工作目录
-            </label>
-            <input
-              id={cwdInputId}
-              type="text"
+          <Field
+            label="工作目录"
+            description="用于保存 Fire Keeper 的记忆文件，需为该环境允许访问的目录。"
+            disabled={busy}
+          >
+            <Input
+              mono
               value={cwd}
               onChange={(e) => {
                 setCwd(e.target.value);
                 if (error) setError(null);
               }}
               placeholder="~/.bonfire/fire-keeper"
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm text-text outline-none placeholder:text-tertiary focus:border-focus"
             />
-            <p className="text-xs text-secondary">用于保存 Fire Keeper 的记忆文件，需为该环境允许访问的目录。</p>
-          </div>
+          </Field>
         ) : null}
 
         {error ? (
@@ -260,11 +252,11 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
           </Notice>
         ) : null}
 
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
+        <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-end">
+          <Button variant="ghost" size="lg" disabled={busy} onClick={() => onOpenChange(false)}>
             取消
           </Button>
-          <Button variant="primary" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
+          <Button variant="primary" size="lg" busy={busy} disabled={!canSubmit} onClick={() => void submit()}>
             {swap ? "换" : "开启 Fire Keeper"}
           </Button>
         </div>

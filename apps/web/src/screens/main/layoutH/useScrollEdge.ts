@@ -1,4 +1,4 @@
-import { useState, type UIEvent } from "react";
+import { useRef, useState, type UIEvent } from "react";
 
 /**
  * Whether the page on screen has scrolled from its top, for the shared
@@ -9,6 +9,7 @@ import { useState, type UIEvent } from "react";
  * (a code block) and things that cannot scroll down are left out.
  */
 export function useScrollEdge(page: number): { edge: boolean; onScrollCapture: (event: UIEvent<HTMLElement>) => void } {
+  const scrollers = useRef(new Map<number, Set<HTMLElement>>());
   const [scrolled, setScrolled] = useState<ReadonlyMap<number, boolean>>(new Map());
   const onScrollCapture = (event: UIEvent<HTMLElement>) => {
     const target = event.target;
@@ -16,7 +17,14 @@ export function useScrollEdge(page: number): { edge: boolean; onScrollCapture: (
     const owner = target.closest<HTMLElement>("[data-shell-page]")?.dataset.shellPage;
     if (owner === undefined) return;
     const index = Number(owner);
-    const away = target.scrollTop > 2;
+    const set = scrollers.current.get(index) ?? new Set<HTMLElement>();
+    if (target.scrollTop > 2) set.add(target);
+    else set.delete(target);
+    for (const el of set) {
+      if (!el.isConnected || el.scrollTop <= 2) set.delete(el);
+    }
+    scrollers.current.set(index, set);
+    const away = set.size > 0;
     if ((scrolled.get(index) ?? false) === away) return;
     setScrolled((now) => new Map(now).set(index, away));
   };

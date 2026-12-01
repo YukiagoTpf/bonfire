@@ -20,11 +20,15 @@ export function useArrived(page: number): boolean {
 /**
  * A group of a list that rises into place the first time its page comes
  * in, a little after the one before (the list's first load only; 9.1:
- * it shows things appearing). Reduced motion makes it instant (9.2).
+ * it shows things appearing). Uses motion-appear semantics (4 px rise,
+ * duration-base ease-out); reduced motion makes it instant (9.2).
  */
 export function Rise({ arrived, index, children }: { arrived: boolean; index: number; children: ReactNode }) {
   return (
-    <div className={arrived ? "transition duration-slow ease-out" : "translate-y-2 opacity-0"} style={arrived ? { transitionDelay: `${Math.min(index, 5) * 50}ms` } : undefined}>
+    <div
+      className={arrived ? "transition duration-base ease-out" : "translate-y-1 opacity-0"}
+      style={arrived ? { transitionDelay: `${Math.min(index, 5) * 50}ms` } : undefined}
+    >
       {children}
     </div>
   );

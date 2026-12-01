@@ -2,7 +2,6 @@ package app.bonfire.shell
 
 import app.bonfire.BonfireApp
 import app.bonfire.BuildConfig
-import app.bonfire.data.HubAccount
 import app.bonfire.live.LiveNotification
 import app.bonfire.live.Summaries
 import app.bonfire.net.CertPin
@@ -136,7 +135,7 @@ internal class ShellController(private val app: BonfireApp) {
             hubs.saveShellAccount(account)
             resetTransfers()
             publish()
-            mapOf("space" to space(account))
+            mapOf("space" to account.bridgeSpace())
         }
     }
 
@@ -264,8 +263,8 @@ internal class ShellController(private val app: BonfireApp) {
     fun state(): Map<String, Any?> {
         val accounts = hubs.accounts()
         return mapOf(
-            "spaces" to accounts.map(::space),
-            "current" to accounts.firstOrNull { it.hubId == hubs.activeHubId.value }?.let(::space),
+            "spaces" to accounts.map { it.bridgeSpace() },
+            "current" to accounts.firstOrNull { it.hubId == hubs.activeHubId.value }?.bridgeSpace(),
             "attention" to accounts.filter { (summaries.value[it.hubId]?.needsYou ?: 0) > 0 }.map { it.hubId },
             "foreground" to foreground, "update" to update(), "bridgeVersion" to 1,
         )
@@ -279,11 +278,6 @@ internal class ShellController(private val app: BonfireApp) {
     }
 
     private fun currentAccount() = hubs.accounts().firstOrNull { it.hubId == hubs.activeHubId.value }
-
-    private fun space(a: HubAccount) = mapOf(
-        "id" to a.hubId, "label" to a.hubName.ifBlank { a.hubId }, "origin" to a.url,
-        "deviceId" to a.deviceId, "role" to a.role,
-    )
 
     private companion object {
         val validHubId = Regex("[A-Za-z0-9_.:-]{1,200}")

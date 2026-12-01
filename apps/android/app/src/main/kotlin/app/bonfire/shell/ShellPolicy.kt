@@ -1,11 +1,23 @@
 package app.bonfire.shell
 
+import app.bonfire.data.HubAccount
 import app.bonfire.data.Spaces
+import app.bonfire.net.CertPin
 import app.bonfire.net.Pairing
 import java.net.URI
 import java.net.URLDecoder
 
 internal enum class Navigation { PAGE, EXTERNAL, BLOCK }
+
+/** The page receives display fields and the public fingerprint for sign-in approval. */
+internal fun HubAccount.bridgeSpace(): Map<String, String> = buildMap {
+    put("id", hubId)
+    put("label", hubName.ifBlank { hubId })
+    put("origin", url)
+    put("deviceId", deviceId)
+    put("role", if (role == "owner") "owner" else "limited")
+    if (CertPin.valid(pin)) put("pin", pin)
+}
 
 internal object ShellPolicy {
     const val HOST = "appassets.androidplatform.net"

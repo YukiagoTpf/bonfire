@@ -35,6 +35,7 @@ class ShellContractTest {
     @Test fun mediaAndNavigationUseExactPaths() {
         val blob = "/v1/blobs/" + "a".repeat(32)
         assertEquals(blob + "?session=m%2Fe%2Fs", ShellPolicy.media(blob + "?session=m%2Fe%2Fs", "GET"))
+        assertEquals(blob + "?session=m%2Fe%2Fs", ShellPolicy.openFile(blob + "?session=m%2Fe%2Fs"))
         assertNull(ShellPolicy.media(blob, "POST"))
         assertEquals("/v1/personas/claude?v=abc", ShellPolicy.media("/v1/personas/claude?v=abc", "GET"))
         assertEquals("/v1/personas/fire_keeper", ShellPolicy.media("/v1/personas/fire_keeper", "HEAD"))
@@ -107,7 +108,21 @@ class ShellContractTest {
         assertEquals("needs_you", ShellRoute.parse("bonfire://home/needs_you")?.value?.get("kind"))
         assertNull(ShellRoute.parse("bonfire://home/unknown"))
         assertEquals("pair", ShellRoute.parse("bonfire://kindle?hub=https%3A%2F%2Fhub.example.com&code=1234")?.value?.get("kind"))
+        val approve = "bonfire://approve?hub=https%3A%2F%2Fhub.example.com&req=request&code=1234"
+        assertEquals(ShellRoute(null, mapOf("kind" to "approve", "link" to approve)), ShellRoute.parse(approve))
+        assertEquals(ShellRoute("other", mapOf("kind" to "pair_request", "id" to "request")),
+            ShellRoute.parse("bonfire://pair-request/other/request"))
         assertNull(ShellRoute.parse("https://hub.example.com/"))
+    }
+
+    @Test fun spaceExposesOnlyThePublicCertificateFingerprint() {
+        val account = HubAccount("https://hub.example.com", "hub", "Hub", "device", "owner", "test-token")
+        val pin = "sha256:" + "ab".repeat(32)
+        val public = account.copy(pin = pin).bridgeSpace()
+        assertEquals(setOf("id", "label", "origin", "deviceId", "role", "pin"), public.keys)
+        assertEquals(pin, public["pin"])
+        assertFalse("pin" in account.bridgeSpace())
+        assertFalse("test-token" in public.values)
     }
 
     @Test fun existingAccountFormatRoundTripsWithoutMigration() {

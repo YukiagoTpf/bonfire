@@ -68,6 +68,17 @@
   --diff-removed: #cf222e;
   --diff-added-bg: #e6f6ea;
   --diff-removed-bg: #fdecec;
+  /* Syntax highlighting tokens: low-saturation, >= 4.5:1 on surface-sunken and surface. */
+  --hl-keyword: #7c3f8c;
+  --hl-string: #236b45;
+  --hl-number: #995414;
+  --hl-comment: #666666;
+  --hl-function: #255799;
+  --hl-type: #1f6870;
+  --hl-variable: #7d4b2d;
+  --hl-meta: #64594a;
+  --hl-addition: #1a7f37;
+  --hl-deletion: #cf222e;
   --badge: #c4282e;
   --on-badge: #ffffff;
 
@@ -211,6 +222,16 @@
   --diff-removed: #ff6b63;
   --diff-added-bg: #16291e;
   --diff-removed-bg: #32181a;
+  --hl-keyword: #d2a2e8;
+  --hl-string: #85c997;
+  --hl-number: #e0a96d;
+  --hl-comment: #9499a1;
+  --hl-function: #8ab4f8;
+  --hl-type: #7ec6cf;
+  --hl-variable: #d9b096;
+  --hl-meta: #b8ada0;
+  --hl-addition: #3fb950;
+  --hl-deletion: #ff6b63;
   --badge: #c4282e;
   --on-badge: #ffffff;
 
@@ -391,10 +412,11 @@
   --container-dialog: 26rem;
   --container-popover: 20rem;
 
-  /* Chinese has no visible 600 or 700 (ui-guidelines 3.2). */
+  /* UI controls stay 400/500; 600 (semibold) is available for prose headings and table headers. */
   --font-weight-*: initial;
   --font-weight-normal: 400;
   --font-weight-medium: 500;
+  --font-weight-semibold: 600;
 
   /* 4 px steps; 2 and 6 are p-0.5 and p-1.5 (ui-guidelines 2.4). */
   --spacing: 0.25rem;

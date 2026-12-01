@@ -53,7 +53,7 @@ function CallRow({ call }: { call: ToolCall }) {
   const took = call.startedAt !== undefined && call.endedAt !== undefined ? stepTime(call.endedAt - call.startedAt) : "";
   return (
     <li className="flex flex-col gap-1.5">
-      <div className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-hover">
+      <div className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-1.5 py-1 transition-colors duration-fast hover:bg-hover">
         <IconGlyph aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-secondary select-text">{call.summary}</span>
         {call.added || call.removed ? (
@@ -79,7 +79,7 @@ function CallRow({ call }: { call: ToolCall }) {
 function ThinkingStep({ block }: { block: Extract<ProcessBlock, { kind: "thinking" }> }) {
   return (
     <li className="flex flex-col gap-1">
-      <span className="flex min-h-ctl-xs items-center gap-2 rounded-md px-1.5 py-1 text-sm text-secondary hover:bg-hover">
+      <span className="flex min-h-ctl-xs items-center gap-2 rounded-md px-1.5 py-1 text-sm text-secondary transition-colors duration-fast hover:bg-hover">
         <ThinkingIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         <span>{block.streaming ? "思考中" : `思考了 ${block.seconds} 秒`}</span>
       </span>
@@ -92,7 +92,7 @@ function ThinkingStep({ block }: { block: Extract<ProcessBlock, { kind: "thinkin
 function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "subagent" }> }) {
   return (
     <li className="flex flex-col gap-1">
-      <span className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-sm text-secondary hover:bg-hover">
+      <span className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-sm text-secondary transition-colors duration-fast hover:bg-hover">
         <SubagentIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         <span className="min-w-0 flex-1 truncate">
           子 agent {block.name}：{block.task}

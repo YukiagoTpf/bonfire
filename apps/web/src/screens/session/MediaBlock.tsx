@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { attachmentKind, byteSize, safeMediaUrl } from "@/model/attachments";
 import { useMediaUrl } from "@/model/hub";
@@ -19,7 +19,21 @@ const isTextLike = (mime: string, name: string) =>
  */
 export function MediaBlock({ files, align = "start" }: { files: readonly AttachmentView[]; align?: "start" | "end" }) {
   const [preview, setPreview] = useState<{ src: string; title: string; name: string } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const focusTimer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      window.clearTimeout(focusTimer.current);
+    },
+    [],
+  );
   if (files.length === 0) return null;
+
+  const openPreview = (target: { src: string; title: string; name: string }, trigger: HTMLButtonElement) => {
+    window.clearTimeout(focusTimer.current);
+    triggerRef.current = trigger;
+    setPreview(target);
+  };
 
   const images: AttachmentView[] = [];
   const videos: AttachmentView[] = [];
@@ -37,7 +51,7 @@ export function MediaBlock({ files, align = "start" }: { files: readonly Attachm
       {images.length > 0 ? (
         <div className={cn("flex flex-wrap gap-2", end ? "justify-end" : "justify-start")}>
           {images.map((img) => (
-            <ImageThumb key={img.id} file={img} onPreview={setPreview} />
+            <ImageThumb key={img.id} file={img} onPreview={openPreview} />
           ))}
         </div>
       ) : null}
@@ -56,7 +70,20 @@ export function MediaBlock({ files, align = "start" }: { files: readonly Attachm
       <Lightbox
         open={preview !== null}
         onOpenChange={(open) => {
-          if (!open) setPreview(null);
+          if (!open) {
+            setPreview(null);
+            const trigger = triggerRef.current;
+            triggerRef.current = null;
+            if (trigger) {
+              window.clearTimeout(focusTimer.current);
+              // Base UI restores focus after its 160 ms dialog exit; cover backdrop-click / Safari fallback to body.
+              focusTimer.current = window.setTimeout(() => {
+                if (trigger.isConnected && (document.activeElement === null || document.activeElement === document.body)) {
+                  trigger.focus();
+                }
+              }, 220);
+            }
+          }
         }}
         src={preview?.src}
         title={preview?.title ?? "图片"}
@@ -71,7 +98,7 @@ function ImageThumb({
   onPreview,
 }: {
   file: AttachmentView;
-  onPreview: (target: { src: string; title: string; name: string }) => void;
+  onPreview: (target: { src: string; title: string; name: string }, trigger: HTMLButtonElement) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -114,8 +141,8 @@ function ImageThumb({
     <button
       type="button"
       aria-label={`查看图片 ${label}`}
-      onClick={() => onPreview({ src: url, title: label, name: file.name || "image.png" })}
-      className="press cursor-pointer overflow-hidden rounded-lg border border-border bg-surface-sunken p-0 shadow-card outline-none hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      onClick={(event) => onPreview({ src: url, title: label, name: file.name || "image.png" }, event.currentTarget)}
+      className="press cursor-pointer overflow-hidden rounded-lg border border-border bg-surface-sunken p-0 shadow-card outline-none hover:border-border-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus"
     >
       <img
         key={attempt}
@@ -149,7 +176,7 @@ function VideoItem({ file }: { file: AttachmentView }) {
           download={file.name || "video.mp4"}
           rel="noopener noreferrer"
           aria-label={`下载 ${label}`}
-          className="press press-icon inline-flex size-ctl-sm shrink-0 items-center justify-center rounded-md text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+          className="press press-icon relative inline-flex size-ctl-sm shrink-0 items-center justify-center rounded-md text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:-inset-1"
         >
           <UpdateIcon aria-hidden className="size-4" />
         </a>
@@ -193,7 +220,7 @@ function FileCard({ file }: { file: AttachmentView }) {
       download={name}
       rel="noopener noreferrer"
       aria-label={`下载 ${name}`}
-      className="flex min-h-ctl-row max-w-72 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 shadow-card outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+      className="press flex min-h-ctl-row max-w-72 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 shadow-card outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
     >
       {content}
     </a>

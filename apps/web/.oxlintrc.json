@@ -114,7 +114,7 @@
     },
     {
       "files": ["src/**"],
-      "excludeFiles": ["src/ui/**", "src/screens/session/**", "src/screens/cards/**", "src/screens/terminal/**"],
+      "excludeFiles": ["src/ui/**"],
       "rules": { "bonfire/no-coarse-size": "error" }
     },
     {

@@ -168,7 +168,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
       {steer && canSteer && working ? (
         <span className="inline-flex items-center gap-1 self-start rounded-md bg-surface-sunken pl-2 text-xs text-text">
           {files?.queueOnly ? ATTACHMENT_QUEUE_LABEL : "插话：这句插进正在做的这一轮"}
-          <IconButton icon={CloseIcon} size="sm" label="不插话了，改回排队" onClick={() => onSteerOff?.()} />
+          <IconButton icon={CloseIcon} size="sm" variant="ghost" label="不插话了，改回排队" onClick={() => onSteerOff?.()} />
         </span>
       ) : null}
       <div className={cn(line ? composerShellLine : composerShell, steer && canSteer && working ? "border-border-strong" : "border-border")}>

@@ -210,7 +210,8 @@ export function SessionView({
           )}
         </div>
       </div>
-      <div className="relative border-t border-border bg-bg">
+      <div className="relative bg-bg">
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
         {view !== "team" ? <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} /> : null}
         <div className="mx-auto w-full max-w-chat px-4 pt-2 pb-3 sm:px-6">
           <SessionComposer

@@ -6,6 +6,9 @@ import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { TransportProvider } from "@/model/hub";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { Composer } from "@/ui/Composer";
+import { AttachmentStrip } from "@/ui/ComposerAttachments";
+import { SessionPane, WorkerPane } from "../main/layoutI/Panes";
+import { PinnedAsk } from "../main/layoutI/PinnedAsk";
 
 import { ChatTimeline } from "./ChatTimeline";
 import { ScrollToBottomButton } from "./EarlierTurns";
@@ -140,12 +143,92 @@ describe("Session screens restyling", () => {
     expect(html).toContain("text-base font-medium");
   });
 
-  it("renders floating ScrollToBottomButton only when scrolled up", () => {
-    expect(renderToStaticMarkup(<ScrollToBottomButton visible={false} onClick={() => {}} />)).toBe("");
+  it("renders floating ScrollToBottomButton with smooth enter/exit state and inert hidden wrapper", () => {
+    const hidden = renderToStaticMarkup(<ScrollToBottomButton visible={false} onClick={() => {}} />);
+    expect(hidden).toContain('aria-hidden="true"');
+    expect(hidden).toContain("inert");
+    expect(hidden).toContain("invisible");
+    expect(hidden).toContain("opacity-0");
+
     const shown = renderToStaticMarkup(<ScrollToBottomButton visible onClick={() => {}} />);
     expect(shown).toContain('aria-label="到最新"');
+    expect(shown).toContain("visible");
+    expect(shown).toContain("opacity-100");
     expect(shown).toContain("rounded-full");
     expect(shown).toContain("shadow-popover");
+  });
+
+  it("uses a soft fade above the session composer instead of a double-edge hairline, keeps outer focus ring on attachment thumbs, and avoids redundant PinnedAsk outer headers", () => {
+    const transport = new FakeTransport(SCENARIOS.default);
+    const chatHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <SessionView sessionId="claude:super" chat header={false} />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(chatHtml).toContain("bg-linear-to-t from-bg to-transparent");
+    expect(chatHtml).not.toContain("relative border-t border-border bg-bg");
+
+    const stripHtml = renderToStaticMarkup(
+      <AttachmentStrip
+        attachments={[{ id: "a1", name: "shot.png", size: 1200, state: "done", previewUrl: "data:image/png;base64,AA==" }]}
+      />,
+    );
+    expect(stripHtml).toContain("focus-visible:outline-solid");
+    expect(stripHtml).toContain("focus-visible:outline-offset-2");
+    expect(stripHtml).toContain("focus-visible:outline-focus");
+
+    const snap = SCENARIOS.default.snapshot();
+    const ownAsker = snap.sessions.find((s) => s.id === "claude:s-plan");
+    if (!ownAsker) throw new Error("missing claude:s-plan fixture");
+    const pinnedHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <PinnedAsk session={ownAsker} onOpenWorker={() => {}} />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(pinnedHtml).toContain("data-edge-fade");
+    // Only the card's own header cue is shown (no duplicate outer "要你回答" header line).
+    expect(pinnedHtml.match(/>要你回答</gu)?.length).toBe(1);
+  });
+
+  it("wires ScrollToBottomButton and soft fade in layout I SessionPane and WorkerPane", () => {
+    const snap = SCENARIOS.default.snapshot();
+    const transport = new FakeTransport(SCENARIOS.default);
+    const leader = snap.sessions.find((s) => s.id === "claude:l-login");
+    const worker = snap.sessions.find((s) => s.role === "worker" && s.parentId === "claude:l-login");
+    if (!leader || !worker) throw new Error("missing leader/worker fixture");
+
+    const sessionHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <SessionPane
+            session={leader}
+            workerFocused={false}
+            folded={false}
+            onFold={() => {}}
+            onWorker={() => {}}
+            onWorkerFocus={() => {}}
+            onOpen={() => {}}
+          />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(sessionHtml).toContain("data-scroll-bottom");
+    expect(sessionHtml).toContain('aria-label="到最新"');
+    expect(sessionHtml).toContain("bg-linear-to-t from-bg to-transparent");
+
+    const workerHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <WorkerPane worker={worker} onClose={() => {}} />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(workerHtml).toContain("data-scroll-bottom");
+    expect(workerHtml).toContain('aria-label="到最新"');
   });
 
   it("renders Composer above slot between notice and box, and places Fire Keeper suggestions above input while keeping non-chat pills in toolbar", () => {

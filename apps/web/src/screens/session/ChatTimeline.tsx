@@ -104,7 +104,7 @@ function ChatRow({
       return (
         <AgentRow avatar={false}>
           <div className="min-w-0 flex-1">
-            <HandoffCard handoff={item.handoff} readOnly={readOnly} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
+            <HandoffCard handoff={item.handoff} readOnly={readOnly} appear={false} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
           </div>
         </AgentRow>
       );
@@ -151,7 +151,7 @@ function AgentBubble({ text, streaming, wide, tail }: { text: string; streaming:
 function Doing({ turn, now }: { turn: TurnView; now: number }) {
   const doing = doingNow(turn);
   return (
-    <span className="flex min-h-6 min-w-0 items-center gap-2 text-sm text-secondary">
+    <span className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
       <Spinner size="sm" />
       <span className="min-w-0 truncate">{doing.text}</span>
       {doing.since !== undefined ? (
@@ -242,7 +242,7 @@ function Part({
       ) : null;
     case "interjection":
       return (
-        <div className="py-1.5">
+        <div className="motion-appear py-1.5">
           <YourBubble text={part.text} attachments={part.attachments} />
         </div>
       );

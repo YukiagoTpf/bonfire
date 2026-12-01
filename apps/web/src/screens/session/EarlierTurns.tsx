@@ -4,6 +4,7 @@ import { useTransport } from "@/model/hub";
 import { failureText } from "@/model/transport";
 import { useActiveSpace, useSpaceManager } from "@/spaces";
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 import { ExpandIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
@@ -114,10 +115,19 @@ export function useSessionScroll(sessionId: string) {
  * live streaming auto-follow stays instant.
  */
 export function ScrollToBottomButton({ visible, onClick }: { visible: boolean; onClick: () => void }) {
-  if (!visible) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center pb-3">
-      <div className="pointer-events-auto rounded-full shadow-popover motion-appear">
+    <div
+      data-scroll-bottom=""
+      aria-hidden={!visible || undefined}
+      inert={!visible || undefined}
+      className={cn(
+        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center pb-3 transition-all motion-reduce:transition-none",
+        visible
+          ? "visible translate-y-0 scale-100 opacity-100 duration-fast ease-out"
+          : "invisible translate-y-1 scale-95 opacity-0 duration-instant ease-in",
+      )}
+    >
+      <div className={cn("rounded-full shadow-popover", visible ? "pointer-events-auto" : "pointer-events-none")}>
         <IconButton icon={ExpandIcon} size="md" shape="round" variant="secondary" label="到最新" onClick={onClick} />
       </div>
     </div>

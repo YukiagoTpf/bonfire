@@ -212,7 +212,7 @@ function FieldsShowcaseBody() {
               </Field>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="默认工作目录（紧凑 sm）" description="新建会话时预填">
+                <Field label="默认工作目录（紧凑）" description="新建会话时预填">
                   <Input
                     size="sm"
                     mono
@@ -276,7 +276,7 @@ function FieldsShowcaseBody() {
                 />
               </Field>
 
-              <Field label="默认启动模型（分组 + 紧凑 sm）" description="支持键盘方向键与回车选择">
+              <Field label="默认启动模型（分组、紧凑）" description="支持键盘方向键与回车选择">
                 <Select
                   size="sm"
                   value={modelChoice}
@@ -365,7 +365,7 @@ function FieldsShowcaseBody() {
                 </RadioGroup>
               </Field>
 
-              <Field label="水平单选（compact / comfortable）">
+              <Field label="水平单选">
                 <RadioGroup value={densityChoice} onValueChange={setDensityChoice} orientation="horizontal">
                   <RadioItem value="compact" label="紧凑" />
                   <RadioItem value="comfortable" label="舒展" />
@@ -414,7 +414,7 @@ function FieldsShowcaseBody() {
         <Group title="Toast（Base UI Toast：底部居中/右下、2s/4s 自动消失、出错常驻、最多叠 3 条）">
           <Card>
             <div className="flex flex-col gap-2">
-              <p className="text-xs text-secondary">点击按钮在屏幕底部弹出真实 Toast，触摸端支持下滑或右滑关闭。</p>
+              <p className="text-xs text-secondary">点按钮在屏幕底部弹出真实的提示，手指可以下滑或右滑关掉。</p>
               <ToastControls />
             </div>
           </Card>

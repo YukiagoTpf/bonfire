@@ -526,8 +526,8 @@ func suiteConfig(t *testing.T) runtimetest.SuiteConfig {
 			if started.ToolKind != runtime.ToolEdit || started.FilePath != "a.txt" {
 				t.Errorf("tool classification = %q/%q, want edit/a.txt", started.ToolKind, started.FilePath)
 			}
-			if started.Diff != "" || started.LinesAdded != 0 {
-				t.Errorf("Pi reports no diff; got diff=%q lines=%d", started.Diff, started.LinesAdded)
+			if started.Diff != "+hi" || started.LinesAdded != 1 || started.LinesRemoved != 0 {
+				t.Errorf("write diff = %q, +%d -%d, want +hi, +1 -0", started.Diff, started.LinesAdded, started.LinesRemoved)
 			}
 		},
 		Interactions: []runtimetest.InteractionScenario{dialogInteraction(t)},

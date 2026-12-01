@@ -8,6 +8,29 @@ import (
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
+// ToolKind classifies Claude Code tools for both transcripts and stream-json.
+func ToolKind(name string) pb.ToolKind {
+	switch name {
+	case "Bash", "PowerShell", "BashOutput", "KillShell", "KillBash", "Monitor":
+		return pb.ToolKind_TOOL_KIND_RUN
+	case "Read", "NotebookRead", "LSP":
+		return pb.ToolKind_TOOL_KIND_READ
+	case "Edit", "MultiEdit", "Write", "NotebookEdit":
+		return pb.ToolKind_TOOL_KIND_EDIT
+	case "Grep", "Glob", "LS":
+		return pb.ToolKind_TOOL_KIND_SEARCH
+	case "WebFetch", "WebSearch":
+		return pb.ToolKind_TOOL_KIND_WEB
+	case "Task", "Agent", "Workflow":
+		return pb.ToolKind_TOOL_KIND_AGENT
+	case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskStop", "TaskOutput",
+		"CronCreate", "CronDelete", "CronList", "ScheduleWakeup":
+		return pb.ToolKind_TOOL_KIND_TASKS
+	default:
+		return pb.ToolKind_TOOL_KIND_OTHER
+	}
+}
+
 // describeTool says what one of Claude Code's tool calls is about.
 func describeTool(name string, input json.RawMessage) agent.Tool {
 	var in struct {
@@ -28,16 +51,16 @@ func describeTool(name string, input json.RawMessage) agent.Tool {
 		Prompt      string `json:"prompt"`
 	}
 	_ = json.Unmarshal(input, &in)
-	t := agent.Tool{Kind: pb.ToolKind_TOOL_KIND_OTHER, Summary: name}
+	t := agent.Tool{Kind: ToolKind(name), Summary: name}
 	switch name {
 	case "Read":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_READ, Summary: in.FilePath, Path: in.FilePath}
+		t.Summary, t.Path = in.FilePath, in.FilePath
 	case "Edit":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.FilePath, Path: in.FilePath}
+		t.Summary, t.Path = in.FilePath, in.FilePath
 		t.Added, t.Removed = agent.LineDelta(in.OldString, in.NewString)
 		t.Diff = agent.EditDiff(in.OldString, in.NewString)
 	case "MultiEdit":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.FilePath, Path: in.FilePath}
+		t.Summary, t.Path = in.FilePath, in.FilePath
 		var diffs []string
 		for _, e := range in.Edits {
 			a, r := agent.LineDelta(e.OldString, e.NewString)
@@ -46,24 +69,22 @@ func describeTool(name string, input json.RawMessage) agent.Tool {
 		}
 		t.Diff = agent.JoinDiffs(diffs...)
 	case "Write":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.FilePath, Path: in.FilePath, Added: agent.Lines(in.Content),
-			Diff: agent.AddedDiff(in.Content)}
+		t.Summary, t.Path = in.FilePath, in.FilePath
+		t.Added, t.Diff = agent.Lines(in.Content), agent.AddedDiff(in.Content)
 	case "NotebookEdit":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_EDIT, Summary: in.NotebookPath, Path: in.NotebookPath}
+		t.Summary, t.Path = in.NotebookPath, in.NotebookPath
 	case "Bash", "PowerShell":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: in.Command}
-	case "BashOutput", "KillShell", "KillBash", "Monitor":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: name}
+		t.Summary = in.Command
 	case "Grep", "Glob":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_SEARCH, Summary: in.Pattern}
+		t.Summary = in.Pattern
 	case "WebSearch":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_WEB, Summary: in.Query}
+		t.Summary = in.Query
 	case "WebFetch":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_WEB, Summary: in.URL}
+		t.Summary = in.URL
 	case "Task", "Agent":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_AGENT, Summary: firstOf(in.Description, in.Prompt)}
+		t.Summary = firstOf(in.Description, in.Prompt)
 	case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet":
-		t = agent.Tool{Kind: pb.ToolKind_TOOL_KIND_TASKS}
+		t.Summary = ""
 	default:
 		if strings.HasPrefix(name, "mcp__") {
 			// mcp__server__tool → server.tool

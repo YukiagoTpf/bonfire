@@ -561,6 +561,9 @@ var grokNoiseMethods = map[string]bool{
 	// Connected-of-total while MCP servers start; each server's own
 	// status comes as _x.ai/mcp/server_status.
 	"_x.ai/mcp/init_progress": true,
+	// The scheduled work appears through its task and wake turn.
+	"_x.ai/scheduled_task_fired": true,
+	"x.ai/scheduled_task_fired":  true,
 }
 
 var grokNoiseSessionNotifUpdates = map[string]bool{
@@ -787,11 +790,11 @@ func (f *grokFlavor) HandleExtNotification(r *acpRunner, method string, params j
 
 	case "_x.ai/scheduled_task_created", "x.ai/scheduled_task_created":
 		f.handleScheduledTaskCreated(r, params)
-		return false // keep the raw passthrough these notifications always had
+		return true // the schedule is already represented as a background task
 
 	case "_x.ai/scheduled_task_deleted", "x.ai/scheduled_task_deleted":
 		f.handleScheduledTaskDeleted(r, params)
-		return false
+		return true
 
 	case "_x.ai/session_notification", "x.ai/session_notification":
 		return f.handleSessionNotification(r, params)
@@ -1226,19 +1229,6 @@ func grokScheduleDescription(schedule, prompt string) string {
 	return boundString(strings.Join(parts, ": "), maxToolOutputBytes)
 }
 
-// grokToolName is a tool call's name: name, else _meta x.ai/tool name, else title.
-func grokToolName(u toolCallPayload) string {
-	if u.Name != "" {
-		return u.Name
-	}
-	if xm, ok := u.Meta["x.ai/tool"].(map[string]any); ok {
-		if n, ok := xm["name"].(string); ok && n != "" {
-			return n
-		}
-	}
-	return u.Title
-}
-
 // ObserveSchedulerTool tracks Grok's scheduler tools from the tool calls as well as
 // from the scheduled_task_* notifications, so a schedule is tracked even if
 // a notification is missed. Recorded (grok 1.0.77):
@@ -1290,7 +1280,7 @@ func (f *grokFlavor) ObserveSchedulerTool(r *acpRunner, u toolCallPayload) bool 
 		Prompt   string  `json:"prompt"`
 	}
 	_ = json.Unmarshal(u.RawInput, &in)
-	switch grokToolName(u) {
+	switch u.toolName() {
 	case "scheduler_create":
 		if u.Status == "failed" || (in.TaskID != nil && *in.TaskID != "") {
 			return true
@@ -1668,7 +1658,7 @@ func (f *grokFlavor) handleSessionNotification(r *acpRunner, params json.RawMess
 	rawType := "acp:x.ai/session_notification/" + hdr.SessionUpdate
 	payload := append([]byte(nil), env.Update...)
 	r.emitForSession(env.SessionID, func(m runtime.EventMeta) runtime.Event {
-		return runtime.NewRawEvent(m, rawType, "", payload)
+		return runtime.NewRawEvent(m, rawType, rawSummary(hdr.SessionUpdate, "session_notification"), payload)
 	})
 	return true
 }

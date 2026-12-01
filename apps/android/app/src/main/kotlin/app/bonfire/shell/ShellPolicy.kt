@@ -5,6 +5,7 @@ import app.bonfire.data.Spaces
 import app.bonfire.data.normalizeHubAddress
 import app.bonfire.net.CertPin
 import app.bonfire.net.Pairing
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import java.net.URI
 import java.net.URLDecoder
 
@@ -32,6 +33,8 @@ internal object ShellPolicy {
     const val MAX_MEDIA = 512L * 1024 * 1024
     const val MAX_UPLOAD = 500L * 1024 * 1024
     const val MAX_UPLOAD_REPLY = 64 * 1024
+    const val MAX_PERSONA = 512 * 1024
+    const val MAX_PERSONA_REPLY = 64 * 1024
     const val UPLOAD_IDLE_MS = 10 * 60_000L
     private val blob = Regex("/v1/blobs/[0-9a-f]{32}")
     private val persona = Regex("/v1/personas/[a-z0-9_]{1,40}")
@@ -73,6 +76,10 @@ internal object ShellPolicy {
     }
 
     fun openFile(resource: String): String? = media(resource, "GET")?.takeIf { blob.matches(it.substringBefore('?')) }
+
+    fun personaPath(family: String) = "/v1/personas/$family".takeIf(persona::matches)
+
+    fun personaImageType(raw: String) = raw.toMediaTypeOrNull()?.takeIf { it.type == "image" && '*' !in it.subtype }
 
     fun portId(id: String) = id.toByteArray().size <= 200 && id.none { it == '/' || it.isISOControl() }
 

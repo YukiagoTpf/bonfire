@@ -23,6 +23,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | 选文件、拍照 | WebView 的文件选择交给系统选择器；`accept` 是图片时可以拍照 |
 | 打开文件 | 附件由原生下载。HTML 在独立的原生 WebView 打开；其余用 `FileProvider` 交给别的 App |
 | 端口转发 | 主人设备可在独立的原生 WebView 打开电脑上的网页。监听回环地址，隧道走当前页面的连接（第 5.2 节） |
+| 人设图 | 原生代主人设备上传和删除（第 6 节） |
 | 深链 | `bonfire://kindle`、`approve`、`warp`、`space`、`project`、`home`、`home/needs_you`、`pair-request`，原生解析后发给页面（第 4.3 节 `route`） |
 | 返回键、键盘、系统栏、折叠屏、深色 | 第 7 节 |
 
@@ -72,6 +73,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | `openFile` | `{path, name, type}` | `path` 为 `/v1/blobs/<32 位十六进制>`，可带 `?session=<会话键>` 供 hub 在缓存未命中时回源。HTML 原生预览，其余交给别的 App |
 | `portTitle` | `{machine, env, port}` | 探测 `/` 并缓存 60 秒。返回标题，无标题是空字符串，连不上是 `null` |
 | `openPort` | `{machine, env, port, path}` | 打开原生端口页。`path` 从单个 `/` 开始；可带查询和片段 |
+| `persona` | `{family, method, b64?, type?}` | 仅主人。`PUT` 需 base64 图和图片 MIME 类型，`DELETE` 只传家族和方法。返回 `{status, body}`，`body` 为原样 JSON 文本或空字符串 |
 | `settings` | 无 | 推送和常驻通知的设置、通知权限、版本（4.4） |
 | `setSetting` | `{key, value}` | 新的设置 |
 | `notificationSettings`（cast） | 无 | 打开系统的通知设置 |
@@ -137,7 +139,8 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 - 图片、视频、头像：页面照旧请求同源的 `/v1/blobs/<id>` 和 `/v1/personas/<family>`。两种路径只收 GET、HEAD。家族名须匹配 `^[a-z0-9_]{1,40}$`。原生带当前空间的 token 代为请求，转 `Range` 等头，按桌面的规矩回类型（只把图片、视频当原样，别的当下载）和 `Content-Security-Policy: sandbox`。上限 512 MiB。别的 `/v1/` 路径 404。
 - WebView 响应 API 不支持 304。Firelink 回 304 时，原生保留字节范围，去掉缓存验证头重取一次。媒体和上传代理拒绝重定向。
 - 上传：WebView 拦请求时拿不到请求体，所以走桥（4.2 的 `upload*`）。原生边收边转给 `POST /v1/uploads`，上限 500 MiB，空闲 10 分钟超时。换空间或移除空间时中止。
-- 头像改图（`PUT`）也拿不到请求体：Android 上先不给改，同跨域空间（`web-ui.md` 第 8.1 节）。
+- 人设图写入走桥的 `persona`。原生以当前空间的 token 请求 `/v1/personas/<family>`，跟媒体走同一路由。
+  家族名同读取，图最多 512 KiB，回复最多 64 KiB。换空间会中止在途请求。
 - 下载和「用别的 App 打开」走 `openFile`。
 - `text/html` 或文件名以 `.html` / `.htm` 结尾时，用隔离的 `https://file.bonfire.invalid/` 来源。
   只有主框架能读附件，允许网页脚本、站点子资源和页内锚点。点外链才交给浏览器。
@@ -185,6 +188,6 @@ Compose 界面里有、React 还没有的，先不带过去，以后在 React �
 | --- | --- |
 | 端口转发 | 原生端口页和桥已提供；React 会话入口待接 |
 | 看板（插件的列） | 没有 |
-| 各家族的人设图 | 能看，不能换 |
+| 各家族的人设图 | 原生上传、删除桥已提供；React 编辑入口待接 |
 | 草稿跟着走（`SaveDraft`） | 草稿只存在本机页面里，不同步到别的设备 |
 | 「安装 Firelink 更新」提示、电脑的「更新到 build N」、首次配置清单 | 没有 |

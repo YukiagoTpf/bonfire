@@ -59,6 +59,62 @@ class ShellHttpTest {
         assertEquals("doc", response.body.use { it.readBytes().decodeToString() })
     }
 
+    @Test fun personaWritesUseTheSpaceTokenAndReturnRawHttpReplies() = withServer { server, http ->
+        data class Write(val method: String, val authorization: String?, val mime: String?, val bytes: List<Byte>)
+        val writes = LinkedBlockingQueue<Write>()
+        val path = "/v1/personas/fire_keeper"
+        val json = "{\"image_id\":\"avatar\"}\n"
+        server.createContext(path) { exchange ->
+            exchange.use {
+                writes.add(Write(exchange.requestMethod, exchange.requestHeaders.getFirst("Authorization"),
+                    exchange.requestHeaders.getFirst("Content-Type"), exchange.requestBody.readBytes().toList()))
+                if (exchange.requestMethod == "PUT") {
+                    exchange.sendResponseHeaders(200, json.length.toLong())
+                    exchange.responseBody.write(json.toByteArray())
+                } else {
+                    exchange.sendResponseHeaders(204, -1)
+                }
+            }
+        }
+        val space = checkNotNull(http.current)
+        assertEquals(mapOf("status" to 200, "body" to json),
+            http.persona(space, "fire_keeper", "PUT", byteArrayOf(1, 2), ShellPolicy.personaImageType("image/png")))
+        assertEquals(Write("PUT", "Bonfire test-token", "image/png", listOf(1, 2)), writes.poll(1, TimeUnit.SECONDS))
+        assertEquals(mapOf("status" to 204, "body" to ""), http.persona(space, "fire_keeper", "DELETE", ByteArray(0), null))
+        assertEquals(Write("DELETE", "Bonfire test-token", null, emptyList()), writes.poll(1, TimeUnit.SECONDS))
+
+        http.activate(space.account.copy(role = "limited"))
+        assertEquals("forbidden", assertThrows(BridgeFailure::class.java) {
+            http.persona(checkNotNull(http.current), "fire_keeper", "DELETE", ByteArray(0), null)
+        }.code)
+        assertThrows(java.io.IOException::class.java) { http.persona(space, "fire_keeper", "DELETE", ByteArray(0), null) }
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test fun personaDoesNotFollowRedirectsAndCapsResponseBytes() = withServer { server, http ->
+        val space = checkNotNull(http.current)
+        server.createContext("/v1/personas/redirect") { exchange ->
+            exchange.use {
+                exchange.responseHeaders.set("Location", "/v1/personas/large")
+                exchange.sendResponseHeaders(302, -1)
+            }
+        }
+        server.createContext("/v1/personas/large") { exchange ->
+            exchange.use {
+                val count = if (exchange.requestURI.path.endsWith("_exact")) 65_536 else 65_537
+                exchange.sendResponseHeaders(400, 0)
+                exchange.responseBody.write(ByteArray(count) { ' '.code.toByte() })
+            }
+        }
+        assertEquals(mapOf("status" to 302, "body" to ""), http.persona(space, "redirect", "DELETE", ByteArray(0), null))
+        val exact = http.persona(space, "large_exact", "DELETE", ByteArray(0), null)
+        assertEquals(400, exact["status"])
+        assertEquals(65_536, exact["body"].toString().length)
+        assertEquals("too_large", assertThrows(BridgeFailure::class.java) {
+            http.persona(space, "large", "DELETE", ByteArray(0), null)
+        }.code)
+    }
+
     @Test fun uploadStreamsBodyAndSpaceSwitchAbortsOtherTransfers() = withServer { server, http ->
         val requests = LinkedBlockingQueue<Pair<String?, String>>()
         server.createContext("/v1/uploads") { exchange ->

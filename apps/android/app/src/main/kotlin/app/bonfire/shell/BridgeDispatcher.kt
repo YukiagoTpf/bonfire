@@ -18,7 +18,7 @@ internal class BridgeFailure(val code: String, message: String) : Exception(mess
 internal enum class BridgeOp(val cast: Boolean = false) {
     bootstrap, pair, scanQr, switchSpace, forget, connect,
     send(true), disconnect(true), uploadStart, uploadChunk, uploadEnd, uploadAbort(true),
-    openExternal, openFile, portTitle, openPort, settings, setSetting, notificationSettings(true),
+    openExternal, openFile, portTitle, openPort, persona, settings, setSetting, notificationSettings(true),
     checkUpdate, installUpdate, ready(true), backResult(true), hello(true),
 }
 
@@ -195,6 +195,18 @@ internal class BridgeDispatcher(
                 val target = PortTarget(a)
                 if (!ShellPolicy.portId(target.machine) || !ShellPolicy.portId(target.env)) invalid()
                 if (open && !ShellPolicy.portPath(a.text("path"))) invalid()
+            }
+            BridgeOp.persona -> {
+                when (a.text("method", 6)) {
+                    "PUT" -> {
+                        a.keys("family", "method", "b64", "type")
+                        a.bytes("b64", ShellPolicy.MAX_PERSONA)
+                        if (ShellPolicy.personaImageType(a.text("type", 256)) == null) invalid()
+                    }
+                    "DELETE" -> a.keys("family", "method")
+                    else -> invalid()
+                }
+                if (ShellPolicy.personaPath(a.text("family", 40)) == null) invalid()
             }
             BridgeOp.setSetting -> {
                 a.keys("key", "value")

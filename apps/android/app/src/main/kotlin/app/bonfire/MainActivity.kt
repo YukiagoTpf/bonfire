@@ -436,6 +436,7 @@ class MainActivity : ComponentActivity() {
         BridgeOp.openFile -> openFile(a).let { null }
         BridgeOp.portTitle -> shell.portTitle(PortTarget(a))
         BridgeOp.openPort -> openPort(a).let { null }
+        BridgeOp.persona -> shell.persona(a)
         BridgeOp.settings -> shell.settings()
         BridgeOp.setSetting -> shell.setSetting(a)
         BridgeOp.notificationSettings -> startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

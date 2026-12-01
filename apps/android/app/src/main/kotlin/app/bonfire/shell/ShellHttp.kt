@@ -2,13 +2,17 @@ package app.bonfire.shell
 
 import app.bonfire.data.HubAccount
 import okhttp3.Call
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.TimeUnit
 
 /** Each transfer retains its original account. Retiring a space cancels its in-flight work. */
 internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
@@ -50,6 +54,30 @@ internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
 
     fun request(space: Space, resource: String): Request.Builder =
         Request.Builder().url(space.account.url + resource).header("Authorization", "Bonfire ${space.account.token}")
+
+    fun persona(space: Space, family: String, method: String, bytes: ByteArray, type: MediaType?): Map<String, Any> {
+        if (space.account.role != "owner") throw BridgeFailure("forbidden", "只有主人设备能修改人设图")
+        val path = checkNotNull(ShellPolicy.personaPath(family))
+        val body = object : RequestBody() {
+            override fun contentType() = type
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }
+        val client = client(space).newBuilder().retryOnConnectionFailure(false).callTimeout(30, TimeUnit.SECONDS).build()
+        val call = space.start(client, request(space, path).method(method, body).build())
+        try {
+            call.execute().use { response ->
+                val source = response.body.source()
+                if (source.request(ShellPolicy.MAX_PERSONA_REPLY + 1L)) {
+                    throw BridgeFailure("too_large", "Firelink 的回复过大")
+                }
+                return mapOf("status" to response.code, "body" to source.readUtf8())
+            }
+        } finally {
+            space.done(call)
+        }
+    }
 
     fun media(space: Space, path: String, method: String, headers: Map<String, String>): MediaResponse {
         require(ShellPolicy.media(path, method) != null)

@@ -51,11 +51,11 @@ func TestFileChangeApprovalOptions(t *testing.T) {
 		return ok
 	})
 	o := evs[len(evs)-1].(runtime.InteractionOpenedEvent)
-	if o.Permission == nil || o.Permission.ToolName != "fileChange" || len(o.Permission.Options) != 4 {
+	if o.Permission == nil || o.Permission.ToolName != "apply_patch" || len(o.Permission.Options) != 4 {
 		t.Fatalf("file change card: %+v", o.Permission)
 	}
-	if !strings.Contains(o.Permission.Summary, "write outside workspace") || !strings.Contains(o.Permission.Summary, "/tmp/extra") {
-		t.Fatalf("summary = %q", o.Permission.Summary)
+	if o.Permission.Summary != "/tmp/extra" || o.Permission.Reason != "write outside workspace" {
+		t.Fatalf("summary = %q, reason = %q", o.Permission.Summary, o.Permission.Reason)
 	}
 	ids := map[string]bool{}
 	for _, opt := range o.Permission.Options {

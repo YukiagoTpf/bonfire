@@ -887,7 +887,7 @@ func TestFix3McpToolLiveAndHistory(t *testing.T) {
 		s, _ := evs[0].(runtime.ToolStartedEvent)
 		c, _ := evs[1].(runtime.ToolCompletedEvent)
 		f, _ := evs[3].(runtime.ToolCompletedEvent)
-		if s.Summary != "docs/search" || !strings.Contains(s.InputJSON, `"q":"cats"`) {
+		if s.ToolName != "docs.search" || s.Summary != "docs.search" || !strings.Contains(s.InputJSON, `"q":"cats"`) {
 			t.Fatalf("%s start = %+v", name, s)
 		}
 		if c.Output != "found it" || c.IsError {
@@ -967,7 +967,7 @@ func TestFix3ForkByAnchorOnly(t *testing.T) {
 }
 
 // The fork's own notifications (MCP startup before thread/fork returns, or
-// stragglers after) stay off the parent's timeline; another thread's do not.
+// stragglers after) and other threads' notifications stay off the parent's timeline.
 func TestFix3ForkChildEventsHidden(t *testing.T) {
 	ctx := context.Background()
 	_, r, _, transport := openScript(t, ctx, nil)
@@ -983,7 +983,6 @@ func TestFix3ForkChildEventsHidden(t *testing.T) {
 	if _, err := r.Fork(ctx, runtime.TurnRef{}); err != nil {
 		t.Fatal(err)
 	}
-	// thread/status/changed is noise anyway; an unknown notification is not.
 	transport.PushStdoutLine(`{"method":"codex/test/unknown","params":{"threadId":"thr-fork","x":1}}`)
 	transport.PushStdoutLine(`{"method":"codex/test/unknown","params":{"threadId":"thr-agent","x":2}}`)
 	var visible, hidden []string
@@ -991,7 +990,7 @@ func TestFix3ForkChildEventsHidden(t *testing.T) {
 		if raw, ok := ev.(runtime.RawEvent); ok {
 			if raw.Visible {
 				visible = append(visible, string(raw.Payload))
-			} else if strings.Contains(string(raw.Payload), "thr-fork") {
+			} else if strings.Contains(string(raw.Payload), "thr-fork") || strings.Contains(string(raw.Payload), "thr-agent") {
 				hidden = append(hidden, raw.RawType)
 			}
 		}
@@ -999,7 +998,7 @@ func TestFix3ForkChildEventsHidden(t *testing.T) {
 			t.Fatalf("fork's MCP status reached the parent: %+v", m.McpServers)
 		}
 	}
-	if len(hidden) != 2 || len(visible) != 1 || !strings.Contains(visible[0], "thr-agent") {
+	if len(hidden) != 3 || len(visible) != 0 {
 		t.Fatalf("hidden=%v visible=%v", hidden, visible)
 	}
 }
@@ -1075,6 +1074,7 @@ func TestFix3CancelReplyPerKind(t *testing.T) {
 	for detail, want := range map[string]string{
 		"command":     `{"decision":"cancel"}`,
 		"file":        `{"decision":"cancel"}`,
+		"legacy-file": `{"decision":"abort"}`,
 		"permissions": `{"permissions":{},"scope":"turn"}`,
 		"form":        `{"_meta":null,"action":"cancel","content":null}`,
 	} {

@@ -4,4 +4,8 @@
 // started as `codex app-server --listen stdio://`. Threads are persistent:
 // ephemeral threads cannot queue, do not appear in thread/list, and cannot be
 // resumed from the terminal.
+//
+// Live and historical tool rows use the same labels and per-file patch diffs.
+// App-server plan updates replace the current checklist. Proposed plans remain
+// conversation messages, including in history.
 package codex

@@ -186,16 +186,11 @@ type item struct {
 	Content     []text   `json:"content"`
 	SummaryText []string `json:"summary_text"`
 	// CommandExecution
-	Command   []string `json:"command"`
-	ParsedCmd []struct {
-		Type string `json:"type"` // read, search, list_files, unknown
-		Cmd  string `json:"cmd"`
-		Name string `json:"name"`
-		Path string `json:"path"`
-	} `json:"parsed_cmd"`
-	Status           string `json:"status"`
-	AggregatedOutput string `json:"aggregated_output"`
-	ExitCode         *int   `json:"exit_code"`
+	Command          []string                   `json:"command"`
+	ParsedCmd        []agent.CodexCommandAction `json:"parsed_cmd"`
+	Status           string                     `json:"status"`
+	AggregatedOutput string                     `json:"aggregated_output"`
+	ExitCode         *int                       `json:"exit_code"`
 	// McpToolCall
 	Server    string          `json:"server"`
 	Tool      string          `json:"tool"`
@@ -486,7 +481,12 @@ func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
 		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_THINKING, Role: pb.Role_ROLE_ASSISTANT, Text: strings.Join(it.SummaryText, "\n")})
 	case "CommandExecution":
 		failed := it.Status == "failed" || (it.ExitCode != nil && *it.ExitCode != 0)
-		tool(add, it.ID, "exec", commandLine(it), it.AggregatedOutput, failed, describeCommand(it))
+		var fallback string
+		if n := len(it.Command); n > 0 {
+			fallback = it.Command[n-1]
+		}
+		desc := agent.DescribeCodexCommand(fallback, it.ParsedCmd)
+		tool(add, it.ID, "exec", desc.Summary, it.AggregatedOutput, failed, desc)
 	case "FileChange":
 		// One call per file, in a stable order.
 		paths := make([]string, 0, len(it.Changes))
@@ -546,61 +546,6 @@ func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
 func tool(add func(*pb.Item), id, name, input, output string, failed bool, t agent.Tool) {
 	add(t.Apply(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT, ToolUseId: id, ToolName: name, ToolInput: input}))
 	add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: id, Text: output, IsError: failed})
-}
-
-// describeCommand says what a command does, from Codex's own parse: only
-// reading files, searching, or anything else.
-func describeCommand(it *item) agent.Tool {
-	t := agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: commandLine(it)}
-	if len(it.ParsedCmd) == 0 {
-		return t
-	}
-	kind := pb.ToolKind_TOOL_KIND_UNSPECIFIED
-	for _, p := range it.ParsedCmd {
-		k := pb.ToolKind_TOOL_KIND_RUN
-		switch p.Type {
-		case "read":
-			k = pb.ToolKind_TOOL_KIND_READ
-		case "search", "list_files":
-			k = pb.ToolKind_TOOL_KIND_SEARCH
-		}
-		if kind != pb.ToolKind_TOOL_KIND_UNSPECIFIED && kind != k {
-			return t // a mix counts as running a command
-		}
-		kind = k
-	}
-	t.Kind = kind
-	if kind == pb.ToolKind_TOOL_KIND_READ && len(it.ParsedCmd) == 1 {
-		t.Path = firstNonEmpty(it.ParsedCmd[0].Path, it.ParsedCmd[0].Name)
-	}
-	return t
-}
-
-func firstNonEmpty(ss ...string) string {
-	for _, s := range ss {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-// commandLine is the command as typed: the parsed commands, or the shell's
-// -c argument.
-func commandLine(it *item) string {
-	var parts []string
-	for _, p := range it.ParsedCmd {
-		if p.Cmd != "" {
-			parts = append(parts, p.Cmd)
-		}
-	}
-	if len(parts) > 0 {
-		return strings.Join(parts, " && ")
-	}
-	if n := len(it.Command); n > 0 {
-		return it.Command[n-1]
-	}
-	return ""
 }
 
 func joinText(ts []text) string {

@@ -213,10 +213,30 @@ type historyTurn struct {
 	ID     string            `json:"id"`
 	Status string            `json:"status"`
 	Items  []json.RawMessage `json:"items"`
-	Error  *struct {
-		Message string          `json:"message"`
-		Info    json.RawMessage `json:"codexErrorInfo"`
-	} `json:"error"`
+	Error  *turnError        `json:"error"`
+}
+
+type turnError struct {
+	Message string          `json:"message"`
+	Info    json.RawMessage `json:"codexErrorInfo"`
+}
+
+func turnOutcome(status string, failure *turnError) (runtime.TurnStatus, *runtime.APIError) {
+	switch status {
+	case "interrupted":
+		return runtime.TurnInterrupted, nil
+	case "cancelled":
+		return runtime.TurnCancelled, nil
+	case "failed":
+		if failure == nil || failure.Message == "" {
+			return runtime.TurnFailed, nil
+		}
+		api := classifyAPIError(failure.Message, httpStatus(failure.Info))
+		api.GaveUp = true
+		return runtime.TurnFailed, api
+	default:
+		return runtime.TurnCompleted, nil
+	}
 }
 
 // historyReader pages one thread's turns from a short app-server.
@@ -402,19 +422,8 @@ func historyTurnEvents(turn historyTurn, at time.Time) []runtime.Event {
 			start.Trigger = runtime.TriggerCompaction
 		}
 	}
-	end := runtime.TurnEndedEvent{EventMeta: meta, Status: runtime.TurnCompleted, NativeAnchor: turn.ID}
-	switch turn.Status {
-	case "interrupted":
-		end.Status = runtime.TurnInterrupted
-	case "failed":
-		end.Status = runtime.TurnFailed
-	case "cancelled":
-		end.Status = runtime.TurnCancelled
-	}
-	if turn.Error != nil && turn.Error.Message != "" {
-		end.Error = classifyAPIError(turn.Error.Message, httpStatus(turn.Error.Info))
-		end.Error.GaveUp = end.Status == runtime.TurnFailed
-	}
+	status, apiErr := turnOutcome(turn.Status, turn.Error)
+	end := runtime.TurnEndedEvent{EventMeta: meta, Status: status, Error: apiErr, NativeAnchor: turn.ID}
 	out := []runtime.Event{start}
 	out = append(out, historyEvents(turn.ID, turn.Items, at)...)
 	return append(out, end)
@@ -463,44 +472,17 @@ func historyEvents(turnID string, items []json.RawMessage, at time.Time) []runti
 				continue
 			}
 			out = append(out, runtime.ThinkingEvent{EventMeta: meta, ItemID: item.ID, Text: text})
-		case "commandExecution", "fileChange", "webSearch", "mcpToolCall", "collabAgentToolCall":
-			out = append(out, historyToolEvents(meta, item)...)
+		case "subAgentActivity", "contextCompaction":
+			// Live lifecycle items are not tool calls.
+		default:
+			if item.ID == "" {
+				continue
+			}
+			output := toolOutput(item)
+			for _, row := range toolRows(meta, item, raw) {
+				out = append(out, row, toolResult(row, item, output))
+			}
 		}
 	}
 	return out
-}
-
-func historyToolEvents(meta runtime.EventMeta, item threadItem) []runtime.Event {
-	kind, name := toolKindOf(item.Type)
-	path, diff := firstChange(item.Changes)
-	added, removed := diffStats(diff)
-	isErr := item.Status == "failed" || item.Status == "declined"
-	if item.ExitCode != nil && *item.ExitCode != 0 {
-		isErr = true
-	}
-	return []runtime.Event{
-		runtime.ToolStartedEvent{
-			EventMeta:    meta,
-			ToolUseID:    item.ID,
-			ToolName:     name,
-			ToolKind:     kind,
-			Summary:      toolSummary(item, path),
-			InputJSON:    toolInput(item),
-			FilePath:     path,
-			LinesAdded:   added,
-			LinesRemoved: removed,
-			Diff:         diff,
-		},
-		runtime.ToolCompletedEvent{
-			EventMeta:    meta,
-			ToolUseID:    item.ID,
-			Output:       toolOutput(item),
-			IsError:      isErr,
-			ExitCode:     item.ExitCode,
-			FilePath:     path,
-			LinesAdded:   added,
-			LinesRemoved: removed,
-			Diff:         diff,
-		},
-	}
 }

@@ -200,7 +200,7 @@ function PagerMotion({ factor, reduced }: { factor: number; reduced: boolean }) 
     <MotionCard
       id="pager"
       title="翻页切换与胶囊滑块"
-      spec="布局 H ShellPager (duration-base ease-standard) + TopBarCapsule (duration-slow ease-spring 320ms) + ShellMorph + Rise"
+      spec="布局 H ShellPager (duration-base ease-standard) + TopBarCapsule (duration-slow ease-spring 280ms) + ShellMorph + Rise"
       status={page === FIRE_KEEPER_PAGE ? "Fire Keeper 页" : "Agents 页"}
       onReplay={replay}
       replayLabel="翻页切换与胶囊滑块"
@@ -1040,28 +1040,36 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
     const root = document.documentElement;
     if (effectiveReduced) {
       root.setAttribute("data-motion-reduce", "true");
+      root.style.removeProperty("--duration-instant");
       root.style.removeProperty("--duration-fast");
       root.style.removeProperty("--duration-base");
       root.style.removeProperty("--duration-slow");
+      root.style.removeProperty("--duration-slower");
       root.style.removeProperty("--animate-spin");
     } else if (speed === "0.25x") {
       root.removeAttribute("data-motion-reduce");
-      root.style.setProperty("--duration-fast", "480ms");
+      root.style.setProperty("--duration-instant", "320ms");
+      root.style.setProperty("--duration-fast", "560ms");
       root.style.setProperty("--duration-base", "800ms");
-      root.style.setProperty("--duration-slow", "1280ms");
+      root.style.setProperty("--duration-slow", "1120ms");
+      root.style.setProperty("--duration-slower", "1600ms");
       root.style.setProperty("--animate-spin", "spin 3.2s linear infinite");
     } else {
       root.removeAttribute("data-motion-reduce");
+      root.style.removeProperty("--duration-instant");
       root.style.removeProperty("--duration-fast");
       root.style.removeProperty("--duration-base");
       root.style.removeProperty("--duration-slow");
+      root.style.removeProperty("--duration-slower");
       root.style.removeProperty("--animate-spin");
     }
     return () => {
       root.removeAttribute("data-motion-reduce");
+      root.style.removeProperty("--duration-instant");
       root.style.removeProperty("--duration-fast");
       root.style.removeProperty("--duration-base");
       root.style.removeProperty("--duration-slow");
+      root.style.removeProperty("--duration-slower");
       root.style.removeProperty("--animate-spin");
     };
   }, [speed, effectiveReduced]);
@@ -1080,8 +1088,8 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
             {effectiveReduced
               ? "减弱动态效果已开启：所有过渡缩为 1ms，仅 Spinner [data-essential-motion] 保持旋转（ui-guidelines 9.2）"
               : speed === "0.25x"
-                ? "慢放 0.25×：fast 480ms · base 800ms · slow 1280ms（实时覆盖 tokens.css 时长变量）"
-                : "正常速度 1×：fast 120ms · base 200ms · slow 320ms（复用真实组件与原版缓动曲线）"}
+                ? "慢放 0.25×：instant 320ms · fast 560ms · base 800ms · slow 1120ms（实时覆盖 tokens.css 时长变量）"
+                : "正常速度 1×：instant 80ms · fast 140ms · base 200ms · slow 280ms（复用真实组件与原版缓动曲线）"}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">

@@ -1,0 +1,161 @@
+/*
+ * Motion utilities (docs/web-ui.md section 3.3, ui-guidelines 9). Primitives
+ * use these; pages do not write transitions of their own.
+ *
+ * Arrivals ease out over fast/base/slow, departures ease in and are shorter
+ * and opacity-led, so closing never feels heavier than opening. Base UI marks
+ * the first and last frame of a popup with data-starting-style and
+ * data-ending-style; elements that just mount use @starting-style.
+ *
+ * Reduced motion: tokens.css cuts every transition to 1 ms; press below also
+ * stops shrinking.
+ */
+
+/* Pressed: a small shrink while held. Only the paint moves; layout and the
+   hit area stay put. --press-scale is set per size by the primitive. */
+@utility press {
+  transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+  &:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
+    scale: var(--press-scale, 0.97);
+    transition-duration: var(--duration-instant);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &:active {
+      scale: none;
+    }
+  }
+}
+
+/* Menus, popovers, selects, tooltips: grow from the trigger. */
+@utility motion-popup {
+  transform-origin: var(--transform-origin, center);
+  transition-property: opacity, scale;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+  &[data-starting-style] {
+    opacity: 0;
+    scale: 0.96;
+  }
+  &[data-ending-style] {
+    opacity: 0;
+    transition-duration: var(--duration-instant);
+    transition-timing-function: var(--ease-in);
+  }
+}
+
+/* Centred dialogs. */
+@utility motion-dialog {
+  transition-property: opacity, scale, translate;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  &[data-starting-style] {
+    opacity: 0;
+    scale: 0.98;
+    translate: 0 0.5rem;
+  }
+  &[data-ending-style] {
+    opacity: 0;
+    scale: 0.99;
+    transition-duration: var(--duration-fast);
+    transition-timing-function: var(--ease-in);
+  }
+}
+
+/* The dimmed page behind a dialog or sheet. */
+@utility motion-scrim {
+  transition-property: opacity;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--duration-fast);
+    transition-timing-function: var(--ease-in);
+  }
+}
+
+/* Sheets slide in from their edge. */
+@utility motion-sheet-bottom {
+  transition-property: translate, opacity;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-out);
+  &[data-starting-style],
+  &[data-ending-style] {
+    translate: 0 100%;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-in);
+  }
+}
+@utility motion-sheet-end {
+  transition-property: translate, opacity;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-out);
+  &[data-starting-style],
+  &[data-ending-style] {
+    translate: 100% 0;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-in);
+  }
+}
+@utility motion-sheet-start {
+  transition-property: translate, opacity;
+  transition-duration: var(--duration-slow);
+  transition-timing-function: var(--ease-out);
+  &[data-starting-style],
+  &[data-ending-style] {
+    translate: -100% 0;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-in);
+  }
+}
+
+/* Something new in a list or a pane: fades up 4 px as it mounts. Use on
+   new arrivals only, never on rows that re-render (ui-guidelines 7.10). */
+@utility motion-appear {
+  transition-property: opacity, translate;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    translate: 0 0.25rem;
+  }
+}
+
+/* A pane whose content was swapped (another session, another tab). */
+@utility motion-fade {
+  transition-property: opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/* Base UI collapsible panels: height follows the content. */
+@utility motion-collapse {
+  overflow: hidden;
+  height: var(--collapsible-panel-height);
+  transition-property: height, opacity;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-standard);
+  &[data-starting-style],
+  &[data-ending-style] {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+/* Icon buttons travel the same few pixels as wide buttons: shrink more. */
+@utility press-icon {
+  --press-scale: 0.92;
+}

@@ -14,12 +14,38 @@ function block(selector: string): Record<string, string> {
   if (start < 0) throw new Error(`no ${selector} block in tokens.css`);
   const body = css.slice(start, css.indexOf("\n}", start));
   const vars: Record<string, string> = {};
-  for (const match of body.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/giu)) vars[match[1] as string] = match[2] as string;
+  for (const match of body.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6}|rgb\(\d+ \d+ \d+ \/ [\d.]+\));/giu)) vars[match[1] as string] = match[2] as string;
   return vars;
 }
 
-const light = block(":root");
-const dark = { ...light, ...block(':root[data-theme="dark"]') };
+/** Paints an ink overlay (`rgb(r g b / a)`) over an opaque colour, as the screen would. */
+function over(color: string, base: string): string {
+  const m = /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/u.exec(color);
+  if (!m) return color;
+  const alpha = Number(m[4]);
+  const hex = [1, 2, 3]
+    .map((i) => {
+      const under = Number.parseInt(base.slice(1 + (i - 1) * 2, 3 + (i - 1) * 2), 16);
+      const mixed = Math.round(Number(m[i]) * alpha + under * (1 - alpha));
+      return mixed.toString(16).padStart(2, "0");
+    })
+    .join("");
+  return `#${hex}`;
+}
+
+/** Hover and selected are overlays: check them on the page and on the sidebar's sunken step. */
+function resolve(vars: Record<string, string>): Record<string, string> {
+  const out = { ...vars };
+  for (const name of ["hover", "selected"]) {
+    out[name] = over(vars[name] as string, vars["bg"] as string);
+    out[`${name}-on-sunken`] = over(vars[name] as string, vars["surface-sunken"] as string);
+    out[`${name}-on-raised`] = over(vars[name] as string, vars["surface-raised"] as string);
+  }
+  return out;
+}
+
+const light = resolve(block(":root"));
+const dark = resolve({ ...block(":root"), ...block(':root[data-theme="dark"]') });
 
 function luminance(hex: string): number {
   const channel = (i: number) => {
@@ -34,7 +60,18 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const SURFACES = ["bg", "surface", "surface-raised", "surface-sunken", "hover", "selected"];
+const SURFACES = [
+  "bg",
+  "surface",
+  "surface-raised",
+  "surface-sunken",
+  "hover",
+  "selected",
+  "hover-on-sunken",
+  "selected-on-sunken",
+  "hover-on-raised",
+  "selected-on-raised",
+];
 
 // [text token, surfaces it must read on, minimum]
 const PAIRS: Array<[string, string[], number]> = [

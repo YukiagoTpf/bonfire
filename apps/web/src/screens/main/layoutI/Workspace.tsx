@@ -17,6 +17,7 @@ import type { ProjectSegment } from "../../project/ProjectPage";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { askSpoken } from "../layoutH/useAsks";
+import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { CTRL, MOD } from "./keys";
 import {
   canSplit,
@@ -91,6 +92,7 @@ export function Workspace({
   const visible = new Set(layout.grid.flat());
   const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
   const multiSmith = smithList.length > 1;
+  const scrollEdge = useScrollEdgeKey(`${repo.key}:${focused}:${panes}`);
 
   const smithForTab = (key: string): Session | undefined => {
     // With none running, the Smith tab shows the last one (ended), or the way to start one.
@@ -211,7 +213,12 @@ export function Workspace({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-bg pr-2 pl-3">
+      <header
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-3 border-b bg-bg pr-2 pl-3 transition-colors duration-fast ease-out",
+          panes === 1 && scrollEdge.edge ? "border-border" : "border-transparent",
+        )}
+      >
         <h1 className="flex max-w-60 min-w-0 shrink items-center gap-1.5">
           {!repo.isSolo ? <ProjectAvatar project={repo.project} projectId={repo.projectId} size="xs" /> : null}
           <span className="max-w-36 shrink-0 truncate text-base font-medium text-text">{repo.project}</span>
@@ -228,7 +235,7 @@ export function Workspace({
               )}
             />
             <ScrollArea orientation="horizontal" aria-label={`${repo.project} 的标签页`} className="max-w-full" viewportClassName="flex items-center">
-              <div role="tablist" aria-label={`${repo.project} 的标签页`} className="flex items-center gap-1 py-1">
+              <div role="tablist" aria-label={`${repo.project} 的标签页`} className="flex items-center gap-1 px-0.5 py-1">
                 {tabs.map((key, i) => {
                   const state = tabState(key);
                   const shown = visible.has(key);
@@ -267,7 +274,7 @@ export function Workspace({
                           onClick={() => onLayout((l) => showTab(l, key))}
                           className={cn(
                             "flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-                            pinned ? "px-2" : "pr-1 pl-2",
+                            pinned || !current ? "px-2 pointer-coarse:pr-8" : "pr-1 pl-2",
                           )}
                         >
                           {key === PROJECT_TAB ? <ProjectIcon aria-hidden className="size-3.5 shrink-0 text-secondary" /> : <StateMark state={state} slot={false} />}
@@ -276,9 +283,22 @@ export function Workspace({
                         </button>
                       </Tooltip>
                       {pinned ? null : (
-                        // Shown on the tab in front and on hover/focus, so a row of tabs is not a row of crosses.
-                        <span className={cn("mr-1 flex shrink-0 transition-opacity duration-fast focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100", current ? "opacity-100" : "opacity-0")}>
-                          <IconButton icon={CloseIcon} size="compact" variant="ghost" label={`关掉「${name}」这个标签（它照样在跑）`} noTooltip onClick={() => onLayout((l) => closeTab(l, key, fallbackTab))} />
+                        // Active tab keeps close button inline; inactive tabs hug labels and reveal close overlaid on hover/focus.
+                        <span
+                          className={cn(
+                            "flex shrink-0 transition-opacity duration-fast focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
+                            current ? "mr-1" : "pointer-events-none absolute right-1 rounded-sm bg-surface opacity-0 shadow-xs dark:bg-surface-raised",
+                          )}
+                        >
+                          <IconButton
+                            icon={CloseIcon}
+                            size="compact"
+                            variant="ghost"
+                            label={`关掉「${name}」这个标签（它照样在跑）`}
+                            insetFocus
+                            noTooltip
+                            onClick={() => onLayout((l) => closeTab(l, key, fallbackTab))}
+                          />
                         </span>
                       )}
                     </div>
@@ -316,7 +336,13 @@ export function Workspace({
           onClick={onInspector}
         />
       </header>
-      <div className="relative flex min-h-0 flex-1">
+      <div
+        className="relative flex min-h-0 flex-1"
+        onScrollCapture={(e) => {
+          if (e.target instanceof Element && e.target.closest("[data-own-scroll-header]")) return;
+          scrollEdge.onScrollCapture(e);
+        }}
+      >
         {layout.grid.map((column, col) => (
           // A column is known by its first tab: a tab shows in one pane at most.
           <div key={column[0]} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", col > 0 && "border-l border-border")}>
@@ -391,6 +417,7 @@ function Pane({
     <div
       data-pane=""
       data-focused={focused ? "" : undefined}
+      data-own-scroll-header={split ? "" : undefined}
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
       className={cn(

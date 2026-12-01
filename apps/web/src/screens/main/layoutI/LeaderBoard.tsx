@@ -21,6 +21,7 @@ import { CardTimeText } from "../../cards/StateText";
 import { AskPanel } from "../layoutH/AskPanel";
 import { nameOf } from "../layoutH/names";
 import { ANSWERED_MS, askLine, askSpoken } from "../layoutH/useAsks";
+import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { sessionState, type Repo } from "./model";
 import { SendBox, SENT_WORDS, type Sent } from "./SendBox";
 import { StateMark, STATE_WORDS } from "./StateMark";
@@ -36,6 +37,7 @@ import type { IAskControls } from "./useIAsks";
  */
 export function LeaderBoard({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; asks: IAskControls; onOpen: (id: string) => void; onOpenWorker: (leaderId: string, workerId: string) => void }) {
   const [talking, setTalking] = useState<string | null>(null);
+  const { edge, onScrollCapture } = useScrollEdgeKey(repo.key);
   const live = repo.leaders.filter((l) => !l.ended);
   const ended = repo.leaders.filter((l) => l.ended);
   const solo = repo.solo.filter((s) => !s.ended);
@@ -51,12 +53,18 @@ export function LeaderBoard({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; 
     />
   );
   return (
-    <section aria-label={`${repo.project} 的 Leader`} className="flex h-full min-h-0 flex-col bg-bg">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
+    <section data-own-scroll-header="" aria-label={`${repo.project} 的 Leader`} className="flex h-full min-h-0 flex-col bg-bg">
+      <div
+        className={cn(
+          "flex h-11 shrink-0 items-center justify-between border-b px-4 transition-colors duration-fast ease-out",
+          edge ? "border-border" : "border-transparent",
+        )}
+      >
         <h2 className="min-w-0 truncate text-xs font-medium text-secondary">Leader</h2>
         <span className="text-xs text-tertiary tabular-nums">{live.length}</span>
       </div>
-      <ScrollArea aria-label={`${repo.project} 的 Leader 列表`} className="min-h-0 flex-1" edgeFade fadeFrom="bg">
+      <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
+        <ScrollArea aria-label={`${repo.project} 的 Leader 列表`} className="min-h-0 flex-1" edgeFade fadeFrom="bg">
         <div className="pb-4">
           {live.length ? (
             <ul className="divide-y divide-border">{live.map(row)}</ul>
@@ -80,6 +88,7 @@ export function LeaderBoard({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; 
           ) : null}
         </div>
       </ScrollArea>
+      </div>
     </section>
   );
 }

@@ -14,6 +14,7 @@ import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { DispatchSheet } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
+import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { ManagePage } from "../ManagePage";
 import NewSessionForm from "../NewSessionForm";
 import { ConnectionLine, type Place } from "../parts";
@@ -93,6 +94,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   // A session just started is opened once the fleet has it: the reply may come before this page sees it.
   const [pendingOpen, setPendingOpen] = useState<string>();
   const asks = useIAsks();
+  const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
 
   // The open repo, also when its key moved (legacy hubs): carry its layout over to the new key.
   const viewKey = view.kind === "repo" ? view.key : undefined;
@@ -288,12 +290,17 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     const activeSuper = hub.sessions.find((session) => session.role === "super" && !session.ended && session.attention !== "archived");
     main = (
       <div className="flex h-full min-h-0 flex-col">
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-4">
+        <header
+          className={cn(
+            "flex h-11 shrink-0 items-center gap-2 border-b bg-bg px-4 transition-colors duration-fast ease-out",
+            fkEdge.edge ? "border-border" : "border-transparent",
+          )}
+        >
           <FireKeeperAvatar size="xs" />
           <h1 className="text-base font-medium text-text">{NAMES.superAgent}</h1>
           {line ? <span className="min-w-0 truncate text-sm text-secondary tabular-nums">· {line}</span> : null}
         </header>
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1" onScrollCapture={fkEdge.onScrollCapture}>
           <TerminalDock sessionId={activeSuper?.id}>
             <FireKeeperPage
               newChat={false}

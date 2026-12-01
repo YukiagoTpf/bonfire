@@ -28,6 +28,7 @@ import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
+import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { LeaderBoard } from "./LeaderBoard";
 import { sessionState, type Repo } from "./model";
 import { PinnedAsk } from "./PinnedAsk";
@@ -119,6 +120,7 @@ export function SessionPane({
   const box = useRef<SendBoxHandle>(null);
   const files = useSessionAttachments(session.id, session, hub.hub.role !== "readonly", box, setNotice);
   const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(session.id);
+  const { edge, onScrollCapture } = useScrollEdgeKey(session.id);
   useMarkSeen(session);
   useWatch(session.id);
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
@@ -133,7 +135,7 @@ export function SessionPane({
   if (!detail) return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
 
   return (
-    <div className="@container relative flex h-full min-h-0">
+    <div data-own-scroll-header="" className="@container relative flex h-full min-h-0">
       <div
         {...files.dropHandlers}
         className={cn(
@@ -143,7 +145,12 @@ export function SessionPane({
         onFocusCapture={() => onWorkerFocus(false)}
         onPointerDownCapture={() => onWorkerFocus(false)}
       >
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg pr-2 pl-3">
+        <header
+          className={cn(
+            "flex h-11 shrink-0 items-center gap-2 border-b bg-bg pr-2 pl-3 transition-colors duration-fast ease-out",
+            !workers.length && edge ? "border-border" : "border-transparent",
+          )}
+        >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <SessionAvatar
               project={session.project}
@@ -221,7 +228,7 @@ export function SessionPane({
           </Menu>
         </header>
         {workers.length ? <WorkerStrip workers={workers} open={worker} folded={folded} onFold={onFold} onOpen={(id) => onWorker(id === worker ? undefined : id)} /> : null}
-        <div ref={scroller} onScroll={onScroll} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scroller} onScroll={onScroll} onScrollCapture={onScrollCapture} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex max-w-180 flex-col gap-3 px-4 py-4">
             <BriefHead session={session} />
             <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
@@ -396,13 +403,19 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(worker, (tone, text) => setTerminalNotice({ tone, text }));
   const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(worker.id);
+  const { edge, onScrollCapture } = useScrollEdgeKey(worker.id);
   useMarkSeen(worker);
   useWatch(worker.id);
   const working = worker.attention === "working";
   const name = nameOf(worker);
   return (
-    <section aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg pr-2 pl-3">
+    <section data-own-scroll-header="" aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
+      <header
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-2 border-b bg-bg pr-2 pl-3 transition-colors duration-fast ease-out",
+          edge ? "border-border" : "border-transparent",
+        )}
+      >
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <SessionAvatar
             project={worker.project}
@@ -452,7 +465,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
           </Notice>
         </div>
       ) : null}
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroller} onScroll={onScroll} onScrollCapture={onScrollCapture} className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3 px-3 py-3">
           {detail ? (
             <>

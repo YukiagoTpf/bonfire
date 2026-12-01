@@ -9,6 +9,7 @@ import { canManagePlugins } from "@/net/pluginData";
 import { SpaceSettingsCard, useActiveSpace } from "@/spaces";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIcon, type Icon } from "@/ui/icons";
@@ -18,6 +19,7 @@ import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { LazyPluginsPage } from "../plugins/LazyPluginsPage";
 import type { PluginsInitial } from "../plugins/PluginsPage";
+import { useScrollEdgeKey } from "./layoutH/useScrollEdge";
 
 /** Small icon badge for sidebar and management list rows. */
 export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
@@ -30,13 +32,20 @@ export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
 
 /** A page pushed over the strip (or inside desktop settings): back, its title, its content scrolling. */
 export function SubPage({ title, onBack, short, children }: { title: string; onBack: () => void; short: boolean; children: ReactNode }) {
+  const { edge, onScrollCapture } = useScrollEdgeKey(title);
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      <header className={short ? "flex h-11 shrink-0 items-center gap-2 bg-bg px-2" : "flex h-12 shrink-0 items-center gap-2 bg-bg px-2"}>
-        <IconButton icon={BackIcon} label="返回" onClick={onBack} />
+      <header
+        className={cn(
+          "flex shrink-0 items-center gap-2 border-b bg-bg px-2 transition-colors duration-fast ease-out",
+          short ? "h-11" : "h-12",
+          edge ? "border-border" : "border-transparent",
+        )}
+      >
+        <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
         <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{title}</h1>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" onScrollCapture={onScrollCapture}>
         <div className="mx-auto w-full max-w-chat">{children}</div>
       </div>
     </div>
@@ -69,47 +78,51 @@ export function ManagePage({
 
   if (pluginsOpen && showPlugins) {
     return (
-      <LazyPluginsPage
-        short={short}
-        initial={typeof initialPlugins === "object" ? initialPlugins : undefined}
-        onBack={() => setPluginsOpen(false)}
-      />
+      <div key="plugins" className="h-full min-h-0 motion-fade">
+        <LazyPluginsPage
+          short={short}
+          initial={typeof initialPlugins === "object" ? initialPlugins : undefined}
+          onBack={() => setPluginsOpen(false)}
+        />
+      </div>
     );
   }
 
   return (
-    <SubPage title="管理" onBack={onBack} short={short}>
-      <div className="flex flex-col gap-6">
-        <FireKeeperAvatarCard />
-        <SpaceSettingsCard initialAddOpen={initialAddSpace} />
-        <Card padding="none">
-          <ul className="divide-y divide-border">
-            {showPlugins ? (
-              <li>
-                <ListRow
-                  avatar={<Glyph icon={PluginIcon} />}
-                  title="插件"
-                  chevron
-                  label="插件"
-                  onOpen={() => setPluginsOpen(true)}
-                />
-              </li>
-            ) : null}
-            {MANAGE.map((item) => (
-              <li key={item.title}>
-                <ListRow avatar={<Glyph icon={item.icon} />} title={item.title} chevron label={item.title} onOpen={() => setSaid(item.title)} />
-              </li>
-            ))}
-          </ul>
-        </Card>
-        {said ? (
-          <Notice key={said} tone="info" onDismiss={() => setSaid(null)}>
-            {`演示里还没有「${said}」这一页`}
-          </Notice>
-        ) : null}
-        <RemoveFirelink />
-      </div>
-    </SubPage>
+    <div key="manage" className="h-full min-h-0 motion-fade">
+      <SubPage title="管理" onBack={onBack} short={short}>
+        <div className="flex flex-col gap-6">
+          <FireKeeperAvatarCard />
+          <SpaceSettingsCard initialAddOpen={initialAddSpace} />
+          <Card padding="none">
+            <ul className="divide-y divide-border">
+              {showPlugins ? (
+                <li>
+                  <ListRow
+                    avatar={<Glyph icon={PluginIcon} />}
+                    title="插件"
+                    chevron
+                    label="插件"
+                    onOpen={() => setPluginsOpen(true)}
+                  />
+                </li>
+              ) : null}
+              {MANAGE.map((item) => (
+                <li key={item.title}>
+                  <ListRow avatar={<Glyph icon={item.icon} />} title={item.title} chevron label={item.title} onOpen={() => setSaid(item.title)} />
+                </li>
+              ))}
+            </ul>
+          </Card>
+          {said ? (
+            <Notice key={said} tone="info" onDismiss={() => setSaid(null)}>
+              {`演示里还没有「${said}」这一页`}
+            </Notice>
+          ) : null}
+          <RemoveFirelink />
+        </div>
+      </SubPage>
+    </div>
   );
 }
 

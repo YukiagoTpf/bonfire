@@ -290,7 +290,7 @@ function NoteRow({
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="-m-1 flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-md p-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          className="-m-1 flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-md p-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         >
           <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
             <span className="min-w-0 text-base font-medium text-text">{note.title}</span>

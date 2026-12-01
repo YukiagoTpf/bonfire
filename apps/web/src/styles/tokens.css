@@ -446,6 +446,15 @@
   transition-duration: var(--duration-slower);
 }
 
+/* Tailwind v4 outline-none sets --tw-outline-style: none, and Tailwind's built-in
+   outline-2 reads var(--tw-outline-style), so focus-visible:outline-2 must
+   restore --tw-outline-style to solid to draw a visible keyboard ring. */
+@utility outline-2 {
+  --tw-outline-style: solid;
+  outline-style: solid;
+  outline-width: 2px;
+}
+
 /* The app's mark (the bonfire of the app icon), in the current text
    colour: <BonfireMark/>. */
 @utility bonfire-mark {

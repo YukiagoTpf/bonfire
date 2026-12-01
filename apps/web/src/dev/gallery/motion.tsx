@@ -18,13 +18,20 @@ import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Composer } from "@/ui/Composer";
+import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { Disclosure } from "@/ui/Disclosure";
+import { AddIcon, RenameIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
+import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
+import { Popover, PopoverClose } from "@/ui/Popover";
 import { Reveal } from "@/ui/Reveal";
 import { Sheet } from "@/ui/Sheet";
 import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 import { Spinner } from "@/ui/Spinner";
 import { Tabs } from "@/ui/Tabs";
+import { Tooltip } from "@/ui/Tooltip";
 
 import { FakeTransport } from "../FakeTransport";
 import { NOW } from "../fixtures/base";
@@ -116,6 +123,235 @@ function MotionCard({
       </div>
       <div className="min-w-0">{children}</div>
     </section>
+  );
+}
+
+// --- 0. Motion tokens & primitive system (styles/motion.css, web-ui 3.3) ----
+
+const DURATION_TOKENS = [
+  { token: "--duration-instant", ms: 80, use: "按下缩放、离开的浮层" },
+  { token: "--duration-fast", ms: 140, use: "悬停变色、弹出浮层、内容淡入" },
+  { token: "--duration-base", ms: 200, use: "居中对话框、折叠展开、新行入场" },
+  { token: "--duration-slow", ms: 280, use: "面板滑入、胶囊与标签滑块" },
+  { token: "--duration-slower", ms: 400, use: "预留大换位（曲线对比轨迹）" },
+] as const;
+
+const EASING_TOKENS = [
+  { name: "ease-out", curve: "cubic-bezier(0.16, 1, 0.3, 1)", use: "进入、展开", cls: "ease-out" },
+  { name: "ease-in", curve: "cubic-bezier(0.4, 0, 1, 1)", use: "退出、收起", cls: "ease-in" },
+  { name: "ease-standard", curve: "cubic-bezier(0.2, 0, 0, 1)", use: "位移、改尺寸", cls: "ease-standard" },
+  { name: "ease-spring", curve: "linear(...) · 约 3% 过冲", use: "滑块、红点落位", cls: "ease-spring" },
+] as const;
+
+function TokenSystemMotion({ factor, reduced }: { factor: number; reduced: boolean }) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [collapseOpen, setCollapseOpen] = useState(false);
+  const [fadeStep, setFadeStep] = useState(0);
+  const [appearRows, setAppearRows] = useState<readonly number[]>([1, 2]);
+  const [nextRow, setNextRow] = useState(3);
+  const [dotsAtEnd, setDotsAtEnd] = useState(false);
+  const { clear, after } = useReplayRunner();
+
+  const appendRow = () => {
+    const id = nextRow;
+    setNextRow((n) => n + 1);
+    setAppearRows((cur) => [...cur.slice(-3), id]);
+  };
+
+  const replay = () => {
+    clear();
+    setDotsAtEnd(false);
+    setAppearRows([1, 2]);
+    const id = nextRow;
+    setNextRow((n) => n + 1);
+    after(reduced ? 30 : Math.round(60 * factor), () => {
+      setDotsAtEnd(true);
+      setFadeStep((s) => s + 1);
+      setAppearRows([1, 2, id]);
+      setCollapseOpen((open) => !open);
+    });
+  };
+
+  return (
+    <MotionCard
+      id="tokens"
+      title="动效令牌"
+      spec="styles/motion.css + tokens.css：press / press-icon、motion-popup、motion-dialog、motion-sheet-bottom/end、motion-appear、motion-fade、motion-collapse 与 5 时长 + 4 曲线"
+      status={dotsAtEnd ? "轨迹终点" : "轨迹起点"}
+      onReplay={replay}
+      replayLabel="动效令牌"
+      extraControls={
+        <Button variant="ghost" size="sm" onClick={() => setDotsAtEnd((v) => !v)}>
+          {dotsAtEnd ? "圆点复位" : "跑一次曲线"}
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+              <span className="shrink-0 text-xs font-medium text-secondary">按压反馈</span>
+              <code className="font-mono text-2xs text-tertiary">press / press-icon</code>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" size="sm">
+                主要按钮
+              </Button>
+              <Button variant="secondary" size="sm">
+                次要按钮
+              </Button>
+              <IconButton icon={AddIcon} size="sm" variant="secondary" label="图标按钮回弹" />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+              <span className="shrink-0 text-xs font-medium text-secondary">弹出浮层</span>
+              <code className="font-mono text-2xs text-tertiary">motion-popup</code>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Menu trigger={<Button variant="secondary" size="sm">打开菜单</Button>}>
+                <MenuItem icon={RenameIcon}>重命名</MenuItem>
+                <MenuItem detail="示例">保留焦点对齐</MenuItem>
+              </Menu>
+              <Tooltip label="悬停或键盘聚焦显示提示">
+                <Button variant="ghost" size="sm">
+                  悬停提示
+                </Button>
+              </Tooltip>
+              <Popover
+                title="浮层说明"
+                description="从触发位置展开"
+                trigger={<Button variant="secondary" size="sm">打开浮层</Button>}
+              >
+                <div className="flex justify-end">
+                  <PopoverClose render={<Button size="sm" variant="primary">知道了</Button>} />
+                </div>
+              </Popover>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+              <span className="shrink-0 text-xs font-medium text-secondary">对话框与面板</span>
+              <code className="font-mono text-2xs text-tertiary">motion-dialog / sheet-bottom/end</code>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setConfirmOpen(true)}>
+                打开确认框
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setSheetOpen(true)}>
+                打开面板
+              </Button>
+            </div>
+            <ConfirmDialog
+              open={confirmOpen}
+              onOpenChange={setConfirmOpen}
+              title="确认执行示例操作？"
+              description="展示居中缩放与遮罩渐隐离开过渡。"
+              confirmLabel="确认"
+              tone="primary"
+              onConfirm={() => undefined}
+            />
+            <Sheet open={sheetOpen} onOpenChange={setSheetOpen} title="令牌面板示例">
+              <div className="flex flex-col gap-3">
+                <p className="text-sm text-secondary">窄屏从底滑入，宽屏从右侧滑入。</p>
+                <div className="flex justify-end">
+                  <Button variant="primary" size="sm" onClick={() => setSheetOpen(false)}>
+                    关闭
+                  </Button>
+                </div>
+              </div>
+            </Sheet>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+              <span className="shrink-0 text-xs font-medium text-secondary">内容切换与高度折叠</span>
+              <code className="font-mono text-2xs text-tertiary">motion-fade / motion-collapse</code>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setFadeStep((s) => s + 1)}>
+                切换内容
+              </Button>
+              <div
+                key={fadeStep}
+                data-motion-fade-box=""
+                className="motion-fade min-w-0 flex-1 rounded-md border border-border bg-surface-sunken px-3 py-1.5 text-xs text-text"
+              >
+                {fadeStep % 2 === 0 ? "当前内容状态：概览视图" : "当前内容状态：明细视图"}
+              </div>
+            </div>
+            <Disclosure look="row" open={collapseOpen} onOpenChange={setCollapseOpen} summary={<span>高度折叠示例</span>}>
+              <p className="px-2 pb-2 text-xs text-secondary">按内容高度平滑展开与收起，并保持页面内查找可达。</p>
+            </Disclosure>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-secondary">列表新行入场</span>
+              <code className="font-mono text-2xs text-tertiary">motion-appear</code>
+            </div>
+            <Button variant="secondary" size="sm" onClick={appendRow}>
+              新增一行
+            </Button>
+          </div>
+          <ul data-motion-appear-list="" className="flex flex-col gap-1">
+            {appearRows.map((n) => (
+              <li
+                key={n}
+                className="motion-appear flex min-h-ctl-xs items-center justify-between rounded-md bg-surface-sunken px-3 text-sm text-text"
+              >
+                <span>{`新到达条目 #${n}`}</span>
+                <span className="font-mono text-2xs text-tertiary">+4px → 0</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+            <span className="text-xs font-medium text-secondary">时长令牌</span>
+            <table className="w-full text-left text-xs">
+              <tbody>
+                {DURATION_TOKENS.map((item) => (
+                  <tr key={item.token} className="border-b border-border last:border-b-0">
+                    <td className="py-1.5 pr-2 font-mono text-text">{item.token}</td>
+                    <td className="py-1.5 pr-2 font-mono text-secondary tabular-nums whitespace-nowrap">
+                      {reduced ? "1 ms" : `${item.ms * factor} ms`}
+                    </td>
+                    <td className="py-1.5 text-secondary">{item.use}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-3">
+            <span className="text-xs font-medium text-secondary">缓动曲线对比</span>
+            <ul className="flex flex-col gap-2">
+              {EASING_TOKENS.map((item) => (
+                <li key={item.name} className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-xs text-text">{item.name}</div>
+                    <div className="truncate font-mono text-2xs text-tertiary">{item.curve}</div>
+                  </div>
+                  <div className="relative flex h-6 w-36 shrink-0 items-center rounded-full bg-surface-sunken px-2">
+                    <span
+                      aria-hidden
+                      className={`size-2.5 rounded-full bg-ink transition-transform duration-slower ${item.cls} ${dotsAtEnd ? "translate-x-28" : "translate-x-0"}`}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </MotionCard>
   );
 }
 
@@ -1088,8 +1324,8 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
             {effectiveReduced
               ? "减弱动态效果已开启：所有过渡缩为 1ms，仅 Spinner [data-essential-motion] 保持旋转（ui-guidelines 9.2）"
               : speed === "0.25x"
-                ? "慢放 0.25×：instant 320ms · fast 560ms · base 800ms · slow 1120ms（实时覆盖 tokens.css 时长变量）"
-                : "正常速度 1×：instant 80ms · fast 140ms · base 200ms · slow 280ms（复用真实组件与原版缓动曲线）"}
+                ? "慢放 0.25×：instant 320ms · fast 560ms · base 800ms · slow 1120ms · slower 1600ms（实时覆盖 tokens.css 时长变量）"
+                : "正常速度 1×：instant 80ms · fast 140ms · base 200ms · slow 280ms · slower 400ms（复用真实组件与原版缓动曲线）"}
           </p>
         </div>
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
@@ -1117,6 +1353,7 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
         {systemReduced ? (
           <Notice tone="info">系统已开启「减弱动态效果」，页面已自动按 1 毫秒即时切换，仅加载转圈保持旋转。</Notice>
         ) : null}
+        <TokenSystemMotion factor={factor} reduced={effectiveReduced} />
         <SheetMotion factor={factor} reduced={effectiveReduced} />
         <PagerMotion factor={factor} reduced={effectiveReduced} />
         <SidebarMotion factor={factor} reduced={effectiveReduced} />

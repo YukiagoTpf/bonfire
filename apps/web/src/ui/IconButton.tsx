@@ -8,7 +8,7 @@ import { Spinner } from "./Spinner";
 import { Tooltip } from "./Tooltip";
 
 const iconButton = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center outline-none select-none press press-icon focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-default [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center outline-none select-none press press-icon focus-visible:outline-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-default [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -32,8 +32,13 @@ const iconButton = cva(
         md: "size-ctl-md [&_svg]:size-4.5",
       },
       shape: { square: "rounded-md before:rounded-md", round: "rounded-full before:rounded-full" },
+      /** Draws the keyboard focus ring inside the hit box when flush against a clipped edge (TopBar, CodeBlock). */
+      insetFocus: {
+        false: "focus-visible:outline-offset-2",
+        true: "focus-visible:-outline-offset-2",
+      },
     },
-    defaultVariants: { variant: "ghost", size: "md", shape: "square" },
+    defaultVariants: { variant: "ghost", size: "md", shape: "square", insetFocus: false },
   },
 );
 
@@ -60,6 +65,7 @@ export function IconButton({
   variant,
   size,
   shape,
+  insetFocus,
   busy = false,
   done = false,
   noTooltip = false,
@@ -70,7 +76,7 @@ export function IconButton({
   ...props
 }: IconButtonProps) {
   const own = {
-    className: iconButton({ variant, size, shape }),
+    className: iconButton({ variant, size, shape, insetFocus }),
     type: render ? undefined : ("button" as const),
     "aria-label": label,
     "aria-keyshortcuts": keyShortcuts,

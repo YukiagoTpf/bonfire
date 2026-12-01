@@ -58,13 +58,14 @@ async function startSubpathServer(rootDir: string, prefix: string): Promise<{ se
 }
 
 test.describe("Motion showcase and UI review page", () => {
-  test("motion showcase renders all 14 real motions, scales real CSS durations at 0.25x, and replays interactively", async ({
+  test("motion showcase renders token section + 14 real motions, scales CSS durations at 0.25x, and replays interactively", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/dev/frame/motion/all");
 
     const ids = [
+      "tokens",
       "sheet",
       "pager",
       "sidebar",
@@ -88,25 +89,37 @@ test.describe("Motion showcase and UI review page", () => {
       const raw = await page.evaluate(() => {
         const style = getComputedStyle(document.documentElement);
         return {
+          instant: style.getPropertyValue("--duration-instant"),
           fast: style.getPropertyValue("--duration-fast"),
           base: style.getPropertyValue("--duration-base"),
           slow: style.getPropertyValue("--duration-slow"),
+          slower: style.getPropertyValue("--duration-slower"),
         };
       });
       return {
+        instant: cssTimeToMs(raw.instant),
         fast: cssTimeToMs(raw.fast),
         base: cssTimeToMs(raw.base),
         slow: cssTimeToMs(raw.slow),
+        slower: cssTimeToMs(raw.slower),
       };
     };
 
     // Default 1x CSS token values match tokens.css.
-    expect(await readDurationsMs()).toEqual({ fast: 140, base: 200, slow: 280 });
+    expect(await readDurationsMs()).toEqual({ instant: 80, fast: 140, base: 200, slow: 280, slower: 400 });
 
     // Switching to 0.25x scales real CSS duration tokens by 4x.
     await page.getByRole("tab", { name: "慢放 0.25×" }).click();
-    expect(await readDurationsMs()).toEqual({ fast: 560, base: 800, slow: 1120 });
+    expect(await readDurationsMs()).toEqual({ instant: 320, fast: 560, base: 800, slow: 1120, slower: 1600 });
     await page.getByRole("tab", { name: "正常 1×" }).click();
+
+    // Token section demonstrates list appear, fade swap, popup primitives, dialog, and curves.
+    const tokensCard = page.locator('[data-motion-demo="tokens"]');
+    await expect(tokensCard.getByRole("heading", { name: "动效令牌" })).toBeVisible();
+    await expect(tokensCard.locator("[data-motion-appear-list] li")).toHaveCount(2);
+    await tokensCard.getByRole("button", { name: "重播：动效令牌" }).click();
+    await expect(tokensCard.locator("[data-motion-appear-list] li")).toHaveCount(3);
+    await expect(tokensCard.locator("[data-motion-fade-box]")).toContainText("明细视图");
 
     // Sheet open/close replay opens the real dialog and closes it.
     await page.getByRole("button", { name: "重播：面板开合" }).click();

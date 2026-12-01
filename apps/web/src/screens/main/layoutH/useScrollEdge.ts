@@ -30,3 +30,28 @@ export function useScrollEdge(page: number): { edge: boolean; onScrollCapture: (
   };
   return { edge: scrolled.get(page) ?? false, onScrollCapture };
 }
+
+/**
+ * Same capture-phase scroll hairline detector for standalone scrollable panes
+ * outside ShellPager (layout I workspace, inspector, leader board, sub-pages).
+ * Pass a key (e.g. active repo/tab id) so switching content clears stale edges.
+ */
+export function useScrollEdgeKey(key = ""): { edge: boolean; onScrollCapture: (event: UIEvent<HTMLElement>) => void } {
+  const scrollers = useRef(new Map<string, Set<HTMLElement>>());
+  const [scrolled, setScrolled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const onScrollCapture = (event: UIEvent<HTMLElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.scrollHeight <= target.clientHeight + 1) return;
+    const set = scrollers.current.get(key) ?? new Set<HTMLElement>();
+    if (target.scrollTop > 2) set.add(target);
+    else set.delete(target);
+    for (const el of set) {
+      if (!el.isConnected || el.scrollTop <= 2) set.delete(el);
+    }
+    scrollers.current.set(key, set);
+    const away = set.size > 0;
+    if ((scrolled.get(key) ?? false) === away) return;
+    setScrolled((now) => new Map(now).set(key, away));
+  };
+  return { edge: scrolled.get(key) ?? false, onScrollCapture };
+}

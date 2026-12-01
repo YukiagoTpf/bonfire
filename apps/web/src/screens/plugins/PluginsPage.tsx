@@ -301,19 +301,21 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
   // When a plugin detail is selected, render PluginDetailView.
   if (selectedPlugin && activeMachine) {
     return (
-      <PluginDetailView
-        machineId={activeMachine.id}
-        machineName={activeMachine.name}
-        plugin={selectedPlugin}
-        canWrite={isOnline && isSupported}
-        short={short}
-        onBack={() => setSelectedPluginId(null)}
-        initialSecretName={initial?.secretName}
-        initialSecretError={initial?.secretError}
-        initialApproval={initial?.approvalMode === "upgrade" ? initial.approval : undefined}
-        initialApprovalExpired={initial?.approvalMode === "upgrade" ? initial.approvalExpired : undefined}
-        initialRemoveOpen={initial?.removePluginOpen}
-      />
+      <div key={`detail:${activeMachine.id}:${selectedPlugin.manifest.pluginId}`} className="h-full min-h-0 motion-fade">
+        <PluginDetailView
+          machineId={activeMachine.id}
+          machineName={activeMachine.name}
+          plugin={selectedPlugin}
+          canWrite={isOnline && isSupported}
+          short={short}
+          onBack={() => setSelectedPluginId(null)}
+          initialSecretName={initial?.secretName}
+          initialSecretError={initial?.secretError}
+          initialApproval={initial?.approvalMode === "upgrade" ? initial.approval : undefined}
+          initialApprovalExpired={initial?.approvalMode === "upgrade" ? initial.approvalExpired : undefined}
+          initialRemoveOpen={initial?.removePluginOpen}
+        />
+      </div>
     );
   }
 
@@ -421,7 +423,8 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
   const machineNameById = new Map(machines.map((m) => [m.id, m.name]));
 
   return (
-    <SubPage title="插件" onBack={onBack} short={short}>
+    <div key="list" className="h-full min-h-0 motion-fade">
+      <SubPage title="插件" onBack={onBack} short={short}>
       <div className="flex flex-col gap-6">
         {!hub.hub.connected ? (
           <Notice tone="warning">没连上 Firelink，当前只读展示缓存的插件目录。</Notice>
@@ -499,6 +502,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
             ) : null}
 
             {/* Offline or unsupported machine states (Firelink uses the hub disconnect notice). */}
+            <div key={machineId} className="motion-fade flex flex-col gap-6">
             {!isHubTarget && !isOnline ? (
               <Notice tone="info">这台电脑离线了，连上后才能管理插件。</Notice>
             ) : !isHubTarget && !isSupported ? (
@@ -696,6 +700,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                 </section>
               </>
             )}
+            </div>
 
             {/* Paged audit log */}
             <section aria-label="插件审计记录" className="flex flex-col gap-2">
@@ -1059,6 +1064,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
           if (removingSource) await handleRemoveSource(removingSource);
         }}
       />
-    </SubPage>
+      </SubPage>
+    </div>
   );
 }

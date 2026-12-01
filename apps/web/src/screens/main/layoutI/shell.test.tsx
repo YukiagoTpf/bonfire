@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -60,6 +62,10 @@ describe("Layout I shell & desktop title bar", () => {
     expect(singleHtml).toContain("h-ctl-sm");
     expect(singleHtml).toContain("bg-selected");
     expect(singleHtml).toContain("motion-fade");
+    expect(singleHtml).toMatch(/<header[^>]*border-transparent/);
+    expect(singleHtml).toContain("max-w-48");
+    expect(singleHtml).toContain("px-2 pointer-coarse:pr-8");
+    expect(singleHtml).toContain("focus-visible:-outline-offset-2");
     expect(singleHtml).not.toContain("ring-focus/40");
 
     const splitLayout = splitWith(initialLayout(leaderId), "smith", "right");
@@ -95,6 +101,8 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toContain("w-83");
     expect(html).toContain("bg-surface-sunken");
     expect(html).toContain("h-11");
+    expect(html).toContain("motion-fade");
+    expect(html).toContain("border-transparent");
     expect(html).toContain("队伍与任务");
     expect(html).toContain("改动");
     expect(html).toContain("账本");
@@ -126,5 +134,10 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toContain("团队空间");
     expect(html).toContain('data-space-dot="work"');
     expect(html).toContain("本机");
+  });
+
+  it("restores --tw-outline-style in tokens.css @utility outline-2 so focus-visible rings stay visible after outline-none", () => {
+    const css = readFileSync(fileURLToPath(new URL("../../../styles/tokens.css", import.meta.url)), "utf8");
+    expect(css).toMatch(/@utility outline-2\s*\{[^}]*--tw-outline-style:\s*solid;/);
   });
 });

@@ -12,6 +12,7 @@ import { Disclosure } from "@/ui/Disclosure";
 import { EmptyState } from "@/ui/EmptyState";
 import { AlertIcon, CopyIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Reveal } from "@/ui/Reveal";
 import { StatusDot } from "@/ui/StatusDot";
 
 import { nameOf } from "../main/layoutH/names";
@@ -209,7 +210,7 @@ function TaskRow({
         {summary ? <span className="text-xs text-secondary tabular-nums">{summary}</span> : null}
       </button>
 
-      {expanded ? (
+      <Reveal open={expanded}>
         <div className="flex flex-col gap-3 border-t border-border bg-surface-sunken px-4 py-3">
           {leader ? (
             <span className="-ml-2 inline-flex max-w-full">
@@ -274,7 +275,7 @@ function TaskRow({
             </div>
           ) : null}
         </div>
-      ) : null}
+      </Reveal>
     </div>
   );
 }

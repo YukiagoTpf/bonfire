@@ -36,7 +36,7 @@ function diffKind(text: string): DiffKind {
 /** About 30 lines of 20 px: past that, the open block scrolls inside itself. */
 const OPEN_MAX = "max-h-150";
 
-const COPIED_MS = 2000;
+const COPIED_MS = 1500;
 
 /**
  * Code, a command, a tool's output or a diff (ui-guidelines 3.3, 3.8):
@@ -88,6 +88,7 @@ export function CodeBlock({
       icon={CopyIcon}
       label={copied ? "已复制" : `复制${label}`}
       size="sm"
+      variant="ghost"
       done={copied}
       onClick={() => {
         // Without clipboard access (an insecure page, no focus) nothing happens; the text stays selectable (3.7).
@@ -127,9 +128,9 @@ export function CodeBlock({
   return (
     <figure className="min-w-0 overflow-hidden rounded-lg border border-border bg-surface-sunken">
       {caption ? (
-        <figcaption className="flex min-h-8 items-center gap-2 border-b border-border pl-3">
-          <span className="min-w-0 flex-1 truncate font-mono text-xs text-secondary">{caption}</span>
-          {copyButton}
+        <figcaption className="flex min-h-8 items-center gap-2 border-b border-border px-3 text-xs text-secondary">
+          <span className="min-w-0 flex-1 truncate font-mono">{caption}</span>
+          {copyButton ? <span className="-mr-1.5 shrink-0">{copyButton}</span> : null}
         </figcaption>
       ) : null}
       <div className="flex items-start">
@@ -139,8 +140,9 @@ export function CodeBlock({
           role={scrolls ? "region" : undefined}
           aria-label={scrolls ? label : undefined}
           className={cn(
-            "min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-5 select-text outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-            kind === "diff" ? "py-1.5" : "px-3 py-1.5",
+            "min-w-0 flex-1 overflow-x-auto font-mono text-sm leading-5 select-text outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+            // oxlint-disable-next-line bonfire/spacing-scale -- 10 px vertical padding inside CodeBlock per surface spec
+            kind === "diff" ? "py-2.5" : "px-3 py-2.5",
             kind === "text" && wrap ? "break-words whitespace-pre-wrap" : "whitespace-pre",
             tone === "secondary" ? "text-secondary" : "text-text",
             open && OPEN_MAX,
@@ -149,14 +151,14 @@ export function CodeBlock({
         >
           {body}
         </pre>
-        {caption ? null : copyButton}
+        {!caption && copyButton ? <span className="mt-1.5 mr-1.5 shrink-0">{copyButton}</span> : null}
       </div>
       {long ? (
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="flex min-h-8 w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+          className="relative flex min-h-8 w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1.5"
         >
           {open ? "收起" : `显示全部 ${all.length} 行`}
         </button>

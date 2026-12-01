@@ -1,22 +1,22 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ReactNode } from "react";
 
-// Cards: radius 16, padding 16, colour only on a state's left bar
-// (docs/layout.md 11.2). Never a card in a card (ui-guidelines 2.5).
+import { cn } from "./cn";
+
+// Cards: radius 12, padding 16/12, border + shadow-card (docs/web-ui.md 3.2).
+// Never a card in a card (ui-guidelines 2.5).
 // The content is a size container: under 16 rem of the reader's text it
 // may wrap what it truncates otherwise (@max-3xs:, ui-guidelines 3.5).
-const card = cva("relative overflow-hidden rounded-xl border bg-surface", {
+const card = cva("relative overflow-hidden rounded-lg border border-border bg-surface", {
   variants: {
     padding: { none: "", md: "p-4", sm: "p-3" },
-    // 要你回答: a 3 px red bar on the left (docs/layout.md 11.2).
-    // oxlint-disable-next-line bonfire/spacing-scale -- 20 px left inside a waiting card (16 plus the red bar): off the 2.4 scale; moving it changes the layout, so it waits for a decision
-    accent: { none: "", waiting: "pl-5 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-waiting" },
-    selected: { true: "border-border-strong bg-selected", false: "border-border" },
-    openable: { true: "transition-colors duration-fast hover:bg-hover", false: "" },
-    // Lifted off the page by a soft shadow (layout H); flat by default.
+    // 要你回答: waiting border + subtle ring (no clipped side bar; inner icon/text keeps the non-color cue).
+    accent: { none: "", waiting: "border-waiting/50 ring-3 ring-waiting/15" },
+    selected: { true: "border-focus/60 ring-3 ring-focus/10", false: "" },
+    // Lifted off the page by a soft shadow (docs/web-ui.md 3.2).
     elevated: { true: "shadow-card", false: "" },
   },
-  defaultVariants: { padding: "md", accent: "none", selected: false, openable: false, elevated: false },
+  defaultVariants: { padding: "md", accent: "none", selected: false, elevated: true },
 });
 
 /**
@@ -35,7 +35,7 @@ export function Card({
   accent,
   selected,
   elevated,
-}: Omit<VariantProps<typeof card>, "openable"> & {
+}: VariantProps<typeof card> & {
   children: ReactNode;
   trailing?: ReactNode;
   footer?: ReactNode;
@@ -43,14 +43,14 @@ export function Card({
   label?: string;
 }) {
   return (
-    <div className={card({ padding, accent, selected, elevated, openable: Boolean(onOpen) })}>
+    <div data-card="" className={cn(card({ padding, accent, selected, elevated }))}>
       {onOpen ? (
         <button
           type="button"
           aria-label={label}
           aria-current={selected ? "true" : undefined}
           onClick={onOpen}
-          className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus"
+          className="absolute inset-0 cursor-pointer transition-colors duration-fast outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
       ) : null}
       {trailing ? (

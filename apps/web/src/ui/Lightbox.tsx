@@ -24,25 +24,34 @@ export function Lightbox({
   return (
     <Base.Root open={open} onOpenChange={onOpenChange}>
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-50 bg-overlay/70 transition-opacity duration-base data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
-        <Base.Popup className="fixed top-1/2 left-1/2 z-50 flex max-h-[90dvh] w-[min(64rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface-raised shadow-lg outline-none transition-opacity duration-base data-[ending-style]:opacity-0 data-[starting-style]:opacity-0">
-          <div className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-4">
-            <Base.Title className="min-w-0 flex-1 truncate text-sm font-medium text-text">{title}</Base.Title>
-            {src ? (
-              <a
-                href={src}
-                download={downloadName || title || "image"}
-                rel="noopener noreferrer"
-                aria-label={`下载 ${downloadName || title || "图片"}`}
-                className="inline-flex size-8 items-center justify-center rounded-lg text-secondary outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:size-11"
-              >
-                <UpdateIcon aria-hidden className="size-4" />
-              </a>
-            ) : null}
-            <Base.Close render={<IconButton icon={CloseIcon} label="关闭图片预览" noTooltip />} />
+        <Base.Backdrop className="fixed inset-0 z-50 bg-overlay/80 motion-scrim" />
+        <Base.Popup className="pointer-events-none fixed inset-4 z-50 mx-auto flex max-w-5xl flex-col items-center outline-none motion-dialog">
+          <div className="pointer-events-auto flex w-full shrink-0 items-center justify-between gap-3">
+            <Base.Title className="min-w-0 truncate rounded-full bg-overlay/50 px-3 py-1.5 text-xs font-medium text-on-badge">
+              {title}
+            </Base.Title>
+            <div className="flex shrink-0 items-center gap-1 rounded-full bg-overlay/50 p-1 [&_a]:text-on-badge [&_a]:hover:bg-on-badge/15 [&_a]:hover:text-on-badge [&_a]:active:bg-on-badge/25 [&_button]:text-on-badge [&_button]:hover:bg-on-badge/15 [&_button]:hover:text-on-badge [&_button]:active:bg-on-badge/25">
+              {src ? (
+                <IconButton
+                  icon={UpdateIcon}
+                  label={`下载 ${downloadName || title || "图片"}`}
+                  size="sm"
+                  shape="round"
+                  render={
+                    <a
+                      href={src}
+                      download={downloadName || title || "image"}
+                      rel="noopener noreferrer"
+                      aria-label={`下载 ${downloadName || title || "图片"}`}
+                    />
+                  }
+                />
+              ) : null}
+              <Base.Close render={<IconButton icon={CloseIcon} label="关闭图片预览" size="sm" shape="round" noTooltip />} />
+            </div>
           </div>
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-surface-sunken p-4">
-            {src ? <img src={src} alt={title} className="max-h-[75dvh] max-w-full rounded-lg object-contain" /> : null}
+          <div className="flex min-h-0 w-full flex-1 items-center justify-center py-4">
+            {src ? <img src={src} alt={title} className="pointer-events-auto max-h-full max-w-full rounded-lg object-contain shadow-dialog" /> : null}
           </div>
         </Base.Popup>
       </Base.Portal>

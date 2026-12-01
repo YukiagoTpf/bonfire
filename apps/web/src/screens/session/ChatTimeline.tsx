@@ -2,12 +2,11 @@ import type { ReactNode } from "react";
 
 import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/model/chat";
 import { clock, elapsed } from "@/model/format";
+import { mergeAdjacentTools } from "@/model/process";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, HandoffView, TurnView } from "@/model/types";
-import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AlertIcon, ToolIcon } from "@/ui/icons";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { Spinner } from "@/ui/Spinner";
@@ -17,7 +16,7 @@ import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
 import { RawNotice } from "./RawNotice";
-import { ProcessSteps } from "./ToolCalls";
+import { ProcessFold } from "./ToolCalls";
 
 /**
  * The conversation as a chat (layout H's Fire Keeper, docs/layout.md 12.4): the
@@ -175,7 +174,11 @@ function Reply({
   const firstBubble = bubbles[0];
   // No words yet: spinner and status directly in the reading column.
   const waitingForWords = working && bubbles.length === 0;
-  const tools = working ? undefined : toolLine(item.steps);
+  const finished = turn.state !== "running";
+  const durationMs =
+    finished && turn.endedAt && turn.startedAt && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
+  const tools = working ? undefined : toolLine(item.steps, durationMs);
+  const processAvatar = item.parts.length === 0 && !working && item.interruptedAt === undefined;
 
   return (
     <div className="flex flex-col gap-2">
@@ -197,8 +200,14 @@ function Reply({
         </AgentRow>
       ) : null}
       {tools ? (
-        <AgentRow avatar={false}>
-          <ToolLine text={tools.text} failed={tools.failed} steps={item.steps} />
+        <AgentRow avatar={processAvatar}>
+          <div className="min-w-0 flex-1">
+            <ProcessFold
+              blocks={mergeAdjacentTools(item.steps)}
+              durationMs={durationMs}
+              autoOpen={finished && bubbles.length === 0}
+            />
+          </div>
         </AgentRow>
       ) : null}
     </div>
@@ -252,23 +261,4 @@ function Part({
       );
     }
   }
-}
-
-/** 「查了 3 个文件 · 记了 1 条」: small and quiet; opens in place into a flat well; red mark when failed (7.9). */
-function ToolLine({ text, failed, steps }: { text: string; failed: number; steps: Extract<ChatItem, { kind: "reply" }>["steps"] }) {
-  return (
-    <div className="min-w-0 flex-1">
-      <Disclosure
-        summary={
-          <>
-            {failed ? <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" /> : <ToolIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />}
-            <span className="min-w-0 truncate">{text}</span>
-            {failed ? <span className="shrink-0 text-xs text-danger">· {failed} 个出错</span> : null}
-          </>
-        }
-      >
-        <ProcessSteps blocks={steps} />
-      </Disclosure>
-    </div>
-  );
 }

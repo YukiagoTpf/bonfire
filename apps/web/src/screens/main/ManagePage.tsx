@@ -16,7 +16,7 @@ import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIcon, type Icon } from "@/ui/icons";
+import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIcon, UpdateIcon, type Icon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
 import { Notice, type NoticeTone } from "@/ui/Notice";
@@ -24,6 +24,7 @@ import { StateLabel } from "@/ui/StatusDot";
 
 import { LazyPluginsPage } from "../plugins/LazyPluginsPage";
 import type { PluginsInitial } from "../plugins/PluginsPage";
+import { FirelinkUpdateSheet, firelinkUpdateLabel, hasFirelinkUpdate } from "./FirelinkUpdateSheet";
 import { HomeRulesPage } from "./HomeRulesPage";
 import { InviteSheet } from "./InviteSheet";
 import "./layoutH/safeArea.css";
@@ -104,6 +105,7 @@ export function ManagePage({
   short,
   initialPlugins,
   initialAddSpace = false,
+  initialFirelinkUpdate = false,
   onOpenMachine,
 }: {
   onBack: () => void;
@@ -111,6 +113,7 @@ export function ManagePage({
   short: boolean;
   initialPlugins?: PluginsInitial | true;
   initialAddSpace?: boolean;
+  initialFirelinkUpdate?: boolean;
   onOpenMachine?: (name: string) => void;
 }) {
   const hub = useHub();
@@ -120,6 +123,8 @@ export function ManagePage({
   const [said, setSaid] = useState<string | null>(null);
   const [invite, setInvite] = useState<InviteTarget>();
   const [rulesOpen, setRulesOpen] = useState(false);
+  const firelinkUpdate = hasFirelinkUpdate(hub.hub) ? hub.hub.firelinkUpdate : undefined;
+  const [updateOpen, setUpdateOpen] = useState(initialFirelinkUpdate);
   const showInvites = canInvite(hub.hub);
   const showRules = canEditAttentionRules(hub.hub);
 
@@ -173,6 +178,18 @@ export function ManagePage({
           ) : null}
           <Card padding="none">
             <ul className="divide-y divide-border">
+              {firelinkUpdate ? (
+                <li>
+                  <ListRow
+                    avatar={<Glyph icon={UpdateIcon} />}
+                    title="Firelink 有新版"
+                    subtitle={firelinkUpdateLabel(firelinkUpdate)}
+                    chevron
+                    label={`Firelink 有新版，${firelinkUpdateLabel(firelinkUpdate)}`}
+                    onOpen={() => setUpdateOpen(true)}
+                  />
+                </li>
+              ) : null}
               {showPlugins ? (
                 <li>
                   <ListRow
@@ -210,6 +227,7 @@ export function ManagePage({
         </div>
       </SubPage>
       {invite && showInvites ? <InviteSheet key={invite} kind={invite} onClose={() => setInvite(undefined)} /> : null}
+      {firelinkUpdate ? <FirelinkUpdateSheet open={updateOpen} onOpenChange={setUpdateOpen} /> : null}
     </div>
   );
 }

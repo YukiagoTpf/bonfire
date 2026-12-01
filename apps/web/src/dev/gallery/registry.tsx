@@ -16,6 +16,7 @@ import {
 import { HomeCardsShowcase } from "./cards";
 import { Demo } from "./Demo";
 import { DesktopDemo } from "./DesktopDemo";
+import { FieldsShowcase } from "./fields";
 import { MotionShowcase } from "./motion";
 import { SpacesDemo } from "./SpacesDemo";
 import {
@@ -360,6 +361,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       rows: showcase("列表行、状态、卡片", () => <RowsShowcase />),
       avatars: showcase("头像", () => <AvatarsShowcase />),
       controls: showcase("胶囊、分段、菜单、确认框、面板、折叠", () => <ControlsShowcase />),
+      fields: showcase("表单、选择、开关、浮层、提示、滚动区", () => <FieldsShowcase />),
       composer: showcase("输入栏", () => <ComposerShowcase />),
       markdown: showcase("Markdown 和 diff", () => <MarkdownShowcase />),
       loading: showcase("加载、空", () => <LoadingShowcase />),

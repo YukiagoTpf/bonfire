@@ -259,7 +259,6 @@ export function SessionView({
             ) : (
               <Timeline
                 turns={detail.turns}
-                role={session.role}
                 cwd={session.cwd}
                 live={session.attention === "working"}
                 now={hub.now}

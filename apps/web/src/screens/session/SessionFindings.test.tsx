@@ -101,7 +101,7 @@ describe("runtime session rendering", () => {
     const turn = create(TurnSchema, { turnId: "raw", seqFrom: 1n, seqTo: 1n, state: TurnState.DONE });
     const turns = [turnView(turn, { ...EMPTY_SESSION, items: new Map([[1, item]]) }, 0)];
     const props = { turns, now: 0, live: false, onRespond: respond };
-    const timelineProps = { ...props, role: "solo" as const };
+    const timelineProps = props;
     for (const html of [
       renderToStaticMarkup(<Timeline {...timelineProps} />),
       renderToStaticMarkup(<ChatTimeline {...props} />),

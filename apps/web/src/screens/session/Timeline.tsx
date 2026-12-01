@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 
 import { currentActivity } from "@/model/activity";
 import { clock, duration, elapsed } from "@/model/format";
-import { useNames } from "@/model/names";
 import {
   mergeAdjacentTools,
   relativeToCwd,
@@ -12,7 +11,7 @@ import {
   type TurnFileEdit,
 } from "@/model/process";
 import type { Resolution } from "@/model/transport";
-import type { AttachmentView, Block, Role, TurnCause, TurnView } from "@/model/types";
+import type { AttachmentView, Block, TurnCause, TurnView } from "@/model/types";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { CodeBlock } from "@/ui/CodeBlock";
@@ -64,25 +63,16 @@ function CauseMark({ cause }: { cause: TurnCause }) {
   return <IconGlyph aria-hidden className="size-3.5 shrink-0 text-tertiary" />;
 }
 
-function timeRange(thing: ThingLike): string {
-  if (thing.running) return `${clock(thing.startedAt)} 起`;
-  return thing.endedAt ? `${clock(thing.startedAt)}–${clock(thing.endedAt)}` : clock(thing.startedAt);
-}
-
-type ThingLike = { startedAt: number; endedAt?: number; running: boolean };
-
-import { groupThings, openByDefault, resultLines } from "@/model/things";
-
 /**
- * The conversation as things that happened (docs/layout.md 11.3): the last
- * two open, the rest one block each with up to three result lines.
+ * The conversation, every turn in full (docs/layout.md 11.3): your words and
+ * the agent's replies always show. The only fold is inside a finished turn,
+ * where the steps before the final reply become one 「已处理 …」 line.
  *
  * While the agent works, one line at the end of the running turn says what
- * it does; when that thing is folded, the spinner sits on its title instead.
+ * it does.
  */
 export function Timeline({
   turns,
-  role,
   cwd,
   live,
   now,
@@ -90,7 +80,6 @@ export function Timeline({
   onOpenSession,
 }: {
   turns: TurnView[];
-  role: Role;
   /** The session's working directory (`SessionView.cwd`), used to shorten paths inside it. */
   cwd?: string;
   /** The agent is working (not waiting on the user): the running turn shows what it does. */
@@ -100,55 +89,14 @@ export function Timeline({
   onRespond: (interactionId: string, resolution: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
 }) {
-  const names = useNames();
-  const things = groupThings(turns, role, names.keeperWord);
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const defaults = openByDefault(things);
-  // A Keeper's Leaders show where it opened them; keep those things open.
-  for (const thing of things) {
-    if (thing.turns.some((t) => t.blocks.some((b) => b.kind === "leader"))) defaults.add(thing.id);
-  }
   return (
     <SessionCwdProvider cwd={cwd}>
       <ol className="flex flex-col gap-6">
-      {things.map((thing) => {
-        const open = toggled[thing.id] ?? defaults.has(thing.id);
-        const { lines, more } = resultLines(thing);
-        return (
-          <li key={thing.id} className="motion-appear flex flex-col gap-1">
-            <Disclosure
-              look="row"
-              open={open}
-              onOpenChange={(next) => setToggled((t) => ({ ...t, [thing.id]: next }))}
-              summary={
-                <>
-                  <span className="min-w-0 flex-1 truncate">{thing.title}</span>
-                  {thing.running && live && !open ? <OrbitSpinner size="sm" label="工作中" /> : null}
-                  <span className="shrink-0 text-xs text-tertiary tabular-nums">{timeRange(thing)}</span>
-                </>
-              }
-            >
-              <div className="flex flex-col gap-6 pt-3 pb-1">
-                {thing.turns.map((turn, index) => (
-                  <TurnBody key={turn.id} turn={turn} appear={index > 0} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
-                ))}
-              </div>
-            </Disclosure>
-            {!open ? (
-              <ul className="ml-6 flex flex-col gap-0.5">
-                {lines.map((line) => (
-                  <li key={line.turnId} className="flex min-w-0 items-center gap-1.5 text-xs text-secondary">
-                    <CauseMark cause={line.cause} />
-                    <span className="truncate">{line.text}</span>
-                    {line.unseen ? <span className="shrink-0 text-new-text">新</span> : null}
-                  </li>
-                ))}
-                {more ? <li className="pl-6 text-xs text-tertiary">还有 {more} 条</li> : null}
-              </ul>
-            ) : null}
+        {turns.map((turn) => (
+          <li key={turn.id} className="flex flex-col">
+            <TurnBody turn={turn} appear live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
           </li>
-        );
-      })}
+        ))}
       </ol>
     </SessionCwdProvider>
   );

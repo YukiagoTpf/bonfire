@@ -25,7 +25,7 @@ describe("Session screens restyling", () => {
     const detail = snap.details["grok:s-research"];
     if (!detail) throw new Error("missing grok:s-research detail");
 
-    const timelineProps = { turns: detail.turns, role: "solo" as const, live: false, now: snap.now, onRespond: async () => {} };
+    const timelineProps = { turns: detail.turns, live: false, now: snap.now, onRespond: async () => {} };
     const html = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <Timeline {...timelineProps} />
@@ -177,7 +177,7 @@ describe("Session screens restyling", () => {
     const detail = snap.details["claude:l-login"];
     if (!detail) throw new Error("missing claude:l-login");
 
-    const leaderProps = { turns: detail.turns, role: "leader" as const, live: true, now: snap.now, onRespond: async () => {} };
+    const leaderProps = { turns: detail.turns, live: true, now: snap.now, onRespond: async () => {} };
     const html = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <LiveRegionProvider>
@@ -243,7 +243,6 @@ describe("Session screens restyling", () => {
           ],
         },
       ],
-      role: "solo" as const,
       cwd: "/home/me/acme-api",
       live: true,
       now: snap.now,

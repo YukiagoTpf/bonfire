@@ -77,13 +77,16 @@ const components: Components = {
   td: ({ children }) => <td className="border border-border px-3 py-1.5 align-top">{children}</td>,
 };
 
+export function MarkdownRoot({ children }: { children: ReactNode }): ReactNode {
+  return <div className="text-md break-words text-text select-text">{children}</div>;
+}
+
 /** An agent's words. Selectable (ui-guidelines 3.7). */
-export function Markdown({ children }: { children: string }): ReactNode {
-  return (
-    <div className="text-md break-words text-text select-text">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={safeUrl} components={components}>
-        {children}
-      </ReactMarkdown>
-    </div>
+export function Markdown({ children, bare }: { children: string; bare?: boolean }): ReactNode {
+  const content = (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={safeUrl} components={components}>
+      {children}
+    </ReactMarkdown>
   );
+  return bare ? content : <MarkdownRoot>{content}</MarkdownRoot>;
 }

@@ -1,19 +1,18 @@
 import { createContext, memo, useState } from "react";
 
-import { Markdown } from "./Markdown";
+import { Markdown, MarkdownRoot } from "./Markdown";
 import { splitMarkdownBlocks } from "./markdownBlocks";
 
 // TODO: Read this in Markdown's fenced-code renderer and pass it to CodeBlock.streaming
 // after CodeBlock exposes that prop.
 export const OpenMarkdownFence = createContext(false);
 
-const Block = memo(function Block({ source, open, appear }: { source: string; open: boolean; appear: boolean }) {
+// The flow wrapper can gain another sibling without reparsing this block.
+const Block = memo(function Block({ source, open }: { source: string; open: boolean }) {
   return (
-    <div className={appear ? "motion-stream-in" : undefined}>
-      <OpenMarkdownFence value={open}>
-        <Markdown>{source}</Markdown>
-      </OpenMarkdownFence>
-    </div>
+    <OpenMarkdownFence value={open}>
+      <Markdown bare>{source}</Markdown>
+    </OpenMarkdownFence>
   );
 });
 
@@ -23,11 +22,16 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({ children }: {
   if (!blocks?.length) return <Markdown>{children}</Markdown>;
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      {blocks.map(({ key, source, open }) => (
-        <Block key={key} source={source} open={open} appear={!initialKeys.has(key)} />
+    <MarkdownRoot>
+      {blocks.map(({ key, source, open }, index) => (
+        <div key={key} className={initialKeys.has(key) ? "contents" : "contents motion-stream-in"}>
+          {/* The wrapper has no layout box, but CSS still counts siblings in the DOM. */}
+          {index > 0 ? <span hidden /> : null}
+          <Block source={source} open={open} />
+          {index < blocks.length - 1 ? <span hidden /> : null}
+        </div>
       ))}
-    </div>
+    </MarkdownRoot>
   );
 });
 

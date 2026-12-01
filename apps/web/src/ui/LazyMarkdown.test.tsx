@@ -25,9 +25,10 @@ describe("LazyMarkdown", () => {
     const source = "First paragraph.\n\n**Second paragraph.**";
     const streaming = renderToStaticMarkup(<LazyMarkdown streaming>{source}</LazyMarkdown>);
     const finished = renderToStaticMarkup(<LazyMarkdown streaming={false}>{source}</LazyMarkdown>);
-    expect(streaming.match(/select-text/gu)).toHaveLength(2);
+    expect(streaming.match(/class="contents"/gu)).toHaveLength(2);
+    expect(streaming.match(/select-text/gu)).toHaveLength(1);
     expect(finished).toBe(renderToStaticMarkup(<LazyMarkdown>{source}</LazyMarkdown>));
-    expect(finished.match(/select-text/gu)).toHaveLength(1);
+    expect(finished).not.toContain('class="contents"');
   });
 
   it("keeps showing inert plain text with no error UI when the markdown chunk fails to load", async () => {

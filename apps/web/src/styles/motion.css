@@ -144,9 +144,11 @@
 /* Stream arrivals fade once, without moving the text already on screen. */
 @utility motion-stream-in {
   @media (prefers-reduced-motion: no-preference) {
-    transition: opacity 150ms var(--ease-out);
-    @starting-style {
-      opacity: 0;
+    & > :not([hidden]) {
+      transition: opacity 150ms var(--ease-out);
+      @starting-style {
+        opacity: 0;
+      }
     }
   }
 }

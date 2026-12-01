@@ -9,22 +9,29 @@ import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { TransportProvider } from "@/model/hub";
 import { SpaceSwitcher, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
 
+import { LiveRegionProvider } from "@/ui/LiveRegion";
+
 import { IInspector } from "./Inspector";
-import { initialLayout, splitWith } from "./layout";
-import { reposOf } from "./model";
+import { treeReposOf } from "./model";
+import { SessionPane, SmithPane } from "./Panes";
 import { RepoSidebar } from "./Sidebar";
-import { Workspace } from "./Workspace";
 
 function makeTransport() {
   return new FakeTransport(SCENARIOS.default);
 }
 
 describe("Layout I shell & desktop title bar", () => {
-  it("renders RepoSidebar with sunken surface, inset ctl-row items, and settings pinned at bottom", () => {
+  it("renders RepoSidebar as a sunken 224 px project tree with 独行 at bottom and settings pinned", () => {
     const transport = makeTransport();
     const html = renderToStaticMarkup(
       <TransportProvider transport={transport}>
-        <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} onNewSession={() => {}} />
+        <RepoSidebar
+          view={{ kind: "fire-keeper" }}
+          expanded={{ "acme-api": true }}
+          onToggleProject={() => {}}
+          onView={() => {}}
+          onNewSession={() => {}}
+        />
       </TransportProvider>,
     );
     expect(html).toContain("bg-surface-sunken");
@@ -32,80 +39,107 @@ describe("Layout I shell & desktop title bar", () => {
     expect(html).toContain("min-h-ctl-row");
     expect(html).toContain("mx-2");
     expect(html).toContain("text-base");
-    expect(html).toContain("px-3 pt-4 pb-1");
     expect(html).toContain("新建会话");
+    expect(html).toContain("需要你");
+    expect(html).toContain("项目");
+    expect(html).toContain("acme-api");
+    expect(html).toContain("修登录超时");
+    expect(html).toContain("独行");
+    expect(html).toContain("重写限流中间件");
     expect(html).toContain("设置");
+
+    const withEndedLeader = new FakeTransport({
+      title: "with-ended",
+      snapshot: () => {
+        const snap = SCENARIOS.default.snapshot();
+        snap.sessions = snap.sessions.map((s) => (s.id === "grok:l-ci" ? { ...s, ended: true, attention: "quiet" } : s));
+        return snap;
+      },
+    });
+    const endedHtml = renderToStaticMarkup(
+      <TransportProvider transport={withEndedLeader}>
+        <RepoSidebar
+          view={{ kind: "fire-keeper" }}
+          expanded={{ "acme-api": true }}
+          onToggleProject={() => {}}
+          onView={() => {}}
+          onNewSession={() => {}}
+        />
+      </TransportProvider>,
+    );
+    expect(endedHtml).toContain("已完成 1");
   });
 
-  it("merges Workspace header + tabs into a single 44 px bar with quiet tabs and inset split ring", () => {
+  it("renders SmithPane and SessionPane with a 44 px breadcrumb bar, folded Worker disclosure, and no tab strip or LeaderBoard", () => {
     const transport = makeTransport();
     const snap = SCENARIOS.default.snapshot();
-    const repo = reposOf(snap).find((r) => r.project === "acme-api");
+    const repo = treeReposOf(snap).find((r) => r.project === "acme-api");
     if (!repo) throw new Error("missing acme-api repo");
-    const leaderId = repo.leaders[0]?.id;
-    if (!leaderId) throw new Error("missing leader");
+    const leader = repo.leaders[0];
+    if (!leader) throw new Error("missing leader");
 
-    const singleHtml = renderToStaticMarkup(
+    const smithHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
-        <Workspace
-          repo={repo}
-          layout={initialLayout(leaderId)}
-          onLayout={() => {}}
-          asks={{ expanded: null, askOf: () => undefined, held: () => false, answered: () => false, toggle: () => {}, collapse: () => {} }}
-          inspector={false}
-          onInspector={() => {}}
-          onDispatch={() => {}}
-        />
+        <LiveRegionProvider>
+          <SmithPane repo={repo} inspector={false} onInspector={() => {}} onDispatch={() => {}} onOpen={() => {}} />
+        </LiveRegionProvider>
       </TransportProvider>,
     );
-    expect(singleHtml).toContain("h-11");
-    expect(singleHtml).toContain("h-ctl-sm");
-    expect(singleHtml).toContain("bg-selected");
-    expect(singleHtml).toContain("motion-fade");
-    expect(singleHtml).toMatch(/<header[^>]*border-transparent/);
-    expect(singleHtml).toContain("max-w-48");
-    expect(singleHtml).toContain("px-2 pointer-coarse:pr-8");
-    expect(singleHtml).toContain("focus-visible:-outline-offset-2");
-    expect(singleHtml).not.toContain("ring-focus/40");
+    expect(smithHtml).toContain("h-11");
+    expect(smithHtml).toContain("acme-api");
+    expect(smithHtml).toContain("Smith · Claude Code · my-mac");
+    expect(smithHtml).toContain("新任务");
+    expect(smithHtml).not.toContain('role="tablist"');
+    expect(smithHtml).not.toContain("Leader 面板");
 
-    const splitLayout = splitWith(initialLayout(leaderId), "smith", "right");
-    if (!splitLayout) throw new Error("expected split layout");
-    const splitHtml = renderToStaticMarkup(
+    const leaderHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
-        <Workspace
-          repo={repo}
-          layout={splitLayout}
-          onLayout={() => {}}
-          asks={{ expanded: null, askOf: () => undefined, held: () => false, answered: () => false, toggle: () => {}, collapse: () => {} }}
-          inspector
-          onInspector={() => {}}
-          onDispatch={() => {}}
-        />
+        <LiveRegionProvider>
+          <SessionPane session={leader} onWorker={() => {}} onOpen={() => {}} onOpenSmith={() => {}} />
+        </LiveRegionProvider>
       </TransportProvider>,
     );
-    expect(splitHtml).toContain("ring-1");
-    expect(splitHtml).toContain("ring-focus/40");
+    expect(leaderHtml).toContain("min-h-11");
+    expect(leaderHtml).toContain("border-transparent");
+    expect(leaderHtml).toContain("acme-api");
+    expect(leaderHtml).toContain("修登录超时");
+    expect(leaderHtml).toContain("Leader · Claude Code");
+    expect(leaderHtml).toContain("回 Smith");
+    expect(leaderHtml).toContain("展开");
+    expect(leaderHtml).toContain("2 个 Worker · 1 个要你回答 · 1 个在跑");
+    expect(leaderHtml).not.toContain('role="tablist"');
   });
 
-  it("renders IInspector on a sunken 332 px panel with 44 px segmented header", () => {
+  it("renders IInspector on a sunken 332 px panel: Leader gets 清单 N/M + 改动 only; Smith gets project tabs", () => {
     const transport = makeTransport();
     const snap = SCENARIOS.default.snapshot();
     const leader = snap.sessions.find((s) => s.role === "leader");
-    if (!leader) throw new Error("missing leader session");
+    const repo = treeReposOf(snap).find((r) => r.project === "acme-api");
+    if (!leader || !repo) throw new Error("missing leader/repo fixture");
 
-    const html = renderToStaticMarkup(
+    const leaderHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <IInspector session={leader} onOpen={() => {}} onClose={() => {}} />
       </TransportProvider>,
     );
-    expect(html).toContain("w-83");
-    expect(html).toContain("bg-surface-sunken");
-    expect(html).toContain("h-11");
-    expect(html).toContain("motion-fade");
-    expect(html).toContain("border-transparent");
-    expect(html).toContain("队伍与任务");
-    expect(html).toContain("改动");
-    expect(html).toContain("账本");
+    expect(leaderHtml).toContain("w-83");
+    expect(leaderHtml).toContain("bg-surface-sunken");
+    expect(leaderHtml).toContain("h-11");
+    expect(leaderHtml).toContain("motion-fade");
+    expect(leaderHtml).toContain("border-transparent");
+    expect(leaderHtml).toContain("清单");
+    expect(leaderHtml).toContain("改动");
+    expect(leaderHtml).not.toContain("队伍与任务");
+    expect(leaderHtml).not.toContain("账本");
+
+    const projectHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <IInspector project={repo} onOpen={() => {}} onClose={() => {}} />
+      </TransportProvider>,
+    );
+    expect(projectHtml).toContain('aria-label="检视：acme-api"');
+    expect(projectHtml).toContain("w-83");
+    expect(projectHtml).toContain("项目");
   });
 
   it("renders DesktopFrame sunken title bar with toolbar space pills and sm ghost 本机 button", () => {

@@ -15,9 +15,9 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/dev/frame/project/log?theme=light");
 
-    // 4-tab switcher on layout H: 会话 | 流水 | 沉淀 | 任务.
+    // 3-tab switcher on layout H: 流水 | 沉淀 | 任务 (no duplicate 会话 tab).
     const switcher = page.getByRole("tablist", { name: "项目内容" });
-    await expect(switcher.getByRole("tab", { name: "会话" })).toBeVisible();
+    await expect(switcher.getByRole("tab", { name: "会话" })).toHaveCount(0);
     await expect(switcher.getByRole("tab", { name: "流水" })).toHaveAttribute("aria-selected", "true");
     await expect(switcher.getByRole("tab", { name: "沉淀" })).toBeVisible();
     await expect(switcher.getByRole("tab", { name: "任务" })).toBeVisible();
@@ -91,30 +91,31 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await expect(page.getByText("迁移旧定时任务到队列")).toBeVisible();
   });
 
-  test("desktop layout I: canonical sidebar, bottom 「独行」, ⌘I 「打开项目页」, and owner rename", async ({ page }) => {
+  test("desktop layout I: canonical sidebar, bottom 「独行」, breadcrumb to Smith + ⌘I project inspector, and owner rename", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dev/frame/session/claude?theme=light");
 
-    // Sidebar lists canonical projects and bottom 「独行」 bucket.
+    // Sidebar lists canonical projects, nested Leaders, and bottom 「独行」 bucket.
     const nav = page.getByRole("navigation", { name: "Fire Keeper、项目和设置" });
-    await expect(nav.getByRole("button", { name: /acme-api/ })).toBeVisible();
-    await expect(nav.getByRole("button", { name: /独行/ })).toBeVisible();
+    await expect(nav.locator('[data-repo="acme-api"]')).toBeVisible();
+    await expect(nav.getByRole("heading", { name: "独行" })).toBeVisible();
+    await expect(nav.locator('[data-tree-session="claude:s-plan"]')).toBeVisible();
 
-    // Open inspector and jump to project page via 「打开项目页」.
+    // Jump from Leader breadcrumb to Smith chat, then open inspector to inspect project tabs.
+    await page.locator('[data-pane] header').getByRole("button", { name: "acme-api" }).click();
+    await expect(page.locator("[data-smith-pane]")).toBeVisible();
     await page.getByRole("button", { name: /打开检视/ }).click();
-    const openProjBtn = page.getByRole("button", { name: "打开项目页" });
-    await expect(openProjBtn).toBeVisible();
-    await openProjBtn.click();
-    await expect(page.getByRole("tab", { name: /acme-api 项目页/ })).toHaveAttribute("aria-selected", "true");
+    const projectInspector = page.locator('aside[aria-label="检视：acme-api"]');
+    await expect(projectInspector).toBeVisible();
 
     // Owner rename sheet updates project title.
-    await page.getByRole("button", { name: "acme-api 的更多操作" }).click();
+    await projectInspector.getByRole("button", { name: "acme-api 的更多操作" }).click();
     await page.getByRole("menuitem", { name: "改项目名" }).click();
     const renameDialog = page.getByRole("dialog", { name: "改项目名" });
     await renameDialog.getByRole("textbox", { name: "项目名字" }).fill("acme-backend");
     await renameDialog.getByRole("button", { name: "保存项目名" }).click();
     await expect(renameDialog).toHaveCount(0);
-    await expect(nav.getByRole("button", { name: /acme-backend/ })).toBeVisible();
+    await expect(nav.locator('[data-repo="acme-api"]')).toContainText("acme-backend");
   });
 
   test("Fire Keeper: start sheet defaults to Claude, hides cwd on ledger env, and handoff confirm transitions draft -> sent", async ({ page }) => {

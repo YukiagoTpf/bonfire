@@ -42,10 +42,6 @@ test.describe("Repo avatars and model-family persona faces", () => {
       page.locator('[data-row="claude:l-index"] [data-session-badge="persona"][data-persona-family="claude"] img'),
     );
 
-    // Project heading for acme-api shows repo avatar; web-shop heading shows folder fallback.
-    await expectImageLoaded(page.getByRole("button", { name: "打开项目 acme-api" }).locator('[data-project-avatar="repo"] img'));
-    await expect(page.getByRole("button", { name: "打开项目 web-shop" }).locator('[data-project-avatar="folder"]')).toBeVisible();
-
     // Open waiting Worker session from AskPanel -> SessionView header shows GPT persona badge, then return to list.
     await page.locator('[data-row="claude:l-login"] button').first().click();
     await page.getByRole("button", { name: "打开会话" }).click();
@@ -64,9 +60,9 @@ test.describe("Repo avatars and model-family persona faces", () => {
     await page.setViewportSize({ width: 816, height: 616 });
     await page.goto("/dev/frame/avatars/agents");
 
-    const tree = page.locator('aside[aria-label="Smith 和 Leader"]');
-    await expectImageLoaded(tree.getByRole("button", { name: "打开项目 acme-api" }).locator('[data-project-avatar="repo"] img'));
-    await expect(tree.getByRole("button", { name: "打开项目 web-shop" }).locator('[data-project-avatar="folder"]')).toBeVisible();
+    const tree = page.locator('aside[aria-label="项目与任务"]');
+    await expectImageLoaded(tree.locator('[data-row="claude:k-acme"] [data-project-avatar="repo"] img'));
+    await expect(tree.locator('[data-row="codex:k-shop"] [data-project-avatar="folder"]')).toBeVisible();
     await expectImageLoaded(tree.locator('[data-row="claude:l-login"] [data-session-badge="persona"][data-persona-family="claude"] img'));
 
     // Right detail pane shows SessionView header with Claude persona badge.
@@ -74,7 +70,7 @@ test.describe("Repo avatars and model-family persona faces", () => {
     await expectImageLoaded(mainHeader.locator('[data-session-badge="persona"][data-persona-family="claude"] img'));
   });
 
-  test("desktop layout I: sidebar, workspace header, session pane, leader board, and project tab render repo avatars and personas", async ({
+  test("desktop layout I: sidebar, session pane, Smith pane, and inspector render repo avatars and personas", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -84,22 +80,16 @@ test.describe("Repo avatars and model-family persona faces", () => {
     await expectImageLoaded(nav.locator('[data-repo="acme-api"] [data-project-avatar="repo"] img'));
     await expect(nav.locator('[data-repo="web-shop"] [data-project-avatar="folder"]')).toBeVisible();
 
-    // Workspace header shows acme-api repo avatar.
-    await expectImageLoaded(page.locator('main header [data-project-avatar="repo"] img').first());
-
-    // Open session pane header shows Claude persona corner badge.
+    // Open Leader pane header shows Claude persona corner badge.
     await expectImageLoaded(page.locator('[data-pane] header [data-session-badge="persona"][data-persona-family="claude"] img'));
 
-    // Switch to Smith tab -> LeaderBoard shows persona badge for Claude, no-emoji repo tile for l-index, and AgentMark fallback for Grok.
-    await page.getByRole("tab", { name: /Smith/ }).click();
-    await expectImageLoaded(
-      page.locator('[data-board-row="claude:l-login"] [data-session-badge="persona"][data-persona-family="claude"] img'),
-    );
-    await expectImageLoaded(page.locator('[data-board-row="claude:l-index"] [data-project-avatar="repo"] img'));
-    await expect(page.locator('[data-board-row="grok:l-ci"] [data-session-badge="mark"]')).toBeVisible();
+    // Click acme-api in sidebar -> Smith pane header shows repo avatar; InlineLeader renders single event line.
+    await nav.locator('[data-repo="acme-api"]').click();
+    await expectImageLoaded(page.locator('[data-smith-pane] header [data-project-avatar="repo"] img'));
+    await expect(nav.locator('[data-tree-session="claude:l-login"]')).toBeVisible();
 
-    // Switch to Project tab -> ProjectPage header renders repo avatar.
-    await page.getByRole("tab", { name: /acme-api 项目页/ }).click();
-    await expectImageLoaded(page.locator('[data-pane] section[aria-label="项目信息"] [data-project-avatar="repo"] img'));
+    // Open Inspector -> ProjectPage header renders repo avatar inside aside inspector.
+    await page.getByRole("button", { name: /打开检视/ }).click();
+    await expectImageLoaded(page.locator('aside[aria-label="检视：acme-api"] section[aria-label="项目信息"] [data-project-avatar="repo"] img'));
   });
 });

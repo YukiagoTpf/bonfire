@@ -105,12 +105,29 @@ describe("layoutH components", () => {
     expect(emptyHtml).toContain("派活");
 
     const homeHtml = renderWithDemo(
-      <PhoneHome asks={EMPTY_ASKS} onOpen={noop} onOpenProject={noop} onSolo={noop} onDispatch={noop} />,
+      <PhoneHome asks={EMPTY_ASKS} onOpen={noop} onOpenProjectChat={noop} onSolo={noop} onDispatch={noop} />,
     );
-    expect(homeHtml).toContain("Smith");
-    expect(homeHtml).toContain("在跑的 Leader");
+    expect(homeHtml).toContain("acme-api");
+    expect(homeHtml).toContain("修登录超时");
+    expect(homeHtml).toContain("独行");
     expect(homeHtml).not.toMatch(/\sdata-card(?:=|[\s>])/);
     expect(homeHtml).not.toMatch(/["\s]divide-y["\s]/);
+
+    const withEndedHtml = renderWithDemo(
+      <Demo
+        scenario={{
+          title: "with-ended",
+          snapshot: () => {
+            const snap = SCENARIOS.default.snapshot();
+            snap.sessions = snap.sessions.map((s) => (s.id === "grok:l-ci" ? { ...s, ended: true, attention: "quiet" } : s));
+            return snap;
+          },
+        }}
+      >
+        <PhoneHome asks={EMPTY_ASKS} onOpen={noop} onOpenProjectChat={noop} onSolo={noop} onDispatch={noop} />
+      </Demo>,
+    );
+    expect(withEndedHtml).toContain("已完成 1");
   });
 
   it("renders LeaderRow cleanly and renders FoldH split pane with sunken drawer and tree", () => {

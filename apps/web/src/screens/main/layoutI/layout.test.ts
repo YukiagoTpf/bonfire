@@ -1,34 +1,30 @@
 import { describe, expect, it } from "vitest";
 
 import { baseSnapshot } from "@/dev/fixtures/base";
+import { SCENARIOS } from "@/dev/fixtures/scenarios";
 
 import { keyAction } from "./keys";
 import {
-  canSplit,
-  closeTab,
-  defaultTabOf,
-  findPane,
-  initialLayout,
-  moveFocus,
-  paneCount,
-  PROJECT_TAB,
-  showTab,
-  SMITH_TAB,
-  smithTabId,
-  splitWith,
-  tabsOf,
-} from "./layout";
-import { SCENARIOS } from "@/dev/fixtures/scenarios";
-
-import { findRepo, repoAskCount, repoOfSession, repoState, reposOf, sessionState, SOLO_REPO_KEY } from "./model";
+  findRepo,
+  projectTreeAskCount,
+  projectTreeState,
+  repoAskCount,
+  repoOfSession,
+  repoState,
+  reposOf,
+  sessionState,
+  SOLO_REPO_KEY,
+  soloSessionsOf,
+  treeReposOf,
+} from "./model";
 
 const hub = baseSnapshot();
 const legacyHub = { ...hub, hub: { ...hub.hub, caps: { ...hub.hub.caps, ledger: false } } };
 const legacyAcme = reposOf(legacyHub).find((r) => r.project === "acme-api");
 const canonicalAcme = reposOf(hub).find((r) => r.projectId === "acme-api");
 
-describe("layout I: canonical projects (ledger cap)", () => {
-  it("merges multi-machine locations into one canonical project row and places empty-projectId solo sessions in 「独行」", () => {
+describe("layout I: canonical projects and IA-1 project tree", () => {
+  it("merges multi-machine locations into one canonical project row and places all live solo sessions in 「独行」", () => {
     const repos = reposOf(hub);
     expect(canonicalAcme?.key).toBe("acme-api");
     expect(canonicalAcme?.projectId).toBe("acme-api");
@@ -39,63 +35,59 @@ describe("layout I: canonical projects (ledger cap)", () => {
     expect(solo?.isSolo).toBe(true);
     expect(solo?.project).toBe("独行");
     expect(solo?.solo.map((s) => s.id)).toContain("claude:s-scratch");
+
+    // In the IA-1 project tree, project branches own Smith + Leaders only; all live solo sessions sit in the bottom 独行 section.
+    const tree = treeReposOf(hub);
+    expect(tree.some((r) => r.isSolo)).toBe(false);
+    const treeAcme = tree.find((r) => r.key === "acme-api");
+    expect(treeAcme?.solo).toEqual([]);
+    const solos = soloSessionsOf(hub);
+    expect(solos.map((s) => s.id)).toEqual(expect.arrayContaining(["claude:s-plan", "claude:s-slog", "claude:s-scratch"]));
   });
 
-  it("places fixed 「项目」 tab next to Smith(s), and allows 2x2 splits", () => {
-    if (!canonicalAcme) throw new Error("fixture changed: no acme-api");
-    expect(tabsOf(initialLayout(), canonicalAcme, true).slice(0, 2)).toEqual([SMITH_TAB, PROJECT_TAB]);
-    expect(closeTab(initialLayout(PROJECT_TAB), PROJECT_TAB, PROJECT_TAB).grid).toEqual([[PROJECT_TAB]]);
-    const split = splitWith(initialLayout(), PROJECT_TAB, "right");
-    expect(split?.grid).toEqual([[SMITH_TAB], [PROJECT_TAB]]);
-
-    // No live Smith: 「项目」 opens first, but the Smith tab stays first in the strip: it is where one is started.
-    const noSmithRepo = { ...canonicalAcme, smith: undefined, smiths: [] };
-    expect(defaultTabOf(noSmithRepo, true)).toBe(PROJECT_TAB);
-    expect(tabsOf(initialLayout(PROJECT_TAB), noSmithRepo, true).slice(0, 2)).toEqual([SMITH_TAB, PROJECT_TAB]);
-
-    // Two Smiths on different machines share one project with distinct Smith tabs.
-    const s1 = canonicalAcme.smith!;
-    const s2 = { ...s1, id: "codex:k-acme-dev", machine: "dev-box", startedAt: s1.startedAt + 1 };
-    const multiRepo = { ...canonicalAcme, smiths: [s1, s2] };
-    expect(tabsOf(initialLayout(), multiRepo, true).slice(0, 3)).toEqual([SMITH_TAB, smithTabId("codex:k-acme-dev"), PROJECT_TAB]);
+  it("computes project tree state and ask count from Smith, live Leaders, and Workers", () => {
+    const treeAcme = treeReposOf(hub).find((r) => r.key === "acme-api");
+    if (!treeAcme) throw new Error("fixture changed: no acme-api in treeReposOf");
+    expect(projectTreeState(hub, treeAcme)).toBe("asks");
+    expect(projectTreeAskCount(hub, treeAcme)).toBeGreaterThanOrEqual(2);
   });
 });
 
 // The desktop could neither start a Smith for a project without one nor open
-// one that had ended: no Smith tab, no 「派活」, and opening it found no repo.
+// one that had ended.
 describe("layout I: projects without a running Smith", () => {
   const noSmith = SCENARIOS["no-smith"].snapshot();
-  const repos = reposOf(noSmith);
+  const repos = treeReposOf(noSmith);
   const notes = repos.find((r) => r.projectId === "notes");
   const shop = repos.find((r) => r.projectId === "web-shop");
 
-  it("keeps the Smith tab for a project that never had a Smith", () => {
+  it("keeps a tree entry for a project that never had a Smith", () => {
     if (!notes) throw new Error("fixture changed: no notes");
     expect(notes.smiths).toEqual([]);
     expect(notes.lastSmith).toBeUndefined();
-    expect(tabsOf(initialLayout(defaultTabOf(notes, true)), notes, true)[0]).toBe(SMITH_TAB);
+    // Fixture keeps notes's live Leader (grok:l-reading) with unseen progress.
+    expect(projectTreeState(noSmith, notes)).toBe("unseen");
   });
 
-  it("keeps the last ended Smith, so opening it lands in its project's Smith tab", () => {
+  it("keeps the last ended Smith so opening the project lands on it", () => {
     if (!shop) throw new Error("fixture changed: no web-shop");
     expect(shop.smiths).toEqual([]);
     expect(shop.lastSmith?.id).toBe("codex:k-shop");
     expect(repoOfSession(noSmith, repos, "codex:k-shop")?.key).toBe(shop.key);
-    expect(tabsOf(initialLayout(), shop, true)[0]).toBe(SMITH_TAB);
     expect(sessionState(noSmith, shop.lastSmith!)).toBe("ended");
   });
 
   it("drops the ended Smith once a new one runs", () => {
     const ended = noSmith.sessions.find((s) => s.id === "codex:k-shop")!;
     const fresh = { ...ended, id: "codex:k-shop-2", ended: false, startedAt: ended.startedAt + 1 };
-    const again = reposOf({ ...noSmith, sessions: [...noSmith.sessions, fresh] }).find((r) => r.projectId === "web-shop");
+    const again = treeReposOf({ ...noSmith, sessions: [...noSmith.sessions, fresh] }).find((r) => r.projectId === "web-shop");
     expect(again?.smith?.id).toBe("codex:k-shop-2");
     expect(again?.lastSmith).toBeUndefined();
   });
 
   it("finds an ended Smith's repo on a legacy hub too", () => {
     const legacy = { ...noSmith, hub: { ...noSmith.hub, caps: { ...noSmith.hub.caps, ledger: false } } };
-    const legacyRepos = reposOf(legacy);
+    const legacyRepos = treeReposOf(legacy);
     const repo = repoOfSession(legacy, legacyRepos, "codex:k-shop");
     expect(repo?.project).toBe("web-shop");
     expect(repo?.lastSmith?.id).toBe("codex:k-shop");
@@ -168,51 +160,6 @@ describe("layout I: legacy repos (without ledger cap)", () => {
   });
 });
 
-describe("layout I: tabs and splits", () => {
-  const repo = legacyAcme;
-  if (!repo) throw new Error("fixture changed: no acme-api");
-
-  it("puts the Smith first, then the Leaders", () => {
-    expect(tabsOf(initialLayout(), repo)[0]).toBe(SMITH_TAB);
-    expect(tabsOf(initialLayout(), repo)).toContain("claude:l-login");
-  });
-
-  it("closing a tab hides it without touching the Leader; showing it again brings it back", () => {
-    const closed = closeTab(initialLayout(), "claude:l-login");
-    expect(tabsOf(closed, repo)).not.toContain("claude:l-login");
-    expect(tabsOf(showTab(closed, "claude:l-login"), repo)).toContain("claude:l-login");
-  });
-
-  it("splits up to 2×2 and no further", () => {
-    let l = initialLayout();
-    l = splitWith(l, "claude:l-login", "right") ?? l;
-    expect(l.grid).toEqual([[SMITH_TAB], ["claude:l-login"]]);
-    l = splitWith(l, "grok:l-ci", "down", 0) ?? l;
-    l = splitWith(l, "claude:l-index", "down", 1) ?? l;
-    expect(paneCount(l)).toBe(4);
-    expect(canSplit(l, "right")).toBe(false);
-    expect(canSplit(l, "down", 0)).toBe(false);
-    expect(splitWith(l, "claude:s-plan", "right")).toBeNull();
-  });
-
-  it("moves a tab that is already showing instead of showing it twice", () => {
-    let l = splitWith(initialLayout(), "claude:l-login", "right") ?? initialLayout();
-    l = splitWith(l, "claude:l-login", "down", 0) ?? l;
-    expect(l.grid).toEqual([[SMITH_TAB, "claude:l-login"]]);
-    expect(findPane(l, "claude:l-login")).toEqual({ col: 0, row: 1 });
-  });
-
-  it("closing a tab shown in a split removes its pane", () => {
-    const l = splitWith(initialLayout(), "claude:l-login", "right");
-    expect(l && paneCount(closeTab(l, "claude:l-login"))).toBe(1);
-  });
-
-  it("moves the focus between panes", () => {
-    const l = splitWith(initialLayout(), "claude:l-login", "right");
-    expect(l && moveFocus(l, "left").focus).toEqual({ col: 0, row: 0 });
-  });
-});
-
 const key = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}, k = "") => ({
   key: k,
   code,
@@ -224,13 +171,21 @@ const key = (code: string, mods: Partial<{ metaKey: boolean; ctrlKey: boolean; a
 });
 
 describe("layout I: keys", () => {
-  it("reads the keys table of docs/layout.md 12.5 on a Mac", () => {
+  it("supports kept IA-1 shortcuts on a Mac and drops tab/split shortcuts", () => {
     expect(keyAction(key("KeyJ", { metaKey: true }), true)).toEqual({ kind: "fire-keeper" });
+    expect(keyAction(key("KeyK", { metaKey: true }), true)).toEqual({ kind: "palette" });
+    expect(keyAction(key("KeyB", { metaKey: true }), true)).toEqual({ kind: "sidebar" });
     expect(keyAction(key("KeyI", { metaKey: true }), true)).toEqual({ kind: "inspector" });
-    expect(keyAction(key("Digit3", { ctrlKey: true }), true)).toEqual({ kind: "tab", index: 2 });
+    expect(keyAction(key("KeyO", { ctrlKey: true }), true)).toEqual({ kind: "next-ask" });
     expect(keyAction(key("BracketRight", { ctrlKey: true, shiftKey: true }), true)).toEqual({ kind: "repo-step", by: 1 });
-    expect(keyAction(key("Backslash", { metaKey: true, shiftKey: true }), true)).toEqual({ kind: "split", to: "down" });
-    expect(keyAction(key("ArrowLeft", { ctrlKey: true, altKey: true }, "ArrowLeft"), true)).toEqual({ kind: "focus", to: "left" });
+    expect(keyAction(key("BracketLeft", { ctrlKey: true, shiftKey: true }), true)).toEqual({ kind: "repo-step", by: -1 });
+    // Dropped tab / split / focus / zoom shortcuts.
+    expect(keyAction(key("Digit3", { ctrlKey: true }), true)).toBeNull();
+    expect(keyAction(key("BracketRight", { ctrlKey: true }), true)).toBeNull();
+    expect(keyAction(key("Backslash", { metaKey: true }), true)).toBeNull();
+    expect(keyAction(key("Backslash", { metaKey: true, shiftKey: true }), true)).toBeNull();
+    expect(keyAction(key("ArrowLeft", { ctrlKey: true, altKey: true }, "ArrowLeft"), true)).toBeNull();
+    expect(keyAction(key("Enter", { metaKey: true, shiftKey: true }), true)).toBeNull();
   });
 
   it("has no single-letter key, and nothing while the input method composes", () => {

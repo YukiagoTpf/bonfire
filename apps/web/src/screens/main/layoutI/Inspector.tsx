@@ -1,58 +1,159 @@
 import { useState } from "react";
 
 import { useHub } from "@/model/hub";
-import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
-import { useNames } from "@/model/names";
-import { leadersOf, projectById, sessionById, sessionName, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
-import type { SessionView as Session, TaskView, TodoView } from "@/model/types";
-import { ATTENTION_TONE, TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
-import { SessionAvatar } from "@/ui/Avatar";
-import { Button } from "@/ui/Button";
+import { projectById, sessionById, taskOfSession } from "@/model/selectors";
+import type { SessionView as Session, TodoView } from "@/model/types";
+import { TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AlertIcon, CloseIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
+import { AlertIcon, CloseIcon, ComputerIcon, DoneIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { ListRow } from "@/ui/ListRow";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
 
-import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
+import { LazyProjectPage } from "../../project/LazyProjectPage";
+import type { ProjectSegment } from "../../project/ProjectPage";
 import { nameOf } from "../layoutH/names";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
-import { LedgerView, type OpenSession } from "../parts";
+import { type OpenSession } from "../parts";
 import { MOD } from "./keys";
-import { sessionState } from "./model";
-import { StateMark, STATE_WORDS } from "./StateMark";
+import { type Repo } from "./model";
 
-type InspectorTab = "team" | "changes" | "ledger";
+type LeaderInspectorTab = "checklist" | "changes";
 
 /**
- * Layout I's inspector, 332 px, opened with ⌘I (docs/layout.md section
- * 12): 队伍与任务, 改动 and 账本 of whatever the focused pane shows, the
- * Smith, a Leader or the Worker open beside it, in a 44 px header on a
- * sunken surface.
+ * Layout I's inspector, 332 px, opened with ⌘I (IA-1 UPDATE, ia-common rule 4):
+ * - In a Smith chat (project context): the project's ledger / tasks / changes (LazyProjectPage).
+ * - In a Leader (or its Worker): its 清单 N/M (checklist/task criteria) and 改动 only (no Workers or 账本).
+ * - In a 独行 session: 改动 only.
  */
 export function IInspector({
   open = true,
+  project,
   session,
   onOpen,
   onOpenProject,
+  onDispatch,
   onClose,
+  initialProjectTab,
+  initialProjectConflictNoteId,
+  initialProjectSheet,
 }: {
   open?: boolean;
-  session: Session;
+  project?: Repo;
+  session?: Session;
   onOpen: OpenSession;
+  onOpenWorker?: (workerId: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onDispatch?: (projectId: string) => void;
   onClose: () => void;
+  initialProjectTab?: ProjectSegment;
+  initialProjectConflictNoteId?: string;
+  initialProjectSheet?: "rename" | "merge";
 }) {
   const hub = useHub();
-  const [tab, setTab] = useState<InspectorTab>("team");
-  const { edge, onScrollCapture } = useScrollEdgeKey(`${session.id}:${tab}`);
+  const [tab, setTab] = useState<LeaderInspectorTab>("checklist");
+  const targetKey = project ? `project:${project.key}` : session?.id ?? "none";
+  const { edge, onScrollCapture } = useScrollEdgeKey(`${targetKey}:${tab}`);
+
+  // 1. Smith chat / Project view -> ProjectPage (流水 / 沉淀 / 任务 / 改动 + computers).
+  if (project && (!session || session.role === "keeper")) {
+    const hasLedger = Boolean(hub.hub.caps.ledger && project.projectId && projectById(hub, project.projectId));
+    return (
+      <aside aria-label={`检视：${project.project}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+        <div
+          className={cn(
+            "flex h-11 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 transition-colors duration-fast ease-out",
+            edge ? "border-border" : "border-transparent",
+          )}
+        >
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">项目</span>
+          <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
+          {hasLedger && project.projectId && open ? (
+            <LazyProjectPage
+              key={project.projectId}
+              projectId={project.projectId}
+              mode="tab"
+              sunken
+              initialTab={initialProjectTab}
+              initialConflictNoteId={initialProjectConflictNoteId}
+              initialSheet={initialProjectSheet}
+              onOpenSession={onOpen}
+              onOpenProject={onOpenProject}
+              onDispatch={onDispatch}
+            />
+          ) : (
+            <ScrollArea
+              aria-label="项目信息"
+              className="min-h-0 flex-1"
+              viewportClassName="*:min-w-0! *:w-full"
+              edgeFade
+              fadeFrom="sunken"
+            >
+              <div className="flex flex-col gap-2 py-2">
+                <SectionHeader title="电脑" />
+                {project.machine ? (
+                  <div className="flex items-center gap-2 px-4 py-1 text-sm text-text">
+                    <ComputerIcon aria-hidden className="size-4 shrink-0 text-secondary" />
+                    <span className="truncate">{project.machine}</span>
+                  </div>
+                ) : (
+                  <EmptyState title="还没有电脑信息" />
+                )}
+              </div>
+            </ScrollArea>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  if (!session) return null;
+
   const edits = editsOf(hub, session);
-  const projectKey = sessionProjectKey(hub, session);
-  const hasProjectPage = Boolean(hub.hub.caps.ledger && onOpenProject && projectKey && projectById(hub, projectKey));
+  const fileCount = edits.length || session.editedFiles || 0;
+
+  // 2. 独行 session -> 改动 only.
+  if (session.role === "solo") {
+    return (
+      <aside aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+        <div
+          className={cn(
+            "flex h-11 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 transition-colors duration-fast ease-out",
+            edge ? "border-border" : "border-transparent",
+          )}
+        >
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">改动</span>
+          <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
+        </div>
+        <p className="truncate px-4 pt-3 pb-1 text-xs text-secondary">{nameOf(session)}</p>
+        <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
+          <ScrollArea
+            aria-label="检视内容"
+            className="min-h-0 flex-1"
+            viewportClassName="*:min-w-0! *:w-full"
+            edgeFade
+            fadeFrom="sunken"
+          >
+            <div key={session.id} className="motion-fade pb-4">
+              <Changes session={session} edits={edits} />
+            </div>
+          </ScrollArea>
+        </div>
+      </aside>
+    );
+  }
+
+  // 3. Leader (or focused Worker) -> 清单 N/M and 改动 only.
+  const leader = session.role === "worker" ? sessionById(hub, session.parentId) : session;
+  const todos = (leader ?? session).todos ?? [];
+  const doneTodos = todos.filter((t) => t.status === "done").length;
+  const checklistLabel = todos.length > 0 ? `清单 ${doneTodos}/${todos.length}` : "清单";
+
   return (
     <aside aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
       <div
@@ -67,9 +168,8 @@ export function IInspector({
             value={tab}
             onChange={setTab}
             items={[
-              { value: "team", label: "队伍与任务" },
-              { value: "changes", label: "改动", ...(edits.length ? { count: edits.length } : {}) },
-              { value: "ledger", label: "账本" },
+              { value: "checklist", label: checklistLabel },
+              { value: "changes", label: "改动", ...(fileCount ? { count: fileCount } : {}) },
             ]}
           />
         </div>
@@ -77,26 +177,18 @@ export function IInspector({
       </div>
       <p className="truncate px-4 pt-3 pb-1 text-xs text-secondary">{nameOf(session)}</p>
       <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
-        <ScrollArea aria-label="检视内容" className="min-h-0 flex-1" edgeFade fadeFrom="sunken">
+        <ScrollArea
+          aria-label="检视内容"
+          className="min-h-0 flex-1"
+          viewportClassName="*:min-w-0! *:w-full"
+          edgeFade
+          fadeFrom="sunken"
+        >
           <div key={`${session.id}:${tab}`} className="motion-fade pb-4">
-            {tab === "team" ? <TeamAndTask session={session} onOpen={onOpen} /> : null}
-            {tab === "changes" ? <Changes session={session} edits={edits} /> : null}
-            {tab === "ledger" && open ? (
-              <div className="pt-2">
-                <LedgerView projectIds={projectKey ? [projectKey] : []} />
-              </div>
-            ) : null}
+            {tab === "checklist" ? <LeaderChecklist session={session} /> : <Changes session={session} edits={edits} />}
           </div>
         </ScrollArea>
       </div>
-      {hasProjectPage && projectKey ? (
-        <div className="shrink-0 border-t border-border px-3 py-2">
-          <Button variant="secondary" size="sm" onClick={() => onOpenProject?.(projectKey)}>
-            打开项目页
-            <ForwardIcon aria-hidden />
-          </Button>
-        </div>
-      ) : null}
     </aside>
   );
 }
@@ -107,56 +199,26 @@ interface FileEdit {
   removed: number;
 }
 
-/** The files a session changed, through its task, or for a Smith through its Leaders' tasks. */
+/** The files a Leader or solo session changed, through its task. */
 function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdit[] {
-  const taskOf = (s: Session | undefined) => taskOfSession(snapshot, s);
-  const found =
-    session.role === "keeper"
-      ? leadersOf(snapshot, session.id).map(taskOf)
-      : [taskOf(session) ?? (session.role === "worker" ? taskOf(sessionById(snapshot, session.parentId)) : undefined)];
-  const tasks = found.filter((t): t is TaskView => t !== undefined);
+  const task = taskOfSession(snapshot, session) ?? (session.role === "worker" ? taskOfSession(snapshot, sessionById(snapshot, session.parentId)) : undefined);
+  if (!task) return [];
   const byPath = new Map<string, FileEdit>();
-  for (const edit of tasks.flatMap((t) => t.edits ?? [])) {
+  for (const edit of task.edits ?? []) {
     const was = byPath.get(edit.path);
     byPath.set(edit.path, was ? { path: edit.path, added: was.added + edit.added, removed: was.removed + edit.removed } : { ...edit });
   }
   return [...byPath.values()];
 }
 
-function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSession }) {
+function LeaderChecklist({ session }: { session: Session }) {
   const hub = useHub();
-  if (session.role === "keeper") {
-    const leaders = leadersOf(hub, session.id);
-    return (
-      <section aria-label="它派的 Leader">
-        <SectionHeader title="它派的 Leader" count={leaders.length || undefined} />
-        {leaders.length ? (
-          <ul className="flex flex-col gap-0.5 pt-1">
-            {leaders.map((l) => (
-              <li key={l.id}>
-                <LeaderRow leader={l} onOpen={onOpen} parts={["doing", "todos", "time", "workers"]} />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <EmptyState title="没有在跑的 Leader" />
-        )}
-      </section>
-    );
-  }
   const leader = session.role === "worker" ? sessionById(hub, session.parentId) : session;
   const task = taskOfSession(hub, leader);
-  const workers = leader?.role === "leader" ? workersOf(hub, leader.id) : [];
+  const todos = (leader ?? session).todos ?? [];
   return (
     <div className="flex flex-col">
-      {session.role === "worker" && leader ? (
-        <section aria-label="它的 Leader">
-          <SectionHeader title="它的 Leader" />
-          <div className="pt-1">
-            <LeaderRow leader={leader} onOpen={onOpen} parts={["doing", "time", "workers"]} />
-          </div>
-        </section>
-      ) : null}
+      {todos.length ? <Todos todos={todos} /> : null}
       {task ? (
         <section aria-label="任务">
           <SectionHeader title="任务" />
@@ -164,7 +226,6 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
             <p className="text-base text-text">{task.goal}</p>
             <span className="text-xs">
               {task.state === "failed" ? (
-                // An error is the danger triangle (5.10), not the red dot that means 要你回答.
                 <span className="inline-flex items-center gap-1.5 text-danger">
                   <AlertIcon aria-hidden className="size-3.5 shrink-0" />
                   {TASK_STATE_WORD.failed}
@@ -196,38 +257,8 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
           </div>
         </section>
       ) : null}
-      {(leader ?? session).todos?.length ? <Todos todos={(leader ?? session).todos ?? []} /> : null}
-      {leader?.role === "leader" ? (
-        <section aria-label="Worker">
-          <SectionHeader title="Worker" count={workers.length} />
-          {workers.length ? (
-            <ul className="flex flex-col gap-0.5 pt-1">
-              {workers.map((w) => {
-                // The same marks as the Worker strip: an error is the danger triangle, not a red dot (5.10).
-                const state = sessionState(hub, w);
-                return (
-                  <li key={w.id}>
-                    <ListRow
-                      look="inset"
-                      selected={w.id === session.id}
-                      avatar={<StateMark state={state} />}
-                      title={sessionName(w)}
-                      subtitle={w.brief?.now}
-                      time={STATE_WORDS[state]}
-                      label={`Worker ${sessionName(w)}，${STATE_WORDS[state]}`}
-                      onOpen={() => onOpen(w.id)}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <EmptyState title="还没有 Worker" />
-          )}
-        </section>
-      ) : null}
-      {!task && !session.brief && !(leader ?? session).todos?.length && leader?.role !== "leader" ? (
-        <EmptyState title="没有队伍和任务" detail="独行的会话不带队伍与任务。" />
+      {!task && !session.brief && todos.length === 0 ? (
+        <EmptyState title="还没有清单" detail="这个会话的待办和任务会列在这里。" />
       ) : null}
     </div>
   );
@@ -284,71 +315,8 @@ function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
           ))}
         </ul>
       ) : (
-        <p className="px-4 text-xs text-secondary">逐个文件的改动要等 Firelink 报上来。</p>
+        <p className="px-4 text-xs text-secondary tabular-nums">{`改了 ${files} 个文件`}</p>
       )}
     </section>
-  );
-}
-
-/** Which parts a Leader's second line shows: all of them, the words cut first (7.8). */
-const LEADER_PARTS: readonly LeaderStatusPart[] = ALL_LEADER_STATUS_PARTS;
-
-/**
- * A Leader row built on ListRow (a Smith's Leaders, a Worker's Leader): its
- * task emoji/goal, state, and LeaderStatusLine. One element for screen readers.
- */
-function LeaderRow({
-  leader,
-  selected = false,
-  onOpen,
-  project = false,
-  parts = LEADER_PARTS,
-}: {
-  leader: Session;
-  selected?: boolean;
-  onOpen: OpenSession;
-  /** Say the project too: off under a project's title (0.4). */
-  project?: boolean;
-  parts?: readonly LeaderStatusPart[];
-}) {
-  const hub = useHub();
-  const names = useNames();
-  const status = leaderStatus(leader, hub.now);
-  const name = sessionName(leader);
-  const word = leader.ended ? "熄火" : names.attention(leader.attention);
-  const spoken = leaderStatusSpoken(status, new Set(parts));
-  return (
-    <ListRow
-      look="inset"
-      selected={selected}
-      avatar={
-        <SessionAvatar
-          project={leader.project}
-          projectId={leader.projectId}
-          agent={leader.agent}
-          model={leader.model}
-          emoji={leader.emoji}
-          repoAvatar={leader.repoAvatar}
-          size="sm"
-        />
-      }
-      title={name}
-      qualifier={project ? leader.project : undefined}
-      subtitle={
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="shrink-0">
-            <StateLabel tone={leader.ended ? "offline" : ATTENTION_TONE[leader.attention]}>{word}</StateLabel>
-          </span>
-          <span aria-hidden className="shrink-0 text-secondary">
-            ·
-          </span>
-          <span className="min-w-0 flex-1">
-            <LeaderStatusLine status={status} parts={parts} />
-          </span>
-        </span>
-      }
-      label={`${name}${project ? `，${leader.project}` : ""}，${word}${spoken ? `，${spoken}` : ""}`}
-      onOpen={() => onOpen(leader.id)}
-    />
   );
 }

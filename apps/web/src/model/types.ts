@@ -368,6 +368,19 @@ export interface HubCapabilities {
   /** Owner-only Firelink plugin target and tool-call approvals (protocol §11.14). */
   hubPlugins: boolean;
   fireKeeperSwap?: boolean;
+  pairRequests?: boolean;
+}
+
+export interface PairRequestView {
+  requestId: string;
+  name: string;
+  platform: string;
+  os: string;
+  fromMachine: boolean;
+  machineName: string;
+  remoteIp: string;
+  matchCode: string;
+  expiresAtMs: number;
 }
 
 export type FireKeeperSwapChoice = "wait" | "interrupt" | "skip";
@@ -648,6 +661,7 @@ export interface PersonaView {
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
   fireKeeperSwap?: FireKeeperSwapView;
+  pairRequests?: readonly PairRequestView[];
   hub: {
     name: string;
     connected: boolean;

@@ -22,6 +22,7 @@ import type {
   HubSnapshot,
   LedgerEntry,
   LedgerNote,
+  PairRequestView,
   PluginApprovalView,
   PluginAuditEntryView,
   PluginAuditPageView,
@@ -154,6 +155,17 @@ export class FakeTransport implements Transport {
   }
 
   getSnapshot = (): HubSnapshot => this.state;
+
+  async getPairRequest(id: string): Promise<PairRequestView> {
+    const request = this.state.pairRequests?.find((entry) => entry.requestId === id);
+    if (!request) throw new Error("这个登录请求已经过期或已被处理");
+    return request;
+  }
+
+  async answerPairRequest(id: string, _approve: boolean, _limited: boolean): Promise<void> {
+    await this.getPairRequest(id);
+    this.mutate((next) => { next.pairRequests = next.pairRequests?.filter((entry) => entry.requestId !== id); });
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);

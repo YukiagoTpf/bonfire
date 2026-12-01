@@ -5,6 +5,7 @@ import { lazyComponent } from "@/ui/lazyComponent";
 import { PageChunkError } from "@/ui/PageChunkError";
 
 import { TerminalDockProvider, TerminalOverlay } from "../terminal/TerminalOverlay";
+import { PairRequestProvider, usePairRequestRoutes, type PairRequestRoutes } from "./PairRequests";
 import type { Place } from "./parts";
 import { DispatchDraftProvider } from "./place";
 import { useForm, type Form } from "./useForm";
@@ -63,12 +64,15 @@ export function MainScreen({
   initial,
   initialTerminal,
   onPlace,
+  pairRequestRoutes,
 }: {
   initial?: Place;
   initialTerminal?: SessionView;
   onPlace?: (place: Place) => void;
+  pairRequestRoutes?: PairRequestRoutes;
 }) {
   const form = useForm();
+  const localPairRequestRoutes = usePairRequestRoutes();
   const [place, setPlace] = useState<Place>(initial ?? { page: "fire-keeper" });
   const onPlaceRef = useRef(onPlace);
   useEffect(() => {
@@ -82,9 +86,11 @@ export function MainScreen({
   const Mobile = mobileLayout.Component;
   const screen = form === "pc" ? <Pc key="pc" initial={place} onPlace={handlePlace} /> : <Mobile form={form} initial={place} onPlace={handlePlace} />;
   return (
-    <DispatchDraftProvider>
-      {form === "pc" ? <TerminalDockProvider initial={initialTerminal}>{screen}</TerminalDockProvider>
-        : <TerminalOverlay initial={initialTerminal}>{screen}</TerminalOverlay>}
-    </DispatchDraftProvider>
+    <PairRequestProvider routes={pairRequestRoutes ?? localPairRequestRoutes}>
+      <DispatchDraftProvider>
+        {form === "pc" ? <TerminalDockProvider initial={initialTerminal}>{screen}</TerminalDockProvider>
+          : <TerminalOverlay initial={initialTerminal}>{screen}</TerminalOverlay>}
+      </DispatchDraftProvider>
+    </PairRequestProvider>
   );
 }

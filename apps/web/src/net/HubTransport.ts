@@ -34,6 +34,7 @@ import type {
   HubSnapshot,
   LedgerEntry,
   LedgerNote,
+  PairRequestView,
   PluginAuditPageView,
   PluginMachineStateView,
   PluginManifestView,
@@ -134,6 +135,8 @@ import {
 import { resolutionOf } from "./resolution";
 import { addItems, applyItems, applyLive, applySnapshot, applyTurns, applyTurnsPage, EMPTY_SESSION, missingItems, resumePoint, setItemsCapped, type SessionData } from "./sessionData";
 
+import { AnswerPairRequestSchema, GetPairRequestSchema, PairRequestOrigin, type PairRequest } from "@/protocol/bonfire/v1/pair_requests_pb";
+
 /** What the page reports itself as (docs/protocol.md §3.1). */
 export const PLATFORM = "web";
 
@@ -228,6 +231,8 @@ export interface HubTransportOptions {
   /** Cross-origin web device token (used with Authorization header for /v1/ws-ticket and media GETs; never placed in URLs). */
   authToken?: string;
   platform?: string;
+  /** Opt in to owner sign-in approvals (docs/protocol.md §9.8). */
+  announcePairRequests?: boolean;
   expectedHubId?: string;
   /** The hub turned this device away for good (docs/protocol.md §3.3). */
   onRejected?: (code: number) => void;
@@ -390,6 +395,7 @@ export class HubTransport implements Transport {
   private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false };
   private role: ViewDeviceRole = "readonly";
   private fireKeeperSwap?: FireKeeperSwapView;
+  private pairRequests: PairRequestView[] = [];
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
@@ -402,6 +408,7 @@ export class HubTransport implements Transport {
     this.connected = !this.crossOrigin;
     const baseUrl = opts.baseUrl;
     const authToken = opts.authToken;
+    const approvalCapabilities = opts.announcePairRequests ? ["pair_requests"] : [];
     this.link = new HubLink({
       url: opts.url,
       resolveUrl:
@@ -422,7 +429,7 @@ export class HubTransport implements Transport {
       random: opts.random,
       foreground: () => this.visible(),
       hello: () => ({ appVersion: opts.appVersion, platform: opts.platform ?? PLATFORM, deviceId: opts.deviceId,
-        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces", "desktop_notify"] : CAPABILITIES }),
+        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces", "desktop_notify", ...approvalCapabilities] : [...CAPABILITIES, ...approvalCapabilities] }),
     });
     this.snapshot = this.build();
     this.offs.push(
@@ -437,6 +444,7 @@ export class HubTransport implements Transport {
           plugins: welcome.capabilities.includes("plugins"),
           hubPlugins: welcome.capabilities.includes("hub_plugins"),
           fireKeeperSwap: welcome.capabilities.includes("fire_keeper_swap"),
+          pairRequests: Boolean(opts.announcePairRequests && welcome.role === DeviceRole.OWNER && welcome.capabilities.includes("pair_requests")),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -608,6 +616,44 @@ export class HubTransport implements Transport {
   // --- Transport: state ------------------------------------------------------
 
   getSnapshot = (): HubSnapshot => this.snapshot;
+
+  private checkPairRequestAccess(): void {
+    if (this.link.getStatus().kind !== "online") throw new Error("没连上 Firelink，连上后再试");
+    if (this.role !== "owner") throw new Error("只有 owner 设备能批准登录");
+    if (!this.caps.pairRequests) throw new Error("这个 Firelink 还不支持登录请求");
+  }
+
+  async getPairRequest(id: string): Promise<PairRequestView> {
+    this.checkPairRequestAccess();
+    try {
+      const reply = await this.link.callOnline({ case: "getPairRequest", value: create(GetPairRequestSchema, { requestId: id }) });
+      if (reply.body.case !== "pairRequest" || reply.body.value.requestId !== id) throw new Error("Firelink 没返回请求详情");
+      return mapPairRequest(reply.body.value);
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      throw new Error(error.code === "not_found" ? "这个登录请求已经过期或已被处理" : reasonOf(error, "Firelink 没回应，再试一次"), { cause: error });
+    }
+  }
+
+  async answerPairRequest(id: string, approve: boolean, limited: boolean): Promise<void> {
+    this.checkPairRequestAccess();
+    try {
+      const reply = await this.link.callOnline({ case: "answerPairRequest", value: create(AnswerPairRequestSchema, { requestId: id, approve, limited }) });
+      if (reply.body.case !== "ok") throw new MaybeDoneError("可能已经处理了，看电脑和待批列表确认");
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError("可能已经处理了，看电脑和待批列表确认", { cause: error });
+      if (error.code !== "not_found") throw new Error(reasonOf(error), { cause: error });
+      this.removePairRequest(id);
+      throw new Error("这个登录请求已经过期或已被处理", { cause: error });
+    }
+    this.removePairRequest(id);
+  }
+
+  private removePairRequest(id: string) {
+    this.pairRequests = this.pairRequests.filter((request) => request.requestId !== id);
+    this.changed();
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -1487,6 +1533,11 @@ export class HubTransport implements Transport {
   }
 
   private status(status: LinkStatus) {
+    if (status.kind !== "online" && (this.caps.pairRequests || this.pairRequests.length)) {
+      this.caps = { ...this.caps, pairRequests: undefined };
+      this.pairRequests = [];
+      this.changed();
+    }
     // Under 5 s the link says connecting, and the screens keep quiet (docs/protocol.md §3.2).
     const connected = status.kind === "online" || status.kind === "connecting";
     if (status.kind === "rejected") this.opts.onRejected?.(status.code);
@@ -1689,6 +1740,16 @@ export class HubTransport implements Transport {
     this.heardAt = Date.now();
     const b = env.body;
     switch (b.case) {
+      case "pairRequestsUpdate": {
+        if (!this.caps.pairRequests || this.role !== "owner") return;
+        const pending = new Map<string, PairRequestView>();
+        for (const request of b.value.pending) {
+          if (request.requestId.trim() && !pending.has(request.requestId)) pending.set(request.requestId, mapPairRequest(request));
+        }
+        this.pairRequests = [...pending.values()];
+        this.changed();
+        return;
+      }
       case "fireKeeperSwapStatus": {
         if (!this.caps.fireKeeperSwap || this.role !== "owner") return;
         const phase = SWAP_PHASES[b.value.phase];
@@ -1786,7 +1847,7 @@ export class HubTransport implements Transport {
       pinnedOverrides: this.pinnedOverrides,
       plugins: this.pluginStates,
       pluginApprovals: this.pluginApprovals,
-    }), fireKeeperSwap: this.fireKeeperSwap };
+    }), fireKeeperSwap: this.fireKeeperSwap, pairRequests: this.pairRequests };
   }
 
   /** A burst of frames makes one new snapshot. */
@@ -1799,4 +1860,18 @@ export class HubTransport implements Transport {
       for (const listener of this.listeners) listener();
     });
   }
+}
+
+function mapPairRequest(request: PairRequest): PairRequestView {
+  return {
+    requestId: request.requestId,
+    name: request.name.trim() || "桌面端",
+    platform: request.platform.trim(),
+    os: request.os.trim(),
+    fromMachine: request.origin === PairRequestOrigin.MACHINE,
+    machineName: request.machineName.trim() || request.machineId.trim(),
+    remoteIp: request.remoteIp.trim(),
+    matchCode: request.matchCode,
+    expiresAtMs: Number(request.expiresAtMs),
+  };
 }

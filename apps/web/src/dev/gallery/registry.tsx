@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
+import { PairRequestSheet } from "@/screens/main/PairRequests";
 import type { Place } from "@/screens/main/parts";
 import type { TerminalStatus } from "@/model/terminal";
+import type { PairRequestView } from "@/model/types";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { RENDER_SCENARIOS } from "../fixtures/render";
@@ -121,7 +123,27 @@ function terminalState(title: string, terminal: TerminalStatus): GalleryState {
   ));
 }
 
+function pairRequestState(expired: boolean): ReactNode {
+  const request: PairRequestView = {
+    requestId: "sample", name: "桌面端示例", platform: "desktop", os: "darwin", fromMachine: false,
+    machineName: "", remoteIp: "192.0.2.10", matchCode: "0427", expiresAtMs: Date.now() + (expired ? -1000 : 300_000),
+  };
+  const base = SCENARIOS.default;
+  const scenario: Scenario = { ...base, snapshot: () => {
+    const snapshot = base.snapshot();
+    return { ...snapshot, hub: { ...snapshot.hub, role: "owner", caps: { ...snapshot.hub.caps, pairRequests: true } }, pairRequests: [request] };
+  } };
+  return <Demo scenario={scenario}><PairRequestSheet target={{ id: request.requestId, request }} onClose={() => undefined} /></Demo>;
+}
+
 export const GALLERY: Record<string, GalleryScreen> = {
+  "pair-approval": {
+    title: "批准登录",
+    states: {
+      pending: showcase("待核对", () => pairRequestState(false)),
+      expired: showcase("已过期", () => pairRequestState(true)),
+    },
+  },
   main: {
     title: "主界面",
     states: Object.fromEntries((Object.keys(SCENARIOS) as ScenarioName[]).map((name) => [name, mainState(name)])),

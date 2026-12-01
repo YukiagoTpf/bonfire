@@ -19,6 +19,7 @@ import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { PairRequestCards } from "../PairRequests";
 import { projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import { ConnectionLine, type OpenSession } from "../parts";
@@ -180,6 +181,7 @@ export function RootList({
           ) : null}
 
           <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
+          <PairRequestCards />
 
           <section aria-label={NAMES.superAgent} data-row={runningFk?.id ?? "fire-keeper"}>
             <div className="rounded-lg bg-surface-sunken py-1">

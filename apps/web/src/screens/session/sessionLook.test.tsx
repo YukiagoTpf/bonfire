@@ -59,9 +59,10 @@ describe("Session screens restyling", () => {
     expect(html).toContain("rounded-bubble");
     expect(html).toContain("text-md");
     expect(html).toContain("text-center text-xs text-tertiary");
+    expect(html).toContain("已处理");
   });
 
-  it("renders ToolCalls with frameless hover rows, quiet sunken well, diff tabular-nums, and Card sm WorkflowProgress without strike-through", () => {
+  it("renders ToolCalls with 24 px hover rows, batch rail, streaming run-box, diff tabular-nums, and Card sm WorkflowProgress without strike-through", () => {
     const transport = new FakeTransport(SCENARIOS.default);
     const stepsHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
@@ -71,22 +72,29 @@ describe("Session screens restyling", () => {
               id: "t-1",
               kind: "tools",
               calls: [
+                { id: "r-1", kind: "read", summary: "src/a.ts" },
+                { id: "r-2", kind: "read", summary: "src/b.ts" },
+                { id: "s-1", kind: "search", summary: "login" },
                 { id: "c-1", kind: "edit", summary: "src/login.ts", added: 12, removed: 3, startedAt: 0, endedAt: 1200 },
                 { id: "c-2", kind: "run", summary: "npm test", failed: true },
+                { id: "c-3", kind: "run", summary: "npm run lint", running: true, output: "checking...", startedAt: 0 },
               ],
             },
           ]}
         />
       </TransportProvider>,
     );
-    expect(stepsHtml).toContain("data-well");
-    expect(stepsHtml).toContain("bg-surface-sunken");
-    expect(stepsHtml).toContain("rounded-lg");
+    expect(stepsHtml).toContain("查看了 2 个文件，搜索 1 次");
+    expect(stepsHtml).toContain("border-l border-border");
     expect(stepsHtml).toContain("min-h-ctl-xs");
+    expect(stepsHtml).toContain("rounded-sm");
     expect(stepsHtml).toContain("hover:bg-hover");
     expect(stepsHtml).toContain("text-diff-added");
     expect(stepsHtml).toContain("text-diff-removed");
     expect(stepsHtml).toContain("出错");
+    expect(stepsHtml).toContain("bg-surface-sunken");
+    expect(stepsHtml).toContain("max-h-60");
+    expect(stepsHtml).toContain("checking...");
 
     const wfHtml = renderToStaticMarkup(
       <WorkflowProgress
@@ -100,6 +108,74 @@ describe("Session screens restyling", () => {
     expect(wfHtml).toContain("data-card");
     expect(wfHtml).toContain("text-sm");
     expect(wfHtml).not.toContain("line-through");
+  });
+
+  it("folds finished turns in Timeline with a Changes card, keeps running turn unfolded with activity shimmer, and keeps pending/error outside", () => {
+    const snap = SCENARIOS.default.snapshot();
+    const transport = new FakeTransport(SCENARIOS.default);
+    const detail = snap.details["claude:l-login"];
+    if (!detail) throw new Error("missing claude:l-login");
+
+    const leaderProps = { turns: detail.turns, role: "leader" as const, live: true, now: snap.now, onRespond: async () => {} };
+    const html = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <Timeline {...leaderProps} />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(html).toContain("已处理");
+    expect(html).toContain("改了 2 个文件");
+    expect(html).toContain("src/db/sessions.ts");
+    expect(html).toContain("test/login-timeout.test.ts");
+    expect(html).toContain("motion-shimmer");
+
+    const customProps = {
+      turns: [
+        {
+          id: "turn-many",
+          cause: "you" as const,
+          prompt: "改四个文件",
+          startedAt: 0,
+          endedAt: 10_000,
+          state: "done" as const,
+          blocks: [
+            {
+              kind: "tools" as const,
+              id: "t-many",
+              calls: [
+                { id: "e1", kind: "edit" as const, summary: "a.ts", added: 1, removed: 0 },
+                { id: "e2", kind: "edit" as const, summary: "b.ts", added: 2, removed: 0 },
+                { id: "e3", kind: "edit" as const, summary: "c.ts", added: 3, removed: 0 },
+                { id: "e4", kind: "edit" as const, summary: "d.ts", added: 4, removed: 0 },
+              ],
+            },
+            { kind: "notice" as const, id: "n-err", tone: "error" as const, text: "模型 API 出错" },
+            {
+              kind: "interaction" as const,
+              id: "ix-p",
+              interaction: { kind: "permission" as const, id: "p-1", tool: "shell", summary: "rm -rf tmp", scopes: ["once" as const], state: "pending" as const },
+            },
+          ],
+        },
+      ],
+      role: "solo" as const,
+      live: false,
+      now: snap.now,
+      onRespond: async () => {},
+    };
+    const customHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <Timeline {...customProps} />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(customHtml).toContain("改了 4 个文件");
+    expect(customHtml).toContain("还有 1 个");
+    expect(customHtml).toContain("模型 API 出错");
+    expect(customHtml).toContain('data-pending-card="permission"');
+    expect(customHtml).toContain("rm -rf tmp");
   });
 
   it("renders BackgroundTasks compact rows without grey box and QueuedList soft muted rounded-bubble without dashed outline", () => {
@@ -134,7 +210,7 @@ describe("Session screens restyling", () => {
     const html = renderToStaticMarkup(
       <LiveRegionProvider>
         <InteractionCard
-          interaction={{ kind: "permission", id: "p-1", tool: "Bash", summary: "npm test", scopes: ["once"], state: "pending" }}
+          interaction={{ kind: "permission", id: "p-1", tool: "shell", summary: "npm test", scopes: ["once"], state: "pending" }}
           onRespond={async () => {}}
         />
       </LiveRegionProvider>,
@@ -144,6 +220,20 @@ describe("Session screens restyling", () => {
     expect(html).toContain("bg-waiting");
     expect(html).toContain("要你回答");
     expect(html).toContain("text-base font-medium");
+    expect(html).toContain("$ ");
+    expect(html).toContain("npm test");
+
+    const editHtml = renderToStaticMarkup(
+      <LiveRegionProvider>
+        <InteractionCard
+          interaction={{ kind: "permission", id: "p-2", tool: "edit", summary: "src/app.ts", scopes: ["once"], state: "pending" }}
+          onRespond={async () => {}}
+        />
+      </LiveRegionProvider>,
+    );
+    expect(editHtml).toContain("要改文件");
+    expect(editHtml).toContain("src/app.ts");
+    expect(editHtml).toContain('aria-label="复制要改的文件"');
   });
 
   it("renders floating ScrollToBottomButton with smooth enter/exit state and inert hidden wrapper", () => {

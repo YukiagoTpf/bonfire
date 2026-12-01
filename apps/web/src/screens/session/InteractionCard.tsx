@@ -13,7 +13,7 @@ import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { CodeBlock } from "@/ui/CodeBlock";
-import { BackIcon } from "@/ui/icons";
+import { BackIcon, CopyIcon, EditFileIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
@@ -27,6 +27,9 @@ import { Textarea } from "@/ui/Textarea";
 
 import { AnsweredLine } from "../cards/AnsweredLine";
 import { FormCard } from "./FormCard";
+import { RunBox } from "./ToolCalls";
+
+const COPIED_MS = 1500;
 
 export interface InteractionHeader {
   title?: string;
@@ -132,9 +135,42 @@ function CardHeader({ title, header }: { title: string; header?: InteractionHead
   );
 }
 
+function PermissionFileRow({ path, label }: { path: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <div className="flex min-h-ctl-md items-center gap-2 rounded-md border border-border bg-surface-sunken px-3 py-1.5">
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <EditFileIcon aria-hidden className="size-3.5 text-tertiary" />
+      </span>
+      <span className="min-w-0 flex-1 font-mono text-xs break-all text-text select-text">{path}</span>
+      <IconButton
+        icon={CopyIcon}
+        size="sm"
+        shape="round"
+        variant="ghost"
+        insetFocus
+        label={copied ? "已复制" : `复制${label}`}
+        done={copied}
+        onClick={() => {
+          navigator.clipboard
+            ?.writeText(path)
+            .then(() => setCopied(true))
+            .catch(() => {});
+        }}
+      />
+    </div>
+  );
+}
+
 /**
- * A permission (ui-guidelines 6.4): the command in a code block, the
- * reason, then one row: the scope in a pill (「范围：只这一次」, only when
+ * A permission (ui-guidelines 6.4): the command in a run box (or file row for edits),
+ * the reason, then one row: the scope in a pill (「范围：只这一次」, only when
  * there is more than one), the allow button whose words follow the scope,
  * and 「拒绝」. Allowing once is one click; allowing more takes the pill
  * first, on purpose. A destructive action is never allowed for good.
@@ -168,7 +204,13 @@ function PermissionCard({
       <CardHeader title={words.title} header={header} />
       {hasSubject ? (
         <div className="mt-2">
-          <CodeBlock code={interaction.summary} lines={6} label={words.codeLabel} />
+          {interaction.tool === "shell" ? (
+            <RunBox command={interaction.summary} lines={6} label={words.codeLabel} />
+          ) : interaction.tool === "edit" ? (
+            <PermissionFileRow path={interaction.summary} label={words.codeLabel} />
+          ) : (
+            <CodeBlock code={interaction.summary} lines={6} label={words.codeLabel} />
+          )}
         </div>
       ) : null}
       {interaction.reason ? <p className="mt-2 text-sm text-secondary">{interaction.reason}</p> : null}

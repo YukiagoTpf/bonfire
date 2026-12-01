@@ -7,10 +7,18 @@ const BLOB = "0123456789abcdef0123456789abcdef";
 const URL = `/v1/blobs/${BLOB}?session=m1%2Fnative%2Fclaude%3Aa`;
 
 describe("MediaBlock", () => {
-  it("renders raster images with same-origin blob URLs", () => {
-    const html = renderToStaticMarkup(<MediaBlock files={[{ id: BLOB, name: "shot.png", mime: "image/png", size: 4096, url: URL }]} />);
-    expect(html).toContain("<img");
-    expect(html).toContain(URL);
+  it("renders raster images with same-origin blob URLs, larger caps and fade for agent output, and keeps user thumbs compact", () => {
+    const agentHtml = renderToStaticMarkup(<MediaBlock files={[{ id: BLOB, name: "shot.png", mime: "image/png", size: 4096, url: URL }]} />);
+    expect(agentHtml).toContain("<img");
+    expect(agentHtml).toContain(URL);
+    expect(agentHtml).toContain("max-w-112");
+    expect(agentHtml).toContain("max-h-80");
+    expect(agentHtml).toContain("motion-fade");
+
+    const userHtml = renderToStaticMarkup(<MediaBlock align="end" files={[{ id: BLOB, name: "shot.png", mime: "image/png", size: 4096, url: URL }]} />);
+    expect(userHtml).toContain("max-w-60");
+    expect(userHtml).toContain("max-h-40");
+    expect(userHtml).not.toContain("motion-fade");
   });
 
   it("never renders HTML or SVG attachments as HTML/iframe/img and offers safe download instead", () => {

@@ -8,7 +8,18 @@ import { useDraftId } from "@/model/messageId";
 import { useSpaceDraft } from "@/spaces";
 import { cn } from "@/ui/cn";
 import type { ComposerHandle } from "@/ui/Composer";
-import { AttachmentPicker, AttachmentStrip, ComposerSendButton, pasteAttachments, useComposerField } from "@/ui/ComposerAttachments";
+import {
+  AttachmentPicker,
+  AttachmentStrip,
+  ComposerSendButton,
+  composerActions,
+  composerField,
+  composerFieldLine,
+  composerShell,
+  composerShellLine,
+  pasteAttachments,
+  useComposerField,
+} from "@/ui/ComposerAttachments";
 import { enterAction, escapeAction } from "@/ui/enterToSend";
 import { CloseIcon, StopIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -61,7 +72,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   const [value, setValue] = useSpaceDraft(`sendbox:${line ? "line:" : ""}${session.id}`);
   const [said, setSaid] = useState<Sent | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { field, focus, insertPaths } = useComposerField(value, setValue, line ? 72 : 200);
+  const { field, focus, insertPaths } = useComposerField(value, setValue, line ? 72 : undefined);
   const composing = useRef(false);
   const compositionEndedAt = useRef(0);
   useImperativeHandle(
@@ -134,6 +145,17 @@ export const SendBox = forwardRef<SendBoxHandle, {
     focus();
   };
 
+  const sendOrStop = showStop ? (
+    <IconButton icon={StopIcon} label={`中断「${name}」这一轮`} hint="Esc" variant="danger" shape="round" size={line ? "sm" : "md"} onClick={() => void interrupt()} />
+  ) : (
+    <ComposerSendButton
+      label={sendWords}
+      hint={files?.queueOnly ? ATTACHMENT_QUEUE_HINT : working && canSteer && !steer ? `${MOD}Enter 插话` : undefined}
+      blocked={sendBlocked}
+      size={line ? "sm" : "md"}
+      onSend={() => send(steer)}
+    />
+  );
   return (
     <div className="flex flex-col gap-1.5">
       {files?.uploadNotice ?? (error ? (
@@ -149,10 +171,10 @@ export const SendBox = forwardRef<SendBoxHandle, {
           <IconButton icon={CloseIcon} size="sm" label="不插话了，改回排队" onClick={() => onSteerOff?.()} />
         </span>
       ) : null}
-      <div className={cn("flex flex-col gap-1 rounded-lg border bg-surface p-1 focus-within:border-border-strong", steer && canSteer && working ? "border-border-strong" : "border-border")}>
+      <div className={cn(line ? composerShellLine : composerShell, steer && canSteer && working ? "border-border-strong" : "border-border")}>
         <AttachmentStrip attachments={attachments} onRemove={files && ((id) => { files.onRemoveAttachment(id); focus(); })} onRetry={files?.onRetryAttachment} />
-        <div className="flex items-end gap-1">
-          {files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
+        <div className={line ? "flex items-end gap-1 p-1" : "contents"}>
+          {line && files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
           <textarea
             ref={field}
             rows={1}
@@ -192,19 +214,16 @@ export const SendBox = forwardRef<SendBoxHandle, {
               event.preventDefault();
               send(action === "send-other" || steer);
             }}
-            className="min-h-8 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm leading-6 text-text outline-none placeholder:text-tertiary"
+            className={line ? composerFieldLine : composerField}
           />
-          {showStop ? (
-            <IconButton icon={StopIcon} label={`中断「${name}」这一轮`} hint="Esc" variant="danger" shape="round" size={line ? "sm" : "md"} onClick={() => void interrupt()} />
-          ) : (
-            <ComposerSendButton
-              label={sendWords}
-              hint={files?.queueOnly ? ATTACHMENT_QUEUE_HINT : working && canSteer && !steer ? `${MOD}Enter 插话` : undefined}
-              blocked={sendBlocked}
-              size={line ? "sm" : "md"}
-              onSend={() => send(steer)}
-            />
+          {line ? null : (
+            <div className={composerActions}>
+              {files?.showPicker ? <AttachmentPicker imagesOnly={files.imagesOnly} onFiles={(picked) => add(picked, "picker")} /> : null}
+              <span className="flex-1" />
+              {sendOrStop}
+            </div>
           )}
+          {line ? sendOrStop : null}
         </div>
       </div>
     </div>

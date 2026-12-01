@@ -13,8 +13,13 @@ function PlainFallback({ children, loading }: { children: string; loading?: bool
   );
 }
 
-const markdown = lazyComponent<{ children: string }>(
-  () => import("./Markdown").then((m) => ({ default: m.Markdown })),
+interface MarkdownProps {
+  children: string;
+  streaming?: boolean;
+}
+
+const markdown = lazyComponent<MarkdownProps>(
+  () => import("./StreamingMarkdown").then((m) => ({ default: m.MarkdownContent })),
   ({ children }) => <PlainFallback loading>{children}</PlainFallback>,
   ({ children }) => <PlainFallback>{children}</PlainFallback>,
 );
@@ -27,7 +32,7 @@ export const preloadMarkdown = markdown.preload;
  * inert plain text in the same typography so the page stays readable with no
  * layout jump, no extra spinner, and no error banner (ui-guidelines 5.3, 9.7).
  */
-export function LazyMarkdown({ children }: { children: string }): ReactNode {
+export function LazyMarkdown(props: MarkdownProps): ReactNode {
   const Component = markdown.Component;
-  return <Component>{children}</Component>;
+  return <Component {...props} />;
 }

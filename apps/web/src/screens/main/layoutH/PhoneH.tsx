@@ -168,7 +168,6 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           <SessionView
             key={session.id}
             sessionId={session.id}
-            teamTab={false}
             compactControls="auto"
             shortHeader={short}
             onBack={() => setSessionId(undefined)}

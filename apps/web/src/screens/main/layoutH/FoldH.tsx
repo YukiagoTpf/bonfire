@@ -143,7 +143,6 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           <SessionView
             key={session.id}
             sessionId={session.id}
-            teamTab={false}
             compactControls="auto"
             showConnection={false}
             shortHeader={short}

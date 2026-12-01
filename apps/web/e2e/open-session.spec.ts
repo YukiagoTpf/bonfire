@@ -60,4 +60,14 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await expect(sheet).toHaveCount(0);
     await expect(page.locator("[data-pane][data-focused] textarea")).toBeVisible();
   });
+
+  // Below 1100 px (layout H, a narrow desktop window too) a Leader's Workers were not reachable at all.
+  test("a Leader's team opens its Workers in layout H, as on the phone", async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await page.goto("/dev/frame/main/default?theme=light&open=claude:l-login");
+    const switcher = page.getByRole("tablist", { name: "对话或队伍" });
+    await switcher.getByRole("tab", { name: /队伍/ }).click();
+    await page.getByRole("button", { name: /^Worker / }).first().click();
+    await expect(page.getByRole("button", { name: "接管" })).toBeVisible();
+  });
 });

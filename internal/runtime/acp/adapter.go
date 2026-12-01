@@ -567,6 +567,15 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	if len(sessRaw) > 0 {
 		_ = json.Unmarshal(sessRaw, &sessRes)
 	}
+	// Grok applies an explicit CLI mode on both session/new and session/load,
+	// but does not echo it in the ACP setup reply or send an update at startup.
+	if a.Kind() == runtime.KindGrok && grokLaunchPermissionOverride(req.Options.PermissionMode) &&
+		(sessRes.Modes == nil || sessRes.Modes.CurrentModeID == "") &&
+		!slices.ContainsFunc(sessRes.ConfigOptions, func(opt configOption) bool {
+			return opt.Category == "mode" && opt.CurrentValue != ""
+		}) {
+		sessRes.Modes = &modeState{CurrentModeID: req.Options.PermissionMode}
+	}
 	nativeID := sessRes.SessionID
 	if nativeID == "" {
 		nativeID = req.ResumeNativeID
@@ -984,7 +993,7 @@ func execReadHistoryFull(ctx context.Context, host runtime.Host, flavor Flavor, 
 	// re-arm off, so the window is only kept as short as possible.
 	closeStream()
 
-	events, unstable := coalesceReplayHistory(replayFrames, host.Now())
+	events, unstable := coalesceReplayHistoryWithEditPaths(replayFrames, host.Now(), newEditPaths(flavor.Kind(), loadCwd))
 	return historyLoad{historyID: encodeHistoryID(sessionID, loadCwd), events: events, unstable: unstable}, nil
 }
 

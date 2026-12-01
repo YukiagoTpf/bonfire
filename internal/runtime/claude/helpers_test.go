@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,8 +47,28 @@ func load(t testing.TB, name string) []runtimetest.RecordingEntry {
 	if err != nil {
 		t.Fatalf("load %s: %v", name, err)
 	}
+	// These recordings predate the startup get_settings query. Replay a
+	// separate, trimmed CLI response at that point and advance later client IDs.
+	for i, e := range es {
+		if e.Dir != "in" || !strings.Contains(e.Line, `"request_id":"req-1"`) {
+			continue
+		}
+		for j := i + 1; j < len(es); j++ {
+			es[j].Line = recordedControlID.ReplaceAllStringFunc(es[j].Line, func(id string) string {
+				n, _ := strconv.Atoi(strings.TrimPrefix(id, `"request_id":"req-`))
+				return fmt.Sprintf(`"request_id":"req-%d`, n+1)
+			})
+		}
+		startup := []runtimetest.RecordingEntry{
+			{T: e.T, Dir: "out", Line: `{"type":"control_request","request_id":"req-2","request":{"subtype":"get_settings"}}`},
+			{T: e.T, Dir: "in", Line: `{"type":"control_response","response":{"subtype":"success","request_id":"req-2","response":{"applied":{"effort":"medium"}}}}`},
+		}
+		return append(append(es[:i+1:i+1], startup...), es[i+1:]...)
+	}
 	return es
 }
+
+var recordedControlID = regexp.MustCompile(`"request_id":"req-[0-9]+`)
 
 func decode(e runtimetest.RecordingEntry) map[string]any {
 	var m map[string]any
@@ -74,15 +96,15 @@ func without(es []runtimetest.RecordingEntry, drop func(runtimetest.RecordingEnt
 }
 
 // initEntries is the handshake part of a recording: everything up to and including
-// the answer to req-1 (initialize).
+// the answer to req-2 (get_settings).
 func initEntries(t testing.TB) []runtimetest.RecordingEntry {
 	es := load(t, "basic_turn.jsonl")
 	for i, e := range es {
-		if e.Dir == "in" && strings.Contains(e.Line, `"request_id":"req-1"`) {
+		if e.Dir == "in" && strings.Contains(e.Line, `"request_id":"req-2"`) {
 			return es[:i+1]
 		}
 	}
-	t.Fatal("no initialize answer in basic_turn.jsonl")
+	t.Fatal("no settings answer in basic_turn.jsonl")
 	return nil
 }
 
@@ -114,6 +136,9 @@ func responder(answers map[string]func(req map[string]any) []string) func(p []by
 		}
 		req, _ := m["request"].(map[string]any)
 		fn := answers[fmt.Sprint(req["subtype"])]
+		if fn == nil && req["subtype"] == "get_settings" {
+			fn = success(`{}`)
+		}
 		if fn == nil {
 			return
 		}

@@ -478,12 +478,12 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 
 ### 5.1 设置、用量和额度
 
-都从对话记录读出来，不碰终端（`features.md` 第 3.10 节）。
+原生环境从对话记录读取这些设置（`features.md` 第 3.10 节）。无界面运行时从 agent 协议和会话状态读取。
 
 | 字段 | 在哪 | 说明 |
 | --- | --- | --- |
 | `model`、`effort` | 会话摘要 | agent 自己的叫法：`claude-opus-5-5[1m]`、`xhigh`。客户端负责翻成人话。Claude 的 plan 模式写计划时会用 Opus，即使启动参数是 Haiku；批准计划后回到会话模型。摘要跟 assistant 消息里的 `model`，所以批准前会显示 opus |
-| `efforts` | 会话摘要 | 这个模型能选的强度，agent 自己的叫法。Codex 从它的模型缓存查，Pi 从它的模型库查；Claude 不报，客户端用自己的列表。每次报都整份替换 |
+| `efforts` | 会话摘要 | 这个模型能选的强度，agent 自己的叫法。Codex 从它的模型缓存查，Pi 从它的模型库查。原生 Claude 由客户端提供列表，无界面 Claude 用 agent 握手时给的列表。每次报都整份替换 |
 | `permission_mode` | 会话摘要 | Claude 是 `default`、`acceptEdits`、`plan`、`auto`、`bypassPermissions`；Codex 是 `<approval_policy>:<sandbox>`，比如 `on-request:workspace-write`（0.166 起审批策略可能是对象，取它的键名，比如 `granular:workspace-write`）；Agy 是 `accept-edits`、`auto`、`plan`；Pi 没有 |
 | `context_tokens`、`context_window` | 会话摘要 | 最近一次回答后上下文里的 token 数、窗口大小（0 是不知道）。压缩以后先用压缩后的数 |
 | `compactions` | 会话摘要 | hub 数 `compacted` 通知条目 |
@@ -498,8 +498,9 @@ hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个�
 
 怎么传：
 
-- daemon 读对话记录时顺手记下这些行说了什么，作为 `SessionMeta` 放进同一个 `ItemsReport`（第 11.2 节）。只填这批行里提到的，后面的覆盖前面的；`cost_usd` 是这批行的花费，hub 累加。
-- daemon 重启后从 hub 的游标接着读，前面的设置没看到：第一次读时往回扫最多 2 MB，补上设置（花费不补，已经加过了）。这时 `ItemsReport` 可以没有条目，只带 `SessionMeta`。
+- 原生环境读对话记录时，把这批记录带的设置放进同一个 `ItemsReport` 的 `SessionMeta`（第 11.2 节）。`cost_usd` 是这一批的花费，hub 累加。daemon 重启后首次从 hub 游标接着读时，往回读最多 2 MB 补设置。
+- 无界面 Claude 启动时用 `get_settings` 读取生效的强度。取不到时使用显式启动参数。
+- 运行时重连或重同步条目时，随 `ItemsReport` 补报已知的模型、强度、权限和沙箱模式。游标相同时可单独报设置，费用增量只随实时报告发送。
 - 对话记录被改写时，hub 把 `compactions`、`cost_usd` 清零，重新数。
 - 压缩的通知条目和它所在的步骤带 `Compaction`：手动还是自动、压缩前后的 token 数、耗时，失败时带 `error`（Claude 都有；Pi 只有压缩前的数；Codex 都没有）。
 - Claude 的 `/effort`、`/model` 会在对话记录里写一句「Set effort level to …」「Set model to …」，daemon 也读成设置。

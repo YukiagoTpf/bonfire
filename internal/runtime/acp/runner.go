@@ -48,9 +48,12 @@ func newOpenTool(u toolCallPayload) openToolState {
 	return openToolState{ToolUseID: u.ToolCallID, ToolName: name, ToolKind: mapToolKind(u.toolKind(), name)}
 }
 
-func (s openToolState) withUpdate(u toolCallPayload, subject toolCallSubject, diff string, added, removed uint32) openToolState {
+func (s openToolState) withUpdate(u toolCallPayload, subject toolCallSubject, diff string, added, removed uint32, paths editPaths) openToolState {
 	if kind := u.toolKind(); kind != "" {
 		s.ToolKind = mapToolKind(kind, s.ToolName)
+	}
+	if s.ToolKind == runtime.ToolEdit {
+		subject.path = paths.resolve(subject.path)
 	}
 	if summary := subject.summary(s.ToolKind); summary != "" {
 		s.Summary = summary
@@ -263,6 +266,7 @@ type acpRunner struct {
 	holderID                string
 	launcher                runtime.LauncherConfig
 	cwd                     string
+	editPaths               editPaths
 	interruptConfirmTimeout time.Duration
 
 	events chan runtime.Event
@@ -568,6 +572,7 @@ func newRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, init runn
 		holderID:                init.HolderID,
 		launcher:                init.Launcher,
 		cwd:                     init.Cwd,
+		editPaths:               newEditPaths(flavor.Kind(), init.Cwd),
 		interruptConfirmTimeout: confirmTimeout,
 		events:                  make(chan runtime.Event, eventChannelBuf),
 		stopCh:                  make(chan struct{}),
@@ -635,6 +640,7 @@ func newAttachedRunner(flavor Flavor, host runtime.Host, tr runtime.Transport, s
 		holderID:                  state.HolderID,
 		launcher:                  state.Launcher,
 		cwd:                       state.Cwd,
+		editPaths:                 newEditPaths(flavor.Kind(), state.Cwd),
 		interruptConfirmTimeout:   confirmTimeout,
 		events:                    make(chan runtime.Event, eventChannelBuf),
 		stopCh:                    make(chan struct{}),
@@ -3009,6 +3015,10 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 		toolKind := p.ToolCall.toolKind()
 		inputStr := string(p.ToolCall.input())
 		summary := p.ToolCall.subject().summary(mapToolKind(toolKind, toolName))
+		reason := p.ToolCall.Title
+		if strings.TrimSpace(reason) == strings.TrimSpace(summary) {
+			reason = ""
+		}
 		// Judged on the whole input: the card keeps only its start.
 		verdict := danger.Check(toolName, toolKind, inputStr, p.ToolCall.Title)
 		opened := runtime.InteractionOpenedEvent{
@@ -3021,7 +3031,7 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 				ToolName:           toolName,
 				ToolKind:           toolKind,
 				Summary:            summary,
-				Reason:             p.ToolCall.Title,
+				Reason:             reason,
 				Input:              boundString(inputStr, maxToolOutputBytes),
 				Options:            opts,
 				AllowRejectMessage: false,
@@ -3509,7 +3519,7 @@ func (r *acpRunner) handleToolCallStart(sessionID string, u toolCallPayload) {
 	subject := u.subject()
 	fp, added, removed, diff := extractDiff(u.Content)
 	subject.path = firstToolValue(fp, subject.path)
-	st := newOpenTool(u).withUpdate(u, subject, diff, added, removed)
+	st := newOpenTool(u).withUpdate(u, subject, diff, added, removed, r.editPaths)
 	st.SessionID = sessionID
 	r.mu.Lock()
 	if r.inTurn {
@@ -3596,7 +3606,7 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 		}
 	}
 	before := prev
-	prev = prev.withUpdate(u, subject, diff, added, removed)
+	prev = prev.withUpdate(u, subject, diff, added, removed, r.editPaths)
 	r.openTools[u.ToolCallID] = prev
 	r.mu.Unlock()
 

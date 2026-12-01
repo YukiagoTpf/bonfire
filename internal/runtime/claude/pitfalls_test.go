@@ -91,12 +91,12 @@ func adapterState(t *testing.T, st runtime.RunnerState) sessState {
 // Attach in between, with nothing lost or repeated, also when the holder replays the
 // first half; and the adapter never acks.
 func TestLineSplitAcrossFramesSurvivesAttach(t *testing.T) {
-	es := load(t, "basic_turn.jsonl")
+	_, tail := cut(load(t, "basic_turn.jsonl"), isUserWrite)
 	var lines []string
-	for _, e := range es[6:] {
+	for _, e := range tail {
 		lines = append(lines, e.Line)
 	}
-	const long = 13 // the assistant line (index 19 in the recording), about 2 KB
+	const long = 13 // the assistant line, about 2 KB
 	if !strings.Contains(lines[long], `"type":"assistant"`) {
 		t.Fatalf("line %d is not the assistant line", long)
 	}

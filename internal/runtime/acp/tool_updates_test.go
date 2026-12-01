@@ -60,15 +60,16 @@ func TestRecordedToolMetadataUpdates(t *testing.T) {
 
 func TestACPConcreteToolSubjects(t *testing.T) {
 	for _, tt := range []struct {
-		name, kind, title, fields, summary string
-		toolKind                           runtime.ToolKind
+		name, kind, title, fields, summary, reason string
+		toolKind                                   runtime.ToolKind
 	}{
-		{"write_file", "edit", "File a.txt", `"rawInput":{"Path":"/home/me/a.txt"}`, "/home/me/a.txt", runtime.ToolEdit},
-		{"run_terminal_command", "execute", "Run command", `"rawInput":{"command":"cat a.txt"},"args":{"CommandLine":"pwd"},"_meta":{"x.ai/tool":{"kind":"other"}}`, "cat a.txt", runtime.ToolRun},
-		{"read_file", "read", "File a.txt", `"locations":[{"path":"/home/me/a.txt"}]`, "/home/me/a.txt", runtime.ToolRead},
-		{"edit_file", "edit", "Edit file", `"content":[{"type":"diff","path":"/home/me/a.txt","oldText":"old","newText":"new"}]`, "/home/me/a.txt", runtime.ToolEdit},
-		{"schedule", "other", "Run schedule", `"args":{"CronExpression":"*/5 * * * *","Prompt":"Check the report"}`, "*/5 * * * *: Check the report", runtime.ToolOther},
-		{"new_tool", "other", "Generic title", `"rawInput":{}`, "", runtime.ToolOther},
+		{"write_file", "edit", "File a.txt", `"rawInput":{"Path":"/home/me/a.txt"}`, "/home/me/a.txt", "File a.txt", runtime.ToolEdit},
+		{"run_command", "execute", "touch ask-me.txt", `"rawInput":{"CommandLine":"touch ask-me.txt"}`, "touch ask-me.txt", "", runtime.ToolRun},
+		{"run_terminal_command", "execute", "Run command", `"rawInput":{"command":"cat a.txt"},"args":{"CommandLine":"pwd"},"_meta":{"x.ai/tool":{"kind":"other"}}`, "cat a.txt", "Run command", runtime.ToolRun},
+		{"read_file", "read", "File a.txt", `"locations":[{"path":"/home/me/a.txt"}]`, "/home/me/a.txt", "File a.txt", runtime.ToolRead},
+		{"edit_file", "edit", "Edit file", `"content":[{"type":"diff","path":"/home/me/a.txt","oldText":"old","newText":"new"}]`, "/home/me/a.txt", "Edit file", runtime.ToolEdit},
+		{"schedule", "other", "Run schedule", `"args":{"CronExpression":"*/5 * * * *","Prompt":"Check the report"}`, "*/5 * * * *: Check the report", "Run schedule", runtime.ToolOther},
+		{"new_tool", "other", "Generic title", `"rawInput":{}`, "", "Generic title", runtime.ToolOther},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &acpRunner{
@@ -100,9 +101,10 @@ func TestACPConcreteToolSubjects(t *testing.T) {
 			if _, ok := ev.(runtime.ToolUpdatedEvent); ok {
 				ev = <-r.events
 			}
-			card := ev.(runtime.InteractionOpenedEvent).Permission
-			if card.Summary != tt.summary || card.Reason != tt.title || card.ToolKind != tt.kind {
-				t.Errorf("permission = %+v, want summary %q, reason %q and kind %q", card, tt.summary, tt.title, tt.kind)
+			opened := ev.(runtime.InteractionOpenedEvent)
+			card := opened.Permission
+			if opened.Title != tt.title || card.Summary != tt.summary || card.Reason != tt.reason || card.ToolKind != tt.kind {
+				t.Errorf("title %q permission = %+v, want title %q, summary %q, reason %q and kind %q", opened.Title, card, tt.title, tt.summary, tt.reason, tt.kind)
 			}
 		})
 	}

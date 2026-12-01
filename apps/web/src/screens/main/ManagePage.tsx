@@ -1,4 +1,4 @@
-import { use, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { use, useRef, useState, type ChangeEvent } from "react";
 
 import { useAccount } from "@/model/account";
 import { canEditAttentionRules } from "@/model/attentionRules";
@@ -10,14 +10,12 @@ import { failureText } from "@/model/transport";
 import type { InviteTarget } from "@/model/types";
 import { canManagePlugins } from "@/net/pluginData";
 import { SpaceSettingsCard, useActiveSpace } from "@/spaces";
-import { BackButton } from "@/ui/BackButton";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
-import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIcon, UpdateIcon, type Icon } from "@/ui/icons";
-import { IconButton } from "@/ui/IconButton";
+import { AddIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIcon, UpdateIcon, type Icon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { StateLabel } from "@/ui/StatusDot";
@@ -27,68 +25,11 @@ import type { PluginsInitial } from "../plugins/PluginsPage";
 import { FirelinkUpdateSheet, firelinkUpdateLabel, hasFirelinkUpdate } from "./FirelinkUpdateSheet";
 import { HomeRulesPage } from "./HomeRulesPage";
 import { InviteSheet } from "./InviteSheet";
-import "./layoutH/safeArea.css";
-import { useScreenScroll } from "./layoutH/useScreenScroll";
-import { useScrollEdgeKey } from "./layoutH/useScrollEdge";
+import { MachinePage } from "./MachinePage";
 import { PlatformSettings } from "./platformSettings";
+import { Glyph, SubPage } from "./SubPage";
 
-/** Small icon badge for sidebar and management list rows. */
-export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
-  return (
-    <span aria-hidden className="flex size-7 items-center justify-center rounded-md bg-surface-sunken text-secondary">
-      <IconGlyph className="size-4" />
-    </span>
-  );
-}
-
-/** A pushed page: back, its title, its content scrolling. */
-export function SubPage({
-  title,
-  onBack,
-  backLabel,
-  scrollKey,
-  short,
-  children,
-}: {
-  title: string;
-  onBack: () => void;
-  backLabel?: string;
-  scrollKey?: string;
-  short: boolean;
-  children: ReactNode;
-}) {
-  const { edge, onScrollCapture } = useScrollEdgeKey(scrollKey ?? title);
-  const { scroller, onScroll } = useScreenScroll(scrollKey ?? `sub:${title}`);
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-bg">
-      <header
-        data-safe-top=""
-        className={cn(
-          "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
-          edge ? "border-border" : "border-transparent",
-        )}
-      >
-        <div className={cn("flex items-center gap-2 px-2", short ? "min-h-11 py-1" : "min-h-12 py-1")}>
-          {backLabel ? (
-            <BackButton label={backLabel} ariaLabel={`返回 ${backLabel}`} onClick={onBack} maxWidth="sm" />
-          ) : (
-            <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
-          )}
-          <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{title}</h1>
-        </div>
-      </header>
-      <div
-        ref={scroller}
-        onScroll={onScroll}
-        onScrollCapture={onScrollCapture}
-        data-safe-bottom=""
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"
-      >
-        <div className="mx-auto w-full max-w-chat">{children}</div>
-      </div>
-    </div>
-  );
-}
+export { Glyph, SubPage } from "./SubPage";
 
 const MANAGE: ReadonlyArray<{ title: string; icon: Icon }> = [
   { title: "自己开一个会话", icon: TerminalIcon },
@@ -123,6 +64,7 @@ export function ManagePage({
   const [said, setSaid] = useState<string | null>(null);
   const [invite, setInvite] = useState<InviteTarget>();
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [machineName, setMachineName] = useState<string | null>(null);
   const firelinkUpdate = hasFirelinkUpdate(hub.hub) ? hub.hub.firelinkUpdate : undefined;
   const [updateOpen, setUpdateOpen] = useState(initialFirelinkUpdate);
   const showInvites = canInvite(hub.hub);
@@ -144,13 +86,23 @@ export function ManagePage({
     return <div key="rules" className="h-full min-h-0 motion-fade"><HomeRulesPage short={short} onBack={() => setRulesOpen(false)} /></div>;
   }
 
+  if (machineName && !onOpenMachine) {
+    return (
+      <div key={`machine:${machineName}`} className="h-full min-h-0 motion-fade">
+        <MachinePage name={machineName} backLabel="管理" short={short} onBack={() => setMachineName(null)} />
+      </div>
+    );
+  }
+
+  const openMachine = onOpenMachine ?? setMachineName;
+
   return (
     <div key="manage" className="h-full min-h-0 motion-fade">
       <SubPage title="管理" onBack={onBack} backLabel={backLabel} short={short}>
         <div className="flex flex-col gap-6">
           <FireKeeperAvatarCard />
           {platform ? platform.section : <SpaceSettingsCard initialAddOpen={initialAddSpace} />}
-          {onOpenMachine && hub.machines.length > 0 ? (
+          {hub.machines.length > 0 ? (
             <section aria-label="电脑" className="flex flex-col gap-1.5">
               <h2 className="px-1 text-xs font-medium text-secondary">电脑</h2>
               <div className="rounded-lg bg-surface-sunken py-1">
@@ -162,13 +114,30 @@ export function ManagePage({
                         avatar={<Glyph icon={ComputerIcon} />}
                         title={m.name}
                         subtitle={
-                          <StateLabel tone={m.online ? "new" : "offline"}>
-                            {m.online ? "在线" : "离线"}
-                          </StateLabel>
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <StateLabel tone={m.online ? "new" : "offline"}>{m.online ? "在线" : "离线"}</StateLabel>
+                            {m.build > 0 ? <span className="text-xs text-tertiary tabular-nums">{`· build ${m.build}`}</span> : null}
+                          </span>
+                        }
+                        meta={
+                          m.behind || m.setupProblems > 0 ? (
+                            <>
+                              {m.behind ? <Badge tone="warning">旧版</Badge> : null}
+                              {m.setupProblems > 0 ? <Badge tone="warning">{`${m.setupProblems} 项没就绪`}</Badge> : null}
+                            </>
+                          ) : undefined
                         }
                         chevron
-                        label={`${m.name}，${m.online ? "在线" : "离线"}`}
-                        onOpen={() => onOpenMachine(m.name)}
+                        label={[
+                          m.name,
+                          m.online ? "在线" : "离线",
+                          m.build > 0 ? `build ${m.build}` : "",
+                          m.behind ? "旧版" : "",
+                          m.setupProblems > 0 ? `${m.setupProblems} 项没就绪` : "",
+                        ]
+                          .filter(Boolean)
+                          .join("，")}
+                        onOpen={() => openMachine(m.name)}
                       />
                     </li>
                   ))}

@@ -129,6 +129,8 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
                         <StateLabel tone={daemonTone[local.state]}>{localLabel[local.state]}</StateLabel>
                       )}
                       {versionText ? <span>· {versionText}</span> : null}
+                      {machine?.behind ? <Badge tone="warning">旧版</Badge> : null}
+                      {machine && machine.setupProblems > 0 ? <Badge tone="warning">{`${machine.setupProblems} 项没就绪`}</Badge> : null}
                     </div>
                   </div>
                   {(local.action || local.busy || pending) ? (

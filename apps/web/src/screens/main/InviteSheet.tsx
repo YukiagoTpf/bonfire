@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { useHub, useTransport } from "@/model/hub";
 import { canInvite, validInviteName } from "@/model/invites";
 import { failureText } from "@/model/transport";
-import type { InviteTarget, InviteView } from "@/model/types";
+import type { InviteTarget, InviteView, MachineView } from "@/model/types";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Field } from "@/ui/Field";
@@ -12,7 +13,20 @@ import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 import { Switch } from "@/ui/Switch";
 
-export function InviteSheet({ kind, onClose, initial }: { kind: InviteTarget; onClose: () => void; initial?: InviteView }) {
+import { SetupList, setupProblemsCount } from "./SetupList";
+
+export function InviteSheet({
+  kind,
+  onClose,
+  initial,
+  joinedMachine,
+}: {
+  kind: InviteTarget;
+  onClose: () => void;
+  initial?: InviteView;
+  /** Optional override for preview/testing of the post-join setup state. */
+  joinedMachine?: MachineView;
+}) {
   const { hub, machines } = useHub();
   const transport = useTransport();
   const device = kind === "device";
@@ -25,7 +39,10 @@ export function InviteSheet({ kind, onClose, initial }: { kind: InviteTarget; on
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string }>();
   const [now, setNow] = useState(Date.now);
   const left = invite ? Math.floor((invite.expiresAtMs - now) / 1000) : 0;
-  const joined = !device && known && machines.find((machine) => machine.online && !known.has(machine.id) && machine.name === name.trim());
+  const joined =
+    joinedMachine ??
+    (!device && known ? machines.find((machine) => machine.online && !known.has(machine.id) && machine.name === name.trim()) : undefined);
+  const joinedProblems = setupProblemsCount(joined);
   const canCreate = hub.connected && canInvite(hub) && validInviteName(name) && !busy;
 
   useEffect(() => {
@@ -74,7 +91,23 @@ export function InviteSheet({ kind, onClose, initial }: { kind: InviteTarget; on
   return (
     <Sheet open title={device ? "添加设备" : "添加电脑"} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <div className="flex flex-col gap-4">
-        {joined ? <Notice tone="done">{`${joined.name} 连上了`}</Notice> : !invite ? (
+        {joined ? (
+          <div className="flex flex-col gap-4">
+            <Notice tone="done">{`${joined.name} 连上了`}</Notice>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-secondary">就绪情况</p>
+                {joinedProblems > 0 ? <Badge tone="warning">{`${joinedProblems} 项没就绪`}</Badge> : null}
+              </div>
+              <SetupList items={joined.setup} checking />
+            </div>
+            <div className="flex justify-end">
+              <Button variant="primary" onClick={onClose}>
+                好
+              </Button>
+            </div>
+          </div>
+        ) : !invite ? (
           <form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void make(); }}>
             <Field label="名字" disabled={busy} error={name.trim() && !validInviteName(name) ? "名字最长 64 个字节，不能包含控制字符" : undefined}>
               <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={device ? "比如 iPad" : "比如 my-mac"} />

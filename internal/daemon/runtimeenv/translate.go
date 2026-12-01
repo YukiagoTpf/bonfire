@@ -374,12 +374,10 @@ func translateTurnStarted(ev runtime.TurnStartedEvent, files FileStore, now time
 	}
 	applyEventMeta(it, ev.EventMeta, now)
 	switch ev.Trigger {
-	case runtime.TriggerScheduled, runtime.TriggerBackgroundWake, runtime.TriggerCompaction, runtime.TriggerContinuation:
+	case runtime.TriggerScheduled, runtime.TriggerBackgroundWake, runtime.TriggerContinuation:
 		it.Kind = pb.ItemKind_ITEM_KIND_NOTICE
 		it.Role = pb.Role_ROLE_SYSTEM
-		if ev.Trigger == runtime.TriggerCompaction {
-			it.NoticeKind = "compacted"
-		} else {
+		if ev.Trigger != runtime.TriggerContinuation {
 			it.NoticeKind = "wakeup"
 		}
 		text, full := truncateUTF8(ev.Prompt, maxText)
@@ -387,11 +385,19 @@ func translateTurnStarted(ev runtime.TurnStartedEvent, files FileStore, now time
 	default:
 		it.Kind = pb.ItemKind_ITEM_KIND_TEXT
 		it.Role = pb.Role_ROLE_USER
-		text, full := truncateUTF8(visibleUserPrompt(ev.Prompt), maxText)
+		text, full := truncateUTF8(visibleTurnPrompt(ev), maxText)
 		it.Text, it.FullSize = text, full
 		it.Attachments = toProtoAttachments(ev.Attachments, files)
 	}
 	return it
+}
+
+func visibleTurnPrompt(ev runtime.TurnStartedEvent) string {
+	prompt := visibleUserPrompt(ev.Prompt)
+	if ev.Trigger == runtime.TriggerCompaction && strings.TrimSpace(prompt) == "" {
+		return "/compact"
+	}
+	return prompt
 }
 
 // promptEcho is the prompt a user turn opened with, until the agent's own
@@ -406,13 +412,13 @@ type promptEcho struct {
 // prompt (translateTurnStarted).
 func newPromptEcho(ev runtime.TurnStartedEvent) *promptEcho {
 	switch ev.Trigger {
-	case runtime.TriggerScheduled, runtime.TriggerBackgroundWake, runtime.TriggerCompaction, runtime.TriggerContinuation:
+	case runtime.TriggerScheduled, runtime.TriggerBackgroundWake, runtime.TriggerContinuation:
 		return nil
 	}
 	if ev.Prompt == "" && ev.ClientMsgID == "" {
 		return nil
 	}
-	return &promptEcho{turnID: ev.TurnID, clientMsgID: ev.ClientMsgID, text: visibleUserPrompt(ev.Prompt)}
+	return &promptEcho{turnID: ev.TurnID, clientMsgID: ev.ClientMsgID, text: visibleTurnPrompt(ev)}
 }
 
 // swallows reports whether m is the agent's copy of the prompt: the turn's
@@ -556,9 +562,11 @@ func translateTurnEnded(ev runtime.TurnEndedEvent, now time.Time) *pb.Item {
 	case runtime.TurnFailed:
 		it.Kind = pb.ItemKind_ITEM_KIND_NOTICE
 		it.Role = pb.Role_ROLE_SYSTEM
-		it.NoticeKind = "api_error"
+		it.NoticeKind = "error"
+		it.Text = "这一轮出错了"
 		it.IsError = true
 		if ev.Error != nil {
+			it.NoticeKind = "api_error"
 			it.ApiError = toProtoAPIError(ev.Error)
 			text, full := truncateUTF8(ev.Error.Message, maxText)
 			it.Text, it.FullSize = text, full
@@ -763,11 +771,7 @@ func translateCanonicalItem(ev runtime.Event, files FileStore, now time.Time) *p
 			return nil
 		}
 		rawJSON, rawFull := truncateUTF8(string(e.Payload), maxRawJSON)
-		display := e.Summary
-		if display == "" {
-			display = rawJSON
-		}
-		display, dispFull := truncateUTF8(display, maxText)
+		display, dispFull := truncateUTF8(e.Summary, maxText)
 		fullSize := e.FullSize
 		if rawFull > fullSize {
 			fullSize = rawFull

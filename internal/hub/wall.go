@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -14,8 +15,7 @@ import (
 
 // The summary's mission-control fields (docs/protocol.md §5.6): the
 // agent's to-do list, what the session changed so far, and the last few
-// things it did. All come from the items as they are folded, so a chained
-// hub, which folds the remote hub's items, works them out the same way.
+// things it did. The hub folds items and accepts checklist snapshots.
 
 // Limits on what a summary carries of them.
 const (
@@ -29,6 +29,18 @@ const (
 type todoCall struct {
 	name    string
 	subject string // TaskCreate: the task it adds
+}
+
+func reportedTodos(todos []*pb.TodoItem) []*pb.TodoItem {
+	var out []*pb.TodoItem
+	for _, todo := range todos[:min(len(todos), maxTodos)] {
+		if todo != nil {
+			item := proto.CloneOf(todo)
+			item.Text = todoText(item.Text)
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // taskCreated is Claude's answer to TaskCreate: "Task #3 created
@@ -46,7 +58,7 @@ var taskLine = regexp.MustCompile(`^#(\S+) \[(\w+)\] (.*?)(?: \[blocked by [^\]]
 // result). The latest write wins. calls holds the to-do calls whose
 // results are still to come; a result whose call came before a hub
 // restart reads as well as it can without it.
-func applyTodos(todos []*pb.TodoItem, calls map[string]todoCall, items []*pb.Item) []*pb.TodoItem {
+func applyTodos(todos []*pb.TodoItem, calls map[string]todoCall, items []*pb.Item, isRuntime bool) []*pb.TodoItem {
 	out := todos
 	cloned := false
 	edit := func() {
@@ -70,8 +82,13 @@ func applyTodos(todos []*pb.TodoItem, calls map[string]todoCall, items []*pb.Ite
 					continue // cut short, or not what we know
 				}
 				out, cloned = nil, true
-				for _, t := range in.Todos {
-					out = append(out, &pb.TodoItem{Text: todoText(t.Content), Status: todoStatus(t.Status)})
+				for i, t := range in.Todos {
+					item := &pb.TodoItem{Text: todoText(t.Content), Status: todoStatus(t.Status)}
+					if isRuntime {
+						// Match Claude's snapshot, which can arrive in a second report.
+						item.Id = strconv.Itoa(i + 1)
+					}
+					out = append(out, item)
 				}
 			case "update_plan":
 				var in struct {

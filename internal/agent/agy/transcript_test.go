@@ -17,7 +17,7 @@ func TestRecordedTranscript(t *testing.T) {
 	ad := &Adapter{}
 	reader := ad.OpenTranscript(path, "", "")
 	var turns, ends, tools, results, thoughts int
-	var last *pb.Item
+	var last, readCall *pb.Item
 	for {
 		batch, err := reader.Read(500)
 		if err != nil {
@@ -42,7 +42,8 @@ func TestRecordedTranscript(t *testing.T) {
 				thoughts++
 			case pb.ItemKind_ITEM_KIND_TOOL_USE:
 				tools++
-				if item.ToolName != "read_file" || item.ToolKind != pb.ToolKind_TOOL_KIND_READ || item.ToolSummary != "/home/me/project/example.txt" {
+				readCall = item
+				if item.ToolName != "read_file" || item.ToolKind != pb.ToolKind_TOOL_KIND_READ || item.ToolSummary != "/home/me/project/example.txt" || item.FilePath != "/home/me/project/example.txt" || item.ToolUseId == "" {
 					t.Fatalf("unexpected read tool %v", item)
 				}
 				full, err := ad.ReadItem(path, item.Source)
@@ -51,8 +52,8 @@ func TestRecordedTranscript(t *testing.T) {
 				}
 			case pb.ItemKind_ITEM_KIND_TOOL_RESULT:
 				results++
-				if !strings.Contains(item.Text, "BONFIRE_AGY_FIXTURE") {
-					t.Fatalf("unexpected tool output %q", item.Text)
+				if !strings.Contains(item.Text, "BONFIRE_AGY_FIXTURE") || item.ToolUseId != readCall.GetToolUseId() || item.IsError {
+					t.Fatalf("unexpected tool result %v", item)
 				}
 			}
 		}
@@ -64,6 +65,45 @@ func TestRecordedTranscript(t *testing.T) {
 	batch, err := resumed.Read(1024)
 	if err != nil || batch.Reset || len(batch.Items) != 0 || batch.Meta.GetModel() != "gemini-4-neon-low" || batch.Meta.GetEffort() != "low" {
 		t.Fatalf("resumed batch = %+v, %v", batch, err)
+	}
+}
+
+func TestAgyToolResultsAfterResume(t *testing.T) {
+	path := filepath.Join("testdata", "commands.jsonl")
+	ad := &Adapter{}
+	reader := ad.OpenTranscript(path, "", "")
+	if _, err := reader.Read(1); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := reader.Read(1)
+	if err != nil || len(batch.Items) != 2 {
+		t.Fatalf("calls = %+v, err = %v", batch, err)
+	}
+	first, second := batch.Items[0], batch.Items[1]
+	if first.ToolUseId == "" || second.ToolUseId == "" || first.ToolUseId == second.ToolUseId || first.ToolSummary != "printf hello" || second.ToolSummary != "exit 3" || first.ToolInput == "" {
+		t.Errorf("command calls = %v", batch.Items)
+	}
+	reader = ad.OpenTranscript(path, reader.History(), reader.Cursor())
+	for _, tt := range []struct {
+		call   *pb.Item
+		output string
+		failed bool
+	}{
+		{first, "hello", false},
+		{second, "Command exited with code 3.", true},
+	} {
+		batch, err := reader.Read(1)
+		if err != nil || batch.Reset || len(batch.Items) != 1 {
+			t.Fatalf("result = %+v, err = %v", batch, err)
+		}
+		result := batch.Items[0]
+		if result.Kind != pb.ItemKind_ITEM_KIND_TOOL_RESULT || result.ToolUseId != tt.call.ToolUseId || result.Text != tt.output || result.IsError != tt.failed {
+			t.Errorf("result for %q = %v", tt.call.ToolSummary, result)
+		}
+		full, err := ad.ReadItem(path, result.Source)
+		if err != nil || !proto.Equal(result, full) {
+			t.Errorf("full result = %v, err = %v", full, err)
+		}
 	}
 }
 

@@ -35,7 +35,7 @@ func TestTodosFromClaudeTasks(t *testing.T) {
 	step := func(want string, items ...*pb.Item) {
 		t.Helper()
 		before := todoList(todos)
-		next := applyTodos(todos, calls, items)
+		next := applyTodos(todos, calls, items, false)
 		if todoList(todos) != before {
 			t.Fatal("applyTodos changed its input")
 		}
@@ -81,19 +81,19 @@ func TestTodosWholeLists(t *testing.T) {
 	todos := applyTodos(nil, calls, []*pb.Item{
 		todoCallItem("c1", "TodoWrite", `{"todos":[{"content":"Read  the\ncode","status":"completed","activeForm":"Reading"},{"content":"Fix it","status":"in_progress","activeForm":"Fixing"},{"content":"Test","status":"pending","activeForm":"Testing"}]}`),
 		toolResult("c1", "Todos have been modified successfully.", false),
-	})
+	}, false)
 	if got, want := todoList(todos), ":D:Read the code | :W:Fix it | :P:Test"; got != want {
 		t.Fatalf("TodoWrite %q, want %q", got, want)
 	}
 	// Cut short by an old daemon: the list stays as it was.
-	if got := applyTodos(todos, calls, []*pb.Item{todoCallItem("c2", "TodoWrite", `{"todos":[{"content":"Re`)}); todoList(got) != todoList(todos) {
+	if got := applyTodos(todos, calls, []*pb.Item{todoCallItem("c2", "TodoWrite", `{"todos":[{"content":"Re`)}, false); todoList(got) != todoList(todos) {
 		t.Fatalf("after a cut input %q", todoList(got))
 	}
 	// Codex's plan replaces it.
 	todos = applyTodos(todos, calls, []*pb.Item{
 		todoCallItem("p1", "update_plan", `{"plan":[{"step":"Look","status":"completed"},{"step":"Patch","status":"in_progress"}]}`),
 		toolResult("p1", "", false),
-	})
+	}, false)
 	if got, want := todoList(todos), ":D:Look | :W:Patch"; got != want {
 		t.Fatalf("plan %q, want %q", got, want)
 	}
@@ -107,12 +107,12 @@ func TestTodosWholeLists(t *testing.T) {
 		fmt.Fprintf(&b, `{"content":"%s","status":"pending"}`, strings.Repeat("长", maxTodoText+10))
 	}
 	b.WriteString(`]}`)
-	todos = applyTodos(nil, calls, []*pb.Item{todoCallItem("c3", "TodoWrite", b.String())})
+	todos = applyTodos(nil, calls, []*pb.Item{todoCallItem("c3", "TodoWrite", b.String())}, false)
 	if len(todos) != maxTodos || len([]rune(todos[0].Text)) != maxTodoText {
 		t.Fatalf("%d todos, first %d runes", len(todos), len([]rune(todos[0].Text)))
 	}
 	// An empty list is none.
-	if got := applyTodos(todos, calls, []*pb.Item{todoCallItem("c4", "TodoWrite", `{"todos":[]}`)}); got != nil {
+	if got := applyTodos(todos, calls, []*pb.Item{todoCallItem("c4", "TodoWrite", `{"todos":[]}`)}, false); got != nil {
 		t.Fatalf("emptied %v", got)
 	}
 }

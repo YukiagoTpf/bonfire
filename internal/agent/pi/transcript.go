@@ -318,7 +318,7 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string
 	switch e.Type {
 	case "message":
 		if e.Message != nil {
-			parseMessage(e.Message, add)
+			parseMessage(e.Message, e.ID, add)
 		}
 	case "compaction":
 		it := &pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "compacted", Text: "Conversation compacted"}
@@ -344,7 +344,7 @@ func setIf(dst *string, v string) {
 	}
 }
 
-func parseMessage(m *message, add func(*pb.Item)) {
+func parseMessage(m *message, entryID string, add func(*pb.Item)) {
 	switch m.Role {
 	case "user":
 		text, images := content(m.Content)
@@ -391,9 +391,10 @@ func parseMessage(m *message, add func(*pb.Item)) {
 		}
 	case "bashExecution":
 		failed := m.ExitCode != nil && *m.ExitCode != 0
+		id := "bash-" + entryID
 		add(agent.Tool{Kind: pb.ToolKind_TOOL_KIND_RUN, Summary: m.Command}.Apply(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE,
-			Role: pb.Role_ROLE_USER, ToolName: "bash", ToolInput: m.Command}))
-		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, Text: m.Output, IsError: failed})
+			Role: pb.Role_ROLE_USER, ToolUseId: id, ToolName: "bash", ToolInput: m.Command}))
+		add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_USER, ToolUseId: id, Text: m.Output, IsError: failed})
 	case "custom":
 		if t, _ := content(m.Content); m.Display && t != "" {
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_NOTICE, Role: pb.Role_ROLE_SYSTEM, NoticeKind: "extension", Text: t})

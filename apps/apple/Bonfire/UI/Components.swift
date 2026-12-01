@@ -1,20 +1,136 @@
 import SwiftUI
 
-/// A session's state as a dot (docs/architecture.md §6.3). "Needs you"
-/// breathes, unless Reduce Motion is on (docs/ui-guidelines.md 9.2);
-/// "working" wears a halo; the rest are plain.
+/// A session's state as a dot (docs/architecture.md §6.3, ui-guidelines 4.3, 9.1).
+/// Waiting is a red ring (one-time appear feedback when Reduce Motion is off;
+/// never loops); working is a static amber dot (no halo).
 struct StateDot: View {
     let state: SessionState
     var size: CGFloat = 10
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var appeared = false
 
     var body: some View {
-        Image(systemName: state == .working ? "smallcircle.filled.circle" : "circle.fill")
-            .font(.system(size: state == .working ? size * 1.5 : size))
-            .foregroundStyle(StateTone.of(state).dot)
-            .symbolEffect(.breathe.pulse.byLayer, options: .repeat(.continuous), isActive: state == .needsYou && !still)
-            .frame(width: size * 1.6, height: size * 1.6)
-            .accessibilityLabel(stateLabel(state))
+        Group {
+            if state == .needsYou {
+                Circle()
+                    .strokeBorder(StateTone.needsYou.dot, lineWidth: max(2.2, size * 0.28))
+                    .frame(width: size, height: size)
+                    .scaleEffect(appeared || still ? 1 : 0.72)
+                    .onAppear { bounceOnce() }
+                    .onChange(of: state) { _, next in
+                        if next == .needsYou { appeared = false; bounceOnce() }
+                    }
+            } else {
+                Circle()
+                    .fill(StateTone.of(state).dot)
+                    .frame(width: size, height: size)
+            }
+        }
+        .frame(width: size * 1.6, height: size * 1.6)
+        .accessibilityLabel(stateLabel(state))
+    }
+
+    private func bounceOnce() {
+        guard !still else { appeared = true; return }
+        withAnimation(.spring(duration: 0.35, bounce: 0.45)) { appeared = true }
+    }
+}
+
+/// IA-1 / Layout H status mark kinds in priority order (docs/layout.md 12.1,
+/// ui-guidelines 4.3, 5.10, 9.1).
+enum HStateMarkKind: Int, Equatable, Comparable {
+    case asks = 0
+    case error = 1
+    case working = 2
+    case unseen = 3
+    case idle = 4
+    case ended = 5
+
+    static func < (lhs: HStateMarkKind, rhs: HStateMarkKind) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+
+    /// Spoken label for VoiceOver (ui-guidelines 4.3, layout.md 12.1).
+    var label: String {
+        switch self {
+        case .asks: "要你回答"
+        case .error: "出错了"
+        case .working: "工作中"
+        case .unseen: "做完了，还没看"
+        case .idle: "空闲"
+        case .ended: "已结束"
+        }
+    }
+
+    /// Strongest non-ended state among items; `.idle` when none is active.
+    static func mostPressing<S: Sequence>(_ states: S) -> HStateMarkKind where S.Element == HStateMarkKind {
+        var best: HStateMarkKind = .idle
+        for s in states where s != .ended && s < best {
+            best = s
+        }
+        return best
+    }
+}
+
+/// Shape-coded status mark aligned with web IA-1 (docs/layout.md 12.1, ui-guidelines 4.3):
+/// - asks: red ring (hollow, optional one-time appear bounce; never breathes)
+/// - error: danger triangle
+/// - working: static amber dot
+/// - unseen: ink (primary) dot (not green)
+/// - ended: checkmark
+/// - idle: nothing (or empty slot when `slot == true`)
+struct HStateMark: View {
+    let kind: HStateMarkKind
+    var size: CGFloat = 10
+    var slot: Bool = false
+
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var appeared = false
+
+    var body: some View {
+        let box = max(size, 12)
+        Group {
+            switch kind {
+            case .asks:
+                Circle()
+                    .strokeBorder(StateTone.needsYou.dot, lineWidth: max(2.4, size * 0.28))
+                    .frame(width: size, height: size)
+                    .scaleEffect(appeared || still ? 1 : 0.72)
+                    .onAppear { bounceOnce() }
+                    .onChange(of: kind) { _, next in
+                        if next == .asks { appeared = false; bounceOnce() }
+                    }
+            case .error:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(Color.danger)
+            case .working:
+                Circle()
+                    .fill(StateTone.working.dot)
+                    .frame(width: size * 0.85, height: size * 0.85)
+            case .unseen:
+                Circle()
+                    .fill(StateTone.unseen.dot)
+                    .frame(width: size * 0.85, height: size * 0.85)
+            case .ended:
+                Image(systemName: "checkmark")
+                    .font(.system(size: size * 0.9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            case .idle:
+                if slot {
+                    Color.clear.frame(width: size, height: size)
+                }
+            }
+        }
+        .frame(width: (kind == .idle && !slot) ? 0 : box,
+               height: (kind == .idle && !slot) ? 0 : box)
+        .accessibilityLabel(kind == .idle ? "" : kind.label)
+        .accessibilityHidden(kind == .idle)
+    }
+
+    private func bounceOnce() {
+        guard !still else { appeared = true; return }
+        withAnimation(.spring(duration: 0.35, bounce: 0.45)) { appeared = true }
     }
 }
 

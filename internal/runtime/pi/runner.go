@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -958,8 +959,8 @@ func (r *Runner) handleLine(line []byte) {
 	}
 	r.lineProcessed()
 	rec, err := decodeLine(line)
-	if err != nil {
-		r.emitRaw("pi:unparsed", string(line), line)
+	if err != nil || strings.TrimSpace(rec.typ()) == "" {
+		r.emitRaw("pi:unparsed", "unparsed stdout line", line)
 		return
 	}
 	if rec.typ() == "response" {
@@ -1379,12 +1380,13 @@ func (r *Runner) emitRawNoise(rawType string, payload []byte) {
 // knownNoise lists wire records that carry no conversation state worth showing:
 // extension UI chrome and Pi-internal bookkeeping.
 var knownNoise = map[string]bool{
-	"pi:entry_appended":  true,
-	"pi:setStatus":       true,
-	"pi:setWidget":       true,
-	"pi:setTitle":        true,
-	"pi:set_editor_text": true,
-	"pi:session_closed":  true,
+	"pi:entry_appended":        true,
+	"pi:setStatus":             true,
+	"pi:setWidget":             true,
+	"pi:setTitle":              true,
+	"pi:set_editor_text":       true,
+	"pi:session_closed":        true,
+	"pi:" + evtExtensionUIResp: true,
 }
 
 // handleRecord maps one agent record onto canonical events.
@@ -1471,7 +1473,7 @@ func (r *Runner) handleRecord(rec record, raw []byte) {
 			r.emitRawNoise("pi:"+rec.typ(), raw)
 			return
 		}
-		r.emitRaw("pi:"+rec.typ(), "", raw)
+		r.emitRaw("pi:"+rec.typ(), agent.Brief(rec.typ(), 120), raw)
 	}
 }
 
@@ -2050,6 +2052,7 @@ func (r *Runner) bashMessage(msg *piMessage) {
 			ToolUseID: id,
 			Output:    msg.Output,
 			ExitCode:  msg.ExitCode,
+			IsError:   failedExit(msg.ExitCode),
 		}
 	})
 }
@@ -2075,68 +2078,67 @@ func (t *turnState) addUsage(u *piUsage) {
 
 // ---------------------------------------------------------------- tools
 
-type toolInfo struct {
-	kind    runtime.ToolKind
-	summary string
-	path    string
-}
-
-// describeTool classifies a Pi tool call from its name and arguments.
-func describeTool(name string, args map[string]any) toolInfo {
-	path := ""
+// describeTool builds the call for both live RPC events and session history.
+func describeTool(toolUseID, name, inputJSON string, args record) runtime.ToolStartedEvent {
+	ev := runtime.ToolStartedEvent{
+		ToolUseID: toolUseID,
+		ToolName:  name,
+		InputJSON: inputJSON,
+	}
 	for _, key := range []string{"path", "file_path", "filePath", "notebook_path"} {
-		if v, ok := args[key].(string); ok && v != "" {
-			path = v
+		if path := args.str(key); path != "" {
+			ev.FilePath = path
 			break
 		}
 	}
-	summary := ""
-	if cmd, ok := args["command"].(string); ok && cmd != "" {
-		summary = cmd
-	} else if path != "" {
-		summary = path
+	ev.Summary = args.str("command")
+	if ev.Summary == "" {
+		ev.Summary = ev.FilePath
 	}
-	var kind runtime.ToolKind
 	switch name {
 	case "read":
-		kind = runtime.ToolRead
-	case "write", "edit":
-		kind = runtime.ToolEdit
+		ev.ToolKind = runtime.ToolRead
+	case "write":
+		ev.ToolKind = runtime.ToolEdit
+		content := args.str("content")
+		ev.LinesAdded, ev.Diff = agent.Lines(content), agent.AddedDiff(content)
+	case "edit":
+		ev.ToolKind = runtime.ToolEdit
+		var diffs []string
+		appendEdit := func(edit record) {
+			oldText, newText := edit.str("oldText"), edit.str("newText")
+			added, removed := agent.LineDelta(oldText, newText)
+			ev.LinesAdded += added
+			ev.LinesRemoved += removed
+			diffs = append(diffs, agent.EditDiff(oldText, newText))
+		}
+		// Pi originally took one replacement, and now also accepts edits[].
+		appendEdit(args)
+		edits, _ := args["edits"].([]any)
+		for _, edit := range edits {
+			if fields, ok := edit.(map[string]any); ok {
+				appendEdit(record(fields))
+			}
+		}
+		ev.Diff = agent.JoinDiffs(diffs...)
 	case "bash":
-		kind = runtime.ToolRun
+		ev.ToolKind = runtime.ToolRun
 	case "grep", "find", "ls":
-		kind = runtime.ToolSearch
+		ev.ToolKind = runtime.ToolSearch
 	case "web_search", "web_fetch":
-		kind = runtime.ToolWeb
+		ev.ToolKind = runtime.ToolWeb
 	case "task", "agent":
-		kind = runtime.ToolAgent
+		ev.ToolKind = runtime.ToolAgent
 	default:
-		kind = runtime.ToolOther
+		ev.ToolKind = runtime.ToolOther
 	}
-	return toolInfo{kind: kind, summary: summary, path: path}
-}
-
-// toolStarted is the argument-map variant used by history conversion.
-func toolStarted(name string, rawArgs json.RawMessage) toolInfo {
-	args := map[string]any{}
-	if len(rawArgs) > 0 {
-		_ = json.Unmarshal(rawArgs, &args)
-	}
-	return describeTool(name, args)
-}
-
-func toolInputJSON(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	return string(raw)
+	return ev
 }
 
 func (r *Runner) toolStarted(rec record) {
 	toolUseID := rec.str("toolCallId")
 	name := rec.str("toolName")
 	args := rec.sub("args")
-	info := describeTool(name, args)
 	argsJSON := ""
 	if len(args) > 0 {
 		if b, err := json.Marshal(map[string]any(args)); err == nil {
@@ -2146,16 +2148,10 @@ func (r *Runner) toolStarted(rec record) {
 	r.mu.Lock()
 	r.openTools[toolUseID] = true
 	r.mu.Unlock()
+	ev := describeTool(toolUseID, name, argsJSON, args)
 	r.emit(func(m runtime.EventMeta) runtime.Event {
-		return runtime.ToolStartedEvent{
-			EventMeta: m,
-			ToolUseID: toolUseID,
-			ToolName:  name,
-			ToolKind:  info.kind,
-			Summary:   info.summary,
-			InputJSON: argsJSON,
-			FilePath:  info.path,
-		}
+		ev.EventMeta = m
+		return ev
 	})
 }
 
@@ -2216,7 +2212,7 @@ func (r *Runner) toolCompleted(rec record) {
 			EventMeta: m,
 			ToolUseID: toolUseID,
 			Output:    output,
-			IsError:   rec.boolean("isError"),
+			IsError:   rec.boolean("isError") || failedExit(exitCode),
 			ExitCode:  exitCode,
 		}
 	})
@@ -2267,6 +2263,10 @@ func exitCodeOf(result record) *int {
 		}
 	}
 	return nil
+}
+
+func failedExit(code *int) bool {
+	return code != nil && *code != 0
 }
 
 // ---------------------------------------------------------------- compaction and retries

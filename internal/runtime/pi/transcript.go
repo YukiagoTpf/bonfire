@@ -531,16 +531,11 @@ func messageHistoryEvents(entryID string, msg *piMessage, next func() runtime.Ev
 			if blk.Type != "toolCall" {
 				continue
 			}
-			tool := toolStarted(blk.Name, blk.Arguments)
-			out = append(out, runtime.ToolStartedEvent{
-				EventMeta: next(),
-				ToolUseID: blk.ID,
-				ToolName:  blk.Name,
-				ToolKind:  tool.kind,
-				Summary:   tool.summary,
-				FilePath:  tool.path,
-				InputJSON: toolInputJSON(blk.Arguments),
-			})
+			var args record
+			_ = json.Unmarshal(blk.Arguments, &args)
+			tool := describeTool(blk.ID, blk.Name, string(blk.Arguments), args)
+			tool.EventMeta = next()
+			out = append(out, tool)
 		}
 		return out, msg.StopReason
 	case "toolResult":
@@ -548,7 +543,8 @@ func messageHistoryEvents(entryID string, msg *piMessage, next func() runtime.Ev
 			EventMeta: next(),
 			ToolUseID: msg.ToolCallID,
 			Output:    msg.text(),
-			IsError:   msg.IsError,
+			IsError:   msg.IsError || failedExit(msg.ExitCode),
+			ExitCode:  msg.ExitCode,
 		}}, ""
 	case "bashExecution":
 		id := "bash-" + entryID
@@ -566,6 +562,7 @@ func messageHistoryEvents(entryID string, msg *piMessage, next func() runtime.Ev
 				ToolUseID: id,
 				Output:    msg.Output,
 				ExitCode:  msg.ExitCode,
+				IsError:   failedExit(msg.ExitCode),
 			},
 		}, ""
 	default:

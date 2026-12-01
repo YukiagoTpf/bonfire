@@ -141,7 +141,7 @@ const checkpointEvery = 64
 // handleLine maps one stdout line to canonical events. Caller holds mu.
 func (r *runner) handleLine(raw []byte, f runtime.Frame) (evs []runtime.Event, writes [][]byte) {
 	var l line
-	if err := json.Unmarshal(raw, &l); err != nil || l.Type == "" {
+	if err := json.Unmarshal(raw, &l); err != nil || strings.TrimSpace(l.Type) == "" {
 		return []runtime.Event{runtime.NewRawEvent(r.meta(f.At, ""), "claude:unparsed", "unparsed stdout line", raw)}, nil
 	}
 	at := f.At
@@ -167,7 +167,7 @@ func (r *runner) handleLine(raw []byte, f runtime.Frame) (evs []runtime.Event, w
 			}
 		}
 		return nil, nil
-	case "keep_alive", "tool_progress":
+	case "keep_alive", "tool_progress", "tool_use_summary":
 		return nil, nil // known noise
 	case "command_lifecycle":
 		return r.handleLifecycle(l, at), nil
@@ -191,7 +191,7 @@ func (r *runner) handleLine(raw []byte, f runtime.Frame) (evs []runtime.Event, w
 		// /clear: the next system/init names the new session id.
 		return nil, nil
 	}
-	return []runtime.Event{runtime.NewRawEvent(r.meta(at, l.ParentToolUseID), "claude:"+l.Type, "", raw)}, nil
+	return []runtime.Event{runtime.NewRawEvent(r.meta(at, l.ParentToolUseID), "claude:"+l.Type, clip(firstLine(l.Type), 120), raw)}, nil
 }
 
 func quotaFrom(info *rateLimitInfo) (runtime.Quota, bool) {
@@ -818,7 +818,8 @@ func (r *runner) handleSystem(l line, raw []byte, at time.Time) []runtime.Event 
 	case "hook_started", "hook_response", "hook_progress", "thinking_tokens", "control_request_progress":
 		return nil // known noise
 	}
-	return []runtime.Event{runtime.NewRawEvent(r.meta(at, l.ParentToolUseID), "claude:system/"+l.Subtype, "", raw)}
+	summary := firstNonEmpty(clip(firstLine(l.Subtype), 120), "system")
+	return []runtime.Event{runtime.NewRawEvent(r.meta(at, l.ParentToolUseID), "claude:system/"+l.Subtype, summary, raw)}
 }
 
 func (r *runner) handleInit(l line, at time.Time) []runtime.Event {
@@ -1174,7 +1175,7 @@ func (r *runner) handleStream(l line, at time.Time) []runtime.Event {
 func (r *runner) handleAssistant(l line, raw []byte, at time.Time) []runtime.Event {
 	msg := l.Message
 	if msg == nil {
-		return []runtime.Event{runtime.NewRawEvent(r.meta(at, l.ParentToolUseID), "claude:assistant", "", raw)}
+		return []runtime.Event{runtime.NewRawEvent(r.meta(at, l.ParentToolUseID), "claude:assistant", "assistant", raw)}
 	}
 	evs := r.ensureAutoTurnLocked(at, "", "")
 	parent := l.ParentToolUseID
@@ -1232,7 +1233,8 @@ func (r *runner) handleAssistant(l line, raw []byte, at time.Time) []runtime.Eve
 			}
 		default:
 			bb, _ := json.Marshal(b)
-			evs = append(evs, runtime.NewRawEvent(mk(), "claude:assistant/"+b.Type, "", bb))
+			summary := firstNonEmpty(clip(firstLine(b.Type), 120), "assistant block")
+			evs = append(evs, runtime.NewRawEvent(mk(), "claude:assistant/"+b.Type, summary, bb))
 		}
 	}
 	return evs

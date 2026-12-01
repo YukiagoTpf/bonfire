@@ -457,29 +457,10 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 				}
 				flush()
 				ensureStarted(runtime.TriggerContinuation, "", pf.at)
-				name := u.Name
-				if name == "" {
-					name = u.Title
-				}
-				kind := mapToolKind(u.Kind, name)
+				subject := u.subject()
 				fp, added, removed, diff := extractDiff(u.Content)
-				if fp == "" && len(u.Locations) > 0 {
-					fp = u.Locations[0].Path
-				}
-				inputJSON := string(u.RawInput)
-				if inputJSON == "" {
-					inputJSON = string(u.Args)
-				}
-				st := openToolState{
-					ToolUseID: u.ToolCallID,
-					ToolName:  name,
-					ToolKind:  kind,
-					Summary:   u.Title,
-					FilePath:  fp,
-					Diff:      boundString(diff, maxDiffBytes),
-					Added:     added,
-					Removed:   removed,
-				}
+				subject.path = firstToolValue(fp, subject.path)
+				st := newOpenTool(u).withUpdate(u, subject, diff, added, removed)
 				openTools[u.ToolCallID] = st
 				delete(closedTools, u.ToolCallID)
 				startTool(runtime.ToolStartedEvent{
@@ -488,7 +469,7 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 					ToolName:     st.ToolName,
 					ToolKind:     st.ToolKind,
 					Summary:      st.Summary,
-					InputJSON:    boundString(inputJSON, maxToolOutputBytes),
+					InputJSON:    boundString(string(u.input()), maxToolOutputBytes),
 					FilePath:     st.FilePath,
 					LinesAdded:   st.Added,
 					LinesRemoved: st.Removed,
@@ -524,25 +505,15 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 				}
 				flush()
 				ensureStarted(runtime.TriggerContinuation, "", pf.at)
+				subject := u.subject()
 				fp, added, removed, diff := extractDiff(u.Content)
-				if fp == "" && len(u.Locations) > 0 {
-					fp = u.Locations[0].Path
-				}
+				subject.path = firstToolValue(fp, subject.path)
 				prev, exists := openTools[u.ToolCallID]
 				if !exists {
-					name := u.Name
-					if name == "" {
-						name = u.Title
-					}
-					prev = openToolState{
-						ToolUseID: u.ToolCallID,
-						ToolName:  name,
-						ToolKind:  mapToolKind(u.Kind, name),
-						Summary:   u.Title,
-					}
+					prev = newOpenTool(u)
 				}
 				before := prev
-				prev = prev.withUpdate(u, fp, diff, added, removed)
+				prev = prev.withUpdate(u, subject, diff, added, removed)
 				if !exists {
 					startTool(runtime.ToolStartedEvent{
 						EventMeta:    nextMeta(pf.at),
@@ -550,6 +521,7 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 						ToolName:     prev.ToolName,
 						ToolKind:     prev.ToolKind,
 						Summary:      prev.Summary,
+						InputJSON:    boundString(string(u.input()), maxToolOutputBytes),
 						FilePath:     prev.FilePath,
 						LinesAdded:   prev.Added,
 						LinesRemoved: prev.Removed,

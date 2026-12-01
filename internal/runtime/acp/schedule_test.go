@@ -383,7 +383,7 @@ func TestAgyScheduleRecorded(t *testing.T) {
 const grokLoopCreated = `{"jsonrpc":"2.0","method":"_x.ai/scheduled_task_created","params":{"sessionId":"grok-sess-1","update":{"sessionUpdate":"scheduled_task_created","task_id":"sched-1","prompt":"Report exactly one line: LOOP_TICK\n\nNo early stop condition.","human_schedule":"every 1 minute","next_fire_at":"2026-11-24T21:16:47.506026+00:00"},"_meta":{"x.ai/schedulerRevision":1}}}`
 
 // A Grok scheduler task fires only while a grok process runs the session, so it keeps
-// the process; the notification still reaches consumers as a raw event, as before.
+// the process.
 func TestGrokScheduledTaskBlocksIdleRelease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -398,20 +398,15 @@ func TestGrokScheduledTaskBlocksIdleRelease(t *testing.T) {
 	wantIdleReleaseOK("before any schedule")
 
 	tr.PushStdoutLine(grokLoopCreated)
-	var sawTask, sawRaw bool
 	runtimetest.CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
-		switch e := ev.(type) {
-		case runtime.BackgroundTaskEvent:
-			if e.Task.Kind == runtime.BgSchedule && e.Task.State == "running" {
-				sawTask = true
-				if e.Task.Description != "every 1 minute: Report exactly one line: LOOP_TICK" {
-					t.Errorf("description = %q", e.Task.Description)
-				}
-			}
-		case runtime.RawEvent:
-			sawRaw = sawRaw || e.RawType == "acp:_x.ai/scheduled_task_created"
+		e, ok := ev.(runtime.BackgroundTaskEvent)
+		if !ok || e.Task.Kind != runtime.BgSchedule || e.Task.State != "running" {
+			return false
 		}
-		return sawTask && sawRaw
+		if e.Task.Description != "every 1 minute: Report exactly one line: LOOP_TICK" {
+			t.Errorf("description = %q", e.Task.Description)
+		}
+		return true
 	})
 	wantIdleRelease(t, r, false, "with a scheduler task")
 
@@ -449,10 +444,15 @@ func TestGrokScheduledTaskRecorded(t *testing.T) {
 		// then a subagent-completed- wake turn).
 		rr := rev6StartRecorded(t, ctx, NewGrokAdapter(), "grok/20-loop-live.jsonl")
 		rr.send(runtime.TurnInput{Text: "/loop 1m say LOOP_TICK"})
-		rr.until(func(ev runtime.Event) bool {
+		evs := rr.until(func(ev runtime.Event) bool {
 			te, ok := ev.(runtime.TurnEndedEvent)
 			return ok && strings.Contains(te.NativeAnchor, "subagent-completed-01a20f6c-0675")
 		})
+		for _, ev := range evs {
+			if raw, ok := ev.(runtime.RawEvent); ok && raw.Visible && strings.Contains(raw.RawType, "scheduled_task_") {
+				t.Errorf("scheduler metadata reached the transcript: %s", raw.RawType)
+			}
+		}
 		rr.drain(100 * time.Millisecond)
 		wantIdleRelease(t, rr.r, false, "between ticks")
 	})

@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	nativeclaude "github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -16,24 +19,22 @@ const maxToolOutput = 256 << 10
 // maxDiff bounds a reconstructed diff.
 const maxDiff = 24 << 10
 
-// toolKind maps a Claude Code tool name to a canonical kind. Tool sets change between
-// releases (2.1.325 has no Grep/Glob tools), so unknown names fall back to ToolOther.
+// toolKind converts the shared Claude classification to a runtime kind.
 func toolKind(name string) runtime.ToolKind {
-	switch name {
-	case "Bash", "PowerShell", "BashOutput", "KillShell", "KillBash":
+	switch nativeclaude.ToolKind(name) {
+	case pb.ToolKind_TOOL_KIND_RUN:
 		return runtime.ToolRun
-	case "Read", "NotebookRead", "LSP":
+	case pb.ToolKind_TOOL_KIND_READ:
 		return runtime.ToolRead
-	case "Edit", "MultiEdit", "Write", "NotebookEdit":
+	case pb.ToolKind_TOOL_KIND_EDIT:
 		return runtime.ToolEdit
-	case "Grep", "Glob", "LS", "ToolSearch":
+	case pb.ToolKind_TOOL_KIND_SEARCH:
 		return runtime.ToolSearch
-	case "WebFetch", "WebSearch":
+	case pb.ToolKind_TOOL_KIND_WEB:
 		return runtime.ToolWeb
-	case "Task", "Agent", "Workflow", "SendMessage":
+	case pb.ToolKind_TOOL_KIND_AGENT:
 		return runtime.ToolAgent
-	case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskStop", "TaskOutput",
-		"Monitor", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup":
+	case pb.ToolKind_TOOL_KIND_TASKS:
 		return runtime.ToolTasks
 	}
 	return runtime.ToolOther
@@ -53,8 +54,12 @@ type toolInput struct {
 	Content      string `json:"content"`
 	OldString    string `json:"old_string"`
 	NewString    string `json:"new_string"`
-	Plan         string `json:"plan"`
-	Todos        []struct {
+	Edits        []struct {
+		OldString string `json:"old_string"`
+		NewString string `json:"new_string"`
+	} `json:"edits"`
+	Plan  string `json:"plan"`
+	Todos []struct {
 		Content    string `json:"content"`
 		Status     string `json:"status"`
 		ActiveForm string `json:"activeForm"`
@@ -85,9 +90,18 @@ func toolStarted(meta runtime.EventMeta, b block, cwd string) runtime.ToolStarte
 	switch b.Name {
 	case "Write":
 		ev.LinesAdded = countLines(in.Content)
-	case "Edit", "MultiEdit":
+	case "Edit":
 		ev.LinesRemoved = countLines(in.OldString)
 		ev.LinesAdded = countLines(in.NewString)
+	case "MultiEdit":
+		diffs := make([]string, 0, len(in.Edits))
+		for _, edit := range in.Edits {
+			added, removed := agent.LineDelta(edit.OldString, edit.NewString)
+			ev.LinesAdded += added
+			ev.LinesRemoved += removed
+			diffs = append(diffs, agent.EditDiff(edit.OldString, edit.NewString))
+		}
+		ev.Diff = clip(agent.JoinDiffs(diffs...), maxDiff)
 	}
 	return ev
 }

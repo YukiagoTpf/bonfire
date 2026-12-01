@@ -43,15 +43,20 @@ type openToolState struct {
 	TurnID    string           `json:"turn_id,omitempty"`
 }
 
-func (s openToolState) withUpdate(u toolCallPayload, path, diff string, added, removed uint32) openToolState {
-	if u.Kind != "" {
-		s.ToolKind = mapToolKind(u.Kind, s.ToolName)
+func newOpenTool(u toolCallPayload) openToolState {
+	name := u.toolName()
+	return openToolState{ToolUseID: u.ToolCallID, ToolName: name, ToolKind: mapToolKind(u.toolKind(), name)}
+}
+
+func (s openToolState) withUpdate(u toolCallPayload, subject toolCallSubject, diff string, added, removed uint32) openToolState {
+	if kind := u.toolKind(); kind != "" {
+		s.ToolKind = mapToolKind(kind, s.ToolName)
 	}
-	if u.Title != "" {
-		s.Summary = u.Title
+	if summary := subject.summary(s.ToolKind); summary != "" {
+		s.Summary = summary
 	}
-	if path != "" {
-		s.FilePath = path
+	if subject.path != "" {
+		s.FilePath = subject.path
 	}
 	if diff != "" {
 		s.Diff, s.Added, s.Removed = boundString(diff, maxDiffBytes), added, removed
@@ -3000,16 +3005,12 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 			}
 			optIDs[i] = o.OptionID
 		}
-		toolName := p.ToolCall.Name
-		if toolName == "" {
-			toolName = p.ToolCall.Title
-		}
-		inputStr := string(p.ToolCall.RawInput)
-		if inputStr == "" {
-			inputStr = string(p.ToolCall.Args)
-		}
+		toolName := p.ToolCall.toolName()
+		toolKind := p.ToolCall.toolKind()
+		inputStr := string(p.ToolCall.input())
+		summary := p.ToolCall.subject().summary(mapToolKind(toolKind, toolName))
 		// Judged on the whole input: the card keeps only its start.
-		verdict := danger.Check(toolName, p.ToolCall.Kind, inputStr, p.ToolCall.Title)
+		verdict := danger.Check(toolName, toolKind, inputStr, p.ToolCall.Title)
 		opened := runtime.InteractionOpenedEvent{
 			ID:              ixID,
 			NativeRequestID: nativeKey,
@@ -3018,8 +3019,9 @@ func (r *acpRunner) handleIncomingRequest(msg rpcMessage, rawLine []byte) {
 			Title:           p.ToolCall.Title,
 			Permission: &runtime.PermissionReq{
 				ToolName:           toolName,
-				ToolKind:           p.ToolCall.Kind,
-				Summary:            p.ToolCall.Title,
+				ToolKind:           toolKind,
+				Summary:            summary,
+				Reason:             p.ToolCall.Title,
 				Input:              boundString(inputStr, maxToolOutputBytes),
 				Options:            opts,
 				AllowRejectMessage: false,
@@ -3124,7 +3126,7 @@ func (r *acpRunner) handleIncomingNotification(msg rpcMessage, rawLine []byte) {
 	}
 	cp := append([]byte(nil), payload...)
 	r.emit(func(m runtime.EventMeta) runtime.Event {
-		return runtime.NewRawEvent(m, rawType, "", cp)
+		return runtime.NewRawEvent(m, rawType, rawSummary(msg.Method, "notification"), cp)
 	})
 }
 
@@ -3417,7 +3419,7 @@ func (r *acpRunner) handleSessionUpdate(params json.RawMessage, rawLine []byte) 
 		}
 		cp := append([]byte(nil), env.Update...)
 		r.emitForSession(env.SessionID, func(m runtime.EventMeta) runtime.Event {
-			return runtime.NewRawEvent(m, rawType, "", cp)
+			return runtime.NewRawEvent(m, rawType, rawSummary(hdr.SessionUpdate, "session/update"), cp)
 		})
 	}
 }
@@ -3504,53 +3506,18 @@ func (r *acpRunner) handleToolCallStart(sessionID string, u toolCallPayload) {
 	if u.ToolCallID == "" {
 		return
 	}
-	name := u.Name
-	if name == "" {
-		if u.Meta != nil {
-			if xm, ok := u.Meta["x.ai/tool"].(map[string]any); ok {
-				if n, ok := xm["name"].(string); ok && n != "" {
-					name = n
-				}
-			}
-		}
-	}
-	if name == "" {
-		name = u.Title
-	}
-	kind := mapToolKind(u.Kind, name)
-	if u.Meta != nil {
-		if xm, ok := u.Meta["x.ai/tool"].(map[string]any); ok {
-			if k, ok := xm["kind"].(string); ok && k != "" {
-				kind = mapToolKind(k, name)
-			}
-		}
-	}
+	subject := u.subject()
 	fp, added, removed, diff := extractDiff(u.Content)
-	if fp == "" && len(u.Locations) > 0 {
-		fp = u.Locations[0].Path
-	}
-	inputJSON := string(u.RawInput)
-	if inputJSON == "" {
-		inputJSON = string(u.Args)
-	}
-	st := openToolState{
-		ToolUseID: u.ToolCallID,
-		ToolName:  name,
-		ToolKind:  kind,
-		Summary:   u.Title,
-		FilePath:  fp,
-		Diff:      boundString(diff, maxDiffBytes),
-		Added:     added,
-		Removed:   removed,
-		SessionID: sessionID,
-	}
+	subject.path = firstToolValue(fp, subject.path)
+	st := newOpenTool(u).withUpdate(u, subject, diff, added, removed)
+	st.SessionID = sessionID
 	r.mu.Lock()
 	if r.inTurn {
 		st.TurnID = r.activeTurnID
 	}
 	delete(r.closedTools, u.ToolCallID)
 	r.openTools[u.ToolCallID] = st
-	if kind == runtime.ToolAgent {
+	if st.ToolKind == runtime.ToolAgent {
 		r.lastSubagentToolID = u.ToolCallID
 	}
 	r.mu.Unlock()
@@ -3559,11 +3526,11 @@ func (r *acpRunner) handleToolCallStart(sessionID string, u toolCallPayload) {
 		return runtime.ToolStartedEvent{
 			EventMeta:    m,
 			ToolUseID:    u.ToolCallID,
-			ToolName:     name,
-			ToolKind:     kind,
-			Summary:      u.Title,
-			InputJSON:    boundString(inputJSON, maxToolOutputBytes),
-			FilePath:     fp,
+			ToolName:     st.ToolName,
+			ToolKind:     st.ToolKind,
+			Summary:      st.Summary,
+			InputJSON:    boundString(string(u.input()), maxToolOutputBytes),
+			FilePath:     st.FilePath,
 			LinesAdded:   added,
 			LinesRemoved: removed,
 			Diff:         st.Diff,
@@ -3610,32 +3577,26 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 		return
 	}
 
+	subject := u.subject()
 	fp, added, removed, diff := extractDiff(u.Content)
-	if fp == "" && len(u.Locations) > 0 {
-		fp = u.Locations[0].Path
-	}
+	subject.path = firstToolValue(fp, subject.path)
 	// A flavor may handle streaming output. The same frame can also
 	// amend the call's metadata.
-	if r.flavor.HandleToolUpdate(r, sessionID, u) && u.Kind == "" && u.Title == "" && fp == "" && diff == "" {
+	if r.flavor.HandleToolUpdate(r, sessionID, u) && u.toolKind() == "" && subject == (toolCallSubject{}) && diff == "" {
 		return
 	}
 
 	r.mu.Lock()
 	prev, exists := r.openTools[u.ToolCallID]
 	if !exists {
-		prev = openToolState{
-			ToolUseID: u.ToolCallID,
-			ToolName:  u.Name,
-			ToolKind:  mapToolKind(u.Kind, u.Name),
-			Summary:   u.Title,
-			SessionID: sessionID,
-		}
+		prev = newOpenTool(u)
+		prev.SessionID = sessionID
 		if r.inTurn {
 			prev.TurnID = r.activeTurnID
 		}
 	}
 	before := prev
-	prev = prev.withUpdate(u, fp, diff, added, removed)
+	prev = prev.withUpdate(u, subject, diff, added, removed)
 	r.openTools[u.ToolCallID] = prev
 	r.mu.Unlock()
 
@@ -3647,6 +3608,7 @@ func (r *acpRunner) handleToolCallUpdate(sessionID string, u toolCallPayload) {
 				ToolName:     prev.ToolName,
 				ToolKind:     prev.ToolKind,
 				Summary:      prev.Summary,
+				InputJSON:    boundString(string(u.input()), maxToolOutputBytes),
 				FilePath:     prev.FilePath,
 				LinesAdded:   prev.Added,
 				LinesRemoved: prev.Removed,

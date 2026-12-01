@@ -21,7 +21,7 @@ import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { CardTimeText } from "../../cards/StateText";
-import { EarlierTurns, useSessionScroll } from "../../session/EarlierTurns";
+import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "../../session/EarlierTurns";
 import { useSessionAttachments } from "../../session/SessionAttachments";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
@@ -118,7 +118,7 @@ export function SessionPane({
   const terminal = useTerminalActions(session, (tone, text) => setTerminalNotice({ tone, text }));
   const box = useRef<SendBoxHandle>(null);
   const files = useSessionAttachments(session.id, session, hub.hub.role !== "readonly", box, setNotice);
-  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(session.id);
+  const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(session.id);
   useMarkSeen(session);
   useWatch(session.id);
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
@@ -245,7 +245,9 @@ export function SessionPane({
             />
           </div>
         </div>
-        <div className="shrink-0 border-t border-border bg-bg">
+        <div className="relative shrink-0 bg-bg">
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+          <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
           <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
             {terminalNotice ? <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice> : null}
             {notice ? (
@@ -393,7 +395,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   const [error, setError] = useState<string | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(worker, (tone, text) => setTerminalNotice({ tone, text }));
-  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(worker.id);
+  const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(worker.id);
   useMarkSeen(worker);
   useWatch(worker.id);
   const working = worker.attention === "working";
@@ -461,6 +463,10 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
             <EmptyState title="Worker 不在了" detail="它可能已经结束。" />
           )}
         </div>
+      </div>
+      <div className="relative shrink-0">
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+        <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
       </div>
     </section>
   );

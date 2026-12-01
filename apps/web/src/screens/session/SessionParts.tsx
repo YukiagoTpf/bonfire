@@ -155,7 +155,7 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
         <button
           type="button"
           onClick={() => onOpenSession?.(leader.id)}
-          className="flex min-h-ctl-row min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className="press flex min-h-ctl-row min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
         >
           <span className="truncate">
             {session.project} › {sessionName(leader)} › Worker：{sessionName(session)}
@@ -286,7 +286,7 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
         {tasks.map((task) => {
           const { icon: TaskIcon, label } = BACKGROUND_TASK_KIND[task.kind];
           return (
-            <li key={task.id} className="group/bg flex min-h-ctl-row items-center gap-2 rounded-md px-1.5 hover:bg-hover">
+            <li key={task.id} className="group/bg flex min-h-ctl-row items-center gap-2 rounded-md px-1.5 transition-colors duration-fast hover:bg-hover">
               <TaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
               <span className="min-w-0 flex-1 truncate text-sm text-text">{label ? `${label} · ${task.description}` : task.description}</span>
               <span className={cn("shrink-0 text-xs tabular-nums", task.state === "failed" ? "text-danger" : "text-secondary")}>

@@ -10,6 +10,7 @@ import { CodeBlock } from "@/ui/CodeBlock";
 import { BackIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
+import { ScrollArea } from "@/ui/ScrollArea";
 import { StatusDot } from "@/ui/StatusDot";
 
 import { InteractionCard } from "../../session/InteractionCard";
@@ -70,6 +71,8 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
       ? { worker: item.worker, interaction: item.interaction }
       : null;
   const usesOwnCard = item.kind === "message" || destructiveWorker !== null;
+  // InteractionCard already shows its own heading and waiting cue; keep the outer row only for Workers, steppers, or plain-text asks.
+  const showOuterHeader = usesOwnCard || item.kind === "worker" || items.length > 1;
 
   const headerLine = (
     <div className="flex items-center gap-2">
@@ -85,38 +88,44 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
   );
 
   return (
-    <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="flex max-h-80 flex-col gap-1.5 overflow-y-auto">
-      {usesOwnCard ? (
-        <Card padding="sm" accent="waiting">
-          <div className="flex flex-col gap-2">
-            {headerLine}
-            {destructiveWorker ? (
-              <>
-                <CodeBlock code={destructiveWorker.interaction.summary} label="要运行的命令" lines={4} />
-                <Notice tone="warning" live={false}>
-                  {`${destructiveLine(destructiveWorker.interaction.destructiveReason)}。进去看清楚再定`}
-                </Notice>
-                <div>
-                  <Button size="sm" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
-                    进去看
-                  </Button>
+    <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="-m-1">
+      <ScrollArea aria-label={`${nameOf(session)}要你回答的事`} edgeFade fadeFrom="bg" viewportClassName="max-h-80">
+        <div className="flex flex-col gap-1.5 p-1">
+          {usesOwnCard ? (
+            <div className="motion-appear">
+              <Card padding="sm" accent="waiting">
+                <div className="flex flex-col gap-2">
+                  {headerLine}
+                  {destructiveWorker ? (
+                    <>
+                      <CodeBlock code={destructiveWorker.interaction.summary} label="要运行的命令" lines={4} />
+                      <Notice tone="warning" live={false}>
+                        {`${destructiveLine(destructiveWorker.interaction.destructiveReason)}。进去看清楚再定`}
+                      </Notice>
+                      <div>
+                        <Button size="sm" data-answer="" onClick={() => onOpenWorker(destructiveWorker.worker.id)}>
+                          进去看
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <MessageAsk key={item.key} session={session} />
+                  )}
                 </div>
-              </>
-            ) : (
-              <MessageAsk key={item.key} session={session} />
-            )}
-          </div>
-        </Card>
-      ) : (
-        <>
-          {headerLine}
-          {item.kind === "own" ? (
-            <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(session.id, item.interaction.id, r)} />
+              </Card>
+            </div>
           ) : (
-            <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)} />
+            <>
+              {showOuterHeader ? headerLine : null}
+              {item.kind === "own" ? (
+                <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(session.id, item.interaction.id, r)} />
+              ) : (
+                <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)} />
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+      </ScrollArea>
     </section>
   );
 }

@@ -21,6 +21,7 @@ import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Menu, MenuChoices, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Pill } from "@/ui/Pill";
+import { ScrollArea } from "@/ui/ScrollArea";
 import { StatusDot } from "@/ui/StatusDot";
 import { Textarea } from "@/ui/Textarea";
 
@@ -389,7 +390,7 @@ function QuestionCard({
                   <button
                     type="button"
                     onClick={() => go(index)}
-                    className="flex min-h-ctl-row w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                    className="press flex min-h-ctl-row w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
                   >
                     <span className="text-xs text-secondary">{question.header || question.question}</span>
                     <span className="text-sm text-text">{answerWords(answers[index]) || "还没答"}</span>
@@ -472,15 +473,23 @@ function PlanBody({ markdown }: { markdown: string }) {
   const long = markdown.split("\n").length > PLAN_LINES;
   return (
     <div className="mt-2 overflow-hidden rounded-lg border border-border bg-surface-sunken">
-      <div className={long ? (open ? "max-h-150 overflow-y-auto px-3 py-2" : "max-h-60 overflow-hidden px-3 py-2") : "px-3 py-2"}>
-        <LazyMarkdown>{markdown}</LazyMarkdown>
-      </div>
+      {long && open ? (
+        <ScrollArea aria-label="计划内容" edgeFade fadeFrom="sunken" viewportClassName="max-h-150">
+          <div className="px-3 py-2">
+            <LazyMarkdown>{markdown}</LazyMarkdown>
+          </div>
+        </ScrollArea>
+      ) : (
+        <div className={long ? "max-h-60 overflow-hidden px-3 py-2" : "px-3 py-2"}>
+          <LazyMarkdown>{markdown}</LazyMarkdown>
+        </div>
+      )}
       {long ? (
         <button
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="flex min-h-ctl-row w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className="press flex min-h-ctl-row w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
         >
           {open ? "收起" : "显示全部"}
         </button>

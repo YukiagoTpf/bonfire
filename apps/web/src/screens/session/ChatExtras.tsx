@@ -83,7 +83,7 @@ export function ChatExtras({
               <button
                 type="button"
                 onClick={() => onDraft(text)}
-                className="press relative inline-flex h-ctl-sm max-w-full cursor-pointer items-center justify-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-text shadow-xs outline-none select-none before:pointer-events-none before:absolute before:inset-0 before:rounded-full before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
+                className="press relative inline-flex h-ctl-sm max-w-full cursor-pointer items-center justify-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-text shadow-xs outline-none select-none before:pointer-events-none before:absolute before:inset-0 before:rounded-full before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
               >
                 <span className="min-w-0 truncate">{text}</span>
               </button>

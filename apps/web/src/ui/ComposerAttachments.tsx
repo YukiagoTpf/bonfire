@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent } from "react";
 
 import { byteSize } from "@/model/attachments";
 import { clipboardFiles, insertPaths } from "@/model/composerFiles";
@@ -37,6 +37,14 @@ export function AttachmentStrip({
   onRetry?: (id: string) => void;
 }) {
   const [previewId, setPreviewId] = useState<string>();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const focusTimer = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      window.clearTimeout(focusTimer.current);
+    },
+    [],
+  );
   const preview = attachments.find((file) => file.id === previewId);
   if (!attachments.length) return null;
   return (
@@ -51,8 +59,16 @@ export function AttachmentStrip({
               <button
                 type="button"
                 aria-label={`查看 ${file.name}`}
-                onClick={() => setPreviewId(file.id)}
-                className={cn("press block size-14 cursor-pointer overflow-hidden rounded-lg border", border, uploading && "opacity-60")}
+                onClick={(event) => {
+                  window.clearTimeout(focusTimer.current);
+                  triggerRef.current = event.currentTarget;
+                  setPreviewId(file.id);
+                }}
+                className={cn(
+                  "press block size-14 cursor-pointer overflow-hidden rounded-lg border outline-none hover:border-border-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus",
+                  border,
+                  uploading && "opacity-60",
+                )}
               >
                 <img src={file.previewUrl} alt="" className="size-full object-cover" />
               </button>
@@ -60,7 +76,7 @@ export function AttachmentStrip({
               <div className={cn("flex h-14 min-w-0 items-center gap-2 rounded-lg border bg-surface-sunken pr-3 pl-2", border)}>
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-surface text-secondary">
                   {uploading ? <Spinner label={`正在上传 ${file.name}`} /> : failed && onRetry ? (
-                    <IconButton icon={RetryIcon} size="sm" label={`重新上传 ${file.name}`} onClick={() => onRetry(file.id)} />
+                    <IconButton icon={RetryIcon} variant="ghost" size="sm" label={`重新上传 ${file.name}`} onClick={() => onRetry(file.id)} />
                   ) : <ReadFileIcon aria-hidden className={cn("size-4", failed && "text-danger")} />}
                 </span>
                 <div className="min-w-0 max-w-40">
@@ -86,7 +102,26 @@ export function AttachmentStrip({
           </div>
         );
       })}
-      <Lightbox open={Boolean(preview?.previewUrl)} onOpenChange={(open) => { if (!open) setPreviewId(undefined); }} src={preview?.previewUrl} title={preview?.name ?? ""} />
+      <Lightbox
+        open={Boolean(preview?.previewUrl)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreviewId(undefined);
+            const trigger = triggerRef.current;
+            triggerRef.current = null;
+            if (trigger) {
+              window.clearTimeout(focusTimer.current);
+              focusTimer.current = window.setTimeout(() => {
+                if (trigger.isConnected && (document.activeElement === null || document.activeElement === document.body)) {
+                  trigger.focus();
+                }
+              }, 220);
+            }
+          }
+        }}
+        src={preview?.previewUrl}
+        title={preview?.name ?? ""}
+      />
     </div>
   );
 }

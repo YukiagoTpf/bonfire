@@ -7,6 +7,7 @@ import { segments } from "@/model/process";
 import { groupThings, openByDefault, resultLines, type Thing } from "@/model/things";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, Block, Role, TurnCause, TurnView } from "@/model/types";
+import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { BackgroundTaskIcon, ContinuesIcon, CopyIcon, TeamIcon, WakeIcon, type Icon } from "@/ui/icons";
@@ -94,8 +95,8 @@ export function Timeline({
               }
             >
               <div className="flex flex-col gap-6 pt-3 pb-1">
-                {thing.turns.map((turn) => (
-                  <TurnBody key={turn.id} turn={turn} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
+                {thing.turns.map((turn, index) => (
+                  <TurnBody key={turn.id} turn={turn} appear={index > 0} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
                 ))}
               </div>
             </Disclosure>
@@ -120,19 +121,21 @@ export function Timeline({
 
 function TurnBody({
   turn,
+  appear = false,
   live,
   now,
   onRespond,
   onOpenSession,
 }: {
   turn: TurnView;
+  appear?: boolean;
   live: boolean;
   now: number;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
 }) {
   return (
-    <article className="motion-appear flex flex-col gap-3">
+    <article className={cn("flex flex-col gap-3", appear && "motion-appear")}>
       <TurnStart turn={turn} />
       {segments(turn.blocks).map((segment) =>
         segment.kind === "process" ? (
@@ -163,7 +166,7 @@ function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: numb
   if (turn.state !== "running" || !live) return null;
   const activity = currentActivity(turn);
   return (
-    <p className="flex min-h-6 min-w-0 items-center gap-2 text-sm text-secondary">
+    <p className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
       <Spinner size="sm" />
       <span className="min-w-0 truncate">
         {activity.verb}
@@ -186,10 +189,12 @@ function UserMessageBubble({
   text,
   attachments,
   label,
+  appear = false,
 }: {
   text: string;
   attachments?: readonly AttachmentView[];
   label?: string;
+  appear?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -200,7 +205,7 @@ function UserMessageBubble({
 
   const files = attachments ?? [];
   return (
-    <div className="group/msg flex max-w-4/5 flex-col items-end gap-1 self-end">
+    <div className={cn("group/msg flex max-w-4/5 flex-col items-end gap-1 self-end", appear && "motion-appear")}>
       {label ? <span className="text-xs text-tertiary">{label}</span> : null}
       {files.length > 0 ? <MediaBlock files={files} align="end" /> : null}
       {text ? (
@@ -298,7 +303,7 @@ function BlockView({
     case "files":
       return <MediaBlock files={block.files} />;
     case "interjection":
-      return <UserMessageBubble text={block.text} attachments={block.attachments} label="中途补充" />;
+      return <UserMessageBubble text={block.text} attachments={block.attachments} label="中途补充" appear />;
     case "team":
       return <TeamWords texts={block.texts} />;
     case "leader":

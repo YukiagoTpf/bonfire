@@ -220,12 +220,6 @@ func fileName(_ path: String) -> String {
     return last.isEmpty ? path : last
 }
 
-/// A path inside the session's directory, relative to it.
-func relPath(_ path: String, _ cwd: String) -> String {
-    let dir = cwd.hasSuffix("/") ? String(cwd.dropLast()) : cwd
-    return !dir.isEmpty && path.hasPrefix(dir + "/") ? String(path.dropFirst(dir.count + 1)) : path
-}
-
 /// One turn. [open] holds which of its work lines are opened; [loadItems]
 /// fetches a range's items for them; [onQuote] puts an answer into the box;
 /// [live] is what the agent writes now, for the turn under way.

@@ -47,10 +47,11 @@ export const preloadMainLayouts = () => Promise.all([pcLayout.preload(), mobileL
  * The main screen (docs/layout.md section 12), one layout chosen by the
  * window's width (ui-guidelines 8.7):
  *
- * - Under 600 px (PhoneH) and from 600 to 1100 (FoldH): layout H, one
- *   strip, sidebar | Fire Keeper | Agents, opening on the Fire Keeper.
- * - From 1100 (PcI): layout I, the repo workspace: a sidebar of repos by
- *   computer, a repo's tabs (its Smith, one per Leader) and splits, the
+ * - Under 600 px (PhoneH) and from 600 to 1100 (FoldH): layout H, a root
+ *   list (Fire Keeper, 需要你, projects, 独行) with push navigation; the
+ *   Fold shows the list beside the open conversation.
+ * - From 1100 (PcI): layout I, a project tree sidebar (需要你, projects
+ *   with their Leaders, 独行), one conversation at a time, the context
  *   inspector with ⌘I, the Fire Keeper with ⌘J.
  *
  * Each form is lazy-loaded so phones never download layout I and desktops

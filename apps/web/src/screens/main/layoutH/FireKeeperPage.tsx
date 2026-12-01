@@ -325,5 +325,5 @@ function FireKeeperSwapLine({ swap, pending }: { swap?: FireKeeperSwapView; pend
   );
 }
 
-/** Layout H's line and button when there is no Fire Keeper: the Smiths are on the Agents page. */
-export const NO_FIRE_KEEPER_H = { detail: `还没有 ${NAMES.superAgent}。派活找各项目的 ${NAMES.keeperWord}，在 Agents 页。`, label: "去 Agents" };
+/** Layout H's line when there is no Fire Keeper: dispatching goes through a project's Smith (docs/layout.md 12.3). */
+export const NO_FIRE_KEEPER_H = { detail: `还没有 ${NAMES.superAgent}。要派活，打开项目找它的 ${NAMES.keeperWord}。`, label: "去项目" };

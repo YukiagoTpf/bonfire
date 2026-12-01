@@ -16,7 +16,7 @@ import { InteractionCard } from "./InteractionCard";
 import { BackgroundTasks, QueuedList } from "./SessionParts";
 import { SessionView } from "./SessionView";
 import { Timeline } from "./Timeline";
-import { ProcessSteps, WorkflowProgress } from "./ToolCalls";
+import { ProcessSteps, SessionCwdProvider, WorkflowProgress } from "./ToolCalls";
 
 describe("Session screens restyling", () => {
   it("renders Timeline with gap-6 turns, gap-3 turn body, bubble-out user prompt + hover copy, and muted interrupted line", () => {
@@ -95,6 +95,44 @@ describe("Session screens restyling", () => {
     expect(stepsHtml).toContain("bg-surface-sunken");
     expect(stepsHtml).toContain("max-h-60");
     expect(stepsHtml).toContain("checking...");
+    // Run/output frame places copy at top-right on hover/focus/coarse and shows footer only on failure.
+    expect(stepsHtml).toContain("group-hover/run:opacity-100");
+    expect(stepsHtml).toContain("pointer-coarse:opacity-100");
+    expect(stepsHtml).not.toContain("border-t border-border px-3 py-1");
+
+    const failedBoxHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <ProcessSteps
+          blocks={[
+            {
+              id: "t-fail",
+              kind: "tools",
+              calls: [{ id: "f-1", kind: "run", summary: "npm test", output: "FAIL test", failed: true, running: true }],
+            },
+          ]}
+        />
+      </TransportProvider>,
+    );
+    expect(failedBoxHtml).toContain("border-t border-border px-3 py-1");
+    expect(failedBoxHtml).toContain("出错");
+
+    const batchFoldedHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <ProcessSteps
+          blocks={[
+            {
+              id: "t-run",
+              kind: "tools",
+              calls: [
+                { id: "r1", kind: "read", summary: "a.ts" },
+                { id: "r2", kind: "read", summary: "b.ts", running: true },
+              ],
+            },
+          ]}
+        />
+      </TransportProvider>,
+    );
+    expect(batchFoldedHtml).toContain("在跑");
 
     const wfHtml = renderToStaticMarkup(
       <WorkflowProgress
@@ -137,17 +175,21 @@ describe("Session screens restyling", () => {
           cause: "you" as const,
           prompt: "改四个文件",
           startedAt: 0,
-          endedAt: 10_000,
+          endedAt: 70_000,
           state: "done" as const,
           blocks: [
+            { kind: "thinking" as const, id: "th-1", text: "思考", seconds: 4 },
             {
               kind: "tools" as const,
               id: "t-many",
               calls: [
-                { id: "e1", kind: "edit" as const, summary: "a.ts", added: 1, removed: 0 },
-                { id: "e2", kind: "edit" as const, summary: "b.ts", added: 2, removed: 0 },
-                { id: "e3", kind: "edit" as const, summary: "c.ts", added: 3, removed: 0 },
-                { id: "e4", kind: "edit" as const, summary: "d.ts", added: 4, removed: 0 },
+                { id: "r-in", kind: "read" as const, summary: "/home/me/acme-api/internal/store.go" },
+                { id: "r-sib", kind: "read" as const, summary: "/home/me/acme-api2/other.go" },
+                { id: "e1", kind: "edit" as const, summary: "/home/me/acme-api/a.ts", added: 1, removed: 0 },
+                { id: "e2", kind: "edit" as const, summary: "/home/me/acme-api/b.ts", added: 2, removed: 0 },
+                { id: "e3", kind: "edit" as const, summary: "/home/me/acme-api/c.ts", added: 3, removed: 0 },
+                { id: "e4", kind: "edit" as const, summary: "/home/me/acme-api/d.ts", added: 4, removed: 1 },
+                { id: "f1", kind: "run" as const, summary: "go test ./...", failed: true },
               ],
             },
             { kind: "notice" as const, id: "n-err", tone: "error" as const, text: "模型 API 出错" },
@@ -158,9 +200,27 @@ describe("Session screens restyling", () => {
             },
           ],
         },
+        {
+          id: "turn-running-batch",
+          cause: "you" as const,
+          prompt: "继续查",
+          startedAt: snap.now - 14_000,
+          state: "running" as const,
+          blocks: [
+            {
+              kind: "tools" as const,
+              id: "tb-run",
+              calls: [
+                { id: "rb-1", kind: "read" as const, summary: "/home/me/acme-api/a.go" },
+                { id: "rb-2", kind: "read" as const, summary: "/home/me/acme-api/b.go", running: true, startedAt: snap.now - 5_000 },
+              ],
+            },
+          ],
+        },
       ],
       role: "solo" as const,
-      live: false,
+      cwd: "/home/me/acme-api",
+      live: true,
       now: snap.now,
       onRespond: async () => {},
     };
@@ -176,6 +236,21 @@ describe("Session screens restyling", () => {
     expect(customHtml).toContain("模型 API 出错");
     expect(customHtml).toContain('data-pending-card="permission"');
     expect(customHtml).toContain("rm -rf tmp");
+    // Fold summary uses batch units without thinking tally or leading dot on right-edge error badge.
+    expect(customHtml).toContain("已处理 1 分 10 秒");
+    expect(customHtml).toContain("运行 1 条命令");
+    expect(customHtml).toContain("查看 2 个文件");
+    expect(customHtml).toContain("修改 4 个文件");
+    expect(customHtml).not.toContain("思考 1");
+    expect(customHtml).not.toContain('aria-hidden="true" class="text-tertiary">·</span>');
+    // Zero counts are dimmed in tertiary instead of red/green, and paths under cwd are shortened while sibling prefixes stay intact.
+    expect(customHtml).toContain('class="text-tertiary">−0<');
+    expect(customHtml).toContain("internal/store.go");
+    expect(customHtml).toContain("/home/me/acme-api2/other.go");
+    expect(customHtml).toContain("<bdi dir=\"ltr\">a.ts</bdi>");
+    // Open running batch omits duplicate header 在跑; activity line uses 查看 2 个文件.
+    expect(customHtml).toContain("查看 2 个文件");
+    expect(customHtml.match(/在跑/gu)?.length ?? 0).toBe(1);
   });
 
   it("renders BackgroundTasks compact rows without grey box and QueuedList soft muted rounded-bubble without dashed outline", () => {
@@ -225,14 +300,16 @@ describe("Session screens restyling", () => {
 
     const editHtml = renderToStaticMarkup(
       <LiveRegionProvider>
-        <InteractionCard
-          interaction={{ kind: "permission", id: "p-2", tool: "edit", summary: "src/app.ts", scopes: ["once"], state: "pending" }}
-          onRespond={async () => {}}
-        />
+        <SessionCwdProvider cwd="/home/me/acme-api">
+          <InteractionCard
+            interaction={{ kind: "permission", id: "p-2", tool: "edit", summary: "/home/me/acme-api/src/app.ts", scopes: ["once"], state: "pending" }}
+            onRespond={async () => {}}
+          />
+        </SessionCwdProvider>
       </LiveRegionProvider>,
     );
     expect(editHtml).toContain("要改文件");
-    expect(editHtml).toContain("src/app.ts");
+    expect(editHtml).toContain(">src/app.ts<");
     expect(editHtml).toContain('aria-label="复制要改的文件"');
   });
 

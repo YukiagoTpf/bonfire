@@ -4,6 +4,7 @@ import { answerText, answerWords, answered, choicesOf, type QuestionAnswer } fro
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
 import { useNames } from "@/model/names";
 import { allowNeedsConfirm, destructiveConfirm, destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
+import { relativeToCwd } from "@/model/process";
 import { MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { permissionModeName, permissionToolWords } from "@/model/words";
@@ -24,10 +25,11 @@ import { Pill } from "@/ui/Pill";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { StatusDot } from "@/ui/StatusDot";
 import { Textarea } from "@/ui/Textarea";
+import { Tooltip } from "@/ui/Tooltip";
 
 import { AnsweredLine } from "../cards/AnsweredLine";
 import { FormCard } from "./FormCard";
-import { RunBox } from "./ToolCalls";
+import { RunBox, useSessionCwd } from "./ToolCalls";
 
 const COPIED_MS = 1500;
 
@@ -137,6 +139,8 @@ function CardHeader({ title, header }: { title: string; header?: InteractionHead
 
 function PermissionFileRow({ path, label }: { path: string; label: string }) {
   const [copied, setCopied] = useState(false);
+  const cwd = useSessionCwd();
+  const shown = relativeToCwd(path, cwd);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), COPIED_MS);
@@ -148,7 +152,9 @@ function PermissionFileRow({ path, label }: { path: string; label: string }) {
       <span className="flex size-4 shrink-0 items-center justify-center">
         <EditFileIcon aria-hidden className="size-3.5 text-tertiary" />
       </span>
-      <span className="min-w-0 flex-1 font-mono text-xs break-all text-text select-text">{path}</span>
+      <Tooltip label={path}>
+        <span className="min-w-0 flex-1 font-mono text-xs break-all text-text select-text">{shown}</span>
+      </Tooltip>
       <IconButton
         icon={CopyIcon}
         size="sm"

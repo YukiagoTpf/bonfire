@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { elapsed } from "@/model/format";
 import { useHub } from "@/model/hub";
 import {
   batchToolCalls,
   processSummary,
+  relativeToCwd,
   STEP_VERB,
   stepTime,
   type BatchFamily,
@@ -40,6 +41,30 @@ import { StatusDot } from "@/ui/StatusDot";
 import { Tooltip } from "@/ui/Tooltip";
 
 const COPIED_MS = 1500;
+
+const SessionCwdContext = createContext<string | undefined>(undefined);
+
+/** Provide `SessionView.cwd` downward so step rows, edit rows and Changes rows display paths relative to `cwd`. */
+export function SessionCwdProvider({ cwd, children }: { cwd?: string; children: ReactNode }) {
+  const inherited = useContext(SessionCwdContext);
+  return <SessionCwdContext.Provider value={cwd ?? inherited}>{children}</SessionCwdContext.Provider>;
+}
+
+/** Read the enclosing session working directory (`SessionView.cwd`), if provided. */
+export function useSessionCwd(): string | undefined {
+  return useContext(SessionCwdContext);
+}
+
+/** `+N −M` diff counts with zero values dimmed in tertiary (not red/green). */
+export function DiffCounts({ added, removed }: { added: number; removed: number }) {
+  if (!added && !removed) return null;
+  return (
+    <span className="shrink-0 font-mono text-xs tabular-nums">
+      <span className={added > 0 ? "text-diff-added" : "text-tertiary"}>+{added}</span>{" "}
+      <span className={removed > 0 ? "text-diff-removed" : "text-tertiary"}>−{removed}</span>
+    </span>
+  );
+}
 
 const KIND_ICON: Record<ToolKind, Icon> = {
   read: ReadFileIcon,
@@ -125,7 +150,6 @@ function StepOutputFrame({
   const { viewportRef, scrolledTop, onScroll } = useTailScroll(output, running);
   const copySource = output || command || "";
   const longCmd = Boolean(command && (command.split("\n").length > lines || command.length > lines * 56));
-  const showFooter = Boolean(output || failed);
 
   const copyButton = copySource ? (
     <IconButton
@@ -146,8 +170,8 @@ function StepOutputFrame({
   ) : null;
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-md border border-border bg-surface-sunken font-mono text-xs leading-4.5">
-      <div className={cn("relative", !showFooter && copyButton && "flex items-start")}>
+    <div className="group/run min-w-0 overflow-hidden rounded-md border border-border bg-surface-sunken font-mono text-xs leading-4.5">
+      <div className={cn("relative", copyButton && "flex items-start")}>
         {scrolledTop ? (
           <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b from-surface-sunken to-transparent" />
         ) : null}
@@ -182,19 +206,21 @@ function StepOutputFrame({
             <pre className={cn("font-mono break-words whitespace-pre-wrap text-secondary select-text", command && "mt-1.5")}>{output}</pre>
           ) : null}
         </section>
-        {!showFooter && copyButton ? <span className="mt-1 mr-1 shrink-0 font-sans">{copyButton}</span> : null}
+        {copyButton ? (
+          <span
+            className={cn(
+              "relative z-20 mt-1 mr-1 shrink-0 font-sans opacity-0 transition-opacity duration-fast group-hover/run:opacity-100 group-focus-within/run:opacity-100 pointer-coarse:opacity-100",
+              copied && "opacity-100",
+            )}
+          >
+            {copyButton}
+          </span>
+        ) : null}
       </div>
-      {showFooter ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-1 font-sans">
-          {failed ? (
-            <span className="inline-flex items-center gap-1 text-xs text-danger">
-              <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
-              <span>出错</span>
-            </span>
-          ) : (
-            <span />
-          )}
-          {copyButton}
+      {failed ? (
+        <div className="flex items-center gap-1 border-t border-border px-3 py-1 font-sans text-xs text-danger">
+          <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
+          <span>出错</span>
         </div>
       ) : null}
     </div>
@@ -232,19 +258,21 @@ export function RunBox({
 /** One compact step row (24 px min height, verb + mono subject, chevron only when expandable). */
 export function CallRow({ call }: { call: ToolCall }) {
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
+  const cwd = useSessionCwd();
   const expandable = Boolean(call.diff || call.output);
   const open = expandable && (chosen ?? Boolean(call.running && call.output));
 
   const IconGlyph = KIND_ICON[call.kind];
   const verb = STEP_VERB[call.kind];
   const subject = call.kind === "tasks" && call.summary === verb ? "" : call.summary;
+  const shownSubject = subject ? relativeToCwd(subject, cwd) : "";
   const took = !call.running && call.startedAt !== undefined && call.endedAt !== undefined ? stepTime(call.endedAt - call.startedAt) : "";
 
   const rowClass =
     "flex min-h-ctl-xs w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover";
 
-  const subjectSpan = subject ? (
-    <span className={cn("min-w-0 flex-1 truncate font-mono text-xs text-text", !expandable && "select-text")}>{subject}</span>
+  const subjectSpan = shownSubject ? (
+    <span className={cn("min-w-0 flex-1 truncate font-mono text-xs text-text", !expandable && "select-text")}>{shownSubject}</span>
   ) : (
     <span className="min-w-0 flex-1" />
   );
@@ -256,11 +284,7 @@ export function CallRow({ call }: { call: ToolCall }) {
       </span>
       <span className="shrink-0 text-xs text-secondary">{verb}</span>
       {!expandable && subject ? <Tooltip label={subject}>{subjectSpan}</Tooltip> : subjectSpan}
-      {call.added || call.removed ? (
-        <span className="shrink-0 font-mono text-xs tabular-nums">
-          <span className="text-diff-added">+{call.added ?? 0}</span> <span className="text-diff-removed">−{call.removed ?? 0}</span>
-        </span>
-      ) : null}
+      <DiffCounts added={call.added ?? 0} removed={call.removed ?? 0} />
       {took ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{took}</span> : null}
       {call.running ? <StillRunning since={call.startedAt} /> : null}
       {call.failed ? (
@@ -325,13 +349,9 @@ function BatchRow({ batch, defaultOpen = false }: { batch: Extract<ToolCallGroup
               <IconGlyph aria-hidden className="size-3.5 text-tertiary" />
             </span>
             <span className="min-w-0 flex-1 truncate text-xs text-secondary">{batch.label}</span>
-            {batch.family === "edit" && (batch.added || batch.removed) ? (
-              <span className="shrink-0 font-mono text-xs tabular-nums">
-                <span className="text-diff-added">+{batch.added}</span> <span className="text-diff-removed">−{batch.removed}</span>
-              </span>
-            ) : null}
+            {batch.family === "edit" ? <DiffCounts added={batch.added} removed={batch.removed} /> : null}
             {took ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{took}</span> : null}
-            {batch.running ? <span className="shrink-0 text-xs text-secondary">在跑</span> : null}
+            {!open && batch.running ? <span className="shrink-0 text-xs text-secondary">在跑</span> : null}
             {batch.failed > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger">
                 <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
@@ -472,7 +492,7 @@ export function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "
 
 /**
  * Finished-turn fold row shared by Timeline (spec E) and ChatTimeline (spec F):
- * 「已处理 2 分 10 秒 · 运行 5 · 查看 12 · 修改 3 个文件 +40 −8」 (+ 「· 1 个出错」).
+ * 「已处理 2 分 10 秒 · 运行 5 条命令 · 查看 12 个文件 · 修改 3 个文件 +40 −8」 (+ 「1 个出错」).
  * Auto-opens on failure or when the turn has no final answer, unless the user toggled it.
  */
 export function ProcessFold({
@@ -502,7 +522,6 @@ export function ProcessFold({
           </span>
           {failed > 0 ? (
             <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger">
-              <span aria-hidden className="text-tertiary">·</span>
               <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" />
               <span>{failed} 个出错</span>
             </span>

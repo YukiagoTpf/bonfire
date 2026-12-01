@@ -16,7 +16,7 @@ import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
 import { RawNotice } from "./RawNotice";
-import { ProcessFold } from "./ToolCalls";
+import { ProcessFold, SessionCwdProvider } from "./ToolCalls";
 
 /**
  * The conversation as a chat (layout H's Fire Keeper, docs/layout.md 12.4): the
@@ -28,6 +28,7 @@ import { ProcessFold } from "./ToolCalls";
 export function ChatTimeline({
   turns,
   handoffs,
+  cwd,
   readOnly,
   live,
   now,
@@ -37,6 +38,7 @@ export function ChatTimeline({
 }: {
   turns: TurnView[];
   handoffs?: readonly HandoffView[];
+  cwd?: string;
   readOnly?: boolean;
   live: boolean;
   now: number;
@@ -46,22 +48,24 @@ export function ChatTimeline({
 }) {
   const items = chatItems(turns, now, handoffs);
   return (
-    <ol aria-label="对话" className="@container flex flex-col gap-6">
-      {items.map((item) => (
-        <li key={item.id} className="motion-appear flex flex-col">
-          <ChatRow
-            item={item}
-            turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined}
-            live={live}
-            readOnly={readOnly}
-            now={now}
-            onRespond={onRespond}
-            onOpenSession={onOpenSession}
-            onOpenProject={onOpenProject}
-          />
-        </li>
-      ))}
-    </ol>
+    <SessionCwdProvider cwd={cwd}>
+      <ol aria-label="对话" className="@container flex flex-col gap-6">
+        {items.map((item) => (
+          <li key={item.id} className="motion-appear flex flex-col">
+            <ChatRow
+              item={item}
+              turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined}
+              live={live}
+              readOnly={readOnly}
+              now={now}
+              onRespond={onRespond}
+              onOpenSession={onOpenSession}
+              onOpenProject={onOpenProject}
+            />
+          </li>
+        ))}
+      </ol>
+    </SessionCwdProvider>
   );
 }
 
@@ -176,7 +180,7 @@ function Reply({
   const waitingForWords = working && bubbles.length === 0;
   const finished = turn.state !== "running";
   const durationMs =
-    finished && turn.endedAt && turn.startedAt && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
+    finished && turn.endedAt !== undefined && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
   const tools = working ? undefined : toolLine(item.steps, durationMs);
   const processAvatar = item.parts.length === 0 && !working && item.interruptedAt === undefined;
 

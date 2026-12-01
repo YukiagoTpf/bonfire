@@ -5,6 +5,7 @@ import { clock, duration, elapsed } from "@/model/format";
 import { useNames } from "@/model/names";
 import {
   mergeAdjacentTools,
+  relativeToCwd,
   splitFinishedTurn,
   turnFileEdits,
   type TurnChanges,
@@ -19,9 +20,9 @@ import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import {
   BackgroundTaskIcon,
-  ChangesIcon,
   ContinuesIcon,
   CopyIcon,
+  EditFileIcon,
   TeamIcon,
   WakeIcon,
   type Icon,
@@ -36,7 +37,17 @@ import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
 import { RawNotice } from "./RawNotice";
-import { ProcessFold, StepChevron, SubagentStep, ThinkingStep, ToolsBlockView, WorkflowProgress } from "./ToolCalls";
+import {
+  DiffCounts,
+  ProcessFold,
+  SessionCwdProvider,
+  StepChevron,
+  SubagentStep,
+  ThinkingStep,
+  ToolsBlockView,
+  useSessionCwd,
+  WorkflowProgress,
+} from "./ToolCalls";
 
 const COPIED_MS = 1500;
 
@@ -75,6 +86,7 @@ import { groupThings, openByDefault, resultLines } from "@/model/things";
 export function Timeline({
   turns,
   role,
+  cwd,
   live,
   now,
   onRespond,
@@ -82,6 +94,8 @@ export function Timeline({
 }: {
   turns: TurnView[];
   role: Role;
+  /** The session's working directory (`SessionView.cwd`), used to shorten paths inside it. */
+  cwd?: string;
   /** The agent is working (not waiting on the user): the running turn shows what it does. */
   live: boolean;
   /** The Firelink's clock, for the times that run. */
@@ -98,7 +112,8 @@ export function Timeline({
     if (thing.turns.some((t) => t.blocks.some((b) => b.kind === "leader"))) defaults.add(thing.id);
   }
   return (
-    <ol className="flex flex-col gap-6">
+    <SessionCwdProvider cwd={cwd}>
+      <ol className="flex flex-col gap-6">
       {things.map((thing) => {
         const open = toggled[thing.id] ?? defaults.has(thing.id);
         const { lines, more } = resultLines(thing);
@@ -137,7 +152,8 @@ export function Timeline({
           </li>
         );
       })}
-    </ol>
+      </ol>
+    </SessionCwdProvider>
   );
 }
 
@@ -163,7 +179,7 @@ function TurnBody({
     const pieces = splitFinishedTurn(turn.blocks);
     const foldCount = pieces.filter((p) => p.kind === "fold").length;
     const turnDuration =
-      foldCount === 1 && turn.endedAt && turn.startedAt && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
+      foldCount === 1 && turn.endedAt !== undefined && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
     const changes = turnFileEdits(turn.blocks);
 
     return (
@@ -209,26 +225,23 @@ function TurnBody({
 
 function ChangeFileRow({ file }: { file: TurnFileEdit }) {
   const [open, setOpen] = useState(false);
+  const cwd = useSessionCwd();
   const expandable = Boolean(file.diff);
+  const shownPath = relativeToCwd(file.path, cwd);
 
   const rowClass =
     "flex min-h-ctl-xs w-full min-w-0 items-center gap-2 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover";
 
   const pathSpan = (
     <span dir="rtl" className={cn("min-w-0 flex-1 truncate text-left font-mono text-xs text-text", !expandable && "select-text")}>
-      <bdi dir="ltr">{file.path}</bdi>
+      <bdi dir="ltr">{shownPath}</bdi>
     </span>
   );
 
   const content = (
     <>
       {!expandable ? <Tooltip label={file.path}>{pathSpan}</Tooltip> : pathSpan}
-      {file.added || file.removed ? (
-        <span className="shrink-0 font-mono text-xs tabular-nums">
-          <span className="text-diff-added">+{file.added}</span>{" "}
-          <span className="text-diff-removed">−{file.removed}</span>
-        </span>
-      ) : null}
+      <DiffCounts added={file.added} removed={file.removed} />
       {expandable ? <StepChevron open={open} /> : null}
     </>
   );
@@ -267,16 +280,11 @@ function TurnChangesCard({ changes }: { changes: TurnChanges }) {
     <Card padding="sm">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2">
-          <ChangesIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
+          <EditFileIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text tabular-nums">
             改了 {changes.files.length} 个文件
           </span>
-          {changes.added || changes.removed ? (
-            <span className="shrink-0 font-mono text-xs tabular-nums">
-              <span className="text-diff-added">+{changes.added}</span>{" "}
-              <span className="text-diff-removed">−{changes.removed}</span>
-            </span>
-          ) : null}
+          <DiffCounts added={changes.added} removed={changes.removed} />
         </div>
         <ul className="flex flex-col gap-0.5">
           {visible.map((file) => (
@@ -301,23 +309,25 @@ function TurnChangesCard({ changes }: { changes: TurnChanges }) {
 const turnTotal = (ms: number) => (ms >= 60_000 ? `这一轮 ${duration(ms)}` : "");
 
 /**
- * The turn's last line. Running: what it does now (「跑 `npm test` · 12 秒」),
+ * The turn's last line. Running: what it does now (「运行 `npm test` · 12 秒」),
  * using the `motion-shimmer` highlight sweep instead of a spinner (spec E / Web 9.7),
  * the step's time by the second and, past a minute, the turn's. Interrupted: when,
  * muted; the user stopped it, so it is not an error (5.5).
  */
 function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: number }) {
+  const cwd = useSessionCwd();
   if (turn.state === "interrupted") {
     return <p className="text-xs text-tertiary tabular-nums">已中断 · {clock(turn.endedAt ?? turn.startedAt)}</p>;
   }
   if (turn.state !== "running" || !live) return null;
   const activity = currentActivity(turn);
+  const subject = activity.subject ? relativeToCwd(activity.subject, cwd) : undefined;
   return (
     <p className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
       {!USE_ACTIVITY_SHIMMER ? <Spinner size="sm" /> : null}
       <span className={cn("min-w-0 truncate", USE_ACTIVITY_SHIMMER && "motion-shimmer")}>
         {activity.verb}
-        {activity.subject ? <span className="ml-1 font-mono text-xs">{activity.subject}</span> : null}
+        {subject ? <span className="ml-1 font-mono text-xs">{subject}</span> : null}
       </span>
       {activity.since !== undefined ? (
         <span className="shrink-0 text-xs text-tertiary tabular-nums">

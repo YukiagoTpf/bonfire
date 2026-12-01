@@ -47,6 +47,7 @@ import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
 import { Timeline } from "./Timeline";
+import { SessionCwdProvider } from "./ToolCalls";
 import { WorkerDisclosure } from "./WorkerDisclosure";
 import { WorkerPane } from "./WorkerPane";
 
@@ -247,6 +248,7 @@ export function SessionView({
               <ChatTimeline
                 turns={detail.turns}
                 handoffs={session.handoffs}
+                cwd={session.cwd}
                 readOnly={session.ended}
                 live={session.attention === "working"}
                 now={hub.now}
@@ -258,6 +260,7 @@ export function SessionView({
               <Timeline
                 turns={detail.turns}
                 role={session.role}
+                cwd={session.cwd}
                 live={session.attention === "working"}
                 now={hub.now}
                 onOpenSession={openWorkerOrSession}
@@ -284,7 +287,11 @@ export function SessionView({
             data-safe-composer={safeBottom ? "" : undefined}
             className={safeBottom ? "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3 sm:px-6"}
           >
-            {showPinnedAsk ? <PinnedAsk session={session} onOpenWorker={openWorkerOrSession} /> : null}
+            {showPinnedAsk ? (
+              <SessionCwdProvider cwd={session.cwd}>
+                <PinnedAsk session={session} onOpenWorker={openWorkerOrSession} />
+              </SessionCwdProvider>
+            ) : null}
             <SessionComposer
               key={session.id}
               field={composer}

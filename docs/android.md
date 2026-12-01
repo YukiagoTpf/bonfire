@@ -21,7 +21,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | App 内更新 | `Updater` 不变。页面经桥看状态、点「更新」 |
 | 扫码 | Google code scanner，经桥返回扫到的文字 |
 | 选文件、拍照 | WebView 的文件选择交给系统选择器；`accept` 是图片时可以拍照 |
-| 打开文件 | 页面要打开的附件由原生下载，用 `FileProvider` 交给别的 App |
+| 打开文件 | 附件由原生下载。HTML 在独立的原生 WebView 打开；其余用 `FileProvider` 交给别的 App |
 | 端口转发 | 主人设备可在独立的原生 WebView 打开电脑上的网页。监听回环地址，隧道走当前页面的连接（第 5.2 节） |
 | 深链 | `bonfire://kindle`、`approve`、`warp`、`space`、`project`、`home`、`home/needs_you`、`pair-request`，原生解析后发给页面（第 4.3 节 `route`） |
 | 返回键、键盘、系统栏、折叠屏、深色 | 第 7 节 |
@@ -69,7 +69,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | `uploadEnd` | `{upload}` | `{status, body}`，`body` 是 hub 的 JSON 回复（≤ 64 KiB） |
 | `uploadAbort`（cast） | `{upload}` | |
 | `openExternal` | `{url}` | 只收 `http`、`https` |
-| `openFile` | `{path, name, type}` | `path` 为 `/v1/blobs/<32 位十六进制>`，可带 `?session=<会话键>` 供 hub 在缓存未命中时回源。原生下载后交给别的 App |
+| `openFile` | `{path, name, type}` | `path` 为 `/v1/blobs/<32 位十六进制>`，可带 `?session=<会话键>` 供 hub 在缓存未命中时回源。HTML 原生预览，其余交给别的 App |
 | `portTitle` | `{machine, env, port}` | 探测 `/` 并缓存 60 秒。返回标题，无标题是空字符串，连不上是 `null` |
 | `openPort` | `{machine, env, port, path}` | 打开原生端口页。`path` 从单个 `/` 开始；可带查询和片段 |
 | `settings` | 无 | 推送和常驻通知的设置、通知权限、版本（4.4） |
@@ -139,6 +139,9 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 - 上传：WebView 拦请求时拿不到请求体，所以走桥（4.2 的 `upload*`）。原生边收边转给 `POST /v1/uploads`，上限 500 MiB，空闲 10 分钟超时。换空间或移除空间时中止。
 - 头像改图（`PUT`）也拿不到请求体：Android 上先不给改，同跨域空间（`web-ui.md` 第 8.1 节）。
 - 下载和「用别的 App 打开」走 `openFile`。
+- `text/html` 或文件名以 `.html` / `.htm` 结尾时，用隔离的 `https://file.bonfire.invalid/` 来源。
+  只有主框架能读附件，允许网页脚本、站点子资源和页内锚点。点外链才交给浏览器。
+  关闭时清除此站点的数据。页头可分享原文件。
 
 ## 7. 系统
 
@@ -181,7 +184,6 @@ Compose 界面里有、React 还没有的，先不带过去，以后在 React �
 | 功能 | 现在 |
 | --- | --- |
 | 端口转发 | 原生端口页和桥已提供；React 会话入口待接 |
-| HTML 附件页 | 交给别的 App 打开 |
 | 看板（插件的列） | 没有 |
 | 各家族的人设图 | 能看，不能换 |
 | 草稿跟着走（`SaveDraft`） | 草稿只存在本机页面里，不同步到别的设备 |

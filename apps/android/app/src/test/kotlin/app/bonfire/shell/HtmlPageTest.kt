@@ -1,4 +1,4 @@
-package app.bonfire.ui
+package app.bonfire.shell
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +13,7 @@ class HtmlPageTest {
         assertTrue(isHtml("TEXT/HTML", "report"))
         assertTrue(isHtml("application/octet-stream", "report.html"))
         assertTrue(isHtml("", "Report.HTM"))
+        assertTrue(isHtml(null, "report.html"))
         assertFalse(isHtml("text/plain", "notes.txt"))
         assertFalse(isHtml("application/pdf", "report.html.pdf"))
         assertFalse(isHtml("text/plain", "html"))
@@ -75,6 +76,14 @@ class HtmlPageTest {
         assertEquals(HtmlLoad.Network, htmlRequest("http://cdn.example.com/a.png", mainFrame = false))
         assertEquals(HtmlLoad.Block, htmlRequest("file:///android_asset/x.js", mainFrame = false))
         assertEquals(HtmlLoad.Block, htmlRequest("content://app.bonfire.files/blobs/x", mainFrame = false))
+    }
+
+    @Test
+    fun externalMainFrameRequestsCannotBypassNavigationPolicy() {
+        assertEquals(HtmlLoad.Block, htmlRequest("https://example.com/", mainFrame = true))
+        assertEquals(HtmlLoad.Block, htmlRequest("https://appassets.androidplatform.net/android.html", mainFrame = true))
+        assertEquals(HtmlLoad.Block, htmlRequest(HTML_URL, mainFrame = true, method = "POST"))
+        assertEquals(HtmlLoad.Block, htmlRequest("https://test@$HTML_HOST/", mainFrame = true))
     }
 
     @Test

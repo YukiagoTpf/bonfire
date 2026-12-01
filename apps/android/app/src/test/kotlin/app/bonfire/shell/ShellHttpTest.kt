@@ -43,6 +43,22 @@ class ShellHttpTest {
         assertEquals(Triple("Bonfire test-token", "bytes=0-2", null), requests.poll(1, TimeUnit.SECONDS))
     }
 
+    @Test fun htmlContentTypeIsAvailableToOpenFileWhileMediaStaysAnAttachment() = withServer { server, http ->
+        val path = "/v1/blobs/" + "b".repeat(32)
+        server.createContext(path) { exchange ->
+            exchange.use {
+                exchange.responseHeaders.set("Content-Type", "text/html; charset=UTF-8")
+                exchange.sendResponseHeaders(200, 3)
+                exchange.responseBody.write("doc".toByteArray())
+            }
+        }
+        val response = http.media(checkNotNull(http.current), path, "GET", emptyMap())
+        assertEquals("application/octet-stream", response.type)
+        assertEquals("attachment", response.headers["Content-Disposition"])
+        assertTrue(isHtml(response.sourceType, "attachment"))
+        assertEquals("doc", response.body.use { it.readBytes().decodeToString() })
+    }
+
     @Test fun uploadStreamsBodyAndSpaceSwitchAbortsOtherTransfers() = withServer { server, http ->
         val requests = LinkedBlockingQueue<Pair<String?, String>>()
         server.createContext("/v1/uploads") { exchange ->

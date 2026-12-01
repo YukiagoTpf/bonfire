@@ -45,6 +45,7 @@ import app.bonfire.shell.BridgeArgs
 import app.bonfire.shell.BridgeDispatcher
 import app.bonfire.shell.BridgeFailure
 import app.bonfire.shell.BridgeOp
+import app.bonfire.shell.HtmlBrowserPage
 import app.bonfire.shell.MediaTooLarge
 import app.bonfire.shell.Navigation
 import app.bonfire.shell.PortBrowserPage
@@ -53,6 +54,7 @@ import app.bonfire.shell.ShellBrowserPage
 import app.bonfire.shell.ShellHttp
 import app.bonfire.shell.ShellPolicy
 import app.bonfire.shell.ShellRoute
+import app.bonfire.shell.isHtml
 import app.bonfire.update.UpdateState
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -470,10 +472,11 @@ class MainActivity : ComponentActivity() {
     private suspend fun openFile(args: BridgeArgs) {
         val path = checkNotNull(ShellPolicy.openFile(args.text("path", 2112)))
         val space = shell.http.current ?: throw BridgeFailure("no_space", "还没有连接 Firelink")
-        val name = args.text("name", 1024, empty = true).substringAfterLast('/').substringAfterLast('\\')
-            .filterNot { it.isISOControl() }.trim('.').take(64).ifBlank { "attachment" }
+        val leaf = args.text("name", 1024, empty = true).substringAfterLast('/').substringAfterLast('\\')
+            .filterNot { it.isISOControl() }
+        val name = leaf.trim('.').take(64).ifBlank { "attachment" }
         val hint = args.text("type", 256, empty = true).toMediaTypeOrNull()?.toString()
-        val (file, type) = withContext(Dispatchers.IO) {
+        val (file, type, html) = withContext(Dispatchers.IO) {
             val response = shell.http.media(space, path, "GET", emptyMap())
             response.body.use { input ->
                 if (response.status !in 200..299) throw BridgeFailure("download_failed", "Firelink 返回 ${response.status}")
@@ -493,7 +496,8 @@ class MainActivity : ComponentActivity() {
                             output.write(buffer, 0, count)
                         }
                     }
-                    target to (if (response.type == "application/octet-stream") hint ?: response.type else response.type)
+                    val type = if (response.type == "application/octet-stream") hint ?: response.type else response.type
+                    Triple(target, type, isHtml(hint, leaf) || isHtml(response.sourceType, leaf))
                 } catch (error: Exception) {
                     dir.deleteRecursively()
                     throw error
@@ -505,8 +509,21 @@ class MainActivity : ComponentActivity() {
             throw BridgeFailure("no_space", "空间已切换")
         }
         val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+        if (html) {
+            val view = HtmlBrowserPage(this, file, ::openExternal, share = { shareHtml(file, uri) }, dismiss = ::closeBrowser)
+            showBrowser(view)
+            view.start()
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(intent, "打开附件"))
+    }
+
+    private fun shareHtml(file: File, uri: Uri) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/html").putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(file.name, uri)
+        startActivity(Intent.createChooser(send, file.name))
     }
 
     private fun pickFile(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) {

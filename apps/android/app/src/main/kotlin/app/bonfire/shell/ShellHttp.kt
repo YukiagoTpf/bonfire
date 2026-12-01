@@ -76,7 +76,8 @@ internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
             if (status !in 200..299 && status !in 400..599 && status != 304) throw IOException("invalid media status")
             if (received.header("Content-Length")?.toLongOrNull()?.let { it > ShellPolicy.MAX_MEDIA } == true ||
                 received.body.contentLength() > ShellPolicy.MAX_MEDIA) throw MediaTooLarge()
-            val type = ShellPolicy.mediaType(received.header("Content-Type"), status)
+            val sourceType = received.header("Content-Type")
+            val type = ShellPolicy.mediaType(sourceType, status)
             val headers = mediaHeaders.toMutableMap()
             for (name in responseHeaders) received.header(name)?.let { headers[name] = it }
             if (type == "application/octet-stream") headers["Content-Disposition"] = "attachment"
@@ -90,7 +91,7 @@ internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
                     space.done(call)
                 }
             }
-            return MediaResponse(status, type, headers, stream)
+            return MediaResponse(status, type, headers, stream, sourceType)
         } catch (e: Exception) {
             response?.close()
             space.done(call)
@@ -114,6 +115,7 @@ internal data class MediaResponse(
     val type: String,
     val headers: Map<String, String>,
     val body: InputStream,
+    val sourceType: String?,
 )
 
 private class BoundedMedia(input: InputStream, private val space: ShellHttp.Space, private val done: () -> Unit) :

@@ -38,7 +38,7 @@ test('the preload returns only a path string for a user-provided File', () => {
   }
 });
 
-test('space windows refuse navigation and opening on drop, and abort uploads on switch', () => {
+test('space windows refuse navigation on drop and keep uploads scoped to their window and credentials', async () => {
   const records = [{ id: 'first' }, { id: 'second' }];
   let id = 0;
   let privileges;
@@ -48,10 +48,16 @@ test('space windows refuse navigation and opening on drop, and abort uploads on 
       this.preferences = options.webPreferences;
       this.webContents = new EventEmitter();
       this.webContents.id = ++id;
+      this.webContents.send = () => {};
       this.webContents.setWindowOpenHandler = (handler) => { this.open = handler; };
     }
-    isDestroyed() { return false; }
-    hide() {}
+    isDestroyed() { return this.destroyed === true; }
+    isVisible() { return false; }
+    hide() { this.emit('hide'); }
+    destroy() {
+      this.destroyed = true;
+      this.emit('closed');
+    }
     loadURL() { return new Promise(() => {}); }
   }
   const electron = {
@@ -61,26 +67,40 @@ test('space windows refuse navigation and opening on drop, and abort uploads on 
     BrowserWindow: Window,
     session: { fromPartition: () => ({
       setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
+      clearStorageData: async () => {},
       protocol: { handle() {} },
       webRequest: { onBeforeRequest(_filter, handler) { this.beforeRequest = handler; } },
     }) },
     protocol: { registerSchemesAsPrivileged([scheme]) { privileges = scheme.privileges; } },
     nativeTheme: {},
   };
-  const showSpace = loadSource('main.cjs', {
-    AbortController, process, records,
+  const { createSpaceWindow, showSpace, savePairedSpace, retire } = loadSource('main.cjs', {
+    AbortController, process, records, setTimeout() {},
     require(name) {
       if (name === 'electron') return electron;
       if (name.startsWith('node:')) return require(name);
       if (name === './network.cjs') return { verifiedAgent() {} };
       if (name === './protocol.cjs') return { serveUI() {} };
+      if (name === './relay.cjs') return { online: () => false };
       return {};
     },
-  }, 'spaces = { find: (id) => records.find((record) => record.id === id) }; showSpace');
+  }, `
+    spaces = {
+      find: (id) => records.find((record) => record.id === id),
+      add: async (next) => { records[records.indexOf(spaces.find(next.id))] = next; },
+      view: () => ({ spaces: [] }),
+    };
+    daemon = { status: {}, view() {} };
+    signIn = { cancel() {} };
+    ({ createSpaceWindow, showSpace, savePairedSpace, retire })
+  `);
 
   assert.equal(privileges.supportFetchAPI, true);
   assert.equal(privileges.stream, true);
-  const first = showSpace('first');
+  const first = createSpaceWindow(records[0]);
+  const signal = first.uploadController.signal;
+  assert.equal(signal.aborted, false);
+  assert.equal(showSpace('first'), first);
   const url = 'file:///home/me/dropped';
   const { win } = first;
   assert.equal(win.preferences.navigateOnDragDrop, false);
@@ -92,12 +112,23 @@ test('space windows refuse navigation and opening on drop, and abort uploads on 
   assert.equal(win.open({ url }).action, 'deny');
   first.session.webRequest.beforeRequest({ url }, (decision) => assert.equal(decision.cancel, true));
 
-  const signal = first.uploadController.signal;
-  assert.equal(signal.aborted, false);
   const second = showSpace('second');
-  assert.equal(signal.aborted, true);
-  assert.equal(second.uploadController.signal.aborted, false);
+  const secondSignal = second.uploadController.signal;
+  assert.equal(signal.aborted, false);
   assert.equal(showSpace('first'), first);
-  assert.equal(second.uploadController.signal.aborted, true);
-  assert.equal(first.uploadController.signal.aborted, false);
+  assert.equal(first.uploadController.signal, signal);
+  assert.equal(secondSignal.aborted, false);
+
+  const newRecord = { id: 'first' };
+  await savePairedSpace(newRecord, first);
+  assert.equal(signal.aborted, true);
+  assert.equal(first.retired, undefined); // The old window can still show the approval.
+  const replacement = showSpace('first');
+  assert.equal(replacement.record, newRecord);
+  assert.equal(replacement.uploadController.signal.aborted, false);
+
+  second.win.destroy();
+  assert.equal(secondSignal.aborted, true);
+  retire(replacement);
+  assert.equal(replacement.uploadController.signal.aborted, true);
 });

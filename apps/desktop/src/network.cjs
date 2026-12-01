@@ -165,7 +165,7 @@ function relayAgent(space, offer, token) {
   return agent;
 }
 
-function request(origin, resource, { agent, method = 'GET', headers = {}, body, signal } = {}) {
+function request(origin, resource, { agent, method = 'GET', headers = {}, body, signal, idleTimeoutMs = 45_000 } = {}) {
   const target = new URL(resource, origin);
   if (target.origin !== origin || target.protocol !== 'https:') throw new Error('无效的 Firelink 请求');
   return new Promise((resolve, reject) => {
@@ -177,7 +177,7 @@ function request(origin, resource, { agent, method = 'GET', headers = {}, body, 
       }
       resolve(res);
     });
-    req.setTimeout(45_000, () => req.destroy(new Error('Firelink 请求超时')));
+    req.setTimeout(idleTimeoutMs, () => req.destroy(new Error('Firelink 请求超时')));
     req.once('error', reject);
     if (body instanceof Readable) {
       body.once('error', (error) => req.destroy(error));

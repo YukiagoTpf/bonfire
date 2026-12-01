@@ -188,7 +188,30 @@ test('forwards scoped uploads over the verified HTTP route', { timeout: 25_000 }
     assert.equal(reply.status, 400);
   });
 
-  await t.test('aborts a running upload on a space switch and refuses a retired context', async () => {
+  await t.test('allows the hub up to ten idle minutes only on the upload route', async (t) => {
+    const send = https.request;
+    const idleTimeouts = [];
+    t.mock.method(https, 'request', (...args) => {
+      const outgoing = send(...args);
+      idleTimeouts.push(t.mock.method(outgoing, 'setTimeout'));
+      return outgoing;
+    });
+    const handle = (req, res) => {
+      req.resume();
+      req.once('end', () => respond(res, req.method === 'POST' ? 201 : 200, '{}'));
+    };
+    server.on('request', handle);
+    t.after(() => server.off('request', handle));
+
+    const uploaded = await serve(post(upload + session, 'fixture'));
+    const avatar = await serve(new Request('bonfire-app://ui/v1/personas/fire_keeper'));
+    assert.equal(uploaded.status, 201);
+    assert.equal(avatar.status, 200);
+    await avatar.text();
+    assert.deepEqual(idleTimeouts.map((spy) => spy.mock.calls[0].arguments[0]), [600_000, 45_000]);
+  });
+
+  await t.test('aborts a running upload when its scope ends and refuses a retired context', async () => {
     let cancelled = false;
     const stream = new ReadableStream({
       start(source) { source.enqueue(Buffer.from('fixture')); },

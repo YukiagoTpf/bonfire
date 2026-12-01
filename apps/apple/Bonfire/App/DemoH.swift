@@ -324,6 +324,7 @@ extension DemoFleet {
                 $0.rev = 2
             },
         ]
+        augmentSessionDemo(&f, now: now)
         return f
     }
 

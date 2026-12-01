@@ -71,6 +71,7 @@
 | 只读模式 | `eye` | `Visibility` | `ReadOnlyIcon`（`Eye`） |
 | 置顶项目、取消置顶 | `pin`、`pin.slash` | `PushPin`（实心、空心） | `PinIcon`、`UnpinIcon`（`Pin`、`PinOff`） |
 | 看改动 | `plus.forwardslash.minus` | `Difference` | `ChangesIcon`（`Diff`） |
+| 检视（会话上下文面板） | `sidebar.right` | — | — |
 | App 更新、Firelink 有新版（2026-11-06） | `arrow.down.circle` | `SystemUpdate` | `UpdateIcon`（`CircleArrowDown`） |
 | 排列方式（已删：墙 2026-11-05 晚去掉了，`layout.md` 第 11 节；图标不再用） | `rectangle.grid.2x2` | `GridView` | —（已删） |
 | 上下文占比（已删：瓦片去掉了；图标不再用） | `gauge.with.needle` | `Speed` | —（已删） |

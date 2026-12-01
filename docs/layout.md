@@ -752,6 +752,9 @@ iOS 的发版包从 2026-11-29 起默认是布局 H（iPhone 横带，iPad 分�
 - iPhone 保留横带「侧栏 | Fire Keeper | Agents」，打开先在 Fire Keeper。左滑去 Agents，右滑拉出侧栏。左边缘留给系统返回。顶部胶囊用圆形 Fire Keeper 头像和「Agents」切换，Agents 有待答时带红点。已在 Fire Keeper 页时再点头像打开侧栏，也可用读屏的「打开侧边栏」操作。
 - iPad 常规宽度时使用常驻侧栏和右侧详情（`HPadShell`、`NavigationSplitView`）。侧栏里的空间切换见第 12.9 节。
 - Agents 按项目列 Smith 和在跑的 Leader，下面是独行。符合条件的待答可在行内展开，危险权限和复杂卡片进会话。文字求助的草稿按问题记，问题变了从空白开始。打字时保持列表位置。
+- 会话页顶栏下方最多固定一条胶囊浮条：Smith 或 Leader 显示下属汇总（`ChildrenEntry`：红环为要你回答、静止琥珀点为工作中，如 `4 个 Leader · 1 个等你 ›`、`2 个 Worker 在跑 · 1 个等你 ›`），点开为 `medium`/`large` 分组列表（`等你` / `在跑` / `做完未看` / 折叠的 `已完成 N`），左滑「停止」复用意向确认，点行先无动画压栈子会话再收起面板（`ui-guidelines.md` 9.5）。Worker 页用单行 `<Leader 标题> 的 Worker · 只读` 浮条与「接管」替换摘要条，未接管时不放输入栏，保留待答卡与能力允许时的底部「中断这一轮」及「打开终端」。
+- Smith 对话按时间顺序在对应轮次后嵌入「开了 Leader · <标题> ›」单行事件（尾部带实时状态标），移除对话末尾的「它开的 Leader」卡片与旧「对话 | 队伍」分段标签和宽栏。Leader 页导航返回目标显示 `<项目> Smith`。
+- 上下文「检视」（Leader 看清单+改动；Smith 嵌入项目账本/任务+改动；独行有改动时看改动）按水平尺寸类切换载体：iPhone 紧凑宽度下不挂载 `.inspector`，使用 `.sheet` 呈现，且顶栏右侧除返回外最多一个「⋯」控件（将「检视」「看改动」「打开终端」等收入其中）；iPad 常规宽度使用顶栏 `sidebar.right` 按钮切换右侧 `.inspector`，下属 Leader/Worker 仍走汇总浮条与面板以免与 `.inspector` 冲突。通过「需要你」打开会话带 `openAtAsk`，自动滚到待答卡片或转交简报。
 
 ### 12.4 Fire Keeper 页
 

@@ -1,29 +1,9 @@
 package app.bonfire.data
 
 import android.content.Context
-import app.bonfire.net.LinkStatus
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.net.URLDecoder
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-/** How the active link reaches a space (docs/spaces.md §2.3, §3.2). */
-sealed interface SpaceTransport {
-    data object Direct : SpaceTransport
-
-    data class Relay(val viaHubId: String, val viaHubName: String) : SpaceTransport {
-        /** Accessibility label for the relay mark: 「经<P 名>中转」. */
-        val contentDescription: String
-            get() {
-                val clean = viaHubName.trim()
-                return if (clean.isEmpty()) "经中转连接" else "经${clean}中转"
-            }
-    }
-
-    val isRelayed: Boolean get() = this is Relay
-}
 
 /** Proxy connection details for reaching a space through an online relaying hub (docs/spaces.md §2.2–2.3). */
 data class RelayRoute(
@@ -35,13 +15,6 @@ data class RelayRoute(
     val proxyDeviceId: String,
     val proxyToken: String,
 )
-
-/**
- * Per-space isolation and switching (docs/spaces.md §5 S4): Android is
- * transitional, so it keeps the paired hub list, isolates every tab/list/
- * badge to the active space, and exposes a minimal switcher + notification
- * routing without cross-space mixing.
- */
 
 interface ActiveHubStore {
     fun load(): String?
@@ -112,15 +85,6 @@ class ActiveSpace(private val store: ActiveHubStore) {
     }
 }
 
-/** One entry in the space switcher row. */
-data class SwitcherSpace(
-    val hubId: String,
-    val name: String,
-    val active: Boolean,
-    val hasWaiting: Boolean,
-    val relayDescription: String? = null,
-)
-
 /** Parsed destination from a notification tap or deep-link intent. */
 data class NotificationRoute(
     val hubId: String? = null,
@@ -151,47 +115,17 @@ object Spaces {
         return states.first().account.hubId
     }
 
-    /** Returns only the single active hub state so nothing downstream can mix spaces. */
-    fun scope(states: List<HubState>, activeHubId: String?): List<HubState> {
-        val id = resolveActiveHubId(activeHubId, states) ?: return emptyList()
-        return states.filter { it.account.hubId == id }
-    }
-
-    /** Waiting count computed strictly from [h]'s own fleet (boards included). */
-    fun waitingCount(h: HubState, now: Long): Int {
-        val only = listOf(h)
-        return Home.of(placed(only, now), boards = BoardEnv.all(only, now)).waitingCount
-    }
-
     /**
-     * Whether [h] has waiting items for the switcher red dot:
-     * uses [h]'s own live fleet when online, else matches `hub_id` against
-     * `LinkedSpace` advertised by other online hubs (`docs/spaces.md`, S4/relay).
-     */
-    fun hasWaiting(h: HubState, allStates: List<HubState>, now: Long): Boolean {
-        if (h.status is LinkStatus.Online && h.fleet.rev > 0) {
-            return waitingCount(h, now) > 0
-        }
-        val targetId = h.account.hubId
-        return allStates.any { other ->
-            other.account.hubId != targetId &&
-                other.status is LinkStatus.Online &&
-                (other.fleet.spaces[targetId]?.waiting ?: 0) > 0
-        }
-    }
-
-    /**
-     * Finds a relay route for [targetHubId]: only an online other hub P whose
+     * Finds a relay route for [targetHubId]: only another paired hub whose
      * own transport is direct and whose `fleet.spaces` lists [targetHubId] with
-     * `relay = true` over a TLS URL (`https://` / `wss://`). Prefers `reachable`.
+     * `relay = true` over a TLS URL. Prefers `reachable`; the fleet may come from disk.
      */
-    fun relayRoute(targetHubId: String, candidates: List<HubState>, requireOnline: Boolean = true): RelayRoute? {
+    fun relayRoute(targetHubId: String, candidates: List<HubState>): RelayRoute? {
         if (targetHubId.isBlank()) return null
         val ordered = candidates.sortedByDescending { it.fleet.spaces[targetHubId]?.reachable == true }
         for (c in ordered) {
             if (c.account.hubId == targetHubId) continue
-            if (requireOnline && c.status !is LinkStatus.Online) continue
-            if (c.transport.isRelayed) continue
+            if (c.relayed) continue
             val linked = c.fleet.spaces[targetHubId] ?: continue
             if (!linked.relay) continue
             if (c.account.deviceId.isBlank() || c.account.token.isBlank()) continue
@@ -223,41 +157,6 @@ object Spaces {
         val port = url.port
         if (port !in 1..65535) return null
         return host to port
-    }
-
-    /**
-     * Chips for the top space switcher. Hidden (empty) when at most one hub is
-     * paired; only other spaces show a red dot when they have waiting items.
-     */
-    fun switcher(states: List<HubState>, activeHubId: String?, now: Long): List<SwitcherSpace> {
-        if (states.size <= 1) return emptyList()
-        val resolved = resolveActiveHubId(activeHubId, states)
-        return states.map { h ->
-            val isActive = h.account.hubId == resolved
-            val relayDesc = if (h.status is LinkStatus.Online) {
-                (h.transport as? SpaceTransport.Relay)?.contentDescription
-            } else {
-                null
-            }
-            SwitcherSpace(
-                hubId = h.account.hubId,
-                name = spaceName(h),
-                active = isActive,
-                hasWaiting = !isActive && hasWaiting(h, states, now),
-                relayDescription = relayDesc,
-            )
-        }
-    }
-
-    /**
-     * Unreachable notice for the active space (docs/spaces.md §3.2):
-     * "连不上 <空间>，显示的是 HH:mm 的缓存" (with date when from an earlier day).
-     */
-    fun unreachableNotice(h: HubState?, now: Long): String? {
-        if (h == null || !h.stale(now) || h.status is LinkStatus.Rejected) return null
-        val name = spaceName(h)
-        return if (h.heardAt > 0) "连不上 $name，显示的是 ${formatCacheTime(h.heardAt, now)} 的缓存"
-        else "连不上 $name，显示的是缓存"
     }
 
     /** Reads `hub_id` (preferred) or legacy `hub` from a push payload or extras map. */
@@ -358,11 +257,4 @@ object Spaces {
         }
         return null
     }
-}
-
-/** When a cache is from: HH:mm today, else MM/dd HH:mm. */
-fun formatCacheTime(ms: Long, now: Long): String {
-    val day = SimpleDateFormat("yyyyMMdd", Locale.getDefault())
-    val pattern = if (day.format(Date(ms)) == day.format(Date(now))) "HH:mm" else "MM/dd HH:mm"
-    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(ms))
 }

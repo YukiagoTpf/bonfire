@@ -1,9 +1,7 @@
 package app.bonfire.net
 
-import app.bonfire.data.ApproveLink
 import app.bonfire.data.HubAccount
 import app.bonfire.data.normalizeHubUrl
-import app.bonfire.data.parseApproveLink
 import app.bonfire.data.parseQueryParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -32,9 +30,6 @@ object Pairing {
         if (pin.isNotEmpty() && !CertPin.valid(pin)) return null
         return KindleLink(hub, code, pin)
     }
-
-    /** Parses `bonfire://approve?hub=<url>&req=<id>&code=<4-digits>[&pin=sha256:<hex>]`. */
-    fun parseApprove(text: String): ApproveLink? = parseApproveLink(text)
 
     /** https://host[:port] without a trailing slash, or null. */
     fun normalizeUrl(s: String): String? = normalizeHubUrl(s)

@@ -9,7 +9,7 @@ import app.bonfire.data.RelayRoute
 import app.bonfire.net.CloseCode
 import app.bonfire.net.HubDialer
 import app.bonfire.net.HubError
-import app.bonfire.net.HubLink
+import app.bonfire.net.HubProtocol
 import app.bonfire.net.LocalNetwork
 import bonfire.v1.ClientHello
 import bonfire.v1.ClientState
@@ -310,8 +310,8 @@ internal class ShellWires(
             if (withTimeoutOrNull(3_000) { opened.await() } != true) return@coroutineScope null
             val welcome = try {
                 peer.call(Envelope(client_hello = ClientHello(
-                    protocol_version = HubLink.PROTOCOL_VERSION, app_version = BuildConfig.VERSION_NAME,
-                    platform = "android", device_id = account.deviceId, capabilities = HubLink.CLIENT_CAPABILITIES,
+                    protocol_version = HubProtocol.PROTOCOL_VERSION, app_version = BuildConfig.VERSION_NAME,
+                    platform = "android", device_id = account.deviceId, capabilities = HubProtocol.CLIENT_CAPABILITIES,
                 )), 3_000).welcome
             } catch (_: HubError) {
                 if (HubDialer.rejected(peer.code)) throw NativeReplies.disconnected()
@@ -386,7 +386,7 @@ private class WirePeer(
     fun send(bytes: ByteString): Boolean = socket.send(bytes)
 
     fun event(frame: Envelope): Boolean =
-        send(Envelope.ADAPTER.encode(frame.copy(v = HubLink.PROTOCOL_VERSION)).toByteString()).also { if (!it) socket.cancel() }
+        send(Envelope.ADAPTER.encode(frame.copy(v = HubProtocol.PROTOCOL_VERSION)).toByteString()).also { if (!it) socket.cancel() }
 
     override suspend fun call(body: Envelope, timeout: Long): Envelope =
         replies.call(body, timeout) { send(Envelope.ADAPTER.encode(it).toByteString()) }
@@ -394,7 +394,7 @@ private class WirePeer(
     override suspend fun interaction(id: String): Interaction? = card(id)
 
     fun background() {
-        send(Envelope.ADAPTER.encode(Envelope(v = HubLink.PROTOCOL_VERSION,
+        send(Envelope.ADAPTER.encode(Envelope(v = HubProtocol.PROTOCOL_VERSION,
             client_state = ClientState(foreground = false))).toByteString())
     }
 

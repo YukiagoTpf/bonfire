@@ -1,10 +1,7 @@
 package app.bonfire.data
 
 import app.bonfire.net.CertPin
-import app.bonfire.net.HubError
-import app.bonfire.net.LinkStatus
 import bonfire.v1.PairRequest
-import bonfire.v1.PairRequestOrigin
 import bonfire.v1.PairRequestsUpdate
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
@@ -24,13 +21,6 @@ data class ApproveLink(
     val pin: String = "",
 )
 
-/** Result of finding the paired space for an [ApproveLink]. */
-sealed interface SpaceMatch {
-    data class Matched(val hub: HubState) : SpaceMatch
-    data class NotOwner(val hub: HubState) : SpaceMatch
-    data object NotPaired : SpaceMatch
-}
-
 /** Content for a `pair_request` FCM notification (docs/protocol.md §9.8, §13.2). */
 data class PairRequestPush(
     val hubId: String,
@@ -41,16 +31,6 @@ data class PairRequestPush(
     val matchCode: String,
     val link: String,
 )
-
-/** Whether this device is an owner on an online hub that announced `pair_requests`. */
-fun HubState.supportsPairRequests(): Boolean =
-    account.role == "owner" && PAIR_REQUESTS_CAP in (status as? LinkStatus.Online)?.welcome?.capabilities.orEmpty()
-
-/** Whether to offer "扫码登录电脑" on the management tab (owner only, hidden once connected to an older hub). */
-fun HubState.canOfferScanApprove(): Boolean =
-    account.role == "owner" &&
-        status !is LinkStatus.Rejected &&
-        (status !is LinkStatus.Online || PAIR_REQUESTS_CAP in status.welcome.capabilities)
 
 /** "macOS", "Windows", "Linux" for a machine or pairing request OS. */
 fun osDisplayName(os: String): String = when (os.lowercase()) {
@@ -119,22 +99,8 @@ fun parseApproveLink(text: String): ApproveLink? {
     return ApproveLink(hubUrl = hub, req = req, code = code, pin = pin)
 }
 
-/** Matches [link] against paired [states] by normalized hub address (and pin when supplied). */
-fun matchSpaceForApprove(link: ApproveLink, states: List<HubState>): SpaceMatch {
-    val targetAddr = normalizeHubAddress(link.hubUrl) ?: return SpaceMatch.NotPaired
-    val matches = states.filter { h ->
-        val addrOk = normalizeHubAddress(h.account.url) == targetAddr
-        val pinOk = link.pin.isEmpty() || h.account.pin.trim().equals(link.pin, ignoreCase = true)
-        addrOk && pinOk
-    }
-    if (matches.isEmpty()) return SpaceMatch.NotPaired
-    val owner = matches.firstOrNull { it.account.role == "owner" }
-    return if (owner != null) SpaceMatch.Matched(owner) else SpaceMatch.NotOwner(matches.first())
-}
-
 /** Applies a full [PairRequestsUpdate] from the hub, keeping nothing for non-owner accounts. */
 fun applyPairRequestsUpdate(
-    current: List<PairRequest>,
     update: PairRequestsUpdate,
     isOwner: Boolean,
 ): List<PairRequest> {
@@ -148,45 +114,6 @@ fun applyPairRequestsUpdate(
         }
     }
     return out
-}
-
-fun removePairRequest(current: List<PairRequest>, requestId: String): List<PairRequest> =
-    if (current.isEmpty()) current else current.filterNot { it.request_id == requestId }
-
-/** Unexpired sign-in requests to show on the home screen for [h] (owners only). */
-fun visiblePairRequests(h: HubState, now: Long): List<PairRequest> {
-    if (h.account.role != "owner" || h.pairRequests.isEmpty()) return emptyList()
-    return h.pairRequests.filter { it.expires_at_ms <= 0L || it.expires_at_ms > now }
-}
-
-fun pairRequestOriginText(req: PairRequest): String = when (req.origin) {
-    PairRequestOrigin.PAIR_REQUEST_ORIGIN_MACHINE -> {
-        val machine = req.machine_name.trim().ifEmpty { req.machine_id.trim() }
-        if (machine.isNotEmpty()) "来自已连接的电脑 $machine" else "来自已连接的电脑"
-    }
-    else -> {
-        val ip = req.remote_ip.trim()
-        if (ip.isNotEmpty()) "来自 $ip" else "来自网络请求"
-    }
-}
-
-fun pairRequestPlatformLabel(platform: String): String = when (platform.lowercase()) {
-    "desktop" -> "桌面端"
-    else -> platform
-}
-
-fun pairRequestDeviceSubtitle(req: PairRequest): String = listOf(
-    req.os.trim().takeIf { it.isNotEmpty() }?.let(::osDisplayName),
-    pairRequestPlatformLabel(req.platform.trim()).takeIf { it.isNotEmpty() },
-).filterNotNull().joinToString(" · ")
-
-fun pairRequestErrorText(e: HubError, what: String): String = when (e.code) {
-    "not_found" -> "这个登录请求已经过期或已被处理"
-    "forbidden" -> "只有 owner 设备能批准登录"
-    "unsupported" -> "这个 Firelink 还不支持登录请求"
-    "timeout" -> if (e.inFlight) "可能已经处理了，看电脑和待批列表确认" else "Firelink 没回应，再试一次"
-    "disconnected" -> if (e.inFlight) "可能已经处理了，看电脑和待批列表确认" else "没连上 Firelink，连上后再试"
-    else -> "没能$what" + (e.message?.let { "（$it）" } ?: "")
 }
 
 /** Parses FCM payload for `kind = "pair_request"` (docs/protocol.md §9.8, §13.2). */

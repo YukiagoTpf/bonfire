@@ -8,7 +8,7 @@ agent 一直是 herdr 窗格里那个普通的交互式进程：手机上看到�
 
 - **电脑**：macOS、Linux、Windows 原生和 WSL。需要 herdr 0.9.2 或更新。
 - **agent**：Claude Code、Codex、Pi。Bonfire 启动的、你自己在 herdr 里开的都能接。
-- **App**：iOS / iPadOS（SwiftUI，iOS 26 起）和 Android（Compose，适配折叠屏），各按平台原生来做。
+- **App**：iOS / iPadOS 用 SwiftUI（iOS 26 起）；Android 用原生外壳和共享的 React 界面，适配折叠屏。
   - 每一轮的过程和回答、实时输出；发消息、图片和文件；回答提问、权限确认、计划审批。
   - 换模型、思考强度、权限模式，压缩；新建、结束、恢复会话；看终端，也能接管。
   - 排队消息的立即发送和撤回、从某一句重来、后台任务、改动页、端口转发（在手机上打开 agent 起的网页）。

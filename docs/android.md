@@ -6,7 +6,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 | 层 | 做什么 |
 | --- | --- |
-| 原生（Kotlin） | 一个 Activity 装一个 WebView。凭据（`hubs.enc`）、TLS 和指纹、WebSocket、中转、媒体请求代办、上传、推送、通知上回答、常驻通知、小组件、快捷设置磁贴、App 内更新、扫码、选文件和拍照、深链、返回键、键盘和系统栏、折叠屏 |
+| 原生（Kotlin） | Activity 加载 React 页面，附件和端口预览用独立的 WebView。原生保管凭据（`hubs.enc`），负责连接、媒体、上传和系统集成 |
 | 桥 | 一个 `WebMessageListener`，只对本包页面的来源开放。消息是 JSON，二进制用 base64。每个操作单独校验参数 |
 | 页面（React） | `android.html` 入口。`HubTransport` 讲协议，界面和 Web、桌面同一份：手机宽度用布局 H，折叠屏展开（816 宽）也是布局 H |
 
@@ -160,6 +160,7 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 
 ## 8. 构建和更新
 
+- 只有 Glance 小组件需要 Compose 编译器和运行时。
 - `apps/web` 的 `npm run build:android` 出 `dist-android/`（只有 `android.html` 一个入口）。Gradle 组包时把它拷进 `assets/web/`，不提交。默认构建和 `make release-android` 需要 Node.js/npm，可以用 `-Pbonfire.webDist=<目录>` 指定已经编好的目录。单元测试不需要 Node.js。
 - 界面跟着 APK 一起更新，走原来的 App 内更新（`architecture.md` 第 14.3 节）。不从 hub 下载界面。
 - `scripts/check-bundle.ts` 也查 `dist-android/`：有 CSP、没有内联脚本、没有开发用的代码和 token。
@@ -178,19 +179,13 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 | 安全 | 页面里拿不到 token；外部链接去浏览器；别的来源调不了桥 |
 | 发布包 | `assembleRelease`（R8）装到模拟器上能启动、连上、收发 |
 
-## 10. 第一版没有的
+## 10. 当前缺口
 
 React 已提供桌面登录审批。Android 入口启用 `announcePairRequests`，把 `approve`、`pair_request` 路由交给共用的 `usePairRequestRoutes`。带证书指纹的链接需要传入该已配对空间的指纹供核对。
-「添加设备」「添加电脑」由 React 共用界面提供。设备配对链接可复制，生成二维码尚未接入。
+「添加设备」「添加电脑」由 React 共用界面提供。
 会话菜单支持改名字、静音、归档和压缩上下文。
 「管理 → Agents 规则」可读取和保存当前空间的自动归档和 Worker 转交规则。
 
-Compose 界面里有、React 还没有的，先不带过去，以后在 React 里补（Web、桌面一起受益）：
-
 | 功能 | 现在 |
 | --- | --- |
-| 端口转发 | 原生端口页和桥已提供；React 会话入口待接 |
-| 看板（插件的列） | 没有 |
-| 各家族的人设图 | 原生上传、删除桥已提供；React 编辑入口待接 |
-| 草稿跟着走（`SaveDraft`） | 草稿只存在本机页面里，不同步到别的设备 |
-| 「安装 Firelink 更新」提示、电脑的「更新到 build N」、首次配置清单 | 没有 |
+| 设备配对二维码 | 可以复制链接，页面还不能把它画成二维码 |

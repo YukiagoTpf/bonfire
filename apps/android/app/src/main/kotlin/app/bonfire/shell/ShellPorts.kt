@@ -1,7 +1,7 @@
 package app.bonfire.shell
 
 import app.bonfire.net.HubError
-import app.bonfire.net.HubLink
+import app.bonfire.net.HubProtocol
 import bonfire.v1.Envelope
 import bonfire.v1.TunnelAck
 import bonfire.v1.TunnelClose
@@ -289,7 +289,7 @@ internal class ShellPorts(
     fun close() {
         closed = true
         forwards.values.toList().forEach {
-            it.failure.value = HubLink.DISCONNECTED
+            it.failure.value = HubProtocol.DISCONNECTED
             stop(it)
         }
         pages.clear()
@@ -332,7 +332,7 @@ internal fun portFailure(error: HubError): String = when (error.code) {
         else "只有主人设备能打开电脑上的网页"
     "not_found" -> "没在运行"
     "env_offline" -> "电脑不在线"
-    "disconnected" -> HubLink.DISCONNECTED
+    "disconnected" -> HubProtocol.DISCONNECTED
     "timeout" -> "Firelink 没有回应"
     else -> "连不上电脑上的网页"
 }

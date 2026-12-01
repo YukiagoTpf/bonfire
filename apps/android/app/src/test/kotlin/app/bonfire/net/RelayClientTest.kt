@@ -1,22 +1,11 @@
 package app.bonfire.net
 
 import app.bonfire.data.RelayRoute
-import app.bonfire.data.SPACES_CAP
-import app.bonfire.data.SpaceTransport
-import bonfire.v1.ClientHello
-import bonfire.v1.Envelope
-import bonfire.v1.Welcome
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okio.ByteString
-import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,7 +23,6 @@ import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.KeyStore
-import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -366,169 +354,5 @@ class RelayClientTest {
         } finally {
             runCatching { unusedBackend.close() }
         }
-    }
-
-    @Test
-    fun hubLinkTriesDirectFirstThenFallsBackToRelayAndAdvertisesSpacesCap() = runBlocking {
-        val proxyIdentity = generateSelfSignedIdentity("personal.example.com")
-        val targetIdentity = generateSelfSignedIdentity("127.0.0.1")
-
-        // Allocate an unused port so direct connect fails immediately before Welcome.
-        val deadDirectPort = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-
-        val clientHelloDeferred = CompletableDeferred<ClientHello>()
-        val wsSteps = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val targetWsServer = (targetIdentity.context.serverSocketFactory.createServerSocket(
-            0,
-            8,
-            InetAddress.getByName("127.0.0.1"),
-        ) as SSLServerSocket).apply {
-            enabledProtocols = supportedProtocols.filter { it.startsWith("TLSv1.") }.toTypedArray()
-        }
-        Thread {
-            try {
-                wsSteps += "accepting"
-                (targetWsServer.accept() as SSLSocket).use { ws ->
-                    wsSteps += "accepted"
-                    ws.startHandshake()
-                    wsSteps += "handshook"
-                    val input = BufferedInputStream(ws.inputStream)
-                    val output = ws.outputStream
-                    val (_, headers) = readHttpHeaders(input)
-                    wsSteps += "headers=${headers.keys}"
-                    assertEquals("Bonfire target-token", headers["authorization"])
-                    assertNull(headers["proxy-authorization"])
-                    val key = headers["sec-websocket-key"]!!
-                    val accept = Base64.getEncoder().encodeToString(
-                        MessageDigest.getInstance("SHA-1")
-                            .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
-                    )
-                    output.write(
-                        ("HTTP/1.1 101 Switching Protocols\r\n" +
-                            "Upgrade: websocket\r\n" +
-                            "Connection: Upgrade\r\n" +
-                            "Sec-WebSocket-Accept: $accept\r\n\r\n").toByteArray(),
-                    )
-                    output.flush()
-                    wsSteps += "sent101"
-
-                    // Read ClientHello WS frame and reply with Welcome.
-                    val frameBytes = readMaskedWsBinaryFrame(input)
-                    wsSteps += "gotFrame(${frameBytes.size})"
-                    val env = Envelope.ADAPTER.decode(frameBytes)
-                    val hello = env.client_hello!!
-                    clientHelloDeferred.complete(hello)
-
-                    val welcome = Envelope(
-                        v = 1,
-                        reply_to = env.id,
-                        welcome = Welcome(hub_id = "work", hub_name = "公司", capabilities = listOf(SPACES_CAP)),
-                    )
-                    writeUnmaskedWsBinaryFrame(output, Envelope.ADAPTER.encode(welcome).toByteString())
-                    wsSteps += "sentWelcome"
-                    Thread.sleep(300)
-                }
-            } catch (t: Throwable) {
-                wsSteps += "err:${t.javaClass.simpleName}:${t.message}"
-                clientHelloDeferred.completeExceptionally(t)
-            }
-        }.apply { isDaemon = true }.start()
-
-        val linkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
-            TlsConnectProxy(proxyIdentity, targetWsServer.localPort).start().use { proxy ->
-                val baseHttp = OkHttpClient.Builder().connectTimeout(3, TimeUnit.SECONDS).build()
-                val targetClient = CertPin.client(baseHttp, targetIdentity.pin)
-                val online = CompletableDeferred<HubLink>()
-                val route = RelayRoute(
-                    viaHubId = "personal",
-                    viaHubName = "个人",
-                    proxyHost = "127.0.0.1",
-                    proxyPort = proxy.port,
-                    proxyPin = proxyIdentity.pin,
-                    proxyDeviceId = "dev-personal",
-                    proxyToken = "proxy-secret-tok",
-                )
-                val link = HubLink(
-                    url = "https://127.0.0.1:$deadDirectPort",
-                    token = "target-token",
-                    deviceId = "dev-work",
-                    appVersion = "0.1.0-test",
-                    client = targetClient,
-                    scope = linkScope,
-                    relayRoute = { route },
-                    relayClient = { r -> RelayClient.build(targetClient, baseHttp.hostnameVerifier, r) },
-                ) { l ->
-                    online.complete(l)
-                }
-                link.start()
-                try {
-                    withTimeout(8_000) {
-                        val hello = clientHelloDeferred.await()
-                        assertTrue(SPACES_CAP in hello.capabilities)
-                        online.await()
-                    }
-                } catch (t: Throwable) {
-                    throw AssertionError(
-                        "link failed: wsSteps=$wsSteps status=${link.status.value} transport=${link.transport.value} " +
-                            "connectTargets=${proxy.seenConnectTargets}",
-                        t,
-                    )
-                }
-                assertTrue(link.status.value is LinkStatus.Online)
-                assertEquals(SpaceTransport.Relay("personal", "个人"), link.transport.value)
-                assertEquals(listOf("127.0.0.1:$deadDirectPort"), proxy.seenConnectTargets)
-                link.stop()
-                assertEquals(SpaceTransport.Direct, link.transport.value)
-            }
-        } finally {
-            linkScope.cancel()
-            runCatching { targetWsServer.close() }
-        }
-    }
-
-    private fun readMaskedWsBinaryFrame(input: InputStream): ByteArray {
-        val b0 = input.read()
-        val b1 = input.read()
-        check(b0 >= 0 && b1 >= 0) { "EOF reading WebSocket header" }
-        val masked = (b1 and 0x80) != 0
-        var len = (b1 and 0x7F).toLong()
-        if (len == 126L) {
-            len = ((input.read() shl 8) or input.read()).toLong()
-        } else if (len == 127L) {
-            var v = 0L
-            repeat(8) { v = (v shl 8) or input.read().toLong() }
-            len = v
-        }
-        val mask = if (masked) ByteArray(4) { input.read().toByte() } else null
-        val payload = ByteArray(len.toInt())
-        var off = 0
-        while (off < payload.size) {
-            val n = input.read(payload, off, payload.size - off)
-            check(n >= 0) { "EOF reading WebSocket payload" }
-            off += n
-        }
-        if (mask != null) {
-            for (i in payload.indices) {
-                payload[i] = (payload[i].toInt() xor mask[i % 4].toInt()).toByte()
-            }
-        }
-        return payload
-    }
-
-    private fun writeUnmaskedWsBinaryFrame(output: OutputStream, payload: ByteString) {
-        val bytes = payload.toByteArray()
-        output.write(0x82) // FIN + binary frame
-        when {
-            bytes.size <= 125 -> output.write(bytes.size)
-            bytes.size <= 65535 -> {
-                output.write(126)
-                output.write((bytes.size shr 8) and 0xFF)
-                output.write(bytes.size and 0xFF)
-            }
-            else -> error("unexpected frame size ${bytes.size}")
-        }
-        output.write(bytes)
-        output.flush()
     }
 }

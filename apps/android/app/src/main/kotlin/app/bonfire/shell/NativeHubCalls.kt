@@ -1,7 +1,7 @@
 package app.bonfire.shell
 
 import app.bonfire.net.HubError
-import app.bonfire.net.HubLink
+import app.bonfire.net.HubProtocol
 import bonfire.v1.Envelope
 import bonfire.v1.Interaction
 import kotlinx.coroutines.CompletableDeferred
@@ -12,7 +12,7 @@ internal fun interface NativeCall {
     suspend fun interaction(id: String): Interaction? = null
 }
 
-internal suspend fun NativeCall.call(body: Envelope): Envelope = call(body, HubLink.CALL_TIMEOUT)
+internal suspend fun NativeCall.call(body: Envelope): Envelope = call(body, HubProtocol.CALL_TIMEOUT)
 
 internal abstract class NativeHubCalls(private val welcomed: (String) -> NativeCall?) {
     suspend fun <T> withLink(hub: String, block: suspend (NativeCall) -> T): T {
@@ -33,7 +33,7 @@ internal class NativeReplies {
         val reply = CompletableDeferred<Envelope>()
         pending[id] = reply
         try {
-            if (!send(body.copy(v = HubLink.PROTOCOL_VERSION, id = id))) throw disconnected()
+            if (!send(body.copy(v = HubProtocol.PROTOCOL_VERSION, id = id))) throw disconnected()
             val result = withTimeoutOrNull(timeout) { reply.await() }
                 ?: throw HubError("timeout", "Firelink 没有回应", sent = true)
             result.error?.let { throw HubError(it.code, it.message, it) }
@@ -61,6 +61,6 @@ internal class NativeReplies {
     companion object {
         const val FIRST_ID = 1L shl 62
         fun reserved(id: Long) = id < 0 || id >= FIRST_ID
-        fun disconnected(sent: Boolean = false) = HubError("disconnected", HubLink.DISCONNECTED, sent = sent)
+        fun disconnected(sent: Boolean = false) = HubError("disconnected", HubProtocol.DISCONNECTED, sent = sent)
     }
 }

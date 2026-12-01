@@ -73,6 +73,7 @@ android {
     }
 
     buildFeatures {
+        // Glance widgets use composable functions and the Compose runtime.
         compose = true
         buildConfig = true
     }
@@ -158,35 +159,22 @@ wire {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.activity)
     // Play services bring fragment 1.1; the permission request needs 1.3+.
     implementation(libs.androidx.fragment)
-    implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.process)
-    implementation(libs.androidx.window)
+    implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.splashscreen)
     implementation(libs.gson)
-    implementation(platform(libs.compose.bom))
-    implementation(libs.compose.ui)
-    implementation(libs.compose.ui.tooling.preview)
-    implementation(libs.compose.material3)
-    implementation(libs.compose.material.icons)
     implementation(libs.okhttp)
-    implementation(libs.media3.exoplayer)
-    implementation(libs.media3.ui)
-    implementation(libs.media3.datasource.okhttp)
     implementation(libs.wire.runtime)
     implementation(libs.coroutines.android)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.code.scanner)
-    // Drawing pairing links as QR codes (docs/protocol.md §9.7).
-    implementation(libs.zxing.core)
-    implementation(libs.markdown.m3)
     // The home-screen widget (docs/m4.md).
+    implementation(platform(libs.compose.bom))
     implementation(libs.glance.appwidget)
-    debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.json)

@@ -400,7 +400,7 @@ Bonfire 不做的：
 
 - 手写的界面只有两套：SwiftUI 和 React。Android、桌面、Web 是同一份代码，天然同步。
 - 这改掉了 `architecture.md` 第 18 节第 8 条（两个 App 各按平台原生）。iOS 一侧不变：用平台自己的组件和动效。
-- 2026-12-02 起 Android 换成原生外壳加同一套 React 界面（[Android 外壳](android.md)）。旧的 Compose 页面还在源码里但不再打开，等 React 补齐 `android.md` 第 10 节的缺口后删掉。
+- 2026-12-02 起 Android 用原生外壳和共享 React 界面。旧 Compose 页面已移除，原生小组件继续用 Glance。见 [Android 外壳](android.md)。
 
 ### 11.2 两套怎么不走样
 
@@ -487,4 +487,4 @@ Bonfire 不做的：
 4. React 界面：桌面，然后 Web，然后 Android 外壳。
 5. SuperAgent。
 6. 插件的账本能力和自检命令。
-7. 功能对齐以后：删掉 Compose 界面。herdr 适配器、读屏、终端页留着（第 4.4 节）。
+7. 移除旧 Android Compose 界面。herdr 适配器、读屏和共享终端页保留（第 4.4 节）。

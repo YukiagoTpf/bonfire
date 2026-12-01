@@ -26,7 +26,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import app.bonfire.R
 import app.bonfire.net.HubError
-import app.bonfire.net.HubLink
+import app.bonfire.net.HubProtocol
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -205,7 +205,7 @@ internal class PortBrowserPage(
                 web.loadUrl("http://localhost:${endpoint.port}$path")
                 reload.isEnabled = true
                 endpoint.failure.collect { message ->
-                    if (message == HubLink.DISCONNECTED) showFailure(message)
+                    if (message == HubProtocol.DISCONNECTED) showFailure(message)
                 }
             } catch (error: HubError) {
                 showFailure(portFailure(error))

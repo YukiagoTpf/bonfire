@@ -4,8 +4,6 @@ import android.content.Context
 import app.bonfire.data.Fleet
 import app.bonfire.data.Spaces
 import app.bonfire.data.key
-import app.bonfire.ui.displayTitle
-import app.bonfire.ui.preview
 import bonfire.v1.Interaction
 import bonfire.v1.InteractionState
 import bonfire.v1.SessionState

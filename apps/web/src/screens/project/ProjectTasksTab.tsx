@@ -5,9 +5,11 @@ import { NAMES } from "@/model/names";
 import { sessionById } from "@/model/selectors";
 import type { ProjectView, TaskView } from "@/model/types";
 import { TASK_STATE_WORD } from "@/model/words";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Disclosure } from "@/ui/Disclosure";
+import { EmptyState } from "@/ui/EmptyState";
 import { AlertIcon, CopyIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { StatusDot } from "@/ui/StatusDot";
@@ -52,16 +54,17 @@ export function ProjectTasksTab({
 
   if (all.length === 0) {
     return (
-      <div className="flex min-h-32 flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface p-6 text-center">
-        <p className="max-w-md text-sm text-secondary">
-          {`还没有任务。给 ${NAMES.keeper(project.name)} 派活时，它开的每个 Leader 都会在这里记成一个任务。`}
-        </p>
-        {hub.hub.caps.teams && canWrite && onDispatch ? (
-          <Button variant="secondary" size="sm" onClick={onDispatch}>
-            {`派活给 ${NAMES.keeper(project.name)}`}
-          </Button>
-        ) : null}
-      </div>
+      <EmptyState
+        title="还没有任务"
+        detail={`给 ${NAMES.keeper(project.name)} 派活时，它开的每个 Leader 都会在这里记成一个任务。`}
+        action={
+          hub.hub.caps.teams && canWrite && onDispatch ? (
+            <Button variant="secondary" size="sm" onClick={onDispatch}>
+              {`派活给 ${NAMES.keeper(project.name)}`}
+            </Button>
+          ) : undefined
+        }
+      />
     );
   }
 
@@ -119,41 +122,49 @@ function TaskStateBadge({ task }: { task: TaskView }) {
   switch (task.state) {
     case "working":
       return (
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-working-text">
-          <StatusDot tone="working" />
-          <span>{label}</span>
-        </span>
+        <Badge tone="warning">
+          <span className="inline-flex items-center gap-1.5">
+            <StatusDot tone="working" />
+            <span>{label}</span>
+          </span>
+        </Badge>
       );
     case "waiting": {
       // Red dot ONLY when the linked Leader currently asks the user (docs/layout.md §12.7, 4.3).
       const leaderAsking = Boolean(leader && asksUser(hub, leader));
       return leaderAsking ? (
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-waiting-text">
-          <StatusDot tone="waiting" />
-          <span>{label}</span>
-        </span>
+        <Badge tone="danger">
+          <span className="inline-flex items-center gap-1.5">
+            <StatusDot tone="waiting" />
+            <span>{label}</span>
+          </span>
+        </Badge>
       ) : (
-        <span className="shrink-0 text-xs text-secondary">{label}</span>
+        <Badge tone="neutral">{label}</Badge>
       );
     }
     case "review":
-      return <span className="shrink-0 rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">{label}</span>;
+      return <Badge tone="neutral">{label}</Badge>;
     case "done":
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-secondary">
-          <DoneIcon aria-hidden className="size-3.5 shrink-0" />
-          <span>{label}</span>
-        </span>
+        <Badge tone="success">
+          <span className="inline-flex items-center gap-1">
+            <DoneIcon aria-hidden className="size-3.5 shrink-0" />
+            <span>{label}</span>
+          </span>
+        </Badge>
       );
     case "failed":
       return (
-        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-danger">
-          <AlertIcon aria-hidden className="size-3.5 shrink-0" />
-          <span>{label}</span>
-        </span>
+        <Badge tone="danger">
+          <span className="inline-flex items-center gap-1">
+            <AlertIcon aria-hidden className="size-3.5 shrink-0" />
+            <span>{label}</span>
+          </span>
+        </Badge>
       );
     case "planning":
-      return <span className="shrink-0 text-xs text-secondary">{label}</span>;
+      return <Badge tone="neutral">{label}</Badge>;
   }
 }
 
@@ -188,13 +199,13 @@ function TaskRow({
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="flex w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left transition-colors duration-fast outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        className="flex min-h-ctl-row w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
           <TaskStateBadge task={task} />
           <span className="shrink-0 font-mono text-xs text-secondary tabular-nums">{ledgerTime(task.updatedAt, hub.now)}</span>
         </span>
-        <span className="line-clamp-2 text-sm text-text">{task.goal}</span>
+        <span className="line-clamp-2 text-base text-text">{task.goal}</span>
         {summary ? <span className="text-xs text-secondary tabular-nums">{summary}</span> : null}
       </button>
 
@@ -204,7 +215,7 @@ function TaskRow({
             <button
               type="button"
               onClick={() => onOpenSession(leader.id)}
-              className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-1 self-start rounded-md text-xs text-text outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+              className="press -ml-2 inline-flex h-ctl-sm max-w-full cursor-pointer items-center gap-1 self-start rounded-md px-2 text-sm text-text outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
               <span className="truncate">{`Leader：${nameOf(leader)}`}</span>
               <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-secondary" />
@@ -252,13 +263,11 @@ function TaskRow({
               <p className="text-xs text-secondary">证据</p>
               <ul aria-label="证据" className="flex flex-col gap-2">
                 {task.acceptance.evidence.map((ev) => (
-                  <li key={`${ev.blobId}-${ev.note}`} className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
+                  <li key={`${ev.blobId}-${ev.note}`} className="flex flex-col gap-1.5 rounded-lg bg-surface p-3">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       {ev.kind ? <span className="font-medium text-text">{ev.kind}</span> : null}
                       {ev.note ? <span className="min-w-0 flex-1 text-secondary select-text">{ev.note}</span> : null}
-                      {!ev.reviewed ? (
-                        <span className="shrink-0 rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">未看</span>
-                      ) : null}
+                      {!ev.reviewed ? <Badge tone="neutral">未看</Badge> : null}
                     </div>
                     <MediaBlock files={[ev.attachment]} />
                   </li>

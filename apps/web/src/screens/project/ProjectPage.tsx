@@ -6,6 +6,7 @@ import { NAMES } from "@/model/names";
 import { projectById, sessionProjectKey } from "@/model/selectors";
 import type { ProjectLocationView } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
@@ -97,9 +98,9 @@ export function ProjectPage({
     return (
       <div className="flex h-full min-h-0 flex-col bg-bg">
         {mode === "page" && onBack ? (
-          <header className={cn("flex shrink-0 items-center gap-2 border-b border-border bg-surface px-2", short ? "h-12" : "h-14")}>
+          <header className={cn("flex shrink-0 items-center gap-2 bg-bg px-2", short ? "h-11" : "h-12")}>
             <IconButton icon={BackIcon} label="返回" onClick={onBack} />
-            <h1 className="truncate text-base font-medium text-text">项目</h1>
+            <h1 className="truncate text-lg font-medium text-text">项目</h1>
           </header>
         ) : null}
         <EmptyState title="这个项目不在了" detail="它可能已被合并到别的项目，或会话都已结束。" />
@@ -170,16 +171,17 @@ export function ProjectPage({
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       {mode === "page" ? (
-        <header className={cn("flex shrink-0 items-center gap-2 border-b border-border bg-surface px-2", short ? "h-12" : "h-14")}>
+        <header className={cn("flex shrink-0 items-center gap-2 bg-bg px-2", short ? "h-11" : "h-12")}>
           {onBack ? <IconButton icon={BackIcon} label="返回" onClick={onBack} /> : <span className="w-2" />}
           <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
-          <h1 className="min-w-0 flex-1 truncate text-base font-medium text-text">{project.name}</h1>
+          <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{project.name}</h1>
+          {project.pinned ? <Badge tone="neutral">已置顶</Badge> : null}
           {menu}
         </header>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-6">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div className="mx-auto flex w-full max-w-chat flex-col gap-6">
           {mode === "page" ? <ConnectionLine /> : null}
 
           {!hub.hub.connected && ledger?.cachedAt ? (
@@ -196,8 +198,8 @@ export function ProjectPage({
             {mode === "tab" ? (
               <div className="flex items-center gap-2">
                 <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
-                <h2 className="min-w-0 flex-1 truncate text-base font-medium text-text">{project.name}</h2>
-                {project.pinned ? <span className="shrink-0 rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">已置顶</span> : null}
+                <h2 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{project.name}</h2>
+                {project.pinned ? <Badge tone="neutral">已置顶</Badge> : null}
                 {menu}
               </div>
             ) : null}
@@ -224,31 +226,31 @@ export function ProjectPage({
             </div>
           ) : null}
 
-          {effectiveTab === "sessions" && asks ? <ProjectSessionsTab project={project} asks={asks} onOpen={onOpenSession} /> : null}
-          {effectiveTab === "log" ? (
-            <LedgerLogTab
-              projectId={project.id}
-              onOpenSession={onOpenSession}
-              onOpenTask={(taskId) => {
-                setHighlightTaskId(taskId);
-                setTab("tasks");
-              }}
-            />
-          ) : null}
-          {effectiveTab === "notes" ? <LedgerNotesTab projectId={project.id} initialConflictNoteId={initialConflictNoteId} /> : null}
-          {effectiveTab === "tasks" ? (
-            <ProjectTasksTab
-              project={project}
-              highlightTaskId={highlightTaskId}
-              onOpenSession={onOpenSession}
-              onDispatch={onDispatch ? () => onDispatch(project.id) : undefined}
-            />
-          ) : null}
+          <div key={effectiveTab} className="motion-fade flex flex-col gap-6">
+            {effectiveTab === "sessions" && asks ? <ProjectSessionsTab project={project} asks={asks} onOpen={onOpenSession} /> : null}
+            {effectiveTab === "log" ? (
+              <LedgerLogTab
+                projectId={project.id}
+                onOpenSession={onOpenSession}
+                onOpenTask={(taskId) => {
+                  setHighlightTaskId(taskId);
+                  setTab("tasks");
+                }}
+              />
+            ) : null}
+            {effectiveTab === "notes" ? <LedgerNotesTab projectId={project.id} initialConflictNoteId={initialConflictNoteId} /> : null}
+            {effectiveTab === "tasks" ? (
+              <ProjectTasksTab
+                project={project}
+                highlightTaskId={highlightTaskId}
+                onOpenSession={onOpenSession}
+                onDispatch={onDispatch ? () => onDispatch(project.id) : undefined}
+              />
+            ) : null}
+          </div>
 
           {mode === "tab" && endedSessions.length > 0 ? (
-            <div className="pt-2">
-              <EndedSessionsDisclosure sessions={endedSessions} onOpen={onOpenSession} />
-            </div>
+            <EndedSessionsDisclosure sessions={endedSessions} onOpen={onOpenSession} />
           ) : null}
         </div>
       </div>

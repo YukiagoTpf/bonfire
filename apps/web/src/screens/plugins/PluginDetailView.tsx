@@ -11,12 +11,17 @@ import {
   validateSettingValue,
   wipeBytes,
 } from "@/net/pluginData";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { Checkbox } from "@/ui/Checkbox";
+import { Field } from "@/ui/Field";
 import { SecretIcon } from "@/ui/icons";
+import { Input } from "@/ui/Input";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { Sheet } from "@/ui/Sheet";
+import { Switch } from "@/ui/Switch";
 
 import { SubPage } from "../main/ManagePage";
 import { PluginApprovalSheet } from "./PluginApprovalSheet";
@@ -200,7 +205,7 @@ export function PluginDetailView({
 
   return (
     <SubPage title={manifest.pluginId} onBack={onBack} short={short}>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         {plugin.problems.length > 0 ? (
           <div className="flex flex-col gap-2">
             {[...new Set(plugin.problems)].map((problem) => (
@@ -212,10 +217,14 @@ export function PluginDetailView({
         ) : null}
 
         <Card>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <code className="font-mono text-base font-medium text-text">{manifest.pluginId}</code>
-              {manifest.version ? <code className="rounded-md bg-surface-sunken px-1.5 py-0.5 font-mono text-xs text-secondary">{manifest.version}</code> : null}
+              {manifest.version ? (
+                <Badge tone="neutral">
+                  <code className="font-mono">{manifest.version}</code>
+                </Badge>
+              ) : null}
               <span className="text-xs text-secondary">{machineName}</span>
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-secondary">
@@ -234,7 +243,7 @@ export function PluginDetailView({
               ) : null}
             </div>
             {manifest.mcpServers.length > 0 ? (
-              <div className="flex flex-col gap-1 pt-1">
+              <div className="flex flex-col gap-1">
                 <p className="text-xs text-secondary">MCP 服务</p>
                 <ul className="flex flex-col gap-1">
                   {manifest.mcpServers.map((srv) => (
@@ -247,13 +256,13 @@ export function PluginDetailView({
               </div>
             ) : null}
             {manifest.permissions.length > 0 ? (
-              <div className="flex flex-col gap-1 pt-1">
+              <div className="flex flex-col gap-1.5">
                 <p className="text-xs text-secondary">已声明权限</p>
                 <div className="flex flex-wrap gap-1.5">
                   {manifest.permissions.map((perm) => (
-                    <code key={perm} className="rounded-md bg-surface-sunken px-1.5 py-0.5 font-mono text-xs text-text">
-                      {perm}
-                    </code>
+                    <Badge key={perm} tone="neutral">
+                      <code className="font-mono">{perm}</code>
+                    </Badge>
                   ))}
                 </div>
               </div>
@@ -265,69 +274,82 @@ export function PluginDetailView({
           <section aria-label="插件配置" className="flex flex-col gap-2">
             <SectionHeader inset title="配置" />
             <Card>
-              <form className="flex flex-col gap-3" onSubmit={(e) => void handleSaveConfig(e)}>
+              <form className="flex flex-col gap-4" onSubmit={(e) => void handleSaveConfig(e)}>
                 {plugin.config.map((setting) => {
                   const value = valueOf(setting);
                   const inputId = `plugin-cfg-${manifest.pluginId}-${setting.name}`;
                   const err = fieldErrors[setting.name];
-                  return (
-                    <div key={setting.name} className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <label htmlFor={inputId} className="flex items-center gap-2 text-sm text-text">
-                          <code className="font-mono text-xs font-medium">{setting.name}</code>
-                          <code className="rounded-md bg-surface-sunken px-1.5 py-0.5 font-mono text-xs text-secondary">{setting.type}</code>
-                        </label>
-                        {setting.type === "bool" ? (
-                          <input
+                  const settingLabel = (
+                    <span className="inline-flex items-center gap-2">
+                      <code className="font-mono text-sm font-medium text-text">{setting.name}</code>
+                      <Badge tone="neutral">
+                        <code className="font-mono">{setting.type}</code>
+                      </Badge>
+                    </span>
+                  );
+                  if (setting.type === "bool") {
+                    return (
+                      <div key={setting.name} className="flex flex-col gap-1.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            {settingLabel}
+                            {setting.description ? <p className="text-xs text-secondary">{setting.description}</p> : null}
+                          </div>
+                          <Switch
                             id={inputId}
-                            type="checkbox"
                             checked={value === "true"}
                             disabled={!canMutateNow || configBusy}
-                            onChange={(e) => {
-                              setOverrides((cur) => ({ ...cur, [setting.name]: e.target.checked ? "true" : "false" }));
+                            aria-label={setting.name}
+                            onCheckedChange={(checked) => {
+                              setOverrides((cur) => ({ ...cur, [setting.name]: checked ? "true" : "false" }));
                               setFieldErrors((cur) => {
                                 const { [setting.name]: _drop, ...rest } = cur;
                                 return rest;
                               });
                             }}
-                            className="size-4 accent-ember"
                           />
+                        </div>
+                        {err ? (
+                          <p role="alert" className="text-xs text-danger">
+                            {err}
+                          </p>
                         ) : null}
                       </div>
-                      {setting.description ? <p className="text-xs text-secondary">{setting.description}</p> : null}
-                      {setting.type !== "bool" ? (
-                        <input
-                          id={inputId}
-                          type="text"
-                          inputMode={setting.type === "int" ? "numeric" : undefined}
-                          value={value}
-                          disabled={!canMutateNow || configBusy}
-                          placeholder={
-                            setting.defaultValue !== undefined
-                              ? `默认 ${setting.defaultValue}`
-                              : setting.type === "path"
-                                ? "/opt/plugins/example"
-                                : setting.type === "int"
-                                  ? "填写整数"
-                                  : "填写配置值"
-                          }
-                          onChange={(e) => {
-                            const nextVal = e.target.value;
-                            setOverrides((cur) => ({ ...cur, [setting.name]: nextVal }));
-                            setFieldErrors((cur) => {
-                              const { [setting.name]: _drop, ...rest } = cur;
-                              return rest;
-                            });
-                          }}
-                          className={
-                            setting.type === "path" || setting.type === "int"
-                              ? "h-9 w-full rounded-lg border border-border bg-surface-sunken px-3 font-mono text-sm text-text outline-none focus:border-border-strong disabled:text-tertiary"
-                              : "h-9 w-full rounded-lg border border-border bg-surface-sunken px-3 text-sm text-text outline-none focus:border-border-strong disabled:text-tertiary"
-                          }
-                        />
-                      ) : null}
-                      {err ? <p className="text-xs text-danger">{err}</p> : null}
-                    </div>
+                    );
+                  }
+                  return (
+                    <Field
+                      key={setting.name}
+                      id={inputId}
+                      label={settingLabel}
+                      description={setting.description}
+                      error={err}
+                      disabled={!canMutateNow || configBusy}
+                    >
+                      <Input
+                        type="text"
+                        mono={setting.type === "path" || setting.type === "int"}
+                        inputMode={setting.type === "int" ? "numeric" : undefined}
+                        value={value}
+                        placeholder={
+                          setting.defaultValue !== undefined
+                            ? `默认 ${setting.defaultValue}`
+                            : setting.type === "path"
+                              ? "/opt/plugins/example"
+                              : setting.type === "int"
+                                ? "填写整数"
+                                : "填写配置值"
+                        }
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setOverrides((cur) => ({ ...cur, [setting.name]: nextVal }));
+                          setFieldErrors((cur) => {
+                            const { [setting.name]: _drop, ...rest } = cur;
+                            return rest;
+                          });
+                        }}
+                      />
+                    </Field>
                   );
                 })}
                 {configNotice ? (
@@ -351,18 +373,16 @@ export function PluginDetailView({
             <Card padding="none">
               <ul className="divide-y divide-border">
                 {plugin.secrets.map((sec) => (
-                  <li key={sec.name} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                    <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-sunken text-secondary">
+                  <li key={sec.name} className="flex min-h-ctl-row flex-wrap items-center gap-3 px-4 py-3">
+                    <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-md bg-surface-sunken text-secondary">
                       <SecretIcon className="size-4" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <code className="font-mono text-sm font-medium text-text">{sec.name}</code>
-                        <span className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">
-                          {sec.set ? "已设置" : "未设置"}
-                        </span>
+                        <code className="font-mono text-base font-medium text-text">{sec.name}</code>
+                        <Badge tone={sec.set ? "success" : "neutral"}>{sec.set ? "已设置" : "未设置"}</Badge>
                       </div>
-                      {sec.description ? <p className="mt-0.5 text-xs text-secondary">{sec.description}</p> : null}
+                      {sec.description ? <p className="mt-0.5 text-sm text-secondary">{sec.description}</p> : null}
                     </div>
                     <Button
                       size="sm"
@@ -432,34 +452,31 @@ export function PluginDetailView({
           <form className="flex flex-col gap-4" onSubmit={(e) => void handleSaveSecret(e)}>
             <div className="flex flex-col gap-1">
               <div className="flex items-center gap-2">
-                <code className="font-mono text-sm font-medium text-text">{editingSecret.name}</code>
-                <span className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">
-                  {editingSecret.set ? "已设置" : "未设置"}
-                </span>
+                <code className="font-mono text-base font-medium text-text">{editingSecret.name}</code>
+                <Badge tone={editingSecret.set ? "success" : "neutral"}>{editingSecret.set ? "已设置" : "未设置"}</Badge>
               </div>
-              {editingSecret.description ? <p className="text-xs text-secondary">{editingSecret.description}</p> : null}
+              {editingSecret.description ? <p className="text-sm text-secondary">{editingSecret.description}</p> : null}
             </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="plugin-secret-input" className="text-xs text-secondary">
-                新密钥（保存后不会再次显示）
-              </label>
-              <input
-                id="plugin-secret-input"
+            <Field
+              id="plugin-secret-input"
+              label="新密钥（保存后不会再次显示）"
+              disabled={secretBusy || !canMutateNow}
+            >
+              <Input
+                mono
                 type="password"
                 autoComplete="off"
                 autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
                 value={secretDraft}
-                disabled={secretBusy || !canMutateNow}
                 placeholder="输入密钥值"
                 onChange={(e) => {
                   setSecretDraft(e.target.value);
                   setSecretError(null);
                 }}
-                className="h-9 w-full rounded-lg border border-border bg-surface-sunken px-3 font-mono text-sm text-text outline-none focus:border-border-strong"
               />
-            </div>
+            </Field>
             {secretError ? (
               <Notice tone="error" onDismiss={() => setSecretError(null)}>
                 {secretError}
@@ -518,19 +535,15 @@ export function PluginDetailView({
           <p className="text-sm text-secondary">
             确定要从 {machineName} 卸载 <code className="font-mono text-text">{manifest.pluginId}</code> 吗？卸载后该插件提供的工具与功能会立即停用。
           </p>
-          <div className="flex items-start gap-2 rounded-lg border border-border bg-surface p-3">
-            <input
+          <div className="rounded-lg bg-surface-sunken p-3">
+            <Checkbox
               id="plugin-remove-purge"
-              type="checkbox"
               checked={purge}
               disabled={removeBusy}
-              onChange={(e) => setPurge(e.target.checked)}
-              className="mt-0.5 size-4 accent-danger"
+              onCheckedChange={setPurge}
+              label="同时删除数据"
+              description="一并清除这个插件保存的配置、密钥和数据，删除后不能恢复。"
             />
-            <label htmlFor="plugin-remove-purge" className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5">
-              <span className="text-sm font-medium text-text">同时删除数据</span>
-              <span className="text-xs text-secondary">一并清除这个插件保存的配置、密钥和数据，删除后不能恢复。</span>
-            </label>
           </div>
           {removeError ? (
             <Notice tone="error" onDismiss={() => setRemoveError(null)}>

@@ -29,20 +29,25 @@ import {
   shortCommit,
   validateSourceInput,
 } from "@/net/pluginData";
+import { Badge } from "@/ui/Badge";
 import { BonfireMark } from "@/ui/BonfireMark";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
+import { Field } from "@/ui/Field";
 import { AddIcon, ComputerIcon, DeleteIcon, ForwardIcon, MoreIcon, PluginIcon, RetryIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Input } from "@/ui/Input";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { Sheet } from "@/ui/Sheet";
+import { SkeletonRow } from "@/ui/Skeleton";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
+import { Textarea } from "@/ui/Textarea";
 
 import { Glyph, SubPage } from "../main/ManagePage";
 import { HubPluginApprovalCard } from "./HubPluginApprovalCard";
@@ -417,13 +422,13 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
 
   return (
     <SubPage title="插件" onBack={onBack} short={short}>
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-6">
         {!hub.hub.connected ? (
           <Notice tone="warning">没连上 Firelink，当前只读展示缓存的插件目录。</Notice>
         ) : null}
 
         {pendingApprovals.length > 0 ? (
-          <section aria-label="待批准的 Firelink 插件调用" className="flex flex-col gap-2">
+          <section aria-label="待批准的 Firelink 插件调用" className="flex flex-col gap-3">
             {pendingApprovals.map((item) => (
               <HubPluginApprovalCard
                 key={item.id}
@@ -440,19 +445,22 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
           <>
             {/* Machine switcher / header */}
             <section aria-label="选择电脑" className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <SectionHeader inset title="电脑" />
-                {isOnline && isSupported ? (
-                  <IconButton
-                    size="sm"
-                    icon={RetryIcon}
-                    label="刷新插件目录"
-                    busy={refreshing}
-                    disabled={!hub.hub.connected}
-                    onClick={() => void handleRefresh()}
-                  />
-                ) : null}
-              </div>
+              <SectionHeader
+                inset
+                title="电脑"
+                trailing={
+                  isOnline && isSupported ? (
+                    <IconButton
+                      size="sm"
+                      icon={RetryIcon}
+                      label="刷新插件目录"
+                      busy={refreshing}
+                      disabled={!hub.hub.connected}
+                      onClick={() => void handleRefresh()}
+                    />
+                  ) : undefined
+                }
+              />
               <div className="flex flex-wrap gap-2">
                 {machines.map((m) => {
                   const selected = m.id === machineId;
@@ -467,13 +475,13 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                         setPageNotice(null);
                       }}
                       className={cn(
-                        "flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+                        "press inline-flex h-ctl-sm cursor-pointer items-center gap-2 rounded-full border px-3 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
                         selected
                           ? "border-border-strong bg-selected font-medium text-text"
-                          : "border-border bg-surface text-secondary hover:bg-hover hover:text-text",
+                          : "border-transparent text-secondary hover:bg-hover hover:text-text",
                       )}
                     >
-                      {m.hub ? <BonfireMark size="sm" /> : <ComputerIcon aria-hidden className="size-3.5 shrink-0" />}
+                      {m.hub ? <BonfireMark size="sm" /> : <ComputerIcon aria-hidden className="size-4 shrink-0" />}
                       <span className="truncate">{m.name}</span>
                       <span className="text-xs">
                         <StateLabel tone={m.online ? "new" : "offline"}>{m.online ? "在线" : "离线"}</StateLabel>
@@ -512,8 +520,12 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                 <section aria-label="已安装插件" className="flex flex-col gap-2">
                   <SectionHeader inset title="已安装" />
                   {!machineState ? (
-                    <Card>
-                      <p className="py-4 text-center text-sm text-secondary">正在同步 {machineName} 的插件目录…</p>
+                    <Card padding="none">
+                      <div className="divide-y divide-border">
+                        <SkeletonRow />
+                        <SkeletonRow />
+                      </div>
+                      <output className="sr-only">{`正在同步 ${machineName} 的插件目录`}</output>
                     </Card>
                   ) : machineState.installed.length === 0 ? (
                     <EmptyState
@@ -566,22 +578,22 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                                 type="button"
                                 aria-label={`打开插件 ${m.pluginId}`}
                                 onClick={() => setSelectedPluginId(m.pluginId)}
-                                className="flex min-h-12 w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors duration-fast outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                className="flex min-h-ctl-row w-full cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                               >
                                 <Glyph icon={PluginIcon} />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <code className="font-mono text-sm font-medium text-text">{m.pluginId}</code>
+                                    <code className="font-mono text-base font-medium text-text">{m.pluginId}</code>
                                     {m.version ? (
-                                      <code className="rounded-md bg-surface-sunken px-1.5 py-0.5 font-mono text-xs text-secondary">
-                                        {m.version}
-                                      </code>
+                                      <Badge tone="neutral">
+                                        <code className="font-mono">{m.version}</code>
+                                      </Badge>
                                     ) : null}
                                     {commitShort ? (
                                       <code className="font-mono text-xs text-secondary">{commitShort}</code>
                                     ) : null}
                                   </div>
-                                  <p className="mt-0.5 truncate text-xs text-secondary">
+                                  <p className="mt-0.5 truncate text-sm text-secondary">
                                     {m.source ? (
                                       <>
                                         来源 <code className="font-mono">{m.source}</code>
@@ -596,7 +608,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                                     </p>
                                   ) : null}
                                 </div>
-                                <ForwardIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
+                                <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                               </button>
                               {item.problems.length > 0 ? (
                                 <div className="flex flex-col gap-1.5 px-4 pb-3">
@@ -617,25 +629,30 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
 
                 {/* Sources per machine */}
                 <section aria-label="插件来源" className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <SectionHeader inset title="来源" />
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!canWriteMachine}
-                      onClick={() => {
-                        resetAddSourceForm();
-                        setAddSourceOpen(true);
-                      }}
-                    >
-                      <AddIcon aria-hidden />
-                      添加来源
-                    </Button>
-                  </div>
-                  {!machineState || machineState.sources.length === 0 ? (
-                    <Card>
-                      <p className="text-sm text-secondary">还没有配置插件来源。添加来源后就能查看并安装里面的插件。</p>
+                  <SectionHeader
+                    inset
+                    title="来源"
+                    trailing={
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!canWriteMachine}
+                        onClick={() => {
+                          resetAddSourceForm();
+                          setAddSourceOpen(true);
+                        }}
+                      >
+                        <AddIcon aria-hidden className="size-4" />
+                        添加来源
+                      </Button>
+                    }
+                  />
+                  {!machineState ? (
+                    <Card padding="none">
+                      <SkeletonRow />
                     </Card>
+                  ) : machineState.sources.length === 0 ? (
+                    <EmptyState title="还没有插件来源" detail="添加来源后就能查看并安装里面的插件。" />
                   ) : (
                     <Card padding="none">
                       <ul className="divide-y divide-border">
@@ -648,13 +665,11 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                                 type="button"
                                 aria-label={`查看来源 ${src.name} 的可用插件`}
                                 onClick={() => void openAvailable(src.name)}
-                                className="flex min-h-12 min-w-0 flex-1 cursor-pointer flex-col gap-0.5 py-3 pl-4 text-left transition-colors duration-fast outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer flex-col gap-0.5 py-3 pl-4 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                               >
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <code className="font-mono text-sm font-medium text-text">{src.name}</code>
-                                  <span className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">
-                                    {src.kind === "dir" ? "本机目录" : "git"}
-                                  </span>
+                                  <code className="font-mono text-base font-medium text-text">{src.name}</code>
+                                  <Badge tone="neutral">{src.kind === "dir" ? "本机目录" : "git"}</Badge>
                                   {src.kind === "git" && src.ref ? (
                                     <code className="font-mono text-xs text-secondary">{src.ref}</code>
                                   ) : null}
@@ -683,31 +698,36 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
             )}
 
             {/* Paged audit log */}
-            <section aria-label="插件审计记录" className="flex flex-col gap-2 pt-2">
-              <div className="flex items-center justify-between gap-2">
-                <SectionHeader inset title="审计" />
-                <IconButton
-                  size="sm"
-                  icon={RetryIcon}
-                  label="刷新审计记录"
-                  busy={auditLoading}
-                  disabled={!hub.hub.connected}
-                  onClick={() => void loadAuditFirst()}
-                />
-              </div>
+            <section aria-label="插件审计记录" className="flex flex-col gap-2">
+              <SectionHeader
+                inset
+                title="审计"
+                trailing={
+                  <IconButton
+                    size="sm"
+                    icon={RetryIcon}
+                    label="刷新审计记录"
+                    busy={auditLoading}
+                    disabled={!hub.hub.connected}
+                    onClick={() => void loadAuditFirst()}
+                  />
+                }
+              />
               {auditError ? (
                 <Notice tone="error" onRetry={() => void loadAuditFirst()} retryLabel="重试加载审计记录">
                   {auditError}
                 </Notice>
               ) : null}
               {!auditLoaded && auditLoading ? (
-                <Card>
-                  <p className="py-4 text-center text-sm text-secondary">正在加载审计记录…</p>
+                <Card padding="none">
+                  <div className="divide-y divide-border">
+                    <SkeletonRow />
+                    <SkeletonRow />
+                  </div>
+                  <output className="sr-only">正在加载审计记录</output>
                 </Card>
               ) : auditEntries.length === 0 ? (
-                <Card>
-                  <p className="text-sm text-secondary">还没有插件操作记录。</p>
-                </Card>
+                <EmptyState title="还没有插件操作记录" />
               ) : (
                 <Card padding="none">
                   <ul className="divide-y divide-border">
@@ -716,14 +736,14 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                       const failed = entry.result !== "ok" && entry.result !== "confirmation_required";
                       const hubEntry = Boolean(entry.hub) || isHubPluginTarget(entry.machineId);
                       return (
-                        <li key={entry.id} className="flex flex-col gap-1 px-4 py-2">
+                        <li key={entry.id} className="flex flex-col gap-1 px-4 py-3">
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
+                            <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
                               <span className="font-medium text-text">{pluginAuditActionLabel(entry.action)}</span>
                               {entry.pluginId ? <code className="font-mono text-xs text-text">{entry.pluginId}</code> : null}
-                              <span className={failed ? "text-xs text-danger" : "text-xs text-secondary"}>
+                              <Badge tone={failed ? "danger" : entry.result === "ok" ? "success" : "warning"}>
                                 {pluginAuditResultLabel(entry.result)}
-                              </span>
+                              </Badge>
                             </div>
                             <span className="shrink-0 font-mono text-xs text-secondary tabular-nums">
                               {rowTime(entry.tsMs, hub.now)}
@@ -774,7 +794,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
         }}
         title="添加来源"
       >
-        <form className="flex flex-col gap-3" onSubmit={(e) => void handleAddSource(e)}>
+        <form className="flex flex-col gap-4" onSubmit={(e) => void handleAddSource(e)}>
           <Tabs
             label="来源类型"
             value={sourceKind}
@@ -787,61 +807,51 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
               { value: "dir", label: "本机目录" },
             ]}
           />
-          <div className="flex flex-col gap-1">
-            <label htmlFor="plugin-src-name" className="text-xs text-secondary">
-              名称（小写字母、数字和短横线）
-            </label>
-            <input
-              id="plugin-src-name"
+          <Field
+            id="plugin-src-name"
+            label="名称"
+            description="小写字母、数字和短横线"
+            disabled={addSourceBusy}
+          >
+            <Input
+              mono
               type="text"
               value={sourceName}
-              disabled={addSourceBusy}
               placeholder="internal"
               onChange={(e) => {
                 setSourceName(e.target.value);
                 setAddSourceError(null);
               }}
-              className="h-9 w-full rounded-lg border border-border bg-surface-sunken px-3 font-mono text-sm text-text outline-none focus:border-border-strong"
             />
-          </div>
+          </Field>
           {sourceKind === "git" ? (
             <>
-              <div className="flex flex-col gap-1">
-                <label htmlFor="plugin-src-url" className="text-xs text-secondary">
-                  仓库地址
-                </label>
-                <input
-                  id="plugin-src-url"
+              <Field id="plugin-src-url" label="仓库地址" disabled={addSourceBusy}>
+                <Input
+                  mono
                   type="text"
                   value={sourceUrl}
-                  disabled={addSourceBusy}
                   placeholder="https://example.com/team/plugins.git"
                   onChange={(e) => {
                     setSourceUrl(e.target.value);
                     setAddSourceError(null);
                   }}
-                  className="h-9 w-full rounded-lg border border-border bg-surface-sunken px-3 font-mono text-sm text-text outline-none focus:border-border-strong"
                 />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label htmlFor="plugin-src-ref" className="text-xs text-secondary">
-                  分支或标签
-                </label>
-                <input
-                  id="plugin-src-ref"
+              </Field>
+              <Field id="plugin-src-ref" label="分支或标签" disabled={addSourceBusy}>
+                <Input
+                  mono
                   type="text"
                   value={sourceRef}
-                  disabled={addSourceBusy}
                   placeholder="main"
                   onChange={(e) => {
                     setSourceRef(e.target.value);
                     setAddSourceError(null);
                   }}
-                  className="h-9 w-full rounded-lg border border-border bg-surface-sunken px-3 font-mono text-sm text-text outline-none focus:border-border-strong"
                 />
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-xs text-secondary">信任策略</span>
+              </Field>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-sm font-medium text-text">信任策略</span>
                 <Tabs
                   label="信任策略"
                   value={sourceTrust}
@@ -856,44 +866,45 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                 />
               </div>
               {sourceTrust === "pinned" ? (
-                <div className="flex flex-col gap-1">
-                  <label htmlFor="plugin-src-commits" className="text-xs text-secondary">
-                    允许的完整提交号（每行一个，40 或 64 位十六进制）
-                  </label>
-                  <textarea
-                    id="plugin-src-commits"
+                <Field
+                  id="plugin-src-commits"
+                  label="允许的完整提交号"
+                  description="每行一个，40 或 64 位十六进制"
+                  disabled={addSourceBusy}
+                >
+                  <Textarea
+                    mono
                     rows={3}
+                    autoGrow
+                    maxRows={6}
                     value={sourceCommits}
-                    disabled={addSourceBusy}
                     placeholder="0123456789abcdef0123456789abcdef01234567"
                     onChange={(e) => {
                       setSourceCommits(e.target.value);
                       setAddSourceError(null);
                     }}
-                    className="w-full rounded-lg border border-border bg-surface-sunken p-2 font-mono text-xs text-text outline-none focus:border-border-strong"
                   />
-                </div>
+                </Field>
               ) : null}
             </>
           ) : (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="plugin-src-path" className="text-xs text-secondary">
-                本机目录绝对路径
-              </label>
-              <input
-                id="plugin-src-path"
+            <Field
+              id="plugin-src-path"
+              label="本机目录绝对路径"
+              description="本机目录来源固定使用每次确认策略。"
+              disabled={addSourceBusy}
+            >
+              <Input
+                mono
                 type="text"
                 value={sourcePath}
-                disabled={addSourceBusy}
                 placeholder="/opt/local-plugins"
                 onChange={(e) => {
                   setSourcePath(e.target.value);
                   setAddSourceError(null);
                 }}
-                className="h-9 w-full rounded-lg border border-border bg-surface-sunken px-3 font-mono text-sm text-text outline-none focus:border-border-strong"
               />
-              <p className="text-xs text-secondary">本机目录来源固定使用每次确认策略。</p>
-            </div>
+            </Field>
           )}
           {addSourceError ? (
             <Notice tone="error" onDismiss={() => setAddSourceError(null)}>
@@ -941,7 +952,13 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
             </Notice>
           ) : null}
           {availableLoading ? (
-            <p className="py-6 text-center text-sm text-secondary">正在读取可用插件…</p>
+            <Card padding="none">
+              <div className="divide-y divide-border">
+                <SkeletonRow />
+                <SkeletonRow />
+              </div>
+              <output className="sr-only">正在读取可用插件</output>
+            </Card>
           ) : availableList.length === 0 && !availableError ? (
             <EmptyState title="这个来源里没有可用插件" detail="确认来源根目录包含插件清单后重试。" />
           ) : (
@@ -950,19 +967,19 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                 const already = installedIds.has(candidate.pluginId);
                 const commitShort = shortCommit(candidate.commit);
                 return (
-                  <li key={candidate.pluginId} className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+                  <li key={candidate.pluginId} className="flex flex-col gap-2 rounded-lg bg-surface-sunken p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <code className="font-mono text-sm font-medium text-text">{candidate.pluginId}</code>
+                          <code className="font-mono text-base font-medium text-text">{candidate.pluginId}</code>
                           {candidate.version ? (
-                            <code className="rounded-md bg-surface-sunken px-1.5 py-0.5 font-mono text-xs text-secondary">
-                              {candidate.version}
-                            </code>
+                            <Badge tone="neutral">
+                              <code className="font-mono">{candidate.version}</code>
+                            </Badge>
                           ) : null}
                           {commitShort ? <code className="font-mono text-xs text-secondary">{commitShort}</code> : null}
                         </div>
-                        {candidate.description ? <p className="mt-1 text-xs text-secondary">{candidate.description}</p> : null}
+                        {candidate.description ? <p className="mt-1 text-sm text-secondary">{candidate.description}</p> : null}
                         {candidate.provides.length > 0 ? (
                           <p className="mt-1 text-xs text-secondary">
                             扩展点：{candidate.provides.map(pluginProvideLabel).join("、")}
@@ -980,7 +997,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                         ) : null}
                       </div>
                       {already ? (
-                        <span className="shrink-0 rounded-md bg-surface-sunken px-2 py-1 text-xs text-secondary">已安装</span>
+                        <Badge tone="neutral">已安装</Badge>
                       ) : (
                         <Button
                           size="sm"

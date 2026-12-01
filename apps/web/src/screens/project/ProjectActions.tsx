@@ -10,6 +10,9 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Disclosure } from "@/ui/Disclosure";
+import { EmptyState } from "@/ui/EmptyState";
+import { Field } from "@/ui/Field";
+import { Input } from "@/ui/Input";
 import { ListRow } from "@/ui/ListRow";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
@@ -65,12 +68,13 @@ export function RenameProjectSheet({
   return (
     <Sheet open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }} title="改项目名">
       <div className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={inputId} className="text-xs text-secondary">
-            项目名字
-          </label>
-          <input
-            id={inputId}
+        <Field
+          id={inputId}
+          label="项目名字"
+          error={len > NAME_MAX ? `项目名最多 ${NAME_MAX} 字` : undefined}
+          disabled={busy}
+        >
+          <Input
             type="text"
             value={name}
             onChange={(e) => {
@@ -78,10 +82,8 @@ export function RenameProjectSheet({
               if (error) setError(null);
             }}
             placeholder="输入新的项目名"
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-tertiary focus:border-focus"
           />
-          {len > NAME_MAX ? <p className="text-xs text-danger">项目名最多 {NAME_MAX} 字</p> : null}
-        </div>
+        </Field>
         {error ? (
           <Notice tone="error" onDismiss={() => setError(null)}>
             {error}
@@ -141,7 +143,7 @@ export function MergeProjectSheet({
             </Notice>
           ) : null}
           {candidates.length === 0 ? (
-            <p className="text-sm text-secondary">本 Firelink 上没有别的可合并项目。</p>
+            <EmptyState title="没有可合并的项目" detail="本 Firelink 上没有别的项目。" />
           ) : (
             <Card padding="none">
               <ul className="divide-y divide-border">
@@ -198,7 +200,7 @@ export function ProjectSessionsTab({
   const ended = mine.filter((s) => s.role !== "worker" && s.role !== "super" && s.ended).sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-6">
       {keepers.length > 0 ? (
         <Card padding="none">
           <ul className="divide-y divide-border">

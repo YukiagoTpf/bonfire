@@ -2,13 +2,17 @@ import { useId, useState, type FormEvent } from "react";
 
 import { failureText } from "@/model/transport";
 import { parseKindleInput } from "@/net/pairing";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { Field } from "@/ui/Field";
 import { AddIcon, DeleteIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Input } from "@/ui/Input";
 import { Notice, type NoticeTone } from "@/ui/Notice";
+import { SectionHeader } from "@/ui/SectionHeader";
 import { Sheet } from "@/ui/Sheet";
 
 import { useSpaceManager, useSpaces } from "./context";
@@ -36,7 +40,7 @@ function AppearancePicker({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <fieldset className="flex flex-col gap-1.5 border-0 p-0">
+      <fieldset className="flex flex-col gap-2 border-0 p-0">
         <legend className="mb-1.5 text-xs text-secondary">图标</legend>
         <div className="flex flex-wrap gap-2">
           {SPACE_ICONS.map((item) => {
@@ -49,18 +53,20 @@ function AppearancePicker({
                 aria-pressed={active}
                 onClick={() => onIcon(item.id)}
                 className={cn(
-                  "flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-xs transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-focus",
-                  active ? "border-border-strong bg-selected text-text" : "border-border bg-surface text-secondary hover:bg-hover hover:text-text",
+                  "press inline-flex h-ctl-sm cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+                  active
+                    ? "border-border-strong bg-selected font-medium text-text"
+                    : "border-transparent text-secondary hover:bg-hover hover:text-text",
                 )}
               >
-                <SpaceGlyph icon={item.id} className="size-3.5 shrink-0" />
+                <SpaceGlyph icon={item.id} className="size-4 shrink-0" />
                 <span>{item.label}</span>
               </button>
             );
           })}
         </div>
       </fieldset>
-      <fieldset className="flex flex-col gap-1.5 border-0 p-0">
+      <fieldset className="flex flex-col gap-2 border-0 p-0">
         <legend className="mb-1.5 text-xs text-secondary">颜色</legend>
         <div className="flex flex-wrap gap-2">
           {SPACE_COLORS.map((item) => {
@@ -73,8 +79,10 @@ function AppearancePicker({
                 aria-pressed={active}
                 onClick={() => onColor(item.id)}
                 className={cn(
-                  "flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2 text-xs transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-focus",
-                  active ? "border-border-strong bg-selected text-text" : "border-border bg-surface text-secondary hover:bg-hover hover:text-text",
+                  "press inline-flex h-ctl-sm cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+                  active
+                    ? "border-border-strong bg-selected font-medium text-text"
+                    : "border-transparent text-secondary hover:bg-hover hover:text-text",
                 )}
               >
                 <span aria-hidden className={cn("size-3.5 rounded-full", spaceColorClass(item.id))} />
@@ -90,7 +98,7 @@ function AppearancePicker({
 
 function spaceSubtitle(space: SpaceSummary, isActive: boolean): { text: string; warn?: boolean } {
   if (space.isServing) {
-    return { text: isActive ? "当前空间 · 主空间" : "主空间" };
+    return { text: isActive ? "主空间" : "主空间" };
   }
   const host = space.url ? hostLabelOf(space.url) : "";
   if (space.authError) {
@@ -102,11 +110,11 @@ function spaceSubtitle(space: SpaceSummary, isActive: boolean): { text: string; 
   if (space.reachability === "checking") {
     return { text: host ? `正在检查连接 · ${host}` : "正在检查连接" };
   }
-  return { text: [isActive ? "当前空间" : "", host].filter(Boolean).join(" · ") };
+  return { text: host };
 }
 
 /**
- * Settings card for managing spaces (docs/spaces.md §2.3, §3.1):
+ * Settings section for managing spaces (docs/spaces.md §2.3, §3.1):
  * lists the serving hub first, then every configured extra space (marking
  * unreachable ones with 「现在连不上」), supports 「添加空间」 cross-origin
  * pairing, icon/colour editing, and local-only removal.
@@ -122,44 +130,54 @@ export function SpaceSettingsCard({ initialAddOpen = false }: { initialAddOpen?:
   if (!spaces || !manager) return null;
 
   return (
-    <Card>
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-sm font-medium text-text">空间</h2>
-            <p className="text-xs text-secondary">每个空间对应一台 Firelink，数据互相隔离；连不上时不会出现在侧栏。</p>
-          </div>
+    <section aria-label="空间" className="flex flex-col gap-2">
+      <SectionHeader
+        inset
+        title="空间"
+        count={spaces.all.length > 1 ? spaces.all.length : undefined}
+        trailing={
           <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
-            <AddIcon aria-hidden className="size-3.5" />
+            <AddIcon aria-hidden className="size-4" />
             添加空间
           </Button>
-        </div>
+        }
+      />
 
-        <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-bg/40">
+      <Card padding="none">
+        <ul className="divide-y divide-border">
           {spaces.all.map((space) => {
             const isActive = space.id === spaces.activeId;
             const sub = spaceSubtitle(space, isActive);
             const canSwitch = !isActive && (space.isServing || space.reachability === "reachable");
             return (
-              <li key={space.id} data-space-row={space.id} className="flex items-center gap-2 px-3 py-2">
+              <li key={space.id} data-space-row={space.id} className="flex min-h-ctl-row items-center gap-3 px-4 py-2">
                 {canSwitch ? (
                   <button
                     type="button"
                     onClick={() => manager.selectSpace(space.id)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus"
+                    className="press flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                   >
                     <SpaceBadge icon={space.icon} color={space.color} size="sm" />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-sm font-medium text-text">{space.name}</span>
-                      <span className={cn("truncate text-xs", sub.warn ? "text-warning" : "text-secondary")}>{sub.text}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="truncate text-base font-medium text-text">{space.name}</span>
+                      </span>
+                      {sub.text ? (
+                        <span className={cn("truncate text-sm", sub.warn ? "text-warning" : "text-secondary")}>{sub.text}</span>
+                      ) : null}
                     </span>
                   </button>
                 ) : (
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-3 py-1">
                     <SpaceBadge icon={space.icon} color={space.color} size="sm" muted={!space.isServing && space.reachability !== "reachable"} />
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-sm font-medium text-text">{space.name}</span>
-                      <span className={cn("truncate text-xs", sub.warn ? "text-warning" : "text-secondary")}>{sub.text}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-base font-medium text-text">{space.name}</span>
+                        {isActive ? <Badge tone="neutral">当前</Badge> : null}
+                      </div>
+                      {sub.text ? (
+                        <span className={cn("truncate text-sm", sub.warn ? "text-warning" : "text-secondary")}>{sub.text}</span>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -185,13 +203,15 @@ export function SpaceSettingsCard({ initialAddOpen = false }: { initialAddOpen?:
             );
           })}
         </ul>
+      </Card>
 
-        {notice ? (
-          <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
-            {notice.text}
-          </Notice>
-        ) : null}
-      </div>
+      <p className="px-1 text-xs text-secondary">每个空间对应一台 Firelink，数据互相隔离；连不上时不会出现在侧栏。</p>
+
+      {notice ? (
+        <Notice tone={notice.tone} onDismiss={() => setNotice(null)}>
+          {notice.text}
+        </Notice>
+      ) : null}
 
       <AddSpaceSheet
         open={addOpen}
@@ -230,7 +250,7 @@ export function SpaceSettingsCard({ initialAddOpen = false }: { initialAddOpen?:
           setNotice({ tone: "done", text: `已从本浏览器移除「${name}」` });
         }}
       />
-    </Card>
+    </section>
   );
 }
 
@@ -297,42 +317,34 @@ function AddSpaceSheet({
   return (
     <Sheet open={open} onOpenChange={handleClose} title="添加空间">
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
-        <p className="text-xs leading-5 text-secondary">
+        <p className="text-sm text-secondary">
           在目标服务器上运行 <code className="font-mono text-text">firelink kindle device 名字</code>，并在该服务器配置{" "}
           <code className="font-mono text-text">[web] allowed_origins</code> 允许当前网页来源。
         </p>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={urlId} className="text-xs font-medium text-text">
-            Firelink 地址
-          </label>
-          <input
-            id={urlId}
+        <Field id={urlId} label="Firelink 地址" disabled={busy}>
+          <Input
+            mono
             type="text"
             autoComplete="off"
             spellCheck={false}
             value={url}
             onChange={(e) => onInputChange("url", e.target.value)}
             placeholder="https://work.example.com:8443"
-            className="h-10 rounded-lg border border-border bg-surface px-3 font-mono text-sm text-text outline-none placeholder:text-tertiary focus:border-border-strong focus-visible:outline-2 focus-visible:outline-focus"
           />
-        </div>
+        </Field>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={codeId} className="text-xs font-medium text-text">
-            一次性配对码
-          </label>
-          <input
-            id={codeId}
+        <Field id={codeId} label="一次性配对码" disabled={busy}>
+          <Input
+            mono
             type="text"
             autoComplete="off"
             spellCheck={false}
             value={code}
             onChange={(e) => onInputChange("code", e.target.value)}
             placeholder="配对码或配对链接"
-            className="h-10 rounded-lg border border-border bg-surface px-3 font-mono text-sm text-text outline-none placeholder:text-tertiary focus:border-border-strong focus-visible:outline-2 focus-visible:outline-focus"
           />
-        </div>
+        </Field>
 
         <AppearancePicker icon={icon} color={color} onIcon={setIcon} onColor={setColor} />
 
@@ -370,9 +382,9 @@ function EditAppearanceSheet({
   return (
     <Sheet open onOpenChange={(open) => { if (!open) onClose(); }} title={`编辑「${space.name}」外观`}>
       <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-sunken px-3 py-2">
+        <div className="flex items-center gap-3 rounded-lg bg-surface-sunken px-3 py-2">
           <SpaceBadge icon={icon} color={color} size="md" />
-          <span className="truncate text-sm font-medium text-text">{space.name}</span>
+          <span className="truncate text-base font-medium text-text">{space.name}</span>
         </div>
         <AppearancePicker icon={icon} color={color} onIcon={setIcon} onColor={setColor} />
         <div className="flex items-center justify-end gap-2 pt-1">

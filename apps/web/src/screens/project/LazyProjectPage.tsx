@@ -1,17 +1,24 @@
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { lazyComponent } from "@/ui/lazyComponent";
 import { Notice } from "@/ui/Notice";
+import { Skeleton, SkeletonRow } from "@/ui/Skeleton";
 
 import type { ProjectPageProps } from "./ProjectPage";
 
 function ProjectSkeleton({ mode }: { mode: "page" | "tab" }) {
   return (
     <div data-loading-chunk="project" className="flex h-full min-h-0 flex-col bg-bg">
-      {mode === "page" ? <div aria-hidden className="h-14 shrink-0 border-b border-border bg-surface" /> : null}
-      <div className="flex flex-col gap-3 p-4">
-        <div aria-hidden className="h-6 w-40 rounded-md bg-surface-sunken" />
-        <div aria-hidden className="h-8 w-64 rounded-lg bg-surface-sunken" />
-        <div aria-hidden className="h-24 w-full rounded-xl bg-surface" />
+      {mode === "page" ? <div aria-hidden className="h-12 shrink-0 bg-bg" /> : null}
+      <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-6 sm:px-6">
+        <Skeleton className="h-6 w-40" />
+        <Skeleton className="h-8 w-64" />
+        <Card padding="none">
+          <div className="divide-y divide-border">
+            <SkeletonRow />
+            <SkeletonRow />
+          </div>
+        </Card>
       </div>
       <output className="sr-only">正在打开项目页</output>
     </div>

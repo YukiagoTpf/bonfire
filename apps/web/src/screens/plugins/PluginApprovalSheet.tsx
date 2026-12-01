@@ -4,6 +4,7 @@ import { useHub } from "@/model/hub";
 import { failureText, PluginApprovalExpiredError } from "@/model/transport";
 import type { PluginApprovalView } from "@/model/types";
 import { addedPermissions, isApprovalExpired, pluginProvideLabel, pluginRoleLabel, shortCommit, shortHash } from "@/net/pluginData";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { CopyIcon, DoneIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -127,13 +128,15 @@ export function PluginApprovalSheet({
     >
       {approval ? (
         <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-3">
+          <div className="flex flex-col gap-1.5 rounded-lg bg-surface-sunken p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <code className="font-mono text-sm font-medium text-text">{approval.after.pluginId}</code>
+              <code className="font-mono text-base font-medium text-text">{approval.after.pluginId}</code>
               {approval.after.source ? (
-                <span className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">
-                  来源 <code className="font-mono">{approval.after.source}</code>
-                </span>
+                <Badge tone="neutral">
+                  <span>
+                    来源 <code className="font-mono">{approval.after.source}</code>
+                  </span>
+                </Badge>
               ) : null}
             </div>
             <p className="text-xs text-secondary">
@@ -180,12 +183,10 @@ export function PluginApprovalSheet({
                   return (
                     <li
                       key={perm}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-surface-sunken px-3 py-2"
                     >
                       <code className="min-w-0 flex-1 break-all font-mono text-xs text-text select-text">{perm}</code>
-                      {isAdded ? (
-                        <span className="shrink-0 rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-warning">新增</span>
-                      ) : null}
+                      {isAdded ? <Badge tone="warning">新增</Badge> : null}
                     </li>
                   );
                 })}
@@ -200,7 +201,7 @@ export function PluginApprovalSheet({
                 {approval.after.mcpServers.map((srv) => (
                   <li
                     key={srv.name}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-sunken px-3 py-2 text-xs"
                   >
                     <code className="font-mono text-text">{srv.name}</code>
                     <span className="text-secondary">{srv.roles.map(pluginRoleLabel).join("、") || "无指定角色"}</span>
@@ -211,7 +212,7 @@ export function PluginApprovalSheet({
           ) : null}
 
           {approval.manifestSha256 || approval.packageSha256 ? (
-            <section aria-label="校验摘要" className="flex flex-col gap-1.5 rounded-lg border border-border bg-surface p-3">
+            <section aria-label="校验摘要" className="flex flex-col gap-1.5 rounded-lg bg-surface-sunken p-3">
               <h3 className="text-xs font-medium text-secondary">校验摘要（SHA-256）</h3>
               {approval.manifestSha256 ? (
                 <div className="flex items-center gap-2">

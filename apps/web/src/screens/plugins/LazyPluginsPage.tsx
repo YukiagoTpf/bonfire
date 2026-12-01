@@ -1,17 +1,23 @@
 import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
 import { lazyComponent } from "@/ui/lazyComponent";
 import { Notice } from "@/ui/Notice";
+import { Skeleton, SkeletonRow } from "@/ui/Skeleton";
 
 import type { PluginsPageProps } from "./PluginsPage";
 
 function PluginsSkeleton() {
   return (
     <div data-loading-chunk="plugins" className="flex h-full min-h-0 flex-col bg-bg">
-      <div aria-hidden className="h-14 shrink-0 border-b border-border bg-surface" />
-      <div className="flex flex-col gap-3 p-4">
-        <div aria-hidden className="h-8 w-52 rounded-lg bg-surface-sunken" />
-        <div aria-hidden className="h-24 w-full rounded-xl bg-surface" />
-        <div aria-hidden className="h-24 w-full rounded-xl bg-surface" />
+      <div aria-hidden className="h-12 shrink-0 bg-bg" />
+      <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-6 sm:px-6">
+        <Skeleton className="h-8 w-52" />
+        <Card padding="none">
+          <div className="divide-y divide-border">
+            <SkeletonRow />
+            <SkeletonRow />
+          </div>
+        </Card>
       </div>
       <output className="sr-only">正在打开插件管理页</output>
     </div>

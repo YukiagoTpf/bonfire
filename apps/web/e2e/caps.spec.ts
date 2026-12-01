@@ -124,7 +124,8 @@ test("form card validates required fields and submits a FormDecision", async ({ 
   await expect(page.getByRole("alert")).toContainText("请填写「变更说明」");
 
   await page.getByRole("textbox", { name: /^变更说明/ }).fill("上线 slog 日志改造");
-  await page.getByRole("combobox", { name: /^目标环境/ }).selectOption("prod");
+  await page.getByRole("combobox", { name: /^目标环境/ }).click();
+  await page.getByRole("option", { name: "线上环境" }).click();
   await submit.click();
   await expect(page.locator("[data-session-scroller]").getByText(/已提交：.*线上环境.*上线 slog 日志改造/)).toBeVisible();
 });

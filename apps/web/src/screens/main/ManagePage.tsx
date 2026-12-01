@@ -22,8 +22,8 @@ import type { PluginsInitial } from "../plugins/PluginsPage";
 /** Small icon badge for sidebar and management list rows. */
 export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
   return (
-    <span aria-hidden className="flex size-6 items-center justify-center rounded-lg bg-surface-sunken text-secondary">
-      <IconGlyph className="size-3.5" />
+    <span aria-hidden className="flex size-7 items-center justify-center rounded-md bg-surface-sunken text-secondary">
+      <IconGlyph className="size-4" />
     </span>
   );
 }
@@ -32,11 +32,13 @@ export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
 export function SubPage({ title, onBack, short, children }: { title: string; onBack: () => void; short: boolean; children: ReactNode }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
-      <header className={short ? "flex min-h-12 items-center gap-2 border-b border-border bg-surface px-2 py-1" : "flex min-h-14 items-center gap-2 border-b border-border bg-surface px-2 py-2"}>
+      <header className={short ? "flex h-11 shrink-0 items-center gap-2 bg-bg px-2" : "flex h-12 shrink-0 items-center gap-2 bg-bg px-2"}>
         <IconButton icon={BackIcon} label="返回" onClick={onBack} />
-        <h1 className="min-w-0 flex-1 truncate text-base font-medium text-text">{title}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{title}</h1>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-6">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div className="mx-auto w-full max-w-chat">{children}</div>
+      </div>
     </div>
   );
 }
@@ -77,7 +79,7 @@ export function ManagePage({
 
   return (
     <SubPage title="管理" onBack={onBack} short={short}>
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-6">
         <FireKeeperAvatarCard />
         <SpaceSettingsCard initialAddOpen={initialAddSpace} />
         <Card padding="none">
@@ -165,8 +167,8 @@ function FireKeeperAvatarCard() {
         <div className="flex flex-wrap items-center gap-3">
           <FireKeeperAvatar size="lg" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-text">{`${NAMES.superAgent} 头像`}</p>
-            <p className="text-xs text-secondary">{hasCustom ? "自定义头像" : "默认应用图标"}</p>
+            <p className="text-base font-medium text-text">{`${NAMES.superAgent} 头像`}</p>
+            <p className="text-sm text-secondary">{hasCustom ? "自定义头像" : "默认应用图标"}</p>
           </div>
           {isOwner ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -214,7 +216,7 @@ function RemoveFirelink() {
   const [error, setError] = useState<string | null>(null);
   if (!account || (activeSpace && !activeSpace.isServing)) return null;
   return (
-    <div className="mt-4 flex flex-col items-start gap-2">
+    <div className="flex flex-col items-start gap-2">
       <Button variant="danger" onClick={() => setAsking(true)}>
         移除这个 Firelink
       </Button>

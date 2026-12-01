@@ -22,9 +22,9 @@ const button = cva(
           "border border-border bg-surface text-text shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-md before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
         ghost:
           "text-text hover:bg-hover active:bg-selected disabled:hover:bg-transparent disabled:active:bg-transparent aria-disabled:hover:bg-transparent aria-disabled:active:bg-transparent",
-        // Confirming something that cannot be undone (6.1); darkened on hover/active with overlay ink.
+        // Confirming something that cannot be undone (6.1); a solid deep red in both themes (danger-solid).
         danger:
-          "bg-danger text-on-danger before:pointer-events-none before:absolute before:inset-0 before:rounded-md before:transition-colors before:duration-fast hover:before:bg-overlay/10 active:before:bg-overlay/15 disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
+          "bg-danger-solid text-on-danger-solid hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
       },
       size: {
         // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding specified for compact sm button

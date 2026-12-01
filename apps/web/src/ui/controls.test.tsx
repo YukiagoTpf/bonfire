@@ -62,9 +62,9 @@ describe("Button", () => {
     expect(ghost).toContain("active:bg-selected");
 
     const danger = renderToStaticMarkup(<Button variant="danger">结束</Button>);
-    expect(danger).toContain("bg-danger");
-    expect(danger).toContain("text-on-danger");
-    expect(danger).toContain("hover:before:bg-overlay/10");
+    expect(danger).toContain("bg-danger-solid");
+    expect(danger).toContain("text-on-danger-solid");
+    expect(danger).toContain("hover:bg-danger-solid-hover");
 
     const busy = renderToStaticMarkup(<Button busy>压缩上下文</Button>);
     expect(busy).toContain('aria-busy="true"');

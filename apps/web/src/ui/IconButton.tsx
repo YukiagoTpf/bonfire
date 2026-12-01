@@ -19,9 +19,9 @@ const iconButton = cva(
         // Send: the session page's one solid button (1.6).
         primary:
           "bg-ink text-on-ink hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
-        // Stop while the agent works (1.6); darkened on hover/active with overlay ink.
+        // Stop while the agent works (1.6); a solid deep red in both themes (danger-solid).
         danger:
-          "bg-danger text-on-danger before:pointer-events-none before:absolute before:inset-0 before:transition-colors before:duration-fast hover:before:bg-overlay/10 active:before:bg-overlay/15 disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
+          "bg-danger-solid text-on-danger-solid hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
       },
       size: {
         // 20 px, for removing an attachment chip; a finger still gets 44x44 (2.2).

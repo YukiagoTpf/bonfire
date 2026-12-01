@@ -93,6 +93,7 @@ const PAIRS: Array<[string, string[], number]> = [
   ["text", ["diff-added-bg", "diff-removed-bg", "waiting-tint", "working-tint", "new-tint"], 4.5],
   ["on-ink", ["ink"], 4.5],
   ["on-danger", ["danger"], 4.5],
+  ["on-danger-solid", ["danger-solid", "danger-solid-hover"], 4.5],
   ["on-badge", ["badge"], 4.5],
   // A white folder on the project colour is a graphic: 3:1 (WCAG 1.4.11).
   ["on-project", ["project-0", "project-1", "project-2", "project-3", "project-4", "project-5", "project-6", "project-7", "project-8", "project-9"], 3],

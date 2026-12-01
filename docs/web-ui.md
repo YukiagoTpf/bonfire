@@ -26,28 +26,28 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 | 原语 | 用在 | 规矩 |
 | --- | --- | --- |
-| `Button` | 写字的按钮 | variant：primary（一屏一个，1.6）、secondary、ghost、danger；`busy` 转圈不变宽（1.8），读屏还念原来的字；`done` 对勾加字不变宽（1.12） |
-| `IconButton` | 小按钮 | 必填 `label`（动词 + 对象，1.2）；悬停显示同一句 |
-| `Menu`、`MenuItem`、`MenuChoices` | 「⋯」、胶囊的选项 | 危险项最后、红色（1.5）；`detail` 放次要色的小字（「推荐」） |
+| `Button` | 写字的按钮 | variant：primary（一屏一个，1.6）、secondary（细边、`shadow-xs`）、ghost、danger（`danger-solid` 深红底白字，浅深一样）；size：sm、md（默认）、lg，高度是 `ctl-sm/md/lg`；按住 `press`；`busy` 转圈不变宽（1.8），读屏还念原来的字；`done` 对勾加字不变宽（1.12）；busy、done 时不能再点 |
+| `IconButton` | 小按钮 | 必填 `label`（动词 + 对象，1.2）；悬停 400ms 后显示同一句，相邻按钮之间直接切换；size：compact（20，删附件）、sm（`ctl-sm`）、md（`ctl-md`）；手指下点按区域透明补到 44；按住 `press press-icon` |
+| `Menu`、`MenuItem`、`MenuChoices` | 「⋯」、胶囊的选项 | `shadow-popover`、`motion-popup` 从触发点放大；一行 `ctl-row`；危险项最后、红色（1.5）；`detail` 放次要色的小字（「推荐」）；同一个菜单里有一项带图标，其它项也留出图标的位置，字对齐 |
 | `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」；有鼠标时显示 1–9、数字键选（8.11、8.12） |
-| `ConfirmDialog` | 改不回来的操作 | 红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
-| `Sheet` | 面板 | 窄屏从下面出，宽屏从右边出（8.7） |
+| `ConfirmDialog` | 改不回来的操作 | 居中、`max-w-dialog`、`motion-dialog`；红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
+| `Sheet` | 面板 | 窄屏从下面滑出（带抓手），宽屏从右边出（8.7）；`shadow-dialog`、遮罩 `bg-scrim`；只有正文滚 |
 | `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
-| `ListRow` | 会话行、项目行、Keeper 行、「独行 ›」 | 整行可点；尾部最多一个控件（1.4）；`meta` 放只读的数目；`size="lg"` 加第三行 `detail`、右边只读的 `aside`；`qualifier` 不截（7.7）；`chevron` 去别处 |
+| `ListRow` | 会话行、项目行、Keeper 行、「独行 ›」 | 整行可点；侧栏和没有分割线的列表里四边缩进、圆角 `rounded-md`，有分割线的卡片里铺满；行不做颜色过渡（重排时不留残影）；尾部最多一个控件（1.4）；`meta` 放只读的数目；`size="lg"` 加第三行 `detail`、右边只读的 `aside`；`qualifier` 不截（7.7）；`chevron` 去别处 |
 | `SessionAvatar`、`ProjectAvatar`、`FireKeeperAvatar` | 头像 | `ProjectAvatar` 优先以白底细边（`bg-avatar-backing` + `border-border`）展示 hub 同步的仓库头像（`/v1/blobs/{id}?session=...`），缺省或加载失败退回项目色（`projectColorIndex`，同 iOS/Android）+ 白色文件夹；`SessionAvatar` 任务模式下无 emoji 时退回 `ProjectAvatar`，角标按 `modelFamily(model, agent)`（`model/personas.ts`）展示对应模型家族人设圆图与 1.5px 家族色环（`--family-*`），未配置或失败退回 `AgentMark`；`FireKeeperAvatar` 圆形展示 `fire_keeper` 人设图，缺省退回应用图标 `bonfire-mark`。三者统一经 `useMediaUrl` 鉴权取图（同源 cookie / 跨域 `Authorization` + 本地 `blob:` 缓存） |
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
-| `Pill` | 模型、思考强度、权限模式、上下文 | 有 `menu` 才能点；没有就只显示值（1.11） |
+| `Pill` | 模型、思考强度、权限模式、上下文 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
 | `PillSummary` | 矮屏、窄栏的输入栏上方 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
-| `Tabs` | 分段切换 | |
-| `Disclosure` | 折叠 | 最多两层（7.6）；高度用 `duration-base` 滑开；折起的内容浏览器的「查找」也找得到 |
-| `Card` | 卡片 | 圆角 16、内边距 16；`onOpen` 整张可点，按钮放 `trailing`、`footer`；卡片里不套卡片（2.5） |
-| `LineInput` | 卡片上的一行输入 | 组字的回车不发送，发送不禁用；发送键不实心（1.6）；可以受控；`onAttach` 同输入栏 |
-| `SectionHeader`、`EmptyState`、`SkeletonRow`、`Spinner`、`CountBadge`、`Tooltip` | | 分组标题 `inset` 对齐卡片；骨架是静的（9.1）；一个会话页只转一个圈（9.7） |
+| `Tabs` | 分段切换 | 凹槽里一块滑块，滑块用 `ease-spring` 落位；总高 `ctl-sm`；数目用 `text-2xs` |
+| `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
+| `Card` | 卡片 | 圆角 12、细边加 `shadow-card`，内边距 16（`sm` 12）；`onOpen` 整张可点（只变底色，不缩放），按钮放 `trailing`、`footer`；`accent="waiting"` 是红色细边加浅光环，配图标和字，不只靠颜色；卡片里不套卡片（2.5） |
+| `LineInput` | 卡片上的一行输入 | `ctl-md` 高，聚焦出淡蓝光环；组字的回车不发送，发送不禁用；发送键不实心（1.6）；可以受控；`onAttach` 同输入栏 |
+| `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`CountBadge`、`Tooltip` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；转圈是细线圆弧，一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
 | `Composer` | 输入栏 | 组字的回车不发送（3.6）；发送不禁用输入框（8.6） |
-| `Markdown` | agent 的回答 | 不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
-| `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；带复制 |
+| `Markdown` | agent 的回答 | 正文 `text-md`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
+| `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：`surface-sunken` 底、圆角 12，顶上一行说明和复制；长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；复制后对勾 1.5 秒 |
 | `ShellPager`、`usePaneVisible` | 布局 H 的带子：侧边栏、Fire Keeper、Agents | 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼，`swipe.ts`、`shellSwipe.ts`，有单测），一次最多翻一步；能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回。几页一直挂着，藏起来的 `inert` + `aria-hidden`，页面经 `usePaneVisible` 知道自己看不看得见；拖动时收键盘。布局 H 顶栏（`TopBar`）用 `useShellProgress` 驱动中间胶囊（左圆 Fire Keeper 头像 + 右「Agents」及红点，已在 Fire Keeper 页时再点头像开侧边栏，旁附读屏「打开侧边栏」按钮），`ShellMorph` 负责翻页时右侧按钮渐变。`ref` 的 `go` 给按钮用 |
 | `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper：`SessionView` 的 `chat` 模式 | 对话画成聊天（`layout.md` 第 12.4 节）：你的话在右、Fire Keeper 的在左，气泡 `bg-bubble-out`、`bg-bubble-in`，圆角 `rounded-bubble`，一组最后一个留尾角、旁边是篝火；有代码、表格、图片的气泡撑满，里面横滚。不画轮次块、时间段、思考；工具收成气泡下面一行（「查了 3 个文件 · 记了 1 条」），点开列每一步，有出错时前面红三角。日期线、隔 15 分钟以上的时间线，气泡上不写时间。还没出字时是一个带转圈的空气泡（9.7），出字后转圈挪到下面一行。转交是单独的卡，点「发给 X Smith」才发，发完收成「已交给 … ›」。输入栏不放模型、强度胶囊，换成最多两个建议回复（点了填进框）和 `@项目`（「交给 X Smith ×」）。Smith、Leader 的会话照旧用 `Timeline` |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
@@ -108,7 +108,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 - 页面是白底（深色 `#18181B`），和 iOS 一样；侧栏、代码、凹进去的区域低一档 `surface-sunken`。卡片靠一条细边和很淡的阴影和页面分开，不靠灰底。
 - `hover`、`selected`、`border`、`border-strong` 是半透明的墨色（深色是半透明白），在页面、侧栏、卡片上看起来一样深。对比度测试把它们叠在 `bg`、`surface-sunken`、`surface-raised` 上算。
-- 实心按钮 `bg-ink`，悬停 `bg-ink-hover`，按下 `bg-ink-pressed`。遮罩 `bg-scrim`。
+- 实心按钮 `bg-ink`，悬停 `bg-ink-hover`，按下 `bg-ink-pressed`。红色实心按钮（结束、停止）用 `bg-danger-solid`（浅深都是深红底白字；`danger` 本身是给字用的，深色下太浅不能当底）。遮罩 `bg-scrim`。
 - 层级四档，每档一个阴影，深色多一圈很淡的内描边：
 
 | 阴影 | 用在 |

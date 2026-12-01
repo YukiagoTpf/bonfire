@@ -1092,7 +1092,7 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
                 : "正常速度 1×：instant 80ms · fast 140ms · base 200ms · slow 280ms（复用真实组件与原版缓动曲线）"}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
           <Tabs
             label="动效速度"
             value={speed}

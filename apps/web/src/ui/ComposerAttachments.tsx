@@ -13,6 +13,20 @@ import { Tooltip } from "./Tooltip";
 
 export type ComposerAttachment = Omit<DraftFile, "file" | "mime" | "uploaded">;
 
+/**
+ * The input bar's look, shared by the session composer and layout I's send
+ * box (web-ui 3.2): a raised 20 px box with the composer shadow; the field on
+ * top, a row of buttons under it. Focus darkens the edge, no blue ring.
+ */
+export const composerShell =
+  "flex flex-col rounded-2xl border bg-surface shadow-composer transition-[border-color,box-shadow] duration-fast ease-out focus-within:border-border-strong";
+/** A one-line box inside a row (layout I's 插话): smaller corner, no shadow. */
+export const composerShellLine = "flex flex-col rounded-xl border bg-surface transition-colors duration-fast ease-out focus-within:border-border-strong";
+export const composerField =
+  "block min-h-ctl-md w-full min-w-0 resize-none bg-transparent px-3 pt-3 pb-1 text-md text-text outline-none placeholder:text-tertiary";
+export const composerFieldLine = "block min-h-ctl-sm min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-base text-text outline-none placeholder:text-tertiary";
+export const composerActions = "flex min-w-0 items-center gap-1 px-2 pb-2";
+
 export function AttachmentStrip({
   attachments,
   onRemove,
@@ -26,33 +40,36 @@ export function AttachmentStrip({
   const preview = attachments.find((file) => file.id === previewId);
   if (!attachments.length) return null;
   return (
-    <div className="flex flex-wrap gap-2 px-1.5 pt-1.5">
+    <div className="flex flex-wrap gap-2 px-3 pt-3">
       {attachments.map((file) => {
         const failed = file.state === "failed";
         const uploading = file.state === "uploading";
         const border = failed ? "border-danger" : "border-border";
         return (
-          <div key={file.id} className="relative min-w-0 max-w-full">
+          <div key={file.id} className="group/chip relative min-w-0 max-w-full motion-appear">
             {file.previewUrl ? (
               <button
                 type="button"
                 aria-label={`查看 ${file.name}`}
                 onClick={() => setPreviewId(file.id)}
-                className={cn("block size-14 cursor-pointer rounded-lg border", border, uploading && "opacity-60")}
+                className={cn("press block size-14 cursor-pointer overflow-hidden rounded-lg border", border, uploading && "opacity-60")}
               >
-                <img src={file.previewUrl} alt="" className="size-full rounded-lg object-cover" />
+                <img src={file.previewUrl} alt="" className="size-full object-cover" />
               </button>
             ) : (
-              // oxlint-disable-next-line bonfire/spacing-scale -- attachment chips use 10 px horizontal padding
-              <div className={cn("flex h-14 min-w-0 items-center gap-2 rounded-lg border bg-surface-sunken px-2.5", border, uploading && "opacity-60")}>
-                <ReadFileIcon aria-hidden className="size-4 shrink-0 text-secondary" />
-                <div className="min-w-0 max-w-40 pr-3">
+              <div className={cn("flex h-14 min-w-0 items-center gap-2 rounded-lg border bg-surface-sunken pr-3 pl-2", border)}>
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-surface text-secondary">
+                  {uploading ? <Spinner label={`正在上传 ${file.name}`} /> : failed && onRetry ? (
+                    <IconButton icon={RetryIcon} size="sm" label={`重新上传 ${file.name}`} onClick={() => onRetry(file.id)} />
+                  ) : <ReadFileIcon aria-hidden className={cn("size-4", failed && "text-danger")} />}
+                </span>
+                <div className="min-w-0 max-w-40">
                   <div className="truncate text-sm text-text">{file.name}</div>
                   <div className="text-xs text-secondary">{byteSize(file.size) || "0 B"}</div>
                 </div>
               </div>
             )}
-            {uploading || (failed && onRetry) ? (
+            {file.previewUrl && (uploading || (failed && onRetry)) ? (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 {uploading ? <Spinner label={`正在上传 ${file.name}`} /> : (
                   <div className="pointer-events-auto">
@@ -62,7 +79,7 @@ export function AttachmentStrip({
               </div>
             ) : null}
             {onRemove ? (
-              <div className="absolute top-0 right-0">
+              <div className="absolute -top-1.5 -right-1.5 opacity-0 transition-opacity duration-fast group-hover/chip:opacity-100 group-focus-within/chip:opacity-100 pointer-coarse:opacity-100">
                 <IconButton icon={CloseIcon} variant="secondary" size="compact" shape="round" label={`移除 ${file.name}`} onClick={() => onRemove(file.id)} />
               </div>
             ) : null}
@@ -90,7 +107,7 @@ export function AttachmentPicker({ imagesOnly, onFiles }: { imagesOnly?: boolean
           if (files.length) onFiles(files);
         }}
       />
-      <IconButton icon={AttachIcon} label={imagesOnly ? "添加图片" : "添加图片或文件"} onClick={() => input.current?.click()} />
+      <IconButton icon={AttachIcon} size="sm" label={imagesOnly ? "添加图片" : "添加图片或文件"} onClick={() => input.current?.click()} />
     </>
   );
 }
@@ -121,7 +138,11 @@ export function pasteAttachments(event: ClipboardEvent<HTMLTextAreaElement>, add
   addFiles(files);
 }
 
-export function useComposerField(value: string, onChange: (value: string) => void, maxHeight = 200) {
+/**
+ * The field grows with the text up to `maxHeight`, or by default to a quarter
+ * of the window (at least 200 px), then scrolls inside.
+ */
+export function useComposerField(value: string, onChange: (value: string) => void, maxHeight?: number) {
   const field = useRef<HTMLTextAreaElement>(null);
   const pendingCaret = useRef<number>(undefined);
   useLayoutEffect(() => {
@@ -129,7 +150,8 @@ export function useComposerField(value: string, onChange: (value: string) => voi
     if (!element) return;
     // Grow with the text up to the height limit.
     element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, maxHeight)}px`;
+    const limit = maxHeight ?? Math.max(200, Math.round(window.innerHeight / 4));
+    element.style.height = `${Math.min(element.scrollHeight, limit)}px`;
     if (pendingCaret.current === undefined) return;
     element.setSelectionRange(pendingCaret.current, pendingCaret.current);
     pendingCaret.current = undefined;

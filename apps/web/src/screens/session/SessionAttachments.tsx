@@ -107,12 +107,14 @@ function DropOverlay({ dragging, local }: { dragging: boolean; local: boolean })
       aria-hidden
       data-file-dragging={dragging}
       className={cn(
-        "pointer-events-none absolute inset-2 z-10 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-focus bg-bg/85 text-center text-text backdrop-blur-sm transition-opacity duration-fast motion-reduce:transition-none",
+        "pointer-events-none absolute inset-3 z-10 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border-strong bg-bg/80 text-center text-text backdrop-blur-sm transition-opacity duration-fast ease-out motion-reduce:transition-none",
         dragging ? "opacity-100" : "opacity-0",
       )}
     >
-      <AttachIcon aria-hidden className="size-6" />
-      <span>松开添加到消息</span>
+      <span className="flex size-12 items-center justify-center rounded-xl bg-surface-sunken text-secondary">
+        <AttachIcon aria-hidden className="size-6" />
+      </span>
+      <span className="text-base font-medium">松开添加到消息</span>
       {local ? <span className="text-sm text-secondary">文件夹会插入路径</span> : null}
     </div>
   );

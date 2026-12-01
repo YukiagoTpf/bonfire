@@ -37,7 +37,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `SessionAvatar`、`ProjectAvatar`、`FireKeeperAvatar` | 头像 | `ProjectAvatar` 优先以白底细边（`bg-avatar-backing` + `border-border`）展示 hub 同步的仓库头像（`/v1/blobs/{id}?session=...`），缺省或加载失败退回项目色（`projectColorIndex`，同 iOS/Android）+ 白色文件夹；`SessionAvatar` 任务模式下无 emoji 时退回 `ProjectAvatar`，角标按 `modelFamily(model, agent)`（`model/personas.ts`）展示对应模型家族人设圆图与 1.5px 家族色环（`--family-*`），未配置或失败退回 `AgentMark`；`FireKeeperAvatar` 圆形展示 `fire_keeper` 人设图，缺省退回应用图标 `bonfire-mark`。三者统一经 `useMediaUrl` 鉴权取图（同源 cookie / 跨域 `Authorization` + 本地 `blob:` 缓存） |
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
 | `Pill` | 模型、思考强度、权限模式、上下文 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
-| `PillSummary` | 矮屏、窄栏的输入栏上方 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
+| `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
 | `Tabs` | 分段切换 | 凹槽里一块滑块，滑块用 `ease-spring` 落位；总高 `ctl-sm`；数目用 `text-2xs` |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
 | `Card` | 卡片 | 圆角 12、细边加 `shadow-card`，内边距 16（`sm` 12）；`onOpen` 整张可点（只变底色，不缩放），按钮放 `trailing`、`footer`；`accent="waiting"` 是红色细边加浅光环，配图标和字，不只靠颜色；卡片里不套卡片（2.5） |
@@ -45,7 +45,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`CountBadge`、`Tooltip` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；转圈是细线圆弧，一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
-| `Composer` | 输入栏 | 组字的回车不发送（3.6）；发送不禁用输入框（8.6） |
+| `Composer` | 输入栏 | 一个 20px 圆角、带 `shadow-composer` 的框：附件在最上，输入（`text-md`）在中间，下面一行是加文件、胶囊、发送或停止；聚焦时边变深，不出蓝框；长高到窗口高的四分之一（至少 200px）后在框里滚。布局 I 的 `SendBox` 用同一套样子（`ComposerAttachments.tsx` 的 `composerShell` 等）；行上的插话是小一号、没有阴影的一行。组字的回车不发送（3.6）；发送不禁用输入框（8.6）。附件：图片 56px 缩略图，文件是图标加名字和大小；删除键悬停或聚焦时出现（手指下一直在）；上传中、失败重传在文件的图标格里。拖文件进来是整块淡出的虚线框 |
 | `Markdown` | agent 的回答 | 正文 `text-md`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
 | `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：`surface-sunken` 底、圆角 12，顶上一行说明和复制；长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；复制后对勾 1.5 秒 |
 | `ShellPager`、`usePaneVisible` | 布局 H 的带子：侧边栏、Fire Keeper、Agents | 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼，`swipe.ts`、`shellSwipe.ts`，有单测），一次最多翻一步；能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回。几页一直挂着，藏起来的 `inert` + `aria-hidden`，页面经 `usePaneVisible` 知道自己看不看得见；拖动时收键盘。布局 H 顶栏（`TopBar`）用 `useShellProgress` 驱动中间胶囊（左圆 Fire Keeper 头像 + 右「Agents」及红点，已在 Fire Keeper 页时再点头像开侧边栏，旁附读屏「打开侧边栏」按钮），`ShellMorph` 负责翻页时右侧按钮渐变。`ref` 的 `go` 给按钮用 |

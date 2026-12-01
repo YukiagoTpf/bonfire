@@ -2,8 +2,19 @@ import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 
 import { attachmentSendBlock } from "@/model/draftFiles";
 
-import { AttachmentPicker, AttachmentStrip, ComposerSendButton, pasteAttachments, useComposerField, type ComposerAttachment } from "./ComposerAttachments";
+import {
+  AttachmentPicker,
+  AttachmentStrip,
+  ComposerSendButton,
+  composerActions,
+  composerField,
+  composerShell,
+  pasteAttachments,
+  useComposerField,
+  type ComposerAttachment,
+} from "./ComposerAttachments";
 import { enterAction, escapeAction } from "./enterToSend";
+import { cn } from "./cn";
 import { StopIcon } from "./icons";
 import { IconButton } from "./IconButton";
 
@@ -63,7 +74,7 @@ export function Composer({
   onAddFiles?: (files: File[], how: "picker" | "paste") => void;
   onRemoveAttachment?: (id: string) => void;
   onRetryAttachment?: (id: string) => void;
-  /** The pills above the field: model, effort, permission mode. */
+  /** The pills in the row under the field: model, effort, permission mode. */
   toolbar?: ReactNode;
   /** One notice line above it all (5.10). */
   notice?: ReactNode;
@@ -90,12 +101,9 @@ export function Composer({
   return (
     <div className="flex flex-col gap-2">
       {notice}
-      {toolbar ? <div className="flex min-w-0 flex-wrap items-center gap-1.5">{toolbar}</div> : null}
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-surface p-1.5 focus-within:border-border-strong">
+      <div className={cn(composerShell, "border-border")}>
         <AttachmentStrip attachments={attachments} onRemove={remove} onRetry={onRetryAttachment} />
-        <div className="flex items-end gap-1.5">
-          {showPicker && add ? <AttachmentPicker imagesOnly={imagesOnly} onFiles={(files) => add(files, "picker")} /> : null}
-          <textarea
+        <textarea
             ref={field}
             rows={1}
             value={value}
@@ -133,8 +141,11 @@ export function Composer({
                 send(action === "send-other");
               }
             }}
-            className="max-h-50 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-6 text-text outline-none placeholder:text-tertiary"
+            className={composerField}
           />
+        <div className={composerActions}>
+          {showPicker && add ? <AttachmentPicker imagesOnly={imagesOnly} onFiles={(files) => add(files, "picker")} /> : null}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{toolbar}</div>
           {showStop ? (
             <IconButton icon={StopIcon} label="中断这一轮" hint="Esc" keyShortcuts="Escape" variant="danger" shape="round" onClick={onInterrupt} />
           ) : (

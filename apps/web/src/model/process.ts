@@ -1,76 +1,362 @@
-// The agent's process between two of its messages, folded into one line
-// (ui-polish U2): 「跑命令 2 · 读文件 5 · 思考 1 · 1 分 3 秒」. Words match
-// the apps' (ui-guidelines 12.2). Pure; tests in process.test.ts.
+// Tool step batching, finished-turn folding, and per-turn file edit summary
+// for the web session timelines (docs/ui-guidelines.md 7.9). Pure; tests in
+// process.test.ts.
 
 import { elapsed } from "./format";
-import type { Block, ToolKind } from "./types";
+import type { Block, ToolCall, ToolKind } from "./types";
 
 export type ProcessBlock = Extract<Block, { kind: "thinking" | "tools" | "subagent" }>;
 
-export type Segment = { kind: "process"; id: string; blocks: ProcessBlock[] } | { kind: "block"; block: Block };
+/** Step row verb per tool kind (same vocabulary in both timelines). */
+export const STEP_VERB: Record<ToolKind, string> = {
+  run: "运行",
+  read: "查看",
+  search: "搜索",
+  web: "查网页",
+  edit: "修改",
+  agent: "子 agent",
+  tasks: "更新待办",
+  other: "调用",
+};
 
-const isProcess = (block: Block): block is ProcessBlock => block.kind === "thinking" || block.kind === "tools" || block.kind === "subagent";
+/** Consecutive tool families that collapse into a batch row when 2+. */
+export type BatchFamily = "explore" | "run" | "edit";
 
-/** A turn's blocks with each run of thinking, tools and subagents made one segment. */
-export function segments(blocks: Block[]): Segment[] {
-  const out: Segment[] = [];
+export function toolFamily(kind: ToolKind): BatchFamily | undefined {
+  if (kind === "read" || kind === "search" || kind === "web") return "explore";
+  if (kind === "run" || kind === "edit") return kind;
+  return undefined;
+}
+
+export type ToolCallGroup =
+  | { kind: "single"; id: string; call: ToolCall }
+  | {
+      kind: "batch";
+      id: string;
+      family: BatchFamily;
+      calls: ToolCall[];
+      label: string;
+      added: number;
+      removed: number;
+      failed: number;
+      running: boolean;
+      ms: number;
+    };
+
+function editFileCount(calls: readonly ToolCall[]): number {
+  const files = new Set<string>();
+  let unnamed = 0;
+  for (const call of calls) {
+    const key = call.summary.trim();
+    if (key) files.add(key);
+    else unnamed++;
+  }
+  return files.size + unnamed;
+}
+
+function batchLabel(family: BatchFamily, calls: readonly ToolCall[]): string {
+  if (family === "run") return `运行了 ${calls.length} 条命令`;
+  if (family === "edit") return `修改了 ${editFileCount(calls)} 个文件`;
+  let reads = 0;
+  let searches = 0;
+  let webs = 0;
+  for (const call of calls) {
+    if (call.kind === "read") reads++;
+    else if (call.kind === "search") searches++;
+    else if (call.kind === "web") webs++;
+  }
+  const clauses: string[] = [];
+  if (reads > 0) clauses.push(`查看了 ${reads} 个文件`);
+  if (searches > 0) clauses.push(reads > 0 ? `搜索 ${searches} 次` : `搜索了 ${searches} 次`);
+  if (webs > 0) clauses.push(`查了 ${webs} 个网页`);
+  return clauses.join("，");
+}
+
+function buildGroup(family: BatchFamily | undefined, calls: ToolCall[]): ToolCallGroup[] {
+  if (!family || calls.length < 2) {
+    return calls.map((call) => ({ kind: "single", id: call.id, call }));
+  }
+  let added = 0;
+  let removed = 0;
+  let failed = 0;
+  let running = false;
+  let ms = 0;
+  for (const call of calls) {
+    added += call.added ?? 0;
+    removed += call.removed ?? 0;
+    if (call.failed) failed++;
+    if (call.running) running = true;
+    if (call.startedAt !== undefined && call.endedAt !== undefined && call.endedAt > call.startedAt) {
+      ms += call.endedAt - call.startedAt;
+    }
+  }
+  return [
+    {
+      kind: "batch",
+      id: calls[0]?.id ?? "batch",
+      family,
+      calls,
+      label: batchLabel(family, calls),
+      added,
+      removed,
+      failed,
+      running,
+      ms,
+    },
+  ];
+}
+
+/**
+ * Group consecutive tool calls of the same family (explore, run, edit) into a
+ * batch row when there are 2+; mixed other tools and singletons stay single rows.
+ */
+export function batchToolCalls(calls: readonly ToolCall[]): ToolCallGroup[] {
+  const out: ToolCallGroup[] = [];
+  let curFamily: BatchFamily | undefined;
+  let curCalls: ToolCall[] = [];
+
+  const flush = () => {
+    if (curCalls.length === 0) return;
+    out.push(...buildGroup(curFamily, curCalls));
+    curFamily = undefined;
+    curCalls = [];
+  };
+
+  for (const call of calls) {
+    const family = toolFamily(call.kind);
+    if (!family) {
+      flush();
+      out.push({ kind: "single", id: call.id, call });
+      continue;
+    }
+    if (curFamily === family) {
+      curCalls.push(call);
+    } else {
+      flush();
+      curFamily = family;
+      curCalls = [call];
+    }
+  }
+  flush();
+  return out;
+}
+
+/** Merge consecutive `tools` blocks so same-family calls across them still batch. */
+export function mergeAdjacentTools(blocks: readonly Block[]): Block[] {
+  const out: Block[] = [];
   for (const block of blocks) {
-    const last = out.at(-1);
-    if (!isProcess(block)) out.push({ kind: "block", block });
-    else if (last?.kind === "process") last.blocks.push(block);
-    else out.push({ kind: "process", id: block.id, blocks: [block] });
+    const prev = out.at(-1);
+    if (block.kind === "tools" && prev?.kind === "tools") {
+      out[out.length - 1] = { ...prev, calls: [...prev.calls, ...block.calls] };
+    } else {
+      out.push(block);
+    }
   }
   return out;
 }
 
-const KIND_WORD: Record<ToolKind, string> = {
-  run: "跑命令",
-  read: "读文件",
-  edit: "改代码",
-  search: "搜索",
-  web: "查网页",
-  agent: "子 agent",
-  tasks: "待办",
-  other: "其它工具",
-};
-
 export interface ProcessSummary {
-  /** 「跑命令 2」「读文件 5」「改代码 1 +3 −1」「思考 1」, in the order they first came. */
+  /** 「已处理 2 分 10 秒」 or 「已处理」 when under 1 s / unknown. */
+  header: string;
+  /** 「运行 5」「查看 12」「修改 3 个文件 +40 −8」「思考 1」, in first-seen order. */
   parts: string[];
   /** Steps that failed. */
   failed: number;
-  /** Known time spent, ms: thinking, and steps with both times. */
+  /** Time spent, ms (turn duration when passed >= 1 s, else sum of step times). */
   ms: number;
 }
 
-export function processSummary(blocks: ProcessBlock[]): ProcessSummary {
-  const counts = new Map<string, number>();
-  const bump = (word: string) => counts.set(word, (counts.get(word) ?? 0) + 1);
+const TALLY_WORD: Record<Exclude<ToolKind, "edit" | "other">, string> = {
+  run: "运行",
+  read: "查看",
+  search: "搜索",
+  web: "查网页",
+  agent: "子 agent",
+  tasks: "更新待办",
+};
+
+export function processSummary(blocks: readonly Block[], durationMs?: number): ProcessSummary {
+  type TallyKey = "thinking" | ToolKind;
+  const counts = new Map<TallyKey, number>();
+  const bump = (key: TallyKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
   let failed = 0;
-  let ms = 0;
+  let stepMs = 0;
   let added = 0;
   let removed = 0;
+  const editFiles = new Set<string>();
+  let unnamedEdits = 0;
+
   for (const block of blocks) {
     if (block.kind === "thinking") {
-      bump("思考");
-      ms += block.seconds * 1000;
+      bump("thinking");
+      stepMs += block.seconds * 1000;
       continue;
     }
     if (block.kind === "subagent") {
-      bump(KIND_WORD.agent);
+      bump("agent");
       if (block.state === "failed") failed++;
+      else failed += block.calls.filter((c) => c.failed).length;
       continue;
     }
+    if (block.kind === "workflow") {
+      failed += block.steps.filter((s) => s.state === "failed").length;
+      continue;
+    }
+    if (block.kind !== "tools") continue;
     for (const call of block.calls) {
-      bump(KIND_WORD[call.kind]);
+      bump(call.kind);
       if (call.failed) failed++;
-      if (call.startedAt !== undefined && call.endedAt !== undefined) ms += call.endedAt - call.startedAt;
+      if (call.startedAt !== undefined && call.endedAt !== undefined && call.endedAt > call.startedAt) {
+        stepMs += call.endedAt - call.startedAt;
+      }
+      if (call.kind === "edit") {
+        const key = call.summary.trim();
+        if (key) editFiles.add(key);
+        else unnamedEdits++;
+      }
       added += call.added ?? 0;
       removed += call.removed ?? 0;
     }
   }
-  const parts = [...counts].map(([word, n]) => (word === KIND_WORD.edit && (added || removed) ? `${word} ${n} +${added} −${removed}` : `${word} ${n}`));
-  return { parts, failed, ms };
+
+  const parts = [...counts].map(([key, n]) => {
+    if (key === "thinking") return `思考 ${n}`;
+    if (key === "other") return `其它工具 ${n}`;
+    if (key === "edit") {
+      const files = editFiles.size + unnamedEdits;
+      const base = `修改 ${files} 个文件`;
+      return added || removed ? `${base} +${added} −${removed}` : base;
+    }
+    return `${TALLY_WORD[key]} ${n}`;
+  });
+
+  const ms = durationMs !== undefined && durationMs >= 1000 ? durationMs : stepMs;
+  const took = stepTime(ms);
+  return { header: took ? `已处理 ${took}` : "已处理", parts, failed, ms };
+}
+
+export type FinishedTurnPiece =
+  | { kind: "fold"; id: string; blocks: Block[]; autoOpen: boolean }
+  | { kind: "block"; block: Block };
+
+const isProcessBlock = (b: Block): boolean => b.kind === "thinking" || b.kind === "tools" || b.kind === "subagent";
+
+const isFinalAnswerBlock = (b: Block): boolean => b.kind === "text" || b.kind === "files";
+
+const isPinnedOutside = (b: Block): boolean =>
+  (b.kind === "interaction" && b.interaction.state === "pending") ||
+  (b.kind === "notice" && (b.tone === "warning" || b.tone === "error"));
+
+/**
+ * Split a finished turn's blocks into folded process runs and outside blocks:
+ * trailing text/files form the final answer and stay outside; pending cards
+ * and warning/error notices never fold away and stay in place; runs between
+ * them that contain process steps fold into one row (auto-opened on failure
+ * or when there is no final answer).
+ */
+export function splitFinishedTurn(blocks: readonly Block[]): FinishedTurnPiece[] {
+  let tailStart = blocks.length;
+  while (tailStart > 0) {
+    const candidate = blocks[tailStart - 1];
+    if (!candidate || !isFinalAnswerBlock(candidate)) break;
+    tailStart--;
+  }
+  const hasFinalAnswer = tailStart < blocks.length;
+  const head = blocks.slice(0, tailStart);
+  const tail = blocks.slice(tailStart);
+
+  const out: FinishedTurnPiece[] = [];
+  let chunk: Block[] = [];
+
+  const flushChunk = () => {
+    if (chunk.length === 0) return;
+    if (!chunk.some(isProcessBlock)) {
+      for (const b of chunk) out.push({ kind: "block", block: b });
+    } else {
+      const merged = mergeAdjacentTools(chunk);
+      const hasFailed = processSummary(merged).failed > 0;
+      out.push({
+        kind: "fold",
+        id: merged[0]?.id ?? "fold",
+        blocks: merged,
+        autoOpen: hasFailed || !hasFinalAnswer,
+      });
+    }
+    chunk = [];
+  };
+
+  for (const block of head) {
+    if (isPinnedOutside(block)) {
+      flushChunk();
+      out.push({ kind: "block", block });
+    } else {
+      chunk.push(block);
+    }
+  }
+  flushChunk();
+
+  for (const block of tail) out.push({ kind: "block", block });
+  return out;
+}
+
+export interface TurnFileEdit {
+  id: string;
+  path: string;
+  added: number;
+  removed: number;
+  diff?: string;
+}
+
+export interface TurnChanges {
+  files: TurnFileEdit[];
+  added: number;
+  removed: number;
+}
+
+/**
+ * Collect per-file edits from a turn's successful `edit` tool calls (including
+ * subagent child calls), merging repeated edits to the same path in order.
+ */
+export function turnFileEdits(blocks: readonly Block[]): TurnChanges {
+  const byKey = new Map<string, { id: string; path: string; added: number; removed: number; diffs: string[] }>();
+  let totalAdded = 0;
+  let totalRemoved = 0;
+
+  const take = (call: ToolCall) => {
+    if (call.kind !== "edit" || call.failed) return;
+    const path = call.summary.trim();
+    if (!path && !call.diff && !call.added && !call.removed) return;
+    const key = path || call.id;
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = { id: key, path: path || "未命名文件", added: 0, removed: 0, diffs: [] };
+      byKey.set(key, entry);
+    }
+    const added = call.added ?? 0;
+    const removed = call.removed ?? 0;
+    entry.added += added;
+    entry.removed += removed;
+    totalAdded += added;
+    totalRemoved += removed;
+    if (call.diff) entry.diffs.push(call.diff.replace(/\n$/u, ""));
+  };
+
+  for (const block of blocks) {
+    if (block.kind === "tools") {
+      for (const call of block.calls) take(call);
+    } else if (block.kind === "subagent") {
+      for (const call of block.calls) take(call);
+    }
+  }
+
+  const files: TurnFileEdit[] = [...byKey.values()].map((e) => ({
+    id: e.id,
+    path: e.path,
+    added: e.added,
+    removed: e.removed,
+    ...(e.diffs.length > 0 ? { diff: e.diffs.join("\n") } : {}),
+  }));
+  return { files, added: totalAdded, removed: totalRemoved };
 }
 
 /** A step's own time, written only from a second up (U2). */

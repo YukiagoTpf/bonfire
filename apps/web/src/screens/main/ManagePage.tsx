@@ -15,7 +15,7 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIcon, UpdateIcon, type Icon } from "@/ui/icons";
+import { AddIcon, ComputerIcon, FaceIcon, HomeRulesIcon, PluginIcon, TerminalIcon, UpdateIcon, type Icon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { StateLabel } from "@/ui/StatusDot";
@@ -26,6 +26,7 @@ import { FirelinkUpdateSheet, firelinkUpdateLabel, hasFirelinkUpdate } from "./F
 import { HomeRulesPage } from "./HomeRulesPage";
 import { InviteSheet } from "./InviteSheet";
 import { MachinePage } from "./MachinePage";
+import { PersonasPage } from "./PersonasPage";
 import { PlatformSettings } from "./platformSettings";
 import { Glyph, SubPage } from "./SubPage";
 
@@ -47,6 +48,7 @@ export function ManagePage({
   initialPlugins,
   initialAddSpace = false,
   initialFirelinkUpdate = false,
+  initialPersonas = false,
   onOpenMachine,
 }: {
   onBack: () => void;
@@ -55,6 +57,7 @@ export function ManagePage({
   initialPlugins?: PluginsInitial | true;
   initialAddSpace?: boolean;
   initialFirelinkUpdate?: boolean;
+  initialPersonas?: boolean;
   onOpenMachine?: (name: string) => void;
 }) {
   const hub = useHub();
@@ -64,6 +67,7 @@ export function ManagePage({
   const [said, setSaid] = useState<string | null>(null);
   const [invite, setInvite] = useState<InviteTarget>();
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [personasOpen, setPersonasOpen] = useState(initialPersonas);
   const [machineName, setMachineName] = useState<string | null>(null);
   const firelinkUpdate = hasFirelinkUpdate(hub.hub) ? hub.hub.firelinkUpdate : undefined;
   const [updateOpen, setUpdateOpen] = useState(initialFirelinkUpdate);
@@ -84,6 +88,14 @@ export function ManagePage({
 
   if (rulesOpen && showRules) {
     return <div key="rules" className="h-full min-h-0 motion-fade"><HomeRulesPage short={short} onBack={() => setRulesOpen(false)} /></div>;
+  }
+
+  if (personasOpen) {
+    return (
+      <div key="personas" className="h-full min-h-0 motion-fade">
+        <PersonasPage short={short} backLabel="管理" onBack={() => setPersonasOpen(false)} />
+      </div>
+    );
   }
 
   if (machineName && !onOpenMachine) {
@@ -175,6 +187,9 @@ export function ManagePage({
                   <ListRow avatar={<Glyph icon={item.icon} />} title={item.title} chevron label={item.title} onOpen={() => setSaid(item.title)} />
                 </li>
               ))}
+              <li>
+                <ListRow avatar={<Glyph icon={FaceIcon} />} title="头像" chevron label="头像" onOpen={() => setPersonasOpen(true)} />
+              </li>
               {showRules ? (
                 <li>
                   <ListRow avatar={<Glyph icon={HomeRulesIcon} />} title="Agents 规则" chevron label="Agents 规则" onOpen={() => setRulesOpen(true)} />
@@ -203,19 +218,18 @@ export function ManagePage({
 
 /**
  * Fire Keeper avatar setting (docs/layout.md 12.3): synced across devices via
- * /v1/personas/fire_keeper. Owner devices can pick an image (center-cropped to
- * 512×512 under 512 KB) or restore the default app icon; non-owner devices see
- * the avatar with no change control (ui-guidelines 1.11).
+ * /v1/personas/fire_keeper. Devices with `hub.hub.canEditPersonas` can pick an
+ * image (center-cropped to 512×512 under 512 KB) or restore the default app
+ * icon; read-only devices see the avatar with no change control (ui-guidelines 1.11).
  */
 function FireKeeperAvatarCard() {
   const hub = useHub();
   const transport = useTransport();
-  const platform = use(PlatformSettings);
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<"upload" | "delete" | null>(null);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
 
-  const isOwner = hub.hub.role === "owner" && !transport.crossOrigin && !platform;
+  const canEdit = hub.hub.canEditPersonas;
   const hasCustom = resolveFireKeeperAvatar(hub.fireKeeperAvatar).kind === "custom";
   const disabled = busy !== null || !hub.hub.connected;
 
@@ -259,7 +273,7 @@ function FireKeeperAvatarCard() {
             <p className="text-base font-medium text-text">{`${NAMES.superAgent} 头像`}</p>
             <p className="text-sm text-secondary">{hasCustom ? "自定义头像" : "默认应用图标"}</p>
           </div>
-          {isOwner ? (
+          {canEdit ? (
             <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileRef}

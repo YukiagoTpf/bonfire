@@ -5,6 +5,7 @@ import type { Place } from "@/screens/main/parts";
 import type { TerminalStatus } from "@/model/terminal";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
+import { RENDER_SCENARIOS } from "../fixtures/render";
 import {
   SAMPLE_HUB_PLUGIN_APPROVAL,
   SAMPLE_INSTALL_APPROVAL,
@@ -81,13 +82,17 @@ function mainState(name: ScenarioName): GalleryState {
 
 /** The main screen with this session open: the Fire Keeper's on its page, any other on the Agents side. */
 function sessionState(title: string, name: ScenarioName, sessionId: string): GalleryState {
+  return sessionFixture(title, SCENARIOS[name], sessionId);
+}
+
+function sessionFixture(title: string, scenario: Scenario, sessionId: string): GalleryState {
   return {
     title,
     render: ({ open }) => {
       const id = open ?? sessionId;
-      const page = SCENARIOS[name].snapshot().sessions.find((s) => s.id === id)?.role === "super" ? "fire-keeper" : "agents";
+      const page = scenario.snapshot().sessions.find((s) => s.id === id)?.role === "super" ? "fire-keeper" : "agents";
       return (
-        <Demo scenario={SCENARIOS[name]}>
+        <Demo scenario={scenario}>
           <MainScreen initial={{ page, session: id }} />
         </Demo>
       );
@@ -148,6 +153,12 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
     },
+  },
+  render: {
+    title: "Agent 输出",
+    states: Object.fromEntries(Object.entries(RENDER_SCENARIOS).map(([state, scene]) => [
+      state, sessionFixture(scene.title, scene, scene.sessionId),
+    ])),
   },
   project: {
     title: "项目页与账本（L3）",

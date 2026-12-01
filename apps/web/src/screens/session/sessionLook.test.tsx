@@ -5,11 +5,13 @@ import { FakeTransport } from "@/dev/FakeTransport";
 import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { TransportProvider } from "@/model/hub";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
+import { Composer } from "@/ui/Composer";
 
 import { ChatTimeline } from "./ChatTimeline";
 import { ScrollToBottomButton } from "./EarlierTurns";
 import { InteractionCard } from "./InteractionCard";
 import { BackgroundTasks, QueuedList } from "./SessionParts";
+import { SessionView } from "./SessionView";
 import { Timeline } from "./Timeline";
 import { ProcessSteps, WorkflowProgress } from "./ToolCalls";
 
@@ -144,5 +146,53 @@ describe("Session screens restyling", () => {
     expect(shown).toContain('aria-label="到最新"');
     expect(shown).toContain("rounded-full");
     expect(shown).toContain("shadow-popover");
+  });
+
+  it("renders Composer above slot between notice and box, and places Fire Keeper suggestions above input while keeping non-chat pills in toolbar", () => {
+    const composerHtml = renderToStaticMarkup(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        placeholder="说点什么"
+        notice={<div>提示行</div>}
+        above={<div>上方建议</div>}
+        toolbar={<div>底部胶囊</div>}
+      />,
+    );
+    const noticeAt = composerHtml.indexOf("提示行");
+    const aboveAt = composerHtml.indexOf("上方建议");
+    const fieldAt = composerHtml.indexOf("<textarea");
+    const toolbarAt = composerHtml.indexOf("底部胶囊");
+    expect(noticeAt).toBeGreaterThan(-1);
+    expect(aboveAt).toBeGreaterThan(noticeAt);
+    expect(fieldAt).toBeGreaterThan(aboveAt);
+    expect(toolbarAt).toBeGreaterThan(fieldAt);
+
+    const transport = new FakeTransport(SCENARIOS.default);
+    const chatHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <SessionView sessionId="claude:super" chat header={false} />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    const suggestionsAt = chatHtml.indexOf('aria-label="建议回复"');
+    const chatTextareaAt = chatHtml.indexOf("<textarea");
+    expect(suggestionsAt).toBeGreaterThan(-1);
+    expect(chatTextareaAt).toBeGreaterThan(suggestionsAt);
+    expect(chatHtml).toContain("rounded-full");
+
+    const leaderHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <SessionView sessionId="claude:l-login" />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    const leaderTextareaAt = leaderHtml.indexOf("<textarea");
+    const modelPillAt = leaderHtml.indexOf("Opus 5.5");
+    expect(leaderTextareaAt).toBeGreaterThan(-1);
+    expect(modelPillAt).toBeGreaterThan(leaderTextareaAt);
   });
 });

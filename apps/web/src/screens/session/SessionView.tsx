@@ -587,9 +587,10 @@ function SessionComposer({
           ? () => transport.interrupt(session.id).catch((e: unknown) => onNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) }))
           : undefined
       }
-      toolbar={
-        chat ? <ChatExtras draft={draft} onDraft={onDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : controls
+      above={
+        chat ? <ChatExtras draft={draft} onDraft={onDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : undefined
       }
+      toolbar={chat ? undefined : controls}
       notice={noticeLine}
     />
   );

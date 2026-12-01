@@ -101,11 +101,11 @@ test.describe("Motion showcase and UI review page", () => {
     };
 
     // Default 1x CSS token values match tokens.css.
-    expect(await readDurationsMs()).toEqual({ fast: 120, base: 200, slow: 320 });
+    expect(await readDurationsMs()).toEqual({ fast: 140, base: 200, slow: 280 });
 
     // Switching to 0.25x scales real CSS duration tokens by 4x.
     await page.getByRole("tab", { name: "慢放 0.25×" }).click();
-    expect(await readDurationsMs()).toEqual({ fast: 480, base: 800, slow: 1280 });
+    expect(await readDurationsMs()).toEqual({ fast: 560, base: 800, slow: 1120 });
     await page.getByRole("tab", { name: "正常 1×" }).click();
 
     // Sheet open/close replay opens the real dialog and closes it.

@@ -35,7 +35,7 @@ export function createDesktopReviewBridge(state: SignInState, gates?: { request:
       ++requests;
       await gates?.request;
       if (state === "requesting") return pending;
-      if (state === "retry" && requests === 1) throw new Error("本机 daemon 未连上 Firelink，请重新申请");
+      if (state === "retry" && requests === 1) throw new Error("这台电脑上的 Bonfire 没连上 Firelink，请重新申请");
       if (state === "code") return null;
       return { id: `review-${requests}`, code: "3817", qr, expiresAt: Date.now() + 300_000 };
     },

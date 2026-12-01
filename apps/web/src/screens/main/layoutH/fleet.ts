@@ -1,3 +1,4 @@
+import { homeSessions } from "@/model/boards";
 import { keeperHome, projectById, sessionProjectKey } from "@/model/selectors";
 import type { HubSnapshot, SessionView as Session } from "@/model/types";
 
@@ -26,7 +27,7 @@ const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.lo
  */
 export function fleetBranches(snapshot: HubSnapshot): ProjectBranch[] {
   const keepers = keeperHome(snapshot).keepers;
-  const leaders = snapshot.sessions.filter((s) => s.role === "leader" && running(s)).sort(byStart);
+  const leaders = homeSessions(snapshot).filter((s) => s.role === "leader" && running(s)).sort(byStart);
   const keyOf = (s: Session) => sessionProjectKey(snapshot, s);
   const nameOfKey = (key: string) => projectById(snapshot, key)?.name ?? key;
 
@@ -69,7 +70,7 @@ export interface SoloSplit {
  * one 「独行 · N 个会话」 row.
  */
 export function soloSplit(snapshot: HubSnapshot, asks: (s: Session) => boolean = (s) => askTarget(snapshot, s) !== undefined): SoloSplit {
-  const solo = snapshot.sessions.filter((s) => s.role === "solo" && running(s)).sort(byStart);
+  const solo = homeSessions(snapshot).filter((s) => s.role === "solo" && running(s)).sort(byStart);
   return { asking: solo.filter(asks), folded: solo.filter((s) => !asks(s)) };
 }
 

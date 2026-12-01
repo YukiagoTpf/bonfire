@@ -1,4 +1,4 @@
-import { useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
 
 import { attachmentSendBlock } from "@/model/draftFiles";
 
@@ -37,6 +37,7 @@ export function Composer({
   ref,
   value,
   onChange,
+  onCompositionChange,
   onSend,
   placeholder,
   sendLabel = "发送消息",
@@ -58,6 +59,7 @@ export function Composer({
   ref?: Ref<ComposerHandle>;
   value: string;
   onChange: (value: string) => void;
+  onCompositionChange?: (active: boolean) => void;
   /** `other`: sent with ⌥Enter, the way that is not the pill's. */
   onSend: (text: string, other: boolean) => boolean | void;
   placeholder: string;
@@ -85,6 +87,7 @@ export function Composer({
   const { field, focus, insertPaths } = useComposerField(value, onChange);
   useImperativeHandle(ref, () => ({ focus, insertPaths }));
   const composing = useRef(false);
+  useEffect(() => () => onCompositionChange?.(false), [onCompositionChange]);
   const compositionEndedAt = useRef(-Infinity);
   const sendBlocked = attachmentSendBlock(attachments, sending);
 
@@ -117,11 +120,14 @@ export function Composer({
             onPaste={(event) => pasteAttachments(event, add && ((files) => add(files, "paste")))}
             onCompositionStart={() => {
               composing.current = true;
+              onCompositionChange?.(true);
             }}
             onCompositionEnd={() => {
               composing.current = false;
               compositionEndedAt.current = performance.now();
+              onCompositionChange?.(false);
             }}
+            onBlur={() => onCompositionChange?.(false)}
             onKeyDown={(event) => {
               const key = {
                 key: event.key,

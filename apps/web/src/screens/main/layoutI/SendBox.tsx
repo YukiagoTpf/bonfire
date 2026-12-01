@@ -5,7 +5,7 @@ import { useTransport } from "@/model/hub";
 import type { Delivery, SessionView as Session } from "@/model/types";
 import { appendWithdrawn, failureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
-import { useSpaceDraft } from "@/spaces";
+import { useSessionDraft } from "@/model/useSessionDraft";
 import { cn } from "@/ui/cn";
 import type { ComposerHandle } from "@/ui/Composer";
 import {
@@ -69,7 +69,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   const transport = useTransport();
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
-  const [value, setValue] = useSpaceDraft(`sendbox:${line ? "line:" : ""}${session.id}`);
+  const [value, setValue, setDraftComposing] = useSessionDraft(transport, session.id, `sendbox:${line ? "line:" : ""}${session.id}`);
   const [said, setSaid] = useState<Sent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { field, focus, insertPaths } = useComposerField(value, setValue, line ? 72 : undefined);
@@ -185,11 +185,14 @@ export const SendBox = forwardRef<SendBoxHandle, {
             onPaste={(event) => pasteAttachments(event, files?.onAddFiles && ((picked) => add(picked, "paste")))}
             onCompositionStart={() => {
               composing.current = true;
+              setDraftComposing(true);
             }}
             onCompositionEnd={() => {
               composing.current = false;
               compositionEndedAt.current = performance.now();
+              setDraftComposing(false);
             }}
+            onBlur={() => setDraftComposing(false)}
             onKeyDown={(event) => {
               const native = event.nativeEvent;
               const key = {

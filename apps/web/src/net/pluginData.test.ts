@@ -25,6 +25,7 @@ function hubMeta(overrides: Partial<HubSnapshot["hub"]> = {}): HubSnapshot["hub"
   return {
     name: "Firelink",
     connected: true,
+    canEditPersonas: true,
     role: "owner",
     caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true },
     ...overrides,

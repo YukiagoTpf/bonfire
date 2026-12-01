@@ -37,7 +37,7 @@ import { workerAsks } from "../main/layoutI/model";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import "../main/layoutH/safeArea.css";
 import { composerIsCompact } from "./compactControls";
-import { useSpaceDraft } from "@/spaces";
+import { useSessionDraft } from "@/model/useSessionDraft";
 import { ConnectionLine } from "../main/parts";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
@@ -139,7 +139,7 @@ export function SessionView({
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
-  const [draft, setDraft] = useSpaceDraft(`session:${sessionId}`);
+  const [draft, setDraft, setDraftComposing] = useSessionDraft(transport, sessionId, `session:${sessionId}`);
   const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
   const [openWorkerId, setOpenWorkerId] = useState<string | undefined>();
   const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(sessionId);
@@ -298,6 +298,7 @@ export function SessionView({
               chat={chat}
               draft={draft}
               onDraft={setDraft}
+              onDraftComposition={setDraftComposing}
               suggestions={detail.suggestions ?? []}
               session={session}
               notice={notice}
@@ -507,6 +508,7 @@ function SessionComposer({
   session,
   draft,
   onDraft,
+  onDraftComposition,
   notice,
   onNotice,
   pointer,
@@ -519,6 +521,7 @@ function SessionComposer({
   session: Session;
   draft: string;
   onDraft: (next: string | ((current: string) => string)) => void;
+  onDraftComposition: (active: boolean) => void;
   /** A chat's input: no pills; quick replies and 「@项目」 over it instead (ChatExtras). */
   chat: boolean;
   suggestions: readonly string[];
@@ -662,6 +665,7 @@ function SessionComposer({
       ref={field}
       value={draft}
       onChange={onDraft}
+      onCompositionChange={onDraftComposition}
       placeholder={
         working
           ? label

@@ -1,4 +1,5 @@
 import type { TerminalStatus } from "@/model/terminal";
+import { boardsOf } from "@/model/boards";
 import type { ModelOption } from "@/model/transport";
 import type { AgentKind, HubPluginToolApprovalView, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
 
@@ -202,6 +203,54 @@ function generated(fields: Partial<SessionView> & Pick<SessionView, "id" | "titl
     caps: CAPS[fields.agent],
     ...fields,
   };
+}
+
+function androidParity(): HubSnapshot {
+  const snap = withAvatarsAndPersonas();
+  snap.sessions.find((session) => session.id === "claude:l-login")!.draft =
+    { text: "先用小流量复测登录超时", deviceName: "笔记本", at: minutesAgo(4) };
+  snap.hub.serverVersion = "0.8.2";
+  snap.hub.firelinkUpdate = { version: "0.8.3", build: 103 };
+  Object.assign(snap.machines[0]!, { build: 100, latestBuild: 103, updatesItself: true, behind: true, canUpdate: true });
+  Object.assign(snap.machines[1]!, {
+    setupProblems: 2,
+    setup: [
+      { name: "herdr", ok: false, detail: "0.9.1", fix: "运行 herdr update，升到 0.9.2 以上" },
+      { name: "Claude Code", ok: true, detail: "已装", fix: "" },
+      { name: "Codex", ok: false, detail: "已装 · herdr 集成没装好", fix: "运行 herdr integration install codex" },
+    ],
+  });
+  const machineId = "m-1";
+  const envId = "plugin:plaza";
+  snap.envs.push({
+    machineId, envId, machineName: "my-mac", name: "Plaza", online: true, hostKind: "plugin",
+    caps: ["board", "send", "tunnel"],
+    boardColumns: [
+      { id: "todo", name: "待处理", terminal: false, droppable: true, confirm: false },
+      { id: "working", name: "进行中", terminal: false, droppable: false, confirm: false },
+      { id: "review", name: "待审", terminal: false, droppable: true, confirm: false },
+      { id: "done", name: "完成", terminal: true, droppable: true, confirm: true },
+    ],
+  });
+  const add = (key: string, title: string, boardColumn: string, attention: SessionView["attention"], group: string) => {
+    const id = `${machineId}/${envId}/codex:${key}`;
+    const session = generated({ id, title, boardColumn, attention, group, project: "Plaza", machine: "my-mac", agent: "codex", role: "solo" });
+    snap.sessions.push(session);
+    snap.details[id] = { turns: [], queued: [], background: [] };
+    return session;
+  };
+  const preview = add("preview", "检查新版结账页", "review", "waiting", "店铺");
+  preview.draft = { text: "先确认移动端的结账流程", deviceName: "平板", at: minutesAgo(2) };
+  snap.details[preview.id]!.turns.push({
+    id: "preview-turn", cause: "you", prompt: "启动结账预览", startedAt: minutesAgo(7), endedAt: minutesAgo(3), state: "done",
+    blocks: [{ kind: "text", id: "preview-text", text: "预览已经启动，可以打开 http://localhost:5173/checkout。" }],
+  });
+  add("receipt", "准备收据样式", "todo", "quiet", "店铺");
+  add("export", "整理导出字段", "working", "working", "报表");
+  add("reconcile", "确认对账结果", "review", "new", "报表");
+  add("archive", "检查旧版报表", "retired", "quiet", "报表");
+  snap.boards = boardsOf(snap.envs, snap.sessions);
+  return snap;
 }
 
 /**
@@ -708,11 +757,8 @@ function pluginsEmpty(): HubSnapshot {
 /** Owner device with installed plugins + problems + offline machine + unsupported machine. */
 function pluginsWithProblems(): HubSnapshot {
   const snap = baseSnapshot();
-  snap.machines = [
-    { id: "m-1", name: "my-mac", online: true },
-    { id: "m-2", name: "dev-box", online: false },
-    { id: "m-3", name: "legacy-box", online: true },
-  ];
+  snap.machines[1]!.online = false;
+  snap.machines.push({ ...snap.machines[0]!, id: "m-3", name: "legacy-box" });
   const m1 = snap.plugins["m-1"];
   if (m1) {
     m1.problems = ["有 1 个插件存在配置或密钥问题"];
@@ -819,6 +865,7 @@ function fireKeeperSwapFixture(phase?: "handoff" | "succeeded" | "failed"): HubS
 
 export const SCENARIOS = {
   default: { title: "平常的一天", snapshot: baseSnapshot },
+  "android-parity": { title: "看板、草稿、更新、就绪和人设", snapshot: androidParity },
   "plugins-empty": { title: "插件管理：空列表（无已装插件与来源）", snapshot: pluginsEmpty },
   "plugins-problems": { title: "插件管理：已安装含问题、离线电脑与不支持电脑", snapshot: pluginsWithProblems },
   "plugins-no-cap": { title: "插件管理：旧 Firelink（无 plugins 能力）", snapshot: pluginsNoCapability },

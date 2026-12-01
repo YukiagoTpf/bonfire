@@ -7,9 +7,9 @@ import { keeperState, lastWords, projectById, sessionById } from "@/model/select
 import type { SessionView as Session } from "@/model/types";
 import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { failureText, putBack } from "@/model/transport";
+import { appendWithdrawn, failureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
-import { useSpaceDraft } from "@/spaces";
+import { useSessionDraft } from "@/model/useSessionDraft";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { AskKeeperIcon, CloseIcon } from "@/ui/icons";
@@ -175,7 +175,7 @@ export function SmithRow({
 export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (text: string) => void }) {
   const hub = useHub();
   const transport = useTransport();
-  const [draft, setDraft] = useSpaceDraft(`dispatch:${keeper.id}`);
+  const [draft, setDraft, setDraftComposing] = useSessionDraft(transport, keeper.id, `dispatch:${keeper.id}`);
   const draftId = useDraftId();
   const [error, setError] = useState<string | null>(null);
   const name = NAMES.keeper(keeper.project);
@@ -187,6 +187,7 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
       <LineInput
         value={draft}
         onChange={setDraft}
+        onCompositionChange={setDraftComposing}
         focusOnMount
         placeholder={`派活给 ${name}`}
         sendLabel={`发给 ${name}`}
@@ -198,7 +199,7 @@ export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (tex
               onSent(text);
             },
             (e: unknown) => {
-              if (putBack(e)) setDraft(text);
+              if (putBack(e)) setDraft((current) => appendWithdrawn(current, text));
               setError(failureText("没发出去", e));
             },
           );

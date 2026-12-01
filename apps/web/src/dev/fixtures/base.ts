@@ -1140,12 +1140,14 @@ export function baseSnapshot(): HubSnapshot {
       name: "Firelink",
       connected: true,
       role: "owner",
+      canEditPersonas: true,
       caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true },
     },
     now: NOW,
+    boards: [],
     machines: [
-      { id: "m-1", name: "my-mac", online: true },
-      { id: "m-2", name: "dev-box", online: true },
+      { id: "m-1", name: "my-mac", online: true, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
+      { id: "m-2", name: "dev-box", online: true, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
     ],
     envs: [
       { machineId: "m-1", machineName: "my-mac", envId: "native", name: "本机", online: true, hostKind: "runtime", caps: [] },

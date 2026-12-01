@@ -108,6 +108,11 @@ export interface SessionView {
   /** Safe `/v1/blobs/{id}?session=...` URL for the session's repo avatar (proto SessionSummary.repo_avatar). */
   repoAvatar?: string;
   machine: string;
+  boardColumn?: string;
+  group?: string;
+  subgroup?: string;
+  /** Empty text records that a draft was sent or deleted. */
+  draft?: DraftView;
   /** Latest handoffs from a Fire Keeper session (proto SessionSummary.handoffs). */
   handoffs?: HandoffView[];
   launcher?: string;
@@ -160,6 +165,12 @@ export interface SessionView {
   linesRemoved?: number;
   /** The last few things it did, oldest first, at most 3, one line each (proto SessionSummary.recent). */
   recent?: string[];
+}
+
+export interface DraftView {
+  text: string;
+  deviceName: string;
+  at: number;
 }
 
 /** One entry of an agent's to-do list (proto TodoItem). */
@@ -437,6 +448,34 @@ export interface EnvView {
   chained?: boolean;
   /** Environment capabilities reported by the daemon (e.g. "ledger" once ~/.bonfire/fire-keeper/ is automatic). */
   caps: string[];
+  boardColumns?: BoardColumnView[];
+}
+
+export interface BoardColumnView {
+  id: string;
+  name: string;
+  terminal: boolean;
+  droppable: boolean;
+  confirm: boolean;
+}
+
+export interface BoardLaneView {
+  column: BoardColumnView;
+  cards: SessionView[];
+  waiting: number;
+}
+
+export interface BoardView {
+  /** "machine/env", within this space. */
+  id: string;
+  machineId: string;
+  envId: string;
+  name: string;
+  columns: BoardColumnView[];
+  lanes: BoardLaneView[];
+  groups: string[];
+  total: number;
+  waiting: number;
 }
 
 export interface ProjectLocationView {
@@ -559,6 +598,20 @@ export interface MachineView {
   online: boolean;
   /** True when the machine belongs to a chained hub (plugin management is direct-only). */
   chained?: boolean;
+  build: number;
+  latestBuild: number;
+  updatesItself: boolean;
+  behind: boolean;
+  canUpdate: boolean;
+  setup?: SetupItem[];
+  setupProblems: number;
+}
+
+export interface SetupItem {
+  name: string;
+  ok: boolean;
+  detail: string;
+  fix: string;
 }
 
 // Machine plugin management (mapped from proto/bonfire/v1/plugins.proto).
@@ -683,17 +736,27 @@ export interface PersonaView {
   updatedAt?: number;
 }
 
+export interface FirelinkUpdateView {
+  version: string;
+  build: number;
+}
+
+export interface HubView {
+  name: string;
+  connected: boolean;
+  cachedAt?: number;
+  role: DeviceRole;
+  caps: HubCapabilities;
+  serverVersion?: string;
+  firelinkUpdate?: FirelinkUpdateView;
+  canEditPersonas: boolean;
+}
+
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
   fireKeeperSwap?: FireKeeperSwapView;
   pairRequests?: readonly PairRequestView[];
-  hub: {
-    name: string;
-    connected: boolean;
-    cachedAt?: number;
-    role: DeviceRole;
-    caps: HubCapabilities;
-  };
+  hub: HubView;
   now: number;
   /** Custom Fire Keeper avatar when set on the hub; omitted when using the default app icon. */
   fireKeeperAvatar?: FireKeeperAvatarView;
@@ -701,6 +764,7 @@ export interface HubSnapshot {
   personas?: Record<string, PersonaView>;
   machines: MachineView[];
   envs: EnvView[];
+  boards: BoardView[];
   projects: ProjectView[];
   tasks: TaskView[];
   sessions: SessionView[];

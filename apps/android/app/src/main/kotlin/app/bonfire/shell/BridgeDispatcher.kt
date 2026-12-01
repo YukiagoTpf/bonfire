@@ -18,7 +18,7 @@ internal class BridgeFailure(val code: String, message: String) : Exception(mess
 internal enum class BridgeOp(val cast: Boolean = false) {
     bootstrap, pair, scanQr, switchSpace, forget, connect,
     send(true), disconnect(true), uploadStart, uploadChunk, uploadEnd, uploadAbort(true),
-    openExternal, openFile, settings, setSetting, notificationSettings(true),
+    openExternal, openFile, portTitle, openPort, settings, setSetting, notificationSettings(true),
     checkUpdate, installUpdate, ready(true), backResult(true), hello(true),
 }
 
@@ -188,6 +188,13 @@ internal class BridgeDispatcher(
                 if (ShellPolicy.openFile(a.text("path", 2112)) == null) invalid()
                 a.text("name", 1024, empty = true)
                 a.text("type", 256, empty = true)
+            }
+            BridgeOp.portTitle, BridgeOp.openPort -> {
+                val open = op == BridgeOp.openPort
+                if (open) a.keys("machine", "env", "port", "path") else a.keys("machine", "env", "port")
+                val target = PortTarget(a)
+                if (!ShellPolicy.portId(target.machine) || !ShellPolicy.portId(target.env)) invalid()
+                if (open && !ShellPolicy.portPath(a.text("path"))) invalid()
             }
             BridgeOp.setSetting -> {
                 a.keys("key", "value")

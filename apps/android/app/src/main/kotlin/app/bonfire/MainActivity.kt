@@ -22,6 +22,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -46,6 +47,9 @@ import app.bonfire.shell.BridgeFailure
 import app.bonfire.shell.BridgeOp
 import app.bonfire.shell.MediaTooLarge
 import app.bonfire.shell.Navigation
+import app.bonfire.shell.PortBrowserPage
+import app.bonfire.shell.PortTarget
+import app.bonfire.shell.ShellBrowserPage
 import app.bonfire.shell.ShellHttp
 import app.bonfire.shell.ShellPolicy
 import app.bonfire.shell.ShellRoute
@@ -75,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private val shell get() = app.shell
     private lateinit var root: FrameLayout
     private var page: WebView? = null
+    private var browser: ShellBrowserPage? = null
     private var bridge: BridgeDispatcher? = null
     private var pageScope: CoroutineScope? = null
     private var ready = false
@@ -134,6 +139,7 @@ class MainActivity : ComponentActivity() {
         ViewCompat.requestApplyInsets(root)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                browser?.let { it.back(); return }
                 if (backReply != null) return
                 val reply = CompletableDeferred<Boolean>()
                 backReply = reply
@@ -141,7 +147,7 @@ class MainActivity : ComponentActivity() {
                 lifecycleScope.launch {
                     val handled = withTimeoutOrNull(500) { reply.await() } == true
                     backReply = null
-                    if (!handled) moveTaskToBack(true)
+                    if (!handled && browser == null) moveTaskToBack(true)
                 }
             }
         })
@@ -167,11 +173,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         page?.onResume()
+        browser?.resume()
         askStartupPermissions()
     }
 
     override fun onPause() {
         page?.onPause()
+        browser?.pause()
         super.onPause()
     }
 
@@ -201,6 +209,7 @@ class MainActivity : ComponentActivity() {
         val background = getColor(R.color.shell_background)
         root.setBackgroundColor(background)
         page?.setBackgroundColor(background)
+        browser?.applyTheme()
         WindowCompat.getInsetsController(window, root).apply {
             isAppearanceLightStatusBars = light
             isAppearanceLightNavigationBars = light
@@ -214,6 +223,7 @@ class MainActivity : ComponentActivity() {
                 intent.getStringExtra(key)?.takeIf { it.length <= 8192 }?.let { key to it }
             }.toMap()
             val route = ShellRoute.parse(intent.dataString, extras) ?: return
+            closeBrowser()
             lifecycleScope.launch { shell.route(route) }
         } finally {
             setIntent(Intent(Intent.ACTION_MAIN).setClass(this, MainActivity::class.java).addCategory(Intent.CATEGORY_LAUNCHER))
@@ -325,6 +335,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun destroyPage() {
+        closeBrowser()
         pendingPick?.let {
             it.callback.onReceiveValue(null)
             it.camera?.delete()
@@ -339,6 +350,24 @@ class MainActivity : ComponentActivity() {
             it.destroy()
         }
         page = null
+    }
+
+    private fun showBrowser(view: ShellBrowserPage) {
+        closeBrowser()
+        browser = view
+        page?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        page?.clearFocus()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.isFocusableInTouchMode = true
+        view.requestFocus()
+    }
+
+    private fun closeBrowser() {
+        val view = browser ?: return
+        browser = null
+        root.removeView(view)
+        view.destroy()
+        page?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
 
     private val assetsLoader by lazy {
@@ -392,8 +421,8 @@ class MainActivity : ComponentActivity() {
         BridgeOp.bootstrap -> shell.state()
         BridgeOp.pair -> shell.pair(a, ::allowPair)
         BridgeOp.scanQr -> scanQr()
-        BridgeOp.switchSpace -> shell.switchSpace(a.text("id", 200)).let { null }
-        BridgeOp.forget -> shell.forget().let { null }
+        BridgeOp.switchSpace -> shell.switchSpace(a.text("id", 200)).let { closeBrowser(); null }
+        BridgeOp.forget -> { closeBrowser(); shell.forget(); null }
         BridgeOp.connect -> shell.connect(a.text("wire", 128))
         BridgeOp.send -> shell.send(a.text("wire", 128), a.bytes("b64", ShellPolicy.MAX_FRAME))
         BridgeOp.disconnect -> shell.disconnect(a.text("wire", 128))
@@ -403,6 +432,8 @@ class MainActivity : ComponentActivity() {
         BridgeOp.uploadAbort -> shell.uploadAbort(a.text("upload", 128))
         BridgeOp.openExternal -> openExternal(a.text("url")).let { null }
         BridgeOp.openFile -> openFile(a).let { null }
+        BridgeOp.portTitle -> shell.portTitle(PortTarget(a))
+        BridgeOp.openPort -> openPort(a).let { null }
         BridgeOp.settings -> shell.settings()
         BridgeOp.setSetting -> shell.setSetting(a)
         BridgeOp.notificationSettings -> startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -424,6 +455,16 @@ class MainActivity : ComponentActivity() {
     private fun openExternal(url: String) {
         if (!ShellPolicy.external(url)) throw BridgeFailure("invalid", "链接无效")
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+    }
+
+    private fun openPort(args: BridgeArgs) {
+        val space = shell.http.current ?: throw BridgeFailure("no_space", "还没有连接 Firelink")
+        val target = PortTarget(args)
+        shell.requireOwner(space)
+        val view = PortBrowserPage(this, lifecycleScope, target, args.text("path"),
+            ports = { shell.ports(space, target) }, dismiss = ::closeBrowser)
+        showBrowser(view)
+        view.start()
     }
 
     private suspend fun openFile(args: BridgeArgs) {

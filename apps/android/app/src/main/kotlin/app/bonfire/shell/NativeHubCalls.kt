@@ -43,9 +43,13 @@ internal class NativeReplies {
         }
     }
 
-    fun receive(frame: Envelope): Boolean {
-        if (!reserved(frame.reply_to)) return false
-        pending.remove(frame.reply_to)?.complete(frame)
+    fun receive(frame: Envelope, onTunnel: (Envelope) -> Unit = {}): Boolean {
+        if (reserved(frame.reply_to)) {
+            pending.remove(frame.reply_to)?.complete(frame)
+            return true
+        }
+        if (frame.tunnelEventId()?.startsWith(NATIVE_TUNNEL_PREFIX) != true) return false
+        onTunnel(frame)
         return true
     }
 

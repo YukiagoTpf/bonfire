@@ -74,6 +74,12 @@ internal object ShellPolicy {
 
     fun openFile(resource: String): String? = media(resource, "GET")?.takeIf { blob.matches(it.substringBefore('?')) }
 
+    fun portId(id: String) = id.toByteArray().size <= 200 && id.none { it == '/' || it.isISOControl() }
+
+    fun portPath(path: String): Boolean =
+        path.startsWith('/') && !path.startsWith("//") && '\\' !in path &&
+            uri(path)?.let { !it.isAbsolute && it.rawAuthority == null } == true
+
     fun mediaType(raw: String?, status: Int): String {
         val type = raw?.substringBefore(';')?.trim()?.lowercase()
         return when {

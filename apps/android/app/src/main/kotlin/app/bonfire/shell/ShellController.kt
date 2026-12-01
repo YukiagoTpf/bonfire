@@ -79,6 +79,17 @@ internal class ShellController(private val app: BonfireApp) {
     suspend fun uploadChunk(id: String, bytes: ByteArray) = uploads.chunk(id, bytes)
     suspend fun uploadEnd(id: String) = uploads.end(id)
     fun uploadAbort(id: String) = uploads.abort(id)
+    fun ports(space: ShellHttp.Space, target: PortTarget) = wires.ports(space, target)
+    fun requireOwner(space: ShellHttp.Space) = wires.requireOwner(space.account)
+
+    suspend fun portTitle(target: PortTarget): String? {
+        val space = http.current ?: return null
+        return try {
+            ports(space, target).title(target)
+        } catch (_: HubError) {
+            null
+        }
+    }
 
     fun emit(event: String, value: Any?) {
         page?.emit(event, value)

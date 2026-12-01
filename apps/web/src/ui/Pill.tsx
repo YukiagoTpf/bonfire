@@ -5,8 +5,7 @@ import type { ReactNode } from "react";
 import { ExpandIcon } from "./icons";
 
 const pill = cva(
-  // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding specified for compact ghost pill
-  "relative inline-flex h-ctl-sm max-w-48 shrink-0 items-center gap-1 rounded-full px-2.5 text-sm whitespace-nowrap select-none",
+  "relative inline-flex h-ctl-sm max-w-48 shrink-0 items-center gap-1 rounded-full px-2 text-sm whitespace-nowrap select-none",
   {
     variants: {
       tone: {

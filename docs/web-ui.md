@@ -118,8 +118,6 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `shadow-popover` | 菜单、浮层、选择框、提示 |
 | `shadow-dialog` | 对话框、面板 |
 
-老的 `shadow-sm`、`shadow-md`、`shadow-lg` 暂时指到 `xs`、`popover`、`dialog`，页面改完就删。
-
 - 圆角：里面的圆角 = 外面的圆角 − 两者之间的空隙（菜单 12、内边距 4，菜单项就是 8）。
 
 | 圆角 | 值 | 用在 |
@@ -218,7 +216,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
   - `no-emoji-icon`：不用 emoji、✳ ✔ ⚠ 这类字当图标（1.10）；
   - `no-decorative-animation`：除了 `Spinner` 不循环动（9.1）；
   - `require-suppression-reason`：豁免要写理由（`-- 理由` 或上一行注释）；
-  - `spacing-scale`：间距只用 2.4 那一组（第 3 节），`src/dev/` 和测试除外。
+  - `spacing-scale`：间距只用 2.4 那一组（第 3 节），`src/dev/` 和测试除外；
+  - `no-legacy-shadow`：不用 `shadow-sm` / `shadow-md` / `shadow-lg`，改用 `shadow-xs`、`shadow-card`、`shadow-popover`、`shadow-dialog`（第 3.2 节）；
+  - `no-coarse-size`：页面不写 `pointer-coarse:` 的 `h-` / `min-h-` / `size-` / `w-` / `text-`（第 3.1 节，尺寸跟指针走 token）；`src/ui/` 除外。
   - 另外：页面不直接引 Base UI、lucide；App 不引 `src/dev/`。
 - 每条规则在 `lint/rules.test.ts` 里有一个故意违规的例子，确认会报红；加规则时一起加。
 - `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、按事分组、项目色。

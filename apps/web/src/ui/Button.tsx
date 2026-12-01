@@ -27,8 +27,7 @@ const button = cva(
           "bg-danger-solid text-on-danger-solid hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
       },
       size: {
-        // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding specified for compact sm button
-        sm: "h-ctl-sm px-2.5 text-sm [&_svg]:size-3.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
+        sm: "h-ctl-sm px-2 text-sm [&_svg]:size-3.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
         md: "h-ctl-md px-3 text-sm [&_svg]:size-4",
         lg: "h-ctl-lg px-4 text-base [&_svg]:size-4",
       },

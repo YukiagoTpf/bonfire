@@ -49,14 +49,14 @@ describe("Surface primitives", () => {
     expect(md).toContain("text-base");
     expect(md).toContain("mx-1");
     expect(md).toContain("rounded-md");
-    expect(md).toContain("px-2.5");
+    expect(md).toContain("px-2");
     expect(md).toContain("active:bg-selected");
     expect(md).toContain("size-3.5");
 
     const lg = renderToStaticMarkup(
       <ListRow size="lg" title="acme-api Smith" detail="正在跑" selected look="bleed" label="Smith" onOpen={() => {}} />,
     );
-    expect(lg).toContain("py-2.5");
+    expect(lg).toContain("py-3");
     expect(lg).toContain("font-medium");
     expect(lg).toContain("bg-selected");
     expect(lg).toContain("px-4");
@@ -108,7 +108,7 @@ describe("Surface primitives", () => {
     expect(html).toContain("rounded-lg");
     expect(html).toContain("bg-surface-sunken");
     expect(html).toContain("font-mono text-sm leading-5");
-    expect(html).toContain("py-2.5");
+    expect(html).toContain("py-2");
     expect(html).toContain("显示全部 12 行");
   });
 

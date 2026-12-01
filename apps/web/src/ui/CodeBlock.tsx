@@ -141,8 +141,7 @@ export function CodeBlock({
           aria-label={scrolls ? label : undefined}
           className={cn(
             "min-w-0 flex-1 overflow-x-auto font-mono text-sm leading-5 select-text outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-            // oxlint-disable-next-line bonfire/spacing-scale -- 10 px vertical padding inside CodeBlock per surface spec
-            kind === "diff" ? "py-2.5" : "px-3 py-2.5",
+            kind === "diff" ? "py-2" : "px-3 py-2",
             kind === "text" && wrap ? "break-words whitespace-pre-wrap" : "whitespace-pre",
             tone === "secondary" ? "text-secondary" : "text-text",
             open && OPEN_MAX,

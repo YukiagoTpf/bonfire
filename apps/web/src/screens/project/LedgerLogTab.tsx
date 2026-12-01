@@ -350,14 +350,12 @@ function EntryRef({
     const session = sessionById(hub, ref);
     if (session) {
       return (
-        <button
-          type="button"
-          onClick={() => onOpenSession(session.id)}
-          className="press -ml-2 inline-flex h-ctl-sm max-w-full cursor-pointer items-center gap-1 self-start rounded-md px-2 text-sm text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-        >
-          <span className="truncate">{nameOf(session)}</span>
-          <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
-        </button>
+        <span className="-ml-2 inline-flex max-w-full">
+          <Button variant="ghost" size="sm" onClick={() => onOpenSession(session.id)}>
+            <span className="truncate">{nameOf(session)}</span>
+            <ForwardIcon aria-hidden />
+          </Button>
+        </span>
       );
     }
     return <p className="truncate font-mono text-xs text-secondary select-text">{ref}</p>;
@@ -367,14 +365,12 @@ function EntryRef({
     const task = taskById(hub, ref);
     if (task) {
       return (
-        <button
-          type="button"
-          onClick={() => onOpenTask(task.id)}
-          className="press -ml-2 inline-flex h-ctl-sm max-w-full cursor-pointer items-center gap-1 self-start rounded-md px-2 text-sm text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-        >
-          <span className="truncate">{task.goal}</span>
-          <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
-        </button>
+        <span className="-ml-2 inline-flex max-w-full">
+          <Button variant="ghost" size="sm" onClick={() => onOpenTask(task.id)}>
+            <span className="truncate">{task.goal}</span>
+            <ForwardIcon aria-hidden />
+          </Button>
+        </span>
       );
     }
     return <p className="truncate font-mono text-xs text-secondary select-text">{ref}</p>;

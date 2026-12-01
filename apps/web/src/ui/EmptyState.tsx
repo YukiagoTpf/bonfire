@@ -19,8 +19,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    // oxlint-disable-next-line bonfire/spacing-scale -- 48 px above and below an empty state: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-    <div className="flex flex-col items-center gap-2 px-6 py-12 text-center motion-appear">
+    <div className="flex flex-col items-center gap-2 px-6 py-8 text-center motion-appear">
       {IconGlyph ? (
         <span aria-hidden className="mb-1 flex size-10 items-center justify-center rounded-lg bg-surface-sunken text-tertiary">
           <IconGlyph className="size-5" />

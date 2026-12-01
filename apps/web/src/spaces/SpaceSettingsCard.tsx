@@ -56,7 +56,7 @@ function AppearancePicker({
                   "press inline-flex h-ctl-sm cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
                   active
                     ? "border-border-strong bg-selected font-medium text-text"
-                    : "border-transparent text-secondary hover:bg-hover hover:text-text",
+                    : "border-transparent text-secondary hover:bg-hover hover:text-text active:bg-selected",
                 )}
               >
                 <SpaceGlyph icon={item.id} className="size-4 shrink-0" />
@@ -82,7 +82,7 @@ function AppearancePicker({
                   "press inline-flex h-ctl-sm cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
                   active
                     ? "border-border-strong bg-selected font-medium text-text"
-                    : "border-transparent text-secondary hover:bg-hover hover:text-text",
+                    : "border-transparent text-secondary hover:bg-hover hover:text-text active:bg-selected",
                 )}
               >
                 <span aria-hidden className={cn("size-3.5 rounded-full", spaceColorClass(item.id))} />

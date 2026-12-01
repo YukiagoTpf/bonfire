@@ -12,16 +12,13 @@ const rowShell = cva("group relative flex min-h-ctl-row gap-3", {
   variants: {
     selected: { true: "bg-selected", false: "hover:bg-hover active:bg-selected" },
     look: {
-      // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding on inset sidebar-like rows per surface spec
-      auto: "mx-1 rounded-md px-2.5 in-[.divide-y]:mx-0 in-[.divide-y]:rounded-none in-[.divide-y]:px-4 in-[[data-card]]:mx-0 in-[[data-card]]:rounded-none in-[[data-card]]:px-4",
-      // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding on inset sidebar-like rows per surface spec
-      inset: "mx-1 rounded-md px-2.5",
+      auto: "mx-1 rounded-md px-2 in-[.divide-y]:mx-0 in-[.divide-y]:rounded-none in-[.divide-y]:px-4 in-[[data-card]]:mx-0 in-[[data-card]]:rounded-none in-[[data-card]]:px-4",
+      inset: "mx-1 rounded-md px-2",
       bleed: "px-4",
     },
     size: {
       md: "items-center py-1.5",
-      // oxlint-disable-next-line bonfire/spacing-scale -- 10 px vertical padding on lg rows per surface spec
-      lg: "items-start py-2.5",
+      lg: "items-start py-3",
     },
   },
   defaultVariants: { selected: false, look: "auto", size: "md" },

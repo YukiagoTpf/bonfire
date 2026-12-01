@@ -48,8 +48,7 @@ export function ConfirmDialog({
         <Base.Backdrop className="fixed inset-0 z-50 bg-scrim motion-scrim" />
         <Base.Popup
           role="alertdialog"
-          // oxlint-disable-next-line bonfire/spacing-scale -- 20 px dialog padding per surface spec
-          className="fixed inset-0 z-50 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-dialog overflow-y-auto rounded-xl border border-border bg-surface-raised p-5 shadow-dialog outline-none motion-dialog"
+          className="fixed inset-0 z-50 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-dialog overflow-y-auto rounded-xl border border-border bg-surface-raised p-6 shadow-dialog outline-none motion-dialog"
         >
           <Base.Title className="text-lg font-medium text-text">{title}</Base.Title>
           {description ? <Base.Description className="mt-2 text-base text-secondary">{description}</Base.Description> : null}

@@ -16,7 +16,7 @@ const dot = cva("inline-block size-2 shrink-0 rounded-full", {
   },
 });
 
-const text = cva("inline-flex min-w-0 items-center gap-1.5", {
+const text = cva("inline-flex min-w-0 items-center gap-1.5 text-xs tabular-nums", {
   variants: {
     tone: {
       waiting: "text-waiting-text",

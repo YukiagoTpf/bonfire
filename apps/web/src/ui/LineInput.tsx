@@ -71,7 +71,12 @@ export function LineInput({
     field.current?.focus();
   };
   return (
-    <div className={cn("flex items-center gap-1 rounded-lg border border-border bg-surface-sunken focus-within:border-border-strong", onAttach ? "pl-0.5" : "pl-3")}>
+    <div
+      className={cn(
+        "flex h-ctl-md items-center gap-1 rounded-md border border-border bg-surface pr-1 transition-[border-color,box-shadow] duration-fast focus-within:border-border-strong focus-within:ring-3 focus-within:ring-focus/15",
+        onAttach ? "pl-1" : "pl-3",
+      )}
+    >
       {onAttach ? <IconButton icon={AttachIcon} label="添加图片或文件" size="sm" onClick={onAttach} /> : null}
       <input
         ref={field}
@@ -92,13 +97,13 @@ export function LineInput({
         onKeyDown={(event) => {
           const action = enterAction(
             {
-            key: event.key,
-            shiftKey: event.shiftKey,
-            altKey: event.altKey,
-            isComposing: event.nativeEvent.isComposing,
-            keyCode: event.keyCode,
-            composing: composing.current,
-            msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
+              key: event.key,
+              shiftKey: event.shiftKey,
+              altKey: event.altKey,
+              isComposing: event.nativeEvent.isComposing,
+              keyCode: event.keyCode,
+              composing: composing.current,
+              msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
             },
             otherLabel !== undefined,
           );
@@ -107,9 +112,17 @@ export function LineInput({
             send(action === "send-other");
           }
         }}
-        className="h-9 min-w-0 flex-1 bg-transparent text-sm text-text outline-none placeholder:text-tertiary pointer-coarse:h-11"
+        className="h-full min-w-0 flex-1 bg-transparent text-base text-text outline-none placeholder:text-tertiary"
       />
-      <IconButton icon={SendIcon} label={sendLabel} busy={busy} hint={otherLabel !== undefined ? `${ALT}Enter ${otherLabel}` : undefined} onClick={() => send()} />
+      <IconButton
+        icon={SendIcon}
+        label={sendLabel}
+        variant="ghost"
+        size="sm"
+        busy={busy}
+        hint={otherLabel !== undefined ? `${ALT}Enter ${otherLabel}` : undefined}
+        onClick={() => send()}
+      />
     </div>
   );
 }

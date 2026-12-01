@@ -12,10 +12,10 @@ export function StateCounts({ waiting, working, fresh }: { waiting: number; work
     ["new", fresh, "个新进展"],
   ] as const;
   return (
-    <span className="flex shrink-0 items-center gap-2 text-xs text-secondary tabular-nums">
+    <span className="inline-flex shrink-0 items-center gap-2 text-xs text-secondary tabular-nums">
       {items.map(([tone, n, word]) =>
         n ? (
-          <span key={tone} className="flex items-center gap-1">
+          <span key={tone} className="inline-flex items-center gap-1">
             <StatusDot tone={tone} />
             {n}
             <span className="sr-only">{word}</span>

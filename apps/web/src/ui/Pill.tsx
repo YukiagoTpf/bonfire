@@ -5,23 +5,34 @@ import type { ReactNode } from "react";
 import { ExpandIcon } from "./icons";
 
 const pill = cva(
-  // oxlint-disable-next-line bonfire/spacing-scale -- 10 px inside a pill: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-  "inline-flex h-7 max-w-48 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs whitespace-nowrap select-none pointer-coarse:h-9",
+  // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding specified for compact ghost pill
+  "relative inline-flex h-ctl-sm max-w-48 shrink-0 items-center gap-1 rounded-full px-2.5 text-sm whitespace-nowrap select-none",
   {
     variants: {
       tone: {
-        default: "border-border bg-surface text-text",
+        default: "text-secondary",
         // Permission modes that let everything through (ui-guidelines 4.1).
-        warning: "border-warning/40 bg-surface text-warning",
+        warning: "text-warning",
         // A meter at 95 % or more (4.1).
-        danger: "border-danger/40 bg-surface text-danger",
+        danger: "text-danger",
       },
       interactive: {
-        true: "cursor-pointer outline-none hover:bg-hover data-[popup-open]:bg-hover",
+        true: "cursor-pointer outline-none press hover:bg-hover data-[popup-open]:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
+        false: "",
+      },
+      disabled: {
+        true: "cursor-not-allowed opacity-50",
         false: "",
       },
     },
-    defaultVariants: { tone: "default", interactive: false },
+    compoundVariants: [
+      {
+        tone: "default",
+        interactive: true,
+        className: "hover:text-text data-[popup-open]:text-text",
+      },
+    ],
+    defaultVariants: { tone: "default", interactive: false, disabled: false },
   },
 );
 
@@ -58,13 +69,16 @@ export function Pill({
   }
   return (
     <Base.Root disabled={disabled} open={open} onOpenChange={onOpenChange}>
-      <Base.Trigger className={pill({ tone, interactive: !disabled })} aria-label={`换${label}，现在是 ${String(children)}`}>
+      <Base.Trigger
+        className={pill({ tone, interactive: !disabled, disabled })}
+        aria-label={`换${label}，现在是 ${String(children)}`}
+      >
         <span className="truncate">{children}</span>
-        <ExpandIcon aria-hidden className="size-3 shrink-0 text-tertiary" />
+        <ExpandIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
-          <Base.Popup className="max-h-80 min-w-48 max-w-80 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-lg outline-none transition-opacity duration-fast data-[ending-style]:opacity-0 data-[starting-style]:opacity-0">
+          <Base.Popup className="group/menu max-h-80 min-w-48 max-w-80 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none motion-popup">
             {menu}
           </Base.Popup>
         </Base.Positioner>
@@ -74,10 +88,10 @@ export function Pill({
 }
 
 /**
- * Pills folded into one 28 px line for short screens: 「Opus 5.5 · high ·
+ * Pills folded into one ctl-sm line for short screens: 「Opus 5.5 · high ·
  * auto · 上下文 76%」, each value in its pill's tone; the whole line opens
- * the pills (`onOpen`, usually a Sheet with them). The touch target is
- * taller than the line (2.1).
+ * the pills (`onOpen`, usually a Sheet with them). On coarse pointers, an
+ * invisible expansion keeps the touch target >= 44 px (2.1, 2.2).
  */
 export function PillSummary({
   items,
@@ -95,7 +109,7 @@ export function PillSummary({
       type="button"
       onClick={onOpen}
       aria-label={`${label}，现在是 ${text}`}
-      className="relative flex h-7 min-w-0 max-w-full items-center gap-1 rounded-full px-2 text-xs text-secondary select-none after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-hover"
+      className="relative flex h-ctl-sm min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-full px-2 text-sm text-secondary outline-none select-none press hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
     >
       <span className="min-w-0 truncate">
         {items.map((item, i) => (
@@ -105,7 +119,7 @@ export function PillSummary({
           </span>
         ))}
       </span>
-      <ExpandIcon aria-hidden className="size-3 shrink-0 text-tertiary" />
+      <ExpandIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
     </button>
   );
 }

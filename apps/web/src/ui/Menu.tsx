@@ -2,6 +2,7 @@ import { Menu as Base } from "@base-ui/react/menu";
 import { cva } from "class-variance-authority";
 import type { ReactElement, ReactNode } from "react";
 
+import { cn } from "./cn";
 import { DoneIcon, type Icon } from "./icons";
 
 /**
@@ -26,7 +27,7 @@ export function Menu({
       <Base.Trigger render={trigger} />
       <Base.Portal>
         <Base.Positioner align={align} side={side} sideOffset={4} className="z-50 outline-none">
-          <Base.Popup className="min-w-48 max-w-80 origin-[var(--transform-origin)] rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-lg outline-none transition-[opacity,scale] duration-fast data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
+          <Base.Popup className="group/menu min-w-48 max-w-80 rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none motion-popup">
             {children}
           </Base.Popup>
         </Base.Positioner>
@@ -36,10 +37,13 @@ export function Menu({
 }
 
 const item = cva(
-  "flex min-h-8 cursor-default items-center gap-2 rounded-md px-2 py-1.5 outline-none select-none pointer-coarse:min-h-11 data-[disabled]:cursor-not-allowed data-[disabled]:text-tertiary data-[highlighted]:bg-hover [&_svg]:size-4 [&_svg]:shrink-0",
+  "flex min-h-ctl-row cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-tertiary data-[highlighted]:bg-hover [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
-      tone: { default: "text-text [&_svg]:text-secondary", danger: "text-danger [&_svg]:text-danger" },
+      tone: {
+        default: "text-text [&_svg]:text-secondary data-[highlighted]:[&_svg]:text-text data-[disabled]:[&_svg]:text-tertiary",
+        danger: "text-danger [&_svg]:text-danger data-[disabled]:[&_svg]:text-tertiary",
+      },
     },
     defaultVariants: { tone: "default" },
   },
@@ -47,6 +51,7 @@ const item = cva(
 
 export function MenuItem({
   icon: IconGlyph,
+  inset = false,
   danger = false,
   disabled = false,
   detail,
@@ -54,6 +59,8 @@ export function MenuItem({
   children,
 }: {
   icon?: Icon;
+  /** Reserve the leading icon slot even when no other item in the menu has an icon. */
+  inset?: boolean;
   danger?: boolean;
   /** Can't right now (the agent is working): grey (ui-guidelines 1.11). */
   disabled?: boolean;
@@ -64,7 +71,16 @@ export function MenuItem({
 }) {
   return (
     <Base.Item className={item({ tone: danger ? "danger" : "default" })} disabled={disabled} onClick={onSelect}>
-      {IconGlyph ? <IconGlyph aria-hidden /> : null}
+      {IconGlyph ? (
+        <span data-menu-icon="" className="inline-flex size-4 shrink-0 items-center justify-center">
+          <IconGlyph aria-hidden />
+        </span>
+      ) : (
+        <span
+          aria-hidden
+          className={cn("size-4 shrink-0", inset ? "inline-flex" : "hidden group-has-[[data-menu-icon]]/menu:inline-flex")}
+        />
+      )}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {detail ? <span className="shrink-0 text-xs text-secondary">{detail}</span> : null}
     </Base.Item>
@@ -72,7 +88,7 @@ export function MenuItem({
 }
 
 export function MenuSeparator() {
-  return <Base.Separator className="mx-1 my-1 h-px bg-border" />;
+  return <Base.Separator className="-mx-1 my-1 h-px bg-border" />;
 }
 
 export function MenuLabel({ children }: { children: ReactNode }) {
@@ -96,7 +112,7 @@ export function MenuChoices<T extends string>({
       {label ? <Base.GroupLabel className="px-2 pt-1.5 pb-1 text-xs text-secondary">{label}</Base.GroupLabel> : null}
       {options.map((option) => (
         <Base.RadioItem key={option.value} value={option.value} className={item({ tone: "default" })}>
-          <span className="flex size-4 items-center justify-center">
+          <span data-menu-icon="" className="flex size-4 shrink-0 items-center justify-center">
             <Base.RadioItemIndicator>
               <DoneIcon aria-hidden />
             </Base.RadioItemIndicator>

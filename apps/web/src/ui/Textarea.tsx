@@ -5,7 +5,7 @@ import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
 
 const textareaStyles = cva(
-  "block min-h-20 w-full resize-none rounded-md border px-3 py-2 text-base text-text placeholder:text-tertiary transition-[border-color,box-shadow,background-color] duration-fast ease-out outline-none focus:border-focus/55 focus:ring-2 focus:ring-focus/25 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45",
+  "block min-h-20 w-full resize-none rounded-md border px-3 py-2 text-base pointer-coarse:text-md text-text placeholder:text-tertiary transition-[border-color,box-shadow,background-color] duration-fast ease-out outline-none focus:border-focus/55 focus:ring-2 focus:ring-focus/25 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45",
   {
     variants: {
       variant: {

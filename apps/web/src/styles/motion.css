@@ -171,3 +171,22 @@
 @utility press-icon {
   --press-scale: 0.94;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .press:active:not(:disabled):not([aria-disabled="true"]),
+  .motion-pop[data-starting-style],
+  .motion-pop[data-ending-style],
+  .motion-popup[data-starting-style],
+  .motion-popup[data-ending-style],
+  .motion-sheet-bottom[data-starting-style],
+  .motion-sheet-bottom[data-ending-style],
+  .motion-sheet-start[data-starting-style],
+  .motion-sheet-start[data-ending-style],
+  .motion-sheet-end[data-starting-style],
+  .motion-sheet-end[data-ending-style],
+  .motion-view[data-starting-style],
+  .motion-view[data-ending-style] {
+    scale: 1 !important;
+    translate: 0 !important;
+  }
+}

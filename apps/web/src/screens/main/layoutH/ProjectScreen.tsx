@@ -7,7 +7,8 @@ import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
-import { AddIcon, AskKeeperIcon, BackIcon, ForwardIcon, LedgerIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
+import { BackButton } from "@/ui/BackButton";
+import { AddIcon, AskKeeperIcon, ForwardIcon, LedgerIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { Reveal } from "@/ui/Reveal";
 import { SectionHeader } from "@/ui/SectionHeader";
@@ -84,15 +85,7 @@ export function ProjectScreen({
         )}
       >
         <div className="flex h-11 items-center gap-2 px-2">
-          <button
-            type="button"
-            aria-label={`回到列表（${backLabel}）`}
-            onClick={onBack}
-            className="flex h-ctl-sm max-w-36 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            <BackIcon aria-hidden className="size-4 shrink-0" />
-            <span className="truncate">{backLabel}</span>
-          </button>
+          <BackButton label={backLabel} ariaLabel={`回到列表（${backLabel}）`} onClick={onBack} />
           <span
             aria-hidden={!edge || undefined}
             className={cn(
@@ -312,7 +305,7 @@ function EndedProjectLeaders({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex min-h-ctl-sm w-fit cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        className="flex min-h-ctl-md w-fit cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <span className="tabular-nums">{`已完成 ${leaders.length}`}</span>
         <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>

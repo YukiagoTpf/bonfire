@@ -48,8 +48,8 @@ export function BriefLines({ session, onOpenSession }: { session: SessionView; o
   const ownCard = !escalation || escalation.card?.sessionId === session.id;
   return (
     <section aria-label="简报" className="flex flex-col gap-1 pb-2">
-      <h2 className="text-base font-medium text-text">{brief.goal}</h2>
-      <p className="text-sm text-secondary">{brief.now}</p>
+      <h2 className="text-base font-medium text-text select-text">{brief.goal}</h2>
+      <p className="text-sm text-secondary select-text">{brief.now}</p>
       {brief.outcome ? <p className="text-sm text-text">结果：{brief.outcome}</p> : null}
       {answered ? (
         <AnsweredLine size="sm" text={answered} />
@@ -228,7 +228,7 @@ export function QueuedList({
           <div key={q.id} className="group/queued motion-appear flex max-w-3/4 flex-col items-end gap-1">
             <div className="flex items-center gap-1">
               {action ? (
-                <span className="flex items-center gap-0.5 opacity-0 transition-opacity duration-fast delay-200 group-hover/queued:opacity-100 group-hover/queued:delay-0 group-focus-within/queued:opacity-100 group-focus-within/queued:delay-0 pointer-coarse:opacity-100">
+                <span className="flex items-center gap-2 opacity-0 transition-opacity duration-fast delay-200 group-hover/queued:opacity-100 group-hover/queued:delay-0 group-focus-within/queued:opacity-100 group-focus-within/queued:delay-0 pointer-coarse:opacity-100">
                   {action}
                 </span>
               ) : null}

@@ -165,7 +165,7 @@ export function RootList({
           >
             {rootTitle}
           </span>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-2">
             <IconButton icon={AskKeeperIcon} size="sm" variant="ghost" label="派活给一个 Smith" onClick={onDispatch} />
             {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
             <IconButton icon={SettingsIcon} size="sm" variant="ghost" label="管理" onClick={onManage} />

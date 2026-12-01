@@ -478,7 +478,7 @@ export function PluginsPage({ onBack, short, initial }: PluginsPageProps) {
                         setPageNotice(null);
                       }}
                       className={cn(
-                        "press inline-flex h-ctl-sm cursor-pointer items-center gap-2 rounded-full border px-3 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
+                        "press relative inline-flex h-ctl-md cursor-pointer items-center gap-2 rounded-full border px-3 text-sm transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
                         selected
                           ? "border-border-strong bg-selected font-medium text-text"
                           : "border-transparent text-secondary hover:bg-hover hover:text-text active:bg-selected",

@@ -30,7 +30,8 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | 原语 | 用在 | 规矩 |
 | --- | --- | --- |
 | `Button` | 写字的按钮 | `primary` 用实心墨色，`secondary` 用无边浅底，`ghost` 悬停出现底色，`danger` 用深红底白字。尺寸 `sm/md/lg` 对应 `ctl-sm/md/lg`，默认 `md`。支持圆形胶囊外形。执行中和完成时占原宽度且禁止重复点按 |
-| `IconButton` | 图标按钮 | 必填读屏名 `label`，也是悬停提示。常用 `sm/md`，删附件用 `compact`（20 px）。触控点按区补到 44 px，可选内收焦点环 |
+| `BackButton` | 布局 H 子页顶栏返回 | 保持 `ctl-sm` 视觉高度与 `min-w-ctl-md` 宽度，触控下纵向用伪元素补齐 44 px 命中区（`pointer-coarse:after:-inset-y-1`） |
+| `IconButton` | 图标按钮 | 必填读屏名 `label`，也是悬停提示。常用 `sm/md`，删附件用 `compact`（20 px）。触控点按区补到 44 px（相邻并排放置时用 `gap-2` 防重叠），可选内收焦点环 |
 | `Menu`、`MenuItem`、`MenuChoices` | 菜单、胶囊选项 | 12 px 圆角、4 px 内边距、`shadow-popover` 和 `motion-popup`。行至少 `ctl-md` 高。图标、说明、快捷键和选中对勾各自对齐，危险项放最后 |
 | `MenuHighlight` | 菜单和下拉列表的高亮 | `Menu`、`Select` 和有菜单的 `Pill` 共用一块滑动底色。它跟随键盘或指针高亮项，遇到禁用项或指针移出时隐藏 |
 | `focusModality` | 焦点和提示 | 记录指针点按与键盘导航，写入 `data-input-modality`。鼠标关菜单时，焦点回到触发器而不闪焦点环或弹提示 |
@@ -43,10 +44,10 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
 | `Pill` | 模型、思考强度、权限模式、上下文 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
 | `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
-| `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块用 `ease-standard`，数目用 `text-2xs` |
+| `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块用 `ease-standard`，数目用 `text-2xs`，外层锁定 `overflow-y-hidden` 只留横向滚动 |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
 | `Card` | 卡片 | 圆角 12 px，内边距默认 16 px（`sm` 为 12 px）。通常用中性底和细边，`elevated` 加 `shadow-card`。会话待答卡用中性底和单个红点。可点的卡用填色反馈，内容里避免再套卡片 |
-| `LineInput` | 一行输入和发送 | 高度 `ctl-lg`。聚焦有淡色环，输入法组字的回车不发送。发送时输入框仍可编辑 |
+| `LineInput` | 一行输入和发送 | 桌面高 `ctl-lg`，粗指针下增至 48 px 以保证内部输入框满 44 px、字号 `pointer-coarse:text-md`（16 px）。聚焦有淡色环，输入法组字的回车不发送。发送时输入框仍可编辑 |
 | `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`OrbitSpinner`、`CountBadge` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；按钮与加载转圈用细线圆弧 `Spinner`，会话页「工作中」指示用 16–18 px「轨道转圈」`OrbitSpinner`（减弱动态效果下为静态单帧），一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
@@ -57,7 +58,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper 对话 | agent 正文无气泡，用户靠右用 `bg-bubble-out` 和 `rounded-bubble`。日期和间隔时间单独显示，每条回答下的过程用与 `Timeline` 同一套「已处理 …」折起行和批量、单步组件，有出错或没有回答文字时自动展开。转交用独立卡，确认后发给 Smith。建议回复只填输入框。Smith、Leader 等普通会话用 `Timeline`，同样只给用户消息加气泡 |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
 | `Field` | 表单项的标签、说明、出错 | 基于 Base UI `Field`，把 `htmlFor`、`id`、`aria-describedby`、`aria-invalid`、`disabled`、`required` 接到里面的控件；出错行带图标和 `role="alert"` |
-| `Input`、`Textarea` | 单行、多行输入 | `outline` 或 `filled`。Input 常规 36/44 px，`sm` 为 32/44 px（鼠标 / 触控）。输入聚焦用柔和的 2 px 环，出错用红边。支持路径等宽字，Input 有前后槽，Textarea 可按行数自动长高 |
+| `Input`、`Textarea` | 单行、多行输入 | `outline` 或 `filled`。Input 常规与 `sm` 在粗指针下均撑高到 48 px、字号扩至 `text-md`（16 px）以防移动浏览器聚焦缩放。输入聚焦用柔和的 2 px 环，出错用红边。支持路径等宽字，Input 有前后槽，Textarea 可按行数自动长高 |
 | `Checkbox`、`Switch`、`RadioGroup` | 勾选、开关、单选 | 点标签就切换；手指下点按区域补到 44（2.2）；开关的滑块用 `ease-spring`，按住变宽 2px |
 | `Select` | 下拉选择 | 触发器尺寸和变体同 `Input`，浮层用 `MenuHighlight`。选中项右边打勾，支持键盘选择 |
 | `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`。Tooltip 为 8 px 圆角，使用 `bg-ink` |
@@ -77,7 +78,8 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
   - 还没改的老地方带着 `oxlint-disable-next-line bonfire/spacing-scale` 和原因，改了会挪位置，等定了再改；`grep -rn spacing-scale src` 能列出来。
 - 页面给原语只传 variant、size；放在哪、多宽这类布局类写在父元素上。图标可以带颜色和大小。
 - 不写静态 `style={{}}`；只给运行时算出来的值（宽度、缩放）。
-- 全局 CSS 只在 `tokens.css` 的 `@layer base`（字体、焦点框、滚动条、减弱动效）；动效工具类只在 `motion.css`。
+- 全局 CSS 只在 `tokens.css` 的 `@layer base`（字体、焦点框、滚动条、根与内滚区域 `overscroll-behavior`/`touch-action`、清除 `-webkit-tap-highlight-color`、减弱动效，以及 `@media (hover: none)` 对 `pointer-coarse:opacity-100` 的显隐兜底）；动效工具类只在 `motion.css`。
+- `safeArea.css` 保留顶部/底部安全区自适应并在 680 px 以下矮屏将移动底部 `Sheet` 上限扩至 92 dvh，且用 `max(1rem, env(safe-area-inset-bottom, 0px))` 兼顾原生已垫好安全区的 Android 壳；`ProjectPage` 嵌入 `Sheet` 时走 `inSheet` 去掉重复外滚与内边距。
 
 ### 3.1 密度、字号、控件高
 
@@ -183,7 +185,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `OrbitSpinner`（`ui/orbit/`） | 会话页「工作中」16–18 px 三维点云轨道转圈（共用单 `rAF` 循环，隐藏标签页与视口外自动暂停，减弱动态效果下停为静态单帧） |
 
 - 不引动画库：Base UI 的 `data-starting-style`、`data-ending-style` 和 CSS 的 `@starting-style` 够用，包也小。
-- 减弱动态效果（9.2）：所有过渡缩到 1ms，`press` 不再缩放；按钮/加载 `Spinner` 照转，会话 `OrbitSpinner` 停在静态单帧。
+- 减弱动态效果（9.2）：所有过渡缩到 1ms，`press` 与 `.motion-*` 不再缩放或位移（`translate: 0; scale: 1`）；按钮/加载 `Spinner` 照转，会话 `OrbitSpinner` 停在静态单帧。
 - 流式输出照来的速度显示，不做打字机、不做逐字淡入（9.4）。
 
 Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，复用已完成的块，列表、表格和代码块各保留为一块。新块用 `motion-stream-in` 淡入 150ms，减弱动态效果时直接显示。输出结束、有跨段引用或脚注，或正文超过 64 KiB 时，按整段渲染。两种渲染共用正文外层和块间距。

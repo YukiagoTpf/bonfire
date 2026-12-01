@@ -4,11 +4,14 @@ import { isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { BackButton } from "./BackButton";
 import { Button } from "./Button";
 import { ChoiceList } from "./ChoiceList";
+import { CodeBlock } from "./CodeBlock";
 import { CountBadge } from "./CountBadge";
 import { IconButton } from "./IconButton";
 import { AddIcon, MoreIcon, RenameIcon, SendIcon } from "./icons";
+import { Input } from "./Input";
 import { LineInput } from "./LineInput";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "./Menu";
 import { OrbitSpinner } from "./OrbitSpinner";
@@ -18,6 +21,7 @@ import { Spinner } from "./Spinner";
 import { StateCounts } from "./StateCounts";
 import { StateLabel, StatusDot } from "./StatusDot";
 import { Tabs } from "./Tabs";
+import { Textarea } from "./Textarea";
 import { TooltipProvider } from "./Tooltip";
 
 describe("Button", () => {
@@ -344,5 +348,32 @@ describe("Spinner, CountBadge, StatusDot, StateCounts & Skeleton", () => {
     const text = renderToStaticMarkup(<SkeletonText lines={2} />);
     expect(row).toContain("bg-surface-sunken");
     expect(text).toContain("bg-surface-sunken");
+  });
+});
+
+describe("Touch and WebView UI craft primitives", () => {
+  it("expands BackButton coarse touch height cleanly and keeps Input/Textarea >= 16px token under coarse pointer", () => {
+    const back = renderToStaticMarkup(<BackButton label="Bonfire" ariaLabel="回到列表（Bonfire）" onClick={() => {}} />);
+    expect(back).toContain("h-ctl-sm");
+    expect(back).toContain("min-w-ctl-md");
+    expect(back).toContain("pointer-coarse:after:-inset-y-1");
+
+    const inputHtml = renderToStaticMarkup(<Input aria-label="输入" value="" onChange={() => {}} />);
+    const areaHtml = renderToStaticMarkup(<Textarea aria-label="多行" value="" onChange={() => {}} />);
+    expect(inputHtml).toContain("pointer-coarse:h-12");
+    expect(inputHtml).toContain("pointer-coarse:text-md");
+    expect(areaHtml).toContain("pointer-coarse:text-md");
+
+    const lineHtml = renderToStaticMarkup(<LineInput placeholder="随手记" sendLabel="发送" onSend={() => {}} />);
+    expect(lineHtml).toContain("pointer-coarse:h-12");
+    expect(lineHtml).toContain("pointer-coarse:text-md");
+
+    const tabsHtml = renderToStaticMarkup(
+      <Tabs label="示例" value="a" onChange={() => {}} items={[{ value: "a", label: "一" }]} />,
+    );
+    expect(tabsHtml).toContain("overflow-y-hidden");
+
+    const codeHtml = renderToStaticMarkup(<CodeBlock code={"const a = 1;\nconst b = 2;"} label="ts 代码" caption="ts" wrapToggle />);
+    expect(codeHtml).toContain("gap-2");
   });
 });

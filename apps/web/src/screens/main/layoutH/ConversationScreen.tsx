@@ -7,6 +7,7 @@ import { failureText, putBack } from "@/model/transport";
 import type { SessionView as Session } from "@/model/types";
 import { useSpaceDraft } from "@/spaces";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
+import { BackButton } from "@/ui/BackButton";
 import { BackIcon, ForwardIcon, InspectorIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
@@ -255,6 +256,7 @@ export function ConversationScreen({
             key={`${projectKey}:${smithTab}`}
             projectId={projectKey}
             mode="tab"
+            inSheet
             initialTab={smithTab}
             asks={asks}
             onOpenSession={(id) => {
@@ -362,15 +364,7 @@ export function NoSmithScreen({
         }
       >
         <div className="flex h-11 items-center gap-2 px-2">
-          <button
-            type="button"
-            aria-label={`回到列表（${backLabel}）`}
-            onClick={onBack}
-            className="flex h-ctl-sm max-w-36 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            <BackIcon aria-hidden className="size-4 shrink-0" />
-            <span className="truncate">{backLabel}</span>
-          </button>
+          <BackButton label={backLabel} ariaLabel={`回到列表（${backLabel}）`} onClick={onBack} />
           <ProjectAvatar project={repo.project} projectId={repo.projectId} size="sm" />
           <div className="flex min-w-0 flex-1 flex-col">
             <h1 className="truncate text-base font-medium text-text">{name}</h1>

@@ -149,7 +149,7 @@ export function Composer({
           />
         <div className={composerActions}>
           {showPicker && add ? <AttachmentPicker imagesOnly={imagesOnly} onFiles={(files) => add(files, "picker")} /> : null}
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{toolbar}</div>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{toolbar}</div>
           {showStop ? (
             <IconButton icon={StopIcon} label="中断这一轮" hint="Esc" keyShortcuts="Escape" variant="danger" shape="round" onClick={onInterrupt} />
           ) : (

@@ -6,6 +6,7 @@ import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { Demo } from "@/dev/gallery/Demo";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 
+import { ProjectPage } from "../../project/ProjectPage";
 import { ManagePage, SubPage } from "../ManagePage";
 import { treeReposOf } from "../layoutI/model";
 import { ConversationScreen, WorkerScreen } from "./ConversationScreen";
@@ -184,5 +185,30 @@ describe("layoutH components", () => {
     const manageHtml = renderWithDemo(<ManagePage onBack={noop} short={false} onOpenMachine={noop} />);
     expect(manageHtml).toContain("motion-fade");
     expect(manageHtml).toContain("电脑");
+  });
+
+  it("applies layout H touch target, fold split, non-overlapping header gaps, and single-scroll ProjectPage sheet ergonomics", () => {
+    const scenario = SCENARIOS.default.snapshot();
+    const firstRepo = treeReposOf(scenario)[0]!;
+    const rootHtml = renderWithDemo(
+      <RootList asks={EMPTY_ASKS} onOpenFireKeeper={noop} onOpenProject={noop} onOpenSolo={noop} onJumpAsk={noop} onOpenSession={noop} onDispatch={noop} onManage={noop} onOpenPlugins={noop} />,
+    );
+    expect(rootHtml).toContain("gap-2");
+
+    const foldHtml = renderWithDemo(<FoldH />);
+    expect(foldHtml).toContain("w-72 shrink-0 flex-col border-r border-border bg-surface-sunken lg:w-80");
+
+    const projHtml = renderWithDemo(
+      <ProjectScreen repo={firstRepo} asks={EMPTY_ASKS} onBack={noop} onOpenSession={noop} onOpenNoSmith={noop} onOpenProjectTab={noop} onDispatch={noop} />,
+    );
+    expect(projHtml).toContain("pointer-coarse:after:-inset-y-1");
+
+    const projectId = scenario.projects[0]!.id;
+    const sheetProjHtml = renderWithDemo(<ProjectPage projectId={projectId} mode="tab" inSheet onOpenSession={noop} />);
+    expect(sheetProjHtml).toContain(scenario.projects[0]!.name);
+    expect(sheetProjHtml).not.toContain("overflow-y-auto");
+
+    const pageProjHtml = renderWithDemo(<ProjectPage projectId={projectId} mode="page" onBack={noop} onOpenSession={noop} />);
+    expect(pageProjHtml).toContain("overflow-y-auto");
   });
 });

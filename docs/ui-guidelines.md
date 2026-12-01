@@ -115,6 +115,7 @@
 - 2.3 整行可点时，整行都算，文字右边的空白也算（iOS `.contentShape(.rect)`）。
 - 2.4 间距用 4 的倍数：2、4、6、8、12、16、24、32。Android 是 `Space`（`theme/Theme.kt`），iOS 直接用同一组数，Web 是 Tailwind 的 `0.5`、`1`、`1.5`、`2`、`3`、`4`、`6`、`8`（lint 查）。页面左右边距 16。
 - 2.5 不在卡片里再套卡片。
+- 2.6 Web 触控底线：所有可点控件（含页头返回、可展开文件/步骤/Worker 行、电脑切换标签、输入框）命中区不低于 44×44 px；相邻 `sm` 图标按钮保留至少 8 px 间距（`gap-2`）以防扩充热区重叠；输入框与多行文本框在粗指针下不低于 16 px（`pointer-coarse:text-md`）。
 
 ## 3. 文字
 
@@ -262,12 +263,18 @@
 - 8.14 原生会话页的待答卡不在视野里时（2026-11-25，`layout.md` 第 11.3 节）：输入框上方一行整行可点的提示「有一个提问等你回答 ›」（权限、计划、选择各有说法），点了滚到卡上，焦点放进卡里。卡本身或简报里「要你定」那一行看得见时不出（0.4）。这行随滚动出现、消失，读屏不念（5.9）。简报那行的「见下方」点了也滚到卡上。Web 布局 I 把待答卡固定在输入框上方，Worker 转上的待答也在这里。
 
 - 8.15 桌面窗口保留系统窗口按钮。标题栏空白可拖动，可点的控件排在系统按钮的区域之外。桌面「本机」和「添加 Firelink」面板右上角的关闭图标读作「关闭」。Esc、遮罩和关闭图标走同一条退出路径，焦点回到打开面板的控件。
+- 8.16 Web 滚动、手势与系统壳（含 Android WebView）：
+  - 根文档禁用回弹与默认点击高亮（`overscroll-behavior: none`、`-webkit-tap-highlight-color: transparent`）；按钮、行与输入框开启 `touch-action: manipulation`。
+  - 内层纵向滚动区用 `overscroll-behavior-y: contain` + `touch-action: pan-y pinch-zoom`；横向代码块、表格与标签栏用 `overscroll-behavior-x: contain` + `touch-action: pan-x pan-y pinch-zoom`（保留双指缩放）。不叠套两层同向主滚动容器（例如弹窗内嵌页面应去掉内层滚动）。
+  - Android 原生已给 WebView 留出系统栏安全区（`env(safe-area-*)` 为 0），Web 只做 `max(1rem, env(safe-area-inset-bottom, 0px))` 这类向下兼容的兜底，不靠静态写死系统边距。
+  - 无悬停能力（`hover: none`）与粗指针下一样直接展示操作按钮，不出现纯悬停才能点的控件；正文、简报、笔记和任务文本保留 `select-text`，操作栏保持 `select-none`。
+  - 680 px 以下矮屏上的底部面板高度上限放宽到 92 dvh，派活/启动等表单的取消与主按钮并排显示以适应软键盘高度。
 
 ## 9. 动效
 
 - 9.1 动效只做反馈（出现、消失、换位置），不做装饰性的循环、弹跳、视差。
   - 状态点不闪、不呼吸、无外圈光晕：工作中的琥珀点是静的，仅红点出现时可弹跳一次（2026-11-27，2026-12-01 iOS 布局 H 对齐）。会动的只有转圈（9.7）。
-- 9.2 跟随系统的「减弱动态效果」。
+- 9.2 跟随系统的「减弱动态效果」。Web 同时把 `motion.css` 里的面板/视图滑入和按压缩放归零（`translate: 0`、`scale: 1`），仅保留表示进行中的转圈（9.7）。
 - 9.3 时长用 token：Android 用 `Motion`，iOS 用系统的 `.smooth`、`.snappy`，Web 用 `duration-*`、`ease-*` 和 `motion.css`（`web-ui.md` 3.3）。进来用 ease-out，出去用更短的 ease-in。
 - 9.4 agent 的流式输出照来的速度显示，不做打字机效果。
 - 9.5 一次操作，屏幕上只有一个动作（2026-11-04，`ui-polish.md` F22）。

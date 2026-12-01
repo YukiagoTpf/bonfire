@@ -58,7 +58,7 @@ export function WorkerDisclosure({
         aria-expanded={isOpen}
         aria-label={`${summary}（${workers.length} 个 Worker）`}
         onClick={() => setOpen(!isOpen)}
-        className="flex min-h-ctl-sm w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        className="flex min-h-ctl-md w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <StateMark state={summaryState} />
         <span className="min-w-0 flex-1 truncate">{summary}</span>
@@ -81,7 +81,7 @@ export function WorkerDisclosure({
                     aria-label={`Worker ${nameOf(w)}，${STATE_WORDS[state]}`}
                     onClick={() => onOpenWorker(w.id)}
                     className={cn(
-                      "flex min-h-ctl-sm w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                      "flex min-h-ctl-md w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
                       openWorkerId === w.id ? "bg-selected" : "hover:bg-hover active:bg-selected",
                     )}
                   >

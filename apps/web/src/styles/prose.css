@@ -213,3 +213,8 @@
 [data-hl-style="strong"] {
   font-weight: 600;
 }
+
+.prose {
+  user-select: text;
+  -webkit-user-select: text;
+}

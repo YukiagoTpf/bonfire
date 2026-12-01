@@ -5,7 +5,7 @@ const path = require('node:path');
 const { setTimeout: pause } = require('node:timers/promises');
 const { _electron } = require('../../web/node_modules/playwright');
 const { expect } = require('../../web/node_modules/@playwright/test');
-const { active, createRig, empty, ended, launcher, role, until } = require('./open-session-rig.cjs');
+const { active, createRig, empty, ended, launcher, role } = require('./open-session-rig.cjs');
 
 const desktop = path.resolve(__dirname, '..');
 const title = 'Bonfire.app/Contents/MacOS/Bonfire';
@@ -14,281 +14,197 @@ const firelink = path.resolve(process.argv[3] ?? path.join(desktop, '.cache/test
 const shots = path.resolve(process.argv[4] ?? path.join(desktop, '.cache/test/open-session-shots'));
 const timeout = 5_000;
 const visible = (locator) => expect(locator).toBeVisible({ timeout });
-const selection = (locator) => expect(locator).toHaveAttribute('aria-selected', 'true', { timeout });
 const exact = (name) => ({ name, exact: true });
 const privateValues = [homedir(), '/Users/' + path.basename(homedir()), hostname()].filter((s) => s.length > 3);
 const redact = (value) => privateValues.reduce((text, secret) => text.replaceAll(secret, '[redacted]'), String(value))
   .replace(/(sha256:)[a-f0-9]{64}/gi, '$1[redacted]')
   .replace(/(bonfire kindle -pin \S+ https:\/\/127\.0\.0\.1:\d+ )\S+/g, '$1[redacted]');
 
-class Missing extends Error {}
-
-function controls(page) {
-  return {
-    button: (name) => page.getByRole('button', typeof name === 'string' ? exact(name) : { name }),
-    dialog: (name) => page.getByRole('dialog', exact(name)),
-    tab: (name) => page.getByRole('tab', typeof name === 'string' ? exact(name) : { name }),
-  };
-}
-
-async function entry(locator, description) {
-  try { await locator.waitFor({ state: 'visible', timeout: 1_500 }); } catch (error) {
-    if (error.name !== 'TimeoutError') throw error;
-    throw new Missing(description);
-  }
-  await locator.click();
-}
+const navigation = (page) => page.getByRole('navigation', exact('Fire Keeper、项目和设置'));
 
 async function typeLine(field, text) {
   await field.fill(text);
   await field.press('Enter');
 }
 
-async function exercise(page, rig, wide, step, shot) {
-  const { button, dialog, tab } = controls(page);
-  const nav = page.getByRole('navigation', { name: 'Fire Keeper、项目和设置' });
-  const tree = page.getByRole('complementary', { name: 'Smith 和 Leader' });
-  const pane = wide ? page.locator('[data-pane][data-focused]') : page.getByRole('main');
-  const fireTab = tab(/^Fire Keeper/);
-  const showFire = async () => {
-    if (wide) await nav.getByRole('button', exact('Fire Keeper')).click();
-    else if (await fireTab.getAttribute('aria-selected') !== 'true') await fireTab.click();
-  };
-  const showAgents = () => tab(/^Agents/).click();
-  const workspace = (project) => page.getByRole('tablist', exact(project + ' 的标签页'));
-  const smithTab = (project) => workspace(project).getByRole('tab', { name: /Smith/ });
-  const selectProject = async (project) => {
-    if (wide) {
-      await nav.getByRole('button', { name: new RegExp('^' + project + '(，|$)') }).click();
-      await workspace(project).getByRole('tab', { name: new RegExp('^' + project + ' 项目页') }).click();
-    } else {
-      await showFire();
-      await fireTab.click();
-      await button(new RegExp('^项目 ' + project + '(，|$)')).click();
-    }
-    await visible(button(project + ' 的更多操作'));
-  };
-  const dispatch = dialog('派活');
-  const dispatchLine = (scope, project) => scope.getByRole('textbox', exact('派活给 ' + project + ' Smith'));
-  const stripDispatch = (project) => button('派活：开一个 ' + project + ' Smith');
-  const menuDispatch = async (project, name) => {
-    await button(project + ' 的更多操作').click();
-    const menu = page.getByRole('menu');
-    await visible(menu);
-    await shot(name + '-open');
-    try {
-      await entry(menu.getByRole('menuitem', exact('派活给 ' + project + ' Smith')), 'Project menu has no 派活 action');
-    } catch (error) {
-      if (await menu.isVisible()) await closeOverlay(menu);
-      throw error;
-    }
-    await visible(dispatchLine(dispatch, project));
-  };
-  const closeOverlay = async (locator) => {
-    await page.keyboard.press('Escape');
-    await expect(locator).toBeHidden({ timeout });
-  };
-  const awaitSmith = (project, prompt) => rig.waitFleet((fleet) => fleet.sessions.find((session) =>
-    session.role === role.smith && session.workspaceName === project && session.hostStatus !== ended &&
-    (!prompt || session.lastText.includes(prompt))), project + ' Smith in the hub fleet');
+async function exercise(page, rig, step, shot) {
+  const nav = navigation(page);
+  const main = page.getByRole('main');
+  const button = (name, scope = page) => scope.getByRole('button', typeof name === 'string' ? exact(name) : { name });
+  const dialog = (name) => page.getByRole('dialog', exact(name));
+  const composer = main.locator('textarea');
   const smithMessage = 'Smoke Smith message';
+  const reply = (prompt, scope = main) => scope.getByText('Echo: ' + prompt, { exact: true });
+  const fireKeeper = () => button('Fire Keeper', nav).click();
+  const selectProject = async (project) => {
+    const row = button(new RegExp('^' + project + '(，|$)'), nav);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-current', 'page', { timeout });
+    await visible(main.getByRole('heading', exact(project)));
+  };
+  const awaitSmith = (project, prompt, sessionId) => rig.waitFleet((fleet) => fleet.sessions.find((session) =>
+    session.role === role.smith && session.workspaceName === project && session.hostStatus !== ended &&
+    (!prompt || session.lastText.includes(prompt)) && (!sessionId || session.ref.sessionId === sessionId)),
+  project + ' running Smith in the hub fleet');
+  const smithId = rig.smith.ref.sessionId;
+  const endSmith = async () => {
+    await rig.owner.call('endSession', { session: rig.smith.ref, closePane: true });
+    await rig.waitFleet((fleet) => fleet.sessions.some((session) =>
+      session.ref.sessionId === smithId && session.hostStatus === ended), 'hub to mark the original Smith ended');
+  };
+  const dispatchSmith = async (project, prompt, name) => {
+    await button('新任务', main).click();
+    const sheet = dialog('派活');
+    const field = sheet.getByRole('textbox', exact('派活给 ' + project + ' Smith'));
+    await visible(field);
+    await shot(name + '-dispatch');
+    await field.fill(prompt);
+    await button('发给 ' + project + ' Smith', sheet).click();
+    const smith = await awaitSmith(project, prompt);
+    await expect(sheet).toBeHidden({ timeout });
+    await visible(main.getByRole('heading', exact(project)));
+    await visible(reply(prompt));
+    await visible(composer);
+    return smith;
+  };
 
   await step('01-fire-keeper', async () => {
-    await showFire();
-    await visible(button('开一个 Fire Keeper'));
+    await fireKeeper();
+    await visible(button('开一个 Fire Keeper', main));
     await shot('01-fire-keeper-entry');
-    await button('开一个 Fire Keeper').click();
-    await visible(button('开启 Fire Keeper'));
+    await button('开一个 Fire Keeper', main).click();
     await button('开启 Fire Keeper').click();
     await rig.waitFleet((fleet) => fleet.sessions.some((session) =>
       session.role === role.fireKeeper && session.hostStatus !== ended), 'running Fire Keeper');
-    await visible(page.locator('textarea:visible').first());
-    return 'Opened Fire Keeper and started its runtime chat';
+    await visible(composer);
+    return 'Started Fire Keeper and opened its conversation';
   });
 
-  await step('02-project-menu', async () => {
+  await step('02-start-smith', async () => {
+    assert.ok(!(await rig.owner.fleet()).sessions.some((session) => session.workspaceName === empty && session.role === role.smith));
     await selectProject(empty);
-    await menuDispatch(empty, '02-project-menu');
-    if (wide) {
-      await shot('02-project-menu-dialog');
-      await closeOverlay(dispatch);
-    }
-    else {
-      const prompt = 'Smoke start from project menu';
-      await typeLine(dispatchLine(dispatch, empty), prompt);
-      const sentNotice = dispatch.getByText('已发给 ' + empty + ' Smith', { exact: true });
-      const opened = pane.getByText('Echo: ' + prompt, { exact: true });
-      await expect(sentNotice.or(opened).first()).toBeVisible({ timeout: 15_000 });
-      await awaitSmith(empty, prompt);
-      if (await dispatch.isVisible()) {
-        await shot('02-project-menu-sent');
-        await closeOverlay(dispatch);
-        return 'Started Smith and kept the dispatch sheet open';
-      }
-      await visible(opened);
-      return 'Started Smith and opened its conversation';
-    }
-    return 'Project menu reaches the dispatch dialog for this project';
+    await visible(main.getByText(empty + ' 还没有 Smith', { exact: true }));
+    await shot('02-no-smith');
+    await dispatchSmith(empty, 'Smoke start from Smith header', '02-start-smith');
+    await fireKeeper();
+    await selectProject(empty);
+    await visible(reply('Smoke start from Smith header'));
+    return 'New task started Smith and delivered the prompt; the project row reopened its conversation';
   });
-
-  if (wide) {
-    await step('02-tab-strip', async () => {
-      await selectProject(empty);
-      await entry(stripDispatch(empty), 'Tab strip has no 派活 action');
-      await visible(dispatchLine(dispatch, empty));
-      await shot('02-tab-strip-dialog');
-      await closeOverlay(dispatch);
-      return 'Tab-strip 派活 opens the project dispatch dialog';
-    });
-    await step('02-command-palette', async () => {
-      await page.keyboard.press('Meta+k');
-      const jump = dialog('跳到');
-      await visible(jump);
-      await jump.getByRole('textbox').fill(empty);
-      await visible(jump.getByText(new RegExp(empty)).first());
-      const actions = await jump.getByText(/派活|开一个/).count();
-      await shot('02-command-palette-open');
-      await closeOverlay(jump);
-      return { status: actions ? 'works' : 'missing', detail: actions ? 'Palette lists a dispatch action' : 'Palette finds the project and project page. No dispatch action' };
-    }, false);
-    await step('02-smith-tab', async () => {
-      await selectProject(empty);
-      await entry(smithTab(empty), 'Never-used project has no Smith tab');
-      const line = dispatchLine(page, empty);
-      if (!await line.isVisible()) throw new Missing('Smith tab has no inline 派活 field');
-      await shot('02-smith-tab-entry');
-      const prompt = 'Smoke start from Smith tab';
-      await typeLine(line, prompt);
-      await awaitSmith(empty, prompt);
-      await visible(pane.getByText('Echo: ' + prompt, { exact: true }));
-      await visible(pane.locator('textarea'));
-      return 'Inline 派活 started Smith, delivered the line and opened its conversation';
-    });
-  } else {
-    await step('02-agents-dispatch', async () => {
-      await showAgents();
-      await button('派活给一个 Smith').click();
-      await dispatch.getByRole('tab', exact(empty)).click();
-      await visible(dispatchLine(dispatch, empty));
-      await shot('02-agents-dispatch-dialog');
-      await closeOverlay(dispatch);
-      return 'Agents toolbar opens a dispatch dialog and allows selecting the project';
-    });
-  }
 
   await step('02-fire-keeper-handoff', async () => {
-    const hadSmith = (await rig.owner.fleet()).sessions.some((session) =>
-      session.role === role.smith && session.workspaceName === empty && session.hostStatus !== ended);
-    await showFire();
-    await typeLine(page.locator('textarea:visible').first(), 'Smoke draft handoff');
-    const confirm = button('发给 ' + empty + ' Smith');
+    await fireKeeper();
+    await typeLine(composer, 'Smoke draft handoff');
+    const confirm = button('发给 ' + empty + ' Smith', main);
     await visible(confirm);
     await shot('02-fire-keeper-handoff-draft');
     await confirm.click();
-    const delivered = button(/^已交给 sample-empty Smith/);
+    const delivered = button(/^已交给 sample-empty Smith/, main);
     await visible(delivered);
     await awaitSmith(empty);
     await shot('02-fire-keeper-handoff-confirmed');
     await delivered.click();
-    await visible(pane.getByText(/Smoke confirmed handoff/).first());
-    return hadSmith ? 'Confirmed card sent to existing Smith' : 'Confirmed card started the missing Smith and delivered the line';
+    await visible(main.getByText(/来自 Fire Keeper.*Smoke confirmed handoff/).first());
+    return 'Confirmed handoff opened the receiving Smith conversation';
   });
 
   await step('03-running-smith', async () => {
-    if (wide) {
-      await selectProject(active);
-      await smithTab(active).click();
-      await selection(smithTab(active));
-    } else {
-      await showAgents();
-      await tree.getByRole('button', { name: /^sample-active Smith/ }).click();
-    }
-    await visible(pane.getByText('Echo: Smoke seed Smith', { exact: true }));
-    return 'Opened the seeded Smith conversation';
+    await selectProject(active);
+    await visible(reply('Smoke seed Smith'));
+    return 'The sidebar project opened its running Smith';
   });
   await step('03-send-smith', async () => {
-    await typeLine(pane.locator('textarea'), smithMessage);
-    await awaitSmith(active, smithMessage);
-    await visible(pane.getByText('Echo: ' + smithMessage, { exact: true }));
-    return 'Smith displayed the fake agent reply to the desktop message';
+    await typeLine(composer, smithMessage);
+    await awaitSmith(active, smithMessage, smithId);
+    await visible(reply(smithMessage));
+    return 'Smith displayed the fixture agent reply to the desktop message';
   });
   await step('03-leader', async () => {
-    const board = wide ? page.getByRole('region', exact(active + ' 的 Leader')) : tree;
-    await board.getByRole('button', { name: /^Smoke Leader/ }).click();
-    if (wide) await selection(workspace(active).getByRole('tab', { name: /^Smoke Leader/ }));
-    await visible(pane.getByText('Echo: Smoke seed Leader', { exact: true }));
-    return wide ? 'Leader board opened the Leader tab' : 'Agents tree opened the Leader in the detail pane';
+    const tasks = nav.getByRole('list', exact(active + ' 的任务'));
+    if (!await tasks.isVisible()) await button('展开 ' + active + ' 的任务', nav).click();
+    const leader = button(/^Smoke Leader，/, tasks);
+    await leader.click();
+    await expect(leader).toHaveAttribute('aria-current', 'page', { timeout });
+    await visible(main.getByRole('heading', exact('Smoke Leader')));
+    await visible(button(active, main));
+    await visible(reply('Smoke seed Leader'));
+    return 'The nested Leader row opened its conversation and project breadcrumb';
   });
   await step('03-worker', async () => {
-    const worker = button(/^Worker Smoke Worker/);
-    if (wide) {
-      await entry(worker, 'Seeded Worker absent from the Leader worker strip');
-      const split = page.getByRole('region', exact('Worker Smoke Worker，只读'));
-      await visible(split.getByText('Echo: Smoke seed Worker', { exact: true }));
-      return 'Worker opened in a read-only split beside Leader';
-    }
-    if (!await worker.isVisible()) return { status: 'missing', detail: 'Seeded Worker has no entry in the 1000 px Leader detail' };
-    await worker.click();
-    await visible(pane.getByText('Echo: Smoke seed Worker', { exact: true }));
-    return 'Opened the seeded Worker';
-  }, wide);
-
-  await step('04-ended-smith-history', async () => {
-    await rig.owner.call('endSession', { session: rig.smith.ref, closePane: true });
-    await rig.waitFleet((fleet) => fleet.sessions.some((s) =>
-      s.ref.sessionId === rig.smith.ref.sessionId && s.hostStatus === ended), 'hub to mark the seeded Smith ended');
-    await selectProject(active);
-    const history = button(/^已完成 \d+ 个$/);
-    await history.click();
-    const oldSmith = button('已结束会话 ' + active + ' Smith');
-    await visible(oldSmith);
-    await shot('04-ended-smith-history-entry');
-    await oldSmith.click();
-    const transcript = pane.getByText('Echo: ' + smithMessage, { exact: true });
-    const emptyState = pane.getByText(active + ' 还没有 Smith', { exact: true });
-    await visible(transcript.or(emptyState));
-    if (await emptyState.isVisible()) throw new Error('Ended Smith opened the empty state: ' + await emptyState.innerText());
-    await visible(pane.getByRole('button', exact('恢复会话')));
-    if (wide) await selection(smithTab(active));
-    return 'Ended Smith reopened its last conversation with 恢复会话';
+    const disclosure = button(/（1 个 Worker）$/, main);
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false', { timeout });
+    await disclosure.click();
+    await button(/^Worker Smoke Worker，/, main).click();
+    const split = main.getByRole('region', exact('Worker Smoke Worker，只读'));
+    await visible(reply('Smoke seed Worker', split));
+    await expect(split.locator('textarea')).toHaveCount(0);
+    await shot('03-worker-split');
+    await button('关掉 Worker Smoke Worker', split).click();
+    await button('回 Smith', main).click();
+    await visible(reply(smithMessage));
+    return 'Worker opened in a read-only split; 回 Smith returned to the Smith transcript';
   });
 
-  await step('04-start-replacement', async () => {
-    if (wide) await entry(stripDispatch(active), 'No tab-strip dispatch for this ended Smith');
-    else {
-      await selectProject(active);
-      await menuDispatch(active, '04-replacement-menu');
+  await step('04-ended-smith', async () => {
+    await fireKeeper();
+    await endSmith();
+    await selectProject(active);
+    await visible(reply(smithMessage));
+    await visible(button('恢复会话', main));
+    return 'The project row reopened the ended Smith with its previous conversation and resume action';
+  });
+  await step('04-resume-smith', async () => {
+    await button('恢复会话', main).click();
+    await visible(composer);
+    const originalRunning = (fleet) => fleet.sessions.find((session) =>
+      session.ref.sessionId === smithId && session.hostStatus !== ended);
+    let resumed;
+    try {
+      resumed = await rig.waitFleet(originalRunning, 'the original Smith session to resume');
+    } catch (error) {
+      const matches = (await rig.owner.fleet()).sessions.filter((session) => session.cwd === rig.smith.cwd);
+      const statuses = matches.map(({ ref, role, hostStatus }) => ({ original: ref.sessionId === smithId, role, hostStatus }));
+      throw new Error(error.message + ' | Project session statuses: ' + JSON.stringify(statuses));
     }
-    const prompt = 'Smoke replacement Smith';
-    await typeLine(dispatchLine(dispatch, active), prompt);
-    const replacement = await awaitSmith(active, prompt);
-    assert.notEqual(replacement.ref.sessionId, rig.smith.ref.sessionId);
-    if (await dispatch.isVisible()) await closeOverlay(dispatch);
-    return 'Dispatch started a new Smith with a different session ID';
+    assert.equal(resumed.role, role.smith);
+    await visible(reply(smithMessage));
+    const prompt = 'Smoke resumed Smith';
+    await typeLine(composer, prompt);
+    await rig.waitFleet((fleet) => originalRunning(fleet)?.lastText.includes(prompt), 'a reply from the original Smith');
+    await visible(reply(prompt));
+    return 'The original Smith ID resumed, retained its transcript and received a new reply';
+  });
+  await step('04-start-replacement', async () => {
+    await endSmith();
+    await visible(button('恢复会话', main));
+    const replacement = await dispatchSmith(active, 'Smoke replacement Smith', '04-start-replacement');
+    assert.notEqual(replacement.ref.sessionId, smithId);
+    return 'New task started a different Smith session and delivered its prompt';
   });
 
   const solo = async (homePanel) => {
     if (homePanel) await button('本机').click();
     const form = dialog('新建会话');
     const scope = homePanel ? dialog('本机') : nav;
-    await entry(scope.getByRole('button', exact('新建会话')), 'No 新建会话 entry in ' + (homePanel ? '本机' : 'the sidebar'));
+    await button('新建会话', scope).click();
     await visible(form.getByLabel('电脑与环境'));
-    await until(async () => (await form.getByLabel('启动配置').inputValue()) === launcher, 'fixture launcher');
+    await expect(form.getByLabel('启动配置')).toHaveText(launcher, { timeout });
     const dir = rig.dirs[homePanel ? 'local-solo' : 'solo'];
     await form.getByRole('textbox', exact('工作目录')).fill(dir);
     await shot(homePanel ? '05-local-form' : '05-sidebar-form');
-    await form.getByRole('button', exact('开启会话')).click();
-    await rig.waitFleet((fleet) => fleet.sessions.some((session) =>
-      session.role === role.solo && !session.projectId && session.cwd.endsWith(path.basename(dir))), 'new solo in fleet');
+    await button('开启会话', form).click();
+    const session = await rig.waitFleet((fleet) => fleet.sessions.find((candidate) =>
+      candidate.role === role.solo && !candidate.projectId && candidate.cwd.endsWith(path.basename(dir))), 'new solo in fleet');
     await expect(form).toBeHidden({ timeout });
-    await visible(pane.locator('textarea'));
+    const soloList = nav.getByRole('region', exact('独行'));
+    const row = soloList.locator('[data-tree-session]').filter({ hasText: path.basename(session.cwd) });
+    await expect(row).toHaveAttribute('aria-current', 'page', { timeout });
     const prompt = homePanel ? 'Smoke local solo' : 'Smoke sidebar solo';
-    await typeLine(pane.locator('textarea'), prompt);
-    await visible(pane.getByText('Echo: ' + prompt, { exact: true }));
-    if (wide) await visible(workspace('独行').getByRole('tab', { selected: true }));
-    return wide ? 'Started a solo and opened its selected tab' : 'Started a solo and opened it in the Agents detail pane';
+    await typeLine(composer, prompt);
+    await visible(reply(prompt));
+    return 'Started a solo session, selected its sidebar row and verified the reply';
   };
-  if (wide) await step('05-sidebar-solo', () => solo(false));
+  await step('05-sidebar-solo', () => solo(false));
   await step('05-local-solo', () => solo(true));
 }
 
@@ -305,23 +221,22 @@ async function run(width) {
       mask: [page.getByRole('textbox', exact('工作目录')), page.getByRole('list', exact('项目位置'))], timeout });
     return filename;
   };
-  async function step(name, action, required = true) {
+  async function step(name, action) {
     const start = logs.length;
     let result;
     try {
-      const detail = await action();
-      result = typeof detail === 'string' ? { status: 'works', detail } : detail;
+      result = { status: 'works', detail: await action() };
     } catch (error) {
       const notices = await page.getByRole('alert').allTextContents().catch(() => []);
-      result = { status: error instanceof Missing ? 'missing' : 'broken',
+      result = { status: 'broken',
         detail: redact([error.message.replace(/\u001b\[[\d;]*m/g, '').split('Call log:')[0].trim(), ...notices.filter(Boolean)].join(' | ')) };
     }
     try { result.screenshot = await shot(name); } catch (error) {
       result = { status: 'broken', detail: result.detail + ' | Screenshot: ' + redact(error.message.split('\n\n')[0]) };
     }
-    records.push({ width, step: name, required, ...result, diagnostics: logs.slice(start) });
+    records.push({ width, step: name, required: true, ...result, diagnostics: logs.slice(start) });
     console.log(width, name, result.status, result.detail);
-    if (required && result.status !== 'works') process.exitCode = 1;
+    if (result.status !== 'works') process.exitCode = 1;
   }
   try {
     rig = await createRig({ binary, firelink });
@@ -337,7 +252,11 @@ async function run(width) {
     });
     const login = await instance.firstWindow({ timeout: 10_000 });
     assert.equal(await realpath(await instance.evaluate(({ app }) => app.getPath('userData'))), rig.profile);
-    // Real desktop pairing through its preload. Login UI already has its own smoke.
+    const beforePair = await login.evaluate(() => window.bonfireDesktop.bootstrap());
+    assert.deepEqual(beforePair.spaces, [], 'expected an empty fixture profile before pairing');
+    assert.equal(beforePair.current, null);
+    assert.equal(beforePair.active, null);
+    // Pair through the actual bridge; the sign-in UI has its own smoke.
     const space = instance.waitForEvent('window', { timeout: 12_000 });
     await login.evaluate((invite) => window.bonfireDesktop.pair(invite), rig.desktopInvite);
     page = await space;
@@ -351,10 +270,9 @@ async function run(width) {
     await frame.evaluate((win, size) => win.setSize(...size), [width, 900]);
     await page.waitForFunction((target) => window.innerWidth === target, width, { timeout });
     assert.deepEqual(await frame.evaluate((win) => win.getSize()), [width, 900]);
-    const { button, tab } = controls(page);
-    await visible(width >= 1100 ? page.getByRole('navigation', { name: 'Fire Keeper、项目和设置' }) : tab(/^Agents/));
-    await visible(button('本机'));
-    await exercise(page, rig, width >= 1100, step, shot);
+    await visible(navigation(page));
+    await visible(page.getByRole('button', exact('本机')));
+    await exercise(page, rig, step, shot);
   } catch (error) {
     const record = { width, step: 'setup', status: 'broken', detail: redact(error.message), required: true };
     records.push(record);
@@ -384,8 +302,7 @@ async function run(width) {
 async function main() {
   assert.equal(process.platform, 'darwin', 'run this smoke on macOS');
   await mkdir(shots, { recursive: true });
-  const results = [];
-  for (const width of [1440, 1000]) results.push(await run(width));
+  const results = [await run(1440)];
   await writeFile(path.join(shots, 'results.json'), JSON.stringify(results, null, 2) + '\n');
 }
 

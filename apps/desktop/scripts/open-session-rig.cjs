@@ -55,6 +55,7 @@ async function connectOwner(invite, wire, cleanup) {
   const pending = new Map();
   let fullFleet;
   let fleetCount = 0;
+  let pairRequests = [];
   ws.on('error', () => {}); // once('open') and RPC deadlines report connection failures.
   ws.on('message', (data) => {
     const envelope = wire.decode(data);
@@ -62,6 +63,7 @@ async function connectOwner(invite, wire, cleanup) {
       fullFleet = envelope.body.value;
       fleetCount++;
     }
+    if (envelope.body.case === 'pairRequestsUpdate') pairRequests = envelope.body.value.pending;
     pending.get(envelope.replyTo)?.(envelope);
   });
   await once(ws, 'open');
@@ -85,11 +87,17 @@ async function connectOwner(invite, wire, cleanup) {
     return response.body.value;
   }
   const welcome = await call('clientHello', {
-    protocolVersion: 1, platform: 'ios', deviceId: reply.device_id, capabilities: ['ledger', 'teams', 'runtime'],
+    protocolVersion: 1, platform: 'ios', deviceId: reply.device_id, capabilities: ['ledger', 'teams', 'runtime', 'pair_requests'],
   });
   assert.ok(welcome.capabilities.includes('ledger') && welcome.capabilities.includes('teams'));
   return {
     call,
+    async approveSignIn(matchCode) {
+      const request = await until(() => pairRequests.find((entry) => entry.matchCode === matchCode), 'matching sign-in request');
+      const details = await call('getPairRequest', { requestId: request.requestId });
+      assert.equal(details.matchCode, matchCode);
+      await call('answerPairRequest', { requestId: request.requestId, approve: true });
+    },
     async fleet() {
       const previous = fleetCount;
       await call('subscribe', { topic: 'fleet', since: 0n });
@@ -118,7 +126,7 @@ function seedEmptyProject(file, wire, machineId, dir) {
   }
 }
 
-async function createRig({ binary, firelink }) {
+async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Firelink' }) {
   const wire = await protocol();
   await mkdir(infra, { recursive: true, mode: 0o700 });
   const info = await lstat(infra);
@@ -131,13 +139,13 @@ async function createRig({ binary, firelink }) {
   const profile = path.join(root, 'profile');
   const config = path.join(root, 'firelink.toml');
   const data = path.join(root, 'hub');
-  const fake = path.join(root, launcher);
+  const fake = path.join(root, 'agy');
   const agentLog = path.join(root, 'team.log');
   const env = {
-    HOME: path.join(root, 'user'), BONFIRE_HOME: home, PATH: '/usr/bin:/bin', TMPDIR: root,
+    HOME: path.join(root, 'user'), BONFIRE_HOME: home, PATH: root + ':/usr/bin:/bin', TMPDIR: root,
     HERDR_SOCKET_PATH: path.join(root, 'none.sock'), XDG_CONFIG_HOME: path.join(root, 'xdg'),
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', NO_PROXY: '127.0.0.1,localhost',
-    SMOKE_BONFIRE: bonfire, SMOKE_AGENT_LOG: agentLog,
+    SMOKE_BONFIRE: bonfire, SMOKE_AGENT_LOG: agentLog, SMOKE_AGENT_HISTORY: path.join(root, 'agent-history'),
   };
   const logs = [];
   const cleanup = [];
@@ -203,7 +211,7 @@ async function createRig({ binary, firelink }) {
 
   try {
     const dirs = Object.fromEntries([empty, active, 'solo', 'local-solo'].map((name) => [name, path.join(root, name)]));
-    for (const dir of [home, env.HOME, ...Object.values(dirs)]) await mkdir(dir, { mode: 0o700 });
+    for (const dir of [home, env.HOME, env.SMOKE_AGENT_HISTORY, ...Object.values(dirs)]) await mkdir(dir, { mode: 0o700 });
     for (const name of [empty, active]) {
       cli('/usr/bin/git', ['-C', dirs[name], 'init', '-q', '-b', 'main']);
       cli('/usr/bin/git', ['-C', dirs[name], 'remote', 'add', 'origin', 'https://example.com/smoke/' + name + '.git']);
@@ -216,11 +224,12 @@ async function createRig({ binary, firelink }) {
       '[policy]', 'allowed_dirs = ' + JSON.stringify([root]), 'disable_port_forward = true',
       '[avatars]', 'pick_emoji = false', 'repo_avatars = false', '[digest]', 'enabled = false',
       '[runtime]', 'enabled = true', '[[runtime.launchers]]', 'name = "' + launcher + '"',
-      'agent = "agy"', 'command = ' + JSON.stringify([fake, 'acp']), '',
+      'agent = "agy"', 'command = ' + JSON.stringify([fake, 'acp']),
+      ...(echoPlugin ? ['[[plugins]]', 'name = "echo"', 'command = ' + JSON.stringify([echoPlugin])] : []), '',
     ].join('\n'), { mode: 0o600 });
 
     const fireConfig = (listen, address) => [
-      'name = "Smoke Firelink"', 'listen = ' + JSON.stringify(listen),
+      'name = ' + JSON.stringify(spaceName), 'listen = ' + JSON.stringify(listen),
       ...(address ? ['url = ' + JSON.stringify(address)] : []),
       'data_dir = ' + JSON.stringify(data), '[tls]', 'mode = "self"', 'domains = ["127.0.0.1"]',
       '[update]', 'check = false', '',
@@ -266,7 +275,7 @@ async function createRig({ binary, firelink }) {
     assert.ok(seeded.projects.some((project) => project.id === empty));
     assert.ok(!seeded.sessions.some((session) => session.projectId === empty));
     const smith = seeded.sessions.find((session) => session.role === role.smith);
-    return { dispose, dirs, env, logs, owner, profile, smith, waitFleet, desktopInvite: invite('Smoke desktop') };
+    return { dispose, dirs, env, logs, machineId, owner, profile, smith, waitFleet, desktopInvite: invite('Smoke desktop') };
   } catch (error) {
     try { await dispose(); } catch (cleanupError) { logs.push({ source: 'cleanup', text: cleanupError.message }); }
     error.rigLog = logs.filter(({ source, text }) => /fixture agent|cleanup/.test(source) || /level=(ERROR|WARN)/.test(text));

@@ -1,6 +1,8 @@
+const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-const { appendFileSync } = require('node:fs');
+const { appendFileSync, readFileSync } = require('node:fs');
+const path = require('node:path');
 const { createInterface } = require('node:readline');
 
 // A minimal Antigravity ACP fixture. It echoes literal text and only executes
@@ -10,6 +12,23 @@ if (process.argv.includes('--version')) {
 } else {
   let sessionId;
   const send = (body) => console.log(JSON.stringify({ jsonrpc: '2.0', ...body }));
+  const update = (sessionUpdate, text) => send({
+    method: 'session/update', params: { sessionId, update: { sessionUpdate, content: { type: 'text', text } } },
+  });
+  const transcript = () => {
+    assert.match(sessionId, /^[a-f0-9-]{36}$/u);
+    return path.join(process.env.SMOKE_AGENT_HISTORY, sessionId + '.jsonl');
+  };
+  const replay = () => {
+    let history;
+    try { history = readFileSync(transcript(), 'utf8'); }
+    catch (error) { if (error.code === 'ENOENT') return; throw error; }
+    for (const line of history.trimEnd().split('\n')) {
+      const { user, assistant } = JSON.parse(line);
+      update('user_message_chunk', user);
+      update('agent_message_chunk', assistant);
+    }
+  };
   const bonfire = (args) => execFile(process.env.SMOKE_BONFIRE, args, { timeout: 40_000 }, (error) => {
     if (error) appendFileSync(process.env.SMOKE_AGENT_LOG, args.slice(0, 2).join(' ') + ': ' + error.message + '\n');
   });
@@ -30,19 +49,21 @@ if (process.argv.includes('--version')) {
         });
         break;
       case 'session/new':
+        sessionId = randomUUID();
+        reply({ sessionId });
+        break;
       case 'session/load':
       case 'session/resume':
-        sessionId = params.sessionId || randomUUID();
+        sessionId = params.sessionId;
+        replay();
         reply({ sessionId });
         break;
       case 'session/prompt': {
         const message = params.prompt.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
         const literal = message.split('\n').find((part) => part.startsWith('Smoke '));
-        send({
-          method: 'session/update',
-          params: { sessionId, update: { sessionUpdate: 'agent_message_chunk',
-            content: { type: 'text', text: 'Echo: ' + (literal || 'fixture prompt') } } },
-        });
+        const answer = 'Echo: ' + (literal || 'fixture prompt');
+        appendFileSync(transcript(), JSON.stringify({ user: message, assistant: answer }) + '\n', { mode: 0o600 });
+        update('agent_message_chunk', answer);
         reply({ stopReason: 'end_turn' });
         if (literal === 'Smoke seed Smith') {
           bonfire(['team', 'spawn', '-role', 'leader', '-title', 'Smoke Leader', 'Smoke seed Leader']);

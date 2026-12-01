@@ -20,6 +20,9 @@ export const TOAST_TIMEOUT_MS: Record<ToastTone, number> = {
 /** Maximum visible toasts stacked at once. */
 export const TOAST_LIMIT = 3;
 
+export const toastCardClass =
+  "pointer-events-auto flex w-full max-w-popover items-start gap-2 rounded-lg border border-border bg-surface-raised px-4 py-2 text-sm text-text shadow-popover outline-none select-none";
+
 export interface ToastOptions {
   /** Short message (one sentence, ui-guidelines 5.10). */
   title: ReactNode;
@@ -93,19 +96,22 @@ function ToastViewportList() {
               key={toast.id}
               toast={toast}
               swipeDirection={["down", "right"]}
-              className="pointer-events-auto flex w-full max-w-popover items-start gap-2 rounded-lg border border-border bg-surface-raised px-4 py-2 text-sm text-text shadow-popover transition-[opacity,transform] duration-base ease-out outline-none select-none data-[ending-style]:opacity-0 data-[ending-style]:duration-fast data-[ending-style]:ease-in data-[limited]:hidden data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0"
+              className={cn(
+                toastCardClass,
+                "transition-[opacity,transform] duration-fast ease-out data-[ending-style]:opacity-0 data-[ending-style]:duration-instant data-[ending-style]:ease-in data-[limited]:hidden data-[starting-style]:translate-y-2 data-[starting-style]:opacity-0",
+              )}
             >
               <ToastToneIcon tone={tone} />
               <BaseToast.Content className="flex min-w-0 flex-1 flex-col gap-0.5">
-                {toast.title ? <BaseToast.Title className="text-sm text-text">{toast.title}</BaseToast.Title> : null}
+                {toast.title ? <BaseToast.Title className="text-sm font-medium text-text">{toast.title}</BaseToast.Title> : null}
                 {toast.description ? <BaseToast.Description className="text-xs text-secondary">{toast.description}</BaseToast.Description> : null}
               </BaseToast.Content>
               {toast.actionProps ? (
-                <BaseToast.Action className="-my-1 shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-text outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus" />
+                <BaseToast.Action className="-my-1 shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-text outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus/45" />
               ) : null}
               {dismissible ? (
                 <span className="-my-1 -mr-2 shrink-0">
-                  <BaseToast.Close render={<IconButton icon={CloseIcon} label="关闭提示" size="sm" noTooltip />} />
+                  <BaseToast.Close render={<IconButton icon={CloseIcon} label="关闭提示" size="sm" shape="round" noTooltip />} />
                 </span>
               ) : null}
             </BaseToast.Root>
@@ -113,6 +119,38 @@ function ToastViewportList() {
         })}
       </BaseToast.Viewport>
     </BaseToast.Portal>
+  );
+}
+
+/** Static visual preview of a Toast card for the primitive gallery. */
+export function ToastPreview({
+  tone,
+  title,
+  description,
+  actionLabel,
+}: {
+  tone: ToastTone;
+  title: ReactNode;
+  description?: ReactNode;
+  actionLabel?: string;
+}) {
+  const dismissible = tone === "error" || tone === "warning";
+  return (
+    <div className={toastCardClass}>
+      <ToastToneIcon tone={tone} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="text-sm font-medium text-text">{title}</div>
+        {description ? <div className="text-xs text-secondary">{description}</div> : null}
+      </div>
+      {actionLabel ? (
+        <span className="-my-1 shrink-0 rounded-md px-2 py-1 text-xs font-medium text-text">{actionLabel}</span>
+      ) : null}
+      {dismissible ? (
+        <span className="-my-1 -mr-2 shrink-0 inline-flex size-ctl-sm items-center justify-center rounded-full text-secondary">
+          <CloseIcon aria-hidden className="size-4" />
+        </span>
+      ) : null}
+    </div>
   );
 }
 

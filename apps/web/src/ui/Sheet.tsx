@@ -51,7 +51,7 @@ export function Sheet({
           ) : null}
           <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
             <Base.Title className="min-w-0 flex-1 truncate text-lg font-medium text-text">{title}</Base.Title>
-            <Base.Close render={<IconButton icon={CloseIcon} label={closeLabel} size="sm" variant="ghost" noTooltip />} />
+            <Base.Close render={<IconButton icon={CloseIcon} label={closeLabel} size="sm" shape="round" variant="ghost" noTooltip />} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
         </Base.Popup>

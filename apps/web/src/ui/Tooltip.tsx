@@ -1,6 +1,13 @@
 import { Tooltip as Base } from "@base-ui/react/tooltip";
 import type { ReactElement, ReactNode } from "react";
 
+import { installFocusModalityTracker, isPointerModality } from "./focusModality";
+
+installFocusModalityTracker();
+
+export const tooltipPanelClass =
+  "max-w-64 rounded-md bg-ink px-2 py-1 text-xs text-on-ink tabular-nums shadow-popover";
+
 /** Shares one hover delay among the tooltips under it; once per app. */
 export function TooltipProvider({ children }: { children: ReactNode }) {
   return (
@@ -34,17 +41,28 @@ export function Tooltip({ label, children }: { label: string; children: ReactEle
   return (
     <Base.Root
       onOpenChange={(open, details) => {
-        if (open && details.reason === "trigger-focus" && details.event.target && quiet.has(details.event.target)) details.cancel();
+        if (
+          open &&
+          details.reason === "trigger-focus" &&
+          (isPointerModality() || (details.event.target && quiet.has(details.event.target)))
+        ) {
+          details.cancel();
+        }
       }}
     >
       <Base.Trigger render={children} />
       <Base.Portal>
         <Base.Positioner sideOffset={6} className="z-50">
-          <Base.Popup className="max-w-64 rounded-md bg-ink px-2 py-1 text-xs text-on-ink shadow-popover motion-popup data-[instant]:transition-none">
+          <Base.Popup className={`${tooltipPanelClass} motion-popup data-[instant]:transition-none`}>
             {label}
           </Base.Popup>
         </Base.Positioner>
       </Base.Portal>
     </Base.Root>
   );
+}
+
+/** Static visual preview of Tooltip styling for the primitive gallery. */
+export function TooltipPreview({ label }: { label: string }) {
+  return <span className={`inline-block ${tooltipPanelClass}`}>{label}</span>;
 }

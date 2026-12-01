@@ -52,7 +52,7 @@ export function ConfirmDialog({
         >
           <Base.Title className="text-lg font-medium text-text">{title}</Base.Title>
           {description ? <Base.Description className="mt-2 text-base text-secondary">{description}</Base.Description> : null}
-          <div className="mt-4 flex justify-end gap-2">
+          <div className="mt-6 flex justify-end gap-2">
             <Button variant="secondary" size="md" onClick={() => onOpenChange(false)} disabled={busy}>
               取消
             </Button>

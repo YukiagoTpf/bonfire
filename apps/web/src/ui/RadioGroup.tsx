@@ -4,6 +4,9 @@ import type { ReactNode } from "react";
 
 import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
+import { installFocusModalityTracker } from "./focusModality";
+
+installFocusModalityTracker();
 
 export interface RadioGroupProps<T extends string = string> {
   value?: T;
@@ -74,20 +77,20 @@ export function RadioItem({ value, label, description, disabled = false, classNa
     <label
       className={cn(
         "inline-flex items-start gap-2 select-none",
-        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
         className,
       )}
     >
       <BaseRadio.Root
         value={value}
         disabled={disabled}
-        className="press relative mt-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-surface outline-none hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus data-[checked]:border-ink data-[checked]:bg-ink data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:-inset-3.5"
+        className="press relative mt-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-surface-raised outline-none hover:border-text/40 focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg data-[checked]:border-ink data-[checked]:bg-ink data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45 pointer-coarse:before:absolute pointer-coarse:before:-inset-3.5"
       >
         <BaseRadio.Indicator className="size-1.5 rounded-full bg-on-ink" />
       </BaseRadio.Root>
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm text-text">{label}</span>
-        {description ? <span className="text-xs text-secondary">{description}</span> : null}
+        <span className="text-base text-text">{label}</span>
+        {description ? <span className="text-sm text-secondary">{description}</span> : null}
       </span>
     </label>
   );

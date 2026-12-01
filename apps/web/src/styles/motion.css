@@ -2,7 +2,7 @@
  * Motion utilities (docs/web-ui.md section 3.3, ui-guidelines 9). Primitives
  * use these; pages do not write transitions of their own.
  *
- * Arrivals ease out over fast/base/slow, departures ease in and are shorter
+ * Arrivals ease out over 140-200 ms, departures ease in and are shorter
  * and opacity-led, so closing never feels heavier than opening. Base UI marks
  * the first and last frame of a popup with data-starting-style and
  * data-ending-style; elements that just mount use @starting-style.
@@ -11,14 +11,14 @@
  * stops shrinking.
  */
 
-/* Pressed: a small shrink while held. Only the paint moves; layout and the
+/* Pressed: a subtle shrink while held. Only the paint moves; layout and the
    hit area stay put. --press-scale is set per size by the primitive. */
 @utility press {
   transition-property: color, background-color, border-color, box-shadow, opacity, scale;
   transition-duration: var(--duration-fast);
   transition-timing-function: var(--ease-out);
   &:active:not(:disabled, [data-disabled], [aria-disabled="true"]) {
-    scale: var(--press-scale, 0.97);
+    scale: var(--press-scale, 0.98);
     transition-duration: var(--duration-instant);
   }
   @media (prefers-reduced-motion: reduce) {
@@ -28,15 +28,16 @@
   }
 }
 
-/* Menus, popovers, selects, tooltips: grow from the trigger. */
+/* Menus, popovers, selects, tooltips: calm fade + subtle 2 px / 0.98 scale enter, faster opacity-led exit. */
 @utility motion-popup {
   transform-origin: var(--transform-origin, center);
-  transition-property: opacity, scale;
+  transition-property: opacity, scale, translate;
   transition-duration: var(--duration-fast);
   transition-timing-function: var(--ease-out);
   &[data-starting-style] {
     opacity: 0;
-    scale: 0.96;
+    scale: 0.98;
+    translate: 0 0.125rem;
   }
   &[data-ending-style] {
     opacity: 0;
@@ -45,7 +46,7 @@
   }
 }
 
-/* Centred dialogs. */
+/* Centred dialogs: calm ease-out enter, faster opacity-led exit. */
 @utility motion-dialog {
   transition-property: opacity, scale, translate;
   transition-duration: var(--duration-base);
@@ -53,11 +54,10 @@
   &[data-starting-style] {
     opacity: 0;
     scale: 0.98;
-    translate: 0 0.5rem;
+    translate: 0 0.25rem;
   }
   &[data-ending-style] {
     opacity: 0;
-    scale: 0.99;
     transition-duration: var(--duration-fast);
     transition-timing-function: var(--ease-in);
   }
@@ -78,7 +78,7 @@
   }
 }
 
-/* Sheets slide in from their edge. */
+/* Sheets slide in from their edge, exit faster. */
 @utility motion-sheet-bottom {
   transition-property: translate, opacity;
   transition-duration: var(--duration-slow);
@@ -155,7 +155,7 @@
   }
 }
 
-/* Icon buttons travel the same few pixels as wide buttons: shrink more. */
+/* Icon buttons travel the same few pixels as wide buttons: shrink slightly more. */
 @utility press-icon {
-  --press-scale: 0.92;
+  --press-scale: 0.94;
 }

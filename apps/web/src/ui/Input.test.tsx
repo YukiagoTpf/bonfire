@@ -6,14 +6,14 @@ import { IconButton } from "./IconButton";
 import { Input } from "./Input";
 
 describe("Input", () => {
-  it("renders default md and compact sm sizes with mono option", () => {
+  it("renders default lg and compact md sizes with mono option", () => {
     const md = renderToStaticMarkup(<Input placeholder="搜索" />);
-    expect(md).toContain("h-ctl-md");
+    expect(md).toContain("h-ctl-lg");
     expect(md).toContain("text-base");
     expect(md).not.toContain("font-mono");
 
     const smMono = renderToStaticMarkup(<Input size="sm" mono value="/home/me/project" readOnly />);
-    expect(smMono).toContain("h-ctl-sm");
+    expect(smMono).toContain("h-ctl-md");
     expect(smMono).toContain("text-sm");
     expect(smMono).toContain("font-mono");
   });

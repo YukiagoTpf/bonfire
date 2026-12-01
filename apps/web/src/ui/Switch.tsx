@@ -3,6 +3,9 @@ import type { ReactNode } from "react";
 
 import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
+import { installFocusModalityTracker } from "./focusModality";
+
+installFocusModalityTracker();
 
 export interface SwitchProps {
   checked?: boolean;
@@ -63,11 +66,11 @@ export function Switch({
       aria-label={ariaLabel}
       aria-describedby={resolvedDescribedBy}
       className={cn(
-        "group/switch relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-border-strong p-0.5 transition-colors duration-fast ease-out outline-none hover:bg-ink/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus data-[checked]:bg-ink data-[checked]:hover:bg-ink-hover data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:-inset-x-1 pointer-coarse:before:-inset-y-3",
+        "group/switch relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-border-strong p-0.5 transition-colors duration-fast ease-out outline-none hover:bg-control-pressed focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg data-[checked]:bg-ink data-[checked]:hover:bg-ink-hover data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45 pointer-coarse:before:absolute pointer-coarse:before:-inset-x-1 pointer-coarse:before:-inset-y-3",
         !label && className,
       )}
     >
-      <BaseSwitch.Thumb className="block size-4 rounded-full bg-surface shadow-thumb transition-[transform,width] duration-base ease-spring group-active/switch:not-data-[disabled]:w-4.5 data-[checked]:translate-x-4 data-[checked]:group-active/switch:not-data-[disabled]:translate-x-3.5" />
+      <BaseSwitch.Thumb className="block size-4 rounded-full bg-on-ink shadow-thumb transition-[transform,width] duration-base ease-spring group-active/switch:not-data-[disabled]:w-4.5 data-[checked]:translate-x-4 data-[checked]:group-active/switch:not-data-[disabled]:translate-x-3.5 dark:bg-ink dark:data-[checked]:bg-on-ink" />
     </BaseSwitch.Root>
   );
 
@@ -77,13 +80,13 @@ export function Switch({
     <label
       className={cn(
         "inline-flex items-start justify-between gap-3 select-none",
-        resolvedDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        resolvedDisabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
         className,
       )}
     >
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm text-text">{label}</span>
-        {description ? <span className="text-xs text-secondary">{description}</span> : null}
+        <span className="text-base text-text">{label}</span>
+        {description ? <span className="text-sm text-secondary">{description}</span> : null}
       </span>
       <span className="mt-0.5 shrink-0">{track}</span>
     </label>

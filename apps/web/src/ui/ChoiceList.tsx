@@ -1,8 +1,11 @@
 import { Fragment, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { cn } from "./cn";
+import { installFocusModalityTracker } from "./focusModality";
 import { DoneIcon } from "./icons";
 import { LineInput } from "./LineInput";
+
+installFocusModalityTracker();
 
 export interface ChoiceOption {
   value: string;
@@ -21,7 +24,7 @@ export interface ChoiceListHandle {
 }
 
 const row =
-  "flex min-h-ctl-lg w-full cursor-pointer items-start gap-3 rounded-md border px-3 py-2 text-left outline-none select-none press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
+  "flex min-h-ctl-lg w-full cursor-pointer items-start gap-3 rounded-md border px-3 py-2 text-left outline-none select-none press focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg";
 
 /** A row's number, for the keyboard; only with a mouse, never on touch screens (8.11, 11.1). */
 function RowNumber({ n }: { n: number }) {
@@ -156,13 +159,13 @@ export function ChoiceList({
                 rows.current[index] = el;
               }}
               onClick={() => choose(option.value)}
-              className={cn(row, on ? "border-focus/60 bg-selected" : "border-border bg-surface hover:bg-hover")}
+              className={cn(row, on ? "border-focus/55 bg-selected" : "border-border bg-surface hover:bg-hover")}
             >
               <RowNumber n={index + 1} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-text">
                   {option.label}
-                  {option.recommended ? <span className="text-xs text-secondary">推荐</span> : null}
+                  {option.recommended ? <span className="text-xs text-tertiary">推荐</span> : null}
                 </span>
                 {option.detail ? <span className="text-xs text-secondary">{option.detail}</span> : null}
               </span>

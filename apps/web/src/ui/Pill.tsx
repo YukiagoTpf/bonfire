@@ -1,11 +1,15 @@
 import { Menu as Base } from "@base-ui/react/menu";
 import { cva } from "class-variance-authority";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
+import { installFocusModalityTracker } from "./focusModality";
 import { ExpandIcon } from "./icons";
+import { MenuHighlightPlane, useMenuHighlight } from "./MenuHighlight";
+
+installFocusModalityTracker();
 
 const pill = cva(
-  "relative inline-flex h-ctl-sm max-w-48 shrink-0 items-center gap-1 rounded-full px-2 text-sm whitespace-nowrap select-none",
+  "relative inline-flex h-ctl-sm max-w-48 shrink-0 items-center gap-1 rounded-full px-2 text-sm whitespace-nowrap select-none transition-colors duration-fast ease-out",
   {
     variants: {
       tone: {
@@ -16,11 +20,11 @@ const pill = cva(
         danger: "text-danger",
       },
       interactive: {
-        true: "cursor-pointer outline-none press hover:bg-hover data-[popup-open]:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
+        true: "cursor-pointer outline-none press hover:bg-hover data-[popup-open]:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
         false: "",
       },
       disabled: {
-        true: "cursor-not-allowed opacity-50",
+        true: "cursor-not-allowed opacity-45",
         false: "",
       },
     },
@@ -34,6 +38,20 @@ const pill = cva(
     defaultVariants: { tone: "default", interactive: false, disabled: false },
   },
 );
+
+function PillMenuPopup({ children }: { children: ReactNode }) {
+  const popupRef = useRef<HTMLDivElement>(null);
+  const highlight = useMenuHighlight(popupRef);
+  return (
+    <Base.Popup
+      ref={popupRef}
+      className="group/menu relative max-h-80 min-w-48 max-w-80 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none motion-popup"
+    >
+      <MenuHighlightPlane rect={highlight} />
+      {children}
+    </Base.Popup>
+  );
+}
 
 /**
  * A setting's current value (model, effort, permission mode). With
@@ -77,9 +95,7 @@ export function Pill({
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
-          <Base.Popup className="group/menu max-h-80 min-w-48 max-w-80 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none motion-popup">
-            {menu}
-          </Base.Popup>
+          <PillMenuPopup>{menu}</PillMenuPopup>
         </Base.Positioner>
       </Base.Portal>
     </Base.Root>
@@ -108,7 +124,7 @@ export function PillSummary({
       type="button"
       onClick={onOpen}
       aria-label={`${label}，现在是 ${text}`}
-      className="relative flex h-ctl-sm min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-full px-2 text-sm text-secondary outline-none select-none press hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
+      className="relative flex h-ctl-sm min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-full px-2 text-sm text-secondary outline-none transition-colors duration-fast ease-out select-none press hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
     >
       <span className="min-w-0 truncate">
         {items.map((item, i) => (

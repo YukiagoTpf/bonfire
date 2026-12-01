@@ -2,8 +2,11 @@ import { cva } from "class-variance-authority";
 import type { ReactNode } from "react";
 
 import { cn } from "./cn";
+import { installFocusModalityTracker } from "./focusModality";
 import { ForwardIcon } from "./icons";
 import { StatusDot, type StateTone } from "./StatusDot";
+
+installFocusModalityTracker();
 
 // Rows that can reorder skip transition-colors so they do not ghost (web-ui 3.3).
 // Sidebar / standalone rows sit inset with rounded corners; rows inside divided
@@ -20,8 +23,14 @@ const rowShell = cva("group relative flex min-h-ctl-row gap-3", {
       md: "items-center py-1.5",
       lg: "items-start py-3",
     },
+    previewState: {
+      rest: "",
+      hover: "bg-hover",
+      active: "bg-selected",
+      focus: "",
+    },
   },
-  defaultVariants: { selected: false, look: "auto", size: "md" },
+  defaultVariants: { selected: false, look: "auto", size: "md", previewState: "rest" },
 });
 
 /**
@@ -53,6 +62,7 @@ export function ListRow({
   selected = false,
   inset = false,
   look = "auto",
+  previewState,
   onOpen,
   label,
   trailing,
@@ -77,6 +87,8 @@ export function ListRow({
   inset?: boolean;
   /** Row edge style: `"auto"` keeps full-bleed inside divided lists/cards and rounded-inset elsewhere. */
   look?: "auto" | "inset" | "bleed";
+  /** Static visual state override for primitive gallery inspection. */
+  previewState?: "rest" | "hover" | "active" | "focus";
   onOpen: () => void;
   /** The row's name for screen readers; defaults to the title. */
   label: string;
@@ -94,7 +106,7 @@ export function ListRow({
   return (
     <div
       className={cn(
-        rowShell({ selected, look, size }),
+        rowShell({ selected, look, size, previewState }),
         inset && (look === "auto" ? "pl-8 in-[.divide-y]:pl-8 in-[[data-card]]:pl-8" : "pl-8"),
       )}
     >
@@ -105,7 +117,8 @@ export function ListRow({
         aria-expanded={expanded}
         onClick={onOpen}
         className={cn(
-          "absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+          "absolute inset-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+          previewState === "focus" && "ring-2 ring-inset ring-focus/45",
           bleedClass,
         )}
       />
@@ -123,12 +136,12 @@ export function ListRow({
           {meta || time || tone ? (
             <span className="flex shrink-0 items-center gap-2">
               {meta}
-              {time ? <span className="text-xs text-secondary tabular-nums">{time}</span> : null}
+              {time ? <span className="text-xs text-tertiary tabular-nums">{time}</span> : null}
               {tone ? <StatusDot tone={tone} /> : null}
             </span>
           ) : null}
         </span>
-        {subtitle ? <span className="line-clamp-2 text-xs text-secondary">{subtitle}</span> : null}
+        {subtitle ? <span className="line-clamp-2 text-sm text-secondary">{subtitle}</span> : null}
         {detail ? <span className={cn("line-clamp-2 text-secondary", lg ? "text-sm" : "text-xs")}>{detail}</span> : null}
         {below ? <span className="pt-1">{below}</span> : null}
       </span>

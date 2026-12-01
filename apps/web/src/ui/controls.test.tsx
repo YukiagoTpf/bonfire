@@ -26,7 +26,7 @@ describe("Button", () => {
     const lg = renderToStaticMarkup(<Button size="lg">登录</Button>);
 
     expect(sm).toContain("h-ctl-sm");
-    expect(sm).toContain("px-2");
+    expect(sm).toContain("px-3");
     expect(sm).toContain("text-sm");
     expect(sm).toContain("[&amp;_svg]:size-3.5");
     expect(sm).toContain("pointer-coarse:after:-inset-y-1");
@@ -52,10 +52,10 @@ describe("Button", () => {
     expect(primary).toContain("press");
 
     const secondary = renderToStaticMarkup(<Button variant="secondary">允许</Button>);
-    expect(secondary).toContain("border-border");
-    expect(secondary).toContain("bg-surface");
-    expect(secondary).toContain("shadow-xs");
-    expect(secondary).toContain("hover:before:bg-hover");
+    expect(secondary).toContain("bg-control");
+    expect(secondary).toContain("hover:bg-control-hover");
+    expect(secondary).toContain("active:bg-control-pressed");
+    expect(secondary).not.toContain("border-border");
 
     const ghost = renderToStaticMarkup(<Button variant="ghost">打回</Button>);
     expect(ghost).toContain("hover:bg-hover");
@@ -136,7 +136,7 @@ describe("Menu", () => {
       </BaseMenu.Root>,
     );
     expect(insideRoot).toContain("data-menu-icon");
-    expect(insideRoot).toContain("min-h-ctl-row");
+    expect(insideRoot).toContain("min-h-ctl-md");
     expect(insideRoot).toContain("inline-flex");
     expect(insideRoot).toContain("推荐");
     expect(insideRoot).toContain("group-has-[[data-menu-icon]]/menu:inline-flex");
@@ -178,13 +178,13 @@ describe("Pill & PillSummary", () => {
     expect(summary).toContain("h-ctl-sm");
     expect(summary).toContain("rounded-full");
     expect(summary).toContain("hover:bg-hover");
-    expect(summary).toContain("focus-visible:outline-2");
+    expect(summary).toContain("focus-visible:ring-2");
     expect(summary).toContain("text-danger");
   });
 });
 
 describe("Tabs", () => {
-  it("uses ctl-xs tabs inside p-0.5 sunken list, spring thumb indicator, and 2xs tabular count", () => {
+  it("uses ctl-xs segmented tabs by default and quiet pills variant with sliding indicator and 2xs tabular count", () => {
     const html = renderToStaticMarkup(
       <Tabs
         label="切换视图"
@@ -196,33 +196,49 @@ describe("Tabs", () => {
         ]}
       />,
     );
-    expect(html).toContain("bg-surface-sunken");
+    expect(html).toContain("rounded-md");
+    expect(html).toContain("bg-control");
     expect(html).toContain("p-0.5");
     expect(html).toContain("h-ctl-xs");
     expect(html).toContain("text-sm");
     expect(html).toContain("text-2xs");
     expect(html).toContain("tabular-nums");
+    expect(html).toContain("bg-surface-raised");
     expect(html).toContain("shadow-thumb");
-    expect(html).toContain("duration-slow");
-    expect(html).toContain("ease-spring");
-    expect(html).toContain("dark:bg-surface-raised");
+    expect(html).toContain("duration-base");
+    expect(html).toContain("ease-standard");
     expect(html).not.toContain("pointer-coarse:h-");
+
+    const pills = renderToStaticMarkup(
+      <Tabs
+        label="切换分类"
+        variant="pills"
+        value="team"
+        onChange={() => {}}
+        items={[
+          { value: "talk", label: "对话" },
+          { value: "team", label: "队伍" },
+        ]}
+      />,
+    );
+    expect(pills).toContain("rounded-full");
+    expect(pills).toContain("bg-selected");
   });
 });
 
 describe("LineInput & ChoiceList", () => {
-  it("styles LineInput with ctl-md shell, focus ring, base input text, and sm ghost send button", () => {
+  it("styles LineInput with ctl-lg shell, soft focus ring, base input text, and sm ghost send button", () => {
     const html = renderToStaticMarkup(<LineInput placeholder="随手记一句…" sendLabel="发送" onSend={() => {}} />);
-    expect(html).toContain("h-ctl-md");
+    expect(html).toContain("h-ctl-lg");
     expect(html).toContain("rounded-md");
     expect(html).toContain("bg-surface");
-    expect(html).toContain("focus-within:ring-3");
-    expect(html).toContain("focus-within:ring-focus/15");
+    expect(html).toContain("focus-within:ring-2");
+    expect(html).toContain("focus-within:ring-focus/25");
     expect(html).toContain("text-base");
     expect(html).toContain("size-ctl-sm");
   });
 
-  it("styles ChoiceList rows with ctl-lg, press, border-focus/60 selected, and kbd-like number hints", () => {
+  it("styles ChoiceList rows with ctl-lg, press, border-focus/55 selected, and kbd-like number hints", () => {
     const html = renderToStaticMarkup(
       <ChoiceList
         label="选择方案"
@@ -237,7 +253,7 @@ describe("LineInput & ChoiceList", () => {
     expect(html).toContain("min-h-ctl-lg");
     expect(html).toContain("rounded-md");
     expect(html).toContain("press");
-    expect(html).toContain("border-focus/60");
+    expect(html).toContain("border-focus/55");
     expect(html).toContain("bg-selected");
     expect(html).toContain("rounded-xs");
     expect(html).toContain("text-2xs");

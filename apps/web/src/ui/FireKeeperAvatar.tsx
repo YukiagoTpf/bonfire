@@ -58,7 +58,11 @@ export function FireKeeperAvatar({
       className={cn(
         "relative isolate inline-flex shrink-0 items-center justify-center rounded-full",
         TILE[size],
-        customUrl ? "bg-surface-sunken" : "bg-ember/15 text-text dark:bg-ember/20",
+        customUrl
+          ? "bg-surface-sunken"
+          : size === "lg" || size === "xl"
+            ? "bg-ember/12 text-ember"
+            : "border border-border bg-surface text-ember",
         className,
       )}
     >

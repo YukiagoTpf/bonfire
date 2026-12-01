@@ -4,22 +4,25 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type { MouseEvent } from "react";
 
 import { cn } from "./cn";
+import { installFocusModalityTracker } from "./focusModality";
 import { DoneIcon } from "./icons";
 import { Spinner } from "./Spinner";
+
+installFocusModalityTracker();
 
 // Control sizes and type follow the pointer via tokens (web-ui 3.1); sm expands
 // its invisible touch hit area on coarse pointers to keep >= 44 px (2.1, 2.2).
 const button = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium outline-none select-none press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-default [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap font-medium outline-none select-none press focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-default [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         // The one solid button on a screen (1.6).
         primary:
           "bg-ink text-on-ink hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
-        // Hover paints on a before: layer so the button stays opaque over the page in both themes.
+        // Secondary: subtle ink-alpha fill without borders.
         secondary:
-          "border border-border bg-surface text-text shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-md before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
+          "bg-control text-text hover:bg-control-hover active:bg-control-pressed disabled:hover:bg-control disabled:active:bg-control aria-disabled:hover:bg-control aria-disabled:active:bg-control",
         ghost:
           "text-text hover:bg-hover active:bg-selected disabled:hover:bg-transparent disabled:active:bg-transparent aria-disabled:hover:bg-transparent aria-disabled:active:bg-transparent",
         // Confirming something that cannot be undone (6.1); a solid deep red in both themes (danger-solid).
@@ -27,12 +30,33 @@ const button = cva(
           "bg-danger-solid text-on-danger-solid hover:bg-danger-solid-hover active:bg-danger-solid-hover disabled:hover:bg-danger-solid disabled:active:bg-danger-solid aria-disabled:hover:bg-danger-solid aria-disabled:active:bg-danger-solid",
       },
       size: {
-        sm: "h-ctl-sm px-2 text-sm [&_svg]:size-3.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
+        sm: "h-ctl-sm px-3 text-sm [&_svg]:size-3.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
         md: "h-ctl-md px-3 text-sm [&_svg]:size-4",
         lg: "h-ctl-lg px-4 text-base [&_svg]:size-4",
       },
+      shape: {
+        default: "rounded-md",
+        pill: "rounded-full",
+      },
+      /** Static visual state override for primitive gallery inspection. */
+      previewState: {
+        rest: "",
+        hover: "",
+        active: "scale-98",
+        focus: "ring-2 ring-focus/45 ring-offset-2 ring-offset-bg",
+      },
     },
-    defaultVariants: { variant: "secondary", size: "md" },
+    compoundVariants: [
+      { variant: "primary", previewState: "hover", className: "bg-ink-hover" },
+      { variant: "primary", previewState: "active", className: "bg-ink-pressed" },
+      { variant: "secondary", previewState: "hover", className: "bg-control-hover" },
+      { variant: "secondary", previewState: "active", className: "bg-control-pressed" },
+      { variant: "ghost", previewState: "hover", className: "bg-hover" },
+      { variant: "ghost", previewState: "active", className: "bg-selected" },
+      { variant: "danger", previewState: "hover", className: "bg-danger-solid-hover" },
+      { variant: "danger", previewState: "active", className: "bg-danger-solid-hover" },
+    ],
+    defaultVariants: { variant: "secondary", size: "md", shape: "default", previewState: "rest" },
   },
 );
 
@@ -53,9 +77,20 @@ export type ButtonProps = useRender.ComponentProps<"button"> &
  * (1.7). Pages choose variant and size; placement classes go on the
  * parent.
  */
-export function Button({ variant, size, busy = false, done, render, children, onClick, ...props }: ButtonProps) {
+export function Button({
+  variant,
+  size,
+  shape,
+  previewState,
+  busy = false,
+  done,
+  render,
+  children,
+  onClick,
+  ...props
+}: ButtonProps) {
   const own = {
-    className: button({ variant, size }),
+    className: button({ variant, size, shape, previewState }),
     type: render ? undefined : ("button" as const),
     "aria-busy": busy || undefined,
     "aria-disabled": busy || done ? true : undefined,

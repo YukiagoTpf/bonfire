@@ -32,7 +32,7 @@ describe("Session screens restyling", () => {
       </TransportProvider>,
     );
     expect(html).toContain("gap-6");
-    expect(html).toContain("gap-3");
+    expect(html).toContain("gap-4");
     expect(html).toContain("rounded-bubble");
     expect(html).toContain("bg-bubble-out");
     expect(html).toContain("text-md");
@@ -41,7 +41,7 @@ describe("Session screens restyling", () => {
     expect(html).toContain("已中断");
   });
 
-  it("renders ChatTimeline with flat tonal bubbles, text-md prose, and tertiary centred time separators", () => {
+  it("renders ChatTimeline with bubbleless assistant prose, neutral user bubbles, text-md prose, and tertiary centred time separators", () => {
     const snap = SCENARIOS.default.snapshot();
     const transport = new FakeTransport(SCENARIOS.default);
     const detail = snap.details["claude:super"];
@@ -54,14 +54,14 @@ describe("Session screens restyling", () => {
         </LiveRegionProvider>
       </TransportProvider>,
     );
-    expect(html).toContain("bg-bubble-in");
+    expect(html).not.toContain("bg-bubble-in");
     expect(html).toContain("bg-bubble-out");
     expect(html).toContain("rounded-bubble");
     expect(html).toContain("text-md");
     expect(html).toContain("text-center text-xs text-tertiary");
   });
 
-  it("renders ToolCalls with frameless hover rows, left rail, diff tabular-nums, and Card sm WorkflowProgress without strike-through", () => {
+  it("renders ToolCalls with frameless hover rows, quiet sunken well, diff tabular-nums, and Card sm WorkflowProgress without strike-through", () => {
     const transport = new FakeTransport(SCENARIOS.default);
     const stepsHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
@@ -79,8 +79,9 @@ describe("Session screens restyling", () => {
         />
       </TransportProvider>,
     );
-    expect(stepsHtml).toContain("ml-1.5");
-    expect(stepsHtml).toContain("pl-3");
+    expect(stepsHtml).toContain("data-well");
+    expect(stepsHtml).toContain("bg-surface-sunken");
+    expect(stepsHtml).toContain("rounded-lg");
     expect(stepsHtml).toContain("min-h-ctl-xs");
     expect(stepsHtml).toContain("hover:bg-hover");
     expect(stepsHtml).toContain("text-diff-added");
@@ -137,7 +138,7 @@ describe("Session screens restyling", () => {
         />
       </LiveRegionProvider>,
     );
-    expect(html).toContain("border-waiting/40");
+    expect(html).toContain("border-waiting/35");
     expect(html).not.toContain("ring-waiting");
     expect(html).toContain("要你回答");
     expect(html).toContain("text-base font-medium");
@@ -175,9 +176,9 @@ describe("Session screens restyling", () => {
         attachments={[{ id: "a1", name: "shot.png", size: 1200, state: "done", previewUrl: "data:image/png;base64,AA==" }]}
       />,
     );
-    expect(stripHtml).toContain("focus-visible:outline-solid");
-    expect(stripHtml).toContain("focus-visible:outline-offset-2");
-    expect(stripHtml).toContain("focus-visible:outline-focus");
+    expect(stripHtml).toContain("focus-visible:ring-2");
+    expect(stripHtml).toContain("focus-visible:ring-offset-2");
+    expect(stripHtml).toContain("focus-visible:ring-focus/45");
 
     const snap = SCENARIOS.default.snapshot();
     const ownAsker = snap.sessions.find((s) => s.id === "claude:s-plan");

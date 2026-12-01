@@ -5,15 +5,24 @@ import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
 
 const textareaStyles = cva(
-  "block min-h-20 w-full resize-none rounded-md border border-border bg-surface px-3 py-2 text-base text-text placeholder:text-tertiary transition-colors duration-fast ease-out outline-none hover:border-border-strong focus:border-focus/60 focus:ring-3 focus:ring-focus/15 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-danger/15 disabled:cursor-not-allowed disabled:opacity-50",
+  "block min-h-20 w-full resize-none rounded-md border px-3 py-2 text-base text-text placeholder:text-tertiary transition-[border-color,box-shadow,background-color] duration-fast ease-out outline-none focus:border-focus/55 focus:ring-2 focus:ring-focus/25 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45",
   {
     variants: {
+      variant: {
+        outline: "border-border bg-surface hover:border-border-strong",
+        filled: "border-transparent bg-surface-sunken hover:bg-hover focus:bg-surface",
+      },
       mono: {
         true: "font-mono",
         false: "",
       },
+      previewState: {
+        rest: "",
+        hover: "border-border-strong",
+        focus: "border-focus/55 ring-2 ring-focus/25",
+      },
     },
-    defaultVariants: { mono: false },
+    defaultVariants: { variant: "outline", mono: false, previewState: "rest" },
   },
 );
 
@@ -56,7 +65,9 @@ export type TextareaProps = ComponentPropsWithoutRef<"textarea"> &
  * bounded by maxRows. Picks up ids and aria state from an enclosing <Field>.
  */
 export function Textarea({
+  variant,
   mono,
+  previewState,
   autoGrow = false,
   maxRows,
   className,
@@ -127,7 +138,7 @@ export function Textarea({
       value={value}
       defaultValue={defaultValue}
       onChange={handleChange}
-      className={cn(textareaStyles({ mono }), className)}
+      className={cn(textareaStyles({ variant, mono, previewState }), className)}
       {...props}
     />
   );

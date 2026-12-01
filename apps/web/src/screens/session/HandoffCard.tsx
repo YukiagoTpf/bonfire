@@ -80,7 +80,7 @@ export function HandoffCard({
       <button
         type="button"
         onClick={openTarget}
-        className="press flex min-h-ctl-row w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        className="press flex min-h-ctl-row w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
       >
         <DoneIcon aria-hidden className="size-3.5 shrink-0 text-new-text" />
         <span className="min-w-0 flex-1 truncate">{line}</span>
@@ -122,7 +122,7 @@ export function HandoffCard({
 
   return (
     <div data-handoff={handoff.id} data-handoff-state={handoff.state} className={cn("flex flex-col gap-2", appear && "motion-appear")}>
-      <Card padding="sm" elevated>
+      <Card padding="sm">
         <section aria-label={`交给 ${smith}`} className="flex flex-col gap-2">
           <h3 className="flex items-center gap-2 text-base font-medium text-text">
             <AskKeeperIcon aria-hidden className="size-4 shrink-0 text-tertiary" />

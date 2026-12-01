@@ -207,6 +207,8 @@ function generated(fields: Partial<SessionView> & Pick<SessionView, "id" | "titl
 
 function androidParity(): HubSnapshot {
   const snap = withAvatarsAndPersonas();
+  snap.sessions.find((session) => session.id === "claude:l-login")!.draft =
+    { text: "先用小流量复测登录超时", deviceName: "笔记本", at: minutesAgo(4) };
   snap.hub.serverVersion = "0.8.2";
   snap.hub.firelinkUpdate = { version: "0.8.3", build: 103 };
   Object.assign(snap.machines[0]!, { build: 100, latestBuild: 103, updatesItself: true, behind: true, canUpdate: true });

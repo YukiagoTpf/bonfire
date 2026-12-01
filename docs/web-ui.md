@@ -303,13 +303,18 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 页面前后台随 `ClientState{foreground}` 告诉 hub（握手后一次，之后每次变）。不报的话，藏在后台的标签页也算「有人开着会话页」，hub 就扣着手机的推送（`protocol.md` 第 13 节）。
 - 桌面入口在网页那一组之外另报 `spaces` 和 `desktop_notify`。桌面主进程通过已验证的空间连接上报系统通知状态、接收通知事件。网页连接只报原有的前后台状态。见 `protocol.md` 第 13.6 节。
 - Android 入口在网页能力上另报 `spaces`。原生桥代理当前空间的 socket，`state.foreground` 驱动协议前后台状态与回前台重连。通知深链经过原生切换空间，页面收到路由后打开目标。
+- 共用连接报 `hub_update`，owner 从 `Welcome.update` 和 `HubUpdate` 读更新提示（`protocol.md` 第 3.6 节）。
 
 ### 8.3 数据怎么来
 
 | 视图 | 从哪来 |
 | --- | --- |
 | 会话（`SessionView`） | `fleet` 的会话摘要。id 是 `<机器>/<环境>/<会话>`。能力从这个环境的 `AgentInfo.caps`，老 daemon 没有时按 `actions` 推 |
-| Compose 功能的视图接口 | `MachineView` 提供版本、更新入口与就绪清单，`HubView` 提供 Firelink 更新与人设编辑权限，`HubSnapshot.boards` 提供看板，`SessionView.draft` 提供文字、设备名与编辑时间。接口可用 `android-parity` 演示场景查看 |
+| 看板（`HubSnapshot.boards`） | 带 `board` 能力且有列的环境才建看板。卡片按 `board_column` 归列，未知列进末尾不可放入的「没分列」。每列等你的在前，再按更新时间；`groups` 提供分区筛选值。看板会话从首页的 Keeper、Leader、独行和新进展列表移出，照常计入等你。owner、limited 的 `MoveCard` 等插件重报 fleet 才换列 |
+| 电脑更新与就绪 | `MachineView` 映射当前和最新 build 及自更新。自更新电脑有 40 分钟的落后宽限期。连接中、在线且有新版的自更新电脑允许 owner 发 `UpdateMachine`，版本等 fleet 推送。就绪清单从 `native` 环境的 `setup` 来，有修法的失败项计入 `setupProblems` |
+| Firelink 更新 | owner 的 `HubView.firelinkUpdate` 取 Welcome 或后续事件，build 0 清空，`serverVersion` 提供当前版本。`FIRELINK_UPDATE_COMMAND` 是在服务器上运行的命令 |
+| 会话文字草稿 | `SessionSummary.draft` 映成 `SessionView.draft`。`draft.text` 有字才标「草稿」。按设备和空间保存本地编辑时间；停输 1 秒发 `SaveDraft`，发出或删光后立即同步空草稿。正在组字或最近 1 秒有输入时暂缓应用远端草稿，到期后重新比较时间。owner、limited 重连后先合并 fleet 再补发；旧 hub 若回 `unsupported` 则暂停本次连接的同步。附件留在本机 |
+| 本机端口 | `namedPorts` 识别回答里的回环端口，按端口去重，最多三个。`canForwardPorts` 要求 owner 和会话环境的 `tunnel` 能力，平台还须提供 `PortOpenerContext`。当前 daemon 在握手声明的 `tunnel` 需要透传到环境，入口才能在这些电脑上出现 |
 | 轮次（`TurnView`） | 订阅了的会话：`SessionSnapshot`、`TurnUpdate`、`SessionItems`、`LiveTail`。有条目时按条目画（同一轮的工具调用按 id 合并，再配结果；插话放在它进来的位置），没有时按 `Turn.steps` 画。快照里缺条目的轮次先按新到旧取最多 6 页；更早的轮次（`TurnsPageRequest`）或超出 6 页的条目在顶部点「加载更早的对话」按需翻页（`loadEarlier`），插入时保持当前滚动位置。不再有人看的会话不画轮次（留着只为续传），免得停在「在跑」 |
 | 卡片 | `fleet` 的交互。协议里卡片不带轮次，按它的时间放进它出现时的那一轮（那一轮开始以后、结束 2 秒以内），之后不挪；还在等的找不到那一轮就放最后一轮；答过的放进它之前最近的一轮（一轮的结束是它最后一条条目的时间，对话框可能在那之后、两轮之间才出来），比这里所有轮次都早的不显示，不堆到最后一轮。没订阅的会话没有轮次时，只把还在等的放进一个只装卡片的轮次，首页的卡才找得到。会话自己的卡在等你、又没有求助（求助是队伍的）时，用这张卡当它的求助（同 iOS `Home.userCard`），行上点开就是这张卡。Leader 管着的 Worker 卡片（`handled_by`）只在打开那个 Worker 时出现 |
 | 权限卡的文案和范围 | 按工具种类写标题和代码块标签。改文件写「要改文件」，命令写「要运行命令」，其它写「要用 <工具>」和「内容」。运行时卡只给 `allow_*` 对应的范围，空选项只保留拒绝入口。有选项时回答带选项 id，拒绝依次选 `deny_once`、`cancel`、`deny_always`。旧 herdr 卡没有选项时保留「只这一次」和原有的 `grants`、`scopes` 规则。行上只有操作内容可见、支持「只这一次」且可撤回时才可一键允许。完整卡要先选较宽的范围，改不回来的操作先确认（ui-guidelines 6.1、6.4） |
@@ -326,6 +331,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 | Fire Keeper 与转交 | `SessionRole.FIRE_KEEPER` 映为 `role: "super"`；空态按 `hub.role` 与本机在线 `runtime` 环境（`env.host_kind == "runtime"`，检查 `env.caps` 是否报 `ledger` 决定是否显示必填工作目录）提供「开一个 Fire Keeper」面板，默认选中首个 `claude` 启动配置。`SessionSummary.handoffs` 按 `created_at_ms` 混排进聊天时间线，4 种状态（`draft`/`sending`/`sent`/`failed`）经 `ConfirmHandoff` 确认并按 5.4、5.7 处理 `MaybeDoneError` |
 | Fire Keeper 头像 | 读 `fleet.personas["fire_keeper"]` 映成 `HubSnapshot.fireKeeperAvatar`（同源 `/v1/personas/fire_keeper?v=<image_id>`，带 `__Host-bonfire` cookie 取图）。owner 在「管理」页（布局 I「设置」）选图后前端居中裁成正方形并缩放到 512×512、编码至 512 KB 以内（`avatarImage.ts`），经同源 `PUT /v1/personas/fire_keeper` 上传、「恢复默认」发 `DELETE /v1/personas/fire_keeper`（404 视为幂等成功），出错用提示行（5.4、5.10）；非 owner 只看不改（1.11） |
 | 模型人设与仓库头像 | `fleet.personas` 的全部模型家族（`claude`、`gpt`、`deepseek`、`gemini`、`kimi`、`qwen`、`glm`、`grok`、`mistral`、`llama`、`minimax`、`doubao`、`other`）映成 `HubSnapshot.personas`（`/v1/personas/{family}?v=<image_id>`），随 `FleetUpdate` 更新和墓碑删除实时刷新；`SessionSummary.repo_avatar` 映成 `SessionView.repoAvatar`（`/v1/blobs/{id}?session=<key>`），项目头像按同项目最新 `updatedAt` 会话选取（同 iOS `Project.face`），在根列表或侧栏的项目行、项目页和会话等相关位置展示 |
+| 人设编辑 | `HubView.canEditPersonas` 要求 owner 和同源连接或平台注入的 `personaWriter`。`setPersona`、`deletePersona` 支持全部家族，复用 `avatarImage.ts` 的裁图工具以及现有的 HTTP 接口。Fire Keeper 头像沿用这一组操作 |
 | 机器插件（P1b） | 仅 owner 且 hub 确认 `plugins` 能力时在「管理」页显示「插件」入口（布局 H 管理页、布局 I 设置，1.11）。打开后经 `useWatchPlugins` 订阅 `plugins` 主题接收各机 `PluginState`（按 `revision` 丢弃旧快照），支持按机刷新、来源增删与浏览可用插件、两步预览确认安装与权限扩大升级（令牌过期/内容变更触发 `PluginApprovalExpiredError` 并给出「重新预览」，6.6）、类型化配置表单、只写密钥安全输入（`type="password"` + `autocomplete="off"`，发送前后清空内存字节且不记日志，原样展示缺少 TLS 错误，6.5）、带「同时删除数据」选项的破坏性卸载（6.1、6.3）以及分页审计 `PluginAudit` |
 | Firelink 插件（P1b2） | owner 且 Welcome 确认 `hub_plugins` 时，选择器第一项是 Firelink（`PluginRequest.hub`，目录键 `@hub`）。前台订阅 `plugin_approvals` 并在（重）连时拉 `HubPluginApprovals`；插件页顶上是待批准卡（完整 JSON 参数，收起时无「批准」，6.7），Web H 的根列表和 Fire Keeper 页、Web I 的主区用提醒行。`HubPluginDecide` 的过期回「已在别的设备上处理」，途中丢回复是 `MaybeDoneError`。审批不进推送 |
 

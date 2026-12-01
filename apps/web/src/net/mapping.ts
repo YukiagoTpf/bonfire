@@ -28,6 +28,7 @@ import {
   type AgentCaps as PAgentCaps,
   type ApiError,
   type Attachment,
+  type Draft,
   type Env,
   type Handoff as PHandoff,
   type Image as PImage,
@@ -41,6 +42,7 @@ import {
 
 import { blobUrl } from "@/model/attachments";
 import { FIRE_KEEPER_FAMILY, fireKeeperAvatarUrl } from "@/model/avatarImage";
+import { boardsOf } from "@/model/boards";
 import { personaImageUrl, pickProjectRepoAvatar } from "@/model/personas";
 import type {
   AgentCaps,
@@ -52,9 +54,11 @@ import type {
   Block,
   Brief,
   DeviceRole,
+  DraftView,
   EnvView,
   EscalationView,
   FireKeeperAvatarView,
+  FirelinkUpdateView,
   HandoffState,
   HandoffView,
   HubCapabilities,
@@ -81,6 +85,7 @@ import type {
 
 import { sessionKey, type Fleet } from "./fleet";
 import { EMPTY_SESSION, type SessionData } from "./sessionData";
+import { setupItems } from "./setup";
 
 const ms = (v: bigint | number | undefined): number => Number(v ?? 0);
 
@@ -357,6 +362,10 @@ const TODO: Record<TodoStatus, "pending" | "in_progress" | "done"> = {
   [TodoStatus.DONE]: "done",
 };
 
+export function draftView(draft: Draft | undefined): DraftView | undefined {
+  return draft && { text: draft.text, deviceName: draft.deviceName, at: ms(draft.editedAtMs) };
+}
+
 /**
  * `now`: when nothing says when it last changed (a plugin may leave
  * updated_at_ms unset), the time it was seen, rather than 1970.
@@ -395,6 +404,10 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     fireKeeperReplacedAgent: (s.fireKeeperReplacedAgent || undefined) as AgentKind | undefined,
     fireKeeperBusy: s.state === SessionState.WORKING || s.pendingInteractions > 0 || s.queued.length > 0 || s.compacting,
     machine: machine?.name || ref?.machineId || "",
+    ...(s.boardColumn ? { boardColumn: s.boardColumn } : {}),
+    ...(s.group.trim() ? { group: s.group.trim() } : {}),
+    ...(s.subgroup.trim() ? { subgroup: s.subgroup.trim() } : {}),
+    ...(s.draft ? { draft: draftView(s.draft) } : {}),
     // An agent the screens have no name for keeps its own (the avatar shows its first letters).
     agent: s.agent as AgentKind,
     model: s.model,
@@ -1117,6 +1130,9 @@ export interface SnapshotInput {
   cachedAt?: number;
   now: number;
   role?: DeviceRole;
+  serverVersion?: string;
+  firelinkUpdate?: FirelinkUpdateView;
+  personaWriteAvailable?: boolean;
   caps?: Partial<HubCapabilities>;
   ledgers?: ReadonlyMap<string, ProjectLedgerState>;
   pinnedOverrides?: ReadonlyMap<string, boolean>;
@@ -1206,11 +1222,14 @@ function envView(e: Env, fleet: Fleet): EnvView {
     machineId: e.machineId,
     machineName: machine?.name || e.machineId,
     envId: e.envId,
-    name: e.name || e.envId,
+    name: e.name || (e.board?.columns.length ? e.envId.replace(/^plugin:/u, "") : e.envId),
     online: e.status === EnvStatus.ONLINE && (machine?.online ?? true),
     hostKind: e.hostKind,
     ...(machine?.hubId ? { chained: true } : {}),
     caps: [...e.caps],
+    ...(e.board?.columns.length ? {
+      boardColumns: e.board.columns.map(({ id, name, terminal, droppable, confirm }) => ({ id, name, terminal, droppable, confirm })),
+    } : {}),
   };
 }
 
@@ -1259,11 +1278,19 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
     details[key] = sessionDetail(s, data?.stale ? undefined : data, fleet, input.placed, input.open.has(key));
   }
   const machines: MachineView[] = [...fleet.machines.values()]
-    .map((m) => ({
-      id: m.machineId, name: m.name || m.machineId, online: m.online, ...(m.hubId ? { chained: true } : {}),
-      build: Number(m.daemonBuild), latestBuild: Number(m.latestBuild), updatesItself: m.updatesItself,
-      behind: false, canUpdate: false, setupProblems: 0,
-    }))
+    .map((m) => {
+      const check = fleet.envs.get(`${m.machineId}/native`)?.setup;
+      const setup = check ? setupItems(check) : undefined;
+      const newer = m.latestBuild > m.daemonBuild;
+      return {
+        id: m.machineId, name: m.name || m.machineId, online: m.online, ...(m.hubId ? { chained: true } : {}),
+        build: Number(m.daemonBuild), latestBuild: Number(m.latestBuild), updatesItself: m.updatesItself,
+        behind: m.daemonBuild > 0n && newer && (!m.updatesItself || input.now - ms(m.latestAtMs) > 40 * 60_000),
+        canUpdate: role === "owner" && input.connected && m.online && m.updatesItself && newer,
+        ...(setup ? { setup } : {}),
+        setupProblems: setup?.filter((item) => !item.ok && item.fix).length ?? 0,
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
   const envs: EnvView[] = [...fleet.envs.values()]
     .map((e) => envView(e, fleet))
@@ -1316,14 +1343,16 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
       ...(!input.connected && input.cachedAt ? { cachedAt: input.cachedAt } : {}),
       role,
       caps,
-      canEditPersonas: false,
+      canEditPersonas: role === "owner" && Boolean(input.personaWriteAvailable),
+      serverVersion: input.serverVersion,
+      firelinkUpdate: role === "owner" ? input.firelinkUpdate : undefined,
     },
     now: input.now,
     ...(fireKeeperAvatar ? { fireKeeperAvatar } : {}),
     ...(Object.keys(personas).length > 0 ? { personas } : {}),
     machines,
     envs,
-    boards: [],
+    boards: boardsOf(envs, input.connected ? sessions : [], (session) => ms(fleet.sessions.get(session.id)?.updatedAtMs)),
     projects,
     tasks,
     sessions,

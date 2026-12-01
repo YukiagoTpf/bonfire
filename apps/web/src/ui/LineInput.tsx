@@ -28,6 +28,7 @@ export function LineInput({
   label,
   busy = false,
   onFocusChange,
+  onCompositionChange,
 }: {
   placeholder: string;
   /** The field's name for screen readers when the placeholder does not say enough (whom it answers); defaults to the placeholder. */
@@ -36,6 +37,7 @@ export function LineInput({
   busy?: boolean;
   /** The field took or lost the focus. */
   onFocusChange?: (focused: boolean) => void;
+  onCompositionChange?: (active: boolean) => void;
   /** Verb + object for the button (1.2): 「记下这一句」. */
   sendLabel: string;
   onSend: (text: string, other?: boolean) => void;
@@ -84,15 +86,20 @@ export function LineInput({
         value={value}
         aria-label={label ?? placeholder}
         onFocus={() => onFocusChange?.(true)}
-        onBlur={() => onFocusChange?.(false)}
+        onBlur={() => {
+          onFocusChange?.(false);
+          onCompositionChange?.(false);
+        }}
         placeholder={placeholder}
         onChange={(e) => setValue(e.target.value)}
         onCompositionStart={() => {
           composing.current = true;
+          onCompositionChange?.(true);
         }}
         onCompositionEnd={() => {
           composing.current = false;
           compositionEndedAt.current = performance.now();
+          onCompositionChange?.(false);
         }}
         onKeyDown={(event) => {
           const action = enterAction(

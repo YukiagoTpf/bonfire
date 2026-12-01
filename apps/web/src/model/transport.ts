@@ -1,4 +1,5 @@
 import type { QuestionAnswer } from "./choices";
+import type { SessionDraftStore } from "./sessionDrafts";
 import type { ReturnedToComputer, TerminalAccess, TerminalConnection, TerminalListener } from "./terminal";
 import type {
   AcceptEditsMode,
@@ -110,6 +111,8 @@ export interface Transport {
   returnToComputer(sessionId: string): Promise<ReturnedToComputer>;
   updateMachine(machineId: string): Promise<{ build: number; message: string }>;
   moveCard(sessionId: string, columnId: string): Promise<void>;
+  /** Shared composer state; UI uses this to edit and defer sync during composition. */
+  readonly drafts?: SessionDraftStore;
   saveDraft(sessionId: string, text: string, at: number): Promise<void>;
   /** The role and environment permit forwarding. A platform opener is also required. */
   canForwardPorts(session: SessionView): boolean;

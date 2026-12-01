@@ -2,6 +2,7 @@
 // computes most of this (docs/redesign.md section 11.2); these stand in for
 // it on fixtures and stay pure so they can be tested.
 
+import { homeSessions } from "./boards";
 import { NAMES } from "./names";
 import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
 import type { HubSnapshot, ProjectView, SessionView, TaskView } from "./types";
@@ -96,7 +97,7 @@ const since = (a: SessionView, b: SessionView) => (a.escalation?.at ?? a.updated
  * once, among those that ask, not again in its project's group (ui-guidelines 0.4).
  */
 export function keeperHome(snapshot: HubSnapshot): KeeperHome {
-  const sessions = snapshot.sessions.filter(live);
+  const sessions = homeSessions(snapshot).filter(live);
   // By project, the pinned first, then by computer: never by state, so a row stays put (ui-guidelines 7.10).
   const pinned = new Set(snapshot.projects.filter((p) => p.pinned).map((p) => p.id));
   const isPinned = (s: SessionView) => {
@@ -119,7 +120,7 @@ export function keeperHome(snapshot: HubSnapshot): KeeperHome {
     groups.set(groupKey, [...(groups.get(groupKey) ?? []), leader]);
   }
   return {
-    superAgent: sessions.find((s) => s.role === "super"),
+    superAgent: snapshot.sessions.find((s) => s.role === "super" && live(s)),
     waiting,
     keepers,
     leaderGroups: [...groups]

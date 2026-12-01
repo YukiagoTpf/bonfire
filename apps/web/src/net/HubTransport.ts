@@ -5,12 +5,14 @@
 
 import { create } from "@bufbuild/protobuf";
 
-import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
+import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
 import { clearDraftFiles } from "@/model/draftFiles";
 import { canInvite, validInviteName } from "@/model/invites";
-import { personaImageUrl } from "@/model/personas";
+import { isValidPersonaFamily, personaImageUrl } from "@/model/personas";
+import { canForwardPorts } from "@/model/ports";
 import { cleanSessionTitle, sessionActions } from "@/model/sessionActions";
+import { SessionDraftStore } from "@/model/sessionDrafts";
 import {
   ConflictError,
   HubPluginDecideLostError,
@@ -32,6 +34,7 @@ import type {
   DeviceRole as ViewDeviceRole,
   FireKeeperSwapRequest,
   FireKeeperSwapView,
+  FirelinkUpdateView,
   HandoffView,
   HubCapabilities,
   HubPluginToolApprovalView,
@@ -65,11 +68,13 @@ import {
   ListLaunchersSchema,
   ListModelsSchema,
   MarkSeenSchema,
+  MoveCardSchema,
   PersonaSchema,
   QueueActionKind,
   QueueActionSchema,
   ResolveInteractionSchema,
   ReturnToComputerSchema,
+  SaveDraftSchema,
   SendMessageSchema,
   SetSessionMutedSchema,
   SetSessionOptionsSchema,
@@ -80,6 +85,8 @@ import {
   SubscribeSchema,
   TurnsPageRequestSchema,
   UnsubscribeSchema,
+  UpdateMachineSchema,
+  type HubUpdate,
 } from "@/protocol/bonfire/v1/client_pb";
 import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
 import {
@@ -128,7 +135,7 @@ import {
 } from "./ledgerData";
 import { CLOSE, HubError, HubLink, TicketRejectedError, type LinkStatus, type SocketLike } from "./link";
 import { requestWsTicket, TicketAuthError, wsUrlForOrigin } from "./pairing";
-import { handoffView, parseQueuedId, projectOf, projectView, sessionView, toSnapshot } from "./mapping";
+import { draftView, handoffView, parseQueuedId, projectOf, projectView, sessionView, toSnapshot } from "./mapping";
 import {
   applyHubPluginToolApproval,
   mapHubPluginToolApproval,
@@ -160,7 +167,7 @@ export const PLATFORM = "web";
  * structured capabilities and the whole queue, `terminal` streams, and
  * `ledger` for projects, tasks, ledger and Fire Keeper.
  */
-export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins", "fire_keeper_swap"];
+export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins", "fire_keeper_swap", "hub_update"];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
   [FireKeeperSwapPhase.WAITING]: "waiting",
@@ -390,8 +397,10 @@ async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
 
 export class HubTransport implements Transport {
   readonly crossOrigin: boolean;
+  readonly drafts: SessionDraftStore;
   private readonly link: HubLink;
   private readonly opts: HubTransportOptions;
+  private readonly personaWriteAvailable: boolean;
   private readonly pinnedKey: string;
   private readonly mediaUrls = new Map<string, string>();
   private readonly mediaInFlight = new Map<string, Promise<string | undefined>>();
@@ -422,13 +431,20 @@ export class HubTransport implements Transport {
   private terminal?: HubTerminal;
   private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false };
   private role: ViewDeviceRole = "readonly";
+  private serverVersion?: string;
+  private firelinkUpdate?: FirelinkUpdateView;
+  private draftsUnsupported = false;
   private fireKeeperSwap?: FireKeeperSwapView;
   private pairRequests: PairRequestView[] = [];
   private readonly sessionEdits = new Map<string, Map<SessionEdit["kind"], PendingSessionEdit>>();
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
+    const draftScope = JSON.stringify([opts.baseUrl ?? opts.url, opts.spaceId ?? "", opts.deviceId]);
+    this.drafts = new SessionDraftStore((id, text, at) => this.saveDraft(id, text, at), `bonfire.sessionDrafts.v1:${draftScope}`);
     this.crossOrigin = Boolean(opts.baseUrl && opts.authToken);
+    this.personaWriteAvailable = Boolean(opts.personaWriter) ||
+      (!this.crossOrigin && opts.platform !== "android" && opts.platform !== "desktop");
     this.pinnedKey = pinnedStorageKeyForSpace(opts.spaceId);
     this.pinnedOverrides = loadPinnedOverrides(this.pinnedKey);
     this.hubName = opts.hubName;
@@ -487,6 +503,9 @@ export class HubTransport implements Transport {
               ? "limited"
               : "readonly";
         if (welcome.hubName) this.hubName = welcome.hubName;
+        this.serverVersion = welcome.serverVersion || undefined;
+        this.setFirelinkUpdate(welcome.update);
+        this.draftsUnsupported = false;
         this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
         void this.subscribeFleet((opts.platform === "desktop" || opts.platform === "android") && welcome.capabilities.includes("spaces"));
         if (this.role === "owner" && this.caps.fireKeeperSwap) {
@@ -535,6 +554,7 @@ export class HubTransport implements Transport {
   /** For good: signed out, or turned away. */
   stop(): void {
     this.stopped = true;
+    this.drafts.dispose();
     clearDraftFiles(this);
     this.mediaAbort.abort();
     void this.terminal?.close();
@@ -1428,44 +1448,72 @@ export class HubTransport implements Transport {
     return handoffView(updated);
   }
 
-  async updateMachine(_machineId: string): Promise<{ build: number; message: string }> {
-    throw new Error("not yet");
+  async updateMachine(machineId: string): Promise<{ build: number; message: string }> {
+    if (this.role !== "owner") throw new Error("只有 owner 设备可以更新电脑");
+    const maybe = "可能已开始更新，先看看电脑的版本";
+    const reply = await plain(this.link.callOnline({ case: "updateMachine", value: create(UpdateMachineSchema, { machineId }) }), maybe);
+    if (reply.body.case !== "updateStarted") throw new MaybeDoneError(maybe);
+    return { build: Number(reply.body.value.build), message: reply.body.value.message };
   }
 
-  async moveCard(_sessionId: string, _columnId: string): Promise<void> {
-    throw new Error("not yet");
+  async moveCard(sessionId: string, columnId: string): Promise<void> {
+    if (this.role === "readonly") throw new Error("这台设备不能移卡片");
+    const session = this.summary(sessionId);
+    if (!session) throw new Error("会话已经不在了");
+    const { machineId, envId } = refParts(sessionId);
+    const env = this.fleet.envs.get(`${machineId}/${envId}`);
+    if (!columnId || !env?.caps.includes("board") || session.boardColumn === columnId ||
+      !env.board?.columns.some((column) => column.id === columnId && column.droppable)) throw new Error("不能移到这一列");
+    await this.sessionActionCall(
+      { case: "moveCard", value: create(MoveCardSchema, { session: refOf(sessionId), column: columnId }) },
+      "可能已经移过去了，先看看看板",
+    );
   }
 
-  async saveDraft(_sessionId: string, _text: string, _at: number): Promise<void> {
-    throw new Error("not yet");
-  }
-
-  canForwardPorts(_session: SessionView): boolean {
-    return false;
-  }
-
-  async setPersona(_family: string, _blob: Blob): Promise<void> {
-    throw new Error("not yet");
-  }
-
-  async deletePersona(_family: string): Promise<void> {
-    throw new Error("not yet");
-  }
-
-  async uploadFireKeeperAvatar(blob: Blob): Promise<void> {
-    if (this.crossOrigin) throw new Error("请从该空间自己的网页地址打开后再更换头像");
-    const http = this.opts.fetch ?? globalThis.fetch;
-    let res: Response;
+  async saveDraft(sessionId: string, text: string, at: number): Promise<void> {
+    if (this.role === "readonly" || this.draftsUnsupported) throw new Error("这台设备不能同步草稿");
     try {
-      res = await http(`/v1/personas/${FIRE_KEEPER_FAMILY}`, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": blob.type || "image/jpeg" },
-        body: blob,
+      const reply = await this.link.callOnline({
+        case: "saveDraft", value: create(SaveDraftSchema, { session: refOf(sessionId), text, editedAtMs: BigInt(at) }),
       });
-    } catch (e) {
-      throw new Error("连不上 Firelink，再试一次", { cause: e });
+      if (reply.body.case !== "ok") throw new Error("Firelink 没有确认草稿");
+    } catch (error) {
+      // SaveDraft is a baseline request with no Welcome capability. An older hub can explicitly decline it.
+      if (error instanceof HubError && error.code === "unsupported") {
+        this.draftsUnsupported = true;
+        this.drafts.pause();
+      }
+      throw error;
     }
+  }
+
+  canForwardPorts(session: SessionView): boolean {
+    return canForwardPorts(session, this.snapshot);
+  }
+
+  private async writePersona(family: string, method: "PUT" | "DELETE", body?: Blob): Promise<Response> {
+    if (this.role !== "owner") throw new Error(personaHttpError(403));
+    if (!isValidPersonaFamily(family)) throw new Error("人设家族无效");
+    const writer = this.opts.personaWriter;
+    if (!this.personaWriteAvailable) throw new Error("请从该空间自己的网页地址打开后再更换头像");
+    const http = this.opts.fetch ?? globalThis.fetch;
+    try {
+      if (writer) return await (body ? writer(family, method, body) : writer(family, method));
+      return await http(`/v1/personas/${family}`, {
+        method,
+        credentials: "same-origin",
+        ...(body ? { headers: { "Content-Type": body.type || "image/jpeg" }, body } : {}),
+      });
+    } catch (error) {
+      throw new Error("连不上 Firelink，再试一次", { cause: error });
+    }
+  }
+
+  async setPersona(family: string, blob: Blob): Promise<void> {
+    if (blob.size > MAX_AVATAR_BYTES) throw new Error(personaHttpError(413));
+    if (blob.size === 0) throw new Error("图片没有内容");
+    const before = this.fleet.personas.get(family);
+    const res = await this.writePersona(family, "PUT", blob);
     if (!res.ok) throw new Error(personaHttpError(res.status));
     let body: { image_id?: string; mime?: string; size?: number; updated_at_ms?: number } | null = null;
     try {
@@ -1473,44 +1521,43 @@ export class HubTransport implements Transport {
     } catch {
       body = null;
     }
-    if (body?.image_id) {
+    if (typeof body?.image_id === "string" && body.image_id && !this.stopped && this.fleet.personas.get(family) === before) {
       const personas = new Map(this.fleet.personas);
       personas.set(
-        FIRE_KEEPER_FAMILY,
+        family,
         create(PersonaSchema, {
-          family: FIRE_KEEPER_FAMILY,
+          family,
           imageId: body.image_id,
-          mime: body.mime ?? (blob.type || "image/jpeg"),
-          size: BigInt(body.size ?? blob.size),
-          updatedAtMs: BigInt(body.updated_at_ms ?? Date.now()),
+          mime: typeof body.mime === "string" ? body.mime : blob.type || "image/jpeg",
+          size: BigInt(typeof body.size === "number" && Number.isSafeInteger(body.size) ? body.size : blob.size),
+          updatedAtMs: BigInt(typeof body.updated_at_ms === "number" && Number.isSafeInteger(body.updated_at_ms) ? body.updated_at_ms : Date.now()),
         }),
       );
       this.fleet = { ...this.fleet, personas };
-      this.prunePersonaMediaCache(new Set([FIRE_KEEPER_FAMILY]));
+      this.prunePersonaMediaCache(new Set([family]));
       this.changed();
     }
   }
 
-  async deleteFireKeeperAvatar(): Promise<void> {
-    if (this.crossOrigin) throw new Error("请从该空间自己的网页地址打开后再恢复默认头像");
-    const http = this.opts.fetch ?? globalThis.fetch;
-    let res: Response;
-    try {
-      res = await http(`/v1/personas/${FIRE_KEEPER_FAMILY}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-      });
-    } catch (e) {
-      throw new Error("连不上 Firelink，再试一次", { cause: e });
-    }
+  async deletePersona(family: string): Promise<void> {
+    const before = this.fleet.personas.get(family);
+    const res = await this.writePersona(family, "DELETE");
     if (!res.ok && res.status !== 404) throw new Error(personaHttpError(res.status));
-    if (this.fleet.personas.has(FIRE_KEEPER_FAMILY)) {
+    if (before && !this.stopped && this.fleet.personas.get(family) === before) {
       const personas = new Map(this.fleet.personas);
-      personas.delete(FIRE_KEEPER_FAMILY);
+      personas.delete(family);
       this.fleet = { ...this.fleet, personas };
-      this.prunePersonaMediaCache(new Set([FIRE_KEEPER_FAMILY]));
+      this.prunePersonaMediaCache(new Set([family]));
       this.changed();
     }
+  }
+
+  uploadFireKeeperAvatar(blob: Blob): Promise<void> {
+    return this.setPersona(FIRE_KEEPER_FAMILY, blob);
+  }
+
+  deleteFireKeeperAvatar(): Promise<void> {
+    return this.deletePersona(FIRE_KEEPER_FAMILY);
   }
 
   // --- Transport: machine plugins (docs/protocol.md §11.13, docs/layout.md §12.8) ---
@@ -1744,6 +1791,7 @@ export class HubTransport implements Transport {
   }
 
   private status(status: LinkStatus) {
+    if (status.kind !== "online") this.drafts.pause();
     if (status.kind !== "online" && (this.caps.pairRequests || this.pairRequests.length)) {
       this.caps = { ...this.caps, pairRequests: undefined };
       this.pairRequests = [];
@@ -1773,6 +1821,10 @@ export class HubTransport implements Transport {
     const previous = this.fleet;
     const prevPersonas = this.fleet.personas;
     this.fleet = applyFleet(this.fleet, u);
+    this.drafts.updateFleet((id) => {
+      const session = this.summary(id);
+      return session ? { draft: draftView(session.draft) } : undefined;
+    }, this.link.getStatus().kind === "online" && this.role !== "readonly" && !this.draftsUnsupported);
     this.reconcileSessionEdits(previous);
     const touchedPersonas = new Set<string>();
     if (u.full) {
@@ -1949,10 +2001,20 @@ export class HubTransport implements Transport {
     }
   }
 
+  private setFirelinkUpdate(update: HubUpdate | undefined) {
+    this.firelinkUpdate = this.role === "owner" && update && update.build > 0n
+      ? { build: Number(update.build), version: update.version }
+      : undefined;
+  }
+
   private event(env: Envelope) {
     this.heardAt = Date.now();
     const b = env.body;
     switch (b.case) {
+      case "hubUpdate":
+        this.setFirelinkUpdate(b.value);
+        this.changed();
+        return;
       case "pairRequestsUpdate": {
         if (!this.caps.pairRequests || this.role !== "owner") return;
         const pending = new Map<string, PairRequestView>();
@@ -2055,6 +2117,9 @@ export class HubTransport implements Transport {
       cachedAt: this.heardAt,
       now: Date.now(),
       role: this.role,
+      serverVersion: this.serverVersion,
+      firelinkUpdate: this.firelinkUpdate,
+      personaWriteAvailable: this.personaWriteAvailable,
       caps: this.caps,
       ledgers: this.ledgers,
       pinnedOverrides: this.pinnedOverrides,

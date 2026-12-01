@@ -18,6 +18,7 @@ import { boardForSession, boardsOf } from "@/model/boards";
 import { clearDraftFiles } from "@/model/draftFiles";
 import { isValidPersonaFamily } from "@/model/personas";
 import { canForwardPorts } from "@/model/ports";
+import { MAX_DRAFT_BYTES, SessionDraftStore } from "@/model/sessionDrafts";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type {
   AttentionRulesView,
@@ -134,6 +135,7 @@ function initialPluginAudit(): PluginAuditEntryView[] {
  * the same every time (except scenes with a configured stream).
  */
 export class FakeTransport implements Transport {
+  readonly drafts = new SessionDraftStore((id, text, at) => this.saveDraft(id, text, at));
   private state: HubSnapshot;
   private readonly listeners = new Set<() => void>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -151,6 +153,7 @@ export class FakeTransport implements Transport {
 
   constructor(scenario: Scenario) {
     this.state = scenario.snapshot();
+    this.syncDrafts();
     this.state.hub.canEditPersonas = this.state.hub.role === "owner";
     if (!this.state.pluginApprovals) this.state.pluginApprovals = [];
     this.options = scenario.fake ?? {};
@@ -345,6 +348,7 @@ export class FakeTransport implements Transport {
 
   /** Stops every pending timer (tests). */
   dispose(): void {
+    this.drafts.dispose();
     clearDraftFiles(this);
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
@@ -868,8 +872,9 @@ export class FakeTransport implements Transport {
 
   async updateMachine(machineId: string): Promise<{ build: number; message: string }> {
     const machine = this.state.machines.find((item) => item.id === machineId);
-    if (!machine?.canUpdate || this.state.hub.role !== "owner" || !this.state.hub.connected) throw new Error("这台电脑不能更新");
+    if (!machine?.updatesItself || !machine.online || this.state.hub.role !== "owner" || !this.state.hub.connected) throw new Error("这台电脑不能更新");
     this.failIfAsked("Firelink 没有回应");
+    if (machine.latestBuild <= machine.build) return { build: 0, message: `up to date (build ${machine.build})` };
     this.later(600, () => this.mutate((next) => {
       const item = next.machines.find((m) => m.id === machineId);
       if (item) Object.assign(item, { build: item.latestBuild, behind: false, canUpdate: false });
@@ -891,6 +896,7 @@ export class FakeTransport implements Transport {
 
   async saveDraft(sessionId: string, text: string, at: number): Promise<void> {
     if (!this.getSnapshot().hub.connected || this.state.hub.role === "readonly") throw new Error("草稿暂时无法同步");
+    if (new TextEncoder().encode(text).length > MAX_DRAFT_BYTES) throw new Error("草稿太长");
     this.failIfAsked("Firelink 没有回应");
     const previous = this.session(sessionId)?.draft;
     if ((previous?.at ?? 0) >= at || (!previous && !text)) return;
@@ -1408,7 +1414,12 @@ export class FakeTransport implements Transport {
     change(next);
     if (next.boards.length) next.boards = boardsOf(next.envs, next.sessions);
     this.state = next;
+    this.syncDrafts();
     for (const listener of this.listeners) listener();
+  }
+
+  private syncDrafts() {
+    this.drafts.updateFleet((id) => this.session(id), this.state.hub.connected && this.state.hub.role !== "readonly");
   }
 
   /** Copy, change, publish: screens always get a new snapshot. */

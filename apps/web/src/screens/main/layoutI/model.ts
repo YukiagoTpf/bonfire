@@ -1,3 +1,4 @@
+import { homeSessions } from "@/model/boards";
 import { sessionProjectKey, workersOf } from "@/model/selectors";
 import { runsOnMachine } from "@/model/localMachine";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
@@ -319,11 +320,12 @@ export function runningLeaders(repo: Repo): number {
  * headers, multi-machine projects merged into one row even on legacy hubs).
  */
 export function treeReposOf(hub: HubSnapshot, machineId?: string): Repo[] {
-  if (hub.hub.caps.ledger) return reposOf(hub, machineId).filter((r) => !r.isSolo).map((r) => ({ ...r, solo: [] }));
+  const home = homeSessions(hub);
+  if (hub.hub.caps.ledger) return reposOf({ ...hub, sessions: home }, machineId).filter((r) => !r.isSolo).map((r) => ({ ...r, solo: [] }));
   const order = machineId
     ? (a: Session, b: Session) => Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b)
     : byStart;
-  const sessions = hub.sessions.filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
+  const sessions = home.filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
   const projects = [...new Set([...hub.projects.map((p) => p.id), ...sessions.map((s) => s.project).filter(Boolean)])];
   return projects.map((project) => {
     const mine = sessions.filter((s) => s.project === project);
@@ -350,5 +352,5 @@ export function soloSessionsOf(hub: HubSnapshot, machineId?: string): Session[] 
   const order = machineId
     ? (a: Session, b: Session) => Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b)
     : byStart;
-  return hub.sessions.filter((s) => s.role === "solo" && !s.ended && s.attention !== "archived").sort(order);
+  return homeSessions(hub).filter((s) => s.role === "solo" && !s.ended && s.attention !== "archived").sort(order);
 }

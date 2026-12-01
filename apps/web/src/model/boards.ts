@@ -15,10 +15,9 @@ export function homeSessions(snapshot: HubSnapshot): SessionView[] {
 }
 
 const waiting = (s: SessionView) => s.attention === "waiting";
-const order = (a: SessionView, b: SessionView) =>
-  Number(waiting(b)) - Number(waiting(a)) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
-
-export function boardsOf(envs: readonly EnvView[], sessions: readonly SessionView[]): BoardView[] {
+export function boardsOf(
+  envs: readonly EnvView[], sessions: readonly SessionView[], updatedAt = (session: SessionView) => session.updatedAt,
+): BoardView[] {
   const boards = new Map<string, BoardView>();
   const lanes = new Map<string, Map<string, BoardLaneView>>();
   for (const env of envs) {
@@ -58,7 +57,8 @@ export function boardsOf(envs: readonly EnvView[], sessions: readonly SessionVie
   }
   for (const board of boards.values()) {
     board.groups = [...(groups.get(board.id) ?? [])].sort();
-    for (const lane of board.lanes) lane.cards.sort(order);
+    for (const lane of board.lanes) lane.cards.sort((a, b) =>
+      Number(waiting(b)) - Number(waiting(a)) || updatedAt(b) - updatedAt(a) || a.id.localeCompare(b.id));
   }
   return [...boards.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }

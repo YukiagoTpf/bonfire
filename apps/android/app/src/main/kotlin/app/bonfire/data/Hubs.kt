@@ -5,12 +5,14 @@ import app.bonfire.BuildConfig
 import app.bonfire.net.CertPin
 import app.bonfire.net.CloseCode
 import app.bonfire.net.HubError
+import app.bonfire.net.HubDialer
 import app.bonfire.net.HubLink
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LinkStatus
 import app.bonfire.net.Pairing
 import app.bonfire.net.RelayClient
 import app.bonfire.live.Live
+import app.bonfire.live.Summaries
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
 import bonfire.v1.AnswerPairRequest
@@ -48,6 +50,7 @@ import bonfire.v1.Subscribe
 import bonfire.v1.UnregisterPush
 import bonfire.v1.UpdateMachine
 import bonfire.v1.UpdateStarted
+import bonfire.v1.Welcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -111,7 +114,7 @@ fun List<HubState>.shows(h: HubState, machineId: String?, now: Long): Boolean {
  * are connected at once; one that cannot be reached shows its cached fleet
  * (docs/architecture.md §11).
  */
-class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) {
+class Hubs(context: Context, private val scope: CoroutineScope, val push: Push, private val shell: Boolean = false) {
     private val context = context.applicationContext
     private val accounts = AccountStore(context)
     private val cacheDir = File(context.filesDir, "fleet").apply { mkdirs() }
@@ -153,11 +156,16 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
      * their summary outside the app stays good while disconnected.
      */
     private val summaryHubs: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val shellCache = mutableMapOf<String, Job>()
+    private val shellPairRequestsKnown = mutableSetOf<String>()
+    private val cacheLock = Any()
+    internal var refreshShellPush: (() -> Unit)? = null
+    internal var shellHttp: ((HubAccount) -> OkHttpClient)? = null
 
     init {
         // Connected when the app comes to the foreground, not when a push
         // starts the process.
-        accounts.load().forEach { start(it, connect = false) }
+        accounts.load().forEach { if (shell) loadShell(it) else start(it, connect = false) }
         _activeHubId.value = activeSpace.reconcile(_hubs.value)
     }
 
@@ -166,6 +174,85 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
     fun selectHub(hubId: String) {
         activeSpace.select(hubId)
         _activeHubId.value = activeSpace.current
+    }
+
+    internal fun connectionHttp(account: HubAccount): OkHttpClient =
+        shellHttp?.invoke(account) ?: link(account.hubId)?.http ?: httpFor(account.pin)
+
+    internal fun shellDialer(account: HubAccount): HubDialer {
+        val direct = httpFor(account.pin).newBuilder().followRedirects(false).followSslRedirects(false).build()
+        return HubDialer(account.url, account.token, direct) { RelayClient.build(direct, http.hostnameVerifier, it) }
+    }
+
+    internal fun shellRelay(hubId: String): RelayRoute? =
+        Spaces.relayRoute(hubId, _hubs.value, requireOnline = false)
+
+    private fun loadShell(account: HubAccount) {
+        states[account.hubId] = HubState(account, LinkStatus.Offline(System.currentTimeMillis(), "stopped"),
+            loadCache(account.hubId), File(cacheDir, "${account.hubId}.pb").lastModified())
+        pairedIds = states.keys.toSet()
+        publish()
+    }
+
+    internal fun saveShellAccount(account: HubAccount) {
+        accounts.save(accounts().filter { it.hubId != account.hubId } + account)
+        loadShell(account)
+        selectHub(account.hubId)
+    }
+
+    internal fun shellWelcome(hub: String, welcome: Welcome, via: RelayRoute?) {
+        val previous = states[hub] ?: return
+        val account = previous.account
+        val renamed = if (welcome.hub_name.isBlank()) account else account.copy(hubName = welcome.hub_name)
+        if (account != renamed) {
+            runCatching { accounts.save(accounts().map { if (it.hubId == hub) renamed else it }) }
+        }
+        // The page starts its fleet subscription at zero. The old fleet is only a cache.
+        states[hub] = previous.copy(account = renamed, status = LinkStatus.Online(welcome), fleet = Fleet(),
+            transport = via?.let { SpaceTransport.Relay(it.viaHubId, it.viaHubName) } ?: SpaceTransport.Direct)
+        publish()
+    }
+
+    internal fun shellDisconnected(hub: String) {
+        val previous = states[hub] ?: return
+        val now = System.currentTimeMillis()
+        states[hub] = previous.copy(status = LinkStatus.Offline(now, "stopped"), heardAt = now, pairRequests = emptyList())
+        shellPairRequestsKnown -= hub
+        if (previous.status is LinkStatus.Online && hub !in summaryHubs && Summaries.flow(context).value[hub]?.pushes != true) {
+            Live.forget(context, hub)
+        }
+        publish()
+    }
+
+    internal fun shellEvent(hub: String, event: Envelope) {
+        val previous = states[hub] ?: return
+        val update = event.fleet_update
+        val pairs = event.pair_requests_update
+        if (update == null && pairs == null) return
+        val fleet = if (update == null) previous.fleet else previous.fleet.apply(update)
+        val requests = if (pairs == null) previous.pairRequests
+            else applyPairRequestsUpdate(previous.pairRequests, pairs, previous.account.role == "owner")
+        if (pairs != null) shellPairRequestsKnown += hub
+        states[hub] = previous.copy(fleet = fleet, pairRequests = requests)
+        if (update != null || fleet.rev > 0) Notifier.sync(context, hub, fleet, requests, hub in shellPairRequestsKnown)
+        if (update != null) {
+            Live.fromFleet(context, hub, fleet, hub in summaryHubs)
+            shellCache.remove(hub)?.cancel()
+            shellCache[hub] = scope.launch(Dispatchers.IO) {
+                delay(2_000)
+                synchronized(cacheLock) {
+                    if (paired(hub)) runCatching { saveCache(hub, fleet) }
+                }
+            }
+        }
+        publish()
+    }
+
+    internal fun shellPush(hub: String, enabled: Boolean) {
+        val state = states[hub] ?: return
+        val capabilities = (state.status as? LinkStatus.Online)?.welcome?.capabilities.orEmpty()
+        if (enabled && SUMMARY_PUSH in capabilities) summaryHubs += hub else summaryHubs -= hub
+        if (state.fleet.rev > 0) Live.fromFleet(context, hub, state.fleet, hub in summaryHubs)
     }
 
     private fun publish() {
@@ -333,9 +420,14 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         accounts.save(accounts.load().filter { it.hubId != hubId })
         drafts.forget(hubId)
         Live.forget(context, hubId)
-        File(cacheDir, "$hubId.pb").delete()
-        File(cacheDir, "$hubId.build").delete()
         states.remove(hubId)
+        if (shell) pairedIds = states.keys.toSet()
+        summaryHubs -= hubId
+        shellPairRequestsKnown -= hubId
+        shellCache.remove(hubId)?.cancel()
+        synchronized(cacheLock) {
+            for (suffix in listOf("pb", "build", "pb.tmp", "build.tmp")) File(cacheDir, "$hubId.$suffix").delete()
+        }
         publish()
         _activeHubId.value = activeSpace.onRemove(hubId, order)
     }
@@ -395,7 +487,7 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
         }
     }
 
-    fun accounts(): List<HubAccount> = open.values.map { it.account.value }
+    fun accounts(): List<HubAccount> = if (shell) _hubs.value.map { it.account } else open.values.map { it.account.value }
 
     /** A hub's link, connecting it if need be (a notification's answer). */
     fun connect(hubId: String): HubLink? = link(hubId)?.also { it.start() }
@@ -425,6 +517,10 @@ class Hubs(context: Context, private val scope: CoroutineScope, val push: Push) 
 
     /** Tells every connected hub about this phone's pushes again. */
     fun refreshPush() {
+        if (shell) {
+            refreshShellPush?.invoke()
+            return
+        }
         for (o in open.values) {
             if (o.link.status.value is LinkStatus.Online) scope.launch { registerPush(o.link, o.account.value.hubId) }
         }

@@ -19,7 +19,7 @@ class AnswerReceiver : BroadcastReceiver() {
         val done = goAsync()
         app.scope.launch {
             try {
-                val why = withTimeoutOrNull(BUDGET) { app.answer(a) } ?: "没连上 Firelink"
+                val why = withTimeoutOrNull(BUDGET) { app.answer(a) } ?: "未确认回答结果，请打开 App 查看"
                 if (why.isEmpty()) Notifier.answered(context, a) else Notifier.failed(context, a, why)
             } finally {
                 done.finish()

@@ -1,139 +1,555 @@
 package app.bonfire
 
 import android.Manifest
+import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.Settings
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.mutableStateOf
-import androidx.lifecycle.Lifecycle
+import androidx.core.content.FileProvider
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import androidx.window.layout.FoldingFeature
-import androidx.window.layout.WindowInfoTracker
-import app.bonfire.data.ApproveLink
-import app.bonfire.data.Spaces
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import app.bonfire.net.KindleLink
 import app.bonfire.net.LocalNetwork
-import app.bonfire.net.Pairing
-import app.bonfire.ui.AppRoot
-import app.bonfire.ui.Posture
-import app.bonfire.ui.HomeLink
-import app.bonfire.ui.theme.BonfireTheme
-import kotlinx.coroutines.flow.first
+import app.bonfire.shell.BridgeArgs
+import app.bonfire.shell.BridgeDispatcher
+import app.bonfire.shell.BridgeFailure
+import app.bonfire.shell.BridgeOp
+import app.bonfire.shell.MediaTooLarge
+import app.bonfire.shell.Navigation
+import app.bonfire.shell.ShellHttp
+import app.bonfire.shell.ShellPolicy
+import app.bonfire.shell.ShellRoute
+import app.bonfire.update.UpdateState
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class MainActivity : ComponentActivity() {
-    /** A pairing link this activity was opened with. */
-    private val kindle = mutableStateOf<KindleLink?>(null)
-    /** A sign-in approval link (`bonfire://approve?...`) from a QR code. */
-    private val approveLink = mutableStateOf<ApproveLink?>(null)
-    /** A sign-in request to inspect (`hubId` to `requestId`) from a notification tap. */
-    private val pairRequest = mutableStateOf<Pair<String, String>?>(null)
-    /** A session to open ("hubId|machine/env/session"), from a notification. */
-    private val warp = mutableStateOf<String?>(null)
-    private val project = mutableStateOf<String?>(null)
-    /** A space to switch to (from a notification tap). */
-    private val space = mutableStateOf<String?>(null)
-    /** The 现在 tab, from the widget or the tile. */
-    private val home = mutableStateOf<HomeLink?>(null)
-    private val posture = mutableStateOf(Posture())
-    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
-        val hubs = (application as BonfireApp).hubs
-        if (got[Manifest.permission.POST_NOTIFICATIONS] == true) hubs.refreshPush()
-        // A hub in the local network can be reached now.
-        if (got[LocalNetwork.PERMISSION] == true) hubs.setForeground(true)
+    private val app get() = application as BonfireApp
+    private val shell get() = app.shell
+    private lateinit var root: FrameLayout
+    private var page: WebView? = null
+    private var bridge: BridgeDispatcher? = null
+    private var pageScope: CoroutineScope? = null
+    private var ready = false
+    private var backId = 0L
+    private var backReply: CompletableDeferred<Boolean>? = null
+    private var permissionReply: CompletableDeferred<Map<String, Boolean>>? = null
+    private var scanRunning = false
+
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val reply = permissionReply
+        permissionReply = null
+        reply?.complete(grants)
+        if (grants[Manifest.permission.POST_NOTIFICATIONS] == true) app.hubs.refreshPush()
+    }
+
+    private data class Pick(
+        val callback: ValueCallback<Array<Uri>>, val camera: File?, val cameraUri: Uri?, val multiple: Boolean,
+    )
+
+    private var pendingPick: Pick? = null
+    private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val pick = pendingPick ?: return@registerForActivityResult
+        pendingPick = null
+        val chosen = if (result.resultCode == Activity.RESULT_OK) {
+            val many = result.data?.clipData?.let { clip ->
+                (0 until minOf(clip.itemCount, MAX_FILES)).mapNotNull { clip.getItemAt(it).uri }
+            }
+            (many ?: WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)?.asList())
+                ?.filter { uri ->
+                    uri.scheme == "content" && uri.authority?.substringAfter('@') != "${packageName}.files"
+                }
+                ?.take(if (pick.multiple) MAX_FILES else 1)
+                ?.takeIf { it.isNotEmpty() }
+                ?: pick.cameraUri?.takeIf { (pick.camera?.length() ?: 0L) > 0L }?.let(::listOf)
+        } else null
+        if (pick.cameraUri !in chosen.orEmpty()) pick.camera?.delete()
+        pick.callback.onReceiveValue(chosen?.toTypedArray())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        val start = SystemClock.uptimeMillis()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
-        handle(intent)
-        val app = application as BonfireApp
-        // The hinge: half folded flat-side-down means the mini terminal.
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                WindowInfoTracker.getOrCreate(this@MainActivity).windowLayoutInfo(this@MainActivity).collect { info ->
-                    val fold = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull()
-                    posture.value = Posture(
-                        tabletop = fold?.state == FoldingFeature.State.HALF_OPENED && fold.orientation == FoldingFeature.Orientation.HORIZONTAL,
-                        hingeTop = fold?.bounds?.top ?: 0,
-                    )
+        enableEdgeToEdge()
+        window.isNavigationBarContrastEnforced = false
+        splash.setKeepOnScreenCondition { !ready && SystemClock.uptimeMillis() - start < 3_000 }
+        root = FrameLayout(this)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val padding = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+                WindowInsetsCompat.Type.ime())
+            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(root)
+        applyTheme()
+        createPage()
+        ViewCompat.requestApplyInsets(root)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (backReply != null) return
+                val reply = CompletableDeferred<Boolean>()
+                backReply = reply
+                shell.emit("back", mapOf("id" to ++backId))
+                lifecycleScope.launch {
+                    val handled = withTimeoutOrNull(500) { reply.await() } == true
+                    backReply = null
+                    if (!handled) moveTaskToBack(true)
                 }
             }
-        }
-        // Once there is a hub: ask for notifications, and to reach a hub in
-        // the local network.
+        })
+        consumeIntent(intent?.takeIf {
+            ShellPolicy.shouldHandleLaunchIntent(
+                restoring = savedInstanceState != null,
+                launchedFromHistory = (it.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
+            )
+        })
         lifecycleScope.launch {
-            app.hubs.hubs.first { it.isNotEmpty() }
-            val ask = mutableListOf<String>()
-            if (Build.VERSION.SDK_INT >= 33 && app.push.available && !app.push.asked &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                app.push.asked = true
-                ask += Manifest.permission.POST_NOTIFICATIONS
-            }
-            if (app.hubs.accounts().any { LocalNetwork.missing(this@MainActivity, it.url, it.pin) }) ask += LocalNetwork.PERMISSION
-            if (ask.isNotEmpty()) askPermissions.launch(ask.toTypedArray())
+            app.hubs.hubs.collect { askStartupPermissions() }
         }
-        setContent {
-            BonfireTheme {
-                AppRoot(
-                    app.hubs, app.updater, kindle.value, posture.value, warp.value,
-                    onKindleHandled = { kindle.value = null }, onWarpHandled = { warp.value = null },
-                    home = home.value, onHomeHandled = { home.value = null },
-                    project = project.value, onProjectHandled = { project.value = null },
-                    space = space.value, onSpaceHandled = { space.value = null },
-                    approveLink = approveLink.value, onApproveLinkHandled = { approveLink.value = null },
-                    pairRequest = pairRequest.value, onPairRequestHandled = { pairRequest.value = null },
-                )
-            }
+        lifecycleScope.launch {
+            app.hubs.activeHubId.collect { askStartupPermissions() }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        shell.setForeground(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        page?.onResume()
+        askStartupPermissions()
+    }
+
+    override fun onPause() {
+        page?.onPause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        shell.setForeground(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        destroyPage()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handle(intent)
+        consumeIntent(intent)
     }
 
-    private fun handle(intent: Intent?) {
-        if (BuildConfig.DEBUG && intent?.hasExtra("demo") == true) app.bonfire.data.Demo.on.value = intent.getBooleanExtra("demo", false)
-        if (BuildConfig.DEBUG && intent?.hasExtra("demo_old") == true) app.bonfire.data.Demo.old.value = intent.getBooleanExtra("demo_old", false)
-        if (BuildConfig.DEBUG && intent?.hasExtra("demo_two") == true) app.bonfire.data.Demo.two.value = intent.getBooleanExtra("demo_two", false)
-        if (BuildConfig.DEBUG && intent?.hasExtra("demo_unpaired") == true) app.bonfire.data.Demo.unpaired.value = intent.getBooleanExtra("demo_unpaired", false)
-        if (BuildConfig.DEBUG && intent?.hasExtra("demo_nocomputer") == true) {
-            app.bonfire.data.Demo.noComputer.value = intent.getBooleanExtra("demo_nocomputer", false)
-            app.bonfire.data.Demo.joined.value = false
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        theme.rebase()
+        applyTheme()
+    }
+
+    private fun applyTheme() {
+        val light = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
+        val background = getColor(R.color.shell_background)
+        root.setBackgroundColor(background)
+        page?.setBackgroundColor(background)
+        WindowCompat.getInsetsController(window, root).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
         }
-        val data = intent?.data
-        if (data != null) {
-            Pairing.parse(data.toString())?.let {
-                kindle.value = it
-                return
+    }
+
+    private fun consumeIntent(intent: Intent?) {
+        try {
+            if (intent == null) return
+            val extras = listOf("hub_id", "hub", "session", "link", "kind", "request_id", "project_name").mapNotNull { key ->
+                intent.getStringExtra(key)?.takeIf { it.length <= 8192 }?.let { key to it }
+            }.toMap()
+            val route = ShellRoute.parse(intent.dataString, extras) ?: return
+            lifecycleScope.launch { shell.route(route) }
+        } finally {
+            setIntent(Intent(Intent.ACTION_MAIN).setClass(this, MainActivity::class.java).addCategory(Intent.CATEGORY_LAUNCHER))
+        }
+    }
+
+    private fun createPage() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            root.addView(TextView(this).apply {
+                text = "请更新 Android System WebView，再重新打开 Bonfire"
+                setPadding(24, 24, 24, 24)
+            })
+            ready = true
+            return
+        }
+        val view = WebView(this)
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        configure(view)
+        page = view
+        newDispatcher(view, installListener = true)
+        view.webViewClient = object : WebViewClient() {
+            private var initial = true
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
+                serve(request)
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return true
+                return when (ShellPolicy.navigation(request.url.toString())) {
+                    Navigation.PAGE -> false
+                    Navigation.EXTERNAL -> {
+                        runCatching { openExternal(request.url.toString()) }
+                        true
+                    }
+                    Navigation.BLOCK -> true
+                }
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (ShellPolicy.navigation(url) != Navigation.PAGE) {
+                    view.stopLoading()
+                } else if (initial) {
+                    initial = false
+                } else {
+                    newDispatcher(view)
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (view === page) {
+                    destroyPage()
+                    createPage()
+                }
+                return true
             }
         }
-        val extras = buildMap {
-            intent?.extras?.let { b ->
-                for (k in b.keySet()) {
-                    b.getString(k)?.let { put(k, it) }
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) =
+                callback.invoke(origin, false, false)
+
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                pickFile(callback, params)
+                return true
+            }
+        }
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        applyTheme()
+        view.loadUrl(ShellPolicy.PAGE)
+    }
+
+    @Suppress("DEPRECATION") // Lock these settings even on older WebView implementations.
+    private fun configure(view: WebView) = with(view.settings) {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        allowFileAccess = false
+        allowContentAccess = false
+        allowFileAccessFromFileURLs = false
+        allowUniversalAccessFromFileURLs = false
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        javaScriptCanOpenWindowsAutomatically = false
+        setSupportMultipleWindows(false)
+        setGeolocationEnabled(false)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, false)
+        }
+    }
+
+    private fun newDispatcher(view: WebView, installListener: Boolean = false) {
+        bridge?.let(shell::detach)
+        pageScope?.cancel()
+        val scope = CoroutineScope(lifecycleScope.coroutineContext + Job(lifecycleScope.coroutineContext[Job]))
+        val dispatcher = BridgeDispatcher(scope, shell::state, ::dispatch)
+        pageScope = scope
+        bridge = dispatcher
+        if (installListener) {
+            WebViewCompat.addWebMessageListener(view, "bonfireAndroid", setOf(ShellPolicy.ORIGIN)) { source, message, origin, main, reply ->
+                if (source === page && message.type == androidx.webkit.WebMessageCompat.TYPE_STRING) {
+                    val receiving = bridge
+                    message.data?.let { raw ->
+                        receiving?.receive(raw, origin.toString(), main) { result ->
+                            if (page === source && bridge === receiving) runCatching { reply.postMessage(result) }
+                        }
+                    }
                 }
             }
         }
-        val route = Spaces.parseNotificationRoute(data?.toString(), extras) ?: return
-        route.approveLink?.let {
-            approveLink.value = it
+        shell.attach(dispatcher)
+    }
+
+    private fun destroyPage() {
+        pendingPick?.let {
+            it.callback.onReceiveValue(null)
+            it.camera?.delete()
+        }
+        pendingPick = null
+        bridge?.let(shell::detach)
+        bridge = null
+        pageScope?.cancel()
+        pageScope = null
+        page?.let {
+            root.removeView(it)
+            it.destroy()
+        }
+        page = null
+    }
+
+    private val assetsLoader by lazy {
+        WebViewAssetLoader.Builder().setDomain(ShellPolicy.HOST)
+            .addPathHandler("/", WebViewAssetLoader.PathHandler { path ->
+                runCatching {
+                    val ext = path.substringAfterLast('.')
+                    val mime = when (ext) {
+                        "js", "mjs" -> "text/javascript"
+                        "html" -> "text/html"
+                        else -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+                    }
+                    WebResourceResponse(mime, if (mime.startsWith("text/")) "UTF-8" else null, 200, "OK",
+                        mapOf("Content-Security-Policy" to ShellPolicy.CSP, "X-Content-Type-Options" to "nosniff"),
+                        assets.open("web/$path"))
+                }.getOrNull() ?: emptyResponse(404, "Not Found")
+            }).build()
+    }
+
+    private fun serve(request: WebResourceRequest): WebResourceResponse {
+        val url = ShellPolicy.uri(request.url.toString())
+        if (url == null || !ShellPolicy.local(url)) return emptyResponse(404, "Not Found")
+        val path = url.rawPath.orEmpty()
+        if (request.method == "GET" && ShellPolicy.asset(path)) {
+            return assetsLoader.shouldInterceptRequest(request.url) ?: emptyResponse(404, "Not Found")
+        }
+        if (request.isForMainFrame) return emptyResponse(404, "Not Found")
+        val resource = path + (url.rawQuery?.let { "?$it" } ?: "")
+        val media = ShellPolicy.media(resource, request.method) ?: return emptyResponse(404, "Not Found")
+        val space = shell.http.current ?: return emptyResponse(404, "Not Found")
+        return try {
+            val result = shell.http.media(space, media, request.method, request.requestHeaders)
+            if (result.status == 304) {
+                result.body.close()
+                emptyResponse(502, "Bad Gateway")
+            } else {
+                WebResourceResponse(result.type, null, result.status, "Firelink", result.headers, result.body)
+            }
+        } catch (_: MediaTooLarge) {
+            emptyResponse(413, "Content Too Large")
+        } catch (_: Exception) {
+            emptyResponse(502, "Bad Gateway")
+        }
+    }
+
+    private fun emptyResponse(status: Int, reason: String) = WebResourceResponse(
+        "text/plain", "UTF-8", status, reason, ShellHttp.mediaHeaders, ByteArrayInputStream(ByteArray(0)),
+    )
+
+    private suspend fun dispatch(op: BridgeOp, a: BridgeArgs): Any? = when (op) {
+        BridgeOp.bootstrap -> shell.state()
+        BridgeOp.pair -> shell.pair(a, ::allowPair)
+        BridgeOp.scanQr -> scanQr()
+        BridgeOp.switchSpace -> shell.switchSpace(a.text("id", 200)).let { null }
+        BridgeOp.forget -> shell.forget().let { null }
+        BridgeOp.connect -> shell.connect(a.text("wire", 128))
+        BridgeOp.send -> shell.send(a.text("wire", 128), a.bytes("b64", ShellPolicy.MAX_FRAME))
+        BridgeOp.disconnect -> shell.disconnect(a.text("wire", 128))
+        BridgeOp.uploadStart -> shell.uploadStart(a)
+        BridgeOp.uploadChunk -> shell.uploadChunk(a.text("upload", 128), a.bytes("b64", ShellPolicy.MAX_CHUNK)).let { null }
+        BridgeOp.uploadEnd -> shell.uploadEnd(a.text("upload", 128))
+        BridgeOp.uploadAbort -> shell.uploadAbort(a.text("upload", 128))
+        BridgeOp.openExternal -> openExternal(a.text("url")).let { null }
+        BridgeOp.openFile -> openFile(a).let { null }
+        BridgeOp.settings -> shell.settings()
+        BridgeOp.setSetting -> shell.setSetting(a)
+        BridgeOp.notificationSettings -> startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        BridgeOp.checkUpdate -> shell.checkUpdate()
+        BridgeOp.installUpdate -> {
+            if (app.updater.state.value is UpdateState.NeedsPermission && !packageManager.canRequestPackageInstalls()) {
+                startActivity(app.updater.permissionIntent())
+            } else {
+                app.updater.install()
+            }
+            shell.update()
+        }
+        BridgeOp.ready -> { ready = true; root.invalidate() }
+        BridgeOp.backResult -> if (a.integer("id", 1) == backId) backReply?.complete(a.flag("handled")) else null
+        BridgeOp.hello -> null
+    }
+
+    private fun openExternal(url: String) {
+        if (!ShellPolicy.external(url)) throw BridgeFailure("invalid", "链接无效")
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+    }
+
+    private suspend fun openFile(args: BridgeArgs) {
+        val path = checkNotNull(ShellPolicy.openFile(args.text("path", 2112)))
+        val space = shell.http.current ?: throw BridgeFailure("no_space", "还没有连接 Firelink")
+        val name = args.text("name", 1024, empty = true).substringAfterLast('/').substringAfterLast('\\')
+            .filterNot { it.isISOControl() }.trim('.').take(64).ifBlank { "attachment" }
+        val hint = args.text("type", 256, empty = true).toMediaTypeOrNull()?.toString()
+        val (file, type) = withContext(Dispatchers.IO) {
+            val response = shell.http.media(space, path, "GET", emptyMap())
+            response.body.use { input ->
+                if (response.status !in 200..299) throw BridgeFailure("download_failed", "Firelink 返回 ${response.status}")
+                val dir = synchronized(space) {
+                    if (space.retired) throw IOException("space closed")
+                    val cache = shell.fileCache(space.account.hubId).apply { mkdirs() }
+                    kotlin.io.path.createTempDirectory(cache.toPath(), "file-").toFile()
+                }
+                val target = File(dir, name)
+                try {
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                    target to (if (response.type == "application/octet-stream") hint ?: response.type else response.type)
+                } catch (error: Exception) {
+                    dir.deleteRecursively()
+                    throw error
+                }
+            }
+        }
+        if (space.retired) {
+            file.parentFile?.deleteRecursively()
+            throw BridgeFailure("no_space", "空间已切换")
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, "打开附件"))
+    }
+
+    private fun pickFile(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams) {
+        if (pendingPick != null) {
+            callback.onReceiveValue(null)
             return
         }
-        route.hubId?.let { space.value = it }
-        when {
-            route.warp != null -> warp.value = route.warp
-            route.project != null -> project.value = route.project
-            route.pairRequest != null && route.hubId != null -> pairRequest.value = route.hubId to route.pairRequest
-            route.homeTab -> home.value = if (route.homeNeedsYou) HomeLink.NEEDS_YOU else HomeLink.NOW
+        val types = params.acceptTypes.flatMap { it.split(',') }.map(String::trim).filter { '/' in it }.distinct()
+        val multiple = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
+            type = types.singleOrNull() ?: "*/*"
+            if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
         }
+        var photo: File? = null
+        var uri: Uri? = null
+        val chooser = Intent.createChooser(pick, "选择文件")
+        try {
+            if (types.any { it.startsWith("image/") }) {
+                val dir = File(cacheDir, "camera").apply { mkdirs() }
+                photo = File.createTempFile("photo-", ".jpg", dir)
+                uri = FileProvider.getUriForFile(this, "$packageName.files", photo)
+                val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                camera.clipData = ClipData.newRawUri("photo", uri)
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera))
+            }
+            pendingPick = Pick(callback, photo, uri, multiple)
+            picker.launch(chooser)
+        } catch (_: Exception) {
+            pendingPick = null
+            photo?.delete()
+            callback.onReceiveValue(null)
+        }
+    }
+
+    private fun askStartupPermissions() {
+        if (!app.foreground || permissionReply != null) return
+        val account = app.hubs.accounts().firstOrNull { it.hubId == app.hubs.activeHubId.value } ?: return
+        val ask = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33 && app.push.available && !app.push.asked &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            app.push.asked = true
+            ask += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (!askedLocal && LocalNetwork.missing(this, account.url, account.pin)) {
+            askedLocal = true
+            ask += LocalNetwork.PERMISSION
+        }
+        if (ask.isNotEmpty()) {
+            permissionReply = CompletableDeferred()
+            permissions.launch(ask.toTypedArray())
+        }
+    }
+
+    private var askedLocal = false
+
+    private suspend fun allowPair(target: KindleLink): Boolean {
+        permissionReply?.await()
+        if (!LocalNetwork.missing(this, target.hubUrl, target.pin)) return true
+        askedLocal = true
+        val request = CompletableDeferred<Map<String, Boolean>>()
+        permissionReply = request
+        permissions.launch(arrayOf(LocalNetwork.PERMISSION))
+        return request.await()[LocalNetwork.PERMISSION] == true
+    }
+
+    private suspend fun scanQr(): String? {
+        if (scanRunning) throw BridgeFailure("busy", "扫码已经打开")
+        scanRunning = true
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        return suspendCancellableCoroutine { continuation ->
+            GmsBarcodeScanning.getClient(this, options).startScan().addOnCompleteListener { task ->
+                scanRunning = false
+                if (task.isCanceled || task.isSuccessful) {
+                    continuation.resume(if (task.isSuccessful) task.result.rawValue?.take(8192) else null)
+                } else {
+                    continuation.resumeWithException(BridgeFailure("scan_failed", "扫码失败"))
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_FILES = 32
     }
 }

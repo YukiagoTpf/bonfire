@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Bonfire" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+    <color name="shell_background">#FFFFFF</color>
+    <style name="Theme.Bonfire" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/shell_background</item>
+    </style>
+    <style name="Theme.Bonfire.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/shell_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.Bonfire</item>
     </style>
 </resources>

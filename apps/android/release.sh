@@ -4,7 +4,7 @@
 # of its own under $BONFIRE_ANDROID_CACHE, so uncommitted work in this
 # checkout, yours or anyone else's, stays out of the release.
 #
-# Needs JAVA_HOME, ANDROID_HOME, the signing key in
+# Needs JAVA_HOME, ANDROID_HOME, Node.js/npm, the signing key in
 # ~/.gradle/gradle.properties, and the command-line client paired with the
 # hub as an owner.
 set -eu

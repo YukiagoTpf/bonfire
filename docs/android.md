@@ -28,11 +28,11 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 ## 3. 页面怎么加载
 
 - 用 `WebViewAssetLoader`，页面来源固定为 `https://appassets.androidplatform.net`，文件在 APK 的 `assets/web/`。静态资源只认 `/android.html` 和 `/assets/<名字>.<扩展名>`。第 6 节列出的媒体请求由原生代办，其它路径 404。
-- CSP 同时写在 `<meta>` 和响应头里：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`。
+- CSP 写在 `<meta>` 和响应头里：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`。响应头另加 `frame-ancestors 'none'`。
 - WebView 设置：开 JS 和 DOM storage；关文件访问、content 访问、`file://` 跨源；禁混合内容；不开多窗口；不给页面任何权限请求（摄像头走文件选择）；关算法深色；只在调试版开远程调试。
-- 导航只留在本来源。其它 `http`、`https` 链接交给系统浏览器，别的协议一律拒绝。
+- 主框架只加载本来源的 `/android.html`。其它 `http`、`https` 链接交给系统浏览器。共享页面打开新窗口链接时调用 `openExternal`。
 - 渲染进程崩了就重建 WebView，从桥的状态恢复，不丢配对。
-- 页面的 `localStorage`（草稿、停留页）按空间分开，同 Web。移除空间时清掉那个空间的数据。
+- 页面的 `localStorage`（草稿、停留页）按空间分开，同 Web。原生移除空间后发布新空间列表，页面清掉被移除空间的本地数据。
 
 ## 4. 桥
 
@@ -87,6 +87,8 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 配对、切换或移除空间后，原生发送新的 `state`。切空间的深链与通知先发目标空间的 `state`，再发 `route`。会话或项目在首次 fleet 到齐后打开。「需要你」定位到布局 H 根页的待答区。
 
+Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成普通启动 Intent。从最近任务恢复或 Activity 重建时跳过旧深链。`kindle` 链接的地址已配对时，直接切到对应空间。
+
 ### 4.4 设置
 
 | key | 值 |
@@ -96,6 +98,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | 只读 | `pushStatus`（一句话）、`notificationsAllowed`、`pushAvailable`、`version`（`{name, build, commit}`） |
 
 改推送设置后，原生在在线的连接上重新插入 `RegisterPush`。
+原生登记摘要推送，供其它空间的待答标记和系统界面使用。
 
 ## 5. 连接
 
@@ -103,24 +106,27 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 - hub 对同一台非 Web 设备只留最新的连接（`protocol.md` 第 3.2 节），所以每个 hub 只有一条：页面的 `HubTransport` 讲协议，原生代管 socket。
 - 原生拨号照旧：先直连，失败再经中转（`RelayClient`），自签的核对指纹，Android 17 要本地网络权限。`Authorization: Bonfire <token>` 只在原生。
+- 只连当前空间时，中转候选来自已配对空间最近一次 fleet 的 `LinkedSpace.relay`。原生发出 CONNECT 验证这条路还能不能走。
 - 只连当前空间。别的空间的红点来自摘要推送。
 - `ClientHello` 的 `platform` 是 `android`，能力是 Web 那一组加 `spaces`（中转列表）和 `pair_requests`（手机批准桌面登录）。
 - 媒体、上传、下载走和这条连接同一条路（直连或中转），同桌面。
 
 ### 5.2 原生旁听和插入
 
-- 原生解开收到的每一帧，但不改也不拦：`Welcome` 确认 hub id 和设备；fleet 的更新喂给常驻通知、小组件和磁贴。
-- 原生自己发的请求用 `2^62` 以上的 id，回复由原生收下；页面不认识这些 id，照它的规矩丢掉（`link.ts`）。
+- 原生解开收到的帧。`Welcome` 的 hub id 和设备 id 要与当前凭据一致，fleet 的更新喂给常驻通知、小组件和磁贴。页面自己的帧保持原字节。
+- 原生请求 id 从 `2^62` 起。带这些 `reply_to` 的帧由原生收下，其它回复照常交给页面。
 - 插入的只有：握手后的 `RegisterPush`、`UnregisterPush`，通知上回答的 `ResolveInteraction`，以及读卡片用的请求。
 
 ### 5.3 后台
 
 - 进后台时页面报 `foreground: false`（`ClientState`），推送接手。60 秒后原生关掉连接，之后 `connect` 回 `false`，直到回到前台；回前台时发 `state`，页面马上重连。
-- 通知上回答：当前空间的连接在线就插入；不在线就临时连一次，答完就关、不重连。页面之后连上会顶掉它，这是预期的。
+- 通知上回答：当前空间的连接在线就插入；不在线就临时连一次，答完就关。
+- 临时连接握手后报 `foreground: false`。回答提问时，在同一连接上订阅 fleet 读卡片。页面重新拨号等该空间的临时连接结束。
 
 ## 6. HTTP 资源
 
-- 图片、视频、头像：页面照旧请求同源的 `/v1/blobs/<id>`、`/v1/personas/fire_keeper`。原生在 `shouldInterceptRequest` 里认出这几种路径，带当前空间的 token 代为请求，转 `Range` 等头，按桌面的规矩回类型（只把图片、视频当原样，别的当下载）和 `Content-Security-Policy: sandbox`。上限 512 MiB。别的 `/v1/` 路径 404。
+- 图片、视频、头像：页面照旧请求同源的 `/v1/blobs/<id>` 和 `/v1/personas/<family>`。两种路径只收 GET、HEAD。家族名须匹配 `^[a-z0-9_]{1,40}$`。原生带当前空间的 token 代为请求，转 `Range` 等头，按桌面的规矩回类型（只把图片、视频当原样，别的当下载）和 `Content-Security-Policy: sandbox`。上限 512 MiB。别的 `/v1/` 路径 404。
+- WebView 响应 API 不支持 304。Firelink 回 304 时，原生保留字节范围，去掉缓存验证头重取一次。媒体和上传代理拒绝重定向。
 - 上传：WebView 拦请求时拿不到请求体，所以走桥（4.2 的 `upload*`）。原生边收边转给 `POST /v1/uploads`，上限 500 MiB，空闲 10 分钟超时。换空间或移除空间时中止。
 - 头像改图（`PUT`）也拿不到请求体：Android 上先不给改，同跨域空间（`web-ui.md` 第 8.1 节）。
 - 下载和「用别的 App 打开」走 `openFile`。
@@ -136,7 +142,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 ## 8. 构建和更新
 
-- `apps/web` 的 `npm run build:android` 出 `dist-android/`（只有 `android.html` 一个入口）。Gradle 编译时把它拷进 `assets/web/`，不提交。可以用 `-Pbonfire.webDist=<目录>` 指定已经编好的。单元测试不需要编网页。
+- `apps/web` 的 `npm run build:android` 出 `dist-android/`（只有 `android.html` 一个入口）。Gradle 组包时把它拷进 `assets/web/`，不提交。默认构建和 `make release-android` 需要 Node.js/npm，可以用 `-Pbonfire.webDist=<目录>` 指定已经编好的目录。单元测试不需要 Node.js。
 - 界面跟着 APK 一起更新，走原来的 App 内更新（`architecture.md` 第 14.3 节）。不从 hub 下载界面。
 - `scripts/check-bundle.ts` 也查 `dist-android/`：有 CSP、没有内联脚本、没有开发用的代码和 token。
 

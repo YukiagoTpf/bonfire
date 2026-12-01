@@ -1,3 +1,7 @@
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -83,6 +87,67 @@ kotlin {
     jvmToolchain(21)
 }
 
+abstract class BundleAndroidWeb @Inject constructor(
+    private val processes: ExecOperations,
+    private val files: FileSystemOperations,
+) : DefaultTask() {
+    @get:Internal abstract val web: DirectoryProperty
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val webInputs: ConfigurableFileCollection
+    @get:InputDirectory @get:Optional @get:PathSensitive(PathSensitivity.RELATIVE) abstract val prebuilt: DirectoryProperty
+    @get:Input abstract val placeholder: Property<Boolean>
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val destination = assets.get().asFile
+        if (placeholder.get()) {
+            files.sync {
+                into(destination)
+            }
+            val empty = destination.resolve("web/android.html")
+            empty.parentFile.mkdirs()
+            empty.writeText("")
+            return
+        }
+        val dist = prebuilt.orNull?.asFile ?: web.get().asFile.let { projectDir ->
+            if (!projectDir.resolve("node_modules").isDirectory) processes.exec {
+                workingDir(projectDir)
+                commandLine("npm", "ci")
+            }
+            processes.exec {
+                workingDir(projectDir)
+                commandLine("npm", "run", "build:android")
+            }
+            projectDir.resolve("dist-android")
+        }
+        check(dist.resolve("android.html").isFile) { "Android WebView assets must include android.html" }
+        files.sync {
+            from(dist) { into("web") }
+            into(destination)
+        }
+    }
+}
+
+val androidDist = providers.gradleProperty("bonfire.webDist")
+val unitOnly = gradle.startParameter.taskNames.let { requested ->
+    requested.isNotEmpty() && requested.all { it.substringAfterLast(':').matches(Regex("test(?:[A-Z][A-Za-z]*UnitTest)?")) }
+}
+val webProject = layout.projectDirectory.dir("../../web")
+val bundleAndroidWeb = tasks.register<BundleAndroidWeb>("bundleAndroidWeb") {
+    web.set(webProject)
+    placeholder.set(unitOnly)
+    if (!unitOnly) {
+        if (androidDist.isPresent) prebuilt.set(layout.dir(androidDist.map { file(it) }))
+        else webInputs.from(webProject.asFileTree.matching {
+            exclude("node_modules/**", "dist*/**", "coverage/**", ".vite/**")
+        })
+    }
+    assets.set(layout.buildDirectory.dir("generated/androidWebAssets"))
+}
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(bundleAndroidWeb, BundleAndroidWeb::assets)
+}
+
 // Protocol classes from the shared definitions (docs/protocol.md §2.1).
 wire {
     sourcePath {
@@ -99,6 +164,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.window)
+    implementation(libs.androidx.webkit)
+    implementation(libs.androidx.splashscreen)
+    implementation(libs.gson)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
@@ -121,4 +189,5 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.json)
 }

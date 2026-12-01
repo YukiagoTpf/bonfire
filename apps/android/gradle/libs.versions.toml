@@ -9,6 +9,10 @@ fragment = "1.9.1"
 lifecycle = "2.11.0"
 coreKtx = "1.19.1"
 window = "1.5.1"
+webkit = "1.18.0"
+splashscreen = "1.2.0"
+gson = "2.13.2"
+json = "20250517"
 okhttp = "5.5.1"
 media3 = "1.11.1"
 coroutines = "1.11.0"
@@ -27,6 +31,10 @@ androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "frag
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
 androidx-window = { module = "androidx.window:window", version.ref = "window" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
+androidx-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splashscreen" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+json = { module = "org.json:json", version.ref = "json" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }

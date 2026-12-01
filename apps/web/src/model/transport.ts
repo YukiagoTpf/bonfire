@@ -1,6 +1,7 @@
 import type { QuestionAnswer } from "./choices";
 import type { ReturnedToComputer, TerminalAccess, TerminalConnection, TerminalListener } from "./terminal";
 import type {
+  AcceptEditsMode,
   Delivery,
   HandoffView,
   HubSnapshot,
@@ -23,7 +24,7 @@ export type Resolution =
   /** `text` as the card says it; `answers`, one per question, when the card has the parts (the real hub keys answers by question). */
   | { kind: "answer"; text: string; answers?: QuestionAnswer[] }
   /** Approved: how the agent goes on, `default` (asks each step) unless said; never left to the agent (it may take auto). */
-  | { kind: "plan"; approve: boolean; mode?: "acceptEdits" | "default"; feedback?: string }
+  | { kind: "plan"; approve: boolean; mode?: AcceptEditsMode | "default"; feedback?: string }
   | { kind: "dialog"; key: string }
   | { kind: "form"; action: "accept" | "decline" | "cancel"; contentJson?: string };
 

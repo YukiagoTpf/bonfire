@@ -6,6 +6,7 @@ import { useNames } from "@/model/names";
 import { allowNeedsConfirm, destructiveConfirm, destructiveLine, SCOPE_WORDS, scopesOffered } from "@/model/permission";
 import { MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
+import { permissionModeName, permissionToolWords } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
@@ -57,7 +58,7 @@ export function InteractionCard({
   if (interaction.state !== "pending") return <Resolved interaction={interaction} />;
   return (
     <div data-pending-card={interaction.kind} className="flex scroll-my-24 flex-col gap-2">
-      <PendingCard interaction={interaction} busy={busy} act={act} />
+      <PendingCard key={interaction.id} interaction={interaction} busy={busy} act={act} />
       {error ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
           {error}
@@ -120,8 +121,12 @@ function PermissionCard({
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
   const offered = scopesOffered(interaction);
-  // Narrowest first; a runtime agent may have no 「只这一次」, or no way to allow at all (only 拒绝 then, 1.11).
-  const [scope, setScope] = useState<PermissionScope>(offered[0]?.scope ?? "once");
+  const [selectedScope, setSelectedScope] = useState<PermissionScope>();
+  const hasSubject = Boolean(interaction.summary.trim());
+  // Only a concrete operation offered once can start with a selected scope (6.4).
+  const defaultScope = hasSubject ? offered.find((option) => option.scope === "once")?.scope : undefined;
+  const scope = offered.find((option) => option.scope === selectedScope)?.scope ?? defaultScope;
+  const words = permissionToolWords(interaction.tool);
   const [explaining, setExplaining] = useState(false);
   const [why, setWhy] = useState("");
   // Cannot be undone: a yes first, not one click (6.1, 6.4).
@@ -130,10 +135,12 @@ function PermissionCard({
   const allow = act("allow", { kind: "permission", allow: true, scope });
   return (
     <Card padding="sm" accent="waiting">
-      <CardTitle icon={PermissionIcon}>{interaction.tool === "edit" ? "要改文件" : interaction.tool === "shell" ? "要运行命令" : `要用 ${interaction.tool}`}</CardTitle>
-      <div className="mt-2">
-        <CodeBlock code={interaction.summary} lines={6} label={interaction.tool === "edit" ? "要改的文件" : "要运行的命令"} />
-      </div>
+      <CardTitle icon={PermissionIcon}>{words.title}</CardTitle>
+      {hasSubject ? (
+        <div className="mt-2">
+          <CodeBlock code={interaction.summary} lines={6} label={words.codeLabel} />
+        </div>
+      ) : null}
       {interaction.reason ? <p className="mt-2 text-xs text-secondary">{interaction.reason}</p> : null}
       {interaction.destructive ? (
         <div className="mt-2">
@@ -161,7 +168,7 @@ function PermissionCard({
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {offered.length > 1 ? (
+          {offered.length > 0 && (offered.length > 1 || !defaultScope) ? (
             <Pill
               label="范围"
               tone={scope === "always" ? "warning" : "default"}
@@ -169,17 +176,17 @@ function PermissionCard({
               menu={
                 <MenuChoices
                   label="允许的范围"
-                  value={scope}
+                  value={scope ?? ""}
                   options={offered.map((o) => ({ value: o.scope, label: SCOPE_WORDS[o.scope].allow, detail: o.detail, warning: o.warning }))}
-                  onChange={setScope}
+                  onChange={(next) => setSelectedScope(next || undefined)}
                 />
               }
             >
-              {`范围：${SCOPE_WORDS[scope].pill}`}
+              {scope ? `范围：${SCOPE_WORDS[scope].pill}` : "选择允许范围"}
             </Pill>
           ) : null}
           <span className="ml-auto flex gap-2">
-            {offered.length > 0 ? (
+            {scope ? (
               <Button size="sm" busy={busy === "allow"} onClick={allowNeedsConfirm(interaction) ? () => setConfirming(true) : allow}>
                 {SCOPE_WORDS[scope].allow}
               </Button>
@@ -203,14 +210,16 @@ function PermissionCard({
           </span>
         </div>
       )}
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title="允许这一步？"
-        description={destructiveConfirm(interaction)}
-        confirmLabel={SCOPE_WORDS[scope].allow}
-        onConfirm={allow}
-      />
+      {scope ? (
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title="允许这一步？"
+          description={destructiveConfirm(hasSubject ? interaction : { ...interaction, summary: interaction.tool })}
+          confirmLabel={SCOPE_WORDS[scope].allow}
+          onConfirm={allow}
+        />
+      ) : null}
     </Card>
   );
 }
@@ -272,6 +281,7 @@ function QuestionCard({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    if (event.target instanceof Element && event.target.closest("[data-option-preview]")) return;
     if (onlyOne) return;
     if (event.key === "ArrowLeft" && step > 0) {
       event.preventDefault();
@@ -309,7 +319,13 @@ function QuestionCard({
               handle={list}
               label={q.question}
               multiple={q.multiSelect}
-              options={q.choices.map((c) => ({ value: c.label, label: c.label, detail: c.detail, recommended: c.recommended }))}
+              options={q.choices.map((c) => ({
+                value: c.label,
+                label: c.label,
+                detail: c.detail,
+                recommended: c.recommended,
+                preview: c.preview ? <CodeBlock code={c.preview} kind="text" label={`${c.label}的预览`} lines={4} wrap={false} copy={false} /> : undefined,
+              }))}
               value={current.picked}
               onChange={(picked) => set(step, q.multiSelect ? { picked } : { picked, own: "" })}
               onPick={(value) => {
@@ -379,6 +395,7 @@ function PlanCard({
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
   const names = useNames();
+  const { acceptEditsMode } = interaction;
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
   return (
@@ -407,9 +424,11 @@ function PlanCard({
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
           {/* How it goes on, in the agent's own words (11.2); never left for the agent to pick (iOS PlanForm). */}
-          <Button size="sm" busy={busy === "approve-edits"} onClick={act("approve-edits", { kind: "plan", approve: true, mode: "acceptEdits" })}>
-            批准，accept edits
-          </Button>
+          {acceptEditsMode ? (
+            <Button size="sm" busy={busy === "approve-edits"} onClick={act("approve-edits", { kind: "plan", approve: true, mode: acceptEditsMode })}>
+              {`批准，${permissionModeName(acceptEditsMode)}`}
+            </Button>
+          ) : null}
           <Button size="sm" busy={busy === "approve-each"} onClick={act("approve-each", { kind: "plan", approve: true, mode: "default" })}>
             批准，逐个确认
           </Button>

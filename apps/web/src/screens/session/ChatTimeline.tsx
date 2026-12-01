@@ -17,6 +17,7 @@ import { HandoffCard, handoffFromBlock } from "./HandoffCard";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
+import { RawNotice } from "./RawNotice";
 import { ProcessSteps } from "./ToolCalls";
 
 /**
@@ -255,6 +256,7 @@ function Part({
       if (block.kind === "handoff") card = <HandoffCard handoff={handoffFromBlock(block)} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />;
       else if (block.kind === "interaction") card = <InteractionCard interaction={block.interaction} onRespond={(r) => onRespond(block.interaction.id, r)} />;
       else if (block.kind === "notice") card = <Notice tone={block.tone}>{block.text}</Notice>;
+      else if (block.kind === "rawNotice") card = <RawNotice {...block} />;
       else if (block.kind === "files") card = <MediaBlock files={block.files} />;
       else if (block.kind === "leader") card = <InlineLeader sessionId={block.sessionId} onOpen={onOpenSession} />;
       if (!card) return null;

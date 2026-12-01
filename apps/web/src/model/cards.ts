@@ -12,7 +12,7 @@ import { NAMES } from "./names";
 import { keeperState, keeperWhere, lastWords, leadersOf, sessionById, sessionName } from "./selectors";
 import type { Resolution, Transport } from "./transport";
 import type { AgentKind, HubSnapshot, InteractionView, SessionView } from "./types";
-import { ATTENTION_TONE, ATTENTION_WORD } from "./words";
+import { ATTENTION_TONE, ATTENTION_WORD, permissionToolWords } from "./words";
 
 /** A time on a card: never cut (ui-guidelines 7.8); one that runs goes by the minute. */
 export type CardTime = { text: string } | { since: number; now: number; style: "for" | "ago" };
@@ -159,13 +159,17 @@ export function escalationCard(snapshot: HubSnapshot, session: SessionView): Int
 const quick = (options: ReadonlyArray<{ label: string; description?: string; recommended?: boolean }>): QuickChoice[] =>
   choicesOf(options).map((c) => (c.recommended ? { label: c.label, recommended: true } : { label: c.label }));
 
+function canAllowFromRow(permission: Extract<InteractionView, { kind: "permission" }>): boolean {
+  return permission.state === "pending" && !permission.destructive && permission.scopes.includes("once") && Boolean(permission.summary.trim());
+}
+
 export function answerData(snapshot: HubSnapshot, session: SessionView): AnswerData {
   const escalation = session.escalation;
   const interaction = escalationCard(snapshot, session);
   if (interaction?.state === "pending") {
     // One that cannot be undone is never allowed from a card away from it (ui-guidelines 6.4): it opens the session.
     // The row's 「允许」 is this once: a card that cannot (a runtime agent's) or must not be (6.4) opens the session.
-    if (interaction.kind === "permission") return interaction.destructive || !interaction.scopes.includes("once") ? { kind: "open", label: "打开会话" } : { kind: "allow" };
+    if (interaction.kind === "permission") return canAllowFromRow(interaction) ? { kind: "allow" } : { kind: "open", label: "打开会话" };
     if (interaction.kind === "dialog") return { kind: "choose", choices: interaction.options.map((o) => ({ label: o.label })) };
     if (interaction.kind === "plan") return { kind: "open", label: "看计划" };
     if (interaction.kind === "form") return { kind: "open", label: "填写表单" };
@@ -196,7 +200,7 @@ export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: 
     card: card?.state === "pending" ? card.kind : undefined,
     title: isKeeper ? `${NAMES.keeper(session.project)}${where ? ` · ${where}` : ""}` : sessionName(session),
     // A permission says what it would run, in monospace (Android 11.7); a path keeps its end.
-    ask: permission ? (permission.tool === "edit" ? "要改" : "要运行") : `${session.role === "leader" ? "Leader 求助：" : ""}${session.escalation?.text ?? session.brief?.ask ?? ""}`,
+    ask: permission ? permissionToolWords(permission.tool).shortTitle : `${session.role === "leader" ? "Leader 求助：" : ""}${session.escalation?.text ?? session.brief?.ask ?? ""}`,
     code: permission ? (permission.tool === "edit" ? middleTruncate(permission.summary, 40) : permission.summary) : undefined,
     meta:
       place === "home"
@@ -252,6 +256,7 @@ export function answer(transport: Transport, snapshot: HubSnapshot, session: Ses
   const respond = (resolution: Resolution) => transport.respond(card?.sessionId ?? session.id, card?.interactionId ?? "", resolution);
   if (pick.kind === "allow") {
     if (interaction?.kind === "permission" && interaction.destructive) return Promise.reject(new Error(DESTRUCTIVE_FROM_ROW));
+    if (interaction?.kind !== "permission" || !canAllowFromRow(interaction)) return Promise.reject(new Error("请打开会话确认这一步"));
     return respond({ kind: "permission", allow: true, scope: "once" });
   }
   const choice = answerData(snapshot, session);

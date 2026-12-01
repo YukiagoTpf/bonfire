@@ -185,6 +185,7 @@ export interface ToolCall {
 }
 
 export type PermissionScope = "once" | "session" | "always";
+export type AcceptEditsMode = "acceptEdits" | "accept-edits";
 
 export type InteractionView =
   | {
@@ -223,12 +224,12 @@ export type InteractionView =
          * then it is read from the label's "(Recommended)", which is taken
          * out of the label for display (model/choices.ts).
          */
-        options: Array<{ label: string; description?: string; recommended?: boolean }>;
+        options: Array<{ label: string; description?: string; recommended?: boolean; preview?: string }>;
       }>;
       state: "pending" | "answered";
       answer?: string;
     }
-  | { kind: "plan"; id: string; markdown: string; state: "pending" | "approved" | "rejected" }
+  | { kind: "plan"; id: string; markdown: string; acceptEditsMode?: AcceptEditsMode; state: "pending" | "approved" | "rejected" }
   | {
       kind: "dialog";
       id: string;
@@ -283,6 +284,7 @@ export type Block =
     }
   | { kind: "interaction"; id: string; interaction: InteractionView }
   | { kind: "notice"; id: string; tone: "info" | "warning" | "error"; text: string }
+  | { kind: "rawNotice"; id: string; event: string; payload?: string }
   | { kind: "workflow"; id: string; name: string; steps: WorkflowStep[] }
   /** Images, videos or shared files produced during a turn (Turn.images, Turn.shared, Item.image). */
   | { kind: "files"; id: string; files: AttachmentView[] }
@@ -336,7 +338,7 @@ export interface QueuedMessage {
 
 export interface BackgroundTaskView {
   id: string;
-  kind: "shell" | "agent" | "monitor";
+  kind: "shell" | "agent" | "monitor" | "workflow" | "schedule";
   description: string;
   state: "running" | "completed" | "failed" | "stopped";
   startedAt: number;

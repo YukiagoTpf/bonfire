@@ -15,6 +15,7 @@ import {
   HandoffState as PHandoffState,
   HostStatus,
   InteractionState,
+  InteractionVia,
   ItemKind,
   PermissionScope as PScope,
   Role as PRole,
@@ -44,6 +45,7 @@ import { personaImageUrl, pickProjectRepoAvatar } from "@/model/personas";
 import type {
   AgentCaps,
   AgentKind,
+  AcceptEditsMode,
   AttachmentView,
   Attention,
   BackgroundTaskView,
@@ -451,13 +453,14 @@ function permissionTool(name: string): string {
 /**
  * The ways a card can be allowed. A runtime agent's own options say it
  * all: only the scopes that have an allow_* option, perhaps not even once
- * (resolution.ts then names that option). Without options, as iOS
+ * (resolution.ts then names that option). Only legacy cards without options
+ * fall back, as iOS
  * (Cards.swift permissionGrants): once, then the grants the agent
  * described, else 「这个会话里」 when its scopes have it; never
  * 「以后都允许」 from the scopes alone, as nothing says what it lets through.
  */
-export function permissionScopes(p: PermissionRequest): Set<PermissionScope> {
-  if (p.options.length > 0) {
+export function permissionScopes(p: PermissionRequest, via?: InteractionVia): Set<PermissionScope> {
+  if (via === InteractionVia.RUNTIME || p.options.length > 0) {
     return new Set(p.options.flatMap((o) => (OPTION_SCOPE[o.kind] ? [OPTION_SCOPE[o.kind] as PermissionScope] : [])));
   }
   const scopes = new Set<PermissionScope>(["once"]);
@@ -478,7 +481,7 @@ function settled(ix: Interaction): "pending" | "resolved" | undefined {
 }
 
 /** A card as the screens draw it; undefined for one no longer there or of an unknown kind. */
-export function interactionView(ix: Interaction): InteractionView | undefined {
+export function interactionView(ix: Interaction, permissionModes: readonly string[] = []): InteractionView | undefined {
   const state = settled(ix);
   if (!state) return undefined;
   const decision = ix.resolution?.decision;
@@ -486,7 +489,7 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
   switch (c.case) {
     case "permission": {
       const p = c.value;
-      const scopes = permissionScopes(p);
+      const scopes = permissionScopes(p, ix.via);
       const order: PermissionScope[] = ["once", "session", "always"];
       const alwaysNote = p.grants.find((g) => g.scope === PScope.ALWAYS)?.note || p.options.find((o) => o.kind === "allow_always")?.scopeNote;
       const answer = decision?.case === "permission" ? decision.value : undefined;
@@ -494,7 +497,7 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
         kind: "permission",
         id: ix.id,
         tool: permissionTool(p.toolName),
-        summary: p.summary || p.toolName,
+        summary: p.summary,
         ...(p.reason ? { reason: p.reason } : {}),
         scopes: order.filter((s) => scopes.has(s)),
         ...(alwaysNote ? { alwaysNote } : {}),
@@ -515,7 +518,11 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
           header: q.header,
           question: q.question,
           multiSelect: q.multiSelect,
-          options: q.options.map((o) => ({ label: o.label, ...(o.description ? { description: o.description } : {}) })),
+          options: q.options.map((o) => ({
+            label: o.label,
+            ...(o.description ? { description: o.description } : {}),
+            ...(o.preview ? { preview: o.preview } : {}),
+          })),
         })),
         state: state === "pending" ? "pending" : "answered",
         ...(state === "resolved" ? { answer: answers.map((a) => [...a.selected, ...(a.text.trim() ? [a.text.trim()] : [])].join("、")).join("；") } : {}),
@@ -524,7 +531,18 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
     case "plan": {
       const answer = decision?.case === "plan" ? decision.value : undefined;
       const approved = answer ? answer.action === "approve" || (answer.action === "" && answer.approve) : false;
-      return { kind: "plan", id: ix.id, markdown: c.value.planMarkdown, state: state === "pending" ? "pending" : approved ? "approved" : "rejected" };
+      const { planMarkdown, allowModeSwitch, allowedModes } = c.value;
+      const acceptEditsMode = ix.via !== InteractionVia.RUNTIME || allowModeSwitch
+        ? permissionModes.find((mode): mode is AcceptEditsMode =>
+          (mode === "acceptEdits" || mode === "accept-edits") && (!allowedModes.length || allowedModes.includes(mode)))
+        : undefined;
+      return {
+        kind: "plan",
+        id: ix.id,
+        markdown: planMarkdown,
+        ...(acceptEditsMode ? { acceptEditsMode } : {}),
+        state: state === "pending" ? "pending" : approved ? "approved" : "rejected",
+      };
     }
     case "dialog": {
       const d = c.value;
@@ -578,7 +596,11 @@ function apiErrorText(e: ApiError | undefined, text: string): string {
 }
 
 /** A notice in a turn, by what happened (Item.notice_kind, Step.label); undefined: not shown. */
-function noticeBlock(id: string, kind: string, text: string, apiError: ApiError | undefined): Block | undefined {
+function noticeBlock(id: string, kind: string, text: string, apiError: ApiError | undefined, rawJson = ""): Block | undefined {
+  if (kind.startsWith("raw:")) {
+    const payload = rawJson.trim() ? rawJson : text;
+    return { kind: "rawNotice", id, event: kind.slice(4), ...(payload.trim() ? { payload } : {}) };
+  }
   const t = text.trim();
   switch (kind) {
     case "interrupted": // the turn's own state says it (ui-guidelines 9.7)
@@ -601,6 +623,9 @@ function noticeBlock(id: string, kind: string, text: string, apiError: ApiError 
 
 const seconds = (from: number, to: number) => (from > 0 && to > from ? Math.round((to - from) / 1000) : 0);
 
+/** Even as the first item, these notices are events inside the turn. */
+const showOpeningNotice = (kind: string): boolean => kind === "compacted" || kind.startsWith("raw:");
+
 /** What started a turn (docs/layout.md 11.3): you, the team, or nobody (a wake-up, a background task, the agent going on). */
 function causeOf(t: Turn, items: ReadonlyMap<number, Item>): { cause: TurnCause; prompt: string } {
   if (t.fromTeam) return { cause: "team", prompt: t.prompt };
@@ -620,7 +645,7 @@ function causeOf(t: Turn, items: ReadonlyMap<number, Item>): { cause: TurnCause;
   }
   if (kind === "wakeup") return { cause: "wake", prompt: text.trim() };
   if (kind === "task_notification") return { cause: "background", prompt: text.trim() };
-  return { cause: "continue", prompt: text.trim() };
+  return { cause: "continue", prompt: showOpeningNotice(kind) ? "" : text.trim() };
 }
 
 /** The items cover the turn: its first and last are here. */
@@ -826,8 +851,8 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
         break;
       }
       case ItemKind.NOTICE: {
-        if (seq === from && !t.prompt.trim()) break; // what started it: the turn's prompt
-        const block = noticeBlock(`${t.turnId}-n${seq}`, item.noticeKind, item.text, item.apiError);
+        if (seq === from && !t.prompt.trim() && !showOpeningNotice(item.noticeKind)) break; // what started it: the turn's prompt
+        const block = noticeBlock(`${t.turnId}-n${seq}`, item.noticeKind, item.text, item.apiError, item.rawJson);
         if (block) {
           close();
           blocks.push(block);
@@ -897,7 +922,7 @@ function blocksFromSteps(t: Turn, session = ""): Block[] {
         break;
       }
       case StepKind.NOTICE: {
-        if (n === 0 && !t.prompt.trim()) break;
+        if (n === 0 && !t.prompt.trim() && !showOpeningNotice(step.label)) break;
         const block = noticeBlock(id, step.label, step.text, step.apiError);
         if (block) blocks.push(block);
         break;
@@ -956,7 +981,12 @@ export function turnView(t: Turn, data: SessionData, seenAt: number, session = "
 
 // --- details and the snapshot -----------------------------------------------------
 
-const TASK_KIND: Record<string, BackgroundTaskView["kind"]> = { agent: "agent", monitor: "monitor" };
+const TASK_KIND = new Map<string, BackgroundTaskView["kind"]>([
+  ["agent", "agent"],
+  ["monitor", "monitor"],
+  ["workflow", "workflow"],
+  ["schedule", "schedule"],
+]);
 const TASK_STATE: Record<string, BackgroundTaskView["state"]> = { running: "running", completed: "completed", failed: "failed", stopped: "stopped" };
 
 /** A queued message's id on the screens: its place and words, which QueueAction names (docs/protocol.md §6.5). */
@@ -1000,12 +1030,12 @@ function turnAt(turns: TurnView[], at: number, within: boolean): string | undefi
  * (handled_by) shows only on its own open page: the home page leaves it to
  * the Leader (docs/protocol.md §5.7).
  */
-function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<string, string>, open: boolean): TurnView[] {
+function placeCards(key: string, turns: TurnView[], fleet: Fleet, placed: Map<string, string>, open: boolean, permissionModes: readonly string[]): TurnView[] {
   const cards: Array<{ ix: Interaction; view: InteractionView }> = [];
   for (const ix of fleet.interactions.values()) {
     if (sessionKey(ix.session) !== key) continue;
     if (ix.handledBy?.sessionId && !open && ix.state === InteractionState.PENDING) continue;
-    const view = interactionView(ix);
+    const view = interactionView(ix, permissionModes);
     if (view) cards.push({ ix, view });
   }
   if (cards.length === 0) return turns;
@@ -1045,19 +1075,22 @@ function isUnchangedTurn(t: Turn): boolean {
 }
 
 export function sessionDetail(s: SessionSummary, data: SessionData | undefined, fleet: Fleet, placed: Map<string, string>, open: boolean): SessionDetail {
-  const key = sessionKey(s.ref);
+  const ref = s.ref;
+  const key = sessionKey(ref);
+  const env = ref ? fleet.envs.get(`${ref.machineId}/${ref.envId}`) : undefined;
+  const { permissionModes } = capsOf(s, env);
   const seenAt = ms(s.seenAtMs);
   const turns = (data?.turns ?? []).filter((t) => !t.abandoned && !isUnchangedTurn(t)).map((t) => turnView(t, data ?? EMPTY_SESSION, seenAt, key));
   const suggestion = data?.live?.suggestion?.trim();
   const hasEarlier = Boolean(data && (data.hasEarlier || data.itemsCapped));
   return {
-    turns: placeCards(key, turns, fleet, placed, open),
+    turns: placeCards(key, turns, fleet, placed, open, permissionModes),
     ...(hasEarlier ? { hasEarlier: true } : {}),
     ...(suggestion ? { suggestions: [suggestion] } : {}),
     queued: s.queued.map((text, i) => ({ id: queuedId(i, text), text })),
     background: s.background.map((b) => ({
       id: b.toolUseId,
-      kind: TASK_KIND[b.kind] ?? "shell",
+      kind: TASK_KIND.get(b.kind) ?? "shell",
       description: b.description || b.summary,
       state: TASK_STATE[b.state] ?? "completed",
       startedAt: ms(b.startedAtMs),

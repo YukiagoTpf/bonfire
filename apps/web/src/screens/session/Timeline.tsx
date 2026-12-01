@@ -17,6 +17,7 @@ import { Spinner } from "@/ui/Spinner";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
+import { RawNotice } from "./RawNotice";
 import { ProcessGroup, WorkflowProgress } from "./ToolCalls";
 
 const CAUSE_ICON: Record<Exclude<TurnCause, "you">, Icon> = {
@@ -257,6 +258,8 @@ function BlockView({
       return <InteractionCard interaction={block.interaction} onRespond={(r) => onRespond(block.interaction.id, r)} />;
     case "notice":
       return <Notice tone={block.tone}>{block.text}</Notice>;
+    case "rawNotice":
+      return <RawNotice {...block} />;
     case "files":
       return <MediaBlock files={block.files} />;
     case "interjection":

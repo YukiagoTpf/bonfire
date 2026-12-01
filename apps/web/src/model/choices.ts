@@ -10,16 +10,18 @@
 export interface Choice {
   label: string;
   detail?: string;
+  preview?: string;
   recommended: boolean;
 }
 
 /** The agent's own mark at the end of a label; goes when the protocol has the field (see above). */
 const MARK = /\s*[(（]\s*(?:recommended|推荐)\s*[)）]\s*$/iu;
 
-export function choicesOf(options: ReadonlyArray<{ label: string; description?: string; recommended?: boolean }>): Choice[] {
+export function choicesOf(options: ReadonlyArray<{ label: string; description?: string; recommended?: boolean; preview?: string }>): Choice[] {
   const choices = options.map((o) => ({
     label: o.label.replace(MARK, ""),
     detail: o.description,
+    ...(o.preview ? { preview: o.preview } : {}),
     recommended: Boolean(o.recommended) || MARK.test(o.label),
   }));
   // Stable: the recommended first, the rest in the agent's order.

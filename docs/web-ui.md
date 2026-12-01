@@ -29,7 +29,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `Button` | 写字的按钮 | variant：primary（一屏一个，1.6）、secondary（细边、`shadow-xs`）、ghost、danger（`danger-solid` 深红底白字，浅深一样）；size：sm、md（默认）、lg，高度是 `ctl-sm/md/lg`；按住 `press`；`busy` 转圈不变宽（1.8），读屏还念原来的字；`done` 对勾加字不变宽（1.12）；busy、done 时不能再点 |
 | `IconButton` | 小按钮 | 必填 `label`（动词 + 对象，1.2）；悬停 400ms 后显示同一句，相邻按钮之间直接切换；size：compact（20，删附件）、sm（`ctl-sm`）、md（`ctl-md`）；手指下点按区域透明补到 44；按住 `press press-icon` |
 | `Menu`、`MenuItem`、`MenuChoices` | 「⋯」、胶囊的选项 | `shadow-popover`、`motion-popup` 从触发点放大；一行 `ctl-row`；危险项最后、红色（1.5）；`detail` 放次要色的小字（「推荐」）；同一个菜单里有一项带图标，其它项也留出图标的位置，字对齐 |
-| `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」；有鼠标时显示 1–9、数字键选（8.11、8.12） |
+| `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」。有鼠标时显示 1–9、数字键选（8.11、8.12）。有预览时放在对应选项下方，保留缩进，不折行 |
 | `ConfirmDialog` | 改不回来的操作 | 居中、`max-w-dialog`、`motion-dialog`；红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
 | `Sheet` | 面板 | 窄屏从下面滑出（带抓手），宽屏从右边出（8.7）；`shadow-dialog`、遮罩 `bg-scrim`；只有正文滚 |
 | `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
@@ -284,13 +284,15 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 会话（`SessionView`） | `fleet` 的会话摘要。id 是 `<机器>/<环境>/<会话>`。能力从这个环境的 `AgentInfo.caps`，老 daemon 没有时按 `actions` 推 |
 | 轮次（`TurnView`） | 订阅了的会话：`SessionSnapshot`、`TurnUpdate`、`SessionItems`、`LiveTail`。有条目时按条目画（同一轮的工具调用按 id 合并，再配结果；插话放在它进来的位置），没有时按 `Turn.steps` 画。快照里缺条目的轮次先按新到旧取最多 6 页；更早的轮次（`TurnsPageRequest`）或超出 6 页的条目在顶部点「加载更早的对话」按需翻页（`loadEarlier`），插入时保持当前滚动位置。不再有人看的会话不画轮次（留着只为续传），免得停在「在跑」 |
 | 卡片 | `fleet` 的交互。协议里卡片不带轮次，按它的时间放进它出现时的那一轮（那一轮开始以后、结束 2 秒以内），之后不挪；还在等的找不到那一轮就放最后一轮；答过的放进它之前最近的一轮（一轮的结束是它最后一条条目的时间，对话框可能在那之后、两轮之间才出来），比这里所有轮次都早的不显示，不堆到最后一轮。没订阅的会话没有轮次时，只把还在等的放进一个只装卡片的轮次，首页的卡才找得到。会话自己的卡在等你、又没有求助（求助是队伍的）时，用这张卡当它的求助（同 iOS `Home.userCard`），行上点开就是这张卡。Leader 管着的 Worker 卡片（`handled_by`）只在打开那个 Worker 时出现 |
-| 权限卡的范围 | 无界面运行时的卡带 agent 自己的选项：只给有 `allow_*` 选项的范围（可能没有「只这一次」），回答总带那个选项的 id，没有就在本地拒绝；拒绝依次用 `deny_once`、`cancel`、`deny_always`。没有选项的卡同 iOS：只这一次，再加 agent 说明了的 `grants`，没有 `grants` 时 `scopes` 里有才给「这个会话里」；不凭 `scopes` 给「以后都允许」。首页行上的「允许」是只这一次：没有这一项、或者改不回来的，改成「打开会话」。会话页上改不回来的先确认（ui-guidelines 6.1、6.4） |
+| 权限卡的文案和范围 | 按工具种类写标题和代码块标签。改文件写「要改文件」，命令写「要运行命令」，其它写「要用 <工具>」和「内容」。运行时卡只给 `allow_*` 对应的范围，空选项只保留拒绝入口。有选项时回答带选项 id，拒绝依次选 `deny_once`、`cancel`、`deny_always`。旧 herdr 卡没有选项时保留「只这一次」和原有的 `grants`、`scopes` 规则。行上只有操作内容可见、支持「只这一次」且可撤回时才可一键允许。完整卡要先选较宽的范围，改不回来的操作先确认（ui-guidelines 6.1、6.4） |
 | 模型名与列表 | 只在显示时换：去掉 `/` 前面的服务商（网关、Pi 的），Claude 的 id 照 iOS 写成「Opus 5.5 · 1M」（`modelName`）；请求里照旧用 agent 的 id。完整列表只在用户点开模型胶囊时发 `ListModels`（它会打开电脑上 agent 的选择器，不在打开会话时问）；读取中转圈、出错在菜单里提示并可重试；带 `relaunch` 的模型确认后先结束再带新模型恢复 |
 | 改动的行数 | 改文件的工具调用要有结果、没出错才算（等着权限的 Write 还没改） |
-| 计划 | 批准时总带模式，同 iOS：「批准，accept edits」或「批准，逐个确认」（`default`）。不留空：herdr 上的 Claude 把空的当成 auto |
+| 计划 | 「批准，逐个确认」发送 `default`。会话提供 accept edits（如 `acceptEdits`、`accept-edits`）且计划允许切换时，才提供相应的批准入口。所有批准带具体模式，因为 herdr 上的 Claude 把空模式当成 auto |
+| 提问 | 选项的 `preview` 以预格式化文字放在该选项下方。读预览或展开长预览时不会选择答案 |
+| 轮次提示 | `compacted` 开轮时也显示「上下文压缩过了」。`raw:*` 显示为次要色的一行「未识别的事件：<类型>」，有内容时折叠显示原文 |
 | 表单卡片 | `FormRequest` 按 `schema_json` 渲染平铺表单字段（字符串含邮箱/网址/日期/密码、数字/整数、布尔、单选 `enum`/`oneOf`、多选数组），本地校验后发 `FormDecision`（`accept` 带 `content_json`，或 `decline`/`cancel`）；不支持的嵌套或超限 schema 失败关闭，只保留拒绝与取消，首页行只打开会话不一键提交 |
 | 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |
-| 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框；输入框已有未发送草稿时换行追加，不覆盖草稿（同 iOS） |
+| 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框，有草稿时换行追加。后台的 `workflow` 和 `schedule` 分别显示「工作流」和「定时任务」，各用对应的图标 |
 | 项目 | hub 报了 `ledger` 时直接取 `fleet.projects`（`ProjectView`，按 `SessionSummary.project_id` 归组，`project_id` 为空留在「独行」）；旧 hub 按工作区名或目录名兜底分组。L1 协议暂无服务端置顶写接口，前端用 `localStorage`（`bonfire.pinnedProjects.v1`）叠加在 `Project.pinned` 上 |
 | 任务、账本 | 任务直接读 `fleet.tasks`，随 `FleetUpdate` 和 `Deleted{kind:"task"}` 实时更新，证据经 `GET /v1/blobs/{id}?session=<leader_session_id>` 复用 `MediaBlock`/`Lightbox`。Git 流水由 daemon 上报，项目页打开时经 `useWatchLedger` 订阅 `ledger/<project_id>` 并拉取 `LedgerPage(20)` 与 `LedgerNotes`（`protocol.md` 第 5.9 节），重连时自动重订并重取；收到 `merged_into` 自动切往目标项目，收到 `refetch` 静默重取不覆盖正在编辑的沉淀草稿 |
 | Fire Keeper 与转交 | `SessionRole.FIRE_KEEPER` 映为 `role: "super"`；空态按 `hub.role` 与本机在线 `runtime` 环境（`env.host_kind == "runtime"`，检查 `env.caps` 是否报 `ledger` 决定是否显示必填工作目录）提供「开一个 Fire Keeper」面板，默认选中首个 `claude` 启动配置。`SessionSummary.handoffs` 按 `created_at_ms` 混排进聊天时间线，4 种状态（`draft`/`sending`/`sent`/`failed`）经 `ConfirmHandoff` 确认并按 5.4、5.7 处理 `MaybeDoneError` |

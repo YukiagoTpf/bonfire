@@ -147,6 +147,7 @@ function showNotification(context, payload) {
 
 function retire(context) {
   context.retired = true;
+  context.uploadController.abort();
   signIn.cancel(context);
   stopWire(context);
   context.directAgent?.destroy();
@@ -202,7 +203,10 @@ function createSpaceWindow(record) {
       webviewTag: false, navigateOnDragDrop: false, spellcheck: false, devTools: !app.isPackaged,
     },
   });
-  const context = { win, session: isolated, record, directAgent: record && verifiedAgent(record.pin), wire: null, waiting: 0, connected: false };
+  const context = {
+    win, session: isolated, record, directAgent: record && verifiedAgent(record.pin),
+    wire: null, waiting: 0, connected: false, uploadController: new AbortController(),
+  };
   contexts.set(win.webContents.id, context);
   const id = win.webContents.id;
   const uiRoot = app.isPackaged ? path.join(process.resourcesPath, 'ui') : path.join(__dirname, '../resources/ui');
@@ -239,6 +243,7 @@ function createSpaceWindow(record) {
   });
   win.on('closed', () => {
     context.retired = true;
+    context.uploadController.abort();
     signIn.cancel(context);
     stopWire(context);
     context.directAgent?.destroy();
@@ -366,6 +371,7 @@ async function savePairedSpace(next, approvalWindow) {
     if (!context.retired && context.record?.id === next.id && context.record !== current) {
       if (context === approvalWindow) {
         // Keep the approval visible briefly, but stop using the replaced credentials now.
+        context.uploadController.abort();
         const wire = stopWire(context);
         if (wire) emitWire(context, wire, { type: 'close', code: 4401 });
         replaced = true;

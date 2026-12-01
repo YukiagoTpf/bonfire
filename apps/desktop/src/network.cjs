@@ -2,6 +2,7 @@ const https = require('node:https');
 const tls = require('node:tls');
 const { createHash, timingSafeEqual } = require('node:crypto');
 const { isIP } = require('node:net');
+const { Readable } = require('node:stream');
 const WebSocket = require('ws');
 
 const maxFrame = 2 * 1024 * 1024;
@@ -164,7 +165,7 @@ function relayAgent(space, offer, token) {
   return agent;
 }
 
-function request(origin, resource, { agent, method = 'GET', headers = {}, body, signal } = {}) {
+function request(origin, resource, { agent, method = 'GET', headers = {}, body, signal, idleTimeoutMs = 45_000 } = {}) {
   const target = new URL(resource, origin);
   if (target.origin !== origin || target.protocol !== 'https:') throw new Error('无效的 Firelink 请求');
   return new Promise((resolve, reject) => {
@@ -176,9 +177,13 @@ function request(origin, resource, { agent, method = 'GET', headers = {}, body, 
       }
       resolve(res);
     });
-    req.setTimeout(45_000, () => req.destroy(new Error('Firelink 请求超时')));
+    req.setTimeout(idleTimeoutMs, () => req.destroy(new Error('Firelink 请求超时')));
     req.once('error', reject);
-    req.end(body);
+    if (body instanceof Readable) {
+      body.once('error', (error) => req.destroy(error));
+      req.once('close', () => body.destroy());
+      body.pipe(req);
+    } else req.end(body);
   });
 }
 

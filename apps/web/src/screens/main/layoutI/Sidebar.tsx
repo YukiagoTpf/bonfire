@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { projectById } from "@/model/selectors";
+import { hasSessionDraft, projectById } from "@/model/selectors";
 import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
@@ -14,6 +14,7 @@ import { ScrollArea } from "@/ui/ScrollArea";
 import { Separator } from "@/ui/Separator";
 import { Tooltip } from "@/ui/Tooltip";
 
+import { DraftMark } from "../DraftMark";
 import { nameOf } from "../layoutH/names";
 import { askSpoken, type NeedYouItem } from "../layoutH/useAsks";
 import { NeedYouList } from "../NeedYouList";
@@ -65,6 +66,7 @@ export function RepoSidebar({
 
   const projects = treeReposOf(hub, local?.machineId);
   const soloSessions = soloSessionsOf(hub, local?.machineId);
+  const runningFk = hub.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
   const selectedSessionId = view.kind === "session" ? view.id : undefined;
   const activeNeedYouId =
     selectedSessionId ??
@@ -77,6 +79,7 @@ export function RepoSidebar({
     const isExpanded = hasChildren && Boolean(expanded[repo.key]);
     const isAsking = projectTreeState(hub, repo) === "asks";
     const askCount = isAsking ? projectTreeAskCount(hub, repo) : 0;
+    const hasSmithDraft = Boolean(repo.smith && hasSessionDraft(repo.smith));
     const current = view.kind === "project" && view.key === repo.key;
     const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
 
@@ -112,6 +115,7 @@ export function RepoSidebar({
               repo.project,
               isAsking ? askSpoken(Math.max(askCount, 1)) : "",
               !isExpanded && liveLeaders.length ? `${liveLeaders.length} 个 Leader` : "",
+              hasSmithDraft ? "草稿" : "",
             ]
               .filter(Boolean)
               .join("，")}
@@ -120,6 +124,7 @@ export function RepoSidebar({
           >
             <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
             <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+            {hasSmithDraft ? <DraftMark /> : null}
             {isExpanded ? (
               repo.machine ? (
                 <span className="max-w-16 shrink-0 truncate text-xs text-tertiary">{repo.machine.split(" · ")[0]}</span>
@@ -145,7 +150,7 @@ export function RepoSidebar({
                     type="button"
                     data-tree-session={l.id}
                     aria-current={active ? "page" : undefined}
-                    aria-label={`${nameOf(l)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}`}
+                    aria-label={`${nameOf(l)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${hasSessionDraft(l) ? "，草稿" : ""}`}
                     onClick={() => onView({ kind: "session", id: l.id })}
                     className={cn(
                       "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -154,6 +159,7 @@ export function RepoSidebar({
                   >
                     <StateMark state={state} />
                     <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(l)}</span>
+                    {hasSessionDraft(l) ? <DraftMark /> : null}
                   </button>
                 </li>
               );
@@ -187,6 +193,7 @@ export function RepoSidebar({
           >
             <FireKeeperAvatar size="sm" />
             <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
+            {runningFk && hasSessionDraft(runningFk) ? <DraftMark /> : null}
           </button>
         </Tooltip>
         {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
@@ -228,7 +235,7 @@ export function RepoSidebar({
                         type="button"
                         data-tree-session={s.id}
                         aria-current={active ? "page" : undefined}
-                        aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}`}
+                        aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${hasSessionDraft(s) ? "，草稿" : ""}`}
                         onClick={() => onView({ kind: "session", id: s.id })}
                         className={cn(
                           "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -237,6 +244,7 @@ export function RepoSidebar({
                       >
                         <StateMark state={state} />
                         <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
+                        {hasSessionDraft(s) ? <DraftMark /> : null}
                       </button>
                     </li>
                   );
@@ -299,7 +307,7 @@ function EndedTreeLeaders({
                   type="button"
                   data-tree-session={l.id}
                   aria-current={active ? "page" : undefined}
-                  aria-label={`${nameOf(l)}，已结束`}
+                  aria-label={`${nameOf(l)}，已结束${hasSessionDraft(l) ? "，草稿" : ""}`}
                   onClick={() => onOpen(l.id)}
                   className={cn(
                     "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-secondary outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -308,6 +316,7 @@ function EndedTreeLeaders({
                 >
                   <StateMark state="ended" />
                   <span className="min-w-0 flex-1 truncate">{nameOf(l)}</span>
+                  {hasSessionDraft(l) ? <DraftMark /> : null}
                 </button>
               </li>
             );

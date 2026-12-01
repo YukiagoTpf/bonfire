@@ -174,4 +174,38 @@ describe("Layout I shell & desktop title bar", () => {
     const css = readFileSync(fileURLToPath(new URL("../../../styles/tokens.css", import.meta.url)), "utf8");
     expect(css).toMatch(/@utility outline-2\s*\{[^}]*--tw-outline-style:\s*solid;/);
   });
+
+  it("renders 草稿 mark on RepoSidebar rows for non-empty drafts and skips cleared empty tombstones", () => {
+    const transport = new FakeTransport({
+      title: "sidebar-draft",
+      snapshot: () => {
+        const snap = SCENARIOS.default.snapshot();
+        snap.sessions = snap.sessions.map((s) => {
+          if (s.id === "claude:l-login") return { ...s, draft: { text: "补充日志", deviceName: "my-phone", at: snap.now } };
+          if (s.id === "claude:s-plan") return { ...s, draft: { text: "", deviceName: "my-phone", at: snap.now } };
+          return s;
+        });
+        return snap;
+      },
+    });
+    const html = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <RepoSidebar
+          view={{ kind: "fire-keeper" }}
+          expanded={{ "acme-api": true }}
+          onToggleProject={() => {}}
+          onView={() => {}}
+          onNewSession={() => {}}
+        />
+      </TransportProvider>,
+    );
+    const needYouLogin = html.match(/data-need-you="claude:l-login"[\s\S]*?<\/button>/u)?.[0];
+    const treeLogin = html.match(/data-tree-session="claude:l-login"[\s\S]*?<\/button>/u)?.[0];
+    const treeSolo = html.match(/data-tree-session="claude:s-plan"[\s\S]*?<\/button>/u)?.[0];
+    expect(needYouLogin).toContain("data-draft-mark=");
+    expect(treeLogin).toContain("data-draft-mark=");
+    expect(treeSolo).toBeDefined();
+    expect(treeSolo).not.toContain("data-draft-mark=");
+    expect(html).toContain("草稿");
+  });
 });

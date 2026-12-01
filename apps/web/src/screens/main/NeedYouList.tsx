@@ -1,6 +1,8 @@
 import { useHub } from "@/model/hub";
+import { hasSessionDraft } from "@/model/selectors";
 import { cn } from "@/ui/cn";
 
+import { DraftMark } from "./DraftMark";
 import { needYouItems, type NeedYouItem } from "./layoutH/useAsks";
 
 /**
@@ -38,7 +40,7 @@ export function NeedYouList({
               <button
                 type="button"
                 data-need-you={item.session.id}
-                aria-label={`${item.title}，${item.where}，${item.question}`}
+                aria-label={`${item.title}，${item.where}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
                 onClick={() => onSelect(item)}
                 className={cn(
                   "flex min-w-0 flex-1 cursor-pointer flex-col items-stretch justify-center rounded-md px-2 py-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -46,7 +48,10 @@ export function NeedYouList({
                   active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                 )}
               >
-                <span className="truncate text-sm font-medium text-text">{item.title}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
+                  {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                </span>
                 <span className="truncate text-xs text-tertiary">{`${item.where} · ${item.question}`}</span>
               </button>
             </li>

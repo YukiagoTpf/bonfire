@@ -167,3 +167,8 @@ export function lastWords(snapshot: HubSnapshot, sessionId: string): string {
   }
   return "";
 }
+
+/** Whether a session currently has non-whitespace unsynced or synced draft text (cleared tombstones carry empty text). */
+export function hasSessionDraft(session: Pick<SessionView, "draft"> | undefined): boolean {
+  return Boolean(session?.draft?.text.trim());
+}

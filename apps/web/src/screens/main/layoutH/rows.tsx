@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { keeperRow } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
-import { keeperState, lastWords, projectById, sessionById } from "@/model/selectors";
+import { hasSessionDraft, keeperState, lastWords, projectById, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
@@ -21,6 +21,7 @@ import { Reveal } from "@/ui/Reveal";
 import { StateLabel, StatusDot } from "@/ui/StatusDot";
 
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
+import { DraftMark } from "../DraftMark";
 import type { Repo } from "../layoutI/model";
 import type { OpenSession } from "../parts";
 import { AskPanel } from "./AskPanel";
@@ -138,9 +139,10 @@ export function SmithRow({
             onClick={() => onDispatch(!dispatching)}
           />
         }
+        meta={hasSessionDraft(keeper) ? <DraftMark /> : undefined}
         selected={selected}
         expanded={ask ? Boolean(open) : undefined}
-        label={`${smithName(hub, keeper)}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}`}
+        label={`${smithName(hub, keeper)}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}${hasSessionDraft(keeper) ? "，草稿" : ""}`}
         onOpen={() => (ask ? asks.toggle(keeper.id) : onOpen(keeper.id))}
       />
       <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} /> : null}</Reveal>
@@ -292,9 +294,10 @@ export function LeaderRow({
             </span>
           )
         }
+        meta={hasSessionDraft(leader) ? <DraftMark /> : undefined}
         selected={selected}
         expanded={ask ? Boolean(open) : undefined}
-        label={`${name}${project ? `，${leader.project}` : ""}，${ask ? `${askSpoken()}：${line}` : `${word}${spoken ? `，${spoken}` : ""}`}`}
+        label={`${name}${project ? `，${leader.project}` : ""}，${ask ? `${askSpoken()}：${line}` : `${word}${spoken ? `，${spoken}` : ""}`}${hasSessionDraft(leader) ? "，草稿" : ""}`}
         onOpen={() => (ask ? asks.toggle(leader.id) : onOpen(leader.id))}
       />
       <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(ask.worker?.id ?? leader.id)} onClose={asks.collapse} /> : null}</Reveal>
@@ -384,9 +387,10 @@ export function ProjectTreeRow({
             onClick={() => onDispatch(!dispatching)}
           />
         }
+        meta={liveSmith && hasSessionDraft(liveSmith) ? <DraftMark /> : undefined}
         selected={selected}
         expanded={ask ? Boolean(open) : undefined}
-        label={`${repo.project}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}`}
+        label={`${repo.project}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}${liveSmith && hasSessionDraft(liveSmith) ? "，草稿" : ""}`}
         onOpen={() => (ask && liveSmith ? asks.toggle(liveSmith.id) : onOpenProjectChat(repo))}
       />
       <Reveal open={Boolean(open)}>
@@ -467,9 +471,10 @@ export function SoloRow({
           )
         }
         tone={ask ? undefined : answered ? "idle" : ATTENTION_TONE[session.attention]}
+        meta={hasSessionDraft(session) ? <DraftMark /> : undefined}
         selected={selected}
         expanded={ask ? Boolean(open) : undefined}
-        label={`${name}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : word}`}
+        label={`${name}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : word}${hasSessionDraft(session) ? "，草稿" : ""}`}
         onOpen={() => (ask ? asks.toggle(session.id) : onOpen(session.id))}
       />
       <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(session.id)} onClose={asks.collapse} /> : null}</Reveal>

@@ -4,7 +4,7 @@ import { ago } from "@/model/format";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { lastWords, projectById } from "@/model/selectors";
+import { hasSessionDraft, lastWords, projectById } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
 import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
@@ -20,6 +20,7 @@ import { StateLabel } from "@/ui/StatusDot";
 
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { PairRequestCards } from "../PairRequests";
+import { DraftMark } from "../DraftMark";
 import { projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
@@ -204,13 +205,14 @@ export function RootList({
                 avatar={<FireKeeperAvatar size="md" />}
                 title={NAMES.superAgent}
                 subtitle={fkSubtitle}
+                meta={runningFk && hasSessionDraft(runningFk) ? <DraftMark /> : undefined}
                 time={runningFk ? ago(runningFk.updatedAt, hub.now) : undefined}
                 tone={runningFk?.attention === "working" ? "working" : undefined}
                 chevron={variant === "phone"}
                 selected={selectedFireKeeper}
                 label={
                   runningFk
-                    ? `${NAMES.superAgent}，${runningFk.attention === "working" ? "正在回复" : fkLast || fleet || "空闲"}`
+                    ? `${NAMES.superAgent}，${runningFk.attention === "working" ? "正在回复" : fkLast || fleet || "空闲"}${hasSessionDraft(runningFk) ? "，草稿" : ""}`
                     : `${NAMES.superAgent}，还没有开启`
                 }
                 onOpen={onOpenFireKeeper}
@@ -236,7 +238,7 @@ export function RootList({
                           type="button"
                           data-need-you={item.session.id}
                           aria-current={active ? "true" : undefined}
-                          aria-label={`${item.title}，${item.where}，${item.question}`}
+                          aria-label={`${item.title}，${item.where}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
                           onClick={() => onJumpAsk(item)}
                           className={cn(
                             "mx-1 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
@@ -245,7 +247,10 @@ export function RootList({
                         >
                           <StateMark state="asks" />
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="truncate text-base font-medium text-text">{item.title}</span>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{item.title}</span>
+                              {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                            </span>
                             <span className="truncate text-sm text-secondary">{`${item.where} · ${item.question}`}</span>
                           </span>
                           <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
@@ -266,6 +271,7 @@ export function RootList({
                   {repos.map((repo) => {
                     const runningCount = runningLeaders(repo);
                     const liveSmith = repo.smith ?? repo.smiths?.[0];
+                    const hasDraft = Boolean(liveSmith && hasSessionDraft(liveSmith));
                     const treeState = projectTreeState(hub, repo);
                     const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? liveSmith?.repoAvatar ?? repo.lastSmith?.repoAvatar;
                     const subtitle =
@@ -278,7 +284,18 @@ export function RootList({
                       treeState === "asks" || treeState === "error" || treeState === "working" || treeState === "unseen" ? (
                         <StateMark state={treeState} />
                       ) : undefined;
-                    const spokenState = treeState === "idle" ? subtitle : `${subtitle}，${STATE_WORDS[treeState]}`;
+                    const rowMeta =
+                      hasDraft || mark ? (
+                        <>
+                          {hasDraft ? <DraftMark /> : null}
+                          {mark}
+                        </>
+                      ) : undefined;
+                    const spokenParts = [
+                      subtitle,
+                      treeState === "idle" ? "" : STATE_WORDS[treeState],
+                      hasDraft ? "草稿" : "",
+                    ].filter(Boolean);
                     return (
                       <li key={repo.key} data-repo={repo.key}>
                         <ListRow
@@ -287,10 +304,10 @@ export function RootList({
                           avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
                           title={repo.project}
                           subtitle={subtitle}
-                          meta={mark}
+                          meta={rowMeta}
                           chevron
                           selected={selectedProjectKey === repo.key}
-                          label={`${repo.project}，${spokenState}`}
+                          label={`${repo.project}，${spokenParts.join("，")}`}
                           onOpen={() => onOpenProject(repo)}
                         />
                       </li>

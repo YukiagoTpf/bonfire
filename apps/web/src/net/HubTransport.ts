@@ -910,7 +910,7 @@ export class HubTransport implements Transport {
    * (docs/protocol.md §5.7). Always on a computer, as the apps do: the
    * Keeper's, else where the project last ran (docs/layout.md 11.2).
    */
-  async askKeeper(projectId: string, text: string): Promise<void> {
+  async askKeeper(projectId: string, text: string): Promise<string | undefined> {
     const project = this.fleet.projects.get(projectId);
     const inProject = [...this.fleet.sessions.values()].filter((s) =>
       this.caps.ledger ? s.projectId === projectId || projectOf(s) === projectId : projectOf(s) === projectId,
@@ -919,7 +919,7 @@ export class HubTransport implements Transport {
     const last = [...inProject].sort((a, b) => Number(b.updatedAtMs - a.updatedAtMs))[0];
     const where = keeper ?? last;
     const loc = project?.locations[0];
-    await plain(
+    const reply = await plain(
       this.link.call({
         case: "askKeeper",
         value: create(AskKeeperSchema, {
@@ -932,6 +932,8 @@ export class HubTransport implements Transport {
       }, KEEPER_TIMEOUT),
       MAYBE.keeper,
     );
+    // The Smith it went to, a new one too: kept until the fleet says so, so it can be opened right away.
+    return reply.body.case === "keeperReply" && reply.body.value.keeper ? this.remember(reply.body.value.keeper) : undefined;
   }
 
   // --- Transport: ledger, projects and Fire Keeper (L3) ----------------------
@@ -1123,7 +1125,7 @@ export class HubTransport implements Transport {
     }), "可能已经开始换 agent，请查看当前进度");
   }
 
-  startDesktopSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
+  startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
     return this.launchSession(input, SessionRole.UNSPECIFIED);
   }
 
@@ -1150,14 +1152,21 @@ export class HubTransport implements Transport {
     }
     if (reply.body.case !== "sessionSummary") throw new Error("Firelink 没有返回开启结果");
     const sum = reply.body.value;
+    this.remember(sum);
+    return sessionView(sum, this.fleet, Date.now(), this.caps.ledger);
+  }
+
+  /** A session the hub just answered with, put in the fleet before its FleetUpdate arrives; its key. */
+  private remember(sum: SessionSummary): string | undefined {
     const key = sessionKey(sum.ref);
-    if (key) {
+    if (!key) return undefined;
+    if (!this.fleet.sessions.has(key)) {
       const sessions = new Map(this.fleet.sessions);
       sessions.set(key, sum);
       this.fleet = { ...this.fleet, sessions };
       this.changed();
     }
-    return sessionView(sum, this.fleet, Date.now(), this.caps.ledger);
+    return key;
   }
 
   async confirmHandoff(handoffId: string): Promise<HandoffView> {

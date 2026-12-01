@@ -5,7 +5,8 @@ import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { ComputerIcon, SettingsIcon } from "@/ui/icons";
+import { AddIcon, ComputerIcon, SettingsIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
 import { StatusDot } from "@/ui/StatusDot";
 import { Tooltip } from "@/ui/Tooltip";
 
@@ -24,7 +25,7 @@ export type View = { kind: "fire-keeper" } | { kind: "repo"; key: string } | { k
  *   sessions without `project_id`, and settings at the bottom.
  * - On a legacy hub: repos grouped by computer as in §12.5.
  */
-export function RepoSidebar({ view, onView }: { view: View; onView: (view: View) => void }) {
+export function RepoSidebar({ view, onView, onNewSession }: { view: View; onView: (view: View) => void; onNewSession?: () => void }) {
   const hub = useHub();
   const local = useLocalMachine();
   const hasLedger = hub.hub.caps.ledger;
@@ -74,14 +75,14 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
   return (
     <nav aria-label={hasLedger ? `${NAMES.superAgent}、项目和设置` : `${NAMES.superAgent}、仓库和设置`} className="flex w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
       <SpaceSwitcher variant="rail" />
-      <div className="flex h-10 shrink-0 items-center px-2">
+      <div className="flex h-10 shrink-0 items-center gap-1 px-2">
         <Tooltip label={`${NAMES.superAgent}（${MOD}J 来回切）`}>
           <button
             type="button"
             aria-current={view.kind === "fire-keeper" ? "page" : undefined}
             onClick={() => onView({ kind: "fire-keeper" })}
             className={cn(
-              "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-focus",
+              "flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-focus",
               view.kind === "fire-keeper" ? "bg-selected" : "hover:bg-hover",
             )}
           >
@@ -89,6 +90,8 @@ export function RepoSidebar({ view, onView }: { view: View; onView: (view: View)
             <span className="min-w-0 flex-1 truncate">{NAMES.superAgent}</span>
           </button>
         </Tooltip>
+        {/* A session of your own on any computer (owner): what the phone's 「新建会话」 does. */}
+        {onNewSession ? <IconButton icon={AddIcon} size="sm" label="新建会话" onClick={onNewSession} /> : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto pb-2">
         {hasLedger ? (

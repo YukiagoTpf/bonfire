@@ -12,7 +12,7 @@ export const smithTabId = (sessionId: string) => `smith:${sessionId}`;
 export const isSmithTab = (key: string) => key === SMITH_TAB || key.startsWith("smith:");
 export const isPinnedTab = (key: string) => key === PROJECT_TAB || isSmithTab(key);
 
-/** Which tab opens first in a workspace: Smith when present, else 「项目」 (ledger) or first solo session. */
+/** Which tab opens first in a workspace: Smith when one runs, else 「项目」 (ledger) or first solo session. */
 export function defaultTabOf(repo: Repo, hasLedger = false): string {
   if (repo.isSolo) return repo.solo[0]?.id ?? repo.leaders[0]?.id ?? SMITH_TAB;
   if (hasLedger) {
@@ -64,8 +64,9 @@ export function initialLayout(firstTab = SMITH_TAB): RepoLayout {
 
 /**
  * The repo's tabs in order:
- * - Canonical project (`hasLedger && !repo.isSolo`): Smith tab(s) (if any), fixed 「项目」 tab
- *   (first tab when there is no Smith, docs/layout.md §12.7), Leaders, opened solo sessions.
+ * - Canonical project (`hasLedger && !repo.isSolo`): Smith tab(s), fixed 「项目」 tab, Leaders,
+ *   opened solo sessions. With no Smith running the Smith tab stays: there it is started
+ *   (dispatch) or the last one read and resumed (docs/layout.md §12.5, §12.7).
  * - 「独行」 bucket (`repo.isSolo`): its solo & leader sessions.
  * - Legacy hub: Smith, Leaders, opened solo sessions.
  */
@@ -78,7 +79,7 @@ export function tabsOf(layout: RepoLayout, repo: Repo, hasLedger = false): strin
   const others = layout.opened.filter((id) => !leaders.includes(id) && !layout.closed.includes(id) && repo.solo.some((s) => s.id === id));
   if (hasLedger) {
     const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
-    const smithTabs = smiths.map((s, i) => (i === 0 ? SMITH_TAB : smithTabId(s.id)));
+    const smithTabs = smiths.length > 0 ? smiths.map((s, i) => (i === 0 ? SMITH_TAB : smithTabId(s.id))) : [SMITH_TAB];
     return [...smithTabs, PROJECT_TAB, ...leaders, ...others];
   }
   return [SMITH_TAB, ...leaders, ...others];

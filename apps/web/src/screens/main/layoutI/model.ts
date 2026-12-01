@@ -43,6 +43,8 @@ export interface Repo {
   smith?: Session;
   /** All live Smiths in this workspace (multiple when a canonical project runs Smiths on more than one computer). */
   smiths?: Session[];
+  /** With no live Smith: the one that ran last, ended, so its conversation still opens in the Smith tab (and resumes). */
+  lastSmith?: Session;
   /** Its Leaders in the order they started, the ended ones too (their tabs show a check). */
   leaders: Session[];
   solo: Session[];
@@ -183,6 +185,7 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
         machine: machines.join(" · "),
         smith: smiths[0],
         smiths,
+        lastSmith: smiths.length === 0 ? lastEnded(mine) : undefined,
         leaders,
         solo,
       });
@@ -214,10 +217,10 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
     const leaders = mine.filter((s) => s.role === "leader").sort(order);
     const solo = mine.filter((s) => s.role === "solo").sort(order);
     if (smiths.length === 0) {
-      const lastSmith = mine.filter((s) => s.role === "keeper").sort(byStart).at(-1);
+      const lastSmith = lastEnded(mine);
       const machine = lastSmith?.machine ?? mine[0]?.machine ?? hub.projects.find((p) => p.id === project)?.machines[0] ?? "";
       const base = `${project}@${machine}`;
-      out.push({ key: base, base, project, machine, smiths: [], leaders, solo });
+      out.push({ key: base, base, project, machine, smiths: [], lastSmith, leaders, solo });
       continue;
     }
     const smithIds = new Set(smiths.map((k) => k.id));
@@ -243,6 +246,11 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
   return out;
 }
 
+/** The Smith that started last among `sessions`, all ended (callers ask only when none runs). */
+function lastEnded(sessions: Session[]): Session | undefined {
+  return sessions.filter((s) => s.role === "keeper").sort(byStart).at(-1);
+}
+
 /** A directory's last part: "/home/me/acme-api-2" → "acme-api-2". */
 function dirTail(dir: string | undefined): string | undefined {
   return dir?.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || undefined;
@@ -258,7 +266,7 @@ export function findRepo(repos: Repo[], key: string | undefined, sessions: reado
   const exact = repos.find((r) => r.key === key);
   if (exact) return exact;
   const same = repos.filter((r) => key === r.base || key.startsWith(`${r.base}@`));
-  const holds = (r: Repo) => sessions.some((id) => repoSmiths(r).some((k) => k.id === id) || r.leaders.some((l) => l.id === id) || r.solo.some((x) => x.id === id));
+  const holds = (r: Repo) => sessions.some((id) => repoSmiths(r).some((k) => k.id === id) || r.lastSmith?.id === id || r.leaders.some((l) => l.id === id) || r.solo.some((x) => x.id === id));
   return same.find(holds) ?? same[0];
 }
 
@@ -280,7 +288,9 @@ export function repoOfSession(hub: HubSnapshot, repos: Repo[], id: string | unde
   const s = hub.sessions.find((x) => x.id === id);
   if (!s) return undefined;
   const target = s.role === "worker" ? (hub.sessions.find((x) => x.id === s.parentId) ?? s) : s;
-  return repos.find((r) => repoSmiths(r).some((k) => k.id === target.id) || r.leaders.some((l) => l.id === target.id) || r.solo.some((x) => x.id === target.id));
+  return repos.find(
+    (r) => repoSmiths(r).some((k) => k.id === target.id) || r.lastSmith?.id === target.id || r.leaders.some((l) => l.id === target.id) || r.solo.some((x) => x.id === target.id),
+  );
 }
 
 /** Live Leaders: the count beside a repo's name. */

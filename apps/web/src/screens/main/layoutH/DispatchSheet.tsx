@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
-import { projectById, projectKeepers } from "@/model/selectors";
+import { projectById, projectKeepers, smithMachine } from "@/model/selectors";
 import { NAMES } from "@/model/names";
 import { failureText, putBack } from "@/model/transport";
 import { LineInput } from "@/ui/LineInput";
@@ -55,7 +55,15 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
               onSend={(text) => {
                 setResult(null);
                 transport.askKeeper(project, text).then(
-                  () => setResult({ tone: "done", text: `已发给 ${name}` }),
+                  (opened) => {
+                    // A Smith started for this opens right away; one that was running says where it went.
+                    if (opened && !keeper) {
+                      onOpenChange(false);
+                      onOpen(opened);
+                      return;
+                    }
+                    setResult({ tone: "done", text: `已发给 ${name}` });
+                  },
                   (e: unknown) => {
                     if (putBack(e)) setDraft(text);
                     setResult({ tone: "error", text: failureText("没发出去", e) });
@@ -64,7 +72,7 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
               }}
             />
             <p className="text-xs text-secondary">
-              {keeper ? `${keeper.machine} · ${keeper.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}` : `还没有 ${name}，会在 ${hub.machines[0]?.name ?? "这台电脑"} 上开一个`}
+              {keeper ? `${keeper.machine} · ${keeper.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}` : `还没有 ${name}，会在 ${smithMachine(hub, project) ?? "这台电脑"} 上开一个`}
             </p>
             {result ? (
               <Notice

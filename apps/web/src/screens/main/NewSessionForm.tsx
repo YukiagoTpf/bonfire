@@ -1,21 +1,29 @@
 import { useEffect, useId, useState } from "react";
 
-import { MaybeDoneError, failureText, type LauncherOption } from "@/model/transport";
-import type { EnvView } from "@/model/types";
-import type { HubTransport } from "@/net/HubTransport";
+import { MaybeDoneError, failureText, type LauncherOption, type Transport } from "@/model/transport";
+import type { EnvView, ProjectLocationView } from "@/model/types";
 import { pickDefaultLauncher } from "@/screens/project/projectState";
 import { Button } from "@/ui/Button";
 import { Notice } from "@/ui/Notice";
 
 const keyOf = (env: EnvView) => `${env.machineId}/${env.envId}`;
 
-export default function NewSession({ envs, machineId, transport, close, opened }: {
-  envs: EnvView[]; machineId?: string; transport: HubTransport; close(): void; opened(id: string): void;
+/**
+ * 「新建会话」 (owner, StartSession without a role): computer and environment,
+ * launcher, directory. Used by the desktop's 「本机」 panel and layout I.
+ * `machineId` is preferred (this computer); `locations`, a project's
+ * directories, fill the directory for the picked environment until the
+ * user types one.
+ */
+export default function NewSessionForm({ envs, machineId, locations = [], transport, close, closeLabel = "返回本机", opened }: {
+  envs: EnvView[]; machineId?: string; locations?: ProjectLocationView[]; transport: Transport; close(): void; closeLabel?: string; opened(id: string): void;
 }) {
-  const initial = envs.find((option) => option.machineId === machineId && option.hostKind === "runtime")
-    ?? envs.find((option) => option.machineId === machineId) ?? envs[0];
+  const at = (option: EnvView) => locations.some((l) => l.machineId === option.machineId && l.envId === option.envId);
+  const initial = envs.find((option) => option.machineId === machineId && at(option))
+    ?? envs.find((option) => option.machineId === machineId && option.hostKind === "runtime")
+    ?? envs.find((option) => option.machineId === machineId) ?? envs.find(at) ?? envs[0];
   const [selected, setSelected] = useState(() => initial ? keyOf(initial) : "");
-  const [cwd, setCwd] = useState("");
+  const [typed, setCwd] = useState<string>();
   const [launcher, setLauncher] = useState("");
   const [resolved, setResolved] = useState<{ key: string; list: LauncherOption[]; error?: string }>();
   const [error, setError] = useState("");
@@ -24,6 +32,7 @@ export default function NewSession({ envs, machineId, transport, close, opened }
   const environment = envs.find((option) => keyOf(option) === selected);
   const envID = environment?.envId;
   const computer = environment?.machineId;
+  const cwd = typed ?? locations.find((l) => l.machineId === computer && l.envId === envID)?.dir ?? "";
   const launcherID = useId();
   const directoryID = useId();
   const environmentID = useId();
@@ -46,7 +55,7 @@ export default function NewSession({ envs, machineId, transport, close, opened }
     if (!environment || !canStart) return;
     setBusy(true);
     setError("");
-    void transport.startDesktopSession({ machineId: environment.machineId, envId: environment.envId, cwd: cwd.trim(), launcher })
+    void transport.startSession({ machineId: environment.machineId, envId: environment.envId, cwd: cwd.trim(), launcher })
       .then((session) => opened(session.id))
       .catch((cause: unknown) => {
         if (cause instanceof MaybeDoneError) setUncertain(true);
@@ -72,7 +81,7 @@ export default function NewSession({ envs, machineId, transport, close, opened }
       </label>
       {(error || options?.error) && <Notice tone="error">{error || options?.error}</Notice>}
       <div className="flex justify-end gap-2">
-        <Button variant="ghost" disabled={busy} onClick={close}>返回本机</Button>
+        <Button variant="ghost" disabled={busy} onClick={close}>{closeLabel}</Button>
         <Button variant="primary" busy={busy} disabled={!canStart} onClick={start}>开启会话</Button>
       </div>
     </div>

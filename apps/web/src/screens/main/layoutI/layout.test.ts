@@ -18,7 +18,9 @@ import {
   splitWith,
   tabsOf,
 } from "./layout";
-import { findRepo, repoAskCount, repoState, reposOf, sessionState, SOLO_REPO_KEY } from "./model";
+import { SCENARIOS } from "@/dev/fixtures/scenarios";
+
+import { findRepo, repoAskCount, repoOfSession, repoState, reposOf, sessionState, SOLO_REPO_KEY } from "./model";
 
 const hub = baseSnapshot();
 const legacyHub = { ...hub, hub: { ...hub.hub, caps: { ...hub.hub.caps, ledger: false } } };
@@ -39,23 +41,64 @@ describe("layout I: canonical projects (ledger cap)", () => {
     expect(solo?.solo.map((s) => s.id)).toContain("claude:s-scratch");
   });
 
-  it("places fixed 「项目」 tab next to Smith(s), first when there is no Smith, and allows 2x2 splits", () => {
+  it("places fixed 「项目」 tab next to Smith(s), and allows 2x2 splits", () => {
     if (!canonicalAcme) throw new Error("fixture changed: no acme-api");
     expect(tabsOf(initialLayout(), canonicalAcme, true).slice(0, 2)).toEqual([SMITH_TAB, PROJECT_TAB]);
     expect(closeTab(initialLayout(PROJECT_TAB), PROJECT_TAB, PROJECT_TAB).grid).toEqual([[PROJECT_TAB]]);
     const split = splitWith(initialLayout(), PROJECT_TAB, "right");
     expect(split?.grid).toEqual([[SMITH_TAB], [PROJECT_TAB]]);
 
-    // No live Smith: 「项目」 becomes the first and default tab.
+    // No live Smith: 「项目」 opens first, but the Smith tab stays first in the strip: it is where one is started.
     const noSmithRepo = { ...canonicalAcme, smith: undefined, smiths: [] };
     expect(defaultTabOf(noSmithRepo, true)).toBe(PROJECT_TAB);
-    expect(tabsOf(initialLayout(PROJECT_TAB), noSmithRepo, true)[0]).toBe(PROJECT_TAB);
+    expect(tabsOf(initialLayout(PROJECT_TAB), noSmithRepo, true).slice(0, 2)).toEqual([SMITH_TAB, PROJECT_TAB]);
 
     // Two Smiths on different machines share one project with distinct Smith tabs.
     const s1 = canonicalAcme.smith!;
     const s2 = { ...s1, id: "codex:k-acme-dev", machine: "dev-box", startedAt: s1.startedAt + 1 };
     const multiRepo = { ...canonicalAcme, smiths: [s1, s2] };
     expect(tabsOf(initialLayout(), multiRepo, true).slice(0, 3)).toEqual([SMITH_TAB, smithTabId("codex:k-acme-dev"), PROJECT_TAB]);
+  });
+});
+
+// The desktop could neither start a Smith for a project without one nor open
+// one that had ended: no Smith tab, no 「派活」, and opening it found no repo.
+describe("layout I: projects without a running Smith", () => {
+  const noSmith = SCENARIOS["no-smith"].snapshot();
+  const repos = reposOf(noSmith);
+  const notes = repos.find((r) => r.projectId === "notes");
+  const shop = repos.find((r) => r.projectId === "web-shop");
+
+  it("keeps the Smith tab for a project that never had a Smith", () => {
+    if (!notes) throw new Error("fixture changed: no notes");
+    expect(notes.smiths).toEqual([]);
+    expect(notes.lastSmith).toBeUndefined();
+    expect(tabsOf(initialLayout(defaultTabOf(notes, true)), notes, true)[0]).toBe(SMITH_TAB);
+  });
+
+  it("keeps the last ended Smith, so opening it lands in its project's Smith tab", () => {
+    if (!shop) throw new Error("fixture changed: no web-shop");
+    expect(shop.smiths).toEqual([]);
+    expect(shop.lastSmith?.id).toBe("codex:k-shop");
+    expect(repoOfSession(noSmith, repos, "codex:k-shop")?.key).toBe(shop.key);
+    expect(tabsOf(initialLayout(), shop, true)[0]).toBe(SMITH_TAB);
+    expect(sessionState(noSmith, shop.lastSmith!)).toBe("ended");
+  });
+
+  it("drops the ended Smith once a new one runs", () => {
+    const ended = noSmith.sessions.find((s) => s.id === "codex:k-shop")!;
+    const fresh = { ...ended, id: "codex:k-shop-2", ended: false, startedAt: ended.startedAt + 1 };
+    const again = reposOf({ ...noSmith, sessions: [...noSmith.sessions, fresh] }).find((r) => r.projectId === "web-shop");
+    expect(again?.smith?.id).toBe("codex:k-shop-2");
+    expect(again?.lastSmith).toBeUndefined();
+  });
+
+  it("finds an ended Smith's repo on a legacy hub too", () => {
+    const legacy = { ...noSmith, hub: { ...noSmith.hub, caps: { ...noSmith.hub.caps, ledger: false } } };
+    const legacyRepos = reposOf(legacy);
+    const repo = repoOfSession(legacy, legacyRepos, "codex:k-shop");
+    expect(repo?.project).toBe("web-shop");
+    expect(repo?.lastSmith?.id).toBe("codex:k-shop");
   });
 });
 

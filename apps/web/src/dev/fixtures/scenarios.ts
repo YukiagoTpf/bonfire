@@ -493,6 +493,24 @@ function noFireKeeperWithEnded(): HubSnapshot {
   return snap;
 }
 
+/**
+ * Projects without a running Smith (docs/layout.md 12.5): 「notes」 never had
+ * one, 「web-shop」's ended; and no Fire Keeper, so nothing else starts one.
+ */
+function noSmith(): HubSnapshot {
+  const snap = noFireKeeper();
+  const notes = snap.sessions.find((s) => s.id === "claude:k-notes");
+  snap.sessions = snap.sessions.filter((s) => s.id !== "claude:k-notes");
+  if (notes) delete snap.details[notes.id];
+  const shop = snap.sessions.find((s) => s.id === "codex:k-shop");
+  if (shop) {
+    shop.ended = true;
+    shop.attention = "quiet";
+    shop.updatedAt = minutesAgo(60 * 5);
+  }
+  return snap;
+}
+
 /** No running Fire Keeper, owner without any online local runtime env (herdr only). */
 function noFireKeeperNoRuntime(): HubSnapshot {
   const snap = noFireKeeper();
@@ -851,6 +869,7 @@ export const SCENARIOS = {
   "actions-fail": { title: "回答、中断都失败", snapshot: baseSnapshot, fake: { failActions: true } },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
+  "no-smith": { title: "项目没有在跑的 Smith（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },
   "no-fire-keeper": { title: "还没有 Fire Keeper（owner 且有运行时）", snapshot: noFireKeeperWithEnded },
   "no-fire-keeper-no-runtime": { title: "还没有 Fire Keeper（无在线运行时）", snapshot: noFireKeeperNoRuntime },
   "no-fire-keeper-non-owner": { title: "还没有 Fire Keeper（非 owner 设备）", snapshot: noFireKeeperNonOwner },

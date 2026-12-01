@@ -7,6 +7,8 @@ struct SessionView: View {
     let hubs: Hubs
     let hub: Hub
     let key: String
+    /// When true, scroll straight to the pending question card (or escalated brief) on open.
+    let openAtAsk: Bool
     /// Opens another session of the same hub, by key.
     let onOpen: (String) -> Void
     /// Opens a session under this one (a leader's worker, a keeper's
@@ -37,12 +39,15 @@ struct SessionView: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var loadingEarlier = false
     @State private var terminal = false
-    /// The tab picked under a leader's title (docs/layout.md §11.3).
-    @State private var tab = SessionTab.chat
-    @State private var pageWidth: CGFloat = 0
-    /// A changed file whose diff is open.
-    @State private var diffFile: ChangedFile?
-    @State private var changes = false
+    /// Pinned child sheet (Smith -> Leaders, Leader -> Workers) under the summary bar.
+    @State private var childrenSheetOpen = false
+    /// Context inspector presentation (sheet on compact iPhone, `.inspector` on regular iPad).
+    @State private var inspectorOpen = false
+    @State private var inspectorFocus: InspectorInitialFocus = .normal
+    /// Scroll straight to the pending question card (or escalated brief) when opened from 「需要你」.
+    @State private var pendingAskScroll = false
+    @State private var handledAskToken = 0
+    @State private var confirmInterrupt = false
     /// Events opened (true) or folded by hand, by their first turn: the
     /// last two are open unless folded (§11.3).
     @State private var manual: [String: Bool] = [:]
@@ -65,14 +70,17 @@ struct SessionView: View {
     @State private var focusFirst: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.appActions) private var appActions
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(Navigator.self) private var nav: Navigator?
 
-    init(hubs: Hubs, hub: Hub, key: String, onOpen: @escaping (String) -> Void = { _ in },
+    init(hubs: Hubs, hub: Hub, key: String, openAtAsk: Bool = false,
+         onOpen: @escaping (String) -> Void = { _ in },
          onDown: ((String) -> Void)? = nil, onUp: ((String) -> Void)? = nil,
          onNewSession: ((NewSessionSeed) -> Void)? = nil, lead: AnyView? = nil) {
         self.hubs = hubs
         self.hub = hub
         self.key = key
+        self.openAtAsk = openAtAsk
         self.onOpen = onOpen
         self.onDown = onDown ?? onOpen
         self.onUp = onUp ?? onOpen
@@ -85,7 +93,14 @@ struct SessionView: View {
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
         _seenAt = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
         #if DEBUG
-        if hub.demo { _model.wrappedValue.showDemo(DemoFleet.turns(key).map { t in var t = t; if !hub.demoTeams { t.digest = ""; t.fromTeam = false; t.teamInterjections = [] }; return t }, suggestion: DemoFleet.suggestion(key)) }
+        if hub.demo {
+            let demoTurns = (DemoFleet.sessionTurns(key) ?? DemoFleet.turns(key)).map { t in
+                var t = t
+                if !hub.demoTeams { t.digest = ""; t.fromTeam = false; t.teamInterjections = [] }
+                return t
+            }
+            _model.wrappedValue.showDemo(demoTurns, suggestion: DemoFleet.suggestion(key))
+        }
         #endif
     }
 
@@ -100,7 +115,41 @@ struct SessionView: View {
         return HubSession(hubId: hub.id, session: p, stale: hub.isStale)
     }
 
+    /// A leader's parent Smith (or keeper), when present.
+    private var parentKeeper: HubSession? {
+        guard let s = summary, s.role == .leader, s.hasParent, let p = hub.fleet.sessions[s.parent.key] else { return nil }
+        return HubSession(hubId: hub.id, session: p, stale: hub.isStale)
+    }
+
     private var summary: SessionSummary? { hub.fleet.sessions[key] }
+    private var isReadOnlyWorker: Bool { SessionInspectorRules.isReadOnlyWorker(summary) }
+    private var inspectable: Bool {
+        SessionInspectorRules.canInspect(
+            session: summary,
+            turns: model.turns,
+            fleet: hub.fleet,
+            hasCanonicalProject: canonicalProjectId(for: summary, hub: hub) != nil
+        )
+    }
+    private var childrenSummary: SessionChildrenSummary? {
+        guard let it = item else { return nil }
+        return SessionChildren.summarize(
+            parent: it,
+            allSessions: hubs.listed(hubId: hub.id),
+            fleet: hub.fleet,
+            isOwner: hub.account.role == "owner",
+            canSteer: hub.canSteer,
+            capsFor: { hub.fleet.caps($0) }
+        )
+    }
+    private var pageTitle: String {
+        if let s = summary {
+            if s.role == .keeper { return sessionTitle(s, project: projectName(s)) }
+            if let it = item { return it.goal }
+            return sessionTitle(s, project: projectName(s))
+        }
+        return model.ref.sessionID
+    }
     /// The user's own agent reads as a chat (docs/layout.md 12.4); the others as agents.
     private var chat: Bool { summary?.isFireKeeper == true }
 
@@ -133,19 +182,16 @@ struct SessionView: View {
         // Until the turn ends: the session's state may change before the
         // words reach the transcript, and the hub clears them once they have.
         let live = !model.liveTail.isEmpty && model.turns.last?.state == .running
-        let tab = shownTab
-        let rail = railShown
-        HStack(spacing: 0) {
-        ZStack {
         ScrollViewReader { proxy in
         ScrollView {
             // 12 between things, a rule between events (docs/ui-guidelines.md 2.4).
             LazyVStack(alignment: .leading, spacing: 12) {
                 top
                 if let lead { lead }
-                if !rail, let it = item, showsBrief(it) {
+                if let it = item, showsBrief(it) {
                     BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
                                 onAnswer: { await answerUserCard(it, $0) }, onOpen: { openCard(it) })
+                        .id("brief-ask")
                         .padding(.bottom, 4)
                 }
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
@@ -158,6 +204,25 @@ struct SessionView: View {
                     // each, the last two events open (docs/layout.md §11.3).
                     let talks = TurnFold.conversations(shown)
                     let now = talks[talks.count - 1]
+                    let allListed = hubs.listed(hubId: hub.id)
+                    let smithLeaders = item?.role == .keeper && item != nil
+                        ? allListed.filter { $0.parentID == item!.id && $0.role == .leader }
+                        : []
+                    let dispatches = smithLeaders.isEmpty
+                        ? []
+                        : SessionChildren.placeDispatches(
+                            leaders: smithLeaders,
+                            events: now.events,
+                            tasks: hub.fleet.tasks,
+                            allSessions: allListed,
+                            fleet: hub.fleet
+                        )
+                    let leadingDispatches = dispatches.filter { $0.afterEventID == nil }
+                    let trailingDispatches: [String: [SmithDispatchPlacement]] = Dictionary(
+                        grouping: dispatches.compactMap { d in d.afterEventID.map { ($0, d) } },
+                        by: \.0
+                    ).mapValues { $0.map(\.1) }
+
                     ForEach(talks.dropLast()) { c in
                         EarlierConversation(conversation: c, open: openEarlier.contains(c.id), team: teamTitle) {
                             withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
@@ -168,27 +233,15 @@ struct SessionView: View {
                         }
                     }
                     if now.id != "" { ConversationHeader(conversation: now).padding(.top, 4) }
+                    ForEach(leadingDispatches) { d in
+                        SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
+                    }
                     ForEach(Array(now.events.enumerated()), id: \.element.id) { i, e in
                         VStack(alignment: .leading, spacing: 12) {
-                            if i > 0 { Divider() }
+                            if i > 0 || !leadingDispatches.isEmpty { Divider() }
                             event(e, current: now, live: live, waiting: waiting)
-                        }
-                    }
-                    // A keeper's leaders, as their briefs (§11.3).
-                    if let k = item, k.role == .keeper {
-                        let home = HomeSections(hubs.listed(hubId: hub.id))
-                        let leaders = home.leaders(of: k)
-                        if !leaders.isEmpty {
-                            Text("它开的 Leader").font(.footnote).foregroundStyle(.secondary)
-                            ForEach(leaders) { l in
-                                Button { onDown(l.session.ref.key) } label: {
-                                    BriefCard(item: l, team: home.team(l), card: hub.fleet.userCard(l.session),
-                                              onAnswer: { r in await answerUserCard(l, r) }, onOpen: { onDown(l.session.ref.key) })
-                                        .padding(16)
-                                        .background { BriefBackground(waits: l.waitsOnYou) }
-                                        .clipShape(.rect(cornerRadius: 16))
-                                }
-                                .buttonStyle(.plain)
+                            ForEach(trailingDispatches[e.id] ?? []) { d in
+                                SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
                             }
                         }
                     }
@@ -229,6 +282,16 @@ struct SessionView: View {
             withAnimation(.smooth) { proxy.scrollTo(id, anchor: .center) }
             cardShown = nil
         }
+        .onChange(of: pendingAskScroll, initial: true) { _, shouldScroll in
+            guard shouldScroll else { return }
+            tryScrollToPendingAsk(proxy: proxy, cards: cards)
+        }
+        .onChange(of: cards.map(\.id)) { _, _ in
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards) }
+        }
+        .onChange(of: model.loaded) { _, _ in
+            if pendingAskScroll { tryScrollToPendingAsk(proxy: proxy, cards: cards) }
+        }
         .defaultScrollAnchor(.bottom)
         // Follows new content at the bottom; holds still while reading above,
         // and while earlier turns come in on top.
@@ -259,125 +322,25 @@ struct SessionView: View {
         }
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
-            Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                     asking: cards.contains { if case .question = $0.content { true } else { false } },
-                     session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
-                     focusFirst: focusFirst, caps: caps,
-                     interrupts: item.map { $0.role == .worker && !$0.session.takenOver } ?? false,
-                     chat: chat, quick: chat ? chatSuggestions : [])
-                .background { BarFade() }
-        }
-        }
-        // Kept while another tab shows: where it was read to stays.
-        .opacity(tab == .chat ? 1 : 0)
-        .allowsHitTesting(tab == .chat)
-        .accessibilityHidden(tab != .chat)
-        if tab == .team, let l = item {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if showsBrief(l) {
-                        BriefHeader(item: l, card: hub.fleet.userCard(l.session), toCard: nil,
-                                    onAnswer: { await answerUserCard(l, $0) }, onOpen: { openCard(l) })
-                    }
-                    TeamList(hubs: hubs, leader: l, onOpen: onDown, onStop: { confirmStopTeam = true })
-                }
-                .padding(16)
-                .frame(maxWidth: readableWidth)
-                .frame(maxWidth: .infinity)
+            if isReadOnlyWorker {
+                readOnlyBottomBar(cards: cards)
+            } else {
+                Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
+                         asking: cards.contains { if case .question = $0.content { true } else { false } },
+                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
+                         focusFirst: focusFirst, caps: caps,
+                         interrupts: false,
+                         chat: chat, quick: chat ? chatSuggestions : [])
+                    .background { BarFade() }
             }
-            .background(Color(uiColor: .systemGroupedBackground))
         }
         }
-        .safeAreaBar(edge: .top) { header(rail: rail) }
-        // A wide page: the brief and the team in a column of their own
-        // (docs/layout.md §11.5, ui-guidelines 8.7).
-        if rail, let it = item {
-            Divider().ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    BriefHeader(item: it, card: hub.fleet.userCard(it.session), toCard: toCard(cards),
-                                onAnswer: { await answerUserCard(it, $0) }, onOpen: { openCard(it) })
-                    if it.role == .leader && hub.hasTeams {
-                        Text("队伍").font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
-                        TeamList(hubs: hubs, leader: it, onOpen: onDown, onStop: { confirmStopTeam = true })
-                    }
-                }
-                .padding(16)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .frame(width: pageWidth >= 1000 ? 340 : 300)
-        }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
-        .onChange(of: tab) { _, t in if t != .chat { hideKeyboard() } }
+        .safeAreaBar(edge: .top) { header }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         // The title for the back button's history; the bar shows the face.
-        .navigationTitle(summary?.displayTitle ?? model.ref.sessionID)
+        .navigationTitle(pageTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            let running = summary?.hostStatus != .notRunning
-            let caps = caps
-            let newSession = caps.start ? onNewSession : nil
-            ToolbarItem(placement: .principal) { titleView }
-                .sharedBackgroundVisibility(.hidden)
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if running && caps.terminal {
-                    Button("打开终端", systemImage: "terminal") { terminal = true }
-                }
-                if running && (caps.focus || caps.files || caps.end) || newSession != nil || resumeCommand != nil || hub.canSetEmoji || hub.canRename {
-                    Menu("更多会话操作", systemImage: "ellipsis.circle") {
-                        if let onNewSession = newSession, let s = summary {
-                            // A new tab beside this one, in the same workspace
-                            // (docs/layout.md §3.3); this session stays as it is.
-                            Button("新建会话", systemImage: "plus") {
-                                onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: s.ref.envID,
-                                                            cwd: s.cwd, launcher: s.launcher, agent: s.agent,
-                                                            workspace: s.workspaceName.trimmingCharacters(in: .whitespaces)))
-                            }
-                        }
-                        if hub.canSetEmoji && summary != nil {
-                            Button("换头像", systemImage: "face.smiling") { appActions.changeAvatar(hub.id, key) }
-                        }
-                        if hub.canRename && summary != nil {
-                            Button("改名字", systemImage: "character.cursor.ibeam") { appActions.rename(hub.id, key) }
-                        }
-                        if let s = summary, !s.isFireKeeper, let nav {
-                            let canonicalName = hub.hasLedger && !s.projectID.isEmpty ? (hub.fleet.projects[s.projectID]?.name ?? "") : ""
-                            let pname = canonicalName.isEmpty ? projectName(s) : canonicalName
-                            if !pname.isEmpty {
-                                let pid = hub.hasLedger && !s.projectID.isEmpty ? s.projectID : nil
-                                Button("打开项目", systemImage: "folder") {
-                                    nav.open(.project(pname, at: KeeperPlace(hubId: hub.id, machineId: s.ref.machineID),
-                                                      hubId: pid != nil ? hub.id : nil, projectId: pid))
-                                }
-                            }
-                        }
-                        if running && caps.focus {
-                            Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
-                        }
-                        if running && caps.files {
-                            Button("看改动", systemImage: "plus.forwardslash.minus") { changes = true }
-                        }
-                        // To go on with it in a terminal on the computer (docs/ui-research.md R20).
-                        if let cmd = resumeCommand {
-                            Section {
-                                Button("复制恢复命令", systemImage: "doc.on.doc") {
-                                    UIPasteboard.general.string = cmd
-                                    board.done("已复制恢复命令")
-                                }
-                            }
-                        }
-                        // Last, and red (docs/ui-guidelines.md 1.5).
-                        if running && caps.end {
-                            Section {
-                                Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
-                                    .disabled(state == .working)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        .toolbar { sessionToolbar }
         .confirmationDialog("结束会话？", isPresented: $confirmEnd, titleVisibility: .visible) {
             Button("结束会话", role: .destructive) { end(closePane: false) }
             Button("结束并关掉窗格", role: .destructive) { end(closePane: true) }
@@ -388,8 +351,23 @@ struct SessionView: View {
         .environment(\.blobSource, model.blobSource)
         .environment(\.gallery) { [model] in pageImages(model.turns.filter { !$0.abandoned }, session: model.ref.key) }
         .navigationDestination(isPresented: $terminal) { TerminalView(hub: hub, key: key) }
-        .navigationDestination(isPresented: $changes) { ChangesPage(model: model) { diffFile = $0 } }
-        .navigationDestination(item: $diffFile) { FileDiffPage(file: $0) }
+        .sheet(isPresented: $childrenSheetOpen) {
+            if let cs = childrenSummary {
+                ChildrenSheet(
+                    hubs: hubs,
+                    summary: cs,
+                    parentTitle: pageTitle,
+                    isPresented: $childrenSheetOpen,
+                    onSelectChild: { onDown($0) }
+                )
+            }
+        }
+        .modifier(SessionInspectorPresentation(
+            isRegularWidth: sizeClass == .regular,
+            isPresented: Binding(get: { inspectable && inspectorOpen }, set: { inspectorOpen = $0 }),
+            inspectorContent: { inspectorBody(isSheet: false) },
+            sheetContent: { inspectorBody(isSheet: true) }
+        ))
         .confirmationDialog("解散队伍？", isPresented: $confirmStopTeam, titleVisibility: .visible) {
             Button("解散队伍", role: .destructive) { stopTeam() }
         } message: {
@@ -398,6 +376,15 @@ struct SessionView: View {
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
+            checkOpenAtAskOnAppear()
+        }
+        .onChange(of: nav?.askToken ?? 0) { _, token in
+            guard token != handledAskToken,
+                  let nav,
+                  nav.askRoute == Route.session(hub: hub.id, key: key)
+            else { return }
+            handledAskToken = token
+            pendingAskScroll = true
         }
         #if DEBUG
         // The demo's reply a little after the page opens: a new event, the
@@ -426,29 +413,61 @@ struct SessionView: View {
         }
     }
 
-    /// Wide enough for the brief and the team beside the conversation
-    /// (ui-guidelines 8.7): only where there is a brief or a team.
-    private var railShown: Bool {
-        guard pageWidth >= 760, let it = item else { return false }
-        return it.role == .leader || it.role == .keeper || hasBrief(it)
-    }
-
     private func hasBrief(_ it: HubSession) -> Bool {
         !it.session.brief.goal.isEmpty || !it.session.brief.now.isEmpty || it.askLine != nil
     }
-
-    /// The tabs there are: a leader's team, unless it is in the column.
-    private var tabs: [SessionTab] {
-        guard !railShown, item?.role == .leader, hub.hasTeams else { return [.chat] }
-        return [.chat, .team]
-    }
-
-    private var shownTab: SessionTab { tabs.contains(tab) ? tab : .chat }
 
     /// Whether the page starts with the brief: one is there, or the
     /// session waits, or it has a part in a team.
     private func showsBrief(_ it: HubSession) -> Bool {
         hasBrief(it) || it.waitsOnYou || it.role != .unspecified
+    }
+
+    private func openInspector(_ focus: InspectorInitialFocus) {
+        hideKeyboard()
+        inspectorFocus = focus
+        inspectorOpen = true
+    }
+
+    @ViewBuilder
+    private func inspectorBody(isSheet: Bool) -> some View {
+        SessionInspectorView(
+            hubs: hubs,
+            hub: hub,
+            sessionKey: key,
+            model: model,
+            summary: summary,
+            initialFocus: inspectorFocus,
+            isSheet: isSheet,
+            onDismissSheet: { inspectorOpen = false },
+            onOpenSession: { onDown($0) }
+        )
+    }
+
+    private func checkOpenAtAskOnAppear() {
+        if let nav, nav.askToken != handledAskToken, nav.askRoute == Route.session(hub: hub.id, key: key) {
+            handledAskToken = nav.askToken
+            pendingAskScroll = true
+        } else if openAtAsk {
+            pendingAskScroll = true
+        }
+    }
+
+    private func tryScrollToPendingAsk(proxy: ScrollViewProxy, cards: [Interaction]) {
+        guard let target = SessionInspectorRules.resolveAskScrollTarget(summary: summary, ownCards: cards, fleet: hub.fleet) else {
+            return
+        }
+        pendingAskScroll = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            switch target {
+            case .card(let id):
+                withAnimation(.smooth) { proxy.scrollTo(id, anchor: .center) }
+            case .briefAsk:
+                nearBottom = false
+                withAnimation(.smooth) { proxy.scrollTo("brief-ask", anchor: .top) }
+            }
+        }
     }
 
     /// The brief's 「回答」 for a card it cannot answer itself (one that
@@ -461,7 +480,6 @@ struct SessionView: View {
             onDown(card.session.key)
             return
         }
-        tab = .chat
         cardShown = card.id
     }
 
@@ -537,8 +555,8 @@ struct SessionView: View {
         return last.turnID
     }
 
-    /// Under the title: a worker's way back, a leader's tabs, a lost hub.
-    @ViewBuilder private func header(rail: Bool) -> some View {
+    /// Under the title: at most one pinned bar (Worker只读 bar or Smith/Leader summary line), plus offline banner if needed.
+    @ViewBuilder private var header: some View {
         VStack(spacing: 0) {
             teamHeader
             if hub.status.isOffline && !hub.demo { linkNotice }
@@ -565,28 +583,213 @@ struct SessionView: View {
     }
 
     @ViewBuilder private var teamHeader: some View {
-        let tabs = tabs
         if let it = item {
-            let worker = it.role == .worker
-            if worker || tabs.count > 1 {
-                VStack(spacing: 8) {
-                    if worker {
-                        WorkerBar(item: it, leader: leader, canTakeOver: hub.canSteer && it.running,
-                                  onLeader: { if let l = leader { onUp(l.session.ref.key) } },
-                                  onTakeOver: { await takeOver() })
-                    }
-                    if tabs.count > 1 {
-                        Picker("会话内容", selection: $tab) {
-                            Text("对话").tag(SessionTab.chat)
-                            Text("队伍 \(HomeSections(hubs.listed(hubId: hub.id)).workers(of: it).count)").tag(SessionTab.team)
-                        }
-                        .pickerStyle(.segmented)
-                    }
+            if it.role == .worker {
+                WorkerBar(item: it, leader: leader, canTakeOver: hub.canSteer && it.running,
+                          onLeader: { if let l = leader { onUp(l.session.ref.key) } },
+                          onTakeOver: { await takeOver() })
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: readableWidth)
+                    .frame(maxWidth: .infinity)
+            } else if let cs = childrenSummary {
+                ChildrenEntry(style: .summarySheet, summary: cs) {
+                    childrenSheetOpen = true
                 }
-                .padding(.horizontal, 12).padding(.bottom, 8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 .frame(maxWidth: readableWidth)
                 .frame(maxWidth: .infinity)
-                .background(Color(uiColor: shownTab == .team ? .systemGroupedBackground : .systemBackground).ignoresSafeArea(edges: .top))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func readOnlyBottomBar(cards: [Interaction]) -> some View {
+        let running = summary?.hostStatus != .notRunning
+        let canWrite = hub.account.role == "owner" || hub.account.role == "limited"
+        let canInterrupt = running && caps.interrupt && state == .working && canWrite
+        let asking = cards.contains { if case .question = $0.content { true } else { false } }
+        let fromBoard = board.current != nil
+        let lineNotice = board.current ?? model.error.map {
+            NoticeBoard.Notice(kind: .error, text: "没取到消息：" + $0, action: NoticeAction(label: "重连") { hub.link.kick() })
+        }
+
+        if lineNotice != nil || canInterrupt {
+            VStack(spacing: 8) {
+                if let n = lineNotice {
+                    NoticeLine(kind: n.kind, text: n.text, action: n.action)
+                        .font(.footnote)
+                        .noticeSurface()
+                        .contentShape(.rect)
+                        .onTapGesture { if fromBoard && n.kind != .progress { board.clear() } }
+                        .padding(.horizontal, 12)
+                }
+                if canInterrupt {
+                    Button(role: .destructive) {
+                        if asking { confirmInterrupt = true } else { interruptReadOnlyWorker() }
+                    } label: {
+                        Label("中断这一轮", systemImage: "stop.fill")
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 36)
+                    }
+                    .buttonStyle(.glass)
+                    .tint(Color.danger)
+                    .confirmationDialog("中断这一轮？", isPresented: $confirmInterrupt, titleVisibility: .visible) {
+                        Button("仍然中断", role: .destructive) { interruptReadOnlyWorker() }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("会取消 \(agentLabel(summary?.agent ?? "claude")) 的提问。要回答，在上面选")
+                    }
+                }
+            }
+            .padding(.bottom, 8)
+            .frame(maxWidth: readableWidth)
+            .frame(maxWidth: .infinity)
+            .background { BarFade() }
+        }
+    }
+
+    private func interruptReadOnlyWorker() {
+        board.clear()
+        Task {
+            if let e = await model.interrupt() { board.fail("没中断成：" + e) }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var sessionToolbar: some ToolbarContent {
+        let running = summary?.hostStatus != .notRunning
+        let newSession = caps.start ? onNewSession : nil
+        let isCompact = sizeClass != .regular
+        let canChangesShortcut = inspectable
+        let hasExtraMenuActions = newSession != nil
+            || (hub.canSetEmoji && summary != nil)
+            || (hub.canRename && summary != nil)
+            || projectDestination != nil
+            || parentKeeper != nil
+            || (running && caps.focus)
+            || canChangesShortcut
+            || resumeCommand != nil
+            || (running && caps.end)
+
+        ToolbarItem(placement: .principal) { titleView }
+            .sharedBackgroundVisibility(.hidden)
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if isCompact {
+                // iPhone compact nav bar rule: at most one trailing control besides Back.
+                if hasExtraMenuActions || (running && caps.terminal) {
+                    Menu("更多会话操作", systemImage: "ellipsis.circle") {
+                        if inspectable {
+                            Button("检视", systemImage: "sidebar.right") { openInspector(.normal) }
+                        }
+                        if canChangesShortcut {
+                            Button("看改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
+                        }
+                        if running && caps.terminal {
+                            Button("打开终端", systemImage: "terminal") { terminal = true }
+                        }
+                        if let pk = parentKeeper {
+                            let pname = projectName(pk.session)
+                            let label = pname.isEmpty ? "Smith" : HNames.smith(pname)
+                            Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
+                                onUp(pk.session.ref.key)
+                            }
+                        }
+                        commonMenuSections(running: running, newSession: newSession)
+                    }
+                } else if inspectable {
+                    Button("检视", systemImage: "sidebar.right") {
+                        if inspectorOpen && inspectorFocus == .normal {
+                            inspectorOpen = false
+                        } else {
+                            openInspector(.normal)
+                        }
+                    }
+                    .accessibilityLabel("检视")
+                }
+            } else {
+                if inspectable {
+                    Button("检视", systemImage: "sidebar.right") {
+                        if inspectorOpen && inspectorFocus == .normal {
+                            inspectorOpen = false
+                        } else {
+                            openInspector(.normal)
+                        }
+                    }
+                    .accessibilityLabel("检视")
+                }
+                if running && caps.terminal {
+                    Button("打开终端", systemImage: "terminal") { terminal = true }
+                }
+                if hasExtraMenuActions {
+                    Menu("更多会话操作", systemImage: "ellipsis.circle") {
+                        if canChangesShortcut {
+                            Button("看改动", systemImage: "plus.forwardslash.minus") { openInspector(.changes) }
+                        }
+                        if let pk = parentKeeper {
+                            let pname = projectName(pk.session)
+                            let label = pname.isEmpty ? "Smith" : HNames.smith(pname)
+                            Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
+                                onUp(pk.session.ref.key)
+                            }
+                        }
+                        commonMenuSections(running: running, newSession: newSession)
+                    }
+                }
+            }
+        }
+    }
+
+    private var projectDestination: (name: String, hubId: String, machineId: String, pid: String?)? {
+        guard let s = summary, !s.isFireKeeper else { return nil }
+        let canonicalName = hub.hasLedger && !s.projectID.isEmpty ? (hub.fleet.projects[s.projectID]?.name ?? "") : ""
+        let pname = canonicalName.isEmpty ? projectName(s) : canonicalName
+        guard !pname.isEmpty else { return nil }
+        let pid = hub.hasLedger && !s.projectID.isEmpty ? s.projectID : nil
+        return (pname, hub.id, s.ref.machineID, pid)
+    }
+
+    @ViewBuilder
+    private func commonMenuSections(running: Bool, newSession: ((NewSessionSeed) -> Void)?) -> some View {
+        if let onNewSession = newSession, let s = summary {
+            Button("新建会话", systemImage: "plus") {
+                onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: s.ref.envID,
+                                            cwd: s.cwd, launcher: s.launcher, agent: s.agent,
+                                            workspace: s.workspaceName.trimmingCharacters(in: .whitespaces)))
+            }
+        }
+        if hub.canSetEmoji && summary != nil {
+            Button("换头像", systemImage: "face.smiling") { appActions.changeAvatar(hub.id, key) }
+        }
+        if hub.canRename && summary != nil {
+            Button("改名字", systemImage: "character.cursor.ibeam") { appActions.rename(hub.id, key) }
+        }
+        if let dest = projectDestination, let nav {
+            Button("打开项目", systemImage: "folder") {
+                nav.open(.project(dest.name, at: KeeperPlace(hubId: dest.hubId, machineId: dest.machineId),
+                                  hubId: dest.pid != nil ? dest.hubId : nil, projectId: dest.pid))
+            }
+        }
+        if running && caps.focus {
+            Button("回到电脑", systemImage: "desktopcomputer") { returnToComputer() }
+        }
+        if let cmd = resumeCommand {
+            Section {
+                Button("复制恢复命令", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = cmd
+                    board.done("已复制恢复命令")
+                }
+            }
+        }
+        if running && caps.end {
+            Section {
+                if summary?.role == .leader && hub.canSteer {
+                    Button("解散队伍", systemImage: "person.2.slash", role: .destructive) { confirmStopTeam = true }
+                } else {
+                    Button("结束会话", systemImage: "stop.circle", role: .destructive) { confirmEnd = true }
+                        .disabled(state == .working)
+                }
             }
         }
     }
@@ -766,7 +969,7 @@ struct SessionView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(summary.map { sessionTitle($0, project: projectName($0)) } ?? model.ref.sessionID).font(.headline).lineLimit(1)
+                Text(pageTitle).font(.headline).lineLimit(1)
                 subtitle.font(.caption).lineLimit(1)
             }
         }
@@ -784,9 +987,10 @@ struct SessionView: View {
         let tone = StateTone.of(state)
         let rest = [agentLabel(summary?.agent ?? ""), hub.fleet.machines[model.ref.machineID]?.name ?? "", summary.map(place) ?? ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        return Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: dotSize))
-            + Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
-            + Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary)
+        let dot = Text("\(Image(systemName: "circle.fill")) ").foregroundStyle(tone.dot).font(.system(size: dotSize))
+        let label = Text(stateLabel(state)).foregroundStyle(state == .needsYou ? tone.text : .secondary)
+        let suffix = Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary)
+        return Text("\(dot)\(label)\(suffix)")
     }
 
     @ViewBuilder private var top: some View {

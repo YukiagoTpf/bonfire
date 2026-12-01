@@ -10,6 +10,11 @@ struct ProjectLedgerPage: View {
     let initialProjectId: String
     var at: KeeperPlace? = nil
     var initialTab: ProjectTab = .sessions
+    var embeddedMode: Bool = false
+    var embeddedHasChanges: Bool = false
+    var embeddedInitialChanges: Bool = false
+    var embeddedChangesSection: () -> AnyView = { AnyView(EmptyView()) }
+    var embeddedOnOpenSession: ((String) -> Void)? = nil
 
     @Environment(Navigator.self) private var nav
     @Environment(PinnedProjects.self) private var pins
@@ -18,6 +23,7 @@ struct ProjectLedgerPage: View {
 
     @State private var activeProjectId: String
     @State private var tab: ProjectTab
+    @State private var embeddedChangesActive: Bool
     @State private var model: LedgerModel
     @State private var following: LedgerModel.Following?
     @State private var hold = FleetHold()
@@ -53,14 +59,31 @@ struct ProjectLedgerPage: View {
 
     @State private var board = NoticeBoard()
 
-    init(hubs: Hubs, hub: Hub, initialProjectId: String, at: KeeperPlace? = nil, initialTab: ProjectTab = .sessions) {
+    init(
+        hubs: Hubs,
+        hub: Hub,
+        initialProjectId: String,
+        at: KeeperPlace? = nil,
+        initialTab: ProjectTab = .sessions,
+        embeddedMode: Bool = false,
+        embeddedHasChanges: Bool = false,
+        embeddedInitialChanges: Bool = false,
+        embeddedChangesSection: @escaping () -> AnyView = { AnyView(EmptyView()) },
+        embeddedOnOpenSession: ((String) -> Void)? = nil
+    ) {
         self.hubs = hubs
         self.hub = hub
         self.initialProjectId = initialProjectId
         self.at = at
         self.initialTab = initialTab
+        self.embeddedMode = embeddedMode
+        self.embeddedHasChanges = embeddedHasChanges
+        self.embeddedInitialChanges = embeddedInitialChanges
+        self.embeddedChangesSection = embeddedChangesSection
+        self.embeddedOnOpenSession = embeddedOnOpenSession
         _activeProjectId = State(initialValue: initialProjectId)
-        _tab = State(initialValue: initialTab)
+        _tab = State(initialValue: embeddedMode && initialTab == .sessions ? .tasks : initialTab)
+        _embeddedChangesActive = State(initialValue: embeddedMode && embeddedInitialChanges)
         _model = State(initialValue: LedgerModel(hub: hub, projectId: initialProjectId))
         #if DEBUG
         if let expand = ProcessInfo.processInfo.environment["BONFIRE_EXPAND_TASK"], !expand.isEmpty {
@@ -111,14 +134,21 @@ struct ProjectLedgerPage: View {
     }
 
     var body: some View {
-        listView
-            .navigationTitle(projectTitle(canonical.name))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { projectToolbar }
+        let base = listView
             .safeAreaInset(edge: .bottom) { noticeBar }
             .animation(.snappy, value: board.shape)
             .environment(board)
             .endConfirmation($endingSession, hubs: hubs, board: board)
+        Group {
+            if embeddedMode {
+                base
+            } else {
+                base
+                    .navigationTitle(projectTitle(canonical.name))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { projectToolbar }
+            }
+        }
             .onAppear {
                 model.onMerged = { targetId in
                     activeProjectId = targetId
@@ -193,11 +223,13 @@ struct ProjectLedgerPage: View {
     private var listView: some View {
         ScrollViewReader { proxy in
             List {
-                Section {
-                    headerView
+                if !embeddedMode {
+                    Section {
+                        headerView
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
 
                 if offline {
                     Section {
@@ -213,15 +245,19 @@ struct ProjectLedgerPage: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
 
-                switch tab {
-                case .sessions:
-                    sessionsContent
-                case .log:
-                    logContent
-                case .notes:
-                    notesContent
-                case .tasks:
-                    tasksContent
+                if embeddedMode && embeddedChangesActive {
+                    embeddedChangesSection()
+                } else {
+                    switch tab {
+                    case .sessions:
+                        sessionsContent
+                    case .log:
+                        logContent
+                    case .notes:
+                        notesContent
+                    case .tasks:
+                        tasksContent
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -375,9 +411,91 @@ struct ProjectLedgerPage: View {
             .noticeSurface()
     }
 
+    private enum EmbeddedInspectorSegment: String, Hashable, CaseIterable {
+        case log, notes, tasks, changes
+
+        var label: String {
+            switch self {
+            case .log: "流水"
+            case .notes: "沉淀"
+            case .tasks: "任务"
+            case .changes: "改动"
+            }
+        }
+    }
+
+    private var embeddedSegmentBinding: Binding<EmbeddedInspectorSegment> {
+        Binding(
+            get: {
+                if embeddedChangesActive { return .changes }
+                switch tab {
+                case .log: return .log
+                case .notes: return .notes
+                case .tasks, .sessions: return .tasks
+                }
+            },
+            set: { next in
+                switch next {
+                case .changes:
+                    embeddedChangesActive = true
+                case .log:
+                    embeddedChangesActive = false
+                    tab = .log
+                case .notes:
+                    embeddedChangesActive = false
+                    tab = .notes
+                case .tasks:
+                    embeddedChangesActive = false
+                    tab = .tasks
+                }
+            }
+        )
+    }
+
     @ViewBuilder
     private var tabBar: some View {
-        if typeSize.isAccessibilitySize {
+        if embeddedMode {
+            let options: [EmbeddedInspectorSegment] = embeddedHasChanges
+                ? [.log, .notes, .tasks, .changes]
+                : [.log, .notes, .tasks]
+            if typeSize.isAccessibilitySize {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(options, id: \.self) { seg in
+                            let selected = embeddedSegmentBinding.wrappedValue == seg
+                            Button {
+                                withAnimation(.snappy) { embeddedSegmentBinding.wrappedValue = seg }
+                            } label: {
+                                Text(seg.label)
+                                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                                    .fixedSize()
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                                    .background(
+                                        selected ? Color(uiColor: .secondarySystemGroupedBackground) : Color.clear,
+                                        in: .capsule
+                                    )
+                                    .overlay {
+                                        Capsule().stroke(Color(uiColor: .separator).opacity(selected ? 0.5 : 0.25), lineWidth: 0.75)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+            } else {
+                Picker("检视分区", selection: embeddedSegmentBinding) {
+                    ForEach(options, id: \.self) { seg in
+                        Text(seg.label).tag(seg)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+        } else if typeSize.isAccessibilitySize {
             // Horizontally scrollable pill bar at accessibility sizes so words never wrap or clip (ui-guidelines 1.7, 3.5).
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
@@ -719,7 +837,11 @@ struct ProjectLedgerPage: View {
             case .session:
                 if let s = fleet.sessions[ref] {
                     Button {
-                        nav.open(.session(hub: hub.id, key: ref))
+                        if let openEmbedded = embeddedOnOpenSession {
+                            openEmbedded(ref)
+                        } else {
+                            nav.open(.session(hub: hub.id, key: ref))
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "bubble.left.and.text.bubble.right")
@@ -1212,7 +1334,11 @@ struct ProjectLedgerPage: View {
             if !task.leaderSessionID.isEmpty {
                 if let leader {
                     Button {
-                        nav.open(.session(hub: hub.id, key: task.leaderSessionID))
+                        if let openEmbedded = embeddedOnOpenSession {
+                            openEmbedded(task.leaderSessionID)
+                        } else {
+                            nav.open(.session(hub: hub.id, key: task.leaderSessionID))
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Text("Leader：\(sessionTitle(leader, project: canonical.name))")

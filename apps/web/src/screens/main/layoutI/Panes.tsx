@@ -183,7 +183,7 @@ function SessionPaneBody({
                   <button
                     type="button"
                     onClick={() => onOpenSmith(projectKey)}
-                    className="shrink-0 cursor-pointer rounded-sm text-base text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+                    className="shrink-0 cursor-pointer rounded-sm text-base text-secondary outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg"
                   >
                     {projectName}
                   </button>
@@ -417,7 +417,7 @@ export function SmithPane({
                       type="button"
                       onClick={() => onSelectSmith?.(s.id)}
                       className={cn(
-                        "cursor-pointer rounded-sm outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus",
+                        "cursor-pointer rounded-sm outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg",
                         activeSmith?.id === s.id ? "font-medium text-text" : "text-secondary",
                       )}
                     >

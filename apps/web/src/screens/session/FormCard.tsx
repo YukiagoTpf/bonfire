@@ -8,11 +8,12 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Checkbox } from "@/ui/Checkbox";
 import { Field } from "@/ui/Field";
-import { TaskIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
 import { StatusDot } from "@/ui/StatusDot";
+
+import type { InteractionHeader } from "./InteractionCard";
 
 type FormInteraction = Extract<InteractionView, { kind: "form" }>;
 
@@ -24,10 +25,12 @@ type FormInteraction = Extract<InteractionView, { kind: "form" }>;
  */
 export function FormCard({
   interaction,
+  header,
   busy,
   act,
 }: {
   interaction: FormInteraction;
+  header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
@@ -79,16 +82,13 @@ export function FormCard({
   const cancel = act("cancel", { kind: "form", action: "cancel" });
 
   return (
-    <Card padding="sm" accent="waiting">
+    <Card padding="sm">
       <div className="flex items-center gap-2">
-        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-base font-medium text-text">
-          <TaskIcon aria-hidden className="size-4 shrink-0 text-waiting-text" />
-          <span className="min-w-0 flex-1 truncate">{interaction.title || "表单"}</span>
-        </h3>
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-waiting-text">
-          <StatusDot tone="waiting" />
-          <span>{names.waiting}</span>
-        </span>
+        <StatusDot tone="waiting" />
+        <span className="sr-only">{names.waiting}</span>
+        <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? (interaction.title || "表单")}</h3>
+        {header?.action}
+        {header?.trailing}
       </div>
       {interaction.message ? <p className="mt-1.5 text-sm whitespace-pre-wrap text-secondary">{interaction.message}</p> : null}
 

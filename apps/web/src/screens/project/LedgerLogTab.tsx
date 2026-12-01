@@ -146,7 +146,7 @@ export function LedgerLogTab({
   };
 
   const composing = useRef(false);
-  const compositionEndedAt = useRef(0);
+  const compositionEndedAt = useRef(-Infinity);
 
   const loadMore = async () => {
     if (loadingMore || !ledger?.moreBefore) return;
@@ -328,7 +328,7 @@ function EntryRow({
           <SourceGlyph aria-hidden className="size-3.5 shrink-0 text-tertiary" />
           <span>{LEDGER_SOURCE_WORD[entry.source]}</span>
         </span>
-        <span className="shrink-0 font-mono tabular-nums">{ledgerTime(entry.at, now)}</span>
+        <span className="shrink-0 tabular-nums">{ledgerTime(entry.at, now)}</span>
       </div>
       <p
         className={

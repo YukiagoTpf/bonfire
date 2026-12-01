@@ -89,18 +89,18 @@
   --offline-text: #767676;
   --offline-tint: #f4f4f4;
 
-  /* Project colours (frosted low-chroma washes on light, dark charcoal glyph >= 3:1). */
-  --project-0: #eceef2;
-  --project-1: #e8f0ef;
-  --project-2: #eaeff4;
-  --project-3: #eeedf4;
-  --project-4: #f1edf5;
-  --project-5: #f4ecf2;
-  --project-6: #f5ecee;
-  --project-7: #f0ecee;
-  --project-8: #ebedf3;
-  --project-9: #eeeff4;
-  --on-project: #3a3a3e;
+  /* Project colours: softer low-chroma muted washes with white folder glyphs (>= 3:1). */
+  --project-0: #4b6b94;
+  --project-1: #3b7a80;
+  --project-2: #4b6480;
+  --project-3: #5b5994;
+  --project-4: #70598f;
+  --project-5: #875679;
+  --project-6: #965664;
+  --project-7: #80615a;
+  --project-8: #4b7561;
+  --project-9: #5f6678;
+  --on-project: #ffffff;
 
   /* Repo avatar white backing & persona family rings (docs/layout.md section 5). */
   --avatar-backing: #ffffff;
@@ -230,17 +230,17 @@
   --offline-text: #949494;
   --offline-tint: #262626;
 
-  --project-0: #2b2f35;
-  --project-1: #283233;
-  --project-2: #2a3035;
-  --project-3: #2e2d35;
-  --project-4: #322e36;
-  --project-5: #352d33;
-  --project-6: #372e31;
-  --project-7: #322c2f;
-  --project-8: #292e35;
-  --project-9: #2e2f36;
-  --on-project: #d4d4d4;
+  --project-0: #3d587a;
+  --project-1: #30656a;
+  --project-2: #3d526a;
+  --project-3: #4b497b;
+  --project-4: #5d4977;
+  --project-5: #724766;
+  --project-6: #804754;
+  --project-7: #6d514b;
+  --project-8: #3e6251;
+  --project-9: #505666;
+  --on-project: #ffffff;
 
   --bubble-out: #2f2f2f;
   --bubble-in: #282828;

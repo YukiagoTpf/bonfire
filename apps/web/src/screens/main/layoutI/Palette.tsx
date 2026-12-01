@@ -229,7 +229,7 @@ function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPag
                             onClick={() => run(e)}
                             aria-label={[e.label, e.where, e.state && e.state !== "idle" ? STATE_WORDS[e.state] : ""].filter(Boolean).join("，")}
                             className={cn(
-                              "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus active:bg-selected",
+                              "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45 active:bg-selected",
                               highlighted ? "bg-hover" : "hover:bg-hover",
                             )}
                           >

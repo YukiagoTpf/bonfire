@@ -74,7 +74,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   const [error, setError] = useState<string | null>(null);
   const { field, focus, insertPaths } = useComposerField(value, setValue, line ? 72 : undefined);
   const composing = useRef(false);
-  const compositionEndedAt = useRef(0);
+  const compositionEndedAt = useRef(-Infinity);
   useImperativeHandle(
     ref,
     () => ({
@@ -166,7 +166,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
         <Notice tone="done">{SENT_WORDS[said]}</Notice>
       ) : null)}
       {steer && canSteer && working ? (
-        <span className="inline-flex items-center gap-1 self-start rounded-md bg-surface-sunken pl-2 text-xs text-text">
+        <span className="inline-flex items-center gap-1 self-start rounded-md bg-control pl-2 text-xs text-text">
           {files?.queueOnly ? ATTACHMENT_QUEUE_LABEL : "插话：这句插进正在做的这一轮"}
           <IconButton icon={CloseIcon} size="sm" variant="ghost" label="不插话了，改回排队" onClick={() => onSteerOff?.()} />
         </span>

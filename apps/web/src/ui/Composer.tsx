@@ -85,7 +85,7 @@ export function Composer({
   const { field, focus, insertPaths } = useComposerField(value, onChange);
   useImperativeHandle(ref, () => ({ focus, insertPaths }));
   const composing = useRef(false);
-  const compositionEndedAt = useRef(0);
+  const compositionEndedAt = useRef(-Infinity);
   const sendBlocked = attachmentSendBlock(attachments, sending);
 
   const send = (other = false) => {

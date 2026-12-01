@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { answerText, answerWords, answered, choicesOf, type QuestionAnswer } from "@/model/choices";
 import { answeredLine, failedLine, resolutionLine } from "@/model/answered";
@@ -13,7 +13,7 @@ import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { CodeBlock } from "@/ui/CodeBlock";
-import { BackIcon, PermissionIcon, PlanIcon, QuestionIcon, type Icon } from "@/ui/icons";
+import { BackIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
@@ -28,6 +28,12 @@ import { Textarea } from "@/ui/Textarea";
 import { AnsweredLine } from "../cards/AnsweredLine";
 import { FormCard } from "./FormCard";
 
+export interface InteractionHeader {
+  title?: string;
+  action?: ReactNode;
+  trailing?: ReactNode;
+}
+
 /**
  * Cards the agent puts in front of the user: a permission, a question, a
  * plan, an extension's dialog. Every answer is a light button (ui-guidelines
@@ -37,9 +43,12 @@ import { FormCard } from "./FormCard";
  */
 export function InteractionCard({
   interaction,
+  header,
   onRespond,
 }: {
   interaction: InteractionView;
+  /** Optional header override/actions when pinned above the composer (single card, single cue). */
+  header?: InteractionHeader;
   /** Resolves when the hub took it; rejects with the reason to show. */
   onRespond: (resolution: Resolution) => Promise<void>;
 }) {
@@ -62,7 +71,7 @@ export function InteractionCard({
   if (interaction.state !== "pending") return <Resolved interaction={interaction} />;
   return (
     <div key={interaction.id} data-pending-card={interaction.kind} className="motion-appear flex scroll-my-24 flex-col gap-2">
-      <PendingCard key={interaction.id} interaction={interaction} busy={busy} act={act} />
+      <PendingCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} />
       {error ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
           {error}
@@ -74,24 +83,26 @@ export function InteractionCard({
 
 function PendingCard({
   interaction,
+  header,
   busy,
   act,
 }: {
   interaction: InteractionView;
+  header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
   switch (interaction.kind) {
     case "permission":
-      return <PermissionCard interaction={interaction} busy={busy} act={act} />;
+      return <PermissionCard interaction={interaction} header={header} busy={busy} act={act} />;
     case "question":
-      return <QuestionCard interaction={interaction} busy={busy !== null} onAnswer={(text, answers) => act("answer", { kind: "answer", text, answers })()} />;
+      return <QuestionCard interaction={interaction} header={header} busy={busy !== null} onAnswer={(text, answers) => act("answer", { kind: "answer", text, answers })()} />;
     case "plan":
-      return <PlanCard interaction={interaction} busy={busy} act={act} />;
+      return <PlanCard interaction={interaction} header={header} busy={busy} act={act} />;
     case "dialog":
       return (
-        <Card padding="sm" accent="waiting">
-          <CardTitle icon={QuestionIcon}>{interaction.title}</CardTitle>
+        <Card padding="sm">
+          <CardHeader title={interaction.title} header={header} />
           {interaction.detail ? <p className="mt-1.5 text-sm text-secondary">{interaction.detail}</p> : null}
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             {interaction.options.map((option) => (
@@ -103,18 +114,21 @@ function PendingCard({
         </Card>
       );
     case "form":
-      return <FormCard key={interaction.id} interaction={interaction} busy={busy} act={act} />;
+      return <FormCard key={interaction.id} interaction={interaction} header={header} busy={busy} act={act} />;
   }
 }
 
-/** Calm waiting cue in the card header: red dot + 「要你回答」 (4.3). */
-function WaitingCue() {
+/** Single red dot waiting cue with screen-reader label; neutral card header. */
+function CardHeader({ title, header }: { title: string; header?: InteractionHeader }) {
   const names = useNames();
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-waiting-text">
+    <div className="flex items-center gap-2">
       <StatusDot tone="waiting" />
-      <span>{names.waiting}</span>
-    </span>
+      <span className="sr-only">{names.waiting}</span>
+      <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title ?? title}</h3>
+      {header?.action}
+      {header?.trailing}
+    </div>
   );
 }
 
@@ -127,10 +141,12 @@ function WaitingCue() {
  */
 function PermissionCard({
   interaction,
+  header,
   busy,
   act,
 }: {
   interaction: Extract<InteractionView, { kind: "permission" }>;
+  header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
@@ -148,8 +164,8 @@ function PermissionCard({
   const deny = act("deny", { kind: "permission", allow: false });
   const allow = act("allow", { kind: "permission", allow: true, scope });
   return (
-    <Card padding="sm" accent="waiting">
-      <CardTitle icon={PermissionIcon}>{words.title}</CardTitle>
+    <Card padding="sm">
+      <CardHeader title={words.title} header={header} />
       {hasSubject ? (
         <div className="mt-2">
           <CodeBlock code={interaction.summary} lines={6} label={words.codeLabel} />
@@ -238,36 +254,18 @@ function PermissionCard({
   );
 }
 
-function CardTitle({ icon: IconGlyph, children }: { icon: Icon; children: string }) {
-  return (
-    <div className="flex items-center gap-2">
-      <h3 className="flex min-w-0 flex-1 items-center gap-2 text-base font-medium text-text">
-        <IconGlyph aria-hidden className="size-4 shrink-0 text-waiting-text" />
-        <span className="min-w-0 flex-1 truncate">{children}</span>
-      </h3>
-      <WaitingCue />
-    </div>
-  );
-}
-
-/**
- * A question card, one question at a time (ui-polish U4, ui-guidelines
- * 8.11): 「第 1 / 3 题」 and a way back; a single choice moves on when
- * picked, several or one's own words with 「继续」; the last page lists
- * the answers, each one a way back to change it, then 「提交回答」. One
- * single-choice question is answered by one click. ← and → move between
- * questions; the number keys pick while the focus is in the card. The
- * content changes in place, no slide; the card's top edge stays.
- */
 function QuestionCard({
   interaction,
+  header,
   busy,
   onAnswer,
 }: {
   interaction: Extract<InteractionView, { kind: "question" }>;
+  header?: InteractionHeader;
   busy: boolean;
   onAnswer: (text: string, answers: QuestionAnswer[]) => Promise<void>;
 }) {
+  const names = useNames();
   const questions = interaction.questions.map((q) => ({ ...q, choices: choicesOf(q.options) }));
   const count = questions.length;
   const [step, setStep] = useState(0);
@@ -311,33 +309,49 @@ function QuestionCard({
     }
   };
 
+  const hasCustomHeader = Boolean(header?.title || header?.action);
+
   return (
-    <Card padding="sm" accent="waiting">
+    <Card padding="sm">
       {/* Keys work anywhere in the card; the rows are the controls. */}
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- forwards ←, → and number keys from the card's own buttons */}
       <div ref={card} onKeyDown={onKeyDown} className="flex flex-col gap-3">
+        {hasCustomHeader ? (
+          <div className="flex items-center gap-2">
+            <StatusDot tone="waiting" />
+            <span className="sr-only">{names.waiting}</span>
+            <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{header?.title}</span>
+            {header?.action}
+            {header?.trailing}
+          </div>
+        ) : null}
         {!onlyOne ? (
-          <div className="flex min-h-ctl-sm items-center gap-1.5 text-xs text-secondary">
+          <div className="flex min-h-ctl-sm items-center gap-2 text-xs text-secondary">
+            {!hasCustomHeader ? <StatusDot tone="waiting" /> : null}
+            {!hasCustomHeader ? <span className="sr-only">{names.waiting}</span> : null}
             {step > 0 ? <IconButton icon={BackIcon} label="上一题" size="sm" variant="ghost" onClick={() => go(step - 1)} /> : null}
             <span className="min-w-0 flex-1 tabular-nums">{step < count ? `第 ${step + 1} / ${count} 题` : "核对答案"}</span>
-            <WaitingCue />
+            {!hasCustomHeader ? header?.trailing : null}
           </div>
         ) : null}
         {q && current ? (
           <>
-            <div className="flex items-start gap-2">
-              <h3 className="flex min-w-0 flex-1 items-start gap-2 text-base font-medium text-text">
-                <QuestionIcon aria-hidden className="mt-1 size-4 shrink-0 text-waiting-text" />
-                <span className="min-w-0 flex-1">
-                  {q.header ? (
-                    <span className="mr-2 inline-flex align-middle">
-                      <Badge>{q.header}</Badge>
-                    </span>
-                  ) : null}
-                  {q.question}
-                </span>
+            <div className="flex items-center gap-2">
+              {onlyOne && !hasCustomHeader ? (
+                <>
+                  <StatusDot tone="waiting" />
+                  <span className="sr-only">{names.waiting}</span>
+                </>
+              ) : null}
+              <h3 className="min-w-0 flex-1 text-base font-medium text-text">
+                {q.header ? (
+                  <span className="mr-2 inline-flex align-middle">
+                    <Badge>{q.header}</Badge>
+                  </span>
+                ) : null}
+                {q.question}
               </h3>
-              {onlyOne ? <WaitingCue /> : null}
+              {onlyOne && !hasCustomHeader ? header?.trailing : null}
             </div>
             <ChoiceList
               key={step}
@@ -412,10 +426,12 @@ function QuestionCard({
 
 function PlanCard({
   interaction,
+  header,
   busy,
   act,
 }: {
   interaction: Extract<InteractionView, { kind: "plan" }>;
+  header?: InteractionHeader;
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
@@ -424,8 +440,8 @@ function PlanCard({
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
   return (
-    <Card padding="sm" accent="waiting">
-      <CardTitle icon={PlanIcon}>{names.pending.plan}</CardTitle>
+    <Card padding="sm">
+      <CardHeader title={names.pending.plan} header={header} />
       <PlanBody markdown={interaction.markdown} />
       {rejecting ? (
         <div className="mt-3 flex flex-col gap-2">
@@ -472,7 +488,7 @@ function PlanBody({ markdown }: { markdown: string }) {
   const [open, setOpen] = useState(false);
   const long = markdown.split("\n").length > PLAN_LINES;
   return (
-    <div className="mt-2 overflow-hidden rounded-lg border border-border bg-surface-sunken">
+    <div className="mt-2 overflow-hidden rounded-lg bg-surface-sunken">
       {long && open ? (
         <ScrollArea aria-label="计划内容" edgeFade fadeFrom="sunken" viewportClassName="max-h-150">
           <div className="px-3 py-2">

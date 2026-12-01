@@ -62,7 +62,7 @@ export function LineInput({
     if (focusOnMount) field.current?.focus();
   }, [focusOnMount]);
   const composing = useRef(false);
-  const compositionEndedAt = useRef(0);
+  const compositionEndedAt = useRef(-Infinity);
   const send = (other = false) => {
     const text = value.trim();
     if (!text || busy) return;

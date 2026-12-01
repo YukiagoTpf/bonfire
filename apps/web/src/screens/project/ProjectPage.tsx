@@ -353,7 +353,7 @@ function ProjectDiffTab({
               <button
                 type="button"
                 onClick={() => onOpenSession?.(s.id)}
-                className="flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+                className="flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
               >
                 <span className="min-w-0 flex-1 truncate text-text">{nameOf(s)}</span>
                 <span className="shrink-0 tabular-nums">

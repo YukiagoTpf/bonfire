@@ -200,18 +200,18 @@ function TaskRow({
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="flex min-h-ctl-row w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        className="flex min-h-ctl-row w-full cursor-pointer flex-col gap-1 px-4 py-3 text-left outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
       >
         <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
           <TaskStateBadge task={task} />
-          <span className="shrink-0 font-mono text-xs text-secondary tabular-nums">{ledgerTime(task.updatedAt, hub.now)}</span>
+          <span className="shrink-0 text-xs text-secondary tabular-nums">{ledgerTime(task.updatedAt, hub.now)}</span>
         </span>
         <span className="line-clamp-2 text-base text-text">{task.goal}</span>
         {summary ? <span className="text-xs text-secondary tabular-nums">{summary}</span> : null}
       </button>
 
       <Reveal open={expanded}>
-        <div className="flex flex-col gap-3 border-t border-border bg-surface-sunken px-4 py-3">
+        <div className="flex flex-col gap-3 border-t border-border px-4 py-3">
           {leader ? (
             <span className="-ml-2 inline-flex max-w-full">
               <Button variant="ghost" size="sm" onClick={() => onOpenSession(leader.id)}>

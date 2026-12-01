@@ -41,13 +41,13 @@ export function NeedYouList({
                 aria-label={`${item.title}，${item.where}，${item.question}`}
                 onClick={() => onSelect(item)}
                 className={cn(
-                  "flex min-w-0 flex-1 cursor-pointer flex-col items-stretch justify-center gap-0.5 rounded-md px-2 py-1.5 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                  "flex min-w-0 flex-1 cursor-pointer flex-col items-stretch justify-center rounded-md px-2 py-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                   variant === "tree" ? "mx-2 min-h-ctl-sm" : "mx-1 min-h-ctl-row",
                   active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                 )}
               >
                 <span className="truncate text-sm font-medium text-text">{item.title}</span>
-                <span className="truncate text-xs text-secondary">{`${item.where} · ${item.question}`}</span>
+                <span className="truncate text-xs text-tertiary">{`${item.where} · ${item.question}`}</span>
               </button>
             </li>
           );

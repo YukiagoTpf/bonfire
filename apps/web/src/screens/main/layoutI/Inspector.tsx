@@ -62,7 +62,7 @@ export function IInspector({
   if (project && (!session || session.role === "keeper")) {
     const hasLedger = Boolean(hub.hub.caps.ledger && project.projectId && projectById(hub, project.projectId));
     return (
-      <aside aria-label={`检视：${project.project}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+      <aside data-sunken="" aria-label={`检视：${project.project}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
         <div
           className={cn(
             "flex h-11 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 transition-colors duration-fast ease-out",
@@ -120,7 +120,7 @@ export function IInspector({
   // 2. 独行 session -> 改动 only.
   if (session.role === "solo") {
     return (
-      <aside aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+      <aside data-sunken="" aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
         <div
           className={cn(
             "flex h-11 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 transition-colors duration-fast ease-out",
@@ -155,7 +155,7 @@ export function IInspector({
   const checklistLabel = todos.length > 0 ? `清单 ${doneTodos}/${todos.length}` : "清单";
 
   return (
-    <aside aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+    <aside data-sunken="" aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
       <div
         className={cn(
           "flex h-11 shrink-0 items-center gap-1 border-b pr-2 pl-3 transition-colors duration-fast ease-out",

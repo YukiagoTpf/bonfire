@@ -189,7 +189,7 @@ export function WorkflowProgress({ name, steps }: { name: string; steps: Workflo
         <header className="flex items-center gap-2">
           <WorkflowIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
           <h3 className="min-w-0 flex-1 truncate text-base font-medium text-text">工作流 · {name}</h3>
-          <span className="shrink-0 font-mono text-xs text-secondary tabular-nums">
+          <span className="shrink-0 text-xs text-secondary tabular-nums">
             {done}/{steps.length}
           </span>
         </header>

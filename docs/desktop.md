@@ -61,7 +61,7 @@
 ## 5. 桌面行为
 
 - macOS 标题栏用 `hiddenInset`，左侧留给系统红黄绿按钮。Windows 用原生窗口控件覆盖层，底色与标题栏相同，按钮随系统切换浅色和深色。标题栏空白可拖动，切换空间和「本机」可以直接点。
-- 启动时优先打开本机 daemon 配对的空间。宽窗和窄窗都在标题栏切换空间。当前空间显示名称和中转来源，其他空间显示小图标和待答红点。掉线空间的红点来自在线中转来源的 `LinkedSpace.waiting`。切换器里的加号打开「添加 Firelink」，只有一个已配对空间时也能用。
+- 启动时优先打开本机 daemon 配对的空间。宽窗和窄窗都在标题栏切换空间。每个空间显示图标和名称，当前空间可显示中转来源，其它空间有待答时加红点。掉线空间的红点来自在线中转来源的 `LinkedSpace.waiting`。切换器里的加号打开「添加 Firelink」，只有一个已配对空间时也能用。
 - 标题栏的「本机」带电脑图标。宽窗从右侧打开面板，窄窗从下方打开。原页面留在后面。Esc、点遮罩或右上角关闭图标都会收起面板，焦点回到入口。未配对时关闭「本机」回到原来的登录步骤。本机 daemon 所在空间的本机会话和可用启动环境排在前面。见 [布局 I](layout.md#125-布局-i电脑)。
 - 首次登录用居中的表单。填写 Firelink HTTPS 地址后申请，证书指纹收在「高级选项」。申请时转圈，等待时显示二维码、四位数和 5 分钟倒计时。过期或被拒绝时可重新申请。保存已批准的凭据后显示对勾，再打开空间。「用配对码登录」展开设备码表单，旧 Firelink 自动打开该表单。关闭「添加 Firelink」会取消正在等待的登录请求。
 - 托盘显示本机 daemon 状态、工作中和等你数量。每个空间单列连接和「N 件要你回答」。离线时用中转来源的数目，两路都断开时标出上次数目。macOS 菜单栏图标旁显示各空间的合计。关窗后继续读本机 IPC。没有 Firelink 连接时，本机数量只含 daemon 进程内环境，WSL 等外部环境等连上再汇总。开机自启在托盘单独可选，首次默认关。关窗或退出桌面不会停止 daemon 或 agent。[托盘](https://www.electronjs.org/docs/latest/api/tray) · [登录项](https://www.electronjs.org/docs/latest/api/app#appsetloginitemsettingssettings-macos-windows)
@@ -70,7 +70,7 @@
 - 投递决定发出前桌面失去连接或就绪状态时，按原规则走手机。桌面通知的标题以空间名开头。点通知打开该空间的会话，回答在会话里完成。直连和中转用同一个协议，重连不补发。见 [协议第 13.6 节](protocol.md#136-桌面通知)。[系统通知](https://www.electronjs.org/docs/latest/api/notification) · [活动状态](https://www.electronjs.org/docs/latest/api/power-monitor)
 - `bonfire://warp/<hub>/<machine>/<env>/<session>` 只打开已配对空间的会话。macOS 捕获 `open-url`，Windows 用首个进程参数和 `second-instance`。按单实例处理，校验完整路径和每段。运行时的 `bonfire warp` 由本机 daemon 返回确切会话链接再交系统打开。Herdr 的 `warp` 继续聚焦窗格。[Electron 深链](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app)
 - Windows 安装时给当前用户注册链接。已有同名处理器时保留。卸载只移除仍指向当前安装的链接。
-- 复用布局 I 的搜索、标签、分格和键盘规则。保留 xterm 的系统复制粘贴和 Shift+Esc。切空间、关格或退后台先释放终端接管再退订。输入法组字时不把按键当命令。
+- 宽窗复用布局 I 的项目树、命令面板、会话与检视。窄窗使用布局 H 的根列表和推入导航。保留 xterm 的系统复制粘贴和 Shift+Esc。切空间、离开终端或退后台时先释放终端接管。输入法组字时不把按键当命令。
 
 ## 6. 打包、Windows 和验收
 

@@ -1,0 +1,97 @@
+import { Checkbox as BaseCheckbox } from "@base-ui/react/checkbox";
+import type { ReactNode } from "react";
+
+import { cn } from "./cn";
+import { mergeDescribedBy, useFieldContext } from "./Field";
+import { DoneIcon } from "./icons";
+
+export interface CheckboxProps {
+  checked?: boolean;
+  defaultChecked?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  required?: boolean;
+  readOnly?: boolean;
+  name?: string;
+  value?: string;
+  id?: string;
+  /** Visible label next to the box; clicking it toggles the checkbox. */
+  label?: ReactNode;
+  /** Optional secondary line under the label. */
+  description?: ReactNode;
+  "aria-label"?: string;
+  "aria-describedby"?: string;
+  className?: string;
+}
+
+/**
+ * Checkbox built on Base UI Checkbox. Supports checked, unchecked and
+ * indeterminate states, label-click toggling, press feedback, and a 44 px
+ * coarse-pointer hit area.
+ */
+export function Checkbox({
+  checked,
+  defaultChecked,
+  onCheckedChange,
+  indeterminate = false,
+  disabled,
+  required,
+  readOnly,
+  name,
+  value,
+  id,
+  label,
+  description,
+  "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
+  className,
+}: CheckboxProps) {
+  const field = useFieldContext();
+  const resolvedDisabled = disabled ?? field?.disabled ?? false;
+  const resolvedRequired = required ?? field?.required ?? false;
+  const resolvedDescribedBy = mergeDescribedBy(field?.describedBy, ariaDescribedBy);
+
+  const box = (
+    <BaseCheckbox.Root
+      id={id ?? (label ? undefined : field?.id)}
+      name={name}
+      value={value}
+      checked={checked}
+      defaultChecked={defaultChecked}
+      onCheckedChange={onCheckedChange ? (next) => onCheckedChange(next) : undefined}
+      indeterminate={indeterminate}
+      disabled={resolvedDisabled}
+      required={resolvedRequired}
+      readOnly={readOnly}
+      aria-label={ariaLabel}
+      aria-describedby={resolvedDescribedBy}
+      className={cn(
+        "press relative inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-border-strong bg-surface text-on-ink outline-none hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus data-[checked]:border-ink data-[checked]:bg-ink data-[indeterminate]:border-ink data-[indeterminate]:bg-ink data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:-inset-3.5",
+        label ? "mt-0.5" : className,
+      )}
+    >
+      <BaseCheckbox.Indicator className="flex items-center justify-center text-on-ink">
+        {indeterminate ? <span aria-hidden className="h-0.5 w-2 rounded-full bg-current" /> : <DoneIcon aria-hidden className="size-3" />}
+      </BaseCheckbox.Indicator>
+    </BaseCheckbox.Root>
+  );
+
+  if (!label) return box;
+
+  return (
+    <label
+      className={cn(
+        "inline-flex items-start gap-2 select-none",
+        resolvedDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        className,
+      )}
+    >
+      {box}
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-sm text-text">{label}</span>
+        {description ? <span className="text-xs text-secondary">{description}</span> : null}
+      </span>
+    </label>
+  );
+}

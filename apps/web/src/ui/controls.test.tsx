@@ -11,6 +11,7 @@ import { IconButton } from "./IconButton";
 import { AddIcon, MoreIcon, RenameIcon, SendIcon } from "./icons";
 import { LineInput } from "./LineInput";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "./Menu";
+import { OrbitSpinner } from "./OrbitSpinner";
 import { Pill, PillSummary } from "./Pill";
 import { Skeleton, SkeletonRow, SkeletonText } from "./Skeleton";
 import { Spinner } from "./Spinner";
@@ -279,6 +280,27 @@ describe("Spinner, CountBadge, StatusDot, StateCounts & Skeleton", () => {
     expect(lg).toContain("size-6");
     expect(lg).toContain('role="status"');
     expect(lg).toContain('aria-label="正在加载"');
+  });
+
+  it("renders OrbitSpinner as a 16-18 px canvas with Spinner a11y API and no data-essential-motion", () => {
+    const sm = renderToStaticMarkup(<OrbitSpinner size="sm" />);
+    const labelled = renderToStaticMarkup(<OrbitSpinner size="md" tone="current" label="工作中" />);
+
+    expect(sm).toContain("<canvas");
+    expect(sm).toContain('width="16"');
+    expect(sm).toContain('height="16"');
+    expect(sm).toContain("size-4");
+    expect(sm).toContain("text-secondary");
+    expect(sm).toContain("data-orbit-spinner");
+    expect(sm).toContain('aria-hidden="true"');
+    expect(sm).not.toContain("data-essential-motion");
+
+    expect(labelled).toContain('width="18"');
+    expect(labelled).toContain('height="18"');
+    expect(labelled).toContain("size-4.5");
+    expect(labelled).toContain("text-current");
+    expect(labelled).toContain('role="status"');
+    expect(labelled).toContain('aria-label="工作中"');
   });
 
   it("renders CountBadge with token h-4, text-2xs, font-medium, tabular-nums, and 99+ cap", () => {

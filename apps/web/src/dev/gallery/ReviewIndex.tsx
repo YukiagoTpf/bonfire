@@ -31,7 +31,7 @@ export interface ReviewItem {
 }
 
 export interface ReviewSection {
-  id: "controls" | "cards" | "pages" | "desktop" | "motion";
+  id: "controls" | "cards" | "pages" | "render" | "desktop" | "motion";
   title: string;
   items: readonly ReviewItem[];
 }
@@ -81,6 +81,11 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
     ],
   },
   {
+    id: "render",
+    title: "Agent 输出",
+    items: Object.entries(GALLERY.render!.states).map(([state, info]) => ({ screen: "render", state, label: info.title })),
+  },
+  {
     id: "desktop",
     title: "桌面端",
     items: Object.entries(GALLERY.desktop!.states).map(([state, info]) => ({ screen: "desktop", state, label: info.title })),
@@ -125,7 +130,7 @@ export function readReviewQuery(search: string): ReviewQuery {
 
 /**
  * Short UI review index page:
- * - Controls, cards, pages per layout, desktop and motion.
+ * - Controls, cards, pages per layout, agent output, desktop and motion.
  * - Light / dark switch.
  * - Phone (402), Fold (816), and Desktop (1440) presets rendered side by side in iframes.
  * - Works from any static sub-path in `npm run build:review` via hash routes.

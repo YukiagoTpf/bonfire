@@ -1,13 +1,115 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ConflictError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
 
-import { baseSnapshot } from "./fixtures/base";
+import { NOW, baseSnapshot } from "./fixtures/base";
 import { SAMPLE_HUB_PLUGIN_APPROVAL } from "./fixtures/scenarios";
 import { FakeTransport } from "./FakeTransport";
 
 // Round 2, 7: a refused send does not use up its message id, or the retry silently does nothing.
 describe("FakeTransport", () => {
+  const streamSessionId = "claude:l-login";
+
+  function scriptedTransport() {
+    const fake = {
+      failActions: false,
+      stream: {
+        sessionId: streamSessionId,
+        chunks: [
+          { target: "thinking", afterMs: 300, text: "Checking the slow query." },
+          { target: "output", afterMs: 400, command: "go test ./internal/session", text: "=== RUN   TestExpiry\n" },
+          { target: "output", afterMs: 1000, command: "go test ./internal/session", text: "--- PASS: TestExpiry\n" },
+          { target: "text", afterMs: 500, text: "\x60\x60\x60go\n" },
+          { target: "text", afterMs: 1600, text: "const timeout = 2\n\x60\x60\x60\n" },
+        ] as const,
+      },
+    };
+    return new FakeTransport({
+      title: "test stream",
+      fake,
+      snapshot: () => {
+        const snapshot = baseSnapshot();
+        snapshot.details[streamSessionId]!.turns = [{
+          id: "stream-turn",
+          cause: "you",
+          prompt: "Check the slow query.",
+          startedAt: NOW - 4000,
+          state: "running",
+          blocks: [{ kind: "thinking", id: "thought", text: "", seconds: 0, streaming: true }],
+        }];
+        snapshot.details[streamSessionId]!.queued = [];
+        return snapshot;
+      },
+    });
+  }
+
+  it("grows thinking, one running tool and an open code fence in order", async () => {
+    vi.useFakeTimers();
+    const t = scriptedTransport();
+    const turn = () => t.getSnapshot().details[streamSessionId]!.turns.at(-1)!;
+    try {
+      t.subscribe(() => undefined);
+      t.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(299);
+      expect(t.getSnapshot().now).toBe(NOW);
+      expect(turn().blocks).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(turn().blocks[0]).toMatchObject({ id: "thought", text: "Checking the slow query.", streaming: true });
+
+      await vi.advanceTimersByTimeAsync(400);
+      const started = turn().blocks[1];
+      expect(turn().blocks[0]).toMatchObject({ streaming: false });
+      expect(started).toMatchObject({ kind: "tools", calls: [{ running: true, output: "=== RUN   TestExpiry\n" }] });
+      if (started?.kind !== "tools") throw new Error("expected a running tool");
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(turn().blocks[1]).toMatchObject({
+        id: started.id,
+        calls: [{ id: started.calls[0]!.id, running: true, output: "=== RUN   TestExpiry\n--- PASS: TestExpiry\n" }],
+      });
+
+      await vi.advanceTimersByTimeAsync(500);
+      expect(turn().blocks[1]).toMatchObject({ calls: [{ running: false, startedAt: NOW + 700, endedAt: NOW + 2200 }] });
+      const openFence = turn().blocks[2];
+      expect(openFence).toMatchObject({ kind: "text", text: "\x60\x60\x60go\n", streaming: true });
+      await vi.advanceTimersByTimeAsync(1599);
+      expect(turn().blocks[2]).toEqual(openFence);
+      await vi.runAllTimersAsync();
+      expect(turn()).toMatchObject({ state: "done", endedAt: NOW + 4000 });
+      expect(turn().blocks[2]).toMatchObject({ id: openFence?.id, text: "\x60\x60\x60go\nconst timeout = 2\n\x60\x60\x60\n", streaming: false });
+    } finally {
+      t.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not apply scripted chunks to a new turn after interruption", async () => {
+    vi.useFakeTimers();
+    const t = scriptedTransport();
+    try {
+      t.subscribe(() => undefined);
+      await vi.advanceTimersByTimeAsync(700);
+      const interrupt = t.interrupt(streamSessionId);
+      await vi.advanceTimersByTimeAsync(400);
+      await interrupt;
+      const send = t.send(streamSessionId, "Show the test summary.");
+      await vi.advanceTimersByTimeAsync(150);
+      await send;
+      await vi.runAllTimersAsync();
+      const [interrupted, next] = t.getSnapshot().details[streamSessionId]!.turns;
+      expect(interrupted).toMatchObject({ state: "interrupted" });
+      expect(interrupted?.blocks[1]).toMatchObject({ calls: [{ running: false, output: "=== RUN   TestExpiry\n" }] });
+      expect(next).toMatchObject({ prompt: "Show the test summary.", state: "done" });
+      expect(next?.blocks.filter((b) => b.kind === "text")).toEqual([
+        expect.objectContaining({ text: expect.stringContaining("真的 agent 会在这里回答") }),
+      ]);
+      expect(next?.blocks.some((b) => b.kind === "tools")).toBe(false);
+    } finally {
+      t.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("records a message id only once the message got through", async () => {
     const snapshot = baseSnapshot();
     const busy = snapshot.sessions.find((s) => s.attention === "working" && !s.caps.steer);

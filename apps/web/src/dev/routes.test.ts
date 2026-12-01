@@ -84,12 +84,26 @@ describe("dev/preview/review routing", () => {
       widths: ["402", "816", "1440"],
     });
 
-    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "pages", "desktop", "motion"]);
+    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "pages", "render", "desktop", "motion"]);
     for (const section of REVIEW_SECTIONS) {
       expect(section.items.length).toBeGreaterThan(0);
       for (const item of section.items) {
         expect(GALLERY[item.screen]?.states[item.state], `${item.screen}/${item.state}`).toBeDefined();
       }
+    }
+  });
+
+  it("registers all render fixtures in the gallery and in the review index", () => {
+    const states = ["claude", "codex", "pi", "agy", "grok", "elements", "streaming-claude", "streaming-codex", "gaps"];
+    expect(Object.keys(GALLERY.render?.states ?? {})).toEqual(states);
+    expect(REVIEW_SECTIONS.find((s) => s.id === "render")?.items.map((item) => [item.screen, item.state]))
+      .toEqual(states.map((state) => ["render", state]));
+    for (const state of states) {
+      expect(readReviewQuery(`?screen=render&state=${state}`)).toMatchObject({ screen: "render", state });
+      const url = new URL(frameHref("render", state, "theme=dark", false), "https://example.com");
+      expect(parseDevRoute(url.pathname, url.search, url.hash)).toEqual({
+        kind: "frame", screen: "render", state, search: "?theme=dark",
+      });
     }
   });
 });

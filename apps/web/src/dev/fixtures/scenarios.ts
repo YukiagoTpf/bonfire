@@ -42,10 +42,17 @@ export interface Scenario {
     streamInto?: string;
     /** And this one, a while later, with these words (the Fire Keeper's reply in a chat). */
     alsoStream?: { sessionId: string; afterMs: number; text: string };
+    /** A staged stream of thinking, command output and reply text for a running turn. */
+    stream?: { sessionId: string; chunks: readonly StreamChunk[] };
     /** A while after it opens, this session starts asking (a new red dot). */
     arrive?: { sessionId: string; afterMs: number; text: string; options: string[] };
   };
 }
+
+export type StreamChunk = { afterMs: number; text: string } & (
+  | { target: "text" | "thinking" }
+  | { target: "output"; command: string }
+);
 
 const LONG_ZH = "把整个结账流程从旧的多页表单迁到单页，同时保留旧地址的跳转、埋点和所有 A/B 实验的分流逻辑，不能影响正在跑的大促活动";
 const LONG_EN = "Migrate the entire checkout flow from the legacy multi-page form to a single page while keeping redirects, analytics and A/B buckets";

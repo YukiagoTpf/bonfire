@@ -17,7 +17,6 @@ import { clearDraftFiles } from "@/model/draftFiles";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type {
   AttachmentView,
-  Block,
   Delivery,
   HandoffView,
   HubSnapshot,
@@ -33,13 +32,14 @@ import type {
   ProjectView,
   SessionDetail,
   SessionView,
+  ToolCall,
   TurnView,
 } from "@/model/types";
 import { formatPluginError, HUB_PLUGIN_KEY, isHubPluginTarget, wipeBytes } from "@/net/pluginData";
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
-import { SAMPLE_INSTALL_APPROVAL, SAMPLE_UPGRADE_APPROVAL, type Scenario } from "./fixtures/scenarios";
+import { SAMPLE_INSTALL_APPROVAL, SAMPLE_UPGRADE_APPROVAL, type Scenario, type StreamChunk } from "./fixtures/scenarios";
 
 const REPLY =
   "收到。这是演示数据，真的 agent 会在这里回答。\n\n- 消息照来的速度显示，不做打字机效果；\n- 回答里的 `代码` 和 **强调** 照常渲染。";
@@ -122,7 +122,7 @@ function initialPluginAudit(): PluginAuditEntryView[] {
  * the screens show that the card is back (ui-guidelines 5.7).
  *
  * Nothing runs until something is clicked, so each gallery state looks
- * the same every time (except `streamInto`).
+ * the same every time (except scenes with a configured stream).
  */
 export class FakeTransport implements Transport {
   private state: HubSnapshot;
@@ -163,6 +163,8 @@ export class FakeTransport implements Transport {
       if (this.options.streamInto) this.streamInto(this.options.streamInto, STREAM_TAIL);
       const also = this.options.alsoStream;
       if (also) this.later(also.afterMs, () => this.streamInto(also.sessionId, also.text));
+      const stream = this.options.stream;
+      if (stream) this.streamInto(stream.sessionId, stream.chunks);
       const arrive = this.options.arrive;
       if (arrive) {
         this.later(arrive.afterMs, () =>
@@ -1152,7 +1154,7 @@ export class FakeTransport implements Transport {
     if (role === "super") {
       // 「交给 acme-api：…」: like the Fire Keeper, write a draft HandoffView for the user to confirm (§12.7).
       const handoff = this.handoffFor(prompt);
-      this.later(700, () => this.streamInto(sessionId, handoff ? "写好了，你看一下再发：" : SUPER_REPLY, undefined, handoff));
+      this.later(700, () => this.streamInto(sessionId, handoff ? "写好了，你看一下再发：" : SUPER_REPLY, handoff));
     } else this.later(700, () => this.streamInto(sessionId, REPLY));
   }
 
@@ -1173,45 +1175,98 @@ export class FakeTransport implements Transport {
     };
   }
 
-  /** Streams `text` into the running turn's last text block, then ends the turn; `after` or `handoff` is added at the end. */
-  private streamInto(sessionId: string, text: string, after?: Block, handoff?: HandoffView) {
-    const chunks = text.match(/.{1,6}/gsu) ?? [];
-    let index = 0;
-    const tick = () => {
-      this.update(sessionId, (s, d) => {
-        const turn = this.running(d);
-        if (!turn) return;
-        for (const block of turn.blocks) if (block.kind === "thinking") block.streaming = false;
-        let last = turn.blocks.at(-1);
-        if (!last || last.kind !== "text" || !last.streaming) {
-          last = { kind: "text", id: this.id("t"), text: "", streaming: true };
-          turn.blocks.push(last);
+  /** Plays deltas into the current turn, then finishes it and publishes any handoff. */
+  private streamInto(sessionId: string, source: string | readonly StreamChunk[], handoff?: HandoffView) {
+    const scripted = typeof source !== "string";
+    const chunks: readonly StreamChunk[] = scripted ? source : (source.match(/.{1,6}/gsu) ?? [""]).map(
+      (text) => ({ target: "text", afterMs: 60, text }),
+    );
+    const turnId = this.running(this.state.details[sessionId])?.id;
+    if (!turnId) return;
+    const startedAt = this.state.now;
+    let elapsedMs = 0;
+    let previous: StreamChunk | undefined;
+
+    const play = (index: number) => {
+      const chunk = chunks[index];
+      const delay = chunk?.afterMs ?? 200;
+      this.later(delay, () => {
+        if (this.running(this.state.details[sessionId])?.id !== turnId) return;
+        elapsedMs += delay;
+        const now = scripted ? startedAt + elapsedMs : this.state.now;
+        if (!chunk) {
+          this.finishTurn(sessionId, now, handoff);
+          return;
         }
-        if (last.kind === "text") last.text += chunks[index] ?? "";
-        s.updatedAt = this.state.now;
-      });
-      index++;
-      if (index < chunks.length) this.later(60, tick);
-      else
-        this.later(200, () => {
-          if (after) this.update(sessionId, (_s, d) => this.running(d)?.blocks.push(after));
-          if (handoff) {
-            this.update(sessionId, (s) => {
-              s.handoffs = [...(s.handoffs ?? []), { ...handoff, createdAt: this.state.now }];
-            });
-          }
-          this.finishTurn(sessionId);
+
+        this.update(sessionId, (s, d, next) => {
+          const turn = this.running(d)!;
+          next.now = now;
+          this.appendStreamChunk(turn, chunk, previous, now, Math.floor(elapsedMs / 1000));
+          s.updatedAt = now;
         });
+        previous = chunk;
+        play(index + 1);
+      });
     };
-    this.later(60, tick);
+    play(0);
   }
 
-  private finishTurn(sessionId: string) {
-    this.update(sessionId, (s, d) => {
+  private appendStreamChunk(turn: TurnView, chunk: StreamChunk, previous: StreamChunk | undefined, now: number, seconds: number) {
+    if (chunk.target !== "thinking") {
+      for (const block of turn.blocks) {
+        if (block.kind !== "thinking" || !block.streaming) continue;
+        if (previous?.target === "thinking") block.seconds = seconds;
+        block.streaming = false;
+      }
+    }
+    if (previous?.target === "output" && (chunk.target !== "output" || chunk.command !== previous.command)) {
+      const call = this.runningCommand(turn, previous.command);
+      if (call) {
+        call.running = false;
+        call.endedAt = now;
+      }
+    }
+
+    if (chunk.target === "output") {
+      const call = this.runningCommand(turn, chunk.command);
+      if (call) {
+        call.output = (call.output ?? "") + chunk.text;
+      } else {
+        const started: ToolCall = { id: this.id("run"), kind: "run", summary: chunk.command, output: chunk.text, running: true, startedAt: now };
+        const last = turn.blocks.at(-1);
+        if (last?.kind === "tools") last.calls.push(started);
+        else turn.blocks.push({ kind: "tools", id: this.id("tools"), calls: [started] });
+      }
+    } else if (chunk.target === "thinking") {
+      const thinking = turn.blocks.findLast((block) => block.kind === "thinking" && block.streaming);
+      if (thinking?.kind === "thinking") {
+        thinking.text += chunk.text;
+        thinking.seconds = seconds;
+      } else turn.blocks.push({ kind: "thinking", id: this.id("th"), text: chunk.text, seconds, streaming: true });
+    } else {
+      const last = turn.blocks.at(-1);
+      if (last?.kind === "text" && last.streaming) last.text += chunk.text;
+      else turn.blocks.push({ kind: "text", id: this.id("t"), text: chunk.text, streaming: true });
+    }
+  }
+
+  private runningCommand(turn: TurnView, command: string): ToolCall | undefined {
+    for (const block of turn.blocks) {
+      if (block.kind !== "tools") continue;
+      const call = block.calls.find((step) => step.running && step.kind === "run" && step.summary === command);
+      if (call) return call;
+    }
+  }
+
+  private finishTurn(sessionId: string, now: number, handoff?: HandoffView) {
+    this.update(sessionId, (s, d, next) => {
       const turn = this.running(d);
       if (!turn) return;
+      next.now = now;
+      if (handoff) s.handoffs = [...(s.handoffs ?? []), { ...handoff, createdAt: now }];
       turn.state = "done";
-      turn.endedAt = this.state.now;
+      turn.endedAt = now;
       turn.unseen = true;
       for (const block of turn.blocks) if ("streaming" in block) block.streaming = false;
       for (const block of turn.blocks) if (block.kind === "tools") for (const call of block.calls) call.running = false;
@@ -1235,8 +1290,8 @@ export class FakeTransport implements Transport {
     return this.state.sessions.find((s) => s.id === id);
   }
 
-  private running(detail: SessionDetail): TurnView | undefined {
-    return detail.turns.findLast((t) => t.state === "running");
+  private running(detail: SessionDetail | undefined): TurnView | undefined {
+    return detail?.turns.findLast((t) => t.state === "running");
   }
 
   private mutate(change: (next: HubSnapshot) => void) {
@@ -1247,12 +1302,12 @@ export class FakeTransport implements Transport {
   }
 
   /** Copy, change, publish: screens always get a new snapshot. */
-  private update(sessionId: string, change: (session: SessionView, detail: SessionDetail) => void) {
+  private update(sessionId: string, change: (session: SessionView, detail: SessionDetail, next: HubSnapshot) => void) {
     this.mutate((next) => {
       const session = next.sessions.find((s) => s.id === sessionId);
       const detail = (next.details[sessionId] ??= { turns: [], queued: [], background: [] });
       if (!session) return;
-      change(session, detail);
+      change(session, detail, next);
     });
   }
 

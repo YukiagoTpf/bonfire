@@ -1,6 +1,7 @@
 import type { AnswerPick, WaitingCardData } from "@/model/cards";
 import { Card } from "@/ui/Card";
 import { Notice } from "@/ui/Notice";
+import { StatusDot } from "@/ui/StatusDot";
 
 import { AnsweredLine } from "./AnsweredLine";
 import { AnswerButtons } from "./AnswerButtons";
@@ -45,6 +46,7 @@ export function WaitingCard({
     >
       <div className="flex flex-col gap-1">
         <p className="flex min-w-0 items-center gap-2 text-base font-medium text-text">
+          {state.kind !== "done" && data.meta.tone !== "waiting" ? <StatusDot tone="waiting" /> : null}
           {data.emoji ? (
             <span aria-hidden className="shrink-0">
               {data.emoji}

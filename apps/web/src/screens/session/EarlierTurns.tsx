@@ -4,6 +4,8 @@ import { useTransport } from "@/model/hub";
 import { failureText } from "@/model/transport";
 import { useActiveSpace, useSpaceManager } from "@/spaces";
 import { Button } from "@/ui/Button";
+import { ExpandIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
 
 /**
@@ -23,8 +25,8 @@ interface ScrollHold {
 
 /**
  * Scroll controller for a conversation timeline:
- * - follows the bottom while the user is near it;
- * - leaves them alone after they scroll up;
+ * - follows the bottom instantly while the user is near it;
+ * - leaves them alone after they scroll up and reports `atBottom = false`;
  * - while loading earlier turns above, anchors scrollTop by the scrollHeight
  *   delta so prepended turns and expanding items keep the viewport steady.
  */
@@ -37,6 +39,9 @@ export function useSessionScroll(sessionId: string) {
   const hold = useRef<ScrollHold | null>(null);
   const lastKey = useRef<string | null>(null);
   const scrollKey = `${spaceId}\0${sessionId}`;
+  // Tracks which session key is scrolled away from the bottom; resets naturally on switch without setState in an effect.
+  const [scrolledUpKey, setScrolledUpKey] = useState<string | null>(null);
+  const atBottom = scrolledUpKey !== scrollKey;
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -74,7 +79,9 @@ export function useSessionScroll(sessionId: string) {
       if (hold.current.active) hold.current.scrollTop = el.scrollTop;
       else hold.current = null;
     }
-    nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    nearBottom.current = near;
+    setScrolledUpKey((cur) => (near ? (cur === null ? null : null) : scrollKey));
     if (manager) manager.setScroll(spaceId, sessionId, el.scrollTop);
   };
 
@@ -89,7 +96,32 @@ export function useSessionScroll(sessionId: string) {
     if (hold.current) hold.current.active = false;
   };
 
-  return { scroller, onScroll, beginHold, endHold };
+  const scrollToBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    nearBottom.current = true;
+    setScrolledUpKey(null);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: still ? "auto" : "smooth" });
+  };
+
+  return { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom };
+}
+
+/**
+ * Floating round button centred above the composer when the reader scrolled up
+ * (docs/layout.md 11.3): clicking smooth-scrolls to the latest message while
+ * live streaming auto-follow stays instant.
+ */
+export function ScrollToBottomButton({ visible, onClick }: { visible: boolean; onClick: () => void }) {
+  if (!visible) return null;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center pb-3">
+      <div className="pointer-events-auto rounded-full shadow-popover motion-appear">
+        <IconButton icon={ExpandIcon} size="md" shape="round" variant="secondary" label="到最新" onClick={onClick} />
+      </div>
+    </div>
+  );
 }
 
 /**

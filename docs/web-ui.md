@@ -40,7 +40,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
 | `Tabs` | 分段切换 | 凹槽里一块滑块，滑块用 `ease-spring` 落位；总高 `ctl-sm`；数目用 `text-2xs` |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
-| `Card` | 卡片 | 圆角 12、细边加 `shadow-card`，内边距 16（`sm` 12）；`onOpen` 整张可点（只变底色，不缩放），按钮放 `trailing`、`footer`；`accent="waiting"` 是红色细边加浅光环，配图标和字，不只靠颜色；卡片里不套卡片（2.5） |
+| `Card` | 卡片 | 圆角 12、细边加 `shadow-card`，内边距 16（`sm` 12）；`onOpen` 整张可点（只变底色，不缩放），按钮放 `trailing`、`footer`；`accent="waiting"` 是 1px 红色细边（不加厚光环），配头部红点、图标和字，不只靠颜色；卡片里不套卡片（2.5） |
 | `LineInput` | 卡片上的一行输入 | `ctl-md` 高，聚焦出淡蓝光环；组字的回车不发送，发送不禁用；发送键不实心（1.6）；可以受控；`onAttach` 同输入栏 |
 | `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`CountBadge`、`Tooltip` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；转圈是细线圆弧，一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |

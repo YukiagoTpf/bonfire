@@ -82,13 +82,14 @@ function ImageThumb({
 
   if (!rawUrl || failed || resolved.failed) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-sunken px-3 py-2 text-xs text-secondary">
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-secondary">
         <ImageIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
         <span className="max-w-44 truncate">{failed || resolved.failed ? "图片没加载出来" : label}</span>
         {rawUrl && (failed || resolved.failed) ? (
           <IconButton
             icon={RetryIcon}
             size="sm"
+            variant="ghost"
             label={`重试加载${label}`}
             onClick={() => {
               setFailed(false);
@@ -102,7 +103,7 @@ function ImageThumb({
 
   if (!url) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-border bg-surface-sunken px-3 py-2 text-xs text-secondary">
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-secondary">
         <ImageIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
         <span className="max-w-44 truncate">{label}</span>
       </div>
@@ -114,7 +115,7 @@ function ImageThumb({
       type="button"
       aria-label={`查看图片 ${label}`}
       onClick={() => onPreview({ src: url, title: label, name: file.name || "image.png" })}
-      className="cursor-pointer overflow-hidden rounded-xl border border-border bg-surface-sunken p-0 outline-none hover:border-border-strong focus-visible:outline-2 focus-visible:outline-focus"
+      className="press cursor-pointer overflow-hidden rounded-lg border border-border bg-surface-sunken p-0 shadow-card outline-none hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     >
       <img
         key={attempt}
@@ -136,10 +137,10 @@ function VideoItem({ file }: { file: AttachmentView }) {
   const label = file.name || "视频";
   const size = byteSize(file.size);
   return (
-    <div className="flex w-full max-w-sm flex-col gap-1.5 rounded-xl border border-border bg-surface-sunken p-2">
+    <div className="flex w-full max-w-sm flex-col gap-1.5 rounded-lg border border-border bg-surface-sunken p-2 shadow-card">
       {/* Agent-shared clips carry no separate caption track; controls allow playback or download. */}
       {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- user/agent recorded video clips have no caption track */}
-      <video controls preload="metadata" src={url} onError={() => setFailed(true)} className="max-h-60 w-full rounded-lg bg-bg" />
+      <video controls preload="metadata" src={url} onError={() => setFailed(true)} className="max-h-60 w-full rounded-md bg-bg" />
       <div className="flex items-center gap-2 px-1 text-xs text-secondary">
         <span className="min-w-0 flex-1 truncate text-text">{label}</span>
         {size ? <span className="shrink-0 tabular-nums">{size}</span> : null}
@@ -148,9 +149,9 @@ function VideoItem({ file }: { file: AttachmentView }) {
           download={file.name || "video.mp4"}
           rel="noopener noreferrer"
           aria-label={`下载 ${label}`}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-secondary outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:size-11"
+          className="press press-icon inline-flex size-ctl-sm shrink-0 items-center justify-center rounded-md text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
         >
-          <UpdateIcon aria-hidden className="size-3.5" />
+          <UpdateIcon aria-hidden className="size-4" />
         </a>
       </div>
     </div>
@@ -173,9 +174,9 @@ function FileCard({ file }: { file: AttachmentView }) {
 
   const content = (
     <>
-      <Icon aria-hidden className="size-4 shrink-0 text-secondary" />
+      <Icon aria-hidden className="size-4 shrink-0 text-tertiary" />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm text-text">{name}</span>
+        <span className="truncate text-sm font-medium text-text">{name}</span>
         {meta ? <span className="truncate text-xs text-secondary tabular-nums">{meta}</span> : null}
       </span>
       {url ? <UpdateIcon aria-hidden className="size-4 shrink-0 text-tertiary" /> : null}
@@ -183,7 +184,7 @@ function FileCard({ file }: { file: AttachmentView }) {
   );
 
   if (!url) {
-    return <div className="flex max-w-72 items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2">{content}</div>;
+    return <div className="flex min-h-ctl-row max-w-72 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 shadow-card">{content}</div>;
   }
 
   return (
@@ -192,7 +193,7 @@ function FileCard({ file }: { file: AttachmentView }) {
       download={name}
       rel="noopener noreferrer"
       aria-label={`下载 ${name}`}
-      className="flex min-h-11 max-w-72 items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+      className="flex min-h-ctl-row max-w-72 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 shadow-card outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
     >
       {content}
     </a>

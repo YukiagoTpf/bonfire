@@ -52,6 +52,7 @@ export function Composer({
   onRemoveAttachment,
   onRetryAttachment,
   toolbar,
+  above,
   notice,
 }: {
   ref?: Ref<ComposerHandle>;
@@ -76,6 +77,8 @@ export function Composer({
   onRetryAttachment?: (id: string) => void;
   /** The pills in the row under the field: model, effort, permission mode. */
   toolbar?: ReactNode;
+  /** Optional row rendered between the notice and the input box (e.g. Fire Keeper quick replies, layout.md 12.4). */
+  above?: ReactNode;
   /** One notice line above it all (5.10). */
   notice?: ReactNode;
 }) {
@@ -101,6 +104,7 @@ export function Composer({
   return (
     <div className="flex flex-col gap-2">
       {notice}
+      {above}
       <div className={cn(composerShell, "border-border")}>
         <AttachmentStrip attachments={attachments} onRemove={remove} onRetry={onRetryAttachment} />
         <textarea

@@ -7,7 +7,7 @@ import { failureText, MaybeDoneError } from "@/model/transport";
 import type { Block, HandoffView } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
-import { DoneIcon, ForwardIcon } from "@/ui/icons";
+import { AskKeeperIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
 
@@ -77,14 +77,14 @@ export function HandoffCard({
       <button
         type="button"
         onClick={openTarget}
-        className="flex min-h-9 w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+        className="flex min-h-ctl-row w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <DoneIcon aria-hidden className="size-3.5 shrink-0 text-new-text" />
         <span className="min-w-0 flex-1 truncate">{line}</span>
-        <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
+        <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
       </button>
     ) : (
-      <p className="flex items-center gap-1.5 px-1 text-xs text-secondary">
+      <p className="flex min-h-ctl-xs items-center gap-1.5 px-2 text-sm text-secondary">
         <DoneIcon aria-hidden className="size-3.5 shrink-0 text-new-text" />
         <span>{line}</span>
       </p>
@@ -118,52 +118,48 @@ export function HandoffCard({
   };
 
   return (
-    <div data-handoff={handoff.id} data-handoff-state={handoff.state} className="flex flex-col gap-2">
+    <div data-handoff={handoff.id} data-handoff-state={handoff.state} className="motion-appear flex flex-col gap-2">
       <Card padding="sm" elevated>
         <section aria-label={`交给 ${smith}`} className="flex flex-col gap-2">
-          <p className="text-sm font-medium text-text">{`交给 ${smith}`}</p>
+          <h3 className="flex items-center gap-2 text-base font-medium text-text">
+            <AskKeeperIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
+            <span className="min-w-0 flex-1 truncate">{`交给 ${smith}`}</span>
+          </h3>
           <p
             className={
               long && !expanded
-                ? "line-clamp-6 text-sm leading-6 break-words whitespace-pre-wrap text-text select-text"
-                : "text-sm leading-6 break-words whitespace-pre-wrap text-text select-text"
+                ? "line-clamp-6 text-base break-words whitespace-pre-wrap text-text select-text"
+                : "text-base break-words whitespace-pre-wrap text-text select-text"
             }
           >
             {handoff.text}
           </p>
-          {long ? (
-            <div className="flex">
-              <Button size="sm" variant="ghost" onClick={() => setExpanded((v) => !v)}>
-                {expanded ? "收起" : "显示全部"}
-              </Button>
-            </div>
-          ) : null}
 
-          {handoff.state === "draft" || handoff.state === "sending" ? (
-            isOwner ? (
-              <div className="flex">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  busy={isSending}
-                  aria-label={`发给 ${smith}`}
-                  onClick={confirm}
-                >
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            {long ? (
+              <span className="mr-auto">
+                <Button size="sm" variant="ghost" onClick={() => setExpanded((v) => !v)}>
+                  {expanded ? "收起" : "显示全部"}
+                </Button>
+              </span>
+            ) : null}
+
+            {handoff.state === "draft" || handoff.state === "sending" ? (
+              isOwner ? (
+                <Button size="sm" variant="secondary" busy={isSending} aria-label={`发给 ${smith}`} onClick={confirm}>
                   {`发给 ${smith}`}
                 </Button>
-              </div>
-            ) : (
-              <p className="text-xs text-secondary">需由 owner 确认发送</p>
-            )
-          ) : null}
+              ) : (
+                <p className="text-xs text-secondary">需由 owner 确认发送</p>
+              )
+            ) : null}
 
-          {handoff.state === "failed" && smithSession && onOpenSession ? (
-            <div className="flex">
+            {handoff.state === "failed" && smithSession && onOpenSession ? (
               <Button size="sm" variant="secondary" onClick={() => onOpenSession(smithSession.id)}>
                 {`去 ${smith} 看看`}
               </Button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </section>
       </Card>
 

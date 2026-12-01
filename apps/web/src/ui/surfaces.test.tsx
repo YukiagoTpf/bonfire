@@ -35,8 +35,8 @@ describe("Surface primitives", () => {
     expect(waiting).not.toContain("w-[3px]");
 
     const onlyWaiting = renderToStaticMarkup(<Card accent="waiting">等待</Card>);
-    expect(onlyWaiting).toContain("border-waiting/50");
-    expect(onlyWaiting).toContain("ring-waiting/15");
+    expect(onlyWaiting).toContain("border-waiting/40");
+    expect(onlyWaiting).not.toContain("ring-waiting");
   });
 
   it("ListRow omits transition-colors, uses ctl-row height, text-base titles, and inset/bleed styling", () => {

@@ -11,6 +11,7 @@ import { useNames } from "@/model/names";
 import { failureText } from "@/model/transport";
 import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
 import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MonitorTaskIcon, MoreIcon, SendIcon, StopIcon, WakeIcon, WorkflowIcon, type Icon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -59,9 +60,9 @@ export function BriefLines({ session, onOpenSession }: { session: SessionView; o
             要你定：{ask}
           </span>
           {ownCard ? (
-            <button type="button" onClick={(e) => showPendingCard(e.currentTarget)} className="min-h-8 shrink-0 cursor-pointer rounded-md px-1 text-xs text-secondary hover:text-text pointer-coarse:min-h-11">
+            <Button size="sm" variant="ghost" onClick={(e) => showPendingCard(e.currentTarget)}>
               见下方
-            </button>
+            </Button>
           ) : null}
         </p>
       ) : null}
@@ -149,12 +150,12 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
   if (session.role !== "worker") return null;
   const leader = sessionById(hub, session.parentId);
   return (
-    <div className="flex flex-col gap-2 pb-3">
+    <div className="flex flex-col gap-2 pb-2">
       {leader ? (
         <button
           type="button"
           onClick={() => onOpenSession?.(leader.id)}
-          className="flex min-h-9 min-w-0 cursor-pointer items-center gap-1 rounded-md text-left text-xs text-secondary hover:text-text"
+          className="flex min-h-ctl-row min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         >
           <span className="truncate">
             {session.project} › {sessionName(leader)} › Worker：{sessionName(session)}
@@ -163,7 +164,7 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
         </button>
       ) : null}
       {taken ? null : (
-        <div className="flex items-center gap-3 rounded-lg bg-surface-sunken px-3 py-2 text-xs text-secondary">
+        <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm text-secondary">
           <span className="min-w-0 flex-1">这是 Leader 派的 Worker，你说的话会打断它的安排</span>
           <Button size="sm" onClick={() => setTaken(true)}>
             接管
@@ -176,8 +177,9 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
 
 /**
  * Messages waiting for the agent: queued, or held until the turn ends.
- * With two or more, each says its place: 「下一条」「第 2 条」. One action
- * is an icon on the bubble; two go in a 「⋯」 (ui-guidelines 1.4).
+ * With two or more, each says its place: 「下一条」「第 2 条」. Same bubble
+ * shape as sent messages with a dashed border; actions reveal on hover/focus
+ * in the label row above instead of floating beside the bubble (1.4).
  */
 export function QueuedList({
   session,
@@ -204,12 +206,12 @@ export function QueuedList({
   };
   const { queueSendNow, withdrawQueued } = session.caps;
   return (
-    <section aria-label={label} className="flex flex-col items-end gap-1.5">
+    <section aria-label={label} className="flex flex-col items-end gap-3">
       {queued.map((q, index) => {
         const short = q.text.slice(0, 12);
         const action =
           queueSendNow && withdrawQueued ? (
-            <Menu trigger={<IconButton icon={MoreIcon} label={`排队的消息「${short}」的操作`} size="sm" noTooltip />}>
+            <Menu trigger={<IconButton icon={MoreIcon} label={`排队的消息「${short}」的操作`} size="sm" variant="ghost" noTooltip />}>
               <MenuItem icon={SendIcon} onSelect={() => sendNow(q.id)}>
                 立即发送
               </MenuItem>
@@ -218,18 +220,23 @@ export function QueuedList({
               </MenuItem>
             </Menu>
           ) : queueSendNow ? (
-            <IconButton icon={SendIcon} label={`立即发送「${short}」`} size="sm" onClick={() => sendNow(q.id)} />
+            <IconButton icon={SendIcon} label={`立即发送「${short}」`} size="sm" variant="ghost" onClick={() => sendNow(q.id)} />
           ) : withdrawQueued ? (
-            <IconButton icon={DeleteIcon} label={`撤回「${short}」`} size="sm" onClick={() => withdraw(q.id)} />
+            <IconButton icon={DeleteIcon} label={`撤回「${short}」`} size="sm" variant="ghost" onClick={() => withdraw(q.id)} />
           ) : null;
         return (
-          // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of a queued message: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-          <div key={q.id} className="ml-12 flex max-w-full items-center gap-1">
-            {action}
-            <div className="flex min-w-0 flex-col items-end gap-0.5">
-              <span className="text-xs text-secondary">{queued.length > 1 ? (index === 0 ? "下一条" : `第 ${index + 1} 条`) : label}</span>
-              <span className="rounded-xl border border-dashed border-border-strong px-3 py-1.5 text-sm whitespace-pre-wrap text-secondary">{q.text}</span>
+          <div key={q.id} className="group/queued motion-appear flex max-w-4/5 flex-col items-end gap-1">
+            <div className="flex items-center gap-1">
+              {action ? (
+                <span className="flex items-center gap-0.5 opacity-0 transition-opacity duration-fast delay-150 group-hover/queued:opacity-100 group-hover/queued:delay-0 group-focus-within/queued:opacity-100 group-focus-within/queued:delay-0 pointer-coarse:opacity-100">
+                  {action}
+                </span>
+              ) : null}
+              <span className="text-xs text-tertiary">{queued.length > 1 ? (index === 0 ? "下一条" : `第 ${index + 1} 条`) : label}</span>
             </div>
+            <span className="rounded-bubble rounded-br-sm border border-dashed border-border-strong bg-transparent px-4 py-2 text-md break-words whitespace-pre-wrap text-secondary select-text">
+              {q.text}
+            </span>
           </div>
         );
       })}
@@ -246,7 +253,7 @@ const BACKGROUND_TASK_KIND: Record<BackgroundTaskView["kind"], { icon: Icon; lab
   schedule: { icon: WakeIcon, label: "定时任务" },
 };
 
-/** The agent's background tasks (redesign 4.5). */
+/** The agent's background tasks (redesign 4.5): quiet disclosure, hover/focus ghost stop button. */
 export function BackgroundTasks({ session, tasks, onError }: { session: SessionView; tasks: BackgroundTaskView[]; onError: (m: string) => void }) {
   const hub = useHub();
   const transport = useTransport();
@@ -275,18 +282,27 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
         </>
       }
     >
-      <ul className="ml-2 flex flex-col border-l border-border pl-4">
+      <ul className="ml-1.5 flex flex-col gap-0.5 border-l border-border py-1 pl-3">
         {tasks.map((task) => {
           const { icon: TaskIcon, label } = BACKGROUND_TASK_KIND[task.kind];
           return (
-            <li key={task.id} className="flex min-h-9 items-center gap-2 text-xs">
+            <li key={task.id} className="group/bg flex min-h-ctl-row items-center gap-2 rounded-md px-1.5 hover:bg-hover">
               <TaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-              <span className="min-w-0 flex-1 truncate text-text">{label ? `${label} · ${task.description}` : task.description}</span>
-              <span className={task.state === "failed" ? "shrink-0 text-danger" : "shrink-0 text-secondary"}>
+              <span className="min-w-0 flex-1 truncate text-sm text-text">{label ? `${label} · ${task.description}` : task.description}</span>
+              <span className={cn("shrink-0 text-xs tabular-nums", task.state === "failed" ? "text-danger" : "text-secondary")}>
                 {TASK_WORD[task.state]} · {task.state === "running" ? duration(hub.now - task.startedAt) : ago(task.endedAt ?? task.startedAt, hub.now)}
               </span>
               {task.state === "running" && session.caps.stopSingleTask ? (
-                <IconButton icon={StopIcon} label={`停止后台任务 ${task.description}`} size="sm" busy={stopping === task.id} onClick={() => stop(task.id)} />
+                <span className="shrink-0 opacity-0 transition-opacity duration-fast group-hover/bg:opacity-100 group-focus-within/bg:opacity-100 pointer-coarse:opacity-100">
+                  <IconButton
+                    icon={StopIcon}
+                    variant="ghost"
+                    label={`停止后台任务 ${task.description}`}
+                    size="sm"
+                    busy={stopping === task.id}
+                    onClick={() => stop(task.id)}
+                  />
+                </span>
               ) : null}
             </li>
           );
@@ -313,7 +329,7 @@ export function SessionStateLine({ session }: { session: SessionView }) {
       names.attention(session.attention)
     );
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs text-secondary">
+    <span className="flex min-w-0 items-center gap-1.5 text-sm text-secondary">
       <span className="shrink-0">
         <StateLabel tone={session.ended ? "offline" : ATTENTION_TONE[session.attention]}>{state}</StateLabel>
       </span>

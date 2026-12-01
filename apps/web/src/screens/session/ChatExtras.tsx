@@ -72,17 +72,21 @@ export function ChatExtras({
       {target ? (
         <p className="flex min-w-0 items-center gap-1 text-xs text-secondary">
           <span className="min-w-0 truncate">{`交给 ${names.keeper(target)}`}</span>
-          <IconButton icon={CloseIcon} size="sm" label={`不交给 ${names.keeper(target)}`} onClick={() => onTarget(null)} />
+          <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`不交给 ${names.keeper(target)}`} onClick={() => onTarget(null)} />
         </p>
       ) : null}
       {quick.length ? (
         // Two side by side when they fit; in a narrow column at large text only the first (docs/layout.md 12.4).
-        <ul aria-label="建议回复" className="@container flex min-w-0 flex-wrap justify-center gap-1.5">
+        <ul aria-label="建议回复" className="@container flex min-w-0 flex-wrap justify-center gap-2">
           {quick.map((text, index) => (
             <li key={text} className={index > 0 ? "min-w-0 max-w-full @max-xs:hidden" : "min-w-0 max-w-full"}>
-              <Button size="sm" onClick={() => onDraft(text)}>
+              <button
+                type="button"
+                onClick={() => onDraft(text)}
+                className="press relative inline-flex h-ctl-sm max-w-full cursor-pointer items-center justify-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-text shadow-xs outline-none select-none before:pointer-events-none before:absolute before:inset-0 before:rounded-full before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
+              >
                 <span className="min-w-0 truncate">{text}</span>
-              </Button>
+              </button>
             </li>
           ))}
         </ul>

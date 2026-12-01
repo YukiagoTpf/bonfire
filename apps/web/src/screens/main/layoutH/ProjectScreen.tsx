@@ -1,0 +1,344 @@
+import { useState } from "react";
+
+import { useHub } from "@/model/hub";
+import { NAMES } from "@/model/names";
+import { lastWords, projectById } from "@/model/selectors";
+import type { SessionView as Session } from "@/model/types";
+import { ProjectAvatar } from "@/ui/Avatar";
+import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
+import { AddIcon, AskKeeperIcon, BackIcon, ForwardIcon, LedgerIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
+import { ListRow } from "@/ui/ListRow";
+import { Reveal } from "@/ui/Reveal";
+import { SectionHeader } from "@/ui/SectionHeader";
+
+import type { ProjectSegment } from "../../project/ProjectPage";
+import type { Repo } from "../layoutI/model";
+import { ConnectionLine, type OpenSession } from "../parts";
+import { LeaderRow, SmithRow, type AskControls } from "./rows";
+import "./safeArea.css";
+import { useScreenScroll } from "./useScreenScroll";
+import { useScrollEdgeKey } from "./useScrollEdge";
+
+/**
+ * Project screen (pushed on Phone, left-pane detail on Fold):
+ * - Nav bar: 「‹ backLabel」 and 「新任务」 dispatch action
+ * - Large title = project name, subtitle = computers
+ * - First row: 「Smith」 (its last line, inline dispatch & answer-in-place)
+ * - Live Leaders (state dot, title, brief.now / question, answer-in-place)
+ * - Folded 「已完成 N」 Leaders
+ * - 「账本」 / 「任务」 entry (opens ProjectPage)
+ */
+export function ProjectScreen({
+  repo,
+  asks,
+  backLabel = "Bonfire",
+  variant = "phone",
+  selectedSessionId,
+  selectedProjectTab,
+  onBack,
+  onOpenSession,
+  onOpenNoSmith,
+  onOpenProjectTab,
+  onDispatch,
+}: {
+  repo: Repo;
+  asks: AskControls;
+  backLabel?: string;
+  variant?: "phone" | "fold";
+  selectedSessionId?: string;
+  selectedProjectTab?: ProjectSegment;
+  onBack: () => void;
+  onOpenSession: OpenSession;
+  onOpenNoSmith: (repo: Repo) => void;
+  onOpenProjectTab: (tab: ProjectSegment) => void;
+  onDispatch: () => void;
+}) {
+  const hub = useHub();
+  const [dispatchTo, setDispatchTo] = useState<string | null>(null);
+  const [endedOpen, setEndedOpen] = useState(false);
+  const { edge, onScrollCapture } = useScrollEdgeKey(`project:${repo.key}`);
+  const { scroller, onScroll } = useScreenScroll(`project:${repo.key}`);
+
+  const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
+  const liveLeaders = repo.leaders.filter((l) => !l.ended);
+  const endedLeaders = repo.leaders.filter((l) => l.ended);
+  const projectId = repo.projectId ?? repo.project;
+  const canonical = projectById(hub, repo.projectId);
+  const repoAvatar = canonical?.repoAvatar ?? smiths[0]?.repoAvatar ?? repo.lastSmith?.repoAvatar;
+  const hasLedger = Boolean(hub.hub.caps.ledger && canonical);
+  const ledger = hasLedger ? hub.ledgers[projectId] : undefined;
+  const unreviewedNotes = ledger ? ledger.notes.filter((n) => !n.deleted && !n.reviewed).length : 0;
+  const projectTasks = hasLedger ? hub.tasks.filter((t) => t.projectId === projectId) : [];
+  const activeTasks = projectTasks.filter((t) => t.state !== "done" && t.state !== "failed").length;
+
+  const compact = variant === "fold";
+
+  return (
+    <div data-project-screen={repo.key} className="flex h-full min-h-0 flex-col bg-bg">
+      <header
+        data-safe-top=""
+        className={cn(
+          "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
+          edge ? "border-border" : "border-transparent",
+        )}
+      >
+        <div className="flex h-11 items-center gap-2 px-2">
+          <button
+            type="button"
+            aria-label={`回到列表（${backLabel}）`}
+            onClick={onBack}
+            className="flex h-ctl-sm max-w-36 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <BackIcon aria-hidden className="size-4 shrink-0" />
+            <span className="truncate">{backLabel}</span>
+          </button>
+          <span
+            aria-hidden={!edge || undefined}
+            className={cn(
+              "min-w-0 flex-1 truncate text-base font-medium text-text transition-opacity duration-fast",
+              edge ? "opacity-100" : "pointer-events-none opacity-0",
+            )}
+          >
+            {repo.project}
+          </span>
+          <Button size="sm" variant="secondary" onClick={onDispatch}>
+            <AddIcon aria-hidden />
+            新任务
+          </Button>
+        </div>
+      </header>
+
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onScrollCapture={onScrollCapture}
+        data-project-scroller=""
+        className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-8"
+      >
+        <div className={cn("mx-auto flex flex-col gap-6", !compact && "max-w-chat")}>
+          <div className="flex items-center gap-3 px-1">
+            <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size={compact ? "md" : "lg"} />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <h1 className="truncate text-2xl font-medium text-text">{repo.project}</h1>
+              {repo.machine ? <p className="truncate text-sm text-secondary">{repo.machine}</p> : null}
+            </div>
+          </div>
+
+          {!hub.hub.connected && variant === "phone" ? (
+            <div className="-mx-3">
+              <ConnectionLine />
+            </div>
+          ) : null}
+
+          <section aria-label={NAMES.keeperWord}>
+            <div className="rounded-lg bg-surface-sunken py-1">
+              {smiths.length > 0 ? (
+                <ul className="flex flex-col gap-0.5">
+                  {smiths.map((s) => (
+                    <li key={s.id}>
+                      <SmithRow
+                        keeper={s}
+                        asks={asks}
+                        look="inset"
+                        compact={compact}
+                        title={NAMES.keeperWord}
+                        showLastLine
+                        selected={selectedSessionId === s.id}
+                        dispatching={dispatchTo === s.id}
+                        onDispatch={(open) => setDispatchTo(open ? s.id : null)}
+                        onOpen={onOpenSession}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              ) : repo.lastSmith ? (
+                <ListRow
+                  look="inset"
+                  size="lg"
+                  avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size={compact ? "sm" : undefined} />}
+                  title={NAMES.keeperWord}
+                  qualifier="已结束"
+                  subtitle={lastWords(hub, repo.lastSmith.id) || repo.lastSmith.brief?.outcome || "查看上次对话或恢复会话"}
+                  chevron
+                  selected={selectedSessionId === repo.lastSmith.id}
+                  label={`${NAMES.keeper(repo.project)}，已结束`}
+                  onOpen={() => onOpenSession(repo.lastSmith!.id)}
+                />
+              ) : (
+                <ListRow
+                  look="inset"
+                  size="lg"
+                  avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size={compact ? "sm" : undefined} />}
+                  title={NAMES.keeperWord}
+                  subtitle="还没有开启 · 点这里派活"
+                  chevron
+                  label={`${NAMES.keeper(repo.project)}，还没有开启`}
+                  onOpen={() => onOpenNoSmith(repo)}
+                />
+              )}
+            </div>
+          </section>
+
+          {liveLeaders.length > 0 ? (
+            <section aria-label="任务" className="flex flex-col gap-1.5">
+              <SectionHeader title="任务" count={liveLeaders.length} inset />
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {liveLeaders.map((l) => (
+                    <li key={l.id}>
+                      <LeaderRow
+                        leader={l}
+                        asks={asks}
+                        look="inset"
+                        selected={selectedSessionId === l.id}
+                        parts={compact ? ["doing", "time"] : undefined}
+                        onOpen={onOpenSession}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          ) : null}
+
+          {endedLeaders.length > 0 ? (
+            <EndedProjectLeaders
+              leaders={endedLeaders}
+              asks={asks}
+              open={endedOpen}
+              onToggle={() => setEndedOpen((v) => !v)}
+              selectedId={selectedSessionId}
+              compact={compact}
+              onOpen={onOpenSession}
+            />
+          ) : null}
+
+          <section aria-label="账本与任务" className="flex flex-col gap-1.5">
+            <SectionHeader title="资料" inset />
+            <div className="rounded-lg bg-surface-sunken py-1">
+              <ul className="flex flex-col gap-0.5">
+                {hasLedger ? (
+                  <>
+                    <li>
+                      <ListRow
+                        look="inset"
+                        avatar={
+                          <span aria-hidden className="flex size-6 items-center justify-center text-secondary">
+                            <LedgerIcon className="size-4" />
+                          </span>
+                        }
+                        title="账本"
+                        subtitle={unreviewedNotes > 0 ? `流水与沉淀 · ${unreviewedNotes} 条待确认` : "流水与沉淀"}
+                        chevron
+                        selected={selectedProjectTab === "log" || selectedProjectTab === "notes"}
+                        label={unreviewedNotes > 0 ? `账本，${unreviewedNotes} 条沉淀待确认` : "账本"}
+                        onOpen={() => onOpenProjectTab("log")}
+                      />
+                    </li>
+                    <li>
+                      <ListRow
+                        look="inset"
+                        avatar={
+                          <span aria-hidden className="flex size-6 items-center justify-center text-secondary">
+                            <TaskIcon className="size-4" />
+                          </span>
+                        }
+                        title="任务"
+                        subtitle={activeTasks > 0 ? `${activeTasks} 个进行中` : "验收标准与证据"}
+                        chevron
+                        selected={selectedProjectTab === "tasks"}
+                        label={activeTasks > 0 ? `任务，${activeTasks} 个进行中` : "任务"}
+                        onOpen={() => onOpenProjectTab("tasks")}
+                      />
+                    </li>
+                  </>
+                ) : (
+                  <li>
+                    <ListRow
+                      look="inset"
+                      avatar={
+                        <span aria-hidden className="flex size-6 items-center justify-center text-secondary">
+                          <ProjectIcon className="size-4" />
+                        </span>
+                      }
+                      title="项目详情"
+                      subtitle="位置与已结束会话"
+                      chevron
+                      selected={Boolean(selectedProjectTab)}
+                      label="项目详情"
+                      onOpen={() => onOpenProjectTab("log")}
+                    />
+                  </li>
+                )}
+              </ul>
+            </div>
+          </section>
+
+          {!smiths.length && !repo.lastSmith && liveLeaders.length === 0 ? (
+            <div className="flex justify-center pt-2">
+              <Button variant="secondary" onClick={onDispatch}>
+                <AskKeeperIcon aria-hidden />
+                {`派活给 ${NAMES.keeper(repo.project)}`}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EndedProjectLeaders({
+  leaders,
+  asks,
+  open,
+  onToggle,
+  selectedId,
+  compact,
+  onOpen,
+}: {
+  leaders: Session[];
+  asks: AskControls;
+  open: boolean;
+  onToggle: () => void;
+  selectedId?: string;
+  compact?: boolean;
+  onOpen: OpenSession;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex min-h-ctl-sm w-fit cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+      >
+        <span className="tabular-nums">{`已完成 ${leaders.length}`}</span>
+        <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>
+          <ForwardIcon aria-hidden className="size-3.5 text-tertiary" />
+        </span>
+      </button>
+      <Reveal open={open}>
+        {open ? (
+          <div className="rounded-lg bg-surface-sunken py-1">
+            <ul aria-label="已完成的 Leader" className="flex flex-col gap-0.5">
+              {leaders.map((l) => (
+                <li key={l.id}>
+                  <LeaderRow
+                    leader={l}
+                    asks={asks}
+                    look="inset"
+                    selected={l.id === selectedId}
+                    parts={compact ? ["doing", "time"] : undefined}
+                    onOpen={onOpen}
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </Reveal>
+    </div>
+  );
+}

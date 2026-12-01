@@ -3,20 +3,19 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { SignInResult } from "@/desktop/bridge";
 import LocalPanel from "@/desktop/LocalPanel";
 import { PairForm } from "@/desktop/PairForm";
-import { TransportProvider } from "@/model/hub";
+import { TransportProvider, useHub } from "@/model/hub";
 import type { Transport } from "@/model/transport";
 import type { HubSnapshot, TurnView } from "@/model/types";
-import { SoloGroup } from "@/screens/main/layoutH/Home";
-import { Rise } from "@/screens/main/layoutH/Rise";
-import { AskDot } from "@/screens/main/layoutH/rows";
-import { NavSidebar } from "@/screens/main/layoutH/Sidebar";
-import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "@/screens/main/layoutH/TopBar";
+import { soloCount, soloSplit, steadySplit } from "@/screens/main/layoutH/fleet";
+import { AskDot, SoloRow, type AskControls } from "@/screens/main/layoutH/rows";
 import { useAsks } from "@/screens/main/layoutH/useAsks";
+import { useInside } from "@/screens/main/layoutH/useInside";
 import { ChatTimeline } from "@/screens/session/ChatTimeline";
 import { SpaceSwitcher, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { cn } from "@/ui/cn";
 import { Composer } from "@/ui/Composer";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Disclosure } from "@/ui/Disclosure";
@@ -30,6 +29,7 @@ import { Reveal } from "@/ui/Reveal";
 import { Sheet } from "@/ui/Sheet";
 import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 import { Spinner } from "@/ui/Spinner";
+import { StatusDot } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
 import { Tooltip } from "@/ui/Tooltip";
 
@@ -411,23 +411,38 @@ function SheetMotion({ factor, reduced }: { factor: number; reduced: boolean }) 
   );
 }
 
-// --- 2. Layout H pager swipe + TopBar capsule slider -------------------------
+// --- 2. Layout H pager swipe demo ---------------------------------------------
+
+const DEMO_PAGE_FIRST = 0;
+const DEMO_PAGE_SECOND = 1;
+
+function DemoPagerBar({ page, onSelect }: { page: number; onSelect: (next: number) => void }) {
+  return (
+    <div className="flex h-11 items-center justify-between border-b border-border bg-bg px-3">
+      <div className="inline-flex rounded-lg bg-surface-sunken p-0.5">
+        <Button size="sm" variant={page === DEMO_PAGE_FIRST ? "secondary" : "ghost"} onClick={() => onSelect(DEMO_PAGE_FIRST)}>
+          Fire Keeper
+        </Button>
+        <Button size="sm" variant={page === DEMO_PAGE_SECOND ? "secondary" : "ghost"} onClick={() => onSelect(DEMO_PAGE_SECOND)}>
+          Agents
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function PagerMotion({ factor, reduced }: { factor: number; reduced: boolean }) {
   const pager = useRef<ShellPagerHandle>(null);
-  const [page, setPage] = useState(FIRE_KEEPER_PAGE);
-  const [arrived, setArrived] = useState(true);
+  const [page, setPage] = useState(DEMO_PAGE_FIRST);
   const { clear, after } = useReplayRunner();
 
   const replay = () => {
     clear();
-    setArrived(false);
-    pager.current?.go(FIRE_KEEPER_PAGE);
+    pager.current?.go(DEMO_PAGE_FIRST);
     after(reduced ? 120 : Math.round(220 * factor), () => {
-      pager.current?.go(HOME_PAGE);
-      setArrived(true);
+      pager.current?.go(DEMO_PAGE_SECOND);
       after(reduced ? 480 : Math.round(900 * factor), () => {
-        pager.current?.go(FIRE_KEEPER_PAGE);
+        pager.current?.go(DEMO_PAGE_FIRST);
       });
     });
   };
@@ -435,58 +450,39 @@ function PagerMotion({ factor, reduced }: { factor: number; reduced: boolean }) 
   return (
     <MotionCard
       id="pager"
-      title="翻页切换与胶囊滑块"
-      spec="布局 H ShellPager (duration-base ease-standard) + TopBarCapsule (duration-slow ease-spring 280ms) + ShellMorph + Rise"
-      status={page === FIRE_KEEPER_PAGE ? "Fire Keeper 页" : "Agents 页"}
+      title="翻页切换"
+      spec="ShellPager (duration-base ease-standard)"
+      status={page === DEMO_PAGE_FIRST ? "Fire Keeper 页" : "Agents 页"}
       onReplay={replay}
-      replayLabel="翻页切换与胶囊滑块"
+      replayLabel="翻页切换"
     >
       <Demo scenario={SCENARIOS.default}>
         <div className="h-72 overflow-hidden rounded-xl border border-border bg-bg">
           <ShellPager
             ref={pager}
             index={page}
-            onIndexChange={(next) => {
-              setPage(next);
-              if (next === HOME_PAGE) setArrived(true);
-            }}
-            header={
-              <TopBar
-                page={page}
-                short
-                homeDot
-                onPage={(next) => pager.current?.go(next)}
-                onNewChat={() => undefined}
-                onDispatch={() => undefined}
-              />
-            }
+            onIndexChange={setPage}
+            header={<DemoPagerBar page={page} onSelect={(next) => pager.current?.go(next)} />}
             pages={[
               {
                 key: "fk",
-                label: PAGE_LABELS[FIRE_KEEPER_PAGE],
+                label: "Fire Keeper",
                 node: (
                   <div className="flex h-full flex-col gap-2 p-4">
                     <Card>
-                      <p className="text-sm text-text">Fire Keeper 对话页：顶部胶囊左侧高亮，右上角是「新建会话」。</p>
+                      <p className="text-sm text-text">第一页：对话视图。</p>
                     </Card>
                   </div>
                 ),
               },
               {
                 key: "agents",
-                label: PAGE_LABELS[HOME_PAGE],
+                label: "Agents",
                 node: (
                   <div className="flex h-full flex-col gap-2 p-4">
-                    <Rise arrived={arrived} index={0}>
-                      <Card>
-                        <p className="text-sm text-text">Agents 页：胶囊弹簧滑块停在右侧，按钮淡入为「派活」，卡片错峰升起。</p>
-                      </Card>
-                    </Rise>
-                    <Rise arrived={arrived} index={1}>
-                      <Card>
-                        <p className="text-xs text-secondary">第二组卡片滞后 50 毫秒依次落位。</p>
-                      </Card>
-                    </Rise>
+                    <Card>
+                      <p className="text-sm text-text">第二页：列表视图。</p>
+                    </Card>
                   </div>
                 ),
               },
@@ -502,16 +498,16 @@ function PagerMotion({ factor, reduced }: { factor: number; reduced: boolean }) 
 
 function SidebarMotion({ factor, reduced }: { factor: number; reduced: boolean }) {
   const pager = useRef<ShellPagerHandle>(null);
-  const [page, setPage] = useState(FIRE_KEEPER_PAGE);
+  const [page, setPage] = useState(DEMO_PAGE_FIRST);
   const { clear, after } = useReplayRunner();
 
   const replay = () => {
     clear();
-    pager.current?.go(FIRE_KEEPER_PAGE);
+    pager.current?.go(DEMO_PAGE_FIRST);
     after(reduced ? 120 : Math.round(180 * factor), () => {
       pager.current?.go(-1);
       after(reduced ? 500 : Math.round(950 * factor), () => {
-        pager.current?.go(FIRE_KEEPER_PAGE);
+        pager.current?.go(DEMO_PAGE_FIRST);
       });
     });
   };
@@ -520,12 +516,12 @@ function SidebarMotion({ factor, reduced }: { factor: number; reduced: boolean }
     <MotionCard
       id="sidebar"
       title="侧边栏展开"
-      spec="ShellPager drawer (-drawerWidth → 0) + stage 右推 + 遮罩淡入（duration-base ease-standard）；在 Fire Keeper 页再点头像也能打开"
+      spec="ShellPager drawer (-drawerWidth → 0) + stage 右推 + 遮罩淡入（duration-base ease-standard）"
       status={page === -1 ? "侧边栏已展开" : "侧边栏已收起"}
       onReplay={replay}
       replayLabel="侧边栏展开"
       extraControls={
-        <Button variant="ghost" size="sm" onClick={() => pager.current?.go(page === -1 ? FIRE_KEEPER_PAGE : -1)}>
+        <Button variant="ghost" size="sm" onClick={() => pager.current?.go(page === -1 ? DEMO_PAGE_FIRST : -1)}>
           {page === -1 ? "收起" : "展开"}
         </Button>
       }
@@ -536,34 +532,29 @@ function SidebarMotion({ factor, reduced }: { factor: number; reduced: boolean }
             ref={pager}
             index={page}
             onIndexChange={setPage}
-            drawer={<NavSidebar onRoute={() => pager.current?.go(FIRE_KEEPER_PAGE)} />}
-            header={
-              <TopBar
-                page={Math.max(0, page)}
-                short
-                homeDot
-                sidebarOpen={page === -1}
-                onPage={(next) => pager.current?.go(next)}
-                onSidebar={() => pager.current?.go(-1)}
-                onNewChat={() => undefined}
-                onDispatch={() => undefined}
-              />
+            drawer={
+              <div className="flex h-full flex-col gap-2 bg-surface-sunken p-3">
+                <p className="px-2 text-xs font-medium text-secondary">侧边栏</p>
+                <ListRow look="inset" title="acme-api" label="acme-api" onOpen={() => pager.current?.go(DEMO_PAGE_FIRST)} />
+                <ListRow look="inset" title="web-shop" label="web-shop" onOpen={() => pager.current?.go(DEMO_PAGE_FIRST)} />
+              </div>
             }
+            header={<DemoPagerBar page={Math.max(0, page)} onSelect={(next) => pager.current?.go(next)} />}
             pages={[
               {
                 key: "fk",
-                label: PAGE_LABELS[FIRE_KEEPER_PAGE],
+                label: "Fire Keeper",
                 node: (
                   <div className="p-4">
                     <Card>
-                      <p className="text-sm text-text">向右拖动、点击「重播」或在当前页再点顶栏 Fire Keeper 头像展开侧边栏。</p>
+                      <p className="text-sm text-text">向右拖动或点击「展开」查看抽屉滑入动效。</p>
                     </Card>
                   </div>
                 ),
               },
               {
                 key: "agents",
-                label: PAGE_LABELS[HOME_PAGE],
+                label: "Agents",
                 node: (
                   <div className="p-4">
                     <Card>
@@ -841,7 +832,7 @@ function RedDotMotion({ factor, reduced }: { factor: number; reduced: boolean })
     <MotionCard
       id="red-dot"
       title="红点出现"
-      spec="AskDot + TopBarCapsule 红点：@starting-style (starting:scale-0 starting:opacity-0) + duration-slow ease-spring 弹出一次后静止（9.1）"
+      spec="AskDot 红点：@starting-style (starting:scale-0 starting:opacity-0) + duration-slow ease-spring 弹出一次后静止（9.1）"
       status={shown ? "有待回答" : "无待回答"}
       onReplay={replay}
       replayLabel="红点出现"
@@ -853,26 +844,19 @@ function RedDotMotion({ factor, reduced }: { factor: number; reduced: boolean })
     >
       <Demo scenario={SCENARIOS.default}>
         <div className="flex flex-col gap-3">
-          <div className="h-14 overflow-hidden rounded-xl border border-border bg-bg">
-            <ShellPager
-              index={FIRE_KEEPER_PAGE}
-              onIndexChange={() => undefined}
-              gestures="none"
-              header={
-                <TopBar
-                  page={FIRE_KEEPER_PAGE}
-                  short
-                  homeDot={shown}
-                  onPage={() => undefined}
-                  onNewChat={() => undefined}
-                  onDispatch={() => undefined}
-                />
-              }
-              pages={[
-                { key: "fk", label: PAGE_LABELS[FIRE_KEEPER_PAGE], node: null },
-                { key: "agents", label: PAGE_LABELS[HOME_PAGE], node: null },
-              ]}
-            />
+          <div className="flex items-center justify-between rounded-xl border border-border bg-bg px-3 py-2">
+            <span className="text-sm font-medium text-text">需要你</span>
+            <span
+              key={`dot-${gen}`}
+              data-agents-dot=""
+              aria-hidden
+              className={cn(
+                "inline-flex transition duration-slow ease-spring starting:scale-0 starting:opacity-0",
+                shown ? "scale-100 opacity-100" : "scale-0 opacity-0",
+              )}
+            >
+              <StatusDot tone="waiting" />
+            </span>
           </div>
           <Card padding="none">
             <ListRow
@@ -955,6 +939,33 @@ class MotionSoloTransport extends FakeTransport {
   }
 }
 
+function MotionSoloList({ asks }: { asks: AskControls }) {
+  const hub = useHub();
+  const live = soloSplit(hub, (s) => asks.askOf(s) !== undefined || asks.held(s.id));
+  const group = useRef<HTMLElement>(null);
+  const inside = useInside(group);
+  const [keep, setKeep] = useState<string[] | null>(null);
+  if (inside && !keep) setKeep(live.asking.map((s) => s.id));
+  if (!inside && keep) setKeep(null);
+  const { asking, folded } = steadySplit(live, inside ? keep : null);
+  const count = soloCount({ asking, folded });
+  if (count === 0) return null;
+  return (
+    <section ref={group} aria-label="独行" className="rounded-lg bg-surface-sunken py-1">
+      <ul className="flex flex-col gap-0.5">
+        {asking.map((s) => (
+          <li key={s.id}>
+            <SoloRow session={s} asks={asks} look="inset" onOpen={() => undefined} />
+          </li>
+        ))}
+        <li>
+          <ListRow look="inset" title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={() => undefined} />
+        </li>
+      </ul>
+    </section>
+  );
+}
+
 function SoloStabilityInner({
   transport,
   factor,
@@ -1025,7 +1036,7 @@ function SoloStabilityInner({
         <p className="text-xs text-secondary">
           把鼠标悬停或键盘焦点留在下方列表内，再点「首行已答」或「新卡片到达」：原行保持不动，移出焦点后才收拢。
         </p>
-        <SoloGroup asks={asks} onOpen={() => undefined} onSolo={() => undefined} />
+        <MotionSoloList asks={asks} />
         <Card padding="none">
           <div className="px-3 py-2 text-xs text-secondary">展开区高度滑动（收起时保留上一帧内容，避免闪空）</div>
           <Reveal open={revealOpen}>

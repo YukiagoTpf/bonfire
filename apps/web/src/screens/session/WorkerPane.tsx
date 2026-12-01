@@ -8,10 +8,13 @@ import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { CloseIcon, ComputerIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
+import { BackIcon, CloseIcon, ComputerIcon, MoreIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { usePaneVisible } from "@/ui/paneVisible";
+
+import "../main/layoutH/safeArea.css";
 
 import { CardTimeText } from "../cards/StateText";
 import { nameOf } from "../main/layoutH/names";
@@ -48,8 +51,24 @@ export function SessionStateWords({ session }: { session: Session }) {
   );
 }
 
-/** A Worker beside its Leader: read only (no input), its cards answerable where they are, 中断 for its turn (ui-guidelines 11.8). */
-export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () => void }) {
+/** A Worker beside its Leader or pushed read-only: no input, its cards answerable where they are, 中断 for its turn (ui-guidelines 11.8). */
+export function WorkerPane({
+  worker,
+  onClose,
+  onBack,
+  backLabel,
+  onOpenLeader,
+  safeTop = false,
+  safeBottom = false,
+}: {
+  worker: Session;
+  onClose?: () => void;
+  onBack?: () => void;
+  backLabel?: string;
+  onOpenLeader?: () => void;
+  safeTop?: boolean;
+  safeBottom?: boolean;
+}) {
   const hub = useHub();
   const transport = useTransport();
   const detail = hub.details[worker.id];
@@ -63,55 +82,83 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   useWatch(worker.id);
   const working = worker.attention === "working";
   const name = nameOf(worker);
+  const hasMenu = Boolean(onOpenLeader || terminal.focus);
   return (
     <section data-own-scroll-header="" aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
       <header
+        data-safe-top={safeTop ? "" : undefined}
         className={cn(
-          "flex h-11 shrink-0 items-center gap-2 border-b bg-bg pr-2 pl-3 transition-colors duration-fast ease-out",
+          "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
           edge ? "border-border" : "border-transparent",
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <SessionAvatar
-            project={worker.project}
-            projectId={worker.projectId}
-            agent={worker.agent}
-            model={worker.model}
-            emoji={worker.emoji}
-            repoAvatar={worker.repoAvatar}
-            size="sm"
-          />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h3 className="truncate text-sm font-medium text-text">{name}</h3>
-            <span className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-secondary">
-              <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0" />
-              <span className="shrink-0 whitespace-nowrap">Worker · 只读</span>
-              <span aria-hidden className="shrink-0">·</span>
-              <SessionStateWords session={worker} />
-            </span>
+        <div className={cn("flex min-h-11 items-center gap-2 pr-2 py-1", onBack ? "pl-2" : "pl-3")}>
+          {onBack ? (
+            <button
+              type="button"
+              aria-label={backLabel ? `回到列表（${backLabel}）` : "返回"}
+              onClick={onBack}
+              className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              <BackIcon aria-hidden className="size-4 shrink-0" />
+              <span className="truncate">{backLabel ?? "返回"}</span>
+            </button>
+          ) : null}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <SessionAvatar
+              project={worker.project}
+              projectId={worker.projectId}
+              agent={worker.agent}
+              model={worker.model}
+              emoji={worker.emoji}
+              repoAvatar={worker.repoAvatar}
+              size="sm"
+            />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <h3 className="truncate text-sm font-medium text-text">{name}</h3>
+              <span className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-secondary">
+                <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0" />
+                <span className="shrink-0 whitespace-nowrap">Worker · 只读</span>
+                <span aria-hidden className="shrink-0">·</span>
+                <SessionStateWords session={worker} />
+              </span>
+            </div>
           </div>
+          {worker.caps.interrupt && !worker.ended ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!working}
+              busy={stopping}
+              onClick={() => {
+                setStopping(true);
+                setError(null);
+                transport
+                  .interrupt(worker.id)
+                  .catch((e: unknown) => setError(failureText("没中断成", e)))
+                  .finally(() => setStopping(false));
+              }}
+            >
+              <StopIcon aria-hidden />中断
+            </Button>
+          ) : null}
+          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+          {hasMenu ? (
+            <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
+              {onOpenLeader ? (
+                <MenuItem icon={BackIcon} onSelect={onOpenLeader}>
+                  回到所属 Leader
+                </MenuItem>
+              ) : null}
+              {terminal.focus ? (
+                <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>
+                  回到电脑
+                </MenuItem>
+              ) : null}
+            </Menu>
+          ) : null}
+          {onClose && !onBack ? <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`关掉 Worker ${name}`} onClick={onClose} /> : null}
         </div>
-        {worker.caps.interrupt && !worker.ended ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!working}
-            busy={stopping}
-            onClick={() => {
-              setStopping(true);
-              setError(null);
-              transport
-                .interrupt(worker.id)
-                .catch((e: unknown) => setError(failureText("没中断成", e)))
-                .finally(() => setStopping(false));
-            }}
-          >
-            <StopIcon aria-hidden />中断
-          </Button>
-        ) : null}
-        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
-        {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
-        <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`关掉 Worker ${name}`} onClick={onClose} />
       </header>
       {terminalNotice ? <div className="px-3 pt-2"><Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice></div> : null}
       {error ? (
@@ -122,7 +169,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
         </div>
       ) : null}
       <div ref={scroller} onScroll={onScroll} onScrollCapture={onScrollCapture} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex flex-col gap-3 px-3 py-3">
+        <div data-safe-bottom={safeBottom ? "" : undefined} className="mx-auto flex w-full max-w-chat flex-col gap-3 px-4 py-3 sm:px-6">
           {detail ? (
             <>
               <EarlierTurns key={worker.id} sessionId={worker.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />

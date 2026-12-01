@@ -246,10 +246,15 @@ test.describe("Motion showcase and UI review page", () => {
 
       // Review index renders with all 3 side-by-side iframes loaded under the sub-path.
       await expect(page.locator("[data-review-index]")).toBeVisible();
-      await expect(page.frameLocator('[data-review-frame="402"]').getByRole("tablist", { name: /Fire Keeper/ })).toBeVisible({
+      await expect(page.frameLocator('[data-review-frame="402"]').locator("[data-root-list]")).toBeVisible({
         timeout: 10_000,
       });
-      await expect(page.frameLocator('[data-review-frame="816"]').getByRole("tablist", { name: /Fire Keeper/ })).toBeVisible({
+      await expect(
+        page
+          .frameLocator('[data-review-frame="816"]')
+          .locator('[data-nav-layer="top"] [data-project-screen], [data-nav-layer="top"] [data-root-list]')
+          .first(),
+      ).toBeVisible({
         timeout: 10_000,
       });
       await expect(

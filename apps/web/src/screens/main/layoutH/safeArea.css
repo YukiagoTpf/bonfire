@@ -1,0 +1,12 @@
+/* Safe-area insets for notched mobile screens (viewport-fit=cover). */
+[data-safe-top] {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+[data-safe-bottom] {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-safe-composer] {
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+}

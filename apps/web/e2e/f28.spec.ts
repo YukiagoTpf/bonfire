@@ -1,69 +1,54 @@
 import { expect, test } from "@playwright/test";
 
-// F28: Layout H top-bar capsule & Fire Keeper custom avatar across PhoneH, FoldH, and PcI.
+// F28: Phone / Fold IA-1 navigation & Fire Keeper custom avatar across PhoneH, FoldH, and PcI.
 
 const SAMPLE_RECT_PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDUlEQVR4nO3RsQmAMAAAweyPtRu4lROkcoQ0Ng4ggefgBnj4cZwXYWN7Ab96Bz/zJsbgOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI77DKbK4LgFcZW8rI1Z9d0AAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDUlEQVR4nO3RsQmAMAAAweyPtRu4lROkcoQ0Ng4ggefgBnj4cZwXYWN7Ab96Bz/zJsbgOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI4zOM7gOIPjDI77DKbK4LgFcZW8rI1Z9d0AAAAASUVORK5CYII=",
   "base64",
 );
 
-test.describe("F28 top bar capsule and Fire Keeper avatar", () => {
-  test("phone layout H: no left sidebar button, capsule switches pages and tap-on-active opens sidebar", async ({ page }) => {
+test.describe("F28 IA-1 chrome and Fire Keeper avatar", () => {
+  test("phone layout H: lands on RootList, pushes Fire Keeper and Manage cleanly without top capsule or sidebar drawer", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 402, height: 874 });
     await page.goto("/dev/frame/fire-keeper/avatar-default");
 
-    // Left round sidebar button is removed.
-    await expect(page.getByRole("button", { name: /打开侧边栏：项目/ })).toHaveCount(0);
+    await expect(page.locator("[data-root-list]")).toBeVisible();
+    await expect(page.getByRole("tablist", { name: "切换 Fire Keeper 和 Agents" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /打开侧边栏/ })).toHaveCount(0);
 
-    const capsule = page.getByRole("tablist", { name: "切换 Fire Keeper 和 Agents" });
-    await expect(capsule).toBeVisible();
+    const fkRow = page.getByRole("region", { name: "Fire Keeper" });
+    await expect(fkRow.locator('[data-fire-keeper-avatar="default"]')).toBeVisible();
+    await expect(page.getByRole("region", { name: "需要你" })).toBeVisible();
 
-    const fkTab = capsule.getByRole("tab", { name: /Fire Keeper/ });
-    const agentsTab = capsule.getByRole("tab", { name: /Agents/ });
-    await expect(fkTab).toHaveAttribute("aria-selected", "true");
-    await expect(fkTab.locator('[data-fire-keeper-avatar="default"]')).toBeVisible();
-    await expect(agentsTab.locator("[data-agents-dot]")).toBeVisible();
+    // Tapping Fire Keeper pushes Fire Keeper chat; tapping back pops to Root.
+    await fkRow.getByRole("button", { name: /Fire Keeper/ }).click();
+    await expect(page.locator('header [data-fire-keeper-avatar="default"]')).toBeVisible();
+    await page.getByRole("button", { name: /回到列表（Bonfire）/ }).click();
+    await expect(page.locator("[data-root-list]")).toBeVisible();
 
-    // Tapping the Fire Keeper avatar while already on Fire Keeper opens the sidebar.
-    await fkTab.click();
-    const drawer = page.locator('section[aria-label="侧边栏"]');
-    await expect(drawer).not.toHaveAttribute("aria-hidden", "true");
-    await expect(drawer.getByRole("button", { name: "管理" })).toBeVisible();
-
-    // Close the sidebar via Escape, switch to Agents, then tap avatar to return to Fire Keeper (without opening sidebar).
-    await page.keyboard.press("Escape");
-    await expect(drawer).toHaveAttribute("aria-hidden", "true");
-
-    await agentsTab.click();
-    await expect(agentsTab).toHaveAttribute("aria-selected", "true");
-    await expect(fkTab).toHaveAttribute("aria-selected", "false");
-
-    await fkTab.click();
-    await expect(fkTab).toHaveAttribute("aria-selected", "true");
-    await expect(drawer).toHaveAttribute("aria-hidden", "true");
-
-    // Dedicated screen-reader 「打开侧边栏」 button on the capsule also opens the sidebar.
-    const srSidebar = page.getByRole("button", { name: "打开侧边栏", exact: true });
-    await srSidebar.focus();
-    await srSidebar.press("Enter");
-    await expect(drawer).not.toHaveAttribute("aria-hidden", "true");
+    // Nav bar Manage button opens ManagePage.
+    await page.getByRole("button", { name: "管理", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "管理" })).toBeVisible();
   });
 
-  test("fold layout H: custom avatar and calm state without Agents red dot", async ({ page }) => {
+  test("fold layout H: custom avatar in Root and Fire Keeper header, calm state hides 需要你", async ({ page }) => {
     await page.setViewportSize({ width: 816, height: 616 });
     await page.goto("/dev/frame/fire-keeper/avatar-custom");
 
-    const capsule = page.getByRole("tablist", { name: "切换 Fire Keeper 和 Agents" });
-    await expect(capsule.locator('[data-fire-keeper-avatar="custom"] img')).toBeVisible();
-    await expect(capsule.locator("[data-agents-dot]")).toBeVisible();
+    await expect(page.locator('[data-root-list] [data-fire-keeper-avatar="custom"] img')).toBeVisible();
+    await expect(page.locator('main header [data-fire-keeper-avatar="custom"] img')).toBeVisible();
+    await expect(page.getByRole("region", { name: "需要你" })).toBeVisible();
 
     await page.goto("/dev/frame/fire-keeper/avatar-calm");
-    const calmCapsule = page.getByRole("tablist", { name: "切换 Fire Keeper 和 Agents" });
-    await expect(calmCapsule.locator('[data-fire-keeper-avatar="default"]')).toBeVisible();
-    await expect(calmCapsule.locator("[data-agents-dot]")).toHaveCount(0);
+    await expect(page.locator('[data-root-list] [data-fire-keeper-avatar="default"]')).toBeVisible();
+    await expect(page.getByRole("region", { name: "需要你" })).toHaveCount(0);
   });
 
-  test("manage page: owner can upload custom avatar and restore default; non-owner sees picture with no controls", async ({ page }) => {
+  test("manage page: owner can upload custom avatar and restore default; non-owner sees picture with no controls", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 402, height: 874 });
     await page.goto("/dev/frame/fire-keeper/manage-default");
 
@@ -79,7 +64,7 @@ test.describe("F28 top bar capsule and Fire Keeper avatar", () => {
     });
     await expect(page.getByRole("alert")).toContainText("没换成功");
 
-    // Pick a non-square raster image: canvas center-crops to 512×512 & uploads, switching preview and top bar to custom.
+    // Pick a non-square raster image: canvas center-crops to 512x512 & uploads, switching Root and Fire Keeper header to custom.
     await page.locator("[data-fire-keeper-avatar-input]").setInputFiles({
       name: "avatar.png",
       mimeType: "image/png",
@@ -88,13 +73,16 @@ test.describe("F28 top bar capsule and Fire Keeper avatar", () => {
     await expect(page.getByText("自定义头像")).toBeVisible();
     await expect(page.getByRole("button", { name: "恢复默认" })).toBeVisible();
 
-    // Return to Fire Keeper and verify the top bar capsule now shows the custom avatar.
-    await page.getByRole("button", { name: "返回" }).click();
-    await expect(page.locator('header [data-fire-keeper-avatar="custom"] img')).toBeVisible();
+    // Return to Root and verify custom avatar appears on the Root row and inside Fire Keeper header.
+    await page.getByRole("button", { name: /返回/ }).click();
+    await expect(page.locator('[data-root-list] [data-fire-keeper-avatar="custom"] img')).toBeVisible();
 
-    // Open sidebar via avatar tap, re-enter Manage, and restore default.
-    await page.getByRole("tab", { name: /Fire Keeper/ }).click();
-    await page.getByRole("button", { name: "管理" }).click();
+    await page.getByRole("region", { name: "Fire Keeper" }).getByRole("button", { name: /Fire Keeper/ }).click();
+    await expect(page.locator('header [data-fire-keeper-avatar="custom"] img')).toBeVisible();
+    await page.getByRole("button", { name: /回到列表（Bonfire）/ }).click();
+
+    // Re-enter Manage and restore default.
+    await page.getByRole("button", { name: "管理", exact: true }).click();
     await page.getByRole("button", { name: "恢复默认" }).click();
     await expect(page.getByText("默认应用图标")).toBeVisible();
     await expect(page.getByRole("button", { name: "恢复默认" })).toHaveCount(0);

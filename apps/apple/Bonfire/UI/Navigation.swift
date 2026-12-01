@@ -27,8 +27,8 @@ enum Route: Hashable {
     /// "跟 Keeper 说" goes to that machine (docs/layout.md §11.2, §12.7).
     case project(String, at: KeeperPlace? = nil, hubId: String? = nil, projectId: String? = nil, tab: ProjectTab = .sessions)
     case machine(hub: String, machine: String)
-    /// "machine/env/session" of a hub.
-    case session(hub: String, key: String)
+    /// "machine/env/session" of a hub. `openAtAsk` scrolls straight to the pending question.
+    case session(hub: String, key: String, openAtAsk: Bool = false)
     /// A session being started (Starting.id).
     case starting(String)
     /// The faces: task or persona, and the hubs' persona pictures.
@@ -60,6 +60,70 @@ enum Route: Hashable {
         default: false
         }
     }
+
+    var opensAtAsk: Bool {
+        if case .session(_, _, let ask) = self { return ask }
+        return false
+    }
+
+    static func == (lhs: Route, rhs: Route) -> Bool {
+        switch (lhs, rhs) {
+        case let (.project(la, lat, lh, lp, lt), .project(ra, rat, rh, rp, rt)):
+            la == ra && lat == rat && lh == rh && lp == rp && lt == rt
+        case let (.machine(lh, lm), .machine(rh, rm)):
+            lh == rh && lm == rm
+        case let (.session(lh, lk, _), .session(rh, rk, _)):
+            lh == rh && lk == rk
+        case let (.starting(l), .starting(r)):
+            l == r
+        case (.avatars, .avatars), (.solo, .solo), (.homeRules, .homeRules):
+            true
+        case let (.board(lh, le, lc), .board(rh, re, rc)):
+            lh == rh && le == re && lc == rc
+        case let (.setup(lh, lm), .setup(rh, rm)):
+            lh == rh && lm == rm
+        case let (.addMachine(l), .addMachine(r)), let (.addDevice(l), .addDevice(r)):
+            l == r
+        case let (.spaceSettings(l), .spaceSettings(r)):
+            l == r
+        case let (.plugins(l), .plugins(r)):
+            l == r
+        default:
+            false
+        }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        switch self {
+        case let .project(name, at, hubId, projectId, tab):
+            hasher.combine(0); hasher.combine(name); hasher.combine(at)
+            hasher.combine(hubId); hasher.combine(projectId); hasher.combine(tab)
+        case let .machine(hub, machine):
+            hasher.combine(1); hasher.combine(hub); hasher.combine(machine)
+        case let .session(hub, key, _):
+            hasher.combine(2); hasher.combine(hub); hasher.combine(key)
+        case let .starting(id):
+            hasher.combine(3); hasher.combine(id)
+        case .avatars:
+            hasher.combine(4)
+        case .solo:
+            hasher.combine(5)
+        case .homeRules:
+            hasher.combine(6)
+        case let .board(hub, env, column):
+            hasher.combine(7); hasher.combine(hub); hasher.combine(env); hasher.combine(column)
+        case let .setup(hub, machine):
+            hasher.combine(8); hasher.combine(hub); hasher.combine(machine)
+        case let .addMachine(hub):
+            hasher.combine(9); hasher.combine(hub)
+        case let .addDevice(hub):
+            hasher.combine(10); hasher.combine(hub)
+        case let .spaceSettings(hub):
+            hasher.combine(11); hasher.combine(hub)
+        case let .plugins(hubId):
+            hasher.combine(12); hasher.combine(hubId)
+        }
+    }
 }
 
 /// Where a tab is: the pages pushed on its list, and in a wide window the
@@ -69,13 +133,24 @@ final class Navigator {
     var path: [Route] = []
     /// The session in the detail column of a wide window.
     var detail: Route?
+    /// Incremented whenever a `.session(..., openAtAsk: true)` route is requested so an
+    /// already-mounted `SessionView` can scroll straight to the pending question.
+    private(set) var askToken = 0
+    private(set) var askRoute: Route?
     /// The list beside the session (an iPad), not a stack of pages.
     var wide = false {
         didSet { if wide != oldValue { adapt() } }
     }
 
+    private func recordAsk(_ r: Route) {
+        guard r.opensAtAsk else { return }
+        askRoute = r
+        askToken &+= 1
+    }
+
     /// Opens a page; another session in place of the one shown.
     func open(_ r: Route) {
+        recordAsk(r)
         // A wide window's board takes the whole width; its cards open beside it.
         if (r.isSession || r.isBoard) && wide {
             detail = r
@@ -89,12 +164,14 @@ final class Navigator {
     /// Opens a session under the one shown (a leader's worker): back
     /// comes to it. In a wide window, beside the list as any other.
     func push(_ r: Route) {
+        recordAsk(r)
         if wide { detail = r } else { path.append(r) }
     }
 
     /// Goes to the session over the one shown (a worker's leader): back,
     /// if that is where it came from.
     func up(_ r: Route) {
+        recordAsk(r)
         if !wide, path.count >= 2, path[path.count - 2] == r {
             path.removeLast()
         } else {
@@ -104,6 +181,7 @@ final class Navigator {
 
     /// Shows a session on its own, from outside (a notification, warp).
     func show(_ r: Route) {
+        recordAsk(r)
         if wide { detail = r } else { path = [r] }
     }
 
@@ -229,9 +307,9 @@ struct RouteView: View {
             ProjectPage(hubs: hubs, name: name, at: at, hubId: hubId, projectId: projectId, initialTab: tab)
         case .machine(let hub, let machine):
             MachinePage(hubs: hubs, hubId: hub, machineId: machine)
-        case .session(let hubId, let key):
+        case .session(let hubId, let key, let openAtAsk):
             if let hub = hubs.hub(hubId) {
-                SessionPage(hubs: hubs, hub: hub, key: key, wide: wide)
+                SessionPage(hubs: hubs, hub: hub, key: key, wide: wide, openAtAsk: openAtAsk)
             } else {
                 ContentUnavailableView("这个 Firelink 已经移除了", systemImage: "circle.dashed")
             }
@@ -271,11 +349,13 @@ struct SessionPage: View {
     let hub: Hub
     let key: String
     let wide: Bool
+    var openAtAsk = false
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
 
     var body: some View {
         SessionView(hubs: hubs, hub: hub, key: key,
+                    openAtAsk: openAtAsk,
                     onOpen: { nav.open(.session(hub: hub.id, key: $0)) },
                     onDown: { nav.push(.session(hub: hub.id, key: $0)) },
                     onUp: { nav.up(.session(hub: hub.id, key: $0)) },

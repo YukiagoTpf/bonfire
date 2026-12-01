@@ -144,6 +144,22 @@ export function repoState(hub: HubSnapshot, repo: Repo): IState {
   return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
 }
 
+/** State inside a project's tree branch (Smiths, live Leaders, and their Workers; solo sessions live in 「独行」). */
+export function projectTreeState(hub: HubSnapshot, repo: Repo): IState {
+  const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => !l.ended)];
+  const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
+  return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
+}
+
+/** Things inside a project's tree branch waiting on the user. */
+export function projectTreeAskCount(hub: HubSnapshot, repo: Repo): number {
+  const own = [...repoSmiths(repo), ...repo.leaders].filter((s) => !s.ended && s.attention === "waiting").length;
+  const fromWorkers = repo.leaders
+    .filter((l) => !l.ended && l.attention !== "waiting")
+    .reduce((n, l) => n + workerAsks(hub, l).length, 0);
+  return own + fromWorkers;
+}
+
 /** Things in the repo to answer, for the screen reader's 「有 2 件要你回答」. */
 export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
   const own = [...repoSmiths(repo), ...repo.leaders, ...repo.solo].filter((s) => !s.ended && s.attention === "waiting").length;
@@ -296,4 +312,43 @@ export function repoOfSession(hub: HubSnapshot, repos: Repo[], id: string | unde
 /** Live Leaders: the count beside a repo's name. */
 export function runningLeaders(repo: Repo): number {
   return repo.leaders.filter((l) => !l.ended).length;
+}
+
+/**
+ * Projects for the IA-1 sidebar tree: one row per project (no machine grouping
+ * headers, multi-machine projects merged into one row even on legacy hubs).
+ */
+export function treeReposOf(hub: HubSnapshot, machineId?: string): Repo[] {
+  if (hub.hub.caps.ledger) return reposOf(hub, machineId).filter((r) => !r.isSolo).map((r) => ({ ...r, solo: [] }));
+  const order = machineId
+    ? (a: Session, b: Session) => Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b)
+    : byStart;
+  const sessions = hub.sessions.filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
+  const projects = [...new Set([...hub.projects.map((p) => p.id), ...sessions.map((s) => s.project).filter(Boolean)])];
+  return projects.map((project) => {
+    const mine = sessions.filter((s) => s.project === project);
+    const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(order);
+    const leaders = mine.filter((s) => s.role === "leader").sort(order);
+    const known = hub.projects.find((p) => p.id === project);
+    const machines = [...new Set([...(known?.machines ?? []), ...mine.map((s) => s.machine).filter(Boolean)])];
+    return {
+      key: project,
+      base: project,
+      project,
+      machine: machines.join(" · "),
+      smith: smiths[0],
+      smiths,
+      lastSmith: smiths.length === 0 ? lastEnded(mine) : undefined,
+      leaders,
+      solo: [],
+    };
+  });
+}
+
+/** Live solo sessions (独行) listed in their own sidebar section, stably ordered. */
+export function soloSessionsOf(hub: HubSnapshot, machineId?: string): Session[] {
+  const order = machineId
+    ? (a: Session, b: Session) => Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b)
+    : byStart;
+  return hub.sessions.filter((s) => s.role === "solo" && !s.ended && s.attention !== "archived").sort(order);
 }

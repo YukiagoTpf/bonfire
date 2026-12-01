@@ -21,115 +21,110 @@ import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { IInspector } from "./Inspector";
 import { keyAction } from "./keys";
-import {
-  defaultTabOf,
-  findPane,
-  focusedTab,
-  initialLayout,
-  isSmithTab,
-  moveFocus,
-  PROJECT_TAB,
-  showTab,
-  SMITH_TAB,
-  smithTabOf,
-  splitWith,
-  tabsOf,
-  type RepoLayout,
-} from "./layout";
-import { asks as asksUser, findRepo, repoOfSession, reposByMachine, reposOf, type Repo } from "./model";
+import { asks as asksUser, repoOfSession, soloSessionsOf, treeReposOf } from "./model";
 import { Palette } from "./Palette";
+import { SessionPane, SmithPane } from "./Panes";
 import { RepoSidebar, type View } from "./Sidebar";
-import { useIAsks } from "./useIAsks";
-import { Workspace } from "./Workspace";
-
-/** Where `session` opens: its repo, its tab (a Worker in its Leader's split). */
-function placeFor(hub: ReturnType<typeof useHub>, repos: Repo[], session: Session | undefined): { repo: Repo; apply: (l: RepoLayout) => RepoLayout } | undefined {
-  const repo = repoOfSession(hub, repos, session?.id);
-  if (!session || !repo) return undefined;
-  if (session.role === "worker" && session.parentId) {
-    const leader = session.parentId;
-    return { repo, apply: (l) => ({ ...showTab(l, leader), worker: { ...l.worker, [leader]: session.id }, workerFocused: true }) };
-  }
-  return { repo, apply: (l) => showTab(l, session.role === "keeper" ? smithTabOf(repo, session.id) : session.id) };
-}
 
 /**
- * Layout I on a desktop (docs/layout.md 12.5, 12.7):
- * - 224 px sidebar: Fire Keeper, canonical Projects + bottom 「独行」 (or repos by computer on legacy hubs), Settings.
- * - Main area: Fire Keeper chat, workspace tabs (Smith(s), fixed 「项目」 tab, Leaders, solo) up to 2×2 splits, or Settings.
- * - 332 px inspector beside a workspace with ⌘I. ⌘J toggles between Fire Keeper and the last workspace.
+ * Layout I on a desktop (IA-1, ia-common):
+ * - 224 px sidebar project tree: Fire Keeper (+ 新建会话), Projects (click = Smith chat,
+ *   chevron = nested Leaders + 「已完成 N」), bottom 「独行」, and Settings.
+ * - Main area: single full-width reading column with breadcrumb header (no tab strip,
+ *   no LeaderBoard). Workers fold under a Leader's header and split beside on click.
+ * - 332 px inspector (⌘I): Project tabs (流水/沉淀/任务) for Smith chat,
+ *   checklist/Workers/改动 for Leaders, 改动 only for 独行.
  */
 export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
   const transport = useTransport();
-  const hasLedger = hub.hub.caps.ledger;
   const localMachine = useLocalMachine()?.machineId;
-  const repos = hasLedger ? reposOf(hub, localMachine) : reposByMachine(hub, localMachine).flatMap((g) => g.repos);
+  const repos = treeReposOf(hub, localMachine);
+  const soloSessions = soloSessionsOf(hub, localMachine);
   const given = sessionById(hub, initial?.session);
-  const start = given && given.role !== "super" ? placeFor(hub, repos, given) : undefined;
   const initialProjectRepo = initial?.project ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
+  const givenRepo = given && given.role !== "super" && given.role !== "solo" ? repoOfSession(hub, repos, given.id) : undefined;
 
   const [view, setView] = useState<View>(() => {
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
-    if (initialProjectRepo) return { kind: "repo", key: initialProjectRepo.key };
-    if (start && initial?.page === "agents") return { kind: "repo", key: start.repo.key };
+    if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
+    if (given && initial?.page === "agents" && given.role !== "super") {
+      if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
+      if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
+      return { kind: "session", id: given.id };
+    }
     return { kind: "fire-keeper" };
   });
-  const [lastRepo, setLastRepo] = useState<string | undefined>(initialProjectRepo?.key ?? start?.repo.key ?? repos[0]?.key);
-  const [layouts, setLayouts] = useState<Record<string, RepoLayout>>(() => {
-    if (initialProjectRepo) {
-      const first = hasLedger ? PROJECT_TAB : defaultTabOf(initialProjectRepo, hasLedger);
-      return { [initialProjectRepo.key]: initialLayout(first) };
-    }
-    if (start) return { [start.repo.key]: start.apply(initialLayout(defaultTabOf(start.repo, hasLedger))) };
-    return {};
+
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    const startProject =
+      initialProjectRepo?.key ??
+      (given && initial?.page === "agents" && given.role !== "super" ? givenRepo?.key : undefined);
+    return startProject ? { [startProject]: true } : {};
   });
-  const [inspector, setInspector] = useState(false);
+
+  const [openWorkers, setOpenWorkers] = useState<Record<string, string | undefined>>(() =>
+    given?.role === "worker" && given.parentId && initial?.page === "agents" ? { [given.parentId]: given.id } : {},
+  );
+  const [workerFocused, setWorkerFocused] = useState(() =>
+    Boolean(given?.role === "worker" && given.parentId && initial?.page === "agents"),
+  );
+
+  const [lastTarget, setLastTarget] = useState<Extract<View, { kind: "project" | "session" }> | undefined>(() => {
+    if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
+    if (given && initial?.page === "agents" && given.role !== "super") {
+      if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
+      if (given.role === "worker" && given.parentId) return { kind: "session", id: given.parentId };
+      return { kind: "session", id: given.id };
+    }
+    return repos[0] ? { kind: "project", key: repos[0].key } : undefined;
+  });
+
+  const [inspector, setInspector] = useState(() =>
+    Boolean(
+      initialProjectRepo &&
+        ((initial?.projectTab && initial.projectTab !== "sessions") || initial?.projectConflictNoteId || initial?.projectSheet),
+    ),
+  );
   const [sidebar, setSidebar] = useState(true);
   const [palette, setPalette] = useState(false);
   const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
-  // 「派活」 to a project with no Smith running (the hub starts one), and 「新建会话」.
   const [dispatching, setDispatching] = useState<{ project?: string } | null>(null);
   const [launching, setLaunching] = useState(false);
-  // A session just started is opened once the fleet has it: the reply may come before this page sees it.
   const [pendingOpen, setPendingOpen] = useState<string>();
-  const asks = useIAsks();
   const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
 
-  // The open repo, also when its key moved (legacy hubs): carry its layout over to the new key.
-  const viewKey = view.kind === "repo" ? view.key : undefined;
-  const repo = findRepo(repos, viewKey, viewKey ? (layouts[viewKey]?.grid.flat() ?? []) : []);
-  if (viewKey && repo && repo.key !== viewKey) {
-    const moved = layouts[viewKey];
-    setLayouts((all) => {
-      const { [viewKey]: _old, ...rest } = all;
-      return moved && !all[repo.key] ? { ...rest, [repo.key]: moved } : rest;
-    });
-    setView({ kind: "repo", key: repo.key });
-    if (lastRepo === viewKey) setLastRepo(repo.key);
-  }
+  const activeRepo =
+    view.kind === "project"
+      ? repos.find((r) => r.key === view.key)
+      : view.kind === "session"
+        ? repoOfSession(hub, repos, view.id)
+        : undefined;
+  const activeSession = view.kind === "session" ? sessionById(hub, view.id) : undefined;
+  const activeSmith =
+    view.kind === "project" && activeRepo
+      ? (view.smithId ? activeRepo.smiths?.find((s) => s.id === view.smithId) : undefined) ??
+        activeRepo.smith ??
+        activeRepo.lastSmith
+      : undefined;
 
-  const defaultForKey = (key: string) => {
-    const target = repos.find((r) => r.key === key);
-    return target ? defaultTabOf(target, hasLedger) : SMITH_TAB;
+  const ensureExpanded = (key: string | undefined) => {
+    if (!key) return;
+    setExpanded((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
-  const layoutOf = (key: string) => layouts[key] ?? initialLayout(defaultForKey(key));
-  const update = (key: string, change: (l: RepoLayout) => RepoLayout) =>
-    setLayouts((all) => {
-      const was = all[key] ?? initialLayout(defaultForKey(key));
-      const next = change(was);
-      return next === was ? all : { ...all, [key]: next };
-    });
 
-  const goRepo = (key: string, change?: (l: RepoLayout) => RepoLayout) => {
-    if (change) update(key, change);
-    setLastRepo(key);
-    setView({ kind: "repo", key });
+  const goProject = (key: string, smithId?: string, openInspector?: boolean) => {
+    const next: View = { kind: "project", key, smithId };
+    ensureExpanded(key);
+    setLastTarget(next);
+    setView(next);
+    setWorkerFocused(false);
+    if (openInspector !== undefined) setInspector(openInspector);
   };
+
   const openSession = (id: string) => {
     const target = sessionById(hub, id);
-    // A Smith just started may not have its project yet (the daemon reports it a moment later): wait, not 独行.
-    if (!target || (hasLedger && target.role === "keeper" && !target.projectId)) {
+    if (!target || (hub.hub.caps.ledger && target.role === "keeper" && !target.projectId)) {
       setPendingOpen(id);
       return;
     }
@@ -138,36 +133,67 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       setView({ kind: "fire-keeper" });
       return;
     }
-    const place = placeFor(hub, repos, target);
-    if (place) goRepo(place.repo.key, place.apply);
-  };
-  const pending = sessionById(hub, pendingOpen);
-  if (pending && !(hasLedger && pending.role === "keeper" && !pending.projectId)) openSession(pending.id);
-  const openProject = (projectId: string) => {
-    const target = repos.find((r) => r.projectId === projectId || r.key === projectId);
-    if (!target) return;
-    if (hasLedger && !target.isSolo) goRepo(target.key, (l) => showTab(l, PROJECT_TAB));
-    else goRepo(target.key);
+    if (target.role === "keeper") {
+      const repo = repoOfSession(hub, repos, target.id);
+      if (repo) goProject(repo.key, target.id);
+      return;
+    }
+    if (target.role === "worker" && target.parentId) {
+      const leaderId = target.parentId;
+      const repo = repoOfSession(hub, repos, leaderId);
+      ensureExpanded(repo?.key);
+      setOpenWorkers((prev) => ({ ...prev, [leaderId]: target.id }));
+      setWorkerFocused(true);
+      setInspector(false);
+      const next: View = { kind: "session", id: leaderId };
+      setLastTarget(next);
+      setView(next);
+      return;
+    }
+    const repo = target.role === "leader" ? repoOfSession(hub, repos, target.id) : undefined;
+    ensureExpanded(repo?.key);
+    setWorkerFocused(false);
+    const next: View = { kind: "session", id: target.id };
+    setLastTarget(next);
+    setView(next);
   };
 
-  // The focused pane's session, for the inspector: the Smith, the Leader, or its Worker when the focus is there.
-  const layout = repo ? layoutOf(repo.key) : undefined;
-  const tab = layout ? focusedTab(layout) : undefined;
-  const focusedSession = (() => {
-    if (!repo || !layout || !tab || tab === PROJECT_TAB) return undefined;
-    if (isSmithTab(tab)) {
-      const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
-      return tab === SMITH_TAB ? (smiths[0] ?? repo.lastSmith) : smiths.find((s) => s.id === tab.slice("smith:".length));
+  const jumpToQuestion = (id: string) => {
+    openSession(id);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLElement>(
+          "[data-pane][data-focused] [data-pinned-ask] button, [data-pane][data-focused] [data-pending-card] button, [data-pane][data-focused] [data-ask] button",
+        );
+        el?.scrollIntoView({ block: "nearest" });
+        el?.focus();
+      }),
+    );
+  };
+
+  const pending = sessionById(hub, pendingOpen);
+  if (pending && !(hub.hub.caps.ledger && pending.role === "keeper" && !pending.projectId)) openSession(pending.id);
+
+  const openProjectPage = (projectId: string) => {
+    const target = repos.find((r) => r.projectId === projectId || r.key === projectId);
+    if (!target) return;
+    goProject(target.key, undefined, true);
+  };
+
+  const focusedSession: Session | undefined = (() => {
+    if (view.kind === "project") return activeSmith;
+    if (view.kind === "session" && activeSession) {
+      const workerId = workerFocused ? openWorkers[activeSession.id] : undefined;
+      return sessionById(hub, workerId) ?? activeSession;
     }
-    const worker = layout.workerFocused ? layout.worker[tab] : undefined;
-    return sessionById(hub, worker) ?? sessionById(hub, tab);
+    return undefined;
   })();
 
   useReportPlace(
     {
       page: view.kind === "fire-keeper" ? "fire-keeper" : "agents",
-      session: view.kind === "repo" ? focusedSession?.id : undefined,
-      project: view.kind === "repo" && tab === PROJECT_TAB ? repo?.projectId : undefined,
+      session: view.kind === "project" ? activeSmith?.id : view.kind === "session" ? focusedSession?.id : undefined,
+      project: view.kind === "project" && inspector ? activeRepo?.projectId : undefined,
     },
     initial,
     onPlace,
@@ -178,16 +204,17 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (e.target instanceof Element && e.target.closest("[data-terminal-page]")) return;
     const action = keyAction(e);
     if (!action) return;
-    // Over an open dialog or menu, the page's keys stay out.
     if (document.querySelector("[role=dialog], dialog[open], [role=menu]") && action.kind !== "palette") return;
     e.preventDefault();
-    const current = repo && layout ? { repo, layout } : undefined;
     switch (action.kind) {
       case "fire-keeper":
         if (view.kind === "fire-keeper") {
-          const back = lastRepo ?? repos[0]?.key;
-          if (back) goRepo(back);
-        } else setView({ kind: "fire-keeper" });
+          const back = lastTarget ?? (repos[0] ? { kind: "project" as const, key: repos[0].key } : undefined);
+          if (back?.kind === "project") goProject(back.key, back.smithId);
+          else if (back?.kind === "session") openSession(back.id);
+        } else {
+          setView({ kind: "fire-keeper" });
+        }
         return;
       case "palette":
         setPalette((v) => !v);
@@ -200,59 +227,27 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         return;
       case "repo-step": {
         if (repos.length === 0) return;
-        const at = repo ? repos.indexOf(repo) : -1;
+        const at = activeRepo ? repos.indexOf(activeRepo) : -1;
         const next = repos[(at + action.by + repos.length) % repos.length];
-        if (next) goRepo(next.key);
+        if (next) goProject(next.key);
         return;
       }
       case "next-ask": {
-        // The next repo with something to answer, from the one after this; in it the first tab that asks.
-        const at = repo ? repos.indexOf(repo) : -1;
-        for (let i = 1; i <= repos.length; i++) {
-          const r = repos[(at + i + repos.length) % repos.length];
-          if (!r) continue;
-          const smiths = r.smiths && r.smiths.length > 0 ? r.smiths : r.smith ? [r.smith] : [];
-          const who = [...smiths, ...r.leaders, ...r.solo].find((s) => asksUser(hub, s));
-          if (!who) continue;
-          goRepo(r.key, (l) => showTab(l, who.role === "keeper" ? smithTabOf(r, who.id) : who.id));
-          requestAnimationFrame(() =>
-            document.querySelector<HTMLElement>("[data-pane][data-focused] [data-pinned-ask] button, [data-pane][data-focused] [data-ask] button, [data-pane][data-focused] [data-pending-card] button")?.focus(),
-          );
-          return;
-        }
+        const candidates: Session[] = [
+          ...repos.flatMap((r) => [
+            ...(r.smiths && r.smiths.length > 0 ? r.smiths : r.smith ? [r.smith] : []),
+            ...r.leaders.filter((l) => !l.ended),
+          ]),
+          ...soloSessions,
+        ].filter((s) => asksUser(hub, s));
+        if (candidates.length === 0) return;
+        const currentId = view.kind === "project" ? activeSmith?.id : view.kind === "session" ? activeSession?.id : undefined;
+        const at = currentId ? candidates.findIndex((s) => s.id === currentId) : -1;
+        const next = candidates[(at + 1) % candidates.length];
+        if (!next) return;
+        jumpToQuestion(next.id);
         return;
       }
-      default:
-        break;
-    }
-    if (!current) return;
-    const tabs = tabsOf(current.layout, current.repo, hasLedger);
-    switch (action.kind) {
-      case "tab": {
-        const key = tabs[action.index];
-        if (key) update(current.repo.key, (l) => showTab(l, key));
-        return;
-      }
-      case "tab-step": {
-        const at = tabs.indexOf(focusedTab(current.layout));
-        const key = tabs[(at + action.by + tabs.length) % tabs.length];
-        if (key) update(current.repo.key, (l) => showTab(l, key));
-        return;
-      }
-      case "split": {
-        // The next tab not on screen yet goes into the new pane.
-        const hidden = tabs.find((k) => !findPane(current.layout, k));
-        if (hidden) update(current.repo.key, (l) => splitWith(l, hidden, action.to) ?? l);
-        return;
-      }
-      case "focus":
-        update(current.repo.key, (l) => moveFocus(l, action.to));
-        return;
-      case "zoom":
-        update(current.repo.key, (l) => ({ ...l, zoomed: !l.zoomed }));
-        return;
-      default:
-        return;
     }
   };
   useLayoutEffect(() => {
@@ -265,27 +260,30 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   }, []);
 
   const onView = (next: View) => {
-    // Going somewhere yourself drops a session still waited for: it never jumps in later.
     setPendingOpen(undefined);
-    if (next.kind === "repo") goRepo(next.key);
-    else setView(next);
+    if (next.kind === "project") {
+      goProject(next.key, next.smithId);
+      return;
+    }
+    if (next.kind === "session") {
+      openSession(next.id);
+      return;
+    }
+    setView(next);
   };
 
-  // 「新建会话」 like the phone's: owner, connected, a computer online to start it on.
   const launchEnvs = hub.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
   const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
 
   let main;
   if (view.kind === "fire-keeper") {
     const line = fleetLine(hub);
-    // With no Fire Keeper, work goes to a project's Smith: the last project's, else the first that has one,
-    // else 「派活」, which starts one.
-    const smithRepo = repos.find((r) => r.key === lastRepo && r.smith) ?? repos.find((r) => r.smith);
-    const canDispatch = repos.some((r) => !r.isSolo);
+    const smithRepo = repos.find((r) => r.key === activeRepo?.key && r.smith) ?? repos.find((r) => r.smith);
+    const canDispatch = repos.length > 0;
     const elsewhere = {
       detail: `还没有 ${NAMES.superAgent}。派活找各项目的 ${NAMES.keeperWord}，在左边的项目里。`,
       label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : canDispatch ? "派活" : "",
-      go: smithRepo ? () => goRepo(smithRepo.key, (l) => showTab(l, SMITH_TAB)) : canDispatch ? () => setDispatching({}) : undefined,
+      go: smithRepo ? () => goProject(smithRepo.key) : canDispatch ? () => setDispatching({}) : undefined,
     };
     const activeSuper = hub.sessions.find((session) => session.role === "super" && !session.ended && session.attention !== "archived");
     main = (
@@ -306,7 +304,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               newChat={false}
               onDismissNewChat={() => undefined}
               onOpen={openSession}
-              onOpenProject={openProject}
+              onOpenProject={openProjectPage}
               elsewhere={elsewhere}
               initialStartSheet={initial?.startFireKeeperSheet}
               initialSwapSheet={initial?.swapFireKeeperSheet}
@@ -325,7 +323,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       <ManagePage
         onBack={() => {
           setOpenPlugins(false);
-          if (lastRepo) goRepo(lastRepo);
+          if (lastTarget?.kind === "project") goProject(lastTarget.key, lastTarget.smithId);
+          else if (lastTarget?.kind === "session") openSession(lastTarget.id);
           else setView({ kind: "fire-keeper" });
         }}
         short={false}
@@ -333,29 +332,47 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         initialAddSpace={initial?.addSpaceSheet}
       />
     );
-  } else if (repo && layout) {
+  } else if (view.kind === "project" && activeRepo) {
     main = (
-      <Workspace
-        key={repo.key}
-        repo={repo}
-        layout={layout}
-        onLayout={(change) => update(repo.key, change)}
-        asks={asks}
+      <SmithPane
+        key={activeRepo.key}
+        repo={activeRepo}
+        smithId={view.smithId}
+        onSelectSmith={(smithId) => goProject(activeRepo.key, smithId)}
         inspector={inspector}
         onInspector={() => setInspector((v) => !v)}
-        onOpenProject={openProject}
         onDispatch={(project) => setDispatching({ project })}
-        initialProjectTab={initial?.projectTab}
-        initialProjectConflictNoteId={initial?.projectConflictNoteId}
-        initialProjectSheet={initial?.projectSheet}
+        onOpen={openSession}
+        onOpenProject={openProjectPage}
+      />
+    );
+  } else if (view.kind === "session" && activeSession) {
+    main = (
+      <SessionPane
+        session={activeSession}
+        worker={openWorkers[activeSession.id]}
+        workerFocused={workerFocused}
+        inspector={inspector}
+        onInspector={() => setInspector((v) => !v)}
+        onWorker={(worker) => {
+          setOpenWorkers((prev) => ({ ...prev, [activeSession.id]: worker }));
+          setWorkerFocused(Boolean(worker));
+          if (worker) setInspector(false);
+        }}
+        onWorkerFocus={setWorkerFocused}
+        onOpen={openSession}
+        onOpenSmith={(projectKey) => goProject(projectKey)}
+        onOpenProject={openProjectPage}
       />
     );
   } else {
-    main = <EmptyState title={hasLedger ? "这个项目不在了" : "这个仓库不在了"} detail="它的会话可能都结束了。" />;
+    main = <EmptyState title="这个项目或会话不在了" detail="它的会话可能已经结束或被合并。" />;
   }
 
-  const showInspector = inspector && view.kind === "repo" && Boolean(focusedSession);
-  const viewFadeKey = view.kind === "repo" ? `repo:${repo?.key ?? ""}` : view.kind;
+  const showInspector =
+    inspector && ((view.kind === "project" && Boolean(activeRepo)) || (view.kind === "session" && Boolean(focusedSession)));
+  const viewFadeKey =
+    view.kind === "project" ? `project:${activeRepo?.key ?? ""}` : view.kind === "session" ? `session:${activeSession?.id ?? ""}` : view.kind;
 
   return (
     <div className="flex h-dvh min-h-0 bg-bg">
@@ -368,11 +385,18 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           sidebar ? "visible w-56 opacity-100" : "invisible w-0 opacity-0",
         )}
       >
-        <RepoSidebar view={view} onView={onView} onNewSession={canLaunch ? () => setLaunching(true) : undefined} />
+        <RepoSidebar
+          view={view}
+          expanded={expanded}
+          onToggleProject={(key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))}
+          onView={onView}
+          onJumpAsk={(item) => jumpToQuestion(item.session.id)}
+          onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+        />
       </div>
       <main className="flex min-w-0 flex-1 flex-col">
         <ConnectionLine />
-        {view.kind === "repo" ? (
+        {view.kind === "project" || view.kind === "session" ? (
           <HubPluginApprovalNotice
             onOpen={() => {
               setOpenPlugins(true);
@@ -393,13 +417,28 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           showInspector ? "visible w-83 opacity-100" : "invisible w-0 opacity-0",
         )}
       >
-        {focusedSession ? (
+        {showInspector ? (
           <IInspector
             open={showInspector}
+            project={view.kind === "project" ? activeRepo : undefined}
             session={focusedSession}
             onOpen={openSession}
-            onOpenProject={openProject}
+            onOpenWorker={(workerId) => {
+              if (activeSession?.role !== "leader") {
+                openSession(workerId);
+                return;
+              }
+              setOpenWorkers((prev) => ({ ...prev, [activeSession.id]: workerId }));
+              setWorkerFocused(true);
+              setInspector(false);
+              setWorkerFocused(true);
+            }}
+            onOpenProject={openProjectPage}
+            onDispatch={(project) => setDispatching({ project })}
             onClose={() => setInspector(false)}
+            initialProjectTab={initial?.projectTab}
+            initialProjectConflictNoteId={initial?.projectConflictNoteId}
+            initialProjectSheet={initial?.projectSheet}
           />
         ) : null}
       </div>
@@ -407,19 +446,27 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         open={palette}
         onOpenChange={setPalette}
         repos={repos}
-        onRepo={(key) => goRepo(key)}
-        onProjectPage={(key) => goRepo(key, (l) => showTab(l, PROJECT_TAB))}
+        soloSessions={soloSessions}
+        onRepo={(key) => goProject(key)}
+        onProjectPage={(key) => goProject(key, undefined, true)}
         onSession={openSession}
         onFireKeeper={() => setView({ kind: "fire-keeper" })}
       />
-      <DispatchSheet open={dispatching !== null} onOpenChange={(next) => { if (!next) setDispatching(null); }} onOpen={openSession} project={dispatching?.project} />
+      <DispatchSheet
+        open={dispatching !== null}
+        onOpenChange={(next) => {
+          if (!next) setDispatching(null);
+        }}
+        onOpen={openSession}
+        project={dispatching?.project}
+      />
       {canLaunch ? (
         <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
           {launching ? (
             <NewSessionForm
               envs={launchEnvs}
               machineId={localMachine}
-              locations={projectById(hub, repo?.projectId)?.locations}
+              locations={projectById(hub, activeRepo?.projectId)?.locations}
               transport={transport}
               close={() => setLaunching(false)}
               closeLabel="取消"

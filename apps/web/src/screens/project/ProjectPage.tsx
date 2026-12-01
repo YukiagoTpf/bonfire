@@ -10,38 +10,41 @@ import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AskKeeperIcon, BackIcon, CopyIcon, DoneIcon, MergeIcon, MoreIcon, PinIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
+import { AskKeeperIcon, BackIcon, ChangesIcon, CopyIcon, DoneIcon, MergeIcon, MoreIcon, PinIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
 
+import { nameOf } from "../main/layoutH/names";
 import type { AskControls } from "../main/layoutH/rows";
 import { useScrollEdgeKey } from "../main/layoutH/useScrollEdge";
 import { ConnectionLine, type OpenSession } from "../main/parts";
 import { LedgerLogTab } from "./LedgerLogTab";
 import { LedgerNotesTab } from "./LedgerNotesTab";
-import { EndedSessionsDisclosure, MergeProjectSheet, ProjectSessionsTab, RenameProjectSheet } from "./ProjectActions";
+import { EndedSessionsDisclosure, MergeProjectSheet, RenameProjectSheet } from "./ProjectActions";
 import { formatLocation } from "./projectState";
 import { ProjectTasksTab } from "./ProjectTasksTab";
 
-export type ProjectSegment = "sessions" | "log" | "notes" | "tasks";
+export type ProjectSegment = "sessions" | "log" | "notes" | "tasks" | "diff";
 
 export interface ProjectPageProps {
   projectId: string;
-  /** "page": Layout H (phone pushed page / Fold right pane) with 4 tabs; "tab": Layout I workspace tab with 3 tabs. */
+  /** "page": Layout H (phone pushed page / Fold right pane); "tab": Layout I inspector project view. */
   mode: "page" | "tab";
-  /** Initial segment (H defaults to "sessions", I defaults to "log"). */
+  /** Initial segment (defaults to "log"). */
   initialTab?: ProjectSegment;
   /** Gallery preview hook: pre-opens the note editor with a simulated conflict banner. */
   initialConflictNoteId?: string;
   /** Gallery preview hook: pre-opens rename or merge sheet. */
   initialSheet?: "rename" | "merge";
-  /** Layout H ask controls (needed for the 「会话」 tab). */
+  /** Layout H ask controls (kept optional for callers). */
   asks?: AskControls;
-  /** Back action (shown in header on phone; omitted on Fold right pane and Layout I tab). */
+  /** Back action (shown in header on phone; omitted on Fold right pane and Layout I inspector). */
   onBack?: () => void;
   short?: boolean;
+  /** Blend into the sunken desktop inspector surface. */
+  sunken?: boolean;
   onOpenSession: OpenSession;
   onOpenProject?: (projectId: string) => void;
   onDispatch?: (projectId: string) => void;
@@ -62,9 +65,10 @@ export function ProjectPage({
   initialTab,
   initialConflictNoteId,
   initialSheet,
-  asks,
+  asks: _asks,
   onBack,
   short = false,
+  sunken = false,
   onOpenSession,
   onOpenProject,
   onDispatch,
@@ -79,8 +83,8 @@ export function ProjectPage({
 
   const project = projectById(hub, projectId);
   const ledger = hub.ledgers[projectId];
-  const defaultTab: ProjectSegment = mode === "page" ? "sessions" : "log";
-  const [tab, setTab] = useState<ProjectSegment>(initialTab ?? defaultTab);
+  const initial = initialTab && initialTab !== "sessions" ? initialTab : "log";
+  const [tab, setTab] = useState<ProjectSegment>(initial);
   const [highlightTaskId, setHighlightTaskId] = useState<string | undefined>();
   const [allLocations, setAllLocations] = useState(false);
   const [sheet, setSheet] = useState<"rename" | "merge" | null>(initialSheet ?? null);
@@ -98,7 +102,7 @@ export function ProjectPage({
 
   if (!project) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-bg">
+      <div className={cn("flex h-full min-h-0 flex-col", sunken ? "bg-surface-sunken" : "bg-bg")}>
         {mode === "page" && onBack ? (
           <header className={cn("flex shrink-0 items-center gap-2 bg-bg px-2", short ? "h-11" : "h-12")}>
             <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
@@ -110,9 +114,10 @@ export function ProjectPage({
     );
   }
 
-  const effectiveTab: ProjectSegment = !hasLedger ? "sessions" : mode === "tab" && tab === "sessions" ? "log" : tab;
+  const effectiveTab: ProjectSegment = !hasLedger ? "sessions" : tab === "sessions" ? "log" : tab;
+  // Ended Leaders live under each project's 「已完成 N」 in the tree; only ended solo sessions appear here.
   const endedSessions = hub.sessions
-    .filter((s) => sessionProjectKey(hub, s) === project.id && s.role !== "worker" && s.role !== "super" && s.ended)
+    .filter((s) => sessionProjectKey(hub, s) === project.id && s.role === "solo" && s.ended)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   const locations: ProjectLocationView[] =
@@ -156,22 +161,30 @@ export function ProjectPage({
     </Menu>
   );
 
-  const tabItems: Array<{ value: ProjectSegment; label: string }> =
-    mode === "page"
-      ? [
-          { value: "sessions", label: "会话" },
-          { value: "log", label: "流水" },
-          { value: "notes", label: "沉淀" },
-          { value: "tasks", label: "任务" },
-        ]
-      : [
-          { value: "log", label: "流水" },
-          { value: "notes", label: "沉淀" },
-          { value: "tasks", label: "任务" },
-        ];
+  // Collect file edits across tasks and session totals for the project 「改动」 tab.
+  const projectEditsMap = new Map<string, { path: string; added: number; removed: number }>();
+  for (const task of hub.tasks) {
+    if (task.projectId !== project.id) continue;
+    for (const edit of task.edits ?? []) {
+      const prev = projectEditsMap.get(edit.path);
+      projectEditsMap.set(edit.path, prev ? { path: edit.path, added: prev.added + edit.added, removed: prev.removed + edit.removed } : { ...edit });
+    }
+  }
+  const projectEdits = [...projectEditsMap.values()];
+  const changedSessions = hub.sessions.filter(
+    (s) => sessionProjectKey(hub, s) === project.id && s.role !== "super" && ((s.editedFiles ?? 0) > 0 || (s.linesAdded ?? 0) > 0 || (s.linesRemoved ?? 0) > 0),
+  );
+  const projectEditCount = projectEdits.length || changedSessions.reduce((sum, s) => sum + (s.editedFiles ?? 0), 0);
+
+  const tabItems: Array<{ value: ProjectSegment; label: string; count?: number }> = [
+    { value: "log", label: "流水" },
+    { value: "notes", label: "沉淀" },
+    { value: "tasks", label: "任务" },
+    { value: "diff", label: "改动", ...(projectEditCount > 0 ? { count: projectEditCount } : {}) },
+  ];
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-bg">
+    <div className={cn("flex h-full min-h-0 flex-col", sunken ? "bg-surface-sunken" : "bg-bg")}>
       {mode === "page" ? (
         <header
           className={cn(
@@ -188,7 +201,10 @@ export function ProjectPage({
         </header>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" onScrollCapture={pageScroll.onScrollCapture}>
+      <div
+        className={cn("min-h-0 flex-1 overflow-y-auto", mode === "tab" ? "px-4 py-4" : "px-4 py-6 sm:px-6")}
+        onScrollCapture={pageScroll.onScrollCapture}
+      >
         <div className="mx-auto flex w-full max-w-chat flex-col gap-6">
           {mode === "page" ? <ConnectionLine /> : null}
 
@@ -232,10 +248,11 @@ export function ProjectPage({
             <div className="flex max-w-full overflow-x-auto">
               <Tabs label="项目内容" value={effectiveTab} onChange={setTab} items={tabItems} />
             </div>
-          ) : null}
+          ) : (
+            <p className="px-1 text-sm text-secondary">旧版 Firelink 不支持项目流水、沉淀与任务。</p>
+          )}
 
           <div key={`${project.id}:${effectiveTab}`} className="motion-fade flex flex-col gap-6">
-            {effectiveTab === "sessions" && asks ? <ProjectSessionsTab project={project} asks={asks} onOpen={onOpenSession} /> : null}
             {effectiveTab === "log" ? (
               <LedgerLogTab
                 projectId={project.id}
@@ -255,9 +272,12 @@ export function ProjectPage({
                 onDispatch={onDispatch ? () => onDispatch(project.id) : undefined}
               />
             ) : null}
+            {effectiveTab === "diff" ? (
+              <ProjectDiffTab edits={projectEdits} sessions={changedSessions} onOpenSession={onOpenSession} />
+            ) : null}
           </div>
 
-          {mode === "tab" && endedSessions.length > 0 ? (
+          {endedSessions.length > 0 ? (
             <EndedSessionsDisclosure sessions={endedSessions} onOpen={onOpenSession} />
           ) : null}
         </div>
@@ -286,6 +306,53 @@ export function ProjectPage({
             }}
           />
         </>
+      ) : null}
+    </div>
+  );
+}
+
+function ProjectDiffTab({
+  edits,
+  sessions,
+  onOpenSession,
+}: {
+  edits: Array<{ path: string; added: number; removed: number }>;
+  sessions: ReturnType<typeof useHub>["sessions"];
+  onOpenSession?: OpenSession;
+}) {
+  if (edits.length === 0 && sessions.length === 0) {
+    return <EmptyState icon={ChangesIcon} title="还没有改动" detail="这个项目改过的文件与增删行数会列在这里。" />;
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      {edits.length > 0 ? (
+        <ul aria-label="改动的文件" className="flex flex-col gap-1.5">
+          {edits.map((e) => (
+            <li key={e.path} className="flex items-center gap-2 font-mono text-xs">
+              <span className="min-w-0 flex-1 truncate text-text select-text">{e.path}</span>
+              <span className="shrink-0 text-diff-added tabular-nums">+{e.added}</span>
+              <span className="shrink-0 text-diff-removed tabular-nums">−{e.removed}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {sessions.length > 0 ? (
+        <ul aria-label="有改动的会话" className="flex flex-col gap-1">
+          {sessions.map((s) => (
+            <li key={s.id} className="flex">
+              <button
+                type="button"
+                onClick={() => onOpenSession?.(s.id)}
+                className="flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+              >
+                <span className="min-w-0 flex-1 truncate text-text">{nameOf(s)}</span>
+                <span className="shrink-0 tabular-nums">
+                  <span className="text-diff-added">+{s.linesAdded ?? 0}</span> <span className="text-diff-removed">−{s.linesRemoved ?? 0}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : null}
     </div>
   );

@@ -55,15 +55,11 @@ test("runtime sessions have no terminal or computer handoff entry", async ({ pag
 test("desktop terminal stays inside its session pane and returns to the same draft", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/dev/frame/session/claude");
-  const tabs = page.getByRole("tablist", { name: /的标签页/u });
-  const selected = tabs.getByRole("tab", { selected: true });
-  const tabName = await selected.getAttribute("aria-label");
-  const pane = page.locator("[data-pane]");
+  const nav = page.getByRole("navigation", { name: "Fire Keeper、项目和设置" });
+  const pane = page.locator("[data-pane][data-focused]");
   await pane.locator("textarea").fill("保留这段草稿");
   await pane.getByRole("button", { name: "打开终端" }).click();
-  await expect(tabs).toBeVisible();
-  await expect(page.getByRole("navigation", { name: /(?:项目|仓库)和设置/u })).toBeVisible();
-  await expect(selected).toHaveAttribute("aria-label", tabName!);
+  await expect(nav).toBeVisible();
   await expect(pane.getByRole("region", { name: "终端", exact: true })).toBeVisible();
   await pane.getByRole("button", { name: "接管终端" }).click();
   await expect(pane.getByText("接管中", { exact: true })).toBeVisible();
@@ -85,7 +81,7 @@ test("desktop terminal stays inside its session pane and returns to the same dra
   await expect(pane.locator("textarea")).toHaveValue("保留这段草稿");
   await expect(pane.getByRole("button", { name: "打开终端" })).toBeFocused();
   await pane.getByRole("button", { name: "打开终端" }).click();
-  await tabs.getByRole("tab", { name: /Smith/u }).click();
+  await nav.locator('[data-repo="acme-api"]').click();
   await expect(page.getByRole("region", { name: "终端", exact: true })).toHaveCount(0);
 });
 

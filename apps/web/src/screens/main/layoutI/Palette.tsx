@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
+import type { SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { CloseIcon, SearchIcon } from "@/ui/icons";
@@ -27,6 +28,7 @@ interface PaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   repos: Repo[];
+  soloSessions: Session[];
   onRepo: (key: string) => void;
   onProjectPage?: (key: string) => void;
   onSession: (id: string) => void;
@@ -34,16 +36,15 @@ interface PaletteProps {
 }
 
 /**
- * ⌘K: centred command palette to jump to a project, project page, or Leader by
- * name (docs/layout.md 12.5, 12.7). It only moves: nothing here answers or runs
- * anything. Arrow keys move highlight; Enter opens the highlighted match.
+ * ⌘K: centred command palette to jump to a project, project inspector, Leader,
+ * or solo session by name. Arrow keys move highlight; Enter opens the match.
  */
 export function Palette(props: PaletteProps) {
   if (!props.open || typeof document === "undefined") return null;
   return <PaletteDialog {...props} />;
 }
 
-function PaletteDialog({ onOpenChange, repos, onRepo, onProjectPage, onSession, onFireKeeper }: PaletteProps) {
+function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPage, onSession, onFireKeeper }: PaletteProps) {
   const hub = useHub();
   const hasLedger = hub.hub.caps.ledger;
   const [query, setQuery] = useState("");
@@ -69,11 +70,11 @@ function PaletteDialog({ onOpenChange, repos, onRepo, onProjectPage, onSession, 
       const workspace: Entry = {
         key: `repo:${r.key}`,
         group: "workspaces",
-        label: r.where ? `${r.project} · ${r.where}` : r.project,
+        label: r.project,
         where: r.machine,
         go: () => onRepo(r.key),
       };
-      if (hasLedger && !r.isSolo && r.projectId && onProjectPage) {
+      if (hasLedger && r.projectId && onProjectPage) {
         return [
           workspace,
           {
@@ -88,16 +89,28 @@ function PaletteDialog({ onOpenChange, repos, onRepo, onProjectPage, onSession, 
       return [workspace];
     }),
     ...repos.flatMap((r) =>
-      [...r.leaders.filter((l) => !l.ended), ...r.solo.filter((s) => !s.ended)].map(
-        (s): Entry => ({
-          key: s.id,
-          group: "sessions",
-          label: nameOf(s),
-          where: r.project,
-          state: sessionState(hub, s),
-          go: () => onSession(s.id),
-        }),
-      ),
+      r.leaders
+        .filter((l) => !l.ended)
+        .map(
+          (s): Entry => ({
+            key: s.id,
+            group: "sessions",
+            label: nameOf(s),
+            where: r.project,
+            state: sessionState(hub, s),
+            go: () => onSession(s.id),
+          }),
+        ),
+    ),
+    ...soloSessions.map(
+      (s): Entry => ({
+        key: s.id,
+        group: "sessions",
+        label: nameOf(s),
+        where: s.project ? `${s.project} · 独行` : "独行",
+        state: sessionState(hub, s),
+        go: () => onSession(s.id),
+      }),
     ),
   ];
 
@@ -109,7 +122,7 @@ function PaletteDialog({ onOpenChange, repos, onRepo, onProjectPage, onSession, 
   const sessions = found.filter((e) => e.group === "sessions");
   const groups = [
     { id: "workspaces", title: hasLedger ? "项目" : "仓库", items: workspaces },
-    { id: "sessions", title: "Leader 与会话", items: sessions },
+    { id: "sessions", title: "Leader 与独行", items: sessions },
   ].filter((g) => g.items.length > 0);
   const indexByKey = new Map(found.map((e, i) => [e.key, i]));
 
@@ -177,8 +190,8 @@ function PaletteDialog({ onOpenChange, repos, onRepo, onProjectPage, onSession, 
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            placeholder={hasLedger ? "项目、项目页或 Leader 的名字" : "仓库或 Leader 的名字"}
-            aria-label={hasLedger ? "搜索项目、项目页或 Leader" : "搜索仓库或 Leader"}
+            placeholder="项目、项目页、Leader 或独行会话的名字"
+            aria-label="搜索项目、Leader 或会话"
             className="h-full min-w-0 flex-1 bg-transparent text-md text-text outline-none placeholder:text-tertiary"
           />
           {query ? (
@@ -231,7 +244,7 @@ function PaletteDialog({ onOpenChange, repos, onRepo, onProjectPage, onSession, 
                 </section>
               ))
             ) : (
-              <EmptyState title={hasLedger ? "没有匹配的项目或 Leader" : "没有匹配的仓库或 Leader"} />
+              <EmptyState title="没有匹配的项目或会话" />
             )}
           </div>
         </ScrollArea>

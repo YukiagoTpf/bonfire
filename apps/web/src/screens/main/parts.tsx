@@ -127,7 +127,7 @@ export interface Place {
   page: "fire-keeper" | "agents";
   session?: string;
   project?: string;
-  projectTab?: "sessions" | "log" | "notes" | "tasks";
+  projectTab?: "sessions" | "log" | "notes" | "tasks" | "diff";
   projectConflictNoteId?: string;
   projectSheet?: "rename" | "merge";
   startFireKeeperSheet?: boolean;

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { escalationCard, waitingCard, type AnswerPick, type WaitingCardData } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { DraftId } from "@/model/messageId";
-import { keeperWhere, sessionById } from "@/model/selectors";
+import { keeperWhere, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { MaybeDoneError } from "@/model/transport";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
 import { NAMES } from "@/model/names";
@@ -124,6 +124,36 @@ export function askData(hub: HubSnapshot, s: Session): WaitingCardData {
 /** What a row says it asks, in one line: the question, or 「要运行 npm test」. */
 export function askLine(data: WaitingCardData): string {
   return data.code ? `${data.ask} ${data.code}` : data.ask;
+}
+
+/** An item in the IA-1 「需要你 N」 section: one entry per conversation waiting for the user. */
+export interface NeedYouItem {
+  session: Session;
+  worker?: Session;
+  title: string;
+  where: string;
+  question: string;
+}
+
+/** Every conversation waiting on the user (Smiths, Leaders including Worker asks, and solo sessions). */
+export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
+  const out: NeedYouItem[] = [];
+  for (const s of hub.sessions) {
+    const target = askTarget(hub, s);
+    if (!target) continue;
+    const projectKey = sessionProjectKey(hub, s);
+    const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? s.project;
+    const raw = askLine(askData(hub, target.session)).trim();
+    const question = !raw || raw.endsWith("：") ? (target.session.brief?.now || s.brief?.now || "等你确认") : raw;
+    out.push({
+      session: s,
+      worker: target.worker,
+      title: s.role === "keeper" ? NAMES.keeper(projectName) : nameOf(s),
+      where: s.role === "solo" ? "独行" : projectName,
+      question,
+    });
+  }
+  return out.sort((a, b) => (a.session.escalation?.at ?? a.session.updatedAt) - (b.session.escalation?.at ?? b.session.updatedAt));
 }
 
 /** What a red dot says to screen readers (docs/layout.md 12.3): 「acme-api Smith，有 1 件要你回答」. */

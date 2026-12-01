@@ -23,6 +23,16 @@ nonisolated extension Color {
     /// The terminal's page and its default text, dark in either theme.
     static let terminalBackground = Color(hex: 0x1E1E1E)
     static let terminalText = Color(hex: 0xD4D4D4)
+
+    /// Code syntax roles (docs/ui-guidelines.md 3.8, 4.1).
+    static let syntaxKeyword = Color(light: 0x7C3F8C, dark: 0xD2A2E8)
+    static let syntaxString = Color(light: 0x236B45, dark: 0x85C997)
+    static let syntaxNumber = Color(light: 0x995414, dark: 0xE0A96D)
+    static let syntaxComment = Color(light: 0x666666, dark: 0x9499A1)
+    static let syntaxFunction = Color(light: 0x255799, dark: 0x8AB4F8)
+    static let syntaxType = Color(light: 0x1F6870, dark: 0x7EC6CF)
+    static let syntaxVariable = Color(light: 0x7D4B2D, dark: 0xD9B096)
+    static let syntaxMeta = Color(light: 0x64594A, dark: 0xB8ADA0)
 }
 
 extension Font {

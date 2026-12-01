@@ -515,6 +515,8 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
   }
 
   /* Consistent refined icon stroke weight matching Spinner (1.75). */
@@ -530,6 +532,40 @@
 
   body {
     min-height: 100dvh;
+    overscroll-behavior: none;
+  }
+
+  button,
+  a[href],
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  [role="radio"],
+  [role="checkbox"],
+  [role="switch"],
+  input,
+  textarea,
+  select {
+    touch-action: manipulation;
+  }
+
+  [role="dialog"],
+  [role="alertdialog"] {
+    overscroll-behavior: contain;
+  }
+
+  .overflow-y-auto,
+  .overflow-y-scroll {
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+  }
+
+  .overflow-x-auto,
+  .overflow-x-scroll {
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
   }
 
   :focus-visible {
@@ -574,5 +610,12 @@
       animation-iteration-count: 1 !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+/* Fallback for touch/stylus devices without hover where primary pointer may report fine. */
+@media (hover: none) {
+  .pointer-coarse\:opacity-100 {
+    opacity: 1;
   }
 }

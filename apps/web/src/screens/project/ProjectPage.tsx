@@ -45,6 +45,8 @@ export interface ProjectPageProps {
   /** Back action (shown in header on phone; omitted on Fold right pane and Layout I inspector). */
   onBack?: () => void;
   short?: boolean;
+  /** Render inside Sheet body (drops outer h-full/overflow-y-auto and duplicate horizontal padding). */
+  inSheet?: boolean;
   /** Blend into the sunken desktop inspector surface. */
   sunken?: boolean;
   onOpenSession: OpenSession;
@@ -70,6 +72,7 @@ export function ProjectPage({
   asks: _asks,
   onBack,
   short = false,
+  inSheet = false,
   sunken = false,
   onOpenSession,
   onOpenProject,
@@ -189,7 +192,7 @@ export function ProjectPage({
   ];
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col", sunken ? "bg-surface-sunken" : "bg-bg")}>
+    <div className={inSheet ? "flex min-w-0 flex-col" : cn("flex h-full min-h-0 flex-col", sunken ? "bg-surface-sunken" : "bg-bg")}>
       {mode === "page" ? (
         <header
           data-safe-top=""
@@ -210,10 +213,10 @@ export function ProjectPage({
 
       <div
         ref={scroller}
-        onScroll={onScroll}
+        onScroll={inSheet ? undefined : onScroll}
         data-safe-bottom={mode === "page" ? "" : undefined}
-        className={cn("min-h-0 flex-1 overflow-y-auto", mode === "tab" ? "px-4 py-4" : "px-4 py-6 sm:px-6")}
-        onScrollCapture={pageScroll.onScrollCapture}
+        className={inSheet ? "min-w-0" : cn("min-h-0 flex-1 overflow-y-auto", mode === "tab" ? "px-4 py-4" : "px-4 py-6 sm:px-6")}
+        onScrollCapture={inSheet ? undefined : pageScroll.onScrollCapture}
       >
         <div className="mx-auto flex w-full max-w-chat flex-col gap-6">
           {mode === "page" ? <ConnectionLine /> : null}
@@ -255,7 +258,7 @@ export function ProjectPage({
           </section>
 
           {hasLedger ? (
-            <div className="flex max-w-full overflow-x-auto">
+            <div className="flex max-w-full overflow-x-auto overflow-y-hidden">
               <Tabs label="项目内容" value={effectiveTab} onChange={setTab} items={tabItems} />
             </div>
           ) : (
@@ -353,7 +356,7 @@ function ProjectDiffTab({
               <button
                 type="button"
                 onClick={() => onOpenSession?.(s.id)}
-                className="flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+                className="flex min-h-ctl-md min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
               >
                 <span className="min-w-0 flex-1 truncate text-text">{nameOf(s)}</span>
                 <span className="shrink-0 tabular-nums">

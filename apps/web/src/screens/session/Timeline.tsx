@@ -226,8 +226,10 @@ function ChangeFileRow({ file }: { file: TurnFileEdit }) {
   const expandable = Boolean(file.diff);
   const shownPath = relativeToCwd(file.path, cwd);
 
-  const rowClass =
-    "flex min-h-ctl-xs w-full min-w-0 items-center gap-2 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover";
+  const rowClass = cn(
+    "flex w-full min-w-0 items-center gap-2 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover",
+    expandable ? "min-h-ctl-md" : "min-h-ctl-xs",
+  );
 
   const pathSpan = (
     <span dir="rtl" className={cn("min-w-0 flex-1 truncate text-left font-mono text-xs text-text", !expandable && "select-text")}>
@@ -292,7 +294,7 @@ function TurnChangesCard({ changes }: { changes: TurnChanges }) {
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="flex min-h-ctl-xs w-full cursor-pointer items-center rounded-sm px-1.5 text-left text-xs text-secondary tabular-nums transition-colors duration-fast outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+            className="flex min-h-ctl-md w-full cursor-pointer items-center rounded-sm px-1.5 text-left text-xs text-secondary tabular-nums transition-colors duration-fast outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
           >
             还有 {rest} 个
           </button>

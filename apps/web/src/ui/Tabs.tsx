@@ -19,7 +19,7 @@ const tab = cva(
   },
 );
 
-const scroller = cva("max-w-full overflow-x-auto pointer-coarse:-my-1 pointer-coarse:py-1", {
+const scroller = cva("max-w-full overflow-x-auto overflow-y-hidden pointer-coarse:-my-1 pointer-coarse:py-1", {
   variants: { stretch: { true: "flex w-full", false: "inline-flex" } },
   defaultVariants: { stretch: false },
 });

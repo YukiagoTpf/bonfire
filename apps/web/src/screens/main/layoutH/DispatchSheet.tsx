@@ -159,7 +159,7 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
                 {result.text}
               </Notice>
             ) : null}
-            <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Button variant="ghost" size="lg" disabled={busy} onClick={() => onOpenChange(false)}>
                 取消
               </Button>

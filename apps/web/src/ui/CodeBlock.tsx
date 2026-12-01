@@ -233,7 +233,7 @@ export function CodeBlock({
           {hasHeaderActions ? (
             <span
               className={cn(
-                "-mr-1.5 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-fast group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100",
+                "-mr-1.5 flex shrink-0 items-center gap-2 opacity-0 transition-opacity duration-fast group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100",
                 copied && "opacity-100",
               )}
             >

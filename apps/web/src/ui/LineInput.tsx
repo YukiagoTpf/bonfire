@@ -73,7 +73,7 @@ export function LineInput({
   return (
     <div
       className={cn(
-        "flex h-ctl-lg items-center gap-1 rounded-md border border-border bg-surface pr-1 transition-[border-color,box-shadow] duration-fast ease-out hover:border-border-strong focus-within:border-focus/55 focus-within:ring-2 focus-within:ring-focus/25",
+        "flex h-ctl-lg pointer-coarse:h-12 items-center gap-1 rounded-md border border-border bg-surface pr-1 transition-[border-color,box-shadow] duration-fast ease-out hover:border-border-strong focus-within:border-focus/55 focus-within:ring-2 focus-within:ring-focus/25",
         onAttach ? "pl-1" : "pl-3",
       )}
     >
@@ -112,7 +112,7 @@ export function LineInput({
             send(action === "send-other");
           }
         }}
-        className="h-full min-w-0 flex-1 bg-transparent text-base text-text outline-none placeholder:text-tertiary focus-visible:outline-none"
+        className="h-full min-w-0 flex-1 bg-transparent text-base pointer-coarse:text-md text-text outline-none placeholder:text-tertiary focus-visible:outline-none"
       />
       <IconButton
         icon={SendIcon}

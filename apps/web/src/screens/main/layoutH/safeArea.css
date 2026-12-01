@@ -10,3 +10,17 @@
 [data-safe-composer] {
   padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
 }
+
+/* Short phones / fold outer screen (<= 680 px): keep bottom sheets usable above IME. */
+@media (max-width: 767px) and (max-height: 680px) {
+  [role="dialog"].motion-sheet-bottom {
+    max-height: 92dvh;
+  }
+}
+
+/* Pad scrollable mobile sheet bodies for iOS home indicator while keeping 1rem on Android. */
+@media (max-width: 767px) {
+  [role="dialog"].motion-sheet-bottom > .overflow-y-auto {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+  }
+}

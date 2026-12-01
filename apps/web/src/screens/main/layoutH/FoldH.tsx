@@ -376,7 +376,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   return (
     <div className="relative flex h-dvh bg-bg">
-      <div className="flex min-h-0 w-72 shrink-0 flex-col border-r border-border bg-surface-sunken md:w-80">
+      <div className="flex min-h-0 w-72 shrink-0 flex-col border-r border-border bg-surface-sunken lg:w-80">
         <NavStack className="flex-1" frames={leftFrames} onPop={() => setLeftStack((cur) => cur.slice(0, -1))} />
       </div>
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg">

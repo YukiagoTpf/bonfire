@@ -268,8 +268,10 @@ export function CallRow({ call }: { call: ToolCall }) {
   const shownSubject = subject ? relativeToCwd(subject, cwd) : "";
   const took = !call.running && call.startedAt !== undefined && call.endedAt !== undefined ? stepTime(call.endedAt - call.startedAt) : "";
 
-  const rowClass =
-    "flex min-h-ctl-xs w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover";
+  const rowClass = cn(
+    "flex w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover",
+    expandable ? "min-h-ctl-md" : "min-h-ctl-xs",
+  );
 
   const subjectSpan = shownSubject ? (
     <span className={cn("min-w-0 flex-1 truncate font-mono text-xs text-text", !expandable && "select-text")}>{shownSubject}</span>

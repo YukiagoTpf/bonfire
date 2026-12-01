@@ -8,6 +8,7 @@ import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOp
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
+import { BackButton } from "@/ui/BackButton";
 import { Button } from "@/ui/Button";
 import { Composer, type ComposerHandle } from "@/ui/Composer";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
@@ -216,7 +217,7 @@ export function SessionView({
             terminal={terminal}
           />
         ) : showTerminalStrip && (terminal.open || terminal.focus) ? (
-          <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-bg px-2 py-1">
+          <div className="flex shrink-0 justify-end gap-2 border-b border-border bg-bg px-2 py-1">
             {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
             {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
           </div>
@@ -420,16 +421,13 @@ function SessionHeader({
   return (
     <header data-safe-top={safeTop ? "" : undefined} className="shrink-0 border-b border-border bg-bg">
       <div className={short ? "flex min-h-11 items-center gap-2 px-2 py-1" : "flex min-h-11 items-center gap-2 px-2 py-1.5"}>
-        {compactBack && onBack ? (
-          <button
-            type="button"
-            aria-label={`回到列表（${resolvedBack}）`}
+        {compactBack && onBack && resolvedBack ? (
+          <BackButton
+            label={resolvedBack}
+            ariaLabel={`回到列表（${resolvedBack}）`}
+            maxWidth="sm"
             onClick={onBack}
-            className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            <BackIcon aria-hidden className="size-4 shrink-0" />
-            <span className="truncate">{resolvedBack}</span>
-          </button>
+          />
         ) : onBack ? (
           <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到列表" onClick={onBack} />
         ) : (

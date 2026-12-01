@@ -10,6 +10,7 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
+import { BackButton } from "@/ui/BackButton";
 import { BackIcon, ComputerIcon, ForwardIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice, type NoticeTone } from "@/ui/Notice";
@@ -111,15 +112,7 @@ export function FireKeeperPage({
       >
         <div className="flex min-h-11 items-center gap-2 px-2 py-1">
           {onBack ? (
-            <button
-              type="button"
-              aria-label={`回到列表（${backLabel}）`}
-              onClick={onBack}
-              className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              <BackIcon aria-hidden className="size-4 shrink-0" />
-              <span className="truncate">{backLabel}</span>
-            </button>
+            <BackButton label={backLabel} ariaLabel={`回到列表（${backLabel}）`} maxWidth="sm" onClick={onBack} />
           ) : (
             <span className="w-1" />
           )}

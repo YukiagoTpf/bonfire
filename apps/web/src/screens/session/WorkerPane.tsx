@@ -9,6 +9,7 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { BackIcon, CloseIcon, ComputerIcon, MoreIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
+import { BackButton } from "@/ui/BackButton";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
@@ -94,15 +95,12 @@ export function WorkerPane({
       >
         <div className={cn("flex min-h-11 items-center gap-2 pr-2 py-1", onBack ? "pl-2" : "pl-3")}>
           {onBack ? (
-            <button
-              type="button"
-              aria-label={backLabel ? `回到列表（${backLabel}）` : "返回"}
+            <BackButton
+              label={backLabel ?? "返回"}
+              ariaLabel={backLabel ? `回到列表（${backLabel}）` : "返回"}
+              maxWidth="sm"
               onClick={onBack}
-              className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              <BackIcon aria-hidden className="size-4 shrink-0" />
-              <span className="truncate">{backLabel ?? "返回"}</span>
-            </button>
+            />
           ) : null}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <SessionAvatar

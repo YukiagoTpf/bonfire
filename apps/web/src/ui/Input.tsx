@@ -10,8 +10,8 @@ const inputFrame = cva(
   {
     variants: {
       size: {
-        sm: "h-ctl-md text-sm",
-        md: "h-ctl-lg text-base",
+        sm: "h-ctl-md pointer-coarse:h-12 text-sm pointer-coarse:text-md",
+        md: "h-ctl-lg pointer-coarse:h-12 text-base pointer-coarse:text-md",
       },
       variant: {
         outline: "border-border bg-surface hover:border-border-strong",

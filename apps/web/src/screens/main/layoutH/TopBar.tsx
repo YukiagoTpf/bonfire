@@ -88,8 +88,20 @@ export function TopBar({
         <ShellMorph
           value={page}
           items={[
-            <IconButton key="new" icon={AddIcon} label={`跟 ${NAMES.superAgent} 新建会话`} onClick={onNewChat} />,
-            <IconButton key="dispatch" icon={AskKeeperIcon} label="派活给一个 Smith" onClick={onDispatch} />,
+            <IconButton
+              key="new"
+              icon={AddIcon}
+              label={`跟 ${NAMES.superAgent} 新建会话`}
+              insetFocus
+              onClick={onNewChat}
+            />,
+            <IconButton
+              key="dispatch"
+              icon={AskKeeperIcon}
+              label="派活给一个 Smith"
+              insetFocus
+              onClick={onDispatch}
+            />,
           ]}
         />
       </div>

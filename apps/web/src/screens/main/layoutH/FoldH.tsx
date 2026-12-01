@@ -127,35 +127,40 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       </aside>
       <Separator orientation="vertical" />
       <main className="flex min-w-0 flex-1 flex-col bg-bg">
-        {detail?.kind === "project" ? (
-          <LazyProjectPage
-            key={detail.id}
-            projectId={detail.id}
-            mode="page"
-            initialTab={detail.tab}
-            initialConflictNoteId={detail.conflictNoteId}
-            initialSheet={detail.sheet}
-            asks={asks}
-            short={short}
-            onOpenSession={open}
-            onOpenProject={(pid) => openProject(pid)}
-            onDispatch={(pid) => openDispatch(pid)}
-          />
-        ) : session ? (
-          <SessionView
-            key={session.id}
-            sessionId={session.id}
-            compactControls="auto"
-            showConnection={false}
-            shortHeader={short}
-            onOpenSession={open}
-            onOpenProject={(pid) => openProject(pid)}
-          />
-        ) : (
-          <div className="flex flex-1 items-center justify-center">
-            <EmptyState icon={AskKeeperIcon} title="选一个项目、Smith 或 Leader" detail="左边是各项目的 Smith 和它们的 Leader，有红点的要你回答。" />
-          </div>
-        )}
+        <div
+          key={detail?.kind === "project" ? `p:${detail.id}` : session ? `s:${session.id}` : "empty"}
+          className="motion-fade flex min-h-0 flex-1 flex-col"
+        >
+          {detail?.kind === "project" ? (
+            <LazyProjectPage
+              key={detail.id}
+              projectId={detail.id}
+              mode="page"
+              initialTab={detail.tab}
+              initialConflictNoteId={detail.conflictNoteId}
+              initialSheet={detail.sheet}
+              asks={asks}
+              short={short}
+              onOpenSession={open}
+              onOpenProject={(pid) => openProject(pid)}
+              onDispatch={(pid) => openDispatch(pid)}
+            />
+          ) : session ? (
+            <SessionView
+              key={session.id}
+              sessionId={session.id}
+              compactControls="auto"
+              showConnection={false}
+              shortHeader={short}
+              onOpenSession={open}
+              onOpenProject={(pid) => openProject(pid)}
+            />
+          ) : (
+            <div className="flex flex-1 items-center justify-center">
+              <EmptyState icon={AskKeeperIcon} title="选一个项目、Smith 或 Leader" detail="左边是各项目的 Smith 和它们的 Leader，有红点的要你回答。" />
+            </div>
+          )}
+        </div>
       </main>
     </div>
   );

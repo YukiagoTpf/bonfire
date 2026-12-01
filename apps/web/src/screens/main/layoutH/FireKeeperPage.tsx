@@ -7,6 +7,7 @@ import { NAMES } from "@/model/names";
 import { agentName } from "@/model/words";
 import { refParts } from "@/net/fleet";
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { BackIcon, ForwardIcon } from "@/ui/icons";
@@ -19,6 +20,7 @@ import { ConnectionLine } from "../parts";
 import { leaderGroups } from "./fleet";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { StartFireKeeperSheet } from "./StartFireKeeperSheet";
+import { useScrollEdgeKey } from "./useScrollEdge";
 
 /**
  * The Fire Keeper's page (docs/layout.md 12.4, 12.7):
@@ -80,14 +82,21 @@ export function FireKeeperPage({
     </Button>
   ) : null;
 
+  const endedEdge = useScrollEdgeKey(viewingEnded && previous ? previous.id : undefined);
+
   if (viewingEnded && previous) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-bg">
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2">
+        <header
+          className={cn(
+            "flex h-11 shrink-0 items-center gap-2 border-b bg-bg px-2 transition-colors duration-fast ease-out",
+            endedEdge.edge ? "border-border" : "border-transparent",
+          )}
+        >
           <IconButton icon={BackIcon} label="返回 Fire Keeper" onClick={() => setViewingEnded(false)} />
           <h2 className="min-w-0 flex-1 truncate text-base font-medium text-text">上次的 Fire Keeper 对话</h2>
         </header>
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 flex-1" onScrollCapture={endedEdge.onScrollCapture}>
           <SessionView
             sessionId={previous.id}
             header={false}

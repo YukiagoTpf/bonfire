@@ -6,12 +6,14 @@ import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { Demo } from "@/dev/gallery/Demo";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 
+import { ManagePage, SubPage } from "../ManagePage";
 import { FoldH } from "./FoldH";
 import { NoSessionsH, PhoneHome } from "./Home";
 import { Rise } from "./Rise";
 import { NavSidebar } from "./Sidebar";
 import { FIRE_KEEPER_PAGE, HOME_PAGE, TopBar } from "./TopBar";
 import { LeaderRow, type AskControls } from "./rows";
+import { useScrollEdgeKey } from "./useScrollEdge";
 
 const noop = () => {};
 
@@ -23,6 +25,11 @@ const EMPTY_ASKS: AskControls = {
   toggle: noop,
   collapse: noop,
 };
+
+function ScrollEdgeKeyProbe() {
+  const { edge } = useScrollEdgeKey("k");
+  return <span data-edge={String(edge)} />;
+}
 
 function renderWithDemo(node: ReactNode): string {
   return renderToStaticMarkup(
@@ -48,6 +55,7 @@ describe("layoutH components", () => {
     expect(restHtml).toContain("h-ctl-sm");
     expect(restHtml).not.toContain("pointer-coarse:");
     expect(restHtml).not.toContain("data-agents-dot");
+    expect(restHtml).toContain("focus-visible:-outline-offset-2");
 
     const edgeHtml = renderWithDemo(
       <TopBar page={HOME_PAGE} onPage={noop} onNewChat={noop} onDispatch={noop} homeDot edge />,
@@ -120,5 +128,21 @@ describe("layoutH components", () => {
     expect(foldHtml).toContain("bg-bg");
     expect(foldHtml).toContain("aria-orientation=\"vertical\"");
     expect(foldHtml).toContain("text-waiting-text");
+  });
+
+  it("keeps SubPage header hairline off at scroll top, insets back ring, and wraps ManagePage with motion-fade", () => {
+    const probeHtml = renderToStaticMarkup(<ScrollEdgeKeyProbe />);
+    expect(probeHtml).toContain('data-edge="false"');
+
+    const subHtml = renderToStaticMarkup(
+      <SubPage title="设置" onBack={noop} short>
+        <div>内容</div>
+      </SubPage>,
+    );
+    expect(subHtml).toMatch(/<header[^>]*border-transparent/);
+    expect(subHtml).toContain("focus-visible:-outline-offset-2");
+
+    const manageHtml = renderWithDemo(<ManagePage onBack={noop} short={false} />);
+    expect(manageHtml).toContain("motion-fade");
   });
 });

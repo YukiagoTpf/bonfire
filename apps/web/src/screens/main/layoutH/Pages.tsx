@@ -149,9 +149,12 @@ export function RoutePage({
   onBack: () => void;
   short: boolean;
 }) {
+  const key =
+    route.kind === "project" ? `p:${route.id}` : route.kind === "machine" ? `m:${route.name}` : route.kind;
+  let body;
   switch (route.kind) {
     case "project":
-      return (
+      body = (
         <LazyProjectPage
           key={route.id}
           projectId={route.id}
@@ -167,11 +170,20 @@ export function RoutePage({
           onDispatch={onDispatch}
         />
       );
+      break;
     case "machine":
-      return <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onBack={onBack} short={short} />;
+      body = <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onBack={onBack} short={short} />;
+      break;
     case "solo":
-      return <SoloPage asks={asks} onOpen={onOpen} onBack={onBack} short={short} />;
+      body = <SoloPage asks={asks} onOpen={onOpen} onBack={onBack} short={short} />;
+      break;
     case "manage":
-      return <ManagePage onBack={onBack} short={short} initialPlugins={route.plugins} initialAddSpace={route.addSpaceSheet} />;
+      body = <ManagePage onBack={onBack} short={short} initialPlugins={route.plugins} initialAddSpace={route.addSpaceSheet} />;
+      break;
   }
+  return (
+    <div key={key} className="h-full min-h-0 motion-fade">
+      {body}
+    </div>
+  );
 }

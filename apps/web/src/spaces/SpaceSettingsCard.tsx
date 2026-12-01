@@ -155,7 +155,7 @@ export function SpaceSettingsCard({ initialAddOpen = false }: { initialAddOpen?:
                   <button
                     type="button"
                     onClick={() => manager.selectSpace(space.id)}
-                    className="press flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md py-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                   >
                     <SpaceBadge icon={space.icon} color={space.color} size="sm" />
                     <span className="flex min-w-0 flex-1 flex-col">

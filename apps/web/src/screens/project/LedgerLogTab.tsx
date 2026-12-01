@@ -97,6 +97,30 @@ export function LedgerLogTab({
   const entries = holding && heldEntries ? heldEntries : liveEntries;
   const pendingCount = holding && heldEntries ? Math.max(0, liveEntries.length - heldEntries.length) : 0;
 
+  // Animate newly arriving top entries after initial load; never animate initial load or bottom paging (ui-guidelines 7.10).
+  const [appearTrack, setAppearTrack] = useState<{ ready: boolean; prev: readonly LedgerEntry[]; appear: ReadonlySet<string> }>(() => ({
+    ready: Boolean(ledger?.loaded || liveEntries.length > 0),
+    prev: liveEntries,
+    appear: new Set(),
+  }));
+  if (liveEntries !== appearTrack.prev) {
+    if (!appearTrack.ready) {
+      setAppearTrack({
+        ready: Boolean(ledger?.loaded || liveEntries.length > 0),
+        prev: liveEntries,
+        appear: new Set(),
+      });
+    } else {
+      const oldIds = new Set(appearTrack.prev.map((e) => e.id));
+      const newlyArrived = new Set(appearTrack.appear);
+      for (const e of liveEntries) {
+        if (oldIds.has(e.id)) break;
+        newlyArrived.add(e.id);
+      }
+      setAppearTrack({ ready: true, prev: liveEntries, appear: newlyArrived });
+    }
+  }
+
   const trimmed = draft.trim();
   const overLimit = [...draft].length > MAX_ENTRY_LEN;
 
@@ -248,7 +272,7 @@ export function LedgerLogTab({
         <Card padding="none">
           <ol aria-label="项目流水" className="divide-y divide-border">
             {entries.map((entry) => (
-              <li key={entry.id}>
+              <li key={entry.id} className={appearTrack.appear.has(entry.id) ? "motion-appear" : undefined}>
                 <EntryRow entry={entry} now={hub.now} onOpenSession={onOpenSession} onOpenTask={onOpenTask} />
               </li>
             ))}

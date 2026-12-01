@@ -89,6 +89,7 @@ export function CodeBlock({
       label={copied ? "已复制" : `复制${label}`}
       size="sm"
       variant="ghost"
+      insetFocus
       done={copied}
       onClick={() => {
         // Without clipboard access (an insecure page, no focus) nothing happens; the text stays selectable (3.7).

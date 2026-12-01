@@ -20,6 +20,7 @@ import { Tabs } from "@/ui/Tabs";
 
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
 import { nameOf } from "../layoutH/names";
+import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { LedgerView, type OpenSession } from "../parts";
 import { MOD } from "./keys";
 import { sessionState } from "./model";
@@ -48,12 +49,18 @@ export function IInspector({
 }) {
   const hub = useHub();
   const [tab, setTab] = useState<InspectorTab>("team");
+  const { edge, onScrollCapture } = useScrollEdgeKey(`${session.id}:${tab}`);
   const edits = editsOf(hub, session);
   const projectKey = sessionProjectKey(hub, session);
   const hasProjectPage = Boolean(hub.hub.caps.ledger && onOpenProject && projectKey && projectById(hub, projectKey));
   return (
     <aside aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border pr-2 pl-3">
+      <div
+        className={cn(
+          "flex h-11 shrink-0 items-center gap-1 border-b pr-2 pl-3 transition-colors duration-fast ease-out",
+          edge ? "border-border" : "border-transparent",
+        )}
+      >
         <div className="min-w-0 flex-1">
           <Tabs
             label="检视的内容"
@@ -69,17 +76,19 @@ export function IInspector({
         <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
       </div>
       <p className="truncate px-4 pt-3 pb-1 text-xs text-secondary">{nameOf(session)}</p>
-      <ScrollArea aria-label="检视内容" className="min-h-0 flex-1" edgeFade fadeFrom="sunken">
-        <div key={tab} className="motion-fade pb-4">
-          {tab === "team" ? <TeamAndTask session={session} onOpen={onOpen} /> : null}
-          {tab === "changes" ? <Changes session={session} edits={edits} /> : null}
-          {tab === "ledger" && open ? (
-            <div className="pt-2">
-              <LedgerView projectIds={projectKey ? [projectKey] : []} />
-            </div>
-          ) : null}
-        </div>
-      </ScrollArea>
+      <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
+        <ScrollArea aria-label="检视内容" className="min-h-0 flex-1" edgeFade fadeFrom="sunken">
+          <div key={`${session.id}:${tab}`} className="motion-fade pb-4">
+            {tab === "team" ? <TeamAndTask session={session} onOpen={onOpen} /> : null}
+            {tab === "changes" ? <Changes session={session} edits={edits} /> : null}
+            {tab === "ledger" && open ? (
+              <div className="pt-2">
+                <LedgerView projectIds={projectKey ? [projectKey] : []} />
+              </div>
+            ) : null}
+          </div>
+        </ScrollArea>
+      </div>
       {hasProjectPage && projectKey ? (
         <div className="shrink-0 border-t border-border px-3 py-2">
           <Button variant="secondary" size="sm" onClick={() => onOpenProject?.(projectKey)}>

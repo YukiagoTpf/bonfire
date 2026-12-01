@@ -17,6 +17,7 @@ import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
 
 import type { AskControls } from "../main/layoutH/rows";
+import { useScrollEdgeKey } from "../main/layoutH/useScrollEdge";
 import { ConnectionLine, type OpenSession } from "../main/parts";
 import { LedgerLogTab } from "./LedgerLogTab";
 import { LedgerNotesTab } from "./LedgerNotesTab";
@@ -84,6 +85,7 @@ export function ProjectPage({
   const [allLocations, setAllLocations] = useState(false);
   const [sheet, setSheet] = useState<"rename" | "merge" | null>(initialSheet ?? null);
   const [mergedNotice, setMergedNotice] = useState<string | null>(null);
+  const pageScroll = useScrollEdgeKey(mode === "page" ? projectId : undefined);
 
   // If the hub merged this project into another, switch to target and show confirmation notice (docs/layout.md §12.7).
   const mergedInto = ledger?.mergedInto;
@@ -99,7 +101,7 @@ export function ProjectPage({
       <div className="flex h-full min-h-0 flex-col bg-bg">
         {mode === "page" && onBack ? (
           <header className={cn("flex shrink-0 items-center gap-2 bg-bg px-2", short ? "h-11" : "h-12")}>
-            <IconButton icon={BackIcon} label="返回" onClick={onBack} />
+            <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
             <h1 className="truncate text-lg font-medium text-text">项目</h1>
           </header>
         ) : null}
@@ -171,8 +173,14 @@ export function ProjectPage({
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       {mode === "page" ? (
-        <header className={cn("flex shrink-0 items-center gap-2 bg-bg px-2", short ? "h-11" : "h-12")}>
-          {onBack ? <IconButton icon={BackIcon} label="返回" onClick={onBack} /> : <span className="w-2" />}
+        <header
+          className={cn(
+            "flex shrink-0 items-center gap-2 border-b bg-bg px-2 transition-colors duration-fast ease-out",
+            short ? "h-11" : "h-12",
+            pageScroll.edge ? "border-border" : "border-transparent",
+          )}
+        >
+          {onBack ? <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} /> : <span className="w-2" />}
           <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
           <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{project.name}</h1>
           {project.pinned ? <Badge tone="neutral">已置顶</Badge> : null}
@@ -180,7 +188,7 @@ export function ProjectPage({
         </header>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" onScrollCapture={pageScroll.onScrollCapture}>
         <div className="mx-auto flex w-full max-w-chat flex-col gap-6">
           {mode === "page" ? <ConnectionLine /> : null}
 
@@ -226,7 +234,7 @@ export function ProjectPage({
             </div>
           ) : null}
 
-          <div key={effectiveTab} className="motion-fade flex flex-col gap-6">
+          <div key={`${project.id}:${effectiveTab}`} className="motion-fade flex flex-col gap-6">
             {effectiveTab === "sessions" && asks ? <ProjectSessionsTab project={project} asks={asks} onOpen={onOpenSession} /> : null}
             {effectiveTab === "log" ? (
               <LedgerLogTab

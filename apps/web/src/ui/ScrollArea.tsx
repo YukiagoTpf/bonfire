@@ -66,7 +66,7 @@ export function ScrollArea({
       {edgeFade ? <div aria-hidden data-edge-fade="top" className={edgeFadeTop({ fadeFrom })} /> : null}
       <BaseScrollArea.Viewport
         aria-label={ariaLabel}
-        className={cn("size-full overscroll-contain outline-none focus-visible:outline-2 focus-visible:outline-focus", viewportClassName)}
+        className={cn("size-full overscroll-contain outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus", viewportClassName)}
       >
         <BaseScrollArea.Content>{children}</BaseScrollArea.Content>
       </BaseScrollArea.Viewport>

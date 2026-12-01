@@ -1,5 +1,6 @@
-[data-terminal-grid] {
-  background-color: #12151b;
+[data-terminal-grid],
+[data-terminal-grid] .xterm-viewport {
+  background-color: var(--surface-sunken);
 }
 
 /* The pane keeps its original size in mirror mode. The outer viewport

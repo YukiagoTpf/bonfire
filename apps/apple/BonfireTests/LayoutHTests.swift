@@ -98,7 +98,8 @@ struct LayoutHTests {
         ])
         #expect(home.sections.keepers.map(\.session.ref.sessionID) == ["k"])
         #expect(home.asking == 2)
-        #expect(home.solo.map(\.session.ref.sessionID) == ["s1"])
+        #expect(home.needYou.map(\.session.session.ref.sessionID).sorted() == ["l2", "s1"])
+        #expect(home.solo.map(\.session.ref.sessionID) == ["s1", "s2"])
         #expect(home.soloCount == 2)
         #expect(!home.isEmpty)
     }
@@ -263,12 +264,12 @@ struct LayoutHTests {
     // Answered on its row, a session on its own is back at work: it would
     // leave the page at once, its 「已允许这一次」 unseen (5.11). Kept, it
     // stays till the line closes.
-    @Test func anAnsweredSoloRowStaysWhileItSaysSo() {
+    @Test func anAnsweredSoloRowStaysInNeedYouWhileItSaysSo() {
         let answered = item(session("s1", .working, project: "blog", attention: .running))
         let asking = item(session("s2", .needsYou, project: "blog", attention: .waitingOnYou))
-        #expect(HHome([answered, asking]).solo.map(\.session.ref.sessionID) == ["s2"])
+        #expect(HHome([answered, asking]).needYou.map(\.session.session.ref.sessionID) == ["s2"])
         let kept = HHome([answered, asking], keep: [answered.id])
-        #expect(kept.solo.map(\.session.ref.sessionID).sorted() == ["s1", "s2"])
+        #expect(kept.needYou.map(\.session.session.ref.sessionID).sorted() == ["s1", "s2"])
         #expect(kept.soloCount == 2)
         #expect(kept.asking == 1)
     }
@@ -430,19 +431,18 @@ struct LayoutHTests {
         #expect(sessionTitle(k, project: "acme") == "Keeper")
     }
 
-    // The user's call of 2026-11-29: only a solo session that asks has a
-    // row; one with news stays folded in 「独行 · N 个会话」 with the rest.
-    @Test func onlyAskingSoloSessionsGetRows() {
+    // All live solo sessions appear in the solo section (up to 5 before folding past 6).
+    @Test func allLiveSoloSessionsCountedInSoloSection() {
         let home = HHome([
             item(session("ask", .needsYou, project: "blog", attention: .waitingOnYou)),
             item(session("news", .unread, project: "blog", attention: .new)),
             item(session("busy", .working, project: "blog", attention: .running)),
         ])
-        #expect(home.solo.map(\.session.ref.sessionID) == ["ask"])
+        #expect(home.solo.map(\.session.ref.sessionID) == ["ask", "news", "busy"])
         #expect(home.soloCount == 3)
-        // Answered and back at work, or done with news: kept while it says so.
+        // Answered and back at work, or done with news: kept in needYou while it says so.
         let kept = HHome([item(session("news", .unread, project: "blog", attention: .new))], keep: [item(session("news")).id])
-        #expect(kept.solo.map(\.session.ref.sessionID) == ["news"])
+        #expect(kept.needYou.map(\.session.session.ref.sessionID) == ["news"])
     }
 
     // The user's call of 2026-11-29: a question asked in words (no card) is
@@ -698,5 +698,149 @@ struct LayoutHTests {
         // Stacked (.accessibility5): HTime moves below the title, and long titles wrap.
         #expect(measure(soloShortView, size: .accessibility5) > measure(soloDotView, size: .accessibility5) + 20)
         #expect(measure(soloLongView, size: .accessibility5) > measure(soloShortView, size: .accessibility5) + 30)
+    }
+
+    @Test func needYouSectionListsSmithsLeadersWithRolledUpWorkersAndSolos() {
+        var smith = session("k", .needsYou, project: "acme-api", role: .keeper, attention: .waitingOnYou)
+        smith.escalation = .with { $0.text = "staging 还是 prod？"; $0.atMs = 100 }
+        var leader = session("l", .working, project: "acme-api", role: .leader, attention: .running, parent: "k")
+        leader.brief = .with { $0.goal = "修登录超时" }
+        leader.updatedAtMs = 200
+        var worker = session("w", .needsYou, project: "acme-api", role: .worker, attention: .waitingOnYou, parent: "l")
+        worker.brief = .with { $0.goal = "查慢查询" }
+        worker.escalation = .with { $0.text = "要运行 psql 吗？"; $0.atMs = 150 }
+        var solo = session("s", .needsYou, project: "blog", attention: .waitingOnYou)
+        solo.brief = .with { $0.goal = "写周报" }
+        solo.escalation = .with { $0.text = "加目录吗？"; $0.atMs = 300 }
+        let fk = session(fireKeeperSessionID, .needsYou, project: "", attention: .waitingOnYou)
+
+        let home = HHome([item(fk), item(smith), item(leader), item(worker), item(solo)])
+        #expect(home.needYou.map(\.id) == [item(smith).id, item(leader).id, item(solo).id])
+        #expect(home.needYou[0].title == "acme-api Smith")
+        #expect(home.needYou[0].whereLabel == "acme-api")
+        #expect(home.needYou[0].subtitle == "acme-api · staging 还是 prod？")
+        #expect(home.needYou[1].worker?.id == item(worker).id)
+        #expect(home.needYou[1].subtitle == "acme-api · 查慢查询（Worker）：要运行 psql 吗？")
+        #expect(home.needYou[2].whereLabel == "独行")
+        #expect(home.needYou[2].subtitle == "独行 · 加目录吗？")
+    }
+
+    @Test func soloSectionShowsFirstFiveWhenMoreThanSix() {
+        let six = (0..<6).map { i in
+            item(session("s\(i)", i == 0 ? .needsYou : .idle, project: "blog", attention: i == 0 ? .waitingOnYou : .quiet))
+        }
+        let h6 = HHome(six)
+        #expect(h6.soloCount == 6)
+        #expect(h6.shownSolo.count == 6)
+        #expect(!h6.hasMoreSolo)
+
+        let seven = six + [item(session("s6", .working, project: "blog", attention: .running))]
+        let h7 = HHome(seven)
+        #expect(h7.soloCount == 7)
+        #expect(h7.shownSolo.count == 5)
+        #expect(h7.hasMoreSolo)
+    }
+
+    @Test func fireKeeperHeroFleetLineCountsSmithsAndRunningLeaders() {
+        let listed = [
+            item(session(fireKeeperSessionID)),
+            item(session("k1", project: "a", role: .keeper)),
+            item(session("k2", project: "b", role: .keeper)),
+            item(session("k3", project: "c", role: .keeper)),
+            item(session("l1", .working, project: "a", role: .leader, attention: .running, parent: "k1")),
+            item(session("l2", .idle, project: "b", role: .leader, attention: .quiet, parent: "k2")),
+        ]
+        #expect(HHome.fleetLine(listed) == "3 个 Smith · 2 个 Leader 在跑")
+        #expect(HHome.fleetLine([item(session("k1", project: "a", role: .keeper))]) == "1 个 Smith")
+        #expect(HHome.fleetLine([item(session(fireKeeperSessionID))]) == "")
+    }
+
+    @Test func statusMarksAndProjectTreeStateFollowIA1() {
+        var failedLeader = session("lf", .idle, project: "acme-api", role: .leader, attention: .quiet, parent: "k")
+        failedLeader.team = .with { $0.workers = 2; $0.failed = 1 }
+        let working = session("lw", .working, project: "acme-api", role: .leader, attention: .running, parent: "k")
+        let unseen = session("lu", .unread, project: "acme-api", role: .leader, attention: .new, parent: "k")
+        let idle = session("li", .idle, project: "acme-api", role: .leader, attention: .quiet, parent: "k")
+        var ended = session("le", .idle, project: "acme-api", role: .leader, attention: .archived, parent: "k")
+        ended.doneAtMs = 100
+
+        #expect(hStateMark(for: item(failedLeader)) == .error)
+        #expect(hStateMark(for: item(working)) == .working)
+        #expect(hStateMark(for: item(unseen)) == .unseen)
+        #expect(hStateMark(for: item(idle)) == .idle)
+        #expect(hStateMark(for: item(ended)) == .ended)
+        #expect(HStateMarkKind.unseen.label == "做完了，还没看")
+        #expect(HStateMarkKind.error.label == "出错了")
+        #expect(StateTone.unseen.dot == Color.ink)
+
+        let project = Project(name: "acme-api", sessions: [
+            item(session("k", .idle, project: "acme-api", role: .keeper)),
+            item(failedLeader),
+            item(working),
+            item(unseen),
+            item(ended),
+        ])
+        #expect(projectTreeState(for: project, children: [:]) == .error)
+        let projectIdleWithEnded = Project(name: "done-proj", sessions: [item(ended)])
+        #expect(projectTreeState(for: projectIdleWithEnded, children: [:]) == .idle)
+    }
+
+    @Test func projectPagePartsSeparateSmithsAndRunningVsFinishedLeaders() {
+        var smithEnded = session("k-old", .offline, project: "acme-api", role: .keeper)
+        smithEnded.hostStatus = .notRunning
+        smithEnded.updatedAtMs = 50
+        var lRun = session("l1", .working, project: "acme-api", role: .leader, attention: .running)
+        lRun.updatedAtMs = 100
+        var lDone = session("l2", .idle, project: "acme-api", role: .leader, attention: .archived)
+        lDone.doneAtMs = 90
+        let proj = Project(name: "acme-api", sessions: [item(smithEnded), item(lRun), item(lDone)])
+        let parts = HProjectParts(project: proj, children: [:])
+        #expect(parts.runningSmiths.isEmpty)
+        #expect(parts.lastSmith?.id == item(smithEnded).id)
+        #expect(parts.runningLeaders.map(\.id) == [item(lRun).id])
+        #expect(parts.finishedLeaders.map(\.id) == [item(lDone).id])
+        #expect(parts.subtitle == "1 个任务在跑")
+    }
+
+    @Test func demoFleetHasListsOverhaulRequirements() {
+        let f = DemoFleet.h(now: 1_000_000)
+        let listed = f.sessions.values.map { HubSession(hubId: "demo", session: $0, machine: $0.ref.machineID, projectId: $0.projectID, canonicalProjectName: f.projects[$0.projectID]?.name ?? "") }
+        let home = HHome(listed)
+        #expect(home.needYou.count >= 2)
+        #expect(home.needYou.contains { $0.session.role == .keeper })
+        #expect(home.needYou.contains { $0.session.role == .leader && $0.worker != nil })
+        #expect(home.needYou.contains { $0.session.role == .unspecified })
+        #expect(home.soloCount >= 7)
+        let bonfireLeaders = listed.filter { $0.project == "bonfire" && $0.role == .leader }
+        #expect(bonfireLeaders.filter { !$0.finished && $0.attention != .archived }.count >= 3)
+        #expect(bonfireLeaders.filter { $0.finished || $0.attention == .archived }.count >= 2)
+    }
+
+    @Test func visibleProjectsPlacesPinnedFirstThenAlphabetical() {
+        let canonicalEmpty = Project(
+            name: "alpha",
+            sessions: [],
+            hubId: "h",
+            projectId: "p-alpha",
+            hubProject: HubProject.with { $0.id = "p-alpha"; $0.name = "alpha" }
+        )
+        let running = Project(
+            name: "beta",
+            sessions: [item(session("kb", .idle, project: "beta", role: .keeper))]
+        )
+        let pinned = Project(
+            name: "zeta",
+            sessions: [item(session("kz", .idle, project: "zeta", role: .keeper))]
+        )
+        var doneSolo = session("sd", .offline, project: "gamma", attention: .archived)
+        doneSolo.hostStatus = .notRunning
+        doneSolo.doneAtMs = 10
+        let staleLegacy = Project(name: "gamma", sessions: [item(doneSolo)])
+
+        let visible = HHome.visibleProjects(
+            from: [pinned, staleLegacy, running, canonicalEmpty],
+            pinned: ["zeta"]
+        )
+        #expect(visible.map(\.name) == ["zeta", "alpha", "beta"])
     }
 }

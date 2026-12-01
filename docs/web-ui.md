@@ -51,6 +51,16 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `ShellPager`、`usePaneVisible` | 布局 H 的带子：侧边栏、Fire Keeper、Agents | 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼，`swipe.ts`、`shellSwipe.ts`，有单测），一次最多翻一步；能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回。几页一直挂着，藏起来的 `inert` + `aria-hidden`，页面经 `usePaneVisible` 知道自己看不看得见；拖动时收键盘。布局 H 顶栏（`TopBar`）用 `useShellProgress` 驱动中间胶囊（左圆 Fire Keeper 头像 + 右「Agents」及红点，已在 Fire Keeper 页时再点头像开侧边栏，旁附读屏「打开侧边栏」按钮），`ShellMorph` 负责翻页时右侧按钮渐变。`ref` 的 `go` 给按钮用 |
 | `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper：`SessionView` 的 `chat` 模式 | 对话画成聊天（`layout.md` 第 12.4 节）：你的话在右、Fire Keeper 的在左，气泡 `bg-bubble-out`、`bg-bubble-in`，圆角 `rounded-bubble`，一组最后一个留尾角、旁边是篝火；有代码、表格、图片的气泡撑满，里面横滚。不画轮次块、时间段、思考；工具收成气泡下面一行（「查了 3 个文件 · 记了 1 条」），点开列每一步，有出错时前面红三角。日期线、隔 15 分钟以上的时间线，气泡上不写时间。还没出字时是一个带转圈的空气泡（9.7），出字后转圈挪到下面一行。转交是单独的卡，点「发给 X Smith」才发，发完收成「已交给 … ›」。输入栏不放模型、强度胶囊，换成最多两个建议回复（点了填进框）和 `@项目`（「交给 X Smith ×」）。Smith、Leader 的会话照旧用 `Timeline` |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
+| `Field` | 表单项的标签、说明、出错 | 基于 Base UI `Field`，把 `htmlFor`、`id`、`aria-describedby`、`aria-invalid`、`disabled`、`required` 接到里面的控件；出错行带图标和 `role="alert"` |
+| `Input`、`Textarea` | 单行、多行输入 | 页面不再自己画输入框。`h-ctl-md`（`size="sm"` 是 `h-ctl-sm`）、细边、聚焦时淡蓝光环、出错红边；`mono` 给路径和地址；`Input` 有前后槽；`Textarea` 不能手拖，`autoGrow` + `maxRows` 自己长高 |
+| `Checkbox`、`Switch`、`RadioGroup` | 勾选、开关、单选 | 点标签就切换；手指下点按区域补到 44（2.2）；开关的滑块用 `ease-spring`，按住变宽 2px |
+| `Select` | 下拉选择 | 触发器同 `Input`，弹出同 `Menu`；选中的右边打勾，键盘可选 |
+| `Popover` | 挂在按钮上的小浮层 | 无箭头，最宽 `max-w-popover`，可带标题和说明 |
+| `Badge` | 行内的小标签 | 默认中性（`bg-surface-sunken`）；`info`、`warning`、`danger` 是白底描边加有色字（对比度够 4.5:1），`success` 用新进展的浅绿；只表示真的状态（4.3），不当装饰 |
+| `Kbd` | 快捷键 | 等宽 `text-2xs`、`rounded-xs` |
+| `ToastProvider`、`useToast` | 不挡操作的短提示 | 窄屏底部居中、宽屏右下，最多叠 3 条，手指可以滑走；时长同 `Notice`（5.10：完成 2 秒、说明 4 秒，提醒、出错、进行中不自己消失） |
+| `ScrollArea` | 面板里能滚的区域 | 6px 的浮层滚动条，滚动或悬停时出现；`edgeFade` 在能滚的那头淡出，代替硬分割线 |
+| `Separator` | 分割线 | 1px `bg-border` |
 | `icons.tsx` | 图标 | 一个意思一个图标，照 1.9；页面不直接引 `lucide-react` |
 
 缺参数时不在页面里改样子，在原语上加 variant；原语和 token 由维护者统一改，别的分支提出来再加。

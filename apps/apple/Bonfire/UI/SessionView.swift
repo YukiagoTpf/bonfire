@@ -152,7 +152,7 @@ struct SessionView: View {
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
                 if chat {
                     // The Fire Keeper: a chat, not an agent's turns (docs/layout.md 12.4).
-                    ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, live: live ? model.liveTail : "", waiting: waiting, onOpen: onOpen)
+                    ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, items: model.items, live: live ? model.liveTail : "", waiting: waiting, loadItems: { await model.loadItems(from: $0, to: $1) }, onOpen: onOpen)
                 } else {
                     // By what the user asked for, earlier conversations a line
                     // each, the last two events open (docs/layout.md §11.3).

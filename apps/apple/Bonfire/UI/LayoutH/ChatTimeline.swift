@@ -23,40 +23,47 @@ struct ChatTimeline: View {
     let hub: Hub
     let key: String
     let turns: [Turn]
+    var items: [UInt64: Item] = [:]
     let live: String
     /// Waiting on the user: no streaming spinner (ui-guidelines 9.7).
     var waiting = false
+    var loadItems: (UInt64, UInt64) async -> Void = { _, _ in }
     /// Opens another session of the hub (a Smith), by key.
     let onOpen: (String) -> Void
 
     @State private var store = ChatHandoffs.shared
-    @State private var openTools: Set<String> = []
+    @State private var openProcess: Set<String> = []
     @Environment(Navigator.self) private var nav: Navigator?
     private var readOnly: Bool { hub.fleet.sessions[key]?.hostStatus == .notRunning }
 
     var body: some View {
         let protoHandoffs = (hub.fleet.sessions[key]?.handoffs ?? []).map { ProtocolHandoff($0, projects: hub.fleet.projects) }
         let drafts = readOnly ? [] : (store.drafts[key] ?? []).map(ChatItem.handoff)
-        let items = ChatItems.build(turns, live: live, sent: store.sent, handoffs: protoHandoffs, waiting: waiting) + drafts
+        let built = ChatItems.build(turns, live: live, items: items, sent: store.sent, handoffs: protoHandoffs, waiting: waiting) + drafts
+        let runningActivity = turns.last(where: { $0.state == .running }).flatMap {
+            TurnProcess(turn: $0, items: items, live: live, waiting: waiting).activity
+        }
         LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                row(item)
-                    .padding(.top, i == 0 ? 0 : spacing(items[i - 1], item))
+            ForEach(Array(built.enumerated()), id: \.element.id) { i, item in
+                row(item, runningActivity: runningActivity)
+                    .padding(.top, i == 0 ? 0 : spacing(built[i - 1], item))
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
         }
-        .animation(.smooth, value: items.map(\.id))
+        .animation(.smooth, value: built.map(\.id))
     }
 
     /// 4 within a run, 16 between runs and around cards and lines.
     private func spacing(_ a: ChatItem, _ b: ChatItem) -> CGFloat {
         if case .bubble(let x) = a, case .bubble(let y) = b, !y.first, x.side == y.side { return 4 }
-        if case .bubble = a, case .tools = b { return 6 }
+        if case .bubble = a, case .process = b { return 6 }
+        if case .bubble = a, case .notice = b { return 6 }
+        if case .process = a, case .notice = b { return 6 }
         if case .bubble = a, case .interrupted = b { return 6 }
         return 16
     }
 
-    @ViewBuilder private func row(_ item: ChatItem) -> some View {
+    @ViewBuilder private func row(_ item: ChatItem, runningActivity: ProcessActivity?) -> some View {
         switch item {
         case .separator(_, let text):
             Text(text)
@@ -66,10 +73,26 @@ struct ChatTimeline: View {
                 .accessibilityAddTraits(.isHeader)
         case .bubble(let b):
             ChatBubbleRow(bubble: b, smiths: readOnly ? [] : smiths) { draft($0, text: b.text) }
-        case .tools(let id, let t):
-            ChatToolsLine(tools: t, open: openTools.contains(id)) {
-                withAnimation(.smooth) { openTools.formSymmetricDifference([id]) }
-            }
+        case .process(let id, let fold, let range):
+            ProcessFoldView(
+                fold: fold,
+                turnID: id,
+                cwd: "",
+                turnStartedAtMs: 0,
+                items: items,
+                open: $openProcess,
+                onEnsureLoaded: {
+                    guard let range else { return }
+                    let covered = (range.lowerBound...range.upperBound).allSatisfy { items[$0] != nil }
+                    if !covered { Task { await loadItems(range.lowerBound, range.upperBound) } }
+                }
+            )
+            .padding(.leading, ChatBubbleRow.inset)
+        case .notice(_, let label, let text, let tone):
+            ProcessNoticeView(
+                step: .with { $0.kind = .notice; $0.label = label; $0.text = text },
+                tone: tone
+            )
             .padding(.leading, ChatBubbleRow.inset)
         case .handoff(let h):
             let there = hubOf(h)
@@ -81,8 +104,8 @@ struct ChatTimeline: View {
                 nav?.open(.project(h.projectName, hubId: hub.id, projectId: h.projectId))
             })
             .padding(.leading, ChatBubbleRow.inset)
-        case .streaming(_, let doing, let text):
-            StreamingBubble(doing: doing, text: text)
+        case .streaming(let id, let doing, let text):
+            StreamingBubble(messageID: id, doing: doing, text: text, activity: runningActivity)
         case .interrupted(_, let at):
             Text(interruptedLine(at: at))
                 .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -187,98 +210,55 @@ struct ChatBubbleRow: View {
         if bubble.side == .me {
             Text(bubble.text).textSelection(.enabled)
         } else if bubble.rich {
-            Markdown(text: bubble.text).textSelection(.enabled)
+            Markdown(text: bubble.text, messageID: bubble.id).textSelection(.enabled)
         } else {
             // One line: as wide as the words; more: the whole row, so it
             // does not jump as it grows (docs/layout.md 12.4).
             ViewThatFits(in: .horizontal) {
                 Text(LocalizedStringKey(bubble.text)).fixedSize()
-                Markdown(text: bubble.text)
+                Markdown(text: bubble.text, messageID: bubble.id)
             }
             .textSelection(.enabled)
         }
     }
 }
 
-/// The reply being written: one bubble, the page's one spinner and what
-/// it does, then the words as they come (ui-guidelines 9.4, 9.7). No dots.
+/// The reply being written: words inside the left bubble without a spinner,
+/// and the page's single activity line below (or beside the avatar before words start)
+/// (ui-guidelines 9.4, 9.7).
 struct StreamingBubble: View {
+    var messageID = "streaming"
     let doing: String
     let text: String
+    var activity: ProcessActivity? = nil
+
+    private let bubbleShape = UnevenRoundedRectangle(
+        topLeadingRadius: 6,
+        bottomLeadingRadius: 18,
+        bottomTrailingRadius: 18,
+        topTrailingRadius: 18,
+        style: .continuous
+    )
 
     var body: some View {
+        let shownActivity = activity ?? ProcessActivity(label: doing, sinceMs: 0, turnStartedAtMs: 0)
         HStack(alignment: .top, spacing: 8) {
             FireKeeperAvatar(size: 28)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 if !text.isEmpty {
-                    Markdown(text: text)
+                    Markdown(text: text, messageID: messageID, isStreaming: true)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.bubbleIn, in: bubbleShape)
                 }
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
-                    Text(doing).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }
+                ProcessActivityLine(activity: shownActivity)
+                    .padding(.top, text.isEmpty ? 4 : 0)
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .frame(maxWidth: text.isEmpty ? nil : .infinity, alignment: .leading)
-            .background(Color.bubbleIn, in: UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 18,
-                                                                    bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous))
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(HNames.fireKeeper) 正在回答：\(doing)")
-    }
-}
-
-/// 「查了 3 个文件 · 记了 1 条 ›」: small and quiet after a turn's replies;
-/// a tap lists each kind, and what failed (ui-guidelines 7.9).
-struct ChatToolsLine: View {
-    let tools: ChatTools
-    let open: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button(action: toggle) {
-                HStack(spacing: 4) {
-                    if !tools.errors.isEmpty {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.danger)
-                    }
-                    Text(tools.line)
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 28)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(tools.line)
-            .accessibilityHint(open ? "收起" : "展开每一步")
-            if open {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(tools.tallies.enumerated()), id: \.offset) { _, t in
-                        HStack(spacing: 6) {
-                            Image(systemName: toolSymbol(t.kind)).frame(width: 16)
-                            Text(chatToolWords(t.kind, t.count))
-                        }
-                    }
-                    ForEach(Array(tools.errors.enumerated()), id: \.offset) { _, e in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.danger).frame(width: 16)
-                            Text(e).textSelection(.enabled)
-                        }
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) { Rectangle().fill(Color(uiColor: .separator)).frame(width: 1) }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
     }
 }
 

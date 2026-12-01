@@ -399,7 +399,7 @@ const permission = (fields: Partial<MessageInitShape<typeof InteractionSchema>> 
 
 describe("cards", () => {
   it("a permission card, pending and answered", () => {
-    expect(interactionView(permission())).toMatchObject({ kind: "permission", tool: "Bash", summary: "rm -rf build", scopes: ["once"], state: "pending" });
+    expect(interactionView(permission())).toMatchObject({ kind: "permission", tool: "shell", summary: "rm -rf build", scopes: ["once"], state: "pending" });
     const done = permission({
       state: InteractionState.RESOLVED,
       resolution: { decision: { case: "permission", value: { allow: true, scope: PermissionScope.SESSION } } } as Interaction["resolution"],

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
+import { HomeRulesPage } from "@/screens/main/HomeRulesPage";
 import { InviteSheet } from "@/screens/main/InviteSheet";
 import { PairRequestSheet } from "@/screens/main/PairRequests";
 import { SessionTitleSheet } from "@/screens/session/SessionActions";
@@ -140,6 +141,14 @@ function pairRequestState(expired: boolean): ReactNode {
 }
 
 export const GALLERY: Record<string, GalleryScreen> = {
+  "agents-rules": {
+    title: "Agents 规则",
+    states: { ready: showcase("空间规则", () => (
+      <Demo scenario={SCENARIOS.default}>
+        <HomeRulesPage short={false} onBack={() => undefined} initial={{ archiveIdleHours: 24, archiveTests: true, escalateAfterMinutes: 10 }} />
+      </Demo>
+    )) },
+  },
   invites: {
     title: "添加设备和电脑",
     states: {

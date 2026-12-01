@@ -390,6 +390,12 @@ export interface InviteView {
   cli: string;
 }
 
+export interface AttentionRulesView {
+  archiveIdleHours: number;
+  archiveTests: boolean;
+  escalateAfterMinutes: number;
+}
+
 export interface PairRequestView {
   requestId: string;
   name: string;

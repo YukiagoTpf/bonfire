@@ -82,6 +82,12 @@ export const ALLOWED_WORDS = new Set(
     "https",
     "wss",
     "sha",
+    // Platform and product names shown by sign-in and invite sheets.
+    "macOS",
+    "Linux",
+    "Windows",
+    "PowerShell",
+    "iPad",
     // What agents and users wrote in the gallery's own samples
     // (src/dev/gallery/), which are not in the fixtures.
     "bun",

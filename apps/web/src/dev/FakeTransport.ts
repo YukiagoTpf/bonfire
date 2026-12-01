@@ -16,6 +16,7 @@ import { attachmentKind } from "@/model/attachments";
 import { clearDraftFiles } from "@/model/draftFiles";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type {
+  AttentionRulesView,
   AttachmentView,
   Delivery,
   HandoffView,
@@ -158,6 +159,17 @@ export class FakeTransport implements Transport {
   }
 
   getSnapshot = (): HubSnapshot => this.state;
+
+  private attentionRules: AttentionRulesView = { archiveIdleHours: 24, archiveTests: true, escalateAfterMinutes: 10 };
+
+  async getAttentionRules(): Promise<AttentionRulesView> {
+    return { ...this.attentionRules };
+  }
+
+  async setAttentionRules(rules: AttentionRulesView): Promise<void> {
+    if (this.options.failActions) throw new Error("Firelink 没有回应");
+    this.attentionRules = { ...rules };
+  }
 
   async getPairRequest(id: string): Promise<PairRequestView> {
     const request = this.state.pairRequests?.find((entry) => entry.requestId === id);

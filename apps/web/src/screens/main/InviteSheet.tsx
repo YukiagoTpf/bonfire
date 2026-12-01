@@ -77,7 +77,7 @@ export function InviteSheet({ kind, onClose, initial }: { kind: InviteTarget; on
         {joined ? <Notice tone="done">{`${joined.name} 连上了`}</Notice> : !invite ? (
           <form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void make(); }}>
             <Field label="名字" disabled={busy} error={name.trim() && !validInviteName(name) ? "名字最长 64 个字节，不能包含控制字符" : undefined}>
-              <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={device ? "比如 ipad" : "比如 my-mac"} />
+              <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={device ? "比如 iPad" : "比如 my-mac"} />
             </Field>
             {device ? <Switch label="受限设备" description="能查看、回答和发消息。不能新建或结束会话、接管终端。" checked={limited} onCheckedChange={setLimited} disabled={busy} /> : null}
             <div><Button type="submit" variant="primary" busy={busy} disabled={!canCreate}>{device ? "生成配对码" : "生成命令"}</Button></div>

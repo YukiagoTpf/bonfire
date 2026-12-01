@@ -6,6 +6,7 @@
 import { create } from "@bufbuild/protobuf";
 
 import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
+import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
 import { clearDraftFiles } from "@/model/draftFiles";
 import { canInvite, validInviteName } from "@/model/invites";
 import { personaImageUrl } from "@/model/personas";
@@ -26,6 +27,7 @@ import {
 } from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalListener } from "@/model/terminal";
 import type {
+  AttentionRulesView,
   Delivery,
   DeviceRole as ViewDeviceRole,
   FireKeeperSwapRequest,
@@ -50,12 +52,14 @@ import type {
 import {
   ArchiveSessionSchema,
   AskKeeperSchema,
+  AttentionRulesSchema,
   ClientStateSchema,
   CompactSchema,
   CreateInviteSchema,
   DeviceRole,
   InviteKind,
   EndSessionSchema,
+  GetAttentionRulesSchema,
   InterruptSchema,
   ItemsRequestSchema,
   ListLaunchersSchema,
@@ -704,6 +708,30 @@ export class HubTransport implements Transport {
     }
   }
 
+  async getAttentionRules(): Promise<AttentionRulesView> {
+    this.checkAttentionRulesAccess();
+    try {
+      const reply = await this.link.callOnline({ case: "getAttentionRules", value: create(GetAttentionRulesSchema) });
+      if (reply.body.case !== "attentionRules") throw new Error("Firelink 没返回规则");
+      const { archiveIdleHours, archiveTests, escalateAfterMinutes } = reply.body.value;
+      return { archiveIdleHours, archiveTests, escalateAfterMinutes };
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      throw new Error(reasonOf(error, "Firelink 没回应，再试一次"), { cause: error });
+    }
+  }
+
+  async setAttentionRules(rules: AttentionRulesView): Promise<void> {
+    this.checkAttentionRulesAccess();
+    if (!validAttentionRules(rules)) throw new Error("归档时限最多一年，转交时限最多一周");
+    await this.sessionActionCall({ case: "attentionRules", value: create(AttentionRulesSchema, rules) }, "规则可能已经生效了，先重新读取确认");
+  }
+
+  private checkAttentionRulesAccess() {
+    if (!canEditAttentionRules(this.snapshot.hub)) throw new Error("这个 Firelink 上的 owner 设备才能管理 Agents 规则");
+    if (this.link.getStatus().kind !== "online") throw new Error("没连上 Firelink，连上后再试");
+  }
+
   async setSessionTitle(id: string, input: string): Promise<void> {
     if (!this.actionsForSession(id).rename) throw new Error("这个 Firelink 上不能改会话名字");
     const title = cleanSessionTitle(input);
@@ -735,13 +763,13 @@ export class HubTransport implements Transport {
     return sessionActions(this.snapshot.hub, sessionView(sum, this.fleet, this.snapshot.now, this.caps.ledger));
   }
 
-  private async sessionActionCall(body: Body) {
+  private async sessionActionCall(body: Body, maybe: string = MAYBE.done) {
     try {
       const reply = await this.link.callOnline(body);
-      if (reply.body.case !== "ok") throw new MaybeDoneError(MAYBE.done);
+      if (reply.body.case !== "ok") throw new MaybeDoneError(maybe);
     } catch (error) {
       if (!(error instanceof HubError)) throw error;
-      if (error.inFlight) throw new MaybeDoneError(MAYBE.done, { cause: error });
+      if (error.inFlight) throw new MaybeDoneError(maybe, { cause: error });
       throw new Error(reasonOf(error), { cause: error });
     }
   }

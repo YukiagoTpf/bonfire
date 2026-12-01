@@ -157,6 +157,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 React 已提供桌面登录审批。外壳启用 `announcePairRequests`，将 `approve`、`pair_request` 路由交给共用的 `usePairRequestRoutes`。带证书指纹的链接需要传入该已配对空间的指纹供核对。
 「添加设备」「添加电脑」由 React 共用界面提供。设备配对链接可复制，生成二维码尚未接入。
 会话菜单支持改名字、静音、归档和压缩上下文。
+「管理 → Agents 规则」可读取和保存当前空间的自动归档和 Worker 转交规则。
 
 Compose 界面里有、React 还没有的，先不带过去，以后在 React 里补（Web、桌面一起受益）：
 

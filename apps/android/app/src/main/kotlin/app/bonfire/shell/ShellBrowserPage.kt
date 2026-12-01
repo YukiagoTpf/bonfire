@@ -79,7 +79,7 @@ internal abstract class ShellBrowserPage(
             override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) =
                 callback.invoke(origin, false, false)
         }
-        applyTheme()
+        applyBrowserTheme()
     }
 
     @Suppress("DEPRECATION")
@@ -114,7 +114,9 @@ internal abstract class ShellBrowserPage(
             buttons += this
         }
 
-    fun applyTheme() {
+    open fun applyTheme() = applyBrowserTheme()
+
+    private fun applyBrowserTheme() {
         val background = context.getColor(R.color.shell_background)
         setBackgroundColor(background)
         web.setBackgroundColor(background)
@@ -226,6 +228,11 @@ internal class PortBrowserPage(
     private fun hideFailure() {
         failure.visibility = GONE
         web.visibility = VISIBLE
+    }
+
+    override fun applyTheme() {
+        super.applyTheme()
+        failure.setTextAppearance(android.R.style.TextAppearance_Material_Body1)
     }
 
     override fun pageTitle(value: String?): String {

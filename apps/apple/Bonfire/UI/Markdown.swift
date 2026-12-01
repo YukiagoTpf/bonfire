@@ -6,19 +6,72 @@ import SwiftUI
 struct Markdown: View {
     let text: String
     var font: Font = .body
+    var messageID = ""
+    var isStreaming = false
+
+    static func blockKey(messageID: String, offset: Int) -> String {
+        "\(messageID)#\(offset)"
+    }
 
     var body: some View {
+        let blocks = splitMarkdownBlocks(text, isFinal: !isStreaming)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, b in
-                block(b)
+            ForEach(blocks) { item in
+                StreamingMarkdownRow(
+                    block: item.block,
+                    font: font,
+                    isOpenFence: !item.isComplete && item.isOpenFence,
+                    isStreaming: isStreaming
+                )
+                .id(Self.blockKey(messageID: messageID, offset: item.id))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .tint(.primary)
     }
+}
 
-    @ViewBuilder private func block(_ b: MarkdownBlock) -> some View {
-        switch b {
+private struct StreamingMarkdownRow: View {
+    let block: MarkdownBlock
+    let font: Font
+    let isOpenFence: Bool
+    let isStreaming: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared: Bool
+
+    init(block: MarkdownBlock, font: Font, isOpenFence: Bool, isStreaming: Bool) {
+        self.block = block
+        self.font = font
+        self.isOpenFence = isOpenFence
+        self.isStreaming = isStreaming
+        _appeared = State(initialValue: !isStreaming)
+    }
+
+    var body: some View {
+        RenderedMarkdownBlock(block: block, font: font, isOpenFence: isOpenFence)
+            .equatable()
+            .opacity(reduceMotion || !isStreaming ? 1 : (appeared ? 1 : 0))
+            .onAppear {
+                guard isStreaming && !reduceMotion && !appeared else {
+                    appeared = true
+                    return
+                }
+                withAnimation(.easeOut(duration: 0.15)) {
+                    appeared = true
+                }
+            }
+    }
+}
+
+/// Pure equatable value view so SwiftUI skips re-diffing finished prefix blocks
+/// while only the streaming tail grows (ui-guidelines 9.4).
+private struct RenderedMarkdownBlock: View, Equatable {
+    let block: MarkdownBlock
+    let font: Font
+    let isOpenFence: Bool
+
+    var body: some View {
+        switch block {
         case .heading(let level, let s):
             Text(inline(s)).font(level <= 1 ? .title2.bold() : level == 2 ? .title3.weight(.semibold) : .headline)
                 .padding(.top, 4)
@@ -42,7 +95,7 @@ struct Markdown: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case .code(let s, let language):
-            CodeBlock(code: s, language: language)
+            CodeBlock(code: s, language: language, streaming: isOpenFence)
         case .table(let rows):
             table(rows)
         case .rule:

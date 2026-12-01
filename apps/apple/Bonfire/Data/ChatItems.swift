@@ -101,55 +101,15 @@ struct ProtocolHandoff: Identifiable, Equatable {
     }
 }
 
-/// A turn's tools as the chat says them, in the Fire Keeper's words.
-struct ChatTools: Equatable {
-    /// Calls by kind, in the order first used.
-    var tallies: [(kind: ToolKind, count: Int)] = []
-    /// Steps that failed, with what went wrong.
-    var errors: [String] = []
-
-    var isEmpty: Bool { tallies.isEmpty && errors.isEmpty }
-
-    static func == (a: ChatTools, b: ChatTools) -> Bool {
-        a.tallies.map { "\($0.kind.rawValue):\($0.count)" } == b.tallies.map { "\($0.kind.rawValue):\($0.count)" } && a.errors == b.errors
-    }
-
-    mutating func add(_ k: ToolKind, _ n: Int) {
-        if let i = tallies.firstIndex(where: { $0.kind == k }) { tallies[i].count += n } else { tallies.append((k, n)) }
-    }
-
-    /// 「查了 3 个文件 · 记了 1 条」: three kinds at most, then 「等 5 件」;
-    /// 「· 1 个出错」 at the end.
-    var line: String {
-        var parts = tallies.prefix(3).map { chatToolWords($0.kind, $0.count) }
-        if tallies.count > 3 { parts.append("等 \(tallies.dropFirst(3).reduce(0) { $0 + $1.count }) 件") }
-        if !errors.isEmpty { parts.append("\(errors.count) 个出错") }
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// What the Fire Keeper did, said as its own kind of work: it looks
-/// things up and keeps notes, it does not write code.
-func chatToolWords(_ k: ToolKind, _ n: Int) -> String {
-    switch k {
-    case .read: "查了 \(n) 个文件"
-    case .edit: "记了 \(n) 条"
-    case .search: "搜了 \(n) 次"
-    case .web: "搜了网页"
-    case .run: "跑了 \(n) 条命令"
-    case .agent: "问了 \(n) 个 agent"
-    case .tasks: "理了待办"
-    default: "用了 \(n) 次工具"
-    }
-}
-
 /// One thing on the chat page.
 enum ChatItem: Identifiable, Equatable {
     /// 「今天」「昨天」「11/24 周一」, or 「14:32」 after a quiet while.
     case separator(id: String, text: String)
     case bubble(ChatBubble)
-    /// The tools of a finished turn, after its replies.
-    case tools(id: String, ChatTools)
+    /// The process steps of a finished turn, folded under its replies via `TurnProcess.chatFold`.
+    case process(id: String, ProcessFold, range: ClosedRange<UInt64>?)
+    /// A warning or error notice that stays outside the fold in place.
+    case notice(id: String, label: String, text: String, tone: ProcessNoticeTone)
     case handoff(ChatHandoff)
     /// Protocol handoff from `SessionSummary.handoffs` (docs/layout.md §12.7).
     case protocolHandoff(ProtocolHandoff)
@@ -160,7 +120,9 @@ enum ChatItem: Identifiable, Equatable {
 
     var id: String {
         switch self {
-        case .separator(let id, _), .tools(let id, _), .streaming(let id, _, _), .interrupted(let id, _): id
+        case .separator(let id, _), .process(let id, _, _), .notice(let id, _, _, _),
+             .streaming(let id, _, _), .interrupted(let id, _):
+            id
         case .bubble(let b): b.id
         case .handoff(let h): h.id
         case .protocolHandoff(let h): "ph-\(h.id)"
@@ -170,7 +132,7 @@ enum ChatItem: Identifiable, Equatable {
     var side: ChatSide? {
         switch self {
         case .bubble(let b): b.side
-        case .tools, .handoff, .protocolHandoff, .streaming, .interrupted: .keeper
+        case .process, .notice, .handoff, .protocolHandoff, .streaming, .interrupted: .keeper
         case .separator: nil
         }
     }
@@ -201,11 +163,12 @@ enum ChatItems {
     static let run: Int64 = 2 * 60_000
 
     /// The turns as chat. `live`: the words being written of the running
-    /// turn, when the hub sends them apart. `sent`: handoffs sent from this
-    /// device, by id, when. `handoffs`: protocol handoffs from `SessionSummary.handoffs`
-    /// interleaved by `createdAtMs`. `waiting`: the session waits on the user, so no
+    /// turn, when the hub sends them apart. `items`: paged raw transcript items
+    /// for step expansion. `sent`: handoffs sent from this device, by id, when.
+    /// `handoffs`: protocol handoffs from `SessionSummary.handoffs` interleaved
+    /// by `createdAtMs`. `waiting`: the session waits on the user, so no
     /// streaming spinner shows (ui-guidelines 9.7).
-    static func build(_ turns: [Turn], live: String = "", sent: [String: Int64] = [:],
+    static func build(_ turns: [Turn], live: String = "", items: [UInt64: Item] = [:], sent: [String: Int64] = [:],
                       handoffs: [ProtocolHandoff] = [], waiting: Bool = false,
                       now: Int64 = nowMs(), calendar: Calendar = .current) -> [ChatItem] {
         var out: [ChatItem] = []
@@ -241,7 +204,7 @@ enum ChatItems {
             for (i, w) in t.interjections.enumerated() where !w.trimmed.isEmpty {
                 out.append(.bubble(ChatBubble(id: t.turnID + "-me\(i)", side: .me, text: w.trimmed, at: at)))
             }
-            var tools = ChatTools()
+            let process = TurnProcess(turn: t, items: items, live: live, waiting: waiting)
             var words: [String] = []
             for (i, s) in t.steps.enumerated() {
                 switch s.kind {
@@ -251,25 +214,26 @@ enum ChatItems {
                         out.append(.bubble(ChatBubble(id: "\(t.turnID)-k\(i)", side: .keeper, text: s.text.trimmed,
                                                       at: s.startedAtMs > 0 ? s.startedAtMs : at)))
                     }
-                case .tools:
-                    for k in s.tools { tools.add(k.kind, Int(k.count)) }
                 case .notice:
                     if var h = ChatHandoff.decode(s, id: "\(t.turnID)-h\(i)") {
                         // Put away without sending (「不发了」): gone.
                         if let when = sent[h.id], when < 0 { continue }
                         if let when = sent[h.id], h.sentAt == 0 { h.sentAt = when }
                         if t.state != .running { out.append(.handoff(h)) }
-                    } else if s.label == "tool_error" || s.label == "api_error" {
-                        tools.errors.append(s.text.trimmed.isEmpty ? "出错" : s.text.trimmed)
                     }
                 default:
-                    break // thinking is not shown
+                    break
                 }
             }
             if t.state == .running {
                 let text = [words.joined(separator: "\n\n"), live].filter { !$0.isEmpty }.joined(separator: "\n\n")
                 if !waiting {
-                    let doing = t.activity.isEmpty ? (text.isEmpty ? "在想" : "正在写") : activityLabel(t.activityKind, t.activity)
+                    let doing: String = {
+                        if t.activity.isEmpty && t.activityKind == .unspecified {
+                            return text.isEmpty ? "在想" : "正在写"
+                        }
+                        return process.activity?.label ?? activityLabel(t.activityKind, t.activity)
+                    }()
                     out.append(.streaming(id: t.turnID + "-live", doing: doing, text: text))
                 } else if !text.isEmpty {
                     out.append(.bubble(ChatBubble(id: t.turnID + "-live", side: .keeper, text: text, at: at)))
@@ -283,7 +247,16 @@ enum ChatItems {
             if t.state == .interrupted {
                 out.append(.interrupted(id: t.turnID + "-interrupted", at: t.endedAtMs > 0 ? t.endedAtMs : at))
             }
-            if !tools.isEmpty { out.append(.tools(id: t.turnID + "-tools", tools)) }
+            if let fold = process.chatFold {
+                let range: ClosedRange<UInt64>? = t.seqFrom > 0 ? t.seqFrom...max(t.seqFrom, t.seqTo) : nil
+                out.append(.process(id: t.turnID + "-process", fold, range: range))
+            }
+            for (i, block) in process.blocks.enumerated() {
+                if case .notice(let step, let tone) = block.content,
+                   tone != .info, step.label != ChatHandoff.label {
+                    out.append(.notice(id: "\(t.turnID)-n\(i)-\(block.id)", label: step.label, text: step.text, tone: tone))
+                }
+            }
             let endAt = t.endedAtMs > 0 ? t.endedAtMs : at
             if endAt > 0 { emitHandoffs(upTo: endAt) }
         }

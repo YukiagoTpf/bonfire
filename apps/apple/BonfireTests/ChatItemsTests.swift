@@ -31,12 +31,16 @@ struct ChatItemsTests {
     @Test func bubblesRunTogetherAndThinkingIsHidden() {
         let items = ChatItems.build([turn("t1", "记一下", ["记下了。", "要交给谁？"], at: noon, tools: [(.edit, 1)])],
                                     now: noon, calendar: utc)
-        #expect(items.map(\.id) == ["sep-t1", "t1-me", "t1-k1", "t1-k2", "t1-tools"])
+        #expect(items.map(\.id) == ["sep-t1", "t1-me", "t1-k1", "t1-k2", "t1-process"])
         guard case .bubble(let a) = items[2], case .bubble(let b) = items[3] else { Issue.record("not bubbles"); return }
         #expect(a.first && !a.last && !b.first && b.last)
-        guard case .separator(_, let day) = items[0], case .tools(_, let t) = items[4] else { Issue.record("no day or tools"); return }
+        guard case .separator(_, let day) = items[0], case .process(_, let fold, _) = items[4] else {
+            Issue.record("no day or process")
+            return
+        }
         #expect(day == "今天")
-        #expect(t.line == "记了 1 条")
+        #expect(fold.summary.line == "已处理 · 修改 1 个文件")
+        #expect(!fold.opensByDefault)
     }
 
     @Test func dayAndTimeLines() {
@@ -52,14 +56,23 @@ struct ChatItemsTests {
                                    now: Date(timeIntervalSince1970: Double(noon) / 1000), calendar: utc) == "11/24 周二")
     }
 
-    @Test func toolsSayAtMostThreeKindsAndErrors() {
-        var t = ChatTools()
-        t.add(.read, 3); t.add(.search, 2); t.add(.edit, 1); t.add(.web, 1); t.add(.run, 4)
-        t.errors = ["超时"]
-        #expect(t.line == "查了 3 个文件 · 搜了 2 次 · 记了 1 条 · 等 5 件 · 1 个出错")
-        let items = ChatItems.build([turn("t", "看看", ["好"], at: noon, notices: [("tool_error", "读账本超时")])], now: noon, calendar: utc)
-        guard case .tools(_, let tools)? = items.last else { Issue.record("no tools line"); return }
-        #expect(tools.errors == ["读账本超时"])
+    @Test func processFoldUsesTurnProcessAndKeepsErrorNoticeOutside() {
+        let items = ChatItems.build([
+            turn("t", "看看", ["好"], at: noon, tools: [(.read, 3), (.search, 2), (.edit, 1)], notices: [("tool_error", "读账本超时")])
+        ], now: noon, calendar: utc)
+        guard let processItem = items.first(where: { if case .process = $0 { true } else { false } }),
+              case .process(_, let fold, _) = processItem else {
+            Issue.record("missing process fold")
+            return
+        }
+        #expect(fold.summary.line == "已处理 · 查看 3 个文件 · 搜索 2 次 · 修改 1 个文件")
+        guard case .notice(_, let label, let text, let tone)? = items.last else {
+            Issue.record("missing pinned error notice")
+            return
+        }
+        #expect(label == "tool_error")
+        #expect(text == "读账本超时")
+        #expect(tone == .error)
     }
 
     @Test func aHandoffIsACardAndSentOnesSaySo() {

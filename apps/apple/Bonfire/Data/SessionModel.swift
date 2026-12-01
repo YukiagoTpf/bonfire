@@ -100,9 +100,11 @@ final class SessionModel {
 
     #if DEBUG
     /// The demo's made-up turns (App/Demo.swift): its hub never sends any.
-    func showDemo(_ turns: [Turn], suggestion: String = "") {
+    func showDemo(_ turns: [Turn], suggestion: String = "", items: [UInt64: Item]? = nil, live: String? = nil) {
         self.turns = turns
         self.suggestion = suggestion
+        self.items = items ?? DemoFleet.items(ref.key)
+        self.liveTail = live ?? DemoFleet.liveTail(ref.key)
         demo = true
         loaded = true
         hasEarlier = false
@@ -315,6 +317,9 @@ final class SessionModel {
 
     /// Loads the items in a range (when a turn's work is opened).
     func loadItems(from seqFrom: UInt64, to seqTo: UInt64) async {
+        #if DEBUG
+        if demo { return }
+        #endif
         if (seqFrom...max(seqFrom, seqTo)).allSatisfy({ items[$0] != nil }) { return }
         var from = seqFrom
         while from <= seqTo {

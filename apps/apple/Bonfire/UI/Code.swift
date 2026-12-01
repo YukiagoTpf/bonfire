@@ -7,18 +7,41 @@ import UIKit
  * red and green lines. Both scroll sideways instead of wrapping.
  */
 
+/// Layout and fold helpers shared between CodeBlock and unit tests.
+enum CodeBlockLayout {
+    static let previewLines = 24
+
+    static func title(for language: String) -> String {
+        let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "代码" : trimmed
+    }
+
+    static func isFolded(totalLines: Int, expanded: Bool, streaming: Bool) -> Bool {
+        !streaming && !expanded && totalLines > previewLines
+    }
+
+    static func visibleLineCount(totalLines: Int, expanded: Bool, streaming: Bool) -> Int {
+        isFolded(totalLines: totalLines, expanded: expanded, streaming: streaming) ? previewLines : totalLines
+    }
+
+    static func toggleLabel(totalLines: Int, expanded: Bool) -> String {
+        expanded ? "收起" : "显示全部 \(totalLines) 行"
+    }
+}
+
 /// A fenced block from an answer.
 struct CodeBlock: View {
     let code: String
     let language: String
+    var streaming = false
+    @State private var expanded = false
     @State private var copied = 0
 
     var body: some View {
-        let lines = code.components(separatedBy: "\n")
-        let digits = String(lines.count).count
-        VStack(alignment: .leading, spacing: 4) {
+        let headerTitle = CodeBlockLayout.title(for: language)
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language).font(.caption.monospaced())
+                Text(headerTitle).font(.caption.monospaced())
                 Spacer()
                 // A small icon, a 44-point tap (docs/ui-guidelines.md 2.2).
                 Button("复制代码", systemImage: copied > 0 ? "checkmark" : "doc.on.doc") {
@@ -37,25 +60,68 @@ struct CodeBlock: View {
                 .sensoryFeedback(.success, trigger: copied) { _, new in new > 0 }
             }
             .foregroundStyle(.secondary)
-            .padding(.leading, 12).padding(.vertical, -8)
-            ScrollView(.horizontal, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            if lines.count > 1 {
-                                Text("\(i + 1)").foregroundStyle(.tertiary)
-                                    .frame(minWidth: CGFloat(digits) * 8, alignment: .trailing)
-                            }
-                            Text(l.isEmpty ? " " : l).fixedSize()
+            .padding(.leading, 12).padding(.vertical, -6)
+
+            if SyntaxHighlight.isDiffLanguage(language) {
+                DiffView(diff: code, showsCard: false)
+            } else {
+                let highlighted = SyntaxHighlight.tokenize(code, language: language)
+                let total = highlighted.count
+                let folded = CodeBlockLayout.isFolded(totalLines: total, expanded: expanded, streaming: streaming)
+                let count = CodeBlockLayout.visibleLineCount(totalLines: total, expanded: expanded, streaming: streaming)
+                let hasToggle = !streaming && total > CodeBlockLayout.previewLines
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(highlighted.prefix(count).enumerated()), id: \.offset) { _, runs in
+                            lineView(runs)
                         }
                     }
+                    .font(.mono)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, hasToggle ? 8 : 10)
                 }
-                .font(.mono)
-                .padding(.horizontal, 12).padding(.bottom, 10)
+                .mask {
+                    if folded {
+                        VStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .black.opacity(0.15)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: 28)
+                        }
+                    } else {
+                        Rectangle()
+                    }
+                }
+
+                if hasToggle {
+                    Rectangle().fill(Color(uiColor: .separator).opacity(0.35)).frame(height: 0.5)
+                    Button {
+                        withAnimation(.snappy) { expanded.toggle() }
+                    } label: {
+                        Text(CodeBlockLayout.toggleLabel(totalLines: total, expanded: expanded))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(expanded ? "收起代码块" : "展开全部 \(total) 行代码")
+                }
             }
         }
         .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: 12))
         .animation(.snappy, value: copied)
+    }
+
+    @ViewBuilder private func lineView(_ runs: [HighlightRun]) -> some View {
+        if runs.isEmpty || (runs.count == 1 && runs[0].role == .plain) {
+            let text = runs.first?.text ?? ""
+            Text(text.isEmpty ? " " : text).fixedSize(horizontal: true, vertical: false)
+        } else {
+            Text(SyntaxHighlight.attributedLine(runs)).fixedSize(horizontal: true, vertical: false)
+        }
     }
 }
 
@@ -64,6 +130,7 @@ struct CodeBlock: View {
 /// until asked for the rest.
 struct DiffView: View {
     let diff: String
+    var showsCard = true
     @State private var all = false
     @State private var width: CGFloat = 0
 
@@ -72,7 +139,7 @@ struct DiffView: View {
     var body: some View {
         let lines = diff.components(separatedBy: "\n")
         let visible = all ? lines[...] : lines.prefix(Self.shown)
-        VStack(alignment: .leading, spacing: 0) {
+        let content = VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 Rows(minWidth: width) {
                     ForEach(Array(visible.enumerated()), id: \.offset) { _, l in row(l) }
@@ -83,12 +150,20 @@ struct DiffView: View {
             if lines.count > Self.shown && !all {
                 Button("显示全部 \(lines.count) 行") { withAnimation(.snappy) { all = true } }
                     .font(.caption.weight(.medium)).buttonStyle(.borderless)
-                    .padding(.horizontal, 12).padding(.bottom, 8)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 12)
             }
         }
         .font(.mono)
-        .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
-        .clipShape(.rect(cornerRadius: 10))
+        .textSelection(.enabled)
+
+        if showsCard {
+            content
+                .background(Color(uiColor: .tertiarySystemFill), in: .rect(cornerRadius: 10))
+                .clipShape(.rect(cornerRadius: 10))
+        } else {
+            content
+        }
     }
 
     @ViewBuilder private func row(_ l: String) -> some View {

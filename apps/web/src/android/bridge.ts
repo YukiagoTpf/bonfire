@@ -15,6 +15,8 @@ declare global {
   }
 }
 
+export type AndroidFeature = "ports" | "htmlPage" | "persona";
+
 export interface AndroidState {
   spaces: Space[];
   current: Space | null;
@@ -22,6 +24,7 @@ export interface AndroidState {
   foreground: boolean;
   update: AndroidUpdate;
   bridgeVersion?: number;
+  features?: readonly AndroidFeature[];
 }
 
 export interface AndroidUpdate {
@@ -58,6 +61,11 @@ type SettingKey = keyof AndroidPreferences;
 type FileToOpen = { path: string; name: string; type: string };
 type UploadStart = { query: string; size: number; type: string; name: string };
 type UploadReply = { status: number; body: unknown };
+export type AndroidPortTarget = { machine: string; env: string; port: number };
+export type AndroidPersonaRequest =
+  | { family: string; method: "PUT"; b64: string; type: string }
+  | { family: string; method: "DELETE" };
+export type AndroidPersonaReply = { status: number; body: string };
 type NativeWire = Exclude<WireEvent, { type: "message" }> | { id: string; type: "message"; b64: string };
 type Events = { state: AndroidState; route: AndroidRoute; back: { id: number }; wire: NativeWire };
 
@@ -160,6 +168,9 @@ export function createAndroidBridge(endpoint: AndroidWebMessage) {
     uploadAbort: (upload: string) => cast("uploadAbort", { upload }),
     openExternal: (url: string) => request<void>("openExternal", { url }),
     openFile: (file: FileToOpen) => request<void>("openFile", file, 600_000),
+    portTitle: (target: AndroidPortTarget) => request<string | null>("portTitle", target),
+    openPort: (target: AndroidPortTarget & { path: string }) => request<void>("openPort", target),
+    persona: (input: AndroidPersonaRequest) => request<AndroidPersonaReply>("persona", input, 60_000),
     settings: () => request<AndroidSettings>("settings"),
     setSetting: <K extends SettingKey>(key: K, value: AndroidPreferences[K]) => request<AndroidSettings>("setSetting", { key, value }),
     notificationSettings: () => cast("notificationSettings"),

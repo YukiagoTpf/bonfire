@@ -300,6 +300,7 @@ internal class ShellController(private val app: BonfireApp) {
             "current" to accounts.firstOrNull { it.hubId == hubs.activeHubId.value }?.bridgeSpace(),
             "attention" to accounts.filter { (summaries.value[it.hubId]?.needsYou ?: 0) > 0 }.map { it.hubId },
             "foreground" to foreground, "update" to update(), "bridgeVersion" to 1,
+            "features" to features,
         )
     }
 
@@ -314,5 +315,6 @@ internal class ShellController(private val app: BonfireApp) {
 
     private companion object {
         val validHubId = Regex("[A-Za-z0-9_.:-]{1,200}")
+        val features = listOf("ports", "htmlPage", "persona")
     }
 }

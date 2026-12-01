@@ -5,6 +5,8 @@ enum HPadDestination: Hashable {
     case fireKeeper
     case agents
     case project(name: String, hubId: String?, projectId: String?, tab: ProjectTab = .sessions)
+    case session(hubId: String, key: String)
+    case solo
     case machine(hubId: String, machineId: String)
     case plugins
 }
@@ -17,6 +19,7 @@ struct HPadShell: View {
     let memory: SpaceViewMemory
     let starting: (String) -> Starting?
 
+    @Environment(PinnedProjects.self) private var pins: PinnedProjects?
     @Environment(\.appActions) private var actions
     @State private var selection: HPadDestination? = .fireKeeper
     @State private var columns = NavigationSplitViewVisibility.all
@@ -34,7 +37,9 @@ struct HPadShell: View {
         } detail: {
             NavigationStack(path: $boundNav.path) {
                 detailRoot
-                    .navigationDestination(for: Route.self) { RouteView(hubs: hubs, route: $0, wide: true, starting: starting) }
+                    .navigationDestination(for: Route.self) { route in
+                        padRouteView(route)
+                    }
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -59,10 +64,17 @@ struct HPadShell: View {
         }
         .onChange(of: nav.detail, initial: true) { _, route in
             guard let route else { return }
-            if case .project(let name, _, let hubId, let projectId, let tab) = route {
+            switch route {
+            case .project(let name, _, let hubId, let projectId, let tab):
                 selection = .project(name: name, hubId: hubId, projectId: projectId, tab: tab)
                 nav.path = []
-            } else {
+            case .session(let hubId, let key):
+                selection = .session(hubId: hubId, key: key)
+                nav.path = []
+            case .solo:
+                selection = .solo
+                nav.path = []
+            default:
                 nav.path = [route]
             }
             nav.detail = nil
@@ -72,8 +84,13 @@ struct HPadShell: View {
     private var sidebar: some View {
         let activeHub = hubs.activeHub
         let listed = hubs.listed(hubId: spaceId)
-        let projects = hubs.projects(hubId: spaceId)
-        let askingCount = HHome(listed).asking + (activeHub?.visiblePairRequests.count ?? 0)
+        let home = HHome(listed, includeStale: true) { s in
+            hubs.hub(s.hubId)?.fleet.userCard(s.session)
+        }
+        let allProjects = hubs.projects(hubId: spaceId)
+        let pinnedSet = Set(pins?.names ?? [])
+        let projects = HHome.visibleProjects(from: allProjects, pinned: pinnedSet)
+        let askingCount = home.asking + (activeHub?.visiblePairRequests.count ?? 0)
         let machines = activeHub.map { h in hubs.machines(h, h.fleet) } ?? []
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -86,48 +103,129 @@ struct HPadShell: View {
             }
 
             if !query.isEmpty {
-                searchResultsSection(query: query, projects: projects, listed: listed, machines: machines)
+                searchResultsSection(query: query, projects: allProjects, listed: listed, machines: machines)
             } else {
                 Section {
                     HStack(spacing: 10) {
                         FireKeeperAvatar(size: 24, hubId: spaceId, strict: true)
                         Text(HNames.fireKeeper)
-                            .foregroundStyle(selection == .fireKeeper ? Color(uiColor: .systemBackground) : Color.primary)
                     }
                     .tag(HPadDestination.fireKeeper)
                     HStack(spacing: 8) {
-                        Label(HNames.agents, systemImage: "person.2")
+                        Image(systemName: "person.2")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24)
+                            .accessibilityHidden(true)
+                        Text(HNames.agents)
                         Spacer(minLength: 0)
                         if askingCount > 0 {
-                            HAskDot(size: 8)
-                                .accessibilityLabel(askSpoken(askingCount))
+                            HStateMark(kind: .asks, size: 9)
+                                .accessibilityHidden(true)
                         }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(askingCount > 0 ? "\(HNames.agents)，\(askSpoken(askingCount))" : HNames.agents)
                     .tag(HPadDestination.agents)
                 }
 
+                if !home.needYou.isEmpty {
+                    Section {
+                        ForEach(home.needYou) { item in
+                            let target = item.worker ?? item.session
+                            HStack(spacing: 10) {
+                                HStateMark(kind: .asks, size: 10)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title).lineLimit(1)
+                                    Text(item.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("\(item.title)，\(item.whereLabel)，\(item.question)，\(HStateMarkKind.asks.label)")
+                            .tag(HPadDestination.session(hubId: target.hubId, key: target.session.ref.key))
+                        }
+                    } header: {
+                        HStack(spacing: 6) {
+                            Text("需要你")
+                            Text("\(home.needYou.count)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(StateTone.needsYouBadge, in: .capsule)
+                        }
+                        .textCase(nil)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("需要你 \(home.needYou.count)")
+                    }
+                }
+
                 if !projects.isEmpty {
-                    Section("项目") {
+                    Section("项目 \(projects.count)") {
                         ForEach(projects) { p in
-                            let asking = p.sessions.contains { s in asksUser(s, children: p.sessions.filter { $0.parentID == s.id }) }
+                            let state = projectTreeState(for: p, children: home.sections.children)
+                            let parts = HProjectParts(project: p, children: home.sections.children)
+                            let sub = p.machines.count > 1 ? "\(parts.subtitle) · \(p.machines.joined(separator: " · "))" : parts.subtitle
                             HStack(spacing: 10) {
                                 ProjectFace(project: p, size: 28)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(projectTitle(p.name)).lineLimit(1)
-                                    if p.machines.count > 1 {
-                                        Text(p.machines.joined(separator: " · "))
+                                    Text(projectTitle(p.name))
+                                        .fontWeight(state == .unseen ? .semibold : .regular)
+                                        .lineLimit(1)
+                                    Text(sub)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 4)
+                                if state != .idle {
+                                    HStateMark(kind: state, size: 9)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("\(projectTitle(p.name))，\(parts.subtitle)" + (state == .idle ? "" : "，\(state.label)"))
+                            .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
+                        }
+                    }
+                }
+
+                if home.soloCount > 0 {
+                    Section("独行 \(home.soloCount)") {
+                        ForEach(home.shownSolo) { s in
+                            let state = hStateMark(for: s, children: home.sections.children[s.id] ?? [])
+                            HStack(spacing: 10) {
+                                SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: 24)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(s.goal)
+                                        .fontWeight(state == .unseen ? .semibold : .regular)
+                                        .lineLimit(1)
+                                    let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
+                                    if !detail.isEmpty {
+                                        Text(detail)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
                                 }
                                 Spacer(minLength: 4)
-                                if asking {
-                                    HAskDot(size: 8)
-                                        .accessibilityLabel(askSpoken())
+                                if state != .idle {
+                                    HStateMark(kind: state, size: 9)
+                                        .accessibilityHidden(true)
                                 }
                             }
-                            .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
+                            .tag(HPadDestination.session(hubId: s.hubId, key: s.session.ref.key))
+                        }
+                        if home.hasMoreSolo {
+                            Text("全部 \(home.soloCount) 个独行会话")
+                                .foregroundStyle(.secondary)
+                                .tag(HPadDestination.solo)
                         }
                     }
                 }
@@ -138,7 +236,7 @@ struct HPadShell: View {
                             let online = m.online && !(activeHub.demo ? activeHub.debugOffline : activeHub.isStale)
                             HStack(spacing: 8) {
                                 Circle()
-                                    .fill(online ? StateTone.unread.dot : Color(uiColor: .tertiaryLabel))
+                                    .fill(online ? StateTone.online.dot : Color(uiColor: .tertiaryLabel))
                                     .frame(width: 7, height: 7)
                                 Text(m.name).lineLimit(1)
                             }
@@ -153,7 +251,6 @@ struct HPadShell: View {
                     }
                     if let activeHub, activeHub.canManagePlugins {
                         Label("插件", systemImage: "puzzlepiece.extension")
-                            .foregroundStyle(selection == .plugins ? Color(uiColor: .systemBackground) : Color.primary)
                             .tag(HPadDestination.plugins)
                     }
                     Button { openFromSidebar(.avatars) } label: { Label("头像", systemImage: "face.smiling") }
@@ -241,6 +338,18 @@ struct HPadShell: View {
     }
 
     @ViewBuilder
+    private func padRouteView(_ route: Route) -> some View {
+        switch route {
+        case .project(let name, let at, let hubId, let projectId, .sessions):
+            HProjectPage(hubs: hubs, name: name, at: at, hubId: hubId ?? spaceId, projectId: projectId)
+        case .solo:
+            HSoloAllPage(hubs: hubs, spaceId: spaceId)
+        default:
+            RouteView(hubs: hubs, route: route, wide: true, starting: starting)
+        }
+    }
+
+    @ViewBuilder
     private var detailRoot: some View {
         let unreachable = hubs.activeHub.flatMap(SpaceRules.unreachableBanner(for:))
         VStack(spacing: 0) {
@@ -257,8 +366,23 @@ struct HPadShell: View {
                         .id("agents|\(spaceId)")
                         .navigationTitle(HNames.agents)
                 case .project(let name, let hubId, let projectId, let tab):
-                    ProjectPage(hubs: hubs, name: name, hubId: hubId, projectId: projectId, initialTab: tab)
-                        .id("\(hubId ?? spaceId)|\(projectId ?? name)|\(tab.rawValue)")
+                    if tab == .sessions {
+                        HProjectPage(hubs: hubs, name: name, hubId: hubId ?? spaceId, projectId: projectId)
+                            .id("hproj|\(hubId ?? spaceId)|\(projectId ?? name)")
+                    } else {
+                        ProjectPage(hubs: hubs, name: name, hubId: hubId, projectId: projectId, initialTab: tab)
+                            .id("\(hubId ?? spaceId)|\(projectId ?? name)|\(tab.rawValue)")
+                    }
+                case .session(let hubId, let key):
+                    if let hub = hubs.hub(hubId) {
+                        SessionPage(hubs: hubs, hub: hub, key: key, wide: true)
+                            .id("session|\(hubId)|\(key)")
+                    } else {
+                        ContentUnavailableView("这个 Firelink 已经移除了", systemImage: "circle.dashed")
+                    }
+                case .solo:
+                    HSoloAllPage(hubs: hubs, spaceId: spaceId)
+                        .id("solo|\(spaceId)")
                 case .machine(let hubId, let machineId):
                     MachinePage(hubs: hubs, hubId: hubId, machineId: machineId)
                         .id("\(hubId)|\(machineId)")

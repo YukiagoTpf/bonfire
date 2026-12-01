@@ -31,7 +31,7 @@ export interface ReviewItem {
 }
 
 export interface ReviewSection {
-  id: "controls" | "cards" | "pages" | "render" | "desktop" | "motion";
+  id: "controls" | "cards" | "pages" | "render" | "desktop" | "android" | "motion";
   title: string;
   items: readonly ReviewItem[];
 }
@@ -89,6 +89,11 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
     id: "desktop",
     title: "桌面端",
     items: Object.entries(GALLERY.desktop!.states).map(([state, info]) => ({ screen: "desktop", state, label: info.title })),
+  },
+  {
+    id: "android",
+    title: "Android",
+    items: Object.entries(GALLERY.android!.states).map(([state, info]) => ({ screen: "android", state, label: info.title })),
   },
   {
     id: "motion",

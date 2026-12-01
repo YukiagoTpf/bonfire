@@ -151,6 +151,7 @@ message Error {
 - 认证放在升级请求的头里：`Authorization: Bonfire <token>`。故意不用 `Bearer`，避免被通用中间件误处理。
 - 浏览器设不了这个头，改用 cookie，见第 3.7 节。
 - 桌面用原生设备 token，由主进程给 WebSocket、附件和头像请求加认证头。配对和握手的 `platform` 都是 `desktop`。一台桌面可独立连接多个 Firelink，握手时核对每个空间的 `hub_id`。见 [桌面端](desktop.md)。
+- Android 的 WebView 经原生桥复用当前空间的一条连接。原生保存设备 token 并加认证头，页面处理协议。配对和握手的 `platform` 都是 `android`。见 [Android 外壳](android.md)。
 - 连接建立后 15 秒内必须收到 `ClientHello`，否则断开（4401）：
 
 | 字段 | 说明 |
@@ -158,7 +159,7 @@ message Error {
 | `protocol_version` | 1 |
 | `app_version`、`platform` | `ios`、`ipados`、`android`、`cli`、`desktop`、`web`（浏览器，第 3.7 节）…… |
 | `device_id` | 配对时 hub 分配的 |
-| `capabilities` | `ClientHello.capabilities` 按端报，不是统一两样。网页：`runtime`、`terminal`、`ledger`、`plugins`、`hub_plugins`；桌面在此之上加 `spaces`、`desktop_notify`；iOS：`terminal`、`hub_update`、`ledger`、`plugins`、`hub_plugins`、`spaces`；Android：`terminal`、`hub_update`、`spaces`；命令行：`plugins`、`hub_plugins`（见第 2.3、2.4 节） |
+| `capabilities` | `ClientHello.capabilities` 按端报。网页：`runtime`、`terminal`、`ledger`、`plugins`、`hub_plugins`、`fire_keeper_swap`；桌面在此之上加 `spaces`、`desktop_notify`；Android 外壳在网页能力上加 `spaces`；iOS：`terminal`、`hub_update`、`ledger`、`plugins`、`hub_plugins`、`spaces`；命令行：`plugins`、`hub_plugins`（见第 2.3、2.4 节） |
 | `drops` | 上次连上以后，这个 App 的连接都是怎么断的，最多 10 条，见第 3.5 节。可以不填 |
 
 - hub 回 `Welcome`：
@@ -178,13 +179,14 @@ message Error {
 数值沿用 cindy device-link 的经验值（Apache-2.0）：
 
 - 客户端每 20 秒发一次 WebSocket ping，连续 3 次没回 pong 就当连接已断。收到任何帧都重新计数。
-  - 网页客户端（`web`）和与它共用连接逻辑的桌面端（`desktop`）用应用层探测：安静 20 秒就发一个 `GetAttentionRules{}`（hub 从内存回，任何角色都能发），60 秒什么帧都没收到就当已断。回到前台时同样发它，3 秒没有任何帧就重连（`web-ui.md` 第 8.2 节）。
+  - 网页（`web`）、桌面（`desktop`）和 Android WebView（`android`）的共享连接用应用层探测：安静 20 秒就发一个 `GetAttentionRules{}`（hub 从内存回，任何角色都能发），60 秒什么帧都没收到就当已断。回到前台时同样发它，3 秒没有任何帧就重连（`web-ui.md` 第 8.2 节）。
 - hub 给 App 每 15 秒发一次 ping，20 秒没有 pong 就断开；给机器每 30 秒一次，60 秒没有就断开。App 的连接死了 hub 还不知道时，它仍算「在前台」：hub 不给这台设备推送，这时做完的一轮也会被记成看过（`architecture.md` 第 6.4 节），所以 App 的要查得快。
 - 同一台设备的 App 握手成功时，hub 关掉这台设备之前的连接（1001）：App 一个 hub 只开一条，旧的就是已经死了、hub 还没发现的。命令行（`platform` 以 `cli` 开头）可以同时开几条，不受影响；浏览器（`web`）的几个标签页共用一个 cookie，也可以同时开着。
 - 重连间隔：从 1 秒起翻倍，最长 30 秒，每次乘一个 0.7–1.0 的随机系数。连接稳定 10 秒后，间隔重置。
   - 收到 1013（hub 过载）时，下一次至少等 5 秒。
 - 断线不到 5 秒时，界面上不提示「连不上」。
-- App 回到前台、下拉刷新时，先 ping 一下现有的连接：3 秒没有 pong 就当它已断，马上重连，不等退避（进后台时连接可能已经死了，App 自己不知道）。Android 的 OkHttp 每 20 秒自己 ping、pong 晚了自己断，不另外检查。
+- iOS 回到前台、下拉刷新时，先 ping 一下现有的连接。3 秒没有 pong 就当它已断，马上重连。
+- Android 外壳进后台 60 秒后由原生挂起拨号，回前台时由页面触发探测或重连（`android.md` 第 5.3 节）。
 - iOS 进后台 20 秒后 App 自己关掉连接（推送接手）。回前台时取消这个计时；到点时看 App 现在在不在后台，不看计时开始时的状态（`ui-polish.md` F14）。
 - 这样在后台关掉的连接只是挂起：回前台时重连；前台里来了请求（发消息、回答卡片……）也先重连，按下面「先等连接，最多 10 秒」。移除 hub、重新配对、被 hub 拒绝的连接永远不再拨。断线记录里两种都记成 `stopped`（第 3.5 节）。
 - iOS 回到前台、或者上一条连接没握手成功时，下一次拨号前先清掉系统缓存的连接（`URLSession.flush`）：后台时系统留着的那条可能已经死了，每次拨号都立刻失败（`ui-polish.md` F14）。

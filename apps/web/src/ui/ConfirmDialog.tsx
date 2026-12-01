@@ -1,6 +1,7 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { useState } from "react";
 
+import { useBackHandler } from "./back";
 import { Button } from "./Button";
 
 /**
@@ -28,6 +29,10 @@ export function ConfirmDialog({
   onConfirm: () => Promise<void> | void;
 }) {
   const [busy, setBusy] = useState(false);
+  useBackHandler(open, () => {
+    if (!busy) onOpenChange(false);
+    return true;
+  });
   const confirm = async () => {
     setBusy(true);
     try {

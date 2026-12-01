@@ -816,7 +816,7 @@ herdr 会话可打开终端。owner 的会话操作另有「回到电脑」。�
 
 L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keeper 的开启和转交卡接进布局 H、I（协议见 `protocol.md` 第 5.9 节、`ledger.proto`）。
 
-- **平台范围**：L3 做在 **Web**（`apps/web`，布局 H 和 I）与 **iOS**（`apps/apple`，布局 H）。**Android** 现有 Compose 界面为过渡形态，不在 Compose 里实现 L3，等 Android 切到共用 React 外壳后一并获得（`redesign.md` 第 11.1、15 节）。
+- **平台范围**：L3 做在 **Web**（布局 H 和 I）与 **iOS**（布局 H）。**Android** 外壳复用 React 的项目页、账本和 Fire Keeper（`android.md`）。
 - **能力门槛**：hub 在 `Welcome` 报了 `ledger` 能力才启用本节；旧 hub 照第 3.3、11.4、12.4 节显示，不出账本分区、改名合并和「开一个 Fire Keeper」（`ui-guidelines.md` 1.11）。
 
 #### 入口与项目分组
@@ -935,7 +935,7 @@ L3 把 hub 的 `Project`、`Task`、账本（流水与沉淀）以及 Fire Keepe
 
 P1b 把各台电脑的插件管理接入布局 H、I（协议见 `protocol.md` 第 11.13 节、`plugins.proto`，设计与确认流见 `plugins.md` 第 3.4、4 节）。P1b2 加上 Firelink 自己的插件目标，以及 Firelink 托管插件写工具的 owner 审批（第 11.14 节、`hub_plugins`）。
 
-- **平台范围**：做在 **Web**（`apps/web`，布局 H 和 I）与 **iOS**（`apps/apple`，布局 H 的 iPhone 与 iPad）。**Android** 现有 Compose 界面为过渡形态，暂不在 Compose 里实现。
+- **平台范围**：适用于 **Web**、**iOS** 和复用 React 布局的 **Android** 外壳（`android.md`）。
 - **准入门槛**（`ui-guidelines.md` 1.11）：仅 **owner 设备** 且 Firelink 在 `Welcome.capabilities` 中确认 **`plugins`** 能力时显示入口。非 owner 设备（`limited`、`readonly`）或不支持 `plugins` 的旧 hub 完全隐藏「插件」入口，不灰显、不占位。协商了 **`hub_plugins`** 的 owner 才在选择器里看到 Firelink 自己，也才订阅写工具审批。
 
 #### 入口与同步

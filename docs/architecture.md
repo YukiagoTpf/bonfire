@@ -19,7 +19,7 @@
 
 - **客户端**：
   - iOS / iPadOS（SwiftUI）；
-  - Android（Jetpack Compose，包括折叠屏）；
+  - Android（原生 WebView 外壳，包括折叠屏）；
   - Telegram bot。
 - **主机**：macOS、Linux、Windows 原生、WSL。
 - **agent**：第一版做 Claude Code、Codex、Pi，以后都要能加。
@@ -83,7 +83,7 @@
 
 ```
  iPhone / iPad          Android（Z Fold）          Telegram
- SwiftUI                Compose                    （bot 跑在 hub 里）
+ SwiftUI                WebView                    （bot 跑在 hub 里）
      │ WSS                  │ WSS                       │ 长轮询，不开入站端口
      └──────────┬───────────┘                           │
                 ▼                                       ▼
@@ -293,6 +293,8 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
 
 桌面端复用 Web 界面，按 Firelink 分空间。Electron 外壳、凭据和本机服务的设计见 [桌面端设计](desktop.md)。
 
+Android 外壳也复用 Web 界面。Kotlin 保管凭据、代理当前空间的连接，并负责推送、常驻通知、更新、媒体和系统操作。React 提供布局 H、配对和设置。见 [Android 外壳](android.md)。
+
 - **薄**：本地数据库只是缓存。冷启动先画缓存，再按版本号补增量。
 - **终端**：herdr 的观察流只用到少数几种 VT 序列：光标定位、清屏、SGR、光标显隐、同步输出、OSC 8 超链接。两端各写一个小的网格解析器就够了，不需要完整的终端仿真器。
 - **输入**：
@@ -300,7 +302,7 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
   - 终端快捷键栏里的修饰键：单击按住一次，双击锁定。
 - **宽屏**：折叠屏按窗口宽度自己决定分几栏（第 5.6 节）；iPad 是标签页的侧栏加 `NavigationSplitView`（`layout.md` 第 4、8 节），分屏、台前调度下窗口窄了就换成手机的样子。
 - **颜色**：统一状态的颜色固定，不跟主题变（第 6.3 节）。
-- **界面语言**（2026-10-31 定）：两个 App 都是原生开发，**核心体验一样，界面和动效各按平台自己的来**，不互相移植，也不为了一边去迁就另一边。
+- **界面语言**：各端保持共同的核心体验。iOS 沿用 SwiftUI，Android 外壳共享 React 界面并接入 Android 系统交互。
 
 **两边一样的（核心体验）：**
 
@@ -310,7 +312,7 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
   - 「项目」按 herdr 工作区认项目，跨电脑、跨 hub 合在一起；项目页先是 Keeper，再是在跑的 Leader、独行的会话，最后折起的「已完成 N 个」（熄火的 Leader、归档的、结束的）。
   - 「电脑」按 hub 分组放运维的东西：电脑的就绪清单（`SetupCheck`）、「添加电脑」「添加设备」（`CreateInvite`）、插件环境的看板。hub 在界面上叫 Firelink，显示它自己配置的名字。
   - 会话页是轮次，下面是输入框；卡片在会话页里能完整回答。Leader 的会话页多一块「队伍」。
-  - 第一次打开、还没配对时是一页引导（iOS `Onboarding.swift`，Android `PairScreen.kt`）。
+  - 第一次打开、还没配对时是一页引导（iOS `Onboarding.swift`，Android 外壳共享 `PairForm`）。
   - 会话能改名（`SetSessionTitle`）、静音、归档、换头像；设置里有「首页规则」（`AttentionRules`）。
   - 插件环境做不了的按钮按环境的 `caps` 藏掉（第 5.7 节）。
 - 状态：红、琥珀、绿、灰只表示状态，别的含义不借用它们。每种状态三个颜色：点、小字（在白底上够清楚）、浅底。界面上的字是「等你、工作中、新进展、已看、未运行」（iOS `Format.swift` 的 `stateLabel`）。
@@ -320,7 +322,7 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
 - 动效的原则：只有「需要你」的点会自己动；列表重新排序时行平滑移动，数字变化时滚动；回答、发送成功时轻震一下，失败时换一种震动。
 - 火光橙只用在 App 自己的标志上。
 
-**Android（Compose、Material 3）：**
+**原 Android Compose 界面（迁移前）：**
 
 - 颜色：暖灰的页面，白色圆角卡片；能点的东西用墨黑（深色模式里是近白）。
 - 尺寸：间距走 4 dp 网格；圆角五档：标签 6、控件 10、卡片 14、气泡 20、面板 22。
@@ -343,6 +345,8 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
 - 动效用系统的：弹簧动画、SF Symbols 的效果（「需要你」的点用 breathe，发送键和停止键用 replace 切换）、数字滚动、`sensoryFeedback` 震动。
 
 ### 5.6 折叠屏（Android）
+
+Android 外壳按 WebView 宽度切换布局，外屏和 816 px 的展开内屏都走布局 H。窗口变化时保留导航状态。下文记录迁移前的 Compose 布局。
 
 M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话，终端要看时再点开。折叠屏有三种形态：
 
@@ -1394,7 +1398,8 @@ internal/version/             版本号和 build 号
 deploy/firelink/              systemd 单元、配置示例
 examples/echo-plugin/         插件的示例（第 5.7 节）
 integrations/team/            给 Keeper、Leader 的说明（第 5.8 节），打进 bonfire 程序
-apps/android/                 Compose
+apps/android/                 Android 原生外壳、系统功能与旧 Compose 页面
+apps/web/                     React 界面（网页、桌面、Android）
 apps/apple/                   SwiftUI（iOS、iPadOS），用 XcodeGen 生成工程
   Bonfire/                    App
   Notify/                     通知扩展
@@ -1416,7 +1421,7 @@ docs/
 | 配对二维码（firelink） | `github.com/skip2/go-qrcode` | 终端里打出二维码 |
 | 协议 | protobuf + buf | 见 `protocol.md` 第 2 节 |
 | iOS / iPadOS | SwiftUI、swift-protobuf、`URLSessionWebSocketTask`；WidgetKit、ActivityKit（小组件、实时活动） | |
-| Android | Compose、OkHttp、Wire、FCM；Media3（视频）、Jetpack Glance（小组件）、ZXing（添加设备的二维码） | |
+| Android | Kotlin、WebView、共享 React、OkHttp、Wire、FCM、Jetpack Glance（小组件） | `android.md` |
 | 终端渲染 | 自己写小网格 | 见第 5.5 节 |
 | hub 串联的隧道 | tailcat，单独的程序 | 见第 11.2 节 |
 
@@ -1500,7 +1505,7 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | 5 | 打开终端时 | 默认镜像，接管要用户点 | 第 8.4 节 |
 | 6 | 最低支持的 herdr 版本 | 0.9.2 | 第 5.2 节 |
 | 7 | iOS 和 Telegram 谁先做（2026-10-31） | iOS 先做（M2），Telegram 放到 M3。iOS 按有付费开发者账号做，推送用 APNs | 第 9.2、16 节 |
-| 8 | 两个 App 的界面怎么统一（2026-10-31） | 核心体验一样，界面和动效各按平台，不互相移植 | 第 5.5 节 |
+| 8 | 两个 App 的界面怎么统一 | 核心体验一致。iOS 用 SwiftUI，Android 外壳复用 React | 第 5.5 节 |
 | 9 | 手机上做 herdr 和 agent 的哪些操作、先后顺序（2026-10-31） | 按 `features.md` 第 5 节：先做 App 的无线更新；然后 P0（每段话都显示、实时输出、最常用的操作、恢复和结束会话、图片和视频两个方向、Codex 的中途补充）连同界面优化第一批，再界面第二批、P1、P2。分屏、布局、各种设置不做 | `features.md`、`ui-polish.md` |
 | 10 | 手机上换模型、思考强度、权限模式时，改到哪（2026-10-31） | 只改这个会话，不动用户在电脑上的默认设置。会存成默认的那条路（比如 Claude 直接带参数的 `/model`、`/effort`）不用 | `features.md` 第 3.9、3.10 节 |
 | 11 | App 怎么更新（2026-10-31） | 新版本放到 hub，App 自己检查、下载、安装。iOS 在开发者账号通过前先用 Xcode 通过 Wi-Fi 装 | 第 14.3 节 |
@@ -1522,7 +1527,7 @@ herdr 和各个 agent 的操作逐项对照、哪些在手机上做、先后顺�
 | 27 | 发的程序签不签名（2026-11-06） | 签：ed25519 签 `SHA256SUMS`，公钥编进程序；`firelink release`、daemon 自更新、`firelink update` 只认签过的。老 daemon 不认签名，照常能装上签名版，这就是过渡的路；先升 firelink 再发版 | 第 13.5、14.2 节，`deploy.md` 第 8 节 |
 | 28 | hub 自己怎么更新（2026-11-06） | 只提示：hub 每天查一次 Release，有新版就告诉 owner 的 App；换要人在服务器上运行 `firelink update` | 第 14.1 节 |
 
-更早定下的方向（对接 herdr TUI 而不是 herdr-core、双原生客户端、不做端到端加密、第一版的三种 agent、多 hub 等）已经写进前面各节。
+更早定下的方向（对接 herdr TUI、端到端加密的取舍、第一版的三种 agent、多 hub 等）已经写进前面各节。
 
 ## 19. 参考和致谢
 

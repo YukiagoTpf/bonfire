@@ -17,6 +17,8 @@ export const ALLOWED_WORDS = new Set(
   [
     // The daemon's audit list.
     "bonfire",
+    "android",
+    "build",
     "update",
     "doctor",
     "agent",

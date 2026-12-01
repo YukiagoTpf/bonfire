@@ -1,6 +1,7 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import type { ReactNode, RefObject } from "react";
 
+import { useBackHandler } from "./back";
 import { CloseIcon } from "./icons";
 import { IconButton } from "./IconButton";
 
@@ -31,6 +32,7 @@ export function Sheet({
   belowTitleBar?: boolean;
   onClosed?: () => void;
 }) {
+  useBackHandler(open, () => { onOpenChange(false); return true; });
   return (
     <Base.Root open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onClosed ? (next) => { if (!next) onClosed(); } : undefined}>
       <Base.Portal>

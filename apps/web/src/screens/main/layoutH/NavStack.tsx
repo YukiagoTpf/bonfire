@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
+import { useBackHandler } from "@/ui/back";
 import { cn } from "@/ui/cn";
 import { PaneVisible } from "@/ui/paneVisible";
 import { childTakesDrag, lockAxis, velocityOf, type AxisLock, type Sample } from "@/ui/swipe";
@@ -52,6 +53,10 @@ export function NavStack({
 
   const count = frames.length;
   const canSwipeBack = count > 1 && !disabled;
+  useBackHandler(count > 1 ? frames.at(-1)?.key : undefined, () => {
+    if (!disabled && !dragging) onPop();
+    return true;
+  }, "page");
 
   const setDragOffset = (dx: number, animate: boolean) => {
     const el = topLayer.current;

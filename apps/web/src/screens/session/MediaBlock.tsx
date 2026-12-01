@@ -7,6 +7,9 @@ import { cn } from "@/ui/cn";
 import { AttachIcon, ImageIcon, ReadFileIcon, RetryIcon, UpdateIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Lightbox } from "@/ui/Lightbox";
+import { useOpenFile } from "@/ui/openActions";
+
+type Preview = { src: string; title: string; name: string; path?: string; type: string };
 
 const isTextLike = (mime: string, name: string) =>
   mime.startsWith("text/") || mime === "application/pdf" || mime === "application/json" || /\.(?:html?|pdf|md|txt|json|csv|ya?ml)$/iu.test(name);
@@ -18,7 +21,7 @@ const isTextLike = (mime: string, name: string) =>
  * never rendered as HTML or inline SVG.
  */
 export function MediaBlock({ files, align = "start" }: { files: readonly AttachmentView[]; align?: "start" | "end" }) {
-  const [preview, setPreview] = useState<{ src: string; title: string; name: string } | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const focusTimer = useRef<number | undefined>(undefined);
   useEffect(
@@ -29,7 +32,7 @@ export function MediaBlock({ files, align = "start" }: { files: readonly Attachm
   );
   if (files.length === 0) return null;
 
-  const openPreview = (target: { src: string; title: string; name: string }, trigger: HTMLButtonElement) => {
+  const openPreview = (target: Preview, trigger: HTMLButtonElement) => {
     window.clearTimeout(focusTimer.current);
     triggerRef.current = trigger;
     setPreview(target);
@@ -88,6 +91,7 @@ export function MediaBlock({ files, align = "start" }: { files: readonly Attachm
         src={preview?.src}
         title={preview?.title ?? "图片"}
         downloadName={preview?.name}
+        downloadFile={preview ?? undefined}
       />
     </div>
   );
@@ -100,7 +104,7 @@ function ImageThumb({
 }: {
   file: AttachmentView;
   agent: boolean;
-  onPreview: (target: { src: string; title: string; name: string }, trigger: HTMLButtonElement) => void;
+  onPreview: (target: Preview, trigger: HTMLButtonElement) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -143,7 +147,7 @@ function ImageThumb({
     <button
       type="button"
       aria-label={`查看图片 ${label}`}
-      onClick={(event) => onPreview({ src: url, title: label, name: file.name || "image.png" }, event.currentTarget)}
+      onClick={(event) => onPreview({ src: url, title: label, name: file.name || "image.png", path: rawUrl, type: file.mime }, event.currentTarget)}
       className={cn(
         "press cursor-pointer overflow-hidden rounded-lg border border-border bg-surface p-0 outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
         agent && "inline-flex max-w-full items-start",
@@ -165,6 +169,7 @@ function VideoItem({ file }: { file: AttachmentView }) {
   const [failed, setFailed] = useState(false);
   const resolved = useMediaUrl(safeMediaUrl(file.url));
   const url = resolved.url;
+  const openFile = useOpenFile(file.url, file.name || "video.mp4", file.mime);
   if (!url || failed || resolved.failed) return <FileCard file={file} />;
   const label = file.name || "视频";
   const size = byteSize(file.size);
@@ -178,9 +183,10 @@ function VideoItem({ file }: { file: AttachmentView }) {
         {size ? <span className="shrink-0 tabular-nums">{size}</span> : null}
         <a
           href={url}
+          onClick={openFile}
           download={file.name || "video.mp4"}
           rel="noopener noreferrer"
-          aria-label={`下载 ${label}`}
+          aria-label={`${openFile ? "打开" : "下载"} ${label}`}
           className="press press-icon relative inline-flex size-ctl-sm shrink-0 items-center justify-center rounded-md text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:-inset-1"
         >
           <UpdateIcon aria-hidden className="size-4" />
@@ -199,6 +205,7 @@ function FileCard({ file }: { file: AttachmentView }) {
   const resolved = useMediaUrl(safeMediaUrl(file.url));
   const url = resolved.failed ? undefined : resolved.url;
   const name = file.name || "文件";
+  const openFile = useOpenFile(file.url, name, file.mime);
   const size = byteSize(file.size);
   const html = file.mime.toLowerCase().startsWith("text/html") || /\.html?$/iu.test(name);
   const meta = [html ? "HTML" : "", size].filter(Boolean).join(" · ");
@@ -222,9 +229,10 @@ function FileCard({ file }: { file: AttachmentView }) {
   return (
     <a
       href={url}
+      onClick={openFile}
       download={name}
       rel="noopener noreferrer"
-      aria-label={`下载 ${name}`}
+      aria-label={`${openFile ? "打开" : "下载"} ${name}`}
       className="press flex min-h-ctl-row max-w-72 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
     >
       {content}

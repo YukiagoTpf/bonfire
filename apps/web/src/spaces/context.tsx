@@ -4,6 +4,13 @@ import type { SpaceManager } from "./SpaceManager";
 import type { SpacesSnapshot, SpaceSummary } from "./types";
 
 const SpacesContext = createContext<SpaceManager | null>(null);
+type SpaceStore = Pick<SpaceManager, "getDraft" | "setDraft" | "getScroll" | "setScroll">;
+interface NativeSpaces {
+  snapshot: SpacesSnapshot;
+  selectSpace(id: string): void;
+  store: SpaceStore;
+}
+export const NativeSpacesContext = createContext<NativeSpaces | null>(null);
 const NOOP_SUBSCRIBE = () => () => undefined;
 const NULL_SNAPSHOT = () => null;
 
@@ -16,14 +23,28 @@ export function useSpaceManager(): SpaceManager | null {
   return use(SpacesContext);
 }
 
+export function useSpaceStore(): SpaceStore | null {
+  const native = use(NativeSpacesContext);
+  const web = use(SpacesContext);
+  return native?.store ?? web;
+}
+
+export function useSelectSpace() {
+  const native = use(NativeSpacesContext);
+  const web = use(SpacesContext);
+  return native?.selectSpace ?? web?.selectSpace;
+}
+
 /** Subscribes to the live SpacesSnapshot; null outside SpacesProvider. */
 export function useSpaces(): SpacesSnapshot | null {
   const manager = use(SpacesContext);
-  return useSyncExternalStore(
+  const native = use(NativeSpacesContext);
+  const web = useSyncExternalStore(
     manager ? manager.subscribe : NOOP_SUBSCRIBE,
     manager ? manager.getSnapshot : NULL_SNAPSHOT,
     manager ? manager.getSnapshot : NULL_SNAPSHOT,
   );
+  return native?.snapshot ?? web;
 }
 
 /** Active SpaceSummary when inside SpacesProvider; null otherwise. */
@@ -37,7 +58,7 @@ export function useActiveSpace(): SpaceSummary | null {
  * share the same session or project ID. Falls back to local state outside SpacesProvider.
  */
 export function useSpaceDraft(key: string): readonly [string, (next: string | ((cur: string) => string)) => void] {
-  const manager = useSpaceManager();
+  const manager = useSpaceStore();
   const activeSpace = useActiveSpace();
   const spaceId = activeSpace?.id ?? "default";
   const storageKey = `${spaceId}\0${key}`;

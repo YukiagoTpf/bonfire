@@ -3,6 +3,7 @@ dist/
 dist-preview/
 dist-review/
 dist-desktop/
+dist-android/
 *.tsbuildinfo
 # lint/rules.test.ts writes its broken samples here, then deletes them.
 lint/probe-*/

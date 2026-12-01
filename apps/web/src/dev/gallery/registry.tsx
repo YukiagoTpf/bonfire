@@ -15,6 +15,7 @@ import {
   type ScenarioName,
 } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
+import { AndroidDemo } from "./AndroidDemo";
 import { Demo } from "./Demo";
 import { DesktopDemo } from "./DesktopDemo";
 import { FieldsShowcase } from "./fields";
@@ -344,6 +345,14 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "spaces-offline": showcase("两个空间：公司连不上（经个人中转，显示 14:15 的缓存）", () => (
         <DesktopDemo paired spaces={{ active: "company", relayed: true, companyOffline: true }} />
       )),
+    },
+  },
+  android: {
+    title: "Android",
+    states: {
+      pairing: showcase("设备配对与扫码", () => <AndroidDemo state="pairing" />),
+      settings: showcase("设置 · 推送与常驻通知", () => <AndroidDemo state="settings" />),
+      update: showcase("应用更新提示", () => <AndroidDemo state="update" />),
     },
   },
   terminal: {

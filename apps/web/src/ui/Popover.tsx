@@ -1,6 +1,7 @@
 import { Popover as BasePopover } from "@base-ui/react/popover";
 import type { ReactElement, ReactNode } from "react";
 
+import { usePopupBack } from "./back";
 import { cn } from "./cn";
 import { installFocusModalityTracker } from "./focusModality";
 
@@ -45,11 +46,12 @@ export function Popover({
   className,
   children,
 }: PopoverProps) {
+  const popup = usePopupBack(open, defaultOpen, onOpenChange);
   return (
     <BasePopover.Root
       open={open}
       defaultOpen={defaultOpen}
-      onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}
+      {...popup}
       modal={modal}
     >
       <BasePopover.Trigger render={trigger} />

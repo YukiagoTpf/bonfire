@@ -4,13 +4,12 @@ import { meterLevel, modelName, percent, tokens } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { sessionById, sessionName, sessionProjectKey, workersOf } from "@/model/selectors";
-import { useDraftId } from "@/model/messageId";
 import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { ATTENTION_TONE, BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
-import { Composer } from "@/ui/Composer";
+import { Composer, type ComposerHandle } from "@/ui/Composer";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
@@ -42,6 +41,7 @@ import { composerIsCompact } from "./compactControls";
 import { useSpaceDraft } from "@/spaces";
 import { ConnectionLine } from "../main/parts";
 import { EarlierTurns, useSessionScroll } from "./EarlierTurns";
+import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
@@ -116,6 +116,8 @@ export function SessionView({
   const { scroller, onScroll, beginHold, endHold } = useSessionScroll(sessionId);
   const setDraftFor = (_id: string, next: string | ((cur: string) => string)) => setDraft(next);
   const page = useRef<HTMLDivElement>(null);
+  const composer = useRef<ComposerHandle>(null);
+  const files = useSessionAttachments(sessionId, session, hub.hub.role !== "readonly", composer, setNotice);
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
 
@@ -137,7 +139,7 @@ export function SessionView({
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
 
   return (
-    <div ref={page} className="flex h-full min-h-0 flex-col bg-bg">
+    <div ref={page} {...files.dropHandlers} className="relative flex h-full min-h-0 flex-col bg-bg">
       {header ? <SessionHeader session={session} onBack={onBack} onOpenProject={onOpenProject} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} /> : terminal.open || terminal.focus ? (
         <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-surface px-2 py-1">
           {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
@@ -209,9 +211,12 @@ export function SessionView({
       <div className="border-t border-border bg-bg">
         <div className={chat ? "mx-auto max-w-180 px-4 pt-2 pb-3" : "mx-auto max-w-3xl px-4 pt-2 pb-3"}>
           <SessionComposer
+            key={session.id}
+            field={composer}
+            files={files}
             chat={chat}
             draft={draft}
-            onDraft={(next) => setDraftFor(session.id, next)}
+            onDraft={setDraft}
             suggestions={detail.suggestions ?? []}
             session={session}
             notice={notice}
@@ -230,6 +235,7 @@ export function SessionView({
           />
         </div>
       </div>
+      {files.overlay}
     </div>
   );
 }
@@ -377,6 +383,8 @@ const DANGEROUS_MODES = new Set(["auto", "full access", "bypassPermissions"]);
 
 /** Input bar and the pills above it, each by caps (1.11). */
 function SessionComposer({
+  field,
+  files,
   session,
   draft,
   onDraft,
@@ -387,9 +395,11 @@ function SessionComposer({
   chat,
   suggestions,
 }: {
+  field: RefObject<ComposerHandle | null>;
+  files: ReturnType<typeof useSessionAttachments>;
   session: Session;
   draft: string;
-  onDraft: (next: string) => void;
+  onDraft: (next: string | ((current: string) => string)) => void;
   /** A chat's input: no pills; quick replies and 「@项目」 over it instead (ChatExtras). */
   chat: boolean;
   suggestions: readonly string[];
@@ -402,8 +412,6 @@ function SessionComposer({
 }) {
   const transport = useTransport();
   const names = useNames();
-  // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
-  const draftId = useDraftId();
   const [target, setTarget] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -415,14 +423,15 @@ function SessionComposer({
   const [busyWay, setBusyWay] = useState<Delivery>(session.busyDefault);
   const way: Delivery = both ? busyWay : session.busyDefault;
   const otherWay: Delivery = way === "steer" ? "after_turn" : "steer";
+  const label = files.queueOnly ? ATTACHMENT_QUEUE_LABEL : sendLabel(session, way);
 
-  const noticeLine = notice ? (
+  const noticeLine = files.uploadNotice ?? (notice ? (
     <Notice tone={notice.tone} onDismiss={() => onNotice(null)}>
       {notice.text}
     </Notice>
   ) : (
-    (pointer ?? null)
-  );
+    pointer ?? null
+  ));
 
   if (session.ended) {
     if (!caps.resume || session.role === "super") return <Notice tone="info">会话已结束</Notice>;
@@ -531,11 +540,12 @@ function SessionComposer({
 
   return (
     <Composer
+      ref={field}
       value={draft}
       onChange={onDraft}
       placeholder={
         working
-          ? sendLabel(session, way)
+          ? label
           : chat
             ? `跟 ${names.superAgent} 说…`
             : session.role === "keeper"
@@ -544,30 +554,36 @@ function SessionComposer({
                 ? "随手记一句…"
                 : "发消息"
       }
-      sendLabel={sendLabel(session, way)}
+      sendLabel={label}
+      sendHint={files.queueOnly ? ATTACHMENT_QUEUE_HINT : undefined}
       otherLabel={both ? SEND_WHILE_WORKING[otherWay] : undefined}
       working={working}
+      attachments={files.attachments}
+      sending={files.sending}
+      showPicker={files.showPicker}
+      imagesOnly={files.imagesOnly}
+      onAddFiles={files.onAddFiles}
+      onRemoveAttachment={files.onRemoveAttachment}
+      onRetryAttachment={files.onRetryAttachment}
       onSend={(text, other) => {
         const handTo = chat ? target : null;
+        const result = files.send(withTarget(text, handTo), working ? (other ? otherWay : way) : undefined);
+        if (!result) return false;
         setTarget(null);
-        const words = withTarget(text, handTo);
-        transport.send(session.id, words, working ? (other ? otherWay : way) : undefined, draftId.for(words)).then(
-          () => draftId.sent(),
-          (e: unknown) => {
-            if (putBack(e)) {
-              onDraft(text);
-              setTarget(handTo);
-            }
-            onNotice({ tone: "error", text: failureText("没发出去", e) });
-          },
-        );
+        onNotice(null);
+        void result.catch((e: unknown) => {
+          if (putBack(e)) {
+            onDraft((current) => appendWithdrawn(current, text));
+            setTarget((current) => current ?? handTo);
+          }
+          onNotice({ tone: "error", text: failureText("没发出去", e) });
+        });
       }}
       onInterrupt={
         caps.interrupt
           ? () => transport.interrupt(session.id).catch((e: unknown) => onNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) }))
           : undefined
       }
-      onAttach={caps.images || caps.files ? () => onNotice({ tone: "info", text: "演示里还不能加文件" }) : undefined}
       toolbar={
         chat ? <ChatExtras draft={draft} onDraft={onDraft} target={target} onTarget={setTarget} suggestions={suggestions} idle={!working} /> : controls
       }

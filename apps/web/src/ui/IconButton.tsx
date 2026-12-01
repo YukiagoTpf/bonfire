@@ -20,6 +20,7 @@ const iconButton = cva(
         danger: "bg-danger text-on-danger hover:bg-danger/88",
       },
       size: {
+        compact: "size-5 pointer-coarse:size-11 [&_svg]:size-3",
         sm: "size-7 pointer-coarse:size-11 [&_svg]:size-4",
         md: "size-9 pointer-coarse:size-11 [&_svg]:size-5",
       },

@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
+import { preventWindowFileDrop } from "@/app/fileDrop";
 import { applyTheme } from "@/app/theme";
 import { projectColorIndex } from "@/model/projectColor";
 import { SpaceSwitcher, SpaceSwitcherInToolbar, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
@@ -117,5 +118,6 @@ function Desktop() {
 
 const root = document.getElementById("root");
 if (!root || !bridge) throw new Error("missing desktop bridge");
+preventWindowFileDrop();
 applyTheme("system");
 createRoot(root).render(<StrictMode><LiveRegionProvider><TooltipProvider><Desktop /></TooltipProvider></LiveRegionProvider></StrictMode>);

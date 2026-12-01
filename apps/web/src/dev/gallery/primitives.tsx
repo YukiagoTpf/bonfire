@@ -6,6 +6,7 @@ import { Card } from "@/ui/Card";
 import { ChoiceList } from "@/ui/ChoiceList";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { Composer } from "@/ui/Composer";
+import type { ComposerAttachment } from "@/ui/ComposerAttachments";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { CountBadge } from "@/ui/CountBadge";
 import { Disclosure } from "@/ui/Disclosure";
@@ -480,7 +481,8 @@ export function ComposerShowcase() {
           onChange={setA}
           onSend={(t) => setSent((s) => [...s, t])}
           placeholder="跟修登录超时说"
-          onAttach={() => {}}
+          showPicker
+          onAddFiles={() => {}}
           toolbar={
             <>
               <Pill label="模型" menu={<MenuLabel>…</MenuLabel>}>
@@ -497,8 +499,32 @@ export function ComposerShowcase() {
         <Composer value={b} onChange={setB} onSend={() => {}} placeholder="等这轮结束再发" working onInterrupt={() => {}} sendLabel="等这轮结束再发" otherLabel="立即发送" />
         <Note title="没有 interrupt、没有 images 的 agent：没有停止键、没有加文件键（1.11）" />
         <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="等这轮结束再发" working sendLabel="等这轮结束再发" />
+        <Note title="附件上传中，上传成功和上传失败" />
+        <ComposerAttachmentsShowcase />
       </div>
     </Page>
+  );
+}
+
+function ComposerAttachmentsShowcase() {
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([
+    { id: "uploading", name: "uploading.png", size: 2048, previewUrl: SAMPLE_PNG_WARM, state: "uploading" },
+    { id: "image", name: "screenshot.png", size: 4096, previewUrl: SAMPLE_PNG_BLUE, state: "done" },
+    { id: "file", name: "report-report-report-report-report.md", size: 8621, state: "done" },
+    { id: "failed", name: "运行日志.md", size: 256, state: "failed", error: "运行日志.md 没传上去：那台电脑离线了" },
+  ]);
+  const error = attachments.find((file) => file.state === "failed")?.error;
+  return (
+    <Composer
+      value=""
+      onChange={() => {}}
+      onSend={() => setAttachments([])}
+      placeholder="发消息"
+      attachments={attachments}
+      onRemoveAttachment={(id) => setAttachments((files) => files.filter((file) => file.id !== id))}
+      onRetryAttachment={(id) => setAttachments((files) => files.map((file) => file.id === id ? { ...file, state: "done" } : file))}
+      notice={error ? <Notice tone="error">{error}</Notice> : null}
+    />
   );
 }
 

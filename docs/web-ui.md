@@ -163,7 +163,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - `wss://<本页的 host>/v1/client`（http 页面是 `ws://`）。`ClientHello`：`platform` `web`，能力 `runtime`（结构化的 `AgentCaps` 和完整队列）、`terminal`（herdr 终端流）、`ledger`（规范项目、任务、账本与 Fire Keeper）、`plugins`（机器插件管理，仅 owner 生效）和 `hub_plugins`（Firelink 自己的插件与写工具审批，仅 owner 生效），见 `protocol.md` 第 2.4、5.9、11.13、11.14 节。
 - 重连、关闭码、请求等连接、不重发写出去的请求：照 `protocol.md` 第 3.2、3.3 节，`link.ts` 有单测。退避在握手成功 10 秒后才重置（从拨号算的话，握手卡住的连接也会重置）。断线不到 5 秒 `hub.connected` 不变，界面不提示。
 - 写出去了、没等到回复的请求可能已经生效：错误是 `MaybeDoneError`，界面照它的原话说（「可能已经发出去了，先看看对话里有没有」），前面不加「没…成」，后面不加「再点一次」（`failureText`，ui-guidelines 5.4、5.7）。发消息打到一半出错（`delivery` 是 `unknown`，拒绝里的、应答里的都算）也是它；这时字不放回输入框（`putBack`），免得像没发出去一样再发一遍。
-- 发消息带 `client_msg_id`：输入框、派活框各自一个 `DraftId`（`model/messageId.ts`），同一段字失败后再发用同一个 id，hub 和 daemon 只打一次；字改了、发成了才换新的。转交卡用自己的 id。跟 Keeper 说（`AskKeeper`）没有这个字段，等 60 秒（同 iOS）。
+- 发消息带 `client_msg_id`：输入框、派活框各自一个 `DraftId`（`model/messageId.ts`）。正文和附件的 blob id 都相同时，重试沿用原 id，hub 和 daemon 只打一次。正文或附件改了、发成了，就换新的 id。转交卡用自己的 id。跟 Keeper 说（`AskKeeper`）没有这个字段，等 60 秒（同 iOS）。
 - 浏览器发不了 WebSocket ping，也看不到 hub 的 ping（浏览器自己回 pong）。所以：
   - 收到任何帧都算活着；安静 20 秒发一个 `GetAttentionRules`（hub 从内存回，任何角色都能发），60 秒什么都没收到就当断了，马上重拨；
   - 页面回到前台（`visibilitychange`）、点断线行的「重连」（读屏「重连 <空间>」）：先发一个，3 秒没有任何帧就重拨，不等退避。
@@ -207,6 +207,21 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - 转发时把 `Origin` 换成 hub 自己的：hub 只收同源的 WebSocket。
 - 带着 token 的代理等于一台 owner 设备，所以只放开发服务器自己的页面过去（`scripts/devHub.ts`）：Host 要是本机的名字（防 DNS 重绑定），Origin 要是同一个 host。没有 Origin 的只放读（GET、HEAD），不放写和 WebSocket；`Sec-Fetch-Site` 是 `cross-site`、`same-site` 的（别的网站的 `<img>`、`<script>` 引起的）一律不放。别的页面的请求回 403，WebSocket 回 404（Vite 在那里只能回 404）。
 - 这些只在开发服务器里，两种构建里都没有（`check-bundle.ts` 查）。
+
+### 8.5 会话输入栏的附件
+
+- 点回形针选文件，直接粘贴截图，或把文件拖到会话窗格任意位置。带 HTML 的剪贴板内容按普通文字粘贴。
+- 会话能力决定能收图片还是其它文件。跨域网页空间隐藏上传按钮。只读及已结束的会话没有拖放提示。
+- 每条草稿最多 10 个附件。单张图片 20 MB，单个视频 500 MB，其它文件 100 MB。PNG、JPEG、WebP、BMP、AVIF 上传前把长边缩到 2048 px 以内并重新编码，PNG 保持 PNG，其余转 JPEG。GIF、视频和解码失败的图片沿用原文件。
+- 添加后立即经 `POST /v1/uploads` 上传。浏览器发 Blob，桌面经本地协议流式上传。可以移除或重试，切换会话或窗格时保留附件，刷新清空。
+- 附件传完才能发送，可以只发附件。确认未送达时留在草稿。忙时仅在 `steer_with_attachments` 开启时可以带附件中途插话，否则发送按钮提示本轮结束后发。
+
+| 拖入的内容和位置 | 结果 |
+| --- | --- |
+| 桌面，本机会话 | 文件夹插入路径。按住 Alt/⌥ 拖文件，或会话不收该类型，也插入路径。路径有空格就加双引号，插在光标处。文件夹末尾加 `/`，原生 Windows 路径加 `\` |
+| 桌面，本机 WSL 会话 | `C:\dir\x` 变成 `/mnt/c/dir/x`。同一发行版的 `\\wsl.localhost\发行版\…` 和 `\\wsl$\发行版\…` 转成 WSL 内的绝对路径 |
+| 桌面，远端会话 | 可上传文件。拖入文件夹时提示该电脑用不了本机路径 |
+| 浏览器或没有路径桥接的桌面 | 可上传文件。拖入文件夹时提示手动输入路径 |
 
 ## 9. 主界面：Web 这边的做法
 

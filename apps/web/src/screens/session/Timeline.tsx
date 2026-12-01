@@ -3,26 +3,56 @@ import { useEffect, useState } from "react";
 import { currentActivity } from "@/model/activity";
 import { clock, duration, elapsed } from "@/model/format";
 import { useNames } from "@/model/names";
-import { segments } from "@/model/process";
-import { groupThings, openByDefault, resultLines, type Thing } from "@/model/things";
+import {
+  mergeAdjacentTools,
+  relativeToCwd,
+  splitFinishedTurn,
+  turnFileEdits,
+  type TurnChanges,
+  type TurnFileEdit,
+} from "@/model/process";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, Block, Role, TurnCause, TurnView } from "@/model/types";
+import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
+import { CodeBlock } from "@/ui/CodeBlock";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
-import { BackgroundTaskIcon, ContinuesIcon, CopyIcon, TeamIcon, WakeIcon, type Icon } from "@/ui/icons";
+import {
+  BackgroundTaskIcon,
+  ContinuesIcon,
+  CopyIcon,
+  EditFileIcon,
+  TeamIcon,
+  WakeIcon,
+  type Icon,
+} from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { Spinner } from "@/ui/Spinner";
+import { Tooltip } from "@/ui/Tooltip";
 
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
 import { RawNotice } from "./RawNotice";
-import { ProcessGroup, WorkflowProgress } from "./ToolCalls";
+import {
+  DiffCounts,
+  ProcessFold,
+  SessionCwdProvider,
+  StepChevron,
+  SubagentStep,
+  ThinkingStep,
+  ToolsBlockView,
+  useSessionCwd,
+  WorkflowProgress,
+} from "./ToolCalls";
 
 const COPIED_MS = 1500;
+
+/** Web variant of ui-guidelines 9.7 (spec E): shimmer text instead of Spinner on the running activity line. */
+const USE_ACTIVITY_SHIMMER = true;
 
 const CAUSE_ICON: Record<Exclude<TurnCause, "you">, Icon> = {
   background: BackgroundTaskIcon,
@@ -37,22 +67,26 @@ function CauseMark({ cause }: { cause: TurnCause }) {
   return <IconGlyph aria-hidden className="size-3.5 shrink-0 text-tertiary" />;
 }
 
-function timeRange(thing: Thing): string {
+function timeRange(thing: ThingLike): string {
   if (thing.running) return `${clock(thing.startedAt)} 起`;
   return thing.endedAt ? `${clock(thing.startedAt)}–${clock(thing.endedAt)}` : clock(thing.startedAt);
 }
+
+type ThingLike = { startedAt: number; endedAt?: number; running: boolean };
+
+import { groupThings, openByDefault, resultLines } from "@/model/things";
 
 /**
  * The conversation as things that happened (docs/layout.md 11.3): the last
  * two open, the rest one block each with up to three result lines.
  *
  * While the agent works, one line at the end of the running turn says what
- * it does; it is the page's only spinner (ui-guidelines 9.7). When that
- * thing is folded, the spinner sits on its title instead.
+ * it does; when that thing is folded, the spinner sits on its title instead.
  */
 export function Timeline({
   turns,
   role,
+  cwd,
   live,
   now,
   onRespond,
@@ -60,6 +94,8 @@ export function Timeline({
 }: {
   turns: TurnView[];
   role: Role;
+  /** The session's working directory (`SessionView.cwd`), used to shorten paths inside it. */
+  cwd?: string;
   /** The agent is working (not waiting on the user): the running turn shows what it does. */
   live: boolean;
   /** The Firelink's clock, for the times that run. */
@@ -76,7 +112,8 @@ export function Timeline({
     if (thing.turns.some((t) => t.blocks.some((b) => b.kind === "leader"))) defaults.add(thing.id);
   }
   return (
-    <ol className="flex flex-col gap-6">
+    <SessionCwdProvider cwd={cwd}>
+      <ol className="flex flex-col gap-6">
       {things.map((thing) => {
         const open = toggled[thing.id] ?? defaults.has(thing.id);
         const { lines, more } = resultLines(thing);
@@ -115,7 +152,8 @@ export function Timeline({
           </li>
         );
       })}
-    </ol>
+      </ol>
+    </SessionCwdProvider>
   );
 }
 
@@ -134,19 +172,136 @@ function TurnBody({
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
 }) {
+  const finished = turn.state === "done" || turn.state === "interrupted";
+  const renderOutside = (block: Block) => <BlockView key={block.id} block={block} onRespond={onRespond} onOpenSession={onOpenSession} />;
+
+  if (finished) {
+    const pieces = splitFinishedTurn(turn.blocks);
+    const foldCount = pieces.filter((p) => p.kind === "fold").length;
+    const turnDuration =
+      foldCount === 1 && turn.endedAt !== undefined && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
+    const changes = turnFileEdits(turn.blocks);
+
+    return (
+      <article className={cn("flex flex-col gap-4", appear && "motion-appear")}>
+        <TurnStart turn={turn} />
+        {pieces.map((piece) =>
+          piece.kind === "fold" ? (
+            <ProcessFold
+              key={piece.id}
+              blocks={piece.blocks}
+              durationMs={turnDuration}
+              autoOpen={piece.autoOpen}
+              renderBlock={(b) => <BlockView block={b} onRespond={onRespond} onOpenSession={onOpenSession} />}
+            />
+          ) : (
+            renderOutside(piece.block)
+          ),
+        )}
+        {changes.files.length > 0 ? <TurnChangesCard changes={changes} /> : null}
+        <TurnEnd turn={turn} live={live} now={now} />
+        {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
+      </article>
+    );
+  }
+
+  const blocks = mergeAdjacentTools(turn.blocks);
   return (
     <article className={cn("flex flex-col gap-4", appear && "motion-appear")}>
       <TurnStart turn={turn} />
-      {segments(turn.blocks).map((segment) =>
-        segment.kind === "process" ? (
-          <ProcessGroup key={segment.id} blocks={segment.blocks} />
-        ) : (
-          <BlockView key={segment.block.id} block={segment.block} onRespond={onRespond} onOpenSession={onOpenSession} />
-        ),
-      )}
+      {blocks.map((block, index) => {
+        if (block.kind === "tools") {
+          return <ToolsBlockView key={block.id} calls={block.calls} activeBatchOpen={index === blocks.length - 1} />;
+        }
+        if (block.kind === "thinking") return <ThinkingStep key={block.id} block={block} />;
+        if (block.kind === "subagent") return <SubagentStep key={block.id} block={block} />;
+        return renderOutside(block);
+      })}
       <TurnEnd turn={turn} live={live} now={now} />
       {turn.unseen ? <span className="self-start text-xs text-new-text">新</span> : null}
     </article>
+  );
+}
+
+function ChangeFileRow({ file }: { file: TurnFileEdit }) {
+  const [open, setOpen] = useState(false);
+  const cwd = useSessionCwd();
+  const expandable = Boolean(file.diff);
+  const shownPath = relativeToCwd(file.path, cwd);
+
+  const rowClass =
+    "flex min-h-ctl-xs w-full min-w-0 items-center gap-2 rounded-sm px-1.5 py-1 text-left transition-colors duration-fast hover:bg-hover";
+
+  const pathSpan = (
+    <span dir="rtl" className={cn("min-w-0 flex-1 truncate text-left font-mono text-xs text-text", !expandable && "select-text")}>
+      <bdi dir="ltr">{shownPath}</bdi>
+    </span>
+  );
+
+  const content = (
+    <>
+      {!expandable ? <Tooltip label={file.path}>{pathSpan}</Tooltip> : pathSpan}
+      <DiffCounts added={file.added} removed={file.removed} />
+      {expandable ? <StepChevron open={open} /> : null}
+    </>
+  );
+
+  return (
+    <li className="flex flex-col gap-1">
+      {expandable ? (
+        <Tooltip label={file.path}>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className={cn(
+              rowClass,
+              "cursor-pointer outline-none select-none active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            )}
+          >
+            {content}
+          </button>
+        </Tooltip>
+      ) : (
+        <div className={rowClass}>{content}</div>
+      )}
+      {open && file.diff ? <CodeBlock kind="diff" code={file.diff} label={`${file.path} 的改动`} /> : null}
+    </li>
+  );
+}
+
+/** Compact 「改动」 summary card shown after the final answer of a finished turn with file edits (spec E). */
+function TurnChangesCard({ changes }: { changes: TurnChanges }) {
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? changes.files : changes.files.slice(0, 3);
+  const rest = changes.files.length - visible.length;
+
+  return (
+    <Card padding="sm">
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2">
+          <EditFileIcon aria-hidden className="size-4 shrink-0 text-tertiary" />
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text tabular-nums">
+            改了 {changes.files.length} 个文件
+          </span>
+          <DiffCounts added={changes.added} removed={changes.removed} />
+        </div>
+        <ul className="flex flex-col gap-0.5">
+          {visible.map((file) => (
+            <ChangeFileRow key={file.id} file={file} />
+          ))}
+        </ul>
+        {rest > 0 ? (
+          <button
+            type="button"
+            onClick={() => setShowAll(true)}
+            className="flex min-h-ctl-xs w-full cursor-pointer items-center rounded-sm px-1.5 text-left text-xs text-secondary tabular-nums transition-colors duration-fast outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+          >
+            还有 {rest} 个
+          </button>
+        ) : null}
+      </div>
+    </Card>
   );
 }
 
@@ -154,23 +309,25 @@ function TurnBody({
 const turnTotal = (ms: number) => (ms >= 60_000 ? `这一轮 ${duration(ms)}` : "");
 
 /**
- * The turn's last line. Running: a spinner and what it does now (「跑
- * `npm test` · 12 秒」), the step's time by the second and, past a
- * minute, the turn's (ui-guidelines 9.7). Interrupted: when, muted;
- * the user stopped it, so it is not an error (5.5).
+ * The turn's last line. Running: what it does now (「运行 `npm test` · 12 秒」),
+ * using the `motion-shimmer` highlight sweep instead of a spinner (spec E / Web 9.7),
+ * the step's time by the second and, past a minute, the turn's. Interrupted: when,
+ * muted; the user stopped it, so it is not an error (5.5).
  */
 function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: number }) {
+  const cwd = useSessionCwd();
   if (turn.state === "interrupted") {
     return <p className="text-xs text-tertiary tabular-nums">已中断 · {clock(turn.endedAt ?? turn.startedAt)}</p>;
   }
   if (turn.state !== "running" || !live) return null;
   const activity = currentActivity(turn);
+  const subject = activity.subject ? relativeToCwd(activity.subject, cwd) : undefined;
   return (
     <p className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
-      <Spinner size="sm" />
-      <span className="min-w-0 truncate">
+      {!USE_ACTIVITY_SHIMMER ? <Spinner size="sm" /> : null}
+      <span className={cn("min-w-0 truncate", USE_ACTIVITY_SHIMMER && "motion-shimmer")}>
         {activity.verb}
-        {activity.subject ? <span className="ml-1 font-mono text-xs">{activity.subject}</span> : null}
+        {subject ? <span className="ml-1 font-mono text-xs">{subject}</span> : null}
       </span>
       {activity.since !== undefined ? (
         <span className="shrink-0 text-xs text-tertiary tabular-nums">
@@ -285,14 +442,15 @@ function BlockView({
     case "text":
       return (
         <div aria-busy={block.streaming || undefined}>
-          <LazyMarkdown>{block.text}</LazyMarkdown>
+          <LazyMarkdown streaming={block.streaming}>{block.text}</LazyMarkdown>
         </div>
       );
-    // Folded into one process line by segments(); here only if one comes alone.
     case "thinking":
+      return <ThinkingStep block={block} />;
     case "tools":
+      return <ToolsBlockView calls={block.calls} />;
     case "subagent":
-      return <ProcessGroup blocks={[block]} />;
+      return <SubagentStep block={block} />;
     case "workflow":
       return <WorkflowProgress name={block.name} steps={block.steps} />;
     case "interaction":

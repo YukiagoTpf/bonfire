@@ -78,9 +78,16 @@ const tools = (...kinds: Array<[string, boolean?]>): ProcessBlock[] => [
 
 describe("toolLine", () => {
 
-  it("says what it did in its own words, three kinds at most", () => {
-    expect(toolLine(tools(["read"], ["read"], ["read"], ["edit"]))).toEqual({ text: "查了 3 个文件 · 记了 1 条", failed: 0 });
-    expect(toolLine(tools(["read"], ["edit"], ["web"], ["search"], ["search"]))?.text).toBe("查了 1 个文件 · 记了 1 条 · 看了 1 个网页 · 等 2 件");
+  it("uses the finished-turn fold words shared with Timeline", () => {
+    expect(toolLine(tools(["read"], ["read"], ["read"], ["edit"]))).toEqual({
+      header: "已处理",
+      parts: ["查看 3 个文件", "修改 1 个文件"],
+      text: "已处理 · 查看 3 个文件 · 修改 1 个文件",
+      failed: 0,
+    });
+    expect(toolLine(tools(["read"], ["edit"], ["web"], ["search"], ["search"]), 130_000)?.text).toBe(
+      "已处理 2 分 10 秒 · 查看 1 个文件 · 修改 1 个文件 · 查 1 个网页 · 搜索 2 次",
+    );
   });
 
   it("counts failed steps and is absent without tools", () => {

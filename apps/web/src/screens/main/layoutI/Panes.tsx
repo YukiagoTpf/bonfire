@@ -25,6 +25,7 @@ import { useSessionAttachments } from "../../session/SessionAttachments";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
+import { SessionCwdProvider } from "../../session/ToolCalls";
 import { WorkerDisclosure } from "../../session/WorkerDisclosure";
 import { SessionStateWords, useMarkSeen, WorkerPane } from "../../session/WorkerPane";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
@@ -296,6 +297,7 @@ function SessionPaneBody({
           <Timeline
             turns={withoutPending(detail.turns)}
             role={session.role}
+            cwd={session.cwd}
             live={working}
             now={hub.now}
             onOpenSession={(id) => (workers.some((w) => w.id === id) ? onWorker(id) : onOpen(id))}
@@ -323,7 +325,9 @@ function SessionPaneBody({
               {notice.text}
             </Notice>
           ) : null}
-          <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
+          <SessionCwdProvider cwd={session.cwd}>
+            <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
+          </SessionCwdProvider>
           {session.ended ? <EndedBar session={session} /> : <SendBox ref={box} session={session} name={name} steer={steer && working} onSteerOff={() => setSteer(false)} files={files} />}
         </div>
       </div>

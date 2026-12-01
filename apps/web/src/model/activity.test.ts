@@ -6,11 +6,20 @@ import type { Block, TurnView } from "./types";
 
 const turn = (...blocks: Block[]): TurnView => ({ id: "t", cause: "you", prompt: "", startedAt: 0, state: "running", blocks });
 
-// ui-guidelines 9.7: one line says what the running turn does, from its latest step still going.
+// ui-guidelines 9.7 (Web wording): one line says what the running turn does, from its latest step still going.
 describe("currentActivity", () => {
-  it("names the running command and when it started", () => {
+  it("names the running command and step verbs aligned with tool step rows", () => {
     const now = turn({ kind: "tools", id: "b", calls: [{ id: "c", kind: "run", summary: "npm test", running: true, startedAt: 5 }] });
-    expect(currentActivity(now)).toEqual({ verb: "跑", subject: "npm test", since: 5 });
+    expect(currentActivity(now)).toEqual({ verb: "运行", subject: "npm test", since: 5 });
+
+    const singleRead = turn({ kind: "tools", id: "b", calls: [{ id: "r", kind: "read", summary: "a.ts", running: true, startedAt: 9 }] });
+    expect(currentActivity(singleRead)).toEqual({ verb: "查看", subject: "a.ts", since: 9 });
+
+    const searching = turn({ kind: "tools", id: "b", calls: [{ id: "s", kind: "search", summary: "needle", running: true, startedAt: 11 }] });
+    expect(currentActivity(searching)).toEqual({ verb: "搜索", subject: "needle", since: 11 });
+
+    const editing = turn({ kind: "tools", id: "b", calls: [{ id: "e", kind: "edit", summary: "src/app.ts", running: true, startedAt: 13 }] });
+    expect(currentActivity(editing)).toEqual({ verb: "修改", subject: "src/app.ts", since: 13 });
   });
   it("counts files being read", () => {
     const reading = turn({
@@ -22,7 +31,7 @@ describe("currentActivity", () => {
         { id: "3", kind: "read", summary: "c.ts", running: true },
       ],
     });
-    expect(activityText(currentActivity(reading))).toBe("读 3 个文件");
+    expect(activityText(currentActivity(reading))).toBe("查看 3 个文件");
   });
   it("says 正在写 while text streams, even after a running tool", () => {
     const writing = turn(

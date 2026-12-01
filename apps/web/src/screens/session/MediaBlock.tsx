@@ -49,9 +49,9 @@ export function MediaBlock({ files, align = "start" }: { files: readonly Attachm
   return (
     <div className={cn("flex flex-col gap-2", end ? "items-end" : "items-start")}>
       {images.length > 0 ? (
-        <div className={cn("flex flex-wrap gap-2", end ? "justify-end" : "justify-start")}>
+        <div className={cn("flex max-w-full flex-wrap gap-2", end ? "justify-end" : "justify-start")}>
           {images.map((img) => (
-            <ImageThumb key={img.id} file={img} onPreview={openPreview} />
+            <ImageThumb key={img.id} file={img} agent={!end} onPreview={openPreview} />
           ))}
         </div>
       ) : null}
@@ -95,9 +95,11 @@ export function MediaBlock({ files, align = "start" }: { files: readonly Attachm
 
 function ImageThumb({
   file,
+  agent,
   onPreview,
 }: {
   file: AttachmentView;
+  agent: boolean;
   onPreview: (target: { src: string; title: string; name: string }, trigger: HTMLButtonElement) => void;
 }) {
   const [failed, setFailed] = useState(false);
@@ -142,7 +144,10 @@ function ImageThumb({
       type="button"
       aria-label={`查看图片 ${label}`}
       onClick={(event) => onPreview({ src: url, title: label, name: file.name || "image.png" }, event.currentTarget)}
-      className="press cursor-pointer overflow-hidden rounded-lg border border-border bg-surface p-0 outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg"
+      className={cn(
+        "press cursor-pointer overflow-hidden rounded-lg border border-border bg-surface p-0 outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+        agent && "inline-flex max-w-full items-start",
+      )}
     >
       <img
         key={attempt}
@@ -150,7 +155,7 @@ function ImageThumb({
         alt={label}
         loading="lazy"
         onError={() => setFailed(true)}
-        className="block max-h-40 max-w-60 object-cover"
+        className={agent ? "block min-w-0 max-h-80 max-w-112 object-cover motion-fade" : "block max-h-40 max-w-60 object-cover"}
       />
     </button>
   );

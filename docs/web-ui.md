@@ -51,7 +51,7 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | `Markdown` | agent 的回答 | 正文 `text-md`（15/24），段距 12 px、标题 `h1`–`h6` 用 600 字重、嵌套列表（实心圆→空心圆→方块，有序数字等宽次要色，GFM 任务列表渲染为禁用的小勾选框）、行线表格（表头 13 px `semibold`、首尾列贴边、数字等宽、独立横滚）、3 px 圆角引用竖线、0.88 em 行内代码、1 px 下划线偏移 3 px 链接与 `hr`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；普通围栏代码块传给 `CodeBlock` 并带精选语言语法高亮（`highlight.tsx` + `lowlight`，只打进 Markdown 懒加载块，未知语言或超过 2,000 行 / 100 KB 保持纯文本），`diff`/`patch` 围栏走 diff 样式 |
 | `CodeBlock` | 代码、命令、输出、diff | 围栏代码圆角 12、`surface-sunken` 底（`data-well` 内为 `surface`）、32 px 顶栏（左 12 px 等宽语言名或「代码」，右悬停/聚焦/触控显示换行开关与 1.5 s 复制确认）、13/20 等宽默认横滚、超过 24 行带 32 px 淡出与「显示全部 N 行」（展开不限高，流式未闭合不折起）；`diff` 为圆角 8、12/18 等宽、单列 `+/−` 符号、`@@` 全宽分隔行，超过 320 px 内滚并附「展开全部」；命令与输出默认 10 行折起、展开最高 30 行内滚，能滚时可键盘聚焦 |
 | `NavStack` | 布局 H 推入导航 | 覆盖下的页面保持挂载，用 `inert`、`aria-hidden` 隐藏。触控和笔可从左缘 28 px 内右滑返回 |
-| `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper 对话 | agent 正文无气泡，用户靠右用 `bg-bubble-out` 和 `rounded-bubble`。日期和间隔时间单独显示，工作步骤折成一行。转交用独立卡，确认后发给 Smith。建议回复只填输入框。Smith、Leader 等普通会话用 `Timeline`，同样只给用户消息加气泡 |
+| `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper 对话 | agent 正文无气泡，用户靠右用 `bg-bubble-out` 和 `rounded-bubble`。日期和间隔时间单独显示，每条回答下的过程用与 `Timeline` 同一套「已处理 …」折起行和批量、单步组件，有出错或没有回答文字时自动展开。转交用独立卡，确认后发给 Smith。建议回复只填输入框。Smith、Leader 等普通会话用 `Timeline`，同样只给用户消息加气泡 |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
 | `Field` | 表单项的标签、说明、出错 | 基于 Base UI `Field`，把 `htmlFor`、`id`、`aria-describedby`、`aria-invalid`、`disabled`、`required` 接到里面的控件；出错行带图标和 `role="alert"` |
 | `Input`、`Textarea` | 单行、多行输入 | `outline` 或 `filled`。Input 常规 36/44 px，`sm` 为 32/44 px（鼠标 / 触控）。输入聚焦用柔和的 2 px 环，出错用红边。支持路径等宽字，Input 有前后槽，Textarea 可按行数自动长高 |
@@ -135,8 +135,8 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | 圆角 | px | 用在 |
 | --- | --- | --- |
 | `rounded-xs` | 4 | 键帽、行内代码 |
-| `rounded-sm` | 6 | 勾选框、小标签、分段滑块 |
-| `rounded-md` | 8 | 按钮、输入框、列表行、菜单项 |
+| `rounded-sm` | 6 | 勾选框、小标签、分段滑块、工具步骤行 |
+| `rounded-md` | 8 | 按钮、输入框、列表行、菜单项、工具输出框、diff |
 | `rounded-lg` | 12 | 卡片、菜单、浮层、代码块 |
 | `rounded-xl` | 16 | 对话框、面板、单行插话框 |
 | `rounded-2xl` | 24 | 文件拖放的提示轮廓 |
@@ -177,6 +177,7 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | `motion-appear` | 新出现的一条（新消息、新卡片）上浮 4px 淡入；只给新来的，不给重画的行（7.10） |
 | `motion-fade` | 主对话等内容区域切换时淡入 140 ms |
 | `motion-collapse` | Base UI 折叠面板的高度 |
+| `motion-shimmer` | 会话时间线正在跑的一步文字低对比扫光（2 秒线性，代替转圈；减弱动态效果下静置） |
 
 - 不引动画库：Base UI 的 `data-starting-style`、`data-ending-style` 和 CSS 的 `@starting-style` 够用，包也小。
 - 减弱动态效果（9.2）：所有过渡缩到 1ms，`press` 不再缩放；转圈照转（它是唯一说明还在干活的东西）。

@@ -4,8 +4,8 @@
 // The data is the same TurnView the agent timeline reads; only the
 // drawing differs. Pure; tests in chat.test.ts.
 
-import type { ProcessBlock } from "./process";
-import type { AttachmentView, Block, HandoffView, ToolCall, ToolKind, TurnView } from "./types";
+import { processSummary, type ProcessBlock } from "./process";
+import type { AttachmentView, Block, HandoffView, ToolKind, TurnView } from "./types";
 
 /** Above this gap inside one day, a time line: 「14:32」 (docs/layout.md 12.4). */
 export const TIME_LINE_GAP_MS = 15 * 60_000;
@@ -122,37 +122,22 @@ export function chatItems(turns: TurnView[], now: number, handoffs: readonly Han
   return items;
 }
 
-/** The kinds of thing a Fire Keeper does, in its own words (docs/layout.md 12.4). */
-const DID: Record<ToolKind, (n: number) => string> = {
-  read: (n) => `查了 ${n} 个文件`,
-  search: (n) => `搜了 ${n} 次`,
-  web: (n) => `看了 ${n} 个网页`,
-  edit: (n) => `记了 ${n} 条`,
-  run: (n) => `跑了 ${n} 条命令`,
-  agent: (n) => `找了 ${n} 个帮手`,
-  tasks: () => "更新了待办",
-  other: (n) => `用了 ${n} 次工具`,
-};
-
-const MAX_KINDS = 3;
-
 export interface ToolLine {
-  /** 「查了 3 个文件 · 记了 1 条」, three kinds at most, then 「等 5 件」. */
+  /** 「已处理 2 分 10 秒」 or 「已处理」. */
+  header: string;
+  /** 「查看 3 · 修改 1 个文件 +1 −0」 */
+  parts: string[];
+  /** Combined fold text, matching Timeline's finished-turn fold row (spec E/F). */
   text: string;
   failed: number;
 }
 
-/** The tool line under a reply; none when the reply used no tools. */
-export function toolLine(steps: ProcessBlock[]): ToolLine | undefined {
-  const calls: ToolCall[] = steps.flatMap((s) => (s.kind === "tools" ? s.calls : s.kind === "subagent" ? [{ id: s.id, kind: "agent" as const, summary: s.task, failed: s.state === "failed" }] : []));
-  if (calls.length === 0) return undefined;
-  const counts = new Map<ToolKind, number>();
-  for (const call of calls) counts.set(call.kind, (counts.get(call.kind) ?? 0) + 1);
-  const kinds = [...counts.entries()];
-  const shown = kinds.slice(0, MAX_KINDS).map(([kind, n]) => DID[kind](n));
-  const rest = kinds.slice(MAX_KINDS).reduce((n, [, c]) => n + c, 0);
-  if (rest) shown.push(`等 ${rest} 件`);
-  return { text: shown.join(" · "), failed: calls.filter((c) => c.failed).length };
+/** The per-reply process line under a reply (same words as Timeline's finished-turn fold, spec F); none without tools/subagents. */
+export function toolLine(steps: ProcessBlock[], durationMs?: number): ToolLine | undefined {
+  const hasSteps = steps.some((s) => (s.kind === "tools" ? s.calls.length > 0 : s.kind === "subagent"));
+  if (!hasSteps) return undefined;
+  const { header, parts, failed } = processSummary(steps, durationMs);
+  return { header, parts, text: parts.length > 0 ? `${header} · ${parts.join(" · ")}` : header, failed };
 }
 
 const DOING: Record<ToolKind, string> = {

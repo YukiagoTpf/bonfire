@@ -16,7 +16,7 @@
 ## 0. 原则
 
 - 0.1 平台原生优先：用系统的导航、列表、菜单、面板、控件。两端只共享含义（同一个操作、同一个状态、同一句话），外观各按平台，不互相移植。
-- 0.2 先用已有的：颜色、间距、圆角、动效从 token 取（第 4 节），组件从 `Components.swift`、`Components.kt` 取。页面里不写色值和随手的尺寸。
+- 0.2 先用已有的：颜色、间距、圆角、动效从 token 取（第 4 节）。iOS 组件见 `Components.swift`，共享 React 组件见 `web-ui.md` 第 2 节。页面里不写色值和随手的尺寸。
 - 0.3 少字：一个图标、一个数字说得清的，不写句子（第 11 节）。
 - 0.4 一个意思只说一次：状态、所在的电脑、项目名，分组标题说过了，行里就不再说。Web 的待答卡用中性底和一个红点。把 Worker 来源、跳转和多卡切换并入卡头。
 
@@ -37,7 +37,7 @@
 - 1.8 正在执行的按钮：显示转圈，宽度不变，不能再点（防连点）；读屏名字不变。
 - 1.9 一个意思一个图标，两端意思对上；同一屏上一个图标不表示两个意思。定下的（2026-11-03）：
 
-| 意思 | iOS（SF Symbols） | Android（`Icons.Rounded`） | Web（`src/ui/icons.tsx`，括号里是 lucide 的名字） |
+| 意思 | iOS（SF Symbols） | 旧 Android（历史） | 共享 React（`src/ui/icons.tsx`，括号里是 lucide 的名字） |
 | --- | --- | --- | --- |
 | 更多 | `ellipsis.circle` | `MoreHoriz` | `MoreIcon`（`Ellipsis`） |
 | 添加、新建（含新建会话） | `plus` | `Add` | `AddIcon`（`Plus`） |
@@ -98,7 +98,7 @@
 | 经……中转（2026-11-30） | `arrow.triangle.branch` | `AutoMirrored.AltRoute` | `SpaceRelayIcon`（`Route`） |
 | 代码块自动换行开关（Web，2026-12-01） | — | — | `WrapIcon`（`WrapText`） |
 
-  各端用自己实现里的图标（iOS 那列以 iOS 为准，Android 那列以 Android 为准，Web 那列以 `src/ui/icons.tsx` 为准；Web 的页面只从那里取图标，不直接引 lucide）。
+  iOS 用第一列。Android、桌面和 Web 的 React 界面从 `src/ui/icons.tsx` 取图标；Android 的原生控件用 drawable 资源。
 
   Web 另有一些两个 App 还没定图标的意思（思考、读文件、改文件、搜索、网页、待办、工具、计划、提问、权限、附件、前进、展开、返回、SuperAgent 等），在 `icons.tsx` 的第二段；App 那边定下来以后补进这张表。
 
@@ -112,15 +112,15 @@
 ## 2. 点按区域和间距
 
 - 2.1 最小点按区域：iOS 44×44 pt，Android 48×48 dp。
-- 2.2 看起来小的按钮，放大的是点按区域，不是图标：iOS 给 `.frame(width: 44, height: 44).contentShape(.rect)`；Android 用 `IconButton`（自带 48 dp）或 `minimumInteractiveComponentSize()`。
+- 2.2 放大点按区域时保留图标大小。iOS 给 `.frame(width: 44, height: 44).contentShape(.rect)`，Android 原生控件留 48 dp。
 - 2.3 整行可点时，整行都算，文字右边的空白也算（iOS `.contentShape(.rect)`）。
-- 2.4 间距用 4 的倍数：2、4、6、8、12、16、24、32。Android 是 `Space`（`theme/Theme.kt`），iOS 直接用同一组数，Web 是 Tailwind 的 `0.5`、`1`、`1.5`、`2`、`3`、`4`、`6`、`8`（lint 查）。页面左右边距 16。
+- 2.4 间距用 2、4、6、8、12、16、24、32。React 对应 Tailwind 的 `0.5`、`1`、`1.5`、`2`、`3`、`4`、`6`、`8`（lint 查）。页面左右边距 16。
 - 2.5 不在卡片里再套卡片。
 - 2.6 Web 触控底线：所有可点控件（含页头返回、可展开文件/步骤/Worker 行、电脑切换标签、输入框）命中区不低于 44×44 px；相邻 `sm` 图标按钮保留至少 8 px 间距（`gap-2`）以防扩充热区重叠；输入框与多行文本框在粗指针下不低于 16 px（`pointer-coarse:text-md`）。
 
 ## 3. 文字
 
-- 3.1 字号跟系统走（iOS Dynamic Type、Android 字体缩放）：用系统字号档（`.body`、`.caption`，`MaterialTheme.typography`），不写死数字。例外：终端和代码块。
+- 3.1 字号跟系统走（iOS Dynamic Type、Android 字体缩放）。iOS 和 Android 原生控件用系统字号档。终端和代码块用自己的等宽字号。
   - Web 终端保持等宽字。宽网格可横向滚动；接管后才按页面可用尺寸改远端网格。
   - Web 接管终端时，主指针为粗指针才显示触控按键栏。键盘设备在终端里用系统粘贴。
 - 3.2 中文的层级靠字号和颜色，不靠 600、700 两种粗细：中文字体在 600 以上常常看不出差别，或者被系统硬加粗、发糊。Web 端回答正文（`Markdown`）的标题（h1–h6）与表格表头用 `600`（`semibold`），其余界面控件仍用 `400`、`500`。
@@ -139,7 +139,7 @@
 
 ## 4. 颜色和深色
 
-- 4.1 颜色从 token 取：iOS 是 `Shared/Palette.swift`（`StateTone`、`Color.ember`、`Color.ink`，App 和小组件共用），Android 是 `theme/Theme.kt`（`palette`、`StatePalette`、`Radius`、`Motion`）。页面里不写十六进制色值。不是状态的东西用下面这几个（2026-11-03 加），两端取值一样：
+- 4.1 颜色从 token 取。iOS 用 `Shared/Palette.swift`，React 见 `web-ui.md` 第 3.2 节，Android 原生控件跟系统主题。页面里不写十六进制色值。通用色见下表。
 
 | token | 用在 | 浅色 | 深色 |
 | --- | --- | --- | --- |

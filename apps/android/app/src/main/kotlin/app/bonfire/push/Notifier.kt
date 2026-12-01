@@ -19,11 +19,10 @@ import app.bonfire.data.Spaces
 import app.bonfire.data.parsePairRequestPush
 import app.bonfire.live.Live
 import app.bonfire.live.LiveNotification
-import app.bonfire.ui.agentLabel
-import app.bonfire.ui.displayLabel
-import app.bonfire.ui.duration
-import app.bonfire.ui.theme.Ember
-import androidx.compose.ui.graphics.toArgb
+import app.bonfire.live.agentLabel
+import app.bonfire.live.displayLabel
+import app.bonfire.live.duration
+import app.bonfire.live.EMBER_ARGB
 import bonfire.v1.Answer
 import bonfire.v1.Answers
 import bonfire.v1.Attention
@@ -167,7 +166,7 @@ object Notifier {
         )
         val b = NotificationCompat.Builder(ctx, NEEDS_YOU)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(Ember.toArgb())
+            .setColor(EMBER_ARGB)
             .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)
             .setAutoCancel(true)
@@ -193,7 +192,7 @@ object Notifier {
         )
         val b = NotificationCompat.Builder(ctx, NEEDS_YOU)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(Ember.toArgb())
+            .setColor(EMBER_ARGB)
             .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)
             .setAutoCancel(true)
@@ -278,7 +277,7 @@ object Notifier {
     private fun base(ctx: Context, channel: String, hub: String, session: String, d: Map<String, String>) =
         NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setColor(Ember.toArgb())
+            .setColor(EMBER_ARGB)
             .setSubText(listOf(d["machine"].orEmpty(), d["agent"]?.let(::agentLabel).orEmpty()).filter { it.isNotBlank() }.joinToString(" · "))
             .setWhen(d["ts"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)

@@ -1,10 +1,7 @@
 package app.bonfire
 
 import android.app.Application
-import app.bonfire.data.Files
 import app.bonfire.data.Hubs
-import app.bonfire.data.Personas
-import app.bonfire.data.RepoFaces
 import app.bonfire.push.CardAnswer
 import app.bonfire.push.Notifier
 import app.bonfire.push.Push
@@ -28,11 +25,8 @@ class BonfireApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifier.channels(this)
-        Files.init(this)
-        Personas.init(this)
-        RepoFaces.init(this)
         push = Push(this)
-        hubs = Hubs(this, scope, push, shell = true)
+        hubs = Hubs(this, scope, push)
         updater = Updater(this, scope, hubs)
         shell = ShellController(this)
     }

@@ -42,7 +42,6 @@ import androidx.glance.text.TextStyle
 import app.bonfire.BonfireApp
 import app.bonfire.MainActivity
 import app.bonfire.push.Notifier
-import app.bonfire.ui.theme.StatePalette
 
 /**
  * The home-screen widget (docs/m4.md): counts by state and the most
@@ -119,9 +118,8 @@ class SummaryWidget : GlanceAppWidget() {
             ))
             Spacer(GlanceModifier.width(8.dp))
             if (e.state == "needs_you") {
-                val tone = StatePalette.needsYou
                 Text("等你", maxLines = 1, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                    color = ColorProvider(tone.textLight, tone.textDark)))
+                    color = ColorProvider(Color(0xFFC4282E), Color(0xFFFF8F92))))
             } else {
                 Text(e.machine, maxLines = 1, style = TextStyle(fontSize = 12.sp, color = GlanceTheme.colors.onSurfaceVariant))
             }
@@ -135,9 +133,9 @@ class SummaryWidget : GlanceAppWidget() {
     }
 
     private fun dot(state: String): Color = when (state) {
-        "needs_you" -> StatePalette.needsYou.dot
-        "working" -> StatePalette.working.dot
-        else -> StatePalette.unread.dot
+        "needs_you" -> Color(0xFFE5484D)
+        "working" -> Color(0xFFF5A524)
+        else -> Color(0xFF30A46C)
     }
 
     /** The app, on what needs you when something does. */

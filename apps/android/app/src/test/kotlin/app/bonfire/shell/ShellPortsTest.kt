@@ -1,7 +1,7 @@
 package app.bonfire.shell
 
 import app.bonfire.net.HubError
-import app.bonfire.net.HubLink
+import app.bonfire.net.HubProtocol
 import bonfire.v1.DeviceRole
 import bonfire.v1.Env
 import bonfire.v1.Envelope
@@ -72,7 +72,7 @@ class ShellPortsTest {
                         assertEquals(9L, outbound.receive().tunnel_ack?.received)
 
                         ports.close()
-                        assertEquals(HubLink.DISCONNECTED, port.failure.value)
+                        assertEquals(HubProtocol.DISCONNECTED, port.failure.value)
                         assertEquals(-1, withContext(Dispatchers.IO) { first.getInputStream().read() })
                         assertFalse(outbound.tryReceive().isSuccess)
                         assertTrue(replies.receive(data(one, "late"), ports::receive))

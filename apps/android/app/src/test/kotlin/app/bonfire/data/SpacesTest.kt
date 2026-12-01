@@ -1,31 +1,11 @@
 package app.bonfire.data
 
-import app.bonfire.net.LinkStatus
-import app.bonfire.ui.homeOf
-import app.bonfire.ui.needsYouCount
-import bonfire.v1.Attention
-import bonfire.v1.Board
-import bonfire.v1.BoardColumn
-import bonfire.v1.Env
 import bonfire.v1.FleetUpdate
-import bonfire.v1.Interaction
-import bonfire.v1.InteractionState
 import bonfire.v1.LinkedSpace
-import bonfire.v1.Machine
-import bonfire.v1.PermissionRequest
-import bonfire.v1.SessionRef
-import bonfire.v1.SessionRole
-import bonfire.v1.SessionState
-import bonfire.v1.SessionSummary
-import bonfire.v1.Welcome
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class SpacesTest {
     private class MemoryActiveHubStore(initial: String? = null) : ActiveHubStore {
@@ -39,52 +19,13 @@ class SpacesTest {
     private fun fakeHub(
         id: String,
         name: String,
-        sessions: List<SessionSummary> = emptyList(),
-        interactions: List<Interaction> = emptyList(),
-        envs: List<Env> = emptyList(),
-        status: LinkStatus = LinkStatus.Online(Welcome(hub_name = name, capabilities = listOf(BRIEFS_CAP, TEAMS_CAP))),
-        heardAt: Long = 10_000L,
         url: String = "https://$id.example.com",
         pin: String = "",
-        transport: SpaceTransport = SpaceTransport.Direct,
-        machines: Map<String, Machine> = mapOf(
-            "m1" to Machine(machine_id = "m1", name = "my-mac", online = true),
-        ),
+        relayed: Boolean = false,
     ) = HubState(
         account = HubAccount(url, id, name, "d1", "owner", "tok", pin),
-        status = status,
-        fleet = Fleet(
-            rev = 1,
-            machines = machines,
-            envs = envs.associateBy { "${it.machine_id}/${it.env_id}" },
-            sessions = sessions.associateBy { it.ref.key() },
-            interactions = interactions.associateBy { it.id },
-        ),
-        heardAt = heardAt,
-        transport = transport,
-    )
-
-    private fun session(
-        id: String,
-        project: String,
-        waiting: Boolean = false,
-        role: SessionRole = SessionRole.SESSION_ROLE_UNSPECIFIED,
-        envId: String = "native",
-    ) = SessionSummary(
-        ref = SessionRef(machine_id = "m1", env_id = envId, session_id = id),
-        title = id,
-        workspace_name = project,
-        role = role,
-        state = if (waiting) SessionState.SESSION_STATE_NEEDS_YOU else SessionState.SESSION_STATE_WORKING,
-        attention = if (waiting) Attention.ATTENTION_WAITING_ON_YOU else Attention.ATTENTION_RUNNING,
-        updated_at_ms = 100L,
-    )
-
-    private fun pendingCard(id: String, sessionId: String) = Interaction(
-        id = id,
-        session = SessionRef(machine_id = "m1", env_id = "native", session_id = sessionId),
-        state = InteractionState.INTERACTION_STATE_PENDING,
-        permission = PermissionRequest(tool_name = "Bash", summary = "echo ok"),
+        fleet = Fleet(),
+        relayed = relayed,
     )
 
     @Test
@@ -124,122 +65,6 @@ class SpacesTest {
         val stale = ActiveSpace(staleStore)
         assertEquals("personal", stale.reconcile(states))
         assertEquals("personal", staleStore.load())
-    }
-
-    @Test
-    fun scopingSeparatesSameNamedProjectsBadgesKeepersAndBoardsAcrossHubs() {
-        val personal = fakeHub(
-            "personal",
-            "个人",
-            sessions = listOf(
-                session("p1", "bonfire", waiting = true),
-                session("pk", "bonfire", waiting = false, role = SessionRole.SESSION_ROLE_KEEPER),
-            ),
-            interactions = listOf(pendingCard("ix-p", "p1")),
-        )
-        val work = fakeHub(
-            "work",
-            "公司",
-            sessions = listOf(
-                session("w1", "bonfire", waiting = true),
-                session("w2", "bonfire", waiting = true),
-                session("wk", "bonfire", waiting = false, role = SessionRole.SESSION_ROLE_KEEPER),
-                session("wb", "bonfire", envId = "plugin:plaza"),
-            ),
-            interactions = listOf(
-                pendingCard("ix-w1", "w1"),
-                pendingCard("ix-w2", "w2"),
-            ),
-            envs = listOf(
-                Env(
-                    machine_id = "m1",
-                    env_id = "plugin:plaza",
-                    name = "plaza",
-                    host_kind = "plugin",
-                    caps = listOf("send", BOARD_CAP),
-                    board = Board(listOf(BoardColumn(id = "todo", name = "待处理", droppable = true))),
-                ),
-            ),
-        )
-        val all = listOf(personal, work)
-        val now = 15_000L
-
-        val personalScoped = Spaces.scope(all, "personal")
-        val personalProjects = Projects.group(placed(personalScoped, now))
-        assertEquals(listOf("personal|m1/native/p1", "personal|m1/native/pk"),
-            personalProjects.single { it.name == "bonfire" }.sessions.map { it.id })
-        assertEquals(1, needsYouCount(personalScoped, now))
-        assertEquals(1, homeOf(personalScoped, now).waitingCount)
-        assertEquals(listOf("personal"), keeperTargets(personalScoped, now).map { it.hubId }.distinct())
-        assertTrue(BoardEnv.all(personalScoped, now).isEmpty())
-
-        val workScoped = Spaces.scope(all, "work")
-        val workProjects = Projects.group(placed(workScoped, now))
-        assertEquals(
-            listOf("work|m1/native/w1", "work|m1/native/w2", "work|m1/native/wk", "work|m1/plugin:plaza/wb"),
-            workProjects.single { it.name == "bonfire" }.sessions.map { it.id },
-        )
-        assertEquals(2, needsYouCount(workScoped, now))
-        assertEquals(2, homeOf(workScoped, now).waitingCount)
-        assertEquals(listOf("work"), keeperTargets(workScoped, now).map { it.hubId }.distinct())
-        assertEquals(listOf("work"), BoardEnv.all(workScoped, now).map { it.hubId })
-        assertEquals(listOf("work|m1/plugin:plaza"), BoardEnv.all(workScoped, now).map { it.id })
-    }
-
-    @Test
-    fun switcherHiddenForSingleHubAndRedDotShowsOnlyOtherWaitingHubs() {
-        val now = 20_000L
-        val personal = fakeHub("personal", "个人", sessions = listOf(session("p1", "bonfire", waiting = true)))
-        assertTrue(Spaces.switcher(emptyList(), null, now).isEmpty())
-        assertTrue(Spaces.switcher(listOf(personal), "personal", now).isEmpty())
-
-        val workWaiting = fakeHub(
-            "work",
-            "公司",
-            sessions = listOf(session("w1", "repo", waiting = true)),
-            interactions = listOf(pendingCard("ix-w", "w1")),
-        )
-        val labQuiet = fakeHub(
-            "lab",
-            "实验室",
-            sessions = listOf(session("l1", "lab", waiting = false)),
-        )
-        val items = Spaces.switcher(listOf(personal, workWaiting, labQuiet), activeHubId = "personal", now = now)
-        assertEquals(listOf("personal", "work", "lab"), items.map { it.hubId })
-        assertTrue(items[0].active)
-        assertFalse(items[0].hasWaiting) // active hub never shows an "other space" red dot
-        assertFalse(items[1].active)
-        assertTrue(items[1].hasWaiting)
-        assertFalse(items[2].active)
-        assertFalse(items[2].hasWaiting)
-    }
-
-    @Test
-    fun unreachableNoticeFormatsSpaceNameAndCacheTime() {
-        val now = 1_700_000_000_000L
-        val sameDayHeard = now - 600_000L
-        val olderDayHeard = now - 3 * 24 * 60 * 60_000L
-        val offlineStatus = LinkStatus.Offline(since = now - 10_000L, reason = "io")
-
-        val online = fakeHub("personal", "个人", status = LinkStatus.Online(Welcome()), heardAt = sameDayHeard)
-        assertNull(Spaces.unreachableNotice(online, now))
-
-        val brieflyOffline = fakeHub("personal", "个人", status = LinkStatus.Offline(since = now - 2_000L, reason = "io"), heardAt = sameDayHeard)
-        assertNull(Spaces.unreachableNotice(brieflyOffline, now))
-
-        val rejected = fakeHub("personal", "个人", status = LinkStatus.Rejected(code = 401), heardAt = sameDayHeard)
-        assertNull(Spaces.unreachableNotice(rejected, now))
-
-        val cachedSameDay = fakeHub("work", "公司", status = offlineStatus, heardAt = sameDayHeard)
-        val expectedHm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sameDayHeard))
-        assertEquals("连不上 公司，显示的是 $expectedHm 的缓存", Spaces.unreachableNotice(cachedSameDay, now))
-
-        val cachedOlderDay = fakeHub("work", "公司", status = offlineStatus, heardAt = olderDayHeard)
-        val expectedMdHm = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date(olderDayHeard))
-        assertEquals("连不上 公司，显示的是 $expectedMdHm 的缓存", Spaces.unreachableNotice(cachedOlderDay, now))
-
-        val neverHeard = fakeHub("work", "公司", status = offlineStatus, heardAt = 0L)
-        assertEquals("连不上 公司，显示的是缓存", Spaces.unreachableNotice(neverHeard, now))
     }
 
     @Test
@@ -299,8 +124,7 @@ class SpacesTest {
     }
 
     @Test
-    fun linkedSpaceWaitingLightsRedDotAndDecodesIncrementalUpdates() {
-        val now = 20_000L
+    fun decodesIncrementalLinkedSpaceUpdates() {
         var personalFleet = Fleet().apply(
             FleetUpdate(
                 rev = 2,
@@ -316,35 +140,6 @@ class SpacesTest {
         personalFleet = personalFleet.apply(FleetUpdate(rev = 3))
         assertEquals(2, personalFleet.spaces["work"]?.waiting)
 
-        val personal = fakeHub("personal", "个人").copy(fleet = personalFleet)
-        val workOffline = fakeHub(
-            "work",
-            "公司",
-            status = LinkStatus.Offline(since = now - 10_000L, reason = "io"),
-        )
-        val labOffline = fakeHub(
-            "lab",
-            "实验室",
-            status = LinkStatus.Offline(since = now - 10_000L, reason = "io"),
-        )
-
-        val items = Spaces.switcher(listOf(personal, workOffline, labOffline), activeHubId = "personal", now = now)
-        assertEquals(listOf("personal", "work", "lab"), items.map { it.hubId })
-        assertTrue(items[1].hasWaiting)
-        assertFalse(items[2].hasWaiting)
-
-        // When target comes online with its own clean fleet, live own fleet wins over stale LinkedSpace waiting.
-        val workCleanOnline = fakeHub("work", "公司", transport = SpaceTransport.Relay("personal", "个人"))
-        val onlineItems = Spaces.switcher(listOf(personal, workCleanOnline), activeHubId = "work", now = now)
-        assertEquals("经个人中转", onlineItems[1].relayDescription)
-        assertFalse(onlineItems[1].hasWaiting)
-
-        // When the relaying hub itself is offline, cached LinkedSpace does not raise a red dot.
-        val personalOffline = personal.copy(status = LinkStatus.Offline(since = now - 10_000L, reason = "io"))
-        val offlineItems = Spaces.switcher(listOf(personalOffline, workOffline), activeHubId = "personal", now = now)
-        assertFalse(offlineItems[1].hasWaiting)
-        assertNull(onlineItems[0].relayDescription)
-
         // Non-empty `spaces` replaces the table; `full = true` with empty clears it.
         val updated = personalFleet.apply(
             FleetUpdate(rev = 4, spaces = listOf(LinkedSpace(hub_id = "work", name = "公司", waiting = 0, reachable = false, relay = false))),
@@ -355,7 +150,7 @@ class SpacesTest {
     }
 
     @Test
-    fun relayRouteRequiresOnlineOtherHubListingTargetWithRelayTrue() {
+    fun relayRouteUsesCachedDirectHubListingTargetWithRelayTrue() {
         fun withSpaces(h: HubState, vararg spaces: LinkedSpace) = h.copy(
             fleet = h.fleet.apply(FleetUpdate(rev = 2, full = true, spaces = spaces.toList())),
         )
@@ -365,7 +160,7 @@ class SpacesTest {
             LinkedSpace(hub_id = "work", relay = true, reachable = true),
         )
         val offlineRelay = withSpaces(
-            fakeHub("offline", "离线", status = LinkStatus.Offline(since = 0L, reason = "io")),
+            fakeHub("offline", "离线"),
             LinkedSpace(hub_id = "work", relay = true, reachable = true),
         )
         val noRelayFlag = withSpaces(
@@ -381,19 +176,22 @@ class SpacesTest {
             LinkedSpace(hub_id = "work", relay = true, reachable = true),
         )
         val alreadyRelayed = withSpaces(
-            fakeHub("hop", "二跳", transport = SpaceTransport.Relay("personal", "个人")),
+            fakeHub("hop", "二跳", relayed = true),
             LinkedSpace(hub_id = "work", relay = true, reachable = true),
         )
 
-        // Rejected: self, offline hub, relay=false, unlisted target, plaintext URL, already relayed.
+        // Rejected: self, relay=false, unlisted target, plaintext URL, already relayed.
         assertNull(
             Spaces.relayRoute(
                 "work",
-                listOf(workSelf, offlineRelay, noRelayFlag, missingTarget, plaintextHttp, alreadyRelayed),
+                listOf(workSelf, noRelayFlag, missingTarget, plaintextHttp, alreadyRelayed),
             ),
         )
 
-        // Selects valid online hub listing target with relay=true and prefers reachable=true.
+        // A cached fleet works while its relay hub has no page wire.
+        assertEquals("offline", Spaces.relayRoute("work", listOf(offlineRelay))?.viaHubId)
+
+        // Prefer reachable=true when multiple relay hubs list the target.
         val unreachedRelay = withSpaces(
             fakeHub("p1", "备选", url = "https://p1.example.com:8443", pin = "sha256:" + "ab".repeat(32)),
             LinkedSpace(hub_id = "work", relay = true, reachable = false),
@@ -404,7 +202,7 @@ class SpacesTest {
         )
         val chosen = Spaces.relayRoute(
             "work",
-            listOf(workSelf, offlineRelay, noRelayFlag, unreachedRelay, reachedRelay),
+            listOf(workSelf, noRelayFlag, unreachedRelay, reachedRelay),
         )
         assertEquals(
             RelayRoute(

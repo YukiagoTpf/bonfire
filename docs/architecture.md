@@ -355,7 +355,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | 形态 | 用法 | 界面 |
 | --- | --- | --- |
 | 合上，用外屏 | **遥控器**：快速处理「等你」 | 外屏就是一块普通手机屏幕，用单栏布局，底部是三个标签。打开 App 先看到「现在」（第 5.5 节：Keeper、等你、在跑的 Leader、新进展、独行）；电脑的状态在「电脑」标签里。按钮做大，单手就能允许、拒绝、选选项、批准计划 |
-| 展开，用内屏 | **大屏** | 竖着横着都一样：最左边一条窄栏是三个标签和置顶的项目；「现在」换成项目树（项目 → Keeper → 在跑的 Leader，`ui/Tree.kt`），别的标签是列表（项目页、电脑页也在这一栏里往里推）；右边是选中的会话，够宽（640 dp 起）时会话右边再放简报和队伍（`layout.md` 第 11.5 节）。不自动摆出终端；会话页上点「终端」，终端在会话那一栏里打开 |
+| 展开，用内屏 | **大屏** | 竖着横着都一样：最左边一条窄栏是三个标签和置顶的项目；「现在」换成项目树（项目 → Keeper → 在跑的 Leader），别的标签是列表（项目页、电脑页也在这一栏里往里推）；右边是选中的会话，够宽（640 dp 起）时会话右边再放简报和队伍（`layout.md` 第 11.5 节）。不自动摆出终端；会话页上点「终端」，终端在会话那一栏里打开 |
 | 半折，像小笔记本那样立着 | **迷你终端** | 只在已经打开了终端时生效：终端挪到上半屏（接管时尺寸按上半屏算），下半屏是输入框和快捷键栏（Esc、Tab、方向键、Ctrl、Shift+Tab 切换模式……） |
 
 另外两个想法：
@@ -409,7 +409,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - **插件管**：数据从哪来、怎么翻译成会话和条目、操作怎么落地、它自己的登录凭据。
 - **在 App 里**：这台电脑下多一个环境，会话的工作区名照常决定它算哪个项目（`layout.md` 第 3.2 节）。
   - 环境的 `caps` 说它能做什么：新建、发消息、中断、结束、终端（含按键、读屏）、设置、文件、命令、回到电脑、看板（`internal/protocol/caps.go`，`protocol.md` 第 11.11 节）。herdr 的环境不填，什么都能做。
-  - 两个 App 按它藏掉做不了的按钮（iOS `EnvCaps.swift`，Android `EnvCaps.kt`）：插件环境的 `caps` 空着就是只读；回答卡片不看 `caps`。真点到做不了的，插件回 `unsupported`。
+  - 客户端按环境能力藏掉做不了的按钮：插件环境的 `caps` 空着就是只读；回答卡片不看 `caps`。真点到做不了的，插件回 `unsupported`。
 - **不做**（收束）：
   - 插件不画自己的界面，不下发网页、脚本。App 只画 Bonfire 定义过的数据形状。
   - 不做插件市场、签名、自动更新。
@@ -417,7 +417,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 - **MCP 工具**：无界面运行时新建或唤醒会话时按保存的角色挑选服务。Claude 读会话私有的配置文件，Codex 收到单个服务的覆盖项，Agy 和 Grok 用 ACP 的 `mcpServers`。本机启动器根据私有描述文件启动 MCP 子进程，密钥在启动子进程时从插件数据目录读取，只放进它的环境变量。缺配置或密钥的服务跳过。P1a 的 Pi 和 herdr 会话跳过 MCP 注入。
 - **以后加能力**：插件在握手的 `capabilities` 里声明，Bonfire 定义新的数据形状、在两个 App 里画，插件往里填。
 
-**看板**（能力名 `board`）：2026-11-04 预留，2026-11-06 定了形状，同一天做了后端（hub、daemon、`examples/echo-plugin`）和两个 App（iOS `BoardView.swift`，Android `BoardPage.kt`）。
+**看板**（能力名 `board`）：2026-11-04 预留，2026-11-06 定了形状，同一天做了后端（hub、daemon、`examples/echo-plugin`）和当时的两个 App。
 
 - 给会话很多的 agent 平台用（一个 issue 一个会话）。用户 2026-11-04 说别的东西不太需要 issue 来管，所以只做这一种形状。
 - 卡片就是会话，不另起一套数据：
@@ -1347,8 +1347,8 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 1. **发版**：Mac 上 `make release-android`（`apps/android/release.sh`）：编译、R8 压缩、签名，`bonfire release` 用命令行客户端的 owner token 传到 hub（`POST /v1/app/releases`，`protocol.md` 第 3.4 节）。更新说明是上一个版本以来的提交标题。
 2. **存**：hub 每个平台只留最近 3 个版本，放在数据目录的 `releases/<平台>/` 下（`<版本号>.pkg` 和 `<版本号>.json`）。
 3. **检查**：App 启动、回到前台时问每个 hub 的 `GET /v1/app/latest`，最多 1 小时一次，取版本号最大的。有新版本时：
-   - 「现在」顶上一行「有新版本 0.1.0（68）· 更新」，关掉或点开后这个版本不再提示；下载、等授权、装失败时这一行一直在，显示进度或原因。
-   - 「电脑」页「管理」里的「检查更新」变成「有新版本」（搜索里也能找到），点开是更新对话框：当前版本、新版本、更新说明、进度（`ui/MachinesTab.kt`）。
+   - React 界面显示可安装的 build、下载进度或失败原因。
+   - 「Android 设置」里可查看当前版本和「检查更新」（`apps/web/src/android/AndroidSettings.tsx`）。
 4. **装**：下载（显示进度，断了从断点续）→ 校验大小和 SHA-256 → 没有「安装未知应用」权限就先带用户去系统设置，回来后接着装 → 交给 `PackageInstaller` → 系统确认 → 装好后旧进程被系统关掉，新版本发一条通知「Bonfire 已更新 · 点按打开」。
    - Android 12 起，上一版是 Bonfire 自己装的，就可以不弹确认（`USER_ACTION_NOT_REQUIRED`）。实测（2026-10-31，模拟器，Android 17）：从 adb 装的那版更新时要确认；之后 Bonfire 成了安装来源，系统不再问。
    - 有 Google Play 服务的手机上，Play Protect 每个新版本都会拦一下（「App scan recommended」，它没见过这个包）：展开「More details」点「Install without scanning」，或者让它扫描。不想每次都点，可以在 Play 商店的 Play Protect 设置里关掉扫描。
@@ -1400,7 +1400,7 @@ internal/version/             版本号和 build 号
 deploy/firelink/              systemd 单元、配置示例
 examples/echo-plugin/         插件的示例（第 5.7 节）
 integrations/team/            给 Keeper、Leader 的说明（第 5.8 节），打进 bonfire 程序
-apps/android/                 Android 原生外壳、系统功能与旧 Compose 页面
+apps/android/                 Android 原生外壳和系统功能
 apps/web/                     React 界面（网页、桌面、Android）
 apps/apple/                   SwiftUI（iOS、iPadOS），用 XcodeGen 生成工程
   Bonfire/                    App

@@ -1,6 +1,6 @@
 # Web 界面（apps/web）
 
-React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写法。界面的规矩还是 `ui-guidelines.md`；这里只写在 `apps/web` 里怎么落实。
+Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。界面规范见 `ui-guidelines.md`。这里写 `apps/web` 的做法。
 
 桌面入口用 `desktop.html`，通过桌面桥接给 `HubTransport` 注入连接。浏览器入口继续用同源 cookie。见 [桌面端设计](desktop.md)。
 
@@ -26,36 +26,38 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 | 原语 | 用在 | 规矩 |
 | --- | --- | --- |
-| `Button` | 写字的按钮 | variant：primary（一屏一个，1.6）、secondary（细边、`shadow-xs`）、ghost、danger（`danger-solid` 深红底白字，浅深一样）；size：sm、md（默认）、lg，高度是 `ctl-sm/md/lg`；按住 `press`；`busy` 转圈不变宽（1.8），读屏还念原来的字；`done` 对勾加字不变宽（1.12）；busy、done 时不能再点 |
-| `IconButton` | 小按钮 | 必填 `label`（动词 + 对象，1.2）；悬停 400ms 后显示同一句，相邻按钮之间直接切换；size：compact（20，删附件）、sm（`ctl-sm`）、md（`ctl-md`）；手指下点按区域透明补到 44；按住 `press press-icon` |
-| `Menu`、`MenuItem`、`MenuChoices` | 「⋯」、胶囊的选项 | `shadow-popover`、`motion-popup` 从触发点放大；一行 `ctl-row`；危险项最后、红色（1.5）；`detail` 放次要色的小字（「推荐」）；同一个菜单里有一项带图标，其它项也留出图标的位置，字对齐 |
+| `Button` | 写字的按钮 | `primary` 用实心墨色，`secondary` 用无边浅底，`ghost` 悬停出现底色，`danger` 用深红底白字。尺寸 `sm/md/lg` 对应 `ctl-sm/md/lg`，默认 `md`。支持圆形胶囊外形。执行中和完成时占原宽度且禁止重复点按 |
+| `IconButton` | 图标按钮 | 必填读屏名 `label`，也是悬停提示。常用 `sm/md`，删附件用 `compact`（20 px）。触控点按区补到 44 px，可选内收焦点环 |
+| `Menu`、`MenuItem`、`MenuChoices` | 菜单、胶囊选项 | 12 px 圆角、4 px 内边距、`shadow-popover` 和 `motion-popup`。行至少 `ctl-md` 高。图标、说明、快捷键和选中对勾各自对齐，危险项放最后 |
+| `MenuHighlight` | 菜单和下拉列表的高亮 | `Menu`、`Select` 和有菜单的 `Pill` 共用一块滑动底色。它跟随键盘或指针高亮项，遇到禁用项或指针移出时隐藏 |
+| `focusModality` | 焦点和提示 | 记录指针点按与键盘导航，写入 `data-input-modality`。鼠标关菜单时，焦点回到触发器而不闪焦点环或弹提示 |
 | `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」。有鼠标时显示 1–9、数字键选（8.11、8.12）。有预览时放在对应选项下方，保留缩进，不折行 |
 | `ConfirmDialog` | 改不回来的操作 | 居中、`max-w-dialog`、`motion-dialog`；红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
 | `Sheet` | 面板 | 窄屏从下面滑出（带抓手），宽屏从右边出（8.7）；`shadow-dialog`、遮罩 `bg-scrim`；只有正文滚 |
 | `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
-| `ListRow` | 会话行、项目行、Keeper 行、「独行 ›」 | 整行可点；侧栏和没有分割线的列表里四边缩进、圆角 `rounded-md`，有分割线的卡片里铺满；行不做颜色过渡（重排时不留残影）；尾部最多一个控件（1.4）；`meta` 放只读的数目；`size="lg"` 加第三行 `detail`、右边只读的 `aside`；`qualifier` 不截（7.7）；`chevron` 去别处 |
+| `ListRow` | 会话行、项目行 | 整行可点，最矮 `ctl-row`。`inset` 是内缩圆角行，`bleed` 铺满。悬停和选中用填色，无颜色过渡。尾部最多一个控件，`meta` 放只读数目，`qualifier` 保留用于区分的文字 |
 | `SessionAvatar`、`ProjectAvatar`、`FireKeeperAvatar` | 头像 | `ProjectAvatar` 优先以白底细边（`bg-avatar-backing` + `border-border`）展示 hub 同步的仓库头像（`/v1/blobs/{id}?session=...`），缺省或加载失败退回项目色（`projectColorIndex`，同 iOS/Android）+ 白色文件夹；`SessionAvatar` 任务模式下无 emoji 时退回 `ProjectAvatar`，角标按 `modelFamily(model, agent)`（`model/personas.ts`）展示对应模型家族人设圆图与 1.5px 家族色环（`--family-*`），未配置或失败退回 `AgentMark`；`FireKeeperAvatar` 圆形展示 `fire_keeper` 人设图，缺省退回应用图标 `bonfire-mark`。三者统一经 `useMediaUrl` 鉴权取图（同源 cookie / 跨域 `Authorization` + 本地 `blob:` 缓存） |
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
 | `Pill` | 模型、思考强度、权限模式、上下文 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
 | `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
-| `Tabs` | 分段切换 | 凹槽里一块滑块，滑块用 `ease-spring` 落位；总高 `ctl-sm`；数目用 `text-2xs` |
+| `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块用 `ease-standard`，数目用 `text-2xs` |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
-| `Card` | 卡片 | 圆角 12、细边加 `shadow-card`，内边距 16（`sm` 12）；`onOpen` 整张可点（只变底色，不缩放），按钮放 `trailing`、`footer`；`accent="waiting"` 是 1px 红色细边（不加厚光环），配头部红点、图标和字，不只靠颜色；卡片里不套卡片（2.5） |
-| `LineInput` | 卡片上的一行输入 | `ctl-md` 高，聚焦出淡蓝光环；组字的回车不发送，发送不禁用；发送键不实心（1.6）；可以受控；`onAttach` 同输入栏 |
-| `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`CountBadge`、`Tooltip` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；转圈是细线圆弧，一个会话页只转一个圈（9.7）；角标 0 不显示 |
+| `Card` | 卡片 | 圆角 12 px，内边距默认 16 px（`sm` 为 12 px）。通常用中性底和细边，`elevated` 加 `shadow-card`。会话待答卡用中性底和单个红点。可点的卡用填色反馈，内容里避免再套卡片 |
+| `LineInput` | 一行输入和发送 | 高度 `ctl-lg`。聚焦有淡色环，输入法组字的回车不发送。发送时输入框仍可编辑 |
+| `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`CountBadge` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；转圈是细线圆弧，一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
-| `Composer` | 输入栏 | 一个 20px 圆角、带 `shadow-composer` 的框：附件在最上，输入（`text-md`）在中间，下面一行是加文件、胶囊、发送或停止；聚焦时边变深，不出蓝框；长高到窗口高的四分之一（至少 200px）后在框里滚。布局 I 的 `SendBox` 用同一套样子（`ComposerAttachments.tsx` 的 `composerShell` 等）；行上的插话是小一号、没有阴影的一行。组字的回车不发送（3.6）；发送不禁用输入框（8.6）。附件：图片 56px 缩略图，文件是图标加名字和大小；删除键悬停或聚焦时出现（手指下一直在）；上传中、失败重传在文件的图标格里。拖文件进来是整块淡出的虚线框 |
+| `Composer` | 输入栏 | `rounded-3xl`、`shadow-composer`。附件在文字上方，底部是无边附件键、胶囊和圆形发送键。布局 I 的 `SendBox` 共用 `ComposerAttachments.tsx` 的外壳样式。单行插话用无阴影的小输入框。拖放层用虚线标出落点 |
 | `Markdown` | agent 的回答 | 正文 `text-md`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
-| `CodeBlock` | 代码、命令、输出、diff | 一种样子（3.8）：`surface-sunken` 底、圆角 12，顶上一行说明和复制；长的先显示一段加「显示全部」，展开最多约 30 行、在框里滚；能滚时能用键盘聚焦；复制后对勾 1.5 秒 |
-| `ShellPager`、`usePaneVisible` | 布局 H 的带子：侧边栏、Fire Keeper、Agents | 跟手翻页（夹角 30°、死区 12px、甩动 300px/s 或过半宽才翻、两端阻尼，`swipe.ts`、`shellSwipe.ts`，有单测），一次最多翻一步；能横滚的内容先滚到头再交出，自己处理拖动的内容标 `data-swipe-ignore`，左边缘 20px 留给系统返回。几页一直挂着，藏起来的 `inert` + `aria-hidden`，页面经 `usePaneVisible` 知道自己看不看得见；拖动时收键盘。布局 H 顶栏（`TopBar`）用 `useShellProgress` 驱动中间胶囊（左圆 Fire Keeper 头像 + 右「Agents」及红点，已在 Fire Keeper 页时再点头像开侧边栏，旁附读屏「打开侧边栏」按钮），`ShellMorph` 负责翻页时右侧按钮渐变。`ref` 的 `go` 给按钮用 |
-| `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper：`SessionView` 的 `chat` 模式 | 对话画成聊天（`layout.md` 第 12.4 节）：你的话在右、Fire Keeper 的在左，气泡 `bg-bubble-out`、`bg-bubble-in`，圆角 `rounded-bubble`，一组最后一个留尾角、旁边是篝火；有代码、表格、图片的气泡撑满，里面横滚。不画轮次块、时间段、思考；工具收成气泡下面一行（「查了 3 个文件 · 记了 1 条」），点开列每一步，有出错时前面红三角。日期线、隔 15 分钟以上的时间线，气泡上不写时间。还没出字时是一个带转圈的空气泡（9.7），出字后转圈挪到下面一行。转交是单独的卡，点「发给 X Smith」才发，发完收成「已交给 … ›」。输入栏不放模型、强度胶囊，换成最多两个建议回复（点了填进框）和 `@项目`（「交给 X Smith ×」）。Smith、Leader 的会话照旧用 `Timeline` |
+| `CodeBlock` | 代码、命令、输出、diff | `surface-sunken` 底，圆角 12 px。Markdown 代码块头部显示语言或「代码」及复制键。长内容可以展开、在框内滚。能滚时支持键盘聚焦，复制后显示对勾 |
+| `NavStack` | 布局 H 推入导航 | 覆盖下的页面保持挂载，用 `inert`、`aria-hidden` 隐藏。触控和笔可从左缘 28 px 内右滑返回 |
+| `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper 对话 | agent 正文无气泡，用户靠右用 `bg-bubble-out` 和 `rounded-bubble`。日期和间隔时间单独显示，工作步骤折成一行。转交用独立卡，确认后发给 Smith。建议回复只填输入框。Smith、Leader 等普通会话用 `Timeline`，同样只给用户消息加气泡 |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
 | `Field` | 表单项的标签、说明、出错 | 基于 Base UI `Field`，把 `htmlFor`、`id`、`aria-describedby`、`aria-invalid`、`disabled`、`required` 接到里面的控件；出错行带图标和 `role="alert"` |
-| `Input`、`Textarea` | 单行、多行输入 | 页面不再自己画输入框。`h-ctl-md`（`size="sm"` 是 `h-ctl-sm`）、细边、聚焦时淡蓝光环、出错红边；`mono` 给路径和地址；`Input` 有前后槽；`Textarea` 不能手拖，`autoGrow` + `maxRows` 自己长高 |
+| `Input`、`Textarea` | 单行、多行输入 | `outline` 或 `filled`。Input 常规 36/44 px，`sm` 为 32/44 px（鼠标 / 触控）。输入聚焦用柔和的 2 px 环，出错用红边。支持路径等宽字，Input 有前后槽，Textarea 可按行数自动长高 |
 | `Checkbox`、`Switch`、`RadioGroup` | 勾选、开关、单选 | 点标签就切换；手指下点按区域补到 44（2.2）；开关的滑块用 `ease-spring`，按住变宽 2px |
-| `Select` | 下拉选择 | 触发器同 `Input`，弹出同 `Menu`；选中的右边打勾，键盘可选 |
-| `Popover` | 挂在按钮上的小浮层 | 无箭头，最宽 `max-w-popover`，可带标题和说明 |
+| `Select` | 下拉选择 | 触发器尺寸和变体同 `Input`，浮层用 `MenuHighlight`。选中项右边打勾，支持键盘选择 |
+| `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`。Tooltip 为 8 px 圆角，使用 `bg-ink` |
 | `Badge` | 行内的小标签 | 默认中性（`bg-surface-sunken`）；`info`、`warning`、`danger` 是白底描边加有色字（对比度够 4.5:1），`success` 用新进展的浅绿；只表示真的状态（4.3），不当装饰 |
 | `Kbd` | 快捷键 | 等宽 `text-2xs`、`rounded-xs` |
 | `ToastProvider`、`useToast` | 不挡操作的短提示 | 窄屏底部居中、宽屏右下，最多叠 3 条，手指可以滑走；时长同 `Notice`（5.10：完成 2 秒、说明 4 秒，提醒、出错、进行中不自己消失） |
@@ -82,56 +84,67 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | --- | --- | --- | --- |
 | `text-2xs` | 11/16 | 11/16 | 角标数字、键帽 |
 | `text-xs` | 12/16 | 12/16 | 时间、分组标题、次要的一行字 |
-| `text-sm` | 13/18 | 14/20 | 按钮、胶囊、菜单项、行的第二行 |
+| `text-sm` | 13/20 | 14/20 | 按钮、胶囊、菜单项、行的第二行 |
 | `text-base` | 14/22 | 15/24 | 正文、行的标题、卡片正文 |
-| `text-md` | 15/26 | 16/26 | agent 的回答、输入栏 |
+| `text-md` | 15/24 | 16/26 | agent 的回答、输入栏 |
 | `text-lg` | 17/24 | 17/24 | 页面、面板的标题 |
 | `text-xl` | 20/28 | 20/28 | 对话框标题 |
-| `text-2xl`、`text-3xl` | 24、30 | 同 | 只给登录页 |
+| `text-2xl`、`text-3xl` | 24/32、30/36 | 同 | 根列表和项目大标题、登录页 |
 
-- 字重只有 400、500（3.2）。数字、时间、计数一律 `tabular-nums`。
+- 字重只有 400、500（3.2）。时间和计数用 `tabular-nums`。图标常用 16 px，Lucide 线宽为 1.75。
 - 字体先排中文字体再排 Segoe UI：Windows 上中文标点宽度才一致。
 
 | 控件高 | 鼠标 | 手指 | 用在 |
 | --- | --- | --- | --- |
 | `ctl-xs` | 24 | 32 | 行内的小按钮（复制、消息上的操作） |
-| `ctl-sm` | 28 | 36 | 小按钮、胶囊、标签页 |
-| `ctl-md` | 32 | 44 | 默认按钮、输入框、图标按钮 |
-| `ctl-lg` | 36 | 44 | 对话框、登录页的主按钮 |
-| `ctl-row` | 32 | 44 | 侧栏、菜单的一行 |
+| `ctl-sm` | 28 | 36 | 小按钮、胶囊、分段切换 |
+| `ctl-md` | 32 | 44 | 默认按钮、紧凑输入框、菜单项 |
+| `ctl-lg` | 36 | 44 | 常规表单输入、对话框和登录页主按钮 |
+| `ctl-row` | 34 | 44 | 侧栏及通用列表行 |
 
 写法：`h-ctl-md`、`size-ctl-sm`、`min-h-ctl-row`。手指下看起来小的按钮，用原语自带的透明外扩把点按区域补到 44（2.2）。
 
-宽度：对话的阅读栏最宽 `max-w-chat`（768），对话框 `max-w-dialog`（416），浮层 `max-w-popover`（320）。
+宽度：对话的阅读栏最宽 `max-w-chat`（704 px），对话框 `max-w-dialog`（416），浮层 `max-w-popover`（320）。
 
 ### 3.2 颜色、层级、圆角
 
-- 页面是白底（深色 `#18181B`），和 iOS 一样；侧栏、代码、凹进去的区域低一档 `surface-sunken`。卡片靠一条细边和很淡的阴影和页面分开，不靠灰底。
-- `hover`、`selected`、`border`、`border-strong` 是半透明的墨色（深色是半透明白），在页面、侧栏、卡片上看起来一样深。对比度测试把它们叠在 `bg`、`surface-sunken`、`surface-raised` 上算。
-- 实心按钮 `bg-ink`，悬停 `bg-ink-hover`，按下 `bg-ink-pressed`。红色实心按钮（结束、停止）用 `bg-danger-solid`（浅深都是深红底白字；`danger` 本身是给字用的，深色下太浅不能当底）。遮罩 `bg-scrim`。
-- 层级四档，每档一个阴影，深色多一圈很淡的内描边：
+| Token | 浅色 | 深色 | 用在 |
+| --- | --- | --- | --- |
+| `bg` | `#FFFFFF` | `#212121` | 页面和主对话 |
+| `surface` | `#FAFAFA` | `#282828` | 卡片和轻底色 |
+| `surface-raised` | `#FFFFFF` | `#2F2F2F` | 菜单、浮层、分段滑块 |
+| `surface-sunken` | `#F5F5F5` | `#171717` | 侧栏、检视栏、代码块 |
+| `text` | `#0D0D0D` | `#ECECEC` | 正文 |
+| `secondary` | `#5C5C5C` | `#B4B4B4` | 次要文字 |
+| `tertiary` | `#8A8A8A` | `#7D7D7D` | 提示和禁用 |
+| `bubble-out` | `#F2F2F2` | `#2F2F2F` | 用户消息 |
+
+- 悬停和选中用 `hover`、`selected` 填色。次按钮用 `control`、`control-hover`、`control-pressed`。浅色叠半透明墨色，深色叠半透明白色。`border` 和 `border-strong` 留给必要的边缘。
+- 主按钮用 `ink`、`ink-hover`、`ink-pressed`。危险按钮用 `danger-solid` 深红底、白字。`danger` 用于文字和图标，遮罩用 `scrim`。
+- 阴影按用途选。深色的浮层和对话框有淡内描边。普通卡片只用轻底色和细边。
 
 | 阴影 | 用在 |
 | --- | --- |
-| `shadow-card` | 页面上的卡片 |
-| `shadow-composer` | 输入栏 |
+| `shadow-xs` | 需要轻微层次的小控件 |
+| `shadow-card` | `elevated` 卡片 |
+| `shadow-composer` | 主输入栏 |
 | `shadow-popover` | 菜单、浮层、选择框、提示 |
 | `shadow-dialog` | 对话框、面板 |
+| `shadow-thumb` | 分段滑块、开关滑块 |
 
-- 圆角：里面的圆角 = 外面的圆角 − 两者之间的空隙（菜单 12、内边距 4，菜单项就是 8）。
-
-| 圆角 | 值 | 用在 |
+| 圆角 | px | 用在 |
 | --- | --- | --- |
 | `rounded-xs` | 4 | 键帽、行内代码 |
-| `rounded-sm` | 6 | 勾选框、小标签 |
-| `rounded-md` | 8 | 按钮、输入框、行、菜单项、工具调用行 |
-| `rounded-lg` | 12 | 卡片、菜单、浮层、代码块、提示行 |
-| `rounded-xl` | 16 | 对话框、面板 |
-| `rounded-2xl` | 20 | 输入栏 |
-| `rounded-bubble` | 18 | 聊天气泡 |
-| `rounded-full` | | 胶囊、头像、圆形图标按钮 |
+| `rounded-sm` | 6 | 勾选框、小标签、分段滑块 |
+| `rounded-md` | 8 | 按钮、输入框、列表行、菜单项 |
+| `rounded-lg` | 12 | 卡片、菜单、浮层、代码块 |
+| `rounded-xl` | 16 | 对话框、面板、单行插话框 |
+| `rounded-2xl` | 24 | 文件拖放的提示轮廓 |
+| `rounded-3xl` | 28 | 主输入栏 |
+| `rounded-bubble` | 18 | 用户气泡 |
+| `rounded-full` | 随大小 | 胶囊、头像、圆按钮 |
 
-- 焦点框：只在键盘聚焦时出（`:focus-visible`），2px `focus` 色。
+- 通用键盘焦点用 2 px 的 `:focus-visible` 轮廓（`focus` 55%）。按钮和行常用柔和的 2 px 环（`focus` 45%），按位置外移或内收。`focusModality` 避免指针操作归还焦点时显示导航环。文本输入聚焦仍保留柔和的输入环（`focus` 25%）。
 
 ### 3.3 动效
 
@@ -142,27 +155,27 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | `instant` | 80 | 按下、离开的浮层 |
 | `fast` | 140 | 悬停变色、浮层出现、换内容淡入 |
 | `base` | 200 | 对话框、折叠展开、新出现的东西 |
-| `slow` | 280 | 面板滑入、胶囊滑块 |
-| `slower` | 400 | 留给大的换位，目前不用 |
+| `slow` | 280 | 面板滑入、侧栏开合 |
+| `slower` | 400 | 较大过渡的预留档 |
 
 | 曲线 | 值 | 用在 |
 | --- | --- | --- |
 | `ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` | 进来 |
 | `ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | 出去 |
 | `ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | 移动、改大小 |
-| `ease-spring` | `linear(...)`，过冲约 3% | 滑块落位、红点出现 |
+| `ease-spring` | 与 `ease-standard` 同一曲线 | 沿用的令牌名，曲线没有过冲 |
 
 `motion.css` 的工具类（原语用，页面不自己写 transition）：
 
 | 工具类 | 做什么 |
 | --- | --- |
-| `press`、`press-icon` | 按住时缩一点（按钮 0.97；图标按钮再加 `press-icon`，0.92），只动画面，不动布局和点按区域 |
-| `motion-popup` | 菜单、浮层、提示：从触发点（Base UI 的 `--transform-origin`）由 96% 放大淡入 140ms；离开只淡出 80ms |
-| `motion-dialog` | 对话框：上移 8px、由 98% 放大、淡入 200ms；离开 140ms |
+| `press`、`press-icon` | 按住时只缩画面，默认比例 0.98，图标按钮 0.94。布局和点按范围保持原大小 |
+| `motion-popup` | 菜单、浮层和提示从 98% 大小、下移 2 px 的位置淡入 140 ms，离开淡出 80 ms |
+| `motion-dialog` | 对话框从 98% 大小、下移 4 px 的位置淡入 200 ms，离开淡出 140 ms |
 | `motion-scrim` | 遮罩淡入淡出 |
 | `motion-sheet-bottom`、`-end`、`-start` | 面板从边上滑进来 280ms，出去 200ms |
 | `motion-appear` | 新出现的一条（新消息、新卡片）上浮 4px 淡入；只给新来的，不给重画的行（7.10） |
-| `motion-fade` | 换了内容的区域（换会话、换标签页）淡入 140ms |
+| `motion-fade` | 主对话等内容区域切换时淡入 140 ms |
 | `motion-collapse` | Base UI 折叠面板的高度 |
 
 - 不引动画库：Base UI 的 `data-starting-style`、`data-ending-style` 和 CSS 的 `@starting-style` 够用，包也小。
@@ -183,18 +196,20 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 ## 5. 数据、fixtures、gallery
 
 - 页面只认 `Transport`（`src/model/transport.ts`），经 `useHub()`、`useTransport()` 拿。真的连接是 `src/net/HubTransport.ts`（第 8 节），gallery 和演示用 `FakeTransport`。
-- 显示一个会话的轮次的页面调 `useWatch(id)`（会话页、布局 I 的会话格和 Worker 格）：真的连接这时才订阅它（`protocol.md` 第 6.2 节）；没人看的会话只有摘要和卡片。
+- 显示一个会话的轮次的页面调 `useWatch(id)`（会话页和 Worker 页）：真的连接这时才订阅它（`protocol.md` 第 6.2 节）；没人看的会话只有摘要和卡片。
 - `FakeTransport` 按场景演：发消息会流式回答；忙时按投递方式排队、中途补充或等这一轮结束；回答卡片会改状态；`failActions` 让一次性操作失败（5.7）。
 - 场景在 `src/dev/fixtures/scenarios.ts`，数据只用占位值（`my-mac`、`dev-box`、`acme-api`、`/home/me/…`）。
 - gallery：`/dev/gallery/<屏幕>/<状态>`，顶上切浅深、宽度（360 / 768 / 1280 / 铺满）、字号，并可点「审阅总览」进并排审阅页。`/dev/frame/<屏幕>/<状态>` 是同一个状态铺满窗口，能直接在手机上点。主界面只有一套，按 frame 的宽度自己挑形态：窄于 1100 是布局 H，1100 起是布局 I；要看哪一种就把 frame 开成那么宽（`?open=<会话>` 先开一个会话）。会话页的状态也是在主界面里开着那个会话。
 - 加一个状态：在 `scenarios.ts` 加场景（或在 `dev/gallery/primitives.tsx`、`cards.tsx`、`motion.tsx` 加一个展示），再在 `dev/gallery/registry.tsx` 列出来。卡片只收数据，展示里直接写数据，不用假 hub。
 - gallery 里不再放布局候选（2026-11-27 定成布局 H、I，`layout.md` 第 12 节）。要试新的排法，在分支上改，不在 gallery 里并排放几套。
 
-### 5.1 审阅总览与动效页
+### 5.1 控件目录、审阅总览与动效
 
+- **原语目录**（`/dev/gallery/primitives/<状态>`）：`agent`、`buttons`、`notices`、`rows`、`avatars`、`controls`、`fields`、`composer`、`markdown`、`loading`、`surfaces`。按钮、表单和表面等页面并列展示可用的款式和状态，包括部分静态悬停、聚焦、按下、禁用及执行结果预览。
 - **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：分为「控件」「卡片」「页面（按布局）」「桌面端」「动效」。顶部可切换浅色、深色与宽度预设。默认并排展示 402、816、1440 三种宽度，可直接跳进完整 gallery。
 - **桌面端**（`desktop/*`）：登录各状态、「添加 Firelink」和已配对、未配对的「本机」面板。macOS 和 Windows 标题栏的系统按钮由审阅页模拟，其余复用桌面组件。登录与本机操作走审阅专用假 bridge。动效页另有登录状态切换、批准后打开空间和桌面面板开合。
-- **动效**（`src/dev/gallery/motion.tsx`，`motion/all`、`motion/reduced`）：顶部为「动效令牌」区，集中演示 `motion.css` 与 3.3 的整套令牌（`Button` / `IconButton` 的 `press` 与 `press-icon`、真实 `Menu` / `Tooltip` / `Popover` 的 `motion-popup`、`ConfirmDialog` 的 `motion-dialog`、`Sheet` 的 `motion-sheet-bottom/end`、增行列表的 `motion-appear`、视图切换的 `motion-fade`、`Disclosure` 的 `motion-collapse`，以及 5 档时长与 4 条缓动曲线各自的移动圆点对照表）；其下收录 Web 端全部 14 项真实界面动效——面板开合（`Sheet`）、布局 H 翻页与胶囊滑块（`ShellPager` + `TopBarCapsule` + `ShellMorph` + `Rise`）、侧边栏展开（`ShellPager` drawer + `NavSidebar`）、发送消息（`ChatTimeline` + `Composer`）、流式文本（`ChatTimeline` + `LazyMarkdown`）、转圈规则（`ui-guidelines 9.7`）、红点出现（`AskDot` + `TopBar` `@starting-style` 弹簧弹出）、卡片进出与行位稳定（`ui-guidelines 7.10` `SoloGroup` + `useInside` + `Reveal`）、提示行（`Notice` 2s/4s 自动消失与错误常驻）、空间切换（`SpaceSwitcher`）、中转标记（`SpaceSwitcher relayedBy` + `SpaceRelayIcon`）以及桌面端登录流与「本机」面板开合（2 项登录演示 + 1 项面板）。全部直接复用真实组件与原版 CSS 过渡，提供逐项「重播」、**慢放 0.25×**（实时放大 `--duration-instant`、`--duration-fast`、`--duration-base`、`--duration-slow`、`--duration-slower` 与 `--animate-spin` 令牌为 4 倍）及 **减弱动态效果** 切换（自动跟随系统 `prefers-reduced-motion: reduce`，同时支持手动模拟 1ms 瞬时过渡且仅 `Spinner [data-essential-motion]` 保持旋转）。
+- **双空间场景**：`desktop/spaces` 展示个人空间与公司空间的待答红点。`desktop/spaces-relay` 展示经个人空间中转。`desktop/spaces-offline` 展示公司空间不可达时的缓存提示。
+- **动效**（`src/dev/gallery/motion.tsx`，`motion/all`、`motion/reduced`）：展示第 3.3 节的工具类、时长和曲线，也演示消息、卡片、空间切换、桌面登录和「本机」面板。旧横带和胶囊作为独立组件示例保留。支持逐项重播、0.25× 慢放和减弱动态效果。
 - **静态子路径托管**：`npm run build:review` 输出完全自包含的 `apps/web/dist-review/`（`base: "./"` 相对资源路径、仅运行 `FakeTransport` 演示数据、hash 路由 `#/review` / `#/gallery/...` / `#/frame/...`），无需 hub 或服务端 SPA 重写，直接丢进任意静态文件服务器的任意子路径即可打开。
 
 ## 6. 四种构建
@@ -229,7 +244,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
   - 报错的情况：控制台报错；页面比窗口宽；同级元素互相压住（图标里的形状、文字里的行内元素不算）；字被裁掉又没有省略号；能聚焦的元素没有读屏名字；用户看得到的英文不在 `e2e/english.ts` 的名单里（agent、模型名这类，加上 fixtures 里 agent 和用户写的字）。
   - gallery 自己的说明文字带 `data-dev-note`，不算用户看得到的字。
   - `e2e/checks.spec.ts` 用故意出错的页面确认每种检查会报。
-  - `e2e/caps.spec.ts` 在 390 宽的手机上（会话页盖在带子上，胶囊都在一排）按能力点一遍输入栏和排队（8.13）：不能中途插话的 agent 没有「忙时」胶囊，排队的消息只能撤回；能插话的有胶囊，排队的消息能立即发送、撤回；权限模式按适配器的 id 传（`acceptEdits`），屏上显示 agent 自己的叫法（「accept edits」），对照表只在 `model/words.ts` 一处。
+  - `e2e/caps.spec.ts` 在 390 宽的手机上（会话从根列表推入）按能力点一遍输入栏和排队（8.13）：不能中途插话的 agent 没有「忙时」胶囊，排队的消息只能撤回；能插话的有胶囊，排队的消息能立即发送、撤回；权限模式按适配器的 id 传（`acceptEdits`），屏上显示 agent 自己的叫法（「accept edits」），对照表只在 `model/words.ts` 一处。
 
 ### 截图基线
 
@@ -253,7 +268,7 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 - **多空间（`src/spaces/`、`spaces.md` 第 2.3 节）**：
   - 发网页的主空间始终排第一位，沿用同源 cookie；额外空间在「管理 / 设置 → 空间 → 添加空间」输入目标地址与一次性设备码（或贴 `bonfire://kindle?...` 链接），跨域 `POST <目标>/v1/pair`（`credentials: "omit"`）拿回 web 设备 token 存 `localStorage`（`bonfire.spaces.v1`），另存当前空间（`bonfire.activeSpace.v1`）与主空间外观（`bonfire.space.serving.v1`）。
   - `SpaceManager` 为每个空间各自运行一条独立的 `HubTransport`：额外空间拨号前先以 `Authorization: Bonfire <token>` 调 `POST /v1/ws-ticket` 换 30 秒单次票据，再连 `wss://<目标>/v1/client?ticket=<票据>`（token 永不进 URL）；文件和头像经 `resolveMediaUrl` 带 `Authorization` 拉取并转成本地 `blob:` URL 缓存（上限 128 项 LRU 淘汰、人设更新/删除或会话移除时立即 `revokeObjectURL`，单组件卸载不中断共享在途拉取，`stop()` 时统一取消并回收）；跨域空间隐藏 Fire Keeper 头像写操作和主空间「移除这个 Firelink」（1.11）。
-  - 启动、每 2 分钟及 `online` 事件时探测额外空间可达性：可达才出现在侧栏顶部 `SpaceSwitcher`（仅 1 个空间可见时隐藏），不可达仅在设置中标「现在连不上」。当前额外空间断线先保留缓存显示「连不上 <空间>，显示的是 HH:mm 的缓存」与「重连」，若下一次探测仍断则切回主空间。各空间的草稿、滚动位置、上次停留页和置顶项目完全按空间隔离，移除额外空间只清本机数据。
+  - 启动、每 2 分钟及 `online` 事件时探测额外空间可达性：可达才出现在 `SpaceSwitcher`（H 在根列表标题下，I 在侧栏顶部，仅 1 个空间可见时隐藏），不可达仅在设置中标「现在连不上」。当前额外空间断线先保留缓存显示「连不上 <空间>，显示的是 HH:mm 的缓存」与「重连」，若下一次探测仍断则切回主空间。各空间的草稿、滚动位置、上次停留页和置顶项目完全按空间隔离，移除额外空间只清本机数据。
 - 端到端（cookie、配对、两个标签页、移除）要 HTTPS：`__Host-` cookie 在 http 上存不下。用 hub 的 `[web] dir` 指向 `dist/`，`tls.mode = "self"`，浏览器忽略证书错误；开发服务器的 token 方式（8.4）不受影响。
 - WebKit 端到端检查在 `apps/web` 运行 `npx playwright install webkit`（首次）和 `npm run test:webkit`。它构建生产网页和 Firelink，在回环地址的随机端口启动临时 HTTPS hub，退出时关闭进程并清理数据。不进默认的 `npm run scan`。
 - 这个检查验证响应头和页面内两份 CSP 同时生效时，WebKit 能保存 `__Host-bonfire` cookie、通过同源 WSS 连接、让两个标签页同时在线，并在移除配对后返回配对页。
@@ -297,9 +312,9 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 | 任务、账本 | 任务直接读 `fleet.tasks`，随 `FleetUpdate` 和 `Deleted{kind:"task"}` 实时更新，证据经 `GET /v1/blobs/{id}?session=<leader_session_id>` 复用 `MediaBlock`/`Lightbox`。Git 流水由 daemon 上报，项目页打开时经 `useWatchLedger` 订阅 `ledger/<project_id>` 并拉取 `LedgerPage(20)` 与 `LedgerNotes`（`protocol.md` 第 5.9 节），重连时自动重订并重取；收到 `merged_into` 自动切往目标项目，收到 `refetch` 静默重取不覆盖正在编辑的沉淀草稿 |
 | Fire Keeper 与转交 | `SessionRole.FIRE_KEEPER` 映为 `role: "super"`；空态按 `hub.role` 与本机在线 `runtime` 环境（`env.host_kind == "runtime"`，检查 `env.caps` 是否报 `ledger` 决定是否显示必填工作目录）提供「开一个 Fire Keeper」面板，默认选中首个 `claude` 启动配置。`SessionSummary.handoffs` 按 `created_at_ms` 混排进聊天时间线，4 种状态（`draft`/`sending`/`sent`/`failed`）经 `ConfirmHandoff` 确认并按 5.4、5.7 处理 `MaybeDoneError` |
 | Fire Keeper 头像 | 读 `fleet.personas["fire_keeper"]` 映成 `HubSnapshot.fireKeeperAvatar`（同源 `/v1/personas/fire_keeper?v=<image_id>`，带 `__Host-bonfire` cookie 取图）。owner 在「管理」页（布局 I「设置」）选图后前端居中裁成正方形并缩放到 512×512、编码至 512 KB 以内（`avatarImage.ts`），经同源 `PUT /v1/personas/fire_keeper` 上传、「恢复默认」发 `DELETE /v1/personas/fire_keeper`（404 视为幂等成功），出错用提示行（5.4、5.10）；非 owner 只看不改（1.11） |
-| 模型人设与仓库头像 | `fleet.personas` 的全部模型家族（`claude`、`gpt`、`deepseek`、`gemini`、`kimi`、`qwen`、`glm`、`grok`、`mistral`、`llama`、`minimax`、`doubao`、`other`）映成 `HubSnapshot.personas`（`/v1/personas/{family}?v=<image_id>`），随 `FleetUpdate` 更新和墓碑删除实时刷新；`SessionSummary.repo_avatar` 映成 `SessionView.repoAvatar`（`/v1/blobs/{id}?session=<key>`），项目头像按同项目最新 `updatedAt` 会话选取（同 iOS `Project.face`），在布局 H（侧栏、主页分组头、Smith 行、折叠树、项目页、会话页）与布局 I（侧栏项目行、工作区顶栏、LeaderBoard、会话/Worker 格顶栏、检视面板、项目页）统一展示 |
+| 模型人设与仓库头像 | `fleet.personas` 的全部模型家族（`claude`、`gpt`、`deepseek`、`gemini`、`kimi`、`qwen`、`glm`、`grok`、`mistral`、`llama`、`minimax`、`doubao`、`other`）映成 `HubSnapshot.personas`（`/v1/personas/{family}?v=<image_id>`），随 `FleetUpdate` 更新和墓碑删除实时刷新；`SessionSummary.repo_avatar` 映成 `SessionView.repoAvatar`（`/v1/blobs/{id}?session=<key>`），项目头像按同项目最新 `updatedAt` 会话选取（同 iOS `Project.face`），在根列表或侧栏的项目行、项目页和会话等相关位置展示 |
 | 机器插件（P1b） | 仅 owner 且 hub 确认 `plugins` 能力时在「管理」页显示「插件」入口（布局 H 管理页、布局 I 设置，1.11）。打开后经 `useWatchPlugins` 订阅 `plugins` 主题接收各机 `PluginState`（按 `revision` 丢弃旧快照），支持按机刷新、来源增删与浏览可用插件、两步预览确认安装与权限扩大升级（令牌过期/内容变更触发 `PluginApprovalExpiredError` 并给出「重新预览」，6.6）、类型化配置表单、只写密钥安全输入（`type="password"` + `autocomplete="off"`，发送前后清空内存字节且不记日志，原样展示缺少 TLS 错误，6.5）、带「同时删除数据」选项的破坏性卸载（6.1、6.3）以及分页审计 `PluginAudit` |
-| Firelink 插件（P1b2） | owner 且 Welcome 确认 `hub_plugins` 时，选择器第一项是 Firelink（`PluginRequest.hub`，目录键 `@hub`）。前台订阅 `plugin_approvals` 并在（重）连时拉 `HubPluginApprovals`；插件页顶上是待批准卡（完整 JSON 参数，收起时无「批准」，6.7），Fire Keeper / Agents 页顶是提醒行。`HubPluginDecide` 的过期回「已在别的设备上处理」，途中丢回复是 `MaybeDoneError`。审批不进推送 |
+| Firelink 插件（P1b2） | owner 且 Welcome 确认 `hub_plugins` 时，选择器第一项是 Firelink（`PluginRequest.hub`，目录键 `@hub`）。前台订阅 `plugin_approvals` 并在（重）连时拉 `HubPluginApprovals`；插件页顶上是待批准卡（完整 JSON 参数，收起时无「批准」，6.7），Web H 的根列表和 Fire Keeper 页、Web I 的主区用提醒行。`HubPluginDecide` 的过期回「已在别的设备上处理」，途中丢回复是 `MaybeDoneError`。审批不进推送 |
 
 运行时的实时与历史用户文字由 daemon 清理前置上下文，Web 直接显示收到的条目。排队使用原输入。
 
@@ -334,24 +349,15 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ## 9. 主界面：Web 这边的做法
 
-- 布局 H 的终端按钮打开独立页。布局 I 在该会话的格内打开终端，侧栏、标签栏和其它格照常可用。两种布局都保留被覆盖的会话。页面按现有协议订阅 `terminal/<会话>`，用 xterm.js 画原始帧。接管期间才发送按键、粘贴和尺寸。主指针为粗指针时显示触控按键栏；键盘设备在终端里用系统粘贴。Shift+Esc 把焦点从网格移回返回按钮。页面和 WebSocket 继续用同源 CSP。
+- 布局 H 的终端按钮打开独立页。布局 I 在该会话区域覆盖对话，侧栏仍可使用。两种布局都保留被覆盖的会话。页面按现有协议订阅 `terminal/<会话>`，用 xterm.js 画原始帧。接管期间才发送按键、粘贴和尺寸。主指针为粗指针时显示触控按键栏；键盘设备在终端里用系统粘贴。Shift+Esc 把焦点从网格移回返回按钮。页面和 WebSocket 继续用同源 CSP。
 - Gallery 的 `terminal` 有镜像、接管、被占用、被抢占、流结束五种假数据。同一路径按视口宽度显示布局 H 或 I；在手机或开启触控模拟的浏览器里看接管键栏。控制权与「回到电脑」依设备角色和环境判断。
 
 `layout.md` 第 12 节定排法；这里记 Web 怎么做到、用哪些代码。
 
-- 独行（布局 H 的 Agents 页、折叠屏的树底下，`SoloGroup`）：等你回答的独行会话各占一行（`SoloRow`，红点，点了在行下原地回答）；其余的（新进展、没看过的也算）都收在一行「独行 · N 个会话 ›」。这一行打开整个独行列表：N 数所有独行会话（等你的也算），有独行会话就出，自己不带红点（`layout.md` 12.3）。谁算等你同 Smith、Leader 的行（`askTarget`）。
-  - 你在上面的行不挪（7.10）：正在发、还在说「已回答：…」的行，问题没了也留着；输入框里有字或光标在里面的行，问题还在时留着（`held`）。
-  - 指针或焦点在这一组里时，行照进来时的顺序摆：不再问的留在原位，新问的排在后面（`steadySplit`、`useInside`）。
-  - 布局 I 仓库里的独行列表本来就每个会话一行，原地回答同一个 `AskPanel`。
-- 用话问的（`repliesInWords`）：求助没有卡（Leader、Smith 在回复里问的），而且这个会话一张在等的卡都没有。卡可能还没到这边，或者归 Leader 管：看 hub 数的 `pending_interactions`（`SessionView.pendingCards`），也看轮次里的卡。不然字会打进 agent 正显示的菜单里。
-  - 布局 H：行下展开的回答里，有快捷回答照旧是按钮，下面多一行输入（`LineInput`，输入法选字时回车不发，3.6），写的字当消息发给问的那个会话；最后是「打开会话」。不再有只会打开会话的「回答」按钮。输入框读屏名「回答「<谁>」的问题」。
-  - 布局 I 不在行上放这一行：会话标签里输入框上面钉着这个问题（`PinnedAsk`），用那里的输入框答；两处各一份草稿会发成两条。行上照旧是「回答」，点了打开那个标签。
-  - 草稿跟着行存（`useAsks`），不跟着展开的面板：卡来了又走、面板关了再开，字还在。按问题（时间和原话）分开：换了新问题从空的开始。问题没了（别处答了）：草稿的字留着，但这一行不再有红点、面板收起、发不了（`writingOn`）。
-  - 同一段字一个 `client_msg_id`（`DraftId`），失败后再发不重打；发成了换新的。发之前再看一眼：那时有卡在等，就不发，说「它现在在等你答一张卡，打开会话看看」。
-  - 发的时候：发送按钮转圈，快捷回答先灰着，输入框照样能写（8.6）。
-  - 发成了：问题那行换成「已回答：<写的字>」，读屏念一次，焦点挪到面板的收起按钮，2 秒后收起（5.11）。之后 hub 还显示同一个问题（agent 还没接着做）时，行上不再出红点，写「已回答」，等问题变了、不等了、或者过了 1 分钟再照常（`stillAnswered`，同 `layout.md` 12.3）。hub 回 `delivery: none`（什么都没打进去）算没发成，不记「已回答」。
-  - 没发成：下面一行「没回答成：<原因>」，字放回输入框。`MaybeDoneError` 照它的原话说，字不放回（`failureText`、`putBack`，5.4、5.7）。这一行开着时一直留着，好让你看到这条提示；关掉提示、收起、打开别的行、或者换了新问题时放开（`failedToRelease`）。
-- 还没有 Fire Keeper 时：hub 报了 `ledger` 且为 owner、存在在线本机 `runtime` 环境时显示主按钮「开一个 Fire Keeper」（及已结束会话的「看上次的对话 ›」只读入口），无运行时或非 owner 时隐去开启按钮并给出说明（`layout.md` 第 12.7 节）；旧 hub 或降级路径照旧保留「去 Agents」/「去 <项目> Smith」。
+- 布局 H 用 `RootList`、`ProjectScreen`、`ConversationScreen` 和 `NavStack`。折叠屏在左右栏各走自己的页面栈。布局 I 用 `RepoSidebar` 切项目或会话，`IInspector` 显示当前内容的检视。桌面窄窗和宽窗都由外壳标题栏提供空间切换。
+- 「需要你」按会话聚合待答，点了进入会话（手机根列表或 `NeedYouList`）。桌面会话用 `PinnedAsk` 把待答卡固定在输入栏上方。转上的 Worker 待答带「去 Worker 里看」等入口。
+- 布局 H 的项目和独行行沿用 `AskPanel`、`useAsks`。纯文字求助只有在没有待答交互时才允许输字，发送前再查一次 `pendingCards` 和当前问题。草稿按问题保存，内容相同的重试复用 `DraftId`，已发未确认按 `MaybeDoneError` 处理（第 8.2 节）。
+- 还没有 Fire Keeper 时，hub 报 `ledger`、设备是 owner 且有在线本机 `runtime` 环境才显示「开一个 Fire Keeper」。有已结束的旧会话时可只读查看（`layout.md` 第 12.7 节）。
 - 项目页、账本、任务和 Fire Keeper 已按 `layout.md` 第 12.7 节接通真实协议与 dev gallery。
 - 布局 H、I 共用 Fire Keeper 的「换 agent」面板与页内进度（`layout.md` 第 12.4 节）。由 `fire_keeper_swap` 能力控制，重连按订阅恢复进度，已发未答时保留查看状态的提示。
 - gallery：`main/words`、`main/no-fire-keeper`、`main/legacy-hub`、`main/custom-avatar`、`main/custom-avatar-non-owner`、`main/avatars-custom`、`avatars/*`（`agents`/`project`）、`motion/*`（`all`/`reduced`）、`project/*`（`log`/`notes`/`note-conflict`/`tasks`/`sessions`/`rename`/`merge`/`legacy`/`no-smith`/`smith-ended`）、`fire-keeper/*`（`avatar-default`/`avatar-custom`/`avatar-calm`/`avatar-non-owner`/`manage-default`/`manage-custom`/`manage-non-owner`/`handoffs`/`start`/`start-sheet`/`no-runtime`/`non-owner`）、`plugins/*`（`empty`/`installed`/`preview`/`preview-expired`/`config`/`secrets`/`secret-tls-error`/`non-owner`/`no-cap`）、`spaces/*`（`two-spaces`/`red-dot`/`unreachable-cache`/`single-space`/`manage`/`manage-add`），审阅总览见 `/dev/review`（或静态包 `dist-review/` 的 `#/review`）；互动端到端用例见 `e2e/ledger.spec.ts`、`e2e/f28.spec.ts`、`e2e/avatars.spec.ts`、`e2e/plugins.spec.ts`、`e2e/spaces.spec.ts`、`e2e/open-session.spec.ts`（布局 I 开 Smith、打开已结束的 Smith、新建会话）与 `e2e/review-motion.spec.ts`。

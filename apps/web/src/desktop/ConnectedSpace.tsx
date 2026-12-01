@@ -6,6 +6,8 @@ import { LocalMachine, runsOnMachine } from "@/model/localMachine";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
 import NewSession from "@/screens/main/NewSessionForm";
+import { Notice } from "@/ui/Notice";
+import { SkeletonRow } from "@/ui/Skeleton";
 
 import type { DesktopBridge, LocalStatus, Space } from "./bridge";
 import LocalPanel from "./LocalPanel";
@@ -23,6 +25,10 @@ interface Props {
   localRef: RefObject<HTMLButtonElement | null>;
 }
 
+/**
+ * Connected desktop space wrapper: binds `HubTransport`, reports desktop focus/attention
+ * to the Electron bridge, and wires the 「本机」 side panel and 「新建会话」 sheet.
+ */
 export default function ConnectedSpace(props: Props) {
   const { space, bridge } = props;
   const [transport, setTransport] = useState<HubTransport>();
@@ -53,8 +59,17 @@ export default function ConnectedSpace(props: Props) {
 
   if (!transport || rejected) return (
     <>
-      <div role={rejected ? "alert" : undefined} className="p-6 text-sm text-secondary">
-        {!rejected ? "正在打开连接" : rejected === 4400 ? "Firelink 协议版本不兼容" : "Firelink 拒绝连接，请重新配对"}
+      <div className="mx-auto flex w-full max-w-chat flex-col gap-3 p-6">
+        {rejected ? (
+          <Notice tone="error">
+            {rejected === 4400 ? "Firelink 协议版本不兼容" : "Firelink 拒绝连接，请重新配对"}
+          </Notice>
+        ) : (
+          <>
+            <Notice tone="progress">正在打开连接</Notice>
+            <SkeletonRow />
+          </>
+        )}
       </div>
       <LocalPanel bridge={bridge} local={props.local} homeHub={props.homeHub} open={props.localOpen}
         close={() => props.setLocalOpen(false)} finalFocus={props.localRef} />
@@ -70,6 +85,7 @@ function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHu
   );
   const [route, setRoute] = useState(initialRoute);
   const [launching, setLaunching] = useState(false);
+  const [launchEnv, setLaunchEnv] = useState<string>();
   useEffect(() => bridge.onRoute(setRoute), [bridge]);
   const waiting = snapshot.sessions.filter((entry) => !entry.ended && entry.attention === "waiting").length;
   const connected = snapshot.hub.connected;
@@ -85,14 +101,35 @@ function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHu
     <TransportProvider transport={transport}>
       <AccountContext value={{ signOut: () => bridge.forget() }}>
         <LocalMachine value={{ machineId }}>
-          <div data-desktop-space-enter="" className="h-full">
+          <div data-desktop-space-enter="" className="h-full motion-fade">
             <MainScreen key={target ?? "workspace"} initial={target ? { page: "agents", session: target } : undefined} />
           </div>
-          <LocalPanel local={local} machineId={machineId} snapshot={snapshot} homeHub={homeHub} bridge={bridge}
-            open={localOpen} close={() => setLocalOpen(false)} onClosed={() => setLaunching(false)} finalFocus={localRef}
-            openSession={openSession} newSession={connected && snapshot.hub.role === "owner" && envs.length ? () => setLaunching(true) : undefined}
-            launcher={launching ? <NewSession envs={envs} machineId={machineId} transport={transport}
-              close={() => setLaunching(false)} opened={openSession} /> : undefined} />
+          <LocalPanel
+            local={local}
+            machineId={machineId}
+            snapshot={snapshot}
+            homeHub={homeHub}
+            bridge={bridge}
+            open={localOpen}
+            close={() => setLocalOpen(false)}
+            onClosed={() => { setLaunching(false); setLaunchEnv(undefined); }}
+            finalFocus={localRef}
+            openSession={openSession}
+            newSession={connected && snapshot.hub.role === "owner" && envs.length ? (envKey) => {
+              setLaunchEnv(envKey);
+              setLaunching(true);
+            } : undefined}
+            launcher={launching ? (
+              <NewSession
+                envs={envs}
+                initialEnvKey={launchEnv}
+                machineId={machineId}
+                transport={transport}
+                close={() => { setLaunching(false); setLaunchEnv(undefined); }}
+                opened={openSession}
+              />
+            ) : undefined}
+          />
         </LocalMachine>
       </AccountContext>
     </TransportProvider>

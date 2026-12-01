@@ -90,29 +90,11 @@
   height: 100%;
   justify-items: center;
   overflow: auto;
+  background-color: var(--surface-sunken);
 }
 
 [data-desktop-pair-area] > * {
   align-self: safe center;
-}
-
-[data-desktop-pair-card][data-in-sheet] {
-  border: 0;
-  padding: 0.5rem 0 0;
-  background: transparent;
-}
-
-[data-desktop-input] {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  padding: 0.5rem 0.75rem;
-}
-
-[data-desktop-input][aria-invalid="true"] {
-  border-color: var(--color-danger);
 }
 
 [data-desktop-countdown] {
@@ -130,29 +112,4 @@
 [data-desktop-countdown]::-webkit-progress-value {
   border-radius: 1rem;
   background: var(--color-secondary);
-}
-
-[data-desktop-sign-in],
-[data-desktop-space-enter] {
-  animation: desktop-fade-in var(--duration-base) var(--ease-standard) both;
-}
-
-[data-desktop-sign-in-hero] {
-  animation: desktop-confirm-in var(--duration-slow) var(--ease-standard) both;
-}
-
-@keyframes desktop-fade-in {
-  from { opacity: 0; }
-}
-
-@keyframes desktop-confirm-in {
-  from { opacity: 0; transform: scale(0.96); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-desktop-sign-in],
-  [data-desktop-space-enter],
-  [data-desktop-sign-in-hero] {
-    animation: none;
-  }
 }

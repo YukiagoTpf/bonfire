@@ -50,6 +50,10 @@ nonisolated struct StateTone: Sendable {
     static let needsYou = StateTone(dot: Color(hex: 0xE5484D), text: Color(light: 0xC4282E, dark: 0xFF8F92), tint: Color(light: 0xFDECEC, dark: 0x3A1B1C))
     static let working = StateTone(dot: Color(hex: 0xF5A524), text: Color(light: 0x9A5B00, dark: 0xF7C46A), tint: Color(light: 0xFEF3DC, dark: 0x3A2C12))
     static let unread = StateTone(dot: Color(hex: 0x30A46C), text: Color(light: 0x1C7547, dark: 0x71D69F), tint: Color(light: 0xE5F5EC, dark: 0x16301F))
+    /// IA-1 done-unseen state: ink (primary), not green (ui-guidelines 4.3, layout.md 12.1).
+    static let unseen = StateTone(dot: .ink, text: .primary, tint: Color(light: 0xF0F0F3, dark: 0x26272B))
+    /// Online machine / ready check (green, distinct from unseen ink).
+    static let online = StateTone(dot: Color(hex: 0x30A46C), text: Color(light: 0x1C7547, dark: 0x71D69F), tint: Color(light: 0xE5F5EC, dark: 0x16301F))
     static let idle = StateTone(dot: Color(hex: 0x8B8D98), text: Color(light: 0x5F636B, dark: 0xB2B5BC), tint: Color(light: 0xF0F0F3, dark: 0x26272B))
     static let offline = StateTone(dot: Color(hex: 0xC1C2C9), text: Color(light: 0x80838D, dark: 0x8E9199), tint: Color(light: 0xF2F2F4, dark: 0x232427))
 

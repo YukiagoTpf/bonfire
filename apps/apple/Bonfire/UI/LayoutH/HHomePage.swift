@@ -1,33 +1,27 @@
 import SwiftUI
 
-/// Layout H's home on a phone (docs/layout.md 12.3): every Smith with its
-/// 「派活」, then the running Leaders by project in two lines, then the
-/// sessions on their own that ask or have news and a row to the rest. No
-/// 「等你」 sections or counts: what asks has a red dot on its own row and
-/// opens right there.
+/// Layout H's Agents page (docs/layout.md 12.3): IA-1 root-list structure —
+/// 「需要你 N」 first (only when something waits), 「项目 N」 (pushing the
+/// project page), and 「独行」 (first 5 then 「全部 N 个独行会话 ›」 when > 6).
+/// Leaders no longer appear as separate groups on this page (A7).
 struct HHomePage: View {
     let hubs: Hubs
     var spaceId: String? = nil
     var memory: SpaceViewMemory? = nil
 
     @Environment(Navigator.self) private var nav
+    @Environment(PinnedProjects.self) private var pins: PinnedProjects?
     @Environment(\.appActions) private var actions
     @Environment(HAsks.self) private var asks
     @State private var hold = FleetHold()
-    @State private var unfolded: Set<String> = []
-    /// Where each Leader first came, so rows stay put (ui-guidelines 7.10).
-    @State private var seen = RowOrder()
-    /// The same for the rows on their own, and the Smiths: one starting
-    /// or stopping to ask does not jump to the top.
+    /// Where rows first came, so rows stay put while answering/updating (ui-guidelines 7.10).
+    @State private var needYouSeen = RowOrder()
     @State private var soloSeen = RowOrder()
-    @State private var smithSeen = RowOrder()
-    /// The rows as they were when a line on one (a reply, a 「派活」) got
-    /// focus, ids only: while it is typed in they keep their places; the
-    /// sessions are the live ones (7.10, SteadyRows).
+    /// The rows as they were when an inline reply got focus (7.10, SteadyRows).
     @State private var steady: SteadyRows?
     /// The page's one line of feedback, at the bottom (ui-guidelines 5.10).
     @State private var board = NoticeBoard()
-    /// The session whose end, or the Leader whose team's, waits for a yes (6.1).
+    /// The session whose end, or the Leader whose team's, waits for confirmation (6.1).
     @State private var ending: HubSession?
     @State private var scrollPosition = ScrollPosition(y: 0)
 
@@ -35,13 +29,16 @@ struct HHomePage: View {
 
     var body: some View {
         let listed = hubs.listed(hubId: activeSpaceId, hold.fleet)
-        let home = HHome(listed, keep: asks.holding, includeStale: true)
+        let home = HHome(listed, keep: asks.holding, includeStale: true) { s in
+            card(s)
+        }
         let live = SteadyRows.live(listed, includeStale: true)
         let kept = asks.typing != nil ? steady : nil
-        let smiths = SteadyRows.rows(HHome.stable(home.sections.keepers, seen: smithSeen.places), kept: kept?.smiths, live: live)
-        let groups = kept.map { $0.groups(HHome.stable(home.sections.leaders, seen: seen.places), live: live) }
-            ?? HHome.stable(home.sections.leaders, seen: seen.places)
-        let solo = SteadyRows.rows(HHome.stable(home.solo, seen: soloSeen.places), kept: kept?.solo, live: live)
+        let needYou = steadyNeedYou(home.needYou, kept: kept?.needYou, live: live, home: home)
+        let pinnedSet = Set(pins?.names ?? [])
+        let projects = HHome.visibleProjects(from: hubs.projects(hubId: activeSpaceId, hold.fleet), pinned: pinnedSet)
+        let solo = SteadyRows.rows(HHome.stable(home.shownSolo, seen: soloSeen.places), kept: kept?.solo, live: live)
+
         List {
             if let hub = hubs.hub(activeSpaceId ?? ""), !hub.visiblePairRequests.isEmpty {
                 Section {
@@ -62,45 +59,36 @@ struct HHomePage: View {
                     }
                 }
             }
-            if !smiths.isEmpty {
+            if !needYou.isEmpty {
                 Section {
-                    ForEach(smiths) { k in
-                        HSmithRow(hubs: hubs, item: k, team: home.sections.team(k), card: card(k),
-                                  place: home.sections.saysPlace(k) ? hubs.placeName(k) : nil,
-                                  onOpen: { open(k) })
-                            .contextMenu { smithMenu(k) }
+                    ForEach(needYou) { item in
+                        HNeedYouRow(
+                            hubs: hubs,
+                            item: item,
+                            card: card(item.worker ?? item.session),
+                            onOpen: { open(item.worker ?? item.session) }
+                        )
                     }
                 } header: {
-                    header("Smith")
+                    needYouHeader(count: home.asking > 0 ? home.asking : needYou.count)
                 }
             }
-            ForEach(Array(groups.enumerated()), id: \.element.id) { i, g in
+            if !projects.isEmpty {
                 Section {
-                    let all = unfolded.contains(g.id)
-                    let shown = HHome.shown(g, unfolded: all, children: home.sections.children)
-                    ForEach(shown) { l in
-                        HLeaderRow(hubs: hubs, item: l, team: home.sections.team(l), card: card(l),
-                                   children: home.sections.children[l.id] ?? [], onOpen: { open(l) })
-                            .sessionActions(l, hubs: hubs, board: board, onEnd: { ending = $0 })
-                    }
-                    if shown.count < g.leaders.count {
-                        Button {
-                            withAnimation(.smooth) { _ = unfolded.insert(g.id) }
-                        } label: {
-                            HStack {
-                                Text("还有 \(g.leaders.count - shown.count) 个")
-                                Spacer()
-                                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            }
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .frame(minHeight: 32)
-                            .contentShape(.rect)
+                    ForEach(projects) { p in
+                        let state = projectTreeState(for: p, children: home.sections.children)
+                        let parts = HProjectParts(project: p, children: home.sections.children)
+                        let pinned = pinnedSet.contains(p.name)
+                        NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) {
+                            HProjectListRow(project: p, subtitle: parts.subtitle, state: state)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(projectTitle(g.project)) 还有 \(g.leaders.count - shown.count) 个 Leader")
+                        .contextMenu { ProjectMenu(project: p) }
+                        .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
+                            withAnimation(.smooth) { pins?.toggle(p.name) }
+                        }
                     }
                 } header: {
-                    projectHeader(g, trailing: i == 0 ? "在跑的 Leader" : nil)
+                    header("项目 \(projects.count)")
                 }
             }
             if home.soloCount > 0 {
@@ -109,16 +97,19 @@ struct HHomePage: View {
                         HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
                             .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                     }
-                    // All of them, those asking above too: it says 独行 itself,
-                    // so the group has no title (0.4).
-                    NavigationLink(value: Route.solo) {
-                        Text("独行 · \(home.soloCount) 个会话")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .frame(minHeight: 32)
+                    if home.hasMoreSolo {
+                        NavigationLink(value: Route.solo) {
+                            Text("全部 \(home.soloCount) 个独行会话")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(minHeight: 32)
+                        }
                     }
+                } header: {
+                    header("独行 \(home.soloCount)")
                 }
             }
-            if home.isEmpty {
+            if home.isEmpty && projects.isEmpty {
                 Section {
                     ContentUnavailableView {
                         Label("还没有会话", systemImage: "flame")
@@ -140,12 +131,9 @@ struct HHomePage: View {
             if let sid = activeSpaceId { memory?.setAgentsScrollOffset(y, for: sid) }
         }
         .onChange(of: activeSpaceId, initial: true) { _, sid in
-            // Reset per-space stable ordering and restore this space's saved scroll offset.
-            seen = RowOrder()
+            needYouSeen = RowOrder()
             soloSeen = RowOrder()
-            smithSeen = RowOrder()
             steady = nil
-            unfolded = []
             if let sid, let saved = memory?.agentsScrollOffset(for: sid) {
                 scrollPosition.scrollTo(y: saved)
             }
@@ -153,17 +141,14 @@ struct HHomePage: View {
         .animation(.smooth, value: home.sections.shape)
         .animation(.smooth, value: home.asking)
         .holdsFleets(hold, hubs)
-        .onChange(of: home.sections.leaders.flatMap { $0.leaders.map(\.id) }, initial: true) { _, ids in
-            seen.update(ids)
+        .onChange(of: home.needYou.map(\.id), initial: true) { _, ids in
+            needYouSeen.update(ids)
         }
-        .onChange(of: home.solo.map(\.id), initial: true) { _, ids in
+        .onChange(of: home.shownSolo.map(\.id), initial: true) { _, ids in
             soloSeen.update(ids)
         }
-        .onChange(of: home.sections.keepers.map(\.id), initial: true) { _, ids in
-            smithSeen.update(ids)
-        }
         .onChange(of: asks.typing != nil) { _, on in
-            steady = on ? SteadyRows(smiths: smiths, groups: groups, solo: solo) : nil
+            steady = on ? SteadyRows(needYou: needYou.map(\.id), smiths: [], groups: [], solo: solo) : nil
         }
         .refreshable { await hubs.refresh() }
         .safeAreaInset(edge: .bottom) {
@@ -183,6 +168,28 @@ struct HHomePage: View {
         .endConfirmation($ending, hubs: hubs, board: board)
     }
 
+    private func steadyNeedYou(_ current: [HNeedYouItem], kept: [String]?, live: [String: HubSession], home: HHome) -> [HNeedYouItem] {
+        let stable = current.sorted {
+            (needYouSeen.places[$0.id] ?? Int.max, $0.id) < (needYouSeen.places[$1.id] ?? Int.max, $1.id)
+        }
+        guard let kept else { return stable }
+        let byId = Dictionary(uniqueKeysWithValues: stable.map { ($0.id, $0) })
+        let stayed = kept.compactMap { id -> HNeedYouItem? in
+            if let existing = byId[id] { return existing }
+            guard let liveSession = live[id] else { return nil }
+            let isSolo = liveSession.role != .keeper && liveSession.role != .leader
+            return HNeedYouItem(
+                session: liveSession,
+                worker: nil,
+                title: HNames.of(liveSession),
+                whereLabel: isSolo ? "独行" : projectTitle(liveSession.project),
+                question: liveSession.nowLine
+            )
+        }
+        let stayIds = Set(stayed.map(\.id))
+        return stayed + stable.filter { !stayIds.contains($0.id) }
+    }
+
     private func open(_ s: HubSession) {
         nav.open(.session(hub: s.hubId, key: s.session.ref.key))
     }
@@ -191,41 +198,22 @@ struct HHomePage: View {
         hubs.hub(s.hubId).flatMap { hold.fleet($0).userCard(s.session) }
     }
 
-    @ViewBuilder private func smithMenu(_ k: HubSession) -> some View {
-        Button("打开对话", systemImage: "bubble.left.and.text.bubble.right") { open(k) }
-        if let hub = hubs.hub(k.hubId), hub.canRename {
-            Button("改名字", systemImage: "character.cursor.ibeam") { actions.rename(k.hubId, k.session.ref.key) }
+    private func needYouHeader(count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text("需要你")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(StateTone.needsYouBadge, in: .capsule)
         }
-        Button("打开项目", systemImage: "folder") {
-            nav.open(.project(k.project, at: KeeperPlace(k), hubId: k.projectId.isEmpty ? nil : k.hubId, projectId: k.projectId.isEmpty ? nil : k.projectId))
-        }
-    }
-
-    /// Tappable project group header on Agents page (docs/layout.md §12.7).
-    private func projectHeader(_ g: LeaderGroup, trailing: String? = nil) -> some View {
-        let sample = g.leaders.first
-        let pid = sample?.projectId.isEmpty == false ? sample?.projectId : nil
-        let hid = pid != nil ? sample?.hubId : nil
-        return HStack(spacing: 6) {
-            Button {
-                nav.open(.project(g.project, hubId: hid, projectId: pid))
-            } label: {
-                HStack(spacing: 4) {
-                    Text(projectTitle(g.project))
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("打开项目 \(projectTitle(g.project))")
-            Spacer(minLength: 0)
-            if let trailing { Text(trailing) }
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
         .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("需要你 \(count)")
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// A group's title, 13 points and quiet (layout.md §11.2).

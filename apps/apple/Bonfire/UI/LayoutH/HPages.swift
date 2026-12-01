@@ -146,8 +146,9 @@ struct HFireKeeperPage: View {
         }
         let replaced = current.hasFireKeeperReplaces ? hub.fleet.sessions[current.fireKeeperReplaces.key] : nil
         let previous = replaced ?? hubs.endedFireKeeper(in: hub.id)?.session
+        let fleetLine = HHome.fleetLine(hubs.listed(hubId: hub.id))
         return VStack(spacing: 8) {
-            FireKeeperHero(hubId: hub.id)
+            FireKeeperHero(hubId: hub.id, fleetLine: fleetLine)
             if !current.fireKeeperReplacedAgent.isEmpty {
                 Text("接替了 \(fireKeeperAgentName(current.fireKeeperReplacedAgent)) 的 Fire Keeper")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -286,14 +287,16 @@ extension Bonfire_V1_FireKeeperSwapStatus {
 /// On top of the Fire Keeper's conversation, scrolling away with it.
 private struct FireKeeperHero: View {
     var hubId: String? = nil
+    var fleetLine: String = ""
 
     var body: some View {
         VStack(spacing: 8) {
             FireKeeperAvatar(size: 56, hubId: hubId, strict: hubId != nil)
                 .shadow(color: Color.ember.opacity(0.35), radius: 16, y: 4)
             Text(HNames.fireKeeper).font(.title3.weight(.semibold))
-            Text("记想法、存上下文，看着各处的火")
-                .font(.footnote).foregroundStyle(.secondary)
+            Text(fleetLine.isEmpty ? "记想法、存上下文，看着各处的火" : fleetLine)
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 12).padding(.bottom, 8)
@@ -392,11 +395,12 @@ struct HSidebar: View {
                 searchSections(query: query, projects: allProjects, sessions: listed, machines: machines, hubId: activeId ?? "")
             } else {
                 if !projects.isEmpty {
+                    let home = HHome(listed, includeStale: true)
                     Section {
                         ForEach(projects) { p in
                             // A Leader whose Worker asks counts, as its row on the home shows (askingWorker).
                             // Unreviewed notes / evidence never get a red dot (ui-guidelines 4.3).
-                            let asks = p.sessions.filter { s in asksUser(s, children: p.sessions.filter { $0.parentID == s.id }) }.count
+                            let state = projectTreeState(for: p, children: home.sections.children)
                             Button { nav.open(.project(p.name, hubId: p.hubId, projectId: p.projectId)) } label: {
                                 HStack(spacing: 10) {
                                     ProjectFace(project: p, size: 28)
@@ -410,11 +414,14 @@ struct HSidebar: View {
                                         }
                                     }
                                     Spacer(minLength: 4)
-                                    if asks > 0 { HAskDot() }
+                                    if state != .idle {
+                                        HStateMark(kind: state, size: 9)
+                                            .accessibilityHidden(true)
+                                    }
                                 }
                                 .contentShape(.rect)
                             }
-                            .accessibilityLabel("项目 \(projectTitle(p.name))" + (asks > 0 ? "，\(askSpoken(asks))" : ""))
+                            .accessibilityLabel("项目 \(projectTitle(p.name))" + (state == .idle ? "" : "，\(state.label)"))
                         }
                     } header: { title("项目") }
                 }
@@ -427,7 +434,10 @@ struct HSidebar: View {
                                     Image(systemName: "desktopcomputer").foregroundStyle(.secondary).frame(width: 28)
                                     Text(m.name).foregroundStyle(Color.primary).lineLimit(1)
                                     Spacer(minLength: 4)
-                                    StateDot(state: online ? .unread : .offline, size: 7).accessibilityHidden(true)
+                                    Circle()
+                                        .fill(online ? StateTone.online.dot : Color(uiColor: .tertiaryLabel))
+                                        .frame(width: 7, height: 7)
+                                        .accessibilityHidden(true)
                                     Text(online ? "在线" : "离线").font(.caption).foregroundStyle(.secondary)
                                 }
                                 .contentShape(.rect)

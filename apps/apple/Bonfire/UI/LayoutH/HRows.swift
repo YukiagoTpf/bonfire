@@ -96,7 +96,7 @@ final class HAsks {
         clears["longest:" + id]?.cancel()
         withAnimation(.smooth) {
             held[id] = nil
-            if expanded == id { expanded = nil }
+            if expanded == id || expanded == "needYou:\(id)" { expanded = nil }
         }
     }
 
@@ -150,8 +150,8 @@ final class HAsks {
 
     /// Whether a row's question shows under it; `asking`: what the row
     /// worked out (a Leader asks for its Worker too), else its own.
-    func isOpen(_ s: HubSession, asking: Bool? = nil) -> Bool {
-        expanded == s.id && ((asking ?? asksUser(s)) || held[s.id] != nil)
+    func isOpen(_ s: HubSession, asking: Bool? = nil, panel: String? = nil) -> Bool {
+        expanded == (panel ?? s.id) && ((asking ?? asksUser(s)) || held[s.id] != nil)
     }
 
     /// The rows saying their answer: kept on the page till they close.
@@ -186,9 +186,132 @@ struct HAskDot: View {
     }
 }
 
+/// A row in 「需要你 N」 (docs/layout.md 12.1, 12.3): red ring mark, title +
+/// 「项目 · 问题」(or 「独行 · 问题」). Tapping the row opens the session at its
+/// waiting card; eligible items (12.3) expose a trailing button to expand the
+/// in-place answer right below.
+struct HNeedYouRow: View {
+    let hubs: Hubs
+    let item: HNeedYouItem
+    let card: Interaction?
+    let onOpen: () -> Void
+
+    @Environment(HAsks.self) private var asks
+    @Environment(\.dynamicTypeSize) private var size
+
+    private var panelKey: String { "needYou:\(item.id)" }
+
+    var body: some View {
+        let s = item.session
+        let held = asks.held[s.id]
+        let asking = asksUser(s, children: item.worker.map { [$0] } ?? [])
+        let ask = HAsk(item: s, card: card, worker: item.worker)
+        let now = asking ? ask.key : nil
+        let isOpen = asks.isOpen(s, asking: asking, panel: panelKey)
+        let showInPlace = ask.canAnswerInPlace || held != nil
+        let shape = RowShape(size)
+        let subtitleText = held.map { "\(item.whereLabel) · \($0.line)" } ?? item.subtitle
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button(action: onOpen) {
+                    HStack(alignment: .center, spacing: 12) {
+                        HStateMark(kind: .asks, size: 11)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(shape == .stacked ? 2 : 1)
+                            Text(subtitleText)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(shape == .stacked ? 4 : 1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if !showInPlace {
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(item.title)，\(item.whereLabel)，\(item.question)，\(HStateMarkKind.asks.label)")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("打开会话")
+                .accessibilityAction(named: isOpen ? "收起快速回答" : "在这里回答") {
+                    guard showInPlace else { return }
+                    withAnimation(.smooth) { asks.toggle(panelKey) }
+                }
+
+                if showInPlace {
+                    Button {
+                        withAnimation(.smooth) { asks.toggle(panelKey) }
+                    } label: {
+                        Image(systemName: isOpen ? "xmark" : "chevron.down")
+                            .contentTransition(.symbolEffect(.replace))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44, alignment: .trailing)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isOpen ? "收起回答 \(item.title)" : "回答 \(item.title)")
+                }
+            }
+            if isOpen {
+                HAskPanel(hubs: hubs, ask: ask, onOpen: onOpen)
+                    .padding(.leading, 23)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, 2)
+        .onChange(of: now, initial: true) { _, q in asks.question(s.id, now: q) }
+    }
+}
+
+/// A project row on the Agents page (docs/layout.md 12.3): project face, name,
+/// running tasks or state subtitle, and the strongest status mark on the right.
+struct HProjectListRow: View {
+    let project: Project
+    let subtitle: String
+    let state: HStateMarkKind
+
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let shape = RowShape(size)
+        HStack(spacing: 12) {
+            ProjectFace(project: project, size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(projectTitle(project.name))
+                    .font(.body.weight(state == .unseen ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(shape == .stacked ? 2 : 1)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(shape == .stacked ? 2 : 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if state != .idle {
+                HStateMark(kind: state, size: 10)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(projectTitle(project.name))，\(subtitle)" + (state == .idle ? "" : "，\(state.label)"))
+    }
+}
+
 /// A Smith's row: the project's face, 「acme-api Smith」 and where it runs
-/// when there are more; then its state, or what it asks beside a red dot.
-/// The row opens its conversation, or with a red dot the question under
+/// when there are more; then its state, or what it asks beside a red ring.
+/// The row opens its conversation, or with an ask the question under
 /// it. Its one trailing control (ui-guidelines 1.4) is 「派活」.
 struct HSmithRow: View {
     let hubs: Hubs
@@ -210,6 +333,8 @@ struct HSmithRow: View {
         let ask = shown?.ask
         let name = [HNames.smith(item.project), place].compactMap { $0 }.joined(separator: " · ")
         let dispatching = asks.dispatching == item.id
+        let ownMark = hStateMark(for: item)
+        let rowMark: HStateMarkKind = ask != nil ? .asks : (ownMark != .idle ? ownMark : (team.leadersWorking > 0 ? .working : .idle))
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
@@ -218,12 +343,15 @@ struct HSmithRow: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(name).font(.headline).lineLimit(place == nil ? 1 : 2)
-                                if ask != nil { HAskDot().transition(.symbolEffect(.disappear)) }
+                                if rowMark != .idle {
+                                    HStateMark(kind: rowMark, size: 10)
+                                        .accessibilityHidden(true)
+                                }
                             }
                             if let shown {
                                 Text(shown.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
                             } else {
-                                stateLine.font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 3 : 1)
+                                Text(stateLineText).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 3 : 1)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -269,15 +397,11 @@ struct HSmithRow: View {
         .onChange(of: now, initial: true) { _, q in asks.question(item.id, now: q) }
     }
 
-    /// 「2 个 Leader 在干 · 团队页的 hub 快好了」, after the state's dot.
-    /// Only the Leaders at work count: one idle, waiting on its Smith, is
-    /// not 「在干」 (as on the web).
-    private var stateLine: Text {
+    /// 「2 个 Leader 在干 · 团队页的 hub 快好了」.
+    private var stateLineText: String {
         let state = smithState(item, team: team)
-        let tone: SessionState = state == "空闲" ? .idle : .working
         let now = item.nowLine
-        let dot = Text("\(Image(systemName: "circle.fill"))").font(.system(size: 7)).foregroundStyle(StateTone.of(tone).dot)
-        return Text("\(dot) \(state + (now.isEmpty ? "" : " · " + now))")
+        return state + (now.isEmpty ? "" : " · " + now)
     }
 
     private func spoken(_ name: String, _ line: String?) -> String {
@@ -291,10 +415,10 @@ func smithState(_ s: HubSession, team: TeamLine) -> String {
     team.leadersWorking > 0 ? "\(team.leadersWorking) 个 Leader 在干" : s.state == .working ? "工作中" : "空闲"
 }
 
-/// A Leader in two lines: its task's face and goal, the time on the right;
-/// then its state in words and what it is on (LeaderStatus), or, when it
-/// asks, a red dot and its question. One element for VoiceOver; a waiting
-/// one opens its question in place.
+/// A Leader in two lines: its task's face and goal, the time and status mark
+/// on the right; then its state in words and what it is on (LeaderStatus),
+/// or, when it asks, a red ring and its question. One element for VoiceOver;
+/// a waiting one opens its question in place.
 struct HLeaderRow: View {
     let hubs: Hubs
     let item: HubSession
@@ -322,6 +446,7 @@ struct HLeaderRow: View {
         let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
         let status = LeaderStatus(item, team: team)
+        let mark: HStateMarkKind = ask != nil ? .asks : hStateMark(for: item, children: children)
         let shape = RowShape(size)
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
@@ -330,19 +455,29 @@ struct HLeaderRow: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(item.goal).font(.body).lineLimit(shape == .stacked ? 3 : shape.titleLines)
+                            Text(item.goal)
+                                .font(.body.weight(mark == .unseen ? .semibold : .regular))
+                                .lineLimit(shape == .stacked ? 3 : shape.titleLines)
                             if shape == .inline || ask != nil {
                                 Spacer(minLength: 4)
                                 if ask != nil {
-                                    HAskDot().transition(.symbolEffect(.disappear))
+                                    HStateMark(kind: .asks, size: 10).accessibilityHidden(true)
                                 } else {
                                     HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                                    if mark != .idle {
+                                        HStateMark(kind: mark, size: 9).accessibilityHidden(true)
+                                    }
                                 }
                             }
                         }
                         // At accessibility text sizes the time moves below the title (ui-guidelines 3.5).
                         if shape == .stacked && ask == nil {
-                            HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                                if mark != .idle {
+                                    HStateMark(kind: mark, size: 9).accessibilityHidden(true)
+                                }
+                            }
                         }
                         if let shown {
                             Text(shown.line).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
@@ -356,7 +491,7 @@ struct HLeaderRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken(shown?.line, status))
+            .accessibilityLabel(spoken(shown?.line, status, mark))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(ask != nil ? (asks.isOpen(item, asking: true) ? "收起" : "在这里回答") : "打开 Leader")
             if asks.isOpen(item, asking: ask != nil) {
@@ -375,9 +510,10 @@ struct HLeaderRow: View {
         nav.open(.session(hub: worker.hubId, key: worker.session.ref.key))
     }
 
-    private func spoken(_ line: String?, _ status: LeaderStatus) -> String {
+    private func spoken(_ line: String?, _ status: LeaderStatus, _ mark: HStateMarkKind) -> String {
         if let line { return "\(item.goal)，\(askSpoken())：\(line)" }
-        return [item.goal, attentionLabel(item), status.spoken].filter { !$0.isEmpty }.joined(separator: "，")
+        return [item.goal, mark == .idle ? attentionLabel(item) : mark.label, status.spoken]
+            .filter { !$0.isEmpty }.joined(separator: "，")
     }
 }
 
@@ -397,10 +533,7 @@ struct HStatusLine: View {
                 // At accessibility text sizes let the text and metrics wrap within
                 // the row instead of letting fixedSize() push the whole row off-screen (3.5).
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        StateDot(state: attentionState(item), size: 6).accessibilityHidden(true)
-                        Text(stateText).lineLimit(3)
-                    }
+                    Text(stateText).lineLimit(3)
                     if status.todoTotal > 0 || status.added + status.removed > 0 || status.workers > 0 {
                         FlowLayout(spacing: 6) {
                             if status.todoTotal > 0 {
@@ -420,7 +553,6 @@ struct HStatusLine: View {
                 }
             } else {
                 HStack(spacing: 4) {
-                    StateDot(state: attentionState(item), size: 6).accessibilityHidden(true)
                     Text(stateText)
                         .lineLimit(1)
                         .layoutPriority(0)
@@ -460,8 +592,8 @@ struct HTime: View {
     }
 }
 
-/// A session on its own: its face and goal, what it asks beside a red dot,
-/// else its state, project and agent.
+/// A session on its own: its face and goal, what it asks beside a red ring,
+/// else its state mark, project and agent.
 struct HSoloRow: View {
     let hubs: Hubs
     let item: HubSession
@@ -477,6 +609,7 @@ struct HSoloRow: View {
         // What it asks now (card or words): a reply held for its question lets go once that changes.
         let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
+        let mark: HStateMarkKind = ask != nil ? .asks : hStateMark(for: item)
         let shape = RowShape(size)
         VStack(alignment: .leading, spacing: 10) {
             Button { ask != nil ? withAnimation(.smooth) { asks.toggle(item.id) } : onOpen() } label: {
@@ -485,19 +618,29 @@ struct HSoloRow: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(item.goal).lineLimit(shape == .stacked ? 3 : shape.titleLines)
+                            Text(item.goal)
+                                .font(.body.weight(mark == .unseen ? .semibold : .regular))
+                                .lineLimit(shape == .stacked ? 3 : shape.titleLines)
                             if shape == .inline || ask != nil {
                                 Spacer(minLength: 4)
                                 if ask != nil {
-                                    HAskDot().transition(.symbolEffect(.disappear))
+                                    HStateMark(kind: .asks, size: 10).accessibilityHidden(true)
                                 } else {
                                     HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                                    if mark != .idle {
+                                        HStateMark(kind: mark, size: 9).accessibilityHidden(true)
+                                    }
                                 }
                             }
                         }
                         // At accessibility text sizes the time moves below the title (ui-guidelines 3.5).
                         if shape == .stacked && ask == nil {
-                            HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                HTime(item: item).font(.caption).foregroundStyle(.secondary)
+                                if mark != .idle {
+                                    HStateMark(kind: mark, size: 9).accessibilityHidden(true)
+                                }
+                            }
                         }
                         Text(shown?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
                     }
@@ -507,7 +650,7 @@ struct HSoloRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(shown.map { "\(item.goal)，\(askSpoken())：\($0.line)" } ?? "\(item.goal)，\(where_)")
+            .accessibilityLabel(shown.map { "\(item.goal)，\(askSpoken())：\($0.line)" } ?? "\(item.goal)，\(where_)" + (mark == .idle ? "" : "，\(mark.label)"))
             .accessibilityAddTraits(.isButton)
             if asks.isOpen(item) {
                 HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)

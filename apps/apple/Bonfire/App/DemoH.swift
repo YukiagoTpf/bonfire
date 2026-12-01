@@ -324,6 +324,7 @@ extension DemoFleet {
                 $0.rev = 2
             },
         ]
+        applyListsDemo(&f, now: now)
         return f
     }
 

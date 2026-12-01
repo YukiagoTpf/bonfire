@@ -25,6 +25,11 @@ async function encodeOnCanvas(file: Blob, mime: string, signal: AbortSignal): Pr
     const context = canvas.getContext("2d");
     if (!context) return null;
     context.imageSmoothingQuality = "high";
+    // JPEG has no alpha: transparent pixels would turn black.
+    if (mime === "image/jpeg") {
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, width, height);
+    }
     context.drawImage(decoded.source, 0, 0, width, height);
     return await new Promise((resolve) => canvas.toBlob(resolve, mime, 0.9));
   } finally {

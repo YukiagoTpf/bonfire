@@ -185,12 +185,12 @@ object Spaces {
      * own transport is direct and whose `fleet.spaces` lists [targetHubId] with
      * `relay = true` over a TLS URL (`https://` / `wss://`). Prefers `reachable`.
      */
-    fun relayRoute(targetHubId: String, candidates: List<HubState>): RelayRoute? {
+    fun relayRoute(targetHubId: String, candidates: List<HubState>, requireOnline: Boolean = true): RelayRoute? {
         if (targetHubId.isBlank()) return null
         val ordered = candidates.sortedByDescending { it.fleet.spaces[targetHubId]?.reachable == true }
         for (c in ordered) {
             if (c.account.hubId == targetHubId) continue
-            if (c.status !is LinkStatus.Online) continue
+            if (requireOnline && c.status !is LinkStatus.Online) continue
             if (c.transport.isRelayed) continue
             val linked = c.fleet.spaces[targetHubId] ?: continue
             if (!linked.relay) continue

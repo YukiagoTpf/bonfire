@@ -73,7 +73,7 @@ class HubLink(
     private val scope: CoroutineScope,
     /** Supplies an HTTPS CONNECT relay route when direct connection fails before Welcome. */
     private val relayRoute: () -> RelayRoute? = { null },
-    private val relayClient: (RelayRoute) -> OkHttpClient = { route ->
+    relayClient: (RelayRoute) -> OkHttpClient = { route ->
         RelayClient.build(client, client.hostnameVerifier, route)
     },
     /** Runs after every hello, e.g. to subscribe. */
@@ -92,7 +92,7 @@ class HubLink(
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<Envelope>>()
     @Volatile private var ws: WebSocket? = null
     @Volatile private var activeHttp: OkHttpClient = client
-    private var cachedRelay: Pair<RelayRoute, OkHttpClient>? = null
+    private val dialer = HubDialer(url, token, client, relayClient)
     private var job: Job? = null
     private val kicks = Channel<Unit>(Channel.CONFLATED)
 
@@ -128,28 +128,13 @@ class HubLink(
         kicks.trySend(Unit)
     }
 
-    private fun isRejected(code: Int) = when (code) {
-        CloseCode.VERSION, CloseCode.AUTH, CloseCode.REPLACED, CloseCode.REVOKED -> true
-        else -> false
-    }
-
-    private fun clientFor(route: RelayRoute?): OkHttpClient {
-        if (route == null) return client
-        val prev = cachedRelay
-        if (prev != null && prev.first == route) return prev.second
-        prev?.second?.connectionPool?.evictAll()
-        val built = relayClient(route)
-        cachedRelay = route to built
-        return built
-    }
-
     private suspend fun run() {
         var backoff = BACKOFF_MIN
         while (scope.isActive) {
             val opened = System.currentTimeMillis()
             // Direct first; if it fails before Welcome and a relay route exists, try relay (docs/spaces.md §2.3).
             val direct = session(via = null)
-            if (isRejected(direct.code)) {
+            if (HubDialer.rejected(direct.code)) {
                 _transport.value = SpaceTransport.Direct
                 activeHttp = client
                 _status.value = LinkStatus.Rejected(direct.code)
@@ -161,7 +146,7 @@ class HubLink(
                 if (route != null) {
                     val relayed = session(via = route)
                     code = relayed.code
-                    if (isRejected(code)) {
+                    if (HubDialer.rejected(code)) {
                         _transport.value = SpaceTransport.Direct
                         activeHttp = client
                         _status.value = LinkStatus.Rejected(code)
@@ -187,9 +172,8 @@ class HubLink(
     /** One connection, from dial to close. Returns `(closeCode, welcomed)`. */
     private suspend fun session(via: RelayRoute?): AttemptResult {
         val closed = CompletableDeferred<Int>()
-        val attemptClient = clientFor(via)
-        val req = Request.Builder().url(wsUrl()).header("Authorization", "Bonfire $token").build()
-        val socket = attemptClient.newWebSocket(req, object : WebSocketListener() {
+        val attemptClient = dialer.client(via)
+        val socket = dialer.open(attemptClient, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 val env = runCatching { Envelope.ADAPTER.decode(bytes) }.getOrNull() ?: return
                 if (env.reply_to != 0L) {
@@ -247,15 +231,6 @@ class HubLink(
             pending.clear()
         }
         return AttemptResult(code, welcomed)
-    }
-
-    private fun wsUrl(): String {
-        val base = when {
-            url.startsWith("https://") -> "wss://" + url.removePrefix("https://")
-            url.startsWith("http://") -> "ws://" + url.removePrefix("http://")
-            else -> url
-        }
-        return "$base/v1/client"
     }
 
     /**

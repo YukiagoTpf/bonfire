@@ -84,7 +84,7 @@ class Push(private val context: Context) {
      * must not keep it (docs/architecture.md §8.2). Null when the token is
      * not known yet.
      */
-    suspend fun registration(): Envelope? {
+    suspend fun registration(summary: Boolean = Live.wantsSummaries(context)): Envelope? {
         if (!available || !allowed) {
             report(if (!available) "这个版本没有接 Firebase" else "系统里关了 Bonfire 的通知")
             return Envelope(unregister_push = UnregisterPush())
@@ -92,7 +92,7 @@ class Push(private val context: Context) {
         val token = token() ?: return null
         return Envelope(register_push = RegisterPush(
             platform = PushPlatform.PUSH_PLATFORM_FCM, token = token, app_id = context.packageName,
-            prefs = PushPrefs(turn_done = turnDone, mute_needs_you = muteNeedsYou, summary = Live.wantsSummaries(context), push_at_computer = atComputer),
+            prefs = PushPrefs(turn_done = turnDone, mute_needs_you = muteNeedsYou, summary = summary, push_at_computer = atComputer),
         ))
     }
 

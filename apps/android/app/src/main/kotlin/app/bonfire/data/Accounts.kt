@@ -28,8 +28,8 @@ data class HubAccount(
  * The paired hubs, in a file encrypted with a key that never leaves the
  * Android Keystore (docs/architecture.md §13.3).
  */
-class AccountStore(context: Context) {
-    private val file = File(context.filesDir, "hubs.enc")
+class AccountStore internal constructor(private val file: File, private val loadKey: () -> SecretKey) {
+    constructor(context: Context) : this(File(context.filesDir, "hubs.enc"), ::androidKey)
 
     fun load(): List<HubAccount> {
         if (!file.exists()) return emptyList()
@@ -56,32 +56,18 @@ class AccountStore(context: Context) {
         }
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeBytes(encrypt(arr.toString().toByteArray(Charsets.UTF_8)))
-        tmp.renameTo(file)
-    }
-
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        gen.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        )
-        return gen.generateKey()
+        check(tmp.renameTo(file)) { "Could not save paired hubs" }
     }
 
     private fun encrypt(plain: ByteArray): ByteArray {
         val c = Cipher.getInstance(TRANSFORM)
-        c.init(Cipher.ENCRYPT_MODE, key())
+        c.init(Cipher.ENCRYPT_MODE, loadKey())
         return c.iv + c.doFinal(plain)
     }
 
     private fun decrypt(data: ByteArray): ByteArray {
         val c = Cipher.getInstance(TRANSFORM)
-        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, IV_SIZE))
+        c.init(Cipher.DECRYPT_MODE, loadKey(), GCMParameterSpec(128, data, 0, IV_SIZE))
         return c.doFinal(data, IV_SIZE, data.size - IV_SIZE)
     }
 
@@ -90,5 +76,19 @@ class AccountStore(context: Context) {
         const val ALIAS = "bonfire-hubs"
         const val TRANSFORM = "AES/GCM/NoPadding"
         const val IV_SIZE = 12
+
+        fun androidKey(): SecretKey {
+            val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+            (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+            gen.init(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
+            return gen.generateKey()
+        }
     }
 }

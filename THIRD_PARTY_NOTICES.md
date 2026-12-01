@@ -11,7 +11,6 @@
 
 | 依赖 | 用在 | 许可证 |
 | --- | --- | --- |
-| [ZXing](https://github.com/zxing/zxing) `com.google.zxing:core` 3.5.4 | Android App 把配对链接画成二维码（添加设备） | Apache-2.0 |
 | [AndroidX WebKit](https://developer.android.com/jetpack/androidx/releases/webkit) `androidx.webkit:webkit` 1.18.0 | Android 界面的本地资源加载和消息桥 | Apache-2.0 |
 | [@shadcn/lint](https://github.com/shadcn-ui/lint) 0.2.5（连同它依赖的 `cn` 0.4.0） | Web 客户端的 lint（`apps/web/.oxlintrc.json`），只在开发时用 | MIT |
 | [xterm.js](https://github.com/xtermjs/xterm.js)（`@xterm/xterm` 6.0.0、`@xterm/addon-fit` 0.11.0） | Web 的 herdr 终端与网格尺寸测量 | MIT |

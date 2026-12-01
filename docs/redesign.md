@@ -387,7 +387,7 @@ Bonfire 不做的：
 
 ## 11. 客户端
 
-桌面端的分层、配对、安装和发布见 [桌面端设计](desktop.md)。
+桌面端的分层、配对、安装和发布见 [桌面端设计](desktop.md)。Android 外壳和桥见 [Android 外壳](android.md)。
 
 ### 11.1 几套界面
 

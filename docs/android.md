@@ -1,0 +1,165 @@
+# Android 外壳
+
+Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`redesign.md` 第 11.1 节）。界面随 APK 打包，不从网上加载代码。外壳的分工照桌面端（`desktop.md` 第 1 节）：连接、凭据、系统功能在原生，页面只拿到固定的几个方法。
+
+## 1. 分层
+
+| 层 | 做什么 |
+| --- | --- |
+| 原生（Kotlin） | 一个 Activity 装一个 WebView。凭据（`hubs.enc`）、TLS 和指纹、WebSocket、中转、媒体请求代办、上传、推送、通知上回答、常驻通知、小组件、快捷设置磁贴、App 内更新、扫码、选文件和拍照、深链、返回键、键盘和系统栏、折叠屏 |
+| 桥 | 一个 `WebMessageListener`，只对本包页面的来源开放。消息是 JSON，二进制用 base64。每个操作单独校验参数 |
+| 页面（React） | `android.html` 入口。`HubTransport` 讲协议，界面和 Web、桌面同一份：手机宽度用布局 H，折叠屏展开（816 宽）也是布局 H |
+
+## 2. 留在原生的
+
+| 功能 | 说明 |
+| --- | --- |
+| 配对和凭据 | 继续用 `hubs.enc`（Android Keystore 的 AES-GCM 密钥加密），格式不变。升级以后原来配对的 hub 照常可用，不用重新配对 |
+| 推送（FCM） | 原生拿 token，在页面的连接握手以后插入 `RegisterPush`（第 5 节）。推送设置在页面的设置里改，经桥存到原生 |
+| 通知上回答 | 页面的连接在线时插入这条连接；不在线时原生临时连一次（第 5.3 节） |
+| 常驻通知、小组件、磁贴 | 数据照旧：连着时来自 fleet（原生旁听页面连接里的 fleet），没连时来自摘要推送 |
+| App 内更新 | `Updater` 不变。页面经桥看状态、点「更新」 |
+| 扫码 | Google code scanner，经桥返回扫到的文字 |
+| 选文件、拍照 | WebView 的文件选择交给系统选择器；`accept` 是图片时可以拍照 |
+| 打开文件 | 页面要打开的附件由原生下载，用 `FileProvider` 交给别的 App |
+| 深链 | `bonfire://kindle`、`approve`、`warp`、`space`、`project`、`home`、`home/needs_you`、`pair-request`，原生解析后发给页面（第 4.3 节 `route`） |
+| 返回键、键盘、系统栏、折叠屏、深色 | 第 7 节 |
+
+## 3. 页面怎么加载
+
+- 用 `WebViewAssetLoader`，页面来源固定为 `https://appassets.androidplatform.net`，文件在 APK 的 `assets/web/`。只认 `/android.html` 和 `/assets/<名字>.<扩展名>`，别的路径 404。
+- CSP 同时写在 `<meta>` 和响应头里：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`。
+- WebView 设置：开 JS 和 DOM storage；关文件访问、content 访问、`file://` 跨源；禁混合内容；不开多窗口；不给页面任何权限请求（摄像头走文件选择）；关算法深色；只在调试版开远程调试。
+- 导航只留在本来源。其它 `http`、`https` 链接交给系统浏览器，别的协议一律拒绝。
+- 渲染进程崩了就重建 WebView，从桥的状态恢复，不丢配对。
+- 页面的 `localStorage`（草稿、停留页）按空间分开，同 Web。移除空间时清掉那个空间的数据。
+
+## 4. 桥
+
+页面里的 `window.bonfireAndroid` 由 `WebViewCompat.addWebMessageListener` 注入，允许的来源只有第 3 节那一个。页面的 `src/android/bridge.ts` 把它包成和桌面 `DesktopBridge` 相近的方法。
+
+### 4.1 消息
+
+| 方向 | 形状 |
+| --- | --- |
+| 页面 → 原生，要回复 | `{"t":"req","id":7,"op":"pair","a":{...}}` |
+| 原生 → 页面，回复 | `{"t":"res","id":7,"ok":true,"v":...}`，失败是 `{"t":"res","id":7,"ok":false,"err":"<代码>","msg":"<原因>"}` |
+| 页面 → 原生，不回复 | `{"t":"cast","op":"send","a":{...}}` |
+| 原生 → 页面，事件 | `{"t":"ev","ev":"state","v":...}` |
+
+- 页面挂好监听后先发 `{"t":"cast","op":"hello","a":{"v":1}}`。原生在这之前的事件先存着，之后按顺序发。版本不对时原生只回一个 `state`，页面提示更新 App。
+- 二进制（连接的帧、上传的块）用 base64 放在 `b64`。
+- 原生拒绝未知的 `op`、多余或缺的参数、超长的字符串（地址 2 KiB、帧 16 MiB、上传块 512 KiB）。
+
+### 4.2 操作
+
+| op | 参数 | 结果 |
+| --- | --- | --- |
+| `bootstrap` | 无 | `AndroidState`（4.3） |
+| `pair` | `{address, code, pin}` 或 `{link}`（`bonfire://kindle?...`） | `{space}`；原生 `POST /v1/pair`（`platform` `android`），只收 owner、limited |
+| `scanQr` | 无 | 扫到的文字，取消是 `null` |
+| `switchSpace` | `{id}` | 无 |
+| `forget` | 无 | 删掉当前空间：先注销推送，再删凭据和缓存 |
+| `connect` | `{wire}` | `true` 表示开始拨号；后台挂起时 `false` |
+| `send`（cast） | `{wire, b64}` | |
+| `disconnect`（cast） | `{wire}` | |
+| `uploadStart` | `{query, size, type, name}` | `{upload}`；`query` 只能有 `session` 或 `env`，可带 `name`，同桌面的限制 |
+| `uploadChunk` | `{upload, b64}` | 无；页面等到回复再发下一块，这就是限流 |
+| `uploadEnd` | `{upload}` | `{status, body}`，`body` 是 hub 的 JSON 回复（≤ 64 KiB） |
+| `uploadAbort`（cast） | `{upload}` | |
+| `openExternal` | `{url}` | 只收 `http`、`https` |
+| `openFile` | `{path, name, type}` | `path` 只能是 `/v1/blobs/<32 位十六进制>`；原生下载后交给别的 App |
+| `settings` | 无 | 推送和常驻通知的设置、通知权限、版本（4.4） |
+| `setSetting` | `{key, value}` | 新的设置 |
+| `notificationSettings`（cast） | 无 | 打开系统的通知设置 |
+| `checkUpdate`、`installUpdate` | 无 | 更新状态 |
+| `ready`（cast） | 无 | 首屏画好，去掉启动画面 |
+| `backResult`（cast） | `{id, handled}` | 回答 `back` 事件 |
+
+### 4.3 事件
+
+| ev | 内容 |
+| --- | --- |
+| `state` | `AndroidState`：`spaces`（`id`、`label`、`origin`、`deviceId`、`role`，没有 token）、`current`、`attention`（有待答的空间）、`foreground`、`update`（`none`、`available`、`downloading`、`ready`、`failed`，带 `build`、`progress`、`message`） |
+| `route` | `{kind:"session", key}`、`{kind:"project", name}`、`{kind:"home"}`、`{kind:"needs_you"}`、`{kind:"space"}`、`{kind:"pair", link}`、`{kind:"approve", link}`、`{kind:"pair_request", id}`；`key` 是协议里的会话键（`<machine>/<env>/<session>`）。要切空间时原生先切，再发 `route` |
+| `wire` | `{id, type:"open"}`、`{id, type:"message", b64}`、`{id, type:"close", code}` |
+| `back` | `{id}`。页面关掉最上面的面板、菜单或推入的页，回 `handled: true`；没有可关的回 `false`，原生退到后台 |
+
+### 4.4 设置
+
+| key | 值 |
+| --- | --- |
+| `turnDone` | 协议 `TurnDonePush` 的名字 |
+| `muteNeedsYou`、`pushAtComputer`、`liveNotification` | 布尔 |
+| 只读 | `pushStatus`（一句话）、`notificationsAllowed`、`pushAvailable`、`version`（名字、build、提交） |
+
+改推送设置后，原生在在线的连接上重新插入 `RegisterPush`。
+
+## 5. 连接
+
+### 5.1 一个 hub 一条
+
+- hub 对同一台非 Web 设备只留最新的连接（`protocol.md` 第 3.2 节），所以每个 hub 只有一条：页面的 `HubTransport` 讲协议，原生代管 socket。
+- 原生拨号照旧：先直连，失败再经中转（`RelayClient`），自签的核对指纹，Android 17 要本地网络权限。`Authorization: Bonfire <token>` 只在原生。
+- 只连当前空间。别的空间的红点来自摘要推送。
+- `ClientHello` 的 `platform` 是 `android`，能力是 Web 那一组加 `spaces`（中转列表）和 `pair_requests`（手机批准桌面登录）。
+- 媒体、上传、下载走和这条连接同一条路（直连或中转），同桌面。
+
+### 5.2 原生旁听和插入
+
+- 原生解开收到的每一帧，但不改也不拦：`Welcome` 确认 hub id 和设备；fleet 的更新喂给常驻通知、小组件和磁贴。
+- 原生自己发的请求用 `2^62` 以上的 id，回复由原生收下；页面不认识这些 id，照它的规矩丢掉（`link.ts`）。
+- 插入的只有：握手后的 `RegisterPush`、`UnregisterPush`，通知上回答的 `ResolveInteraction`，以及读卡片用的请求。
+
+### 5.3 后台
+
+- 进后台时页面报 `foreground: false`（`ClientState`），推送接手。60 秒后原生关掉连接，之后 `connect` 回 `false`，直到回到前台；回前台时发 `state`，页面马上重连。
+- 通知上回答：当前空间的连接在线就插入；不在线就临时连一次，答完就关、不重连。页面之后连上会顶掉它，这是预期的。
+
+## 6. HTTP 资源
+
+- 图片、视频、头像：页面照旧请求同源的 `/v1/blobs/<id>`、`/v1/personas/fire_keeper`。原生在 `shouldInterceptRequest` 里认出这几种路径，带当前空间的 token 代为请求，转 `Range` 等头，按桌面的规矩回类型（只把图片、视频当原样，别的当下载）和 `Content-Security-Policy: sandbox`。上限 512 MiB。别的 `/v1/` 路径 404。
+- 上传：WebView 拦请求时拿不到请求体，所以走桥（4.2 的 `upload*`）。原生边收边转给 `POST /v1/uploads`，上限 500 MiB，空闲 10 分钟超时。换空间或移除空间时中止。
+- 头像改图（`PUT`）也拿不到请求体：Android 上先不给改，同跨域空间（`web-ui.md` 第 8.1 节）。
+- 下载和「用别的 App 打开」走 `openFile`。
+
+## 7. 系统
+
+- **系统栏和键盘**：WebView 不画到系统栏下面。原生给 WebView 留出状态栏、导航栏和输入法的高度，系统栏的底色跟页面背景（`bg`），图标深浅跟主题。页面里的 `env(safe-area-inset-*)` 因此是 0。输入法弹出时页面变矮，输入框留在键盘上面。
+- **返回键**：原生先问页面（`back` 事件），页面没有可关的才退到后台。
+- **深色**：跟系统；页面的 `prefers-color-scheme` 和系统一致，切换时不重开页面。
+- **折叠屏**：外屏、内屏、半折都只是宽度变化，布局由页面按宽度挑（`layout.md` 第 12 节）。折叠和展开时不重建 Activity（`configChanges`），页面保持状态。
+- **推送点开**：通知带 hub 和会话键，原生切到那个空间，再发 `route`。
+- **启动画面**：系统启动画面留到页面发 `ready`，最多 3 秒。
+
+## 8. 构建和更新
+
+- `apps/web` 的 `npm run build:android` 出 `dist-android/`（只有 `android.html` 一个入口）。Gradle 编译时把它拷进 `assets/web/`，不提交。可以用 `-Pbonfire.webDist=<目录>` 指定已经编好的。单元测试不需要编网页。
+- 界面跟着 APK 一起更新，走原来的 App 内更新（`architecture.md` 第 14.3 节）。不从 hub 下载界面。
+- `scripts/check-bundle.ts` 也查 `dist-android/`：有 CSP、没有内联脚本、没有开发用的代码和 token。
+
+## 9. 验收
+
+| 项 | 怎么验 |
+| --- | --- |
+| 配对保留 | 旧版 APK 配对后装新版，直接进主界面 |
+| 长会话 | 实时输出的长会话在折叠屏展开时滚动、输入不卡 |
+| 键盘 | 输入框不被挡；组字时回车不发送 |
+| 返回 | 关面板、退推入页、最后退到后台 |
+| 推送 | 点通知进对的会话；通知上回答成功 |
+| 小组件、磁贴、常驻通知 | 在线时跟着变，后台时跟着摘要推送 |
+| 折叠 | 外屏、内屏、半折，浅色和深色 |
+| 安全 | 页面里拿不到 token；外部链接去浏览器；别的来源调不了桥 |
+| 发布包 | `assembleRelease`（R8）装到模拟器上能启动、连上、收发 |
+
+## 10. 第一版没有的
+
+Compose 界面里有、React 还没有的，先不带过去，以后在 React 里补（Web、桌面一起受益）：
+
+| 功能 | 现在 |
+| --- | --- |
+| 端口转发 | 要原生在本机开端口，隧道走页面的连接；以后用第 5.2 节的插入做 |
+| HTML 附件页 | 交给别的 App 打开 |
+| 看板（插件的列） | 没有 |
+| 各家族的人设图 | 只能看，不能换 |
+| 「安装 Firelink 更新」提示、电脑的「更新到 build N」、首次配置清单 | 没有 |

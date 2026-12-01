@@ -3,12 +3,13 @@ import { useEffect, useState } from "react";
 import { keeperRow } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
-import { keeperState, projectById, sessionById } from "@/model/selectors";
+import { keeperState, lastWords, projectById, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
 import { failureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
+import { useSpaceDraft } from "@/spaces";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { AskKeeperIcon, CloseIcon } from "@/ui/icons";
@@ -70,6 +71,9 @@ export function SmithRow({
   dispatching,
   onDispatch,
   compact = false,
+  look = "auto",
+  title: titleOverride,
+  showLastLine = false,
 }: {
   keeper: Session;
   asks: AskControls;
@@ -79,12 +83,18 @@ export function SmithRow({
   onDispatch: (open: boolean) => void;
   /** A narrow tree (the Fold's 264 px): one size smaller. */
   compact?: boolean;
+  look?: "auto" | "inset" | "bleed";
+  title?: string;
+  showLastLine?: boolean;
 }) {
   const hub = useHub();
   const data = keeperRow(hub, keeper);
   const ask = asks.askOf(keeper);
   const name = NAMES.keeper(keeper.project);
+  const displayTitle = titleOverride ?? name;
   const state = asks.answered(keeper.id) ? { tone: "idle" as const, text: ANSWERED_WORD } : keeperState(hub, keeper);
+  const lastLine = showLastLine ? lastWords(hub, keeper.id) || keeper.brief?.now : undefined;
+  const idleText = lastLine && state.tone === "idle" ? lastLine : state.text;
   const open = asks.expanded === keeper.id && ask;
   const [sent, setSent] = useState<string | null>(null);
   useEffect(() => {
@@ -96,8 +106,9 @@ export function SmithRow({
     <div data-row={keeper.id}>
       <ListRow
         size={compact ? "md" : "lg"}
+        look={look}
         avatar={<ProjectAvatar project={keeper.project} projectId={keeper.projectId} repoAvatar={keeper.repoAvatar} size={compact ? "sm" : undefined} />}
-        title={name}
+        title={displayTitle}
         qualifier={data.where}
         subtitle={
           ask ? (
@@ -114,7 +125,7 @@ export function SmithRow({
                 <StatusDot tone={state.tone === "working" ? "working" : "idle"} />
               </span>
               {/* Wraps rather than cuts in a narrow tree at large text (3.5). */}
-              {state.text}
+              {idleText}
             </span>
           )
         }
@@ -164,7 +175,7 @@ export function SmithRow({
 export function DispatchLine({ keeper, onSent }: { keeper: Session; onSent: (text: string) => void }) {
   const hub = useHub();
   const transport = useTransport();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useSpaceDraft(`dispatch:${keeper.id}`);
   const draftId = useDraftId();
   const [error, setError] = useState<string | null>(null);
   const name = NAMES.keeper(keeper.project);
@@ -216,6 +227,7 @@ export function LeaderRow({
   project = false,
   parts = ALL_LEADER_STATUS_PARTS,
   depth = 0,
+  look = "auto",
 }: {
   leader: Session;
   asks: AskControls;
@@ -226,6 +238,7 @@ export function LeaderRow({
   parts?: readonly LeaderStatusPart[];
   /** One step in, under its Smith in a tree. */
   depth?: 0 | 1;
+  look?: "auto" | "inset" | "bleed";
 }) {
   const hub = useHub();
   const status = leaderStatus(leader, hub.now);
@@ -241,6 +254,7 @@ export function LeaderRow({
     <div data-row={leader.id}>
       <ListRow
         inset={depth === 1}
+        look={look}
         avatar={
           <SessionAvatar
             project={leader.project}
@@ -402,7 +416,19 @@ export function ProjectTreeRow({
 }
 
 /** A solo session (独行) in layout H's lists: what it asks beside a red dot, else its state; waiting ones open in place. */
-export function SoloRow({ session, asks, onOpen, selected = false }: { session: Session; asks: AskControls; onOpen: OpenSession; selected?: boolean }) {
+export function SoloRow({
+  session,
+  asks,
+  onOpen,
+  selected = false,
+  look = "auto",
+}: {
+  session: Session;
+  asks: AskControls;
+  onOpen: OpenSession;
+  selected?: boolean;
+  look?: "auto" | "inset" | "bleed";
+}) {
   const ask = asks.askOf(session);
   const name = nameOf(session);
   const open = asks.expanded === session.id && ask;
@@ -412,6 +438,7 @@ export function SoloRow({ session, asks, onOpen, selected = false }: { session: 
   return (
     <div data-row={session.id}>
       <ListRow
+        look={look}
         avatar={
           <SessionAvatar
             project={session.project}

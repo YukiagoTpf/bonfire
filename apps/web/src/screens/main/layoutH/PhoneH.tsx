@@ -1,217 +1,494 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
-import { useHub } from "@/model/hub";
-import { sessionById } from "@/model/selectors";
-import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
+import { useHub, useTransport } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
+import { NAMES } from "@/model/names";
+import { projectById, sessionById, sessionProjectKey } from "@/model/selectors";
+import { useActiveSpace, useSpaces } from "@/spaces";
+import { Sheet } from "@/ui/Sheet";
 
-import { SessionView } from "../../session/SessionView";
-import type { Repo } from "../layoutI/model";
+import type { PluginsInitial } from "../../plugins/PluginsPage";
+import { LazyProjectPage } from "../../project/LazyProjectPage";
+import type { ProjectSegment } from "../../project/ProjectPage";
+import { repoOfSession, treeReposOf, type Repo } from "../layoutI/model";
+import NewSessionForm from "../NewSessionForm";
 import type { Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
+import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
-import { NoSmithPageH, PhoneHome } from "./Home";
-import { Layer } from "./Layer";
+import { nameOf } from "./names";
+import { NavStack, type NavFrame } from "./NavStack";
 import { RoutePage } from "./Pages";
-import { NavSidebar, type Route } from "./Sidebar";
-import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
+import { ProjectScreen } from "./ProjectScreen";
+import { RootList } from "./RootList";
 import { useAsks } from "./useAsks";
-import { useScrollEdge } from "./useScrollEdge";
+import type { NeedYouItem } from "./useAsks";
+
+type PhoneFrame =
+  | { kind: "project"; repoKey: string }
+  | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
+  | { kind: "session"; id: string; backLabel: string; jumpSeq?: number }
+  | { kind: "worker"; id: string; backLabel: string }
+  | { kind: "fire-keeper"; backLabel: string }
+  | { kind: "no-smith"; repoKey: string; backLabel: string }
+  | { kind: "solo"; backLabel: string }
+  | { kind: "manage"; backLabel: string; plugins?: PluginsInitial | true; addSpaceSheet?: boolean }
+  | { kind: "machine"; name: string; backLabel: string };
+
+function frameKey(frame: PhoneFrame): string {
+  switch (frame.kind) {
+    case "project":
+      return `project:${frame.repoKey}`;
+    case "project-page":
+      return `project-page:${frame.id}`;
+    case "session":
+      return `session:${frame.id}`;
+    case "worker":
+      return `worker:${frame.id}`;
+    case "fire-keeper":
+      return "fire-keeper";
+    case "no-smith":
+      return `no-smith:${frame.repoKey}`;
+    case "solo":
+      return "solo";
+    case "manage":
+      return "manage";
+    case "machine":
+      return `machine:${frame.name}`;
+  }
+}
 
 /**
- * Layout H on a phone and a Fold's cover (IA-1, docs/layout.md 12.3, 12.7):
- * one strip, sidebar | Fire Keeper | Agents (project tree). A session, no-Smith
- * project view, or page from the sidebar / Smith header 「项目」 button is pushed
- * over the strip, which stays as it was underneath (scroll, drafts).
+ * Layout H on a phone (< 600 px, IA-1):
+ * - Root: one list (Fire Keeper, 需要你, 项目, 独行).
+ * - Pushes: Project screen, Smith / Leader / Solo / Fire Keeper conversation,
+ *   read-only Worker screen, Project ledger/tasks page, 管理/电脑页.
+ * - Stack stays mounted underneath for scroll/draft memory and swipe-back peek.
  */
 export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
+  const transport = useTransport();
+  const localMachine = useLocalMachine()?.machineId;
   const short = useShort();
-  const pager = useRef<ShellPagerHandle>(null);
-  const startPage = initial?.page === "agents" || initial?.project ? HOME_PAGE : FIRE_KEEPER_PAGE;
-  const given = initial?.page === "agents" && sessionById(hub, initial.session)?.role !== "super" ? initial.session : undefined;
-  const [page, setPage] = useState(startPage);
-  const [route, setRoute] = useState<Route | null>(() => {
+  const activeSpace = useActiveSpace();
+  const spaces = useSpaces();
+  const multiSpace = Boolean(spaces && spaces.visible.length > 1);
+  const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
+
+  const repos = treeReposOf(hub, localMachine);
+  const asks = useAsks({ announce: true });
+  const jumpCounter = useRef(0);
+
+  const [stack, setStack] = useState<PhoneFrame[]>(() => {
+    const start: PhoneFrame[] = [];
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) {
-      return { kind: "manage", plugins: initial.plugins, addSpaceSheet: initial.addSpaceSheet };
+      start.push({
+        kind: "manage",
+        backLabel: rootTitle,
+        plugins: initial.plugins,
+        addSpaceSheet: initial.addSpaceSheet,
+      });
+      return start;
+    }
+    if (initial?.openFireKeeper || initial?.startFireKeeperSheet || initial?.swapFireKeeperSheet) {
+      start.push({ kind: "fire-keeper", backLabel: rootTitle });
+      return start;
     }
     if (initial?.project) {
-      return {
-        kind: "project",
+      start.push({
+        kind: "project-page",
         id: initial.project,
         tab: initial.projectTab,
         conflictNoteId: initial.projectConflictNoteId,
         sheet: initial.projectSheet,
-      };
+      });
+      return start;
     }
-    return null;
+    if (initial?.session) {
+      const target = sessionById(hub, initial.session);
+      if (target?.role === "super") {
+        start.push({ kind: "fire-keeper", backLabel: rootTitle });
+        return start;
+      }
+      const pKey = target ? sessionProjectKey(hub, target) : undefined;
+      const pName = pKey ? projectById(hub, pKey)?.name : target?.project;
+      const parent = target?.role === "worker" && target.parentId ? sessionById(hub, target.parentId) : undefined;
+      start.push({
+        kind: "session",
+        id: initial.session,
+        backLabel: parent ? nameOf(parent) : (pName ?? rootTitle),
+      });
+    }
+    return start;
   });
-  const [sessionId, setSessionId] = useState(given);
-  const [noSmithProject, setNoSmithProject] = useState<{ projectId: string; projectName: string } | null>(null);
+
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
+  const [launching, setLaunching] = useState(false);
   const [newChat, setNewChat] = useState(false);
-  const [lastPage, setLastPage] = useState(startPage);
-  useReportPlace(
-    {
-      page: lastPage === HOME_PAGE || sessionId || route?.kind === "project" || noSmithProject ? "agents" : "fire-keeper",
-      session: sessionId,
-      project: route?.kind === "project" ? route.id : noSmithProject?.projectId,
-    },
-    initial,
-    onPlace,
-  );
-  const turn = (next: number) => {
-    setPage(next);
-    if (next >= 0) setLastPage(next);
-  };
-  const asks = useAsks({ announce: true });
-  const { edge, onScrollCapture } = useScrollEdge(lastPage);
-  const session = sessionById(hub, sessionId);
-  const pushed = Boolean(route) || Boolean(session) || Boolean(noSmithProject);
 
-  const open = (id: string) => {
+  const top = stack[stack.length - 1];
+  const reportedPlace = useMemo<Place>(() => {
+    if (!top) return { page: "fire-keeper" };
+    switch (top.kind) {
+      case "fire-keeper":
+        return { page: "fire-keeper", openFireKeeper: true };
+      case "session":
+      case "worker":
+        return { page: "agents", session: top.id };
+      case "project": {
+        const repo = repos.find((r) => r.key === top.repoKey);
+        return { page: "agents", project: repo?.projectId ?? repo?.key };
+      }
+      case "project-page":
+        return { page: "agents", project: top.id, projectTab: top.tab };
+      case "no-smith": {
+        const repo = repos.find((r) => r.key === top.repoKey);
+        return { page: "agents", project: repo?.projectId ?? repo?.key };
+      }
+      case "manage":
+        return { page: "fire-keeper", manage: true };
+      default:
+        return { page: "agents" };
+    }
+  }, [top, repos]);
+
+  useReportPlace(reportedPlace, initial, onPlace);
+
+  const launchEnvs = hub.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+
+  const activeProjectId = useMemo(() => {
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const f = stack[i]!;
+      if (f.kind === "project" || f.kind === "no-smith") {
+        const repo = repos.find((r) => r.key === f.repoKey);
+        return repo?.projectId ?? repo?.project;
+      }
+      if (f.kind === "project-page") return f.id;
+    }
+    return undefined;
+  }, [stack, repos]);
+
+  const currentScreenBackLabel = (frame: PhoneFrame | undefined): string => {
+    if (!frame) return rootTitle;
+    switch (frame.kind) {
+      case "project":
+        return repos.find((r) => r.key === frame.repoKey)?.project ?? rootTitle;
+      case "project-page":
+        return projectById(hub, frame.id)?.name ?? rootTitle;
+      case "session": {
+        const s = sessionById(hub, frame.id);
+        return s ? nameOf(s) : rootTitle;
+      }
+      case "fire-keeper":
+        return NAMES.superAgent;
+      case "manage":
+        return "管理";
+      case "solo":
+        return "独行";
+      case "machine":
+        return frame.name;
+      default:
+        return rootTitle;
+    }
+  };
+
+  const push = (frame: PhoneFrame) => {
+    setStack((cur) => {
+      const curTop = cur[cur.length - 1];
+      if (curTop && frameKey(curTop) === frameKey(frame)) {
+        if (frame.kind === "session" && frame.jumpSeq) {
+          return [...cur.slice(0, -1), { ...curTop, ...frame }];
+        }
+        return cur;
+      }
+      return [...cur, frame];
+    });
+  };
+
+  const pop = () => setStack((cur) => cur.slice(0, -1));
+
+  const openSession = (id: string, opts?: { backLabel?: string; jump?: boolean }) => {
     const target = sessionById(hub, id);
-    if (target?.role === "super" && !target.ended) {
-      setSessionId(undefined);
-      setNoSmithProject(null);
-      setRoute(null);
-      pager.current?.go(FIRE_KEEPER_PAGE);
-    } else {
-      setNoSmithProject(null);
-      setSessionId(id);
+    const back = opts?.backLabel ?? currentScreenBackLabel(top);
+    if (target?.role === "super") {
+      push({ kind: "fire-keeper", backLabel: back });
+      return;
     }
-  };
-  const openProjectChat = (repo: Repo) => {
-    const target = repo.smith ?? repo.lastSmith;
-    if (target) {
-      open(target.id);
-    } else {
-      setSessionId(undefined);
-      setNoSmithProject({ projectId: repo.projectId ?? repo.project, projectName: repo.project });
+    if (target?.role === "worker") {
+      push({ kind: "worker", id, backLabel: back });
+      return;
     }
+    if (opts?.jump) jumpCounter.current += 1;
+    push({
+      kind: "session",
+      id,
+      backLabel: back,
+      jumpSeq: opts?.jump ? jumpCounter.current : undefined,
+    });
   };
-  const openProject = (projectId: string) => {
-    // Keep sessionId / noSmithProject underneath so returning from 「项目」 goes back to Smith chat.
-    setRoute({ kind: "project", id: projectId });
-  };
+
   const openDispatch = (projectId?: string) => {
     setDispatchProject(projectId);
     setDispatching(true);
   };
 
-  const shell = (
-    <ShellPager
-      ref={pager}
-      index={page}
-      onIndexChange={turn}
-      disabled={pushed || dispatching}
-      drawer={
-        <NavSidebar
-          onRoute={(next) => {
-            setRoute(next);
-            turn(lastPage);
-          }}
-        />
+  const openProjectScreen = (repo: Repo) => {
+    push({ kind: "project", repoKey: repo.key });
+  };
+
+  const openProjectDetail = (projectId: string, tab?: ProjectSegment) => {
+    if (!tab) {
+      const matched = repos.find((r) => r.projectId === projectId || r.key === projectId);
+      if (matched && top?.kind !== "project") {
+        push({ kind: "project", repoKey: matched.key });
+        return;
       }
-      header={
-        <TopBar
-          page={lastPage}
-          short={short}
-          sidebarOpen={page === -1}
-          onPage={(next) => pager.current?.go(next)}
-          onSidebar={() => pager.current?.go(-1)}
-          onNewChat={() => setNewChat(true)}
+    }
+    push({ kind: "project-page", id: projectId, tab });
+  };
+
+  const handleJumpAsk = (item: NeedYouItem) => {
+    openSession(item.session.id, { backLabel: rootTitle, jump: true });
+  };
+
+  const frames: NavFrame[] = [
+    {
+      key: "root",
+      node: (
+        <RootList
+          asks={asks}
+          variant="phone"
+          onOpenFireKeeper={() => push({ kind: "fire-keeper", backLabel: rootTitle })}
+          onJumpAsk={handleJumpAsk}
+          onOpenProject={openProjectScreen}
+          onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
+          onOpenSolo={() => push({ kind: "solo", backLabel: rootTitle })}
           onDispatch={() => openDispatch()}
-          homeDot={asks.anyAsks}
-          edge={edge}
+          onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+          onManage={() => push({ kind: "manage", backLabel: rootTitle })}
+          onOpenPlugins={() => push({ kind: "manage", backLabel: rootTitle, plugins: true })}
         />
+      ),
+    },
+    ...stack.map((frame, index): NavFrame => {
+      const key = frameKey(frame);
+      const popToHere = () => setStack((cur) => cur.slice(0, index));
+      switch (frame.kind) {
+        case "project": {
+          const repo = repos.find((r) => r.key === frame.repoKey);
+          const pid = repo?.projectId ?? repo?.project ?? frame.repoKey;
+          return {
+            key,
+            node: repo ? (
+              <ProjectScreen
+                repo={repo}
+                asks={asks}
+                backLabel={rootTitle}
+                variant="phone"
+                onBack={popToHere}
+                onOpenSession={(id) => openSession(id, { backLabel: repo.project })}
+                onOpenNoSmith={(r) => push({ kind: "no-smith", repoKey: r.key, backLabel: r.project })}
+                onOpenProjectTab={(tab) => push({ kind: "project-page", id: pid, tab })}
+                onDispatch={() => openDispatch(pid)}
+              />
+            ) : (
+              <LazyProjectPage
+                projectId={pid}
+                mode="page"
+                asks={asks}
+                onBack={popToHere}
+                short={short}
+                onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
+                onOpenProject={(id) => openProjectDetail(id)}
+                onDispatch={(id) => openDispatch(id)}
+              />
+            ),
+          };
+        }
+        case "project-page":
+          return {
+            key,
+            node: (
+              <LazyProjectPage
+                key={frame.id}
+                projectId={frame.id}
+                mode="page"
+                initialTab={frame.tab}
+                initialConflictNoteId={frame.conflictNoteId}
+                initialSheet={frame.sheet}
+                asks={asks}
+                onBack={popToHere}
+                short={short}
+                onOpenSession={(id) => openSession(id, { backLabel: projectById(hub, frame.id)?.name ?? rootTitle })}
+                onOpenProject={(id) => openProjectDetail(id)}
+                onDispatch={(id) => openDispatch(id)}
+              />
+            ),
+          };
+        case "session": {
+          const session = sessionById(hub, frame.id);
+          const sessionBack = frame.backLabel || rootTitle;
+          const workerBack = session ? nameOf(session) : sessionBack;
+          return {
+            key,
+            node: (
+              <ConversationScreen
+                sessionId={frame.id}
+                backLabel={sessionBack}
+                asks={asks}
+                scrollToQuestion={frame.jumpSeq}
+                safeTop
+                safeBottom
+                onBack={popToHere}
+                onOpenSession={(id) => openSession(id, { backLabel: workerBack })}
+                onOpenWorker={(workerId) => push({ kind: "worker", id: workerId, backLabel: workerBack })}
+                onOpenProject={openProjectDetail}
+                onDispatch={(pid) => openDispatch(pid)}
+              />
+            ),
+          };
+        }
+        case "worker":
+          return {
+            key,
+            node: (
+              <WorkerScreen
+                workerId={frame.id}
+                backLabel={frame.backLabel}
+                safeTop
+                safeBottom
+                onBack={popToHere}
+                onOpenLeader={popToHere}
+              />
+            ),
+          };
+        case "fire-keeper":
+          return {
+            key,
+            node: (
+              <FireKeeperPage
+                newChat={newChat}
+                onDismissNewChat={() => setNewChat(false)}
+                onOpen={(id) => openSession(id, { backLabel: NAMES.superAgent })}
+                onOpenProject={(id) => openProjectDetail(id)}
+                elsewhere={NO_FIRE_KEEPER_H}
+                initialStartSheet={initial?.startFireKeeperSheet}
+                initialSwapSheet={initial?.swapFireKeeperSheet}
+                onOpenPlugins={() => push({ kind: "manage", backLabel: NAMES.superAgent, plugins: true })}
+                onBack={popToHere}
+                backLabel={frame.backLabel}
+                showHeader
+                safeTop
+                safeBottom
+              />
+            ),
+          };
+        case "no-smith": {
+          const repo = repos.find((r) => r.key === frame.repoKey) ?? {
+            key: frame.repoKey,
+            project: frame.repoKey,
+            machine: "",
+          };
+          return {
+            key,
+            node: (
+              <NoSmithScreen
+                repo={repo}
+                backLabel={frame.backLabel}
+                safeTop
+                onBack={popToHere}
+                onStarted={(sessionId) => {
+                  setStack((cur) => [
+                    ...cur.slice(0, index),
+                    { kind: "session", id: sessionId, backLabel: frame.backLabel },
+                  ]);
+                }}
+              />
+            ),
+          };
+        }
+        case "solo":
+          return {
+            key,
+            node: (
+              <RoutePage
+                route={{ kind: "solo" }}
+                asks={asks}
+                onOpen={(id) => openSession(id, { backLabel: "独行" })}
+                onBack={popToHere}
+                backLabel={frame.backLabel}
+                short={short}
+              />
+            ),
+          };
+        case "manage":
+          return {
+            key,
+            node: (
+              <RoutePage
+                route={{ kind: "manage", plugins: frame.plugins, addSpaceSheet: frame.addSpaceSheet }}
+                asks={asks}
+                onOpen={(id) => openSession(id, { backLabel: "管理" })}
+                onOpenProject={(id) => openProjectDetail(id)}
+                onOpenMachine={(name) => push({ kind: "machine", name, backLabel: "管理" })}
+                onBack={popToHere}
+                backLabel={frame.backLabel}
+                short={short}
+              />
+            ),
+          };
+        case "machine":
+          return {
+            key,
+            node: (
+              <RoutePage
+                route={{ kind: "machine", name: frame.name }}
+                asks={asks}
+                onOpen={(id) => openSession(id, { backLabel: frame.name })}
+                onOpenProject={(id) => openProjectDetail(id)}
+                onBack={popToHere}
+                backLabel={frame.backLabel}
+                short={short}
+              />
+            ),
+          };
       }
-      pages={[
-        {
-          key: "fire-keeper",
-          label: PAGE_LABELS[FIRE_KEEPER_PAGE],
-          node: (
-            <FireKeeperPage
-              newChat={newChat}
-              onDismissNewChat={() => setNewChat(false)}
-              onOpen={open}
-              onOpenProject={openProject}
-              elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
-              initialStartSheet={initial?.startFireKeeperSheet}
-              initialSwapSheet={initial?.swapFireKeeperSheet}
-              onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
-            />
-          ),
-        },
-        {
-          key: "home",
-          label: PAGE_LABELS[HOME_PAGE],
-          node: (
-            <PhoneHome
-              asks={asks}
-              onOpen={open}
-              onOpenProjectChat={openProjectChat}
-              onSolo={() => setRoute({ kind: "solo" })}
-              onDispatch={(pid) => openDispatch(pid)}
-              onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
-            />
-          ),
-        },
-      ]}
-    />
-  );
+    }),
+  ];
 
   return (
     <div className="relative h-dvh bg-bg">
-      <Layer hidden={pushed}>
-        <div className="h-full" onScrollCapture={onScrollCapture}>
-          {shell}
-        </div>
-      </Layer>
-      {noSmithProject ? (
-        <Layer over hidden={Boolean(route) || Boolean(session)}>
-          <NoSmithPageH
-            projectId={noSmithProject.projectId}
-            projectName={noSmithProject.projectName}
-            short={short}
-            onBack={() => setNoSmithProject(null)}
-            onOpenProject={openProject}
-            onStarted={(id) => {
-              setNoSmithProject(null);
-              open(id);
-            }}
-          />
-        </Layer>
+      <NavStack frames={frames} onPop={pop} />
+      <DispatchSheet
+        open={dispatching}
+        onOpenChange={setDispatching}
+        onOpen={(id) => openSession(id, { backLabel: rootTitle })}
+        project={dispatchProject}
+      />
+      {canLaunch ? (
+        <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
+          {launching ? (
+            <NewSessionForm
+              envs={launchEnvs}
+              machineId={localMachine}
+              locations={projectById(hub, activeProjectId)?.locations}
+              transport={transport}
+              close={() => setLaunching(false)}
+              closeLabel="取消"
+              opened={(id) => {
+                setLaunching(false);
+                openSession(id, { backLabel: rootTitle });
+              }}
+            />
+          ) : null}
+        </Sheet>
       ) : null}
-      {session ? (
-        <Layer over hidden={Boolean(route)}>
-          <SessionView
-            key={session.id}
-            sessionId={session.id}
-            compactControls="auto"
-            shortHeader={short}
-            onBack={() => setSessionId(undefined)}
-            onOpenSession={open}
-            onOpenProject={openProject}
-          />
-        </Layer>
-      ) : null}
-      {route ? (
-        <Layer over>
-          <RoutePage
-            route={route}
-            asks={asks}
-            onOpen={open}
-            onOpenProject={openProject}
-            onDispatch={(pid) => openDispatch(pid)}
-            onBack={() => setRoute(null)}
-            short={short}
-          />
-        </Layer>
-      ) : null}
-      <DispatchSheet open={dispatching} onOpenChange={setDispatching} onOpen={open} project={dispatchProject} />
     </div>
   );
 }
+
+export { repoOfSession };

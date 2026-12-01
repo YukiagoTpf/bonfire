@@ -7,11 +7,13 @@ import { Demo } from "@/dev/gallery/Demo";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 
 import { ManagePage, SubPage } from "../ManagePage";
+import { treeReposOf } from "../layoutI/model";
+import { ConversationScreen, WorkerScreen } from "./ConversationScreen";
 import { FoldH } from "./FoldH";
-import { NoSessionsH, PhoneHome } from "./Home";
-import { Rise } from "./Rise";
-import { NavSidebar } from "./Sidebar";
-import { FIRE_KEEPER_PAGE, HOME_PAGE, TopBar } from "./TopBar";
+import { NavStack } from "./NavStack";
+import { PhoneH } from "./PhoneH";
+import { ProjectScreen } from "./ProjectScreen";
+import { NoSessionsH, RootList } from "./RootList";
 import { LeaderRow, type AskControls } from "./rows";
 import { useScrollEdgeKey } from "./useScrollEdge";
 
@@ -40,114 +42,133 @@ function renderWithDemo(node: ReactNode): string {
 }
 
 describe("layoutH components", () => {
-  it("renders TopBar with 44 px bar height, capsule motion tokens, and edge border transitions", () => {
-    const restHtml = renderWithDemo(
-      <TopBar page={FIRE_KEEPER_PAGE} onPage={noop} onSidebar={noop} onNewChat={noop} onDispatch={noop} homeDot={false} />,
-    );
-    expect(restHtml).toContain("data-top-bar=");
-    expect(restHtml).toContain("border-transparent");
-    expect(restHtml).toContain("h-11");
-    expect(restHtml).toContain("size-ctl-md");
-    expect(restHtml).toContain("p-0.5");
-    expect(restHtml).toContain("shadow-thumb");
-    expect(restHtml).toContain("duration-slow ease-spring");
-    expect(restHtml).toContain("size-ctl-sm");
-    expect(restHtml).toContain("h-ctl-sm");
-    expect(restHtml).not.toContain("pointer-coarse:");
-    expect(restHtml).not.toContain("data-agents-dot");
-    expect(restHtml).toContain("focus-visible:-outline-offset-2");
-
-    const edgeHtml = renderWithDemo(
-      <TopBar page={HOME_PAGE} onPage={noop} onNewChat={noop} onDispatch={noop} homeDot edge />,
-    );
-    expect(edgeHtml).toContain("border-border");
-    expect(edgeHtml).toContain("data-agents-dot");
-    expect(edgeHtml).toContain("bg-waiting");
-  });
-
-  it("applies 4 px rise and 50 ms stagger capped at 250 ms in Rise", () => {
-    const beforeHtml = renderToStaticMarkup(
-      <Rise arrived={false} index={2}>
-        <span>block</span>
-      </Rise>,
-    );
-    expect(beforeHtml).toContain("translate-y-1 opacity-0");
-    expect(beforeHtml).not.toContain("transition-delay");
-
-    const thirdHtml = renderToStaticMarkup(
-      <Rise arrived index={3}>
-        <span>block</span>
-      </Rise>,
-    );
-    expect(thirdHtml).toContain("transition duration-base ease-out");
-    expect(thirdHtml).toContain("transition-delay:150ms");
-
-    const cappedHtml = renderToStaticMarkup(
-      <Rise arrived index={9}>
-        <span>block</span>
-      </Rise>,
-    );
-    expect(cappedHtml).toContain("transition-delay:250ms");
-  });
-
-  it("renders NavSidebar with sunken surface, SectionHeaders, and pinned footer separator", () => {
-    const html = renderWithDemo(<NavSidebar onRoute={noop} />);
-    expect(html).toContain("bg-surface-sunken");
-    expect(html).toContain("项目");
-    expect(html).toContain("电脑");
-    expect(html).toContain("管理");
-    expect(html).toContain('role="separator"');
-  });
-
-  it("renders PhoneHome and NoSessionsH without Card/divide-y wrappers", () => {
+  it("renders RootList with Fire Keeper, 需要你, 项目, and 独行 in hairline-free inset groups", () => {
     const emptyHtml = renderToStaticMarkup(<NoSessionsH onDispatch={noop} />);
     expect(emptyHtml).toContain("还没有会话");
     expect(emptyHtml).toContain("派活");
 
-    const homeHtml = renderWithDemo(
-      <PhoneHome asks={EMPTY_ASKS} onOpen={noop} onOpenProjectChat={noop} onSolo={noop} onDispatch={noop} />,
+    const rootHtml = renderWithDemo(
+      <RootList
+        asks={EMPTY_ASKS}
+        onOpenFireKeeper={noop}
+        onJumpAsk={noop}
+        onOpenProject={noop}
+        onOpenSession={noop}
+        onOpenSolo={noop}
+        onDispatch={noop}
+        onManage={noop}
+        onOpenPlugins={noop}
+      />,
     );
-    expect(homeHtml).toContain("acme-api");
-    expect(homeHtml).toContain("修登录超时");
-    expect(homeHtml).toContain("独行");
-    expect(homeHtml).not.toMatch(/\sdata-card(?:=|[\s>])/);
-    expect(homeHtml).not.toMatch(/["\s]divide-y["\s]/);
-
-    const withEndedHtml = renderWithDemo(
-      <Demo
-        scenario={{
-          title: "with-ended",
-          snapshot: () => {
-            const snap = SCENARIOS.default.snapshot();
-            snap.sessions = snap.sessions.map((s) => (s.id === "grok:l-ci" ? { ...s, ended: true, attention: "quiet" } : s));
-            return snap;
-          },
-        }}
-      >
-        <PhoneHome asks={EMPTY_ASKS} onOpen={noop} onOpenProjectChat={noop} onSolo={noop} onDispatch={noop} />
-      </Demo>,
-    );
-    expect(withEndedHtml).toContain("已完成 1");
+    expect(rootHtml).toContain("data-root-list=");
+    expect(rootHtml).toContain("Bonfire");
+    expect(rootHtml).toContain("Fire Keeper");
+    expect(rootHtml).toContain("需要你");
+    expect(rootHtml).toContain("项目");
+    expect(rootHtml).toContain("acme-api");
+    expect(rootHtml).toContain("独行");
+    expect(rootHtml).toContain("bg-surface-sunken");
+    expect(rootHtml).not.toMatch(/\sdata-card(?:=|[\s>])/);
+    expect(rootHtml).not.toMatch(/["\s]divide-y["\s]/);
   });
 
-  it("renders LeaderRow cleanly and renders FoldH split pane with sunken drawer and tree", () => {
+  it("renders ProjectScreen with Smith first, live Leaders, folded completed Leaders, and ledger/task links", () => {
+    const snap = SCENARIOS.default.snapshot();
+    snap.sessions = snap.sessions.map((s) => (s.id === "grok:l-ci" ? { ...s, ended: true, attention: "quiet" } : s));
+    const repo = treeReposOf(snap).find((r) => r.project === "acme-api");
+    expect(repo).toBeDefined();
+    if (!repo) return;
+
+    const projectHtml = renderWithDemo(
+      <Demo scenario={{ title: "with-ended", snapshot: () => snap }}>
+        <ProjectScreen
+          repo={repo}
+          asks={EMPTY_ASKS}
+          onBack={noop}
+          onOpenSession={noop}
+          onOpenNoSmith={noop}
+          onOpenProjectTab={noop}
+          onDispatch={noop}
+        />
+      </Demo>,
+    );
+    expect(projectHtml).toContain("acme-api");
+    expect(projectHtml).toContain("Smith");
+    expect(projectHtml).toContain("新任务");
+    expect(projectHtml).toContain("已完成 1");
+    expect(projectHtml).toContain("账本");
+    expect(projectHtml).toContain("任务");
+    expect(projectHtml).not.toMatch(/["\s]divide-y["\s]/);
+  });
+
+  it("renders NavStack with covered layer mounted as inert and hidden underneath top frame", () => {
+    const stackHtml = renderToStaticMarkup(
+      <NavStack
+        frames={[
+          { key: "root", node: <div>root-content</div> },
+          { key: "child", node: <div>child-content</div> },
+        ]}
+        onPop={noop}
+      />,
+    );
+    expect(stackHtml).toContain("root-content");
+    expect(stackHtml).toContain("child-content");
+    expect(stackHtml).toContain('aria-hidden="true"');
+    expect(stackHtml).toContain("invisible");
+    expect(stackHtml).toContain("shadow-dialog");
+  });
+
+  it("renders ConversationScreen (Leader workers bar + inspector trigger) and read-only WorkerScreen", () => {
+    const leaderHtml = renderWithDemo(
+      <ConversationScreen
+        sessionId="claude:l-login"
+        backLabel="acme-api"
+        asks={EMPTY_ASKS}
+        safeTop
+        safeBottom
+        onBack={noop}
+        onOpenSession={noop}
+        onOpenWorker={noop}
+        onOpenProject={noop}
+      />,
+    );
+    expect(leaderHtml).toContain("acme-api");
+    expect(leaderHtml).toContain("Worker");
+    expect(leaderHtml).toContain("清单与改动");
+
+    const workerHtml = renderWithDemo(
+      <WorkerScreen
+        workerId="codex:w-login-1"
+        backLabel="修登录超时"
+        safeTop
+        safeBottom
+        onBack={noop}
+      />,
+    );
+    expect(workerHtml).toContain("Worker · 只读");
+    expect(workerHtml).toContain("修登录超时");
+  });
+
+  it("renders PhoneH on Root by default and FoldH split pane with RootList + right conversation", () => {
+    const phoneHtml = renderWithDemo(<PhoneH initial={{ page: "fire-keeper" }} />);
+    expect(phoneHtml).toContain("data-root-list=");
+    expect(phoneHtml).toContain("需要你");
+
     const leader = SCENARIOS.default.snapshot().sessions.find((s) => s.role === "leader" && !s.ended);
     expect(leader).toBeDefined();
     if (leader) {
-      const rowHtml = renderWithDemo(<LeaderRow leader={leader} asks={EMPTY_ASKS} onOpen={noop} />);
+      const rowHtml = renderWithDemo(<LeaderRow leader={leader} asks={EMPTY_ASKS} look="inset" onOpen={noop} />);
       expect(rowHtml).toContain(`data-row="${leader.id}"`);
-      expect(rowHtml).toContain("rounded-md");
     }
 
-    const foldHtml = renderWithDemo(<FoldH initial={{ page: "agents" }} />);
+    const foldHtml = renderWithDemo(<FoldH initial={{ page: "agents", session: "claude:l-login" }} />);
+    expect(foldHtml).toContain("data-root-list=");
     expect(foldHtml).toContain("bg-surface-sunken");
-    expect(foldHtml).toContain("bg-scrim");
     expect(foldHtml).toContain("bg-bg");
-    expect(foldHtml).toContain("aria-orientation=\"vertical\"");
-    expect(foldHtml).toContain("text-waiting-text");
+    expect(foldHtml).toContain("修登录超时");
   });
 
-  it("keeps SubPage header hairline off at scroll top, insets back ring, and wraps ManagePage with motion-fade", () => {
+  it("keeps SubPage header hairline off at scroll top and includes 电脑 list inside ManagePage when requested", () => {
     const probeHtml = renderToStaticMarkup(<ScrollEdgeKeyProbe />);
     expect(probeHtml).toContain('data-edge="false"');
 
@@ -158,8 +179,10 @@ describe("layoutH components", () => {
     );
     expect(subHtml).toMatch(/<header[^>]*border-transparent/);
     expect(subHtml).toContain("focus-visible:ring-inset");
+    expect(subHtml).toContain("data-safe-top");
 
-    const manageHtml = renderWithDemo(<ManagePage onBack={noop} short={false} />);
+    const manageHtml = renderWithDemo(<ManagePage onBack={noop} short={false} onOpenMachine={noop} />);
     expect(manageHtml).toContain("motion-fade");
+    expect(manageHtml).toContain("电脑");
   });
 });

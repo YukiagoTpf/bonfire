@@ -35,7 +35,9 @@ import { Spinner } from "@/ui/Spinner";
 import { usePaneVisible } from "@/ui/paneVisible";
 
 import { PinnedAsk } from "../main/layoutI/PinnedAsk";
+import { workerAsks } from "../main/layoutI/model";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
+import "../main/layoutH/safeArea.css";
 import { composerIsCompact } from "./compactControls";
 import { useSpaceDraft } from "@/spaces";
 import { ConnectionLine } from "../main/parts";
@@ -55,25 +57,45 @@ import { WorkerPane } from "./WorkerPane";
 export function SessionView({
   sessionId,
   onBack,
+  backLabel,
   onOpenSession,
+  onOpenWorker,
   onOpenProject,
+  showProjectButton = true,
   headerActions,
+  topSlot,
+  onOpenChanges,
+  scrollToQuestion,
   showConnection = true,
   teamTab = true,
   compactControls = false,
   composerAccessory,
   shortHeader = false,
   header = true,
+  showTerminalStrip = true,
+  safeTop = false,
+  safeBottom = false,
   intro,
   chat = false,
 }: {
   sessionId: string;
   /** Narrow windows: back to the list. */
   onBack?: () => void;
+  /** Custom label next to the back chevron on pushed mobile screens. */
+  backLabel?: string;
   onOpenSession?: (id: string) => void;
+  /** Push or focus one of this Leader's Workers when `teamTab` is off. */
+  onOpenWorker?: (workerId: string) => void;
   onOpenProject?: (projectId: string) => void;
+  showProjectButton?: boolean;
   /** Layout-specific buttons in the header, e.g. the task panel toggle. */
   headerActions?: ReactNode;
+  /** Layout-specific bar right under the header (e.g. Phone Leader's Workers summary). */
+  topSlot?: ReactNode;
+  /** Wire header 「看改动」 menu item (Phone bottom sheet). */
+  onOpenChanges?: () => void;
+  /** Monotonic trigger or truthy flag to scroll to & focus the pending question. */
+  scrollToQuestion?: number | boolean;
   /** Say here that the Firelink is out of reach; off when the page already says it (0.4). */
   showConnection?: boolean;
   /**
@@ -96,6 +118,12 @@ export function SessionView({
   shortHeader?: boolean;
   /** The header with its name and 「⋯」; off where the page's own bar already says whose it is (layout H's Fire Keeper page). */
   header?: boolean;
+  /** Render the small terminal strip below when `header` is false. */
+  showTerminalStrip?: boolean;
+  /** Pad header top for mobile safe-area inset. */
+  safeTop?: boolean;
+  /** Pad composer bottom for mobile safe-area inset. */
+  safeBottom?: boolean;
   /** Above the conversation, scrolling with it: layout H's Fire Keeper says who it is there. */
   intro?: ReactNode;
   /**
@@ -132,6 +160,24 @@ export function SessionView({
   // A card waiting on the user that is out of view, with the brief's 「要你定」 line out of view too (11.3, ui-guidelines 0.4).
   const pendingOut = usePendingOutOfView(scroller, pendingCard(detail));
 
+  useEffect(() => {
+    if (!scrollToQuestion || !visible) return;
+    const raf = requestAnimationFrame(() => {
+      const root = page.current;
+      if (!root) return;
+      const target =
+        root.querySelector<HTMLElement>("[data-pending-card]") ??
+        root.querySelector<HTMLElement>("[data-pinned-ask]") ??
+        root.querySelector<HTMLElement>("[data-ask-line]");
+      if (!target) return;
+      target.scrollIntoView?.({ block: "center" });
+      const focusScope = target.hasAttribute("data-ask-line") ? (target.closest("[aria-label='简报']") ?? target) : target;
+      const focusable = focusScope.querySelector<HTMLElement>("button:not([disabled]), textarea:not([disabled]), input:not([disabled])");
+      focusable?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [scrollToQuestion, visible]);
+
   if (!session || !detail) {
     return <EmptyState title="会话不在了" detail="它可能已经被删除，或者在没连上的 Firelink 上。" />;
   }
@@ -139,13 +185,36 @@ export function SessionView({
   const fail = (text: string) => setNotice({ tone: "error", text });
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
   const shownWorker = teamTab ? workers.find((w) => w.id === openWorkerId) : undefined;
+  const showPinnedAsk =
+    session.role === "keeper" || (session.role === "leader" && !session.escalation && !session.brief?.ask && workerAsks(hub, session).length > 0);
+  const openWorkerOrSession = (id: string) => {
+    if (workers.some((w) => w.id === id)) {
+      if (teamTab) setOpenWorkerId(id);
+      else if (onOpenWorker) onOpenWorker(id);
+      else onOpenSession?.(id);
+      return;
+    }
+    onOpenSession?.(id);
+  };
 
   return (
     <div ref={page} {...files.dropHandlers} className="@container relative flex h-full min-h-0 bg-bg">
       <div className="relative flex min-w-0 flex-1 flex-col">
         {header ? (
-          <SessionHeader session={session} onBack={onBack} onOpenProject={onOpenProject} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} />
-        ) : terminal.open || terminal.focus ? (
+          <SessionHeader
+            session={session}
+            onBack={onBack}
+            backLabel={backLabel}
+            onOpenProject={onOpenProject}
+            showProjectButton={showProjectButton}
+            actions={headerActions}
+            onOpenChanges={onOpenChanges}
+            onError={fail}
+            short={shortHeader}
+            safeTop={safeTop}
+            terminal={terminal}
+          />
+        ) : showTerminalStrip && (terminal.open || terminal.focus) ? (
           <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-bg px-2 py-1">
             {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
             {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
@@ -167,6 +236,7 @@ export function SessionView({
             </div>
           </div>
         ) : null}
+        {topSlot}
         <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6">
             {intro}
@@ -190,7 +260,7 @@ export function SessionView({
                 role={session.role}
                 live={session.attention === "working"}
                 now={hub.now}
-                onOpenSession={(id) => (teamTab && workers.some((w) => w.id === id) ? setOpenWorkerId(id) : onOpenSession?.(id))}
+                onOpenSession={openWorkerOrSession}
                 // A failure is said under the card that failed (ui-guidelines 5.11).
                 onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
               />
@@ -210,8 +280,11 @@ export function SessionView({
         <div className="relative bg-bg">
           <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
           <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
-          <div className="mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3 sm:px-6">
-            {session.role === "keeper" ? <PinnedAsk session={session} onOpenWorker={(id) => onOpenSession?.(id)} /> : null}
+          <div
+            data-safe-composer={safeBottom ? "" : undefined}
+            className={safeBottom ? "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3 sm:px-6"}
+          >
+            {showPinnedAsk ? <PinnedAsk session={session} onOpenWorker={openWorkerOrSession} /> : null}
             <SessionComposer
               key={session.id}
               field={composer}
@@ -302,18 +375,26 @@ function usePendingOutOfView(scroller: RefObject<HTMLDivElement | null>, pending
 function SessionHeader({
   session,
   onBack,
+  backLabel,
   onOpenProject,
+  showProjectButton = true,
   actions,
+  onOpenChanges,
   onError,
   short = false,
+  safeTop = false,
   terminal,
 }: {
   session: Session;
   onBack?: () => void;
+  backLabel?: string;
   onOpenProject?: (projectId: string) => void;
+  showProjectButton?: boolean;
   actions?: ReactNode;
+  onOpenChanges?: () => void;
   onError: (text: string) => void;
   short?: boolean;
+  safeTop?: boolean;
   terminal: ReturnType<typeof useTerminalActions>;
 }) {
   const hub = useHub();
@@ -326,75 +407,80 @@ function SessionHeader({
   const projectKey = sessionProjectKey(hub, session);
   const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? session.project;
   const canOpenProject = Boolean(projectKey && onOpenProject && projectById(hub, projectKey));
-  const compactBack = Boolean(onBack && isLeader && projectName);
+  const resolvedBack = backLabel ?? (isLeader ? projectName : undefined);
+  const compactBack = Boolean(onBack && resolvedBack);
   const heading = isKeeper && projectName ? projectName : compactBack ? name : isLeader && projectName ? `${projectName} › ${name}` : name;
   return (
-    <header className={short ? "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2 py-1" : "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2 py-1.5"}>
-      {compactBack && onBack ? (
-        <button
-          type="button"
-          aria-label={`回到列表（${projectName}）`}
-          onClick={onBack}
-          className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          <BackIcon aria-hidden className="size-4 shrink-0" />
-          <span className="truncate">{projectName}</span>
-        </button>
-      ) : onBack ? (
-        <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到列表" onClick={onBack} />
-      ) : (
-        <span className="w-1" />
-      )}
-      {session.role === "super" ? (
-        <FireKeeperAvatar size="sm" />
-      ) : (
-        <SessionAvatar
-          project={session.project}
-          projectId={session.projectId}
-          agent={session.agent}
-          model={session.model}
-          emoji={session.emoji}
-          repoAvatar={session.repoAvatar}
-          size="sm"
-        />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <h1 className="truncate text-base font-medium text-text">{heading}</h1>
-        <SessionStateLine session={session} />
-      </div>
-      {isKeeper && canOpenProject && projectKey ? (
-        <Button size="sm" variant="secondary" onClick={() => onOpenProject?.(projectKey)}>
-          <ProjectIcon aria-hidden />
-          项目
-        </Button>
-      ) : null}
-      {actions}
-      {terminal.open ? <IconButton icon={TerminalIcon} size="sm" variant="ghost" label="打开终端" onClick={terminal.open} /> : null}
-      <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
-        {projectKey && onOpenProject ? (
-          <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject(projectKey)}>
-            打开项目
-          </MenuItem>
+    <header data-safe-top={safeTop ? "" : undefined} className="shrink-0 border-b border-border bg-bg">
+      <div className={short ? "flex min-h-11 items-center gap-2 px-2 py-1" : "flex min-h-11 items-center gap-2 px-2 py-1.5"}>
+        {compactBack && onBack ? (
+          <button
+            type="button"
+            aria-label={`回到列表（${resolvedBack}）`}
+            onClick={onBack}
+            className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <BackIcon aria-hidden className="size-4 shrink-0" />
+            <span className="truncate">{resolvedBack}</span>
+          </button>
+        ) : onBack ? (
+          <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到列表" onClick={onBack} />
+        ) : (
+          <span className="w-1" />
+        )}
+        {session.role === "super" ? (
+          <FireKeeperAvatar size="sm" />
+        ) : (
+          <SessionAvatar
+            project={session.project}
+            projectId={session.projectId}
+            agent={session.agent}
+            model={session.model}
+            emoji={session.emoji}
+            repoAvatar={session.repoAvatar}
+            size="sm"
+          />
+        )}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h1 className="truncate text-base font-medium text-text">{heading}</h1>
+          <SessionStateLine session={session} />
+        </div>
+        {showProjectButton && isKeeper && canOpenProject && projectKey ? (
+          <Button size="sm" variant="secondary" onClick={() => onOpenProject?.(projectKey)}>
+            <ProjectIcon aria-hidden />
+            项目
+          </Button>
         ) : null}
-        <MenuItem icon={RenameIcon}>改名字</MenuItem>
-        <MenuItem icon={FaceIcon}>换头像</MenuItem>
-        <MenuItem icon={MuteIcon}>静音</MenuItem>
-        <MenuItem icon={ChangesIcon}>看改动</MenuItem>
-        {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
-        {session.caps.compact ? (
-          <MenuItem disabled={session.attention === "working"}>
-            压缩上下文
-          </MenuItem>
-        ) : null}
-        {!session.ended ? (
-          <>
-            <MenuSeparator />
-            <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
-              {isLeader ? "解散队伍" : "结束会话"}
+        {actions}
+        {terminal.open ? <IconButton icon={TerminalIcon} size="sm" variant="ghost" label="打开终端" onClick={terminal.open} /> : null}
+        <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
+          {projectKey && onOpenProject ? (
+            <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject(projectKey)}>
+              打开项目
             </MenuItem>
-          </>
-        ) : null}
-      </Menu>
+          ) : null}
+          <MenuItem icon={RenameIcon}>改名字</MenuItem>
+          <MenuItem icon={FaceIcon}>换头像</MenuItem>
+          <MenuItem icon={MuteIcon}>静音</MenuItem>
+          <MenuItem icon={ChangesIcon} onSelect={onOpenChanges}>
+            看改动
+          </MenuItem>
+          {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
+          {session.caps.compact ? (
+            <MenuItem disabled={session.attention === "working"}>
+              压缩上下文
+            </MenuItem>
+          ) : null}
+          {!session.ended ? (
+            <>
+              <MenuSeparator />
+              <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
+                {isLeader ? "解散队伍" : "结束会话"}
+              </MenuItem>
+            </>
+          ) : null}
+        </Menu>
+      </div>
       <ConfirmDialog
         open={confirmEnd}
         onOpenChange={setConfirmEnd}

@@ -18,6 +18,8 @@ import { Tabs } from "@/ui/Tabs";
 
 import { nameOf } from "../main/layoutH/names";
 import type { AskControls } from "../main/layoutH/rows";
+import "../main/layoutH/safeArea.css";
+import { useScreenScroll } from "../main/layoutH/useScreenScroll";
 import { useScrollEdgeKey } from "../main/layoutH/useScrollEdge";
 import { ConnectionLine, type OpenSession } from "../main/parts";
 import { LedgerLogTab } from "./LedgerLogTab";
@@ -90,6 +92,7 @@ export function ProjectPage({
   const [sheet, setSheet] = useState<"rename" | "merge" | null>(initialSheet ?? null);
   const [mergedNotice, setMergedNotice] = useState<string | null>(null);
   const pageScroll = useScrollEdgeKey(mode === "page" ? projectId : undefined);
+  const { scroller, onScroll } = useScreenScroll(`project-page:${mode}:${projectId}`);
 
   // If the hub merged this project into another, switch to target and show confirmation notice (docs/layout.md §12.7).
   const mergedInto = ledger?.mergedInto;
@@ -104,9 +107,11 @@ export function ProjectPage({
     return (
       <div className={cn("flex h-full min-h-0 flex-col", sunken ? "bg-surface-sunken" : "bg-bg")}>
         {mode === "page" && onBack ? (
-          <header className={cn("flex shrink-0 items-center gap-2 bg-bg px-2", short ? "h-11" : "h-12")}>
-            <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
-            <h1 className="truncate text-lg font-medium text-text">项目</h1>
+          <header data-safe-top="" className="shrink-0 bg-bg">
+            <div className={cn("flex items-center gap-2 px-2", short ? "min-h-11 py-1" : "min-h-12 py-1")}>
+              <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
+              <h1 className="truncate text-lg font-medium text-text">项目</h1>
+            </div>
           </header>
         ) : null}
         <EmptyState title="这个项目不在了" detail="它可能已被合并到别的项目，或会话都已结束。" />
@@ -187,21 +192,26 @@ export function ProjectPage({
     <div className={cn("flex h-full min-h-0 flex-col", sunken ? "bg-surface-sunken" : "bg-bg")}>
       {mode === "page" ? (
         <header
+          data-safe-top=""
           className={cn(
-            "flex shrink-0 items-center gap-2 border-b bg-bg px-2 transition-colors duration-fast ease-out",
-            short ? "h-11" : "h-12",
+            "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
             pageScroll.edge ? "border-border" : "border-transparent",
           )}
         >
-          {onBack ? <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} /> : <span className="w-2" />}
-          <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
-          <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{project.name}</h1>
-          {project.pinned ? <Badge tone="neutral">已置顶</Badge> : null}
-          {menu}
+          <div className={cn("flex items-center gap-2 px-2", short ? "min-h-11 py-1" : "min-h-12 py-1")}>
+            {onBack ? <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} /> : <span className="w-2" />}
+            <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
+            <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{project.name}</h1>
+            {project.pinned ? <Badge tone="neutral">已置顶</Badge> : null}
+            {menu}
+          </div>
         </header>
       ) : null}
 
       <div
+        ref={scroller}
+        onScroll={onScroll}
+        data-safe-bottom={mode === "page" ? "" : undefined}
         className={cn("min-h-0 flex-1 overflow-y-auto", mode === "tab" ? "px-4 py-4" : "px-4 py-6 sm:px-6")}
         onScrollCapture={pageScroll.onScrollCapture}
       >

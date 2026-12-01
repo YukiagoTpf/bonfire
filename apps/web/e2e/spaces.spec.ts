@@ -82,22 +82,21 @@ test("desktop Layout I: pairs a second space, switches with red dot, keeps same-
   await expect(page.locator("[data-space-switcher]")).toHaveCount(0);
 });
 
-test("phone Layout H: switches spaces from sidebar top and keeps red dot", async ({ page }) => {
+test("phone Layout H: switches spaces right on Root and keeps red dot", async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   await page.goto("/dev/frame/spaces/red-dot");
 
-  // Open sidebar on Layout H (Fire Keeper page -> tap active Fire Keeper capsule pill).
-  await page.getByRole("tab", { name: /Fire Keeper，当前页，再点打开侧边栏/ }).click();
+  // SpaceSwitcher sits on Root directly under the large space title.
   const switcher = page.locator("[data-space-switcher]");
   await expect(switcher).toBeVisible();
   await expect(switcher).toHaveAttribute("data-active-space", "serving");
   await expect(page.locator('[data-space-dot="space-work"]')).toBeVisible();
 
-  // Switch to 「公司」 from Layout H sidebar.
+  // Switch to 「公司」 from Root.
   await page.locator('[data-space-switch="space-work"]').click();
-  await page.getByRole("tab", { name: /Fire Keeper，当前页，再点打开侧边栏/ }).click();
   await expect(page.locator("[data-space-switcher]")).toHaveAttribute("data-active-space", "space-work");
-  await expect(page.locator("[data-space-switcher]")).toContainText("公司");
+  await expect(page.locator("[data-root-list] h1")).toHaveText("公司");
+  await page.getByRole("region", { name: "项目" }).getByRole("button", { name: /^acme-api/ }).click();
   await expect(page.getByText("work-box")).toBeVisible();
   await expect(page.getByText("my-mac")).toHaveCount(0);
 });

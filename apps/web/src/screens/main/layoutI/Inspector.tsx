@@ -193,14 +193,14 @@ export function IInspector({
   );
 }
 
-interface FileEdit {
+export interface FileEdit {
   path: string;
   added: number;
   removed: number;
 }
 
 /** The files a Leader or solo session changed, through its task. */
-function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdit[] {
+export function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdit[] {
   const task = taskOfSession(snapshot, session) ?? (session.role === "worker" ? taskOfSession(snapshot, sessionById(snapshot, session.parentId)) : undefined);
   if (!task) return [];
   const byPath = new Map<string, FileEdit>();
@@ -211,7 +211,7 @@ function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdi
   return [...byPath.values()];
 }
 
-function LeaderChecklist({ session }: { session: Session }) {
+export function LeaderChecklist({ session }: { session: Session }) {
   const hub = useHub();
   const leader = session.role === "worker" ? sessionById(hub, session.parentId) : session;
   const task = taskOfSession(hub, leader);
@@ -288,7 +288,7 @@ function Todos({ todos }: { todos: TodoView[] }) {
   );
 }
 
-function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
+export function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
   const added = edits.length ? edits.reduce((n, e) => n + e.added, 0) : (session.linesAdded ?? 0);
   const removed = edits.length ? edits.reduce((n, e) => n + e.removed, 0) : (session.linesRemoved ?? 0);
   const files = edits.length || session.editedFiles || 0;

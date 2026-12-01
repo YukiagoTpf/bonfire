@@ -10,15 +10,17 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { BackIcon, ForwardIcon } from "@/ui/icons";
+import { BackIcon, ComputerIcon, ForwardIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { Notice } from "@/ui/Notice";
+import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { eligibleFireKeeperEnvs } from "../../project/projectState";
 import { SessionView } from "../../session/SessionView";
+import { useTerminalActions } from "../../terminal/TerminalOverlay";
 import { ConnectionLine } from "../parts";
 import { leaderGroups } from "./fleet";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import "./safeArea.css";
 import { StartFireKeeperSheet } from "./StartFireKeeperSheet";
 import { useScrollEdgeKey } from "./useScrollEdge";
 
@@ -41,6 +43,11 @@ export function FireKeeperPage({
   initialSwapSheet = false,
   onOpenPlugins,
   showConnection = true,
+  onBack,
+  backLabel = "Bonfire",
+  showHeader = false,
+  safeTop = false,
+  safeBottom = false,
 }: {
   newChat: boolean;
   onDismissNewChat: () => void;
@@ -53,14 +60,23 @@ export function FireKeeperPage({
   onOpenPlugins?: () => void;
   /** Shows the offline cache line above the conversation (off on Layout I, which renders it at shell level). */
   showConnection?: boolean;
+  /** Phone push navigation: show compact nav bar with back button. */
+  onBack?: () => void;
+  backLabel?: string;
+  /** Show compact nav bar header even without back button (Fold right pane). */
+  showHeader?: boolean;
+  safeTop?: boolean;
+  safeBottom?: boolean;
 }) {
   const hub = useHub();
   const [startOpen, setStartOpen] = useState(initialStartSheet);
   const [swapOpen, setSwapOpen] = useState(initialSwapSheet);
   const [viewingEnded, setViewingEnded] = useState(false);
   const [submitted, setSubmitted] = useState<{ message: string; before?: FireKeeperSwapView }>();
+  const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
 
   const running = hub.sessions.find((s) => s.role === "super" && !s.ended);
+  const terminal = useTerminalActions(running, (tone, text) => setTerminalNotice({ tone, text }));
   const ended = hub.sessions.filter((s) => s.role === "super" && s.ended);
   const previous = ended.find((s) => s.id === running?.fireKeeperReplaces) ??
     ended.sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -84,25 +100,69 @@ export function FireKeeperPage({
 
   const endedEdge = useScrollEdgeKey(viewingEnded && previous ? previous.id : undefined);
 
+  const withHeader = showHeader || Boolean(onBack);
+  const fleet = fleetLine(hub);
+  const renderNavBar = () => {
+    if (!withHeader) return null;
+    return (
+      <header
+        data-safe-top={safeTop ? "" : undefined}
+        className="shrink-0 border-b border-border bg-bg"
+      >
+        <div className="flex min-h-11 items-center gap-2 px-2 py-1">
+          {onBack ? (
+            <button
+              type="button"
+              aria-label={`回到列表（${backLabel}）`}
+              onClick={onBack}
+              className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              <BackIcon aria-hidden className="size-4 shrink-0" />
+              <span className="truncate">{backLabel}</span>
+            </button>
+          ) : (
+            <span className="w-1" />
+          )}
+          <FireKeeperAvatar size="sm" />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1 className="truncate text-base font-medium text-text">{NAMES.superAgent}</h1>
+            {running?.attention === "working" ? (
+              <p className="truncate text-xs text-working-text">正在回复</p>
+            ) : fleet ? (
+              <p className="truncate text-xs text-secondary tabular-nums">{fleet}</p>
+            ) : null}
+          </div>
+          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+          {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
+        </div>
+      </header>
+    );
+  };
+
   if (viewingEnded && previous) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-bg">
         <header
+          data-safe-top={safeTop ? "" : undefined}
           className={cn(
-            "flex h-11 shrink-0 items-center gap-2 border-b bg-bg px-2 transition-colors duration-fast ease-out",
+            "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
             endedEdge.edge ? "border-border" : "border-transparent",
           )}
         >
-          <IconButton icon={BackIcon} label="返回 Fire Keeper" onClick={() => setViewingEnded(false)} />
-          <h2 className="min-w-0 flex-1 truncate text-base font-medium text-text">上次的 Fire Keeper 对话</h2>
+          <div className="flex h-11 items-center gap-2 px-2">
+            <IconButton icon={BackIcon} label="返回 Fire Keeper" onClick={() => setViewingEnded(false)} />
+            <h2 className="min-w-0 flex-1 truncate text-base font-medium text-text">上次的 Fire Keeper 对话</h2>
+          </div>
         </header>
         <div className="min-h-0 flex-1" onScrollCapture={endedEdge.onScrollCapture}>
           <SessionView
             sessionId={previous.id}
             header={false}
+            showTerminalStrip={false}
             showConnection={false}
             compactControls="auto"
             teamTab={false}
+            safeBottom={safeBottom}
             chat
             onOpenSession={onOpen}
             onOpenProject={onOpenProject}
@@ -115,6 +175,14 @@ export function FireKeeperPage({
   if (running) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-bg">
+        {renderNavBar()}
+        {terminalNotice ? (
+          <div className="mx-auto w-full max-w-chat px-4 pt-2">
+            <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>
+              {terminalNotice.text}
+            </Notice>
+          </div>
+        ) : null}
         {showConnection ? <ConnectionLine /> : null}
         <HubPluginApprovalNotice onOpen={onOpenPlugins} />
         {swapNotice}
@@ -123,9 +191,11 @@ export function FireKeeperPage({
             key={running.id}
             sessionId={running.id}
             header={false}
+            showTerminalStrip={!withHeader}
             showConnection={false}
             compactControls="auto"
             teamTab={false}
+            safeBottom={safeBottom}
             chat
             onOpenSession={onOpen}
             onOpenProject={onOpenProject}
@@ -171,10 +241,11 @@ export function FireKeeperPage({
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col bg-bg">
+      {renderNavBar()}
       <HubPluginApprovalNotice onOpen={onOpenPlugins} />
       {swapNotice}
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4">
+    <div data-safe-bottom={safeBottom ? "" : undefined} className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-6">
       <FireKeeperAvatar size="xl" halo />
       <EmptyState
         title={NAMES.superAgent}

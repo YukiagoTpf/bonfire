@@ -1,0 +1,328 @@
+import { useRef } from "react";
+
+import { ago } from "@/model/format";
+import { useHub } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
+import { NAMES } from "@/model/names";
+import { lastWords, projectById } from "@/model/selectors";
+import type { HubSnapshot } from "@/model/types";
+import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
+import { ProjectAvatar } from "@/ui/Avatar";
+import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
+import { EmptyState } from "@/ui/EmptyState";
+import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
+import { AddIcon, AskKeeperIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
+import { ListRow } from "@/ui/ListRow";
+import { SectionHeader } from "@/ui/SectionHeader";
+import { StateLabel } from "@/ui/StatusDot";
+
+import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
+import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
+import { ConnectionLine, type OpenSession } from "../parts";
+import { fleetLine } from "./FireKeeperPage";
+import "./safeArea.css";
+import { SoloRow, type AskControls } from "./rows";
+import { needYouItems, type NeedYouItem } from "./useAsks";
+import { useScreenScroll } from "./useScreenScroll";
+import { useScrollEdgeKey } from "./useScrollEdge";
+
+const SHOW_SOLO_LIMIT = 6;
+
+/** No sessions anywhere except the Fire Keeper. */
+export function nothingAtAll(hub: HubSnapshot): boolean {
+  return hub.sessions.every((s) => s.role === "super" || s.role === "worker" || s.ended);
+}
+
+/** Empty hub prompt (ui-guidelines 5.1, 1.6). */
+export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
+  return (
+    <EmptyState
+      icon={AskKeeperIcon}
+      title="还没有会话"
+      detail="派活给一个 Smith，它会拆成任务、开会话。"
+      action={
+        <Button variant="primary" onClick={onDispatch}>
+          派活
+        </Button>
+      }
+    />
+  );
+}
+
+/**
+ * Root list screen for Phone (< 600 px) and Fold left pane (600–1100 px):
+ * - Large title (「Bonfire」 or active space name) + sticky compact bar on scroll
+ * - Nav actions: 派活, 新建会话 (owner), 管理/设置
+ * - Sections in hairline-free inset groups:
+ *   1. Fire Keeper (avatar + last line)
+ *   2. 需要你 (red ring + title + 「project · question」, tap = jump to question)
+ *   3. 项目 (avatar + name + 「N 个任务在跑」 or 空闲, tap = Project screen)
+ *   4. 独行 (standalone sessions, folding past 6)
+ */
+export function RootList({
+  asks,
+  variant = "phone",
+  selectedFireKeeper = false,
+  selectedSessionId,
+  selectedProjectKey,
+  onOpenFireKeeper,
+  onJumpAsk,
+  onOpenProject,
+  onOpenSession,
+  onOpenSolo,
+  onDispatch,
+  onNewSession,
+  onManage,
+  onOpenPlugins,
+}: {
+  asks: AskControls;
+  variant?: "phone" | "fold";
+  selectedFireKeeper?: boolean;
+  selectedSessionId?: string;
+  selectedProjectKey?: string;
+  onOpenFireKeeper: () => void;
+  onJumpAsk: (item: NeedYouItem) => void;
+  onOpenProject: (repo: Repo) => void;
+  onOpenSession: OpenSession;
+  onOpenSolo: () => void;
+  onDispatch: () => void;
+  onNewSession?: () => void;
+  onManage: () => void;
+  onOpenPlugins: () => void;
+}) {
+  const hub = useHub();
+  const localMachine = useLocalMachine()?.machineId;
+  const activeSpace = useActiveSpace();
+  const spaces = useSpaces();
+  const multiSpace = Boolean(spaces && spaces.visible.length > 1);
+  const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
+
+  const { edge, onScrollCapture } = useScrollEdgeKey(`root:${activeSpace?.id ?? "default"}`);
+  const { scroller, onScroll } = useScreenScroll("root");
+
+  const runningFk = hub.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
+  const needYou = needYouItems(hub);
+  const rawRepos = treeReposOf(hub, localMachine);
+  const repos = [...rawRepos].sort((a, b) => {
+    const ap = projectById(hub, a.projectId)?.pinned ? 1 : 0;
+    const bp = projectById(hub, b.projectId)?.pinned ? 1 : 0;
+    return bp - ap;
+  });
+  const soloSessions = soloSessionsOf(hub, localMachine);
+  const shownSolo = soloSessions.length > SHOW_SOLO_LIMIT ? soloSessions.slice(0, SHOW_SOLO_LIMIT - 1) : soloSessions;
+
+  const isOwner = hub.hub.role === "owner";
+  const hasLedger = hub.hub.caps.ledger;
+  const fkLast = runningFk ? lastWords(hub, runningFk.id) || runningFk.brief?.now : undefined;
+  const fleet = fleetLine(hub);
+  const fkSubtitle = runningFk ? (
+    runningFk.attention === "working" ? (
+      <StateLabel tone="working">{runningFk.activity || "正在回复"}</StateLabel>
+    ) : (
+      fkLast || fleet || `随手记、问问题，由你确认后转交给 ${NAMES.keeperWord}`
+    )
+  ) : hasLedger && isOwner ? (
+    "还没有开启，点这里开启"
+  ) : (
+    fleet || "随手记、问问题"
+  );
+
+  const navCompact = variant === "fold";
+  const soloContainerRef = useRef<HTMLDivElement>(null);
+
+  return (
+    <div data-root-list="" className="flex h-full min-h-0 flex-col bg-bg">
+      <header
+        data-safe-top=""
+        className={cn(
+          "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
+          edge ? "border-border" : "border-transparent",
+        )}
+      >
+        <div className="flex h-11 items-center gap-2 px-3">
+          <span
+            aria-hidden={!edge || undefined}
+            className={cn(
+              "min-w-0 flex-1 truncate text-base font-medium text-text transition-opacity duration-fast",
+              edge ? "opacity-100" : "pointer-events-none opacity-0",
+            )}
+          >
+            {rootTitle}
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton icon={AskKeeperIcon} size="sm" variant="ghost" label="派活给一个 Smith" onClick={onDispatch} />
+            {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
+            <IconButton icon={SettingsIcon} size="sm" variant="ghost" label="管理" onClick={onManage} />
+          </div>
+        </div>
+      </header>
+
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onScrollCapture={onScrollCapture}
+        data-root-scroller=""
+        className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-8"
+      >
+        <div className={cn("mx-auto flex flex-col gap-6", !navCompact && "max-w-chat")}>
+          <div className="flex flex-col gap-2">
+            <h1 className="px-1 text-2xl font-medium text-text">{rootTitle}</h1>
+            <SpaceSwitcher variant="toolbar" />
+          </div>
+
+          {!hub.hub.connected ? (
+            <div className="-mx-3">
+              <ConnectionLine />
+            </div>
+          ) : null}
+
+          <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
+
+          <section aria-label={NAMES.superAgent} data-row={runningFk?.id ?? "fire-keeper"}>
+            <div className="rounded-lg bg-surface-sunken py-1">
+              <ListRow
+                look="inset"
+                size="lg"
+                avatar={<FireKeeperAvatar size="md" />}
+                title={NAMES.superAgent}
+                subtitle={fkSubtitle}
+                time={runningFk ? ago(runningFk.updatedAt, hub.now) : undefined}
+                tone={runningFk?.attention === "working" ? "working" : undefined}
+                chevron={variant === "phone"}
+                selected={selectedFireKeeper}
+                label={
+                  runningFk
+                    ? `${NAMES.superAgent}，${runningFk.attention === "working" ? "正在回复" : fkLast || fleet || "空闲"}`
+                    : `${NAMES.superAgent}，还没有开启`
+                }
+                onOpen={onOpenFireKeeper}
+              />
+            </div>
+          </section>
+
+          {needYou.length > 0 ? (
+            <section aria-label="需要你" className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2 px-1">
+                <h2 className="text-xs font-medium text-secondary">需要你</h2>
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
+                  {needYou.length}
+                </span>
+              </div>
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {needYou.map((item) => {
+                    const active = selectedSessionId === item.session.id;
+                    return (
+                      <li key={item.session.id} data-row={item.session.id} className="flex">
+                        <button
+                          type="button"
+                          data-need-you={item.session.id}
+                          aria-current={active ? "true" : undefined}
+                          aria-label={`${item.title}，${item.where}，${item.question}`}
+                          onClick={() => onJumpAsk(item)}
+                          className={cn(
+                            "mx-1 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                            active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                          )}
+                        >
+                          <StateMark state="asks" />
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="truncate text-base font-medium text-text">{item.title}</span>
+                            <span className="truncate text-sm text-secondary">{`${item.where} · ${item.question}`}</span>
+                          </span>
+                          <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </section>
+          ) : null}
+
+          <section aria-label="项目" className="flex flex-col gap-1.5">
+            <SectionHeader title="项目" count={repos.length > 0 ? repos.length : undefined} inset />
+            {repos.length > 0 ? (
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {repos.map((repo) => {
+                    const runningCount = runningLeaders(repo);
+                    const liveSmith = repo.smith ?? repo.smiths?.[0];
+                    const treeState = projectTreeState(hub, repo);
+                    const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? liveSmith?.repoAvatar ?? repo.lastSmith?.repoAvatar;
+                    const subtitle =
+                      runningCount > 0
+                        ? `${runningCount} 个任务在跑`
+                        : liveSmith?.attention === "working"
+                          ? `${NAMES.keeperWord} 工作中`
+                          : "空闲";
+                    const mark =
+                      treeState === "asks" || treeState === "error" || treeState === "working" || treeState === "unseen" ? (
+                        <StateMark state={treeState} />
+                      ) : undefined;
+                    const spokenState = treeState === "idle" ? subtitle : `${subtitle}，${STATE_WORDS[treeState]}`;
+                    return (
+                      <li key={repo.key} data-repo={repo.key}>
+                        <ListRow
+                          look="inset"
+                          size="md"
+                          avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
+                          title={repo.project}
+                          subtitle={subtitle}
+                          meta={mark}
+                          chevron
+                          selected={selectedProjectKey === repo.key}
+                          label={`${repo.project}，${spokenState}`}
+                          onOpen={() => onOpenProject(repo)}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : soloSessions.length === 0 && !runningFk ? (
+              <NoSessionsH onDispatch={onDispatch} />
+            ) : (
+              <p className="px-1 text-sm text-secondary">还没有项目</p>
+            )}
+          </section>
+
+          {soloSessions.length > 0 ? (
+            <section ref={soloContainerRef} aria-label="独行" className="flex flex-col gap-1.5">
+              <SectionHeader title="独行" count={soloSessions.length} inset />
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {shownSolo.map((s) => (
+                    <li key={s.id}>
+                      <SoloRow
+                        session={s}
+                        asks={asks}
+                        look="inset"
+                        selected={selectedSessionId === s.id}
+                        onOpen={onOpenSession}
+                      />
+                    </li>
+                  ))}
+                  {soloSessions.length > SHOW_SOLO_LIMIT ? (
+                    <li>
+                      <ListRow
+                        look="inset"
+                        title={`全部 ${soloSessions.length} 个独行会话`}
+                        chevron
+                        label={`查看全部 ${soloSessions.length} 个独行会话`}
+                        onOpen={onOpenSolo}
+                      />
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
+            </section>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

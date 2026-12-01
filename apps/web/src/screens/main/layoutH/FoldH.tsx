@@ -1,57 +1,75 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
-import { useHub } from "@/model/hub";
-import { sessionById } from "@/model/selectors";
-import { EmptyState } from "@/ui/EmptyState";
-import { AskKeeperIcon } from "@/ui/icons";
-import { Separator } from "@/ui/Separator";
-import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
+import { useHub, useTransport } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
+import { NAMES } from "@/model/names";
+import { projectById, sessionById } from "@/model/selectors";
+import { useActiveSpace, useSpaces } from "@/spaces";
+import { Sheet } from "@/ui/Sheet";
 
+import type { PluginsInitial } from "../../plugins/PluginsPage";
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
-import { SessionView } from "../../session/SessionView";
-import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
-import { treeReposOf, type Repo } from "../layoutI/model";
-import { ConnectionLine, type OpenSession, type Place } from "../parts";
+import { repoOfSession, treeReposOf, type Repo } from "../layoutI/model";
+import NewSessionForm from "../NewSessionForm";
+import type { Place } from "../parts";
 import { useReportPlace } from "../place";
 import { useShort } from "../useForm";
+import { ConversationScreen, NoSmithScreen, WorkerScreen } from "./ConversationScreen";
 import { DispatchSheet } from "./DispatchSheet";
 import { FireKeeperPage, NO_FIRE_KEEPER_H } from "./FireKeeperPage";
-import { EndedLeadersDisclosure, NeedYouGroup, NoSessionsH, NoSmithPageH, nothingAtAll, SoloGroup } from "./Home";
-import { Layer } from "./Layer";
-import { RoutePage } from "./Pages";
-import { LeaderRow, ProjectTreeRow, type AskControls } from "./rows";
-import { NavSidebar, type Route } from "./Sidebar";
-import { FIRE_KEEPER_PAGE, HOME_PAGE, PAGE_LABELS, TopBar } from "./TopBar";
-import { useAsks } from "./useAsks";
-import { useScrollEdge } from "./useScrollEdge";
+import { nameOf } from "./names";
+import { NavStack, type NavFrame } from "./NavStack";
+import { RoutePage, SoloPage } from "./Pages";
+import { ProjectScreen } from "./ProjectScreen";
+import { RootList } from "./RootList";
+import { useAsks, type NeedYouItem } from "./useAsks";
+
+type LeftFrame = { kind: "project"; repoKey: string } | { kind: "solo" };
 
 type FoldDetail =
-  | { kind: "session"; id: string }
-  | { kind: "no-smith"; projectId: string; project: string }
+  | { kind: "fire-keeper" }
+  | { kind: "session"; id: string; jumpSeq?: number }
+  | { kind: "no-smith"; repoKey: string }
   | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
-  | null;
+  | { kind: "manage"; plugins?: PluginsInitial | true; addSpaceSheet?: boolean };
+
+type RightOverlay =
+  | { kind: "worker"; id: string; backLabel: string }
+  | { kind: "machine"; name: string };
 
 /**
- * Layout H on a Fold's inner screen (IA-1, docs/layout.md 12.3, 12.7):
- * - Same strip as phone: sidebar | Fire Keeper | Agents.
- * - Agents is a 264 px project tree on the left (project row -> Smith chat,
- *   Leaders indented underneath, 「已完成 N」 folded, 独行 at the foot) and the
- *   detail pane on the right, showing the selected session, no-Smith view, or ProjectPage.
+ * Layout H on a Fold's inner screen / portrait tablet (600–1100 px, IA-1):
+ * - Left pane (288–320 px): Root list pushing into a Project screen or Solo list.
+ * - Right pane (flex-1): Selected Fire Keeper / conversation / ProjectPage / 管理,
+ *   with push stack for read-only Worker or 电脑页.
  */
 export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
+  const transport = useTransport();
+  const localMachine = useLocalMachine()?.machineId;
   const short = useShort();
-  const pager = useRef<ShellPagerHandle>(null);
-  const startPage = initial?.page === "agents" || initial?.project ? HOME_PAGE : FIRE_KEEPER_PAGE;
-  const [page, setPage] = useState(startPage);
-  const [lastPage, setLastPage] = useState(startPage);
-  const [route, setRoute] = useState<Route | null>(() =>
-    initial?.manage || initial?.plugins || initial?.addSpaceSheet
-      ? { kind: "manage", plugins: initial.plugins, addSpaceSheet: initial.addSpaceSheet }
-      : null,
-  );
+  const activeSpace = useActiveSpace();
+  const spaces = useSpaces();
+  const multiSpace = Boolean(spaces && spaces.visible.length > 1);
+  const rootTitle = multiSpace && activeSpace ? activeSpace.name : "Bonfire";
+
+  const repos = treeReposOf(hub, localMachine);
+  const asks = useAsks({ announce: true });
+  const jumpCounter = useRef(0);
+
+  const [leftStack, setLeftStack] = useState<LeftFrame[]>(() => {
+    if (initial?.session) {
+      const repo = repoOfSession(hub, repos, initial.session);
+      if (repo) return [{ kind: "project", repoKey: repo.key }];
+    }
+    return [];
+  });
+
   const [detail, setDetail] = useState<FoldDetail>(() => {
+    if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) {
+      return { kind: "manage", plugins: initial.plugins, addSpaceSheet: initial.addSpaceSheet };
+    }
     if (initial?.project) {
       return {
         kind: "project",
@@ -61,277 +79,332 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
         sheet: initial.projectSheet,
       };
     }
-    const given = initial?.session;
-    if (given && sessionById(hub, given)?.role !== "super") return { kind: "session", id: given };
-    return null;
+    if (initial?.session) {
+      const s = sessionById(hub, initial.session);
+      if (s?.role === "super") return { kind: "fire-keeper" };
+      return { kind: "session", id: initial.session };
+    }
+    return { kind: "fire-keeper" };
   });
-  useReportPlace(
-    {
-      page: lastPage === HOME_PAGE ? "agents" : "fire-keeper",
-      session: detail?.kind === "session" ? detail.id : undefined,
-      project: detail?.kind === "project" ? detail.id : detail?.kind === "no-smith" ? detail.projectId : undefined,
-    },
-    initial,
-    onPlace,
-  );
+
+  const [rightOverlay, setRightOverlay] = useState<RightOverlay | null>(null);
+
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
+  const [launching, setLaunching] = useState(false);
   const [newChat, setNewChat] = useState(false);
-  const asks = useAsks({ announce: true });
-  const { edge, onScrollCapture } = useScrollEdge(lastPage);
-  const selectedSessionId = detail?.kind === "session" ? detail.id : undefined;
-  const selectedProjectId = detail?.kind === "project" ? detail.id : detail?.kind === "no-smith" ? detail.projectId : undefined;
-  const session = sessionById(hub, selectedSessionId);
 
-  const turn = (next: number) => {
-    setPage(next);
-    if (next >= 0) setLastPage(next);
-  };
-  const open = (id: string) => {
-    setRoute(null);
-    const target = sessionById(hub, id);
-    if (target?.role === "super" && !target.ended) {
-      pager.current?.go(FIRE_KEEPER_PAGE);
-      return;
+  const reportedPlace = useMemo<Place>(() => {
+    if (rightOverlay?.kind === "worker") return { page: "agents", session: rightOverlay.id };
+    switch (detail.kind) {
+      case "fire-keeper":
+        return { page: "fire-keeper", ...(initial?.openFireKeeper ? { openFireKeeper: true } : {}) };
+      case "session":
+        return { page: "agents", session: detail.id };
+      case "project":
+        return { page: "agents", project: detail.id, projectTab: detail.tab };
+      case "no-smith": {
+        const repo = repos.find((r) => r.key === detail.repoKey);
+        return { page: "agents", project: repo?.projectId ?? repo?.key };
+      }
+      case "manage":
+        return { page: "fire-keeper", manage: true };
     }
-    setDetail({ kind: "session", id });
-    pager.current?.go(HOME_PAGE);
-  };
-  const openProjectChat = (repo: Repo) => {
-    const target = repo.smith ?? repo.lastSmith;
-    if (target) {
-      open(target.id);
-      return;
+  }, [detail, rightOverlay, repos, initial?.openFireKeeper]);
+
+  useReportPlace(reportedPlace, initial, onPlace);
+
+  const launchEnvs = hub.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+
+  const activeProjectId = useMemo(() => {
+    if (detail.kind === "project") return detail.id;
+    const topLeft = leftStack[leftStack.length - 1];
+    if (topLeft?.kind === "project") {
+      const repo = repos.find((r) => r.key === topLeft.repoKey);
+      return repo?.projectId ?? repo?.project;
     }
-    setRoute(null);
-    setDetail({ kind: "no-smith", projectId: repo.projectId ?? repo.project, project: repo.project });
-    pager.current?.go(HOME_PAGE);
-  };
-  const openProject = (projectId: string, opts?: { tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }) => {
-    setRoute(null);
-    setDetail({ kind: "project", id: projectId, ...opts });
-    pager.current?.go(HOME_PAGE);
-  };
+    return undefined;
+  }, [detail, leftStack, repos]);
+
   const openDispatch = (projectId?: string) => {
     setDispatchProject(projectId);
     setDispatching(true);
   };
 
-  const home = (
-    <div className="flex h-full min-h-0">
-      <aside aria-label="项目与任务" className="flex w-66 shrink-0 flex-col bg-surface-sunken">
-        <ConnectionLine />
-        {nothingAtAll(hub) ? (
-          <NoSessionsH onDispatch={() => openDispatch()} />
-        ) : (
-          <FoldTree
-            asks={asks}
-            selectedId={selectedSessionId}
-            selectedProjectId={selectedProjectId}
-            onOpen={open}
-            onOpenProjectChat={openProjectChat}
-            onDispatch={(pid) => openDispatch(pid)}
-            onSolo={() => setRoute({ kind: "solo" })}
-            onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
-          />
-        )}
-      </aside>
-      <Separator orientation="vertical" />
-      <main className="flex min-w-0 flex-1 flex-col bg-bg">
-        <div
-          key={detail?.kind === "project" ? `p:${detail.id}` : detail?.kind === "no-smith" ? `ns:${detail.projectId}` : session ? `s:${session.id}` : "empty"}
-          className="motion-fade flex min-h-0 flex-1 flex-col"
-        >
-          {detail?.kind === "project" ? (
-            <LazyProjectPage
-              key={detail.id}
-              projectId={detail.id}
-              mode="page"
-              initialTab={detail.tab}
-              initialConflictNoteId={detail.conflictNoteId}
-              initialSheet={detail.sheet}
-              asks={asks}
-              short={short}
-              onOpenSession={open}
-              onOpenProject={(pid) => openProject(pid)}
-              onDispatch={(pid) => openDispatch(pid)}
-            />
-          ) : detail?.kind === "no-smith" ? (
-            <NoSmithPageH
-              projectId={detail.projectId}
-              projectName={detail.project}
-              short={short}
-              onOpenProject={(pid) => openProject(pid)}
-              onStarted={open}
-            />
-          ) : session ? (
-            <SessionView
-              key={session.id}
-              sessionId={session.id}
-              compactControls="auto"
-              showConnection={false}
-              shortHeader={short}
-              onOpenSession={open}
-              onOpenProject={(pid) => openProject(pid)}
-            />
-          ) : (
-            <div className="flex flex-1 items-center justify-center">
-              <EmptyState icon={AskKeeperIcon} title="选一个项目或 Leader" detail="左边是各个项目和它们的 Leader，有红点的要你回答。" />
-            </div>
-          )}
-        </div>
-      </main>
-    </div>
-  );
+  const openSession = (id: string, opts?: { jump?: boolean }) => {
+    const s = sessionById(hub, id);
+    if (s?.role === "super") {
+      setRightOverlay(null);
+      setDetail({ kind: "fire-keeper" });
+      return;
+    }
+    if (s?.role === "worker") {
+      const parent = s.parentId ? sessionById(hub, s.parentId) : undefined;
+      if (parent) {
+        setDetail({ kind: "session", id: parent.id });
+        setRightOverlay({ kind: "worker", id: s.id, backLabel: nameOf(parent) });
+      } else {
+        setRightOverlay({ kind: "worker", id: s.id, backLabel: rootTitle });
+      }
+      return;
+    }
+    setRightOverlay(null);
+    if (opts?.jump) jumpCounter.current += 1;
+    setDetail({ kind: "session", id, jumpSeq: opts?.jump ? jumpCounter.current : undefined });
+  };
 
-  return (
-    <div className="relative h-dvh bg-bg">
-      <Layer hidden={Boolean(route)}>
-        <div className="h-full" onScrollCapture={onScrollCapture}>
-          <ShellPager
-            ref={pager}
-            index={page}
-            onIndexChange={turn}
-            disabled={Boolean(route) || dispatching}
-            drawer={
-              <NavSidebar
-                onRoute={(next) => {
-                  if (next.kind === "project") {
-                    openProject(next.id, { tab: next.tab, conflictNoteId: next.conflictNoteId, sheet: next.sheet });
-                    return;
-                  }
-                  setRoute(next);
-                  turn(lastPage);
-                }}
-              />
-            }
-            header={
-              <TopBar
-                page={lastPage}
-                short={short}
-                sidebarOpen={page === -1}
-                onPage={(next) => pager.current?.go(next)}
-                onSidebar={() => pager.current?.go(-1)}
-                onNewChat={() => setNewChat(true)}
-                onDispatch={() => openDispatch()}
-                homeDot={asks.anyAsks}
-                edge={edge}
-              />
-            }
-            pages={[
-              {
-                key: "fire-keeper",
-                label: PAGE_LABELS[FIRE_KEEPER_PAGE],
+  const openProjectFromRoot = (repo: Repo) => {
+    setLeftStack([{ kind: "project", repoKey: repo.key }]);
+    const liveSmith = repo.smith ?? repo.smiths?.[0];
+    if (liveSmith) openSession(liveSmith.id);
+    else if (repo.lastSmith) openSession(repo.lastSmith.id);
+    else {
+      setRightOverlay(null);
+      setDetail({ kind: "no-smith", repoKey: repo.key });
+    }
+  };
+
+  const openProjectPage = (projectId: string, tab?: ProjectSegment) => {
+    setRightOverlay(null);
+    setDetail({ kind: "project", id: projectId, tab });
+  };
+
+  const handleJumpAsk = (item: NeedYouItem) => {
+    const repo = repoOfSession(hub, repos, item.session.id);
+    if (repo) setLeftStack([{ kind: "project", repoKey: repo.key }]);
+    openSession(item.session.id, { jump: true });
+  };
+
+  const selectedSessionId = detail.kind === "session" ? detail.id : undefined;
+  const topLeft = leftStack[leftStack.length - 1];
+  const selectedProjectKey = topLeft?.kind === "project" ? topLeft.repoKey : undefined;
+
+  const leftFrames: NavFrame[] = [
+    {
+      key: "fold-root",
+      node: (
+        <RootList
+          asks={asks}
+          variant="fold"
+          selectedFireKeeper={detail.kind === "fire-keeper" && !rightOverlay}
+          selectedSessionId={selectedSessionId}
+          selectedProjectKey={selectedProjectKey}
+          onOpenFireKeeper={() => {
+            setRightOverlay(null);
+            setDetail({ kind: "fire-keeper" });
+          }}
+          onJumpAsk={handleJumpAsk}
+          onOpenProject={openProjectFromRoot}
+          onOpenSession={(id) => openSession(id)}
+          onOpenSolo={() => setLeftStack([{ kind: "solo" }])}
+          onDispatch={() => openDispatch()}
+          onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+          onManage={() => {
+            setRightOverlay(null);
+            setDetail({ kind: "manage" });
+          }}
+          onOpenPlugins={() => {
+            setRightOverlay(null);
+            setDetail({ kind: "manage", plugins: true });
+          }}
+        />
+      ),
+    },
+    ...leftStack.map((frame, index): NavFrame => {
+      const popToHere = () => setLeftStack((cur) => cur.slice(0, index));
+      if (frame.kind === "solo") {
+        return {
+          key: "fold-solo",
+          node: (
+            <SoloPage
+              asks={asks}
+              onOpen={(id) => openSession(id)}
+              onBack={popToHere}
+              backLabel={rootTitle}
+              short={short}
+            />
+          ),
+        };
+      }
+      const repo = repos.find((r) => r.key === frame.repoKey);
+      const pid = repo?.projectId ?? repo?.project ?? frame.repoKey;
+      return {
+        key: `fold-project:${frame.repoKey}`,
+        node: repo ? (
+          <ProjectScreen
+            repo={repo}
+            asks={asks}
+            backLabel={rootTitle}
+            variant="fold"
+            selectedSessionId={selectedSessionId}
+            selectedProjectTab={detail.kind === "project" && detail.id === pid ? (detail.tab ?? "log") : undefined}
+            onBack={popToHere}
+            onOpenSession={(id) => openSession(id)}
+            onOpenNoSmith={(r) => {
+              setRightOverlay(null);
+              setDetail({ kind: "no-smith", repoKey: r.key });
+            }}
+            onOpenProjectTab={(tab) => openProjectPage(pid, tab)}
+            onDispatch={() => openDispatch(pid)}
+          />
+        ) : (
+          <SoloPage asks={asks} onOpen={(id) => openSession(id)} onBack={popToHere} backLabel={rootTitle} short={short} />
+        ),
+      };
+    }),
+  ];
+
+  let rightBase;
+  switch (detail.kind) {
+    case "fire-keeper":
+      rightBase = (
+        <FireKeeperPage
+          newChat={newChat}
+          onDismissNewChat={() => setNewChat(false)}
+          onOpen={(id) => openSession(id)}
+          onOpenProject={(id) => openProjectPage(id)}
+          elsewhere={NO_FIRE_KEEPER_H}
+          initialStartSheet={initial?.startFireKeeperSheet}
+          initialSwapSheet={initial?.swapFireKeeperSheet}
+          onOpenPlugins={() => {
+            setRightOverlay(null);
+            setDetail({ kind: "manage", plugins: true });
+          }}
+          showHeader
+          showConnection={false}
+        />
+      );
+      break;
+    case "session": {
+      const s = sessionById(hub, detail.id);
+      const leaderLabel = s ? nameOf(s) : rootTitle;
+      rightBase = (
+        <ConversationScreen
+          sessionId={detail.id}
+          asks={asks}
+          scrollToQuestion={detail.jumpSeq}
+          onOpenSession={(id) => openSession(id)}
+          onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: leaderLabel })}
+          onOpenProject={(id, tab) => openProjectPage(id, tab)}
+          onDispatch={(pid) => openDispatch(pid)}
+        />
+      );
+      break;
+    }
+    case "no-smith": {
+      const repo = repos.find((r) => r.key === detail.repoKey) ?? {
+        key: detail.repoKey,
+        project: detail.repoKey,
+        machine: "",
+      };
+      rightBase = (
+        <NoSmithScreen
+          repo={repo}
+          backLabel={NAMES.superAgent}
+          onBack={() => setDetail({ kind: "fire-keeper" })}
+          onStarted={(sessionId) => openSession(sessionId)}
+        />
+      );
+      break;
+    }
+    case "project":
+      rightBase = (
+        <LazyProjectPage
+          key={detail.id}
+          projectId={detail.id}
+          mode="page"
+          initialTab={detail.tab}
+          initialConflictNoteId={detail.conflictNoteId}
+          initialSheet={detail.sheet}
+          asks={asks}
+          short={short}
+          onOpenSession={(id) => openSession(id)}
+          onOpenProject={(id) => openProjectPage(id)}
+          onDispatch={(id) => openDispatch(id)}
+        />
+      );
+      break;
+    case "manage":
+      rightBase = (
+        <RoutePage
+          route={{ kind: "manage", plugins: detail.plugins, addSpaceSheet: detail.addSpaceSheet }}
+          asks={asks}
+          onOpen={(id) => openSession(id)}
+          onOpenProject={(id) => openProjectPage(id)}
+          onOpenMachine={(name) => setRightOverlay({ kind: "machine", name })}
+          onBack={() => setDetail({ kind: "fire-keeper" })}
+          short={short}
+        />
+      );
+      break;
+  }
+
+  const rightFrames: NavFrame[] = [
+    { key: "fold-right-base", node: rightBase },
+    ...(rightOverlay
+      ? [
+          rightOverlay.kind === "worker"
+            ? {
+                key: `fold-worker:${rightOverlay.id}`,
                 node: (
-                  <FireKeeperPage
-                    newChat={newChat}
-                    onDismissNewChat={() => setNewChat(false)}
-                    onOpen={open}
-                    onOpenProject={(pid) => openProject(pid)}
-                    elsewhere={{ ...NO_FIRE_KEEPER_H, go: () => pager.current?.go(HOME_PAGE) }}
-                    initialStartSheet={initial?.startFireKeeperSheet}
-                    initialSwapSheet={initial?.swapFireKeeperSheet}
-                    onOpenPlugins={() => setRoute({ kind: "manage", plugins: true })}
+                  <WorkerScreen
+                    workerId={rightOverlay.id}
+                    backLabel={rightOverlay.backLabel}
+                    onBack={() => setRightOverlay(null)}
+                    onOpenLeader={() => setRightOverlay(null)}
+                  />
+                ),
+              }
+            : {
+                key: `fold-machine:${rightOverlay.name}`,
+                node: (
+                  <RoutePage
+                    route={{ kind: "machine", name: rightOverlay.name }}
+                    asks={asks}
+                    onOpen={(id) => openSession(id)}
+                    onOpenProject={(id) => openProjectPage(id)}
+                    onBack={() => setRightOverlay(null)}
+                    backLabel="管理"
+                    short={short}
                   />
                 ),
               },
-              { key: "home", label: PAGE_LABELS[HOME_PAGE], node: home },
-            ]}
-          />
-        </div>
-      </Layer>
-      {route ? (
-        <Layer over>
-          <RoutePage
-            route={route}
-            asks={asks}
-            onOpen={open}
-            onOpenProject={(pid) => openProject(pid)}
-            onDispatch={(pid) => openDispatch(pid)}
-            onBack={() => setRoute(null)}
-            short={short}
-          />
-        </Layer>
-      ) : null}
-      <DispatchSheet open={dispatching} onOpenChange={setDispatching} onOpen={open} project={dispatchProject} />
-    </div>
-  );
-}
+        ]
+      : []),
+  ];
 
-/** Project tree on a Fold: project row (tap = Smith chat), live Leaders indented underneath, 「已完成 N」 folded, 独行 at the foot. */
-function FoldTree({
-  asks,
-  selectedId,
-  selectedProjectId,
-  onOpen,
-  onOpenProjectChat,
-  onDispatch,
-  onSolo,
-  onOpenPlugins,
-}: {
-  asks: AskControls;
-  selectedId?: string;
-  selectedProjectId?: string;
-  onOpen: OpenSession;
-  onOpenProjectChat: (repo: Repo) => void;
-  onDispatch: (projectId?: string) => void;
-  onSolo: () => void;
-  onOpenPlugins?: () => void;
-}) {
-  const hub = useHub();
-  const [dispatchTo, setDispatchTo] = useState<string | null>(null);
-  const repos = treeReposOf(hub);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <HubPluginApprovalNotice onOpen={onOpenPlugins} />
-      <div className="min-h-0 flex-1 overflow-y-auto py-2">
-        <div className="flex flex-col gap-2">
-          <NeedYouGroup compact selectedId={selectedId} onOpen={onOpen} />
-          <ul className="flex flex-col gap-2">
-          {repos.map((repo) => {
-            const liveSmith = repo.smith ?? repo.smiths?.[0];
-            const smithSelected = Boolean(selectedId && ((repo.smiths && repo.smiths.some((s) => s.id === selectedId)) || repo.lastSmith?.id === selectedId));
-            const projectSelected = repo.projectId === selectedProjectId || smithSelected;
-            const liveLeaders = repo.leaders.filter((l) => !l.ended);
-            const endedLeaders = repo.leaders.filter((l) => l.ended);
-            return (
-              <li key={repo.key} className="flex flex-col gap-0.5">
-                <ProjectTreeRow
-                  repo={repo}
-                  asks={asks}
-                  selected={projectSelected}
-                  dispatching={Boolean(liveSmith && dispatchTo === liveSmith.id)}
-                  onDispatch={(on) => {
-                    if (liveSmith) setDispatchTo(on ? liveSmith.id : null);
-                    else onDispatch(repo.projectId ?? repo.project);
-                  }}
-                  onOpenProjectChat={onOpenProjectChat}
-                  onOpenSession={onOpen}
-                  compact
-                />
-                {liveLeaders.length > 0 ? (
-                  <ul aria-label={`${repo.project} 的 Leader`} className="flex flex-col gap-0.5">
-                    {liveLeaders.map((l) => (
-                      <li key={l.id}>
-                        <LeaderRow leader={l} asks={asks} onOpen={onOpen} selected={l.id === selectedId} depth={1} parts={["doing", "time"]} />
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                <EndedLeadersDisclosure leaders={endedLeaders} asks={asks} selectedId={selectedId} onOpen={onOpen} compact />
-              </li>
-            );
-          })}
-          </ul>
-        </div>
+    <div className="relative flex h-dvh bg-bg">
+      <div className="flex min-h-0 w-72 shrink-0 flex-col border-r border-border bg-surface-sunken md:w-80">
+        <NavStack className="flex-1" frames={leftFrames} onPop={() => setLeftStack((cur) => cur.slice(0, -1))} />
       </div>
-      {hub.sessions.some((s) => s.role === "solo" && !s.ended && s.attention !== "archived") ? (
-        <>
-          <Separator />
-          <div className="max-h-1/2 shrink-0 overflow-y-auto py-1.5">
-            <SoloGroup asks={asks} onOpen={onOpen} onSolo={onSolo} selectedId={selectedId} />
-          </div>
-        </>
+      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+        <NavStack className="flex-1" frames={rightFrames} onPop={() => setRightOverlay(null)} />
+      </main>
+      <DispatchSheet
+        open={dispatching}
+        onOpenChange={setDispatching}
+        onOpen={(id) => openSession(id)}
+        project={dispatchProject}
+      />
+      {canLaunch ? (
+        <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
+          {launching ? (
+            <NewSessionForm
+              envs={launchEnvs}
+              machineId={localMachine}
+              locations={projectById(hub, activeProjectId)?.locations}
+              transport={transport}
+              close={() => setLaunching(false)}
+              closeLabel="取消"
+              opened={(id) => {
+                setLaunching(false);
+                openSession(id);
+              }}
+            />
+          ) : null}
+        </Sheet>
       ) : null}
     </div>
   );

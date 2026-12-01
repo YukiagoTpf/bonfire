@@ -16,9 +16,12 @@ import { AddIcon, BackIcon, ComputerIcon, HomeRulesIcon, PluginIcon, TerminalIco
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
 import { Notice, type NoticeTone } from "@/ui/Notice";
+import { StateLabel } from "@/ui/StatusDot";
 
 import { LazyPluginsPage } from "../plugins/LazyPluginsPage";
 import type { PluginsInitial } from "../plugins/PluginsPage";
+import "./layoutH/safeArea.css";
+import { useScreenScroll } from "./layoutH/useScreenScroll";
 import { useScrollEdgeKey } from "./layoutH/useScrollEdge";
 
 /** Small icon badge for sidebar and management list rows. */
@@ -30,22 +33,57 @@ export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
   );
 }
 
-/** A page pushed over the strip (or inside desktop settings): back, its title, its content scrolling. */
-export function SubPage({ title, onBack, short, children }: { title: string; onBack: () => void; short: boolean; children: ReactNode }) {
-  const { edge, onScrollCapture } = useScrollEdgeKey(title);
+/** A pushed page: back, its title, its content scrolling. */
+export function SubPage({
+  title,
+  onBack,
+  backLabel,
+  scrollKey,
+  short,
+  children,
+}: {
+  title: string;
+  onBack: () => void;
+  backLabel?: string;
+  scrollKey?: string;
+  short: boolean;
+  children: ReactNode;
+}) {
+  const { edge, onScrollCapture } = useScrollEdgeKey(scrollKey ?? title);
+  const { scroller, onScroll } = useScreenScroll(scrollKey ?? `sub:${title}`);
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       <header
+        data-safe-top=""
         className={cn(
-          "flex shrink-0 items-center gap-2 border-b bg-bg px-2 transition-colors duration-fast ease-out",
-          short ? "h-11" : "h-12",
+          "shrink-0 border-b bg-bg transition-colors duration-fast ease-out",
           edge ? "border-border" : "border-transparent",
         )}
       >
-        <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
-        <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{title}</h1>
+        <div className={cn("flex items-center gap-2 px-2", short ? "min-h-11 py-1" : "min-h-12 py-1")}>
+          {backLabel ? (
+            <button
+              type="button"
+              aria-label={`返回 ${backLabel}`}
+              onClick={onBack}
+              className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              <BackIcon aria-hidden className="size-4 shrink-0" />
+              <span className="truncate">{backLabel}</span>
+            </button>
+          ) : (
+            <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
+          )}
+          <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{title}</h1>
+        </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6" onScrollCapture={onScrollCapture}>
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onScrollCapture={onScrollCapture}
+        data-safe-bottom=""
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+      >
         <div className="mx-auto w-full max-w-chat">{children}</div>
       </div>
     </div>
@@ -59,17 +97,21 @@ const MANAGE: ReadonlyArray<{ title: string; icon: Icon }> = [
   { title: "添加设备", icon: AddIcon },
 ];
 
-/** 管理: Fire Keeper avatar settings, owner-only Plugins entry (1.11), management rows and sign-out. */
+/** 管理: Fire Keeper avatar settings, computers, owner-only Plugins entry (1.11), management rows and sign-out. */
 export function ManagePage({
   onBack,
+  backLabel,
   short,
   initialPlugins,
   initialAddSpace = false,
+  onOpenMachine,
 }: {
   onBack: () => void;
+  backLabel?: string;
   short: boolean;
   initialPlugins?: PluginsInitial | true;
   initialAddSpace?: boolean;
+  onOpenMachine?: (name: string) => void;
 }) {
   const hub = useHub();
   const showPlugins = canManagePlugins(hub.hub);
@@ -90,10 +132,36 @@ export function ManagePage({
 
   return (
     <div key="manage" className="h-full min-h-0 motion-fade">
-      <SubPage title="管理" onBack={onBack} short={short}>
+      <SubPage title="管理" onBack={onBack} backLabel={backLabel} short={short}>
         <div className="flex flex-col gap-6">
           <FireKeeperAvatarCard />
           <SpaceSettingsCard initialAddOpen={initialAddSpace} />
+          {onOpenMachine && hub.machines.length > 0 ? (
+            <section aria-label="电脑" className="flex flex-col gap-1.5">
+              <h2 className="px-1 text-xs font-medium text-secondary">电脑</h2>
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {hub.machines.map((m) => (
+                    <li key={m.id}>
+                      <ListRow
+                        look="inset"
+                        avatar={<Glyph icon={ComputerIcon} />}
+                        title={m.name}
+                        subtitle={
+                          <StateLabel tone={m.online ? "new" : "offline"}>
+                            {m.online ? "在线" : "离线"}
+                          </StateLabel>
+                        }
+                        chevron
+                        label={`${m.name}，${m.online ? "在线" : "离线"}`}
+                        onOpen={() => onOpenMachine(m.name)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          ) : null}
           <Card padding="none">
             <ul className="divide-y divide-border">
               {showPlugins ? (

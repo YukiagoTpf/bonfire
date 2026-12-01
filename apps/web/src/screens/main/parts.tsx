@@ -125,6 +125,7 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
  */
 export interface Place {
   page: "fire-keeper" | "agents";
+  openFireKeeper?: boolean;
   session?: string;
   project?: string;
   projectTab?: "sessions" | "log" | "notes" | "tasks" | "diff";

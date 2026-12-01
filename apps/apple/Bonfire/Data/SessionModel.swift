@@ -430,6 +430,9 @@ final class SessionModel {
 
     /// What the session's directory changed, as git sees it (docs/features.md §3.6), or why not.
     func listChanges() async -> (Bonfire_V1_ChangeList?, String?) {
+        #if DEBUG
+        if demo { return (DemoFleet.changes(ref.key), nil) }
+        #endif
         do {
             let r = try await link.call(.with { $0.listChanges = .with { $0.session = ref } }, timeout: .seconds(30))
             if case .changeList(let l) = r.body { return (l, nil) }

@@ -627,8 +627,8 @@ struct WorkerCard: View {
     }
 }
 
-/// On top of a worker's page: the way back to its leader, and what talking
-/// to it does (§11.3).
+/// On top of a worker's page: one slim pinned bar with its read-only state,
+/// a way back to its leader, and a compact take-over control (ui-guidelines 9.2).
 struct WorkerBar: View {
     let item: HubSession
     let leader: HubSession?
@@ -637,48 +637,60 @@ struct WorkerBar: View {
     let onTakeOver: () async -> Void
 
     @State private var busy = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var statusText: String {
+        let host = leader?.goal ?? "Leader"
+        return item.session.takenOver ? "\(host) 的 Worker · 已接管" : "\(host) 的 Worker · 只读"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 8) {
             Button(action: onLeader) {
-                HStack(spacing: 4) {
-                    Text(projectTitle(item.project)).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                    Text(leader?.goal ?? "Leader").lineLimit(1)
-                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-                    Text("Worker：\(item.goal)").foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.backward")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    if !item.session.takenOver {
+                        Image(systemName: "eye")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(statusText)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
-                .font(.footnote)
-                .frame(minHeight: 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minHeight: 36)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .disabled(leader == nil)
             .accessibilityLabel("回到 Leader「\(leader?.goal ?? "")」")
-            if !item.session.takenOver {
-                HStack(spacing: 8) {
-                    Text("这是 Leader 派的 Worker，你说的话会打断它的安排")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if canTakeOver {
-                        Button {
-                            busy = true
-                            Task { await onTakeOver(); busy = false }
-                        } label: {
-                            Text("接管").lineLimit(1).fixedSize().opacity(busy ? 0 : 1)
-                                .overlay { if busy { ProgressView().controlSize(.small) } }
-                        }
-                        .answerStyle(primary: false)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .disabled(busy)
-                        .accessibilityLabel("接管这个 Worker")
-                    }
+
+            if !item.session.takenOver && canTakeOver {
+                Button {
+                    busy = true
+                    Task { await onTakeOver(); busy = false }
+                } label: {
+                    Text("接管")
+                        .lineLimit(1)
+                        .fixedSize()
+                        .opacity(busy ? 0 : 1)
+                        .overlay { if busy { ProgressView().controlSize(.small) } }
                 }
-                .padding(12)
-                .background(Color(uiColor: .secondarySystemFill), in: .rect(cornerRadius: 12))
+                .answerStyle(primary: false)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .disabled(busy)
+                .accessibilityLabel("接管这个 Worker")
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
+        .hGlass(.capsule)
     }
 }
 

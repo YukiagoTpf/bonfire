@@ -80,6 +80,8 @@ export {
   MessageSquarePlus as InterjectIcon,
   // Layout I's desktop sidebar: 设置 at the foot.
   Settings as SettingsIcon,
+  // CodeBlock wrap toggle (spec B).
+  WrapText as WrapIcon,
 } from "lucide-react";
 
 export type { LucideIcon as Icon } from "lucide-react";

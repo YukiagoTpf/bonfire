@@ -48,8 +48,8 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
 | `Composer` | 输入栏 | `rounded-3xl`、`shadow-composer`。附件在文字上方，底部是无边附件键、胶囊和圆形发送键。布局 I 的 `SendBox` 共用 `ComposerAttachments.tsx` 的外壳样式。单行插话用无阴影的小输入框。拖放层用虚线标出落点 |
-| `Markdown` | agent 的回答 | 正文 `text-md`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；代码块用 `CodeBlock` |
-| `CodeBlock` | 代码、命令、输出、diff | `surface-sunken` 底，圆角 12 px。Markdown 代码块头部显示语言或「代码」及复制键。长内容可以展开、在框内滚。能滚时支持键盘聚焦，复制后显示对勾 |
+| `Markdown` | agent 的回答 | 正文 `text-md`（15/24），段距 12 px、标题 `h1`–`h6` 用 600 字重、嵌套列表（实心圆→空心圆→方块，有序数字等宽次要色，GFM 任务列表渲染为禁用的小勾选框）、行线表格（表头 13 px `semibold`、首尾列贴边、数字等宽、独立横滚）、3 px 圆角引用竖线、0.88 em 行内代码、1 px 下划线偏移 3 px 链接与 `hr`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；普通围栏代码块传给 `CodeBlock` 并带精选语言语法高亮（`highlight.tsx` + `lowlight`，只打进 Markdown 懒加载块，未知语言或超过 2,000 行 / 100 KB 保持纯文本），`diff`/`patch` 围栏走 diff 样式 |
+| `CodeBlock` | 代码、命令、输出、diff | 围栏代码圆角 12、`surface-sunken` 底（`data-well` 内为 `surface`）、32 px 顶栏（左 12 px 等宽语言名或「代码」，右悬停/聚焦/触控显示换行开关与 1.5 s 复制确认）、13/20 等宽默认横滚、超过 24 行带 32 px 淡出与「显示全部 N 行」（展开不限高，流式未闭合不折起）；`diff` 为圆角 8、12/18 等宽、单列 `+/−` 符号、`@@` 全宽分隔行，超过 320 px 内滚并附「展开全部」；命令与输出默认 10 行折起、展开最高 30 行内滚，能滚时可键盘聚焦 |
 | `NavStack` | 布局 H 推入导航 | 覆盖下的页面保持挂载，用 `inert`、`aria-hidden` 隐藏。触控和笔可从左缘 28 px 内右滑返回 |
 | `ChatTimeline`、`HandoffCard`、`ChatExtras`（`screens/session/`）、`model/chat.ts` | Fire Keeper 对话 | agent 正文无气泡，用户靠右用 `bg-bubble-out` 和 `rounded-bubble`。日期和间隔时间单独显示，工作步骤折成一行。转交用独立卡，确认后发给 Smith。建议回复只填输入框。Smith、Leader 等普通会话用 `Timeline`，同样只给用户消息加气泡 |
 | `LeaderStatusLine`（`screens/cards/`）、`leaderStatus()`（`model/leaderStatus.ts`） | 布局 H、I 的 Leader 行 | 一行说清它在干嘛：「正在跑 npm test · 待办图标 3/5 · +9 −1 · 25 分钟 · 2W · 1 错」。字先截，数目和时间不截（7.8）；`parts` 挑显示哪几项，`doing="recent"` 换成最近一步；只有出错的 Worker 上色：`danger` 三角加数目（5.10）；读屏念成一句话 |
@@ -69,7 +69,7 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 
 ## 3. 样式放哪
 
-- 颜色、圆角、阴影、字号、控件高、时长都从 token 来（`src/styles/tokens.css`），动效从 `src/styles/motion.css` 的工具类来：`bg-surface`、`text-secondary`、`rounded-lg`、`h-ctl-md`、`shadow-popover`、`motion-popup`。Tailwind 自带的调色板、字号、600 以上的字重、`animate-*` 循环都删了，写了 lint 会报。
+- 颜色、圆角、阴影、字号、控件高、时长都从 token 来（`src/styles/tokens.css`），动效从 `src/styles/motion.css` 的工具类来，`prose.css` 只放正文排版、代码块间距与 `--hl-*` 语法高亮令牌：`bg-surface`、`text-secondary`、`rounded-lg`、`h-ctl-md`、`shadow-popover`、`motion-popup`。Tailwind 自带的调色板、字号、600 以上的字重、`animate-*` 循环都删了，写了 lint 会报。
 - 间距只用 2.4 那一组：`0.5`、`1`、`1.5`、`2`、`3`、`4`、`6`、`8`（`p-1` = 4px，`p-0.5`、`p-1.5` 是 2、6）。内边距、外边距、`gap`、`space-*` 都算，带不带 `sm:` 这类前缀都算；方括号、`px` 不行。
   - 还没改的老地方带着 `oxlint-disable-next-line bonfire/spacing-scale` 和原因，改了会挪位置，等定了再改；`grep -rn spacing-scale src` 能列出来。
 - 页面给原语只传 variant、size；放在哪、多宽这类布局类写在父元素上。图标可以带颜色和大小。
@@ -91,7 +91,7 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | `text-xl` | 20/28 | 20/28 | 对话框标题 |
 | `text-2xl`、`text-3xl` | 24/32、30/36 | 同 | 根列表和项目大标题、登录页 |
 
-- 字重只有 400、500（3.2）。时间和计数用 `tabular-nums`。图标常用 16 px，Lucide 线宽为 1.75。
+- 界面控件字重只有 400、500（3.2）；正文排版里的标题和表头用 600（`font-semibold`）。时间和计数用 `tabular-nums`。图标常用 16 px，Lucide 线宽为 1.75。
 - 字体先排中文字体再排 Segoe UI：Windows 上中文标点宽度才一致。
 
 | 控件高 | 鼠标 | 手指 | 用在 |

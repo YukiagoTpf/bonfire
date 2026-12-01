@@ -3,15 +3,15 @@ import { createContext, memo, useState } from "react";
 import { Markdown, MarkdownRoot } from "./Markdown";
 import { splitMarkdownBlocks } from "./markdownBlocks";
 
-// TODO: Read this in Markdown's fenced-code renderer and pass it to CodeBlock.streaming
-// after CodeBlock exposes that prop.
+// Tells a block that it is the unclosed fence at the stream's tail; Markdown gets the
+// same fact through its `streaming` prop and keeps that code block unfolded.
 export const OpenMarkdownFence = createContext(false);
 
 // The flow wrapper can gain another sibling without reparsing this block.
 const Block = memo(function Block({ source, open }: { source: string; open: boolean }) {
   return (
     <OpenMarkdownFence value={open}>
-      <Markdown bare>{source}</Markdown>
+      <Markdown bare streaming={open}>{source}</Markdown>
     </OpenMarkdownFence>
   );
 });
@@ -19,7 +19,7 @@ const Block = memo(function Block({ source, open }: { source: string; open: bool
 export const StreamingMarkdown = memo(function StreamingMarkdown({ children }: { children: string }) {
   const blocks = splitMarkdownBlocks(children);
   const [initialKeys] = useState(() => new Set(blocks?.map((block) => block.key)));
-  if (!blocks?.length) return <Markdown>{children}</Markdown>;
+  if (!blocks?.length) return <Markdown streaming>{children}</Markdown>;
 
   return (
     <MarkdownRoot>

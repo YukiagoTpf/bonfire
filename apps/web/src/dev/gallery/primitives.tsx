@@ -808,27 +808,77 @@ const LONG_OUTPUT = Array.from({ length: 42 }, (_, i) => (i === 41 ? "Tests: 1 f
 const LONG_COMMAND =
   "psql \"$STAGING_URL\" -c 'CREATE INDEX CONCURRENTLY idx_sessions_token_expires ON sessions (token, expires_at) WHERE revoked_at IS NULL' && psql \"$STAGING_URL\" -c 'ANALYZE sessions'";
 
-const SAMPLE_MD = `## 结果
+const LONG_FENCED_CODE = Array.from({ length: 28 }, (_, i) =>
+  i === 0
+    ? "// 超过 24 行自动折叠并带底部淡出"
+    : `export function step${String(i).padStart(2, "0")}(id: string) { return db.lookup(id, ${i}); }`,
+).join("\n");
 
-改了 **3 个文件**，\`npm test\` 全过。
+const LONG_DIFF = [
+  "--- a/src/db/sessions.ts",
+  "+++ b/src/db/sessions.ts",
+  "@@ -12,7 +12,20 @@ export async function login(req: Request)",
+  " export async function login(req: Request) {",
+  "-  const session = await db.sessions.find(req.token);",
+  "+  const session = await db.sessions.find(req.token, {",
+  "+    timeoutMs: 2_000,",
+  "+  });",
+  ...Array.from({ length: 16 }, (_, i) => `+  auditLog("check-${i + 1}", session.id);`),
+  "   if (!session) throw new HttpError(401);",
+].join("\n");
 
-| 步骤 | 时间 |
-| --- | --- |
-| 安装依赖 | 3 分 05 秒 |
-| 测试 | 4 分 40 秒 |
+const SAMPLE_MD = `# 登录超时排查
+
+第一段中文说明。已经定位到连接池在高并发下未及时回收空闲连接，导致部分请求在 \`2_000\` ms 后触发超时。
+
+第二段连续段落。调整了连接校验与退避策略，并在本地完成回归验证。
+
+## 核心改动
+
+### 嵌套列表与待办
+
+- 第一层项目
+  - 第二层项目
+    - 第三层项目
+
+1. 核对连接池指标
+2. 运行完整验证套件
+
+- [x] 加超时
+- [ ] 补测试
+
+##### 次要标题说明
+
+| 检查项 | 耗时 | 状态 | 目标路径 |
+| --- | ---: | --- | --- |
+| 类型检查 | 2.10 秒 | 通过 | \`apps/web/src/ui/Markdown.tsx\` |
+| 语法高亮 | 4.35 秒 | 通过 | \`apps/web/src/ui/highlight.tsx\` |
+| 构建分包 | 12.80 秒 | 通过 | \`apps/web/dist/assets/Markdown.js\` |
 
 \`\`\`ts
 const session = await db.sessions.find(token, { timeoutMs: 2_000 });
+// 单行与多行代码均按低饱和度 AA 对比度高亮
+return session ?? null;
+\`\`\`
+
+\`\`\`ts
+${LONG_FENCED_CODE}
+\`\`\`
+
+\`\`\`diff
+@@ -4,3 +4,4 @@
+-const timeout = 5_000;
++const timeout = 2_000;
++const retry = true;
 \`\`\`
 
 \`\`\`
 BONFIRE_PORT=4431 npm run dev
 \`\`\`
 
-- [x] 加超时
-- [ ] 补测试
+> 引用一段话，左侧使用 3 像素圆角竖线且正文不斜体。
 
-> 引用一段话
+---
 
 [一个链接](https://example.com) · [不安全的链接](javascript:alert(1)) · <b>原始 HTML 不渲染</b>
 
@@ -839,20 +889,20 @@ export function MarkdownShowcase() {
   return (
     <Page>
       <div className="max-w-2xl p-4">
-        <Note title="agent 的回答：无气泡全宽 15 px / 24 px 排版，所有 fenced 代码块自带顶栏与复制（U8）" />
+        <Note title="agent 的回答：15/24 排版、h1–h6、嵌套列表、行线表格、代码块折叠与语法高亮" />
         <div className="px-4">
           <Markdown>{SAMPLE_MD}</Markdown>
         </div>
-        <Note title="CodeBlock：diff 不折行、横向滚，顶栏路径 + 复制，圆角 12（U11）" />
+        <Note title="CodeBlock：diff 为圆角 8、12/18 等宽、hunk 分隔行、超过 320 px 内滚 + 展开全部" />
         <div className="px-4">
           <CodeBlock
             kind="diff"
             caption="src/db/sessions.ts"
             label="src/db/sessions.ts 的改动"
-            code={"@@ -12,7 +12,9 @@\n export async function login(req: Request) {\n-  const session = await db.sessions.find(req.token);\n+  const session = await db.sessions.find(req.token, {\n+    timeoutMs: 2_000,\n+  });\n   if (!session) throw new HttpError(401);"}
+            code={LONG_DIFF}
           />
         </div>
-        <Note title="CodeBlock：命令的输出先显示 10 行，「显示全部」后最多约 30 行、在框里滚（3.8）" />
+        <Note title="CodeBlock：命令的输出先显示 10 行，「显示全部」后在框里滚（3.8）" />
         <div className="px-4">
           <CodeBlock tone="secondary" label="npm test 的输出" code={LONG_OUTPUT} />
         </div>

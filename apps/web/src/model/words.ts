@@ -93,13 +93,24 @@ export const BUSY_WAY: Record<Delivery, string> = {
  */
 const PERMISSION_MODE_NAME: Record<string, string> = {
   acceptEdits: "accept edits",
+  "accept-edits": "accept edits", // agy
   dontAsk: "don't ask",
   bypassPermissions: "bypass permissions",
+  "always-approve": "always approve", // grok
+  "on-request": "on request", // codex approval policies
+  "on-failure": "on failure",
 };
 
-/** What a permission mode id reads as on screen. */
+/**
+ * What a permission mode id reads as on screen. Codex joins its approval
+ * policy and sandbox ("on-request:workspace-write"): each part reads on its
+ * own, so herdr Codex's three modes stay apart.
+ */
 export function permissionModeName(id: string): string {
-  return PERMISSION_MODE_NAME[id] ?? id;
+  return id
+    .split(":")
+    .map((part) => PERMISSION_MODE_NAME[part] ?? part)
+    .join(" · ");
 }
 
 /** The send button while the agent works, verb + object (1.3). */

@@ -2,15 +2,21 @@ package agy
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/jsonl"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-const maxRecordBytes = 8 << 20
+const (
+	maxRecordBytes        = 8 << 20
+	resultSourceSeparator = "/call/"
+)
 
 type step struct {
 	Index    int             `json:"step_index"`
@@ -28,7 +34,65 @@ type toolCall struct {
 	Args json.RawMessage `json:"args"`
 }
 
-func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
+// Native Agy records output in GENERIC steps without an ID. Pair those with
+// the preceding planner's calls in order. The reader's pre-scan restores
+// the pending calls when a cursor lands between the planner and its results.
+type toolPairing struct {
+	pending  []string
+	resultID string
+	offset   int64
+}
+
+func (p *toolPairing) Reset() { *p = toolPairing{} }
+
+func (p *toolPairing) See(line []byte, off int64) int64 {
+	p.resultID, p.offset = "", off
+	var record struct {
+		Type  string `json:"type"`
+		Calls []struct {
+			Name string `json:"name"`
+		} `json:"tool_calls"`
+	}
+	if json.Unmarshal(line, &record) != nil {
+		p.pending = nil
+		return -1
+	}
+	switch record.Type {
+	case "GENERIC":
+		if len(p.pending) > 0 {
+			p.resultID, p.pending = p.pending[0], p.pending[1:]
+		}
+	case "PLANNER_RESPONSE":
+		p.pending = make([]string, len(record.Calls))
+		for i, call := range record.Calls {
+			if call.Name != "" {
+				p.pending[i] = toolCallID(off, i)
+			}
+		}
+	default:
+		p.pending = nil
+	}
+	return -1 // Agy's log is linear.
+}
+
+func (p *toolPairing) parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
+	var callID string
+	if p.offset == off {
+		callID = p.resultID
+	}
+	items, title := parseLine(line, off, meta, callID)
+	if callID != "" && len(items) == 1 && items[0].Kind == pb.ItemKind_ITEM_KIND_TOOL_RESULT {
+		// SourceItemFull rereads just the result line.
+		items[0].Source += resultSourceSeparator + callID
+	}
+	return items, title
+}
+
+func toolCallID(off int64, index int) string {
+	return fmt.Sprintf("agy-%d-%d", off, index)
+}
+
+func parseLine(line []byte, off int64, meta *pb.SessionMeta, resultID string) ([]*pb.Item, string) {
 	var s step
 	if json.Unmarshal(line, &s) != nil {
 		return nil, ""
@@ -73,33 +137,59 @@ func parseLine(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string
 		if content != "" {
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: content})
 		}
-		for _, call := range s.Calls {
+		for i, call := range s.Calls {
 			if call.Name == "" {
 				continue
 			}
+			path, summary := toolDetails(call.Args)
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_USE, Role: pb.Role_ROLE_ASSISTANT,
-				ToolName: call.Name, ToolKind: toolKind(call.Name), Text: string(call.Args), ToolSummary: toolSummary(call.Args)})
+				ToolUseId: toolCallID(off, i), ToolName: call.Name, ToolKind: toolKind(call.Name),
+				ToolInput: string(call.Args), FilePath: path, ToolSummary: summary})
 		}
 		if s.Status == "DONE" && len(s.Calls) == 0 && content != "" {
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_MARKER, Role: pb.Role_ROLE_SYSTEM, TurnEnd: true})
 		}
 	case "GENERIC":
-		// Agy writes these as tool outputs without a call ID.
-		if content != "" {
-			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_ASSISTANT, Text: content})
+		if content != "" || resultID != "" {
+			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TOOL_RESULT, Role: pb.Role_ROLE_ASSISTANT,
+				ToolUseId: resultID, Text: content, IsError: toolFailed(s.Status, content)})
 		}
 	}
 	return items, title
 }
 
-func toolSummary(args json.RawMessage) string {
+func toolDetails(args json.RawMessage) (path, summary string) {
 	var hint struct {
-		Path string
+		Path        string
+		CommandLine string
 	}
-	if json.Unmarshal(args, &hint) == nil && utf8.RuneCountInString(hint.Path) <= 200 {
-		return hint.Path
+	if json.Unmarshal(args, &hint) != nil {
+		return "", ""
 	}
-	return ""
+	summary = agent.Brief(hint.Path, 200)
+	if summary == "" {
+		summary = agent.Brief(hint.CommandLine, 200)
+	}
+	return hint.Path, summary
+}
+
+func toolFailed(status, output string) bool {
+	switch status {
+	case "ERROR", "FAILED", "CANCELLED", "CANCELED", "ABORTED":
+		return true
+	}
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "Created At:") || strings.HasPrefix(line, "Completed At:") {
+			continue
+		}
+		if code, ok := strings.CutPrefix(line, "Command exited with code "); ok {
+			exitCode, err := strconv.Atoi(strings.TrimSuffix(code, "."))
+			return err == nil && exitCode != 0
+		}
+		return strings.HasPrefix(line, "permission check failed for unsandboxed ")
+	}
+	return false
 }
 
 func userRequest(s string) string {

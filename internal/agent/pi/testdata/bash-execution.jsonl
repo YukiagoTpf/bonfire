@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"s1","cwd":"/home/me/project"}
+{"type":"message","id":"bash1","parentId":null,"message":{"role":"bashExecution","command":"printf hello","output":"hello","exitCode":0}}
+{"type":"message","id":"bash2","parentId":"bash1","message":{"role":"bashExecution","command":"exit 3","output":"","exitCode":3}}

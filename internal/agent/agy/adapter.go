@@ -96,13 +96,22 @@ func (a *Adapter) Identify(pane *herdr.Pane, info *herdr.ProcessInfo) (*agent.Id
 }
 
 func (*Adapter) OpenTranscript(path, history, cursor string) agent.Transcript {
-	r := jsonl.Open(path, "agy", history, cursor, parseLine)
+	pairing := &toolPairing{}
+	r := jsonl.Open(path, "agy", history, cursor, pairing.parseLine)
 	r.MaxLineBytes = maxRecordBytes
+	r.Branches = pairing
 	return r
 }
 
 func (*Adapter) ReadItem(path, source string) (*pb.Item, error) {
-	return jsonl.ReadAtLimit(path, source, maxRecordBytes, parseLine)
+	loc, callID, _ := strings.Cut(source, resultSourceSeparator)
+	item, err := jsonl.ReadAtLimit(path, loc, maxRecordBytes, func(line []byte, off int64, meta *pb.SessionMeta) ([]*pb.Item, string) {
+		return parseLine(line, off, meta, callID)
+	})
+	if err == nil {
+		item.Source = source
+	}
+	return item, err
 }
 
 func (*Adapter) ParseScreen(ansi string) *screen.State { return ParseScreen(ansi) }

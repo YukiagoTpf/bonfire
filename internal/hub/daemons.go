@@ -611,10 +611,15 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 	sum.Queued = applyQueue(sum.Queued, items)
 	sum.TeamQueued = h.teamQueuedLocked(skey, sum.Queued)
 	sum.Background = applyBackground(sum.Background, fold.started, fold.stopped, items)
-	if s.todoCalls == nil {
-		s.todoCalls = map[string]todoCall{}
+	if r.GetTodosSet() {
+		sum.Todos = reportedTodos(r.GetTodos())
+	} else if len(fold.todos) > 0 {
+		if s.todoCalls == nil {
+			s.todoCalls = map[string]todoCall{}
+		}
+		isRuntime := h.envs[ref.MachineId+"/"+ref.EnvId].GetHostKind() == runtimeHostKind
+		sum.Todos = applyTodos(sum.Todos, s.todoCalls, fold.todos, isRuntime)
 	}
-	sum.Todos = applyTodos(sum.Todos, s.todoCalls, fold.todos)
 	s.applyRecent(fold.recent)
 	h.tallyEditsLocked(skey, s, turns, r.Rewritten)
 	h.noteTurnsLocked(skey, turns, r.Rewritten)

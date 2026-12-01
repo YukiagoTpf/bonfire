@@ -148,6 +148,18 @@ final class Navigator {
         askToken &+= 1
     }
 
+    /// Asks the session page already chosen elsewhere (an iPad's sidebar)
+    /// to scroll to its pending question, without opening anything.
+    func requestAsk(_ r: Route) {
+        recordAsk(r)
+    }
+
+    /// The session page took the request: one that opens later (back to it
+    /// from another row) is not scrolled to the question again.
+    func consumeAsk() {
+        askRoute = nil
+    }
+
     /// Opens a page; another session in place of the one shown.
     func open(_ r: Route) {
         recordAsk(r)

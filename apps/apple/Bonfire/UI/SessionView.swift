@@ -48,15 +48,8 @@ struct SessionView: View {
     @State private var pendingAskScroll = false
     @State private var handledAskToken = 0
     @State private var confirmInterrupt = false
-    /// Events opened (true) or folded by hand, by their first turn: the
-    /// last two are open unless folded (§11.3).
-    @State private var manual: [String: Bool] = [:]
-    /// Earlier conversations opened, by their clear.
-    @State private var openEarlier: Set<String> = []
     /// A card to scroll to, asked by the brief.
     @State private var cardShown: String?
-    /// When the user last looked, as the page opened: what went on since.
-    @State private var seenAt: Int64
     @State private var confirmStopTeam = false
     @State private var confirmEnd = false
     /// The page's one line of feedback, above the box (docs/ui-guidelines.md 5.10).
@@ -91,7 +84,6 @@ struct SessionView: View {
         _following = State(initialValue: handed?.following)
         _focusFirst = State(initialValue: handed?.focus ?? false)
         _draft = State(initialValue: Drafts.text(hub: hub.id, session: key))
-        _seenAt = State(initialValue: hub.fleet.sessions[key]?.seenAtMs ?? 0)
         #if DEBUG
         if hub.demo {
             let demoTurns = (DemoFleet.sessionTurns(key) ?? DemoFleet.turns(key)).map { t in
@@ -200,10 +192,11 @@ struct SessionView: View {
                     // The Fire Keeper: a chat, not an agent's turns (docs/layout.md 12.4).
                     ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, items: model.items, live: live ? model.liveTail : "", waiting: waiting, loadItems: { await model.loadItems(from: $0, to: $1) }, onOpen: onOpen)
                 } else {
-                    // By what the user asked for, earlier conversations a line
-                    // each, the last two events open (docs/layout.md §11.3).
-                    let talks = TurnFold.conversations(shown)
-                    let now = talks[talks.count - 1]
+                    // Every turn in order, none folded away; a finished turn's
+                    // process is its 已处理 line (docs/layout.md §11.3).
+                    let entries = TurnFold.timeline(shown)
+                    let turns = entries.compactMap(\.turn)
+                    let team = TurnFold.teamWords(turns)
                     let allListed = hubs.listed(hubId: hub.id)
                     let smithLeaders = item?.role == .keeper && item != nil
                         ? allListed.filter { $0.parentID == item!.id && $0.role == .leader }
@@ -212,35 +205,26 @@ struct SessionView: View {
                         ? []
                         : SessionChildren.placeDispatches(
                             leaders: smithLeaders,
-                            events: now.events,
+                            turns: turns,
                             tasks: hub.fleet.tasks,
                             allSessions: allListed,
                             fleet: hub.fleet
                         )
-                    let leadingDispatches = dispatches.filter { $0.afterEventID == nil }
-                    let trailingDispatches: [String: [SmithDispatchPlacement]] = Dictionary(
-                        grouping: dispatches.compactMap { d in d.afterEventID.map { ($0, d) } },
-                        by: \.0
-                    ).mapValues { $0.map(\.1) }
+                    let afterTurn = Dictionary(grouping: dispatches.filter { $0.afterTurnID != nil }) { $0.afterTurnID ?? "" }
 
-                    ForEach(talks.dropLast()) { c in
-                        EarlierConversation(conversation: c, open: openEarlier.contains(c.id), team: teamTitle) {
-                            withAnimation(.snappy) { openEarlier.formSymmetricDifference([c.id]) }
-                        }
-                        if openEarlier.contains(c.id) {
-                            events(c.events, current: nil, live: false, waiting: waiting)
-                                .padding(.leading, 12)
-                        }
-                    }
-                    if now.id != "" { ConversationHeader(conversation: now).padding(.top, 4) }
-                    ForEach(leadingDispatches) { d in
+                    ForEach(dispatches.filter { $0.afterTurnID == nil }) { d in
                         SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
                     }
-                    ForEach(Array(now.events.enumerated()), id: \.element.id) { i, e in
-                        VStack(alignment: .leading, spacing: 12) {
-                            if i > 0 || !leadingDispatches.isEmpty { Divider() }
-                            event(e, current: now, live: live, waiting: waiting)
-                            ForEach(trailingDispatches[e.id] ?? []) { d in
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case .clear(let t):
+                            ClearLine(turn: t)
+                        case .turn(let t, let rule):
+                            // 12 between things, a rule before a turn the user
+                            // started (docs/ui-guidelines.md 2.4).
+                            if rule { Divider() }
+                            turnView(t, live: live, waiting: waiting, teamWords: team[t.turnID] ?? [])
+                            ForEach(afterTurn[t.turnID] ?? []) { d in
                                 SmithDispatchRow(placement: d) { onDown(d.leader.session.ref.key) }
                             }
                         }
@@ -385,6 +369,7 @@ struct SessionView: View {
             else { return }
             handledAskToken = token
             pendingAskScroll = true
+            nav.consumeAsk()
         }
         #if DEBUG
         // The demo's reply a little after the page opens: a new event, the
@@ -448,6 +433,7 @@ struct SessionView: View {
         if let nav, nav.askToken != handledAskToken, nav.askRoute == Route.session(hub: hub.id, key: key) {
             handledAskToken = nav.askToken
             pendingAskScroll = true
+            nav.consumeAsk()
         } else if openAtAsk {
             pendingAskScroll = true
         }
@@ -515,44 +501,6 @@ struct SessionView: View {
                 .contextMenu { queueMenu(i, q, local: true) }
                 .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
         }
-    }
-
-    /// Events one under another, a rule between them.
-    private func events(_ list: [TurnFold.Event], current: TurnFold.Conversation?, live: Bool, waiting: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(list.enumerated()), id: \.element.id) { i, e in
-                if i > 0 { Divider() }
-                event(e, current: current, live: live, waiting: waiting)
-            }
-        }
-    }
-
-    /// An event, open as the user left it, else when one of the last two of
-    /// this conversation.
-    private func event(_ e: TurnFold.Event, current: TurnFold.Conversation?, live: Bool, waiting: Bool) -> some View {
-        let open = TurnFold.isOpen(e, in: current, manual: manual)
-        let team = TurnFold.teamWords(e)
-        return EventView(event: e, seenAt: seenAt, open: open, team: teamTitle, teamNew: teamNew,
-                         onToggle: { withAnimation(.snappy) { manual[e.id] = !open } }) { t in
-            turnView(t, live: live, waiting: waiting, teamWords: team[t.turnID] ?? [])
-        }
-    }
-
-    /// An event the team started goes by who passed the task down; the
-    /// brief above has the goal (§11.3, ui-guidelines 0.4).
-    private var teamTitle: String {
-        switch summary?.role {
-        case .leader: "Keeper 派的任务"
-        case .worker: "Leader 派的任务"
-        default: ""
-        }
-    }
-
-    /// The team's turn the hub counted as new progress (a leader done,
-    /// docs/protocol.md §11.12): the last, while the session is 新进展.
-    private var teamNew: String {
-        guard summary?.attention == .new, let last = model.turns.last, last.fromTeam else { return "" }
-        return last.turnID
     }
 
     /// Under the title: at most one pinned bar (Worker只读 bar or Smith/Leader summary line), plus offline banner if needed.

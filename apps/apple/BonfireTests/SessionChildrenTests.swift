@@ -212,8 +212,6 @@ struct SessionChildrenTests {
             $0.turnID = "t3"; $0.prompt = "现在做 #24"; $0.answer = ""; $0.state = .running
             $0.startedAtMs = 300 * min; $0.endedAtMs = 0
         }
-        let events = TurnFold.conversations([t1, t2, t3])[0].events
-
         let l21 = session("l21", .offline, role: .leader, attention: .archived, parent: "kq", goal: "#21 选择题", updatedAt: 120 * min, doneAt: 120 * min)
         let l22 = session("l22", .idle, role: .leader, attention: .waitingOnYou, parent: "kq", goal: "#22 日股", updatedAt: 250 * min)
         let l23 = session("l23", .working, role: .leader, attention: .running, parent: "kq", goal: "#23 去重", updatedAt: 240 * min, turnStartedAt: 204 * min)
@@ -229,14 +227,70 @@ struct SessionChildrenTests {
 
         let placed = SessionChildren.placeDispatches(
             leaders: [l24, l22, l23, l21].map(hubItem),
-            events: events,
+            turns: [t1, t2, t3],
             tasks: tasks,
             allSessions: fleet.sessions.values.map(hubItem),
             fleet: fleet
         )
         #expect(placed.map(\.leader.goal) == ["#21 选择题", "#22 日股", "#23 去重", "#24 导入"])
-        #expect(placed.map(\.afterEventID) == ["t1", "t2", "t2", "t3"])
+        #expect(placed.map(\.afterTurnID) == ["t1", "t2", "t2", "t3"])
+        // Before the first turn: on top; no time known: after the last.
+        #expect(SessionChildren.matchingTurnID(atMs: 50 * min, in: [t1, t2, t3]) == nil)
+        #expect(SessionChildren.matchingTurnID(atMs: 0, in: [t1, t2, t3]) == "t3")
         #expect(placed.map(\.markState) == [.ended, .asks, .working, .working])
+    }
+
+    /// The line stays after the turn that opened the Leader, not after the
+    /// team's turn that came later.
+    @Test func dispatchPlacementPicksTheDispatchingTurnNotALaterTeamTurn() {
+        let t1 = Turn.with {
+            $0.turnID = "t1"; $0.prompt = "开 #22 和 #23"; $0.answer = "两个 Leader 都已拉起"; $0.state = .done
+            $0.startedAtMs = 100 * min; $0.endedAtMs = 140 * min
+        }
+        let t2 = Turn.with {
+            $0.turnID = "t2"; $0.prompt = "Leader 求助：要不要连港股？"; $0.answer = "已转给你拍板"; $0.state = .done
+            $0.fromTeam = true
+            $0.startedAtMs = 180 * min; $0.endedAtMs = 182 * min
+        }
+
+        // #22 has its task (stamped when it joined the team); #23 has none
+        // and is running a later turn of its own: its earliest known time
+        // (the last finished turn's start) still lands in t1.
+        let l22 = session("l22", .idle, role: .leader, parent: "kq", goal: "#22 日股", updatedAt: 185 * min)
+        var l23 = session("l23", .working, role: .leader, parent: "kq", goal: "#23 去重", updatedAt: 190 * min, turnStartedAt: 186 * min)
+        l23.lastTurnEndedAtMs = 150 * min
+        l23.lastTurnDurationMs = 30 * min
+        let tasks: [String: HubTask] = [
+            "t-22": .with { $0.id = "t-22"; $0.leaderSessionID = l22.ref.key; $0.createdAtMs = 110 * min },
+        ]
+        var fleet = Fleet()
+        for s in [l22, l23] { fleet.sessions[s.ref.key] = s }
+
+        let placed = SessionChildren.placeDispatches(
+            leaders: [l23, l22].map(hubItem), turns: [t1, t2], tasks: tasks,
+            allSessions: fleet.sessions.values.map(hubItem), fleet: fleet
+        )
+        #expect(placed.map(\.leader.goal) == ["#22 日股", "#23 去重"])
+        #expect(placed.map(\.afterTurnID) == ["t1", "t1"])
+    }
+
+    @Test func padAskRowRequestsTheAskAndIsRememberedAsItsSession() {
+        let ask = HPadDestination.ask(hubId: "h", key: "k")
+        #expect(ask != HPadDestination.session(hubId: "h", key: "k"))
+        #expect(ask.askRoute == Route.session(hub: "h", key: "k", openAtAsk: true))
+        #expect(ask.askRoute?.opensAtAsk == true)
+        #expect(ask.remembered == .session(hubId: "h", key: "k"))
+        #expect(HPadDestination.session(hubId: "h", key: "k").askRoute == nil)
+        #expect(HPadDestination.agents.remembered == .agents)
+
+        let nav = Navigator()
+        nav.requestAsk(ask.askRoute!)
+        #expect(nav.path.isEmpty && nav.detail == nil)
+        #expect(nav.askToken == 1)
+        #expect(nav.askRoute == Route.session(hub: "h", key: "k"))
+        nav.consumeAsk()
+        #expect(nav.askRoute == nil)
+        #expect(nav.askToken == 1)
     }
 
     @Test func workerReadOnlyAndInspectorVisibilityRules() {
@@ -334,16 +388,20 @@ struct SessionChildrenTests {
         #expect(l23Summary?.markState == .working)
 
         let kqTurns = DemoFleet.sessionTurns(kqKey, now: now) ?? []
-        let kqEvents = TurnFold.conversations(kqTurns).last?.events ?? []
+
         let smithLeaders = listed.filter { $0.parentID == smith.id && $0.role == .leader }
         let placements = SessionChildren.placeDispatches(
             leaders: smithLeaders,
-            events: kqEvents,
+            turns: kqTurns,
             tasks: f.tasks,
             allSessions: listed,
             fleet: f
         )
         #expect(placements.count == 6)
+        // The demo Smith opened #22 and #23 in kq-t3, before the team's kq-t4.
+        let byKey = Dictionary(uniqueKeysWithValues: placements.map { ($0.leader.session.ref.key, $0.afterTurnID) })
+        #expect(byKey[l22Key] == "kq-t3")
+        #expect(byKey[l23Key] == "kq-t3")
 
         let l22 = f.sessions[l22Key]!
         let checklist = SessionInspectorRules.checklistTarget(for: l22, fleet: f)

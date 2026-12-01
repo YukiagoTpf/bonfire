@@ -6,9 +6,25 @@ enum HPadDestination: Hashable {
     case agents
     case project(name: String, hubId: String?, projectId: String?, tab: ProjectTab = .sessions)
     case session(hubId: String, key: String)
+    /// A 需要你 row: the same session, opened scrolled to its pending question
+    /// (docs/layout.md 12.1). Its own tag so only that row is highlighted.
+    case ask(hubId: String, key: String)
     case solo
     case machine(hubId: String, machineId: String)
     case plugins
+
+    /// The route that asks the session page to scroll to the pending question.
+    var askRoute: Route? {
+        if case .ask(let hubId, let key) = self { return .session(hub: hubId, key: key, openAtAsk: true) }
+        return nil
+    }
+
+    /// What a space remembers: an ask row comes back as its session, not
+    /// scrolled to the question again.
+    var remembered: HPadDestination {
+        if case .ask(let hubId, let key) = self { return .session(hubId: hubId, key: key) }
+        return self
+    }
 }
 
 /// Layout H on iPad (`sizeClass == .regular`): a balanced `NavigationSplitView`
@@ -24,6 +40,13 @@ struct HPadShell: View {
     @State private var selection: HPadDestination? = .fireKeeper
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var searchQuery = ""
+
+    /// The selected row's fill. The accent is near black in light and near
+    /// white in dark, but the selected row's text is white either way: in
+    /// dark the fill is a gray the white text reads on.
+    private static let selectionTint = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGray3 : UIColor(named: "AccentColor") ?? .label
+    })
 
     private var spaceId: String { hubs.activeHub?.id ?? "" }
     private var nav: Navigator { memory.navigator(for: spaceId) }
@@ -57,7 +80,7 @@ struct HPadShell: View {
         }
         .onChange(of: spaceId) { oldId, newId in
             if !oldId.isEmpty, let sel = selection {
-                memory.setPadDestination(sel, for: oldId)
+                memory.setPadDestination(sel.remembered, for: oldId)
             }
             searchQuery = ""
             selection = memory.padDestination(for: newId)
@@ -100,6 +123,7 @@ struct HPadShell: View {
                     HSpaceSwitcher(hubs: hubs, active: activeHub, onSelect: { switchSpace($0) },
                                    onEditAppearance: { openFromSidebar(.spaceSettings(hub: $0)) })
                 }
+                .tint(Color("AccentColor"))
             }
 
             if !query.isEmpty {
@@ -145,7 +169,7 @@ struct HPadShell: View {
                             }
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel("\(item.title)，\(item.whereLabel)，\(item.question)，\(HStateMarkKind.asks.label)")
-                            .tag(HPadDestination.session(hubId: target.hubId, key: target.session.ref.key))
+                            .tag(HPadDestination.ask(hubId: target.hubId, key: target.session.ref.key))
                         }
                     } header: {
                         HStack(spacing: 6) {
@@ -274,8 +298,10 @@ struct HPadShell: View {
                         }
                     }
                 }
+                .tint(Color("AccentColor"))
             }
         }
+        .tint(Self.selectionTint)
         .listStyle(.sidebar)
         .searchable(text: $searchQuery, prompt: "搜索项目、会话、电脑")
         .navigationTitle(activeHub?.name ?? "Bonfire")
@@ -289,8 +315,9 @@ struct HPadShell: View {
         }
         .onChange(of: selection) { _, next in
             if let next, !spaceId.isEmpty {
-                memory.setPadDestination(next, for: spaceId)
+                memory.setPadDestination(next.remembered, for: spaceId)
             }
+            if let ask = next?.askRoute { nav.requestAsk(ask) }
             nav.path = []
         }
     }
@@ -373,7 +400,9 @@ struct HPadShell: View {
                         ProjectPage(hubs: hubs, name: name, hubId: hubId, projectId: projectId, initialTab: tab)
                             .id("\(hubId ?? spaceId)|\(projectId ?? name)|\(tab.rawValue)")
                     }
-                case .session(let hubId, let key):
+                case .session(let hubId, let key), .ask(let hubId, let key):
+                    // Same id either way: picking the ask row for the session
+                    // shown scrolls it in place (Navigator.requestAsk).
                     if let hub = hubs.hub(hubId) {
                         SessionPage(hubs: hubs, hub: hub, key: key, wide: true)
                             .id("session|\(hubId)|\(key)")
@@ -396,7 +425,7 @@ struct HPadShell: View {
 
     private func switchSpace(_ id: String) {
         guard id != spaceId else { return }
-        if let sel = selection { memory.setPadDestination(sel, for: spaceId) }
+        if let sel = selection { memory.setPadDestination(sel.remembered, for: spaceId) }
         hubs.selectSpace(id)
     }
 

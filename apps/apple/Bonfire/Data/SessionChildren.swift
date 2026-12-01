@@ -81,7 +81,9 @@ struct SessionChildrenSummary: Equatable {
 struct SmithDispatchPlacement: Equatable, Identifiable {
     let leader: HubSession
     let markState: SessionMarkState
-    let afterEventID: String?
+    /// The Smith's turn the Leader was opened in: the line comes right
+    /// after it (docs/layout.md 12.1); nil when before the first turn.
+    let afterTurnID: String?
 
     var id: String { leader.id }
 }
@@ -180,7 +182,7 @@ enum SessionChildren {
 
     static func placeDispatches(
         leaders: [HubSession],
-        events: [TurnFold.Event],
+        turns: [Turn],
         tasks: [String: HubTask],
         allSessions: [HubSession],
         fleet: Fleet
@@ -208,8 +210,8 @@ enum SessionChildren {
 
         return stamped.map { entry in
             let state = markStateForLeader(entry.leader, allSessions: allSessions, fleet: fleet)
-            let afterID = matchingEventID(atMs: entry.atMs, in: events)
-            return SmithDispatchPlacement(leader: entry.leader, markState: state, afterEventID: afterID)
+            return SmithDispatchPlacement(leader: entry.leader, markState: state,
+                                          afterTurnID: matchingTurnID(atMs: entry.atMs, in: turns))
         }
     }
 
@@ -472,34 +474,27 @@ enum SessionChildren {
         return a.id < b.id
     }
 
+    /// When the Smith opened the Leader. The hub stamps the task when the
+    /// Leader joins the team, inside the Smith's turn that ran the spawn.
+    /// Without a task (a hub without the ledger) no field says it: the
+    /// earliest time known of the Leader, each of which comes after it.
     private static func dispatchTimeMs(for s: SessionSummary, task: HubTask?) -> Int64 {
         if let task, task.createdAtMs > 0 { return task.createdAtMs }
-        if s.turnStartedAtMs > 0 { return s.turnStartedAtMs }
-        if s.doneAtMs > 0 { return s.doneAtMs }
-        return s.updatedAtMs
+        var known = [s.turnStartedAtMs, s.doneAtMs, s.updatedAtMs]
+        if s.lastTurnEndedAtMs > 0, s.lastTurnDurationMs > 0 {
+            known.append(s.lastTurnEndedAtMs - s.lastTurnDurationMs)
+        }
+        return known.filter { $0 > 0 }.min() ?? 0
     }
 
-    private static func matchingEventID(atMs: Int64, in events: [TurnFold.Event]) -> String? {
-        guard !events.isEmpty else { return nil }
-        guard atMs > 0 else { return events.last?.id }
-
-        let starts: [Int64] = events.map { $0.turns.first?.startedAtMs ?? 0 }
-        if atMs < starts[0] { return nil }
-
-        var chosen: String? = events.first?.id
-        for (idx, ev) in events.enumerated() {
-            let start = starts[idx]
-            let lastTurn = ev.turns.last
-            let end = (lastTurn?.endedAtMs ?? 0) > 0 ? (lastTurn?.endedAtMs ?? 0) : Int64.max
-            let nextStart = idx + 1 < starts.count ? starts[idx + 1] : Int64.max
-            if atMs >= start && (atMs <= end || atMs < nextStart) {
-                return ev.id
-            }
-            if atMs >= start {
-                chosen = ev.id
-            }
-        }
-        return chosen
+    /// The last turn that started by `atMs`: the Smith's turn that ran the
+    /// spawn, or the one before the Leader came while the Smith was idle.
+    /// Nil before the first turn; the last when the time is not known.
+    static func matchingTurnID(atMs: Int64, in turns: [Turn]) -> String? {
+        guard atMs > 0 else { return turns.last?.turnID }
+        guard let first = turns.first(where: { $0.startedAtMs > 0 }) else { return turns.last?.turnID }
+        guard atMs >= first.startedAtMs else { return nil }
+        return turns.last { $0.startedAtMs > 0 && $0.startedAtMs <= atMs }?.turnID
     }
 }
 

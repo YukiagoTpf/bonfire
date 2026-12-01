@@ -24,6 +24,21 @@ interface ScrollHold {
   active: boolean;
 }
 
+type ReadingAnchor = { element: Element; top: number };
+
+function readingAnchor(el: HTMLDivElement): ReadingAnchor | null {
+  // Browsers with native scroll anchoring already track a visible descendant.
+  if (globalThis.CSS?.supports("overflow-anchor", "auto")) return null;
+  const content = el.firstElementChild;
+  if (!content) return null;
+  const viewport = el.getBoundingClientRect();
+  const bounds = content.getBoundingClientRect();
+  const x = Math.max(bounds.left, viewport.left) + Math.min(32, bounds.width / 2);
+  const element = el.ownerDocument.elementFromPoint?.(x, viewport.top + 1);
+  if (!element || element === content || !content.contains(element)) return null;
+  return { element, top: element.getBoundingClientRect().top - viewport.top };
+}
+
 /**
  * Scroll controller for a conversation timeline:
  * - follows the bottom instantly while the user is near it;
@@ -38,14 +53,45 @@ export function useSessionScroll(sessionId: string) {
   const scroller = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const hold = useRef<ScrollHold | null>(null);
+  const anchor = useRef<ReadingAnchor | null>(null);
+  const observation = useRef<{ content: Element; observer: ResizeObserver } | null>(null);
   const lastKey = useRef<string | null>(null);
   const scrollKey = `${spaceId}\0${sessionId}`;
   // Tracks which session key is scrolled away from the bottom; resets naturally on switch without setState in an effect.
   const [scrolledUpKey, setScrolledUpKey] = useState<string | null>(null);
   const atBottom = scrolledUpKey !== scrollKey;
 
+  const syncPosition = (el: HTMLDivElement) => {
+    if (hold.current) {
+      el.scrollTop = preservedScrollTop(hold.current, el.scrollHeight);
+      nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      hold.current = hold.current.active
+        ? { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, active: true }
+        : null;
+    } else if (nearBottom.current) {
+      if (el.scrollTop < el.scrollHeight - el.clientHeight) el.scrollTop = el.scrollHeight;
+    } else if (anchor.current && el.contains(anchor.current.element)) {
+      const top = anchor.current.element.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      if (top !== anchor.current.top) el.scrollTop += top - anchor.current.top;
+    }
+    anchor.current = nearBottom.current || hold.current ? null : readingAnchor(el);
+  };
+
   useLayoutEffect(() => {
     const el = scroller.current;
+    // Each session scroller has a single inner column that grows with the timeline.
+    const content = el?.firstElementChild;
+    if (observation.current?.content !== content) {
+      observation.current?.observer.disconnect();
+      observation.current = null;
+      if (el && content && typeof ResizeObserver !== "undefined") {
+        const observer = new ResizeObserver(() => {
+          if (observation.current?.observer === observer && scroller.current === el) syncPosition(el);
+        });
+        observation.current = { content, observer };
+        observer.observe(content, { box: "border-box" });
+      }
+    }
     if (!el) return;
     if (lastKey.current !== scrollKey) {
       lastKey.current = scrollKey;
@@ -58,21 +104,16 @@ export function useSessionScroll(sessionId: string) {
         nearBottom.current = true;
         el.scrollTop = el.scrollHeight;
       }
+      anchor.current = nearBottom.current ? null : readingAnchor(el);
       return;
     }
-    if (hold.current) {
-      const nextTop = preservedScrollTop(hold.current, el.scrollHeight);
-      el.scrollTop = nextTop;
-      nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      if (hold.current.active) {
-        hold.current = { scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, active: true };
-      } else {
-        hold.current = null;
-      }
-      return;
-    }
-    if (nearBottom.current) el.scrollTop = el.scrollHeight;
+    syncPosition(el);
   });
+
+  useLayoutEffect(() => () => {
+    observation.current?.observer.disconnect();
+    observation.current = null;
+  }, []);
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -82,7 +123,8 @@ export function useSessionScroll(sessionId: string) {
     }
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     nearBottom.current = near;
-    setScrolledUpKey((cur) => (near ? (cur === null ? null : null) : scrollKey));
+    anchor.current = near || hold.current ? null : readingAnchor(el);
+    setScrolledUpKey(near ? null : scrollKey);
     if (manager) manager.setScroll(spaceId, sessionId, el.scrollTop);
   };
 
@@ -94,7 +136,15 @@ export function useSessionScroll(sessionId: string) {
   };
 
   const endHold = () => {
-    if (hold.current) hold.current.active = false;
+    const pending = hold.current;
+    if (!pending || lastKey.current !== scrollKey) return;
+    pending.active = false;
+    // Finishing the request can re-render just the button, leaving no parent
+    // layout pass to clear the hold before later content resizes.
+    requestAnimationFrame(() => {
+      const el = scroller.current;
+      if (el && hold.current === pending) syncPosition(el);
+    });
   };
 
   const scrollToBottom = () => {

@@ -184,6 +184,8 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 
 Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，复用已完成的块，列表、表格和代码块各保留为一块。新块用 `motion-stream-in` 淡入 150ms，减弱动态效果时直接显示。输出结束、有跨段引用或脚注，或正文超过 64 KiB 时，按整段渲染。
 
+会话观察正文容器的大小。离底部不到 80px 时继续跟随，向上阅读时保留视口中的内容，加载更早的对话时沿用翻页锚点。
+
 ## 4. `render` 的写法（Base UI）
 
 要把原语的行为套到别的元素上，用 `render`，不用 Radix 的 `asChild`：

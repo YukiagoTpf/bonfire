@@ -50,10 +50,10 @@ const FAMILY_BORDER: Record<PersonaFamily, string> = {
   other: "border-family-other",
 };
 
-const tile = cva("relative inline-flex shrink-0 items-center justify-center rounded-lg", {
+const tile = cva("relative inline-flex shrink-0 items-center justify-center rounded-md", {
   variants: {
     size: {
-      xs: "size-5 rounded-md text-xs [&_svg]:size-3",
+      xs: "size-5 rounded-sm text-xs [&_svg]:size-3",
       sm: "size-6 text-sm [&_svg]:size-3.5",
       md: "size-9 text-lg [&_svg]:size-4.5",
       lg: "size-11 text-2xl [&_svg]:size-5",

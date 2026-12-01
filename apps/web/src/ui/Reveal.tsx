@@ -15,7 +15,7 @@ export function Reveal({ open, children }: { open: boolean; children: ReactNode 
   if (open && last !== children) setLast(children);
   return (
     <Base.Root open={open}>
-      <Base.Panel className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-base ease-standard data-ending-style:h-0 data-starting-style:h-0">
+      <Base.Panel className="motion-collapse">
         {open ? children : last}
       </Base.Panel>
     </Base.Root>

@@ -1,15 +1,19 @@
 import { cva } from "class-variance-authority";
 import { useEffect, type ReactNode } from "react";
 
+import { Button } from "./Button";
 import { AlertIcon, CloseIcon, DoneIcon, ForwardIcon, InfoIcon, RetryIcon } from "./icons";
 import { IconButton } from "./IconButton";
 import { Spinner } from "./Spinner";
 
 export type NoticeTone = "error" | "warning" | "info" | "done" | "progress";
 
-const row = cva("flex w-full items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm text-text", {
+const row = cva("flex w-full items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm text-text motion-appear", {
   variants: {
-    openable: { true: "cursor-pointer hover:bg-hover", false: "" },
+    openable: {
+      true: "cursor-pointer outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+      false: "",
+    },
   },
 });
 
@@ -88,21 +92,18 @@ export function Notice({
       <ToneIcon tone={tone} />
       {text}
       {onRetry && retryText ? (
-        <button
-          type="button"
-          aria-label={retryLabel ?? retryText}
-          onClick={onRetry}
-          className="-my-1 -mr-1 shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-text transition-colors duration-fast outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          {retryText}
-        </button>
+        <span className="-my-1 -mr-1 shrink-0">
+          <Button size="sm" variant="ghost" aria-label={retryLabel ?? retryText} onClick={onRetry}>
+            {retryText}
+          </Button>
+        </span>
       ) : onRetry && retryLabel ? (
-        <span className="-my-1 -mr-2">
-          <IconButton icon={RetryIcon} label={retryLabel} size="sm" onClick={onRetry} />
+        <span className="-my-1 -mr-2 shrink-0">
+          <IconButton icon={RetryIcon} label={retryLabel} size="sm" variant="ghost" onClick={onRetry} />
         </span>
       ) : onDismiss && tone === "error" ? (
-        <span className="-my-1 -mr-2">
-          <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" onClick={onDismiss} />
+        <span className="-my-1 -mr-2 shrink-0">
+          <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" variant="ghost" onClick={onDismiss} />
         </span>
       ) : null}
     </div>

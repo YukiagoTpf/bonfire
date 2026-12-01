@@ -6,7 +6,7 @@ function PlainFallback({ children, loading }: { children: string; loading?: bool
   return (
     <div
       data-loading-chunk={loading ? "markdown" : undefined}
-      className="text-sm leading-6 break-words whitespace-pre-wrap text-text select-text"
+      className="text-md break-words whitespace-pre-wrap text-text select-text"
     >
       {children}
     </div>

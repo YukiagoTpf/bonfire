@@ -29,6 +29,7 @@ import {
   NoticesShowcase,
   RowsShowcase,
 } from "./primitives";
+import { SurfacesShowcase } from "./surfaces";
 
 // The gallery's index: screens × states, each at a fixed address
 // /dev/gallery/<screen>/<state> (docs/web-ui.md). To add a state, add a
@@ -361,6 +362,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       composer: showcase("输入栏", () => <ComposerShowcase />),
       markdown: showcase("Markdown 和 diff", () => <MarkdownShowcase />),
       loading: showcase("加载、空", () => <LoadingShowcase />),
+      surfaces: showcase("表面原语（Card、ListRow、Sheet、Dialog、Notice、Markdown、Avatar）", () => <SurfacesShowcase />),
     },
   },
 };

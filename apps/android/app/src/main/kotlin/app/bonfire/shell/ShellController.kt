@@ -86,6 +86,10 @@ internal class ShellController(private val app: BonfireApp) {
 
     suspend fun route(target: ShellRoute) {
         changes.withLock {
+            target.pairedKindleHub(hubs.accounts())?.let { hub ->
+                select(hub)
+                return
+            }
             if (target.hub != null && !select(target.hub)) return
             emit("route", target.value)
         }

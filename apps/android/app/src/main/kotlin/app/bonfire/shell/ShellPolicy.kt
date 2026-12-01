@@ -2,6 +2,7 @@ package app.bonfire.shell
 
 import app.bonfire.data.HubAccount
 import app.bonfire.data.Spaces
+import app.bonfire.data.normalizeHubAddress
 import app.bonfire.net.CertPin
 import app.bonfire.net.Pairing
 import java.net.URI
@@ -40,6 +41,9 @@ internal object ShellPolicy {
     private val queryLimits = mapOf("session" to 602, "env" to 401, "name" to 1024)
 
     fun bridgeOrigin(origin: String, mainFrame: Boolean) = mainFrame && origin == ORIGIN
+
+    fun shouldHandleLaunchIntent(restoring: Boolean, launchedFromHistory: Boolean) =
+        !restoring && !launchedFromHistory
 
     fun local(url: URI) = url.scheme == "https" && url.rawAuthority == HOST
 
@@ -97,7 +101,12 @@ internal object ShellPolicy {
     private fun decode(raw: String) = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrNull()
 }
 
-internal data class ShellRoute(val hub: String?, val value: Map<String, String>) {
+internal data class ShellRoute(val hub: String?, val value: Map<String, String>, private val kindleUrl: String? = null) {
+    fun pairedKindleHub(accounts: List<HubAccount>): String? {
+        val address = kindleUrl?.let(::normalizeHubAddress) ?: return null
+        return accounts.firstOrNull { normalizeHubAddress(it.url) == address }?.hubId
+    }
+
     companion object {
         fun parse(raw: String?, extras: Map<String, String> = emptyMap()): ShellRoute? {
             val link = (raw ?: extras["link"])?.takeIf { it.length <= 8192 }
@@ -105,9 +114,8 @@ internal data class ShellRoute(val hub: String?, val value: Map<String, String>)
                 val uri = ShellPolicy.uri(link.trim()) ?: return null
                 if (!uri.scheme.equals("bonfire", true) || uri.rawUserInfo != null || uri.rawFragment != null) return null
                 if (uri.host == "home" && uri.rawPath !in setOf("", "/", "/needs_you")) return null
-            }
-            if (link != null && Pairing.parse(link) != null) {
-                return ShellRoute(null, mapOf("kind" to "pair", "link" to link))
+                val kindle = Pairing.parse(link)
+                if (kindle != null) return ShellRoute(null, mapOf("kind" to "pair", "link" to link), kindle.hubUrl)
             }
             val route = Spaces.parseNotificationRoute(link, extras) ?: return null
             val value = when {

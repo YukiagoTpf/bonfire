@@ -145,7 +145,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
-        if (savedInstanceState == null) handle(intent)
+        consumeIntent(intent?.takeIf {
+            ShellPolicy.shouldHandleLaunchIntent(
+                restoring = savedInstanceState != null,
+                launchedFromHistory = (it.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0,
+            )
+        })
         lifecycleScope.launch {
             app.hubs.hubs.collect { askStartupPermissions() }
         }
@@ -182,8 +187,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        handle(intent)
+        consumeIntent(intent)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -203,13 +207,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handle(intent: Intent?) {
-        if (intent == null) return
-        val extras = listOf("hub_id", "hub", "session", "link", "kind", "request_id", "project_name").mapNotNull { key ->
-            intent.getStringExtra(key)?.takeIf { it.length <= 8192 }?.let { key to it }
-        }.toMap()
-        val route = ShellRoute.parse(intent.dataString, extras) ?: return
-        lifecycleScope.launch { shell.route(route) }
+    private fun consumeIntent(intent: Intent?) {
+        try {
+            if (intent == null) return
+            val extras = listOf("hub_id", "hub", "session", "link", "kind", "request_id", "project_name").mapNotNull { key ->
+                intent.getStringExtra(key)?.takeIf { it.length <= 8192 }?.let { key to it }
+            }.toMap()
+            val route = ShellRoute.parse(intent.dataString, extras) ?: return
+            lifecycleScope.launch { shell.route(route) }
+        } finally {
+            setIntent(Intent(Intent.ACTION_MAIN).setClass(this, MainActivity::class.java).addCategory(Intent.CATEGORY_LAUNCHER))
+        }
     }
 
     private fun createPage() {

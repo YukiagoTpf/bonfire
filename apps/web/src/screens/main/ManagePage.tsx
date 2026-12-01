@@ -10,6 +10,7 @@ import { failureText } from "@/model/transport";
 import type { InviteTarget } from "@/model/types";
 import { canManagePlugins } from "@/net/pluginData";
 import { SpaceSettingsCard, useActiveSpace } from "@/spaces";
+import { BackButton } from "@/ui/BackButton";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
@@ -68,15 +69,7 @@ export function SubPage({
       >
         <div className={cn("flex items-center gap-2 px-2", short ? "min-h-11 py-1" : "min-h-12 py-1")}>
           {backLabel ? (
-            <button
-              type="button"
-              aria-label={`返回 ${backLabel}`}
-              onClick={onBack}
-              className="flex h-ctl-sm max-w-28 shrink-0 cursor-pointer items-center gap-1 rounded-md pr-2 pl-1 text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              <BackIcon aria-hidden className="size-4 shrink-0" />
-              <span className="truncate">{backLabel}</span>
-            </button>
+            <BackButton label={backLabel} ariaLabel={`返回 ${backLabel}`} onClick={onBack} maxWidth="sm" />
           ) : (
             <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} />
           )}

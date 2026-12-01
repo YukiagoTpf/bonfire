@@ -4,17 +4,23 @@ import { useHub, useTransport } from "@/model/hub";
 import { ConflictError, failureText } from "@/model/transport";
 import type { LedgerNote, LedgerNoteKind } from "@/model/types";
 import { LEDGER_NOTE_KINDS, LEDGER_NOTE_KIND_WORD } from "@/model/words";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { EmptyState } from "@/ui/EmptyState";
+import { Field } from "@/ui/Field";
 import { AddIcon, DeleteIcon, DoneIcon, MoreIcon, RenameIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Input } from "@/ui/Input";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { Menu, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { Sheet } from "@/ui/Sheet";
+import { SkeletonRow } from "@/ui/Skeleton";
 import { Tabs } from "@/ui/Tabs";
+import { Textarea } from "@/ui/Textarea";
 
 import { groupNotes, ledgerTime, resolveNoteConflict, type NoteConflictResult } from "./projectState";
 
@@ -142,22 +148,27 @@ export function LedgerNotesTab({
           </Notice>
         </div>
       ) : ledger?.loading && !ledger.loaded && groups.length === 0 ? (
-        <div className="flex min-h-32 flex-col gap-2">
-          <div aria-hidden className="h-20 rounded-xl bg-surface" />
-          <div aria-hidden className="h-20 rounded-xl bg-surface" />
+        <Card padding="none">
+          <div className="divide-y divide-border">
+            <SkeletonRow />
+            <SkeletonRow />
+          </div>
           <output className="sr-only">正在加载沉淀</output>
-        </div>
+        </Card>
       ) : groups.length === 0 ? (
-        <div className="flex min-h-32 flex-col items-center justify-center gap-3 rounded-xl border border-border bg-surface p-6 text-center">
-          <p className="max-w-md text-sm text-secondary">还没有沉淀。Smith 会在任务结束后整理进来，你也可以自己记。</p>
-          {canWrite ? (
-            <Button variant="secondary" size="sm" disabled={!online} onClick={() => setEditing({ mode: "create" })}>
-              新增沉淀
-            </Button>
-          ) : null}
-        </div>
+        <EmptyState
+          title="还没有沉淀"
+          detail="Smith 会在任务结束后整理进来，你也可以自己记。"
+          action={
+            canWrite ? (
+              <Button variant="secondary" size="sm" disabled={!online} onClick={() => setEditing({ mode: "create" })}>
+                新增沉淀
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-6">
           {groups.map((group) => (
             <section key={group.kind} aria-label={group.label} className="flex flex-col gap-2">
               <SectionHeader inset title={group.label} />
@@ -279,14 +290,12 @@ function NoteRow({
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus"
+          className="-m-1 flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-md p-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
           <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <span className="min-w-0 text-sm font-medium text-text">{note.title}</span>
+            <span className="min-w-0 text-base font-medium text-text">{note.title}</span>
             <span className="flex shrink-0 items-center gap-1.5">
-              {!note.reviewed && confirmState !== "done" ? (
-                <span className="rounded-md bg-surface-sunken px-1.5 py-0.5 text-xs text-secondary">待确认</span>
-              ) : null}
+              {!note.reviewed && confirmState !== "done" ? <Badge tone="neutral">待确认</Badge> : null}
               <span className="font-mono text-xs text-secondary tabular-nums">{ledgerTime(note.updatedAt, now)}</span>
             </span>
           </span>
@@ -429,7 +438,7 @@ function NoteEditorSheet({
         {conflict?.kind === "updated" ? (
           <div className="flex flex-col gap-2">
             <Notice tone="warning">这条沉淀刚被别处改过，下面已拉取最新内容；核对后再保存</Notice>
-            <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface-sunken p-3 text-xs">
+            <div className="flex flex-col gap-1 rounded-lg bg-surface-sunken p-3 text-xs">
               <p className="font-medium text-secondary">
                 最新内容（{LEDGER_NOTE_KIND_WORD[conflict.server.kind]}）
               </p>
@@ -444,7 +453,7 @@ function NoteEditorSheet({
         ) : null}
 
         <div className="flex flex-col gap-1.5">
-          <span className="text-xs text-secondary">种类</span>
+          <span className="text-sm font-medium text-text">种类</span>
           <Tabs
             label="沉淀种类"
             value={kind}
@@ -453,39 +462,35 @@ function NoteEditorSheet({
           />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={titleId} className="text-xs text-secondary">
-            标题
-          </label>
-          <input
-            id={titleId}
+        <Field
+          id={titleId}
+          label="标题"
+          error={titleLen > TITLE_MAX ? `标题最多 ${TITLE_MAX} 字` : undefined}
+          disabled={busy}
+        >
+          <Input
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="一句话说明结论或约定"
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text outline-none placeholder:text-tertiary focus:border-focus"
           />
-          {titleLen > TITLE_MAX ? (
-            <p className="text-xs text-danger">标题最多 {TITLE_MAX} 字</p>
-          ) : null}
-        </div>
+        </Field>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={bodyId} className="text-xs text-secondary">
-            正文
-          </label>
-          <textarea
-            id={bodyId}
-            rows={6}
+        <Field
+          id={bodyId}
+          label="正文"
+          error={bodyLen > BODY_MAX ? `正文最多 ${BODY_MAX} 字` : undefined}
+          disabled={busy}
+        >
+          <Textarea
+            rows={5}
+            autoGrow
+            maxRows={10}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder="背景、依据或注意点"
-            className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm leading-6 text-text outline-none placeholder:text-tertiary focus:border-focus"
           />
-          {bodyLen > BODY_MAX ? (
-            <p className="text-xs text-danger">正文最多 {BODY_MAX} 字</p>
-          ) : null}
-        </div>
+        </Field>
 
         {error ? (
           <Notice tone="error" onDismiss={() => setError(null)}>

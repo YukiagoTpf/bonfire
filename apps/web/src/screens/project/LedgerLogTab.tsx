@@ -7,6 +7,7 @@ import type { LedgerEntry, LedgerSource } from "@/model/types";
 import { LEDGER_SOURCE_WORD } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { EmptyState } from "@/ui/EmptyState";
 import { enterSends } from "@/ui/enterToSend";
 import {
   AskKeeperIcon,
@@ -21,7 +22,9 @@ import {
   type Icon,
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
+import { SkeletonRow } from "@/ui/Skeleton";
 
 import { nameOf } from "../main/layoutH/names";
 import { ledgerTime, shortCommit } from "./projectState";
@@ -157,57 +160,59 @@ export function LedgerLogTab({
       }}
     >
       {canWrite ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5 rounded-lg border border-border bg-surface py-1 pr-1 pl-3 focus-within:border-focus">
-            <input
-              type="text"
-              aria-label="记一条流水"
-              value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                if (sendError) setSendError(null);
-              }}
-              placeholder="记一条流水…"
-              maxLength={MAX_ENTRY_LEN + 20}
-              className="min-w-0 flex-1 bg-transparent py-1 text-sm text-text outline-none placeholder:text-tertiary"
-              onCompositionStart={() => {
-                composing.current = true;
-              }}
-              onCompositionEnd={() => {
-                composing.current = false;
-                compositionEndedAt.current = performance.now();
-              }}
-              onKeyDown={(e) => {
-                if (
-                  enterSends({
-                    key: e.key,
-                    shiftKey: e.shiftKey,
-                    altKey: e.altKey,
-                    isComposing: e.nativeEvent.isComposing,
-                    keyCode: e.keyCode,
-                    composing: composing.current,
-                    msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-                  })
-                ) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            {charCount > COUNT_THRESHOLD ? (
-              <span className={overLimit ? "shrink-0 text-xs text-danger tabular-nums" : "shrink-0 text-xs text-secondary tabular-nums"}>
-                {charCount}/{MAX_ENTRY_LEN}
+        <div className="flex flex-col gap-2">
+          <Input
+            type="text"
+            aria-label="记一条流水"
+            aria-invalid={overLimit || undefined}
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (sendError) setSendError(null);
+            }}
+            placeholder="记一条流水…"
+            maxLength={MAX_ENTRY_LEN + 20}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+              compositionEndedAt.current = performance.now();
+            }}
+            onKeyDown={(e) => {
+              if (
+                enterSends({
+                  key: e.key,
+                  shiftKey: e.shiftKey,
+                  altKey: e.altKey,
+                  isComposing: e.nativeEvent.isComposing,
+                  keyCode: e.keyCode,
+                  composing: composing.current,
+                  msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
+                })
+              ) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            trailing={
+              <span className="flex items-center gap-1.5">
+                {charCount > COUNT_THRESHOLD ? (
+                  <span className={overLimit ? "shrink-0 text-xs text-danger tabular-nums" : "shrink-0 text-xs text-secondary tabular-nums"}>
+                    {charCount}/{MAX_ENTRY_LEN}
+                  </span>
+                ) : null}
+                <IconButton
+                  icon={SendIcon}
+                  size="sm"
+                  label="记一条流水"
+                  busy={sending}
+                  disabled={!trimmed || overLimit || sending || !online}
+                  onClick={submit}
+                />
               </span>
-            ) : null}
-            <IconButton
-              icon={SendIcon}
-              size="sm"
-              label="记一条流水"
-              busy={sending}
-              disabled={!trimmed || overLimit || sending || !online}
-              onClick={submit}
-            />
-          </div>
+            }
+          />
           {sendError ? (
             <Notice tone="error" onDismiss={() => setSendError(null)}>
               {sendError}
@@ -227,17 +232,18 @@ export function LedgerLogTab({
           </Notice>
         </div>
       ) : ledger?.loading && !ledger.loaded && entries.length === 0 ? (
-        <div className="flex min-h-32 flex-col gap-2">
-          <div aria-hidden className="h-14 rounded-xl bg-surface" />
-          <div aria-hidden className="h-14 rounded-xl bg-surface" />
+        <Card padding="none">
+          <div className="divide-y divide-border">
+            <SkeletonRow />
+            <SkeletonRow />
+          </div>
           <output className="sr-only">正在加载流水</output>
-        </div>
+        </Card>
       ) : entries.length === 0 ? (
-        <div className="flex min-h-32 items-center justify-center rounded-xl border border-border bg-surface p-6 text-center">
-          <p className="max-w-md text-sm text-secondary">
-            还没有流水。会话做完一轮、任务有进展、主干有提交，或者你在这里记一条，都会出现在这里。
-          </p>
-        </div>
+        <EmptyState
+          title="还没有流水"
+          detail="会话做完一轮、任务有进展、主干有提交，或者你在这里记一条，都会出现在这里。"
+        />
       ) : (
         <Card padding="none">
           <ol aria-label="项目流水" className="divide-y divide-border">
@@ -303,8 +309,8 @@ function EntryRow({
       <p
         className={
           isLong && !expanded
-            ? "line-clamp-3 text-sm leading-6 break-words whitespace-pre-wrap text-text select-text"
-            : "text-sm leading-6 break-words whitespace-pre-wrap text-text select-text"
+            ? "line-clamp-3 text-base leading-6 break-words whitespace-pre-wrap text-text select-text"
+            : "text-base leading-6 break-words whitespace-pre-wrap text-text select-text"
         }
       >
         {entry.text}
@@ -347,7 +353,7 @@ function EntryRef({
         <button
           type="button"
           onClick={() => onOpenSession(session.id)}
-          className="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1 self-start rounded-md text-xs text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+          className="press -ml-2 inline-flex h-ctl-sm max-w-full cursor-pointer items-center gap-1 self-start rounded-md px-2 text-sm text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
           <span className="truncate">{nameOf(session)}</span>
           <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
@@ -364,7 +370,7 @@ function EntryRef({
         <button
           type="button"
           onClick={() => onOpenTask(task.id)}
-          className="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1 self-start rounded-md text-xs text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+          className="press -ml-2 inline-flex h-ctl-sm max-w-full cursor-pointer items-center gap-1 self-start rounded-md px-2 text-sm text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
           <span className="truncate">{task.goal}</span>
           <ForwardIcon aria-hidden className="size-3.5 shrink-0" />

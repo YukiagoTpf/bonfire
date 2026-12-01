@@ -5,14 +5,14 @@ import type { Resolution } from "@/model/transport";
 import type { InteractionView } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
-import { cn } from "@/ui/cn";
+import { Checkbox } from "@/ui/Checkbox";
+import { Field } from "@/ui/Field";
 import { TaskIcon } from "@/ui/icons";
+import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
+import { Select } from "@/ui/Select";
 
 type FormInteraction = Extract<InteractionView, { kind: "form" }>;
-
-const INPUT_CLASS =
-  "min-h-8 w-full rounded-lg border bg-surface px-3 py-1.5 text-sm text-text outline-none placeholder:text-tertiary focus:border-border-strong pointer-coarse:min-h-11";
 
 /**
  * A JSON Schema form card (protocol FormRequest / FormDecision, §7.1–7.2).
@@ -60,8 +60,11 @@ export function FormCard({
       setErrors(result.errors);
       const firstBad = parsed.fields.find((f) => f.name in result.errors);
       if (firstBad) {
-        const el = formRef.current?.querySelector<HTMLElement>(`[data-form-field="${CSS.escape(firstBad.name)}"]`);
-        el?.focus();
+        const wrapper = formRef.current?.querySelector<HTMLElement>(`[data-form-field="${CSS.escape(firstBad.name)}"]`);
+        const focusable = wrapper?.matches("input,button,select,textarea,[tabindex]")
+          ? wrapper
+          : wrapper?.querySelector<HTMLElement>("input,button,[role='radio'],[role='checkbox'],[tabindex]");
+        focusable?.focus();
       }
       return;
     }
@@ -74,11 +77,11 @@ export function FormCard({
 
   return (
     <Card padding="sm" accent="waiting">
-      <h3 className="flex items-center gap-2 text-sm text-text">
+      <h3 className="flex items-center gap-2 text-base font-medium text-text">
         <TaskIcon aria-hidden className="size-4 shrink-0 text-waiting-text" />
         <span className="min-w-0 flex-1">{interaction.title || "表单"}</span>
       </h3>
-      {interaction.message ? <p className="mt-1 text-xs whitespace-pre-wrap text-secondary">{interaction.message}</p> : null}
+      {interaction.message ? <p className="mt-1 text-sm whitespace-pre-wrap text-secondary">{interaction.message}</p> : null}
 
       {!parsed.ok ? (
         <div className="mt-3 flex flex-col gap-3">
@@ -172,25 +175,16 @@ function FieldRow({
 
   if (field.kind === "boolean") {
     return (
-      <div className="flex flex-col gap-1">
-        <label htmlFor={id} className="flex min-h-8 cursor-pointer items-center gap-2 text-sm text-text pointer-coarse:min-h-11">
-          <input
-            id={id}
-            data-form-field={field.name}
-            type="checkbox"
-            checked={Boolean(value)}
-            disabled={disabled}
-            aria-describedby={describedBy}
-            onChange={(e) => onChange(e.target.checked)}
-            className="size-4 shrink-0 rounded-sm border border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-          />
-          <span className="min-w-0 flex-1">{field.label}</span>
-        </label>
-        {field.description ? (
-          <p id={descId} className="text-xs text-secondary">
-            {field.description}
-          </p>
-        ) : null}
+      <div data-form-field={field.name} className="flex flex-col gap-1">
+        <Checkbox
+          id={id}
+          checked={Boolean(value)}
+          disabled={disabled}
+          aria-describedby={errorId}
+          onCheckedChange={(checked) => onChange(checked)}
+          label={field.label}
+          description={field.description}
+        />
         {error ? (
           <p id={errorId} role="alert" className="text-xs text-danger">
             {error}
@@ -203,34 +197,31 @@ function FieldRow({
   if (field.kind === "multiselect") {
     const picked = Array.isArray(value) ? value : [];
     return (
-      <fieldset className="flex flex-col gap-1.5" aria-describedby={describedBy}>
-        <legend className="text-xs text-secondary">
+      <fieldset data-form-field={field.name} className="flex flex-col gap-2" aria-describedby={describedBy}>
+        <legend className="text-sm font-medium text-text">
           {field.label}
-          {field.required ? <span className="ml-1 text-waiting-text">（必填）</span> : null}
+          {field.required ? (
+            <span aria-hidden className="ml-1 text-danger">
+              *
+            </span>
+          ) : null}
         </legend>
         {field.description ? (
-          <p id={descId} className="text-xs text-tertiary">
+          <p id={descId} className="text-xs text-secondary">
             {field.description}
           </p>
         ) : null}
-        <div className="flex flex-col gap-1">
-          {field.options.map((opt, idx) => {
-            const optId = `${id}-opt-${idx}`;
-            return (
-              <label key={opt.value} htmlFor={optId} className="flex min-h-8 cursor-pointer items-center gap-2 text-sm text-text pointer-coarse:min-h-11">
-                <input
-                  id={optId}
-                  data-form-field={idx === 0 ? field.name : undefined}
-                  type="checkbox"
-                  checked={picked.includes(opt.value)}
-                  disabled={disabled}
-                  onChange={(e) => onToggleMulti(opt.value, e.target.checked)}
-                  className="size-4 shrink-0 rounded-sm border border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                />
-                <span className="min-w-0 flex-1">{opt.label}</span>
-              </label>
-            );
-          })}
+        <div className="flex flex-col gap-2">
+          {field.options.map((opt, idx) => (
+            <Checkbox
+              key={opt.value}
+              id={`${id}-opt-${idx}`}
+              checked={picked.includes(opt.value)}
+              disabled={disabled}
+              onCheckedChange={(checked) => onToggleMulti(opt.value, checked)}
+              label={opt.label}
+            />
+          ))}
         </div>
         {error ? (
           <p id={errorId} role="alert" className="text-xs text-danger">
@@ -242,84 +233,61 @@ function FieldRow({
   }
 
   return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-xs text-secondary">
-        {field.label}
-        {field.required ? <span className="ml-1 text-waiting-text">（必填）</span> : null}
-      </label>
-      {field.kind === "select" ? (
-        <select
-          id={id}
-          data-form-field={field.name}
-          value={typeof value === "string" ? value : ""}
-          disabled={disabled}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy}
-          onChange={(e) => onChange(e.target.value)}
-          className={cn(INPUT_CLASS, error ? "border-danger" : "border-border")}
-        >
-          <option value="">请选择…</option>
-          {field.options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      ) : field.kind === "string" ? (
-        <input
-          id={id}
-          data-form-field={field.name}
-          type={inputType(field.format)}
-          value={typeof value === "string" ? value : ""}
-          disabled={disabled}
-          minLength={field.minLength}
-          maxLength={field.maxLength}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onKeyDown={guardImeEnter}
-          onChange={(e) => onChange(e.target.value)}
-          className={cn(INPUT_CLASS, error ? "border-danger" : "border-border")}
-        />
-      ) : (
-        <input
-          id={id}
-          data-form-field={field.name}
-          type="number"
-          inputMode={field.kind === "integer" ? "numeric" : "decimal"}
-          step={field.kind === "integer" ? "1" : "any"}
-          min={field.minimum}
-          max={field.maximum}
-          value={typeof value === "string" ? value : ""}
-          disabled={disabled}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onKeyDown={guardImeEnter}
-          onChange={(e) => onChange(e.target.value)}
-          className={cn(INPUT_CLASS, error ? "border-danger" : "border-border")}
-        />
-      )}
-      {field.description ? (
-        <p id={descId} className="text-xs text-tertiary">
-          {field.description}
-        </p>
-      ) : null}
-      {error ? (
-        <p id={errorId} role="alert" className="text-xs text-danger">
-          {error}
-        </p>
-      ) : null}
+    <div data-form-field={field.name}>
+      <Field
+        id={id}
+        label={field.label}
+        description={field.description}
+        error={error}
+        required={field.required}
+        disabled={disabled}
+      >
+        {field.kind === "select" ? (
+          <Select
+            size="sm"
+            value={typeof value === "string" && value ? value : null}
+            placeholder="请选择…"
+            options={field.options}
+            onValueChange={(next) => onChange(next)}
+          />
+        ) : field.kind === "string" ? (
+          <Input
+            size="sm"
+            type={inputType(field.format)}
+            mono={field.format === "uri" || field.format === "email"}
+            value={typeof value === "string" ? value : ""}
+            minLength={field.minLength}
+            maxLength={field.maxLength}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            onKeyDown={guardImeEnter}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        ) : (
+          <Input
+            size="sm"
+            mono
+            type="number"
+            inputMode={field.kind === "integer" ? "numeric" : "decimal"}
+            step={field.kind === "integer" ? "1" : "any"}
+            min={field.minimum}
+            max={field.maximum}
+            value={typeof value === "string" ? value : ""}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            onKeyDown={guardImeEnter}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        )}
+      </Field>
     </div>
   );
 }

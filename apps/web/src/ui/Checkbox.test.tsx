@@ -20,11 +20,16 @@ describe("Checkbox", () => {
     expect(mixed).toContain("data-indeterminate");
   });
 
-  it("wraps checkbox and text inside a label so clicking label toggles it", () => {
-    const html = renderToStaticMarkup(<Checkbox label="有卡片时提醒" description="包括权限与提问" disabled />);
-    expect(html).toContain("<label");
+  it("pairs label htmlFor strictly with the native checkbox button id", () => {
+    const html = renderToStaticMarkup(<Checkbox id="notify-opt" label="有卡片时提醒" description="包括权限与提问" disabled />);
+    expect(html).toContain('for="notify-opt"');
+    expect(html).toContain('aria-labelledby="notify-opt-label"');
+    expect(html).toContain("<button");
+    expect(html).toContain('id="notify-opt"');
     expect(html).toContain("有卡片时提醒");
     expect(html).toContain("包括权限与提问");
     expect(html).toContain("data-disabled");
+    // Only the button carries the id, never the hidden sync input.
+    expect(html.match(/id="notify-opt"/g)?.length).toBe(1);
   });
 });

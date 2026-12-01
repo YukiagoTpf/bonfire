@@ -16,7 +16,7 @@ describe("FormCard", () => {
             type: "object",
             required: ["env"],
             properties: {
-              env: { type: "string", title: "目标环境", enum: ["staging", "prod"], enumNames: ["预发", "线上"] },
+              env: { type: "string", title: "目标环境", enum: ["staging", "prod"], enumNames: ["预发", "线上"], default: "staging" },
               dryRun: { type: "boolean", title: "只做演练" },
             },
           }),

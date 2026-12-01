@@ -1,5 +1,5 @@
 import { Checkbox as BaseCheckbox } from "@base-ui/react/checkbox";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
@@ -48,13 +48,18 @@ export function Checkbox({
   className,
 }: CheckboxProps) {
   const field = useFieldContext();
+  const generatedId = useId();
+  const controlId = id ?? (label ? generatedId : field?.id);
+  const labelId = label ? `${controlId}-label` : undefined;
   const resolvedDisabled = disabled ?? field?.disabled ?? false;
   const resolvedRequired = required ?? field?.required ?? false;
   const resolvedDescribedBy = mergeDescribedBy(field?.describedBy, ariaDescribedBy);
 
   const box = (
     <BaseCheckbox.Root
-      id={id ?? (label ? undefined : field?.id)}
+      id={controlId}
+      nativeButton
+      render={<button type="button" aria-label={ariaLabel} aria-labelledby={labelId} />}
       name={name}
       value={value}
       checked={checked}
@@ -65,6 +70,7 @@ export function Checkbox({
       required={resolvedRequired}
       readOnly={readOnly}
       aria-label={ariaLabel}
+      aria-labelledby={labelId}
       aria-describedby={resolvedDescribedBy}
       className={cn(
         "press relative inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-border-strong bg-surface text-on-ink outline-none hover:border-ink/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus data-[checked]:border-ink data-[checked]:bg-ink data-[indeterminate]:border-ink data-[indeterminate]:bg-ink data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 pointer-coarse:before:absolute pointer-coarse:before:-inset-3.5",
@@ -80,18 +86,22 @@ export function Checkbox({
   if (!label) return box;
 
   return (
-    <label
+    <div
       className={cn(
         "inline-flex items-start gap-2 select-none",
-        resolvedDisabled ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+        resolvedDisabled ? "cursor-not-allowed opacity-50" : "",
         className,
       )}
     >
       {box}
-      <span className="flex min-w-0 flex-col gap-0.5">
+      <label
+        id={labelId}
+        htmlFor={controlId}
+        className={cn("flex min-w-0 flex-col gap-0.5", resolvedDisabled ? "cursor-not-allowed" : "cursor-pointer")}
+      >
         <span className="text-sm text-text">{label}</span>
         {description ? <span className="text-xs text-secondary">{description}</span> : null}
-      </span>
-    </label>
+      </label>
+    </div>
   );
 }

@@ -30,7 +30,7 @@ import {
 import { IconButton } from "@/ui/IconButton";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
-import { Spinner } from "@/ui/Spinner";
+import { OrbitSpinner } from "@/ui/OrbitSpinner";
 import { Tooltip } from "@/ui/Tooltip";
 
 import { InlineLeader } from "./LeaderEntry";
@@ -50,9 +50,6 @@ import {
 } from "./ToolCalls";
 
 const COPIED_MS = 1500;
-
-/** Web variant of ui-guidelines 9.7 (spec E): shimmer text instead of Spinner on the running activity line. */
-const USE_ACTIVITY_SHIMMER = true;
 
 const CAUSE_ICON: Record<Exclude<TurnCause, "you">, Icon> = {
   background: BackgroundTaskIcon,
@@ -126,7 +123,7 @@ export function Timeline({
               summary={
                 <>
                   <span className="min-w-0 flex-1 truncate">{thing.title}</span>
-                  {thing.running && live && !open ? <Spinner size="sm" label="工作中" /> : null}
+                  {thing.running && live && !open ? <OrbitSpinner size="sm" label="工作中" /> : null}
                   <span className="shrink-0 text-xs text-tertiary tabular-nums">{timeRange(thing)}</span>
                 </>
               }
@@ -310,9 +307,9 @@ const turnTotal = (ms: number) => (ms >= 60_000 ? `这一轮 ${duration(ms)}` : 
 
 /**
  * The turn's last line. Running: what it does now (「运行 `npm test` · 12 秒」),
- * using the `motion-shimmer` highlight sweep instead of a spinner (spec E / Web 9.7),
- * the step's time by the second and, past a minute, the turn's. Interrupted: when,
- * muted; the user stopped it, so it is not an error (5.5).
+ * using the orbital working indicator (ui-guidelines 9.7) beside plain secondary
+ * text, the step's time by the second and, past a minute, the turn's. Interrupted:
+ * when, muted; the user stopped it, so it is not an error (5.5).
  */
 function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: number }) {
   const cwd = useSessionCwd();
@@ -324,8 +321,8 @@ function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: numb
   const subject = activity.subject ? relativeToCwd(activity.subject, cwd) : undefined;
   return (
     <p className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
-      {!USE_ACTIVITY_SHIMMER ? <Spinner size="sm" /> : null}
-      <span className={cn("min-w-0 truncate", USE_ACTIVITY_SHIMMER && "motion-shimmer")}>
+      <OrbitSpinner />
+      <span className="min-w-0 truncate">
         {activity.verb}
         {subject ? <span className="ml-1 font-mono text-xs">{subject}</span> : null}
       </span>

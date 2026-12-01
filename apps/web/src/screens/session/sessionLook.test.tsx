@@ -60,6 +60,29 @@ describe("Session screens restyling", () => {
     expect(html).toContain("text-md");
     expect(html).toContain("text-center text-xs text-tertiary");
     expect(html).toContain("已处理");
+    const liveChatHtml = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <ChatTimeline
+            turns={[
+              {
+                id: "chat-live",
+                cause: "you",
+                prompt: "帮我记一笔",
+                startedAt: snap.now - 3_000,
+                state: "running",
+                blocks: [{ kind: "thinking", id: "th", text: "", seconds: 1, streaming: true }],
+              },
+            ]}
+            live
+            now={snap.now}
+            onRespond={async () => {}}
+          />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(liveChatHtml).toContain("data-orbit-spinner");
+    expect(liveChatHtml).not.toContain("data-essential-motion");
   });
 
   it("renders ToolCalls with 24 px hover rows, batch rail, streaming run-box, diff tabular-nums, and Card sm WorkflowProgress without strike-through", () => {
@@ -148,7 +171,7 @@ describe("Session screens restyling", () => {
     expect(wfHtml).not.toContain("line-through");
   });
 
-  it("folds finished turns in Timeline with a Changes card, keeps running turn unfolded with activity shimmer, and keeps pending/error outside", () => {
+  it("folds finished turns in Timeline with a Changes card, keeps running turn unfolded with OrbitSpinner beside plain text, and keeps pending/error outside", () => {
     const snap = SCENARIOS.default.snapshot();
     const transport = new FakeTransport(SCENARIOS.default);
     const detail = snap.details["claude:l-login"];
@@ -166,7 +189,9 @@ describe("Session screens restyling", () => {
     expect(html).toContain("改了 2 个文件");
     expect(html).toContain("src/db/sessions.ts");
     expect(html).toContain("test/login-timeout.test.ts");
-    expect(html).toContain("motion-shimmer");
+    expect(html).not.toContain("motion-shimmer");
+    expect(html).toContain("data-orbit-spinner");
+    expect(html).not.toContain("data-essential-motion");
 
     const customProps = {
       turns: [

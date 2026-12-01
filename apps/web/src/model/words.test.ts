@@ -14,4 +14,12 @@ describe("permissionModeName", () => {
     expect(permissionModeName("plan")).toBe("plan");
     expect(permissionModeName("read-only")).toBe("read-only");
   });
+
+  it("names the runtime agents' mode ids and Codex's joined modes part by part", () => {
+    expect(permissionModeName("accept-edits")).toBe("accept edits");
+    expect(permissionModeName("always-approve")).toBe("always approve");
+    expect(permissionModeName("on-request:workspace-write")).toBe("on request · workspace-write");
+    expect(permissionModeName("on-request:read-only")).toBe("on request · read-only");
+    expect(permissionModeName("never")).toBe("never");
+  });
 });

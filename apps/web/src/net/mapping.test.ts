@@ -247,6 +247,17 @@ describe("turns", () => {
     ]);
   });
 
+  it("a runtime turn that failed without a model API error reads as an error, not as a model API failure", () => {
+    const t = turn({ prompt: "Fix it", seqTo: 3n });
+    const items = [
+      item(1, { kind: ItemKind.TEXT, role: Role.USER, text: "Fix it", turnStart: true }),
+      item(2, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "Trying." }),
+      item(3, { kind: ItemKind.NOTICE, role: Role.SYSTEM, noticeKind: "error", text: "这一轮出错了", isError: true, turnEnd: true }),
+    ];
+    const blocks = turnView(t, loaded([t], items), 0).blocks;
+    expect(blocks.at(-1)).toMatchObject({ kind: "notice", tone: "error", text: "这一轮出错了" });
+  });
+
   it("from steps while the items are not here; seen ones are not new", () => {
     const t = turn({
       prompt: "",
@@ -388,7 +399,7 @@ const permission = (fields: Partial<MessageInitShape<typeof InteractionSchema>> 
 
 describe("cards", () => {
   it("a permission card, pending and answered", () => {
-    expect(interactionView(permission())).toMatchObject({ kind: "permission", tool: "Bash", summary: "rm -rf build", scopes: ["once"], state: "pending" });
+    expect(interactionView(permission())).toMatchObject({ kind: "permission", tool: "shell", summary: "rm -rf build", scopes: ["once"], state: "pending" });
     const done = permission({
       state: InteractionState.RESOLVED,
       resolution: { decision: { case: "permission", value: { allow: true, scope: PermissionScope.SESSION } } } as Interaction["resolution"],
@@ -532,6 +543,18 @@ const legacy = (fields: Partial<MessageInitShape<typeof PermissionRequestSchema>
   permission({ content: { case: "permission", value: create(PermissionRequestSchema, { toolName: "Bash", summary: "npm test", ...fields } as MessageInitShape<typeof PermissionRequestSchema>) } });
 
 const deny = (card: Interaction) => resolutionOf(card, { kind: "permission", allow: false }).decision;
+
+describe("runtime alignment: permission headings", () => {
+  it("groups each agent's edit and run tools, whatever the agent calls them", () => {
+    for (const name of ["Edit", "apply_patch", "write_file", "fileChange"]) {
+      expect(interactionView(legacy({ toolName: name, summary: "/home/me/acme-api/a.txt" }))).toMatchObject({ tool: "edit" });
+    }
+    for (const name of ["Bash", "exec", "run_command", "execute", "commandExecution", "shell"]) {
+      expect(interactionView(legacy({ toolName: name, summary: "ls" }))).toMatchObject({ tool: "shell" });
+    }
+    expect(interactionView(legacy({ toolName: "WebFetch", summary: "https://example.com" }))).toMatchObject({ tool: "WebFetch" });
+  });
+});
 
 describe("review fixes: plans and permissions", () => {
   const plan = create(InteractionSchema, { id: "p1", content: { case: "plan", value: create(PlanReviewSchema, { planMarkdown: "1. do it" }) } });

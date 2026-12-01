@@ -436,7 +436,17 @@ const SCOPE: Partial<Record<PScope, PermissionScope>> = {
 };
 const OPTION_SCOPE: Record<string, PermissionScope> = { allow_once: "once", allow_session: "session", allow_always: "always" };
 
-const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "apply_patch"]);
+// Permission cards carry the agent's own tool name, no kind: the names each
+// agent uses for changing a file or running a command, herdr and runtime alike
+// (Claude, Codex, Pi, ACP agents such as agy and grok).
+const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit", "apply_patch", "write_file", "edit_file", "replace", "str_replace", "filechange"]);
+const RUN_TOOLS = new Set(["shell", "bash", "powershell", "exec", "run_command", "execute", "commandexecution"]);
+
+/** A permission card's tool as the screens group it: "edit", "shell", or the agent's name. */
+function permissionTool(name: string): string {
+  const n = name.toLowerCase();
+  return EDIT_TOOLS.has(n) ? "edit" : RUN_TOOLS.has(n) ? "shell" : name;
+}
 
 /**
  * The ways a card can be allowed. A runtime agent's own options say it
@@ -483,7 +493,7 @@ export function interactionView(ix: Interaction): InteractionView | undefined {
       return {
         kind: "permission",
         id: ix.id,
-        tool: EDIT_TOOLS.has(p.toolName.toLowerCase()) ? "edit" : p.toolName,
+        tool: permissionTool(p.toolName),
         summary: p.summary || p.toolName,
         ...(p.reason ? { reason: p.reason } : {}),
         scopes: order.filter((s) => scopes.has(s)),
@@ -580,6 +590,8 @@ function noticeBlock(id: string, kind: string, text: string, apiError: ApiError 
       return undefined;
     case "api_error":
       return { kind: "notice", id, tone: "error", text: apiErrorText(apiError, t) };
+    case "error": // a failed turn without a model API error (runtime agents)
+      return { kind: "notice", id, tone: "error", text: t || "这一轮出错了" };
     case "compacted":
       return { kind: "notice", id, tone: "info", text: "上下文压缩过了" };
     default:

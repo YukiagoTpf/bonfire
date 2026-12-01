@@ -432,7 +432,7 @@ function BlockView({
     case "text":
       return (
         <div aria-busy={block.streaming || undefined}>
-          <LazyMarkdown>{block.text}</LazyMarkdown>
+          <LazyMarkdown streaming={block.streaming}>{block.text}</LazyMarkdown>
         </div>
       );
     case "thinking":

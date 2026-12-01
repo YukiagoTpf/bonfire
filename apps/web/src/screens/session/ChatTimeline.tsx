@@ -131,7 +131,7 @@ function AgentRow({ avatar, children }: { avatar: boolean; children: ReactNode }
 function AgentBubble({ text, streaming }: { text: string; streaming: boolean }) {
   return (
     <div aria-busy={streaming || undefined} className="min-w-0 flex-1">
-      <LazyMarkdown>{text}</LazyMarkdown>
+      <LazyMarkdown streaming={streaming}>{text}</LazyMarkdown>
     </div>
   );
 }

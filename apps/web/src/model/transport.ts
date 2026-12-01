@@ -126,6 +126,10 @@ export interface Transport {
   sendQueuedNow(sessionId: string, queuedId: string): Promise<void>;
   stopTask(sessionId: string, taskId: string): Promise<void>;
   endSession(sessionId: string): Promise<void>;
+  setSessionTitle(sessionId: string, title: string): Promise<void>;
+  setSessionMuted(sessionId: string, muted: boolean): Promise<void>;
+  archiveSession(sessionId: string, archived: boolean): Promise<void>;
+  compactSession(sessionId: string): Promise<void>;
   resumeSession(sessionId: string): Promise<void>;
   markSeen(sessionId: string): void;
   /**

@@ -63,11 +63,11 @@ export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[
   return snapshot.sessions.filter((s) => s.parentId === leaderId && s.role === "worker").sort(byAttention);
 }
 
-/** A session's name on lists: the brief's goal, else its title (docs/layout.md 11.1). */
+/** A session's name on lists: its custom title, brief goal, or agent title (docs/layout.md 11.1). */
 export function sessionName(s: SessionView): string {
   if (s.role === "super") return NAMES.superAgent;
   if (s.role === "keeper") return NAMES.keeper(s.project);
-  return s.brief?.goal || s.title;
+  return s.titleByUser ? s.title : s.brief?.goal || s.title;
 }
 
 export interface LeaderGroup {

@@ -174,6 +174,30 @@ export class FakeTransport implements Transport {
     return sampleInvite(kind, Date.now());
   }
 
+  async setSessionTitle(id: string, title: string): Promise<void> {
+    this.update(id, (session) => {
+      session.agentTitle ??= session.titleByUser ? "" : session.title;
+      session.titleByUser = Boolean(title);
+      session.title = title || session.agentTitle || session.project;
+    });
+  }
+
+  async setSessionMuted(id: string, muted: boolean): Promise<void> {
+    this.update(id, (session) => { session.muted = muted; });
+  }
+
+  async archiveSession(id: string, archived: boolean): Promise<void> {
+    this.update(id, (session) => {
+      session.archived = archived;
+      session.attention = archived ? "archived" : "quiet";
+    });
+  }
+
+  async compactSession(id: string): Promise<void> {
+    this.update(id, (session) => { session.compacting = true; });
+    this.later(800, () => this.update(id, (session) => { session.compacting = false; }));
+  }
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     // The scenario's own stream starts once someone watches.

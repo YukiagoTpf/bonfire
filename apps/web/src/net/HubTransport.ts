@@ -9,6 +9,7 @@ import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
 import { clearDraftFiles } from "@/model/draftFiles";
 import { canInvite, validInviteName } from "@/model/invites";
 import { personaImageUrl } from "@/model/personas";
+import { cleanSessionTitle, sessionActions } from "@/model/sessionActions";
 import {
   ConflictError,
   HubPluginDecideLostError,
@@ -47,8 +48,10 @@ import type {
   SessionView,
 } from "@/model/types";
 import {
+  ArchiveSessionSchema,
   AskKeeperSchema,
   ClientStateSchema,
+  CompactSchema,
   CreateInviteSchema,
   DeviceRole,
   InviteKind,
@@ -64,7 +67,9 @@ import {
   ResolveInteractionSchema,
   ReturnToComputerSchema,
   SendMessageSchema,
+  SetSessionMutedSchema,
   SetSessionOptionsSchema,
+  SetSessionTitleSchema,
   StartSessionSchema,
   StopBackgroundTaskSchema,
   StopTeamSchema,
@@ -104,6 +109,7 @@ import { HubPluginApprovalsSchema, HubPluginDecideSchema } from "@/protocol/bonf
 import { AttachmentSchema, Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
+import type { Body } from "./envelope";
 import { HubTerminal } from "./HubTerminal";
 import {
   applyAddedEntry,
@@ -259,6 +265,17 @@ interface Follow {
 
 const refOf = (key: string) => create(SessionRefSchema, refParts(key));
 
+type SessionEdit = { kind: "title"; value: string } | { kind: "muted" | "archived"; value: boolean };
+type PendingSessionEdit = { edit: SessionEdit; acknowledgedUntil?: number };
+
+function confirmedSessionEdit(sum: SessionSummary, edit: SessionEdit) {
+  switch (edit.kind) {
+    case "title": return edit.value ? sum.titleByUser && sum.title === edit.value : !sum.titleByUser;
+    case "muted": return sum.muted === edit.value;
+    case "archived": return (sum.archivedAtMs > 0n) === edit.value;
+  }
+}
+
 /**
  * What may already have happened when a written request got no answer
  * (the connection dropped, the hub took too long): said instead of
@@ -401,6 +418,7 @@ export class HubTransport implements Transport {
   private role: ViewDeviceRole = "readonly";
   private fireKeeperSwap?: FireKeeperSwapView;
   private pairRequests: PairRequestView[] = [];
+  private readonly sessionEdits = new Map<string, Map<SessionEdit["kind"], PendingSessionEdit>>();
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
@@ -451,6 +469,8 @@ export class HubTransport implements Transport {
           fireKeeperSwap: welcome.capabilities.includes("fire_keeper_swap"),
           pairRequests: Boolean(opts.announcePairRequests && welcome.role === DeviceRole.OWNER && welcome.capabilities.includes("pair_requests")),
           invites: welcome.capabilities.includes("invites"),
+          titles: welcome.capabilities.includes("titles"),
+          briefs: welcome.capabilities.includes("briefs"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -682,6 +702,108 @@ export class HubTransport implements Transport {
       };
       throw new Error(Object.hasOwn(messages, error.code) ? messages[error.code] : reasonOf(error), { cause: error });
     }
+  }
+
+  async setSessionTitle(id: string, input: string): Promise<void> {
+    if (!this.actionsForSession(id).rename) throw new Error("这个 Firelink 上不能改会话名字");
+    const title = cleanSessionTitle(input);
+    if ([...title].length > 100) throw new Error("名字最长 100 个字");
+    await this.editSession(id, { kind: "title", value: title }, { case: "setSessionTitle", value: create(SetSessionTitleSchema, { session: refOf(id), title }) });
+  }
+
+  async setSessionMuted(id: string, muted: boolean): Promise<void> {
+    if (!this.actionsForSession(id).organize) throw new Error("这个会话不能更改静音设置");
+    await this.editSession(id, { kind: "muted", value: muted }, { case: "setSessionMuted", value: create(SetSessionMutedSchema, { session: refOf(id), muted }) });
+  }
+
+  async archiveSession(id: string, archived: boolean): Promise<void> {
+    if (!this.actionsForSession(id).organize) throw new Error("这个会话不能更改归档设置");
+    await this.editSession(id, { kind: "archived", value: archived }, { case: "archiveSession", value: create(ArchiveSessionSchema, { session: refOf(id), archived }) });
+  }
+
+  async compactSession(id: string): Promise<void> {
+    const actions = this.actionsForSession(id);
+    if (!actions.compact) throw new Error("这个会话不能压缩上下文");
+    if (actions.compactBusy) throw new Error("Agent 正在工作，等这一轮做完");
+    await this.sessionActionCall({ case: "compact", value: create(CompactSchema, { session: refOf(id) }) });
+  }
+
+  private actionsForSession(id: string) {
+    if (this.link.getStatus().kind !== "online") throw new Error("没连上 Firelink，连上后再试");
+    const sum = this.summary(id);
+    if (!sum) throw new Error("会话已经不在了");
+    return sessionActions(this.snapshot.hub, sessionView(sum, this.fleet, this.snapshot.now, this.caps.ledger));
+  }
+
+  private async sessionActionCall(body: Body) {
+    try {
+      const reply = await this.link.callOnline(body);
+      if (reply.body.case !== "ok") throw new MaybeDoneError(MAYBE.done);
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError(MAYBE.done, { cause: error });
+      throw new Error(reasonOf(error), { cause: error });
+    }
+  }
+
+  private async editSession(id: string, edit: SessionEdit, body: Body) {
+    const edits = this.sessionEdits.get(id) ?? new Map<SessionEdit["kind"], PendingSessionEdit>();
+    const previous = edits.get(edit.kind);
+    if (previous && previous.acknowledgedUntil === undefined) throw new Error("正在保存上一项更改");
+    const pending: PendingSessionEdit = { edit };
+    edits.set(edit.kind, pending);
+    this.sessionEdits.set(id, edits);
+    this.changed();
+    try {
+      await this.sessionActionCall(body);
+      if (edits.get(edit.kind) === pending) {
+        const sum = this.summary(id);
+        if (!sum || confirmedSessionEdit(sum, edit)) edits.delete(edit.kind);
+        else pending.acknowledgedUntil = Date.now() + 10_000;
+      }
+    } catch (error) {
+      if (edits.get(edit.kind) === pending) {
+        edits.delete(edit.kind);
+      }
+      throw error;
+    } finally {
+      this.changed();
+    }
+  }
+
+  private reconcileSessionEdits(previous: Fleet) {
+    for (const [id, edits] of this.sessionEdits) {
+      const sum = this.summary(id);
+      if (!sum) {
+        this.sessionEdits.delete(id);
+        continue;
+      }
+      if (sum === previous.sessions.get(id)) continue;
+      for (const [kind, pending] of edits) {
+        if (pending.acknowledgedUntil !== undefined || confirmedSessionEdit(sum, pending.edit)) edits.delete(kind);
+      }
+    }
+  }
+
+  private applySessionEdits(snapshot: HubSnapshot): HubSnapshot {
+    if (!this.sessionEdits.size) return snapshot;
+    for (const session of snapshot.sessions) {
+      const edits = this.sessionEdits.get(session.id);
+      if (!edits) continue;
+      for (const [kind, pending] of edits) {
+        if (pending.acknowledgedUntil !== undefined && pending.acknowledgedUntil <= snapshot.now) {
+          edits.delete(kind);
+          continue;
+        }
+        const edit = pending.edit;
+        if (edit.kind === "title") {
+          session.titleByUser = Boolean(edit.value);
+          session.title = edit.value || session.agentTitle || session.project;
+        } else session[edit.kind] = edit.value;
+      }
+      if (!edits.size) this.sessionEdits.delete(session.id);
+    }
+    return snapshot;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -1588,8 +1710,10 @@ export class HubTransport implements Transport {
   }
 
   private applyFleet(u: Parameters<typeof applyFleet>[1]) {
+    const previous = this.fleet;
     const prevPersonas = this.fleet.personas;
     this.fleet = applyFleet(this.fleet, u);
+    this.reconcileSessionEdits(previous);
     const touchedPersonas = new Set<string>();
     if (u.full) {
       for (const fam of prevPersonas.keys()) touchedPersonas.add(fam);
@@ -1861,7 +1985,7 @@ export class HubTransport implements Transport {
   // --- the snapshot ------------------------------------------------------------------
 
   private build(): HubSnapshot {
-    return { ...toSnapshot({
+    return this.applySessionEdits({ ...toSnapshot({
       fleet: this.fleet,
       sessions: this.data,
       open: new Set(this.follows.keys()),
@@ -1876,7 +2000,7 @@ export class HubTransport implements Transport {
       pinnedOverrides: this.pinnedOverrides,
       plugins: this.pluginStates,
       pluginApprovals: this.pluginApprovals,
-    }), fireKeeperSwap: this.fireKeeperSwap, pairRequests: this.pairRequests };
+    }), fireKeeperSwap: this.fireKeeperSwap, pairRequests: this.pairRequests });
   }
 
   /** A burst of frames makes one new snapshot. */

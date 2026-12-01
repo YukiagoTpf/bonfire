@@ -19,11 +19,8 @@ import {
   ComputerIcon,
   DisbandIcon,
   EndSessionIcon,
-  FaceIcon,
   MoreIcon,
-  MuteIcon,
   ProjectIcon,
-  RenameIcon,
   TerminalIcon,
 } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -43,6 +40,7 @@ import { useSpaceDraft } from "@/spaces";
 import { ConnectionLine } from "../main/parts";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
+import { useSessionMenuActions } from "./SessionActions";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
@@ -211,6 +209,7 @@ export function SessionView({
             actions={headerActions}
             onOpenChanges={onOpenChanges}
             onError={fail}
+            onNotice={setNotice}
             short={shortHeader}
             safeTop={safeTop}
             terminal={terminal}
@@ -388,6 +387,7 @@ function SessionHeader({
   actions,
   onOpenChanges,
   onError,
+  onNotice,
   short = false,
   safeTop = false,
   terminal,
@@ -400,6 +400,7 @@ function SessionHeader({
   actions?: ReactNode;
   onOpenChanges?: () => void;
   onError: (text: string) => void;
+  onNotice: (notice: { tone: NoticeTone; text: string }) => void;
   short?: boolean;
   safeTop?: boolean;
   terminal: ReturnType<typeof useTerminalActions>;
@@ -407,7 +408,8 @@ function SessionHeader({
   const hub = useHub();
   const transport = useTransport();
   const names = useNames();
-  const name = names.session(session);
+  const name = session.titleByUser ? session.title : names.session(session);
+  const sessionMenu = useSessionMenuActions(hub.hub, session, onNotice);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const isLeader = session.role === "leader";
   const isKeeper = session.role === "keeper";
@@ -416,7 +418,7 @@ function SessionHeader({
   const canOpenProject = Boolean(projectKey && onOpenProject && projectById(hub, projectKey));
   const resolvedBack = backLabel ?? (isLeader ? projectName : undefined);
   const compactBack = Boolean(onBack && resolvedBack);
-  const heading = isKeeper && projectName ? projectName : compactBack ? name : isLeader && projectName ? `${projectName} › ${name}` : name;
+  const heading = isKeeper && projectName && !session.titleByUser ? projectName : compactBack ? name : isLeader && projectName ? `${projectName} › ${name}` : name;
   return (
     <header data-safe-top={safeTop ? "" : undefined} className="shrink-0 border-b border-border bg-bg">
       <div className={short ? "flex min-h-11 items-center gap-2 px-2 py-1" : "flex min-h-11 items-center gap-2 px-2 py-1.5"}>
@@ -466,18 +468,11 @@ function SessionHeader({
               打开项目
             </MenuItem>
           ) : null}
-          <MenuItem icon={RenameIcon}>改名字</MenuItem>
-          <MenuItem icon={FaceIcon}>换头像</MenuItem>
-          <MenuItem icon={MuteIcon}>静音</MenuItem>
+          {sessionMenu.items}
           <MenuItem icon={ChangesIcon} onSelect={onOpenChanges}>
             看改动
           </MenuItem>
           {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
-          {session.caps.compact ? (
-            <MenuItem disabled={session.attention === "working"}>
-              压缩上下文
-            </MenuItem>
-          ) : null}
           {!session.ended ? (
             <>
               <MenuSeparator />
@@ -488,6 +483,7 @@ function SessionHeader({
           ) : null}
         </Menu>
       </div>
+      {sessionMenu.sheet}
       <ConfirmDialog
         open={confirmEnd}
         onOpenChange={setConfirmEnd}

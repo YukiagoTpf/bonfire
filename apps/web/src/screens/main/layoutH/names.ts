@@ -15,5 +15,5 @@ export function smithName(hub: HubSnapshot, keeper: SessionView): string {
 export function nameOf(s: SessionView): string {
   if (s.role === "super") return NAMES.superAgent;
   if (s.role === "keeper") return NAMES.keeper(s.project);
-  return s.brief?.goal || s.title;
+  return s.titleByUser ? s.title : s.brief?.goal || s.title;
 }

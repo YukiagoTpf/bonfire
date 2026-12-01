@@ -97,6 +97,8 @@ export interface SessionView {
   /** "<agent>:<the agent's own id>". */
   id: string;
   title: string;
+  titleByUser?: boolean;
+  agentTitle?: string;
   /** Display project name (canonical Project.name when hub has ledger, else workspace/dir name). */
   project: string;
   /** Canonical project id assigned by an L1+ hub (proto SessionSummary.project_id); empty outside git or pre-L2 daemon. */
@@ -145,6 +147,9 @@ export interface SessionView {
   sleeping?: boolean;
   ended?: boolean;
   muted?: boolean;
+  archived?: boolean;
+  working?: boolean;
+  compacting?: boolean;
   /** A leader's workers (proto TeamCounts). */
   workers?: { total: number; working: number; waiting: number; failed: number };
   /** The agent's to-do list as it last wrote it, in its order (proto SessionSummary.todos). */
@@ -370,6 +375,8 @@ export interface HubCapabilities {
   fireKeeperSwap?: boolean;
   pairRequests?: boolean;
   invites?: boolean;
+  titles?: boolean;
+  briefs?: boolean;
 }
 
 export type InviteTarget = "device" | "machine";

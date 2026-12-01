@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { MainScreen } from "@/screens/main/MainScreen";
 import { InviteSheet } from "@/screens/main/InviteSheet";
 import { PairRequestSheet } from "@/screens/main/PairRequests";
+import { SessionTitleSheet } from "@/screens/session/SessionActions";
 import type { Place } from "@/screens/main/parts";
 import type { TerminalStatus } from "@/model/terminal";
 import type { InviteTarget, PairRequestView } from "@/model/types";
@@ -184,6 +185,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
+      rename: showcase("改会话名字", () => {
+        const scenario = SCENARIOS.default;
+        const session = scenario.snapshot().sessions.find((item) => item.id === AGENT_SHOWCASE.claude)!;
+        return <Demo scenario={scenario}><SessionTitleSheet session={{ ...session, titleByUser: true, agentTitle: "修复登录" }} onClose={() => undefined} /></Demo>;
+      }),
     },
   },
   render: {

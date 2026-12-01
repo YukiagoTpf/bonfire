@@ -1,0 +1,112 @@
+import { useEffect, useState } from "react";
+
+import { useHub, useTransport } from "@/model/hub";
+import { canInvite, validInviteName } from "@/model/invites";
+import { failureText } from "@/model/transport";
+import type { InviteTarget, InviteView } from "@/model/types";
+import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
+import { Field } from "@/ui/Field";
+import { Input } from "@/ui/Input";
+import { Notice, type NoticeTone } from "@/ui/Notice";
+import { Sheet } from "@/ui/Sheet";
+import { Switch } from "@/ui/Switch";
+
+export function InviteSheet({ kind, onClose, initial }: { kind: InviteTarget; onClose: () => void; initial?: InviteView }) {
+  const { hub, machines } = useHub();
+  const transport = useTransport();
+  const device = kind === "device";
+  const [name, setName] = useState(device ? "phone" : "my-computer");
+  const [limited, setLimited] = useState(false);
+  const [invite, setInvite] = useState(initial);
+  const [windows, setWindows] = useState(false);
+  const [known, setKnown] = useState<Set<string>>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string }>();
+  const [now, setNow] = useState(Date.now);
+  const left = invite ? Math.floor((invite.expiresAtMs - now) / 1000) : 0;
+  const joined = !device && known && machines.find((machine) => machine.online && !known.has(machine.id) && machine.name === name.trim());
+  const canCreate = hub.connected && canInvite(hub) && validInviteName(name) && !busy;
+
+  useEffect(() => {
+    if (!invite || left <= 0 || joined) return;
+    const timer = setTimeout(() => setNow(Date.now()), 1000);
+    return () => clearTimeout(timer);
+  }, [invite, left, joined]);
+
+  async function make() {
+    if (!canCreate) return;
+    setBusy(true);
+    setNotice(undefined);
+    const machinesBefore = new Set(machines.map((machine) => machine.id));
+    try {
+      const next = await transport.createInvite(kind, name, limited);
+      setNow(Date.now());
+      setInvite(next);
+      setKnown(machinesBefore);
+    } catch (error) {
+      setNotice({ tone: "error", text: failureText("没生成配对码", error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy(label: string, value: string) {
+    if (!invite || Date.now() >= invite.expiresAtMs) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setNotice({ tone: "done", text: `已复制${label}` });
+    } catch {
+      setNotice({ tone: "error", text: "没复制成功，可以选中文字手动复制" });
+    }
+  }
+
+  const code = (label: string, value: string) => value ? (
+    <Card padding="sm">
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-sm text-secondary">{label}</p>
+        <p className="break-all font-mono text-sm">{value}</p>
+        <Button size="sm" disabled={left <= 0} onClick={() => void copy(label, value)}>{`复制${label}`}</Button>
+      </div>
+    </Card>
+  ) : null;
+
+  return (
+    <Sheet open title={device ? "添加设备" : "添加电脑"} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <div className="flex flex-col gap-4">
+        {joined ? <Notice tone="done">{`${joined.name} 连上了`}</Notice> : !invite ? (
+          <form className="flex flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void make(); }}>
+            <Field label="名字" disabled={busy} error={name.trim() && !validInviteName(name) ? "名字最长 64 个字节，不能包含控制字符" : undefined}>
+              <Input value={name} onChange={(event) => setName(event.target.value)} placeholder={device ? "比如 ipad" : "比如 my-mac"} />
+            </Field>
+            {device ? <Switch label="受限设备" description="能查看、回答和发消息。不能新建或结束会话、接管终端。" checked={limited} onCheckedChange={setLimited} disabled={busy} /> : null}
+            <div><Button type="submit" variant="primary" busy={busy} disabled={!canCreate}>{device ? "生成配对码" : "生成命令"}</Button></div>
+          </form>
+        ) : (
+          <>
+            {left > 0 ? (
+              <>
+                {!device ? <Notice tone="progress">等电脑连上…</Notice> : <p className="text-sm text-secondary">在新设备里打开配对链接，或输入配对码。</p>}
+                <p className="text-sm text-secondary tabular-nums">{`${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} 后失效`}</p>
+              </>
+            ) : <Notice tone="warning" retryText="重新生成配对码" onRetry={canCreate ? () => void make() : undefined}>配对码过期了</Notice>}
+            {code("配对码", invite.code)}
+            {device ? code("配对链接", invite.link) : (
+              <>
+                <fieldset className="flex flex-wrap gap-2" aria-label="电脑系统">
+                  <Button size="sm" variant={!windows ? "primary" : "secondary"} aria-pressed={!windows} onClick={() => setWindows(false)}>macOS · Linux</Button>
+                  <Button size="sm" variant={windows ? "primary" : "secondary"} aria-pressed={windows} onClick={() => setWindows(true)}>Windows</Button>
+                </fieldset>
+                <p className="text-sm text-secondary">{windows ? "在那台电脑的 PowerShell 中粘贴命令并回车。" : "在那台电脑的终端中粘贴命令并回车。"}</p>
+                {code("安装命令", windows ? invite.installPs1 : invite.installSh)}
+              </>
+            )}
+            {invite.cli ? <p className="text-sm text-secondary">{device ? "命令行客户端" : "已经装了 bonfire 的电脑"}</p> : null}
+            {code("配对命令", invite.cli)}
+          </>
+        )}
+        {notice ? <Notice tone={notice.tone} onDismiss={() => setNotice(undefined)}>{notice.text}</Notice> : null}
+      </div>
+    </Sheet>
+  );
+}

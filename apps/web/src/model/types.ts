@@ -369,6 +369,18 @@ export interface HubCapabilities {
   hubPlugins: boolean;
   fireKeeperSwap?: boolean;
   pairRequests?: boolean;
+  invites?: boolean;
+}
+
+export type InviteTarget = "device" | "machine";
+
+export interface InviteView {
+  code: string;
+  expiresAtMs: number;
+  link: string;
+  installSh: string;
+  installPs1: string;
+  cli: string;
 }
 
 export interface PairRequestView {

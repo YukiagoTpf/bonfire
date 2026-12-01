@@ -7,6 +7,7 @@ import { create } from "@bufbuild/protobuf";
 
 import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
 import { clearDraftFiles } from "@/model/draftFiles";
+import { canInvite, validInviteName } from "@/model/invites";
 import { personaImageUrl } from "@/model/personas";
 import {
   ConflictError,
@@ -32,6 +33,8 @@ import type {
   HubCapabilities,
   HubPluginToolApprovalView,
   HubSnapshot,
+  InviteTarget,
+  InviteView,
   LedgerEntry,
   LedgerNote,
   PairRequestView,
@@ -46,7 +49,9 @@ import type {
 import {
   AskKeeperSchema,
   ClientStateSchema,
+  CreateInviteSchema,
   DeviceRole,
+  InviteKind,
   EndSessionSchema,
   InterruptSchema,
   ItemsRequestSchema,
@@ -445,6 +450,7 @@ export class HubTransport implements Transport {
           hubPlugins: welcome.capabilities.includes("hub_plugins"),
           fireKeeperSwap: welcome.capabilities.includes("fire_keeper_swap"),
           pairRequests: Boolean(opts.announcePairRequests && welcome.role === DeviceRole.OWNER && welcome.capabilities.includes("pair_requests")),
+          invites: welcome.capabilities.includes("invites"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -653,6 +659,29 @@ export class HubTransport implements Transport {
   private removePairRequest(id: string) {
     this.pairRequests = this.pairRequests.filter((request) => request.requestId !== id);
     this.changed();
+  }
+
+  async createInvite(kind: InviteTarget, name: string, limited: boolean): Promise<InviteView> {
+    if (!canInvite(this.snapshot.hub)) throw new Error("只有支持邀请的 Firelink 上的 owner 设备能生成配对码");
+    if (!validInviteName(name)) throw new Error("名字不能空着或包含控制字符，最长 64 个字节");
+    try {
+      const reply = await this.link.callOnline({ case: "createInvite", value: create(CreateInviteSchema, {
+        kind: kind === "machine" ? InviteKind.MACHINE : InviteKind.DEVICE,
+        name: name.trim(), limited: kind === "device" && limited,
+      }) });
+      if (reply.body.case !== "invite" || !reply.body.value.code) throw new Error("Firelink 没给配对码");
+      const { code, expiresAtMs, link, installSh, installPs1, cli } = reply.body.value;
+      return { code, expiresAtMs: Number(expiresAtMs), link, installSh, installPs1, cli };
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError("配对码可能已经生成了，Firelink 没把码发回来", { cause: error });
+      const messages: Record<string, string> = {
+        invalid: "名字不能空着或包含控制字符，最长 64 个字节",
+        rate_limited: "10 分钟里建的太多了，过一会儿再试",
+        unsupported: "Firelink 的配置里没写 url，在 Firelink 上运行 firelink kindle",
+      };
+      throw new Error(Object.hasOwn(messages, error.code) ? messages[error.code] : reasonOf(error), { cause: error });
+    }
   }
 
   subscribe = (listener: () => void): (() => void) => {

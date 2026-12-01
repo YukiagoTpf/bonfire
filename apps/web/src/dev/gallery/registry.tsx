@@ -1,12 +1,14 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
+import { InviteSheet } from "@/screens/main/InviteSheet";
 import { PairRequestSheet } from "@/screens/main/PairRequests";
 import type { Place } from "@/screens/main/parts";
 import type { TerminalStatus } from "@/model/terminal";
-import type { PairRequestView } from "@/model/types";
+import type { InviteTarget, PairRequestView } from "@/model/types";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
+import { sampleInvite } from "../fixtures/invite";
 import { RENDER_SCENARIOS } from "../fixtures/render";
 import {
   SAMPLE_HUB_PLUGIN_APPROVAL,
@@ -137,6 +139,14 @@ function pairRequestState(expired: boolean): ReactNode {
 }
 
 export const GALLERY: Record<string, GalleryScreen> = {
+  invites: {
+    title: "添加设备和电脑",
+    states: {
+      device: inviteState("添加设备", "device"),
+      "device-code": inviteState("设备配对码和链接", "device", true),
+      machine: inviteState("电脑安装命令", "machine", true),
+    },
+  },
   "pair-approval": {
     title: "批准登录",
     states: {
@@ -408,3 +418,16 @@ export const GALLERY: Record<string, GalleryScreen> = {
     },
   },
 };
+
+function inviteState(title: string, kind: InviteTarget, showCode = false): GalleryState {
+  const base = SCENARIOS.default;
+  const scenario: Scenario = { ...base, snapshot: () => {
+    const snapshot = base.snapshot();
+    return { ...snapshot, hub: { ...snapshot.hub, role: "owner", caps: { ...snapshot.hub.caps, invites: true } } };
+  } };
+  return showcase(title, () => (
+    <Demo scenario={scenario}>
+      <InviteSheet kind={kind} initial={showCode ? sampleInvite(kind, Date.now()) : undefined} onClose={() => undefined} />
+    </Demo>
+  ));
+}

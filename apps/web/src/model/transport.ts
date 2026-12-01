@@ -5,6 +5,8 @@ import type {
   Delivery,
   HandoffView,
   HubSnapshot,
+  InviteTarget,
+  InviteView,
   LedgerEntry,
   LedgerNote,
   LedgerNoteKind,
@@ -88,6 +90,7 @@ export interface Transport {
   getSnapshot(): HubSnapshot;
   getPairRequest(id: string): Promise<PairRequestView>;
   answerPairRequest(id: string, approve: boolean, limited: boolean): Promise<void>;
+  createInvite(kind: InviteTarget, name: string, limited: boolean): Promise<InviteView>;
   subscribe(listener: () => void): () => void;
   /**
    * A page shows this session: its turns come and stay current until the

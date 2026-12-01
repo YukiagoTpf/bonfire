@@ -20,6 +20,8 @@ import type {
   Delivery,
   HandoffView,
   HubSnapshot,
+  InviteTarget,
+  InviteView,
   LedgerEntry,
   LedgerNote,
   PairRequestView,
@@ -40,6 +42,7 @@ import { formatPluginError, HUB_PLUGIN_KEY, isHubPluginTarget, wipeBytes } from 
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
+import { sampleInvite } from "./fixtures/invite";
 import { SAMPLE_INSTALL_APPROVAL, SAMPLE_UPGRADE_APPROVAL, type Scenario, type StreamChunk } from "./fixtures/scenarios";
 
 const REPLY =
@@ -165,6 +168,10 @@ export class FakeTransport implements Transport {
   async answerPairRequest(id: string, _approve: boolean, _limited: boolean): Promise<void> {
     await this.getPairRequest(id);
     this.mutate((next) => { next.pairRequests = next.pairRequests?.filter((entry) => entry.requestId !== id); });
+  }
+
+  async createInvite(kind: InviteTarget, _name: string, _limited: boolean): Promise<InviteView> {
+    return sampleInvite(kind, Date.now());
   }
 
   subscribe = (listener: () => void): (() => void) => {

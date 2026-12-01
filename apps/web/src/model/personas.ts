@@ -22,6 +22,17 @@ export const PERSONA_FAMILIES = [
 
 export type PersonaFamily = (typeof PERSONA_FAMILIES)[number];
 
+const FAMILY_NAMES = new Map<string, string>([
+  ["claude", "Claude"], ["gpt", "GPT"], ["deepseek", "DeepSeek"], ["gemini", "Gemini"],
+  ["kimi", "Kimi"], ["qwen", "Qwen"], ["glm", "GLM"], ["grok", "Grok"],
+  ["mistral", "Mistral"], ["llama", "Llama"], ["minimax", "MiniMax"], ["doubao", "豆包"],
+  [OTHER_FAMILY, "其它模型"], [FIRE_KEEPER_FAMILY, "Fire Keeper"],
+]);
+
+export function personaFamilyName(family: string): string {
+  return FAMILY_NAMES.get(family) ?? family;
+}
+
 const VALID_FAMILY = /^[a-z0-9][a-z0-9._-]{0,31}$/u;
 const SAFE_PERSONA_PATH = /^\/v1\/personas\/[a-z0-9][a-z0-9._-]{0,31}(?:\?[^#]*)?$/u;
 const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/u;

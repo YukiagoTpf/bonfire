@@ -13,7 +13,11 @@ import {
   type UploadedFile,
 } from "@/model/transport";
 import { attachmentKind } from "@/model/attachments";
+import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
+import { boardForSession, boardsOf } from "@/model/boards";
 import { clearDraftFiles } from "@/model/draftFiles";
+import { isValidPersonaFamily } from "@/model/personas";
+import { canForwardPorts } from "@/model/ports";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type {
   AttentionRulesView,
@@ -147,6 +151,7 @@ export class FakeTransport implements Transport {
 
   constructor(scenario: Scenario) {
     this.state = scenario.snapshot();
+    this.state.hub.canEditPersonas = this.state.hub.role === "owner";
     if (!this.state.pluginApprovals) this.state.pluginApprovals = [];
     this.options = scenario.fake ?? {};
     this.pluginExpireOnce = Boolean(this.options.pluginTokenExpiresOnce);
@@ -861,28 +866,77 @@ export class FakeTransport implements Transport {
     return result;
   }
 
-  async uploadFireKeeperAvatar(blob: Blob): Promise<void> {
+  async updateMachine(machineId: string): Promise<{ build: number; message: string }> {
+    const machine = this.state.machines.find((item) => item.id === machineId);
+    if (!machine?.canUpdate || this.state.hub.role !== "owner" || !this.state.hub.connected) throw new Error("这台电脑不能更新");
+    this.failIfAsked("Firelink 没有回应");
+    this.later(600, () => this.mutate((next) => {
+      const item = next.machines.find((m) => m.id === machineId);
+      if (item) Object.assign(item, { build: item.latestBuild, behind: false, canUpdate: false });
+    }));
+    return { build: machine.latestBuild, message: "正在更新" };
+  }
+
+  async moveCard(sessionId: string, columnId: string): Promise<void> {
+    const session = this.session(sessionId);
+    const board = session && boardForSession(this.state, session);
+    if (this.state.hub.role === "readonly" || !this.state.hub.connected || !session || session.boardColumn === columnId ||
+      !board?.columns.some((column) => column.id === columnId && column.droppable)) throw new Error("不能移到这一列");
+    this.failIfAsked("Firelink 没有回应");
+    this.later(350, () => this.update(sessionId, (s) => {
+      s.boardColumn = columnId;
+      s.updatedAt = Date.now();
+    }));
+  }
+
+  async saveDraft(sessionId: string, text: string, at: number): Promise<void> {
+    if (!this.getSnapshot().hub.connected || this.state.hub.role === "readonly") throw new Error("草稿暂时无法同步");
+    this.failIfAsked("Firelink 没有回应");
+    const previous = this.session(sessionId)?.draft;
+    if ((previous?.at ?? 0) >= at || (!previous && !text)) return;
+    this.update(sessionId, (session) => { session.draft = { text, at, deviceName: "此设备" }; });
+  }
+
+  canForwardPorts(session: SessionView): boolean {
+    return canForwardPorts(session, this.getSnapshot());
+  }
+
+  async setPersona(family: string, blob: Blob): Promise<void> {
+    if (!isValidPersonaFamily(family) || blob.size === 0 || blob.size > MAX_AVATAR_BYTES) throw new Error("人设图无效");
     await this.pause(150);
     if (this.state.hub.role !== "owner") throw new Error("只有 owner 设备可以换头像");
     this.failIfAsked("连不上 Firelink，再试一次");
     const url = await blobToDataUrl(blob);
     this.mutate((next) => {
-      next.fireKeeperAvatar = {
-        imageId: this.id("fk-avatar"),
+      const persona = {
+        family,
+        imageId: this.id("persona"),
         url,
         size: blob.size,
         updatedAt: next.now,
       };
+      (next.personas ??= {})[family] = persona;
+      if (family === FIRE_KEEPER_FAMILY) next.fireKeeperAvatar = persona;
     });
   }
 
-  async deleteFireKeeperAvatar(): Promise<void> {
+  async deletePersona(family: string): Promise<void> {
+    if (!isValidPersonaFamily(family)) throw new Error("人设家族无效");
     await this.pause(150);
     if (this.state.hub.role !== "owner") throw new Error("只有 owner 设备可以换头像");
     this.failIfAsked("连不上 Firelink，再试一次");
     this.mutate((next) => {
-      delete next.fireKeeperAvatar;
+      if (next.personas) delete next.personas[family];
+      if (family === FIRE_KEEPER_FAMILY) delete next.fireKeeperAvatar;
     });
+  }
+
+  uploadFireKeeperAvatar(blob: Blob): Promise<void> {
+    return this.setPersona(FIRE_KEEPER_FAMILY, blob);
+  }
+
+  deleteFireKeeperAvatar(): Promise<void> {
+    return this.deletePersona(FIRE_KEEPER_FAMILY);
   }
 
   // --- plugins ---------------------------------------------------------
@@ -1352,6 +1406,7 @@ export class FakeTransport implements Transport {
   private mutate(change: (next: HubSnapshot) => void) {
     const next = structuredClone(this.state);
     change(next);
+    if (next.boards.length) next.boards = boardsOf(next.envs, next.sessions);
     this.state = next;
     for (const listener of this.listeners) listener();
   }

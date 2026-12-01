@@ -255,6 +255,7 @@ export interface HubTransportOptions {
   socket?: (url: string) => SocketLike;
   fetch?: typeof fetch;
   uploader?: (query: URLSearchParams, file: Blob, name: string, signal?: AbortSignal) => Promise<Response>;
+  personaWriter?: (family: string, method: "PUT" | "DELETE", body?: Blob) => Promise<Response>;
   random?: () => number;
   /** The page's visibility; document's by default. */
   visible?: () => boolean;
@@ -1425,6 +1426,30 @@ export class HubTransport implements Transport {
       this.changed();
     }
     return handoffView(updated);
+  }
+
+  async updateMachine(_machineId: string): Promise<{ build: number; message: string }> {
+    throw new Error("not yet");
+  }
+
+  async moveCard(_sessionId: string, _columnId: string): Promise<void> {
+    throw new Error("not yet");
+  }
+
+  async saveDraft(_sessionId: string, _text: string, _at: number): Promise<void> {
+    throw new Error("not yet");
+  }
+
+  canForwardPorts(_session: SessionView): boolean {
+    return false;
+  }
+
+  async setPersona(_family: string, _blob: Blob): Promise<void> {
+    throw new Error("not yet");
+  }
+
+  async deletePersona(_family: string): Promise<void> {
+    throw new Error("not yet");
   }
 
   async uploadFireKeeperAvatar(blob: Blob): Promise<void> {

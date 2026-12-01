@@ -108,6 +108,11 @@ export interface Transport {
   terminalAccess(sessionId: string): TerminalAccess;
   openTerminal(sessionId: string, listener: TerminalListener): TerminalConnection;
   returnToComputer(sessionId: string): Promise<ReturnedToComputer>;
+  updateMachine(machineId: string): Promise<{ build: number; message: string }>;
+  moveCard(sessionId: string, columnId: string): Promise<void>;
+  saveDraft(sessionId: string, text: string, at: number): Promise<void>;
+  /** The role and environment permit forwarding. A platform opener is also required. */
+  canForwardPorts(session: SessionView): boolean;
   /**
    * While the agent works, `delivery` picks how it lands, among those its caps allow; default: the session's.
    * `messageId`: the draft's (model/messageId.ts), reused when its text and attachments are retried.
@@ -167,6 +172,8 @@ export interface Transport {
   swapFireKeeper(input: import("./types").FireKeeperSwapRequest): Promise<void>;
   /** Confirms a draft Fire Keeper handoff (owner only, ConfirmHandoff). Throws MaybeDoneError if in-flight on drop/timeout. */
   confirmHandoff(handoffId: string): Promise<HandoffView>;
+  setPersona(family: string, blob: Blob): Promise<void>;
+  deletePersona(family: string): Promise<void>;
   /** Uploads a custom Fire Keeper avatar (owner only, PUT /v1/personas/fire_keeper). */
   uploadFireKeeperAvatar(blob: Blob): Promise<void>;
   /** Restores the default Fire Keeper avatar (owner only, DELETE /v1/personas/fire_keeper). */

@@ -109,6 +109,7 @@ export function buildCompanyScenario(waiting: boolean, offlineAt?: number): Scen
           id: "m-work-1",
           name: "work-box",
           online: true,
+          build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0,
         },
       ];
       const workProject = {

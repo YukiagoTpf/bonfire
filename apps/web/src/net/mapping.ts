@@ -1259,7 +1259,11 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
     details[key] = sessionDetail(s, data?.stale ? undefined : data, fleet, input.placed, input.open.has(key));
   }
   const machines: MachineView[] = [...fleet.machines.values()]
-    .map((m) => ({ id: m.machineId, name: m.name || m.machineId, online: m.online, ...(m.hubId ? { chained: true } : {}) }))
+    .map((m) => ({
+      id: m.machineId, name: m.name || m.machineId, online: m.online, ...(m.hubId ? { chained: true } : {}),
+      build: Number(m.daemonBuild), latestBuild: Number(m.latestBuild), updatesItself: m.updatesItself,
+      behind: false, canUpdate: false, setupProblems: 0,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const envs: EnvView[] = [...fleet.envs.values()]
     .map((e) => envView(e, fleet))
@@ -1312,12 +1316,14 @@ export function toSnapshot(input: SnapshotInput): HubSnapshot {
       ...(!input.connected && input.cachedAt ? { cachedAt: input.cachedAt } : {}),
       role,
       caps,
+      canEditPersonas: false,
     },
     now: input.now,
     ...(fireKeeperAvatar ? { fireKeeperAvatar } : {}),
     ...(Object.keys(personas).length > 0 ? { personas } : {}),
     machines,
     envs,
+    boards: [],
     projects,
     tasks,
     sessions,

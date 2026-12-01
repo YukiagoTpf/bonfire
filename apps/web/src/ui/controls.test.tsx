@@ -26,7 +26,7 @@ describe("Button", () => {
     const lg = renderToStaticMarkup(<Button size="lg">登录</Button>);
 
     expect(sm).toContain("h-ctl-sm");
-    expect(sm).toContain("px-2.5");
+    expect(sm).toContain("px-2");
     expect(sm).toContain("text-sm");
     expect(sm).toContain("[&amp;_svg]:size-3.5");
     expect(sm).toContain("pointer-coarse:after:-inset-y-1");

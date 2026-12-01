@@ -49,6 +49,7 @@
     "bonfire/no-emoji-icon": "error",
     "bonfire/no-decorative-animation": "error",
     "bonfire/require-suppression-reason": "error",
+    "bonfire/no-legacy-shadow": "error",
     "shadcn/no-raw-colors": "error",
     "shadcn/no-unknown-classes": "error"
   },
@@ -110,6 +111,11 @@
       "files": ["src/**"],
       "excludeFiles": ["src/dev/**", "src/**/*.test.{ts,tsx}"],
       "rules": { "bonfire/spacing-scale": "error" }
+    },
+    {
+      "files": ["src/**"],
+      "excludeFiles": ["src/ui/**", "src/screens/session/**", "src/screens/cards/**", "src/screens/terminal/**"],
+      "rules": { "bonfire/no-coarse-size": "error" }
     },
     {
       "files": ["src/ui/Spinner.tsx"],

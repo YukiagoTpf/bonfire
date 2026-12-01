@@ -382,8 +382,9 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
               </div>
               <Separator />
               <div className="pt-1">
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={() => {
                     ++generation.current;
                     busy.current = false;
@@ -392,10 +393,9 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
                     setPhase("address");
                     void bridge.cancelSignIn().catch(() => {});
                   }}
-                  className="flex min-h-ctl-row w-full cursor-pointer items-center rounded-md px-2 text-left text-sm text-secondary transition-colors duration-fast hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                 >
                   更改 Firelink 地址
-                </button>
+                </Button>
               </div>
             </div>
           )

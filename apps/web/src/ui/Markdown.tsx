@@ -46,10 +46,8 @@ const components: Components = {
   h4: ({ children }) => <h5 className="mt-4 mb-1.5 text-base font-medium first:mt-0">{children}</h5>,
   h5: ({ children }) => <h6 className="mt-4 mb-1.5 text-base font-medium first:mt-0">{children}</h6>,
   h6: ({ children }) => <h6 className="mt-4 mb-1.5 text-base font-medium first:mt-0">{children}</h6>,
-  // oxlint-disable-next-line bonfire/spacing-scale -- 20 px list indent per Markdown spec
-  ul: ({ children }) => <ul className="my-2 list-disc pl-5 marker:text-tertiary first:mt-0 last:mb-0">{children}</ul>,
-  // oxlint-disable-next-line bonfire/spacing-scale -- 20 px list indent per Markdown spec
-  ol: ({ children }) => <ol className="my-2 list-decimal pl-5 marker:text-tertiary first:mt-0 last:mb-0">{children}</ol>,
+  ul: ({ children }) => <ul className="my-2 list-disc pl-6 marker:text-tertiary first:mt-0 last:mb-0">{children}</ul>,
+  ol: ({ children }) => <ol className="my-2 list-decimal pl-6 marker:text-tertiary first:mt-0 last:mb-0">{children}</ol>,
   li: ({ children }) => <li className="my-0.5">{children}</li>,
   blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border-strong pl-3 text-secondary first:mt-0 last:mb-0">{children}</blockquote>,
   hr: () => <hr className="my-6 border-border" />,

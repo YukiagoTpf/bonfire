@@ -50,6 +50,16 @@ const SAMPLES: Record<string, Sample> = {
     path: "src/model/Suppressed.ts",
     source: `// oxlint-disable-next-line no-debugger\ndebugger;\n`,
   },
+  "no-legacy-shadow": {
+    code: "bonfire(no-legacy-shadow)",
+    path: "src/screens/LegacyShadow.tsx",
+    source: `export const X = () => <div className="rounded-lg shadow-sm">x</div>;\n`,
+  },
+  "no-coarse-size": {
+    code: "bonfire(no-coarse-size)",
+    path: "src/screens/CoarseSize.tsx",
+    source: `export const X = () => <button type="button" className="min-h-8 pointer-coarse:min-h-11">x</button>;\n`,
+  },
   "spacing-scale (page)": {
     code: "bonfire(spacing-scale)",
     path: "src/screens/OffScale.tsx",

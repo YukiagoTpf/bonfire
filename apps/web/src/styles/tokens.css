@@ -407,10 +407,6 @@
   --shadow-popover: var(--shadow-popover-v);
   --shadow-dialog: var(--shadow-dialog-v);
   --shadow-thumb: var(--thumb-shadow);
-  /* Old names, kept until every caller says what it is. */
-  --shadow-sm: var(--shadow-xs);
-  --shadow-md: var(--shadow-popover-v);
-  --shadow-lg: var(--shadow-dialog-v);
 
   /* Easings (web-ui 3.3): standard for things that move or resize, out for
      things that arrive, in for things that leave. */

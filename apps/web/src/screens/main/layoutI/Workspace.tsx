@@ -267,8 +267,7 @@ export function Workspace({
                           onClick={() => onLayout((l) => showTab(l, key))}
                           className={cn(
                             "flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
-                            // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding specified for quiet workspace tabs
-                            pinned ? "px-2.5" : "pr-1 pl-2.5",
+                            pinned ? "px-2" : "pr-1 pl-2",
                           )}
                         >
                           {key === PROJECT_TAB ? <ProjectIcon aria-hidden className="size-3.5 shrink-0 text-secondary" /> : <StateMark state={state} slot={false} />}

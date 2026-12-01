@@ -212,14 +212,12 @@ function TaskRow({
       {expanded ? (
         <div className="flex flex-col gap-3 border-t border-border bg-surface-sunken px-4 py-3">
           {leader ? (
-            <button
-              type="button"
-              onClick={() => onOpenSession(leader.id)}
-              className="press -ml-2 inline-flex h-ctl-sm max-w-full cursor-pointer items-center gap-1 self-start rounded-md px-2 text-sm text-text outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            >
-              <span className="truncate">{`Leader：${nameOf(leader)}`}</span>
-              <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-secondary" />
-            </button>
+            <span className="-ml-2 inline-flex max-w-full">
+              <Button variant="ghost" size="sm" onClick={() => onOpenSession(leader.id)}>
+                <span className="truncate">{`Leader：${nameOf(leader)}`}</span>
+                <ForwardIcon aria-hidden />
+              </Button>
+            </span>
           ) : task.leaderSessionId ? (
             <p className="truncate font-mono text-xs text-secondary select-text">{`Leader：${task.leaderSessionId}`}</p>
           ) : null}

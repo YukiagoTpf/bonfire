@@ -21,6 +21,7 @@ import { useAnnounce } from "@/ui/LiveRegion";
 import { Markdown } from "@/ui/Markdown";
 import { Menu, MenuChoices, MenuItem, MenuLabel, MenuPreview, MenuSeparator } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
+import { OrbitSpinner } from "@/ui/OrbitSpinner";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { Sheet } from "@/ui/Sheet";
@@ -951,6 +952,21 @@ export function LoadingShowcase() {
         <span className="inline-flex items-center gap-2 rounded-md bg-ink px-3 py-1.5 text-sm text-on-ink">
           <Spinner size="md" tone="current" />
           正在恢复…
+        </span>
+      </div>
+      <Note title="轨道转圈：点云球体，sm (16) / md (18)，会话「工作中」使用，减弱动态效果时停为静态帧（9.7）" />
+      <div className="flex flex-wrap items-center gap-6 px-4 py-3">
+        <span className="inline-flex items-center gap-2 text-xs text-secondary">
+          <OrbitSpinner size="sm" />
+          <span data-dev-note="">sm (16)</span>
+        </span>
+        <span className="inline-flex items-center gap-2 text-sm text-secondary">
+          <OrbitSpinner size="md" />
+          正在分析查询耗时…
+        </span>
+        <span className="inline-flex items-center gap-2 rounded-md bg-ink px-3 py-1.5 text-sm text-on-ink">
+          <OrbitSpinner size="md" tone="current" />
+          工作中…
         </span>
       </div>
       <Note title="空：说现在的情况，给下一步（5.1）" />

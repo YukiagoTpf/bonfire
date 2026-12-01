@@ -9,7 +9,7 @@ import { Elapsed } from "@/ui/Elapsed";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
-import { Spinner } from "@/ui/Spinner";
+import { OrbitSpinner } from "@/ui/OrbitSpinner";
 
 import { HandoffCard, handoffFromBlock } from "./HandoffCard";
 import { InlineLeader } from "./LeaderEntry";
@@ -140,12 +140,12 @@ function AgentBubble({ text, streaming }: { text: string; streaming: boolean }) 
   );
 }
 
-/** 「在想」「在查 · 3 秒」「正在写」, with the page's one spinner (9.7). */
+/** 「在想」「在查 · 3 秒」「正在写」, with the page's one orbit spinner (9.7). */
 function Doing({ turn, now }: { turn: TurnView; now: number }) {
   const doing = doingNow(turn);
   return (
     <span className="flex h-6 min-w-0 items-center gap-2 text-sm text-secondary">
-      <Spinner size="sm" />
+      <OrbitSpinner />
       <span className="min-w-0 truncate">{doing.text}</span>
       {doing.since !== undefined ? (
         <span className="shrink-0 text-xs text-tertiary tabular-nums">

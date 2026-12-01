@@ -121,6 +121,19 @@ test.describe("Motion showcase and UI review page", () => {
     await expect(tokensCard.locator("[data-motion-appear-list] li")).toHaveCount(3);
     await expect(tokensCard.locator("[data-motion-fade-box]")).toContainText("明细视图");
 
+    // OrbitSpinner animates inside Spinner rules & active ChatTimeline stage.
+    const spinnerCard = page.locator('[data-motion-demo="spinner"]');
+    await expect(spinnerCard.locator("[data-orbit-spinner]").first()).toBeVisible();
+    await expect(spinnerCard.locator("[data-orbit-spinner]").first()).toHaveAttribute("data-orbit-animated", "true");
+    const hasDrawnPixels = await spinnerCard.locator("[data-orbit-spinner]").first().evaluate((el) => {
+      const ctx = (el as HTMLCanvasElement).getContext("2d");
+      if (!ctx) return false;
+      const data = ctx.getImageData(0, 0, (el as HTMLCanvasElement).width, (el as HTMLCanvasElement).height).data;
+      for (let i = 3; i < data.length; i += 4) if ((data[i] ?? 0) > 0) return true;
+      return false;
+    });
+    expect(hasDrawnPixels).toBe(true);
+
     // Sheet open/close replay opens the real dialog and closes it.
     await page.getByRole("button", { name: "重播：面板开合" }).click();
     await expect(page.getByRole("dialog", { name: "会话设置" })).toBeVisible();
@@ -173,20 +186,40 @@ test.describe("Motion showcase and UI review page", () => {
     const timings = await page.evaluate(() => {
       const dot = document.querySelector('[data-motion-demo="red-dot"] [data-agents-dot]');
       const spinner = document.querySelector('[data-motion-demo="spinner"] [data-essential-motion]');
-      if (!dot || !spinner) return null;
+      const orbit = document.querySelector('[data-motion-demo="spinner"] [data-orbit-spinner]');
+      if (!dot || !spinner || !orbit) return null;
       const dotStyle = getComputedStyle(dot);
       const spinnerStyle = getComputedStyle(spinner);
+      const canvas = orbit as HTMLCanvasElement;
+      const ctx = canvas.getContext("2d");
+      let painted = false;
+      if (ctx) {
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        for (let i = 3; i < data.length; i += 4) {
+          if ((data[i] ?? 0) > 0) {
+            painted = true;
+            break;
+          }
+        }
+      }
       return {
         dotTransition: dotStyle.transitionDuration,
         spinnerAnim: spinnerStyle.animationDuration,
         spinnerIter: spinnerStyle.animationIterationCount,
+        orbitAnimated: orbit.getAttribute("data-orbit-animated"),
+        orbitPainted: painted,
       };
     });
     expect(timings).toEqual({
       dotTransition: "0.001s",
       spinnerAnim: "0.8s",
       spinnerIter: "infinite",
+      orbitAnimated: "false",
+      orbitPainted: true,
     });
+
+    await page.goto("/dev/frame/motion/reduced");
+    await expect(page.locator('[data-motion-demo="spinner"] [data-orbit-spinner]').first()).toHaveAttribute("data-orbit-animated", "false");
   });
 
   test("review index shows 5 curated sections, light/dark toggle, and 402/816/1440 iframes side by side", async ({

@@ -44,7 +44,7 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
 | `Card` | 卡片 | 圆角 12 px，内边距默认 16 px（`sm` 为 12 px）。通常用中性底和细边，`elevated` 加 `shadow-card`。会话待答卡用中性底和单个红点。可点的卡用填色反馈，内容里避免再套卡片 |
 | `LineInput` | 一行输入和发送 | 高度 `ctl-lg`。聚焦有淡色环，输入法组字的回车不发送。发送时输入框仍可编辑 |
-| `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`CountBadge` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；转圈是细线圆弧，一个会话页只转一个圈（9.7）；角标 0 不显示 |
+| `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`OrbitSpinner`、`CountBadge` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；按钮与加载转圈用细线圆弧 `Spinner`，会话页「工作中」指示用 16–18 px「轨道转圈」`OrbitSpinner`（减弱动态效果下为静态单帧），一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
 | `Composer` | 输入栏 | `rounded-3xl`、`shadow-composer`。附件在文字上方，底部是无边附件键、胶囊和圆形发送键。布局 I 的 `SendBox` 共用 `ComposerAttachments.tsx` 的外壳样式。单行插话用无阴影的小输入框。拖放层用虚线标出落点 |
@@ -177,10 +177,10 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | `motion-appear` | 新出现的一条（新消息、新卡片）上浮 4px 淡入；只给新来的，不给重画的行（7.10） |
 | `motion-fade` | 主对话等内容区域切换时淡入 140 ms |
 | `motion-collapse` | Base UI 折叠面板的高度 |
-| `motion-shimmer` | 会话时间线正在跑的一步文字低对比扫光（2 秒线性，代替转圈；减弱动态效果下静置） |
+| `OrbitSpinner`（`ui/orbit/`） | 会话页「工作中」16–18 px 三维点云轨道转圈（共用单 `rAF` 循环，隐藏标签页与视口外自动暂停，减弱动态效果下停为静态单帧） |
 
 - 不引动画库：Base UI 的 `data-starting-style`、`data-ending-style` 和 CSS 的 `@starting-style` 够用，包也小。
-- 减弱动态效果（9.2）：所有过渡缩到 1ms，`press` 不再缩放；转圈照转（它是唯一说明还在干活的东西）。
+- 减弱动态效果（9.2）：所有过渡缩到 1ms，`press` 不再缩放；按钮/加载 `Spinner` 照转，会话 `OrbitSpinner` 停在静态单帧。
 - 流式输出照来的速度显示，不做打字机、不做逐字淡入（9.4）。
 
 Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，复用已完成的块，列表、表格和代码块各保留为一块。新块用 `motion-stream-in` 淡入 150ms，减弱动态效果时直接显示。输出结束、有跨段引用或脚注，或正文超过 64 KiB 时，按整段渲染。两种渲染共用正文外层和块间距。

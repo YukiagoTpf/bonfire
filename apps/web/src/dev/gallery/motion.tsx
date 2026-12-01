@@ -24,6 +24,7 @@ import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
+import { OrbitSpinner } from "@/ui/OrbitSpinner";
 import { Popover, PopoverClose } from "@/ui/Popover";
 import { Reveal } from "@/ui/Reveal";
 import { Sheet } from "@/ui/Sheet";
@@ -763,8 +764,8 @@ function SpinnerRulesMotion({ factor, reduced }: { factor: number; reduced: bool
     <MotionCard
       id="spinner"
       title="转圈规则（9.7）"
-      spec="一页只转一个圈：按钮 busy 原位叠加不变宽（1.8）、未出字在空气泡内转、出字后挪到气泡下一行；减弱动态效果下 Spinner 仍保持旋转（9.2）"
-      status={stage === "empty-bubble" ? "空气泡占位" : stage === "under-bubble" ? "气泡下转圈" : "已完成"}
+      spec="一页只转一个圈：按钮 busy 原位叠加不变宽（1.8）、加载用细线转圈（减弱动态效果仍保持旋转）；会话「工作中」用轨道转圈，未出字在空气泡内、出字后挪到气泡下，减弱动态效果时停为静态帧（9.2、9.7）"
+      status={stage === "empty-bubble" ? "空气泡占位" : stage === "under-bubble" ? "气泡下轨道转圈" : "已完成"}
       onReplay={replay}
       replayLabel="转圈规则"
       extraControls={
@@ -781,7 +782,7 @@ function SpinnerRulesMotion({ factor, reduced }: { factor: number; reduced: bool
       }
     >
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-sunken px-3 py-2">
+        <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-surface-sunken px-3 py-2">
           <Button
             variant="primary"
             size="sm"
@@ -799,7 +800,11 @@ function SpinnerRulesMotion({ factor, reduced }: { factor: number; reduced: bool
           </Button>
           <span className="inline-flex items-center gap-2 text-xs text-secondary">
             <Spinner size="sm" />
-            <span>唯一循环动画，减弱动态效果时保持旋转</span>
+            <span>按钮与加载：减弱动态效果仍旋转</span>
+          </span>
+          <span className="inline-flex items-center gap-2 text-xs text-secondary">
+            <OrbitSpinner />
+            <span>会话「工作中」：减弱动态效果为静态帧</span>
           </span>
         </div>
         <Demo scenario={SCENARIOS.default}>
@@ -1333,7 +1338,7 @@ export function MotionShowcase({ initialReduced = false }: { initialReduced?: bo
           <h1 className="text-base font-medium text-text">动效</h1>
           <p data-dev-note="" className="text-xs text-secondary">
             {effectiveReduced
-              ? "减弱动态效果已开启：所有过渡缩为 1ms，仅 Spinner [data-essential-motion] 保持旋转（ui-guidelines 9.2）"
+              ? "减弱动态效果已开启：所有过渡缩为 1ms，仅按钮/加载 Spinner [data-essential-motion] 保持旋转，轨道转圈停为静态帧（ui-guidelines 9.2、9.7）"
               : speed === "0.25x"
                 ? "慢放 0.25×：instant 320ms · fast 560ms · base 800ms · slow 1120ms · slower 1600ms（实时覆盖 tokens.css 时长变量）"
                 : "正常速度 1×：instant 80ms · fast 140ms · base 200ms · slow 280ms · slower 400ms（复用真实组件与原版缓动曲线）"}

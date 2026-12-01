@@ -1,12 +1,25 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { MaybeDoneError, failureText, type LauncherOption, type Transport } from "@/model/transport";
 import type { EnvView, ProjectLocationView } from "@/model/types";
 import { pickDefaultLauncher } from "@/screens/project/projectState";
 import { Button } from "@/ui/Button";
+import { EmptyState } from "@/ui/EmptyState";
+import { Field } from "@/ui/Field";
+import { ComputerIcon } from "@/ui/icons";
+import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
+import { Select } from "@/ui/Select";
 
 const keyOf = (env: EnvView) => `${env.machineId}/${env.envId}`;
+
+const envOptionDetail = (env: EnvView, localMachineId?: string) => {
+  const parts = [
+    env.machineId === localMachineId ? "本机" : "",
+    env.envId.startsWith("wsl:") ? "WSL" : env.hostKind === "runtime" ? "运行时" : env.hostKind,
+  ].filter(Boolean);
+  return parts.join(" · ");
+};
 
 /**
  * 「新建会话」 (owner, StartSession without a role): computer and environment,
@@ -15,16 +28,27 @@ const keyOf = (env: EnvView) => `${env.machineId}/${env.envId}`;
  * directories, fill the directory for the picked environment until the
  * user types one.
  */
-export default function NewSessionForm({ envs, machineId, locations = [], transport, close, closeLabel = "返回本机", opened }: {
-  envs: EnvView[]; machineId?: string; locations?: ProjectLocationView[]; transport: Transport; close(): void; closeLabel?: string; opened(id: string): void;
+export default function NewSessionForm({ envs, initialEnvKey, machineId, locations = [], transport, close, closeLabel = "返回本机", opened }: {
+  envs: EnvView[];
+  initialEnvKey?: string;
+  machineId?: string;
+  locations?: ProjectLocationView[];
+  transport: Transport;
+  close(): void;
+  closeLabel?: string;
+  opened(id: string): void;
 }) {
   const at = (option: EnvView) => locations.some((l) => l.machineId === option.machineId && l.envId === option.envId);
-  const initial = envs.find((option) => option.machineId === machineId && at(option))
+  const initial = (initialEnvKey ? envs.find((option) => keyOf(option) === initialEnvKey) : undefined)
+    ?? envs.find((option) => option.machineId === machineId && at(option))
     ?? envs.find((option) => option.machineId === machineId && option.hostKind === "runtime")
-    ?? envs.find((option) => option.machineId === machineId) ?? envs.find(at) ?? envs[0];
-  const [selected, setSelected] = useState(() => initial ? keyOf(initial) : "");
+    ?? envs.find((option) => option.machineId === machineId)
+    ?? envs.find(at)
+    ?? envs[0];
+  const [selected, setSelected] = useState(() => (initial ? keyOf(initial) : ""));
   const [typed, setCwd] = useState<string>();
   const [launcher, setLauncher] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
   const [resolved, setResolved] = useState<{ key: string; list: LauncherOption[]; error?: string }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,25 +56,48 @@ export default function NewSessionForm({ envs, machineId, locations = [], transp
   const environment = envs.find((option) => keyOf(option) === selected);
   const envID = environment?.envId;
   const computer = environment?.machineId;
+  const requestKey = `${selected}#${retryCount}`;
   const cwd = typed ?? locations.find((l) => l.machineId === computer && l.envId === envID)?.dir ?? "";
   const launcherID = useId();
   const directoryID = useId();
   const environmentID = useId();
+
   useEffect(() => {
     if (!computer || !envID) return;
     let alive = true;
     void transport.listLaunchers(computer, envID).then((list) => {
       if (!alive) return;
-      setResolved({ key: selected, list });
+      setResolved({ key: requestKey, list });
       setLauncher(pickDefaultLauncher(list));
     }).catch((cause: unknown) => {
-      if (alive) setResolved({ key: selected, list: [], error: failureText("无法读取启动配置", cause) });
+      if (alive) setResolved({ key: requestKey, list: [], error: failureText("无法读取启动配置", cause) });
     });
     return () => { alive = false; };
-  }, [computer, envID, selected, transport]);
+  }, [computer, envID, requestKey, transport]);
 
-  const options = resolved?.key === selected ? resolved : undefined;
+  if (envs.length === 0) {
+    return (
+      <EmptyState
+        icon={ComputerIcon}
+        title="没有可用的运行环境"
+        detail="需要一台在线电脑后才能新建会话。"
+        action={<Button variant="secondary" onClick={close}>{closeLabel}</Button>}
+      />
+    );
+  }
+
+  const options = resolved?.key === requestKey ? resolved : undefined;
+  const envOptions = envs.map((env) => ({
+    value: keyOf(env),
+    label: `${env.machineName} · ${env.name}`,
+    detail: envOptionDetail(env, machineId),
+  }));
+  const launcherOptions = (options?.list ?? []).map((item) => ({
+    value: item.name,
+    label: item.name,
+  }));
   const canStart = Boolean(environment && cwd.trim() && options?.list.some((entry) => entry.name === launcher) && !busy && !uncertain);
+
   const start = () => {
     if (!environment || !canStart) return;
     setBusy(true);
@@ -62,28 +109,54 @@ export default function NewSessionForm({ envs, machineId, locations = [], transp
         setError(failureText("没开成会话", cause));
       }).finally(() => setBusy(false));
   };
-  const field = "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-focus";
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    start();
+  };
+
   return (
-    <div className="flex flex-col gap-4">
-      <label htmlFor={environmentID} className="flex flex-col gap-1 text-sm">电脑与环境
-        <select id={environmentID} className={field} value={selected} disabled={busy} onChange={(event) => setSelected(event.target.value)}>
-          {envs.map((env) => <option key={keyOf(env)} value={keyOf(env)}>{env.machineName} · {env.name}{env.machineId === machineId ? " · 本机" : ""}</option>)}
-        </select>
-      </label>
-      <label htmlFor={launcherID} className="flex flex-col gap-1 text-sm">启动配置
-        <select id={launcherID} className={field} value={launcher} disabled={busy || !options?.list.length} onChange={(event) => setLauncher(event.target.value)}>
-          {!options?.list.length && <option value="">{options ? "没有可用配置" : "正在读取"}</option>}
-          {options?.list.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-        </select>
-      </label>
-      <label htmlFor={directoryID} className="flex flex-col gap-1 text-sm">工作目录
-        <input id={directoryID} className={field} value={cwd} disabled={busy} onChange={(event) => setCwd(event.target.value)} placeholder="输入所选环境里的绝对路径" />
-      </label>
-      {(error || options?.error) && <Notice tone="error">{error || options?.error}</Notice>}
-      <div className="flex justify-end gap-2">
+    <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+      <Field id={environmentID} label="电脑与环境" disabled={busy}>
+        <Select
+          value={selected || null}
+          onValueChange={(next) => {
+            setSelected(next);
+            setLauncher("");
+          }}
+          options={envOptions}
+          placeholder="选择电脑与环境"
+        />
+      </Field>
+      <Field id={launcherID} label="启动配置" disabled={busy || !options?.list.length}>
+        <Select
+          value={launcher || null}
+          onValueChange={setLauncher}
+          options={launcherOptions}
+          placeholder={options ? "没有可用配置" : "正在读取"}
+        />
+      </Field>
+      <Field id={directoryID} label="工作目录" description="输入所选环境里的绝对路径" disabled={busy}>
+        <Input
+          mono
+          value={cwd}
+          onChange={(event) => setCwd(event.target.value)}
+          placeholder="输入所选环境里的绝对路径"
+        />
+      </Field>
+      {(error || options?.error) ? (
+        <Notice
+          tone="error"
+          onRetry={options?.error && !error ? () => setRetryCount((n) => n + 1) : undefined}
+          retryText="重试"
+        >
+          {error || options?.error}
+        </Notice>
+      ) : null}
+      <div className="flex items-center justify-end gap-2 pt-2">
         <Button variant="ghost" disabled={busy} onClick={close}>{closeLabel}</Button>
-        <Button variant="primary" busy={busy} disabled={!canStart} onClick={start}>开启会话</Button>
+        <Button type="submit" variant="primary" busy={busy} disabled={!canStart}>开启会话</Button>
       </div>
-    </div>
+    </form>
   );
 }

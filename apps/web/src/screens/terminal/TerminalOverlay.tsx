@@ -14,9 +14,14 @@ import { Layer } from "../main/layoutH/Layer";
 const terminalPage = lazyComponent<{ session: SessionView; docked: boolean; onBack: () => void }>(
   () => import("./TerminalPage"),
   ({ docked, onBack }) => (
-    <div data-loading-chunk="terminal" className="flex h-full items-start gap-2 bg-bg p-2">
-      <IconButton icon={BackIcon} label="回到会话" noTooltip={docked} onClick={onBack} />
-      <output className="py-2 text-sm text-secondary">正在打开终端</output>
+    <div data-loading-chunk="terminal" className="flex h-full min-h-0 flex-col bg-bg">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2">
+        <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到会话" noTooltip={docked} onClick={onBack} />
+        <span className="min-w-0 flex-1 truncate text-base font-medium text-text">终端</span>
+      </header>
+      <div className="min-h-0 flex-1 bg-surface-sunken p-3 sm:p-4">
+        <Notice tone="progress" live={false}>正在打开终端</Notice>
+      </div>
     </div>
   ),
   ({ onBack }, retry) => (
@@ -24,10 +29,10 @@ const terminalPage = lazyComponent<{ session: SessionView; docked: boolean; onBa
       <div className="flex w-full max-w-md flex-col items-start gap-4">
         <Notice tone="error">终端没打开，网络可能断开或页面已更新。</Notice>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" onClick={retry}>
+          <Button size="sm" variant="secondary" onClick={retry}>
             重试
           </Button>
-          <Button variant="ghost" onClick={onBack}>
+          <Button size="sm" variant="ghost" onClick={onBack}>
             回到会话
           </Button>
         </div>
@@ -91,13 +96,13 @@ export function TerminalOverlay({ children, initial, dock = null }: { children?:
       {docked ? (
         <div className="relative isolate h-full min-h-0 min-w-0">
           {conversation}
-          {content ? <div ref={pane} className="absolute inset-0 z-10 overflow-hidden bg-bg">{content}</div> : null}
+          {content ? <div ref={pane} className="absolute inset-0 z-10 overflow-hidden bg-bg motion-fade">{content}</div> : null}
         </div>
       ) : (
         <>
           {conversation}
           {content ? (
-            <dialog ref={overlay} aria-label="终端" onCancel={(event) => event.preventDefault()} className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-bg p-0 outline-none">
+            <dialog ref={overlay} aria-label="终端" onCancel={(event) => event.preventDefault()} className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-bg p-0 outline-none motion-fade">
               {content}
             </dialog>
           ) : null}

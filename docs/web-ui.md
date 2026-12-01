@@ -57,12 +57,109 @@ React 这一套（Web 先，桌面、Android 外壳以后用同一份）的写�
 
 ## 3. 样式放哪
 
-- 颜色、圆角、阴影、时长都从 token 来：`bg-surface`、`text-secondary`、`rounded-xl`、`duration-base`。Tailwind 自带的调色板、600 以上的字重、`animate-*` 循环都删了，写了 lint 会报。
+- 颜色、圆角、阴影、字号、控件高、时长都从 token 来（`src/styles/tokens.css`），动效从 `src/styles/motion.css` 的工具类来：`bg-surface`、`text-secondary`、`rounded-lg`、`h-ctl-md`、`shadow-popover`、`motion-popup`。Tailwind 自带的调色板、字号、600 以上的字重、`animate-*` 循环都删了，写了 lint 会报。
 - 间距只用 2.4 那一组：`0.5`、`1`、`1.5`、`2`、`3`、`4`、`6`、`8`（`p-1` = 4px，`p-0.5`、`p-1.5` 是 2、6）。内边距、外边距、`gap`、`space-*` 都算，带不带 `sm:` 这类前缀都算；方括号、`px` 不行。
   - 还没改的老地方带着 `oxlint-disable-next-line bonfire/spacing-scale` 和原因，改了会挪位置，等定了再改；`grep -rn spacing-scale src` 能列出来。
 - 页面给原语只传 variant、size；放在哪、多宽这类布局类写在父元素上。图标可以带颜色和大小。
 - 不写静态 `style={{}}`；只给运行时算出来的值（宽度、缩放）。
-- 全局 CSS 只在 `tokens.css` 的 `@layer base`（字体、焦点框、减弱动效）。
+- 全局 CSS 只在 `tokens.css` 的 `@layer base`（字体、焦点框、滚动条、减弱动效）；动效工具类只在 `motion.css`。
+
+### 3.1 密度、字号、控件高
+
+密度跟指针走，不跟宽度走：有鼠标（`pointer: fine`）是桌面的紧凑一档，手指（`pointer: coarse`）是 44px 的点按区域、字大一档（2.1）。`sm`、`base`、`md` 三档字号和控件高自己跟着变，页面不写 `pointer-coarse:`。
+
+| 字号 | 鼠标 | 手指 | 用在 |
+| --- | --- | --- | --- |
+| `text-2xs` | 11/16 | 11/16 | 角标数字、键帽 |
+| `text-xs` | 12/16 | 12/16 | 时间、分组标题、次要的一行字 |
+| `text-sm` | 13/18 | 14/20 | 按钮、胶囊、菜单项、行的第二行 |
+| `text-base` | 14/22 | 15/24 | 正文、行的标题、卡片正文 |
+| `text-md` | 15/26 | 16/26 | agent 的回答、输入栏 |
+| `text-lg` | 17/24 | 17/24 | 页面、面板的标题 |
+| `text-xl` | 20/28 | 20/28 | 对话框标题 |
+| `text-2xl`、`text-3xl` | 24、30 | 同 | 只给登录页 |
+
+- 字重只有 400、500（3.2）。数字、时间、计数一律 `tabular-nums`。
+- 字体先排中文字体再排 Segoe UI：Windows 上中文标点宽度才一致。
+
+| 控件高 | 鼠标 | 手指 | 用在 |
+| --- | --- | --- | --- |
+| `ctl-xs` | 24 | 32 | 行内的小按钮（复制、消息上的操作） |
+| `ctl-sm` | 28 | 36 | 小按钮、胶囊、标签页 |
+| `ctl-md` | 32 | 44 | 默认按钮、输入框、图标按钮 |
+| `ctl-lg` | 36 | 44 | 对话框、登录页的主按钮 |
+| `ctl-row` | 32 | 44 | 侧栏、菜单的一行 |
+
+写法：`h-ctl-md`、`size-ctl-sm`、`min-h-ctl-row`。手指下看起来小的按钮，用原语自带的透明外扩把点按区域补到 44（2.2）。
+
+宽度：对话的阅读栏最宽 `max-w-chat`（768），对话框 `max-w-dialog`（416），浮层 `max-w-popover`（320）。
+
+### 3.2 颜色、层级、圆角
+
+- 页面是白底（深色 `#18181B`），和 iOS 一样；侧栏、代码、凹进去的区域低一档 `surface-sunken`。卡片靠一条细边和很淡的阴影和页面分开，不靠灰底。
+- `hover`、`selected`、`border`、`border-strong` 是半透明的墨色（深色是半透明白），在页面、侧栏、卡片上看起来一样深。对比度测试把它们叠在 `bg`、`surface-sunken`、`surface-raised` 上算。
+- 实心按钮 `bg-ink`，悬停 `bg-ink-hover`，按下 `bg-ink-pressed`。遮罩 `bg-scrim`。
+- 层级四档，每档一个阴影，深色多一圈很淡的内描边：
+
+| 阴影 | 用在 |
+| --- | --- |
+| `shadow-card` | 页面上的卡片 |
+| `shadow-composer` | 输入栏 |
+| `shadow-popover` | 菜单、浮层、选择框、提示 |
+| `shadow-dialog` | 对话框、面板 |
+
+老的 `shadow-sm`、`shadow-md`、`shadow-lg` 暂时指到 `xs`、`popover`、`dialog`，页面改完就删。
+
+- 圆角：里面的圆角 = 外面的圆角 − 两者之间的空隙（菜单 12、内边距 4，菜单项就是 8）。
+
+| 圆角 | 值 | 用在 |
+| --- | --- | --- |
+| `rounded-xs` | 4 | 键帽、行内代码 |
+| `rounded-sm` | 6 | 勾选框、小标签 |
+| `rounded-md` | 8 | 按钮、输入框、行、菜单项、工具调用行 |
+| `rounded-lg` | 12 | 卡片、菜单、浮层、代码块、提示行 |
+| `rounded-xl` | 16 | 对话框、面板 |
+| `rounded-2xl` | 20 | 输入栏 |
+| `rounded-bubble` | 18 | 聊天气泡 |
+| `rounded-full` | | 胶囊、头像、圆形图标按钮 |
+
+- 焦点框：只在键盘聚焦时出（`:focus-visible`），2px `focus` 色。
+
+### 3.3 动效
+
+动效只做反馈（9.1）。进来慢一点、用 ease-out；出去快、用 ease-in、以淡出为主，关东西永远不比开东西重。
+
+| 时长 | 值 | 用在 |
+| --- | --- | --- |
+| `instant` | 80 | 按下、离开的浮层 |
+| `fast` | 140 | 悬停变色、浮层出现、换内容淡入 |
+| `base` | 200 | 对话框、折叠展开、新出现的东西 |
+| `slow` | 280 | 面板滑入、胶囊滑块 |
+| `slower` | 400 | 留给大的换位，目前不用 |
+
+| 曲线 | 值 | 用在 |
+| --- | --- | --- |
+| `ease-out` | `cubic-bezier(0.16, 1, 0.3, 1)` | 进来 |
+| `ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | 出去 |
+| `ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | 移动、改大小 |
+| `ease-spring` | `linear(...)`，过冲约 3% | 滑块落位、红点出现 |
+
+`motion.css` 的工具类（原语用，页面不自己写 transition）：
+
+| 工具类 | 做什么 |
+| --- | --- |
+| `press`、`press-icon` | 按住时缩一点（按钮 0.97；图标按钮再加 `press-icon`，0.92），只动画面，不动布局和点按区域 |
+| `motion-popup` | 菜单、浮层、提示：从触发点（Base UI 的 `--transform-origin`）由 96% 放大淡入 140ms；离开只淡出 80ms |
+| `motion-dialog` | 对话框：上移 8px、由 98% 放大、淡入 200ms；离开 140ms |
+| `motion-scrim` | 遮罩淡入淡出 |
+| `motion-sheet-bottom`、`-end`、`-start` | 面板从边上滑进来 280ms，出去 200ms |
+| `motion-appear` | 新出现的一条（新消息、新卡片）上浮 4px 淡入；只给新来的，不给重画的行（7.10） |
+| `motion-fade` | 换了内容的区域（换会话、换标签页）淡入 140ms |
+| `motion-collapse` | Base UI 折叠面板的高度 |
+
+- 不引动画库：Base UI 的 `data-starting-style`、`data-ending-style` 和 CSS 的 `@starting-style` 够用，包也小。
+- 减弱动态效果（9.2）：所有过渡缩到 1ms，`press` 不再缩放；转圈照转（它是唯一说明还在干活的东西）。
+- 流式输出照来的速度显示，不做打字机、不做逐字淡入（9.4）。
 
 ## 4. `render` 的写法（Base UI）
 

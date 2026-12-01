@@ -143,9 +143,9 @@
 | `diffAdded` | diff 加的行 | `#1A7F37` | `#3FB950` |
 | `diffRemoved` | diff 删的行 | `#CF222E` | `#F85149` |
 | `bubbleOut` | 聊天里你说的话的气泡（布局 H 的 Fire Keeper，2026-11-27） | Web `#E3E9F6`；iOS `#E6E8EE` | Web `#26324A`；iOS `#34363D` |
-| `bubbleIn` | 聊天里 agent 回答的气泡，比页面底色高一档 | Web `#FFFFFF`；iOS `#F3F3F5` | Web `#1C1C20`；iOS `#222326` |
+| `bubbleIn` | 聊天里 agent 回答的气泡，和页面底色差一档 | Web、iOS `#F3F3F5` | Web `#252529`；iOS `#222326` |
 
-  两个平台页面底色不同（Web 是灰底 `#F6F6F7`，iOS 是系统白底），所以气泡取值不同；规则相同：`bubbleIn` 比页面底高一档，`bubbleOut` 比 `bubbleIn` 再深一档。气泡上的正文、次要文字、链接都要 4.5:1；气泡不借 `ember`、不借状态色（4.3）。
+  Web 的页面底色 2026-12-01 起也是白底（深色 `#18181B`），和 iOS 一样；`bubbleIn` 和页面底差一档，`bubbleOut` 比 `bubbleIn` 再深一档。气泡上的正文、次要文字、链接都要 4.5:1；气泡不借 `ember`、不借状态色（4.3）。
 
   用量条：80% 以下用次要文字色，80% 起 `warning`，95% 起 `danger`。`ember` 只给 App 自己的标志（篝火），不拿来提醒。红底白字的数字角标用深一点的红 `#C4282E`，对比度才够 4.5:1。
 - 4.2 每处改动，浅色、深色都看一遍。
@@ -259,7 +259,7 @@
 - 9.1 动效只做反馈（出现、消失、换位置），不做装饰性的循环、弹跳、视差。
   - 状态点不闪、不呼吸：工作中的琥珀点是静的（2026-11-27）。会动的只有转圈（9.7）。
 - 9.2 跟随系统的「减弱动态效果」。
-- 9.3 时长用 token：Android `Motion`；iOS 用系统的 `.smooth`、`.snappy`。
+- 9.3 时长用 token：Android `Motion`；iOS 用系统的 `.smooth`、`.snappy`；Web 用 `duration-*`、`ease-*` 和 `motion.css` 的工具类（`web-ui.md` 3.3）。进来用 ease-out、出去用 ease-in 且更短。
 - 9.4 agent 的流式输出照来的速度显示，不做打字机效果。
 - 9.5 一次操作，屏幕上只有一个动作（2026-11-04，`ui-polish.md` F22）。
   - iOS：从 sheet 去一个新页面，先把新页面不带动画放到 sheet 下面，再收 sheet。键盘跟着 sheet 一起收，不要先收键盘。

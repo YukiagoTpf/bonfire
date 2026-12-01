@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 function listen(channel, callback) {
   const listener = (_event, value) => callback(value);
@@ -22,4 +22,8 @@ contextBridge.exposeInMainWorld('bonfireDesktop', {
   onWire: (listener) => listen('desktop:wire', listener),
   connection: (connected, count, working, waiting) => ipcRenderer.send('desktop:connection', connected, count, working, waiting),
   localAction: (action) => ipcRenderer.invoke('desktop:local-action', action),
+  pathForFile: (file) => {
+    try { return webUtils.getPathForFile(file); }
+    catch { return ''; }
+  },
 });

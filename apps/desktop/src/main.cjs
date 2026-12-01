@@ -147,6 +147,7 @@ function showNotification(context, payload) {
 
 function retire(context) {
   context.retired = true;
+  context.uploadController?.abort();
   signIn.cancel(context);
   stopWire(context);
   context.directAgent?.destroy();
@@ -239,6 +240,7 @@ function createSpaceWindow(record) {
   });
   win.on('closed', () => {
     context.retired = true;
+    context.uploadController?.abort();
     signIn.cancel(context);
     stopWire(context);
     context.directAgent?.destroy();
@@ -261,7 +263,11 @@ function showSpace(id) {
   const previous = visible;
   target.presenting = true;
   visible = target;
-  if (previous && previous !== target && !previous.win.isDestroyed()) previous.win.hide();
+  if (!target.uploadController || target.uploadController.signal.aborted) target.uploadController = new AbortController();
+  if (previous && previous !== target) {
+    previous.uploadController?.abort();
+    if (!previous.win.isDestroyed()) previous.win.hide();
+  }
   void target.loaded.then(() => {
     target.presenting = false;
     if (visible !== target || target.retired) return;
@@ -366,6 +372,7 @@ async function savePairedSpace(next, approvalWindow) {
     if (!context.retired && context.record?.id === next.id && context.record !== current) {
       if (context === approvalWindow) {
         // Keep the approval visible briefly, but stop using the replaced credentials now.
+        context.uploadController?.abort();
         const wire = stopWire(context);
         if (wire) emitWire(context, wire, { type: 'close', code: 4401 });
         replaced = true;

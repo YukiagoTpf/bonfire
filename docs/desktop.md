@@ -8,11 +8,14 @@
 
 | 层 | 做什么 |
 | --- | --- |
-| main | 窗口、托盘、系统通知、凭据、TLS、WebSocket、受限的附件 HTTP、安装与更新 |
-| preload | 每种操作单独定义参数和结果。配对和账户、连接和消息、附件、窗口状态、深链、安装检查。事件监听返回取消函数 |
+| main | 窗口、托盘、系统通知、凭据、TLS、WebSocket、受限的附件读取和流式上传、安装与更新 |
+| preload | 每种操作单独定义参数和结果。配对和账户、连接和消息、附件、拖入文件的路径、窗口状态、深链、安装检查。事件监听返回取消函数 |
 | renderer | 共享 React 页面、`HubTransport` 状态、草稿、xterm。连接与 HTTP 依赖由桌面入口注入 |
 
-- 打包资源从 `bonfire-app://ui/` 加载。显式开 `contextIsolation`、`sandbox`、`webSecurity`，关 Node、`webview`、子框架 preload。主进程校验 IPC 的窗口、主框架、来源、操作和大小。只暴露固定方法。Token、原始 IPC、任意网络请求、文件路径或命令执行无入口。
+- 打包资源从 `bonfire-app://ui/` 加载。显式开 `contextIsolation`、`sandbox`、`webSecurity`，关 Node、`webview`、子框架 preload。主进程校验 IPC 的窗口、主框架、来源、操作和大小。只暴露固定方法。Token、原始 IPC、任意网络请求、任意文件读取和命令执行无入口。
+- 附件经同源 `POST /v1/uploads` 上传。查询只收 `session` 或 `env`，以及可选的 `name`。主进程带当前空间的设备 token 流式转发，最多 500 MiB。切换空间或关闭对应窗口会中止上传。Firelink 按类型限额，见 [协议第 3.4 节](protocol.md#34-http-接口)。
+- 桌面页面用 `body: file.stream()`、`duplex: 'half'` 发送，并显式填写 `Content-Type`。Electron 45 直接收到 `Blob` 或 `File` 请求体时，会先在主进程读完再交给协议处理器。
+- `bonfireDesktop.pathForFile(file)` 只用于用户拖入的文件或目录。preload 调用 `webUtils.getPathForFile`，只向页面返回路径字符串。输入没有磁盘路径或处理失败时返回空字符串。窗口禁止拖放导航和新开窗口。
 - CSP 只加载本包脚本和静态资源，网络由主进程代办。样式沿用 Web 对动态样式的支持。拒绝外部导航、新窗口和权限请求。附件以独立内部资源来源或 blob 显示，限制类型和大小，拒绝同源执行 HTML/SVG。开发代理、gallery 和测试 token 不进包。[Electron 安全清单](https://www.electronjs.org/docs/latest/tutorial/security) · [上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation) · [进程沙箱](https://www.electronjs.org/docs/latest/tutorial/sandbox) · [本地协议](https://www.electronjs.org/docs/latest/api/protocol)
 
 ## 2. 配对与独立空间

@@ -27,6 +27,7 @@ const NONE: AdapterCaps = {
   fork: false,
   interrupt: false,
   steer: false,
+  steerWithAttachments: false,
   images: false,
   files: false,
   slashCommands: false,

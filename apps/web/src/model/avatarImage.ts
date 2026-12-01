@@ -78,7 +78,7 @@ export async function encodeUnderLimit(
   throw new Error("图片太大，压缩后仍超过 512 KB，换一张试试");
 }
 
-async function decodeImage(file: Blob): Promise<{ source: CanvasImageSource; width: number; height: number; release: () => void }> {
+export async function decodeImage(file: Blob): Promise<{ source: CanvasImageSource; width: number; height: number; release: () => void }> {
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file);

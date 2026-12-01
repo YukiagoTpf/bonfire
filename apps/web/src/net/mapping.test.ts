@@ -172,12 +172,12 @@ describe("sessions", () => {
       envId: "native",
       hostKind: "herdr",
       agents: [
-        create(AgentInfoSchema, { kind: "codex", caps: create(AgentCapsSchema, { steer: true, queueSendNow: true, interrupt: true, permissionModes: ["a", "b"] }) }),
+        create(AgentInfoSchema, { kind: "codex", caps: create(AgentCapsSchema, { steer: true, steerWithAttachments: true, queueSendNow: true, interrupt: true, permissionModes: ["a", "b"] }) }),
         create(AgentInfoSchema, { kind: "claude", actions: ["queue.withdraw", "background.stop"] }),
       ],
     });
-    expect(capsOf(summary("codex:a", { agent: "codex" }), env)).toMatchObject({ steer: true, queueSendNow: true, interrupt: true, permissionModes: ["a", "b"] });
-    expect(capsOf(summary("claude:a"), env)).toMatchObject({ steer: false, withdrawQueued: true, stopSingleTask: true, rewindConversation: false, interrupt: true });
+    expect(capsOf(summary("codex:a", { agent: "codex" }), env)).toMatchObject({ steer: true, steerWithAttachments: true, queueSendNow: true, interrupt: true, permissionModes: ["a", "b"] });
+    expect(capsOf(summary("claude:a"), env)).toMatchObject({ steer: false, steerWithAttachments: false, withdrawQueued: true, stopSingleTask: true, rewindConversation: false, interrupt: true });
   });
 
   it("derives projects from the sessions; no tasks or ledger yet", () => {

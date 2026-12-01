@@ -6,6 +6,7 @@
 import { create } from "@bufbuild/protobuf";
 
 import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
+import { clearDraftFiles } from "@/model/draftFiles";
 import { personaImageUrl } from "@/model/personas";
 import {
   ConflictError,
@@ -19,6 +20,7 @@ import {
   type SaveLedgerNoteInput,
   type SessionOption,
   type Transport,
+  type UploadedFile,
 } from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalListener } from "@/model/terminal";
 import type {
@@ -93,7 +95,7 @@ import {
   type PluginRequest,
 } from "@/protocol/bonfire/v1/plugins_pb";
 import { HubPluginApprovalsSchema, HubPluginDecideSchema } from "@/protocol/bonfire/v1/hub_plugins_pb";
-import { Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
+import { AttachmentSchema, Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
 import { HubTerminal } from "./HubTerminal";
@@ -319,6 +321,27 @@ function personaHttpError(status: number): string {
   }
 }
 
+function uploadHttpError(status: number): string {
+  switch (status) {
+    case 401:
+      return "登录已失效，重新配对后再试";
+    case 403:
+      return "这台设备没有上传权限";
+    case 404:
+      return "会话或文件区不可用";
+    case 413:
+      return "文件太大";
+    case 502:
+      return "文件没传到那台电脑，再试一次";
+    case 503:
+      return "那台电脑离线了";
+    case 507:
+      return "Firelink 的文件区满了";
+    default:
+      return `Firelink 出错了（${status}），再试一次`;
+  }
+}
+
 /** Rejects with the reason in the user's words (ui-guidelines 5.4, 11.4). */
 async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
   try {
@@ -470,6 +493,7 @@ export class HubTransport implements Transport {
   /** For good: signed out, or turned away. */
   stop(): void {
     this.stopped = true;
+    clearDraftFiles(this);
     this.mediaAbort.abort();
     void this.terminal?.close();
     clearInterval(this.ticker);
@@ -687,11 +711,10 @@ export class HubTransport implements Transport {
   // --- Transport: actions ------------------------------------------------------
 
   /**
-   * `messageId`: the draft's, kept by the caller across retries of the same
-   * words, so the hub and the daemon type it once (docs/protocol.md §8.1);
-   * none: a fresh one, for words sent once.
+   * `messageId` identifies the draft across retries (docs/protocol.md §8.1).
+   * Callers sending a one-off message can let the transport generate it.
    */
-  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void> {
+  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments: UploadedFile[] = []): Promise<void> {
     const s = this.summary(sessionId);
     const busy = s?.state === SessionState.WORKING;
     const reply = await plain(
@@ -700,6 +723,7 @@ export class HubTransport implements Transport {
         value: create(SendMessageSchema, {
           session: refOf(sessionId),
           text,
+          attachments: attachments.map((file) => create(AttachmentSchema, { ...file, size: BigInt(file.size) })),
           clientMsgId: messageId ?? crypto.randomUUID(),
           delivery: busy && delivery ? delivery : "",
         }),
@@ -711,6 +735,43 @@ export class HubTransport implements Transport {
     }
     // Nothing was typed: not a success (no 「已回答」), and safe to send again.
     if (reply.body.case === "sendResult" && reply.body.value.delivery === PDelivery.NONE) throw new Error("什么都没打进去");
+  }
+
+  canUpload(_sessionId: string): boolean {
+    return !this.crossOrigin;
+  }
+
+  async upload(sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
+    if (!this.canUpload(sessionId)) throw new Error("请从该空间自己的网页地址打开后再上传文件");
+    const http = this.opts.fetch ?? globalThis.fetch;
+    const query = new URLSearchParams({ session: sessionId, name });
+    const desktop = typeof window !== "undefined" && Boolean(window.bonfireDesktop);
+    // Stream through Electron's protocol handler so it can bound the body as it reads.
+    const payload: RequestInit & { duplex?: "half" } = desktop
+      ? { body: file.stream(), duplex: "half" }
+      : { body: file };
+    let res: Response;
+    try {
+      res = await http(`/v1/uploads?${query}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        ...payload,
+        signal,
+      });
+    } catch (e) {
+      signal?.throwIfAborted();
+      throw new Error("连不上 Firelink，再试一次", { cause: e });
+    }
+    if (!res.ok) throw new Error(uploadHttpError(res.status));
+
+    const body = (await res.json().catch(() => null)) as { blob_id?: unknown; name?: unknown; mime?: unknown; size?: unknown } | null;
+    if (
+      typeof body?.blob_id !== "string" || !/^[0-9a-f]{32}$/u.test(body.blob_id) ||
+      typeof body.name !== "string" || typeof body.mime !== "string" ||
+      typeof body.size !== "number" || !Number.isSafeInteger(body.size) || body.size < 0
+    ) throw new Error("Firelink 没有返回文件信息，再试一次");
+    return { blobId: body.blob_id, name: body.name, mime: body.mime, size: body.size };
   }
 
   async interrupt(sessionId: string): Promise<void> {

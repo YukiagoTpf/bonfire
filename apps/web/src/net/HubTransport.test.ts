@@ -161,6 +161,66 @@ describe("HubTransport", () => {
     await expect(sent).resolves.toBeUndefined();
   });
 
+  it("posts a Blob in the browser and sends the returned file in an attachment-only message", async () => {
+    const blobId = "0123456789abcdef0123456789abcdef";
+    const http = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      blob_id: blobId, name: "my_notes.txt", mime: "text/plain", size: 5,
+    }, { status: 201 }));
+    const { t, last } = setup(http);
+    await online(last());
+    const blob = new Blob(["hello"], { type: "text/plain" });
+    const signal = new AbortController().signal;
+    expect(t.canUpload(KEY)).toBe(true);
+    const uploaded = await t.upload(KEY, blob, "my notes.txt", signal);
+    expect(http).toHaveBeenCalledWith("/v1/uploads?session=m1%2Fnative%2Fclaude%3Aa&name=my+notes.txt", {
+      method: "POST", credentials: "same-origin", headers: { "Content-Type": "text/plain" }, body: blob, signal,
+    });
+    expect(uploaded).toEqual({ blobId, name: "my_notes.txt", mime: "text/plain", size: 5 });
+
+    const sent = t.send(KEY, "", undefined, "draft-id", [uploaded]);
+    await flush();
+    expect(lastBody(last(), "sendMessage")).toMatchObject({
+      text: "", clientMsgId: "draft-id", attachments: [{ ...uploaded, size: 5n }],
+    });
+    last().reply(last().requests("sendMessage")[0]!.id, { case: "sendResult", value: create(SendResultSchema, { delivery: Delivery.YES }) });
+    await expect(sent).resolves.toBeUndefined();
+    t.stop();
+  });
+
+  it("streams the desktop upload through the relative protocol URL", async () => {
+    const http = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      blob_id: "0123456789abcdef0123456789abcdef", name: "notes.txt", mime: "application/octet-stream", size: 5,
+    }, { status: 201 }));
+    const { t } = setup(http);
+    vi.stubGlobal("window", { bonfireDesktop: {} });
+    try {
+      await t.upload(KEY, new Blob(["hello"]), "notes.txt");
+      const [url, init] = http.mock.calls[0]!;
+      expect(String(url)).toMatch(/^\/v1\/uploads\?/u);
+      expect(init).toMatchObject({
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" },
+        duplex: "half", body: expect.any(ReadableStream),
+      });
+      expect(await new Response(init?.body).text()).toBe("hello");
+    } finally {
+      vi.unstubAllGlobals();
+      t.stop();
+    }
+  });
+
+  it.each([
+    [413, "文件太大"],
+    [507, "文件区满了"],
+    [503, "电脑离线了"],
+    [502, "文件没传到"],
+    [404, "会话或文件区不可用"],
+    [403, "没有上传权限"],
+  ])("explains upload HTTP %s", async (status, message) => {
+    const { t } = setup(async () => new Response(null, { status }));
+    await expect(t.upload(KEY, new Blob(), "notes.txt")).rejects.toThrow(message);
+    t.stop();
+  });
+
   it("while it works, the delivery the user picked goes along", async () => {
     const { t, last } = setup();
     await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", state: SessionState.WORKING })]);
@@ -937,6 +997,9 @@ describe("HubTransport", () => {
 
       // Avatar writes are refused on cross-origin extra spaces (GET-only CORS).
       await expect(t.uploadFireKeeperAvatar(new Blob([new Uint8Array([1])], { type: "image/png" }))).rejects.toThrow("网页地址");
+      expect(t.canUpload(KEY)).toBe(false);
+      await expect(t.upload(KEY, new Blob(["hello"]), "notes.txt")).rejects.toThrow("网页地址");
+      expect(fetchCalls).toHaveLength(2);
 
       // Stopping revokes cached object URLs.
       t.stop();

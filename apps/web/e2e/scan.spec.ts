@@ -73,6 +73,16 @@ for (const size of SIZES) {
         await page.locator(ready).first().waitFor({ timeout: 10_000 });
         await expect(page.locator("[data-loading-chunk]")).toHaveCount(0, { timeout: 10_000 });
         await page.evaluate(() => document.fonts.ready);
+        // Images that finish late grow the conversation, and the session
+        // scroller follows that growth (ResizeObserver). Let both settle so
+        // the screenshot does not depend on load timing. The page's timers
+        // are paused, so poll from here, bounded (lazy images may never load).
+        for (let i = 0; i < 20; i++) {
+          const loaded = await page.evaluate(() => [...document.images].every((img) => img.complete || img.loading === "lazy"));
+          if (loaded) break;
+          await page.waitForTimeout(100);
+        }
+        await page.waitForTimeout(150);
         const where = `${screen}/${state} @${size.name} ${theme}`;
         const found = await page.evaluate(inspectPage);
         for (const e of errors) problems.push(`${where}: console: ${e}`);

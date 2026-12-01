@@ -13,6 +13,8 @@ import app.bonfire.net.HubLink
 import app.bonfire.net.LocalNetwork
 import bonfire.v1.ClientHello
 import bonfire.v1.ClientState
+import bonfire.v1.DeviceRole
+import bonfire.v1.Env
 import bonfire.v1.Envelope
 import bonfire.v1.Interaction
 import bonfire.v1.Subscribe
@@ -60,6 +62,7 @@ internal class ShellWires(
         var helloId = 0L
         var opened = false
         var push: Job? = null
+        var ports: ShellPorts? = null
     }
 
     private val locks = mutableMapOf<String, Mutex>()
@@ -138,7 +141,7 @@ internal class ShellWires(
         val wire = active?.takeIf { it.id == id } ?: return
         val bytes = frame.toByteString()
         val env = decode(bytes) ?: return
-        if (NativeReplies.reserved(env.id) || NativeReplies.reserved(env.reply_to)) return
+        if (NativeReplies.reserved(env.id) || NativeReplies.reserved(env.reply_to) || env.usesNativeTunnelId()) return
         if (wire.hello == null) {
             val hello = env.client_hello ?: return
             if (hello.device_id != wire.account.deviceId || env.id == 0L ||
@@ -158,6 +161,28 @@ internal class ShellWires(
 
     fun close() {
         active?.let { finish(it, 1001) }
+    }
+
+    fun requireOwner(account: HubAccount) {
+        val welcome = active?.takeIf { it.account.token == account.token && it.account.hubId == account.hubId }?.welcome
+        if (account.hubId in forgetting || !ownerSpace(account.role, welcome?.role)) {
+            throw BridgeFailure("forbidden", "只有主人设备能使用这个功能")
+        }
+    }
+
+    fun ports(space: ShellHttp.Space, target: PortTarget): ShellPorts {
+        val account = space.account
+        if (space.retired || hubs.activeHubId.value != account.hubId) {
+            throw BridgeFailure("no_space", "空间已切换")
+        }
+        requireOwner(account)
+        val ports = active?.takeIf { it.account.token == account.token && it.account.hubId == account.hubId }?.ports
+            ?: throw NativeReplies.disconnected()
+        val env = hubs.hubs.value.firstOrNull { it.account.hubId == account.hubId }
+            ?.fleet?.envs?.get("${target.machine}/${target.env}")
+        if (env == null) throw HubError("env_offline", "电脑不在线")
+        if (!env.tunnelCapable()) throw HubError("unsupported", "这个环境不支持端口转发")
+        return ports
     }
 
     fun refreshPush() {
@@ -183,7 +208,11 @@ internal class ShellWires(
     fun forget(hub: String, value: Boolean) {
         if (value) {
             forgetting += hub
-            active?.takeIf { it.account.hubId == hub }?.push?.cancel()
+            active?.takeIf { it.account.hubId == hub }?.let {
+                it.push?.cancel()
+                it.ports?.close()
+                it.ports = null
+            }
         } else {
             forgetting -= hub
         }
@@ -198,6 +227,7 @@ internal class ShellWires(
         if (active !== wire) return
         active = null
         http = null
+        wire.ports?.close()
         wire.peer?.close()
         wire.push?.cancel()
         wire.job.cancel()
@@ -215,7 +245,7 @@ internal class ShellWires(
                     event(wire, "open")
                 }
                 wire.hello?.let { if (!peer.send(it)) peer.close() }
-            }) { frame, env ->
+            }, onTunnel = { wire.ports?.receive(it) }) { frame, env ->
                 if (wire.welcome == null) {
                     val welcome = env?.welcome
                     if (welcome != null) {
@@ -224,6 +254,9 @@ internal class ShellWires(
                             return@read
                         }
                         wire.welcome = welcome
+                        if (ownerSpace(wire.account.role, welcome.role)) {
+                            wire.ports = ShellPorts(scope, peer, peer::event)
+                        }
                         http = wire.account to peer.http
                         hubs.shellWelcome(wire.account.hubId, welcome, via)
                         if (!foreground) peer.background()
@@ -352,6 +385,9 @@ private class WirePeer(
 
     fun send(bytes: ByteString): Boolean = socket.send(bytes)
 
+    fun event(frame: Envelope): Boolean =
+        send(Envelope.ADAPTER.encode(frame.copy(v = HubLink.PROTOCOL_VERSION)).toByteString()).also { if (!it) socket.cancel() }
+
     override suspend fun call(body: Envelope, timeout: Long): Envelope =
         replies.call(body, timeout) { send(Envelope.ADAPTER.encode(it).toByteString()) }
 
@@ -362,7 +398,7 @@ private class WirePeer(
             client_state = ClientState(foreground = false))).toByteString())
     }
 
-    suspend fun read(onOpen: () -> Unit, onFrame: suspend (ByteString, Envelope?) -> Unit): Int {
+    suspend fun read(onOpen: () -> Unit, onTunnel: (Envelope) -> Unit = {}, onFrame: suspend (ByteString, Envelope?) -> Unit): Int {
         try {
             for (packet in packets) {
                 when (packet) {
@@ -370,7 +406,7 @@ private class WirePeer(
                     is Packet.Binary -> {
                         queued.addAndGet(-packet.bytes.size.toLong())
                         val env = parseLargeFrame(packet.bytes, ::decode)
-                        if (env == null || !replies.receive(env)) onFrame(packet.bytes, env)
+                        if (env == null || !replies.receive(env, onTunnel)) onFrame(packet.bytes, env)
                         if (rejected) break
                     }
                 }
@@ -392,3 +428,8 @@ private class WirePeer(
         replies.close()
     }
 }
+
+internal fun ownerSpace(accountRole: String, wireRole: DeviceRole?) =
+    accountRole == "owner" && (wireRole == null || wireRole == DeviceRole.DEVICE_ROLE_OWNER)
+
+internal fun Env.tunnelCapable() = host_kind.isEmpty() || host_kind == "herdr" || "tunnel" in caps

@@ -21,7 +21,9 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | App 内更新 | `Updater` 不变。页面经桥看状态、点「更新」 |
 | 扫码 | Google code scanner，经桥返回扫到的文字 |
 | 选文件、拍照 | WebView 的文件选择交给系统选择器；`accept` 是图片时可以拍照 |
-| 打开文件 | 页面要打开的附件由原生下载，用 `FileProvider` 交给别的 App |
+| 打开文件 | 附件由原生下载。HTML 在独立的原生 WebView 打开；其余用 `FileProvider` 交给别的 App |
+| 端口转发 | 主人设备可在独立的原生 WebView 打开电脑上的网页。监听回环地址，隧道走当前页面的连接（第 5.2 节） |
+| 人设图 | 原生代主人设备上传和删除（第 6 节） |
 | 深链 | `bonfire://kindle`、`approve`、`warp`、`space`、`project`、`home`、`home/needs_you`、`pair-request`，原生解析后发给页面（第 4.3 节 `route`） |
 | 返回键、键盘、系统栏、折叠屏、深色 | 第 7 节 |
 
@@ -68,7 +70,10 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | `uploadEnd` | `{upload}` | `{status, body}`，`body` 是 hub 的 JSON 回复（≤ 64 KiB） |
 | `uploadAbort`（cast） | `{upload}` | |
 | `openExternal` | `{url}` | 只收 `http`、`https` |
-| `openFile` | `{path, name, type}` | `path` 为 `/v1/blobs/<32 位十六进制>`，可带 `?session=<会话键>` 供 hub 在缓存未命中时回源。原生下载后交给别的 App |
+| `openFile` | `{path, name, type}` | `path` 为 `/v1/blobs/<32 位十六进制>`，可带 `?session=<会话键>` 供 hub 在缓存未命中时回源。HTML 原生预览，其余交给别的 App |
+| `portTitle` | `{machine, env, port}` | 探测 `/` 并缓存 60 秒。返回标题，无标题是空字符串，连不上是 `null` |
+| `openPort` | `{machine, env, port, path}` | 打开原生端口页。`path` 从单个 `/` 开始；可带查询和片段 |
+| `persona` | `{family, method, b64?, type?}` | 仅主人。`PUT` 需 base64 图和图片 MIME 类型，`DELETE` 只传家族和方法。返回 `{status, body}`，`body` 为原样 JSON 文本或空字符串 |
 | `settings` | 无 | 推送和常驻通知的设置、通知权限、版本（4.4） |
 | `setSetting` | `{key, value}` | 新的设置 |
 | `notificationSettings`（cast） | 无 | 打开系统的通知设置 |
@@ -86,6 +91,9 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | `back` | `{id}`。页面关掉最上面的面板、菜单或推入的页，回 `handled: true`；没有可关的回 `false`，原生退到后台 |
 
 配对、切换或移除空间后，原生发送新的 `state`。切空间的深链与通知先发目标空间的 `state`，再发 `route`。会话或项目在首次 fleet 到齐后打开。「需要你」定位到布局 H 根页的待答区。
+
+`AndroidState.features` 可缺省。值 `ports`、`htmlPage`、`persona` 分别表示原生端口桥、HTML 预览、人设图写入已提供。
+旧版未列出对应值时，页面视为不支持。主人角色和环境能力单独判断。`bridgeVersion` 仍为 1。
 
 Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成普通启动 Intent。从最近任务恢复或 Activity 重建时跳过旧深链。`kindle` 链接的地址已配对时，直接切到对应空间。
 
@@ -115,7 +123,13 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 
 - 原生解开收到的帧。`Welcome` 的 hub id 和设备 id 要与当前凭据一致，fleet 的更新喂给常驻通知、小组件和磁贴。页面自己的帧保持原字节。
 - 原生请求 id 从 `2^62` 起。带这些 `reply_to` 的帧由原生收下，其它回复照常交给页面。
-- 插入的只有：握手后的 `RegisterPush`、`UnregisterPush`，通知上回答的 `ResolveInteraction`，以及读卡片用的请求。
+- 插入握手后的 `RegisterPush`、`UnregisterPush`，通知上回答的 `ResolveInteraction`、读卡片请求和 `TunnelOpen`。
+- 原生隧道 id 在同一条连接内递增，前缀是 `android-native:`。页面不能发送带此前缀的隧道帧。
+- 原生隧道的 `TunnelData`、`TunnelClose` 事件由原生消化，其他隧道事件照常交给页面。
+- 只允许当前空间的主人设备打开隧道。插件环境须声明 `tunnel`，herdr 的能力由 hub 按 daemon 握手校验。
+- 原生先尝试同一个回环端口，被占就换随机端口。每个 TCP 连接各开一条隧道，分 32 KiB 传数据，写到本机后回累计 ACK。
+- 页面连接断开时监听和本地连接都关掉。端口页可刷新，重连后重新开隧道。
+- 端口页用独立 WebView 加载 `http://localhost:<本地端口>/<路径>`。开 JS，无桥、无文件访问；系统返回先回网页历史。
 
 ### 5.3 后台
 
@@ -128,8 +142,12 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 - 图片、视频、头像：页面照旧请求同源的 `/v1/blobs/<id>` 和 `/v1/personas/<family>`。两种路径只收 GET、HEAD。家族名须匹配 `^[a-z0-9_]{1,40}$`。原生带当前空间的 token 代为请求，转 `Range` 等头，按桌面的规矩回类型（只把图片、视频当原样，别的当下载）和 `Content-Security-Policy: sandbox`。上限 512 MiB。别的 `/v1/` 路径 404。
 - WebView 响应 API 不支持 304。Firelink 回 304 时，原生保留字节范围，去掉缓存验证头重取一次。媒体和上传代理拒绝重定向。
 - 上传：WebView 拦请求时拿不到请求体，所以走桥（4.2 的 `upload*`）。原生边收边转给 `POST /v1/uploads`，上限 500 MiB，空闲 10 分钟超时。换空间或移除空间时中止。
-- 头像改图（`PUT`）也拿不到请求体：Android 上先不给改，同跨域空间（`web-ui.md` 第 8.1 节）。
+- 人设图写入走桥的 `persona`。原生以当前空间的 token 请求 `/v1/personas/<family>`，跟媒体走同一路由。
+  家族名同读取，图最多 512 KiB，回复最多 64 KiB。换空间会中止在途请求。
 - 下载和「用别的 App 打开」走 `openFile`。
+- `text/html` 或文件名以 `.html` / `.htm` 结尾时，用隔离的 `https://file.bonfire.invalid/` 来源。
+  只有主框架能读附件，允许网页脚本、站点子资源和页内锚点。点外链才交给浏览器。
+  关闭时清除此站点的数据。页头可分享原文件。
 
 ## 7. 系统
 
@@ -171,9 +189,8 @@ Compose 界面里有、React 还没有的，先不带过去，以后在 React �
 
 | 功能 | 现在 |
 | --- | --- |
-| 端口转发 | 要原生在本机开端口，隧道走页面的连接；以后用第 5.2 节的插入做 |
-| HTML 附件页 | 交给别的 App 打开 |
+| 端口转发 | 原生端口页和桥已提供；React 会话入口待接 |
 | 看板（插件的列） | 没有 |
-| 各家族的人设图 | 能看，不能换 |
+| 各家族的人设图 | 原生上传、删除桥已提供；React 编辑入口待接 |
 | 草稿跟着走（`SaveDraft`） | 草稿只存在本机页面里，不同步到别的设备 |
 | 「安装 Firelink 更新」提示、电脑的「更新到 build N」、首次配置清单 | 没有 |

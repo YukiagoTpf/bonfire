@@ -2,13 +2,17 @@ package app.bonfire.shell
 
 import app.bonfire.data.HubAccount
 import okhttp3.Call
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.TimeUnit
 
 /** Each transfer retains its original account. Retiring a space cancels its in-flight work. */
 internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
@@ -51,6 +55,30 @@ internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
     fun request(space: Space, resource: String): Request.Builder =
         Request.Builder().url(space.account.url + resource).header("Authorization", "Bonfire ${space.account.token}")
 
+    fun persona(space: Space, family: String, method: String, bytes: ByteArray, type: MediaType?): Map<String, Any> {
+        if (space.account.role != "owner") throw BridgeFailure("forbidden", "只有主人设备能修改人设图")
+        val path = checkNotNull(ShellPolicy.personaPath(family))
+        val body = object : RequestBody() {
+            override fun contentType() = type
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }
+        val client = client(space).newBuilder().retryOnConnectionFailure(false).callTimeout(30, TimeUnit.SECONDS).build()
+        val call = space.start(client, request(space, path).method(method, body).build())
+        try {
+            call.execute().use { response ->
+                val source = response.body.source()
+                if (source.request(ShellPolicy.MAX_PERSONA_REPLY + 1L)) {
+                    throw BridgeFailure("too_large", "Firelink 的回复过大")
+                }
+                return mapOf("status" to response.code, "body" to source.readUtf8())
+            }
+        } finally {
+            space.done(call)
+        }
+    }
+
     fun media(space: Space, path: String, method: String, headers: Map<String, String>): MediaResponse {
         require(ShellPolicy.media(path, method) != null)
         val client = client(space)
@@ -76,7 +104,8 @@ internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
             if (status !in 200..299 && status !in 400..599 && status != 304) throw IOException("invalid media status")
             if (received.header("Content-Length")?.toLongOrNull()?.let { it > ShellPolicy.MAX_MEDIA } == true ||
                 received.body.contentLength() > ShellPolicy.MAX_MEDIA) throw MediaTooLarge()
-            val type = ShellPolicy.mediaType(received.header("Content-Type"), status)
+            val sourceType = received.header("Content-Type")
+            val type = ShellPolicy.mediaType(sourceType, status)
             val headers = mediaHeaders.toMutableMap()
             for (name in responseHeaders) received.header(name)?.let { headers[name] = it }
             if (type == "application/octet-stream") headers["Content-Disposition"] = "attachment"
@@ -90,7 +119,7 @@ internal class ShellHttp(private val route: (HubAccount) -> OkHttpClient) {
                     space.done(call)
                 }
             }
-            return MediaResponse(status, type, headers, stream)
+            return MediaResponse(status, type, headers, stream, sourceType)
         } catch (e: Exception) {
             response?.close()
             space.done(call)
@@ -114,6 +143,7 @@ internal data class MediaResponse(
     val type: String,
     val headers: Map<String, String>,
     val body: InputStream,
+    val sourceType: String?,
 )
 
 private class BoundedMedia(input: InputStream, private val space: ShellHttp.Space, private val done: () -> Unit) :

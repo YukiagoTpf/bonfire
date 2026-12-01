@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -79,6 +80,34 @@ internal class ShellController(private val app: BonfireApp) {
     suspend fun uploadChunk(id: String, bytes: ByteArray) = uploads.chunk(id, bytes)
     suspend fun uploadEnd(id: String) = uploads.end(id)
     fun uploadAbort(id: String) = uploads.abort(id)
+    fun ports(space: ShellHttp.Space, target: PortTarget) = wires.ports(space, target)
+    fun requireOwner(space: ShellHttp.Space) = wires.requireOwner(space.account)
+
+    suspend fun portTitle(target: PortTarget): String? {
+        val space = http.current ?: return null
+        return try {
+            ports(space, target).title(target)
+        } catch (_: HubError) {
+            null
+        }
+    }
+
+    suspend fun persona(args: BridgeArgs): Map<String, Any> {
+        val space = http.current ?: throw BridgeFailure("no_space", "还没有连接 Firelink")
+        requireOwner(space)
+        val family = args.text("family", 40)
+        val method = args.text("method", 6)
+        val bytes = if (method == "PUT") args.bytes("b64", ShellPolicy.MAX_PERSONA) else ByteArray(0)
+        val type = if (method == "PUT") ShellPolicy.personaImageType(args.text("type", 256)) else null
+        val result = try {
+            withContext(Dispatchers.IO) { http.persona(space, family, method, bytes, type) }
+        } catch (_: IOException) {
+            if (space.retired) throw BridgeFailure("no_space", "空间已切换")
+            throw BridgeFailure("request_failed", "未确认人设图修改结果，请刷新后查看")
+        }
+        if (space.retired) throw BridgeFailure("no_space", "空间已切换")
+        return result
+    }
 
     fun emit(event: String, value: Any?) {
         page?.emit(event, value)
@@ -271,6 +300,7 @@ internal class ShellController(private val app: BonfireApp) {
             "current" to accounts.firstOrNull { it.hubId == hubs.activeHubId.value }?.bridgeSpace(),
             "attention" to accounts.filter { (summaries.value[it.hubId]?.needsYou ?: 0) > 0 }.map { it.hubId },
             "foreground" to foreground, "update" to update(), "bridgeVersion" to 1,
+            "features" to features,
         )
     }
 
@@ -285,5 +315,6 @@ internal class ShellController(private val app: BonfireApp) {
 
     private companion object {
         val validHubId = Regex("[A-Za-z0-9_.:-]{1,200}")
+        val features = listOf("ports", "htmlPage", "persona")
     }
 }

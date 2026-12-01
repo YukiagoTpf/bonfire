@@ -4,6 +4,8 @@ import app.bonfire.data.AccountStore
 import app.bonfire.data.HubAccount
 import bonfire.v1.Envelope
 import bonfire.v1.Ok
+import bonfire.v1.TunnelClose
+import bonfire.v1.TunnelData
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
@@ -99,6 +101,24 @@ class ShellContractTest {
         assertEquals(7L, router.withLink("open") { it.call(Envelope()).id })
         assertEquals(8L, router.withLink("closed") { it.call(Envelope()).id })
         assertEquals(listOf("closed"), short)
+    }
+
+    @Test fun nativeTunnelEventsAreConsumedAndPageTunnelEventsPassThrough() {
+        val replies = NativeReplies()
+        val native = mutableListOf<Envelope>()
+        val pageData = Envelope(tunnel_data = TunnelData(tunnel_id = "page-1"))
+        val pageClose = Envelope(tunnel_close = TunnelClose(tunnel_id = "page-1"))
+        val nativeData = Envelope(tunnel_data = TunnelData(tunnel_id = "android-native:1"))
+        val nativeClose = Envelope(tunnel_close = TunnelClose(tunnel_id = "android-native:1"))
+        assertFalse(replies.receive(pageData, native::add))
+        assertFalse(replies.receive(pageClose, native::add))
+        assertTrue(replies.receive(nativeData, native::add))
+        assertTrue(replies.receive(nativeClose, native::add))
+        assertEquals(listOf(nativeData, nativeClose), native)
+        assertTrue(nativeData.usesNativeTunnelId())
+        assertTrue(nativeClose.usesNativeTunnelId())
+        assertFalse(pageData.usesNativeTunnelId())
+        assertFalse(pageClose.usesNativeTunnelId())
     }
 
     @Test fun linksProduceSpaceAndRoute() {

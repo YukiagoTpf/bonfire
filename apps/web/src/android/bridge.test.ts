@@ -80,4 +80,52 @@ describe("Android bridge", () => {
     receive({ t: "ev", ev: "wire", v: { id: "one", type: "message", b64 } });
     expect(wire).toHaveBeenCalledExactlyOnceWith({ id: "one", type: "message", data: decodeBase64(b64) });
   });
+
+  it("uses the native port operations and preserves an empty or unavailable title", async () => {
+    const { endpoint, bridge, receive } = fakeEndpoint();
+    const target = { machine: "machine", env: "env", port: 5173 };
+    const empty = bridge.portTitle(target);
+    const unavailable = bridge.portTitle(target);
+    const open = bridge.openPort({ ...target, path: "/docs?tab=1#intro" });
+    expect(vi.mocked(endpoint.postMessage).mock.calls.map(([message]) => JSON.parse(message))).toEqual([
+      { t: "req", id: 1, op: "portTitle", a: target },
+      { t: "req", id: 2, op: "portTitle", a: target },
+      { t: "req", id: 3, op: "openPort", a: { ...target, path: "/docs?tab=1#intro" } },
+    ]);
+    receive({ t: "res", id: 2, ok: true, v: null });
+    receive({ t: "res", id: 1, ok: true, v: "" });
+    receive({ t: "res", id: 3, ok: true, v: null });
+    await expect(empty).resolves.toBe("");
+    await expect(unavailable).resolves.toBeNull();
+    await expect(open).resolves.toBeNull();
+  });
+
+  it("sends both persona methods and exposes the hub reply text", async () => {
+    const { endpoint, bridge, receive } = fakeEndpoint();
+    const put = { family: "fire_keeper", method: "PUT", b64: "AQI=", type: "image/png" } as const;
+    const remove = { family: "fire_keeper", method: "DELETE" } as const;
+    const writing = bridge.persona(put);
+    const deleting = bridge.persona(remove);
+    expect(vi.mocked(endpoint.postMessage).mock.calls.map(([message]) => JSON.parse(message))).toEqual([
+      { t: "req", id: 1, op: "persona", a: put },
+      { t: "req", id: 2, op: "persona", a: remove },
+    ]);
+    receive({ t: "res", id: 1, ok: true, v: { status: 200, body: '{"blob_id":"avatar"}' } });
+    receive({ t: "res", id: 2, ok: true, v: { status: 204, body: "" } });
+    await expect(writing).resolves.toEqual({ status: 200, body: '{"blob_id":"avatar"}' });
+    await expect(deleting).resolves.toEqual({ status: 204, body: "" });
+  });
+
+  it("keeps optional features compatible with bridge version 1", async () => {
+    const { bridge, receive } = fakeEndpoint();
+    const state = { spaces: [], current: null, attention: [], foreground: true, update: { state: "none" }, bridgeVersion: 1 };
+    const bootstrap = bridge.bootstrap();
+    receive({ t: "res", id: 1, ok: true, v: state });
+    expect((await bootstrap).features).toBeUndefined();
+    const listener = vi.fn();
+    bridge.onState(listener);
+    const extended = { ...state, features: ["ports", "htmlPage", "persona"] };
+    receive({ t: "ev", ev: "state", v: extended });
+    expect(listener).toHaveBeenCalledExactlyOnceWith(extended);
+  });
 });

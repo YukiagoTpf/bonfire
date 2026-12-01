@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { currentActivity } from "@/model/activity";
 import { clock, duration, elapsed } from "@/model/format";
@@ -6,10 +6,11 @@ import { useNames } from "@/model/names";
 import { segments } from "@/model/process";
 import { groupThings, openByDefault, resultLines, type Thing } from "@/model/things";
 import type { Resolution } from "@/model/transport";
-import type { Block, Role, TurnCause, TurnView } from "@/model/types";
+import type { AttachmentView, Block, Role, TurnCause, TurnView } from "@/model/types";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
-import { BackgroundTaskIcon, ContinuesIcon, TeamIcon, WakeIcon, type Icon } from "@/ui/icons";
+import { BackgroundTaskIcon, ContinuesIcon, CopyIcon, TeamIcon, WakeIcon, type Icon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { Spinner } from "@/ui/Spinner";
@@ -19,6 +20,8 @@ import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
 import { RawNotice } from "./RawNotice";
 import { ProcessGroup, WorkflowProgress } from "./ToolCalls";
+
+const COPIED_MS = 1500;
 
 const CAUSE_ICON: Record<Exclude<TurnCause, "you">, Icon> = {
   background: BackgroundTaskIcon,
@@ -72,12 +75,12 @@ export function Timeline({
     if (thing.turns.some((t) => t.blocks.some((b) => b.kind === "leader"))) defaults.add(thing.id);
   }
   return (
-    <ol className="flex flex-col gap-3">
+    <ol className="flex flex-col gap-6">
       {things.map((thing) => {
         const open = toggled[thing.id] ?? defaults.has(thing.id);
         const { lines, more } = resultLines(thing);
         return (
-          <li key={thing.id} className="flex flex-col gap-1">
+          <li key={thing.id} className="motion-appear flex flex-col gap-1">
             <Disclosure
               look="row"
               open={open}
@@ -86,11 +89,11 @@ export function Timeline({
                 <>
                   <span className="min-w-0 flex-1 truncate">{thing.title}</span>
                   {thing.running && live && !open ? <Spinner size="sm" label="工作中" /> : null}
-                  <span className="shrink-0 font-mono text-xs text-secondary">{timeRange(thing)}</span>
+                  <span className="shrink-0 font-mono text-xs text-tertiary tabular-nums">{timeRange(thing)}</span>
                 </>
               }
             >
-              <div className="flex flex-col gap-3 pt-2 pb-1">
+              <div className="flex flex-col gap-6 pt-3 pb-1">
                 {thing.turns.map((turn) => (
                   <TurnBody key={turn.id} turn={turn} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
                 ))}
@@ -105,8 +108,7 @@ export function Timeline({
                     {line.unseen ? <span className="shrink-0 text-new-text">新</span> : null}
                   </li>
                 ))}
-                {/* oxlint-disable-next-line bonfire/spacing-scale -- 20 px indent of 「还有 N 条」: off the 2.4 scale; moving it changes the layout, so it waits for a decision */}
-                {more ? <li className="pl-5 text-xs text-tertiary">还有 {more} 条</li> : null}
+                {more ? <li className="pl-6 text-xs text-tertiary">还有 {more} 条</li> : null}
               </ul>
             ) : null}
           </li>
@@ -130,7 +132,7 @@ function TurnBody({
   onOpenSession?: (id: string) => void;
 }) {
   return (
-    <article className="flex flex-col gap-2">
+    <article className="motion-appear flex flex-col gap-3">
       <TurnStart turn={turn} />
       {segments(turn.blocks).map((segment) =>
         segment.kind === "process" ? (
@@ -151,52 +153,85 @@ const turnTotal = (ms: number) => (ms >= 60_000 ? `这一轮 ${duration(ms)}` : 
 /**
  * The turn's last line. Running: a spinner and what it does now (「跑
  * `npm test` · 12 秒」), the step's time by the second and, past a
- * minute, the turn's (ui-guidelines 9.7). Interrupted: when, in secondary
- * words; the user stopped it, so it is not an error (5.5).
+ * minute, the turn's (ui-guidelines 9.7). Interrupted: when, muted;
+ * the user stopped it, so it is not an error (5.5).
  */
 function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: number }) {
   if (turn.state === "interrupted") {
-    return <p className="text-xs text-secondary">已中断 · {clock(turn.endedAt ?? turn.startedAt)}</p>;
+    return <p className="text-xs text-tertiary tabular-nums">已中断 · {clock(turn.endedAt ?? turn.startedAt)}</p>;
   }
   if (turn.state !== "running" || !live) return null;
   const activity = currentActivity(turn);
   return (
-    <p className="flex min-h-6 min-w-0 items-center gap-2 text-xs text-secondary">
+    <p className="flex min-h-6 min-w-0 items-center gap-2 text-sm text-secondary">
       <Spinner size="sm" />
       <span className="min-w-0 truncate">
         {activity.verb}
-        {activity.subject ? <span className="ml-1 font-mono">{activity.subject}</span> : null}
+        {activity.subject ? <span className="ml-1 font-mono text-xs">{activity.subject}</span> : null}
       </span>
       {activity.since !== undefined ? (
-        <span className="shrink-0">
+        <span className="shrink-0 text-xs text-tertiary tabular-nums">
           · <Elapsed since={activity.since} now={now} format={elapsed} />
         </span>
       ) : null}
-      <span className="ml-auto shrink-0">
+      <span className="ml-auto shrink-0 text-xs text-tertiary tabular-nums">
         <Elapsed since={turn.startedAt} now={now} every="minute" format={turnTotal} />
       </span>
     </p>
   );
 }
 
+/** Right-aligned user bubble in Smith/Leader timelines with hover copy action under the bubble (short leave delay). */
+function UserMessageBubble({
+  text,
+  attachments,
+  label,
+}: {
+  text: string;
+  attachments?: readonly AttachmentView[];
+  label?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const files = attachments ?? [];
+  return (
+    <div className="group/msg flex max-w-4/5 flex-col items-end gap-1 self-end">
+      {label ? <span className="text-xs text-tertiary">{label}</span> : null}
+      {files.length > 0 ? <MediaBlock files={files} align="end" /> : null}
+      {text ? (
+        <>
+          <div className="rounded-bubble rounded-br-sm bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text">
+            {text}
+          </div>
+          <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-fast delay-150 group-hover/msg:opacity-100 group-hover/msg:delay-0 group-focus-within/msg:opacity-100 group-focus-within/msg:delay-0 pointer-coarse:opacity-100">
+            <IconButton
+              icon={CopyIcon}
+              size="sm"
+              variant="ghost"
+              label={copied ? "已复制" : "复制消息"}
+              done={copied}
+              onClick={() => {
+                navigator.clipboard
+                  ?.writeText(text)
+                  .then(() => setCopied(true))
+                  .catch(() => {});
+              }}
+            />
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function TurnStart({ turn }: { turn: TurnView }) {
   if (turn.cause === "you") {
-    const files = turn.attachments ?? [];
-    if (files.length === 0) {
-      return (
-        // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of the user's message: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-        <div className="ml-12 self-end rounded-xl bg-selected px-3 py-2 text-sm whitespace-pre-wrap text-text select-text">{turn.prompt}</div>
-      );
-    }
-    return (
-      // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of the user's message: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-      <div className="ml-12 flex flex-col items-end gap-1.5 self-end">
-        <MediaBlock files={files} align="end" />
-        {turn.prompt ? (
-          <div className="rounded-xl bg-selected px-3 py-2 text-sm whitespace-pre-wrap text-text select-text">{turn.prompt}</div>
-        ) : null}
-      </div>
-    );
+    return <UserMessageBubble text={turn.prompt} attachments={turn.attachments} />;
   }
   if (turn.cause === "team") {
     return <TeamWords texts={[turn.prompt]} />;
@@ -204,7 +239,7 @@ function TurnStart({ turn }: { turn: TurnView }) {
   return (
     <p className="flex items-center gap-1.5 text-xs text-secondary">
       <CauseMark cause={turn.cause} />
-      {turn.prompt}
+      <span>{turn.prompt}</span>
     </p>
   );
 }
@@ -220,9 +255,9 @@ function TeamWords({ texts }: { texts: string[] }) {
         </>
       }
     >
-      <div className="ml-2 flex flex-col gap-1.5 border-l border-border py-1 pl-4">
+      <div className="ml-1.5 flex flex-col gap-1.5 border-l border-border py-1 pl-3">
         {texts.map((text) => (
-          <p key={text} className="text-xs whitespace-pre-wrap text-secondary select-text">
+          <p key={text} className="text-sm whitespace-pre-wrap text-secondary select-text">
             {text}
           </p>
         ))}
@@ -263,14 +298,7 @@ function BlockView({
     case "files":
       return <MediaBlock files={block.files} />;
     case "interjection":
-      return (
-        // oxlint-disable-next-line bonfire/spacing-scale -- 48 px left of a message sent mid-turn: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-        <div className="ml-12 flex flex-col items-end gap-1 self-end">
-          <span className="text-xs text-secondary">中途补充</span>
-          {block.attachments?.length ? <MediaBlock files={block.attachments} align="end" /> : null}
-          {block.text ? <span className="rounded-xl bg-selected px-3 py-1.5 text-sm whitespace-pre-wrap select-text">{block.text}</span> : null}
-        </div>
-      );
+      return <UserMessageBubble text={block.text} attachments={block.attachments} label="中途补充" />;
     case "team":
       return <TeamWords texts={block.texts} />;
     case "leader":
@@ -278,7 +306,7 @@ function BlockView({
     // Drawn as a card in a chat (ChatTimeline); here, where it went, in one line.
     case "handoff":
       return (
-        <p className="text-xs text-secondary">
+        <p className="text-sm text-secondary">
           {block.sentAt ? "已交给" : "要交给"} {block.project}：{block.text}
         </p>
       );

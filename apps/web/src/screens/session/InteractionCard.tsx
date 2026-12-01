@@ -7,6 +7,7 @@ import { allowNeedsConfirm, destructiveConfirm, destructiveLine, SCOPE_WORDS, sc
 import { MaybeDoneError, type Resolution } from "@/model/transport";
 import type { InteractionView, PermissionScope } from "@/model/types";
 import { permissionModeName, permissionToolWords } from "@/model/words";
+import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
@@ -20,6 +21,8 @@ import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Menu, MenuChoices, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Pill } from "@/ui/Pill";
+import { StatusDot } from "@/ui/StatusDot";
+import { Textarea } from "@/ui/Textarea";
 
 import { AnsweredLine } from "../cards/AnsweredLine";
 import { FormCard } from "./FormCard";
@@ -57,7 +60,7 @@ export function InteractionCard({
 
   if (interaction.state !== "pending") return <Resolved interaction={interaction} />;
   return (
-    <div data-pending-card={interaction.kind} className="flex scroll-my-24 flex-col gap-2">
+    <div key={interaction.id} data-pending-card={interaction.kind} className="motion-appear flex scroll-my-24 flex-col gap-2">
       <PendingCard key={interaction.id} interaction={interaction} busy={busy} act={act} />
       {error ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
@@ -77,7 +80,6 @@ function PendingCard({
   busy: string | null;
   act: (key: string, resolution: Resolution) => () => Promise<void>;
 }) {
-
   switch (interaction.kind) {
     case "permission":
       return <PermissionCard interaction={interaction} busy={busy} act={act} />;
@@ -89,8 +91,8 @@ function PendingCard({
       return (
         <Card padding="sm" accent="waiting">
           <CardTitle icon={QuestionIcon}>{interaction.title}</CardTitle>
-          {interaction.detail ? <p className="mt-1 text-xs text-secondary">{interaction.detail}</p> : null}
-          <div className="mt-3 flex flex-wrap gap-2">
+          {interaction.detail ? <p className="mt-1.5 text-sm text-secondary">{interaction.detail}</p> : null}
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
             {interaction.options.map((option) => (
               <Button key={option.key} size="sm" busy={busy === option.key} onClick={act(option.key, { kind: "dialog", key: option.key })}>
                 {option.label}
@@ -102,6 +104,17 @@ function PendingCard({
     case "form":
       return <FormCard key={interaction.id} interaction={interaction} busy={busy} act={act} />;
   }
+}
+
+/** Calm waiting cue in the card header: red dot + 「要你回答」 (4.3). */
+function WaitingCue() {
+  const names = useNames();
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-waiting-text">
+      <StatusDot tone="waiting" />
+      <span>{names.waiting}</span>
+    </span>
+  );
 }
 
 /**
@@ -141,7 +154,7 @@ function PermissionCard({
           <CodeBlock code={interaction.summary} lines={6} label={words.codeLabel} />
         </div>
       ) : null}
-      {interaction.reason ? <p className="mt-2 text-xs text-secondary">{interaction.reason}</p> : null}
+      {interaction.reason ? <p className="mt-2 text-sm text-secondary">{interaction.reason}</p> : null}
       {interaction.destructive ? (
         <div className="mt-2">
           <Notice tone="warning" live={false}>
@@ -160,54 +173,54 @@ function PermissionCard({
             sendLabel="拒绝并发出说明"
             onSend={(text) => void act("deny-why", { kind: "permission", allow: false, message: text })()}
           />
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setExplaining(false)}>
               取消
             </Button>
           </div>
         </div>
       ) : (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
           {offered.length > 0 && (offered.length > 1 || !defaultScope) ? (
-            <Pill
-              label="范围"
-              tone={scope === "always" ? "warning" : "default"}
-              disabled={busy !== null}
-              menu={
-                <MenuChoices
-                  label="允许的范围"
-                  value={scope ?? ""}
-                  options={offered.map((o) => ({ value: o.scope, label: SCOPE_WORDS[o.scope].allow, detail: o.detail, warning: o.warning }))}
-                  onChange={(next) => setSelectedScope(next || undefined)}
-                />
-              }
-            >
-              {scope ? `范围：${SCOPE_WORDS[scope].pill}` : "选择允许范围"}
-            </Pill>
-          ) : null}
-          <span className="ml-auto flex gap-2">
-            {scope ? (
-              <Button size="sm" busy={busy === "allow"} onClick={allowNeedsConfirm(interaction) ? () => setConfirming(true) : allow}>
-                {SCOPE_WORDS[scope].allow}
-              </Button>
-            ) : null}
-            {interaction.rejectWithMessage ? (
-              <Menu
-                trigger={
-                  <Button size="sm" variant="ghost" busy={busy === "deny"}>
-                    拒绝
-                  </Button>
+            <span className="mr-auto">
+              <Pill
+                label="范围"
+                tone={scope === "always" ? "warning" : "default"}
+                disabled={busy !== null}
+                menu={
+                  <MenuChoices
+                    label="允许的范围"
+                    value={scope ?? ""}
+                    options={offered.map((o) => ({ value: o.scope, label: SCOPE_WORDS[o.scope].allow, detail: o.detail, warning: o.warning }))}
+                    onChange={(next) => setSelectedScope(next || undefined)}
+                  />
                 }
               >
-                <MenuItem onSelect={() => void deny()}>拒绝</MenuItem>
-                <MenuItem onSelect={() => setExplaining(true)}>拒绝并说明…</MenuItem>
-              </Menu>
-            ) : (
-              <Button size="sm" variant="ghost" busy={busy === "deny"} onClick={deny}>
-                拒绝
-              </Button>
-            )}
-          </span>
+                {scope ? `范围：${SCOPE_WORDS[scope].pill}` : "选择允许范围"}
+              </Pill>
+            </span>
+          ) : null}
+          {scope ? (
+            <Button size="sm" busy={busy === "allow"} onClick={allowNeedsConfirm(interaction) ? () => setConfirming(true) : allow}>
+              {SCOPE_WORDS[scope].allow}
+            </Button>
+          ) : null}
+          {interaction.rejectWithMessage ? (
+            <Menu
+              trigger={
+                <Button size="sm" variant="ghost" busy={busy === "deny"}>
+                  拒绝
+                </Button>
+              }
+            >
+              <MenuItem onSelect={() => void deny()}>拒绝</MenuItem>
+              <MenuItem onSelect={() => setExplaining(true)}>拒绝并说明…</MenuItem>
+            </Menu>
+          ) : (
+            <Button size="sm" variant="ghost" busy={busy === "deny"} onClick={deny}>
+              拒绝
+            </Button>
+          )}
         </div>
       )}
       {scope ? (
@@ -226,10 +239,13 @@ function PermissionCard({
 
 function CardTitle({ icon: IconGlyph, children }: { icon: Icon; children: string }) {
   return (
-    <h3 className="flex items-center gap-2 text-sm text-text">
-      <IconGlyph aria-hidden className="size-4 shrink-0 text-waiting-text" />
-      <span className="min-w-0 flex-1">{children}</span>
-    </h3>
+    <div className="flex items-center gap-2">
+      <h3 className="flex min-w-0 flex-1 items-center gap-2 text-base font-medium text-text">
+        <IconGlyph aria-hidden className="size-4 shrink-0 text-waiting-text" />
+        <span className="min-w-0 flex-1 truncate">{children}</span>
+      </h3>
+      <WaitingCue />
+    </div>
   );
 }
 
@@ -300,20 +316,28 @@ function QuestionCard({
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- forwards ←, → and number keys from the card's own buttons */}
       <div ref={card} onKeyDown={onKeyDown} className="flex flex-col gap-3">
         {!onlyOne ? (
-          <div className="flex min-h-7 items-center gap-1 text-xs text-secondary">
-            {step > 0 ? <IconButton icon={BackIcon} label="上一题" size="sm" onClick={() => go(step - 1)} /> : null}
-            <span className="tabular-nums">{step < count ? `第 ${step + 1} / ${count} 题` : "核对答案"}</span>
+          <div className="flex min-h-ctl-sm items-center gap-1.5 text-xs text-secondary">
+            {step > 0 ? <IconButton icon={BackIcon} label="上一题" size="sm" variant="ghost" onClick={() => go(step - 1)} /> : null}
+            <span className="min-w-0 flex-1 tabular-nums">{step < count ? `第 ${step + 1} / ${count} 题` : "核对答案"}</span>
+            <WaitingCue />
           </div>
         ) : null}
         {q && current ? (
           <>
-            <h3 className="flex items-start gap-2 text-sm text-text">
-              <QuestionIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-waiting-text" />
-              <span className="min-w-0 flex-1">
-                {q.header ? <span className="mr-2 rounded-sm bg-surface-sunken px-1.5 text-xs text-secondary">{q.header}</span> : null}
-                {q.question}
-              </span>
-            </h3>
+            <div className="flex items-start gap-2">
+              <h3 className="flex min-w-0 flex-1 items-start gap-2 text-base font-medium text-text">
+                <QuestionIcon aria-hidden className="mt-1 size-4 shrink-0 text-waiting-text" />
+                <span className="min-w-0 flex-1">
+                  {q.header ? (
+                    <span className="mr-2 inline-flex align-middle">
+                      <Badge>{q.header}</Badge>
+                    </span>
+                  ) : null}
+                  {q.question}
+                </span>
+              </h3>
+              {onlyOne ? <WaitingCue /> : null}
+            </div>
             <ChoiceList
               key={step}
               handle={list}
@@ -344,7 +368,7 @@ function QuestionCard({
               }}
             />
             {q.multiSelect || current.own.trim() ? (
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
                 {onlyOne ? (
                   <Button size="sm" disabled={!answered(current)} busy={busy} onClick={() => submit()}>
                     提交回答
@@ -365,7 +389,7 @@ function QuestionCard({
                   <button
                     type="button"
                     onClick={() => go(index)}
-                    className="flex min-h-11 w-full cursor-pointer flex-col items-start rounded-lg px-2 py-1.5 text-left hover:bg-hover"
+                    className="flex min-h-ctl-row w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                   >
                     <span className="text-xs text-secondary">{question.header || question.question}</span>
                     <span className="text-sm text-text">{answerWords(answers[index]) || "还没答"}</span>
@@ -373,7 +397,7 @@ function QuestionCard({
                 </li>
               ))}
             </ul>
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-2">
               <Button ref={submitButton} size="sm" disabled={!answers.every(answered)} busy={busy} onClick={() => submit()}>
                 提交回答
               </Button>
@@ -404,13 +428,12 @@ function PlanCard({
       <PlanBody markdown={interaction.markdown} />
       {rejecting ? (
         <div className="mt-3 flex flex-col gap-2">
-          <textarea
+          <Textarea
             aria-label="打回的理由"
             placeholder="哪里要改"
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
             rows={3}
-            className="w-full resize-none rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none placeholder:text-tertiary focus:border-border-strong"
           />
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setRejecting(false)}>
@@ -422,7 +445,7 @@ function PlanCard({
           </div>
         </div>
       ) : (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap justify-end gap-2">
           {/* How it goes on, in the agent's own words (11.2); never left for the agent to pick (iOS PlanForm). */}
           {acceptEditsMode ? (
             <Button size="sm" busy={busy === "approve-edits"} onClick={act("approve-edits", { kind: "plan", approve: true, mode: acceptEditsMode })}>
@@ -457,7 +480,7 @@ function PlanBody({ markdown }: { markdown: string }) {
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="flex min-h-8 w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+          className="flex min-h-ctl-row w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         >
           {open ? "收起" : "显示全部"}
         </button>

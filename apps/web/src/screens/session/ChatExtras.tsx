@@ -72,7 +72,7 @@ export function ChatExtras({
       {target ? (
         <p className="flex min-w-0 items-center gap-1 text-xs text-secondary">
           <span className="min-w-0 truncate">{`交给 ${names.keeper(target)}`}</span>
-          <IconButton icon={CloseIcon} size="sm" label={`不交给 ${names.keeper(target)}`} onClick={() => onTarget(null)} />
+          <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`不交给 ${names.keeper(target)}`} onClick={() => onTarget(null)} />
         </p>
       ) : null}
       {quick.length ? (

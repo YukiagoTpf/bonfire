@@ -40,7 +40,7 @@ import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { composerIsCompact } from "./compactControls";
 import { useSpaceDraft } from "@/spaces";
 import { ConnectionLine } from "../main/parts";
-import { EarlierTurns, useSessionScroll } from "./EarlierTurns";
+import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
@@ -113,7 +113,7 @@ export function SessionView({
   const [draft, setDraft] = useSpaceDraft(`session:${sessionId}`);
   const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
   const [view, setView] = useState<"talk" | "team">("talk");
-  const { scroller, onScroll, beginHold, endHold } = useSessionScroll(sessionId);
+  const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(sessionId);
   const setDraftFor = (_id: string, next: string | ((cur: string) => string)) => setDraft(next);
   const page = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -140,19 +140,21 @@ export function SessionView({
 
   return (
     <div ref={page} {...files.dropHandlers} className="relative flex h-full min-h-0 flex-col bg-bg">
-      {header ? <SessionHeader session={session} onBack={onBack} onOpenProject={onOpenProject} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} /> : terminal.open || terminal.focus ? (
-        <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-surface px-2 py-1">
-          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
-          {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" disabled={terminal.busy} onClick={terminal.focus} /> : null}
+      {header ? (
+        <SessionHeader session={session} onBack={onBack} onOpenProject={onOpenProject} actions={headerActions} onError={fail} short={shortHeader} terminal={terminal} />
+      ) : terminal.open || terminal.focus ? (
+        <div className="flex shrink-0 justify-end gap-1 border-b border-border bg-bg px-2 py-1">
+          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+          {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
         </div>
       ) : null}
       {showConnection && !hub.hub.connected ? (
-        <div className="border-b border-border bg-surface">
+        <div className="border-b border-border bg-bg">
           <ConnectionLine />
         </div>
       ) : null}
       <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
-        <div className={chat ? "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4" : "mx-auto flex max-w-3xl flex-col gap-3 px-4 py-4"}>
+        <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6">
           {intro}
           {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
           <BriefLines session={session} onOpenSession={onOpenSession} />
@@ -208,8 +210,9 @@ export function SessionView({
           )}
         </div>
       </div>
-      <div className="border-t border-border bg-bg">
-        <div className={chat ? "mx-auto max-w-180 px-4 pt-2 pb-3" : "mx-auto max-w-3xl px-4 pt-2 pb-3"}>
+      <div className="relative border-t border-border bg-bg">
+        {view !== "team" ? <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} /> : null}
+        <div className="mx-auto w-full max-w-chat px-4 pt-2 pb-3 sm:px-6">
           <SessionComposer
             key={session.id}
             field={composer}
@@ -316,8 +319,8 @@ function SessionHeader({
   const isLeader = session.role === "leader";
   const projectKey = sessionProjectKey(hub, session);
   return (
-    <header className={short ? "flex min-h-12 items-center gap-2 border-b border-border bg-surface px-2 py-1" : "flex min-h-14 items-center gap-2 border-b border-border bg-surface px-2 py-1.5"}>
-      {onBack ? <IconButton icon={BackIcon} label="回到列表" onClick={onBack} /> : <span className="w-2" />}
+    <header className={short ? "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2 py-1" : "flex min-h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2 py-1.5"}>
+      {onBack ? <IconButton icon={BackIcon} size="sm" variant="ghost" label="回到列表" onClick={onBack} /> : <span className="w-1" />}
       {session.role === "super" ? (
         <FireKeeperAvatar size="sm" />
       ) : (
@@ -332,12 +335,12 @@ function SessionHeader({
         />
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <h1 className="truncate text-sm font-medium text-text">{name}</h1>
+        <h1 className="truncate text-base font-medium text-text">{name}</h1>
         <SessionStateLine session={session} />
       </div>
       {actions}
-      {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" onClick={terminal.open} /> : null}
-      <Menu trigger={<IconButton icon={MoreIcon} label={`${name}的更多操作`} noTooltip />}>
+      {terminal.open ? <IconButton icon={TerminalIcon} size="sm" variant="ghost" label="打开终端" onClick={terminal.open} /> : null}
+      <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
         {projectKey && onOpenProject ? (
           <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject(projectKey)}>
             打开项目

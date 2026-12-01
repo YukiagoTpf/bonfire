@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { initialFormValues, parseFormSchema, validateFormValues, type FormField, type FormValues } from "@/model/formSchema";
+import { useNames } from "@/model/names";
 import type { Resolution } from "@/model/transport";
 import type { InteractionView } from "@/model/types";
 import { Button } from "@/ui/Button";
@@ -11,6 +12,7 @@ import { TaskIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
+import { StatusDot } from "@/ui/StatusDot";
 
 type FormInteraction = Extract<InteractionView, { kind: "form" }>;
 
@@ -72,23 +74,30 @@ export function FormCard({
     void act("accept", { kind: "form", action: "accept", contentJson: result.contentJson })();
   };
 
+  const names = useNames();
   const decline = act("decline", { kind: "form", action: "decline" });
   const cancel = act("cancel", { kind: "form", action: "cancel" });
 
   return (
     <Card padding="sm" accent="waiting">
-      <h3 className="flex items-center gap-2 text-base font-medium text-text">
-        <TaskIcon aria-hidden className="size-4 shrink-0 text-waiting-text" />
-        <span className="min-w-0 flex-1">{interaction.title || "表单"}</span>
-      </h3>
-      {interaction.message ? <p className="mt-1 text-sm whitespace-pre-wrap text-secondary">{interaction.message}</p> : null}
+      <div className="flex items-center gap-2">
+        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-base font-medium text-text">
+          <TaskIcon aria-hidden className="size-4 shrink-0 text-waiting-text" />
+          <span className="min-w-0 flex-1 truncate">{interaction.title || "表单"}</span>
+        </h3>
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-waiting-text">
+          <StatusDot tone="waiting" />
+          <span>{names.waiting}</span>
+        </span>
+      </div>
+      {interaction.message ? <p className="mt-1.5 text-sm whitespace-pre-wrap text-secondary">{interaction.message}</p> : null}
 
       {!parsed.ok ? (
         <div className="mt-3 flex flex-col gap-3">
           <Notice tone="warning" live={false}>
             {parsed.reason}
           </Notice>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button size="sm" variant="ghost" busy={busy === "decline"} disabled={busy !== null && busy !== "decline"} onClick={decline}>
               拒绝
             </Button>
@@ -111,7 +120,7 @@ export function FormCard({
               onToggleMulti={(option, checked) => toggleMulti(field.name, option, checked)}
             />
           ))}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <Button type="submit" size="sm" busy={busy === "accept"} disabled={busy !== null && busy !== "accept"}>
               提交表单
             </Button>

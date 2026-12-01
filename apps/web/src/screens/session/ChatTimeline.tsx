@@ -57,7 +57,7 @@ export function ChatTimeline({
     // A size container: on a wide column bubbles stop at 80% of it (docs/layout.md 12.4).
     <ol aria-label="对话" className="@container flex flex-col gap-4">
       {items.map((item) => (
-        <li key={item.id} className="flex flex-col">
+        <li key={item.id} className="motion-appear flex flex-col">
           <ChatRow
             item={item}
             turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined}
@@ -95,13 +95,9 @@ function ChatRow({
 }) {
   switch (item.kind) {
     case "line":
-      return (
-        <p className="text-center text-xs text-secondary tabular-nums">
-          {item.text}
-        </p>
-      );
+      return <p className="py-1 text-center text-xs text-tertiary tabular-nums">{item.text}</p>;
     case "cause":
-      return <p className="text-center text-xs text-secondary">{item.text}</p>;
+      return <p className="py-1 text-center text-xs text-tertiary">{item.text}</p>;
     case "you":
       return <YourBubble text={item.text} attachments={item.attachments} />;
     case "handoff":
@@ -125,7 +121,7 @@ function YourBubble({ text, attachments, tail = true }: { text: string; attachme
       <div className="flex min-w-0 flex-col items-end gap-1.5">
         {attachments?.length ? <MediaBlock files={attachments} align="end" /> : null}
         {text ? (
-          <p className={cn("min-w-0 rounded-bubble bg-bubble-out px-3 py-2 text-sm leading-6 break-words whitespace-pre-wrap text-text select-text", tail && "rounded-br-sm")}>{text}</p>
+          <p className={cn("min-w-0 rounded-bubble bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text", tail && "rounded-br-sm")}>{text}</p>
         ) : null}
       </div>
     </div>
@@ -145,7 +141,7 @@ function AgentRow({ avatar, children }: { avatar: boolean; children: ReactNode }
 
 function AgentBubble({ text, streaming, wide, tail }: { text: string; streaming: boolean; wide: boolean; tail: boolean }) {
   return (
-    <div aria-busy={streaming || undefined} className={cn("min-w-0 rounded-bubble bg-bubble-in px-3 py-2 shadow-card", wide ? "w-full" : "w-fit max-w-full", tail && "rounded-bl-sm")}>
+    <div aria-busy={streaming || undefined} className={cn("min-w-0 rounded-bubble bg-bubble-in px-4 py-2", wide ? "w-full" : "w-fit max-w-full", tail && "rounded-bl-sm")}>
       <LazyMarkdown>{text}</LazyMarkdown>
     </div>
   );
@@ -155,11 +151,11 @@ function AgentBubble({ text, streaming, wide, tail }: { text: string; streaming:
 function Doing({ turn, now }: { turn: TurnView; now: number }) {
   const doing = doingNow(turn);
   return (
-    <span className="flex min-h-6 min-w-0 items-center gap-2 text-xs text-secondary">
+    <span className="flex min-h-6 min-w-0 items-center gap-2 text-sm text-secondary">
       <Spinner size="sm" />
       <span className="min-w-0 truncate">{doing.text}</span>
       {doing.since !== undefined ? (
-        <span className="shrink-0 tabular-nums">
+        <span className="shrink-0 text-xs text-tertiary tabular-nums">
           · <Elapsed since={doing.since} now={now} format={elapsed} />
         </span>
       ) : null}
@@ -192,13 +188,13 @@ function Reply({
   const tools = working ? undefined : toolLine(item.steps);
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       {item.parts.map((part, index) => (
         <Part key={partKey(part, index)} part={part} last={part === lastBubble && !waitingForWords} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
       ))}
       {waitingForWords ? (
         <AgentRow avatar>
-          <div className="rounded-bubble rounded-bl-sm bg-bubble-in px-3 py-2 shadow-card">
+          <div className="rounded-bubble rounded-bl-sm bg-bubble-in px-4 py-2">
             <Doing turn={turn} now={now} />
           </div>
         </AgentRow>
@@ -209,7 +205,7 @@ function Reply({
       ) : null}
       {item.interruptedAt !== undefined ? (
         <AgentRow avatar={false}>
-          <p className="text-xs text-secondary tabular-nums">已中断 · {clock(item.interruptedAt)}</p>
+          <p className="text-xs text-tertiary tabular-nums">已中断 · {clock(item.interruptedAt)}</p>
         </AgentRow>
       ) : null}
       {tools ? (
@@ -280,7 +276,7 @@ function ToolLine({ text, failed, steps }: { text: string; failed: number; steps
           <>
             {failed ? <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" /> : null}
             <span className="min-w-0 truncate">{text}</span>
-            {failed ? <span className="shrink-0">· {failed} 个出错</span> : null}
+            {failed ? <span className="shrink-0 text-xs text-danger">· {failed} 个出错</span> : null}
           </>
         }
       >

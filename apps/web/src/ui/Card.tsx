@@ -10,8 +10,8 @@ import { cn } from "./cn";
 const card = cva("relative overflow-hidden rounded-lg border border-border bg-surface", {
   variants: {
     padding: { none: "", md: "p-4", sm: "p-3" },
-    // 要你回答: waiting border + subtle ring (no clipped side bar; inner icon/text keeps the non-color cue).
-    accent: { none: "", waiting: "border-waiting/50 ring-3 ring-waiting/15" },
+    // 要你回答: calm 1 px waiting edge without a heavy ring (header dot + text carry the non-color cue).
+    accent: { none: "", waiting: "border-waiting/40" },
     selected: { true: "border-focus/60 ring-3 ring-focus/10", false: "" },
     // Lifted off the page by a soft shadow (docs/web-ui.md 3.2).
     elevated: { true: "shadow-card", false: "" },

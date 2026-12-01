@@ -1,10 +1,16 @@
 import type { ReactNode } from "react";
 
 import { MainScreen } from "@/screens/main/MainScreen";
+import { HomeRulesPage } from "@/screens/main/HomeRulesPage";
+import { InviteSheet } from "@/screens/main/InviteSheet";
+import { PairRequestSheet } from "@/screens/main/PairRequests";
+import { SessionTitleSheet } from "@/screens/session/SessionActions";
 import type { Place } from "@/screens/main/parts";
 import type { TerminalStatus } from "@/model/terminal";
+import type { InviteTarget, PairRequestView } from "@/model/types";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
+import { sampleInvite } from "../fixtures/invite";
 import { RENDER_SCENARIOS } from "../fixtures/render";
 import {
   SAMPLE_HUB_PLUGIN_APPROVAL,
@@ -122,7 +128,43 @@ function terminalState(title: string, terminal: TerminalStatus): GalleryState {
   ));
 }
 
+function pairRequestState(expired: boolean): ReactNode {
+  const request: PairRequestView = {
+    requestId: "sample", name: "桌面端示例", platform: "desktop", os: "darwin", fromMachine: false,
+    machineName: "", remoteIp: "192.0.2.10", matchCode: "0427", expiresAtMs: Date.now() + (expired ? -1000 : 300_000),
+  };
+  const base = SCENARIOS.default;
+  const scenario: Scenario = { ...base, snapshot: () => {
+    const snapshot = base.snapshot();
+    return { ...snapshot, hub: { ...snapshot.hub, role: "owner", caps: { ...snapshot.hub.caps, pairRequests: true } }, pairRequests: [request] };
+  } };
+  return <Demo scenario={scenario}><PairRequestSheet target={{ id: request.requestId, request }} onClose={() => undefined} /></Demo>;
+}
+
 export const GALLERY: Record<string, GalleryScreen> = {
+  "agents-rules": {
+    title: "Agents 规则",
+    states: { ready: showcase("空间规则", () => (
+      <Demo scenario={SCENARIOS.default}>
+        <HomeRulesPage short={false} onBack={() => undefined} initial={{ archiveIdleHours: 24, archiveTests: true, escalateAfterMinutes: 10 }} />
+      </Demo>
+    )) },
+  },
+  invites: {
+    title: "添加设备和电脑",
+    states: {
+      device: inviteState("添加设备", "device"),
+      "device-code": inviteState("设备配对码和链接", "device", true),
+      machine: inviteState("电脑安装命令", "machine", true),
+    },
+  },
+  "pair-approval": {
+    title: "批准登录",
+    states: {
+      pending: showcase("待核对", () => pairRequestState(false)),
+      expired: showcase("已过期", () => pairRequestState(true)),
+    },
+  },
   main: {
     title: "主界面",
     states: Object.fromEntries((Object.keys(SCENARIOS) as ScenarioName[]).map((name) => [name, mainState(name)])),
@@ -153,6 +195,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
+      rename: showcase("改会话名字", () => {
+        const scenario = SCENARIOS.default;
+        const session = scenario.snapshot().sessions.find((item) => item.id === AGENT_SHOWCASE.claude)!;
+        return <Demo scenario={scenario}><SessionTitleSheet session={{ ...session, titleByUser: true, agentTitle: "修复登录" }} onClose={() => undefined} /></Demo>;
+      }),
     },
   },
   render: {
@@ -395,3 +442,16 @@ export const GALLERY: Record<string, GalleryScreen> = {
     },
   },
 };
+
+function inviteState(title: string, kind: InviteTarget, showCode = false): GalleryState {
+  const base = SCENARIOS.default;
+  const scenario: Scenario = { ...base, snapshot: () => {
+    const snapshot = base.snapshot();
+    return { ...snapshot, hub: { ...snapshot.hub, role: "owner", caps: { ...snapshot.hub.caps, invites: true } } };
+  } };
+  return showcase(title, () => (
+    <Demo scenario={scenario}>
+      <InviteSheet kind={kind} initial={showCode ? sampleInvite(kind, Date.now()) : undefined} onClose={() => undefined} />
+    </Demo>
+  ));
+}

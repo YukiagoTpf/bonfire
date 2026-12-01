@@ -16,12 +16,16 @@ import { attachmentKind } from "@/model/attachments";
 import { clearDraftFiles } from "@/model/draftFiles";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type {
+  AttentionRulesView,
   AttachmentView,
   Delivery,
   HandoffView,
   HubSnapshot,
+  InviteTarget,
+  InviteView,
   LedgerEntry,
   LedgerNote,
+  PairRequestView,
   PluginApprovalView,
   PluginAuditEntryView,
   PluginAuditPageView,
@@ -39,6 +43,7 @@ import { formatPluginError, HUB_PLUGIN_KEY, isHubPluginTarget, wipeBytes } from 
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
+import { sampleInvite } from "./fixtures/invite";
 import { SAMPLE_INSTALL_APPROVAL, SAMPLE_UPGRADE_APPROVAL, type Scenario, type StreamChunk } from "./fixtures/scenarios";
 
 const REPLY =
@@ -154,6 +159,56 @@ export class FakeTransport implements Transport {
   }
 
   getSnapshot = (): HubSnapshot => this.state;
+
+  private attentionRules: AttentionRulesView = { archiveIdleHours: 24, archiveTests: true, escalateAfterMinutes: 10 };
+
+  async getAttentionRules(): Promise<AttentionRulesView> {
+    return { ...this.attentionRules };
+  }
+
+  async setAttentionRules(rules: AttentionRulesView): Promise<void> {
+    if (this.options.failActions) throw new Error("Firelink 没有回应");
+    this.attentionRules = { ...rules };
+  }
+
+  async getPairRequest(id: string): Promise<PairRequestView> {
+    const request = this.state.pairRequests?.find((entry) => entry.requestId === id);
+    if (!request) throw new Error("这个登录请求已经过期或已被处理");
+    return request;
+  }
+
+  async answerPairRequest(id: string, _approve: boolean, _limited: boolean): Promise<void> {
+    await this.getPairRequest(id);
+    this.mutate((next) => { next.pairRequests = next.pairRequests?.filter((entry) => entry.requestId !== id); });
+  }
+
+  async createInvite(kind: InviteTarget, _name: string, _limited: boolean): Promise<InviteView> {
+    return sampleInvite(kind, Date.now());
+  }
+
+  async setSessionTitle(id: string, title: string): Promise<void> {
+    this.update(id, (session) => {
+      session.agentTitle ??= session.titleByUser ? "" : session.title;
+      session.titleByUser = Boolean(title);
+      session.title = title || session.agentTitle || session.project;
+    });
+  }
+
+  async setSessionMuted(id: string, muted: boolean): Promise<void> {
+    this.update(id, (session) => { session.muted = muted; });
+  }
+
+  async archiveSession(id: string, archived: boolean): Promise<void> {
+    this.update(id, (session) => {
+      session.archived = archived;
+      session.attention = archived ? "archived" : "quiet";
+    });
+  }
+
+  async compactSession(id: string): Promise<void> {
+    this.update(id, (session) => { session.compacting = true; });
+    this.later(800, () => this.update(id, (session) => { session.compacting = false; }));
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);

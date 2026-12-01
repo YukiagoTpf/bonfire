@@ -4,6 +4,8 @@ export interface Space {
   origin: string;
   deviceId: string;
   role: "owner" | "limited";
+  /** Public certificate fingerprint of a self-signed hub (`sha256:<hex>`), when paired with one. */
+  pin?: string;
 }
 
 export interface DesktopState {

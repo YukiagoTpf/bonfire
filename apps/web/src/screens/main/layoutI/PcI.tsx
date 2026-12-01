@@ -11,6 +11,7 @@ import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { Sheet } from "@/ui/Sheet";
 
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { PairRequestCards } from "../PairRequests";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { DispatchSheet } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
@@ -396,6 +397,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       </div>
       <main className="flex min-w-0 flex-1 flex-col">
         <ConnectionLine />
+        {view.kind !== "settings" ? <PairRequestCards /> : null}
         {view.kind === "project" || view.kind === "session" ? (
           <HubPluginApprovalNotice
             onOpen={() => {

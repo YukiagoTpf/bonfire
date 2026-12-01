@@ -20,6 +20,7 @@ import { useTerminalActions } from "../../terminal/TerminalOverlay";
 import { ConnectionLine } from "../parts";
 import { leaderGroups } from "./fleet";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { PairRequestCards } from "../PairRequests";
 import "./safeArea.css";
 import { StartFireKeeperSheet } from "./StartFireKeeperSheet";
 import { useScrollEdgeKey } from "./useScrollEdge";
@@ -185,6 +186,7 @@ export function FireKeeperPage({
         ) : null}
         {showConnection ? <ConnectionLine /> : null}
         <HubPluginApprovalNotice onOpen={onOpenPlugins} />
+        {onBack ? <PairRequestCards /> : null}
         {swapNotice}
         <div className="min-h-0 flex-1">
           <SessionView
@@ -244,6 +246,7 @@ export function FireKeeperPage({
     <div className="flex h-full min-h-0 flex-col bg-bg">
       {renderNavBar()}
       <HubPluginApprovalNotice onOpen={onOpenPlugins} />
+      {onBack ? <PairRequestCards /> : null}
       {swapNotice}
     <div data-safe-bottom={safeBottom ? "" : undefined} className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 overflow-y-auto px-4 py-6">
       <FireKeeperAvatar size="xl" halo />

@@ -6,8 +6,11 @@
 import { create } from "@bufbuild/protobuf";
 
 import { FIRE_KEEPER_FAMILY } from "@/model/avatarImage";
+import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
 import { clearDraftFiles } from "@/model/draftFiles";
+import { canInvite, validInviteName } from "@/model/invites";
 import { personaImageUrl } from "@/model/personas";
+import { cleanSessionTitle, sessionActions } from "@/model/sessionActions";
 import {
   ConflictError,
   HubPluginDecideLostError,
@@ -24,6 +27,7 @@ import {
 } from "@/model/transport";
 import { NO_TERMINAL, type TerminalAccess, type TerminalListener } from "@/model/terminal";
 import type {
+  AttentionRulesView,
   Delivery,
   DeviceRole as ViewDeviceRole,
   FireKeeperSwapRequest,
@@ -32,8 +36,11 @@ import type {
   HubCapabilities,
   HubPluginToolApprovalView,
   HubSnapshot,
+  InviteTarget,
+  InviteView,
   LedgerEntry,
   LedgerNote,
+  PairRequestView,
   PluginAuditPageView,
   PluginMachineStateView,
   PluginManifestView,
@@ -43,10 +50,16 @@ import type {
   SessionView,
 } from "@/model/types";
 import {
+  ArchiveSessionSchema,
   AskKeeperSchema,
+  AttentionRulesSchema,
   ClientStateSchema,
+  CompactSchema,
+  CreateInviteSchema,
   DeviceRole,
+  InviteKind,
   EndSessionSchema,
+  GetAttentionRulesSchema,
   InterruptSchema,
   ItemsRequestSchema,
   ListLaunchersSchema,
@@ -58,7 +71,9 @@ import {
   ResolveInteractionSchema,
   ReturnToComputerSchema,
   SendMessageSchema,
+  SetSessionMutedSchema,
   SetSessionOptionsSchema,
+  SetSessionTitleSchema,
   StartSessionSchema,
   StopBackgroundTaskSchema,
   StopTeamSchema,
@@ -98,6 +113,7 @@ import { HubPluginApprovalsSchema, HubPluginDecideSchema } from "@/protocol/bonf
 import { AttachmentSchema, Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
+import type { Body } from "./envelope";
 import { HubTerminal } from "./HubTerminal";
 import {
   applyAddedEntry,
@@ -133,6 +149,8 @@ import {
 } from "./pluginData";
 import { resolutionOf } from "./resolution";
 import { addItems, applyItems, applyLive, applySnapshot, applyTurns, applyTurnsPage, EMPTY_SESSION, missingItems, resumePoint, setItemsCapped, type SessionData } from "./sessionData";
+
+import { AnswerPairRequestSchema, GetPairRequestSchema, PairRequestOrigin, type PairRequest } from "@/protocol/bonfire/v1/pair_requests_pb";
 
 /** What the page reports itself as (docs/protocol.md §3.1). */
 export const PLATFORM = "web";
@@ -228,6 +246,8 @@ export interface HubTransportOptions {
   /** Cross-origin web device token (used with Authorization header for /v1/ws-ticket and media GETs; never placed in URLs). */
   authToken?: string;
   platform?: string;
+  /** Opt in to owner sign-in approvals (docs/protocol.md §9.8). */
+  announcePairRequests?: boolean;
   expectedHubId?: string;
   /** The hub turned this device away for good (docs/protocol.md §3.3). */
   onRejected?: (code: number) => void;
@@ -249,6 +269,17 @@ interface Follow {
 }
 
 const refOf = (key: string) => create(SessionRefSchema, refParts(key));
+
+type SessionEdit = { kind: "title"; value: string } | { kind: "muted" | "archived"; value: boolean };
+type PendingSessionEdit = { edit: SessionEdit; acknowledgedUntil?: number };
+
+function confirmedSessionEdit(sum: SessionSummary, edit: SessionEdit) {
+  switch (edit.kind) {
+    case "title": return edit.value ? sum.titleByUser && sum.title === edit.value : !sum.titleByUser;
+    case "muted": return sum.muted === edit.value;
+    case "archived": return (sum.archivedAtMs > 0n) === edit.value;
+  }
+}
 
 /**
  * What may already have happened when a written request got no answer
@@ -391,6 +422,8 @@ export class HubTransport implements Transport {
   private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false };
   private role: ViewDeviceRole = "readonly";
   private fireKeeperSwap?: FireKeeperSwapView;
+  private pairRequests: PairRequestView[] = [];
+  private readonly sessionEdits = new Map<string, Map<SessionEdit["kind"], PendingSessionEdit>>();
 
   constructor(opts: HubTransportOptions) {
     this.opts = opts;
@@ -403,6 +436,7 @@ export class HubTransport implements Transport {
     this.connected = !this.crossOrigin;
     const baseUrl = opts.baseUrl;
     const authToken = opts.authToken;
+    const approvalCapabilities = opts.announcePairRequests ? ["pair_requests"] : [];
     this.link = new HubLink({
       url: opts.url,
       resolveUrl:
@@ -423,8 +457,9 @@ export class HubTransport implements Transport {
       random: opts.random,
       foreground: () => this.visible(),
       hello: () => ({ appVersion: opts.appVersion, platform: opts.platform ?? PLATFORM, deviceId: opts.deviceId,
-        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces", "desktop_notify"]
-          : opts.platform === "android" ? [...CAPABILITIES, "spaces"] : CAPABILITIES }),
+        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces", "desktop_notify", ...approvalCapabilities]
+          : opts.platform === "android" ? [...CAPABILITIES, "spaces", ...approvalCapabilities]
+          : [...CAPABILITIES, ...approvalCapabilities] }),
     });
     this.snapshot = this.build();
     this.offs.push(
@@ -439,6 +474,10 @@ export class HubTransport implements Transport {
           plugins: welcome.capabilities.includes("plugins"),
           hubPlugins: welcome.capabilities.includes("hub_plugins"),
           fireKeeperSwap: welcome.capabilities.includes("fire_keeper_swap"),
+          pairRequests: Boolean(opts.announcePairRequests && welcome.role === DeviceRole.OWNER && welcome.capabilities.includes("pair_requests")),
+          invites: welcome.capabilities.includes("invites"),
+          titles: welcome.capabilities.includes("titles"),
+          briefs: welcome.capabilities.includes("briefs"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -610,6 +649,193 @@ export class HubTransport implements Transport {
   // --- Transport: state ------------------------------------------------------
 
   getSnapshot = (): HubSnapshot => this.snapshot;
+
+  private checkPairRequestAccess(): void {
+    if (this.link.getStatus().kind !== "online") throw new Error("没连上 Firelink，连上后再试");
+    if (this.role !== "owner") throw new Error("只有 owner 设备能批准登录");
+    if (!this.caps.pairRequests) throw new Error("这个 Firelink 还不支持登录请求");
+  }
+
+  async getPairRequest(id: string): Promise<PairRequestView> {
+    this.checkPairRequestAccess();
+    try {
+      const reply = await this.link.callOnline({ case: "getPairRequest", value: create(GetPairRequestSchema, { requestId: id }) });
+      if (reply.body.case !== "pairRequest" || reply.body.value.requestId !== id) throw new Error("Firelink 没返回请求详情");
+      return mapPairRequest(reply.body.value);
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      throw new Error(error.code === "not_found" ? "这个登录请求已经过期或已被处理" : reasonOf(error, "Firelink 没回应，再试一次"), { cause: error });
+    }
+  }
+
+  async answerPairRequest(id: string, approve: boolean, limited: boolean): Promise<void> {
+    this.checkPairRequestAccess();
+    try {
+      const reply = await this.link.callOnline({ case: "answerPairRequest", value: create(AnswerPairRequestSchema, { requestId: id, approve, limited }) });
+      if (reply.body.case !== "ok") throw new MaybeDoneError("可能已经处理了，看电脑和待批列表确认");
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError("可能已经处理了，看电脑和待批列表确认", { cause: error });
+      if (error.code !== "not_found") throw new Error(reasonOf(error), { cause: error });
+      this.removePairRequest(id);
+      throw new Error("这个登录请求已经过期或已被处理", { cause: error });
+    }
+    this.removePairRequest(id);
+  }
+
+  private removePairRequest(id: string) {
+    this.pairRequests = this.pairRequests.filter((request) => request.requestId !== id);
+    this.changed();
+  }
+
+  async createInvite(kind: InviteTarget, name: string, limited: boolean): Promise<InviteView> {
+    if (!canInvite(this.snapshot.hub)) throw new Error("只有支持邀请的 Firelink 上的 owner 设备能生成配对码");
+    if (!validInviteName(name)) throw new Error("名字不能空着或包含控制字符，最长 64 个字节");
+    try {
+      const reply = await this.link.callOnline({ case: "createInvite", value: create(CreateInviteSchema, {
+        kind: kind === "machine" ? InviteKind.MACHINE : InviteKind.DEVICE,
+        name: name.trim(), limited: kind === "device" && limited,
+      }) });
+      if (reply.body.case !== "invite" || !reply.body.value.code) throw new Error("Firelink 没给配对码");
+      const { code, expiresAtMs, link, installSh, installPs1, cli } = reply.body.value;
+      return { code, expiresAtMs: Number(expiresAtMs), link, installSh, installPs1, cli };
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError("配对码可能已经生成了，Firelink 没把码发回来", { cause: error });
+      const messages: Record<string, string> = {
+        invalid: "名字不能空着或包含控制字符，最长 64 个字节",
+        rate_limited: "10 分钟里建的太多了，过一会儿再试",
+        unsupported: "Firelink 的配置里没写 url，在 Firelink 上运行 firelink kindle",
+      };
+      throw new Error(Object.hasOwn(messages, error.code) ? messages[error.code] : reasonOf(error), { cause: error });
+    }
+  }
+
+  async getAttentionRules(): Promise<AttentionRulesView> {
+    this.checkAttentionRulesAccess();
+    try {
+      const reply = await this.link.callOnline({ case: "getAttentionRules", value: create(GetAttentionRulesSchema) });
+      if (reply.body.case !== "attentionRules") throw new Error("Firelink 没返回规则");
+      const { archiveIdleHours, archiveTests, escalateAfterMinutes } = reply.body.value;
+      return { archiveIdleHours, archiveTests, escalateAfterMinutes };
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      throw new Error(reasonOf(error, "Firelink 没回应，再试一次"), { cause: error });
+    }
+  }
+
+  async setAttentionRules(rules: AttentionRulesView): Promise<void> {
+    this.checkAttentionRulesAccess();
+    if (!validAttentionRules(rules)) throw new Error("归档时限最多一年，转交时限最多一周");
+    await this.sessionActionCall({ case: "attentionRules", value: create(AttentionRulesSchema, rules) }, "规则可能已经生效了，先重新读取确认");
+  }
+
+  private checkAttentionRulesAccess() {
+    if (!canEditAttentionRules(this.snapshot.hub)) throw new Error("这个 Firelink 上的 owner 设备才能管理 Agents 规则");
+    if (this.link.getStatus().kind !== "online") throw new Error("没连上 Firelink，连上后再试");
+  }
+
+  async setSessionTitle(id: string, input: string): Promise<void> {
+    if (!this.actionsForSession(id).rename) throw new Error("这个 Firelink 上不能改会话名字");
+    const title = cleanSessionTitle(input);
+    if ([...title].length > 100) throw new Error("名字最长 100 个字");
+    await this.editSession(id, { kind: "title", value: title }, { case: "setSessionTitle", value: create(SetSessionTitleSchema, { session: refOf(id), title }) });
+  }
+
+  async setSessionMuted(id: string, muted: boolean): Promise<void> {
+    if (!this.actionsForSession(id).organize) throw new Error("这个会话不能更改静音设置");
+    await this.editSession(id, { kind: "muted", value: muted }, { case: "setSessionMuted", value: create(SetSessionMutedSchema, { session: refOf(id), muted }) });
+  }
+
+  async archiveSession(id: string, archived: boolean): Promise<void> {
+    if (!this.actionsForSession(id).organize) throw new Error("这个会话不能更改归档设置");
+    await this.editSession(id, { kind: "archived", value: archived }, { case: "archiveSession", value: create(ArchiveSessionSchema, { session: refOf(id), archived }) });
+  }
+
+  async compactSession(id: string): Promise<void> {
+    const actions = this.actionsForSession(id);
+    if (!actions.compact) throw new Error("这个会话不能压缩上下文");
+    if (actions.compactBusy) throw new Error("Agent 正在工作，等这一轮做完");
+    await this.sessionActionCall({ case: "compact", value: create(CompactSchema, { session: refOf(id) }) });
+  }
+
+  private actionsForSession(id: string) {
+    if (this.link.getStatus().kind !== "online") throw new Error("没连上 Firelink，连上后再试");
+    const sum = this.summary(id);
+    if (!sum) throw new Error("会话已经不在了");
+    return sessionActions(this.snapshot.hub, sessionView(sum, this.fleet, this.snapshot.now, this.caps.ledger));
+  }
+
+  private async sessionActionCall(body: Body, maybe: string = MAYBE.done) {
+    try {
+      const reply = await this.link.callOnline(body);
+      if (reply.body.case !== "ok") throw new MaybeDoneError(maybe);
+    } catch (error) {
+      if (!(error instanceof HubError)) throw error;
+      if (error.inFlight) throw new MaybeDoneError(maybe, { cause: error });
+      throw new Error(reasonOf(error), { cause: error });
+    }
+  }
+
+  private async editSession(id: string, edit: SessionEdit, body: Body) {
+    const edits = this.sessionEdits.get(id) ?? new Map<SessionEdit["kind"], PendingSessionEdit>();
+    const previous = edits.get(edit.kind);
+    if (previous && previous.acknowledgedUntil === undefined) throw new Error("正在保存上一项更改");
+    const pending: PendingSessionEdit = { edit };
+    edits.set(edit.kind, pending);
+    this.sessionEdits.set(id, edits);
+    this.changed();
+    try {
+      await this.sessionActionCall(body);
+      if (edits.get(edit.kind) === pending) {
+        const sum = this.summary(id);
+        if (!sum || confirmedSessionEdit(sum, edit)) edits.delete(edit.kind);
+        else pending.acknowledgedUntil = Date.now() + 10_000;
+      }
+    } catch (error) {
+      if (edits.get(edit.kind) === pending) {
+        edits.delete(edit.kind);
+      }
+      throw error;
+    } finally {
+      this.changed();
+    }
+  }
+
+  private reconcileSessionEdits(previous: Fleet) {
+    for (const [id, edits] of this.sessionEdits) {
+      const sum = this.summary(id);
+      if (!sum) {
+        this.sessionEdits.delete(id);
+        continue;
+      }
+      if (sum === previous.sessions.get(id)) continue;
+      for (const [kind, pending] of edits) {
+        if (pending.acknowledgedUntil !== undefined || confirmedSessionEdit(sum, pending.edit)) edits.delete(kind);
+      }
+    }
+  }
+
+  private applySessionEdits(snapshot: HubSnapshot): HubSnapshot {
+    if (!this.sessionEdits.size) return snapshot;
+    for (const session of snapshot.sessions) {
+      const edits = this.sessionEdits.get(session.id);
+      if (!edits) continue;
+      for (const [kind, pending] of edits) {
+        if (pending.acknowledgedUntil !== undefined && pending.acknowledgedUntil <= snapshot.now) {
+          edits.delete(kind);
+          continue;
+        }
+        const edit = pending.edit;
+        if (edit.kind === "title") {
+          session.titleByUser = Boolean(edit.value);
+          session.title = edit.value || session.agentTitle || session.project;
+        } else session[edit.kind] = edit.value;
+      }
+      if (!edits.size) this.sessionEdits.delete(session.id);
+    }
+    return snapshot;
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -1493,6 +1719,11 @@ export class HubTransport implements Transport {
   }
 
   private status(status: LinkStatus) {
+    if (status.kind !== "online" && (this.caps.pairRequests || this.pairRequests.length)) {
+      this.caps = { ...this.caps, pairRequests: undefined };
+      this.pairRequests = [];
+      this.changed();
+    }
     // Under 5 s the link says connecting, and the screens keep quiet (docs/protocol.md §3.2).
     const connected = status.kind === "online" || status.kind === "connecting";
     if (status.kind === "rejected") this.opts.onRejected?.(status.code);
@@ -1514,8 +1745,10 @@ export class HubTransport implements Transport {
   }
 
   private applyFleet(u: Parameters<typeof applyFleet>[1]) {
+    const previous = this.fleet;
     const prevPersonas = this.fleet.personas;
     this.fleet = applyFleet(this.fleet, u);
+    this.reconcileSessionEdits(previous);
     const touchedPersonas = new Set<string>();
     if (u.full) {
       for (const fam of prevPersonas.keys()) touchedPersonas.add(fam);
@@ -1695,6 +1928,16 @@ export class HubTransport implements Transport {
     this.heardAt = Date.now();
     const b = env.body;
     switch (b.case) {
+      case "pairRequestsUpdate": {
+        if (!this.caps.pairRequests || this.role !== "owner") return;
+        const pending = new Map<string, PairRequestView>();
+        for (const request of b.value.pending) {
+          if (request.requestId.trim() && !pending.has(request.requestId)) pending.set(request.requestId, mapPairRequest(request));
+        }
+        this.pairRequests = [...pending.values()];
+        this.changed();
+        return;
+      }
       case "fireKeeperSwapStatus": {
         if (!this.caps.fireKeeperSwap || this.role !== "owner") return;
         const phase = SWAP_PHASES[b.value.phase];
@@ -1777,7 +2020,7 @@ export class HubTransport implements Transport {
   // --- the snapshot ------------------------------------------------------------------
 
   private build(): HubSnapshot {
-    return { ...toSnapshot({
+    return this.applySessionEdits({ ...toSnapshot({
       fleet: this.fleet,
       sessions: this.data,
       open: new Set(this.follows.keys()),
@@ -1792,7 +2035,7 @@ export class HubTransport implements Transport {
       pinnedOverrides: this.pinnedOverrides,
       plugins: this.pluginStates,
       pluginApprovals: this.pluginApprovals,
-    }), fireKeeperSwap: this.fireKeeperSwap };
+    }), fireKeeperSwap: this.fireKeeperSwap, pairRequests: this.pairRequests });
   }
 
   /** A burst of frames makes one new snapshot. */
@@ -1805,4 +2048,18 @@ export class HubTransport implements Transport {
       for (const listener of this.listeners) listener();
     });
   }
+}
+
+function mapPairRequest(request: PairRequest): PairRequestView {
+  return {
+    requestId: request.requestId,
+    name: request.name.trim() || "桌面端",
+    platform: request.platform.trim(),
+    os: request.os.trim(),
+    fromMachine: request.origin === PairRequestOrigin.MACHINE,
+    machineName: request.machineName.trim() || request.machineId.trim(),
+    remoteIp: request.remoteIp.trim(),
+    matchCode: request.matchCode,
+    expiresAtMs: Number(request.expiresAtMs),
+  };
 }

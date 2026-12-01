@@ -80,7 +80,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 | ev | 内容 |
 | --- | --- |
-| `state` | `AndroidState`：`spaces`（`id`、`label`、`origin`、`deviceId`、`role`，没有 token）、`current`（当前空间对象或 `null`）、`attention`（有待答的空间 id）、`foreground`、`bridgeVersion`、`update`（`state` 为 `none`、`available`、`downloading`、`ready`、`failed`，可带 `build`、`progress`（0–1）、`message`） |
+| `state` | `AndroidState`：`spaces`（`id`、`label`、`origin`、`deviceId`、`role`，自签 hub 另有公开的 `pin`；没有 token）、`current`（当前空间对象或 `null`）、`attention`（有待答的空间 id）、`foreground`、`bridgeVersion`、`update`（`state` 为 `none`、`available`、`downloading`、`ready`、`failed`，可带 `build`、`progress`（0–1）、`message`） |
 | `route` | `{kind:"session", key}`、`{kind:"project", name}`、`{kind:"home"}`、`{kind:"needs_you"}`、`{kind:"space"}`、`{kind:"pair", link}`、`{kind:"approve", link}`、`{kind:"pair_request", id}`；`key` 是协议里的会话键（`<machine>/<env>/<session>`）。要切空间时原生先切，再发 `route` |
 | `wire` | `{id, type:"open"}`、`{id, type:"message", b64}`、`{id, type:"close", code}` |
 | `back` | `{id}`。页面关掉最上面的面板、菜单或推入的页，回 `handled: true`；没有可关的回 `false`，原生退到后台 |
@@ -104,7 +104,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 - hub 对同一台非 Web 设备只留最新的连接（`protocol.md` 第 3.2 节），所以每个 hub 只有一条：页面的 `HubTransport` 讲协议，原生代管 socket。
 - 原生拨号照旧：先直连，失败再经中转（`RelayClient`），自签的核对指纹，Android 17 要本地网络权限。`Authorization: Bonfire <token>` 只在原生。
 - 只连当前空间。别的空间的红点来自摘要推送。
-- `ClientHello` 的 `platform` 是 `android`，能力是 Web 那一组加 `spaces`（中转列表）。
+- `ClientHello` 的 `platform` 是 `android`，能力是 Web 那一组加 `spaces`（中转列表）和 `pair_requests`（手机批准桌面登录）。
 - 媒体、上传、下载走和这条连接同一条路（直连或中转），同桌面。
 
 ### 5.2 原生旁听和插入
@@ -156,6 +156,11 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 ## 10. 第一版没有的
 
+React 已提供桌面登录审批。Android 入口启用 `announcePairRequests`，把 `approve`、`pair_request` 路由交给共用的 `usePairRequestRoutes`。带证书指纹的链接需要传入该已配对空间的指纹供核对。
+「添加设备」「添加电脑」由 React 共用界面提供。设备配对链接可复制，生成二维码尚未接入。
+会话菜单支持改名字、静音、归档和压缩上下文。
+「管理 → Agents 规则」可读取和保存当前空间的自动归档和 Worker 转交规则。
+
 Compose 界面里有、React 还没有的，先不带过去，以后在 React 里补（Web、桌面一起受益）：
 
 | 功能 | 现在 |
@@ -163,6 +168,6 @@ Compose 界面里有、React 还没有的，先不带过去，以后在 React �
 | 端口转发 | 要原生在本机开端口，隧道走页面的连接；以后用第 5.2 节的插入做 |
 | HTML 附件页 | 交给别的 App 打开 |
 | 看板（插件的列） | 没有 |
-| 各家族的人设图 | 外壳首版只代理 Fire Keeper 头像。其他家族使用默认图标 |
-| 批准链接和手机确认桌面登录 | React 还没有对应的审批页。桥保留 `approve`、`pair_request`，首版打开时提示暂不可用 |
+| 各家族的人设图 | 能看，不能换 |
+| 草稿跟着走（`SaveDraft`） | 草稿只存在本机页面里，不同步到别的设备 |
 | 「安装 Firelink 更新」提示、电脑的「更新到 build N」、首次配置清单 | 没有 |

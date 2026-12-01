@@ -21,6 +21,7 @@ import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Tooltip } from "@/ui/Tooltip";
 
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "../../session/EarlierTurns";
+import { useSessionMenuActions } from "../../session/SessionActions";
 import { useSessionAttachments } from "../../session/SessionAttachments";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
@@ -158,6 +159,7 @@ function SessionPaneBody({
   const canOpenProject = Boolean(onOpenProject && projectKey && projectById(hub, projectKey));
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
   const failText = (text: string) => setNotice({ tone: "error", text });
+  const sessionMenu = useSessionMenuActions(hub.hub, session, setNotice);
 
   return (
     <div {...files.dropHandlers} className="relative flex h-full min-h-0 flex-col">
@@ -259,6 +261,7 @@ function SessionPaneBody({
             </MenuItem>
           ) : null}
           {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
+          {sessionMenu.items}
           {!session.ended ? (
             <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
               {isLeader ? "解散队伍" : "结束会话"}
@@ -279,6 +282,7 @@ function SessionPaneBody({
           />
         ) : null}
       </header>
+      {sessionMenu.sheet}
       {workers.length ? (
         <div className="shrink-0 px-4 pt-3 pb-1">
           <div className="mx-auto max-w-180">
@@ -384,6 +388,7 @@ export function SmithPane({
   const working = activeSmith?.attention === "working";
   const name = NAMES.keeper(repo.project);
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
+  const sessionMenu = useSessionMenuActions(hub.hub, activeSmith, setNotice);
 
   const smithState = activeSmith ? sessionState(hub, activeSmith, true) : undefined;
   const smithStatus = activeSmith ? leaderStatus(activeSmith, hub.now) : undefined;
@@ -407,7 +412,7 @@ export function SmithPane({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="sm" />
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-base font-medium text-text">{repo.project}</h1>
+            <h1 className="truncate text-base font-medium text-text">{activeSmith?.titleByUser ? activeSmith.title : repo.project}</h1>
             {smithList.length > 1 && activeSmith ? (
               <div className="flex min-w-0 items-center gap-1.5 text-xs text-secondary">
                 <Tooltip label={smithTooltip}>
@@ -469,6 +474,7 @@ export function SmithPane({
         {activeSmith ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
+            {sessionMenu.items}
             {!activeSmith.ended ? (
               <MenuItem icon={EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
                 结束会话
@@ -488,6 +494,7 @@ export function SmithPane({
           onClick={onInspector}
         />
       </header>
+      {sessionMenu.sheet}
       {terminalNotice ? (
         <div className="px-4 pt-2">
           <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>

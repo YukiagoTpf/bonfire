@@ -97,6 +97,8 @@ export interface SessionView {
   /** "<agent>:<the agent's own id>". */
   id: string;
   title: string;
+  titleByUser?: boolean;
+  agentTitle?: string;
   /** Display project name (canonical Project.name when hub has ledger, else workspace/dir name). */
   project: string;
   /** Canonical project id assigned by an L1+ hub (proto SessionSummary.project_id); empty outside git or pre-L2 daemon. */
@@ -145,6 +147,9 @@ export interface SessionView {
   sleeping?: boolean;
   ended?: boolean;
   muted?: boolean;
+  archived?: boolean;
+  working?: boolean;
+  compacting?: boolean;
   /** A leader's workers (proto TeamCounts). */
   workers?: { total: number; working: number; waiting: number; failed: number };
   /** The agent's to-do list as it last wrote it, in its order (proto SessionSummary.todos). */
@@ -368,6 +373,39 @@ export interface HubCapabilities {
   /** Owner-only Firelink plugin target and tool-call approvals (protocol §11.14). */
   hubPlugins: boolean;
   fireKeeperSwap?: boolean;
+  pairRequests?: boolean;
+  invites?: boolean;
+  titles?: boolean;
+  briefs?: boolean;
+}
+
+export type InviteTarget = "device" | "machine";
+
+export interface InviteView {
+  code: string;
+  expiresAtMs: number;
+  link: string;
+  installSh: string;
+  installPs1: string;
+  cli: string;
+}
+
+export interface AttentionRulesView {
+  archiveIdleHours: number;
+  archiveTests: boolean;
+  escalateAfterMinutes: number;
+}
+
+export interface PairRequestView {
+  requestId: string;
+  name: string;
+  platform: string;
+  os: string;
+  fromMachine: boolean;
+  machineName: string;
+  remoteIp: string;
+  matchCode: string;
+  expiresAtMs: number;
 }
 
 export type FireKeeperSwapChoice = "wait" | "interrupt" | "skip";
@@ -648,6 +686,7 @@ export interface PersonaView {
 /** Everything a screen draws, as the hub sends it (computed there, principle 5). */
 export interface HubSnapshot {
   fireKeeperSwap?: FireKeeperSwapView;
+  pairRequests?: readonly PairRequestView[];
   hub: {
     name: string;
     connected: boolean;

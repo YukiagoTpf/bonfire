@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { PairForm } from "@/desktop/PairForm";
 import type { PairInput } from "@/desktop/bridge";
 import { parseInvite } from "@/desktop/pairing";
+import { usePairRequestRoutes } from "@/screens/main/PairRequests";
 import { PlatformSettings } from "@/screens/main/platformSettings";
 import { SpaceSwitcher } from "@/spaces/SpaceSwitcher";
 import { BackContext, BackStack } from "@/ui/back";
@@ -50,6 +51,13 @@ export function AndroidApp({ bridge }: { bridge: AndroidBridge }) {
   const stateRevision = useRef(0);
   const readySent = useRef(false);
   const { error: showError, done: showDone } = useToast();
+  const pairRoutes = usePairRequestRoutes({
+    activeId: state?.current?.id,
+    spaces: state?.spaces.map((space) => ({ id: space.id, url: space.origin, pin: space.pin, role: space.role })),
+    selectSpace: (id) => bridge.switchSpace(id),
+  });
+  const pairRoutesRef = useRef(pairRoutes);
+  useEffect(() => { pairRoutesRef.current = pairRoutes; });
   const notifyError = useRef(showError);
   useEffect(() => { notifyError.current = showError; }, [showError]);
   const ready = useCallback(() => {
@@ -102,8 +110,11 @@ export function AndroidApp({ bridge }: { bridge: AndroidBridge }) {
         } catch {
           notifyError.current("配对链接无效，请重新复制");
         }
-      } else if (next.kind === "approve" || next.kind === "pair_request") {
-        notifyError.current("此版本的 Bonfire 无法打开这个批准链接");
+      } else if (next.kind === "approve") {
+        void pairRoutesRef.current.openApproveLink(next.link);
+      } else if (next.kind === "pair_request") {
+        // The shell switches space before it routes; read the space from the state it already sent.
+        if (next.id.trim()) pairRoutesRef.current.setTarget({ id: next.id, spaceId: stateRef.current?.current?.id });
       } else {
         setRoute({ id, route: next, spaceId: stateRef.current?.current?.id });
       }
@@ -184,7 +195,7 @@ export function AndroidApp({ bridge }: { bridge: AndroidBridge }) {
             <PlatformSettings value={{ section: settings, rootNotice: updateBanner }}>
               <ConnectedSpace key={`${state.current.id}:${state.current.deviceId}`} bridge={bridge} state={state} space={state.current}
                 store={store} route={route} routeApplied={routeApplied} selectSpace={selectSpace} forget={forget} foreground={foreground}
-                ready={ready} addSpace={switcher} />
+                ready={ready} addSpace={switcher} pairRequestRoutes={pairRoutes} />
             </PlatformSettings>
             <Sheet title="添加 Firelink" open={pair !== undefined} onOpenChange={(open) => { if (!open) hidePair(); }}>
               {pairForm}

@@ -2,12 +2,16 @@ import type { QuestionAnswer } from "./choices";
 import type { ReturnedToComputer, TerminalAccess, TerminalConnection, TerminalListener } from "./terminal";
 import type {
   AcceptEditsMode,
+  AttentionRulesView,
   Delivery,
   HandoffView,
   HubSnapshot,
+  InviteTarget,
+  InviteView,
   LedgerEntry,
   LedgerNote,
   LedgerNoteKind,
+  PairRequestView,
   PermissionScope,
   PluginApprovalView,
   PluginAuditPageView,
@@ -85,6 +89,11 @@ export interface SaveLedgerNoteInput {
  */
 export interface Transport {
   getSnapshot(): HubSnapshot;
+  getPairRequest(id: string): Promise<PairRequestView>;
+  answerPairRequest(id: string, approve: boolean, limited: boolean): Promise<void>;
+  createInvite(kind: InviteTarget, name: string, limited: boolean): Promise<InviteView>;
+  getAttentionRules(): Promise<AttentionRulesView>;
+  setAttentionRules(rules: AttentionRulesView): Promise<void>;
   subscribe(listener: () => void): () => void;
   /**
    * A page shows this session: its turns come and stay current until the
@@ -120,6 +129,10 @@ export interface Transport {
   sendQueuedNow(sessionId: string, queuedId: string): Promise<void>;
   stopTask(sessionId: string, taskId: string): Promise<void>;
   endSession(sessionId: string): Promise<void>;
+  setSessionTitle(sessionId: string, title: string): Promise<void>;
+  setSessionMuted(sessionId: string, muted: boolean): Promise<void>;
+  archiveSession(sessionId: string, archived: boolean): Promise<void>;
+  compactSession(sessionId: string): Promise<void>;
   resumeSession(sessionId: string): Promise<void>;
   markSeen(sessionId: string): void;
   /**

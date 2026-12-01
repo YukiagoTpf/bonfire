@@ -47,7 +47,11 @@ export interface NamesInUse extends Names {
 
 const IN_USE: NamesInUse = {
   ...NAMES,
-  session: (s) => (s.role === "super" ? NAMES.superAgent : s.role === "keeper" ? NAMES.keeper(s.project) : s.brief?.goal || s.title),
+  session: (s) => {
+    if (s.role === "super") return NAMES.superAgent;
+    if (s.role === "keeper") return NAMES.keeper(s.project);
+    return s.titleByUser ? s.title : s.brief?.goal || s.title;
+  },
   attention: (a) => ATTENTION_WORD[a],
 };
 

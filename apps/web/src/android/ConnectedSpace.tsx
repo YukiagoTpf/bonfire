@@ -7,6 +7,7 @@ import { TransportProvider } from "@/model/hub";
 import { projectColorIndex } from "@/model/projectColor";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
+import type { PairRequestRoutes } from "@/screens/main/PairRequests";
 import { RemoveFirelink } from "@/screens/main/ManagePage";
 import type { Place } from "@/screens/main/parts";
 import { NativeSpacesContext } from "@/spaces/context";
@@ -36,6 +37,7 @@ export interface ConnectedSpaceProps {
   foreground(): boolean;
   ready(): void;
   addSpace: ReactNode;
+  pairRequestRoutes?: PairRequestRoutes;
 }
 
 export default function ConnectedSpace(props: ConnectedSpaceProps) {
@@ -53,6 +55,7 @@ export default function ConnectedSpace(props: ConnectedSpaceProps) {
       hubName: space.label,
       appVersion: BONFIRE_APP_VERSION,
       platform: "android",
+      announcePairRequests: true,
       socket: () => desktopSocket(bridge),
       uploader: androidUploader(bridge),
       visible: foreground,
@@ -72,7 +75,7 @@ export default function ConnectedSpace(props: ConnectedSpaceProps) {
   return <SpaceScreen {...props} transport={transport} rejected={rejected} />;
 }
 
-function SpaceScreen({ state, space, store, route, routeApplied, selectSpace, transport, forget, ready, rejected, addSpace }: ConnectedSpaceProps & {
+function SpaceScreen({ state, space, store, route, routeApplied, selectSpace, transport, forget, ready, rejected, addSpace, pairRequestRoutes }: ConnectedSpaceProps & {
   transport: HubTransport;
   rejected: number;
 }) {
@@ -116,7 +119,8 @@ function SpaceScreen({ state, space, store, route, routeApplied, selectSpace, tr
               {addSpace}
             </main>
           ) : (
-            <MainScreen key={navigation.id} initial={navigation.place} onPlace={(place: Place) => store.setPlace(space.id, place)} />
+            <MainScreen key={navigation.id} initial={navigation.place} onPlace={(place: Place) => store.setPlace(space.id, place)}
+              pairRequestRoutes={pairRequestRoutes} />
           )}
         </AccountContext>
       </TransportProvider>

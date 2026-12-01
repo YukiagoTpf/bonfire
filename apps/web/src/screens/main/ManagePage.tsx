@@ -1,10 +1,13 @@
 import { use, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import { useAccount } from "@/model/account";
+import { canEditAttentionRules } from "@/model/attentionRules";
 import { prepareSquareAvatar, resolveFireKeeperAvatar } from "@/model/avatarImage";
 import { useHub, useTransport } from "@/model/hub";
+import { canInvite } from "@/model/invites";
 import { NAMES } from "@/model/names";
 import { failureText } from "@/model/transport";
+import type { InviteTarget } from "@/model/types";
 import { canManagePlugins } from "@/net/pluginData";
 import { SpaceSettingsCard, useActiveSpace } from "@/spaces";
 import { Button } from "@/ui/Button";
@@ -20,6 +23,8 @@ import { StateLabel } from "@/ui/StatusDot";
 
 import { LazyPluginsPage } from "../plugins/LazyPluginsPage";
 import type { PluginsInitial } from "../plugins/PluginsPage";
+import { HomeRulesPage } from "./HomeRulesPage";
+import { InviteSheet } from "./InviteSheet";
 import "./layoutH/safeArea.css";
 import { useScreenScroll } from "./layoutH/useScreenScroll";
 import { useScrollEdgeKey } from "./layoutH/useScrollEdge";
@@ -93,10 +98,11 @@ export function SubPage({
 
 const MANAGE: ReadonlyArray<{ title: string; icon: Icon }> = [
   { title: "自己开一个会话", icon: TerminalIcon },
-  { title: "Agents 规则", icon: HomeRulesIcon },
-  { title: "添加电脑", icon: ComputerIcon },
-  { title: "添加设备", icon: AddIcon },
 ];
+const INVITE_ROWS = [
+  { kind: "machine", title: "添加电脑", icon: ComputerIcon },
+  { kind: "device", title: "添加设备", icon: AddIcon },
+] as const;
 
 /** 管理: Fire Keeper avatar settings, computers, owner-only Plugins entry (1.11), management rows and sign-out. */
 export function ManagePage({
@@ -119,6 +125,10 @@ export function ManagePage({
   const showPlugins = canManagePlugins(hub.hub);
   const [pluginsOpen, setPluginsOpen] = useState(() => Boolean(initialPlugins) && showPlugins);
   const [said, setSaid] = useState<string | null>(null);
+  const [invite, setInvite] = useState<InviteTarget>();
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const showInvites = canInvite(hub.hub);
+  const showRules = canEditAttentionRules(hub.hub);
 
   if (pluginsOpen && showPlugins) {
     return (
@@ -130,6 +140,10 @@ export function ManagePage({
         />
       </div>
     );
+  }
+
+  if (rulesOpen && showRules) {
+    return <div key="rules" className="h-full min-h-0 motion-fade"><HomeRulesPage short={short} onBack={() => setRulesOpen(false)} /></div>;
   }
 
   return (
@@ -182,6 +196,16 @@ export function ManagePage({
                   <ListRow avatar={<Glyph icon={item.icon} />} title={item.title} chevron label={item.title} onOpen={() => setSaid(item.title)} />
                 </li>
               ))}
+              {showRules ? (
+                <li>
+                  <ListRow avatar={<Glyph icon={HomeRulesIcon} />} title="Agents 规则" chevron label="Agents 规则" onOpen={() => setRulesOpen(true)} />
+                </li>
+              ) : null}
+              {showInvites ? INVITE_ROWS.map((row) => (
+                <li key={row.kind}>
+                  <ListRow avatar={<Glyph icon={row.icon} />} title={row.title} chevron label={row.title} onOpen={() => setInvite(row.kind)} />
+                </li>
+              )) : null}
             </ul>
           </Card>
           {said ? (
@@ -192,6 +216,7 @@ export function ManagePage({
           <RemoveFirelink />
         </div>
       </SubPage>
+      {invite && showInvites ? <InviteSheet key={invite} kind={invite} onClose={() => setInvite(undefined)} /> : null}
     </div>
   );
 }

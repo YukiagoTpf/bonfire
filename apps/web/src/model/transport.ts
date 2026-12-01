@@ -29,6 +29,14 @@ export type Resolution =
 
 export type SessionOption = "model" | "effort" | "permissionMode";
 
+/** Metadata returned once an upload has reached the session's machine. */
+export interface UploadedFile {
+  blobId: string;
+  name: string;
+  mime: string;
+  size: number;
+}
+
 /** One model the agent offers a session (protocol ModelOption, §8.3). */
 export interface ModelOption {
   /** The agent's own id/label sent back in SetSessionOptions or StartSession. */
@@ -92,9 +100,11 @@ export interface Transport {
   returnToComputer(sessionId: string): Promise<ReturnedToComputer>;
   /**
    * While the agent works, `delivery` picks how it lands, among those its caps allow; default: the session's.
-   * `messageId`: the draft's (model/messageId.ts), the same while the same words are retried, so they are typed once.
+   * `messageId`: the draft's (model/messageId.ts), reused when its text and attachments are retried.
    */
-  send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void>;
+  send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments?: UploadedFile[]): Promise<void>;
+  canUpload(sessionId: string): boolean;
+  upload(sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile>;
   interrupt(sessionId: string): Promise<void>;
   respond(sessionId: string, interactionId: string, resolution: Resolution): Promise<void>;
   /**

@@ -10,9 +10,13 @@ import {
   type SaveLedgerNoteInput,
   type SessionOption,
   type Transport,
+  type UploadedFile,
 } from "@/model/transport";
+import { attachmentKind } from "@/model/attachments";
+import { clearDraftFiles } from "@/model/draftFiles";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type {
+  AttachmentView,
   Block,
   Delivery,
   HandoffView,
@@ -279,6 +283,7 @@ export class FakeTransport implements Transport {
 
   /** Stops every pending timer (tests). */
   dispose(): void {
+    clearDraftFiles(this);
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
   }
@@ -287,28 +292,46 @@ export class FakeTransport implements Transport {
 
   /** Message ids that went through: the same id again is not typed twice (docs/protocol.md §8.1). */
   private readonly sentIds = new Set<string>();
+  private readonly queuedFiles = new Map<string, AttachmentView[]>();
 
-  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string): Promise<void> {
+  canUpload(_sessionId: string): boolean {
+    return true;
+  }
+
+  async upload(_sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
+    await this.pause(300);
+    signal?.throwIfAborted();
+    this.failIfAsked("连不上 Firelink");
+    return { blobId: crypto.randomUUID().replaceAll("-", ""), name, mime: file.type || "application/octet-stream", size: file.size };
+  }
+
+  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments: UploadedFile[] = []): Promise<void> {
     await this.pause(150);
     if (messageId && this.sentIds.has(messageId)) return;
     const session = this.session(sessionId);
     if (!session) throw new Error("会话不在了");
     const way = delivery ?? session.busyDefault;
+    const files = attachments.map(({ blobId, name, mime, size }) => ({
+      id: blobId, name, mime, size, url: attachmentKind(mime, name) === "image" ? SAMPLE_PNG_WARM : undefined,
+    }));
     // Like the daemon: steering needs the agent to steer (contract v4).
     if (session.attention === "working" && way === "steer" && !session.caps.steer) throw new Error("这个 agent 不能中途插话，消息没发出去");
+    if (session.attention === "working" && way === "steer" && files.length && !session.caps.steerWithAttachments) throw new Error("带文件的消息不能中途插话");
     // Only now does it count as typed: a refused one may be sent again under its id.
     if (messageId) this.sentIds.add(messageId);
     if (session.attention === "working") {
       if (way === "steer") {
         this.update(sessionId, (_s, d) => {
-          this.running(d)?.blocks.push({ kind: "interjection", id: this.id("int"), text });
+          this.running(d)?.blocks.push({ kind: "interjection", id: this.id("int"), text, attachments: files });
         });
       } else {
-        this.update(sessionId, (_s, d) => d.queued.push({ id: this.id("q"), text }));
+        const id = this.id("q");
+        if (files.length) this.queuedFiles.set(id, files);
+        this.update(sessionId, (_s, d) => d.queued.push({ id, text }));
       }
       return;
     }
-    this.startTurn(sessionId, text);
+    this.startTurn(sessionId, text, files);
   }
 
   async interrupt(sessionId: string): Promise<void> {
@@ -405,23 +428,28 @@ export class FakeTransport implements Transport {
   async withdrawQueued(sessionId: string, queuedId: string): Promise<string> {
     await this.pause(200);
     this.failIfAsked("连不上 Firelink，再点一次");
-    let taken = "";
+    let taken: string | undefined;
     this.update(sessionId, (_s, d) => {
       const found = d.queued.find((q) => q.id === queuedId);
       if (found) taken = found.text;
       d.queued = d.queued.filter((q) => q.id !== queuedId);
     });
-    if (!taken) throw new Error("那条已经不在排队了");
+    if (taken === undefined) throw new Error("那条已经不在排队了");
+    this.queuedFiles.delete(queuedId);
     return taken;
   }
 
   async sendQueuedNow(sessionId: string, queuedId: string): Promise<void> {
     await this.pause(200);
-    if (!this.session(sessionId)?.caps.queueSendNow) throw new Error("这个 agent 不能中途插话，消息还在排队");
+    const caps = this.session(sessionId)?.caps;
+    if (!caps?.queueSendNow) throw new Error("这个 agent 不能中途插话，消息还在排队");
+    const attachments = this.queuedFiles.get(queuedId);
+    if (attachments?.length && !caps.steerWithAttachments) throw new Error("带文件的消息不能中途插话");
+    this.queuedFiles.delete(queuedId);
     this.update(sessionId, (_s, d) => {
       const message = d.queued.find((q) => q.id === queuedId);
       d.queued = d.queued.filter((q) => q.id !== queuedId);
-      if (message) this.running(d)?.blocks.push({ kind: "interjection", id: this.id("int"), text: message.text });
+      if (message) this.running(d)?.blocks.push({ kind: "interjection", id: this.id("int"), text: message.text, attachments });
     });
   }
 
@@ -1071,7 +1099,7 @@ export class FakeTransport implements Transport {
 
   // --- simulation ------------------------------------------------------
 
-  private startTurn(sessionId: string, prompt: string) {
+  private startTurn(sessionId: string, prompt: string, attachments?: AttachmentView[]) {
     const role = this.session(sessionId)?.role;
     this.update(sessionId, (s, d) => {
       // A question with no card is answered by this message.
@@ -1083,6 +1111,7 @@ export class FakeTransport implements Transport {
         id: this.id("turn"),
         cause: "you",
         prompt,
+        attachments,
         startedAt: this.state.now,
         state: "running",
         blocks: [{ kind: "thinking", id: this.id("th"), text: "想一想怎么回答。", seconds: 1, streaming: true }],
@@ -1165,7 +1194,9 @@ export class FakeTransport implements Transport {
       this.update(sessionId, (_s, d) => {
         d.queued.shift();
       });
-      this.later(400, () => this.startTurn(sessionId, next.text));
+      const attachments = this.queuedFiles.get(next.id);
+      this.queuedFiles.delete(next.id);
+      this.later(400, () => this.startTurn(sessionId, next.text, attachments));
     }
   }
 

@@ -2,32 +2,31 @@ import { useState } from "react";
 
 /**
  * One message id per draft (docs/protocol.md §8.1, SendMessage.client_msg_id):
- * the same while the same words are sent again after a failure, so the hub
- * and the daemon type them once; a new one for new words, or once they
- * went through. iOS keeps its msgID the same way (SessionView.swift).
+ * a retry keeps the id for the same text and files so delivery is deduplicated.
  */
 export class DraftId {
   private id = "";
-  private text: string | undefined;
+  private draft: string | undefined;
   private readonly make: () => string;
 
   constructor(make: () => string = () => crypto.randomUUID()) {
     this.make = make;
   }
 
-  /** The id for sending these words now. */
-  for(text: string): string {
-    if (!this.id || text !== this.text) {
+  for(text: string, blobIds: readonly string[] = []): string {
+    const draft = JSON.stringify([text, blobIds]);
+    if (!this.id || draft !== this.draft) {
       this.id = this.make();
-      this.text = text;
+      this.draft = draft;
     }
     return this.id;
   }
 
-  /** They went through: the next words get a new id. */
-  sent(): void {
+  /** A late reply must leave a newer draft's id alone. */
+  sent(id = this.id): void {
+    if (id !== this.id) return;
     this.id = "";
-    this.text = undefined;
+    this.draft = undefined;
   }
 }
 

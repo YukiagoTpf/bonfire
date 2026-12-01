@@ -21,6 +21,7 @@ import { Notice, type NoticeTone } from "@/ui/Notice";
 
 import { CardTimeText } from "../../cards/StateText";
 import { EarlierTurns, useSessionScroll } from "../../session/EarlierTurns";
+import { useSessionAttachments } from "../../session/SessionAttachments";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
@@ -115,6 +116,7 @@ export function SessionPane({
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
   const terminal = useTerminalActions(session, (tone, text) => setTerminalNotice({ tone, text }));
   const box = useRef<SendBoxHandle>(null);
+  const files = useSessionAttachments(session.id, session, hub.hub.role !== "readonly", box, setNotice);
   const { scroller, onScroll, beginHold, endHold } = useSessionScroll(session.id);
   useMarkSeen(session);
   useWatch(session.id);
@@ -131,7 +133,7 @@ export function SessionPane({
 
   return (
     <div className="@container relative flex h-full min-h-0">
-      <div className="@container/talk flex min-w-0 flex-1 flex-col" onFocusCapture={() => onWorkerFocus(false)} onPointerDownCapture={() => onWorkerFocus(false)}>
+      <div {...files.dropHandlers} className="@container/talk relative flex min-w-0 flex-1 flex-col" onFocusCapture={() => onWorkerFocus(false)} onPointerDownCapture={() => onWorkerFocus(false)}>
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <SessionAvatar
@@ -243,9 +245,10 @@ export function SessionPane({
               </Notice>
             ) : null}
             <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
-            {session.ended ? <EndedBar session={session} /> : <SendBox ref={box} session={session} name={name} steer={steer && working} onSteerOff={() => setSteer(false)} />}
+            {session.ended ? <EndedBar session={session} /> : <SendBox ref={box} session={session} name={name} steer={steer && working} onSteerOff={() => setSteer(false)} files={files} />}
           </div>
         </div>
+        {files.overlay}
       </div>
       {shownWorker ? (
         // Beside the conversation; in a narrow pane over it, closed with its 「×」.

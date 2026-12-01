@@ -84,7 +84,7 @@ export function Notice({
     );
   }
   return (
-    <div role={tone === "error" ? "alert" : "status"} aria-live={live} className={row({ openable: false })}>
+    <div role={speaks ? (tone === "error" ? "alert" : "status") : undefined} aria-live={live} className={row({ openable: false })}>
       <ToneIcon tone={tone} />
       {text}
       {onRetry && retryText ? (

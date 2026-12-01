@@ -25,6 +25,7 @@ export interface AgentCaps {
   fork: boolean;
   interrupt: boolean;
   steer: boolean;
+  steerWithAttachments: boolean;
   /** The daemon's own queue (contract v4): every agent has these three. */
   queueAfterTurn: boolean;
   withdrawQueued: boolean;

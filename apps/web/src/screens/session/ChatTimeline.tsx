@@ -4,11 +4,10 @@ import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/
 import { clock, elapsed } from "@/model/format";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, HandoffView, TurnView } from "@/model/types";
-import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AlertIcon } from "@/ui/icons";
+import { AlertIcon, ToolIcon } from "@/ui/icons";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { Spinner } from "@/ui/Spinner";
@@ -22,16 +21,10 @@ import { ProcessSteps } from "./ToolCalls";
 
 /**
  * The conversation as a chat (layout H's Fire Keeper, docs/layout.md 12.4): the
- * user's words in bubbles on the right, the agent's in bubbles on the left
- * with the bonfire beside the last of each reply; a day line, or a time
- * line after a long gap, instead of times on the bubbles. No turn blocks,
- * time ranges or thinking: the tools are one small line under the reply
- * (「查了 3 个文件 · 记了 1 条」) that opens in place. A handoff to a Smith
- * is its own card (HandoffCard).
- *
- * While it works: an empty bubble with the page's one spinner and what it
- * does (9.7); once words come they arrive as they come (9.4), and the
- * spinner moves to one line under them. Interrupted: 「已中断 · 14:32」.
+ * user's words in soft neutral bubbles on the right, the agent's prose directly
+ * in the reading column with a quiet Fire Keeper mark beside the opening line;
+ * a day line, or a time line after a long gap, instead of times on messages.
+ * Tools fold into one quiet line under the reply that opens into a flat well.
  */
 export function ChatTimeline({
   turns,
@@ -54,8 +47,7 @@ export function ChatTimeline({
 }) {
   const items = chatItems(turns, now, handoffs);
   return (
-    // A size container: on a wide column bubbles stop at 80% of it (docs/layout.md 12.4).
-    <ol aria-label="对话" className="@container flex flex-col gap-4">
+    <ol aria-label="对话" className="@container flex flex-col gap-6">
       {items.map((item) => (
         <li key={item.id} className="motion-appear flex flex-col">
           <ChatRow
@@ -113,35 +105,33 @@ function ChatRow({
   }
 }
 
-/** Yours: on the right; the row's width less 56 at most, 80% on a wide column. */
-function YourBubble({ text, attachments, tail = true }: { text: string; attachments?: AttachmentView[]; tail?: boolean }) {
+/** Yours: right-aligned soft grey bubble, radius 18, max 75% width. */
+function YourBubble({ text, attachments }: { text: string; attachments?: AttachmentView[] }) {
   return (
     <div className="flex justify-end">
-      <span aria-hidden className="w-14 shrink-0 @2xl:w-1/5" />
-      <div className="flex min-w-0 flex-col items-end gap-1.5">
+      <div className="flex min-w-0 max-w-3/4 flex-col items-end gap-1.5">
         {attachments?.length ? <MediaBlock files={attachments} align="end" /> : null}
         {text ? (
-          <p className={cn("min-w-0 rounded-bubble bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text", tail && "rounded-br-sm")}>{text}</p>
+          <p className="min-w-0 rounded-bubble bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text">{text}</p>
         ) : null}
       </div>
     </div>
   );
 }
 
-/** One line of the agent's side: the avatar's place (the Fire Keeper avatar on the last bubble), then the content. */
+/** One block of the agent's side: quiet xs avatar aligned to the top line, plain prose across the reading column. */
 function AgentRow({ avatar, children }: { avatar: boolean; children: ReactNode }) {
   return (
-    <div className="flex items-end gap-2">
-      <span className="flex w-7 shrink-0 justify-center">{avatar ? <FireKeeperAvatar size="sm" /> : null}</span>
+    <div className="flex items-start gap-3">
+      <span className="mt-0.5 flex w-5 shrink-0 justify-center">{avatar ? <FireKeeperAvatar size="xs" /> : null}</span>
       <div className="flex min-w-0 flex-1">{children}</div>
-      <span aria-hidden className="hidden shrink-0 @2xl:block @2xl:w-1/6" />
     </div>
   );
 }
 
-function AgentBubble({ text, streaming, wide, tail }: { text: string; streaming: boolean; wide: boolean; tail: boolean }) {
+function AgentBubble({ text, streaming }: { text: string; streaming: boolean }) {
   return (
-    <div aria-busy={streaming || undefined} className={cn("min-w-0 rounded-bubble bg-bubble-in px-4 py-2", wide ? "w-full" : "w-fit max-w-full", tail && "rounded-bl-sm")}>
+    <div aria-busy={streaming || undefined} className="min-w-0 flex-1">
       <LazyMarkdown>{text}</LazyMarkdown>
     </div>
   );
@@ -181,22 +171,20 @@ function Reply({
   onOpenProject?: (projectId: string) => void;
 }) {
   const working = item.running && live;
-  const bubbles = item.parts.filter((p) => p.kind === "bubble");
-  const lastBubble = bubbles.at(-1);
-  // No words yet: an empty bubble holds the spinner and what it does.
-  const waitingForWords = working && !bubbles.some((b) => b.text);
+  const bubbles = item.parts.filter((p) => p.kind === "bubble" && p.text);
+  const firstBubble = bubbles[0];
+  // No words yet: spinner and status directly in the reading column.
+  const waitingForWords = working && bubbles.length === 0;
   const tools = working ? undefined : toolLine(item.steps);
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-2">
       {item.parts.map((part, index) => (
-        <Part key={partKey(part, index)} part={part} last={part === lastBubble && !waitingForWords} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
+        <Part key={partKey(part, index)} part={part} first={part === firstBubble} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
       ))}
       {waitingForWords ? (
         <AgentRow avatar>
-          <div className="rounded-bubble rounded-bl-sm bg-bubble-in px-4 py-2">
-            <Doing turn={turn} now={now} />
-          </div>
+          <Doing turn={turn} now={now} />
         </AgentRow>
       ) : working ? (
         <AgentRow avatar={false}>
@@ -221,23 +209,22 @@ const partKey = (part: ReplyPart, index: number) => (part.kind === "card" ? part
 
 function Part({
   part,
-  last,
+  first,
   onRespond,
   onOpenSession,
   onOpenProject,
 }: {
   part: ReplyPart;
-  last: boolean;
+  first: boolean;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
 }) {
   switch (part.kind) {
     case "bubble":
-      // A text block not started yet draws nothing (the spinner's bubble stands for it).
       return part.text ? (
-        <AgentRow avatar={last}>
-          <AgentBubble text={part.text} streaming={part.streaming} wide={part.wide} tail={last} />
+        <AgentRow avatar={first}>
+          <AgentBubble text={part.text} streaming={part.streaming} />
         </AgentRow>
       ) : null;
     case "interjection":
@@ -267,14 +254,14 @@ function Part({
   }
 }
 
-/** 「查了 3 个文件 · 记了 1 条」: small and quiet; opens in place to every step; a red mark when one failed (7.9). */
+/** 「查了 3 个文件 · 记了 1 条」: small and quiet; opens in place into a flat well; red mark when failed (7.9). */
 function ToolLine({ text, failed, steps }: { text: string; failed: number; steps: Extract<ChatItem, { kind: "reply" }>["steps"] }) {
   return (
     <div className="min-w-0 flex-1">
       <Disclosure
         summary={
           <>
-            {failed ? <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" /> : null}
+            {failed ? <AlertIcon aria-hidden className="size-3.5 shrink-0 text-danger" /> : <ToolIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />}
             <span className="min-w-0 truncate">{text}</span>
             {failed ? <span className="shrink-0 text-xs text-danger">· {failed} 个出错</span> : null}
           </>

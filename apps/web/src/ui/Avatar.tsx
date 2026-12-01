@@ -53,9 +53,9 @@ const FAMILY_BORDER: Record<PersonaFamily, string> = {
 const tile = cva("relative inline-flex shrink-0 items-center justify-center rounded-md", {
   variants: {
     size: {
-      xs: "size-5 rounded-sm text-xs [&_svg]:size-3",
+      xs: "size-4.5 rounded-sm text-xs [&_svg]:size-3",
       sm: "size-6 text-sm [&_svg]:size-3.5",
-      md: "size-9 text-lg [&_svg]:size-4.5",
+      md: "size-8 text-base [&_svg]:size-4",
       lg: "size-11 text-2xl [&_svg]:size-5",
     },
   },
@@ -65,7 +65,7 @@ const tile = cva("relative inline-flex shrink-0 items-center justify-center roun
 const BADGE_SIZE: Record<AvatarSize, string> = {
   xs: "-right-0.5 -bottom-0.5 size-3.5",
   sm: "-right-1 -bottom-1 size-4",
-  md: "-right-1 -bottom-1 size-4.5",
+  md: "-right-1 -bottom-1 size-4",
   lg: "-right-1 -bottom-1 size-5",
 };
 

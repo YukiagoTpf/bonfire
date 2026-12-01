@@ -86,7 +86,7 @@ export function Field({
     >
       <BaseField.Root name={name} disabled={disabled} invalid={isInvalid} className={cn("flex flex-col gap-1.5", className)}>
         {label !== undefined && label !== null && label !== false ? (
-          <BaseField.Label htmlFor={controlId} className="inline-flex items-center gap-1 text-sm font-medium text-text data-[disabled]:opacity-50">
+          <BaseField.Label htmlFor={controlId} className="inline-flex items-center gap-1 text-sm font-medium text-text data-[disabled]:opacity-45">
             <span>{label}</span>
             {required ? (
               <span aria-hidden className="text-danger">
@@ -97,7 +97,7 @@ export function Field({
         ) : null}
         {children}
         {hasDescription ? (
-          <BaseField.Description id={descriptionId} className="text-xs text-secondary">
+          <BaseField.Description id={descriptionId} className="text-sm text-secondary">
             {description}
           </BaseField.Description>
         ) : null}

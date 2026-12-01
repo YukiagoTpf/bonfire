@@ -135,7 +135,7 @@ function TurnBody({
   onOpenSession?: (id: string) => void;
 }) {
   return (
-    <article className={cn("flex flex-col gap-3", appear && "motion-appear")}>
+    <article className={cn("flex flex-col gap-4", appear && "motion-appear")}>
       <TurnStart turn={turn} />
       {segments(turn.blocks).map((segment) =>
         segment.kind === "process" ? (
@@ -184,7 +184,7 @@ function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: numb
   );
 }
 
-/** Right-aligned user bubble in Smith/Leader timelines with hover copy action under the bubble (short leave delay). */
+/** Right-aligned user bubble in Smith/Leader timelines with hover copy action under the bubble (200 ms leave delay). */
 function UserMessageBubble({
   text,
   attachments,
@@ -205,18 +205,19 @@ function UserMessageBubble({
 
   const files = attachments ?? [];
   return (
-    <div className={cn("group/msg flex max-w-4/5 flex-col items-end gap-1 self-end", appear && "motion-appear")}>
+    <div className={cn("group/msg flex max-w-3/4 flex-col items-end gap-1 self-end", appear && "motion-appear")}>
       {label ? <span className="text-xs text-tertiary">{label}</span> : null}
       {files.length > 0 ? <MediaBlock files={files} align="end" /> : null}
       {text ? (
         <>
-          <div className="rounded-bubble rounded-br-sm bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text">
+          <div className="rounded-bubble bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text">
             {text}
           </div>
-          <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-fast delay-150 group-hover/msg:opacity-100 group-hover/msg:delay-0 group-focus-within/msg:opacity-100 group-focus-within/msg:delay-0 pointer-coarse:opacity-100">
+          <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-fast delay-200 group-hover/msg:opacity-100 group-hover/msg:delay-0 group-focus-within/msg:opacity-100 group-focus-within/msg:delay-0 pointer-coarse:opacity-100">
             <IconButton
               icon={CopyIcon}
               size="sm"
+              shape="round"
               variant="ghost"
               label={copied ? "已复制" : "复制消息"}
               done={copied}
@@ -260,7 +261,7 @@ function TeamWords({ texts }: { texts: string[] }) {
         </>
       }
     >
-      <div className="ml-1.5 flex flex-col gap-1.5 border-l border-border py-1 pl-3">
+      <div className="mt-1.5 flex flex-col gap-1.5 rounded-lg bg-surface-sunken px-3 py-2">
         {texts.map((text) => (
           <p key={text} className="text-sm whitespace-pre-wrap text-secondary select-text">
             {text}

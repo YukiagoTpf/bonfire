@@ -2,16 +2,19 @@ import { cva } from "class-variance-authority";
 import { useEffect, type ReactNode } from "react";
 
 import { Button } from "./Button";
+import { installFocusModalityTracker } from "./focusModality";
 import { AlertIcon, CloseIcon, DoneIcon, ForwardIcon, InfoIcon, RetryIcon } from "./icons";
 import { IconButton } from "./IconButton";
 import { Spinner } from "./Spinner";
+
+installFocusModalityTracker();
 
 export type NoticeTone = "error" | "warning" | "info" | "done" | "progress";
 
 const row = cva("flex w-full items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm text-text motion-appear", {
   variants: {
     openable: {
-      true: "cursor-pointer outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+      true: "cursor-pointer transition-colors duration-fast outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
       false: "",
     },
   },
@@ -99,11 +102,11 @@ export function Notice({
         </span>
       ) : onRetry && retryLabel ? (
         <span className="-my-1 -mr-2 shrink-0">
-          <IconButton icon={RetryIcon} label={retryLabel} size="sm" variant="ghost" onClick={onRetry} />
+          <IconButton icon={RetryIcon} label={retryLabel} size="sm" shape="round" variant="ghost" onClick={onRetry} />
         </span>
       ) : onDismiss && tone === "error" ? (
         <span className="-my-1 -mr-2 shrink-0">
-          <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" variant="ghost" onClick={onDismiss} />
+          <IconButton icon={CloseIcon} label="关掉这条提示" size="sm" shape="round" variant="ghost" onClick={onDismiss} />
         </span>
       ) : null}
     </div>

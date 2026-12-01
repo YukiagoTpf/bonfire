@@ -155,7 +155,7 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
         <button
           type="button"
           onClick={() => onOpenSession?.(leader.id)}
-          className="press flex min-h-ctl-row min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className="press flex min-h-ctl-row min-w-0 cursor-pointer items-center gap-1 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           <span className="truncate">
             {session.project} › {sessionName(leader)} › Worker：{sessionName(session)}
@@ -225,16 +225,16 @@ export function QueuedList({
             <IconButton icon={DeleteIcon} label={`撤回「${short}」`} size="sm" variant="ghost" onClick={() => withdraw(q.id)} />
           ) : null;
         return (
-          <div key={q.id} className="group/queued motion-appear flex max-w-4/5 flex-col items-end gap-1">
+          <div key={q.id} className="group/queued motion-appear flex max-w-3/4 flex-col items-end gap-1">
             <div className="flex items-center gap-1">
               {action ? (
-                <span className="flex items-center gap-0.5 opacity-0 transition-opacity duration-fast delay-150 group-hover/queued:opacity-100 group-hover/queued:delay-0 group-focus-within/queued:opacity-100 group-focus-within/queued:delay-0 pointer-coarse:opacity-100">
+                <span className="flex items-center gap-0.5 opacity-0 transition-opacity duration-fast delay-200 group-hover/queued:opacity-100 group-hover/queued:delay-0 group-focus-within/queued:opacity-100 group-focus-within/queued:delay-0 pointer-coarse:opacity-100">
                   {action}
                 </span>
               ) : null}
               <span className="text-xs text-tertiary">{queued.length > 1 ? (index === 0 ? "下一条" : `第 ${index + 1} 条`) : label}</span>
             </div>
-            <span className="rounded-bubble rounded-br-sm border border-dashed border-border-strong bg-transparent px-4 py-2 text-md break-words whitespace-pre-wrap text-secondary select-text">
+            <span className="rounded-bubble border border-dashed border-border-strong bg-transparent px-4 py-2 text-md break-words whitespace-pre-wrap text-secondary select-text">
               {q.text}
             </span>
           </div>
@@ -282,14 +282,14 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
         </>
       }
     >
-      <ul className="ml-1.5 flex flex-col gap-0.5 border-l border-border py-1 pl-3">
+      <ul className="mt-1.5 flex flex-col gap-0.5 rounded-lg bg-surface-sunken p-2">
         {tasks.map((task) => {
           const { icon: TaskIcon, label } = BACKGROUND_TASK_KIND[task.kind];
           return (
-            <li key={task.id} className="group/bg flex min-h-ctl-row items-center gap-2 rounded-md px-1.5 transition-colors duration-fast hover:bg-hover">
+            <li key={task.id} className="group/bg flex min-h-ctl-xs items-center gap-2 rounded-md px-2 py-1 transition-colors duration-fast hover:bg-hover">
               <TaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-              <span className="min-w-0 flex-1 truncate text-sm text-text">{label ? `${label} · ${task.description}` : task.description}</span>
-              <span className={cn("shrink-0 text-xs tabular-nums", task.state === "failed" ? "text-danger" : "text-secondary")}>
+              <span className="min-w-0 flex-1 truncate text-sm text-secondary">{label ? `${label} · ${task.description}` : task.description}</span>
+              <span className={cn("shrink-0 text-xs tabular-nums", task.state === "failed" ? "text-danger" : "text-tertiary")}>
                 {TASK_WORD[task.state]} · {task.state === "running" ? duration(hub.now - task.startedAt) : ago(task.endedAt ?? task.startedAt, hub.now)}
               </span>
               {task.state === "running" && session.caps.stopSingleTask ? (
@@ -297,6 +297,7 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
                   <IconButton
                     icon={StopIcon}
                     variant="ghost"
+                    shape="round"
                     label={`停止后台任务 ${task.description}`}
                     size="sm"
                     busy={stopping === task.id}
@@ -333,7 +334,7 @@ export function SessionStateLine({ session }: { session: SessionView }) {
       <span className="shrink-0">
         <StateLabel tone={session.ended ? "offline" : ATTENTION_TONE[session.attention]}>{state}</StateLabel>
       </span>
-      <span className="truncate">
+      <span className="truncate text-tertiary">
         · {session.machine}
         {task ? ` · 任务：${task.goal}` : ""}
         {session.sleeping ? " · 已休眠" : ""}

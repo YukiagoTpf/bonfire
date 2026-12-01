@@ -16,7 +16,7 @@ describe("Select", () => {
     expect(html).toContain('aria-haspopup="listbox"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("安静 12 小时后");
-    expect(html).toContain("h-ctl-md");
+    expect(html).toContain("h-ctl-lg");
     expect(html).toContain("<svg");
   });
 
@@ -25,7 +25,7 @@ describe("Select", () => {
       <Select aria-label="模型" size="sm" value={null} placeholder="选择模型" options={OPTIONS} aria-invalid disabled />,
     );
     expect(html).toContain("选择模型");
-    expect(html).toContain("h-ctl-sm");
+    expect(html).toContain("h-ctl-md");
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain("data-disabled");
   });

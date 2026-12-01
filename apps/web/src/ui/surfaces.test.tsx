@@ -14,12 +14,15 @@ import { Reveal } from "./Reveal";
 import { SectionHeader } from "./SectionHeader";
 
 describe("Surface primitives", () => {
-  it("Card uses rounded-lg, shadow-card, waiting ring, selected ring, and opaque openable overlay without press", () => {
+  it("Card uses flat rounded-lg hairline by default, waiting rim, selected ring, and opaque openable overlay without press", () => {
     const base = renderToStaticMarkup(<Card>内容</Card>);
     expect(base).toContain("rounded-lg");
-    expect(base).toContain("shadow-card");
+    expect(base).not.toContain("shadow-card");
     expect(base).toContain("bg-surface");
     expect(base).toContain("p-4");
+
+    const lifted = renderToStaticMarkup(<Card elevated>抬升</Card>);
+    expect(lifted).toContain("shadow-card");
 
     const waiting = renderToStaticMarkup(
       <Card padding="sm" accent="waiting" selected onOpen={() => {}} label="打开">
@@ -27,15 +30,15 @@ describe("Surface primitives", () => {
       </Card>,
     );
     expect(waiting).toContain("p-3");
-    expect(waiting).toContain("border-focus/60");
-    expect(waiting).toContain("ring-focus/10");
+    expect(waiting).toContain("border-focus/55");
+    expect(waiting).toContain("ring-focus/15");
     expect(waiting).toContain("hover:bg-hover");
     expect(waiting).toContain("active:bg-selected");
     expect(waiting).not.toContain("press");
     expect(waiting).not.toContain("w-[3px]");
 
     const onlyWaiting = renderToStaticMarkup(<Card accent="waiting">等待</Card>);
-    expect(onlyWaiting).toContain("border-waiting/40");
+    expect(onlyWaiting).toContain("border-waiting/35");
     expect(onlyWaiting).not.toContain("ring-waiting");
   });
 

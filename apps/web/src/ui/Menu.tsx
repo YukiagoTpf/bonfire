@@ -1,9 +1,27 @@
 import { Menu as Base } from "@base-ui/react/menu";
 import { cva } from "class-variance-authority";
-import type { ReactElement, ReactNode } from "react";
+import { useRef, type ReactElement, type ReactNode } from "react";
 
 import { cn } from "./cn";
+import { installFocusModalityTracker } from "./focusModality";
 import { DoneIcon, type Icon } from "./icons";
+import { MenuHighlightPlane, useMenuHighlight } from "./MenuHighlight";
+
+installFocusModalityTracker();
+
+export const menuPanelClass =
+  "group/menu relative min-w-48 max-w-80 rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none";
+
+function MenuSurface({ children }: { children: ReactNode }) {
+  const popupRef = useRef<HTMLDivElement>(null);
+  const highlight = useMenuHighlight(popupRef);
+  return (
+    <Base.Popup ref={popupRef} className={cn(menuPanelClass, "motion-popup")}>
+      <MenuHighlightPlane rect={highlight} />
+      {children}
+    </Base.Popup>
+  );
+}
 
 /**
  * A "⋯" or a pill's choices. The long-press menu and the "⋯" menu of the
@@ -26,10 +44,8 @@ export function Menu({
     <Base.Root>
       <Base.Trigger render={trigger} />
       <Base.Portal>
-        <Base.Positioner align={align} side={side} sideOffset={4} className="z-50 outline-none">
-          <Base.Popup className="group/menu min-w-48 max-w-80 rounded-lg border border-border bg-surface-raised p-1 text-sm text-text shadow-popover outline-none motion-popup">
-            {children}
-          </Base.Popup>
+        <Base.Positioner align={align} side={side} sideOffset={6} className="z-50 outline-none">
+          <MenuSurface>{children}</MenuSurface>
         </Base.Positioner>
       </Base.Portal>
     </Base.Root>
@@ -37,7 +53,7 @@ export function Menu({
 }
 
 const item = cva(
-  "flex min-h-ctl-row cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-tertiary data-[highlighted]:bg-hover [&_svg]:size-4 [&_svg]:shrink-0",
+  "relative z-10 flex min-h-ctl-md cursor-default items-center gap-2 rounded-md px-2 py-1 text-sm transition-colors duration-instant outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-tertiary data-[highlighted]:bg-hover group-data-[glide]/menu:data-[highlighted]:bg-transparent [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       tone: {
@@ -55,6 +71,7 @@ export function MenuItem({
   danger = false,
   disabled = false,
   detail,
+  shortcut,
   onSelect,
   children,
 }: {
@@ -66,6 +83,8 @@ export function MenuItem({
   disabled?: boolean;
   /** A secondary word after it: 「推荐」, what a choice means. */
   detail?: string;
+  /** Right-aligned keyboard shortcut hint in tertiary monospace. */
+  shortcut?: string;
   onSelect?: () => void;
   children: ReactNode;
 }) {
@@ -82,17 +101,18 @@ export function MenuItem({
         />
       )}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {detail ? <span className="shrink-0 text-xs text-secondary">{detail}</span> : null}
+      {detail ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{detail}</span> : null}
+      {shortcut ? <span className="shrink-0 font-mono text-xs text-tertiary tabular-nums">{shortcut}</span> : null}
     </Base.Item>
   );
 }
 
 export function MenuSeparator() {
-  return <Base.Separator className="-mx-1 my-1 h-px bg-border" />;
+  return <Base.Separator className="relative z-10 -mx-1 my-1 h-px bg-border" />;
 }
 
 export function MenuLabel({ children }: { children: ReactNode }) {
-  return <div className="px-2 pt-1.5 pb-1 text-xs text-secondary">{children}</div>;
+  return <div className="relative z-10 px-2 pt-1.5 pb-1 text-xs font-medium text-tertiary">{children}</div>;
 }
 
 /** One choice among several (a model, an effort, a permission mode). */
@@ -109,20 +129,67 @@ export function MenuChoices<T extends string>({
 }) {
   return (
     <Base.RadioGroup value={value} onValueChange={(next) => onChange(next as T)}>
-      {label ? <Base.GroupLabel className="px-2 pt-1.5 pb-1 text-xs text-secondary">{label}</Base.GroupLabel> : null}
+      {label ? <Base.GroupLabel className="relative z-10 px-2 pt-1.5 pb-1 text-xs font-medium text-tertiary">{label}</Base.GroupLabel> : null}
       {options.map((option) => (
         <Base.RadioItem key={option.value} value={option.value} className={item({ tone: "default" })}>
-          <span data-menu-icon="" className="flex size-4 shrink-0 items-center justify-center">
-            <Base.RadioItemIndicator>
-              <DoneIcon aria-hidden />
-            </Base.RadioItemIndicator>
-          </span>
+          <span
+            aria-hidden
+            className="hidden size-4 shrink-0 group-has-[[data-menu-icon]]/menu:inline-flex"
+          />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className={option.warning ? "truncate text-warning" : "truncate"}>{option.label}</span>
-            {option.detail ? <span className="truncate text-xs text-secondary">{option.detail}</span> : null}
+            {option.detail ? <span className="truncate text-xs text-tertiary">{option.detail}</span> : null}
           </span>
+          <Base.RadioItemIndicator className="flex size-4 shrink-0 items-center justify-center text-tertiary">
+            <DoneIcon aria-hidden className="size-3.5" />
+          </Base.RadioItemIndicator>
         </Base.RadioItem>
       ))}
     </Base.RadioGroup>
+  );
+}
+
+/** Static visual preview of an open Menu panel for the primitive gallery. */
+export function MenuPreview({
+  label,
+  items,
+}: {
+  label?: string;
+  items: ReadonlyArray<
+    | { kind: "item"; label: string; icon?: Icon; detail?: string; shortcut?: string; checked?: boolean; highlighted?: boolean; danger?: boolean; disabled?: boolean }
+    | { kind: "separator"; id?: string }
+  >;
+}) {
+  const hasIcons = items.some((entry) => entry.kind === "item" && Boolean(entry.icon));
+  return (
+    <div className={menuPanelClass}>
+      {label ? <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-tertiary">{label}</div> : null}
+      {items.map((entry, idx) =>
+        entry.kind === "separator" ? (
+          <div key={entry.id ?? `sep-before-${items[idx + 1]?.kind === "item" ? (items[idx + 1] as { label: string }).label : "end"}`} className="-mx-1 my-1 h-px bg-border" />
+        ) : (
+          <div
+            key={entry.label}
+            className={cn(
+              "flex min-h-ctl-md items-center gap-2 rounded-md px-2 py-1 text-sm select-none",
+              entry.disabled ? "text-tertiary" : entry.danger ? "text-danger" : "text-text",
+              entry.highlighted && "bg-hover",
+            )}
+          >
+            {entry.icon ? (
+              <span className={cn("inline-flex size-4 shrink-0 items-center justify-center", entry.danger ? "text-danger" : entry.disabled ? "text-tertiary" : "text-secondary")}>
+                <entry.icon aria-hidden className="size-4" />
+              </span>
+            ) : hasIcons ? (
+              <span aria-hidden className="inline-flex size-4 shrink-0" />
+            ) : null}
+            <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+            {entry.detail ? <span className="shrink-0 text-xs text-tertiary tabular-nums">{entry.detail}</span> : null}
+            {entry.shortcut ? <span className="shrink-0 font-mono text-xs text-tertiary tabular-nums">{entry.shortcut}</span> : null}
+            {entry.checked ? <DoneIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" /> : null}
+          </div>
+        ),
+      )}
+    </div>
   );
 }

@@ -3,19 +3,22 @@ import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import type { MouseEvent } from "react";
 
+import { installFocusModalityTracker } from "./focusModality";
 import { DoneIcon, type Icon } from "./icons";
 import { Spinner } from "./Spinner";
 import { Tooltip } from "./Tooltip";
 
+installFocusModalityTracker();
+
 const iconButton = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center outline-none select-none press press-icon focus-visible:outline-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-default [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center outline-none select-none press press-icon focus-visible:ring-2 focus-visible:ring-focus/45 disabled:cursor-not-allowed disabled:opacity-45 aria-disabled:cursor-default [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         ghost:
           "text-secondary hover:bg-hover hover:text-text active:bg-selected disabled:hover:bg-transparent disabled:hover:text-secondary disabled:active:bg-transparent aria-disabled:hover:bg-transparent aria-disabled:hover:text-secondary aria-disabled:active:bg-transparent",
         secondary:
-          "border border-border bg-surface text-text shadow-xs before:pointer-events-none before:absolute before:inset-0 before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
+          "bg-control text-text hover:bg-control-hover active:bg-control-pressed disabled:hover:bg-control disabled:active:bg-control aria-disabled:hover:bg-control aria-disabled:active:bg-control",
         // Send: the session page's one solid button (1.6).
         primary:
           "bg-ink text-on-ink hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
@@ -28,17 +31,35 @@ const iconButton = cva(
         compact: "size-5 [&_svg]:size-3 pointer-coarse:after:absolute pointer-coarse:after:-inset-3",
         // Coarse sm is 36 px; -inset-1 expands the invisible hit area to 44x44 (2.1, 2.2).
         sm: "size-ctl-sm [&_svg]:size-4 pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
-        // 18 px icon in a 32 px desktop / 44 px touch box keeps visual weight proportional to sm.
-        md: "size-ctl-md [&_svg]:size-4.5",
+        // 16 px icon in a 32 px desktop / 44 px touch box keeps icon stroke consistent.
+        md: "size-ctl-md [&_svg]:size-4",
       },
-      shape: { square: "rounded-md before:rounded-md", round: "rounded-full before:rounded-full" },
+      shape: { square: "rounded-md", round: "rounded-full" },
       /** Draws the keyboard focus ring inside the hit box when flush against a clipped edge (TopBar, CodeBlock). */
       insetFocus: {
-        false: "focus-visible:outline-offset-2",
-        true: "focus-visible:-outline-offset-2",
+        false: "focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+        true: "focus-visible:ring-inset",
+      },
+      previewState: {
+        rest: "",
+        hover: "",
+        active: "scale-94",
+        focus: "ring-2 ring-focus/45",
       },
     },
-    defaultVariants: { variant: "ghost", size: "md", shape: "square", insetFocus: false },
+    compoundVariants: [
+      { variant: "ghost", previewState: "hover", className: "bg-hover text-text" },
+      { variant: "ghost", previewState: "active", className: "bg-selected text-text" },
+      { variant: "secondary", previewState: "hover", className: "bg-control-hover" },
+      { variant: "secondary", previewState: "active", className: "bg-control-pressed" },
+      { variant: "primary", previewState: "hover", className: "bg-ink-hover" },
+      { variant: "primary", previewState: "active", className: "bg-ink-pressed" },
+      { variant: "danger", previewState: "hover", className: "bg-danger-solid-hover" },
+      { variant: "danger", previewState: "active", className: "bg-danger-solid-hover" },
+      { insetFocus: false, previewState: "focus", className: "ring-offset-2 ring-offset-bg" },
+      { insetFocus: true, previewState: "focus", className: "ring-inset" },
+    ],
+    defaultVariants: { variant: "ghost", size: "md", shape: "square", insetFocus: false, previewState: "rest" },
   },
 );
 
@@ -66,6 +87,7 @@ export function IconButton({
   size,
   shape,
   insetFocus,
+  previewState,
   busy = false,
   done = false,
   noTooltip = false,
@@ -76,7 +98,7 @@ export function IconButton({
   ...props
 }: IconButtonProps) {
   const own = {
-    className: iconButton({ variant, size, shape, insetFocus }),
+    className: iconButton({ variant, size, shape, insetFocus, previewState }),
     type: render ? undefined : ("button" as const),
     "aria-label": label,
     "aria-keyshortcuts": keyShortcuts,

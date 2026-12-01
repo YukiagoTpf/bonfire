@@ -6,27 +6,36 @@ import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
 
 const inputFrame = cva(
-  "w-full rounded-md border border-border bg-surface text-text transition-colors duration-fast ease-out hover:border-border-strong",
+  "w-full rounded-md border text-text transition-[border-color,box-shadow,background-color] duration-fast ease-out",
   {
     variants: {
       size: {
-        sm: "h-ctl-sm text-sm",
-        md: "h-ctl-md text-base",
+        sm: "h-ctl-md text-sm",
+        md: "h-ctl-lg text-base",
+      },
+      variant: {
+        outline: "border-border bg-surface hover:border-border-strong",
+        filled: "border-transparent bg-surface-sunken hover:bg-hover focus:bg-surface focus-within:bg-surface",
       },
       mono: {
         true: "font-mono",
         false: "",
       },
+      previewState: {
+        rest: "",
+        hover: "border-border-strong",
+        focus: "border-focus/55 ring-2 ring-focus/25",
+      },
     },
-    defaultVariants: { size: "md", mono: false },
+    defaultVariants: { size: "md", variant: "outline", mono: false, previewState: "rest" },
   },
 );
 
 const standaloneState =
-  "px-3 placeholder:text-tertiary outline-none focus:border-focus/60 focus:ring-3 focus:ring-focus/15 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-danger/15 disabled:cursor-not-allowed disabled:opacity-50";
+  "px-3 placeholder:text-tertiary outline-none focus:border-focus/55 focus:ring-2 focus:ring-focus/25 focus-visible:outline-none aria-[invalid=true]:border-danger/60 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-danger/20 disabled:cursor-not-allowed disabled:opacity-45";
 
 const wrappedState =
-  "flex items-center gap-2 px-3 focus-within:border-focus/60 focus-within:ring-3 focus-within:ring-focus/15 has-[input[aria-invalid=true]]:border-danger/60 has-[input[aria-invalid=true]]:ring-danger/15 has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50";
+  "flex items-center gap-2 px-3 focus-within:border-focus/55 focus-within:ring-2 focus-within:ring-focus/25 has-[input[aria-invalid=true]]:border-danger/60 has-[input[aria-invalid=true]]:ring-2 has-[input[aria-invalid=true]]:ring-danger/20 has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-45";
 
 export type InputProps = Omit<ComponentPropsWithoutRef<"input">, "size"> &
   VariantProps<typeof inputFrame> & {
@@ -38,13 +47,15 @@ export type InputProps = Omit<ComponentPropsWithoutRef<"input">, "size"> &
   };
 
 /**
- * Single-line text input built on Base UI Input. Automatically picks up
- * id, aria-describedby, aria-invalid, disabled and required from an enclosing
- * <Field>.
+ * Single-line text input built on Base UI Input. Default height is 36 px
+ * (md) / 32 px (sm) on fine pointers with a soft 2 px focus ring. Picks up
+ * id, aria-describedby, aria-invalid, disabled and required from <Field>.
  */
 export function Input({
   size,
+  variant,
   mono,
+  previewState,
   leading,
   trailing,
   className,
@@ -75,14 +86,14 @@ export function Input({
         required={resolvedRequired}
         aria-invalid={resolvedInvalid}
         aria-describedby={resolvedDescribedBy}
-        className={cn(inputFrame({ size, mono }), standaloneState, className)}
+        className={cn(inputFrame({ size, variant, mono, previewState }), standaloneState, className)}
         {...props}
       />
     );
   }
 
   return (
-    <div className={cn(inputFrame({ size, mono }), wrappedState, className)}>
+    <div className={cn(inputFrame({ size, variant, mono, previewState }), wrappedState, className)}>
       {leading ? (
         <span aria-hidden className="flex shrink-0 items-center text-tertiary [&_svg]:size-4">
           {leading}

@@ -140,7 +140,7 @@ describe("layoutH components", () => {
       </SubPage>,
     );
     expect(subHtml).toMatch(/<header[^>]*border-transparent/);
-    expect(subHtml).toContain("focus-visible:-outline-offset-2");
+    expect(subHtml).toContain("focus-visible:ring-inset");
 
     const manageHtml = renderWithDemo(<ManagePage onBack={noop} short={false} />);
     expect(manageHtml).toContain("motion-fade");

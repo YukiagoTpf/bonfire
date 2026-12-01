@@ -2,10 +2,13 @@ import { Collapsible as Base } from "@base-ui/react/collapsible";
 import { cva } from "class-variance-authority";
 import type { ReactNode } from "react";
 
+import { installFocusModalityTracker } from "./focusModality";
 import { ForwardIcon } from "./icons";
 
+installFocusModalityTracker();
+
 const trigger = cva(
-  "group/disclosure relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-left outline-none select-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+  "group/disclosure relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-left outline-none transition-colors duration-fast select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
   {
     variants: {
       look: {

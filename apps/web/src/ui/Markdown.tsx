@@ -20,7 +20,7 @@ export function safeUrl(url: string): string {
 }
 
 const components: Components = {
-  p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
+  p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
   a: ({ href, children }) =>
     href ? (
       <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="text-link underline decoration-link/40 underline-offset-2 hover:decoration-link">
@@ -46,19 +46,19 @@ const components: Components = {
   h4: ({ children }) => <h5 className="mt-4 mb-1.5 text-base font-medium first:mt-0">{children}</h5>,
   h5: ({ children }) => <h6 className="mt-4 mb-1.5 text-base font-medium first:mt-0">{children}</h6>,
   h6: ({ children }) => <h6 className="mt-4 mb-1.5 text-base font-medium first:mt-0">{children}</h6>,
-  ul: ({ children }) => <ul className="my-2 list-disc pl-6 marker:text-tertiary first:mt-0 last:mb-0">{children}</ul>,
-  ol: ({ children }) => <ol className="my-2 list-decimal pl-6 marker:text-tertiary first:mt-0 last:mb-0">{children}</ol>,
-  li: ({ children }) => <li className="my-0.5">{children}</li>,
+  ul: ({ children }) => <ul className="my-3 list-disc pl-6 marker:text-tertiary first:mt-0 last:mb-0">{children}</ul>,
+  ol: ({ children }) => <ol className="my-3 list-decimal pl-6 marker:text-tertiary first:mt-0 last:mb-0">{children}</ol>,
+  li: ({ children }) => <li className="my-1">{children}</li>,
   blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border-strong pl-3 text-secondary first:mt-0 last:mb-0">{children}</blockquote>,
   hr: () => <hr className="my-6 border-border" />,
-  // A fenced block: the language above it, a copy button, no wrapping (ui-polish U11).
+  // A fenced block: header bar with language (or 代码) + copy button, radius 12 (ui-polish U11).
   pre: ({ children }) => {
     const props: { className?: string; children?: ReactNode } = isValidElement(children) ? (children.props as object) : {};
     const code = typeof props.children === "string" ? props.children : "";
     const language = props.className?.replace(/^language-/u, "");
     return (
-      <div className="my-3 first:mt-0 last:mb-0">
-        <CodeBlock code={code} caption={language} wrap={false} lines={30} label={language ? `${language} 代码` : "代码"} />
+      <div className="my-4 first:mt-0 last:mb-0">
+        <CodeBlock code={code} caption={language || "代码"} wrap={false} lines={30} label={language ? `${language} 代码` : "代码"} />
       </div>
     );
   },
@@ -69,7 +69,7 @@ const components: Components = {
       <code className="rounded-xs bg-surface-sunken px-1 py-0.5 font-mono text-[0.9em]">{children}</code>
     ),
   table: ({ children }) => (
-    <div className="my-3 overflow-x-auto first:mt-0 last:mb-0">
+    <div className="my-4 overflow-x-auto first:mt-0 last:mb-0">
       <table className="min-w-full border-collapse text-sm">{children}</table>
     </div>
   ),

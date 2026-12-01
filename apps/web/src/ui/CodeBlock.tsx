@@ -59,7 +59,7 @@ export function CodeBlock({
 }: {
   code: string;
   kind?: "text" | "diff";
-  /** A path or a language, on a line above the code. */
+  /** A path or a language, on a header bar above the code. */
   caption?: string;
   /** Lines shown before 「显示全部」: 10 for output, 60 for a diff by default. */
   lines?: number;
@@ -88,6 +88,7 @@ export function CodeBlock({
       icon={CopyIcon}
       label={copied ? "已复制" : `复制${label}`}
       size="sm"
+      shape="round"
       variant="ghost"
       insetFocus
       done={copied}
@@ -127,9 +128,9 @@ export function CodeBlock({
     );
 
   return (
-    <figure className="min-w-0 overflow-hidden rounded-lg border border-border bg-surface-sunken">
+    <figure className="min-w-0 overflow-hidden rounded-lg border border-border bg-surface-sunken in-[[data-well]]:bg-surface">
       {caption ? (
-        <figcaption className="flex min-h-8 items-center gap-2 border-b border-border px-3 text-xs text-secondary">
+        <figcaption className="flex min-h-8 items-center gap-2 border-b border-border px-3 text-xs text-tertiary">
           <span className="min-w-0 flex-1 truncate font-mono">{caption}</span>
           {copyButton ? <span className="-mr-1.5 shrink-0">{copyButton}</span> : null}
         </figcaption>
@@ -141,7 +142,7 @@ export function CodeBlock({
           role={scrolls ? "region" : undefined}
           aria-label={scrolls ? label : undefined}
           className={cn(
-            "min-w-0 flex-1 overflow-x-auto font-mono text-sm leading-5 select-text outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+            "min-w-0 flex-1 overflow-x-auto font-mono text-sm leading-5 select-text outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
             kind === "diff" ? "py-2" : "px-3 py-2",
             kind === "text" && wrap ? "break-words whitespace-pre-wrap" : "whitespace-pre",
             tone === "secondary" ? "text-secondary" : "text-text",
@@ -158,7 +159,7 @@ export function CodeBlock({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="relative flex min-h-8 w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1.5"
+          className="relative flex min-h-8 w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary tabular-nums outline-none transition-colors duration-fast hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1.5"
         >
           {open ? "收起" : `显示全部 ${all.length} 行`}
         </button>

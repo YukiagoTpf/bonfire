@@ -53,7 +53,7 @@ function CallRow({ call }: { call: ToolCall }) {
   const took = call.startedAt !== undefined && call.endedAt !== undefined ? stepTime(call.endedAt - call.startedAt) : "";
   return (
     <li className="flex flex-col gap-1.5">
-      <div className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-1.5 py-1 transition-colors duration-fast hover:bg-hover">
+      <div className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors duration-fast hover:bg-hover">
         <IconGlyph aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-secondary select-text">{call.summary}</span>
         {call.added || call.removed ? (
@@ -79,7 +79,7 @@ function CallRow({ call }: { call: ToolCall }) {
 function ThinkingStep({ block }: { block: Extract<ProcessBlock, { kind: "thinking" }> }) {
   return (
     <li className="flex flex-col gap-1">
-      <span className="flex min-h-ctl-xs items-center gap-2 rounded-md px-1.5 py-1 text-sm text-secondary transition-colors duration-fast hover:bg-hover">
+      <span className="flex min-h-ctl-xs items-center gap-2 rounded-md px-2 py-1 text-sm text-secondary transition-colors duration-fast hover:bg-hover">
         <ThinkingIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         <span>{block.streaming ? "思考中" : `思考了 ${block.seconds} 秒`}</span>
       </span>
@@ -92,7 +92,7 @@ function ThinkingStep({ block }: { block: Extract<ProcessBlock, { kind: "thinkin
 function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "subagent" }> }) {
   return (
     <li className="flex flex-col gap-1">
-      <span className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-sm text-secondary transition-colors duration-fast hover:bg-hover">
+      <span className="flex min-h-ctl-xs min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm text-secondary transition-colors duration-fast hover:bg-hover">
         <SubagentIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
         <span className="min-w-0 flex-1 truncate">
           子 agent {block.name}：{block.task}
@@ -106,7 +106,7 @@ function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "subagen
           </span>
         ) : null}
       </span>
-      <ul className="ml-1.5 border-l border-border pl-3">
+      <ul className="ml-2 border-l border-border pl-3">
         {block.calls.map((call) => (
           <CallRow key={call.id} call={call} />
         ))}
@@ -118,21 +118,24 @@ function SubagentStep({ block }: { block: Extract<ProcessBlock, { kind: "subagen
 
 /**
  * The thinking and tools between two of the agent's messages, folded to
- * one line (ui-polish U2): 「跑命令 2 · 读文件 5 · 思考 1 · 1 分 3 秒」.
- * Open, every step in order. A group with a failed step says so on the
- * folded line and opens by itself (ui-guidelines 7.9), unless the user
- * opened or closed it.
+ * one quiet line (ui-polish U2): 「跑命令 2 · 读文件 5 · 思考 1 · 1 分 3 秒」.
+ * Open, every step in order inside a flat sunken well. A group with a failed
+ * step says so on the folded line and opens by itself (ui-guidelines 7.9),
+ * unless the user opened or closed it.
  */
 export function ProcessGroup({ blocks }: { blocks: ProcessBlock[] }) {
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
   const { parts, failed, ms } = processSummary(blocks);
   const took = stepTime(ms);
+  const thinkingOnly = blocks.every((b) => b.kind === "thinking");
+  const LeadIcon = thinkingOnly ? ThinkingIcon : ToolIcon;
   return (
     <Disclosure
       open={chosen ?? failed > 0}
       onOpenChange={setChosen}
       summary={
         <>
+          <LeadIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
           <span className="min-w-0 truncate">{parts.join(" · ")}</span>
           {took ? <span className="shrink-0 text-xs text-tertiary tabular-nums">· {took}</span> : null}
           {failed ? (
@@ -150,10 +153,10 @@ export function ProcessGroup({ blocks }: { blocks: ProcessBlock[] }) {
   );
 }
 
-/** The steps of a process line, one row each, behind a thin left rail (7.9); also under a chat's tool line. */
+/** The steps of a process line, one row each inside a flat sunken well (7.9); also under a chat's tool line. */
 export function ProcessSteps({ blocks }: { blocks: ProcessBlock[] }) {
   return (
-    <ul className="ml-1.5 flex flex-col gap-0.5 border-l border-border py-1 pl-3">
+    <ul data-well="" className="mt-1.5 flex flex-col gap-0.5 rounded-lg bg-surface-sunken p-2">
       {blocks.map((block) => {
         switch (block.kind) {
           case "thinking":
@@ -177,7 +180,7 @@ const STEP_ICON = {
 
 const STEP_WORD = { done: "做完", running: "在做", pending: "没开始", failed: "出错" } as const;
 
-/** A workflow's progress checklist inside Card sm, only from real events (ui-guidelines 5.8): no percentages, no strike-through. */
+/** A workflow's progress checklist inside a flat Card, only from real events (ui-guidelines 5.8): no percentages, no strike-through. */
 export function WorkflowProgress({ name, steps }: { name: string; steps: WorkflowStep[] }) {
   const done = steps.filter((s) => s.state === "done").length;
   return (

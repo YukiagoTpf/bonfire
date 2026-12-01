@@ -19,7 +19,7 @@ import { LineInput } from "@/ui/LineInput";
 import { ListRow } from "@/ui/ListRow";
 import { useAnnounce } from "@/ui/LiveRegion";
 import { Markdown } from "@/ui/Markdown";
-import { Menu, MenuChoices, MenuItem, MenuLabel, MenuSeparator } from "@/ui/Menu";
+import { Menu, MenuChoices, MenuItem, MenuLabel, MenuPreview, MenuSeparator } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Pill, PillSummary } from "@/ui/Pill";
 import { SectionHeader } from "@/ui/SectionHeader";
@@ -40,7 +40,7 @@ import { SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM } from "../fixtures/base";
 /** A note above a group of states, drawn as a section header. */
 function Note(props: ComponentProps<typeof SectionHeader>) {
   return (
-    <div data-dev-note className="contents">
+    <div data-dev-note="" className="contents">
       <SectionHeader {...props} />
     </div>
   );
@@ -49,7 +49,7 @@ function Note(props: ComponentProps<typeof SectionHeader>) {
 function Shelf({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3 border-b border-border px-4 py-5">
-      <h2 data-dev-note className="text-xs text-secondary">
+      <h2 data-dev-note="" className="text-xs font-medium text-secondary">
         {title}
       </h2>
       <div className="flex flex-wrap items-center gap-3">{children}</div>
@@ -97,10 +97,10 @@ export function AgentPrimitivesShowcase() {
         </div>
       </Shelf>
       <Shelf title="Elapsed：自己走，只重画它自己（7.8）；这里从打开页面算起">
-        <span className="text-sm">
+        <span className="text-sm tabular-nums">
           跑 <span className="font-mono">npm test</span> · <Elapsed since={mounted - 12_000} now={mounted} format={seconds} />
         </span>
-        <span className="text-sm">
+        <span className="text-sm tabular-nums">
           工作中 · <Elapsed since={mounted - 25 * 60_000} now={mounted} every="minute" format={minutes} />
         </span>
       </Shelf>
@@ -158,56 +158,68 @@ export function AgentPrimitivesShowcase() {
 export function ButtonsShowcase() {
   const [busy, setBusy] = useState(false);
   const sizes = ["lg", "md", "sm"] as const;
+  const variants = [
+    { key: "primary", label: "主操作" },
+    { key: "secondary", label: "次操作" },
+    { key: "ghost", label: "轻量" },
+    { key: "danger", label: "危险操作" },
+  ] as const;
+  const staticStates = ["rest", "hover", "active", "focus"] as const;
   return (
     <Page>
-      <Shelf title="Button：variant × size（lg / md / sm，一屏最多一个 primary，1.6）">
+      <Shelf title="Button：variant × size（lg 36 / md 32 / sm 28，secondary 无边框浅底，pill 圆形主按钮）">
         <div className="flex w-full flex-col gap-3">
           {sizes.map((size) => (
             <div key={size} className="flex flex-wrap items-center gap-3">
-              <span data-dev-note className="w-8 text-xs text-tertiary">
+              <span data-dev-note="" className="w-10 text-xs text-tertiary">
                 {size}
               </span>
               <Button variant="primary" size={size}>
                 跟 Fire Keeper 说
               </Button>
               <Button variant="secondary" size={size}>
-                允许
+                允许这一次
               </Button>
               <Button variant="ghost" size={size}>
                 打回
               </Button>
               <Button variant="danger" size={size}>
-                结束
+                结束会话
               </Button>
               <Button variant="secondary" size={size}>
                 <Icons.AddIcon aria-hidden />
                 新建会话
               </Button>
+              <Button variant="primary" size={size} shape="pill">
+                圆形主按钮
+              </Button>
             </div>
           ))}
         </div>
       </Shelf>
-      <Shelf title="Button 状态：disabled、busy、done（1.8、1.12）">
+      <Shelf title="Button 交互状态矩阵：rest / hover / active / focus / disabled（静态展示以便直接对照）">
+        <div className="flex w-full flex-col gap-3">
+          {variants.map((v) => (
+            <div key={v.key} className="flex flex-wrap items-center gap-3">
+              <span data-dev-note="" className="w-20 text-xs text-tertiary">
+                {v.key}
+              </span>
+              {staticStates.map((st) => (
+                <Button key={st} variant={v.key} previewState={st}>
+                  {v.label}
+                </Button>
+              ))}
+              <Button variant={v.key} disabled>
+                不可点
+              </Button>
+            </div>
+          ))}
+        </div>
+      </Shelf>
+      <Shelf title="Button 状态：busy（保持宽度）、done（保持宽度，1.8、1.12）">
         <div className="flex w-full flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <span data-dev-note className="w-16 text-xs text-tertiary">
-              disabled
-            </span>
-            <Button variant="primary" disabled>
-              不能点
-            </Button>
-            <Button variant="secondary" disabled>
-              不能点
-            </Button>
-            <Button variant="ghost" disabled>
-              不能点
-            </Button>
-            <Button variant="danger" disabled>
-              不能点
-            </Button>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span data-dev-note className="w-16 text-xs text-tertiary">
+            <span data-dev-note="" className="w-16 text-xs text-tertiary">
               busy
             </span>
             <Button
@@ -230,7 +242,7 @@ export function ButtonsShowcase() {
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <span data-dev-note className="w-16 text-xs text-tertiary">
+            <span data-dev-note="" className="w-16 text-xs text-tertiary">
               done
             </span>
             <Button done="已允许">允许这一次</Button>
@@ -243,53 +255,58 @@ export function ButtonsShowcase() {
           </div>
         </div>
       </Shelf>
-      <Shelf title="IconButton：variant × size × shape × state（1.1、1.2）">
+      <Shelf title="IconButton：variant × size × shape × 静态交互状态（16 px 图标，1.75 描边）">
         <div className="flex w-full flex-col gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <span data-dev-note className="w-20 text-xs text-tertiary">
-              md square
+            <span data-dev-note="" className="w-28 text-xs text-tertiary">
+              md square (32)
             </span>
-            <IconButton icon={Icons.MoreIcon} label="acme-api Keeper 的更多操作" />
-            <IconButton icon={Icons.AddIcon} label="新建会话" variant="secondary" />
-            <IconButton icon={Icons.SendIcon} label="发送消息" variant="primary" />
-            <IconButton icon={Icons.StopIcon} label="中断这一轮" variant="danger" />
-            <IconButton icon={Icons.ShareIcon} label="分享会话" variant="secondary" disabled />
-            <IconButton icon={Icons.CopyIcon} label="复制恢复命令" busy />
-            <IconButton icon={Icons.CopyIcon} label="已复制恢复命令" done />
+            <IconButton icon={Icons.MoreIcon} label="常规更多操作" noTooltip />
+            <IconButton icon={Icons.MoreIcon} label="悬停更多操作" previewState="hover" noTooltip />
+            <IconButton icon={Icons.MoreIcon} label="按下更多操作" previewState="active" noTooltip />
+            <IconButton icon={Icons.MoreIcon} label="聚焦更多操作" previewState="focus" noTooltip />
+            <IconButton icon={Icons.AddIcon} label="次按钮新建会话" variant="secondary" noTooltip />
+            <IconButton icon={Icons.AddIcon} label="悬停次按钮" variant="secondary" previewState="hover" noTooltip />
+            <IconButton icon={Icons.AddIcon} label="禁用次按钮" variant="secondary" disabled noTooltip />
+            <IconButton icon={Icons.CopyIcon} label="正在复制" busy noTooltip />
+            <IconButton icon={Icons.CopyIcon} label="已复制" done noTooltip />
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <span data-dev-note className="w-20 text-xs text-tertiary">
-              md round
+            <span data-dev-note="" className="w-28 text-xs text-tertiary">
+              md round (32)
             </span>
-            <IconButton icon={Icons.MoreIcon} label="圆形更多操作" shape="round" />
-            <IconButton icon={Icons.AddIcon} label="圆形新建会话" variant="secondary" shape="round" />
-            <IconButton icon={Icons.SendIcon} label="圆形发送消息" variant="primary" shape="round" />
-            <IconButton icon={Icons.StopIcon} label="圆形中断这一轮" variant="danger" shape="round" />
-            <IconButton icon={Icons.SendIcon} label="禁用的发送消息" variant="primary" shape="round" disabled />
+            <IconButton icon={Icons.MoreIcon} label="圆形常规" shape="round" noTooltip />
+            <IconButton icon={Icons.AddIcon} label="圆形次按钮" variant="secondary" shape="round" noTooltip />
+            <IconButton icon={Icons.SendIcon} label="发送消息" variant="primary" shape="round" noTooltip />
+            <IconButton icon={Icons.SendIcon} label="悬停发送" variant="primary" shape="round" previewState="hover" noTooltip />
+            <IconButton icon={Icons.SendIcon} label="聚焦发送" variant="primary" shape="round" previewState="focus" noTooltip />
+            <IconButton icon={Icons.StopIcon} label="中断这一轮" variant="danger" shape="round" noTooltip />
+            <IconButton icon={Icons.SendIcon} label="禁用的发送消息" variant="primary" shape="round" disabled noTooltip />
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <span data-dev-note className="w-20 text-xs text-tertiary">
-              sm
+            <span data-dev-note="" className="w-28 text-xs text-tertiary">
+              sm (28)
             </span>
-            <IconButton icon={Icons.RetryIcon} label="重试发送" size="sm" />
-            <IconButton icon={Icons.AddIcon} label="小号新建会话" variant="secondary" size="sm" />
-            <IconButton icon={Icons.SendIcon} label="小号发送消息" variant="primary" size="sm" shape="round" />
-            <IconButton icon={Icons.StopIcon} label="小号中断这一轮" variant="danger" size="sm" shape="round" />
-            <IconButton icon={Icons.RetryIcon} label="禁用的重试" size="sm" disabled />
-            <IconButton icon={Icons.CopyIcon} label="小号正在复制" size="sm" busy />
-            <IconButton icon={Icons.CopyIcon} label="小号已复制" size="sm" done />
+            <IconButton icon={Icons.RetryIcon} label="重试发送" size="sm" noTooltip />
+            <IconButton icon={Icons.RetryIcon} label="悬停重试" size="sm" previewState="hover" noTooltip />
+            <IconButton icon={Icons.AddIcon} label="小号新建会话" variant="secondary" size="sm" noTooltip />
+            <IconButton icon={Icons.SendIcon} label="小号发送消息" variant="primary" size="sm" shape="round" noTooltip />
+            <IconButton icon={Icons.StopIcon} label="小号中断这一轮" variant="danger" size="sm" shape="round" noTooltip />
+            <IconButton icon={Icons.RetryIcon} label="禁用的重试" size="sm" disabled noTooltip />
+            <IconButton icon={Icons.CopyIcon} label="小号正在复制" size="sm" busy noTooltip />
+            <IconButton icon={Icons.CopyIcon} label="小号已复制" size="sm" done noTooltip />
           </div>
         </div>
       </Shelf>
-      <Shelf title="图标（1.9 的意思）">
+      <Shelf title="图标（1.9 的意思 · 1.75 统一描边）">
         {Object.entries(Icons)
           .filter(([name]) => name.endsWith("Icon"))
           .map(([name, Glyph]) => {
             const G = Glyph as Icons.Icon;
             return (
               <span key={name} className="flex w-24 flex-col items-center gap-1 text-xs text-secondary">
-                <G aria-hidden className="size-5 text-text" />
-                <span data-dev-note className="truncate">
+                <G aria-hidden className="size-4 text-text" />
+                <span data-dev-note="" className="truncate">
                   {name.replace(/Icon$/u, "")}
                 </span>
               </span>
@@ -353,8 +370,26 @@ export function RowsShowcase() {
   ] as const;
   return (
     <Page>
+      <Note title="列表行静态状态：默认 / 悬停 / 选中 / 键盘聚焦（34 px 高，圆角 8，14 px 正文）" />
+      <ul className="max-w-xl bg-surface-sunken py-1">
+        <li>
+          <ListRow title="默认态列表行" subtitle="次要说明文字（13 像素中性灰）" time="14:12" label="默认态列表行" onOpen={() => {}} />
+        </li>
+        <li>
+          <ListRow title="悬停态列表行" subtitle="半透明墨水悬停底色" time="14:15" previewState="hover" label="悬停态列表行" onOpen={() => {}} />
+        </li>
+        <li>
+          <ListRow title="选中态列表行" subtitle="更深的选中底色" time="14:18" selected label="选中态列表行" onOpen={() => {}} />
+        </li>
+        <li>
+          <ListRow title="聚焦态列表行" subtitle="仅键盘可见的 2 像素柔焦环" time="14:20" previewState="focus" label="聚焦态列表行" onOpen={() => {}} />
+        </li>
+        <li>
+          <ListRow title="二级缩进项" subtitle="缩进一档" inset chevron label="二级缩进项" onOpen={() => {}} />
+        </li>
+      </ul>
       <Note title="会话行（7.1）：整行可点，尾部最多一个控件" count={rows.length} />
-      <ul className="max-w-xl bg-surface">
+      <ul className="max-w-xl bg-surface py-1">
         {rows.map((r) => (
           <li key={r.id}>
             <ListRow
@@ -367,7 +402,7 @@ export function RowsShowcase() {
               label={r.title}
               onOpen={() => setSelected(r.id)}
               trailing={
-                <Menu trigger={<IconButton icon={Icons.MoreIcon} label={`${r.title}的更多操作`} noTooltip />}>
+                <Menu trigger={<IconButton icon={Icons.MoreIcon} label={`${r.title}的更多操作`} size="sm" noTooltip />}>
                   <MenuItem icon={Icons.MuteIcon}>静音</MenuItem>
                   <MenuItem icon={Icons.ArchiveIcon}>归档</MenuItem>
                   <MenuSeparator />
@@ -402,13 +437,19 @@ export function RowsShowcase() {
         <CountBadge count={12} label="12 件要你回答" />
         <CountBadge count={128} label="128 件要你回答" />
       </div>
-      <Note title="卡片（要你回答的左边红竖条）" />
+      <Note title="卡片：默认平铺 / 紧凑内边距 / 等待态 / 选中态 / 抬升阴影" />
       <div className="grid max-w-xl gap-3 px-4 pb-6">
-        <Card accent="waiting">
-          <p className="text-sm">Leader 求助：缓存放哪？</p>
-        </Card>
         <Card>
-          <p className="text-sm">没有底色变化的普通卡片</p>
+          <p className="text-sm">默认平铺卡片（圆角 12、1 像素发丝边框）</p>
+        </Card>
+        <Card accent="waiting" padding="sm">
+          <p className="text-sm">Leader 求助：缓存放哪？（柔和等待边）</p>
+        </Card>
+        <Card selected onOpen={() => {}} label="打开已选中卡片">
+          <p className="text-sm">可点击并处于选中态的卡片</p>
+        </Card>
+        <Card elevated>
+          <p className="text-sm">抬升卡片（带轻阴影，用于独立浮起面板）</p>
         </Card>
       </div>
     </Page>
@@ -495,14 +536,14 @@ export function ControlsShowcase() {
   const [model, setModel] = useState("Opus 5.5");
   const [effort, setEffort] = useState("high");
   const [tab, setTab] = useState<"talk" | "team" | "tasks">("talk");
-  const [stretchTab, setStretchTab] = useState<"log" | "notes" | "tasks">("notes");
+  const [pillTab, setPillTab] = useState<"log" | "notes" | "tasks">("notes");
   const [choice, setChoice] = useState<string[]>(["first"]);
   const [ownChoice, setOwnChoice] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [sheet, setSheet] = useState(false);
   return (
     <Page>
-      <Shelf title="胶囊（幽灵态）与 PillSummary：能换的带菜单；不能换的只显示值（1.11）">
+      <Shelf title="胶囊（无边框）与 PillSummary：能换的带菜单；不能换的只显示值（1.11）">
         <Pill label="模型" menu={<MenuChoices label="模型" value={model} options={["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"].map((m) => ({ value: m, label: m }))} onChange={setModel} />}>
           {model}
         </Pill>
@@ -552,7 +593,7 @@ export function ControlsShowcase() {
           />
         </div>
       </Shelf>
-      <Shelf title="分段（Tabs）：默认与 stretch、带数字角标">
+      <Shelf title="分段切换（Tabs）：默认 segmented 滑块槽与 pills 轻量页签">
         <Tabs
           label="对话、队伍或任务"
           value={tab}
@@ -563,12 +604,23 @@ export function ControlsShowcase() {
             { value: "tasks", label: "任务", count: 12 },
           ]}
         />
+        <Tabs
+          variant="pills"
+          label="项目页签（轻量胶囊）"
+          value={pillTab}
+          onChange={setPillTab}
+          items={[
+            { value: "log", label: "流水" },
+            { value: "notes", label: "沉淀", count: 4 },
+            { value: "tasks", label: "任务" },
+          ]}
+        />
         <div className="w-full max-w-sm">
           <Tabs
             stretch
-            label="项目页签"
-            value={stretchTab}
-            onChange={setStretchTab}
+            label="铺满宽度分段切换"
+            value={pillTab}
+            onChange={setPillTab}
             items={[
               { value: "log", label: "流水" },
               { value: "notes", label: "沉淀", count: 4 },
@@ -577,30 +629,57 @@ export function ControlsShowcase() {
           />
         </div>
       </Shelf>
-      <Shelf title="菜单（含混排图标对齐）、确认框、面板">
-        <Menu trigger={<Button>打开菜单</Button>} align="start">
-          <MenuLabel>修登录超时</MenuLabel>
-          <MenuItem icon={Icons.RenameIcon}>改名字</MenuItem>
-          <MenuItem icon={Icons.FaceIcon} detail="推荐">
-            换头像
-          </MenuItem>
-          <MenuItem detail="对齐占位">只留文字也对齐</MenuItem>
-          <MenuItem icon={Icons.ChangesIcon} disabled>
-            看改动（工作中灰着）
-          </MenuItem>
-          <MenuSeparator />
-          <MenuItem icon={Icons.DisbandIcon} danger onSelect={() => setConfirm(true)}>
-            解散队伍
-          </MenuItem>
-        </Menu>
-        <Menu trigger={<Button variant="ghost">纯文字菜单</Button>} align="start">
-          <MenuItem detail="推荐">只这一次</MenuItem>
-          <MenuItem>这个会话里都允许</MenuItem>
-          <MenuSeparator />
-          <MenuItem>打开会话</MenuItem>
-        </Menu>
-        <Button onClick={() => setConfirm(true)}>结束会话…</Button>
-        <Button onClick={() => setSheet(true)}>打开面板</Button>
+      <Shelf title="菜单（静态展开样板 + 实时弹出）：圆角 12、内边距 4、32 px 行高、右侧次要对齐对勾与快捷键">
+        <div className="flex w-full flex-wrap items-start gap-6">
+          <MenuPreview
+            label="修登录超时"
+            items={[
+              { kind: "item", icon: Icons.RenameIcon, label: "改名字", shortcut: "R", highlighted: true },
+              { kind: "item", icon: Icons.FaceIcon, label: "换头像", detail: "推荐" },
+              { kind: "item", label: "纯文字也保持对齐", detail: "对齐占位" },
+              { kind: "item", icon: Icons.ChangesIcon, label: "看改动（工作中灰着）", disabled: true },
+              { kind: "separator" },
+              { kind: "item", icon: Icons.DisbandIcon, label: "解散队伍", danger: true },
+            ]}
+          />
+          <MenuPreview
+            label="选择模型"
+            items={[
+              { kind: "item", label: "Opus 5.5", detail: "默认", checked: true, highlighted: true },
+              { kind: "item", label: "Sonnet 5.5", detail: "快速" },
+              { kind: "item", label: "Haiku 5.5", detail: "轻量" },
+              { kind: "separator" },
+              { kind: "item", label: "自定义端点", shortcut: "⌘," },
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Menu trigger={<Button>打开菜单</Button>} align="start">
+              <MenuLabel>修登录超时</MenuLabel>
+              <MenuItem icon={Icons.RenameIcon} shortcut="R">
+                改名字
+              </MenuItem>
+              <MenuItem icon={Icons.FaceIcon} detail="推荐">
+                换头像
+              </MenuItem>
+              <MenuItem detail="对齐占位">只留文字也对齐</MenuItem>
+              <MenuItem icon={Icons.ChangesIcon} disabled>
+                看改动（工作中灰着）
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem icon={Icons.DisbandIcon} danger onSelect={() => setConfirm(true)}>
+                解散队伍
+              </MenuItem>
+            </Menu>
+            <Menu trigger={<Button variant="ghost">纯文字菜单</Button>} align="start">
+              <MenuItem detail="推荐">只这一次</MenuItem>
+              <MenuItem>这个会话里都允许</MenuItem>
+              <MenuSeparator />
+              <MenuItem>打开会话</MenuItem>
+            </Menu>
+            <Button onClick={() => setConfirm(true)}>结束会话…</Button>
+            <Button onClick={() => setSheet(true)}>打开面板</Button>
+          </div>
+        </div>
         <ConfirmDialog
           open={confirm}
           onOpenChange={setConfirm}
@@ -647,11 +726,12 @@ export function ControlsShowcase() {
 export function ComposerShowcase() {
   const [a, setA] = useState("");
   const [b, setB] = useState("中文输入法组字时按回车不会发送");
+  const [c, setC] = useState("第一行：检查登录超时\n第二行：补齐回归单测并跑 scan");
   const [sent, setSent] = useState<string[]>([]);
   return (
     <Page>
       <div className="flex max-w-2xl flex-col gap-6 p-4">
-        <Note title="空闲：发送；回车发送，Shift+回车换行，输入法组字时回车不发送（3.6），发送不禁用输入框（8.6）" />
+        <Note title="空闲：28 px 圆角浮起输入栏，底排无边框回形针与胶囊，右侧圆形实心发送键" />
         <Composer
           value={a}
           onChange={setA}
@@ -669,9 +749,28 @@ export function ComposerShowcase() {
           }
         />
         {sent.length ? <p className="text-xs text-secondary">发出去了：{sent.join(" / ")}</p> : null}
-        <Note title="工作中、框里没字：发送换成红色的停止（1.6）" />
+        <Note title="多行输入：自动长高，保留充裕内边距与输入节奏" />
+        <Composer
+          value={c}
+          onChange={setC}
+          onSend={() => {}}
+          placeholder="跟修登录超时说"
+          showPicker
+          onAddFiles={() => {}}
+          toolbar={
+            <>
+              <Pill label="模型" menu={<MenuLabel>…</MenuLabel>}>
+                Opus 5.5
+              </Pill>
+              <Pill label="权限模式" tone="warning">
+                auto
+              </Pill>
+            </>
+          }
+        />
+        <Note title="工作中、框里没字：发送换成红色的圆形停止键（1.6）" />
         <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="等这轮结束再发" working onInterrupt={() => {}} sendLabel="等这轮结束再发" />
-        <Note title="工作中、框里有字：按投递方式发；两种都行时默认等这轮结束，回车照胶囊选的，⌥Enter 立即发送，写在悬停提示里（8.13）" />
+        <Note title="工作中、框里有字：按投递方式发；两种都行时默认等这轮结束，⌥Enter 立即发送（8.13）" />
         <Composer value={b} onChange={setB} onSend={() => {}} placeholder="等这轮结束再发" working onInterrupt={() => {}} sendLabel="等这轮结束再发" otherLabel="立即发送" />
         <Note title="没有 interrupt、没有 images 的 agent：没有停止键、没有加文件键（1.11）" />
         <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="等这轮结束再发" working sendLabel="等这轮结束再发" />
@@ -722,6 +821,10 @@ const SAMPLE_MD = `## 结果
 const session = await db.sessions.find(token, { timeoutMs: 2_000 });
 \`\`\`
 
+\`\`\`
+BONFIRE_PORT=4431 npm run dev
+\`\`\`
+
 - [x] 加超时
 - [ ] 补测试
 
@@ -736,11 +839,11 @@ export function MarkdownShowcase() {
   return (
     <Page>
       <div className="max-w-2xl p-4">
-        <Note title="agent 的回答：Markdown，不渲染原始 HTML，危险链接去掉（U8）" />
+        <Note title="agent 的回答：无气泡全宽 15 px / 24 px 排版，所有 fenced 代码块自带顶栏与复制（U8）" />
         <div className="px-4">
           <Markdown>{SAMPLE_MD}</Markdown>
         </div>
-        <Note title="CodeBlock：diff 不折行、横向滚，先显示 60 行（U11）" />
+        <Note title="CodeBlock：diff 不折行、横向滚，顶栏路径 + 复制，圆角 12（U11）" />
         <div className="px-4">
           <CodeBlock
             kind="diff"
@@ -785,7 +888,7 @@ export function LoadingShowcase() {
       <div className="flex flex-wrap items-center gap-6 px-4 py-3">
         <span className="inline-flex items-center gap-2 text-xs text-secondary">
           <Spinner size="sm" />
-          <span data-dev-note>sm (12)</span>
+          <span data-dev-note="">sm (12)</span>
         </span>
         <span className="inline-flex items-center gap-2 text-sm text-secondary">
           <Spinner size="md" />
@@ -793,7 +896,7 @@ export function LoadingShowcase() {
         </span>
         <span className="inline-flex items-center gap-2 text-sm text-secondary">
           <Spinner size="lg" />
-          <span data-dev-note>lg (24)</span>
+          <span data-dev-note="">lg (24)</span>
         </span>
         <span className="inline-flex items-center gap-2 rounded-md bg-ink px-3 py-1.5 text-sm text-on-ink">
           <Spinner size="md" tone="current" />

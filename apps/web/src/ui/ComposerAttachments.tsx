@@ -5,27 +5,30 @@ import { clipboardFiles, insertPaths } from "@/model/composerFiles";
 import type { DraftFile } from "@/model/draftFiles";
 
 import { cn } from "./cn";
+import { installFocusModalityTracker } from "./focusModality";
 import { AttachIcon, CloseIcon, ReadFileIcon, RetryIcon, SendIcon } from "./icons";
 import { IconButton } from "./IconButton";
 import { Lightbox } from "./Lightbox";
 import { Spinner } from "./Spinner";
 import { Tooltip } from "./Tooltip";
 
+installFocusModalityTracker();
+
 export type ComposerAttachment = Omit<DraftFile, "file" | "mime" | "uploaded">;
 
 /**
  * The input bar's look, shared by the session composer and layout I's send
- * box (web-ui 3.2): a raised 20 px box with the composer shadow; the field on
- * top, a row of buttons under it. Focus darkens the edge, no blue ring.
+ * box (web-ui 3.2): a raised 28 px container with a soft float shadow; the
+ * field on top, a borderless row of attach + pills + round send button under it.
  */
 export const composerShell =
-  "flex flex-col rounded-2xl border bg-surface shadow-composer transition-[border-color,box-shadow] duration-fast ease-out focus-within:border-border-strong";
+  "flex flex-col rounded-3xl border border-border bg-surface-raised shadow-composer transition-[border-color,box-shadow] duration-fast ease-out focus-within:border-border-strong";
 /** A one-line box inside a row (layout I's 插话): smaller corner, no shadow. */
 export const composerShellLine = "flex flex-col rounded-xl border bg-surface transition-colors duration-fast ease-out focus-within:border-border-strong";
 export const composerField =
-  "block min-h-ctl-md w-full min-w-0 resize-none bg-transparent px-3 pt-3 pb-1 text-md text-text outline-none placeholder:text-tertiary";
+  "block min-h-14 w-full min-w-0 resize-none bg-transparent px-4 pt-4 pb-2 text-md text-text outline-none placeholder:text-tertiary";
 export const composerFieldLine = "block min-h-ctl-sm min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-base text-text outline-none placeholder:text-tertiary";
-export const composerActions = "flex min-w-0 items-center gap-1 px-2 pb-2";
+export const composerActions = "flex min-w-0 items-center gap-1.5 px-3 pt-1 pb-3";
 
 export function AttachmentStrip({
   attachments,
@@ -48,7 +51,7 @@ export function AttachmentStrip({
   const preview = attachments.find((file) => file.id === previewId);
   if (!attachments.length) return null;
   return (
-    <div className="flex flex-wrap gap-2 px-3 pt-3">
+    <div className="flex flex-wrap gap-2 px-4 pt-3">
       {attachments.map((file) => {
         const failed = file.state === "failed";
         const uploading = file.state === "uploading";
@@ -65,7 +68,7 @@ export function AttachmentStrip({
                   setPreviewId(file.id);
                 }}
                 className={cn(
-                  "press block size-14 cursor-pointer overflow-hidden rounded-lg border outline-none hover:border-border-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-focus",
+                  "press block size-14 cursor-pointer overflow-hidden rounded-lg border outline-none hover:border-border-strong focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
                   border,
                   uploading && "opacity-60",
                 )}
@@ -76,12 +79,12 @@ export function AttachmentStrip({
               <div className={cn("flex h-14 min-w-0 items-center gap-2 rounded-lg border bg-surface-sunken pr-3 pl-2", border)}>
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-surface text-secondary">
                   {uploading ? <Spinner label={`正在上传 ${file.name}`} /> : failed && onRetry ? (
-                    <IconButton icon={RetryIcon} variant="ghost" size="sm" label={`重新上传 ${file.name}`} onClick={() => onRetry(file.id)} />
+                    <IconButton icon={RetryIcon} variant="ghost" size="sm" shape="round" label={`重新上传 ${file.name}`} onClick={() => onRetry(file.id)} />
                   ) : <ReadFileIcon aria-hidden className={cn("size-4", failed && "text-danger")} />}
                 </span>
                 <div className="min-w-0 max-w-40">
                   <div className="truncate text-sm text-text">{file.name}</div>
-                  <div className="text-xs text-secondary">{byteSize(file.size) || "0 B"}</div>
+                  <div className="text-xs text-tertiary tabular-nums">{byteSize(file.size) || "0 B"}</div>
                 </div>
               </div>
             )}
@@ -142,7 +145,7 @@ export function AttachmentPicker({ imagesOnly, onFiles }: { imagesOnly?: boolean
           if (files.length) onFiles(files);
         }}
       />
-      <IconButton icon={AttachIcon} size="sm" label={imagesOnly ? "添加图片" : "添加图片或文件"} onClick={() => input.current?.click()} />
+      <IconButton icon={AttachIcon} size="sm" shape="round" label={imagesOnly ? "添加图片" : "添加图片或文件"} onClick={() => input.current?.click()} />
     </>
   );
 }

@@ -73,11 +73,11 @@ export function LineInput({
   return (
     <div
       className={cn(
-        "flex h-ctl-md items-center gap-1 rounded-md border border-border bg-surface pr-1 transition-[border-color,box-shadow] duration-fast focus-within:border-border-strong focus-within:ring-3 focus-within:ring-focus/15",
+        "flex h-ctl-lg items-center gap-1 rounded-md border border-border bg-surface pr-1 transition-[border-color,box-shadow] duration-fast ease-out hover:border-border-strong focus-within:border-focus/55 focus-within:ring-2 focus-within:ring-focus/25",
         onAttach ? "pl-1" : "pl-3",
       )}
     >
-      {onAttach ? <IconButton icon={AttachIcon} label="添加图片或文件" size="sm" onClick={onAttach} /> : null}
+      {onAttach ? <IconButton icon={AttachIcon} label="添加图片或文件" size="sm" shape="round" onClick={onAttach} /> : null}
       <input
         ref={field}
         type="text"
@@ -112,13 +112,14 @@ export function LineInput({
             send(action === "send-other");
           }
         }}
-        className="h-full min-w-0 flex-1 bg-transparent text-base text-text outline-none placeholder:text-tertiary"
+        className="h-full min-w-0 flex-1 bg-transparent text-base text-text outline-none placeholder:text-tertiary focus-visible:outline-none"
       />
       <IconButton
         icon={SendIcon}
         label={sendLabel}
         variant="ghost"
         size="sm"
+        shape="round"
         busy={busy}
         hint={otherLabel !== undefined ? `${ALT}Enter ${otherLabel}` : undefined}
         onClick={() => send()}

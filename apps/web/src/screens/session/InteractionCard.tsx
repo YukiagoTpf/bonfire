@@ -390,7 +390,7 @@ function QuestionCard({
                   <button
                     type="button"
                     onClick={() => go(index)}
-                    className="press flex min-h-ctl-row w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                    className="press flex min-h-ctl-row w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
                   >
                     <span className="text-xs text-secondary">{question.header || question.question}</span>
                     <span className="text-sm text-text">{answerWords(answers[index]) || "还没答"}</span>
@@ -489,7 +489,7 @@ function PlanBody({ markdown }: { markdown: string }) {
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
-          className="press flex min-h-ctl-row w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className="press flex min-h-ctl-row w-full cursor-pointer items-center border-t border-border px-3 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           {open ? "收起" : "显示全部"}
         </button>

@@ -9,14 +9,16 @@ import { IconButton } from "@/ui/IconButton";
 import { CloseIcon, InfoIcon, SearchIcon, SecretIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { Kbd, KbdGroup } from "@/ui/Kbd";
-import { Popover, PopoverClose } from "@/ui/Popover";
+import { MenuPreview } from "@/ui/Menu";
+import { Popover, PopoverClose, PopoverPreview } from "@/ui/Popover";
 import { RadioGroup, RadioItem } from "@/ui/RadioGroup";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Select, SelectGroup, SelectItem, SelectSeparator } from "@/ui/Select";
 import { Separator } from "@/ui/Separator";
 import { Switch } from "@/ui/Switch";
 import { Textarea } from "@/ui/Textarea";
-import { ToastProvider, useToast } from "@/ui/Toast";
+import { ToastPreview, ToastProvider, useToast } from "@/ui/Toast";
+import { TooltipPreview } from "@/ui/Tooltip";
 
 // Realistic settings-like showcase for all form and overlay primitives
 // (primitives/fields). Gallery notes carry data-dev-note so the e2e scan
@@ -25,7 +27,7 @@ import { ToastProvider, useToast } from "@/ui/Toast";
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3 border-b border-border px-4 py-6">
-      <h2 data-dev-note className="text-xs font-medium text-secondary">
+      <h2 data-dev-note="" className="text-xs font-medium text-secondary">
         {title}
       </h2>
       {children}
@@ -60,11 +62,7 @@ function ToastControls() {
   const toast = useToast();
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={() => toast.done("设置已保存")}
-      >
+      <Button variant="secondary" size="sm" onClick={() => toast.done("设置已保存")}>
         完成提示（2 秒）
       </Button>
       <Button
@@ -74,11 +72,7 @@ function ToastControls() {
       >
         说明提示（4 秒）
       </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={() => toast.warning("电脑离线，改动将在重连后下发")}
-      >
+      <Button variant="secondary" size="sm" onClick={() => toast.warning("电脑离线，改动将在重连后下发")}>
         提醒（常驻）
       </Button>
       <Button
@@ -93,11 +87,7 @@ function ToastControls() {
       >
         出错（常驻）
       </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={() => toast.progress("正在校验插件签名…")}
-      >
+      <Button variant="secondary" size="sm" onClick={() => toast.progress("正在校验插件签名…")}>
         进行中
       </Button>
     </div>
@@ -130,7 +120,7 @@ function FieldsShowcaseBody() {
               <Badge tone="success">已连接</Badge>
               <Badge tone="neutral">只读预览</Badge>
             </div>
-            <p className="text-xs text-secondary">所有表单与浮层原语的交互状态展示</p>
+            <p className="text-sm text-secondary">所有表单与浮层原语的交互状态展示</p>
           </div>
           <div className="flex items-center gap-2">
             <Popover
@@ -185,34 +175,51 @@ function FieldsShowcaseBody() {
           </div>
         </header>
 
-        <Group title="Input + Field：默认 md、紧凑 sm、前后槽位、等宽路径、校验出错与禁用态">
+        <Group title="Input + Field：36 px 默认高度、filled 填充态、悬停/柔焦环、占位灰与校验出错态">
           <Card>
             <div className="flex flex-col gap-4">
-              <Field label="Firelink 地址" description="支持 HTTPS 域名或内网地址" required>
-                <Input
-                  mono
-                  value={hubUrl}
-                  onChange={(e) => setHubUrl(e.target.value)}
-                  placeholder="https://hub.example.com:8443"
-                />
-              </Field>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="Firelink 地址（默认发丝线）" description="支持 HTTPS 域名或内网地址" required>
+                  <Input
+                    mono
+                    value={hubUrl}
+                    onChange={(e) => setHubUrl(e.target.value)}
+                    placeholder="https://hub.example.com:8443"
+                  />
+                </Field>
 
-              <Field label="筛选项目与会话" description="带前置搜索图标与尾部清空按钮">
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="输入项目名或电脑名"
-                  leading={<SearchIcon />}
-                  trailing={
-                    search ? (
-                      <IconButton icon={CloseIcon} label="清空筛选内容" size="sm" noTooltip onClick={() => setSearch("")} />
-                    ) : undefined
-                  }
-                />
-              </Field>
+                <Field label="聚焦态预览（2 像素柔焦环）" description="键盘或点击聚焦时的边框与光环">
+                  <Input
+                    previewState="focus"
+                    defaultValue="https://hub.example.com:8443"
+                    mono
+                  />
+                </Field>
+              </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field label="默认工作目录（紧凑）" description="新建会话时预填">
+                <Field label="筛选项目与会话（填充态）" description="带前置搜索图标与尾部清空按钮">
+                  <Input
+                    variant="filled"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="输入项目名或电脑名"
+                    leading={<SearchIcon />}
+                    trailing={
+                      search ? (
+                        <IconButton icon={CloseIcon} label="清空筛选内容" size="sm" shape="round" noTooltip onClick={() => setSearch("")} />
+                      ) : undefined
+                    }
+                  />
+                </Field>
+
+                <Field label="空占位符预览" description="占位字使用三级灰">
+                  <Input placeholder="输入设备名称或路径…" />
+                </Field>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="默认工作目录（紧凑 32 像素）" description="新建会话时预填">
                   <Input
                     size="sm"
                     mono
@@ -227,7 +234,7 @@ function FieldsShowcaseBody() {
                 </Field>
               </div>
 
-              <Field label="代理密钥" error="密钥不能为空，且仅在启用 TLS 后允许保存">
+              <Field label="代理密钥（出错态）" error="密钥不能为空，且仅在启用 TLS 后允许保存">
                 <Input
                   type="password"
                   defaultValue=""
@@ -239,18 +246,23 @@ function FieldsShowcaseBody() {
           </Card>
         </Group>
 
-        <Group title="Textarea：自动增高（maxRows=4）、等宽模式、校验出错与禁用态">
+        <Group title="Textarea：自动增高（maxRows=4）、静态聚焦态、等宽出错态与禁用态">
           <Card>
             <div className="flex flex-col gap-4">
-              <Field label="Fire Keeper 协作说明" description="随内容自动增高，最多展开 4 行后转为内部滚动">
-                <Textarea
-                  autoGrow
-                  maxRows={4}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="写下希望 Fire Keeper 记住的长期规则"
-                />
-              </Field>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="Fire Keeper 协作说明" description="随内容自动增高，最多展开 4 行">
+                  <Textarea
+                    autoGrow
+                    maxRows={4}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="写下希望 Fire Keeper 记住的长期规则"
+                  />
+                </Field>
+                <Field label="聚焦态预览" description="2 像素柔焦环与 8 像素圆角">
+                  <Textarea previewState="focus" defaultValue="遇到涉及数据删除的指令时，先给出预览再等待确认。" />
+                </Field>
+              </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="启动环境变量（出错态）" error="第 2 行缺少等号分隔符">
@@ -264,51 +276,73 @@ function FieldsShowcaseBody() {
           </Card>
         </Group>
 
-        <Group title="Select：Base UI 下拉选择（键盘导航、分组、选中勾、紧凑 sm、出错与禁用态）">
+        <Group title="Select：36 px 默认与 32 px 紧凑触发器、静态聚焦态、下拉列表静态样板、出错与禁用态">
           <Card>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field label="安静会话自动归档" description="超过设定时间没有新消息自动收起">
-                <Select
-                  value={archiveAfter}
-                  onValueChange={setArchiveAfter}
-                  options={ARCHIVE_OPTIONS}
-                  placeholder="选择归档时机"
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="安静会话自动归档" description="超过设定时间没有新消息自动收起">
+                  <Select
+                    value={archiveAfter}
+                    onValueChange={setArchiveAfter}
+                    options={ARCHIVE_OPTIONS}
+                    placeholder="选择归档时机"
+                  />
+                </Field>
+
+                <Field label="默认启动模型（分组、紧凑 32 像素）" description="支持键盘方向键与回车选择">
+                  <Select
+                    size="sm"
+                    value={modelChoice}
+                    onValueChange={setModelChoice}
+                    items={{ claude: "Claude", codex: "Codex", pi: "Pi", legacy: "旧版适配器（不可用）" }}
+                    placeholder="选择模型"
+                  >
+                    <SelectGroup label="主力模型">
+                      <SelectItem value="claude" detail="默认推荐">
+                        Claude
+                      </SelectItem>
+                      <SelectItem value="codex" detail="适合代码改写">
+                        Codex
+                      </SelectItem>
+                    </SelectGroup>
+                    <SelectSeparator />
+                    <SelectGroup label="其它运行时">
+                      <SelectItem value="pi">Pi</SelectItem>
+                      <SelectItem value="legacy" disabled>
+                        旧版适配器（不可用）
+                      </SelectItem>
+                    </SelectGroup>
+                  </Select>
+                </Field>
+
+                <Field label="聚焦态触发器">
+                  <Select previewState="focus" value="12h" options={ARCHIVE_OPTIONS} />
+                </Field>
+
+                <Field label="填充态触发器">
+                  <Select variant="filled" value="12h" options={ARCHIVE_OPTIONS} />
+                </Field>
+
+                <Field label="目标电脑（出错态）" error="请先选择一台在线电脑">
+                  <Select value={null} options={[{ value: "my-mac", label: "my-mac" }]} placeholder="未选择电脑" />
+                </Field>
+
+                <Field label="中转节点（禁用态）">
+                  <Select value="personal" options={[{ value: "personal", label: "个人空间（自动）" }]} disabled />
+                </Field>
+              </div>
+
+              <div className="flex flex-wrap items-start gap-4 pt-2">
+                <MenuPreview
+                  label="下拉面板静态样板（圆角 12、32 像素行、右侧对勾）"
+                  items={[
+                    { kind: "item", label: "不自动归档", detail: "一直保留在首页" },
+                    { kind: "item", label: "安静 12 小时后", detail: "推荐", checked: true, highlighted: true },
+                    { kind: "item", label: "安静 1 天后" },
+                    { kind: "item", label: "由管理员统一指定", disabled: true },
+                  ]}
                 />
-              </Field>
-
-              <Field label="默认启动模型（分组、紧凑）" description="支持键盘方向键与回车选择">
-                <Select
-                  size="sm"
-                  value={modelChoice}
-                  onValueChange={setModelChoice}
-                  items={{ claude: "Claude", codex: "Codex", pi: "Pi", legacy: "旧版适配器（不可用）" }}
-                  placeholder="选择模型"
-                >
-                  <SelectGroup label="主力模型">
-                    <SelectItem value="claude" detail="默认推荐">
-                      Claude
-                    </SelectItem>
-                    <SelectItem value="codex" detail="适合代码改写">
-                      Codex
-                    </SelectItem>
-                  </SelectGroup>
-                  <SelectSeparator />
-                  <SelectGroup label="其它运行时">
-                    <SelectItem value="pi">Pi</SelectItem>
-                    <SelectItem value="legacy" disabled>
-                      旧版适配器（不可用）
-                    </SelectItem>
-                  </SelectGroup>
-                </Select>
-              </Field>
-
-              <Field label="目标电脑（出错态）" error="请先选择一台在线电脑">
-                <Select value={null} options={[{ value: "my-mac", label: "my-mac" }]} placeholder="未选择电脑" />
-              </Field>
-
-              <Field label="中转节点（禁用态）">
-                <Select value="personal" options={[{ value: "personal", label: "个人空间（自动）" }]} disabled />
-              </Field>
+              </div>
             </div>
           </Card>
         </Group>
@@ -375,6 +409,31 @@ function FieldsShowcaseBody() {
           </Card>
         </Group>
 
+        <Group title="Popover 与 Tooltip 静态浮层样板（圆角 12、柔阴影、深色内描边）">
+          <div className="flex flex-wrap items-start gap-6">
+            <PopoverPreview title="快捷操作" description="常用键盘组合键说明">
+              <div className="flex flex-col gap-2 text-xs">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-secondary">快速搜索</span>
+                  <KbdGroup>
+                    <Kbd>⌘</Kbd>
+                    <Kbd>K</Kbd>
+                  </KbdGroup>
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-secondary">关闭浮层</span>
+                  <Kbd>Esc</Kbd>
+                </div>
+              </div>
+            </PopoverPreview>
+            <div className="flex flex-col items-start gap-3">
+              <TooltipPreview label="发送消息（⌥Enter 立即发送）" />
+              <TooltipPreview label="中断这一轮（Esc）" />
+            </div>
+          </div>
+        </Group>
+
         <Group title="Badge（5 种语义色）、Kbd、Separator（水平与垂直）">
           <Card>
             <div className="flex flex-col gap-4">
@@ -411,16 +470,25 @@ function FieldsShowcaseBody() {
           </Card>
         </Group>
 
-        <Group title="Toast（Base UI Toast：底部居中/右下、2s/4s 自动消失、出错常驻、最多叠 3 条）">
+        <Group title="Toast：实时弹出按钮与 5 种语义静态样板">
           <Card>
-            <div className="flex flex-col gap-2">
-              <p className="text-xs text-secondary">点按钮在屏幕底部弹出真实的提示，手指可以下滑或右滑关掉。</p>
-              <ToastControls />
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-2">
+                <p className="text-xs text-secondary">点按钮在屏幕底部弹出真实的提示，手指可以下滑或右滑关掉。</p>
+                <ToastControls />
+              </div>
+              <Separator />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <ToastPreview tone="done" title="设置已保存" />
+                <ToastPreview tone="info" title="已同步最新配置" description="所有已配对设备会在几秒内生效" />
+                <ToastPreview tone="warning" title="电脑离线，改动将在重连后下发" />
+                <ToastPreview tone="error" title="没连上 Firelink" description="请确认网络状态后再试" actionLabel="重试" />
+              </div>
             </div>
           </Card>
         </Group>
 
-        <Group title="ScrollArea（6px 细浮层滚动条 + edgeFade 上下渐隐遮罩）">
+        <Group title="ScrollArea（6 px 细浮层滚动条 + edgeFade 上下渐隐遮罩）">
           <Card>
             <ScrollArea edgeFade fadeFrom="surface" aria-label="最近操作记录" className="h-48">
               <div className="flex flex-col divide-y divide-border pr-3">

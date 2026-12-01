@@ -33,6 +33,11 @@ export function useTransport(): Transport {
   return transport;
 }
 
+/** Optional transport lookup that returns null inside standalone showcases without TransportProvider. */
+export function useOptionalTransport(): Transport | null {
+  return use(TransportContext);
+}
+
 /** The hub's state; re-renders when it changes. */
 export function useHub(): HubSnapshot {
   const transport = useTransport();

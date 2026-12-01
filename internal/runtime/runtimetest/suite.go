@@ -60,7 +60,9 @@ type UnknownNoiseScenario struct {
 	InjectUnknown func(tr *ReplayTransport)
 	// UnknownRawType optionally asserts the exact RawEvent.RawType produced for InjectUnknown.
 	UnknownRawType string
-	InjectNoise    func(tr *ReplayTransport)
+	// UnknownHidden expects the unknown frame to be kept as a diagnostic only.
+	UnknownHidden bool
+	InjectNoise   func(tr *ReplayTransport)
 	// NoiseRawTypes lists the RawType(s) for InjectNoise that MUST NOT surface with Visible=true.
 	// Required whenever InjectNoise is set.
 	NoiseRawTypes  []string
@@ -941,15 +943,22 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			un.InjectFollowUp(tr)
 		}
 
+		wantVisible := !un.UnknownHidden
+		isUnknown := func(raw runtime.RawEvent) bool {
+			if un.UnknownRawType != "" {
+				return raw.RawType == un.UnknownRawType
+			}
+			return raw.Visible == wantVisible && !slices.Contains(un.NoiseRawTypes, raw.RawType)
+		}
 		evs := CollectUntil(t, ctx, r.Events(), func(ev runtime.Event) bool {
 			if un.InjectFollowUp != nil {
 				_, ok := ev.(runtime.TurnEndedEvent)
 				return ok
 			}
 			raw, ok := ev.(runtime.RawEvent)
-			return ok && raw.Visible
+			return ok && isUnknown(raw)
 		})
-		var sawVisibleUnknown bool
+		var sawUnknown bool
 		for _, ev := range evs {
 			raw, ok := ev.(runtime.RawEvent)
 			if !ok {
@@ -958,17 +967,15 @@ func RunContractSuite(t *testing.T, cfg SuiteConfig) {
 			if raw.Visible && slices.Contains(un.NoiseRawTypes, raw.RawType) {
 				t.Errorf("known noise frame %q surfaced with Visible=true", raw.RawType)
 			}
-			if raw.Visible {
-				if raw.RawType == "" {
-					t.Errorf("visible RawEvent missing RawType")
-				}
-				if un.UnknownRawType == "" || raw.RawType == un.UnknownRawType {
-					sawVisibleUnknown = true
-				}
+			if raw.Visible && raw.RawType == "" {
+				t.Errorf("visible RawEvent missing RawType")
+			}
+			if isUnknown(raw) && raw.Visible == wantVisible {
+				sawUnknown = true
 			}
 		}
-		if !sawVisibleUnknown {
-			t.Fatalf("unknown frame (want RawType %q) did not produce RawEvent{Visible: true}; events=%v", un.UnknownRawType, eventTypes(evs))
+		if !sawUnknown {
+			t.Fatalf("unknown frame (want RawType %q) did not produce RawEvent{Visible: %t}; events=%v", un.UnknownRawType, wantVisible, eventTypes(evs))
 		}
 	})
 

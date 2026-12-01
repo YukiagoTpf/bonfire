@@ -8,4 +8,5 @@
 // Live and historical tool rows use the same labels and per-file patch diffs.
 // App-server plan updates replace the current checklist. Proposed plans remain
 // conversation messages, including in history.
+// Unknown app-server notifications are retained as hidden diagnostic events.
 package codex

@@ -193,22 +193,29 @@ func TestParityInterruptionIsNotAnAPIError(t *testing.T) {
 
 func TestParityNoRawNotices(t *testing.T) {
 	r := newRunner(runtimetest.NewFakeHost(t), nil, "holder", runtime.OpenReq{})
+	r.ref.NativeID = "thr-1"
+	const unknownMethod = "thread/future/updated"
+	const unknownParams = `{"threadId":"thr-1","debug":true}`
 	for _, line := range []string{
 		`app-server diagnostic`,
 		`{"method":"turn/started","params":{}}`,
 		f3started("t"), f3started("t"),
 		`{"method":"item/fileChange/outputDelta","params":{"turnId":"t","itemId":"p","delta":"patch output"}}`,
-		`{"method":"thread/future/updated","params":{"threadId":"thr-1","debug":true}}`,
+		`{"method":"` + unknownMethod + `","params":` + unknownParams + `}`,
 		`{"method":"warning","params":{"message":"A useful warning"}}`,
 	} {
 		r.onLine([]byte(line))
 	}
 	starts, warnings := 0, 0
+	sawUnknown := false
 	for _, ev := range f3buffered(r) {
 		switch e := ev.(type) {
 		case runtime.RawEvent:
-			if e.Visible && (e.RawType != "codex:thread/future/updated" || e.Summary != "Codex 发来一条无法识别的通知") {
-				t.Errorf("raw event %q has visible summary %q", e.RawType, e.Summary)
+			if e.Visible || e.RawType != "codex:"+e.Summary {
+				t.Errorf("raw event %q has visibility %t and summary %q", e.RawType, e.Visible, e.Summary)
+			}
+			if e.RawType == "codex:"+unknownMethod && string(e.Payload) == unknownParams {
+				sawUnknown = true
 			}
 		case runtime.TurnStartedEvent:
 			starts++
@@ -220,5 +227,8 @@ func TestParityNoRawNotices(t *testing.T) {
 	}
 	if starts != 1 || warnings != 1 {
 		t.Fatalf("starts=%d, warnings=%d, want one of each", starts, warnings)
+	}
+	if !sawUnknown {
+		t.Error("unknown notification was not preserved as a raw event")
 	}
 }

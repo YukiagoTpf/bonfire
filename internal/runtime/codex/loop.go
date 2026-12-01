@@ -251,7 +251,7 @@ func (r *runner) emit(ev runtime.Event) {
 func (r *runner) onLine(line []byte) {
 	var msg rpcMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
-		r.emit(r.rawEvent("nonjson", line, false))
+		r.emit(r.rawEvent("nonjson", line))
 		return
 	}
 	if msg.isResponse() {
@@ -673,7 +673,7 @@ func (r *runner) onServerRequest(msg rpcMessage) {
 	case "mcpServer/elicitation/request":
 		r.openElicitation(msg)
 	default:
-		r.emit(r.rawEvent(msg.Method, msg.Params, false))
+		r.emit(r.rawEvent(msg.Method, msg.Params))
 		_ = r.replyError(context.Background(), msg.ID, -32601, "method not found")
 	}
 }
@@ -779,7 +779,7 @@ func (r *runner) openElicitation(msg rpcMessage) {
 	switch p.Mode {
 	case "form", "openai/form", "openaiForm":
 	default:
-		r.emit(r.rawEvent(msg.Method, msg.Params, false))
+		r.emit(r.rawEvent(msg.Method, msg.Params))
 		_ = r.reply(context.Background(), msg.ID, map[string]any{"action": "cancel", "content": nil, "_meta": nil})
 		return
 	}
@@ -958,13 +958,13 @@ func (r *runner) cancelOpen(ctx context.Context, turnID string) {
 
 func (r *runner) onNotify(method string, params json.RawMessage) {
 	if _, noise := noiseMethods[method]; noise {
-		r.emit(r.rawEvent(method, params, false))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
 	if !r.acceptThread(params) {
 		// A fork announces itself in this process (MCP startup) before
 		// thread/fork returns and before it is unsubscribed: not this session's.
-		r.emit(r.rawEvent(method, params, false))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
 	switch method {
@@ -1014,17 +1014,17 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 			r.noteMCP(st)
 			return
 		}
-		r.emit(r.rawEvent(method, params, false))
+		r.emit(r.rawEvent(method, params))
 	case "account/rateLimits/updated":
 		if qs := quotaFrom(params); len(qs) > 0 {
 			r.emit(runtime.SessionMetaEvent{EventMeta: r.meta(""), Quotas: qs})
 			return
 		}
-		r.emit(r.rawEvent(method, params, false))
+		r.emit(r.rawEvent(method, params))
 	case "thread/compacted":
 		r.emit(runtime.NoticeEvent{EventMeta: r.meta(""), NoticeKind: "compacted", Text: "compacted"})
 	default:
-		r.emit(r.rawEvent(method, params, true))
+		r.emit(r.rawEvent(method, params))
 	}
 }
 
@@ -1065,7 +1065,7 @@ func (r *runner) onTurnStarted(method string, params json.RawMessage) {
 	// local counter that would collide with an earlier turn.
 	id := turnIDOf(params)
 	if id == "" {
-		r.emit(r.rawEvent(method, params, false))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
 	r.mu.Lock()
@@ -1119,7 +1119,7 @@ func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
 	_ = json.Unmarshal(params, &body)
 	id := body.Turn.ID
 	if id == "" {
-		r.emit(r.rawEvent(method, params, false))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
 	status, apiErr := turnOutcome(body.Turn.Status, body.Turn.Error)
@@ -1181,7 +1181,7 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 	_ = json.Unmarshal(params, &env)
 	item, ok := parseItem(env.Item)
 	if !ok {
-		r.emit(r.rawEvent("item", params, false))
+		r.emit(r.rawEvent("item", params))
 		return
 	}
 	turnID := env.TurnID
@@ -1615,9 +1615,9 @@ func (r *runner) onError(params json.RawMessage) {
 	})
 }
 
-func (r *runner) rawEvent(method string, params json.RawMessage, visible bool) runtime.RawEvent {
-	ev := runtime.NewRawEvent(r.meta(""), "codex:"+method, "Codex 发来一条无法识别的通知", params)
-	ev.Visible = visible
+func (r *runner) rawEvent(method string, params json.RawMessage) runtime.RawEvent {
+	ev := runtime.NewRawEvent(r.meta(""), "codex:"+method, method, params)
+	ev.Visible = false
 	return ev
 }
 

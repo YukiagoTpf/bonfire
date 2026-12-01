@@ -11,9 +11,9 @@ describe("Badge", () => {
     expect(neutral).toContain("h-5");
     expect(neutral).toContain("text-2xs");
 
-    expect(renderToStaticMarkup(<Badge tone="info">同步中</Badge>)).toContain("bg-bubble-out text-link");
-    expect(renderToStaticMarkup(<Badge tone="warning">待确认</Badge>)).toContain("bg-working-tint text-working-text");
-    expect(renderToStaticMarkup(<Badge tone="danger">失败</Badge>)).toContain("bg-waiting-tint text-waiting-text");
+    expect(renderToStaticMarkup(<Badge tone="info">同步中</Badge>)).toContain("bg-surface text-link ring-1 ring-inset ring-focus/35");
+    expect(renderToStaticMarkup(<Badge tone="warning">待确认</Badge>)).toContain("bg-surface text-warning ring-1 ring-inset ring-warning/40");
+    expect(renderToStaticMarkup(<Badge tone="danger">失败</Badge>)).toContain("bg-surface text-danger ring-1 ring-inset ring-danger/35");
     expect(renderToStaticMarkup(<Badge tone="success">已就绪</Badge>)).toContain("bg-new-tint text-new-text");
   });
 

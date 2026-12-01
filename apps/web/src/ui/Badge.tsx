@@ -7,9 +7,9 @@ const badge = cva("inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1.5
     tone: {
       // Neutral is the default; state tones are reserved for real states (ui-guidelines 4.3).
       neutral: "bg-surface-sunken text-secondary",
-      info: "bg-bubble-out text-link",
-      warning: "bg-working-tint text-working-text",
-      danger: "bg-waiting-tint text-waiting-text",
+      info: "bg-surface text-link ring-1 ring-inset ring-focus/35",
+      warning: "bg-surface text-warning ring-1 ring-inset ring-warning/40",
+      danger: "bg-surface text-danger ring-1 ring-inset ring-danger/35",
       success: "bg-new-tint text-new-text",
     },
   },

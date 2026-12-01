@@ -1,11 +1,11 @@
-// What a running turn is doing right now, in one line (ui-guidelines 9.7):
-// 「跑 `npm test` · 12 秒」「读 3 个文件」「思考中」「正在写」. The source is
-// the turn's latest step that is still going. Pure; tests in activity.test.ts.
+// What a running turn is doing right now, in one line (Web ui-guidelines 9.7):
+// 「运行 `npm test` · 12 秒」「查看 3 个文件」「查看 <path>」「搜索 …」「修改 <path>」「思考中」「正在写」.
+// The source is the turn's latest step that is still going. Pure; tests in activity.test.ts.
 
 import type { Block, ToolCall, ToolKind, TurnView } from "./types";
 
 export interface Activity {
-  /** 「跑」「思考中」「子 agent Explore：…」. */
+  /** 「运行」「查看」「修改」「思考中」「子 agent Explore：…」. */
   verb: string;
   /** A command, a path or a query, set in monospace (3.3). */
   subject?: string;
@@ -14,19 +14,19 @@ export interface Activity {
 }
 
 const ONE_CALL: Record<Exclude<ToolKind, "read">, string> = {
-  edit: "改",
-  run: "跑",
-  search: "搜",
+  edit: "修改",
+  run: "运行",
+  search: "搜索",
   web: "查网页",
-  agent: "开子 agent",
+  agent: "子 agent",
   tasks: "更新待办",
-  other: "用工具",
+  other: "调用",
 };
 
 function fromCall(call: ToolCall, calls: ToolCall[]): Activity {
   if (call.kind === "read") {
     const reads = calls.filter((c) => c.kind === "read").length;
-    return reads > 1 ? { verb: `读 ${reads} 个文件` } : { verb: "读", subject: call.summary, since: call.startedAt };
+    return reads > 1 ? { verb: `查看 ${reads} 个文件` } : { verb: "查看", subject: call.summary, since: call.startedAt };
   }
   const subject = call.kind === "tasks" || call.kind === "agent" ? undefined : call.summary;
   return { verb: ONE_CALL[call.kind], subject, since: call.startedAt };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { batchToolCalls, mergeAdjacentTools, processSummary, splitFinishedTurn, stepTime, turnFileEdits } from "./process";
+import { batchToolCalls, mergeAdjacentTools, processSummary, relativeToCwd, splitFinishedTurn, stepTime, turnFileEdits } from "./process";
 import type { Block, ToolCall } from "./types";
 
 const text = (id: string): Block => ({ kind: "text", id, text: id });
@@ -71,8 +71,41 @@ describe("batchToolCalls", () => {
   });
 });
 
+describe("relativeToCwd", () => {
+  it("strips cwd cleanly including trailing slashes and returns dot for exact match", () => {
+    expect(relativeToCwd("/home/me/acme-api/internal/session/store.go", "/home/me/acme-api")).toBe("internal/session/store.go");
+    expect(relativeToCwd("/home/me/acme-api/internal/session/store.go", "/home/me/acme-api/")).toBe("internal/session/store.go");
+    expect(relativeToCwd("/home/me/acme-api/internal/session/store.go", "/home/me/acme-api///")).toBe("internal/session/store.go");
+    expect(relativeToCwd("/home/me/acme-api", "/home/me/acme-api")).toBe(".");
+    expect(relativeToCwd("/home/me/acme-api/", "/home/me/acme-api")).toBe(".");
+    expect(relativeToCwd("/home/me/acme-api", "/home/me/acme-api/")).toBe(".");
+    expect(relativeToCwd("/etc/hosts", "/")).toBe("etc/hosts");
+    expect(relativeToCwd("/", "/")).toBe(".");
+  });
+
+  it("handles Windows backslashes, mixed separators, and drive case", () => {
+    expect(relativeToCwd("C:\\Users\\me\\acme-api\\internal\\store.go", "C:\\Users\\me\\acme-api")).toBe("internal/store.go");
+    expect(relativeToCwd("C:\\Users\\me\\acme-api\\internal\\store.go", "C:\\Users\\me\\acme-api\\")).toBe("internal/store.go");
+    expect(relativeToCwd("c:/Users/me/acme-api/src/index.ts", "C:\\Users\\me\\acme-api")).toBe("src/index.ts");
+    expect(relativeToCwd("C:\\Users\\me\\acme-api", "c:\\users\\me\\acme-api\\")).toBe(".");
+    expect(relativeToCwd("D:\\code\\main.go", "D:\\")).toBe("code/main.go");
+    expect(relativeToCwd("D:\\", "D:\\")).toBe(".");
+  });
+
+  it("never strips sibling prefixes, non-paths, or when cwd is absent", () => {
+    expect(relativeToCwd("/home/me/acme-api2/foo.go", "/home/me/acme-api")).toBe("/home/me/acme-api2/foo.go");
+    expect(relativeToCwd("C:\\Users\\me\\acme-api2\\foo.go", "C:\\Users\\me\\acme-api")).toBe("C:\\Users\\me\\acme-api2\\foo.go");
+    expect(relativeToCwd("sed -n '1,100p' /home/me/acme-api/store.go", "/home/me/acme-api")).toBe(
+      "sed -n '1,100p' /home/me/acme-api/store.go",
+    );
+    expect(relativeToCwd("go test ./...", "/home/me/acme-api")).toBe("go test ./...");
+    expect(relativeToCwd("/home/me/acme-api/a.go", undefined)).toBe("/home/me/acme-api/a.go");
+    expect(relativeToCwd("/home/me/acme-api/a.go", "")).toBe("/home/me/acme-api/a.go");
+  });
+});
+
 describe("processSummary", () => {
-  it("formats header with turn duration and short tallies with file count and diff totals", () => {
+  it("formats header with turn duration (including thinking time) and batch-style tallies without a separate thinking part", () => {
     const summary = processSummary(
       [
         thinking("th", 3),
@@ -83,27 +116,33 @@ describe("processSummary", () => {
             { id: "1", kind: "run", summary: "npm test", failed: true, startedAt: 0, endedAt: 60_000 },
             { id: "2", kind: "read", summary: "a.ts" },
             { id: "3", kind: "read", summary: "b.ts" },
-            { id: "4", kind: "edit", summary: "a.ts", added: 3, removed: 1 },
-            { id: "5", kind: "edit", summary: "a.ts", added: 2, removed: 0 },
-            { id: "6", kind: "run", summary: "npm run lint" },
+            { id: "4", kind: "search", summary: "foo" },
+            { id: "5", kind: "edit", summary: "a.ts", added: 3, removed: 1 },
+            { id: "6", kind: "edit", summary: "a.ts", added: 2, removed: 0 },
+            { id: "7", kind: "run", summary: "npm run lint" },
           ],
         },
       ],
       130_000,
     );
     expect(summary.header).toBe("已处理 2 分 10 秒");
-    expect(summary.parts).toEqual(["思考 1", "运行 2", "查看 2", "修改 1 个文件 +5 −1"]);
+    expect(summary.parts).toEqual(["运行 2 条命令", "查看 2 个文件", "搜索 1 次", "修改 1 个文件 +5 −1"]);
     expect(summary.failed).toBe(1);
     expect(summary.ms).toBe(130_000);
   });
 
-  it("falls back to step durations when turn duration is omitted and omits time under 1 s", () => {
+  it("falls back to step + thinking durations when turn duration is omitted and omits time under 1 s", () => {
     const withSteps = processSummary([thinking("th", 3), { kind: "tools", id: "t", calls: [{ id: "1", kind: "run", summary: "x", startedAt: 0, endedAt: 60_000 }] }]);
     expect(withSteps.header).toBe("已处理 1 分 3 秒");
+    expect(withSteps.parts).toEqual(["运行 1 条命令"]);
+
+    const thinkingOnly = processSummary([thinking("th", 5)]);
+    expect(thinkingOnly.header).toBe("已处理 5 秒");
+    expect(thinkingOnly.parts).toEqual([]);
 
     const instant = processSummary([{ kind: "tools", id: "t", calls: [{ id: "1", kind: "read", summary: "a.ts" }] }]);
     expect(instant.header).toBe("已处理");
-    expect(instant.parts).toEqual(["查看 1"]);
+    expect(instant.parts).toEqual(["查看 1 个文件"]);
   });
 
   it("writes a step's time only from a second up", () => {

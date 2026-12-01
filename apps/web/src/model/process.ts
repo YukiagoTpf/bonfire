@@ -155,10 +155,45 @@ export function mergeAdjacentTools(blocks: readonly Block[]): Block[] {
   return out;
 }
 
+const WINDOWS_ABS = /^[a-zA-Z]:[/\\]/u;
+
+function normalizeCwd(cwd: string): { base: string; ignoreCase: boolean } | undefined {
+  const trimmed = cwd.trim();
+  if (!trimmed) return undefined;
+  const slash = trimmed.replace(/\\/gu, "/");
+  const ignoreCase = WINDOWS_ABS.test(trimmed) || slash.startsWith("//");
+  if (slash === "/") return { base: "/", ignoreCase: false };
+  if (/^[a-zA-Z]:\/+$/u.test(slash)) return { base: `${slash.slice(0, 2)}/`, ignoreCase: true };
+  return { base: slash.replace(/\/+$/u, ""), ignoreCase };
+}
+
+/**
+ * Make a step subject or edit path relative to the session's `cwd` when it
+ * sits inside it (`.` when equal); leaves siblings (`/home/me/acme-api2`)
+ * and non-path strings untouched.
+ */
+export function relativeToCwd(target: string, cwd?: string): string {
+  if (!cwd || !target) return target;
+  const base = normalizeCwd(cwd);
+  if (!base) return target;
+
+  const slashTarget = target.replace(/\\/gu, "/");
+  const rootTarget = slashTarget === "/" ? "/" : /^[a-zA-Z]:\/+$/u.test(slashTarget) ? `${slashTarget.slice(0, 2)}/` : undefined;
+  const cleanTarget = rootTarget ?? slashTarget.replace(/\/+$/u, "");
+
+  const cmp = (s: string) => (base.ignoreCase ? s.toLowerCase() : s);
+  if (cmp(cleanTarget) === cmp(base.base)) return ".";
+
+  const prefix = base.base.endsWith("/") ? base.base : `${base.base}/`;
+  if (!cmp(slashTarget).startsWith(cmp(prefix))) return target;
+
+  return slashTarget.slice(prefix.length) || ".";
+}
+
 export interface ProcessSummary {
   /** 「已处理 2 分 10 秒」 or 「已处理」 when under 1 s / unknown. */
   header: string;
-  /** 「运行 5」「查看 12」「修改 3 个文件 +40 −8」「思考 1」, in first-seen order. */
+  /** 「运行 5 条命令」「查看 12 个文件」「修改 3 个文件 +40 −8」, in first-seen order. */
   parts: string[];
   /** Steps that failed. */
   failed: number;
@@ -166,19 +201,18 @@ export interface ProcessSummary {
   ms: number;
 }
 
-const TALLY_WORD: Record<Exclude<ToolKind, "edit" | "other">, string> = {
-  run: "运行",
-  read: "查看",
-  search: "搜索",
-  web: "查网页",
-  agent: "子 agent",
-  tasks: "更新待办",
+const TALLY_UNIT: Record<Exclude<ToolKind, "edit" | "other">, [verb: string, unit: string]> = {
+  run: ["运行", " 条命令"],
+  read: ["查看", " 个文件"],
+  search: ["搜索", " 次"],
+  web: ["查", " 个网页"],
+  agent: ["子 agent", " 个"],
+  tasks: ["更新待办", " 次"],
 };
 
 export function processSummary(blocks: readonly Block[], durationMs?: number): ProcessSummary {
-  type TallyKey = "thinking" | ToolKind;
-  const counts = new Map<TallyKey, number>();
-  const bump = (key: TallyKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
+  const counts = new Map<ToolKind, number>();
+  const bump = (key: ToolKind) => counts.set(key, (counts.get(key) ?? 0) + 1);
   let failed = 0;
   let stepMs = 0;
   let added = 0;
@@ -188,7 +222,7 @@ export function processSummary(blocks: readonly Block[], durationMs?: number): P
 
   for (const block of blocks) {
     if (block.kind === "thinking") {
-      bump("thinking");
+      // Thinking duration is included in the fold header; no separate 「思考 N」 tally (fix 7).
       stepMs += block.seconds * 1000;
       continue;
     }
@@ -219,16 +253,20 @@ export function processSummary(blocks: readonly Block[], durationMs?: number): P
     }
   }
 
-  const parts = [...counts].map(([key, n]) => {
-    if (key === "thinking") return `思考 ${n}`;
-    if (key === "other") return `其它工具 ${n}`;
-    if (key === "edit") {
-      const files = editFiles.size + unnamedEdits;
-      const base = `修改 ${files} 个文件`;
-      return added || removed ? `${base} +${added} −${removed}` : base;
-    }
-    return `${TALLY_WORD[key]} ${n}`;
-  });
+  const parts = [...counts]
+    .map(([key, n]) => {
+      if (n <= 0) return "";
+      if (key === "other") return `其它工具 ${n} 次`;
+      if (key === "edit") {
+        const files = editFiles.size + unnamedEdits;
+        if (files <= 0) return "";
+        const base = `修改 ${files} 个文件`;
+        return added || removed ? `${base} +${added} −${removed}` : base;
+      }
+      const [verb, unit] = TALLY_UNIT[key];
+      return `${verb} ${n}${unit}`;
+    })
+    .filter(Boolean);
 
   const ms = durationMs !== undefined && durationMs >= 1000 ? durationMs : stepMs;
   const took = stepTime(ms);

@@ -81,12 +81,12 @@ describe("toolLine", () => {
   it("uses the finished-turn fold words shared with Timeline", () => {
     expect(toolLine(tools(["read"], ["read"], ["read"], ["edit"]))).toEqual({
       header: "已处理",
-      parts: ["查看 3", "修改 1 个文件"],
-      text: "已处理 · 查看 3 · 修改 1 个文件",
+      parts: ["查看 3 个文件", "修改 1 个文件"],
+      text: "已处理 · 查看 3 个文件 · 修改 1 个文件",
       failed: 0,
     });
     expect(toolLine(tools(["read"], ["edit"], ["web"], ["search"], ["search"]), 130_000)?.text).toBe(
-      "已处理 2 分 10 秒 · 查看 1 · 修改 1 个文件 · 查网页 1 · 搜索 2",
+      "已处理 2 分 10 秒 · 查看 1 个文件 · 修改 1 个文件 · 查 1 个网页 · 搜索 2 次",
     );
   });
 

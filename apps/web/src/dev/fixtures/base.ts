@@ -675,6 +675,7 @@ const details: Record<string, SessionDetail> = {
             interaction: {
               kind: "plan",
               id: "ix-plan",
+              acceptEditsMode: "acceptEdits",
               markdown:
                 "## 按账号限流\n\n1. 计数从内存挪到 redis（`INCR` + `EXPIRE`），多实例共用；\n2. key 从 IP 换成账号 id，没登录的还按 IP；\n3. 上限写进配置：默认每分钟 120 次；\n4. 补测试：同一账号两台机器打进来，合起来算。\n\n不改：返回码还是 429，响应头不变。\n\n## 上线\n\n1. 先在 staging 开一天，只记日志不拦；\n2. 看日志里会被拦的账号，确认没有误伤；\n3. 正式打开，盯一小时 429 的比例。\n\n## 风险\n\n- redis 挂了时放行，不拦；\n- 共用账号（团队账号）会更早撞到上限，先给它们单独的配额。",
               state: "pending",

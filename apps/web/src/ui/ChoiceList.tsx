@@ -1,4 +1,4 @@
-import { useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
+import { Fragment, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { cn } from "./cn";
 import { DoneIcon } from "./icons";
@@ -8,6 +8,7 @@ export interface ChoiceOption {
   value: string;
   label: string;
   detail?: string;
+  preview?: ReactNode;
   /** Shown first by the caller, with a secondary 「推荐」 (ui-guidelines 8.11). */
   recommended?: boolean;
 }
@@ -100,6 +101,7 @@ export function ChoiceList({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof Element && event.target.closest("[data-option-preview]")) return;
     const at = rows.current.findIndex((r) => r === event.target);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const count = rows.current.filter(Boolean).length;
@@ -145,27 +147,29 @@ export function ChoiceList({
       {options.map((option, index) => {
         const on = picked(option.value);
         return (
-          <button
-            key={option.value}
-            type="button"
-            role={multiple ? "checkbox" : "radio"}
-            aria-checked={on}
-            ref={(el) => {
-              rows.current[index] = el;
-            }}
-            onClick={() => choose(option.value)}
-            className={cn(row, on ? "border-focus/60 bg-selected" : "border-border bg-surface hover:bg-hover")}
-          >
-            <RowNumber n={index + 1} />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-text">
-                {option.label}
-                {option.recommended ? <span className="text-xs text-secondary">推荐</span> : null}
+          <Fragment key={option.value}>
+            <button
+              type="button"
+              role={multiple ? "checkbox" : "radio"}
+              aria-checked={on}
+              ref={(el) => {
+                rows.current[index] = el;
+              }}
+              onClick={() => choose(option.value)}
+              className={cn(row, on ? "border-focus/60 bg-selected" : "border-border bg-surface hover:bg-hover")}
+            >
+              <RowNumber n={index + 1} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-text">
+                  {option.label}
+                  {option.recommended ? <span className="text-xs text-secondary">推荐</span> : null}
+                </span>
+                {option.detail ? <span className="text-xs text-secondary">{option.detail}</span> : null}
               </span>
-              {option.detail ? <span className="text-xs text-secondary">{option.detail}</span> : null}
-            </span>
-            {on ? <DoneIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-text" /> : null}
-          </button>
+              {on ? <DoneIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-text" /> : null}
+            </button>
+            {option.preview ? <div data-option-preview="">{option.preview}</div> : null}
+          </Fragment>
         );
       })}
       {ownRow}

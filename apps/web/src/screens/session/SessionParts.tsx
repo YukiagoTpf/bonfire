@@ -12,7 +12,7 @@ import { failureText } from "@/model/transport";
 import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { Disclosure } from "@/ui/Disclosure";
-import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MonitorTaskIcon, MoreIcon, SendIcon, StopIcon } from "@/ui/icons";
+import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MonitorTaskIcon, MoreIcon, SendIcon, StopIcon, WakeIcon, WorkflowIcon, type Icon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
@@ -238,8 +238,15 @@ export function QueuedList({
 }
 
 const TASK_WORD = { running: "在跑", completed: "完成", failed: "出错", stopped: "已停止" } as const;
+const BACKGROUND_TASK_KIND: Record<BackgroundTaskView["kind"], { icon: Icon; label?: string }> = {
+  shell: { icon: BackgroundTaskIcon },
+  agent: { icon: BackgroundTaskIcon },
+  monitor: { icon: MonitorTaskIcon },
+  workflow: { icon: WorkflowIcon, label: "工作流" },
+  schedule: { icon: WakeIcon, label: "定时任务" },
+};
 
-/** The agent's background tasks (shell, monitors, agents), the agent's own (redesign 4.5). */
+/** The agent's background tasks (redesign 4.5). */
 export function BackgroundTasks({ session, tasks, onError }: { session: SessionView; tasks: BackgroundTaskView[]; onError: (m: string) => void }) {
   const hub = useHub();
   const transport = useTransport();
@@ -269,22 +276,21 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
       }
     >
       <ul className="ml-2 flex flex-col border-l border-border pl-4">
-        {tasks.map((task) => (
-          <li key={task.id} className="flex min-h-9 items-center gap-2 text-xs">
-            {task.kind === "monitor" ? (
-              <MonitorTaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-            ) : (
-              <BackgroundTaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-            )}
-            <span className="min-w-0 flex-1 truncate text-text">{task.description}</span>
-            <span className={task.state === "failed" ? "shrink-0 text-danger" : "shrink-0 text-secondary"}>
-              {TASK_WORD[task.state]} · {task.state === "running" ? duration(hub.now - task.startedAt) : ago(task.endedAt ?? task.startedAt, hub.now)}
-            </span>
-            {task.state === "running" && session.caps.stopSingleTask ? (
-              <IconButton icon={StopIcon} label={`停止后台任务 ${task.description}`} size="sm" busy={stopping === task.id} onClick={() => stop(task.id)} />
-            ) : null}
-          </li>
-        ))}
+        {tasks.map((task) => {
+          const { icon: TaskIcon, label } = BACKGROUND_TASK_KIND[task.kind];
+          return (
+            <li key={task.id} className="flex min-h-9 items-center gap-2 text-xs">
+              <TaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+              <span className="min-w-0 flex-1 truncate text-text">{label ? `${label} · ${task.description}` : task.description}</span>
+              <span className={task.state === "failed" ? "shrink-0 text-danger" : "shrink-0 text-secondary"}>
+                {TASK_WORD[task.state]} · {task.state === "running" ? duration(hub.now - task.startedAt) : ago(task.endedAt ?? task.startedAt, hub.now)}
+              </span>
+              {task.state === "running" && session.caps.stopSingleTask ? (
+                <IconButton icon={StopIcon} label={`停止后台任务 ${task.description}`} size="sm" busy={stopping === task.id} onClick={() => stop(task.id)} />
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </Disclosure>
   );

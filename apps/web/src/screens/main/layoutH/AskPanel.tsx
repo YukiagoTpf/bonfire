@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { destructiveLine } from "@/model/permission";
 import { failureText, putBack } from "@/model/transport";
+import { permissionToolWords } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { CodeBlock } from "@/ui/CodeBlock";
 import { CloseIcon } from "@/ui/icons";
@@ -95,7 +96,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
           </div>
         ) : permission ? (
           <p className="min-w-0 flex-1 text-sm text-text">
-            {permission.tool === "edit" ? "要改" : "要运行"}
+            {data.ask}
             {permission.reason ? <span className="text-secondary">：{permission.reason}</span> : null}
           </p>
         ) : (
@@ -105,7 +106,7 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
       </div>
       {state.kind !== "done" && permission ? (
         <>
-          <CodeBlock code={permission.summary} label={permission.tool === "edit" ? "要改的文件" : "要运行的命令"} lines={6} />
+          {permission.summary.trim() ? <CodeBlock code={permission.summary} label={permissionToolWords(permission.tool).codeLabel} lines={6} /> : null}
           {destructive ? (
             <Notice tone="warning" live={false}>
               {`${destructiveLine(permission.destructiveReason)}。打开会话看清楚再定`}

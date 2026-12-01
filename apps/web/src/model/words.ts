@@ -113,6 +113,18 @@ export function permissionModeName(id: string): string {
     .join(" · ");
 }
 
+const PERMISSION_TOOL_WORDS = {
+  edit: { title: "要改文件", shortTitle: "要改", codeLabel: "要改的文件" },
+  shell: { title: "要运行命令", shortTitle: "要运行", codeLabel: "要运行的命令" },
+};
+
+/** The heading and code label for a classified permission tool, in every layout. */
+export function permissionToolWords(tool: string) {
+  if (tool === "edit" || tool === "shell") return PERMISSION_TOOL_WORDS[tool];
+  const title = `要用 ${tool}`;
+  return { title, shortTitle: title, codeLabel: "内容" };
+}
+
 /** The send button while the agent works, verb + object (1.3). */
 export const SEND_WHILE_WORKING: Record<Delivery, string> = {
   after_turn: "等这轮结束再发",

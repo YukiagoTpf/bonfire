@@ -49,6 +49,22 @@ describe("card data", () => {
     expect(waitingCard(snapshot, get("grok:l-ci"), "home").files.map((f) => f.name)).toEqual(["ci-timing.png", "ci.yml"]);
   });
 
+  it("names a non-shell permission for its own tool on a waiting card", () => {
+    const withFetch = structuredClone(snapshot);
+    for (const turn of withFetch.details["codex:w-index"]?.turns ?? []) {
+      for (const block of turn.blocks) {
+        if (block.kind === "interaction" && block.interaction.kind === "permission") {
+          block.interaction.tool = "WebFetch";
+          block.interaction.summary = "https://example.com";
+        }
+      }
+    }
+    expect(waitingCard(withFetch, get("claude:l-index"), "home")).toMatchObject({
+      ask: "要用 WebFetch",
+      code: "https://example.com",
+    });
+  });
+
   it("answers follow the card: a question's options (recommended first), a dialog's, a plan or form opens", () => {
     expect(answerData(snapshot, get("grok:l-ci"))).toEqual({ kind: "choose", choices: [{ label: "自建 S3", recommended: true }, { label: "GitHub Actions cache" }] });
     expect(answerData(snapshot, get("pi:s-notes"))).toEqual({ kind: "choose", choices: [{ label: "合成一篇" }, { label: "分开保留" }, { label: "这次不管" }] });
@@ -128,6 +144,23 @@ describe("answer()", () => {
   it("never allows a permission that cannot be undone (6.4), whatever a row shows", async () => {
     const t = transport();
     await expect(answer(t, snapshot, get("claude:l-index"), { kind: "allow" })).rejects.toThrow(DESTRUCTIVE_FROM_ROW);
+    expect(t.respond).not.toHaveBeenCalled();
+  });
+
+  it("does not allow from a row whose permission has no concrete subject", async () => {
+    const t = transport();
+    const withoutSubject = structuredClone(snapshot);
+    for (const turn of withoutSubject.details["codex:w-index"]?.turns ?? []) {
+      for (const block of turn.blocks) {
+        if (block.kind === "interaction" && block.interaction.kind === "permission") {
+          block.interaction.destructive = false;
+          block.interaction.summary = "";
+        }
+      }
+    }
+    const leader = get("claude:l-index");
+    expect(answerData(withoutSubject, leader)).toEqual({ kind: "open", label: "打开会话" });
+    await expect(answer(t, withoutSubject, leader, { kind: "allow" })).rejects.toThrow();
     expect(t.respond).not.toHaveBeenCalled();
   });
 

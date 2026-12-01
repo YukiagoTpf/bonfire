@@ -11,6 +11,7 @@ import {
   AnswersSchema,
   DialogChoiceSchema,
   FormDecisionSchema,
+  InteractionVia,
   PermissionDecisionSchema,
   PermissionScope,
   PlanDecisionSchema,
@@ -60,6 +61,7 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
     case "permission": {
       const p = ix.content.case === "permission" ? ix.content.value : undefined;
       const scope = r.allow ? (r.scope ?? "once") : undefined;
+      if (r.allow && ix.via === InteractionVia.RUNTIME && !p?.options.length) throw new Error("这个 agent 没有提供允许的选项");
       // A runtime agent's own options: every answer names one, and never a wider one than asked (docs/protocol.md §7.2).
       let optionId = "";
       if (p && p.options.length > 0) {
@@ -94,7 +96,8 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
         },
       });
     }
-    case "plan":
+    case "plan": {
+      const edits = r.mode === "acceptEdits" || r.mode === "accept-edits";
       return create(ResolutionSchema, {
         decision: {
           case: "plan",
@@ -102,11 +105,12 @@ export function resolutionOf(ix: Interaction, r: Resolution): PResolution {
           value: create(PlanDecisionSchema, {
             approve: r.approve,
             action: r.approve ? "approve" : "revise",
-            mode: r.approve ? (r.mode === "acceptEdits" ? PlanMode.ACCEPT_EDITS : PlanMode.DEFAULT) : PlanMode.UNSPECIFIED,
+            mode: r.approve ? (edits ? PlanMode.ACCEPT_EDITS : PlanMode.DEFAULT) : PlanMode.UNSPECIFIED,
             feedback: r.feedback ?? "",
           }),
         },
       });
+    }
     case "dialog": {
       const rev = ix.content.case === "dialog" ? ix.content.value.rev : "";
       return create(ResolutionSchema, { decision: { case: "dialog", value: create(DialogChoiceSchema, { optionKey: r.key, rev }) } });

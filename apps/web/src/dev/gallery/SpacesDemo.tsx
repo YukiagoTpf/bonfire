@@ -73,9 +73,9 @@ class SpaceFakeTransport extends FakeTransport {
 }
 
 /** Fixed 14:15 timestamp matching docs/spaces.md §3.2 cache line example. */
-const CACHE_14_15 = new Date(2026, 10, 29, 14, 15, 0).getTime();
+export const CACHE_14_15 = new Date(2026, 10, 29, 14, 15, 0).getTime();
 
-function buildPersonalScenario(waiting: boolean): Scenario {
+export function buildPersonalScenario(waiting: boolean): Scenario {
   return {
     title: "个人空间",
     snapshot: () => {
@@ -98,7 +98,8 @@ function buildPersonalScenario(waiting: boolean): Scenario {
   };
 }
 
-function buildCompanyScenario(waiting: boolean): Scenario {
+/** The company space; `offlineAt` shows it as unreachable with a cache from that time (docs/spaces.md 3.2). */
+export function buildCompanyScenario(waiting: boolean, offlineAt?: number): Scenario {
   return {
     title: "公司空间",
     snapshot: () => {
@@ -173,7 +174,7 @@ function buildCompanyScenario(waiting: boolean): Scenario {
       if (baseLeader && base.details[baseLeader.id]) details["work-leader-acme"] = base.details[baseLeader.id]!;
       return {
         ...base,
-        hub: { ...base.hub, name: "公司" },
+        hub: { ...base.hub, name: "公司", ...(offlineAt ? { connected: false, cachedAt: offlineAt } : {}) },
         machines: companyMachines,
         envs: [
           {

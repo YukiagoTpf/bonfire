@@ -13,11 +13,25 @@ import { CloseIcon } from "@/ui/icons";
 
 import { SCENARIOS, type Scenario } from "../fixtures/scenarios";
 import { Demo } from "./Demo";
+import { buildCompanyScenario, buildPersonalScenario, CACHE_14_15 } from "./SpacesDemo";
 import qr from "./desktop-review-qr.png";
 import "./desktop-demo.css";
 
 type SignInState = "address" | "requesting" | "waiting" | "approved" | "denied" | "expired" | "retry" | "code";
 type Panel = "add" | "local";
+
+/** Two spaces in the title bar with each space's own data (docs/spaces.md 3.1-3.2). */
+export interface DesktopSpaces {
+  /** The space open at start. */
+  active: "personal" | "company";
+  /** The company space is reached through the personal Firelink. */
+  relayed?: boolean;
+  /** The company space cannot be reached; it shows its cache. */
+  companyOffline?: boolean;
+}
+
+const SPACE_PERSONAL: SpaceSwitcherEntry = { id: "personal", name: "个人", icon: "home", color: "slate", hasWaiting: false };
+const SPACE_COMPANY: SpaceSwitcherEntry = { id: "company", name: "公司", icon: "work", color: "blue", hasWaiting: true };
 
 export const reviewPairTarget = { address: "https://hub.example.com", pin: "" };
 export const reviewLocal: LocalStatus = {
@@ -133,15 +147,26 @@ function PairedDesktop({
   platform,
   bridge,
   initialPanel,
+  spaces,
 }: {
   platform: DesktopPlatform;
   bridge: ReturnType<typeof createDesktopReviewBridge>;
   initialPanel?: Panel;
+  spaces?: DesktopSpaces;
 }) {
   const snapshot = useHub();
   const transport = useTransport();
   const [open, setOpen] = useState<Panel | null>(initialPanel ?? null);
-  const [active, setActive] = useState(personal);
+  const entries = spaces ? { personal: SPACE_PERSONAL, company: SPACE_COMPANY } : { personal, company };
+  const [active, setActive] = useState(spaces?.active === "company" ? entries.company : entries.personal);
+  const [spaceScenarios] = useState(() =>
+    spaces
+      ? {
+          personal: buildPersonalScenario(false),
+          company: buildCompanyScenario(true, spaces.companyOffline ? CACHE_14_15 : undefined),
+        }
+      : undefined,
+  );
   const [session, setSession] = useState<string>();
   const [launching, setLaunching] = useState(false);
   const [launchEnv, setLaunchEnv] = useState<string>();
@@ -157,8 +182,12 @@ function PairedDesktop({
   const switcher = (
     <SpaceSwitcher
       variant="toolbar"
-      snapshot={{ active, visible: [personal, company] }}
-      onSelect={(id) => setActive(id === company.id ? company : personal)}
+      snapshot={{
+        active: { ...active, hasWaiting: false },
+        visible: [entries.personal, entries.company].map((e) => (e.id === active.id ? { ...e, hasWaiting: false } : e)),
+      }}
+      onSelect={(id) => setActive(id === entries.company.id ? entries.company : entries.personal)}
+      relayedBy={spaces?.relayed && active.id === entries.company.id ? entries.personal.name : undefined}
       onAdd={() => setOpen("add")}
       addRef={add}
     />
@@ -173,7 +202,13 @@ function PairedDesktop({
       onLocal={() => setOpen("local")}
     >
       <SpaceSwitcherInToolbar value>
-        <MainScreen key={session ?? active.id} initial={session ? { page: "agents", session } : undefined} />
+        {spaceScenarios ? (
+          <Demo key={active.id} scenario={active.id === entries.company.id ? spaceScenarios.company : spaceScenarios.personal}>
+            <MainScreen key={session ?? active.id} initial={session ? { page: "agents", session } : undefined} />
+          </Demo>
+        ) : (
+          <MainScreen key={session ?? active.id} initial={session ? { page: "agents", session } : undefined} />
+        )}
       </SpaceSwitcherInToolbar>
       <DesktopSheet
         open={open === "add"}
@@ -223,11 +258,12 @@ function PairedDesktop({
   );
 }
 
-export function DesktopDemo({ platform = "mac", paired = false, panel, signIn = "address" }: {
+export function DesktopDemo({ platform = "mac", paired = false, panel, signIn = "address", spaces }: {
   platform?: DesktopPlatform;
   paired?: boolean;
   panel?: Panel;
   signIn?: SignInState;
+  spaces?: DesktopSpaces;
 }) {
   const [open, setOpen] = useState<Panel | null>(panel ?? null);
   const [bridge] = useState(() => createDesktopReviewBridge(signIn));
@@ -237,7 +273,7 @@ export function DesktopDemo({ platform = "mac", paired = false, panel, signIn = 
     <div data-desktop-review="">
       {paired ? (
         <Demo scenario={DESKTOP_SCENARIO}>
-          <PairedDesktop platform={platform} bridge={bridge} initialPanel={panel} />
+          <PairedDesktop platform={platform} bridge={bridge} initialPanel={panel} spaces={spaces} />
         </Demo>
       ) : (
         <DesktopFrame

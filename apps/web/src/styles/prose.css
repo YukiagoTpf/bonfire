@@ -5,11 +5,14 @@
  * inset, 1x5 px inline code padding, 12x14 px code body padding).
  */
 
-[data-prose] > :first-child {
+/* A streamed reply wraps each block in a box-less `contents` element (StreamingMarkdown). */
+[data-prose] > :first-child,
+[data-prose] > .contents:first-child > :first-child {
   margin-top: 0;
 }
 
-[data-prose] > :last-child {
+[data-prose] > :last-child,
+[data-prose] > .contents:last-child > :last-child {
   margin-bottom: 0;
 }
 

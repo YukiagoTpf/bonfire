@@ -1,5 +1,7 @@
 import { cva } from "class-variance-authority";
 
+import { cn } from "./cn";
+
 const shape = cva("rounded-md bg-surface-sunken", {
   variants: {
     kind: {
@@ -10,6 +12,14 @@ const shape = cva("rounded-md bg-surface-sunken", {
     },
   },
 });
+
+/**
+ * Generic static placeholder block (ui-guidelines 5.3, 9.1). Pass width and
+ * height via `className` (layout utilities only).
+ */
+export function Skeleton({ className }: { className?: string }) {
+  return <span aria-hidden className={cn("block rounded-md bg-surface-sunken", className)} />;
+}
 
 /**
  * Holds the place of a row while there is no cache yet, so the page does

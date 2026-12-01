@@ -7,25 +7,30 @@ import { cn } from "./cn";
 import { DoneIcon } from "./icons";
 import { Spinner } from "./Spinner";
 
-// Touch screens get 44 px targets (ui-guidelines 2.1); desktop toolbars
-// stay compact.
+// Control sizes and type follow the pointer via tokens (web-ui 3.1); sm expands
+// its invisible touch hit area on coarse pointers to keep >= 44 px (2.1, 2.2).
 const button = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium outline-none transition-colors duration-fast select-none disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium outline-none select-none press focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-default [&_svg]:shrink-0",
   {
     variants: {
       variant: {
         // The one solid button on a screen (1.6).
-        primary: "bg-ink text-on-ink hover:bg-ink/88",
-        secondary: "border border-border bg-surface text-text hover:bg-hover",
-        ghost: "text-text hover:bg-hover",
-        // Confirming something that cannot be undone (6.1).
-        danger: "bg-danger text-on-danger hover:bg-danger/88",
+        primary:
+          "bg-ink text-on-ink hover:bg-ink-hover active:bg-ink-pressed disabled:hover:bg-ink disabled:active:bg-ink aria-disabled:hover:bg-ink aria-disabled:active:bg-ink",
+        // Hover paints on a before: layer so the button stays opaque over the page in both themes.
+        secondary:
+          "border border-border bg-surface text-text shadow-xs before:pointer-events-none before:absolute before:inset-0 before:rounded-md before:transition-colors before:duration-fast hover:before:bg-hover active:before:bg-selected disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
+        ghost:
+          "text-text hover:bg-hover active:bg-selected disabled:hover:bg-transparent disabled:active:bg-transparent aria-disabled:hover:bg-transparent aria-disabled:active:bg-transparent",
+        // Confirming something that cannot be undone (6.1); darkened on hover/active with overlay ink.
+        danger:
+          "bg-danger text-on-danger before:pointer-events-none before:absolute before:inset-0 before:rounded-md before:transition-colors before:duration-fast hover:before:bg-overlay/10 active:before:bg-overlay/15 disabled:hover:before:bg-transparent disabled:active:before:bg-transparent aria-disabled:hover:before:bg-transparent aria-disabled:active:before:bg-transparent",
       },
       size: {
-        // oxlint-disable-next-line bonfire/spacing-scale -- 10 px inside a small button: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-        sm: "h-7 px-2.5 text-xs pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-sm",
-        // oxlint-disable-next-line bonfire/spacing-scale -- 14 px inside a button: off the 2.4 scale; moving it changes the layout, so it waits for a decision
-        md: "h-9 px-3.5 text-sm pointer-coarse:h-11 pointer-coarse:px-4",
+        // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding specified for compact sm button
+        sm: "h-ctl-sm px-2.5 text-sm [&_svg]:size-3.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1",
+        md: "h-ctl-md px-3 text-sm [&_svg]:size-4",
+        lg: "h-ctl-lg px-4 text-base [&_svg]:size-4",
       },
     },
     defaultVariants: { variant: "secondary", size: "md" },
@@ -54,7 +59,7 @@ export function Button({ variant, size, busy = false, done, render, children, on
     className: button({ variant, size }),
     type: render ? undefined : ("button" as const),
     "aria-busy": busy || undefined,
-    "aria-disabled": done ? true : undefined,
+    "aria-disabled": busy || done ? true : undefined,
     "data-busy": busy ? "" : undefined,
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
       if (busy || done) {
@@ -67,7 +72,7 @@ export function Button({ variant, size, busy = false, done, render, children, on
     // Busy, the label is see-through rather than invisible: it stays the
     // button's name for screen readers (visibility: hidden would drop it).
     children: (
-      <span className="grid items-center justify-items-center">
+      <span className="relative grid items-center justify-items-center">
         <span className={cn("col-start-1 row-start-1 inline-flex items-center gap-1.5", done ? "invisible" : busy && "opacity-0")}>
           {children}
         </span>
@@ -79,7 +84,7 @@ export function Button({ variant, size, busy = false, done, render, children, on
         ) : null}
         {busy ? (
           <span className="col-start-1 row-start-1 flex items-center justify-center">
-            <Spinner tone="current" />
+            <Spinner size={size === "sm" ? "sm" : "md"} tone="current" />
           </span>
         ) : null}
       </span>

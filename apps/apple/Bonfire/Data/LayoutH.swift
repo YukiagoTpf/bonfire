@@ -111,12 +111,14 @@ struct RowOrder: Equatable {
 /// stops asking stays where it was, one that starts comes in after the
 /// rest of its group, a new group after the others.
 struct SteadyRows: Equatable {
+    var needYou: [String] = []
     var smiths: [String]
     var groups: [String]
     var leaders: [String: [String]]
     var solo: [String]
 
-    init(smiths: [HubSession], groups: [LeaderGroup], solo: [HubSession]) {
+    init(needYou: [String] = [], smiths: [HubSession], groups: [LeaderGroup], solo: [HubSession]) {
+        self.needYou = needYou
         self.smiths = smiths.map(\.id)
         self.groups = groups.map(\.project)
         leaders = Dictionary(uniqueKeysWithValues: groups.map { ($0.project, $0.leaders.map(\.id)) })
@@ -221,6 +223,14 @@ struct HAsk {
             return .choose(quick.filter(\.primary) + quick.filter { !$0.primary })
         }
         return .open
+    }
+
+    /// Whether layout H allows answering this item inline on a list row (12.3).
+    var canAnswerInPlace: Bool {
+        switch answer {
+        case .allow, .choose, .reply: true
+        case .open: false
+        }
     }
 
     /// A plan, to be read on the session page before it is approved.
@@ -390,43 +400,195 @@ struct LeaderStatus: Equatable {
     }
 }
 
-/// Layout H's home (docs/layout.md 12.3, the phone): every Smith, the running
-/// Leaders by project, then the sessions on their own that ask, and one
-/// row to all of them. The Fire Keeper is on its own page.
+/// Status mark for a single session in Layout H lists and project pages (layout.md 12.1, ui-guidelines 4.3).
+func hStateMark(for s: HubSession, children: [HubSession] = []) -> HStateMarkKind {
+    if !s.running || s.finished { return .ended }
+    if s.stale { return .idle }
+    if asksUser(s, children: children) { return .asks }
+    if TeamLine(s, children: children).failed > 0 { return .error }
+    if s.state == .working || s.attention == .running { return .working }
+    if s.attention == .new || s.state == .unread { return .unseen }
+    return .idle
+}
+
+/// Strongest status mark rolled up for a project row (Smiths + live Leaders + their live Workers).
+func projectTreeState(for project: Project, children: [String: [HubSession]]) -> HStateMarkKind {
+    let smiths = project.sessions.filter { $0.role == .keeper && $0.running && !$0.stale }
+    let leaders = project.sessions.filter { $0.role == .leader && !$0.finished && $0.attention != .archived && !$0.stale }
+    let workers = leaders.flatMap { l in
+        (children[l.id] ?? []).filter { $0.role == .worker && $0.running && !$0.stale }
+    }
+    let scope: [HubSession]
+    if smiths.isEmpty && leaders.isEmpty && !project.isCanonical {
+        // Legacy hub without roles: fall back to live sessions in the project.
+        scope = project.running.filter { !$0.stale }
+    } else {
+        scope = smiths + leaders + workers
+    }
+    return HStateMarkKind.mostPressing(scope.map { hStateMark(for: $0, children: children[$0.id] ?? []) })
+}
+
+/// An item in the 「需要你 N」 section (docs/layout.md 12.1, 12.3): one row per waiting
+/// Smith, Leader (with Worker asks rolled up), or solo session.
+struct HNeedYouItem: Identifiable, Equatable {
+    let session: HubSession
+    let worker: HubSession?
+    let title: String
+    let whereLabel: String
+    let question: String
+
+    var id: String { session.id }
+    /// 「项目 · 问题」 or 「独行 · 问题」.
+    var subtitle: String { "\(whereLabel) · \(question)" }
+}
+
+/// Structured sections for Layout H's project detail page (docs/layout.md 12.3).
+struct HProjectParts: Equatable {
+    let runningSmiths: [HubSession]
+    let lastSmith: HubSession?
+    let runningLeaders: [HubSession]
+    let finishedLeaders: [HubSession]
+
+    init(project: Project, children: [String: [HubSession]]) {
+        let keepers = project.sessions.filter { $0.role == .keeper }
+        let liveKeepers = keepers.filter { !$0.finished && $0.attention != .archived }.sorted {
+            if $0.waitsOnYou != $1.waitsOnYou { return $0.waitsOnYou }
+            if $0.machine != $1.machine { return $0.machine.localizedStandardCompare($1.machine) == .orderedAscending }
+            return $0.id < $1.id
+        }
+        runningSmiths = liveKeepers
+        lastSmith = liveKeepers.isEmpty ? keepers.max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs }) : nil
+
+        var active: [HubSession] = []
+        var ended: [HubSession] = []
+        for s in project.sessions where s.role == .leader {
+            if s.finished || s.attention == .archived {
+                ended.append(s)
+            } else {
+                active.append(s)
+            }
+        }
+        runningLeaders = active.sorted { a, b in
+            let aa = asksUser(a, children: children[a.id] ?? [])
+            let bb = asksUser(b, children: children[b.id] ?? [])
+            if aa != bb { return aa }
+            let (sa, sb) = (workingSince(a.session), workingSince(b.session))
+            if sa != sb { return sa > sb }
+            return a.id < b.id
+        }
+        finishedLeaders = ended.sorted { ($0.session.updatedAtMs, $0.id) > ($1.session.updatedAtMs, $1.id) }
+    }
+
+    /// Subtitle for the project row on Agents / iPad sidebar: 「2 个任务在跑」, 「Smith 工作中」, or 「空闲」.
+    var subtitle: String {
+        if !runningLeaders.isEmpty { return "\(runningLeaders.count) 个任务在跑" }
+        if runningSmiths.contains(where: { $0.state == .working }) { return "Smith 工作中" }
+        return "空闲"
+    }
+}
+
+/// Layout H's root list model (docs/layout.md 12.3): 「需要你 N」, 「项目 N」,
+/// and 「独行」 (first 5 when > 6). The Fire Keeper is on its own page.
 struct HHome: Equatable {
+    static let soloFoldLimit = 6
+    static let soloShownWhenFolded = 5
+
     var sections: HomeSections
-    /// On their own and asking: rows of their own, answered in place. The
-    /// rest, those with news too, are behind the one 「独行 · N 个会话 ›」
-    /// row (docs/layout.md 12.3, 2026-11-29). A Worker the user took over
-    /// is on its own too: when it asks, it lights the 「Agents」 dot
-    /// (`asking`), so it needs a row to answer on.
+    /// Waiting items across Smiths, Leaders (Worker asks rolled up), and solos.
+    var needYou: [HNeedYouItem]
+    /// All live solo sessions (including waiting/news/working/quiet).
     var solo: [HubSession]
-    /// All on their own, behind 「独行 · N 个会话 ›」.
+    /// Count of all live solo sessions.
     var soloCount: Int
 
     /// `keep`: rows just answered, saying so for about two seconds
-    /// (HAsks.held): one on its own stays on the page until then, though
-    /// it is back at work (ui-guidelines 5.11).
+    /// (HAsks.held): stays visible until its confirmation closes (ui-guidelines 5.11).
     /// `includeStale`: keeps cached Smiths/Leaders visible (without red dots) when
     /// the active space is unreachable (docs/spaces.md §3.2).
-    init(_ listed: [HubSession], keep: Set<String> = [], includeStale: Bool = false) {
+    init(_ listed: [HubSession], keep: Set<String> = [], includeStale: Bool = false,
+         cardOf: (HubSession) -> Interaction? = { _ in nil }) {
         let mine = listed.filter { !$0.session.isFireKeeper }
         sections = HomeSections(mine, includeStale: includeStale)
-        // `waiting` holds Workers only when taken over (HomeSections), so every one there that asks has a row.
-        solo = sections.waiting + (sections.fresh + sections.solo).filter { keep.contains($0.id) }
-        soloCount = sections.solo.count + sections.fresh.count + sections.waiting.count
+        let allSolo = listOrder(sections.waiting + sections.fresh + sections.solo)
+        solo = allSolo
+        soloCount = allSolo.count
+
+        let leaderCandidates = sections.leaders.flatMap(\.leaders)
+        let candidates = sections.keepers + leaderCandidates + allSolo
+        var items: [HNeedYouItem] = []
+        for s in candidates {
+            let children = sections.children[s.id] ?? []
+            let asking = asksUser(s, children: children)
+            guard asking || keep.contains(s.id) else { continue }
+            let worker = askingWorker(s, children: children)
+            let card = cardOf(worker ?? s)
+            let ask = HAsk(item: s, card: card, worker: worker)
+            let isSolo = s.role != .keeper && s.role != .leader
+            let whereLabel = isSolo ? "独行" : projectTitle(s.project)
+            let raw = ask.line.trimmed
+            let question = (raw.isEmpty || raw.hasSuffix("：")) ? (s.nowLine.isEmpty ? "等你确认" : s.nowLine) : raw
+            items.append(HNeedYouItem(
+                session: s,
+                worker: worker,
+                title: HNames.of(s),
+                whereLabel: whereLabel,
+                question: question
+            ))
+        }
+        items.sort { a, b in
+            let ta = a.session.session.escalation.atMs > 0 ? a.session.session.escalation.atMs : a.session.session.updatedAtMs
+            let tb = b.session.session.escalation.atMs > 0 ? b.session.session.escalation.atMs : b.session.session.updatedAtMs
+            if ta != tb { return ta < tb }
+            return a.id < b.id
+        }
+        needYou = items
     }
 
-    /// Rows with a red dot: every one of them is a row on the page (a
-    /// Smith, a Leader, or one on its own in `solo`).
+    var shownSolo: [HubSession] {
+        solo.count > Self.soloFoldLimit ? Array(solo.prefix(Self.soloShownWhenFolded)) : solo
+    }
+
+    var hasMoreSolo: Bool {
+        solo.count > Self.soloFoldLimit
+    }
+
+    /// Rows with a waiting ask: Smiths, Leaders (including Worker asks), and solos.
     var asking: Int {
         sections.keepers.filter { asksUser($0) }.count
             + sections.leaders.reduce(0) { n, g in n + g.leaders.filter { asksUser($0, children: sections.children[$0.id] ?? []) }.count }
-            + sections.waiting.filter { asksUser($0) }.count
+            + solo.filter { asksUser($0) }.count
     }
 
     /// Nothing but the Fire Keeper anywhere.
     var isEmpty: Bool { sections.keepers.isEmpty && sections.leaders.isEmpty && soloCount == 0 }
+
+    /// Fire Keeper hero line: 「3 个 Smith · 6 个 Leader 在跑」 (docs/layout.md 12.4).
+    static func fleetLine(_ listed: [HubSession], includeStale: Bool = true) -> String {
+        let home = HHome(listed, includeStale: includeStale)
+        let smiths = home.sections.keepers.count
+        let leaders = home.sections.leaderCount
+        return [
+            smiths > 0 ? "\(smiths) 个 Smith" : "",
+            leaders > 0 ? "\(leaders) 个 Leader 在跑" : "",
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Visible projects on Agents / iPad sidebar, pinned first then A–Z.
+    static func visibleProjects(from projects: [Project], pinned: Set<String> = []) -> [Project] {
+        let filtered = projects.filter { p in
+            p.isCanonical
+                || p.sessions.contains { ($0.role == .keeper || $0.role == .leader) && !$0.finished }
+                || !p.running.isEmpty
+        }
+        return filtered.sorted { a, b in
+            let ap = pinned.contains(a.name)
+            let bp = pinned.contains(b.name)
+            if ap != bp { return ap }
+            let cmp = a.name.localizedStandardCompare(b.name)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return a.id < b.id
+        }
+    }
 
     /// A project's Leaders shown before 「还有 N 个」; one that asks is never
     /// folded away, its red dot must show.

@@ -3,11 +3,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
-import { projectById, sessionProjectKey, workersOf } from "@/model/selectors";
+import { projectById, sessionProjectKey, smithMachine, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { failureText } from "@/model/transport";
+import { failureText, putBack } from "@/model/transport";
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { usePaneVisible } from "@/ui/paneVisible";
@@ -16,6 +16,7 @@ import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
 import { CloseIcon, ComputerIcon, DisbandIcon, EndSessionIcon, ExpandIcon, ForwardIcon, InterjectIcon, MoreIcon, ProjectIcon, ReadOnlyIcon, StopIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { LineInput } from "@/ui/LineInput";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 
@@ -492,7 +493,7 @@ export function SmithPane({
               />
             </TerminalDock>
           ) : (
-            <NoSmith project={repo.project} />
+            <NoSmith project={repo.project} projectId={repo.projectId ?? repo.project} />
           )}
         </div>
         <div className="max-h-1/2 min-h-0 shrink-0 border-b border-border bg-surface @3xl:max-h-none @3xl:w-2/5 @3xl:max-w-120 @3xl:border-b-0 @3xl:border-l">
@@ -503,10 +504,49 @@ export function SmithPane({
   );
 }
 
-function NoSmith({ project }: { project: string }) {
+/**
+ * The Smith tab of a project with no Smith ever (docs/layout.md 12.5):
+ * one line to dispatch, and the hub starts the Smith with it (AskKeeper);
+ * once it runs, the tab turns into its conversation. Starting can take up
+ * to a minute; a lost answer may have started it (5.7).
+ */
+function NoSmith({ project, projectId }: { project: string; projectId: string }) {
+  const hub = useHub();
+  const transport = useTransport();
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const name = NAMES.keeper(project);
+  const machine = smithMachine(hub, projectId);
   return (
     <div className="flex h-full items-center justify-center p-6">
-      <EmptyState title={`${project} 还没有 ${NAMES.keeperWord}`} detail={`跟 ${NAMES.superAgent} 说「交给 ${project}」，会在这台电脑上开一个 ${NAMES.keeper(project)}。`} />
+      <div className="flex w-full max-w-md flex-col gap-3">
+        <EmptyState title={`${project} 还没有 ${NAMES.keeperWord}`} detail={`派活给它，会在 ${machine ?? "这个项目的电脑"} 上开一个 ${name}，它拆成任务、开 Leader。`} />
+        <LineInput
+          value={draft}
+          onChange={setDraft}
+          busy={busy}
+          placeholder={`派活给 ${name}`}
+          sendLabel={`发给 ${name}，开一个 ${NAMES.keeperWord}`}
+          onSend={(text) => {
+            setBusy(true);
+            setError("");
+            transport
+              .askKeeper(projectId, text)
+              .catch((e: unknown) => {
+                if (putBack(e)) setDraft(text);
+                setError(failureText("没开成", e));
+              })
+              .finally(() => setBusy(false));
+          }}
+        />
+        {busy ? <Notice tone="info">{`正在开 ${name}，可能要一分钟`}</Notice> : null}
+        {error ? (
+          <Notice tone="error" onDismiss={() => setError("")}>
+            {error}
+          </Notice>
+        ) : null}
+      </div>
     </div>
   );
 }

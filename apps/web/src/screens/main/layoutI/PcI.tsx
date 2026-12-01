@@ -1,17 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { useHub } from "@/model/hub";
+import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { sessionById } from "@/model/selectors";
+import { projectById, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
+import { Sheet } from "@/ui/Sheet";
 
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
+import { DispatchSheet } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { ManagePage } from "../ManagePage";
+import NewSessionForm from "../NewSessionForm";
 import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
 import { IInspector } from "./Inspector";
@@ -56,6 +59,7 @@ function placeFor(hub: ReturnType<typeof useHub>, repos: Repo[], session: Sessio
  */
 export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
   const hub = useHub();
+  const transport = useTransport();
   const hasLedger = hub.hub.caps.ledger;
   const localMachine = useLocalMachine()?.machineId;
   const repos = hasLedger ? reposOf(hub, localMachine) : reposByMachine(hub, localMachine).flatMap((g) => g.repos);
@@ -82,6 +86,11 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [sidebar, setSidebar] = useState(true);
   const [palette, setPalette] = useState(false);
   const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
+  // 「派活」 to a project with no Smith running (the hub starts one), and 「新建会话」.
+  const [dispatching, setDispatching] = useState<{ project?: string } | null>(null);
+  const [launching, setLaunching] = useState(false);
+  // A session just started is opened once the fleet has it: the reply may come before this page sees it.
+  const [pendingOpen, setPendingOpen] = useState<string>();
   const asks = useIAsks();
 
   // The open repo, also when its key moved (legacy hubs): carry its layout over to the new key.
@@ -116,13 +125,21 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   };
   const openSession = (id: string) => {
     const target = sessionById(hub, id);
-    if (target?.role === "super") {
+    // A Smith just started may not have its project yet (the daemon reports it a moment later): wait, not 独行.
+    if (!target || (hasLedger && target.role === "keeper" && !target.projectId)) {
+      setPendingOpen(id);
+      return;
+    }
+    setPendingOpen(undefined);
+    if (target.role === "super") {
       setView({ kind: "fire-keeper" });
       return;
     }
     const place = placeFor(hub, repos, target);
     if (place) goRepo(place.repo.key, place.apply);
   };
+  const pending = sessionById(hub, pendingOpen);
+  if (pending && !(hasLedger && pending.role === "keeper" && !pending.projectId)) openSession(pending.id);
   const openProject = (projectId: string) => {
     const target = repos.find((r) => r.projectId === projectId || r.key === projectId);
     if (!target) return;
@@ -137,7 +154,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     if (!repo || !layout || !tab || tab === PROJECT_TAB) return undefined;
     if (isSmithTab(tab)) {
       const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
-      return tab === SMITH_TAB ? smiths[0] : smiths.find((s) => s.id === tab.slice("smith:".length));
+      return tab === SMITH_TAB ? (smiths[0] ?? repo.lastSmith) : smiths.find((s) => s.id === tab.slice("smith:".length));
     }
     const worker = layout.workerFocused ? layout.worker[tab] : undefined;
     return sessionById(hub, worker) ?? sessionById(hub, tab);
@@ -245,19 +262,27 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   }, []);
 
   const onView = (next: View) => {
+    // Going somewhere yourself drops a session still waited for: it never jumps in later.
+    setPendingOpen(undefined);
     if (next.kind === "repo") goRepo(next.key);
     else setView(next);
   };
 
+  // 「新建会话」 like the phone's: owner, connected, a computer online to start it on.
+  const launchEnvs = hub.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+
   let main;
   if (view.kind === "fire-keeper") {
     const line = fleetLine(hub);
-    // With no Fire Keeper, work goes to a project's Smith: the last project's, else the first that has one.
+    // With no Fire Keeper, work goes to a project's Smith: the last project's, else the first that has one,
+    // else 「派活」, which starts one.
     const smithRepo = repos.find((r) => r.key === lastRepo && r.smith) ?? repos.find((r) => r.smith);
+    const canDispatch = repos.some((r) => !r.isSolo);
     const elsewhere = {
       detail: `还没有 ${NAMES.superAgent}。派活找各项目的 ${NAMES.keeperWord}，在左边的项目里。`,
-      label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : "",
-      go: smithRepo ? () => goRepo(smithRepo.key, (l) => showTab(l, SMITH_TAB)) : undefined,
+      label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : canDispatch ? "派活" : "",
+      go: smithRepo ? () => goRepo(smithRepo.key, (l) => showTab(l, SMITH_TAB)) : canDispatch ? () => setDispatching({}) : undefined,
     };
     const activeSuper = hub.sessions.find((session) => session.role === "super" && !session.ended && session.attention !== "archived");
     main = (
@@ -311,6 +336,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         inspector={inspector}
         onInspector={() => setInspector((v) => !v)}
         onOpenProject={openProject}
+        onDispatch={(project) => setDispatching({ project })}
         initialProjectTab={initial?.projectTab}
         initialProjectConflictNoteId={initial?.projectConflictNoteId}
         initialProjectSheet={initial?.projectSheet}
@@ -322,7 +348,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   return (
     <div className="flex h-dvh min-h-0 bg-bg">
-      {sidebar ? <RepoSidebar view={view} onView={onView} /> : null}
+      {sidebar ? <RepoSidebar view={view} onView={onView} onNewSession={canLaunch ? () => setLaunching(true) : undefined} /> : null}
       <main className="flex min-w-0 flex-1 flex-col">
         <ConnectionLine />
         {view.kind === "repo" ? (
@@ -347,6 +373,25 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onSession={openSession}
         onFireKeeper={() => setView({ kind: "fire-keeper" })}
       />
+      <DispatchSheet open={dispatching !== null} onOpenChange={(next) => { if (!next) setDispatching(null); }} onOpen={openSession} project={dispatching?.project} />
+      {canLaunch ? (
+        <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
+          {launching ? (
+            <NewSessionForm
+              envs={launchEnvs}
+              machineId={localMachine}
+              locations={projectById(hub, repo?.projectId)?.locations}
+              transport={transport}
+              close={() => setLaunching(false)}
+              closeLabel="取消"
+              opened={(id) => {
+                setLaunching(false);
+                openSession(id);
+              }}
+            />
+          ) : null}
+        </Sheet>
+      ) : null}
     </div>
   );
 }

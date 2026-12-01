@@ -5,10 +5,10 @@ import { TransportProvider } from "@/model/hub";
 import { LocalMachine, runsOnMachine } from "@/model/localMachine";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
+import NewSession from "@/screens/main/NewSessionForm";
 
 import type { DesktopBridge, LocalStatus, Space } from "./bridge";
 import LocalPanel from "./LocalPanel";
-import NewSession from "./NewSession";
 import { desktopSocket } from "./socket";
 
 interface Props {

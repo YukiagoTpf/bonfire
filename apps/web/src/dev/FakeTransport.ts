@@ -491,10 +491,34 @@ export class FakeTransport implements Transport {
     });
   }
 
-  async askKeeper(projectId: string, text: string): Promise<void> {
+  async askKeeper(projectId: string, text: string): Promise<string | undefined> {
     await this.pause(200);
-    const keeper = this.state.sessions.find((s) => (s.projectId === projectId || s.project === projectId) && s.role === "keeper" && !s.ended);
-    if (keeper) this.startTurn(keeper.id, text);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const inProject = (s: SessionView) => s.projectId === projectId || s.project === projectId;
+    let keeper = this.state.sessions.find((s) => inProject(s) && s.role === "keeper" && !s.ended);
+    if (!keeper) {
+      // Like the hub: a project without a Smith gets one, where the project last ran.
+      const project = this.state.projects.find((p) => p.id === projectId);
+      const last = [...this.state.sessions].filter(inProject).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      const machine = last?.machine ?? project?.machines[0] ?? "my-mac";
+      const env = this.state.envs.find((e) => e.machineName === machine) ?? this.state.envs[0];
+      keeper = this.createSession({ machineId: env?.machineId ?? "m1", envId: env?.envId ?? "native", launcher: "claude", cwd: last?.cwd }, "keeper", {
+        title: "Smith",
+        project: project?.name ?? last?.project ?? projectId,
+        projectId: project?.id ?? last?.projectId ?? projectId,
+        machine,
+      });
+    }
+    this.startTurn(keeper.id, text);
+    return keeper.id;
+  }
+
+  async startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
+    await this.pause(200);
+    this.failIfAsked("连不上 Firelink，再点一次");
+    const tail = input.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || "新会话";
+    const project = this.state.projects.find((p) => p.name === tail);
+    return this.createSession(input, "solo", { title: "新会话", project: project?.name ?? tail, projectId: project?.id ?? "" });
   }
 
   // --- L3 ledger, projects, Fire Keeper & handoffs ----------------------
@@ -705,20 +729,30 @@ export class FakeTransport implements Transport {
     this.failIfAsked("连不上 Firelink，再点一次");
     const existing = this.state.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
     if (existing) throw new ConflictError("Fire Keeper 已经在运行");
+    return this.createSession(input, "super", { title: "Fire Keeper", project: "", projectId: "" }, ["这周还有什么没做完？", "帮我整理今天的待办"]);
+  }
+
+  /** A new session in the fleet, as the hub's StartSession reply and FleetUpdate would bring it. */
+  private createSession(
+    input: { machineId: string; envId: string; launcher: string; cwd?: string },
+    role: SessionView["role"],
+    named: { title: string; project: string; projectId: string; machine?: string },
+    suggestions: string[] = [],
+  ): SessionView {
     const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
-    const machine = env?.machineName ?? this.state.machines.find((m) => m.id === input.machineId)?.name ?? "my-mac";
+    const machine = named.machine ?? env?.machineName ?? this.state.machines.find((m) => m.id === input.machineId)?.name ?? "my-mac";
     const agent = input.launcher.startsWith("codex") ? "codex" : input.launcher.startsWith("grok") ? "grok" : "claude";
-    const id = `${input.machineId}/${input.envId}/${agent}:fire-keeper-${this.state.sessions.filter((s) => s.role === "super").length}`;
+    const id = `${input.machineId}/${input.envId}/${agent}:${role}-${this.state.sessions.length}`;
     const created: SessionView = {
       id,
-      title: "Fire Keeper",
-      project: "",
-      projectId: "",
+      title: named.title,
+      project: named.project,
+      projectId: named.projectId,
       machine,
       cwd: input.cwd,
       agent,
       launcher: input.launcher,
-      role: "super",
+      role,
       attention: "quiet",
       model: MODELS[agent].models[0] ?? "",
       models: MODELS[agent].models,
@@ -731,12 +765,7 @@ export class FakeTransport implements Transport {
     };
     this.mutate((next) => {
       next.sessions.push(structuredClone(created));
-      next.details[id] = {
-        turns: [],
-        suggestions: ["这周还有什么没做完？", "帮我整理今天的待办"],
-        queued: [],
-        background: [],
-      };
+      next.details[id] = { turns: [], suggestions, queued: [], background: [] };
     });
     return created;
   }

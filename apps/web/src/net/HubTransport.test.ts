@@ -6,6 +6,7 @@ import {
   DeviceRole,
   FleetUpdateSchema,
   ItemsPageSchema,
+  KeeperReplySchema,
   LauncherListSchema,
   ModelListSchema,
   ModelOptionSchema,
@@ -103,10 +104,10 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("HubTransport", () => {
-  it("starts a desktop session in the chosen environment and reports a written request as uncertain if its reply is lost", async () => {
+  it("starts a session in the chosen environment and reports a written request as uncertain if its reply is lost", async () => {
     const { t, last } = setup();
     await online(last());
-    const started = t.startDesktopSession({ machineId: "m1", envId: "runtime", launcher: "claude", cwd: "/home/me/project" });
+    const started = t.startSession({ machineId: "m1", envId: "runtime", launcher: "claude", cwd: "/home/me/project" });
     const result = expect(started).rejects.toBeInstanceOf(MaybeDoneError);
     await flush();
     expect(lastBody(last(), "startSession")).toMatchObject({ machineId: "m1", envId: "runtime", role: SessionRole.UNSPECIFIED });
@@ -259,6 +260,21 @@ describe("HubTransport", () => {
     void t.askKeeper("acme-api", "ship it").catch(() => undefined);
     await flush();
     expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", machineId: "m1", envId: "native", text: "ship it" });
+  });
+
+  // The desktop started a Smith for a project without one and then could not open it: the reply names the Smith.
+  it("starts a project's Smith and resolves with it, already in the fleet", async () => {
+    const { t, last } = setup();
+    const solo = create(SessionSummarySchema, { ref: ref("claude:s"), agent: "claude", role: SessionRole.UNSPECIFIED, workspaceName: "acme-api", cwd: "/home/me/acme-api" });
+    await online(last(), [solo]);
+    const asked = t.askKeeper("acme-api", "ship it");
+    await flush();
+    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", machineId: "m1", envId: "native", cwd: "/home/me/acme-api" });
+    const keeper = create(SessionSummarySchema, { ref: ref("claude:k-new"), agent: "claude", role: SessionRole.KEEPER, workspaceName: "acme-api" });
+    last().reply(last().requests("askKeeper").at(-1)!.id, { case: "keeperReply", value: create(KeeperReplySchema, { keeper, started: true }) });
+    const id = await asked;
+    expect(id).toBe("m1/native/claude:k-new");
+    expect(t.getSnapshot().sessions.find((s) => s.id === id)?.role).toBe("keeper");
   });
 
   it("says connected through a short drop, and not after 5 s", async () => {

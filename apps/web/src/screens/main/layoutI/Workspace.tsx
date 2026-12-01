@@ -61,6 +61,7 @@ export function Workspace({
   inspector,
   onInspector,
   onOpenProject,
+  onDispatch,
   initialProjectTab,
   initialProjectConflictNoteId,
   initialProjectSheet,
@@ -72,6 +73,8 @@ export function Workspace({
   inspector: boolean;
   onInspector: () => void;
   onOpenProject?: (projectId: string) => void;
+  /** 「派活」 to a project with no Smith running: the hub starts one (the 派活 sheet). */
+  onDispatch: (projectId: string) => void;
   initialProjectTab?: ProjectSegment;
   initialProjectConflictNoteId?: string;
   initialProjectSheet?: "rename" | "merge";
@@ -88,7 +91,8 @@ export function Workspace({
   const multiSmith = smithList.length > 1;
 
   const smithForTab = (key: string): Session | undefined => {
-    if (key === SMITH_TAB) return smithList[0];
+    // With none running, the Smith tab shows the last one (ended), or the way to start one.
+    if (key === SMITH_TAB) return smithList[0] ?? repo.lastSmith;
     if (key.startsWith("smith:")) return smithList.find((s) => s.id === key.slice("smith:".length));
     return undefined;
   };
@@ -174,7 +178,16 @@ export function Workspace({
 
   const asking = tabs.filter((k) => tabState(k) === "asks").length;
   const fallbackTab = defaultTabOf(repo, hasLedger);
-  const canDispatchToSmith = tabs.includes(SMITH_TAB);
+  const canDispatchToSmith = !repo.isSolo && tabs.includes(SMITH_TAB);
+  // A running Smith is told in its own box; with none, the hub starts one.
+  const dispatch = () => {
+    if (smithList.length === 0) {
+      onDispatch(repo.projectId ?? repo.project);
+      return;
+    }
+    onLayout((l) => showTab(l, SMITH_TAB));
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-smith-pane] textarea")?.focus());
+  };
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
@@ -246,11 +259,8 @@ export function Workspace({
             <IconButton
               icon={AddIcon}
               size="sm"
-              label={`派活：跟 ${NAMES.keeper(repo.project)} 说要做什么`}
-              onClick={() => {
-                onLayout((l) => showTab(l, SMITH_TAB));
-                requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-smith-pane] textarea")?.focus());
-              }}
+              label={smithList.length > 0 ? `派活：跟 ${NAMES.keeper(repo.project)} 说要做什么` : `派活：开一个 ${NAMES.keeper(repo.project)}`}
+              onClick={dispatch}
             />
           </div>
         ) : null}
@@ -285,14 +295,7 @@ export function Workspace({
                       initialSheet={initialProjectSheet}
                       onOpenSession={open}
                       onOpenProject={onOpenProject}
-                      onDispatch={
-                        canDispatchToSmith
-                          ? () => {
-                              onLayout((l) => showTab(l, SMITH_TAB));
-                              requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-smith-pane] textarea")?.focus());
-                            }
-                          : undefined
-                      }
+                      onDispatch={canDispatchToSmith ? dispatch : undefined}
                     />
                   ) : isSmithTab(key) ? (
                     <div data-smith-pane="" className="h-full min-h-0">

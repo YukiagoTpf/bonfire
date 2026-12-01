@@ -121,7 +121,11 @@ export interface Transport {
   endSession(sessionId: string): Promise<void>;
   resumeSession(sessionId: string): Promise<void>;
   markSeen(sessionId: string): void;
-  askKeeper(projectId: string, text: string): Promise<void>;
+  /**
+   * Tells a project's Smith; the hub starts one when the project has none (docs/protocol.md §5.7).
+   * Resolves with the Smith's session id when the hub says which (KeeperReply.keeper).
+   */
+  askKeeper(projectId: string, text: string): Promise<string | undefined>;
   /** Subscribes to ledger/<projectId> and loads initial entries (20) and notes (docs/layout.md 12.7). */
   watchLedger(projectId: string): () => void;
   /** Refetches initial ledger page and notes (retry after failure or manual reload). */
@@ -142,6 +146,8 @@ export interface Transport {
   setProjectPinned(projectId: string, pinned: boolean): void;
   /** Lists launchers configured on an environment (ListLaunchers). */
   listLaunchers(machineId: string, envId: string): Promise<LauncherOption[]>;
+  /** Starts a plain session (owner only, StartSession without a role): 「新建会话」. Throws MaybeDoneError when the reply was lost. */
+  startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView>;
   /** Starts the hub's Fire Keeper session (owner only, StartSession{role: FIRE_KEEPER}). Throws ConflictError if already running/starting. */
   startFireKeeper(input: { machineId: string; envId: string; launcher: string; cwd?: string }): Promise<SessionView>;
   swapFireKeeper(input: import("./types").FireKeeperSwapRequest): Promise<void>;

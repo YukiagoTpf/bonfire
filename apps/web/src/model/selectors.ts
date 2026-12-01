@@ -47,6 +47,18 @@ export function projectKeepers(snapshot: HubSnapshot, projectId: string): Sessio
   return snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId && s.role === "keeper" && !s.ended);
 }
 
+/**
+ * The computer a new Smith of the project starts on, as the hub is asked
+ * (net/HubTransport askKeeper): the running Smith's, else where the
+ * project last ran, else its first known location.
+ */
+export function smithMachine(snapshot: HubSnapshot, projectId: string): string | undefined {
+  const keeper = projectKeepers(snapshot, projectId)[0];
+  if (keeper) return keeper.machine || undefined;
+  const last = snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  return last?.machine || projectById(snapshot, projectId)?.locations[0]?.machineName || undefined;
+}
+
 export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[] {
   return snapshot.sessions.filter((s) => s.parentId === leaderId && s.role === "worker").sort(byAttention);
 }

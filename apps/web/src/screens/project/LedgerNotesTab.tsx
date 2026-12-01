@@ -290,13 +290,13 @@ function NoteRow({
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="-m-1 flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-md p-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className="-m-1 flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-md p-1 text-left outline-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
             <span className="min-w-0 text-base font-medium text-text">{note.title}</span>
             <span className="flex shrink-0 items-center gap-1.5">
               {!note.reviewed && confirmState !== "done" ? <Badge tone="neutral">待确认</Badge> : null}
-              <span className="font-mono text-xs text-secondary tabular-nums">{ledgerTime(note.updatedAt, now)}</span>
+              <span className="text-xs text-secondary tabular-nums">{ledgerTime(note.updatedAt, now)}</span>
             </span>
           </span>
           {note.body ? (
@@ -438,7 +438,7 @@ function NoteEditorSheet({
         {conflict?.kind === "updated" ? (
           <div className="flex flex-col gap-2">
             <Notice tone="warning">这条沉淀刚被别处改过，下面已拉取最新内容；核对后再保存</Notice>
-            <div className="flex flex-col gap-1 rounded-lg bg-surface-sunken p-3 text-xs">
+            <div className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-3 text-xs">
               <p className="font-medium text-secondary">
                 最新内容（{LEDGER_NOTE_KIND_WORD[conflict.server.kind]}）
               </p>

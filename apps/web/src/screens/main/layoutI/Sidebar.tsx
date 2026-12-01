@@ -29,7 +29,7 @@ export type View =
   | { kind: "settings" };
 
 const navRow =
-  "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
+  "mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45";
 
 /**
  * Layout I's project tree sidebar, 224 px (IA-1 UPDATE):
@@ -95,7 +95,7 @@ export function RepoSidebar({
               aria-expanded={isExpanded}
               aria-label={`${isExpanded ? "收起" : "展开"} ${repo.project} 的任务`}
               onClick={() => toggleProject(repo.key)}
-              className="ml-1 flex h-ctl-row w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-tertiary outline-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+              className="ml-1 flex h-ctl-row w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-tertiary outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
             >
               <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
                 <ForwardIcon aria-hidden className="size-3.5" />
@@ -116,7 +116,7 @@ export function RepoSidebar({
               .filter(Boolean)
               .join("，")}
             onClick={() => onView({ kind: "project", key: repo.key })}
-            className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-1 text-left text-base text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+            className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-1 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
           >
             <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
             <span className="min-w-0 flex-1 truncate">{repo.project}</span>
@@ -148,7 +148,7 @@ export function RepoSidebar({
                     aria-label={`${nameOf(l)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}`}
                     onClick={() => onView({ kind: "session", id: l.id })}
                     className={cn(
-                      "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                      "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                       active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                     )}
                   >
@@ -181,7 +181,7 @@ export function RepoSidebar({
             aria-current={view.kind === "fire-keeper" ? "page" : undefined}
             onClick={() => onView({ kind: "fire-keeper" })}
             className={cn(
-              "ml-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+              "ml-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
               view.kind === "fire-keeper" ? "bg-selected" : "hover:bg-hover active:bg-selected",
             )}
           >
@@ -231,7 +231,7 @@ export function RepoSidebar({
                         aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}`}
                         onClick={() => onView({ kind: "session", id: s.id })}
                         className={cn(
-                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-sm text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                           active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                         )}
                       >
@@ -281,7 +281,7 @@ function EndedTreeLeaders({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="mx-2 flex min-h-ctl-xs min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pr-2 pl-8 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+          className="mx-2 flex min-h-ctl-xs min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pr-2 pl-8 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           <span className="tabular-nums">{`已完成 ${leaders.length}`}</span>
           <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>
@@ -302,7 +302,7 @@ function EndedTreeLeaders({
                   aria-label={`${nameOf(l)}，已结束`}
                   onClick={() => onOpen(l.id)}
                   className={cn(
-                    "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-secondary outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                    "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-secondary outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                     active ? "bg-selected text-text" : "hover:bg-hover hover:text-text active:bg-selected",
                   )}
                 >

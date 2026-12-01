@@ -1,9 +1,10 @@
 import { useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
-import type { SessionView as Session } from "@/model/types";
+import { useNames } from "@/model/names";
 import { destructiveLine } from "@/model/permission";
 import { failureText } from "@/model/transport";
+import type { SessionView as Session } from "@/model/types";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { CodeBlock } from "@/ui/CodeBlock";
@@ -35,16 +36,14 @@ export function pinnedItems(hub: ReturnType<typeof useHub>, session: Session): I
 
 /**
  * The question pinned above a Leader's input (docs/layout.md 12.5), its
- * Workers' too: one at a time, 「1 / 2」 to step when there are more.
- *
- * - The Leader's own card: InteractionCard (already a waiting Card), not nested (2.5).
- * - A Worker's card: under the Worker's name (`text-sm`), with 「去 Worker 里看」.
- *   Destructive permissions wrap in a compact waiting Card with 「进去看」 (6.4).
- * - A question asked in words: compact waiting Card with quick answers as light buttons.
+ * Workers' too: always rendered as ONE calm neutral card with ONE red waiting dot.
+ * For Workers, the Worker title and 「去 Worker 里看」 live directly inside
+ * the card header instead of stacking an extra outer header line above the card.
  */
 export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenWorker: (workerId: string) => void }) {
   const hub = useHub();
   const transport = useTransport();
+  const names = useNames();
   const items = pinnedItems(hub, session);
   const [index, setIndex] = useState(0);
   if (items.length === 0) return null;
@@ -64,28 +63,28 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
         {at + 1} / {items.length}
         <IconButton icon={ForwardIcon} size="compact" variant="ghost" label="下一件" disabled={at === items.length - 1} onClick={() => setIndex(at + 1)} />
       </span>
-    ) : null;
+    ) : undefined;
 
   const destructiveWorker =
     item.kind === "worker" && item.interaction.kind === "permission" && item.interaction.destructive
       ? { worker: item.worker, interaction: item.interaction }
       : null;
   const usesOwnCard = item.kind === "message" || destructiveWorker !== null;
-  // InteractionCard already shows its own heading and waiting cue; keep the outer row only for Workers, steppers, or plain-text asks.
-  const showOuterHeader = usesOwnCard || item.kind === "worker" || items.length > 1;
 
-  const headerLine = (
-    <div className="flex items-center gap-2">
-      <StatusDot tone="waiting" />
-      <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{title}</span>
-      {item.kind === "worker" && !destructiveWorker ? (
-        <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
-          去 Worker 里看
-        </Button>
-      ) : null}
-      {stepper}
-    </div>
-  );
+  const header =
+    item.kind === "worker"
+      ? {
+          title,
+          action: !destructiveWorker ? (
+            <Button size="sm" variant="ghost" onClick={() => onOpenWorker(item.worker.id)}>
+              去 Worker 里看
+            </Button>
+          ) : undefined,
+          trailing: stepper,
+        }
+      : stepper
+        ? { trailing: stepper }
+        : undefined;
 
   return (
     <section data-pinned-ask={item.key} aria-label={`${nameOf(session)}要你回答的事`} className="-m-1">
@@ -93,9 +92,14 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
         <div className="flex flex-col gap-1.5 p-1">
           {usesOwnCard ? (
             <div className="motion-appear">
-              <Card padding="sm" accent="waiting">
+              <Card padding="sm">
                 <div className="flex flex-col gap-2">
-                  {headerLine}
+                  <div className="flex items-center gap-2">
+                    <StatusDot tone="waiting" />
+                    <span className="sr-only">{names.waiting}</span>
+                    <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{title}</span>
+                    {stepper}
+                  </div>
                   {destructiveWorker ? (
                     <>
                       <CodeBlock code={destructiveWorker.interaction.summary} label="要运行的命令" lines={4} />
@@ -114,15 +118,20 @@ export function PinnedAsk({ session, onOpenWorker }: { session: Session; onOpenW
                 </div>
               </Card>
             </div>
+          ) : item.kind === "own" ? (
+            <InteractionCard
+              key={item.key}
+              interaction={item.interaction}
+              header={header}
+              onRespond={(r) => transport.respond(session.id, item.interaction.id, r)}
+            />
           ) : (
-            <>
-              {showOuterHeader ? headerLine : null}
-              {item.kind === "own" ? (
-                <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(session.id, item.interaction.id, r)} />
-              ) : (
-                <InteractionCard key={item.key} interaction={item.interaction} onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)} />
-              )}
-            </>
+            <InteractionCard
+              key={item.key}
+              interaction={item.interaction}
+              header={header}
+              onRespond={(r) => transport.respond(item.worker.id, item.interaction.id, r)}
+            />
           )}
         </div>
       </ScrollArea>

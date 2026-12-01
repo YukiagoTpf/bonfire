@@ -17,9 +17,9 @@ const INLINE_STATE_WORD: Record<IState, string> = {
 };
 
 /**
- * Where Smith started a Leader (ia-common rule 3, IA-1 UPDATE): a single dashed-divider
- * event line 「开了 Leader「…」  工作中 ›」 with its state mark and nothing else
- * (no live status card, no answer buttons, no attachments).
+ * Where Smith started a Leader (ia-common rule 3, IA-1 UPDATE): a calm single
+ * surface-filled row 「开了 Leader  …  工作中」 with its state mark and
+ * hover-revealed chevron (no dashed hairlines).
  */
 export function InlineLeader({ sessionId, onOpen }: { sessionId: string; onOpen?: (id: string) => void }) {
   const hub = useHub();
@@ -34,12 +34,20 @@ export function InlineLeader({ sessionId, onOpen }: { sessionId: string; onOpen?
       data-inline-leader={leader.id}
       aria-label={`开了 Leader「${title}」，${STATE_WORDS[state]}`}
       onClick={() => onOpen?.(leader.id)}
-      className="flex min-h-ctl-sm w-full cursor-pointer items-center gap-2 border-y border-dashed border-border px-1 py-1.5 text-left text-sm text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+      className="group/leader press flex min-h-ctl-row w-full cursor-pointer items-center gap-2 rounded-md bg-surface px-3 text-left text-sm outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
     >
       <StateMark state={state} slot={false} />
-      <span className="min-w-0 flex-1 truncate">{`开了 Leader「${title}」`}</span>
-      <span className={cn("shrink-0 text-xs", state === "asks" ? "font-medium text-waiting-text" : "text-tertiary")}>{stateWord}</span>
-      <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="shrink-0 text-secondary">开了 Leader</span>
+        <span className="min-w-0 truncate font-medium text-text">{title}</span>
+      </span>
+      <span className={cn("shrink-0 text-xs tabular-nums", state === "asks" ? "font-medium text-waiting-text" : "text-tertiary")}>{stateWord}</span>
+      <span
+        aria-hidden
+        className="inline-flex shrink-0 opacity-0 transition-opacity duration-fast group-hover/leader:opacity-100 group-focus-visible/leader:opacity-100 pointer-coarse:opacity-100"
+      >
+        <ForwardIcon className="size-3.5 text-tertiary" />
+      </span>
     </button>
   );
 }

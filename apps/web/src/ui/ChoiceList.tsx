@@ -136,7 +136,7 @@ export function ChoiceList({
           rows.current[options.length] = el;
         }}
         onClick={openOwn}
-        className={cn(row, "border-dashed border-border-strong bg-surface text-secondary hover:bg-hover")}
+        className={cn(row, "border-border bg-surface text-secondary hover:bg-hover")}
       >
         <RowNumber n={options.length + 1} />
         <span className="text-sm">自己写…</span>

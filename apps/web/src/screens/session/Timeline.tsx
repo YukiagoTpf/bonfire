@@ -90,7 +90,7 @@ export function Timeline({
                 <>
                   <span className="min-w-0 flex-1 truncate">{thing.title}</span>
                   {thing.running && live && !open ? <Spinner size="sm" label="工作中" /> : null}
-                  <span className="shrink-0 font-mono text-xs text-tertiary tabular-nums">{timeRange(thing)}</span>
+                  <span className="shrink-0 text-xs text-tertiary tabular-nums">{timeRange(thing)}</span>
                 </>
               }
             >

@@ -467,7 +467,7 @@ export function ShellPager({
               type="button"
               aria-label={closeDrawerLabel}
               onClick={() => go(under.current)}
-              className="absolute inset-0 cursor-default outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+              className="absolute inset-0 cursor-default outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
             />
           ) : null}
         </div>
@@ -516,11 +516,11 @@ export function ShellSegment({
       aria-label={label}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="relative grid min-w-0 auto-cols-fr grid-flow-col rounded-lg bg-surface-sunken p-0.5 outline-none"
+      className="relative grid min-w-0 auto-cols-fr grid-flow-col rounded-lg bg-control p-0.5 outline-none"
     >
       {/* The thumb settles with a small spring when let go or pressed (9.1: it shows the move). */}
       <span aria-hidden className="pointer-events-none absolute inset-y-0.5 left-0.5 flex w-[calc((100%-0.25rem)/var(--segments))] transition-transform duration-slow ease-spring" ref={thumb} style={{ ["--segments" as string]: items.length }}>
-        <span className="flex-1 rounded-md bg-surface shadow-thumb dark:bg-surface-raised" />
+        <span className="flex-1 rounded-md bg-surface-raised shadow-thumb" />
       </span>
       {items.map((item, i) => {
         const selected = i === value;
@@ -534,7 +534,7 @@ export function ShellSegment({
             aria-label={item.dot && item.dotLabel ? `${item.label}，${item.dotLabel}` : item.label}
             onClick={() => onSelect(i)}
             className={cn(
-              "relative z-10 inline-flex h-ctl-sm min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+              "relative z-10 inline-flex h-ctl-sm min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors duration-fast outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
               selected ? "font-medium text-text" : "text-secondary hover:text-text",
             )}
           >

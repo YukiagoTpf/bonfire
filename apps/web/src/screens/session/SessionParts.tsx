@@ -164,7 +164,7 @@ export function WorkerBanner({ session, onOpenSession }: { session: SessionView;
         </button>
       ) : null}
       {taken ? null : (
-        <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-sunken px-3 py-2 text-sm text-secondary">
+        <div className="flex items-center gap-3 rounded-lg bg-surface px-3 py-2 text-sm text-secondary">
           <span className="min-w-0 flex-1">这是 Leader 派的 Worker，你说的话会打断它的安排</span>
           <Button size="sm" onClick={() => setTaken(true)}>
             接管
@@ -234,7 +234,7 @@ export function QueuedList({
               ) : null}
               <span className="text-xs text-tertiary">{queued.length > 1 ? (index === 0 ? "下一条" : `第 ${index + 1} 条`) : label}</span>
             </div>
-            <span className="rounded-bubble border border-dashed border-border-strong bg-transparent px-4 py-2 text-md break-words whitespace-pre-wrap text-secondary select-text">
+            <span className="rounded-bubble bg-bubble-out/65 px-4 py-2 text-md break-words whitespace-pre-wrap text-secondary select-text">
               {q.text}
             </span>
           </div>
@@ -282,13 +282,15 @@ export function BackgroundTasks({ session, tasks, onError }: { session: SessionV
         </>
       }
     >
-      <ul className="mt-1.5 flex flex-col gap-0.5 rounded-lg bg-surface-sunken p-2">
+      <ul className="mt-1 flex flex-col gap-0.5 pl-4">
         {tasks.map((task) => {
           const { icon: TaskIcon, label } = BACKGROUND_TASK_KIND[task.kind];
           return (
-            <li key={task.id} className="group/bg flex min-h-ctl-xs items-center gap-2 rounded-md px-2 py-1 transition-colors duration-fast hover:bg-hover">
+            <li key={task.id} className="group/bg flex min-h-ctl-xs items-center gap-2 rounded-md px-2 py-0.5 transition-colors duration-fast hover:bg-hover">
               <TaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-              <span className="min-w-0 flex-1 truncate text-sm text-secondary">{label ? `${label} · ${task.description}` : task.description}</span>
+              <span className="min-w-0 flex-1 truncate text-sm text-secondary sm:w-56 sm:flex-none">
+                {label ? `${label} · ${task.description}` : task.description}
+              </span>
               <span className={cn("shrink-0 text-xs tabular-nums", task.state === "failed" ? "text-danger" : "text-tertiary")}>
                 {TASK_WORD[task.state]} · {task.state === "running" ? duration(hub.now - task.startedAt) : ago(task.endedAt ?? task.startedAt, hub.now)}
               </span>

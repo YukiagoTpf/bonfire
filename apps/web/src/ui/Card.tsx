@@ -10,7 +10,7 @@ installFocusModalityTracker();
 // Never a card in a card (ui-guidelines 2.5).
 // The content is a size container: under 16 rem of the reader's text it
 // may wrap what it truncates otherwise (@max-3xs:, ui-guidelines 3.5).
-const card = cva("relative overflow-hidden rounded-lg border border-border bg-surface", {
+const card = cva("relative overflow-hidden rounded-lg border border-border bg-surface in-[[data-sunken]]:bg-bg", {
   variants: {
     padding: { none: "", md: "p-4", sm: "p-3" },
     // 要你回答: subtle red rim only, not a heavy red box (header dot + text carry the cue).

@@ -102,7 +102,7 @@ describe("Session screens restyling", () => {
     expect(wfHtml).not.toContain("line-through");
   });
 
-  it("renders BackgroundTasks hover stop ghost button and QueuedList dashed rounded-bubble without floating side chrome", () => {
+  it("renders BackgroundTasks compact rows without grey box and QueuedList soft muted rounded-bubble without dashed outline", () => {
     const snap = SCENARIOS.default.snapshot();
     const transport = new FakeTransport(SCENARIOS.default);
     const session = snap.sessions.find((s) => s.id === "claude:l-login");
@@ -114,6 +114,7 @@ describe("Session screens restyling", () => {
         <BackgroundTasks session={session} tasks={detail.background} onError={() => {}} />
       </TransportProvider>,
     );
+    expect(bgHtml).not.toContain("bg-surface-sunken");
     expect(bgHtml).toContain("group-hover/bg:opacity-100");
     expect(bgHtml).toContain("停止后台任务");
 
@@ -123,13 +124,13 @@ describe("Session screens restyling", () => {
       </TransportProvider>,
     );
     expect(qHtml).toContain("rounded-bubble");
-    expect(qHtml).toContain("border-dashed");
-    expect(qHtml).toContain("bg-transparent");
+    expect(qHtml).not.toContain("border-dashed");
+    expect(qHtml).toContain("bg-bubble-out/65");
     expect(qHtml).toContain("text-tertiary");
     expect(qHtml).toContain("group-hover/queued:opacity-100");
   });
 
-  it("renders calm InteractionCard with 1 px waiting edge, no thick ring, and header waiting cue", () => {
+  it("renders neutral InteractionCard with a single waiting dot cue and no red card border", () => {
     const html = renderToStaticMarkup(
       <LiveRegionProvider>
         <InteractionCard
@@ -138,8 +139,9 @@ describe("Session screens restyling", () => {
         />
       </LiveRegionProvider>,
     );
-    expect(html).toContain("border-waiting/35");
+    expect(html).not.toContain("border-waiting");
     expect(html).not.toContain("ring-waiting");
+    expect(html).toContain("bg-waiting");
     expect(html).toContain("要你回答");
     expect(html).toContain("text-base font-medium");
   });

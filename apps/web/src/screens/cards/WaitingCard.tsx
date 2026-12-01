@@ -31,7 +31,6 @@ export function WaitingCard({
   const { state, send, dismiss } = useCardAnswer(data, onAnswer);
   return (
     <Card
-      accent="waiting"
       selected={selected}
       onOpen={onOpen}
       label={`${data.title}，${state.kind === "done" ? state.line : `要你回答，${data.ask}${data.code ? ` ${data.code}` : ""}`}`}

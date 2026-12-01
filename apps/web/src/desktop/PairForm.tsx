@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 
 import { BonfireMark } from "@/ui/BonfireMark";
 import { Button } from "@/ui/Button";
@@ -62,18 +62,22 @@ function Countdown({ expiresAt }: { expiresAt: number }) {
  * Desktop sign-in and Firelink pairing card (docs/desktop.md §2, §5; ui-guidelines 9.8).
  * Used standalone on the sunken window background and inside the 「添加 Firelink」 sheet.
  */
-export function PairForm({ bridge, local, onDone, inSheet = false }: {
-  bridge: Pick<DesktopBridge, "startSignIn" | "waitForSignIn" | "cancelSignIn" | "pair">;
+export function PairForm({ bridge, local, onDone, inSheet = false, prefill, scanQr }: {
+  bridge: Pick<DesktopBridge, "pair"> & Partial<Pick<DesktopBridge, "startSignIn" | "waitForSignIn" | "cancelSignIn">>;
   local?: PairTarget;
   onDone?: () => void;
   inSheet?: boolean;
+  prefill?: PairInput;
+  scanQr?: () => Promise<string | null>;
 }) {
-  const [input, setInput] = useState<PairInput>(() => ({ ...emptyInput, ...local }));
-  const [phase, setPhase] = useState<Phase>(local ? "requesting" : "address");
+  const codeOnly = !bridge.startSignIn;
+  const [input, setInput] = useState<PairInput>(() => ({ ...emptyInput, ...local, ...prefill }));
+  const [phase, setPhase] = useState<Phase>(codeOnly ? "code" : local ? "requesting" : "address");
   const [ticket, setTicket] = useState<SignInTicket>();
   const [message, setMessage] = useState("");
   const [addressError, setAddressError] = useState("");
-  const [pinOpen, setPinOpen] = useState(() => Boolean(local?.pin));
+  const [pinOpen, setPinOpen] = useState(() => Boolean(prefill?.pin || local?.pin));
+  const [scanning, setScanning] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [legacy, setLegacy] = useState(false);
   const autoStarted = useRef(false);
@@ -87,6 +91,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
   const codeID = useId();
 
   const wait = async (next: SignInTicket, run: number) => {
+    if (!bridge.waitForSignIn) return;
     try {
       const result = await bridge.waitForSignIn(next.id);
       if (generation.current !== run) return;
@@ -98,7 +103,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
   };
 
   const start = async (target: PairTarget | null) => {
-    if (busy.current) return;
+    if (!bridge.startSignIn || busy.current) return;
     busy.current = true;
     const run = ++generation.current;
     lastTarget.current = target;
@@ -127,7 +132,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
   };
 
   useEffect(() => {
-    if (local && !autoStarted.current) {
+    if (!codeOnly && local && !autoStarted.current) {
       autoStarted.current = true;
       void start(null);
     }
@@ -140,7 +145,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
     previousPhase.current = phase;
   }, [phase, codeID]);
   useEffect(() => {
-    if (phase !== "approved" || !onDone) return;
+    if (codeOnly || phase !== "approved" || !onDone) return;
     const closeWhenHidden = () => { if (document.hidden) onDone(); };
     // Clear the old pane even when Electron delays the visibility event.
     const timeout = window.setTimeout(onDone, 1500);
@@ -150,7 +155,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
       window.clearTimeout(timeout);
       document.removeEventListener("visibilitychange", closeWhenHidden);
     };
-  }, [phase, onDone]);
+  }, [codeOnly, phase, onDone]);
 
   const useCode = () => {
     if (pairing) return;
@@ -161,7 +166,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
     setTicket(undefined);
     setLegacy(false);
     setPhase(phase === "code" ? "address" : "code");
-    void bridge.cancelSignIn().catch(() => {});
+    void bridge.cancelSignIn?.().catch(() => {});
   };
 
   const change = (key: keyof PairInput, value: string) => {
@@ -174,6 +179,34 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
     setPinOpen(Boolean(invite.pin));
     setMessage("");
     setAddressError("");
+  };
+
+  const pasteInvite = (event: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData.getData("text");
+    if (!pasted.trim().startsWith("bonfire:")) return;
+    event.preventDefault();
+    try {
+      loadInvite(parseInvite(pasted));
+    } catch {
+      setMessage("配对链接无效，请重新复制");
+    }
+  };
+  const scan = async () => {
+    if (!scanQr || busy.current) return;
+    busy.current = true;
+    setScanning(true);
+    setMessage("");
+    try {
+      const result = await scanQr();
+      if (result) {
+        try { loadInvite(parseInvite(result)); } catch { setMessage("请选择 Firelink 的设备配对二维码"); }
+      }
+    } catch (error) {
+      setMessage(reason(error, "无法读取配对二维码"));
+    } finally {
+      busy.current = false;
+      setScanning(false);
+    }
   };
 
   const submit = (event: FormEvent) => {
@@ -195,6 +228,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
     void bridge.pair({ ...input, address }).then(() => {
       setInput(emptyInput);
       setPhase("approved");
+      if (codeOnly) onDone?.();
     }).catch((error: unknown) => {
       setMessage(reason(error, "无法配对，请检查 Firelink 地址和设备码"));
     }).finally(() => {
@@ -297,6 +331,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
                 inputMode="url"
                 aria-required="true"
                 onChange={(e) => change("address", e.target.value)}
+                onPaste={codeOnly ? pasteInvite : undefined}
               />
             </Field>
             {!codeOpen && (
@@ -307,7 +342,15 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
             <div className="flex flex-col">
               <Separator />
               <div className="py-1">
-                <Disclosure look="row" open={codeOpen} onOpenChange={useCode} summary="用配对码登录">
+                {codeOnly ? (
+                  <div className="flex flex-col gap-3 py-2">
+                    <Field label="设备配对码">
+                      <Input mono required type="password" autoComplete="off" value={input.code}
+                        onChange={(e) => change("code", e.target.value)} onPaste={pasteInvite} />
+                    </Field>
+                    {scanQr && <div><Button size="sm" variant="secondary" disabled={pairing} busy={scanning} onClick={() => void scan()}>扫码</Button></div>}
+                  </div>
+                ) : <Disclosure look="row" open={codeOpen} onOpenChange={useCode} summary="用配对码登录">
                   <div id={codeID} className="flex flex-col gap-3 px-2 pt-2 pb-3">
                     <Field label="设备配对码">
                       <Input
@@ -317,16 +360,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
                         autoComplete="off"
                         value={input.code}
                         onChange={(e) => change("code", e.target.value)}
-                        onPaste={(e) => {
-                          const pasted = e.clipboardData.getData("text");
-                          if (!pasted.trim().startsWith("bonfire:")) return;
-                          e.preventDefault();
-                          try {
-                            loadInvite(parseInvite(pasted));
-                          } catch {
-                            setMessage("配对链接无效，请重新复制");
-                          }
-                        }}
+                        onPaste={pasteInvite}
                       />
                     </Field>
                     <div className="flex items-center justify-between gap-2">
@@ -351,7 +385,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
                       </Button>
                     </div>
                   </div>
-                </Disclosure>
+                </Disclosure>}
               </div>
               <Separator />
               <div className="pt-1">
@@ -366,7 +400,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
             </div>
             {message && <Notice tone="error">{message}</Notice>}
             {codeOpen && (
-              <Button type="submit" variant="primary" size="lg" className="w-full" busy={pairing}>
+              <Button type="submit" variant="primary" size="lg" className="w-full" busy={pairing} disabled={scanning}>
                 配对
               </Button>
             )}
@@ -391,7 +425,7 @@ export function PairForm({ bridge, local, onDone, inSheet = false }: {
                     setTicket(undefined);
                     setMessage("");
                     setPhase("address");
-                    void bridge.cancelSignIn().catch(() => {});
+                    void bridge.cancelSignIn?.().catch(() => {});
                   }}
                 >
                   更改 Firelink 地址

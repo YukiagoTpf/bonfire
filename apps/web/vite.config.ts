@@ -27,10 +27,24 @@ const CSP = [
   "form-action 'none'",
 ];
 
-function contentSecurityPolicy(preview: boolean): Plugin {
+const ANDROID_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+];
+
+function contentSecurityPolicy(preview: boolean, android: boolean): Plugin {
   // The preview gallery frames its own fixture pages on the same origin.
   const frameSources = preview ? "'self' blob:" : "blob:";
-  const policy = [...CSP, `frame-src ${frameSources}`].join("; ");
+  const policy = (android ? ANDROID_CSP : [...CSP, `frame-src ${frameSources}`]).join("; ");
   return {
     name: "bonfire-csp",
     apply: "build",
@@ -80,14 +94,15 @@ function devHub(): UserConfig["server"] {
   };
 }
 
-// Four builds (docs/web-ui.md):
+// Build modes (docs/web-ui.md):
 // - `vite` (development): the app, the gallery and the fixtures;
 // - `vite build` (production): the app only; the gallery and fixtures are
 //   left out (scripts/check-bundle.ts proves it);
 // - `vite build --mode preview`: the gallery and demo for Playwright scan &
 //   `vite preview`, in dist-preview/;
 // - `vite build --mode review`: self-contained static UI review bundle
-//   (relative asset URLs, hash routing, FakeTransport only) in dist-review/.
+//   (relative asset URLs, hash routing, fake data only) in dist-review/;
+// - desktop / android: bundle the corresponding native shell entry.
 const source = fileURLToPath(new URL("./src", import.meta.url));
 
 export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
@@ -99,20 +114,22 @@ export default defineConfig(({ mode, command }) => mode === "desktop-main" ? {
   },
 } : ({
   base: mode === "review" ? "./" : "/",
-  plugins: [react(), tailwindcss(), contentSecurityPolicy(mode === "preview" || mode === "review")],
-  server: command === "serve" ? devHub() : undefined,
+  plugins: [react(), tailwindcss(), contentSecurityPolicy(mode === "preview" || mode === "review", mode === "android")],
+  server: command === "serve" && mode !== "android" ? devHub() : undefined,
   resolve: {
     alias: { "@": source },
   },
   define: {
-    BONFIRE_GALLERY: JSON.stringify(mode !== "production" && mode !== "desktop"),
+    BONFIRE_GALLERY: JSON.stringify(mode !== "production" && mode !== "desktop" && mode !== "android"),
     BONFIRE_REVIEW: JSON.stringify(mode === "review"),
     BONFIRE_DEV_DEVICE_ID: JSON.stringify(command === "serve" ? (process.env.BONFIRE_DEV_DEVICE_ID ?? "") : ""),
     BONFIRE_APP_VERSION: JSON.stringify(process.env.BONFIRE_VERSION ?? "dev"),
   },
   build: {
-    outDir: mode === "desktop" ? "dist-desktop" : mode === "review" ? "dist-review" : mode === "preview" ? "dist-preview" : "dist",
-    rolldownOptions: mode === "desktop" ? { input: fileURLToPath(new URL("./desktop.html", import.meta.url)) } : undefined,
+    outDir: ["desktop", "android", "review", "preview"].includes(mode) ? `dist-${mode}` : "dist",
+    rolldownOptions: mode === "desktop" || mode === "android" ? {
+      input: fileURLToPath(new URL(`./${mode}.html`, import.meta.url)),
+    } : undefined,
     emptyOutDir: true,
     sourcemap: mode === "preview",
     // The preview and review builds carry every fixture and screen in one bundle on purpose.

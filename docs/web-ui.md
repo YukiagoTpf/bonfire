@@ -1,8 +1,10 @@
 # Web 界面（apps/web）
 
-Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。界面规范见 `ui-guidelines.md`。这里写 `apps/web` 的做法。
+Web、桌面端和 Android 外壳共用 React 界面。界面规范见 `ui-guidelines.md`。这里写 `apps/web` 的做法。
 
 桌面入口用 `desktop.html`，通过桌面桥接给 `HubTransport` 注入连接。浏览器入口继续用同源 cookie。见 [桌面端设计](desktop.md)。
+
+Android 入口用 `android.html`，通过原生桥注入连接、前后台状态、上传、打开链接和附件等操作。见 [Android 外壳](android.md)。
 
 ## 1. 技术
 
@@ -16,10 +18,11 @@ Web 和桌面端共用 React 界面。Android 共用外壳见 `redesign.md`。�
 | `src/ui/` | 原语。页面只用它们拼 |
 | `src/model/` | 视图类型（含按 proto 映射的项目、任务、账本、Fire Keeper 转交与环境视图）、`Transport` 接口、排序分组、格式化 |
 | `src/net/` | 真的连接（第 8 节）：信封、连接和重连（`link.ts`，支持同源与跨域票据解析）、fleet、会话、账本（`ledgerData.ts`）和机器插件（`pluginData.ts`）的数据、把 proto 算成视图类型（`mapping.ts`）、`HubTransport`、配对 |
-| `src/spaces/` | 多空间模型与可复用 UI（`SpaceManager`、持久化 `storage.ts`、`SpacesProvider`、`SpaceSwitcher`、`SpaceSettingsCard`，供 Web 与桌面端共用） |
+| `src/spaces/` | 多空间模型与可复用 UI（`SpaceManager`、持久化 `storage.ts`、`SpacesProvider`、`SpaceSwitcher`、`SpaceSettingsCard`）。Android 由桥提供空间清单和切换 |
 | `src/screens/cards/` | 可复用的卡片（Leader 简报、要你回答的卡、Leader 状态行）：一个文件一个，props 只收数据和回调，不读 hub |
 | `src/screens/` | 页面：会话页（`session/`）、项目页与账本（`project/`，按需懒加载）、插件管理页（`plugins/`，按需懒加载）、主界面（`main/`：`MainScreen` 按宽度挑布局 H 的 `layoutH/` 或布局 I 的 `layoutI/`，`layout.md` 第 12 节）；把 hub 的状态经 `src/model/` 算成页面要的数据 |
 | `src/app/` | 生产的 App：配对页、连上以后的主界面 |
+| `src/android/` | Android 入口、原生消息桥、附件上传、深链、空间存储和系统设置 |
 | `src/dev/` | fixtures、`FakeTransport`、gallery。生产构建里没有 |
 
 ## 2. 原语
@@ -217,16 +220,17 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - **动效**（`src/dev/gallery/motion.tsx`，`motion/all`、`motion/reduced`）：展示第 3.3 节的工具类、时长和曲线，也演示消息、卡片、空间切换、桌面登录和「本机」面板。旧横带和胶囊作为独立组件示例保留。支持逐项重播、0.25× 慢放和减弱动态效果。
 - **静态子路径托管**：`npm run build:review` 输出完全自包含的 `apps/web/dist-review/`（`base: "./"` 相对资源路径、仅运行 `FakeTransport` 演示数据、hash 路由 `#/review` / `#/gallery/...` / `#/frame/...`），无需 hub 或服务端 SPA 重写，直接丢进任意静态文件服务器的任意子路径即可打开。
 
-## 6. 四种构建
+## 6. 构建
 
 | 命令 | 结果 |
 | --- | --- |
 | `npm run dev` | 开发：gallery、审阅页、fixtures；`/app` 是真的 App，连 `BONFIRE_DEV_HUB`（第 8.4 节） |
 | `npm run build` | 生产（`dist/`）：没有 gallery 和 fixtures，带 CSP；按路由和重模块拆包（配对入口与已配对主程序 `ConnectedApp`、布局 H 与布局 I、项目页 `LazyProjectPage`、插件页 `LazyPluginsPage`、`LazyMarkdown`、终端 `TerminalPage` 按需加载），加载态留出高度不跳动（5.3、9.1、9.7）；所有懒加载块都包了错误边界且不缓存失败 promise，主程序/布局失败提示刷新页面，Markdown 保持纯文本可读，项目页、插件页与终端在原区域提供重试和返回（5.10） |
+| `npm run build:android` | Android 外壳（`dist-android/`）：只打包 `android.html` 和本地资源，使用 WebView CSP，随 APK 分发 |
 | `npm run build:preview` | 给 `vite preview` 与 Playwright 扫描用的预览（`dist-preview/`）：包含 gallery、审阅页与演示，采用绝对路径 `/dev/*`；CSP 允许嵌同源演示页；`npm run preview` 起服务 |
-| `npm run build:review` | 给静态托管用的独立审阅包（`dist-review/`）：默认打开三屏并排的审阅总览页，采用相对资源路径 `./assets/*` 与 hash 路由，仅以 `FakeTransport` 运行（不连 hub），可部署到任意静态主机与任意子路径 |
+| `npm run build:review` | 给静态托管用的独立审阅包（`dist-review/`）：默认打开三屏并排的审阅总览页，采用相对资源路径 `./assets/*` 与 hash 路由，使用演示数据和模拟原生桥，可部署到任意静态主机与任意子路径 |
 
-`scripts/check-bundle.ts` 查生产包里没有 fixtures 的字样、有 CSP、没有内联 `<script>`（满足 `script-src 'self'`）、所有 JS 块都不超过 500 kB、首屏入口不打入 hub 连接/项目页/插件页/Markdown/终端重模块、有真的连接（`/v1/client`）；查 `dist-review/` 仅含相对资源路径、`frame-src 'self' blob:` CSP 且无内联脚本；三种构建里都没有开发服务器连 hub 的代码与硬编码 token（`BONFIRE_DEV_`、`devProxyAllows`）。
+`scripts/check-bundle.ts` 查网页与 Android 生产包的 CSP、脚本来源、500 kB 分包上限、真实连接入口，以及是否混入演示数据。另查网页首屏懒加载边界、审阅包的相对资源路径与 CSP。所有受检的构建都排除开发服务器的 hub 访问代码与硬编码 token。
 
 ## 7. 检查
 
@@ -242,7 +246,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
   - 另外：页面不直接引 Base UI、lucide；App 不引 `src/dev/`。
 - 每条规则在 `lint/rules.test.ts` 里有一个故意违规的例子，确认会报红；加规则时一起加。
 - `npm run test`：Vitest。token 浅深两套的文字对比度 ≥ 4.5:1，Markdown 喂 `<script>`、`<img onerror>`、`javascript:`、`<svg onload>` 不出脚本，输入法回车、按事分组、项目色。
-- `make web-check`：类型检查、lint、单测、两种构建、生产包检查。改了 `apps/web` 合并前要过。
+- `make web-check`：类型检查、lint、单测、网页 / Android / 预览 / 审阅构建和包检查。改了 `apps/web` 合并前要过。
 - `npm run scan`（`make web-scan`，`e2e/`）：无头 Chromium 走一遍 gallery。改了界面合并前要过。
   - 范围：gallery 列出的每个状态 × 设备预览的五种尺寸（402×874 手机、416×657 折叠屏外屏、816×616 折叠屏展开，这三种是布局 H；1440×900、1920×1080 电脑，是布局 I）× 浅色、深色。
   - 先构建预览包，在 4319 端口起服务，跑完自己停；不碰开发用的端口。时间定在 fixtures 的「现在」，时钟不走。
@@ -296,6 +300,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
   - 页面回到前台（`visibilitychange`）、点断线行的「重连」（读屏「重连 <空间>」）：先发一个，3 秒没有任何帧就重拨，不等退避。
 - 页面前后台随 `ClientState{foreground}` 告诉 hub（握手后一次，之后每次变）。不报的话，藏在后台的标签页也算「有人开着会话页」，hub 就扣着手机的推送（`protocol.md` 第 13 节）。
 - 桌面入口在网页那一组之外另报 `spaces` 和 `desktop_notify`。桌面主进程通过已验证的空间连接上报系统通知状态、接收通知事件。网页连接只报原有的前后台状态。见 `protocol.md` 第 13.6 节。
+- Android 入口在网页能力上另报 `spaces`。原生桥代理当前空间的 socket，`state.foreground` 驱动协议前后台状态与回前台重连。通知深链经过原生切换空间，页面收到路由后打开目标。
 
 ### 8.3 数据怎么来
 
@@ -342,7 +347,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 点回形针选文件，直接粘贴截图，或把文件拖到会话窗格任意位置。带 HTML 的剪贴板内容按普通文字粘贴。
 - 会话能力决定能收图片还是其它文件。跨域网页空间隐藏上传按钮。只读及已结束的会话没有拖放提示。
 - 每条草稿最多 10 个附件。单张图片 20 MB，单个视频 500 MB，其它文件 100 MB。PNG、JPEG、WebP、BMP、AVIF 上传前把长边缩到 2048 px 以内并重新编码，PNG 保持 PNG，其余转 JPEG。GIF、视频和解码失败的图片沿用原文件。
-- 添加后立即经 `POST /v1/uploads` 上传。浏览器发 Blob，桌面经本地协议流式上传。可以移除或重试，切换会话或窗格时保留附件，刷新清空。
+- 添加后立即经 `POST /v1/uploads` 上传。浏览器发 Blob，桌面经本地协议流式上传，Android 经桥把文件按 256 KiB 分块，每块等确认再发下一块。可以移除或重试，切换会话或窗格时保留附件，刷新清空。
 - 附件传完才能发送，可以只发附件。确认未送达时留在草稿。忙时仅在 `steer_with_attachments` 开启时可以带附件中途插话，否则发送按钮提示本轮结束后发。
 
 | 拖入的内容和位置 | 结果 |

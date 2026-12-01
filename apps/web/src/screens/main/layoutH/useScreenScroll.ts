@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type UIEvent } from "react";
 
-import { useActiveSpace, useSpaceManager } from "@/spaces";
+import { useActiveSpace, useSpaceStore } from "@/spaces";
 
 const FALLBACK_SCROLLS = new Map<string, number>();
 
@@ -10,7 +10,7 @@ const FALLBACK_SCROLLS = new Map<string, number>();
  * for standalone gallery demos).
  */
 export function useScreenScroll(key: string | undefined, disabled = false) {
-  const manager = useSpaceManager();
+  const manager = useSpaceStore();
   const activeSpace = useActiveSpace();
   const spaceId = activeSpace?.id ?? "default";
   const scroller = useRef<HTMLDivElement>(null);

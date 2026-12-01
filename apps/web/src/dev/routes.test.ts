@@ -84,7 +84,7 @@ describe("dev/preview/review routing", () => {
       widths: ["402", "816", "1440"],
     });
 
-    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "pages", "render", "desktop", "motion"]);
+    expect(REVIEW_SECTIONS.map((s) => s.id)).toEqual(["controls", "cards", "pages", "render", "desktop", "android", "motion"]);
     for (const section of REVIEW_SECTIONS) {
       expect(section.items.length).toBeGreaterThan(0);
       for (const item of section.items) {
@@ -105,5 +105,12 @@ describe("dev/preview/review routing", () => {
         kind: "frame", screen: "render", state, search: "?theme=dark",
       });
     }
+  });
+
+  it("exposes all Android previews in the gallery and static review", () => {
+    const states = ["pairing", "settings", "update"];
+    expect(Object.keys(GALLERY.android?.states ?? {})).toEqual(states);
+    expect(REVIEW_SECTIONS.find((section) => section.id === "android")?.items.map((item) => item.state)).toEqual(states);
+    for (const state of states) expect(readReviewQuery(`?screen=android&state=${state}`)).toMatchObject({ screen: "android", state });
   });
 });

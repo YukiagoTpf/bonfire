@@ -2,7 +2,7 @@ import type { SocketLike } from "@/net/link";
 
 import type { DesktopBridge, WireEvent } from "./bridge";
 
-export function desktopSocket(bridge: DesktopBridge): SocketLike {
+export function desktopSocket(bridge: Pick<DesktopBridge, "connect" | "send" | "disconnect" | "onWire">): SocketLike {
   const id = crypto.randomUUID();
   const listeners = new Map<string, Array<(event: unknown) => void>>();
   let open = false;

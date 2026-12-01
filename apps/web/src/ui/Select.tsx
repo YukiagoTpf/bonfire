@@ -2,6 +2,7 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { cva, type VariantProps } from "class-variance-authority";
 import { useRef, type ReactNode } from "react";
 
+import { usePopupBack } from "./back";
 import { cn } from "./cn";
 import { mergeDescribedBy, useFieldContext } from "./Field";
 import { installFocusModalityTracker } from "./focusModality";
@@ -103,6 +104,7 @@ export function Select<T extends string = string>({
   className,
   children,
 }: SelectProps<T>) {
+  const popup = usePopupBack(open, defaultOpen, onOpenChange);
   const field = useFieldContext();
   const resolvedId = id ?? field?.id;
   const resolvedDisabled = disabled ?? field?.disabled ?? false;
@@ -130,7 +132,7 @@ export function Select<T extends string = string>({
       name={name}
       open={open}
       defaultOpen={defaultOpen}
-      onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}
+      {...popup}
     >
       <BaseSelect.Trigger
         id={resolvedId}

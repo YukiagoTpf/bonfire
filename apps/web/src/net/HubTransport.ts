@@ -234,6 +234,7 @@ export interface HubTransportOptions {
   /** Tests. */
   socket?: (url: string) => SocketLike;
   fetch?: typeof fetch;
+  uploader?: (query: URLSearchParams, file: Blob, name: string, signal?: AbortSignal) => Promise<Response>;
   random?: () => number;
   /** The page's visibility; document's by default. */
   visible?: () => boolean;
@@ -422,7 +423,8 @@ export class HubTransport implements Transport {
       random: opts.random,
       foreground: () => this.visible(),
       hello: () => ({ appVersion: opts.appVersion, platform: opts.platform ?? PLATFORM, deviceId: opts.deviceId,
-        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces", "desktop_notify"] : CAPABILITIES }),
+        capabilities: opts.platform === "desktop" ? [...CAPABILITIES, "spaces", "desktop_notify"]
+          : opts.platform === "android" ? [...CAPABILITIES, "spaces"] : CAPABILITIES }),
     });
     this.snapshot = this.build();
     this.offs.push(
@@ -446,7 +448,7 @@ export class HubTransport implements Transport {
               : "readonly";
         if (welcome.hubName) this.hubName = welcome.hubName;
         this.link.notify({ case: "clientState", value: create(ClientStateSchema, { foreground: this.visible() }) });
-        void this.subscribeFleet(opts.platform === "desktop" && welcome.capabilities.includes("spaces"));
+        void this.subscribeFleet((opts.platform === "desktop" || opts.platform === "android") && welcome.capabilities.includes("spaces"));
         if (this.role === "owner" && this.caps.fireKeeperSwap) {
           void this.link.call({ case: "subscribe", value: create(SubscribeSchema, { topic: "fire_keeper_swap" }) }).catch(() => undefined);
         } else {
@@ -743,22 +745,26 @@ export class HubTransport implements Transport {
 
   async upload(sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile> {
     if (!this.canUpload(sessionId)) throw new Error("请从该空间自己的网页地址打开后再上传文件");
-    const http = this.opts.fetch ?? globalThis.fetch;
     const query = new URLSearchParams({ session: sessionId, name });
-    const desktop = typeof window !== "undefined" && Boolean(window.bonfireDesktop);
-    // Stream through Electron's protocol handler so it can bound the body as it reads.
-    const payload: RequestInit & { duplex?: "half" } = desktop
-      ? { body: file.stream(), duplex: "half" }
-      : { body: file };
     let res: Response;
     try {
-      res = await http(`/v1/uploads?${query}`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": file.type || "application/octet-stream" },
-        ...payload,
-        signal,
-      });
+      if (this.opts.uploader) {
+        res = await this.opts.uploader(query, file, name, signal);
+      } else {
+        const http = this.opts.fetch ?? globalThis.fetch;
+        const desktop = typeof window !== "undefined" && Boolean(window.bonfireDesktop);
+        // Stream through Electron's protocol handler so it can bound the body as it reads.
+        const payload: RequestInit & { duplex?: "half" } = desktop
+          ? { body: file.stream(), duplex: "half" }
+          : { body: file };
+        res = await http(`/v1/uploads?${query}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": file.type || "application/octet-stream" },
+          ...payload,
+          signal,
+        });
+      }
     } catch (e) {
       signal?.throwIfAborted();
       throw new Error("连不上 Firelink，再试一次", { cause: e });

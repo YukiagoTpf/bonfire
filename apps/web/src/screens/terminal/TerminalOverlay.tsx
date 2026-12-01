@@ -3,6 +3,7 @@ import { createContext, use, useEffect, useId, useRef, useState, type ReactNode 
 import { useTransport } from "@/model/hub";
 import { failureText } from "@/model/transport";
 import type { SessionView } from "@/model/types";
+import { useBackHandler } from "@/ui/back";
 import { Button } from "@/ui/Button";
 import { BackIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
@@ -84,6 +85,7 @@ export function TerminalOverlay({ children, initial, dock = null }: { children?:
     if (!terminal) from.current?.focus();
   }, [terminal]);
   const close = () => setTerminal(undefined);
+  useBackHandler(Boolean(active && !docked), () => { close(); return true; });
   const TerminalPage = terminalPage.Component;
   const content = active ? <TerminalPage key={active.id} session={active} docked={docked} onBack={close} /> : null;
   const conversation = children ? <Layer hidden={!!active}>{children}</Layer> : null;

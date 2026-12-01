@@ -27,7 +27,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 ## 3. 页面怎么加载
 
-- 用 `WebViewAssetLoader`，页面来源固定为 `https://appassets.androidplatform.net`，文件在 APK 的 `assets/web/`。只认 `/android.html` 和 `/assets/<名字>.<扩展名>`，别的路径 404。
+- 用 `WebViewAssetLoader`，页面来源固定为 `https://appassets.androidplatform.net`，文件在 APK 的 `assets/web/`。静态资源只认 `/android.html` 和 `/assets/<名字>.<扩展名>`。第 6 节列出的媒体请求由原生代办，其它路径 404。
 - CSP 同时写在 `<meta>` 和响应头里：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`。
 - WebView 设置：开 JS 和 DOM storage；关文件访问、content 访问、`file://` 跨源；禁混合内容；不开多窗口；不给页面任何权限请求（摄像头走文件选择）；关算法深色；只在调试版开远程调试。
 - 导航只留在本来源。其它 `http`、`https` 链接交给系统浏览器，别的协议一律拒绝。
@@ -47,7 +47,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | 页面 → 原生，不回复 | `{"t":"cast","op":"send","a":{...}}` |
 | 原生 → 页面，事件 | `{"t":"ev","ev":"state","v":...}` |
 
-- 页面挂好监听后先发 `{"t":"cast","op":"hello","a":{"v":1}}`。原生在这之前的事件先存着，之后按顺序发。版本不对时原生只回一个 `state`，页面提示更新 App。
+- 页面挂好监听后先发 `{"t":"cast","op":"hello","a":{"v":1}}`。原生在这之前的事件先存着，之后按顺序发。版本不对时原生只回一个带原生 `bridgeVersion` 的 `state`，页面提示更新 App。
 - 二进制（连接的帧、上传的块）用 base64 放在 `b64`。
 - 原生拒绝未知的 `op`、多余或缺的参数、超长的字符串（地址 2 KiB、帧 16 MiB、上传块 512 KiB）。
 
@@ -63,12 +63,12 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | `connect` | `{wire}` | `true` 表示开始拨号；后台挂起时 `false` |
 | `send`（cast） | `{wire, b64}` | |
 | `disconnect`（cast） | `{wire}` | |
-| `uploadStart` | `{query, size, type, name}` | `{upload}`；`query` 只能有 `session` 或 `env`，可带 `name`，同桌面的限制 |
+| `uploadStart` | `{query, size, type, name}` | `{upload}`；`query` 是 URL 编码的查询字符串，无前导 `?`，只含 `session` 或 `env`，可带 `name` |
 | `uploadChunk` | `{upload, b64}` | 无；页面等到回复再发下一块，这就是限流 |
 | `uploadEnd` | `{upload}` | `{status, body}`，`body` 是 hub 的 JSON 回复（≤ 64 KiB） |
 | `uploadAbort`（cast） | `{upload}` | |
 | `openExternal` | `{url}` | 只收 `http`、`https` |
-| `openFile` | `{path, name, type}` | `path` 只能是 `/v1/blobs/<32 位十六进制>`；原生下载后交给别的 App |
+| `openFile` | `{path, name, type}` | `path` 为 `/v1/blobs/<32 位十六进制>`，可带 `?session=<会话键>` 供 hub 在缓存未命中时回源。原生下载后交给别的 App |
 | `settings` | 无 | 推送和常驻通知的设置、通知权限、版本（4.4） |
 | `setSetting` | `{key, value}` | 新的设置 |
 | `notificationSettings`（cast） | 无 | 打开系统的通知设置 |
@@ -80,10 +80,12 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 
 | ev | 内容 |
 | --- | --- |
-| `state` | `AndroidState`：`spaces`（`id`、`label`、`origin`、`deviceId`、`role`，没有 token）、`current`、`attention`（有待答的空间）、`foreground`、`update`（`none`、`available`、`downloading`、`ready`、`failed`，带 `build`、`progress`、`message`） |
+| `state` | `AndroidState`：`spaces`（`id`、`label`、`origin`、`deviceId`、`role`，没有 token）、`current`（当前空间对象或 `null`）、`attention`（有待答的空间 id）、`foreground`、`bridgeVersion`、`update`（`state` 为 `none`、`available`、`downloading`、`ready`、`failed`，可带 `build`、`progress`（0–1）、`message`） |
 | `route` | `{kind:"session", key}`、`{kind:"project", name}`、`{kind:"home"}`、`{kind:"needs_you"}`、`{kind:"space"}`、`{kind:"pair", link}`、`{kind:"approve", link}`、`{kind:"pair_request", id}`；`key` 是协议里的会话键（`<machine>/<env>/<session>`）。要切空间时原生先切，再发 `route` |
 | `wire` | `{id, type:"open"}`、`{id, type:"message", b64}`、`{id, type:"close", code}` |
 | `back` | `{id}`。页面关掉最上面的面板、菜单或推入的页，回 `handled: true`；没有可关的回 `false`，原生退到后台 |
+
+配对、切换或移除空间后，原生发送新的 `state`。切空间的深链与通知先发目标空间的 `state`，再发 `route`。会话或项目在首次 fleet 到齐后打开。「需要你」定位到布局 H 根页的待答区。
 
 ### 4.4 设置
 
@@ -91,7 +93,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 | --- | --- |
 | `turnDone` | 协议 `TurnDonePush` 的名字 |
 | `muteNeedsYou`、`pushAtComputer`、`liveNotification` | 布尔 |
-| 只读 | `pushStatus`（一句话）、`notificationsAllowed`、`pushAvailable`、`version`（名字、build、提交） |
+| 只读 | `pushStatus`（一句话）、`notificationsAllowed`、`pushAvailable`、`version`（`{name, build, commit}`） |
 
 改推送设置后，原生在在线的连接上重新插入 `RegisterPush`。
 
@@ -102,7 +104,7 @@ Android 是原生外壳，里面跑 `apps/web` 的同一套 React 界面（`rede
 - hub 对同一台非 Web 设备只留最新的连接（`protocol.md` 第 3.2 节），所以每个 hub 只有一条：页面的 `HubTransport` 讲协议，原生代管 socket。
 - 原生拨号照旧：先直连，失败再经中转（`RelayClient`），自签的核对指纹，Android 17 要本地网络权限。`Authorization: Bonfire <token>` 只在原生。
 - 只连当前空间。别的空间的红点来自摘要推送。
-- `ClientHello` 的 `platform` 是 `android`，能力是 Web 那一组加 `spaces`（中转列表）和 `pair_requests`（手机批准桌面登录）。
+- `ClientHello` 的 `platform` 是 `android`，能力是 Web 那一组加 `spaces`（中转列表）。
 - 媒体、上传、下载走和这条连接同一条路（直连或中转），同桌面。
 
 ### 5.2 原生旁听和插入
@@ -161,5 +163,6 @@ Compose 界面里有、React 还没有的，先不带过去，以后在 React �
 | 端口转发 | 要原生在本机开端口，隧道走页面的连接；以后用第 5.2 节的插入做 |
 | HTML 附件页 | 交给别的 App 打开 |
 | 看板（插件的列） | 没有 |
-| 各家族的人设图 | 只能看，不能换 |
+| 各家族的人设图 | 外壳首版只代理 Fire Keeper 头像。其他家族使用默认图标 |
+| 批准链接和手机确认桌面登录 | React 还没有对应的审批页。桥保留 `approve`、`pair_request`，首版打开时提示暂不可用 |
 | 「安装 Firelink 更新」提示、电脑的「更新到 build N」、首次配置清单 | 没有 |

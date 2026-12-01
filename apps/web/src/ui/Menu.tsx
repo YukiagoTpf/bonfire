@@ -2,6 +2,7 @@ import { Menu as Base } from "@base-ui/react/menu";
 import { cva } from "class-variance-authority";
 import { useRef, type ReactElement, type ReactNode } from "react";
 
+import { usePopupBack } from "./back";
 import { cn } from "./cn";
 import { installFocusModalityTracker } from "./focusModality";
 import { DoneIcon, type Icon } from "./icons";
@@ -40,8 +41,9 @@ export function Menu({
   align?: "start" | "center" | "end";
   side?: "top" | "bottom";
 }) {
+  const popup = usePopupBack();
   return (
-    <Base.Root>
+    <Base.Root {...popup}>
       <Base.Trigger render={trigger} />
       <Base.Portal>
         <Base.Positioner align={align} side={side} sideOffset={6} className="z-50 outline-none">

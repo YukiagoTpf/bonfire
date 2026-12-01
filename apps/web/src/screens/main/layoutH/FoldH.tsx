@@ -5,6 +5,7 @@ import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { projectById, sessionById } from "@/model/selectors";
 import { useActiveSpace, useSpaces } from "@/spaces";
+import { useBackHandler } from "@/ui/back";
 import { Sheet } from "@/ui/Sheet";
 
 import type { PluginsInitial } from "../../plugins/PluginsPage";
@@ -88,6 +89,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   });
 
   const [rightOverlay, setRightOverlay] = useState<RightOverlay | null>(null);
+  useBackHandler(!leftStack.length && !rightOverlay && detail.kind !== "fire-keeper", () => {
+    setDetail({ kind: "fire-keeper" });
+    return true;
+  }, "page");
 
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
@@ -186,6 +191,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       node: (
         <RootList
           asks={asks}
+          focus={initial?.rootFocus}
           variant="fold"
           selectedFireKeeper={detail.kind === "fire-keeper" && !rightOverlay}
           selectedSessionId={selectedSessionId}

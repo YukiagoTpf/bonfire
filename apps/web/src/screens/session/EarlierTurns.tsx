@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type UIEvent } from "react";
 
 import { useTransport } from "@/model/hub";
 import { failureText } from "@/model/transport";
-import { useActiveSpace, useSpaceManager } from "@/spaces";
+import { useActiveSpace, useSpaceStore } from "@/spaces";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ExpandIcon } from "@/ui/icons";
@@ -47,7 +47,7 @@ function readingAnchor(el: HTMLDivElement): ReadingAnchor | null {
  *   delta so prepended turns and expanding items keep the viewport steady.
  */
 export function useSessionScroll(sessionId: string) {
-  const manager = useSpaceManager();
+  const manager = useSpaceStore();
   const activeSpace = useActiveSpace();
   const spaceId = activeSpace?.id ?? "default";
   const scroller = useRef<HTMLDivElement>(null);

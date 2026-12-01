@@ -1,7 +1,9 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 
+import { useBackHandler } from "./back";
 import { CloseIcon, UpdateIcon } from "./icons";
 import { IconButton } from "./IconButton";
+import { useOpenFile } from "./openActions";
 
 /**
  * Full-size image preview overlay (ui-guidelines 6.3, 8.1): Escape or
@@ -14,13 +16,18 @@ export function Lightbox({
   src,
   title,
   downloadName,
+  downloadFile,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   src?: string;
   title: string;
   downloadName?: string;
+  downloadFile?: { path?: string; type: string };
 }) {
+  useBackHandler(open, () => { onOpenChange(false); return true; });
+  const openFile = useOpenFile(downloadFile?.path, downloadName || title || "image", downloadFile?.type);
+  const downloadLabel = `${openFile ? "打开" : "下载"} ${downloadName || title || "图片"}`;
   return (
     <Base.Root open={open} onOpenChange={onOpenChange}>
       <Base.Portal>
@@ -34,15 +41,16 @@ export function Lightbox({
               {src ? (
                 <IconButton
                   icon={UpdateIcon}
-                  label={`下载 ${downloadName || title || "图片"}`}
+                  label={downloadLabel}
                   size="sm"
                   shape="round"
                   render={
                     <a
                       href={src}
+                      onClick={openFile}
                       download={downloadName || title || "image"}
                       rel="noopener noreferrer"
-                      aria-label={`下载 ${downloadName || title || "图片"}`}
+                      aria-label={downloadLabel}
                     />
                   }
                 />

@@ -6,6 +6,7 @@ import { cn } from "./cn";
 import { CodeBlock } from "./CodeBlock";
 import { highlightCodeLines } from "./highlight";
 import { DoneIcon } from "./icons";
+import { useOpenExternal } from "./openActions";
 
 // Agent output is data, never code (docs/redesign.md 13 #9, docs/web-ui.md): no raw HTML (it is
 // dropped, not rendered), links only to http(s), mailto and in-page
@@ -87,26 +88,22 @@ function Fence({ children, node }: { children?: ReactNode } & ExtraProps): React
   return renderFence(children, source !== null && isOpenFence(source, node));
 }
 
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const open = useOpenExternal(href);
+  return href ? (
+    <a href={href} onClick={open} target="_blank" rel="noopener noreferrer nofollow" className="text-link underline decoration-link/40 hover:decoration-link">
+      {children}
+    </a>
+  ) : <span>{children}</span>;
+}
+
 const BASE_COMPONENTS: Components = {
   p: ({ children }) => <p className="my-3 first:mt-0 last:mb-0">{children}</p>,
-  a: ({ href, children }) =>
-    href ? (
-      <a href={href} target="_blank" rel="noopener noreferrer nofollow" className="text-link underline decoration-link/40 hover:decoration-link">
-        {children}
-      </a>
-    ) : (
-      <span>{children}</span>
-    ),
+  a: MarkdownLink,
   img: ({ src, alt }) => {
     const url = typeof src === "string" ? safeUrl(src) : "";
     const text = alt || url || "图片";
-    return url ? (
-      <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="text-link underline decoration-link/40 hover:decoration-link">
-        {text}
-      </a>
-    ) : (
-      <span>{text}</span>
-    );
+    return <MarkdownLink href={url}>{text}</MarkdownLink>;
   },
   h1: ({ children }) => <h1 className="mb-2 text-xl font-semibold text-text first:mt-0">{children}</h1>,
   h2: ({ children }) => <h2 className="mb-2 text-lg font-semibold text-text first:mt-0">{children}</h2>,

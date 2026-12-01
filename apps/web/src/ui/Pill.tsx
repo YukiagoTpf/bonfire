@@ -2,6 +2,7 @@ import { Menu as Base } from "@base-ui/react/menu";
 import { cva } from "class-variance-authority";
 import { useRef, type ReactNode } from "react";
 
+import { usePopupBack } from "./back";
 import { installFocusModalityTracker } from "./focusModality";
 import { ExpandIcon } from "./icons";
 import { MenuHighlightPlane, useMenuHighlight } from "./MenuHighlight";
@@ -77,6 +78,7 @@ export function Pill({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const popup = usePopupBack(menu ? open : false, false, onOpenChange);
   if (!menu) {
     return (
       <span className={pill({ tone, interactive: false })} aria-label={`${label}：${String(children)}`}>
@@ -85,7 +87,7 @@ export function Pill({
     );
   }
   return (
-    <Base.Root disabled={disabled} open={open} onOpenChange={onOpenChange}>
+    <Base.Root disabled={disabled} open={open} {...popup}>
       <Base.Trigger
         className={pill({ tone, interactive: !disabled, disabled })}
         aria-label={`换${label}，现在是 ${String(children)}`}

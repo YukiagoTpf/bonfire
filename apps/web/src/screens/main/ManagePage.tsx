@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { use, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import { useAccount } from "@/model/account";
 import { prepareSquareAvatar, resolveFireKeeperAvatar } from "@/model/avatarImage";
@@ -23,6 +23,7 @@ import type { PluginsInitial } from "../plugins/PluginsPage";
 import "./layoutH/safeArea.css";
 import { useScreenScroll } from "./layoutH/useScreenScroll";
 import { useScrollEdgeKey } from "./layoutH/useScrollEdge";
+import { PlatformSettings } from "./platformSettings";
 
 /** Small icon badge for sidebar and management list rows. */
 export function Glyph({ icon: IconGlyph }: { icon: Icon }) {
@@ -114,6 +115,7 @@ export function ManagePage({
   onOpenMachine?: (name: string) => void;
 }) {
   const hub = useHub();
+  const platform = use(PlatformSettings);
   const showPlugins = canManagePlugins(hub.hub);
   const [pluginsOpen, setPluginsOpen] = useState(() => Boolean(initialPlugins) && showPlugins);
   const [said, setSaid] = useState<string | null>(null);
@@ -135,7 +137,7 @@ export function ManagePage({
       <SubPage title="管理" onBack={onBack} backLabel={backLabel} short={short}>
         <div className="flex flex-col gap-6">
           <FireKeeperAvatarCard />
-          <SpaceSettingsCard initialAddOpen={initialAddSpace} />
+          {platform ? platform.section : <SpaceSettingsCard initialAddOpen={initialAddSpace} />}
           {onOpenMachine && hub.machines.length > 0 ? (
             <section aria-label="电脑" className="flex flex-col gap-1.5">
               <h2 className="px-1 text-xs font-medium text-secondary">电脑</h2>
@@ -203,11 +205,12 @@ export function ManagePage({
 function FireKeeperAvatarCard() {
   const hub = useHub();
   const transport = useTransport();
+  const platform = use(PlatformSettings);
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<"upload" | "delete" | null>(null);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
 
-  const isOwner = hub.hub.role === "owner" && !transport.crossOrigin;
+  const isOwner = hub.hub.role === "owner" && !transport.crossOrigin && !platform;
   const hasCustom = resolveFireKeeperAvatar(hub.fireKeeperAvatar).kind === "custom";
   const disabled = busy !== null || !hub.hub.connected;
 
@@ -289,13 +292,15 @@ function FireKeeperAvatarCard() {
  * back to pairing. Last on the page, red, asked first (ui-guidelines 1.5,
  * 6.1); a failure says so under it (5.10). Only where the app is paired.
  */
-function RemoveFirelink() {
+export function RemoveFirelink() {
   const account = useAccount();
   const activeSpace = useActiveSpace();
+  const platform = use(PlatformSettings);
   const hub = useHub();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!account || (activeSpace && !activeSpace.isServing)) return null;
+  if (!account || (!platform && activeSpace && !activeSpace.isServing)) return null;
+  const device = platform ? "这台设备" : "这个浏览器";
   return (
     <div className="flex flex-col items-start gap-2">
       <Button variant="danger" onClick={() => setAsking(true)}>
@@ -309,8 +314,8 @@ function RemoveFirelink() {
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
-        title={`从这个浏览器移除 ${hub.hub.name}？`}
-        description="这个浏览器上的配对会失效，再用要重新配对。电脑和别的设备不受影响。"
+        title={`从${device}移除 ${hub.hub.name}？`}
+        description={`${device}上的配对会失效，再用要重新配对。电脑和别的设备不受影响。`}
         confirmLabel="移除"
         onConfirm={() =>
           account.signOut().catch((e: unknown) => {

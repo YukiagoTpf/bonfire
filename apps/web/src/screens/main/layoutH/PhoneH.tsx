@@ -261,6 +261,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       node: (
         <RootList
           asks={asks}
+          focus={initial?.rootFocus}
           variant="phone"
           onOpenFireKeeper={() => push({ kind: "fire-keeper", backLabel: rootTitle })}
           onJumpAsk={handleJumpAsk}

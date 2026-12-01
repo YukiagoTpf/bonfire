@@ -5,7 +5,7 @@ import { IconButton } from "@/ui/IconButton";
 import { AddIcon, SpaceRelayIcon } from "@/ui/icons";
 import { Tooltip } from "@/ui/Tooltip";
 
-import { useSpaceManager, useSpaces } from "./context";
+import { useSelectSpace, useSpaces } from "./context";
 import { SpaceBadge } from "./SpaceBadge";
 import type { SpaceSummary } from "./types";
 
@@ -44,10 +44,10 @@ export function SpaceSwitcher({
   addRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const ctxSnapshot = useSpaces();
-  const manager = useSpaceManager();
+  const contextSelect = useSelectSpace();
   const inToolbar = use(SpaceSwitcherInToolbar);
   const snapshot = overrideSnapshot ?? ctxSnapshot;
-  const select = overrideSelect ?? manager?.selectSpace;
+  const select = overrideSelect ?? contextSelect;
   const disabled = overrideDisabled;
   const toolbar = variant === "toolbar";
 

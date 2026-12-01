@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { use, useLayoutEffect, useRef } from "react";
 
 import { ago } from "@/model/format";
 import { useHub } from "@/model/hub";
@@ -21,7 +21,8 @@ import { StateLabel } from "@/ui/StatusDot";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
-import { ConnectionLine, type OpenSession } from "../parts";
+import { ConnectionLine, type OpenSession, type Place } from "../parts";
+import { PlatformSettings } from "../platformSettings";
 import { fleetLine } from "./FireKeeperPage";
 import "./safeArea.css";
 import { SoloRow, type AskControls } from "./rows";
@@ -64,6 +65,7 @@ export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
  */
 export function RootList({
   asks,
+  focus,
   variant = "phone",
   selectedFireKeeper = false,
   selectedSessionId,
@@ -79,6 +81,7 @@ export function RootList({
   onOpenPlugins,
 }: {
   asks: AskControls;
+  focus?: Place["rootFocus"];
   variant?: "phone" | "fold";
   selectedFireKeeper?: boolean;
   selectedSessionId?: string;
@@ -94,6 +97,7 @@ export function RootList({
   onOpenPlugins: () => void;
 }) {
   const hub = useHub();
+  const platform = use(PlatformSettings);
   const localMachine = useLocalMachine()?.machineId;
   const activeSpace = useActiveSpace();
   const spaces = useSpaces();
@@ -102,6 +106,14 @@ export function RootList({
 
   const { edge, onScrollCapture } = useScrollEdgeKey(`root:${activeSpace?.id ?? "default"}`);
   const { scroller, onScroll } = useScreenScroll("root");
+  const needsYouHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (focus === "top") scroller.current?.scrollTo({ top: 0 });
+    if (focus === "needs-you") {
+      needsYouHeading.current?.scrollIntoView({ block: "start" });
+      needsYouHeading.current?.focus({ preventScroll: true });
+    }
+  }, [focus, scroller]);
 
   const runningFk = hub.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
   const needYou = needYouItems(hub);
@@ -180,6 +192,7 @@ export function RootList({
           ) : null}
 
           <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
+          {platform?.rootNotice}
 
           <section aria-label={NAMES.superAgent} data-row={runningFk?.id ?? "fire-keeper"}>
             <div className="rounded-lg bg-surface-sunken py-1">
@@ -203,15 +216,15 @@ export function RootList({
             </div>
           </section>
 
-          {needYou.length > 0 ? (
+          {needYou.length > 0 || focus === "needs-you" ? (
             <section aria-label="需要你" className="flex flex-col gap-1.5">
               <div className="flex items-center gap-2 px-1">
-                <h2 className="text-xs font-medium text-secondary">需要你</h2>
+                <h2 ref={needsYouHeading} tabIndex={focus === "needs-you" ? -1 : undefined} className="text-xs font-medium text-secondary">需要你</h2>
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
                   {needYou.length}
                 </span>
               </div>
-              <div className="rounded-lg bg-surface-sunken py-1">
+              {needYou.length === 0 ? <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p> : <div className="rounded-lg bg-surface-sunken py-1">
                 <ul className="flex flex-col gap-0.5">
                   {needYou.map((item) => {
                     const active = selectedSessionId === item.session.id;
@@ -239,7 +252,7 @@ export function RootList({
                     );
                   })}
                 </ul>
-              </div>
+              </div>}
             </section>
           ) : null}
 

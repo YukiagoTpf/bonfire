@@ -1,5 +1,5 @@
 // Shared multi-space module designed for both apps/web and apps/desktop reuse.
-export { SpacesProvider, useActiveSpace, useSpaceDraft, useSpaceManager, useSpaces } from "./context";
+export { SpacesProvider, useActiveSpace, useSpaceDraft, useSpaceManager, useSpaces, useSpaceStore } from "./context";
 export { SpaceBadge, spaceColorClass, SpaceGlyph } from "./SpaceBadge";
 export { PROBE_TIMEOUT_MS, REACHABILITY_CHECK_MS, SpaceManager, type SpaceManagerOptions } from "./SpaceManager";
 export { SpaceSettingsCard } from "./SpaceSettingsCard";

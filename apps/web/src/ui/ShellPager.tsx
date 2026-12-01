@@ -431,7 +431,7 @@ export function ShellPager({
             tabIndex={-1}
             inert={!drawerShown}
             aria-hidden={drawerShown ? undefined : true}
-            className="absolute inset-y-0 left-0 z-10 w-80 max-w-[85%] bg-surface outline-none transition-transform duration-base ease-standard"
+            className="absolute inset-y-0 left-0 z-10 w-80 max-w-[85%] border-r border-border bg-surface-sunken outline-none transition-transform duration-base ease-standard"
           >
             <Pane visible={drawerShown}>{drawer}</Pane>
           </section>
@@ -460,7 +460,7 @@ export function ShellPager({
             </div>
           </div>
           {hasDrawer ? (
-            <div ref={shade} aria-hidden className="pointer-events-none absolute inset-0 bg-overlay/30 opacity-0 transition-opacity duration-base ease-standard" />
+            <div ref={shade} aria-hidden className="pointer-events-none absolute inset-0 bg-scrim opacity-0 transition-opacity duration-base ease-standard" />
           ) : null}
           {drawerShown ? (
             <button
@@ -534,8 +534,8 @@ export function ShellSegment({
             aria-label={item.dot && item.dotLabel ? `${item.label}，${item.dotLabel}` : item.label}
             onClick={() => onSelect(i)}
             className={cn(
-              "relative z-10 inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-sm whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:h-9",
-              selected ? "text-text" : "text-secondary",
+              "relative z-10 inline-flex h-ctl-sm min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-sm whitespace-nowrap transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+              selected ? "font-medium text-text" : "text-secondary hover:text-text",
             )}
           >
             <span className="truncate">{item.label}</span>

@@ -87,7 +87,11 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
       ref={panel}
       data-ask={ask.session.id}
       aria-label={`${data.title}要你回答的事`}
-      className={inset ? "flex flex-col gap-2 px-4 pt-1 pb-3" : "flex flex-col gap-2 border-t border-border bg-surface px-4 py-3"}
+      className={
+        inset
+          ? "mx-1 mt-1 mb-2 flex flex-col gap-2 rounded-lg border border-border bg-surface p-3 in-[[data-card]]:mx-0 in-[[data-card]]:mt-0 in-[[data-card]]:mb-0 in-[[data-card]]:rounded-none in-[[data-card]]:border-0 in-[[data-card]]:bg-transparent in-[[data-card]]:px-4 in-[[data-card]]:pt-1 in-[[data-card]]:pb-3"
+          : "flex flex-col gap-2 border-t border-border bg-surface px-4 py-3"
+      }
     >
       <div className="flex items-start gap-2">
         {state.kind === "done" ? (

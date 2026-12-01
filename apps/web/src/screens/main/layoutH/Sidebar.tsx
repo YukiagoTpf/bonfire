@@ -5,14 +5,14 @@ import { canManagePlugins } from "@/net/pluginData";
 import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { BonfireMark } from "@/ui/BonfireMark";
-import { ComputerIcon, HomeRulesIcon } from "@/ui/icons";
+import { ComputerIcon, SettingsIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
+import { Separator } from "@/ui/Separator";
 import { StateLabel } from "@/ui/StatusDot";
 
 import type { PluginsInitial } from "../../plugins/PluginsPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
-import { Glyph } from "../ManagePage";
 import { AskDot } from "./rows";
 import { asksUser, askSpoken } from "./useAsks";
 
@@ -37,16 +37,19 @@ export function projectAsks(hub: HubSnapshot, projectId: string): number {
 export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
   const hub = useHub();
   return (
-    <div className="flex h-full min-h-0 flex-col bg-surface">
-      <SpaceSwitcher variant="drawer" fallback={
-        <div className="flex min-h-14 items-center gap-2 px-4 py-2">
-          <BonfireMark />
-          <h2 className="text-base font-medium text-text">Bonfire</h2>
-        </div>
-      } />
-      <div className="min-h-0 flex-1 overflow-y-auto pb-6">
+    <div className="flex h-full min-h-0 flex-col bg-surface-sunken">
+      <SpaceSwitcher
+        variant="drawer"
+        fallback={
+          <div className="flex h-11 shrink-0 items-center gap-2 px-4">
+            <BonfireMark />
+            <h2 className="text-base font-medium text-text">Bonfire</h2>
+          </div>
+        }
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-4">
         <SectionHeader title="项目" />
-        <ul>
+        <ul className="flex flex-col gap-0.5">
           {hub.projects.map((p) => {
             const dot = projectAsks(hub, p.id);
             const machines = p.machines.length > 1 ? p.machines.join(" · ") : undefined;
@@ -55,8 +58,8 @@ export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
                 <ListRow
                   avatar={<ProjectAvatar project={p.name} projectId={p.id} repoAvatar={p.repoAvatar} size="sm" />}
                   title={p.name}
-                  subtitle={machines}
-                  meta={dot > 0 ? <AskDot /> : undefined}
+                  subtitle={machines ? <span className="text-tertiary">{machines}</span> : undefined}
+                  aside={dot > 0 ? <AskDot /> : undefined}
                   chevron
                   label={[`项目 ${p.name}`, machines ?? "", dot ? askSpoken(dot) : ""].filter(Boolean).join("，")}
                   onOpen={() => onRoute({ kind: "project", id: p.id })}
@@ -66,17 +69,17 @@ export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
           })}
         </ul>
         <SectionHeader title="电脑" />
-        <ul>
+        <ul className="flex flex-col gap-0.5">
           {hub.machines.map((m) => (
             <li key={m.id}>
               <ListRow
-                avatar={<Glyph icon={ComputerIcon} />}
-                title={m.name}
-                meta={
-                  <span className="text-xs">
-                    <StateLabel tone={m.online ? "new" : "offline"}>{m.online ? "在线" : "离线"}</StateLabel>
+                avatar={
+                  <span aria-hidden className="flex size-6 items-center justify-center text-secondary">
+                    <ComputerIcon className="size-4" />
                   </span>
                 }
+                title={m.name}
+                subtitle={<StateLabel tone={m.online ? "new" : "offline"}>{m.online ? "在线" : "离线"}</StateLabel>}
                 chevron
                 label={`电脑 ${m.name}，${m.online ? "在线" : "离线"}`}
                 onOpen={() => onRoute({ kind: "machine", name: m.name })}
@@ -84,19 +87,21 @@ export function NavSidebar({ onRoute }: { onRoute: (route: Route) => void }) {
             </li>
           ))}
         </ul>
-        <SectionHeader title="管理" />
-        <ul>
-          <li>
-            <ListRow
-              avatar={<Glyph icon={HomeRulesIcon} />}
-              title="管理"
-              subtitle={canManagePlugins(hub.hub) ? "插件、Agents 规则、添加电脑、添加设备" : "Agents 规则、添加电脑、添加设备"}
-              chevron
-              label="管理"
-              onOpen={() => onRoute({ kind: "manage" })}
-            />
-          </li>
-        </ul>
+      </div>
+      <Separator />
+      <div className="shrink-0 px-1 py-2">
+        <ListRow
+          avatar={
+            <span aria-hidden className="flex size-6 items-center justify-center text-secondary">
+              <SettingsIcon className="size-4" />
+            </span>
+          }
+          title="管理"
+          subtitle={<span className="text-tertiary">{canManagePlugins(hub.hub) ? "插件、Agents 规则、添加电脑、添加设备" : "Agents 规则、添加电脑、添加设备"}</span>}
+          chevron
+          label="管理"
+          onOpen={() => onRoute({ kind: "manage" })}
+        />
       </div>
     </div>
   );

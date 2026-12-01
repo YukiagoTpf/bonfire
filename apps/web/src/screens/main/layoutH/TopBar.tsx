@@ -8,6 +8,7 @@ import { IconButton } from "@/ui/IconButton";
 import { ShellMorph, useShellProgress } from "@/ui/ShellPager";
 
 import { AGENTS_PAGE } from "./names";
+import "./topBar.css";
 import { capsuleTapAction, capsuleThumbFrame } from "./topBarLogic";
 
 /** The pages of layout H's strip, in order: the Fire Keeper, then the home. */
@@ -31,7 +32,7 @@ export function TopBar({
   onNewChat,
   onDispatch,
   homeDot,
-  short,
+  short: _short,
   sidebarOpen = false,
   edge = false,
 }: {
@@ -43,7 +44,7 @@ export function TopBar({
   onDispatch: () => void;
   /** Something on the home page waits for an answer: a red dot on 「Agents」. */
   homeDot: boolean;
-  short: boolean;
+  short?: boolean;
   sidebarOpen?: boolean;
   /** The page under it has scrolled: a hairline shows where the bar ends (useScrollEdge). */
   edge?: boolean;
@@ -64,10 +65,16 @@ export function TopBar({
 
   return (
     // The page's own colour: at rest the bar and the page read as one surface.
-    <header className={cn("shrink-0 border-b bg-bg px-2 transition-colors duration-base", short ? "py-1" : "py-2", edge ? "border-border" : "border-transparent")}>
-      <div className="flex min-h-10 items-center justify-between gap-2">
+    <header
+      data-top-bar=""
+      className={cn(
+        "shrink-0 border-b bg-bg px-2 transition-colors duration-fast ease-out",
+        edge ? "border-border" : "border-transparent",
+      )}
+    >
+      <div className="flex h-11 items-center justify-between gap-2">
         {/* Balances the right action button so the middle capsule stays centered. */}
-        <span aria-hidden className="size-10 shrink-0" />
+        <span aria-hidden className="size-ctl-md shrink-0" />
         <div className="flex min-w-0 flex-1 justify-center">
           <TopBarCapsule
             page={page}
@@ -165,12 +172,12 @@ function TopBarCapsule({
         aria-label={`切换 ${NAMES.superAgent} 和 ${AGENTS_PAGE}`}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="relative inline-flex items-center rounded-full bg-surface-sunken p-1 outline-none"
+        className="relative inline-flex items-center rounded-full bg-surface-sunken p-0.5 outline-none"
       >
         <span
           ref={thumb}
           aria-hidden
-          className="pointer-events-none absolute inset-y-1 left-0 rounded-full bg-surface shadow-thumb transition-all duration-slow ease-spring dark:bg-surface-raised"
+          className="pointer-events-none absolute inset-y-0.5 left-0 rounded-full bg-surface shadow-thumb transition-all duration-slow ease-spring dark:bg-surface-raised"
         />
         <button
           ref={tab0}
@@ -181,8 +188,8 @@ function TopBarCapsule({
           aria-label={fkLabel}
           onClick={() => onSelect(FIRE_KEEPER_PAGE)}
           className={cn(
-            "relative z-10 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:size-9",
-            fkSelected ? "text-text" : "opacity-80 hover:opacity-100",
+            "relative z-10 inline-flex size-ctl-sm shrink-0 cursor-pointer items-center justify-center rounded-full transition-opacity duration-fast outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+            fkSelected ? "text-text" : "opacity-80 hover:opacity-100 active:opacity-90",
           )}
         >
           <FireKeeperAvatar size="capsule" />
@@ -196,8 +203,8 @@ function TopBarCapsule({
           aria-label={agentsLabel}
           onClick={() => onSelect(HOME_PAGE)}
           className={cn(
-            "relative z-10 inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:h-9",
-            agentsSelected ? "font-medium text-text" : "text-secondary",
+            "relative z-10 inline-flex h-ctl-sm shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+            agentsSelected ? "font-medium text-text" : "text-secondary hover:text-text active:text-text",
           )}
         >
           <span>{AGENTS_PAGE}</span>

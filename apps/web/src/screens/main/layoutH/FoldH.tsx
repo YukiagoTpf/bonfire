@@ -5,7 +5,8 @@ import { sessionById } from "@/model/selectors";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { ForwardIcon } from "@/ui/icons";
+import { AskKeeperIcon, ForwardIcon } from "@/ui/icons";
+import { Separator } from "@/ui/Separator";
 import { ShellPager, type ShellPagerHandle } from "@/ui/ShellPager";
 
 import { LazyProjectPage } from "../../project/LazyProjectPage";
@@ -108,7 +109,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   const home = (
     <div className="flex h-full min-h-0">
-      <aside aria-label="Smith 和 Leader" className="flex w-66 shrink-0 flex-col border-r border-border bg-bg">
+      <aside aria-label="Smith 和 Leader" className="flex w-66 shrink-0 flex-col bg-surface-sunken">
         <ConnectionLine />
         {nothingAtAll(hub) ? (
           <NoSessionsH onDispatch={() => openDispatch()} />
@@ -124,7 +125,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           />
         )}
       </aside>
-      <main className="min-w-0 flex-1">
+      <Separator orientation="vertical" />
+      <main className="flex min-w-0 flex-1 flex-col bg-bg">
         {detail?.kind === "project" ? (
           <LazyProjectPage
             key={detail.id}
@@ -150,7 +152,9 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             onOpenProject={(pid) => openProject(pid)}
           />
         ) : (
-          <EmptyState title="选一个项目、Smith 或 Leader" detail="左边是各项目的 Smith 和它们的 Leader，有红点的要你回答。" />
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState icon={AskKeeperIcon} title="选一个项目、Smith 或 Leader" detail="左边是各项目的 Smith 和它们的 Leader，有红点的要你回答。" />
+          </div>
         )}
       </main>
     </div>
@@ -254,28 +258,30 @@ function FoldTree({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <HubPluginApprovalNotice onOpen={onOpenPlugins} />
-      <div className="min-h-0 flex-1 overflow-y-auto pb-3">
-        <ul className="flex flex-col divide-y divide-border">
+      <div className="min-h-0 flex-1 overflow-y-auto py-2">
+        <ul className="flex flex-col gap-2">
           {fleetBranches(hub).map((b) => {
             const projectSelected = b.projectId === selectedProjectId;
             return (
-              <li key={b.projectId}>
-                <button
-                  type="button"
-                  aria-current={projectSelected ? "page" : undefined}
-                  aria-label={`打开项目 ${b.project}`}
-                  onClick={() => onOpenProject(b.projectId)}
-                  className={cn(
-                    "flex min-h-8 w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-11",
-                    projectSelected ? "bg-selected text-text" : "text-secondary hover:bg-hover hover:text-text",
-                  )}
-                >
-                  <ProjectAvatar project={b.project} projectId={b.projectId} size="xs" />
-                  <span className="min-w-0 flex-1 truncate font-medium">{b.project}</span>
-                  <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-                </button>
+              <li key={b.projectId} className="flex flex-col gap-0.5">
+                <div className="px-1">
+                  <button
+                    type="button"
+                    aria-current={projectSelected ? "page" : undefined}
+                    aria-label={`打开项目 ${b.project}`}
+                    onClick={() => onOpenProject(b.projectId)}
+                    className={cn(
+                      "flex min-h-ctl-row w-full cursor-pointer items-center gap-2 rounded-md px-3 text-left text-xs font-medium outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                      projectSelected ? "bg-selected text-text" : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
+                    )}
+                  >
+                    <ProjectAvatar project={b.project} projectId={b.projectId} size="xs" />
+                    <span className="min-w-0 flex-1 truncate">{b.project}</span>
+                    <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+                  </button>
+                </div>
                 {b.keepers.map(({ keeper, leaders }) => (
-                  <div key={keeper.id}>
+                  <div key={keeper.id} className="flex flex-col gap-0.5">
                     <SmithRow
                       keeper={keeper}
                       asks={asks}
@@ -285,7 +291,7 @@ function FoldTree({
                       onDispatch={(on) => setDispatchTo(on ? keeper.id : null)}
                       compact
                     />
-                    <ul aria-label={`${b.project} 的 Leader`}>
+                    <ul aria-label={`${b.project} 的 Leader`} className="flex flex-col gap-0.5">
                       {leaders.map((l) => (
                         <li key={l.id}>
                           <LeaderRow leader={l} asks={asks} onOpen={onOpen} selected={l.id === selectedId} depth={1} parts={["doing", "time"]} />
@@ -295,7 +301,7 @@ function FoldTree({
                   </div>
                 ))}
                 {b.orphans.length ? (
-                  <ul aria-label={`${b.project} 的 Leader`}>
+                  <ul aria-label={`${b.project} 的 Leader`} className="flex flex-col gap-0.5">
                     {b.orphans.map((l) => (
                       <li key={l.id}>
                         <LeaderRow leader={l} asks={asks} onOpen={onOpen} selected={l.id === selectedId} depth={1} parts={["doing", "time"]} />
@@ -309,9 +315,12 @@ function FoldTree({
         </ul>
       </div>
       {hub.sessions.some((s) => s.role === "solo" && !s.ended && s.attention !== "archived") ? (
-        <div className="max-h-1/2 shrink-0 overflow-y-auto border-t border-border p-2">
-          <SoloGroup asks={asks} onOpen={onOpen} onSolo={onSolo} selectedId={selectedId} />
-        </div>
+        <>
+          <Separator />
+          <div className="max-h-1/2 shrink-0 overflow-y-auto py-1.5">
+            <SoloGroup asks={asks} onOpen={onOpen} onSolo={onSolo} selectedId={selectedId} />
+          </div>
+        </>
       ) : null}
     </div>
   );

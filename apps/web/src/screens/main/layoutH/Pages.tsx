@@ -5,8 +5,8 @@ import { isListed } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ATTENTION_WORD } from "@/model/words";
 import { ProjectAvatar } from "@/ui/Avatar";
-import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
+import { ComputerIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
@@ -27,21 +27,19 @@ function AnyRow({ session, asks, onOpen, dispatchTo, onDispatchTo }: { session: 
   return <SoloRow session={session} asks={asks} onOpen={onOpen} />;
 }
 
-/** A group of rows on a card, under a title; none when empty (5.1). */
+/** A group of inset rounded rows, under a title; none when empty (5.1). */
 function Group({ title, sessions, ...rest }: { title?: string; sessions: Session[]; asks: AskControls; onOpen: OpenSession; dispatchTo: string | null; onDispatchTo: (id: string | null) => void }) {
   if (sessions.length === 0) return null;
   return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      {title ? <SectionHeader inset title={title} /> : null}
-      <Card padding="none">
-        <ul className="divide-y divide-border">
-          {sessions.map((s) => (
-            <li key={s.id}>
-              <AnyRow session={s} {...rest} />
-            </li>
-          ))}
-        </ul>
-      </Card>
+    <section aria-label={title} className="flex flex-col gap-1">
+      {title ? <SectionHeader title={title} /> : null}
+      <ul className="flex flex-col gap-0.5">
+        {sessions.map((s) => (
+          <li key={s.id}>
+            <AnyRow session={s} {...rest} />
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -70,32 +68,33 @@ function MachinePage({
   const shared = { asks, onOpen, dispatchTo, onDispatchTo: setDispatchTo };
   return (
     <SubPage title={name} onBack={onBack} short={short}>
-      <div className="flex flex-col gap-3">
-        <p className="px-1 text-xs text-secondary">
+      <div className="-mx-1 flex flex-col gap-2">
+        <p className="px-4 text-xs text-secondary">
           <StateLabel tone={machine?.online ? "new" : "offline"}>{machine?.online ? "在线" : "离线"}</StateLabel>
         </p>
         {projectsHere.length > 0 && onOpenProject ? (
-          <section aria-label="项目" className="flex flex-col gap-2">
-            <SectionHeader inset title="项目" />
-            <Card padding="none">
-              <ul className="divide-y divide-border">
-                {projectsHere.map((p) => (
+          <section aria-label="项目" className="flex flex-col gap-1">
+            <SectionHeader title="项目" />
+            <ul className="flex flex-col gap-0.5">
+              {projectsHere.map((p) => {
+                const dir = p.locations.find((l) => l.machineName === name)?.dir;
+                return (
                   <li key={p.id}>
                     <ListRow
                       avatar={<ProjectAvatar project={p.name} projectId={p.id} repoAvatar={p.repoAvatar} size="sm" />}
                       title={p.name}
-                      subtitle={p.locations.find((l) => l.machineName === name)?.dir}
+                      subtitle={dir ? <span className="font-mono text-tertiary">{dir}</span> : undefined}
                       chevron
                       label={`打开项目 ${p.name}`}
                       onOpen={() => onOpenProject(p.id)}
                     />
                   </li>
-                ))}
-              </ul>
-            </Card>
+                );
+              })}
+            </ul>
           </section>
         ) : null}
-        {here.length === 0 ? <EmptyState title="这台电脑上没有在跑的会话" /> : null}
+        {here.length === 0 ? <EmptyState icon={ComputerIcon} title="这台电脑上没有在跑的会话" /> : null}
         <Group title="Smith" sessions={here.filter((s) => s.role === "keeper")} {...shared} />
         <Group title="Leader" sessions={here.filter((s) => s.role === "leader")} {...shared} />
         <Group title="独行" sessions={here.filter((s) => s.role === "solo")} {...shared} />
@@ -113,20 +112,18 @@ function SoloPage({ asks, onOpen, onBack, short }: { asks: AskControls; onOpen: 
     .filter((g) => g.list.length);
   return (
     <SubPage title="独行" onBack={onBack} short={short}>
-      <div className="flex flex-col gap-3">
+      <div className="-mx-1 flex flex-col gap-2">
         {groups.map((g) => (
-          <section key={g.attention} aria-label={g.attention === "waiting" ? "要你回答" : ATTENTION_WORD[g.attention]} className="flex flex-col gap-2">
+          <section key={g.attention} aria-label={g.attention === "waiting" ? "要你回答" : ATTENTION_WORD[g.attention]} className="flex flex-col gap-1">
             {/* The ones asking need no title: their red dots say it. */}
-            {g.attention === "waiting" ? null : <SectionHeader inset title={ATTENTION_WORD[g.attention]} />}
-            <Card padding="none">
-              <ul className="divide-y divide-border">
-                {g.list.map((s) => (
-                  <li key={s.id}>
-                    <SoloRow session={s} asks={asks} onOpen={onOpen} />
-                  </li>
-                ))}
-              </ul>
-            </Card>
+            {g.attention === "waiting" ? null : <SectionHeader title={ATTENTION_WORD[g.attention]} />}
+            <ul className="flex flex-col gap-0.5">
+              {g.list.map((s) => (
+                <li key={s.id}>
+                  <SoloRow session={s} asks={asks} onOpen={onOpen} />
+                </li>
+              ))}
+            </ul>
           </section>
         ))}
       </div>

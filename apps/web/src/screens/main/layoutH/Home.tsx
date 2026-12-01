@@ -4,10 +4,9 @@ import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
 import { Button } from "@/ui/Button";
-import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
 import { ProjectAvatar } from "@/ui/Avatar";
-import { ForwardIcon } from "@/ui/icons";
+import { AskKeeperIcon, ForwardIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 
@@ -34,6 +33,7 @@ export function nothingAtAll(hub: HubSnapshot): boolean {
 export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
   return (
     <EmptyState
+      icon={AskKeeperIcon}
       title="还没有会话"
       detail="派活给一个 Smith，它会拆成任务、开会话。"
       action={
@@ -68,19 +68,17 @@ export function SoloGroup({ asks, onOpen, onSolo, selectedId }: { asks: AskContr
   if (count === 0) return null;
   return (
     <section ref={group} aria-label="独行">
-      <Card padding="none" elevated>
-        <ul className="divide-y divide-border">
-          {asking.map((s) => (
-            <li key={s.id}>
-              <SoloRow session={s} asks={asks} onOpen={onOpen} selected={s.id === selectedId} />
-            </li>
-          ))}
-          {/* The whole list, the asking ones too; no red dot of its own: those rows above have theirs. */}
-          <li>
-            <ListRow title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={onSolo} />
+      <ul className="flex flex-col gap-0.5">
+        {asking.map((s) => (
+          <li key={s.id}>
+            <SoloRow session={s} asks={asks} onOpen={onOpen} selected={s.id === selectedId} />
           </li>
-        </ul>
-      </Card>
+        ))}
+        {/* The whole list, the asking ones too; no red dot of its own: those rows above have theirs. */}
+        <li>
+          <ListRow title={`独行 · ${count} 个会话`} chevron label={`独行，${count} 个会话`} onOpen={onSolo} />
+        </li>
+      </ul>
     </section>
   );
 }
@@ -120,22 +118,22 @@ export function PhoneHome({
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
       <ConnectionLine />
-      <div className="min-h-0 flex-1 overflow-y-auto pt-2 pb-6">
-        <div className="flex flex-col gap-3 px-3">
-          <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
+      <div className="min-h-0 flex-1 overflow-y-auto pt-1 pb-6">
+        <div className="flex flex-col gap-3 px-2">
+          <div className="px-1">
+            <HubPluginApprovalNotice onOpen={onOpenPlugins} padded={false} />
+          </div>
           {keepers.length ? (
             <Rise arrived={arrived} index={0}>
-              <section aria-label="Smith" className="flex flex-col gap-2">
-                <SectionHeader inset title="Smith" />
-                <Card padding="none" elevated>
-                  <ul className="divide-y divide-border">
-                    {keepers.map((k) => (
-                      <li key={k.id}>
-                        <SmithRow keeper={k} asks={asks} onOpen={onOpen} dispatching={dispatchTo === k.id} onDispatch={(on) => setDispatchTo(on ? k.id : null)} />
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
+              <section aria-label="Smith" className="flex flex-col gap-1">
+                <SectionHeader title="Smith" />
+                <ul className="flex flex-col gap-0.5">
+                  {keepers.map((k) => (
+                    <li key={k.id}>
+                      <SmithRow keeper={k} asks={asks} onOpen={onOpen} dispatching={dispatchTo === k.id} onDispatch={(on) => setDispatchTo(on ? k.id : null)} />
+                    </li>
+                  ))}
+                </ul>
               </section>
             </Rise>
           ) : null}
@@ -147,27 +145,25 @@ export function PhoneHome({
             const more = group.leaders.length - shown.length;
             return (
               <Rise key={group.projectId} arrived={arrived} index={first + index}>
-                <section aria-label={`${group.project} 的 Leader`} className="flex flex-col gap-2">
+                <section aria-label={`${group.project} 的 Leader`} className="flex flex-col gap-1">
                   <ProjectHeading
                     project={group.project}
                     projectId={group.projectId}
                     trailing={index === 0 ? "在跑的 Leader" : undefined}
                     onOpen={onOpenProject ? () => onOpenProject(group.projectId) : undefined}
                   />
-                  <Card padding="none" elevated>
-                    <ul className="divide-y divide-border">
-                      {shown.map((l) => (
-                        <li key={l.id}>
-                          <LeaderRow leader={l} asks={asks} onOpen={onOpen} />
-                        </li>
-                      ))}
-                      {more > 0 ? (
-                        <li>
-                          <ListRow title={`还有 ${more} 个`} chevron label={`${group.project} 还有 ${more} 个 Leader`} onOpen={() => setUnfolded((now) => new Set(now).add(group.projectId))} />
-                        </li>
-                      ) : null}
-                    </ul>
-                  </Card>
+                  <ul className="flex flex-col gap-0.5">
+                    {shown.map((l) => (
+                      <li key={l.id}>
+                        <LeaderRow leader={l} asks={asks} onOpen={onOpen} />
+                      </li>
+                    ))}
+                    {more > 0 ? (
+                      <li>
+                        <ListRow title={`还有 ${more} 个`} chevron label={`${group.project} 还有 ${more} 个 Leader`} onOpen={() => setUnfolded((now) => new Set(now).add(group.projectId))} />
+                      </li>
+                    ) : null}
+                  </ul>
                 </section>
               </Rise>
             );
@@ -176,7 +172,7 @@ export function PhoneHome({
           {empty ? <NoSessionsH onDispatch={onDispatch} /> : null}
 
           <Rise arrived={arrived} index={first + groups.length}>
-            <div className="pt-1">
+            <div className="pt-2">
               <SoloGroup asks={asks} onOpen={onOpen} onSolo={onSolo} />
             </div>
           </Rise>
@@ -193,26 +189,26 @@ export function PhoneHome({
 function ProjectHeading({ project, projectId, trailing, onOpen }: { project: string; projectId?: string; trailing?: string; onOpen?: () => void }) {
   if (!onOpen) {
     return (
-      <div className="flex min-h-8 items-center gap-2 px-1 pt-3">
+      <div className="flex min-h-ctl-xs items-center gap-2 px-4 pt-3 pb-1">
         <ProjectAvatar project={project} projectId={projectId} size="xs" />
-        <h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-xs text-secondary outline-none">
+        <h2 tabIndex={-1} className="min-w-0 flex-1 truncate text-xs font-medium text-secondary outline-none">
           {project}
         </h2>
-        {trailing ? <span className="shrink-0 text-xs text-secondary">{trailing}</span> : null}
+        {trailing ? <span className="shrink-0 text-xs text-tertiary">{trailing}</span> : null}
       </div>
     );
   }
   return (
-    <h2 className="pt-2">
+    <h2 className="flex flex-col pt-3">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`打开项目 ${project}`}
-        className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1 text-left text-xs text-secondary transition-colors duration-fast outline-none hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11"
+        className="mx-1 flex min-h-ctl-row cursor-pointer items-center gap-2 rounded-md px-3 text-left text-xs font-medium text-secondary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <ProjectAvatar project={project} projectId={projectId} size="xs" />
         <span className="min-w-0 flex-1 truncate">{project}</span>
-        {trailing ? <span className="shrink-0 text-xs text-secondary">{trailing}</span> : null}
+        {trailing ? <span className="shrink-0 text-xs font-normal text-tertiary">{trailing}</span> : null}
         <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
       </button>
     </h2>

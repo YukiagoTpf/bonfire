@@ -128,12 +128,13 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
 
     // Claude launcher auto-selected, and cwd input visible on my-mac (no ledger cap).
     const launcherSelect = sheet.getByRole("combobox", { name: "启动配置" });
-    await expect(launcherSelect).toHaveValue("claude-default");
+    await expect(launcherSelect).toContainText("claude-default");
     const cwdInput = sheet.getByRole("textbox", { name: "工作目录" });
     await expect(cwdInput).toBeVisible();
 
     // Switching to dev-box (which advertises ledger cap) hides cwd and allows starting directly.
-    await sheet.getByRole("combobox", { name: "电脑与环境" }).selectOption("m-2/native");
+    await sheet.getByRole("combobox", { name: "电脑与环境" }).click();
+    await page.getByRole("option", { name: /dev-box/ }).click();
     await expect(cwdInput).toHaveCount(0);
     await sheet.getByRole("button", { name: "开启 Fire Keeper" }).click();
     await expect(sheet).toHaveCount(0);
@@ -165,7 +166,8 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
       await page.goto("/dev/frame/fire-keeper/swap-sheet?theme=light");
       const sheet = page.getByRole("dialog", { name: "换 agent" });
       await expect(sheet.getByRole("radio", { name: "等这一轮结束" })).toBeChecked();
-      await sheet.getByRole("combobox", { name: "启动配置" }).selectOption("claude-default");
+      await sheet.getByRole("combobox", { name: "启动配置" }).click();
+      await page.getByRole("option", { name: /claude-default/ }).click();
       await sheet.getByRole("button", { name: "换", exact: true }).click();
       await expect(page.getByText("正在交接…")).toBeVisible();
       await expect(page.getByText("已换成 Claude Code")).toBeVisible();

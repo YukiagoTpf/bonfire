@@ -74,19 +74,18 @@ export function FireKeeperPage({
   );
   const swapNotice = <FireKeeperSwapLine swap={swap} pending={pending} />;
   const historyLink = previous ? (
-    <button type="button" onClick={() => setViewingEnded(true)}
-      className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-secondary outline-none hover:text-text focus-visible:outline-2 focus-visible:outline-focus pointer-coarse:min-h-11">
+    <Button variant="ghost" size="sm" onClick={() => setViewingEnded(true)}>
       <span>看上次的对话</span>
-      <ForwardIcon aria-hidden className="size-3.5 shrink-0" />
-    </button>
+      <ForwardIcon aria-hidden />
+    </Button>
   ) : null;
 
   if (viewingEnded && previous) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-bg">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-surface px-2">
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-2">
           <IconButton icon={BackIcon} label="返回 Fire Keeper" onClick={() => setViewingEnded(false)} />
-          <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-text">上次的 Fire Keeper 对话</h2>
+          <h2 className="min-w-0 flex-1 truncate text-base font-medium text-text">上次的 Fire Keeper 对话</h2>
         </header>
         <div className="min-h-0 flex-1">
           <SessionView
@@ -174,12 +173,12 @@ export function FireKeeperPage({
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">
             {canStart ? (
-              <Button variant="primary" size="sm" onClick={() => setStartOpen(true)}>
+              <Button variant="primary" onClick={() => setStartOpen(true)}>
                 {`开一个 ${NAMES.superAgent}`}
               </Button>
             ) : null}
             {elsewhere?.go ? (
-              <Button variant="secondary" size="sm" onClick={elsewhere.go}>
+              <Button variant="secondary" onClick={elsewhere.go}>
                 {elsewhere.label}
               </Button>
             ) : null}
@@ -237,7 +236,7 @@ function FireKeeperSwapLine({ swap, pending }: { swap?: FireKeeperSwapView; pend
     phase === "unknown" ? "新 agent 可能已经启动，请查看当前状态" :
     SWAP_ERRORS[swap?.problem ?? ""] ?? "没换成 agent，请查看当前会话");
   return (
-    <div className="mx-auto w-full max-w-180 px-4 pt-2" aria-live="polite">
+    <div className="mx-auto w-full max-w-chat px-4 pt-2" aria-live="polite">
       <Notice tone={pending || phase === "unknown" ? "warning" : phase === "failed" ? "error" : "info"}>
         {message}
       </Notice>

@@ -91,7 +91,7 @@ func TestExecListSessionsAndReadHistory(t *testing.T) {
 		t.Fatalf("think = %#v", evs[1])
 	}
 	started, ok := evs[2].(runtime.ToolStartedEvent)
-	if !ok || started.ToolName != "commandExecution" || started.Summary != "echo hi" {
+	if !ok || started.ToolName != "exec" || started.Summary != "echo hi" {
 		t.Fatalf("tool start = %#v", evs[2])
 	}
 	done, ok := evs[3].(runtime.ToolCompletedEvent)

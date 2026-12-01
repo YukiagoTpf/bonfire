@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"mime"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 )
 
@@ -24,27 +27,28 @@ type itemEnvelope struct {
 }
 
 type threadItem struct {
-	Type             string          `json:"type"`
-	ID               string          `json:"id"`
-	Text             string          `json:"text"`
-	Phase            string          `json:"phase"`
-	Command          string          `json:"command"`
-	Status           string          `json:"status"`
-	ExitCode         *int            `json:"exitCode"`
-	AggregatedOutput string          `json:"aggregatedOutput"`
-	Changes          []fileChange    `json:"changes"`
-	Summary          []string        `json:"summary"`
-	Content          json.RawMessage `json:"content"`
-	ClientID         string          `json:"clientId"`
-	Kind             string          `json:"kind"`
-	AgentThreadID    string          `json:"agentThreadId"`
-	AgentPath        string          `json:"agentPath"`
-	Server           string          `json:"server"`
-	Tool             string          `json:"tool"`
-	Query            string          `json:"query"`
-	Arguments        json.RawMessage `json:"arguments"`
-	Result           json.RawMessage `json:"result"`
-	Error            json.RawMessage `json:"error"`
+	Type             string                     `json:"type"`
+	ID               string                     `json:"id"`
+	Text             string                     `json:"text"`
+	Phase            string                     `json:"phase"`
+	Command          string                     `json:"command"`
+	CommandActions   []agent.CodexCommandAction `json:"commandActions"`
+	Status           string                     `json:"status"`
+	ExitCode         *int                       `json:"exitCode"`
+	AggregatedOutput string                     `json:"aggregatedOutput"`
+	Changes          []fileChange               `json:"changes"`
+	Summary          []string                   `json:"summary"`
+	Content          json.RawMessage            `json:"content"`
+	ClientID         string                     `json:"clientId"`
+	Kind             string                     `json:"kind"`
+	AgentThreadID    string                     `json:"agentThreadId"`
+	AgentPath        string                     `json:"agentPath"`
+	Server           string                     `json:"server"`
+	Tool             string                     `json:"tool"`
+	Query            string                     `json:"query"`
+	Arguments        json.RawMessage            `json:"arguments"`
+	Result           json.RawMessage            `json:"result"`
+	Error            json.RawMessage            `json:"error"`
 }
 
 type fileChange struct {
@@ -53,17 +57,16 @@ type fileChange struct {
 	Kind json.RawMessage `json:"kind"`
 }
 
-// deletes: the change deletes its file; kind is {"type":"delete"} (or,
-// older, the bare string).
-func (c fileChange) deletes() bool {
+// changeKind also accepts the older bare string form.
+func (c fileChange) changeKind() string {
 	var k struct {
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(c.Kind, &k) == nil && k.Type != "" {
-		return k.Type == "delete"
+		return k.Type
 	}
 	s, _ := jsonString(c.Kind)
-	return s == "delete"
+	return s
 }
 
 type userContent struct {
@@ -132,54 +135,83 @@ func phaseOf(phase string) string {
 	}
 }
 
-func toolKindOf(itemType string) (runtime.ToolKind, string) {
-	switch itemType {
+// toolRows decodes the same tool uses for live and historical items.
+func toolRows(meta runtime.EventMeta, item threadItem, raw json.RawMessage) []runtime.ToolStartedEvent {
+	row := runtime.ToolStartedEvent{EventMeta: meta, ToolUseID: item.ID, ToolKind: runtime.ToolOther}
+	switch item.Type {
 	case "fileChange":
-		return runtime.ToolEdit, "fileChange"
+		row.ToolName, row.ToolKind = "apply_patch", runtime.ToolEdit
+		if len(item.Changes) > 0 {
+			return patchRows(row, item.Changes)
+		}
 	case "commandExecution":
-		return runtime.ToolRun, "commandExecution"
+		desc := agent.DescribeCodexCommand(item.Command, item.CommandActions)
+		row.ToolName, row.ToolKind = "exec", runtime.ToolRun
+		switch desc.Kind {
+		case pb.ToolKind_TOOL_KIND_READ:
+			row.ToolKind = runtime.ToolRead
+		case pb.ToolKind_TOOL_KIND_SEARCH:
+			row.ToolKind = runtime.ToolSearch
+		}
+		row.Summary, row.InputJSON, row.FilePath = agent.Brief(desc.Summary, 120), desc.Summary, desc.Path
 	case "webSearch":
-		return runtime.ToolWeb, "webSearch"
+		row.ToolName, row.ToolKind, row.Summary = "webSearch", runtime.ToolWeb, agent.Brief(item.Query, 120)
 	case "mcpToolCall":
-		return runtime.ToolOther, "mcpToolCall"
+		row.ToolName = cmp.Or(item.Tool, item.Server, "mcpToolCall")
+		if item.Server != "" && item.Tool != "" {
+			row.ToolName = item.Server + "." + item.Tool
+		}
+		row.Summary = agent.Brief(row.ToolName, 120)
+		if args := bytes.TrimSpace(item.Arguments); len(args) > 0 && !bytes.Equal(args, []byte("null")) {
+			row.InputJSON = string(args)
+		}
 	case "collabAgentToolCall":
-		return runtime.ToolAgent, "collabAgentToolCall"
+		row.ToolName, row.ToolKind = "collabAgentToolCall", runtime.ToolAgent
 	default:
-		return runtime.ToolOther, itemType
+		row.ToolName = strings.ToLower(item.Type)
+		row.Summary = row.ToolName
+		row.InputJSON = string(raw)
 	}
+	return []runtime.ToolStartedEvent{row}
 }
 
-func diffStats(diff string) (added, removed uint32) {
-	for _, line := range strings.Split(diff, "\n") {
-		if strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") {
-			continue
+func patchRows(base runtime.ToolStartedEvent, changes []fileChange) []runtime.ToolStartedEvent {
+	changes = slices.Clone(changes)
+	slices.SortStableFunc(changes, func(a, b fileChange) int { return cmp.Compare(a.Path, b.Path) })
+	rows := make([]runtime.ToolStartedEvent, 0, len(changes))
+	for i, change := range changes {
+		row := base
+		if i > 0 {
+			row.ToolUseID = fmt.Sprintf("%s#%d", base.ToolUseID, i)
 		}
-		if strings.HasPrefix(line, "+") {
-			added++
-		} else if strings.HasPrefix(line, "-") {
-			removed++
+		row.FilePath, row.Summary, row.InputJSON = change.Path, agent.Brief(change.Path, 120), change.Diff
+		// The app-server sends file contents for adds and deletes and a unified diff for updates.
+		switch change.changeKind() {
+		case "add":
+			row.LinesAdded, row.Diff = agent.Lines(change.Diff), agent.AddedDiff(change.Diff)
+		case "delete":
+			row.LinesRemoved, row.Diff = agent.Lines(change.Diff), agent.RemovedDiff(change.Diff)
+		default:
+			row.LinesAdded, row.LinesRemoved = agent.DiffDelta(change.Diff)
+			row.Diff = agent.UnifiedDiff(change.Diff)
 		}
+		rows = append(rows, row)
 	}
-	return added, removed
+	return rows
 }
 
-func firstChange(changes []fileChange) (path, diff string) {
-	if len(changes) == 0 {
-		return "", ""
+func toolResult(row runtime.ToolStartedEvent, item threadItem, output string) runtime.ToolCompletedEvent {
+	return runtime.ToolCompletedEvent{
+		EventMeta:    row.EventMeta,
+		ToolUseID:    row.ToolUseID,
+		Output:       output,
+		IsError:      item.Status == "failed" || item.Status == "declined" || (item.ExitCode != nil && *item.ExitCode != 0),
+		ExitCode:     item.ExitCode,
+		FilePath:     row.FilePath,
+		LinesAdded:   row.LinesAdded,
+		LinesRemoved: row.LinesRemoved,
+		Diff:         row.Diff,
 	}
-	var b strings.Builder
-	for _, c := range changes {
-		if path == "" {
-			path = c.Path
-		}
-		if c.Diff != "" {
-			if b.Len() > 0 {
-				b.WriteByte('\n')
-			}
-			b.WriteString(c.Diff)
-		}
-	}
-	return path, b.String()
 }
 
 func thinkingText(summary []string) string {
@@ -322,33 +354,6 @@ func granularObject(raw json.RawMessage) (json.RawMessage, bool) {
 	return append(json.RawMessage(nil), raw...), true
 }
 
-// toolSummary is the one-line label of a tool item. MCP calls read server/tool.
-func toolSummary(item threadItem, path string) string {
-	if item.Type == "mcpToolCall" {
-		switch {
-		case item.Server != "" && item.Tool != "":
-			return item.Server + "/" + item.Tool
-		case item.Tool != "":
-			return item.Tool
-		}
-	}
-	return firstNonEmpty(item.Command, item.Query, path)
-}
-
-// toolInput is the tool's input as shown on the card: the command, or an MCP
-// call's arguments.
-func toolInput(item threadItem) string {
-	if item.Command != "" {
-		return item.Command
-	}
-	if item.Type == "mcpToolCall" {
-		if args := bytes.TrimSpace(item.Arguments); len(args) > 0 && !bytes.Equal(args, []byte("null")) {
-			return string(args)
-		}
-	}
-	return ""
-}
-
 // toolOutput is a finished tool item's output: command output, an MCP call's
 // result, or its error message.
 func toolOutput(item threadItem) string {
@@ -446,11 +451,16 @@ func fileChangeOptions() []runtime.PermissionOption {
 }
 
 type approvalParams struct {
-	ThreadID           string          `json:"threadId"`
-	TurnID             string          `json:"turnId"`
-	ItemID             string          `json:"itemId"`
-	ApprovalID         string          `json:"approvalId"`
-	Command            approvalCommand `json:"command"`
+	ThreadID       string                     `json:"threadId"`
+	TurnID         string                     `json:"turnId"`
+	ItemID         string                     `json:"itemId"`
+	CallID         string                     `json:"callId"` // legacy approval request
+	ApprovalID     string                     `json:"approvalId"`
+	Command        approvalCommand            `json:"command"`
+	CommandActions []agent.CodexCommandAction `json:"commandActions"`
+	FileChanges    map[string]struct {
+		Type string `json:"type"`
+	} `json:"fileChanges"` // legacy patch approval carries changes on the request itself
 	Reason             string          `json:"reason"`
 	GrantRoot          string          `json:"grantRoot"`
 	Cwd                string          `json:"cwd"`
@@ -464,6 +474,34 @@ type approvalParams struct {
 type approvalCommand struct {
 	Text string   // the command line as shown
 	Argv []string // set when the server sent a vector
+}
+
+// summary removes a shell wrapper only when Codex supplied the entire script
+// as one action. An approval must still show the exact command if the parsed
+// actions omit or rearrange any part of it.
+func (c approvalCommand) summary(actions []agent.CodexCommandAction) string {
+	if len(actions) != 1 || actions[0].Command == "" {
+		return c.Text
+	}
+	shell, args, _ := strings.Cut(c.Text, " ")
+	switch filepath.Base(shell) {
+	case "sh", "bash", "zsh", "dash", "ksh":
+		for _, flag := range []string{"-c", "-lc"} {
+			if displayArgv([]string{flag, actions[0].Command}) == args {
+				return actions[0].Command
+			}
+		}
+	}
+	return c.Text
+}
+
+func legacyFileChangeOptions() []runtime.PermissionOption {
+	return []runtime.PermissionOption{
+		{ID: "approved", Label: "Allow once", Kind: runtime.PermAllowOnce},
+		{ID: "approved_for_session", Label: "Allow for this session", Kind: runtime.PermAllowSession},
+		{ID: `{"denied":{"rejection":""}}`, Label: "Decline", Kind: runtime.PermDenyOnce},
+		{ID: "abort", Label: "Cancel", Kind: runtime.PermCancel},
+	}
 }
 
 func (c *approvalCommand) UnmarshalJSON(b []byte) error {

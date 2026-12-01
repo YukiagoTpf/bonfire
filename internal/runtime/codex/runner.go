@@ -35,8 +35,10 @@ type rpcResult struct {
 // settling and persisting go oldest first, so the settled list's eviction of
 // its oldest entry is deterministic.
 type openTool struct {
-	turnID string
-	seq    uint64
+	turnID      string
+	seq         uint64
+	patchPaths  string // only on the first row of a patch, for approvals
+	deletedPath string
 }
 
 type openIx struct {
@@ -45,7 +47,7 @@ type openIx struct {
 	itemID     string
 	approvalID string
 	kind       runtime.InteractionKind
-	detail     string // command | file | permissions | question | form
+	detail     string // command | file | legacy-file | permissions | question | form
 	turnID     string
 	answering  bool
 	payload    json.RawMessage
@@ -119,8 +121,6 @@ type runner struct {
 	granular       json.RawMessage
 	sandboxes      map[string]json.RawMessage
 	profile        string
-	forking        int
-	forkKids       map[string]struct{}
 	partial        []byte
 	userMsgs       map[string]int
 	clientByText   map[string]string
@@ -128,12 +128,10 @@ type runner struct {
 	openIxs        map[string]*openIx
 	openTools      map[string]openTool
 	toolSeq        uint64
-	settledTools   []string // settled at turn end or exit, before Codex completed them; oldest first
-	fileNotes      map[string]string
-	fileDeletes    map[string]string // item id -> a file its change deletes
-	steers         []steerMsg        // accepted, not yet read; oldest first
-	noSteerTurn    string            // the active turn is a compaction: Codex takes no steer
-	interruptTurn  string            // the turn the user interrupted: its unread steers are cancelled
+	settledTools   []string   // settled at turn end or exit, before Codex completed them; oldest first
+	steers         []steerMsg // accepted, not yet read; oldest first
+	noSteerTurn    string     // the active turn is a compaction: Codex takes no steer
+	interruptTurn  string     // the turn the user interrupted: its unread steers are cancelled
 	turnUsage      map[string]*runtime.TurnUsage
 	usageOrder     []string // turn ids, oldest first; snapshot keeps the newest
 	turnDone       map[string]struct{}
@@ -173,14 +171,11 @@ func newRunner(host runtime.Host, tr runtime.Transport, holderID string, req run
 		explicitCollab: req.Options.CollaborationMode,
 		nextRPC:        1,
 		sandboxes:      map[string]json.RawMessage{},
-		forkKids:       map[string]struct{}{},
 		userMsgs:       map[string]int{},
 		clientByText:   map[string]string{},
 		pending:        map[string]pendingCall{},
 		openIxs:        map[string]*openIx{},
 		openTools:      map[string]openTool{},
-		fileNotes:      map[string]string{},
-		fileDeletes:    map[string]string{},
 		turnUsage:      map[string]*runtime.TurnUsage{},
 		turnDone:       map[string]struct{}{},
 		bgTasks:        map[string]runtime.BackgroundTask{},
@@ -429,7 +424,13 @@ func (r *runner) snapshotLocked(eventSeq uint64) runtime.RunnerState {
 		}
 	}
 	for _, id := range r.openToolIDsLocked("") {
-		st.Tools = append(st.Tools, storedTool{ID: id, TurnID: r.openTools[id].turnID})
+		tool := r.openTools[id]
+		st.Tools = append(st.Tools, storedTool{
+			ID:          id,
+			TurnID:      tool.turnID,
+			PatchPaths:  cutText(tool.patchPaths, maxStoredText),
+			DeletedPath: cutText(tool.deletedPath, maxStoredText),
+		})
 	}
 	var tasks []runtime.BackgroundTask
 	for _, t := range r.bgTasks {
@@ -840,6 +841,8 @@ func cancelReply(ix *openIx) (result any, ok bool) {
 		return map[string]any{"permissions": map[string]any{}, "scope": "turn"}, true
 	case "question":
 		return nil, false
+	case "legacy-file":
+		return map[string]any{"decision": "abort"}, true
 	default:
 		return map[string]any{"decision": "cancel"}, true
 	}
@@ -1274,10 +1277,6 @@ func (r *runner) applyCollabLocked(mode string) {
 	}
 }
 
-// maxForkKids bounds the forks whose stray notifications are kept off the
-// parent's timeline.
-const maxForkKids = 16
-
 func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionRef, error) {
 	latest := at.IsEmpty()
 	if latest && !r.caps.Fork {
@@ -1297,16 +1296,6 @@ func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 		// lastTurnId forks through that turn, inclusive.
 		params["lastTurnId"] = r.resolveTurn(at)
 	}
-	// The fork is loaded into this app-server and announces itself (MCP
-	// startup) before thread/fork returns. Those notifications are not ours.
-	r.mu.Lock()
-	r.forking++
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		r.forking--
-		r.mu.Unlock()
-	}()
 	raw, err := r.call(ctx, "thread/fork", params)
 	if err != nil {
 		if serverMissing(err) {
@@ -1324,12 +1313,6 @@ func (r *runner) Fork(ctx context.Context, at runtime.TurnRef) (runtime.SessionR
 	if child == "" {
 		return runtime.SessionRef{}, fmt.Errorf("codex thread/fork: missing thread id")
 	}
-	r.mu.Lock()
-	if len(r.forkKids) >= maxForkKids {
-		r.forkKids = map[string]struct{}{}
-	}
-	r.forkKids[child] = struct{}{}
-	r.mu.Unlock()
 	ref := runtime.SessionRef{Agent: runtime.KindCodex, NativeID: child}
 	// Drop the fork from this process so its events stay out of the parent.
 	// The fork exists either way; its id must reach the caller.

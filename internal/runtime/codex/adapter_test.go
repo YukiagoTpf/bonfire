@@ -107,6 +107,7 @@ func TestContractSuite(t *testing.T) {
 					tr.PushStdoutLine(`{"method":"codex/test/unknown","params":{"hello":"world"}}`)
 				},
 				UnknownRawType: "codex:codex/test/unknown",
+				UnknownHidden:  true,
 				InjectNoise: func(tr *runtimetest.ReplayTransport) {
 					tr.PushStdoutLine(`{"method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"my-mac"}}`)
 				},

@@ -2,9 +2,11 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -249,7 +251,7 @@ func (r *runner) emit(ev runtime.Event) {
 func (r *runner) onLine(line []byte) {
 	var msg rpcMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
-		r.emit(runtime.NewRawEvent(r.meta(""), "codex:nonjson", "unparsed stdout", line))
+		r.emit(r.rawEvent("nonjson", line))
 		return
 	}
 	if msg.isResponse() {
@@ -658,10 +660,12 @@ func (r *runner) replyError(ctx context.Context, id json.RawMessage, code int, m
 
 func (r *runner) onServerRequest(msg rpcMessage) {
 	switch msg.Method {
-	case "item/commandExecution/requestApproval", "execCommandApproval", "applyPatchApproval":
+	case "item/commandExecution/requestApproval", "execCommandApproval":
 		r.openPermission(msg, "command")
 	case "item/fileChange/requestApproval":
 		r.openPermission(msg, "file")
+	case "applyPatchApproval":
+		r.openPermission(msg, "legacy-file")
 	case "item/permissions/requestApproval":
 		r.openPermission(msg, "permissions")
 	case "item/tool/requestUserInput":
@@ -669,7 +673,7 @@ func (r *runner) onServerRequest(msg rpcMessage) {
 	case "mcpServer/elicitation/request":
 		r.openElicitation(msg)
 	default:
-		r.emit(r.rawEvent(msg.Method, msg.Params, true))
+		r.emit(r.rawEvent(msg.Method, msg.Params))
 		_ = r.replyError(context.Background(), msg.ID, -32601, "method not found")
 	}
 }
@@ -677,10 +681,16 @@ func (r *runner) onServerRequest(msg rpcMessage) {
 func (r *runner) openPermission(msg rpcMessage, detail string) {
 	var p approvalParams
 	_ = json.Unmarshal(msg.Params, &p)
+	p.ItemID = cmp.Or(p.ItemID, p.CallID)
+	if detail == "legacy-file" && p.TurnID == "" {
+		r.mu.Lock()
+		p.TurnID = r.activeTurn
+		r.mu.Unlock()
+	}
 	native := approvalNativeKey(p.ItemID, p.ApprovalID, idKey(msg.ID))
 	opts := permissionOptions(p.AvailableDecisions)
-	toolName := "commandExecution"
-	summary := p.Command.Text
+	toolName, toolKind := "exec", runtime.ToolRun
+	summary := p.Command.summary(p.CommandActions)
 	input := p.Command.Text
 	// Judged here on the whole command: a card kept across a restart keeps
 	// only its start. A vector is judged as one, not re-split from the
@@ -692,17 +702,22 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 	}
 	verdict := danger.Check(toolName, "", judged, p.Command.Text)
 	switch detail {
-	case "file":
-		toolName = "fileChange"
+	case "file", "legacy-file":
+		toolName, toolKind = "apply_patch", runtime.ToolEdit
 		opts = fileChangeOptions()
-		summary = fileChangeSummary(p, r.noteFor(p.ItemID))
+		paths, deleted := r.patchApprovalFiles(p.ItemID)
+		if detail == "legacy-file" {
+			opts = legacyFileChangeOptions()
+			paths, deleted = legacyPatchFiles(p)
+		}
+		summary = cmp.Or(paths, p.GrantRoot)
 		input = summary
 		verdict = danger.Verdict{}
-		if path := r.deletedBy(p.ItemID); path != "" {
-			verdict = danger.FileDelete(path)
+		if deleted != "" {
+			verdict = danger.FileDelete(deleted)
 		}
 	case "permissions":
-		toolName = "permissions"
+		toolName, toolKind = "permissions", ""
 		opts = []runtime.PermissionOption{
 			{ID: "turn", Label: "Allow for this turn", Kind: runtime.PermAllowOnce},
 			{ID: "session", Label: "Allow for this session", Kind: runtime.PermAllowSession},
@@ -736,6 +751,7 @@ func (r *runner) openPermission(msg rpcMessage, detail string) {
 		Title:           "Permission",
 		Permission: &runtime.PermissionReq{
 			ToolName:           toolName,
+			ToolKind:           string(toolKind),
 			Summary:            summary,
 			Input:              input,
 			Reason:             p.Reason,
@@ -763,7 +779,7 @@ func (r *runner) openElicitation(msg rpcMessage) {
 	switch p.Mode {
 	case "form", "openai/form", "openaiForm":
 	default:
-		r.emit(r.rawEvent(msg.Method, msg.Params, true))
+		r.emit(r.rawEvent(msg.Method, msg.Params))
 		_ = r.reply(context.Background(), msg.ID, map[string]any{"action": "cancel", "content": nil, "_meta": nil})
 		return
 	}
@@ -812,31 +828,26 @@ func approvalNativeKey(itemID, approvalID, rpc string) string {
 	return itemID
 }
 
-func (r *runner) noteFor(itemID string) string {
+func (r *runner) patchApprovalFiles(itemID string) (paths, deleted string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.fileNotes[itemID]
+	tool := r.openTools[itemID]
+	return tool.patchPaths, tool.deletedPath
 }
 
-// deletedBy is a file the change being approved deletes; "" if none.
-func (r *runner) deletedBy(itemID string) string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.fileDeletes[itemID]
-}
-
-func fileChangeSummary(p approvalParams, changes string) string {
-	var parts []string
-	if p.Reason != "" {
-		parts = append(parts, p.Reason)
+func legacyPatchFiles(p approvalParams) (paths, deleted string) {
+	files := make([]string, 0, len(p.FileChanges))
+	for path := range p.FileChanges {
+		files = append(files, path)
 	}
-	if p.GrantRoot != "" {
-		parts = append(parts, "grant "+p.GrantRoot)
+	slices.Sort(files)
+	for _, path := range files {
+		if p.FileChanges[path].Type == "delete" {
+			deleted = path
+			break
+		}
 	}
-	if changes != "" {
-		parts = append(parts, changes)
-	}
-	return strings.Join(parts, "; ")
+	return strings.Join(files, ", "), deleted
 }
 
 func (r *runner) openQuestion(msg rpcMessage) {
@@ -947,13 +958,13 @@ func (r *runner) cancelOpen(ctx context.Context, turnID string) {
 
 func (r *runner) onNotify(method string, params json.RawMessage) {
 	if _, noise := noiseMethods[method]; noise {
-		r.emit(r.rawEvent(method, params, false))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
 	if !r.acceptThread(params) {
 		// A fork announces itself in this process (MCP startup) before
 		// thread/fork returns and before it is unsubscribed: not this session's.
-		r.emit(r.rawEvent(method, params, !r.forkNoise(threadIDOf(params))))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
 	switch method {
@@ -963,6 +974,8 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 		r.onTurnStarted(method, params)
 	case "turn/completed":
 		r.onTurnCompleted(method, params)
+	case "turn/plan/updated":
+		r.onPlanUpdated(params)
 	case "item/started":
 		r.onItem(params, false)
 	case "item/completed":
@@ -993,37 +1006,26 @@ func (r *runner) onNotify(method string, params json.RawMessage) {
 		var body struct {
 			Message string `json:"message"`
 		}
-		_ = json.Unmarshal(params, &body)
-		r.emit(runtime.NoticeEvent{EventMeta: r.meta(""), NoticeKind: "warning", Text: body.Message})
+		if json.Unmarshal(params, &body) == nil && body.Message != "" {
+			r.emit(runtime.NoticeEvent{EventMeta: r.meta(""), NoticeKind: "warning", Text: body.Message})
+		}
 	case "mcpServer/startupStatus/updated":
 		if st, ok := mcpFrom(params); ok {
 			r.noteMCP(st)
 			return
 		}
-		r.emit(r.rawEvent(method, params, true))
+		r.emit(r.rawEvent(method, params))
 	case "account/rateLimits/updated":
 		if qs := quotaFrom(params); len(qs) > 0 {
 			r.emit(runtime.SessionMetaEvent{EventMeta: r.meta(""), Quotas: qs})
 			return
 		}
-		r.emit(r.rawEvent(method, params, true))
+		r.emit(r.rawEvent(method, params))
 	case "thread/compacted":
 		r.emit(runtime.NoticeEvent{EventMeta: r.meta(""), NoticeKind: "compacted", Text: "compacted"})
 	default:
-		r.emit(r.rawEvent(method, params, true))
+		r.emit(r.rawEvent(method, params))
 	}
-}
-
-// forkNoise reports whether a notification for threadID belongs to a fork this
-// runner made: one in flight (its id is not known yet), or a known fork.
-func (r *runner) forkNoise(threadID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.forking > 0 {
-		return true
-	}
-	_, ok := r.forkKids[threadID]
-	return ok
 }
 
 // signalTurnWaitLocked wakes Interrupt. Caller holds r.mu.
@@ -1063,7 +1065,7 @@ func (r *runner) onTurnStarted(method string, params json.RawMessage) {
 	// local counter that would collide with an earlier turn.
 	id := turnIDOf(params)
 	if id == "" {
-		r.emit(r.rawEvent(method, params, true))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
 	r.mu.Lock()
@@ -1109,36 +1111,18 @@ func (r *runner) onTurnCompleted(method string, params json.RawMessage) {
 	var body struct {
 		ThreadID string `json:"threadId"`
 		Turn     struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-			Error  *struct {
-				Message string          `json:"message"`
-				Info    json.RawMessage `json:"codexErrorInfo"`
-			} `json:"error"`
+			ID     string     `json:"id"`
+			Status string     `json:"status"`
+			Error  *turnError `json:"error"`
 		} `json:"turn"`
 	}
 	_ = json.Unmarshal(params, &body)
 	id := body.Turn.ID
 	if id == "" {
-		r.emit(r.rawEvent(method, params, true))
+		r.emit(r.rawEvent(method, params))
 		return
 	}
-	status := runtime.TurnCompleted
-	switch body.Turn.Status {
-	case "interrupted":
-		status = runtime.TurnInterrupted
-	case "failed":
-		status = runtime.TurnFailed
-	case "cancelled":
-		status = runtime.TurnCancelled
-	}
-	var apiErr *runtime.APIError
-	if body.Turn.Error != nil && body.Turn.Error.Message != "" {
-		apiErr = classifyAPIError(body.Turn.Error.Message, httpStatus(body.Turn.Error.Info))
-		if status == runtime.TurnFailed {
-			apiErr.GaveUp = true
-		}
-	}
+	status, apiErr := turnOutcome(body.Turn.Status, body.Turn.Error)
 	r.mu.Lock()
 	// Remembered so a late turn/start result or turn/started cannot reopen it.
 	r.turnDone[id] = struct{}{}
@@ -1197,7 +1181,7 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 	_ = json.Unmarshal(params, &env)
 	item, ok := parseItem(env.Item)
 	if !ok {
-		r.emit(r.rawEvent("item", params, true))
+		r.emit(r.rawEvent("item", params))
 		return
 	}
 	turnID := env.TurnID
@@ -1324,72 +1308,61 @@ func (r *runner) onItem(params json.RawMessage, done bool) {
 			r.emit(runtime.NoticeEvent{EventMeta: r.meta(turnID), NoticeKind: "compacted", Text: "context compacted"})
 		}
 	default:
-		kind, name := toolKindOf(item.Type)
-		if item.Type == "commandExecution" || item.Type == "fileChange" || item.Type == "webSearch" || item.Type == "mcpToolCall" || item.Type == "collabAgentToolCall" {
-			r.onTool(turnID, item, kind, name, done)
-			return
-		}
-		r.emit(r.rawEvent("item/"+item.Type, params, true))
+		r.onTool(turnID, item, env.Item, done)
 	}
 }
 
-func (r *runner) onTool(turnID string, item threadItem, kind runtime.ToolKind, name string, done bool) {
-	path, diff := firstChange(item.Changes)
-	added, removed := diffStats(diff)
-	if item.Type == "fileChange" {
-		r.mu.Lock()
-		r.fileNotes[item.ID] = strings.TrimSpace(path + " " + item.Command)
-		for _, c := range item.Changes {
-			if c.deletes() {
-				r.fileDeletes[item.ID] = c.Path
-				break
-			}
-		}
-		r.mu.Unlock()
+func (r *runner) onTool(turnID string, item threadItem, raw json.RawMessage, done bool) {
+	if item.ID == "" {
+		return
 	}
+	rows := toolRows(r.meta(turnID), item, raw)
 	if !done {
 		r.mu.Lock()
-		r.addOpenToolLocked(item.ID, turnID)
+		for _, row := range rows {
+			r.addOpenToolLocked(row.ToolUseID, turnID)
+		}
+		if item.Type == "fileChange" {
+			files := make([]string, 0, len(rows))
+			for _, row := range rows {
+				if row.FilePath != "" {
+					files = append(files, row.FilePath)
+				}
+			}
+			tool := r.openTools[item.ID]
+			tool.patchPaths = strings.Join(files, ", ")
+			tool.deletedPath = ""
+			for _, change := range item.Changes {
+				if change.changeKind() == "delete" {
+					tool.deletedPath = change.Path
+					break
+				}
+			}
+			r.openTools[item.ID] = tool
+		}
 		r.mu.Unlock()
-		r.emit(runtime.ToolStartedEvent{
-			EventMeta:    r.meta(turnID),
-			ToolUseID:    item.ID,
-			ToolName:     name,
-			ToolKind:     kind,
-			Summary:      toolSummary(item, path),
-			InputJSON:    toolInput(item),
-			FilePath:     path,
-			LinesAdded:   added,
-			LinesRemoved: removed,
-			Diff:         diff,
-		})
+		for _, row := range rows {
+			r.emit(row)
+		}
 		return
 	}
-	r.mu.Lock()
-	delete(r.openTools, item.ID)
-	delete(r.fileNotes, item.ID)
-	delete(r.fileDeletes, item.ID)
-	settled := r.takeSettledLocked(item.ID)
-	r.mu.Unlock()
-	if settled {
-		// Already completed when its turn ended; one completion per tool.
-		return
+	output := toolOutput(item)
+	for _, row := range rows {
+		r.mu.Lock()
+		_, started := r.openTools[row.ToolUseID]
+		delete(r.openTools, row.ToolUseID)
+		settled := r.takeSettledLocked(row.ToolUseID)
+		r.mu.Unlock()
+		if settled {
+			// Already completed when its turn ended; one completion per tool.
+			continue
+		}
+		if !started {
+			// Some items are announced only on completion.
+			r.emit(row)
+		}
+		r.emit(toolResult(row, item, output))
 	}
-	isErr := item.Status == "failed" || item.Status == "declined"
-	if item.ExitCode != nil && *item.ExitCode != 0 {
-		isErr = true
-	}
-	r.emit(runtime.ToolCompletedEvent{
-		EventMeta:    r.meta(turnID),
-		ToolUseID:    item.ID,
-		Output:       toolOutput(item),
-		IsError:      isErr,
-		ExitCode:     item.ExitCode,
-		FilePath:     path,
-		LinesAdded:   added,
-		LinesRemoved: removed,
-		Diff:         diff,
-	})
 }
 
 // takeSettledLocked removes tool id from the settled list and reports
@@ -1445,6 +1418,31 @@ func (r *runner) onPlanDelta(params json.RawMessage) {
 		return
 	}
 	r.emit(runtime.TextDeltaEvent{EventMeta: r.meta(env.TurnID), ItemID: env.ItemID, Delta: env.Delta})
+}
+
+func (r *runner) onPlanUpdated(params json.RawMessage) {
+	var body struct {
+		TurnID string `json:"turnId"`
+		Plan   []struct {
+			Step   string `json:"step"`
+			Status string `json:"status"`
+		} `json:"plan"`
+	}
+	if err := json.Unmarshal(params, &body); err != nil || body.TurnID == "" || body.Plan == nil {
+		return
+	}
+	items := make([]runtime.TodoItem, 0, len(body.Plan))
+	for i, step := range body.Plan {
+		status := runtime.TodoPending
+		switch step.Status {
+		case "inProgress":
+			status = runtime.TodoInProgress
+		case "completed":
+			status = runtime.TodoDone
+		}
+		items = append(items, runtime.TodoItem{ID: body.TurnID + "#" + strconv.Itoa(i), Text: step.Step, Status: status})
+	}
+	r.emit(runtime.TodoUpdatedEvent{EventMeta: r.meta(body.TurnID), Items: items})
 }
 
 func (r *runner) onThinkingDelta(params json.RawMessage) {
@@ -1617,9 +1615,9 @@ func (r *runner) onError(params json.RawMessage) {
 	})
 }
 
-func (r *runner) rawEvent(method string, params json.RawMessage, visible bool) runtime.RawEvent {
+func (r *runner) rawEvent(method string, params json.RawMessage) runtime.RawEvent {
 	ev := runtime.NewRawEvent(r.meta(""), "codex:"+method, method, params)
-	ev.Visible = visible
+	ev.Visible = false
 	return ev
 }
 
@@ -1664,15 +1662,6 @@ func (r *runner) stderrSuffix() string {
 	return ": " + s
 }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func stampSeq(ev runtime.Event, seq uint64) runtime.Event {
 	switch e := ev.(type) {
 	case runtime.SessionBoundEvent:
@@ -1715,6 +1704,9 @@ func stampSeq(ev runtime.Event, seq uint64) runtime.Event {
 		e.Seq = seq
 		return e
 	case runtime.ToolCompletedEvent:
+		e.Seq = seq
+		return e
+	case runtime.TodoUpdatedEvent:
 		e.Seq = seq
 		return e
 	case runtime.NoticeEvent:

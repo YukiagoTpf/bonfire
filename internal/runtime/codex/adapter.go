@@ -319,6 +319,9 @@ func (r *runner) restore(st storedState) {
 	for _, tool := range st.Tools {
 		if tool.ID != "" {
 			r.addOpenToolLocked(tool.ID, tool.TurnID)
+			open := r.openTools[tool.ID]
+			open.patchPaths, open.deletedPath = tool.PatchPaths, tool.DeletedPath
+			r.openTools[tool.ID] = open
 		}
 	}
 	for _, task := range st.Tasks {
@@ -616,6 +619,8 @@ type storedSteer struct {
 }
 
 type storedTool struct {
-	ID     string `json:"id"`
-	TurnID string `json:"turn_id,omitempty"`
+	ID          string `json:"id"`
+	TurnID      string `json:"turn_id,omitempty"`
+	PatchPaths  string `json:"patch_paths,omitempty"`
+	DeletedPath string `json:"deleted_path,omitempty"`
 }

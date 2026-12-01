@@ -11,12 +11,17 @@ import (
 // noiseMethods are high-volume app-server notifications that are not conversation.
 // They are still reported as RawEvent with Visible false.
 var noiseMethods = map[string]struct{}{
-	"remoteControl/status/changed": {},
-	"thread/readState/changed":     {},
-	"turn/moderationMetadata":      {},
-	"account/updated":              {},
-	"hook/started":                 {},
-	"hook/completed":               {},
+	"remoteControl/status/changed":              {},
+	"thread/readState/changed":                  {},
+	"turn/moderationMetadata":                   {},
+	"account/updated":                           {},
+	"hook/started":                              {},
+	"hook/completed":                            {},
+	"item/commandExecution/terminalInteraction": {},
+	"item/fileChange/outputDelta":               {},
+	"item/fileChange/patchUpdated":              {},
+	"item/mcpToolCall/progress":                 {},
+	"item/reasoning/summaryPartAdded":           {},
 	// Codex's own after-turn queue. This adapter never uses it (after-turn
 	// queueing is RuntimeEnv's), so a change is not conversation.
 	"thread/queue/changed": {},

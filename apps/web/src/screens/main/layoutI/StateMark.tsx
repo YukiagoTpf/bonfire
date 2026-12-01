@@ -28,7 +28,7 @@ export const STATE_WORDS: Record<IState, string> = {
  * - ended: a check, on a Leader's tab; idle: nothing.
  */
 export function StateMark({ state, slot = true }: { state: IState; slot?: boolean }) {
-  const box = cn("inline-flex shrink-0 items-center justify-center", slot && "w-3");
+  const box = cn("inline-flex shrink-0 items-center justify-center", slot && "size-2.5");
   const mark = (() => {
     switch (state) {
       case "asks":
@@ -40,7 +40,7 @@ export function StateMark({ state, slot = true }: { state: IState; slot?: boolea
       case "error":
         return (
           <span aria-hidden data-mark="error" className={cn(box, "text-danger")}>
-            <AlertIcon className="size-3" />
+            <AlertIcon className="size-2.5" />
           </span>
         );
       case "working":
@@ -58,7 +58,7 @@ export function StateMark({ state, slot = true }: { state: IState; slot?: boolea
       case "ended":
         return (
           <span aria-hidden data-mark="ended" className={cn(box, "text-secondary")}>
-            <DoneIcon className="size-3" />
+            <DoneIcon className="size-2.5" />
           </span>
         );
       case "idle":

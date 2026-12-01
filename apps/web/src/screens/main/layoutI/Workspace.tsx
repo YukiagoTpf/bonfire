@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
@@ -9,6 +9,8 @@ import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { AddIcon, CloseIcon, InspectorIcon, ProjectIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { ScrollArea } from "@/ui/ScrollArea";
+import { Tooltip } from "@/ui/Tooltip";
 
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
@@ -48,9 +50,9 @@ const sameDrop = (a: Drop | null, b: Drop) => JSON.stringify(a) === JSON.stringi
 
 /**
  * A workspace in the main area (docs/layout.md 12.5, 12.7):
- * - 40 px bar with project · machine(s)
- * - 32 px tab strip: Smith(s) first (labeled with machine when >1), fixed 「项目」 tab
- *   on canonical projects (first tab when no Smith), Leaders, opened solo sessions.
+ * - Single 44 px workspace bar: pinned project avatar/name/machine on the left,
+ *   horizontally scrollable quiet tabs with edge fade in the middle, 「+」 (派活)
+ *   right after the tabs, and the inspector toggle at the far right.
  * - Up to 2×2 splittable panes (including the 「项目」 tab).
  */
 export function Workspace({
@@ -176,6 +178,24 @@ export function Workspace({
     </div>
   );
 
+  const tabsWrapRef = useRef<HTMLDivElement>(null);
+  const [tabsFade, setTabsFade] = useState({ start: false, end: false });
+  useEffect(() => {
+    const wrap = tabsWrapRef.current;
+    if (!wrap) return;
+    const target = wrap.querySelector("[data-base-ui-scroll-area-viewport]") ?? wrap.firstElementChild;
+    if (!target) return;
+    const sync = () => {
+      const start = target.hasAttribute("data-overflow-x-start");
+      const end = target.hasAttribute("data-overflow-x-end");
+      setTabsFade((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(target, { attributes: true, attributeFilter: ["data-overflow-x-start", "data-overflow-x-end"] });
+    return () => observer.disconnect();
+  }, []);
+
   const asking = tabs.filter((k) => tabState(k) === "asks").length;
   const fallbackTab = defaultTabOf(repo, hasLedger);
   const canDispatchToSmith = !repo.isSolo && tabs.includes(SMITH_TAB);
@@ -191,80 +211,112 @@ export function Workspace({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
-      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-4">
-        {!repo.isSolo ? <ProjectAvatar project={repo.project} projectId={repo.projectId} size="xs" /> : null}
-        <h1 className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="min-w-0 truncate text-sm font-medium text-text">{repo.project}</span>
-          {repo.machine ? <span className="shrink-0 text-xs text-secondary">· {repo.machine}</span> : null}
+      <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-bg pr-2 pl-3">
+        <h1 className="flex max-w-60 min-w-0 shrink items-center gap-1.5">
+          {!repo.isSolo ? <ProjectAvatar project={repo.project} projectId={repo.projectId} size="xs" /> : null}
+          <span className="max-w-36 shrink-0 truncate text-base font-medium text-text">{repo.project}</span>
+          {repo.machine ? <span className="min-w-0 flex-1 truncate text-sm text-tertiary">{`· ${repo.machine}`}</span> : null}
           {asking ? <span className="sr-only">{`，${askSpoken(asking)}`}</span> : null}
         </h1>
-        <IconButton icon={InspectorIcon} size="sm" label={inspector ? "收起检视" : "打开检视：队伍与任务、改动、账本"} hint={`${MOD}I`} aria-pressed={inspector} onClick={onInspector} />
-      </header>
-      <div role="tablist" aria-label={`${repo.project} 的标签页`} className="flex h-8 shrink-0 items-stretch overflow-x-auto border-b border-border bg-surface-sunken">
-        {tabs.map((key, i) => {
-          const state = tabState(key);
-          const shown = visible.has(key);
-          const current = key === focused;
-          const name = tabName(key);
-          const pinned = isPinnedTab(key);
-          const spoken =
-            key === PROJECT_TAB
-              ? `${repo.project} 项目页${shown && !current ? "，在另一格" : ""}`
-              : `${paneTitleOf(key)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${shown && !current ? "，在另一格" : ""}`;
-          return (
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <div ref={tabsWrapRef} className="relative min-w-0 shrink overflow-hidden">
             <div
-              key={key}
-              draggable
-              data-tab={key}
-              onDragStart={(e) => {
-                e.dataTransfer.setData(TAB_TYPE, key);
-                e.dataTransfer.effectAllowed = "move";
-                setDragging(key);
-              }}
-              onDragEnd={() => {
-                setDragging(null);
-                setOver(null);
-              }}
+              aria-hidden
               className={cn(
-                "group relative flex max-w-52 shrink-0 items-center border-r border-border text-xs transition-colors duration-fast",
-                current ? "bg-bg text-text" : shown ? "bg-surface text-text" : "text-secondary hover:bg-hover",
+                "pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-linear-to-r from-bg to-transparent transition-opacity duration-fast",
+                tabsFade.start ? "opacity-100" : "opacity-0",
               )}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={current}
-                aria-label={spoken}
-                onClick={() => onLayout((l) => showTab(l, key))}
-                className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 pr-2 pl-3 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-              >
-                {key === PROJECT_TAB ? <ProjectIcon aria-hidden className="size-3.5 shrink-0 text-secondary" /> : <StateMark state={state} />}
-                <span className={cn("min-w-0 truncate", state === "unseen" && "font-medium")}>{name}</span>
-                {i < 9 ? <span className="sr-only">{`（${CTRL}${i + 1}）`}</span> : null}
-              </button>
-              {pinned ? (
-                <span className="w-1" />
-              ) : (
-                // Shown on the tab in front and on hover, so a row of tabs is not a row of crosses.
-                <span className={cn("flex transition-opacity duration-fast focus-within:opacity-100 group-hover:opacity-100", current ? "opacity-100" : "opacity-0")}>
-                  <IconButton icon={CloseIcon} size="sm" label={`关掉「${name}」这个标签（它照样在跑）`} noTooltip onClick={() => onLayout((l) => closeTab(l, key, fallbackTab))} />
-                </span>
+            />
+            <ScrollArea orientation="horizontal" aria-label={`${repo.project} 的标签页`} className="max-w-full" viewportClassName="flex items-center">
+              <div role="tablist" aria-label={`${repo.project} 的标签页`} className="flex items-center gap-1 py-1">
+                {tabs.map((key, i) => {
+                  const state = tabState(key);
+                  const shown = visible.has(key);
+                  const current = key === focused;
+                  const name = tabName(key);
+                  const pinned = isPinnedTab(key);
+                  const spoken =
+                    key === PROJECT_TAB
+                      ? `${repo.project} 项目页${shown && !current ? "，在另一格" : ""}`
+                      : `${paneTitleOf(key)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${shown && !current ? "，在另一格" : ""}`;
+                  return (
+                    <div
+                      key={key}
+                      draggable
+                      data-tab={key}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(TAB_TYPE, key);
+                        e.dataTransfer.effectAllowed = "move";
+                        setDragging(key);
+                      }}
+                      onDragEnd={() => {
+                        setDragging(null);
+                        setOver(null);
+                      }}
+                      className={cn(
+                        "group relative flex h-ctl-sm shrink-0 items-center rounded-md text-sm select-none",
+                        current ? "bg-selected text-text" : shown ? "bg-hover text-text" : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
+                      )}
+                    >
+                      <Tooltip label={name}>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={current}
+                          aria-label={spoken}
+                          onClick={() => onLayout((l) => showTab(l, key))}
+                          className={cn(
+                            "flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                            // oxlint-disable-next-line bonfire/spacing-scale -- 10 px horizontal padding specified for quiet workspace tabs
+                            pinned ? "px-2.5" : "pr-1 pl-2.5",
+                          )}
+                        >
+                          {key === PROJECT_TAB ? <ProjectIcon aria-hidden className="size-3.5 shrink-0 text-secondary" /> : <StateMark state={state} slot={false} />}
+                          <span className={cn("max-w-48 min-w-0 truncate", state === "unseen" && "font-medium")}>{name}</span>
+                          {i < 9 ? <span className="sr-only">{`（${CTRL}${i + 1}）`}</span> : null}
+                        </button>
+                      </Tooltip>
+                      {pinned ? null : (
+                        // Shown on the tab in front and on hover/focus, so a row of tabs is not a row of crosses.
+                        <span className={cn("mr-1 flex shrink-0 transition-opacity duration-fast focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100", current ? "opacity-100" : "opacity-0")}>
+                          <IconButton icon={CloseIcon} size="compact" variant="ghost" label={`关掉「${name}」这个标签（它照样在跑）`} noTooltip onClick={() => onLayout((l) => closeTab(l, key, fallbackTab))} />
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </ScrollArea>
+            <div
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute inset-y-0 right-0 z-10 w-6 bg-linear-to-l from-bg to-transparent transition-opacity duration-fast",
+                tabsFade.end ? "opacity-100" : "opacity-0",
               )}
-              {current && panes > 1 ? <span aria-hidden className="absolute inset-x-0 top-0 h-0.5 bg-focus" /> : null}
-            </div>
-          );
-        })}
-        {canDispatchToSmith ? (
-          <div className="flex shrink-0 items-center px-1">
-            <IconButton
-              icon={AddIcon}
-              size="sm"
-              label={smithList.length > 0 ? `派活：跟 ${NAMES.keeper(repo.project)} 说要做什么` : `派活：开一个 ${NAMES.keeper(repo.project)}`}
-              onClick={dispatch}
             />
           </div>
-        ) : null}
-      </div>
+          {canDispatchToSmith ? (
+            <div className="shrink-0">
+              <IconButton
+                icon={AddIcon}
+                size="sm"
+                variant="ghost"
+                label={smithList.length > 0 ? `派活：跟 ${NAMES.keeper(repo.project)} 说要做什么` : `派活：开一个 ${NAMES.keeper(repo.project)}`}
+                onClick={dispatch}
+              />
+            </div>
+          ) : null}
+        </div>
+        <IconButton
+          icon={InspectorIcon}
+          size="sm"
+          variant={inspector ? "secondary" : "ghost"}
+          label={inspector ? "收起检视" : "打开检视：队伍与任务、改动、账本"}
+          hint={`${MOD}I`}
+          aria-pressed={inspector}
+          onClick={onInspector}
+        />
+      </header>
       <div className="relative flex min-h-0 flex-1">
         {layout.grid.map((column, col) => (
           // A column is known by its first tab: a tab shows in one pane at most.
@@ -276,6 +328,7 @@ export function Workspace({
               return (
                 <Pane
                   key={key}
+                  contentKey={key}
                   focused={isFocused}
                   split={panes > 1}
                   border={row > 0}
@@ -317,6 +370,7 @@ export function Workspace({
 }
 
 function Pane({
+  contentKey,
   focused,
   split,
   border,
@@ -325,6 +379,7 @@ function Pane({
   dropZone,
   children,
 }: {
+  contentKey: string;
   focused: boolean;
   split: boolean;
   border: boolean;
@@ -339,10 +394,16 @@ function Pane({
       data-focused={focused ? "" : undefined}
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
-      className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col border", split && focused ? "border-focus" : "border-transparent", border && !focused && "border-t-border")}
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 flex-col",
+        border && "border-t border-border",
+        split && focused && "ring-1 ring-inset ring-focus/40",
+      )}
     >
       {title}
-      <div className="min-h-0 flex-1">{children}</div>
+      <div key={contentKey} className="motion-fade min-h-0 flex-1">
+        {children}
+      </div>
       {dropZone}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
@@ -9,8 +9,12 @@ import { ATTENTION_TONE, TASK_STATE_TONE, TASK_STATE_WORD } from "@/model/words"
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
+import { EmptyState } from "@/ui/EmptyState";
 import { AlertIcon, CloseIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { ListRow } from "@/ui/ListRow";
+import { ScrollArea } from "@/ui/ScrollArea";
+import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
 
@@ -26,14 +30,17 @@ type InspectorTab = "team" | "changes" | "ledger";
 /**
  * Layout I's inspector, 332 px, opened with ⌘I (docs/layout.md section
  * 12): 队伍与任务, 改动 and 账本 of whatever the focused pane shows, the
- * Smith, a Leader or the Worker open beside it, in a 40 px header.
+ * Smith, a Leader or the Worker open beside it, in a 44 px header on a
+ * sunken surface.
  */
 export function IInspector({
+  open = true,
   session,
   onOpen,
   onOpenProject,
   onClose,
 }: {
+  open?: boolean;
   session: Session;
   onOpen: OpenSession;
   onOpenProject?: (projectId: string) => void;
@@ -45,8 +52,8 @@ export function IInspector({
   const projectKey = sessionProjectKey(hub, session);
   const hasProjectPage = Boolean(hub.hub.caps.ledger && onOpenProject && projectKey && projectById(hub, projectKey));
   return (
-    <aside aria-label={`检视：${nameOf(session)}`} className="flex w-83 shrink-0 flex-col border-l border-border bg-bg">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+    <aside aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border pr-2 pl-3">
         <div className="min-w-0 flex-1">
           <Tabs
             label="检视的内容"
@@ -59,18 +66,20 @@ export function IInspector({
             ]}
           />
         </div>
-        <IconButton icon={CloseIcon} size="sm" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
+        <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
       </div>
-      <p className="truncate border-b border-border px-4 py-1.5 text-xs text-secondary">{nameOf(session)}</p>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === "team" ? <TeamAndTask session={session} onOpen={onOpen} /> : null}
-        {tab === "changes" ? <Changes session={session} edits={edits} /> : null}
-        {tab === "ledger" ? (
-          <div className="py-3">
-            <LedgerView projectIds={projectKey ? [projectKey] : []} />
-          </div>
-        ) : null}
-      </div>
+      <p className="truncate px-4 pt-3 pb-1 text-xs text-secondary">{nameOf(session)}</p>
+      <ScrollArea aria-label="检视内容" className="min-h-0 flex-1" edgeFade fadeFrom="sunken">
+        <div key={tab} className="motion-fade pb-4">
+          {tab === "team" ? <TeamAndTask session={session} onOpen={onOpen} /> : null}
+          {tab === "changes" ? <Changes session={session} edits={edits} /> : null}
+          {tab === "ledger" && open ? (
+            <div className="pt-2">
+              <LedgerView projectIds={projectKey ? [projectKey] : []} />
+            </div>
+          ) : null}
+        </div>
+      </ScrollArea>
       {hasProjectPage && projectKey ? (
         <div className="shrink-0 border-t border-border px-3 py-2">
           <Button variant="secondary" size="sm" onClick={() => onOpenProject?.(projectKey)}>
@@ -105,27 +114,23 @@ function editsOf(snapshot: ReturnType<typeof useHub>, session: Session): FileEdi
   return [...byPath.values()];
 }
 
-function Heading({ children }: { children: string }) {
-  return <h3 className="px-4 pt-4 pb-1 text-xs text-secondary">{children}</h3>;
-}
-
 function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSession }) {
   const hub = useHub();
   if (session.role === "keeper") {
     const leaders = leadersOf(hub, session.id);
     return (
       <section aria-label="它派的 Leader">
-        <Heading>它派的 Leader</Heading>
+        <SectionHeader title="它派的 Leader" count={leaders.length || undefined} />
         {leaders.length ? (
-          <ul className="divide-y divide-border">
+          <ul className="flex flex-col gap-0.5 pt-1">
             {leaders.map((l) => (
               <li key={l.id}>
-                <LeaderTwoLine leader={l} onOpen={onOpen} parts={["doing", "todos", "time", "workers"]} />
+                <LeaderRow leader={l} onOpen={onOpen} parts={["doing", "todos", "time", "workers"]} />
               </li>
             ))}
           </ul>
         ) : (
-          <p className="px-4 py-2 text-sm text-secondary">没有在跑的 Leader</p>
+          <EmptyState title="没有在跑的 Leader" />
         )}
       </section>
     );
@@ -134,78 +139,86 @@ function TeamAndTask({ session, onOpen }: { session: Session; onOpen: OpenSessio
   const task = taskOfSession(hub, leader);
   const workers = leader?.role === "leader" ? workersOf(hub, leader.id) : [];
   return (
-    <div className="flex flex-col pb-4">
+    <div className="flex flex-col">
       {session.role === "worker" && leader ? (
-        <>
-          <Heading>它的 Leader</Heading>
-          <LeaderTwoLine leader={leader} onOpen={onOpen} parts={["doing", "time", "workers"]} />
-        </>
+        <section aria-label="它的 Leader">
+          <SectionHeader title="它的 Leader" />
+          <div className="pt-1">
+            <LeaderRow leader={leader} onOpen={onOpen} parts={["doing", "time", "workers"]} />
+          </div>
+        </section>
       ) : null}
       {task ? (
-        <section aria-label="任务" className="flex flex-col gap-2 px-4 pt-4">
-          <span className="text-xs text-secondary">任务</span>
-          <p className="text-sm text-text">{task.goal}</p>
-          <span className="text-xs">
-            {task.state === "failed" ? (
-              // An error is the danger triangle (5.10), not the red dot that means 要你回答.
-              <span className="inline-flex items-center gap-1.5 text-danger">
-                <AlertIcon aria-hidden className="size-3.5 shrink-0" />
-                {TASK_STATE_WORD.failed}
-              </span>
-            ) : (
-              <StateLabel tone={TASK_STATE_TONE[task.state]}>{TASK_STATE_WORD[task.state]}</StateLabel>
-            )}
-          </span>
-          <ul aria-label="验收" className="flex flex-col gap-1.5 pt-1">
-            {task.acceptance.criteria.map((c) => (
-              <li key={c.text} className="flex items-start gap-2 text-sm">
-                {c.met ? (
-                  <DoneIcon aria-label="已达到" className="mt-0.5 size-4 shrink-0 text-new-text" />
-                ) : (
-                  <span aria-label="还没达到" className="mt-1.5 size-2.5 shrink-0 rounded-full border border-border-strong" />
-                )}
-                <span className={c.met ? "text-text" : "text-secondary"}>{c.text}</span>
-              </li>
-            ))}
-          </ul>
+        <section aria-label="任务">
+          <SectionHeader title="任务" />
+          <div className="flex flex-col gap-2 px-4 pt-1">
+            <p className="text-base text-text">{task.goal}</p>
+            <span className="text-xs">
+              {task.state === "failed" ? (
+                // An error is the danger triangle (5.10), not the red dot that means 要你回答.
+                <span className="inline-flex items-center gap-1.5 text-danger">
+                  <AlertIcon aria-hidden className="size-3.5 shrink-0" />
+                  {TASK_STATE_WORD.failed}
+                </span>
+              ) : (
+                <StateLabel tone={TASK_STATE_TONE[task.state]}>{TASK_STATE_WORD[task.state]}</StateLabel>
+              )}
+            </span>
+            <ul aria-label="验收" className="flex flex-col gap-1.5 pt-1">
+              {task.acceptance.criteria.map((c) => (
+                <li key={c.text} className="flex items-start gap-2 text-sm">
+                  {c.met ? (
+                    <DoneIcon aria-label="已达到" className="mt-0.5 size-4 shrink-0 text-new-text" />
+                  ) : (
+                    <span aria-label="还没达到" className="mt-1.5 size-2.5 shrink-0 rounded-full border border-border-strong" />
+                  )}
+                  <span className={c.met ? "text-text" : "text-secondary"}>{c.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         </section>
       ) : session.brief ? (
-        <section aria-label="简报" className="flex flex-col gap-1 px-4 pt-4">
-          <span className="text-xs text-secondary">目标</span>
-          <p className="text-sm text-text">{session.brief.goal}</p>
-          {session.brief.now ? <p className="text-sm text-secondary">{session.brief.now}</p> : null}
+        <section aria-label="简报">
+          <SectionHeader title="目标" />
+          <div className="flex flex-col gap-1 px-4 pt-1">
+            <p className="text-base text-text">{session.brief.goal}</p>
+            {session.brief.now ? <p className="text-sm text-secondary">{session.brief.now}</p> : null}
+          </div>
         </section>
       ) : null}
       {(leader ?? session).todos?.length ? <Todos todos={(leader ?? session).todos ?? []} /> : null}
       {leader?.role === "leader" ? (
         <section aria-label="Worker">
-          <Heading>{`Worker ${workers.length}`}</Heading>
+          <SectionHeader title="Worker" count={workers.length} />
           {workers.length ? (
-            <ul>
+            <ul className="flex flex-col gap-0.5 pt-1">
               {workers.map((w) => {
                 // The same marks as the Worker strip: an error is the danger triangle, not a red dot (5.10).
                 const state = sessionState(hub, w);
                 return (
                   <li key={w.id}>
-                    <TreeRow selected={w.id === session.id} label={`Worker ${sessionName(w)}，${STATE_WORDS[state]}`} onOpen={() => onOpen(w.id)}>
-                      <StateMark state={state} />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-sm text-text">{sessionName(w)}</span>
-                        {w.brief?.now ? <span className="truncate text-xs text-secondary">{w.brief.now}</span> : null}
-                      </span>
-                      <span className="shrink-0 text-xs text-secondary">{STATE_WORDS[state]}</span>
-                    </TreeRow>
+                    <ListRow
+                      look="inset"
+                      selected={w.id === session.id}
+                      avatar={<StateMark state={state} />}
+                      title={sessionName(w)}
+                      subtitle={w.brief?.now}
+                      time={STATE_WORDS[state]}
+                      label={`Worker ${sessionName(w)}，${STATE_WORDS[state]}`}
+                      onOpen={() => onOpen(w.id)}
+                    />
                   </li>
                 );
               })}
             </ul>
           ) : (
-            <p className="px-4 py-2 text-sm text-secondary">还没有 Worker</p>
+            <EmptyState title="还没有 Worker" />
           )}
         </section>
       ) : null}
       {!task && !session.brief && !(leader ?? session).todos?.length && leader?.role !== "leader" ? (
-        <p className="px-4 py-3 text-sm text-secondary">独行的会话没有队伍和任务。</p>
+        <EmptyState title="没有队伍和任务" detail="独行的会话不带队伍与任务。" />
       ) : null}
     </div>
   );
@@ -215,8 +228,8 @@ function Todos({ todos }: { todos: TodoView[] }) {
   const done = todos.filter((t) => t.status === "done").length;
   return (
     <section aria-label="待办">
-      <Heading>{`待办 ${done}/${todos.length}`}</Heading>
-      <ul className="flex flex-col gap-1 px-4">
+      <SectionHeader title="待办" trailing={<span className="tabular-nums">{`${done}/${todos.length}`}</span>} />
+      <ul className="flex flex-col gap-1.5 px-4 pt-1">
         {todos.map((t, i) => (
           <li key={t.id ?? `${i}-${t.text}`} className="flex items-start gap-2 text-sm">
             {t.status === "done" ? (
@@ -239,19 +252,25 @@ function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
   const added = edits.length ? edits.reduce((n, e) => n + e.added, 0) : (session.linesAdded ?? 0);
   const removed = edits.length ? edits.reduce((n, e) => n + e.removed, 0) : (session.linesRemoved ?? 0);
   const files = edits.length || session.editedFiles || 0;
-  if (!files && !added && !removed) return <p className="px-4 py-3 text-sm text-secondary">还没有改动</p>;
+  if (!files && !added && !removed) return <EmptyState title="还没有改动" detail="改过的文件和增删行数会列在这里。" />;
   return (
-    <section aria-label="改动" className="flex flex-col gap-2 py-3">
-      <p className="px-4 text-sm text-text">
-        {files} 个文件 · <span className="text-diff-added">+{added}</span> <span className="text-diff-removed">−{removed}</span>
-      </p>
+    <section aria-label="改动" className="flex flex-col gap-2">
+      <SectionHeader
+        title="改动"
+        count={files}
+        trailing={
+          <span className="tabular-nums">
+            <span className="text-diff-added">+{added}</span> <span className="text-diff-removed">−{removed}</span>
+          </span>
+        }
+      />
       {edits.length ? (
-        <ul className="flex flex-col gap-1 px-4">
+        <ul className="flex flex-col gap-1.5 px-4">
           {edits.map((e) => (
             <li key={e.path} className="flex items-center gap-2 font-mono text-xs">
               <span className="min-w-0 flex-1 truncate text-text select-text">{e.path}</span>
-              <span className="shrink-0 text-diff-added">+{e.added}</span>
-              <span className="shrink-0 text-diff-removed">−{e.removed}</span>
+              <span className="shrink-0 text-diff-added tabular-nums">+{e.added}</span>
+              <span className="shrink-0 text-diff-removed tabular-nums">−{e.removed}</span>
             </li>
           ))}
         </ul>
@@ -266,11 +285,10 @@ function Changes({ session, edits }: { session: Session; edits: FileEdit[] }) {
 const LEADER_PARTS: readonly LeaderStatusPart[] = ALL_LEADER_STATUS_PARTS;
 
 /**
- * A Leader in two lines (a Smith's Leaders, a Worker's Leader): its task
- * emoji and goal; its state in words, what it is on, to-dos, lines,
- * time, Workers (LeaderStatusLine). One element for screen readers.
+ * A Leader row built on ListRow (a Smith's Leaders, a Worker's Leader): its
+ * task emoji/goal, state, and LeaderStatusLine. One element for screen readers.
  */
-function LeaderTwoLine({
+function LeaderRow({
   leader,
   selected = false,
   onOpen,
@@ -291,15 +309,10 @@ function LeaderTwoLine({
   const word = leader.ended ? "熄火" : names.attention(leader.attention);
   const spoken = leaderStatusSpoken(status, new Set(parts));
   return (
-    <div className={cn("relative flex min-w-0 items-start gap-3 px-4 py-2 transition-colors duration-fast", selected ? "bg-selected" : "hover:bg-hover")}>
-      <button
-        type="button"
-        aria-label={`${name}${project ? `，${leader.project}` : ""}，${word}${spoken ? `，${spoken}` : ""}`}
-        aria-current={selected ? "true" : undefined}
-        onClick={() => onOpen(leader.id)}
-        className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-      />
-      <span className="pointer-events-none pt-0.5">
+    <ListRow
+      look="inset"
+      selected={selected}
+      avatar={
         <SessionAvatar
           project={leader.project}
           projectId={leader.projectId}
@@ -309,13 +322,11 @@ function LeaderTwoLine({
           repoAvatar={leader.repoAvatar}
           size="sm"
         />
-      </span>
-      <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="min-w-0 truncate text-sm text-text">{name}</span>
-          {project ? <span className="shrink-0 text-xs text-secondary">· {leader.project}</span> : null}
-        </span>
-        <span className="flex min-w-0 items-center gap-1 text-xs">
+      }
+      title={name}
+      qualifier={project ? leader.project : undefined}
+      subtitle={
+        <span className="flex min-w-0 items-center gap-1">
           <span className="shrink-0">
             <StateLabel tone={leader.ended ? "offline" : ATTENTION_TONE[leader.attention]}>{word}</StateLabel>
           </span>
@@ -326,41 +337,9 @@ function LeaderTwoLine({
             <LeaderStatusLine status={status} parts={parts} />
           </span>
         </span>
-      </span>
-    </div>
-  );
-}
-
-/** One row of the tree: the whole row opens (2.3), one control at its end at most (1.4); `depth` steps in. */
-function TreeRow({
-  depth = 0,
-  selected = false,
-  label,
-  onOpen,
-  children,
-  trailing,
-}: {
-  depth?: 0 | 1 | 2;
-  selected?: boolean;
-  label: string;
-  onOpen: () => void;
-  children: ReactNode;
-  trailing?: ReactNode;
-}) {
-  return (
-    <div className={cn("relative flex min-h-9 items-center gap-2 pr-1 pl-3 transition-colors duration-fast pointer-coarse:min-h-11", selected ? "bg-selected" : "hover:bg-hover")}>
-      <button
-        type="button"
-        aria-label={label}
-        aria-current={selected ? "true" : undefined}
-        onClick={onOpen}
-        className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-      />
-      {depth > 0 ? <span aria-hidden className={cn("shrink-0", depth === 1 ? "w-4" : "w-9")} /> : null}
-      <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 items-center gap-2">
-        {children}
-      </span>
-      {trailing ? <span className="relative z-10 shrink-0">{trailing}</span> : null}
-    </div>
+      }
+      label={`${name}${project ? `，${leader.project}` : ""}，${word}${spoken ? `，${spoken}` : ""}`}
+      onOpen={() => onOpen(leader.id)}
+    />
   );
 }

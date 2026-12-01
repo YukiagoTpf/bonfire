@@ -6,6 +6,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { lazyComponent } from "@/ui/lazyComponent";
 import { PageChunkError } from "@/ui/PageChunkError";
 import { Spinner } from "@/ui/Spinner";
+import { ToastProvider } from "@/ui/Toast";
 
 import { PairScreen } from "./PairScreen";
 
@@ -62,28 +63,21 @@ export function App() {
   const [said, setSaid] = useState<string | undefined>();
   const [stuck, setStuck] = useState<string | undefined>();
 
-  if (stuck) {
-    return (
-      <main className="flex min-h-dvh items-center justify-center bg-bg">
-        <EmptyState title="没连上 Firelink" detail={stuck} />
-      </main>
-    );
-  }
-  if (!pairing) {
-    return (
-      <PairScreen
-        said={said}
-        onPaired={(p) => {
-          savePairing(p);
-          setSaid(undefined);
-          setPairing(p);
-        }}
-      />
-    );
-  }
-  const ConnectedApp = connectedApp.Component;
-  return (
-    <ConnectedApp
+  const content = stuck ? (
+    <main className="flex min-h-dvh items-center justify-center bg-bg">
+      <EmptyState title="没连上 Firelink" detail={stuck} />
+    </main>
+  ) : !pairing ? (
+    <PairScreen
+      said={said}
+      onPaired={(p) => {
+        savePairing(p);
+        setSaid(undefined);
+        setPairing(p);
+      }}
+    />
+  ) : (
+    <ConnectedAppView
       key={pairing.device_id}
       pairing={pairing}
       onSignedOut={() => {
@@ -102,4 +96,7 @@ export function App() {
       }}
     />
   );
+  return <ToastProvider>{content}</ToastProvider>;
 }
+
+const ConnectedAppView = connectedApp.Component;

@@ -8,10 +8,14 @@ import { agentName } from "@/model/words";
 import { failureText } from "@/model/transport";
 import { SessionAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
+import { EmptyState } from "@/ui/EmptyState";
 import { InterjectIcon, StopIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
+import { ListRow } from "@/ui/ListRow";
 import { Notice } from "@/ui/Notice";
 import { Reveal } from "@/ui/Reveal";
+import { ScrollArea } from "@/ui/ScrollArea";
+import { SectionHeader } from "@/ui/SectionHeader";
 
 import { CardTimeText } from "../../cards/StateText";
 import { AskPanel } from "../layoutH/AskPanel";
@@ -24,9 +28,9 @@ import type { IAskControls } from "./useIAsks";
 
 /**
  * The Smith tab's right side (docs/layout.md 12.5): the repo's Leaders,
- * one row each with its state, title and last line; 插话 and 中断 on the
- * row. A row with a red dot opens its question right under it (a
- * Worker's comes up through its Leader, named); otherwise the row opens
+ * one row each with its state, title and last line; 插话 and 中断 appear
+ * on hover/focus. A row with a red dot opens its question right under it
+ * (a Worker's comes up through its Leader, named); otherwise the row opens
  * the Leader's tab, reopening a closed one. Then the ended Leaders and
  * the repo's solo sessions, the same rows.
  */
@@ -47,26 +51,35 @@ export function LeaderBoard({ repo, asks, onOpen, onOpenWorker }: { repo: Repo; 
     />
   );
   return (
-    <section aria-label={`${repo.project} 的 Leader`} className="flex h-full min-h-0 flex-col">
-      <h2 className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-3 text-xs text-secondary">
-        <span className="min-w-0 flex-1 truncate">Leader</span>
-        <span className="tabular-nums">{live.length}</span>
-      </h2>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {live.length ? <ul className="divide-y divide-border">{live.map(row)}</ul> : <p className="px-3 py-3 text-sm text-secondary">{repo.smith ? "没有在跑的 Leader。在左边跟 Smith 说要做什么，它会开 Leader。" : "没有在跑的 Leader。"}</p>}
-        {ended.length ? (
-          <>
-            <h3 className="border-y border-border px-3 py-1.5 text-xs text-secondary">做完的</h3>
-            <ul className="divide-y divide-border">{ended.map(row)}</ul>
-          </>
-        ) : null}
-        {solo.length ? (
-          <>
-            <h3 className="border-y border-border px-3 py-1.5 text-xs text-secondary">独行</h3>
-            <ul className="divide-y divide-border">{solo.map(row)}</ul>
-          </>
-        ) : null}
+    <section aria-label={`${repo.project} 的 Leader`} className="flex h-full min-h-0 flex-col bg-bg">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
+        <h2 className="min-w-0 truncate text-xs font-medium text-secondary">Leader</h2>
+        <span className="text-xs text-tertiary tabular-nums">{live.length}</span>
       </div>
+      <ScrollArea aria-label={`${repo.project} 的 Leader 列表`} className="min-h-0 flex-1" edgeFade fadeFrom="bg">
+        <div className="pb-4">
+          {live.length ? (
+            <ul className="divide-y divide-border">{live.map(row)}</ul>
+          ) : (
+            <EmptyState
+              title="没有在跑的 Leader"
+              detail={repo.smith ? "在左边跟 Smith 说要做什么，它会开 Leader。" : undefined}
+            />
+          )}
+          {ended.length ? (
+            <section aria-label="做完的">
+              <SectionHeader title="做完的" count={ended.length} />
+              <ul className="divide-y divide-border">{ended.map(row)}</ul>
+            </section>
+          ) : null}
+          {solo.length ? (
+            <section aria-label="独行">
+              <SectionHeader title="独行" count={solo.length} />
+              <ul className="divide-y divide-border">{solo.map(row)}</ul>
+            </section>
+          ) : null}
+        </div>
+      </ScrollArea>
     </section>
   );
 }
@@ -106,15 +119,14 @@ function BoardRow({
   const spoken = [name, ask ? askSpoken() : state === "idle" ? "" : STATE_WORDS[state], line].filter(Boolean).join("，");
   return (
     <li data-board-row={session.id}>
-      <div className={cn("relative flex min-h-12 items-center gap-3 py-1.5 pr-1 pl-3 transition-colors duration-fast", open ? "bg-selected" : "hover:bg-hover")}>
-        <button
-          type="button"
-          aria-label={spoken}
-          aria-expanded={ask ? open : undefined}
-          onClick={() => (ask ? asks.toggle(session.id) : onOpen(session.id))}
-          className="absolute inset-0 cursor-pointer outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-        />
-        <span className="pointer-events-none shrink-0">
+      <ListRow
+        size="lg"
+        look="bleed"
+        selected={open}
+        expanded={ask ? open : undefined}
+        label={spoken}
+        onOpen={() => (ask ? asks.toggle(session.id) : onOpen(session.id))}
+        avatar={
           <SessionAvatar
             project={session.project}
             projectId={session.projectId}
@@ -124,43 +136,53 @@ function BoardRow({
             repoAvatar={session.repoAvatar}
             size="sm"
           />
-        </span>
-        <span aria-hidden className="pointer-events-none flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-1.5">
+        }
+        title={
+          <span className="inline-flex min-w-0 items-center gap-1.5">
             <StateMark state={state} slot={false} />
-            <span className={cn("min-w-0 truncate text-sm text-text", state === "unseen" && "font-medium")}>{name}</span>
-            <span className="shrink-0 text-xs text-secondary">
-              {agentName(session.agent)} · <CardTimeText time={ask ? { since: session.escalation?.at ?? session.updatedAt, now: hub.now, style: "ago" } : status.time} />
+            <span className={cn("min-w-0 truncate", state === "unseen" && "font-medium")}>{name}</span>
+          </span>
+        }
+        meta={
+          <span className="text-xs text-secondary tabular-nums">
+            {agentName(session.agent)} · <CardTimeText time={ask ? { since: session.escalation?.at ?? session.updatedAt, now: hub.now, style: "ago" } : status.time} />
+          </span>
+        }
+        detail={<span className="block truncate text-sm text-secondary">{line}</span>}
+        trailing={
+          session.ended ? null : (
+            <span
+              className={cn(
+                "flex items-center gap-0.5 transition-opacity duration-fast focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100",
+                talking || stopping ? "opacity-100" : "opacity-0",
+              )}
+            >
+              <IconButton icon={InterjectIcon} size="sm" variant={talking ? "secondary" : "ghost"} label={`插话给「${name}」`} aria-expanded={talking} onClick={() => onTalk(!talking)} />
+              {/* 中断 only while it works; the place stays so the rows line up (7.10). */}
+              {session.caps.interrupt && working ? (
+                <IconButton
+                  icon={StopIcon}
+                  size="sm"
+                  variant="ghost"
+                  label={`中断「${name}」这一轮`}
+                  busy={stopping}
+                  onClick={() => {
+                    setStopping(true);
+                    setError(null);
+                    transport
+                      .interrupt(session.id)
+                      .then(() => setSaid("stopped"))
+                      .catch((e: unknown) => setError(failureText("没中断成", e)))
+                      .finally(() => setStopping(false));
+                  }}
+                />
+              ) : (
+                <span aria-hidden className="size-ctl-sm" />
+              )}
             </span>
-          </span>
-          <span className="truncate text-xs text-secondary">{line}</span>
-        </span>
-        {session.ended ? null : (
-          <span className="relative z-10 flex shrink-0 items-center">
-            <IconButton icon={InterjectIcon} size="sm" label={`插话给「${name}」`} aria-expanded={talking} variant={talking ? "secondary" : "ghost"} onClick={() => onTalk(!talking)} />
-            {/* 中断 only while it works; the place stays so the rows line up (7.10). */}
-            {session.caps.interrupt && working ? (
-              <IconButton
-                icon={StopIcon}
-                size="sm"
-                label={`中断「${name}」这一轮`}
-                busy={stopping}
-                onClick={() => {
-                  setStopping(true);
-                  setError(null);
-                  transport
-                    .interrupt(session.id)
-                    .then(() => setSaid("stopped"))
-                    .catch((e: unknown) => setError(failureText("没中断成", e)))
-                    .finally(() => setStopping(false));
-                }}
-              />
-            ) : (
-              <span aria-hidden className="size-7" />
-            )}
-          </span>
-        )}
-      </div>
+          )
+        }
+      />
       <Reveal open={open}>
         {open && ask ? (
           <AskPanel
@@ -172,7 +194,7 @@ function BoardRow({
         ) : null}
       </Reveal>
       {talking || said || error ? (
-        <div className="flex flex-col gap-2 px-3 pb-2">
+        <div className="flex flex-col gap-2 px-4 pb-3">
           {talking ? (
             <SendBox
               session={session}

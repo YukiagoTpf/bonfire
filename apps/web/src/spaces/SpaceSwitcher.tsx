@@ -20,13 +20,11 @@ interface SwitcherInput {
 export const SpaceSwitcherInToolbar = createContext(false);
 
 /**
- * Sidebar-top space switcher (docs/spaces.md §3.1, docs/layout.md §12):
- * - Hidden when only one space is visible.
- * - Left: active space's icon and name.
- * - Right: small icon buttons for other visible spaces, with a red dot
- *   only when something waits on the user there (never showing content).
- *
- * The desktop toolbar also owns the add action, even with one space.
+ * Space switcher (docs/spaces.md §3.1, docs/layout.md §12):
+ * - Hidden in sidebar/drawer when only one space is visible (or when mounted in desktop toolbar).
+ * - Desktop toolbar variant shows space pills (`h-ctl-sm rounded-md px-2 text-sm`, active `bg-selected`)
+ *   and always keeps the `+` add action.
+ * - Rail/drawer variants show the active space on the left and compact switch buttons on the right.
  */
 export function SpaceSwitcher({
   variant = "rail",
@@ -56,6 +54,59 @@ export function SpaceSwitcher({
   if ((inToolbar && !toolbar) || !snapshot || (!onAdd && snapshot.visible.length <= 1)) return fallback;
 
   const { active, visible } = snapshot;
+
+  if (toolbar) {
+    return (
+      <section
+        aria-label="空间切换"
+        data-space-switcher=""
+        data-active-space={active.id}
+        className={cn("flex min-w-0 max-w-full items-center gap-1", className)}
+      >
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+          {visible.map((space) => {
+            const isActive = space.id === active.id;
+            const label = isActive
+              ? `${space.name}（当前空间）`
+              : space.hasWaiting
+                ? `切换到空间 ${space.name}，有待回答`
+                : `切换到空间 ${space.name}`;
+            return (
+              <button
+                key={space.id}
+                type="button"
+                data-space-switch={isActive ? undefined : space.id}
+                aria-current={isActive ? "true" : undefined}
+                aria-label={label}
+                disabled={disabled}
+                onClick={() => {
+                  if (!isActive) select?.(space.id);
+                }}
+                className={cn(
+                  "inline-flex h-ctl-sm max-w-44 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm whitespace-nowrap outline-none select-none press focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50",
+                  isActive ? "bg-selected font-medium text-text" : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
+                )}
+              >
+                <SpaceBadge icon={space.icon} color={space.color} size="xs" muted={!isActive} />
+                <span className="min-w-0 truncate">{space.name}</span>
+                {isActive && overrideRelay ? (
+                  <span className="shrink-0 text-secondary">
+                    <SpaceRelayIcon aria-hidden className="size-3.5" />
+                    <span className="sr-only">经{overrideRelay}中转</span>
+                  </span>
+                ) : null}
+                {!isActive && space.hasWaiting ? (
+                  <span aria-hidden data-space-dot={space.id} className="size-2 shrink-0 rounded-full bg-waiting" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+        {onAdd && <IconButton ref={addRef} icon={AddIcon} label="添加 Firelink…" size="sm" variant="ghost" onClick={onAdd} aria-haspopup="dialog" />}
+      </section>
+    );
+  }
+
   const others = visible.filter((s) => s.id !== active.id);
   const isDrawer = variant === "drawer";
 
@@ -65,9 +116,8 @@ export function SpaceSwitcher({
       data-space-switcher=""
       data-active-space={active.id}
       className={cn(
-        "flex items-center gap-2",
-        toolbar ? "min-w-0 max-w-full" : "shrink-0 border-b border-border",
-        !toolbar && (isDrawer ? "min-h-14 px-4 py-2" : "min-h-11 px-2 py-1.5"),
+        "flex shrink-0 items-center gap-2 border-b border-border",
+        isDrawer ? "min-h-14 px-4 py-2" : "min-h-11 px-3 py-1.5",
         className,
       )}
     >
@@ -83,7 +133,7 @@ export function SpaceSwitcher({
           </span>
         ) : null}
       </div>
-      <div className={cn("flex max-w-1/2 items-center gap-1", toolbar ? "min-w-0 overflow-x-auto" : "shrink-0 flex-wrap justify-end")}>
+      <div className="flex max-w-1/2 shrink-0 flex-wrap items-center justify-end gap-1">
         {others.map((space) => {
           const label = space.hasWaiting ? `切换到空间 ${space.name}，有待回答` : `切换到空间 ${space.name}`;
           return (
@@ -95,8 +145,8 @@ export function SpaceSwitcher({
                 disabled={disabled}
                 onClick={() => select?.(space.id)}
                 className={cn(
-                  "relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors duration-fast outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus",
-                  isDrawer ? "size-8" : "size-7",
+                  "relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md outline-none select-none press hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                  isDrawer ? "size-ctl-md" : "size-ctl-sm",
                 )}
               >
                 <SpaceBadge icon={space.icon} color={space.color} size="xs" muted />
@@ -115,7 +165,7 @@ export function SpaceSwitcher({
           );
         })}
       </div>
-      {onAdd && <IconButton ref={addRef} icon={AddIcon} label="添加 Firelink…" size="sm" onClick={onAdd} aria-haspopup="dialog" />}
+      {onAdd && <IconButton ref={addRef} icon={AddIcon} label="添加 Firelink…" size="sm" variant="ghost" onClick={onAdd} aria-haspopup="dialog" />}
     </section>
   );
 }

@@ -134,8 +134,16 @@ export function SessionPane({
 
   return (
     <div className="@container relative flex h-full min-h-0">
-      <div {...files.dropHandlers} className="@container/talk relative flex min-w-0 flex-1 flex-col" onFocusCapture={() => onWorkerFocus(false)} onPointerDownCapture={() => onWorkerFocus(false)}>
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
+      <div
+        {...files.dropHandlers}
+        className={cn(
+          "@container/talk relative flex min-w-0 flex-1 flex-col",
+          shownWorker && !workerFocused && "ring-1 ring-inset ring-focus/40",
+        )}
+        onFocusCapture={() => onWorkerFocus(false)}
+        onPointerDownCapture={() => onWorkerFocus(false)}
+      >
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg pr-2 pl-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <SessionAvatar
               project={session.project}
@@ -146,8 +154,8 @@ export function SessionPane({
               repoAvatar={session.repoAvatar}
               size="sm"
             />
-            <h2 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-secondary">
-              <span className="min-w-0 truncate text-sm font-medium text-text">{name}</span>
+            <h2 className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-sm text-secondary">
+              <span className="min-w-0 truncate text-base font-medium text-text">{name}</span>
               {/* A narrow pane keeps the name and the state; the role, agent and model give way first. */}
               {/* Each part carries its own 「·」, so a part that gives way or is empty leaves none behind (ui-guidelines 11.1). */}
               <HeaderPart className="shrink-0 @max-xl/talk:hidden">{isLeader ? "Leader" : "独行"}</HeaderPart>
@@ -164,7 +172,7 @@ export function SessionPane({
               {session.caps.steer ? (
                 <Button
                   size="sm"
-                  variant={steer ? "secondary" : "ghost"}
+                  variant="ghost"
                   aria-pressed={steer}
                   disabled={!working}
                   onClick={() => {
@@ -195,8 +203,8 @@ export function SessionPane({
               ) : null}
             </>
           )}
-          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
-          <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${name}的更多操作`} noTooltip />}>
+          {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+          <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {canOpenProject && projectKey ? (
               <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject?.(projectKey)}>
                 打开项目
@@ -255,9 +263,12 @@ export function SessionPane({
         // Beside the conversation; in a narrow pane over it, closed with its 「×」.
         <div
           className={cn(
-            "flex shrink-0 flex-col border-l bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120",
-            workerFocused ? "border-focus" : "border-border",
-          )} onFocusCapture={() => onWorkerFocus(true)} onPointerDownCapture={() => onWorkerFocus(true)}>
+            "motion-fade flex shrink-0 flex-col border-l border-border bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120",
+            workerFocused && "ring-1 ring-inset ring-focus/40",
+          )}
+          onFocusCapture={() => onWorkerFocus(true)}
+          onPointerDownCapture={() => onWorkerFocus(true)}
+        >
           <TerminalDock key={shownWorker.id} sessionId={shownWorker.id}>
             <WorkerPane worker={shownWorker} onClose={() => onWorker(undefined)} />
           </TerminalDock>
@@ -335,16 +346,16 @@ function resumeFailed(e: unknown): string {
 function WorkerStrip({ workers, open, folded, onFold, onOpen }: { workers: Session[]; open?: string; folded: boolean; onFold: (folded: boolean) => void; onOpen: (id: string) => void }) {
   const hub = useHub();
   return (
-    <div className="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-surface pr-1 pl-3 text-xs">
-      <span className="shrink-0 text-secondary">Worker {workers.length}</span>
+    <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-bg pr-2 pl-3 text-xs">
+      <span className="shrink-0 text-secondary tabular-nums">Worker {workers.length}</span>
       {folded ? (
-        <span className="flex min-w-0 flex-1 items-center gap-1" aria-hidden>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5" aria-hidden>
           {workers.map((w) => (
             <StateMark key={w.id} state={sessionState(hub, w)} slot={false} />
           ))}
         </span>
       ) : (
-        <ul aria-label="Worker" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+        <ul aria-label="Worker" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {workers.map((w) => {
             const state = sessionState(hub, w);
             return (
@@ -356,8 +367,8 @@ function WorkerStrip({ workers, open, folded, onFold, onOpen }: { workers: Sessi
                   aria-label={`Worker ${nameOf(w)}，${STATE_WORDS[state]}`}
                   onClick={() => onOpen(w.id)}
                   className={cn(
-                    "inline-flex h-6 max-w-44 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-text transition-colors duration-fast outline-none focus-visible:outline-2 focus-visible:outline-focus",
-                    open === w.id ? "bg-selected" : "hover:bg-hover",
+                    "inline-flex h-ctl-xs max-w-44 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-text outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                    open === w.id ? "bg-selected" : "hover:bg-hover active:bg-selected",
                   )}
                 >
                   <StateMark state={state} slot={false} />
@@ -368,7 +379,7 @@ function WorkerStrip({ workers, open, folded, onFold, onOpen }: { workers: Sessi
           })}
         </ul>
       )}
-      <IconButton icon={folded ? ForwardIcon : ExpandIcon} size="sm" label={folded ? "展开 Worker" : "收起 Worker"} aria-expanded={!folded} onClick={() => onFold(!folded)} />
+      <IconButton icon={folded ? ForwardIcon : ExpandIcon} size="compact" variant="ghost" label={folded ? "展开 Worker" : "收起 Worker"} aria-expanded={!folded} onClick={() => onFold(!folded)} />
     </div>
   );
 }
@@ -389,7 +400,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
   const name = nameOf(worker);
   return (
     <section aria-label={`Worker ${name}，只读`} className="flex h-full min-h-0 flex-col bg-bg">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface pr-1 pl-3">
+      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg pr-2 pl-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <SessionAvatar
             project={worker.project}
@@ -403,7 +414,7 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
           <div className="flex min-w-0 flex-1 flex-col">
             <h3 className="truncate text-sm font-medium text-text">{name}</h3>
             <span className="flex min-w-0 items-center gap-1 text-xs text-secondary">
-              <ReadOnlyIcon aria-hidden className="size-3 shrink-0" />
+              <ReadOnlyIcon aria-hidden className="size-3.5 shrink-0" />
               <span className="shrink-0">Worker · 只读 ·</span>
               <StateWords session={worker} />
             </span>
@@ -427,9 +438,9 @@ export function WorkerPane({ worker, onClose }: { worker: Session; onClose: () =
             <StopIcon aria-hidden />中断
           </Button>
         ) : null}
-        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" onClick={terminal.open} /> : null}
-        {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" disabled={terminal.busy} onClick={terminal.focus} /> : null}
-        <IconButton icon={CloseIcon} size="sm" label={`关掉 Worker ${name}`} onClick={onClose} />
+        {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
+        {terminal.focus ? <IconButton icon={ComputerIcon} label="回到电脑" size="sm" variant="ghost" disabled={terminal.busy} onClick={terminal.focus} /> : null}
+        <IconButton icon={CloseIcon} size="sm" variant="ghost" label={`关掉 Worker ${name}`} onClick={onClose} />
       </header>
       {terminalNotice ? <div className="px-3 pt-2"><Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice></div> : null}
       {error ? (
@@ -496,7 +507,7 @@ export function SmithPane({
             <NoSmith project={repo.project} projectId={repo.projectId ?? repo.project} />
           )}
         </div>
-        <div className="max-h-1/2 min-h-0 shrink-0 border-b border-border bg-surface @3xl:max-h-none @3xl:w-2/5 @3xl:max-w-120 @3xl:border-b-0 @3xl:border-l">
+        <div className="max-h-1/2 min-h-0 shrink-0 border-b border-border bg-bg @3xl:max-h-none @3xl:w-2/5 @3xl:max-w-120 @3xl:border-b-0 @3xl:border-l">
           <LeaderBoard repo={repo} asks={asks} onOpen={onOpen} onOpenWorker={onOpenWorker} />
         </div>
       </div>
@@ -554,11 +565,11 @@ function NoSmith({ project, projectId }: { project: string; projectId: string })
 /** A pane's own 28 px title when the main area is split: what it shows, and closing the pane (the session keeps running). */
 export function PaneTitle({ title, state, onClose, children }: { title: string; state?: Parameters<typeof StateMark>[0]["state"]; onClose?: () => void; children?: ReactNode }) {
   return (
-    <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-surface-sunken pr-0.5 pl-3 text-xs text-secondary">
+    <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-surface-sunken pr-1 pl-3 text-xs text-secondary">
       {state ? <StateMark state={state} /> : null}
       <span className="min-w-0 flex-1 truncate">{title}</span>
       {children}
-      {onClose ? <IconButton icon={CloseIcon} size="sm" label={`关掉这一格：${title}`} onClick={onClose} /> : null}
+      {onClose ? <IconButton icon={CloseIcon} size="compact" variant="ghost" label={`关掉这一格：${title}`} onClick={onClose} /> : null}
     </div>
   );
 }

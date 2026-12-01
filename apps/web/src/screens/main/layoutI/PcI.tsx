@@ -5,6 +5,7 @@ import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { projectById, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
+import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { Sheet } from "@/ui/Sheet";
@@ -176,7 +177,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     const action = keyAction(e);
     if (!action) return;
     // Over an open dialog or menu, the page's keys stay out.
-    if (document.querySelector("[role=dialog], [role=menu]") && action.kind !== "palette") return;
+    if (document.querySelector("[role=dialog], dialog[open], [role=menu]") && action.kind !== "palette") return;
     e.preventDefault();
     const current = repo && layout ? { repo, layout } : undefined;
     switch (action.kind) {
@@ -287,10 +288,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     const activeSuper = hub.sessions.find((session) => session.role === "super" && !session.ended && session.attention !== "archived");
     main = (
       <div className="flex h-full min-h-0 flex-col">
-        <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-surface px-4">
+        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-bg px-4">
           <FireKeeperAvatar size="xs" />
-          <h1 className="text-sm font-medium text-text">{NAMES.superAgent}</h1>
-          {line ? <span className="min-w-0 truncate text-xs text-secondary tabular-nums">· {line}</span> : null}
+          <h1 className="text-base font-medium text-text">{NAMES.superAgent}</h1>
+          {line ? <span className="min-w-0 truncate text-sm text-secondary tabular-nums">· {line}</span> : null}
         </header>
         <div className="min-h-0 flex-1">
           <TerminalDock sessionId={activeSuper?.id}>
@@ -346,9 +347,22 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     main = <EmptyState title={hasLedger ? "这个项目不在了" : "这个仓库不在了"} detail="它的会话可能都结束了。" />;
   }
 
+  const showInspector = inspector && view.kind === "repo" && Boolean(focusedSession);
+  const viewFadeKey = view.kind === "repo" ? `repo:${repo?.key ?? ""}` : view.kind;
+
   return (
     <div className="flex h-dvh min-h-0 bg-bg">
-      {sidebar ? <RepoSidebar view={view} onView={onView} onNewSession={canLaunch ? () => setLaunching(true) : undefined} /> : null}
+      <div
+        data-sidebar-open={sidebar ? "" : undefined}
+        inert={!sidebar || undefined}
+        aria-hidden={!sidebar || undefined}
+        className={cn(
+          "h-full shrink-0 overflow-hidden transition-all duration-slow ease-standard",
+          sidebar ? "visible w-56 opacity-100" : "invisible w-0 opacity-0",
+        )}
+      >
+        <RepoSidebar view={view} onView={onView} onNewSession={canLaunch ? () => setLaunching(true) : undefined} />
+      </div>
       <main className="flex min-w-0 flex-1 flex-col">
         <ConnectionLine />
         {view.kind === "repo" ? (
@@ -359,11 +373,29 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
             }}
           />
         ) : null}
-        <div className="min-h-0 flex-1">{main}</div>
+        <div key={viewFadeKey} className="motion-fade min-h-0 flex-1">
+          {main}
+        </div>
       </main>
-      {inspector && view.kind === "repo" && focusedSession ? (
-        <IInspector session={focusedSession} onOpen={openSession} onOpenProject={openProject} onClose={() => setInspector(false)} />
-      ) : null}
+      <div
+        data-inspector-open={showInspector ? "" : undefined}
+        inert={!showInspector || undefined}
+        aria-hidden={!showInspector || undefined}
+        className={cn(
+          "h-full shrink-0 overflow-hidden transition-all duration-slow ease-standard",
+          showInspector ? "visible w-83 opacity-100" : "invisible w-0 opacity-0",
+        )}
+      >
+        {focusedSession ? (
+          <IInspector
+            open={showInspector}
+            session={focusedSession}
+            onOpen={openSession}
+            onOpenProject={openProject}
+            onClose={() => setInspector(false)}
+          />
+        ) : null}
+      </div>
       <Palette
         open={palette}
         onOpenChange={setPalette}

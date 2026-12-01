@@ -10,7 +10,8 @@ export const PortOpenerContext = createContext<PortOpener | null>(null);
 
 export function canForwardPorts(session: SessionView, snapshot: HubSnapshot): boolean {
   return snapshot.hub.role === "owner" && snapshot.envs.some((env) =>
-    env.caps.includes("tunnel") && session.id.startsWith(`${env.machineId}/${env.envId}/`),
+    session.id.startsWith(`${env.machineId}/${env.envId}/`) &&
+    (env.hostKind === "" || env.hostKind === "herdr" || env.caps.includes("tunnel")),
   );
 }
 

@@ -196,13 +196,36 @@ describe("Compose parity over the wire", () => {
     expect(writer).toHaveBeenCalledTimes(2);
   });
 
-  it("allows ports only for owners in environments that advertise tunnel", async () => {
-    const owner = setup();
-    await welcome(owner);
-    expect(owner.t.getSnapshot().sessions.map((s) => owner.t.canForwardPorts(s))).toEqual([true, true, true, true, false]);
-    const limited = setup();
-    await welcome(limited, DeviceRole.LIMITED);
-    expect(limited.t.canForwardPorts(limited.t.getSnapshot().sessions[0]!)).toBe(false);
+  it("matches the native port gate by owner role, host kind, and tunnel capability", async () => {
+    const envs = [
+      { envId: "native", hostKind: "" },
+      { envId: "wsl:example", hostKind: "herdr" },
+      { envId: "runtime", hostKind: "runtime" },
+      { envId: "runtime:preview", hostKind: "runtime", caps: ["tunnel"] },
+      { envId: "plugin:preview", hostKind: "plugin", caps: ["tunnel"] },
+      { envId: "plugin:board", hostKind: "plugin" },
+      { envId: "plugin:legacy", hostKind: "" },
+    ];
+    const portFleet = create(FleetUpdateSchema, {
+      rev: 2n,
+      full: true,
+      envs: envs.map((env) => ({ machineId, ...env })),
+      sessions: envs.map((env) => ({ ref: ref("claude:preview", env.envId), agent: "claude" })),
+    });
+    const allowed = async (role: DeviceRole) => {
+      const connection = setup();
+      const s = await welcome(connection, role);
+      s.push({ case: "fleetUpdate", value: portFleet });
+      await flush();
+      return connection.t.getSnapshot().sessions.filter((session) => connection.t.canForwardPorts(session)).map((session) => session.id);
+    };
+
+    expect(await allowed(DeviceRole.OWNER)).toEqual(
+      ["native", "wsl:example", "runtime:preview", "plugin:preview", "plugin:legacy"]
+        .map((env) => `${machineId}/${env}/claude:preview`),
+    );
+    expect(await allowed(DeviceRole.LIMITED)).toEqual([]);
+    expect(await allowed(DeviceRole.UNSPECIFIED)).toEqual([]);
   });
 
   it("resumes a limited device's draft after fleet catch-up and stops writing when the hub declines support", async () => {

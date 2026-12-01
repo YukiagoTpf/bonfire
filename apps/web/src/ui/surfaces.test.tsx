@@ -105,13 +105,17 @@ describe("Surface primitives", () => {
     expect(reveal).toContain("展开项");
   });
 
-  it("CodeBlock renders header, text-sm mono body, and footer expand button", () => {
+  it("CodeBlock renders header with wrap toggle, text-sm mono body, bottom fade, and footer expand button", () => {
     const longCode = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n");
-    const html = renderToStaticMarkup(<CodeBlock caption="a.ts" label="代码" code={longCode} />);
+    const html = renderToStaticMarkup(<CodeBlock caption="a.ts" wrap={false} label="代码" code={longCode} />);
+    expect(html).toContain('data-code-kind="text"');
+    expect(html).toContain("data-code-header");
     expect(html).toContain("rounded-lg");
     expect(html).toContain("bg-surface-sunken");
-    expect(html).toContain("font-mono text-sm leading-5");
-    expect(html).toContain("py-2");
+    expect(html).toContain("font-mono");
+    expect(html).toContain("text-sm leading-5");
+    expect(html).toContain('aria-label="自动换行"');
+    expect(html).toContain("data-code-fade");
     expect(html).toContain("显示全部 12 行");
   });
 
@@ -119,12 +123,14 @@ describe("Surface primitives", () => {
     const html = renderToStaticMarkup(
       <Markdown>{"# 标题\n\n第一段\n\n- 列表\n\n> 引用\n\n`code`\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n[链接](https://example.com)\n\n---"}</Markdown>,
     );
+    expect(html).toContain("data-prose");
     expect(html).toContain("text-md");
-    expect(html).toContain("text-lg font-medium");
-    expect(html).toContain("marker:text-tertiary");
-    expect(html).toContain("border-border-strong");
-    expect(html).toContain("rounded-xs");
-    expect(html).toContain("text-sm");
+    expect(html).toContain("text-xl font-semibold");
+    expect(html).toContain("not-italic");
+    expect(html).toContain("rounded-sm bg-surface-sunken");
+    expect(html).toContain("border-b border-border-strong");
+    expect(html).toContain("text-sm font-semibold");
+    expect(html).toContain("text-base tabular-nums");
     expect(html).toContain("decoration-link/40");
     expect(html).toContain("my-6");
 

@@ -1677,19 +1677,20 @@ func pruneSessionItemsLocked(s *rtSession) {
 // Rewritten: true with empty PrevCursor so hub never accepts a silent gap (B12).
 func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor uint64) *pb.Envelope {
 	e.mu.Lock()
-	if afterCursor >= s.itemCursor {
+	if afterCursor > s.itemCursor {
 		e.mu.Unlock()
 		return nil
 	}
-	hasGap := len(s.items) == 0 || s.items[0].Cursor > afterCursor+1
+	hasGap := afterCursor < s.itemCursor && (len(s.items) == 0 || s.items[0].Cursor > afterCursor+1)
 	sid := s.id
 	hist := s.historyID
 	cur := s.itemCursor
 	ad := s.adapter
 	ref := s.ref
+	options := s.options
 
 	var buffered []*pb.Item
-	var lastCur uint64
+	lastCur := afterCursor
 	for _, bi := range s.items {
 		if bi.Cursor <= afterCursor {
 			continue
@@ -1703,8 +1704,16 @@ func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor u
 	}
 	e.mu.Unlock()
 
+	// Metadata-only reports do not advance the item cursor. Re-send settings
+	// even at the same cursor so a lost report cannot hide session controls.
+	meta := buildSessionMeta(runtime.SessionMetaEvent{
+		Model:          options.Model,
+		Effort:         options.Effort,
+		PermissionMode: options.PermissionMode,
+		SandboxMode:    options.SandboxMode,
+	}, time.Time{})
 	if !hasGap {
-		if len(buffered) == 0 {
+		if len(buffered) == 0 && meta == nil {
 			return nil
 		}
 		return &pb.Envelope{
@@ -1715,6 +1724,7 @@ func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor u
 				PrevCursor: formatCursor(afterCursor),
 				Cursor:     formatCursor(lastCur),
 				Items:      buffered,
+				Meta:       meta,
 			}},
 		}
 	}
@@ -1753,6 +1763,7 @@ func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor u
 						Cursor:     formatCursor(newCur),
 						Rewritten:  true,
 						Items:      full,
+						Meta:       meta,
 					}},
 				}
 			}
@@ -1767,6 +1778,7 @@ func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor u
 			Cursor:     formatCursor(cur),
 			Rewritten:  true,
 			Items:      buffered,
+			Meta:       meta,
 		}},
 	}
 }
@@ -1848,6 +1860,11 @@ func (e *Env) handleItemsAck(ctx context.Context, ack *pb.ItemsAck) {
 	if foreign {
 		if rep := e.buildReplayReport(ctx, s, 0); rep != nil {
 			if ir := rep.GetItemsReport(); ir != nil {
+				// A settings-only replay can rebind an empty stream. It
+				// cannot replace a history the hub already has items for.
+				if !ir.Rewritten && len(ir.Items) == 0 && (cur > 0 || ack.GetNextSeq() > 1) {
+					return
+				}
 				ir.Rewritten, ir.PrevCursor = true, ""
 			}
 			_ = up.Notify(ctx, rep)

@@ -56,7 +56,7 @@ func (f *grokFlavor) StaticCaps() runtime.Caps {
 		SlashCommands:        true,
 		LiveModelSwitch:      true,
 		LiveEffortSwitch:     true,
-		LivePermissionSwitch: false, // controlled at launch & user config (A-ACP-4)
+		LivePermissionSwitch: false, // ACP session/set_mode does not change the approval policy.
 		PermissionModes:      []string{"default", "auto", "always-approve"},
 		Compact:              true,
 		RewindConversation:   false,
@@ -84,6 +84,10 @@ func (f *grokFlavor) StaticCaps() runtime.Caps {
 	}
 }
 
+func grokLaunchPermissionOverride(mode string) bool {
+	return mode == "default" || mode == "auto"
+}
+
 func (f *grokFlavor) BuildSpawnSpec(req runtime.OpenReq) runtime.LaunchSpec {
 	bin := "grok"
 	if len(req.Launcher.Command) > 0 && req.Launcher.Command[0] != "" {
@@ -94,11 +98,25 @@ func (f *grokFlavor) BuildSpawnSpec(req runtime.OpenReq) runtime.LaunchSpec {
 	var agentArgs []string
 	var stdioArgs []string
 
+	overrideMode := grokLaunchPermissionOverride(req.Options.PermissionMode)
 	// Parse any extra flags from Launcher.Command while guaranteeing --no-leader (A-ACP-1).
 	if len(req.Launcher.Command) > 1 {
+		command := req.Launcher.Command
 		inAgent := false
 		inStdio := false
-		for _, tok := range req.Launcher.Command[1:] {
+		for i := 1; i < len(command); i++ {
+			tok := command[i]
+			if overrideMode && !inStdio {
+				switch {
+				case tok == "--permission-mode":
+					if i+1 < len(command) && command[i+1] != "agent" && command[i+1] != "stdio" && !strings.HasPrefix(command[i+1], "-") {
+						i++
+					}
+					continue
+				case strings.HasPrefix(tok, "--permission-mode="), tok == "--always-approve", tok == "--yolo":
+					continue
+				}
+			}
 			switch tok {
 			case "agent":
 				inAgent = true
@@ -120,13 +138,10 @@ func (f *grokFlavor) BuildSpawnSpec(req runtime.OpenReq) runtime.LaunchSpec {
 	}
 
 	// Apply launch-time permission mode when explicitly requested.
-	switch req.Options.PermissionMode {
-	case "default", "auto":
+	if overrideMode {
 		preArgs = append(preArgs, "--permission-mode", req.Options.PermissionMode)
-	case "always-approve":
-		if req.AllowBypassPermissions {
-			agentArgs = append(agentArgs, "--always-approve")
-		}
+	} else if req.Options.PermissionMode == "always-approve" && req.AllowBypassPermissions {
+		agentArgs = append(agentArgs, "--always-approve")
 	}
 
 	argv := make([]string, 0, 4+len(preArgs)+len(agentArgs)+len(stdioArgs))

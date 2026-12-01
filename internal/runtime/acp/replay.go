@@ -294,7 +294,11 @@ func coalesceReplayEvents(frames []rpcMessage, fallbackNow time.Time) []runtime.
 // MessageEvent{Interjection: true}. A TurnEndedEvent is emitted ONLY when the
 // turn was closed by a following user turn or an explicit turn_completed, never
 // for the trailing turn, so incremental ReadHistory cursors stay append-stable.
-func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events []runtime.Event, unstable bool) {
+func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) ([]runtime.Event, bool) {
+	return coalesceReplayHistoryWithEditPaths(frames, fallbackNow, editPaths{})
+}
+
+func coalesceReplayHistoryWithEditPaths(frames []rpcMessage, fallbackNow time.Time, paths editPaths) (events []runtime.Event, unstable bool) {
 	groups := groupReplayTurns(frames, fallbackNow)
 	var seq uint64
 	seenPID := make(map[string]bool, len(groups))
@@ -460,7 +464,7 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 				subject := u.subject()
 				fp, added, removed, diff := extractDiff(u.Content)
 				subject.path = firstToolValue(fp, subject.path)
-				st := newOpenTool(u).withUpdate(u, subject, diff, added, removed)
+				st := newOpenTool(u).withUpdate(u, subject, diff, added, removed, paths)
 				openTools[u.ToolCallID] = st
 				delete(closedTools, u.ToolCallID)
 				startTool(runtime.ToolStartedEvent{
@@ -513,7 +517,7 @@ func coalesceReplayHistory(frames []rpcMessage, fallbackNow time.Time) (events [
 					prev = newOpenTool(u)
 				}
 				before := prev
-				prev = prev.withUpdate(u, subject, diff, added, removed)
+				prev = prev.withUpdate(u, subject, diff, added, removed, paths)
 				if !exists {
 					startTool(runtime.ToolStartedEvent{
 						EventMeta:    nextMeta(pf.at),

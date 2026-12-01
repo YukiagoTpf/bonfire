@@ -468,12 +468,28 @@ func (ad *Adapter) launch(ctx context.Context, host runtime.Host, req runtime.Op
 		_ = r.Close(ctx, true)
 		return nil, fmt.Errorf("%w: claude %s, need %s", runtime.ErrVersionTooOld, init.ClaudeCodeVersion, MinVersion)
 	}
+	// initialize advertises available levels, but only get_settings reports the
+	// active level after Claude applies its defaults and overrides.
+	effort := req.Options.Effort
+	settingsCtx, cancelSettings := context.WithTimeout(hctx, time.Second)
+	if raw, err := r.control(settingsCtx, map[string]any{"subtype": "get_settings"}); err == nil {
+		var settings struct {
+			Applied struct {
+				Effort string `json:"effort"`
+			} `json:"applied"`
+		}
+		if json.Unmarshal(raw, &settings) == nil && settings.Applied.Effort != "" {
+			effort = settings.Applied.Effort
+		}
+	}
+	cancelSettings()
 	models := modelsFrom(init.Models)
 	cmds, desc := commandsFrom(init.Commands)
 	static := staticInfo{Models: models, Resolved: resolvedNames(init.Models), Commands: cmds, CommandDesc: desc}
 	ad.saveCache(host, req.Launcher, req.Cwd, static)
 	r.produce(func() []runtime.Event {
 		r.s.Version = init.ClaudeCodeVersion
+		r.s.Effort = effort
 		r.static = static
 		r.s.StaticKey = staticKey(sp.HolderID)
 		saveStatic(host, r.s.StaticKey, r.static)

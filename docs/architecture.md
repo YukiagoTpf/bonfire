@@ -554,6 +554,8 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 | `agy` | `agy` | `agy acp` |
 | `grok` | `grok` | `grok agent --no-leader stdio`（附 `GROK_DISABLE_AUTOUPDATER=1`） |
 
+- **Grok 未指定权限模式时**沿用自身的配置，包括 `[ui] permission_mode`。为运行中的会话指定 `default` 或 `auto` 时，daemon 带启动参数恢复同一个会话。Grok 1.0.77 的 ACP 权限模式是只读的，`live_permission_switch` 为 false。
+- **Grok 上报项目内的编辑路径时**，实时事件和历史重放都用解析过符号链接的工作目录。同一个文件的多次编辑按同一路径汇总。
 - **健康检查**：`bonfire doctor` 通过各适配器的 `Adapter.Probe` 被动检查安装情况与最低版本要求，不启动 holder、不触发登录或 hook；运行时环境的探测结果独立上报到自身的 `SetupCheck` 与 `AgentInfo.version`，不混入 herdr 环境的 `SetupCheck`。
 - **事件映射与顺序**：规范 `runtime.Event` 映射为现有 `bonfire.v1` 消息（`ItemsReport`、`SessionsReport`、`LiveTail`、`InteractionOpened`/`InteractionClosed`）。一轮结束时严格**先发 `ItemsReport`（带 `turn_end`）再发 `SessionsReport` 切状态**，防止 hub 误判卡死。可见的原始事件用 `raw:<type>` 提示，正文取事件摘要，JSON 放在 `raw_json`。
 - **兼容老 App**：`EnvInfo.caps` 不声明 `terminal` 与 `focus`；`DaemonSession.workspace_name` 填仓库根名或目录名；`AgentInfo` 同时填结构化 `caps`（`AgentCaps`）与老 `actions`；权限交互同时填动态 `options` 与老 `scopes`/`grants` 并在 `runtimeenv` 维护反查表；交互统一标 `INTERACTION_VIA_RUNTIME`，拒绝 `HandBack`。

@@ -42,8 +42,9 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `ListRow` | 会话行、项目行 | 整行可点，最矮 `ctl-row`。`inset` 是内缩圆角行，`bleed` 铺满。悬停和选中用填色，无颜色过渡。尾部最多一个控件，`meta` 放只读数目，`qualifier` 保留用于区分的文字 |
 | `SessionAvatar`、`ProjectAvatar`、`FireKeeperAvatar` | 头像 | `ProjectAvatar` 优先以白底细边（`bg-avatar-backing` + `border-border`）展示 hub 同步的仓库头像（`/v1/blobs/{id}?session=...`），缺省或加载失败退回项目色（`projectColorIndex`，同 iOS/Android）+ 白色文件夹；`SessionAvatar` 任务模式下无 emoji 时退回 `ProjectAvatar`，角标按 `modelFamily(model, agent)`（`model/personas.ts`）展示对应模型家族人设圆图与 1.5px 家族色环（`--family-*`），未配置或失败退回 `AgentMark`；`FireKeeperAvatar` 圆形展示 `fire_keeper` 人设图，缺省退回应用图标 `bonfire-mark`。三者统一经 `useMediaUrl` 鉴权取图（同源 cookie / 跨域 `Authorization` + 本地 `blob:` 缓存） |
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
-| `Pill` | 模型、思考强度、权限模式、上下文 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
-| `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto · 上下文 76%」），点了打开胶囊（会话页放在 `Sheet` 里）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
+| `Pill` | 模型、思考强度、权限模式 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
+| `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto」），点了打开胶囊（会话页放在 `Sheet` 里，旁边的 `ContextRing` 保持独立可点）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
+| `ContextRing` | 输入栏上下文用量圆环 | 18 px 圆环进度（按 `meterLevel` 取正常 / `warning` / `danger` 色，减弱动效下静止，读屏 `上下文 N%`）；悬停显示百分比与用量，点击弹出 `Popover` 展示 `used / window` 与按能力门控的「压缩上下文」操作 |
 | `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块用 `ease-standard`，数目用 `text-2xs`，外层锁定 `overflow-y-hidden` 只留横向滚动 |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
 | `Card` | 卡片 | 圆角 12 px，内边距默认 16 px（`sm` 为 12 px）。通常用中性底和细边，`elevated` 加 `shadow-card`。会话待答卡用中性底和单个红点。可点的卡用填色反馈，内容里避免再套卡片 |
@@ -51,7 +52,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`OrbitSpinner`、`CountBadge` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；按钮与加载转圈用细线圆弧 `Spinner`，会话页「工作中」指示用 16–18 px「轨道转圈」`OrbitSpinner`（减弱动态效果下为静态单帧），一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
-| `Composer` | 输入栏 | `rounded-3xl`、`shadow-composer`。附件在文字上方，底部是无边附件键、胶囊和圆形发送键。布局 I 的 `SendBox` 共用 `ComposerAttachments.tsx` 的外壳样式。单行插话用无阴影的小输入框。拖放层用虚线标出落点 |
+| `Composer`、`ComposerSendSlot` | 输入栏与发送/停止槽 | `rounded-3xl`、`shadow-composer`。附件在文字上方，底部是无边附件键、胶囊/`ContextRing` 与复用 `ComposerSendSlot` 的主操作位（空闲发消息；工作中且无字/无附件时切换为中性 `bg-ink` 圆停止键且支持空框 Esc；工作中含文字或附件时主按钮发消息，左侧出现 `sm` 圆 ghost 停止键；点停保持忙碌直至结束或报错）。布局 I 的 `SendBox` 共用 `ComposerAttachments.tsx` 的外壳样式及 `ComposerSendSlot`、`ContextRing`（`line` 单行除外）。单行插话用无阴影的小输入框。拖放层用虚线标出落点 |
 | `Markdown` | agent 的回答 | 正文 `text-md`（15/24），段距 12 px、标题 `h1`–`h6` 用 600 字重、嵌套列表（实心圆→空心圆→方块，有序数字等宽次要色，GFM 任务列表渲染为禁用的小勾选框）、行线表格（表头 13 px `semibold`、首尾列贴边、数字等宽、独立横滚）、3 px 圆角引用竖线、0.88 em 行内代码、1 px 下划线偏移 3 px 链接与 `hr`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；普通围栏代码块传给 `CodeBlock` 并带精选语言语法高亮（`highlight.tsx` + `lowlight`，只打进 Markdown 懒加载块，未知语言或超过 2,000 行 / 100 KB 保持纯文本），`diff`/`patch` 围栏走 diff 样式 |
 | `CodeBlock` | 代码、命令、输出、diff | 围栏代码圆角 12、`surface-sunken` 底（`data-well` 内为 `surface`）、32 px 顶栏（左 12 px 等宽语言名或「代码」，右悬停/聚焦/触控显示换行开关与 1.5 s 复制确认）、13/20 等宽默认横滚、超过 24 行带 32 px 淡出与「显示全部 N 行」（展开不限高，流式未闭合不折起）；`diff` 为圆角 8、12/18 等宽、单列 `+/−` 符号、`@@` 全宽分隔行，超过 320 px 内滚并附「展开全部」；命令与输出默认 10 行折起、展开最高 30 行内滚，能滚时可键盘聚焦 |
 | `NavStack` | 布局 H 推入导航 | 覆盖下的页面保持挂载，用 `inert`、`aria-hidden` 隐藏。触控和笔可从左缘 28 px 内右滑返回 |
@@ -61,7 +62,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `Input`、`Textarea` | 单行、多行输入 | `outline` 或 `filled`。Input 常规与 `sm` 在粗指针下均撑高到 48 px、字号扩至 `text-md`（16 px）以防移动浏览器聚焦缩放。输入聚焦用柔和的 2 px 环，出错用红边。支持路径等宽字，Input 有前后槽，Textarea 可按行数自动长高 |
 | `Checkbox`、`Switch`、`RadioGroup` | 勾选、开关、单选 | 点标签就切换；手指下点按区域补到 44（2.2）；开关的滑块用 `ease-spring`，按住变宽 2px |
 | `Select` | 下拉选择 | 触发器尺寸和变体同 `Input`，浮层用 `MenuHighlight`。选中项右边打勾，支持键盘选择 |
-| `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`。Tooltip 为 8 px 圆角，使用 `bg-ink` |
+| `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`，支持可选 `tooltip`（展开时自动禁用提示）和无可见标题时的 `ariaLabel`。Tooltip 为 8 px 圆角，使用 `bg-ink` |
 | `Badge` | 行内的小标签 | 默认中性（`bg-surface-sunken`）；`info`、`warning`、`danger` 是白底描边加有色字（对比度够 4.5:1），`success` 用新进展的浅绿；只表示真的状态（4.3），不当装饰 |
 | `Kbd` | 快捷键 | 等宽 `text-2xs`、`rounded-xs` |
 | `ToastProvider`、`useToast` | 不挡操作的短提示 | 窄屏底部居中、宽屏右下，最多叠 3 条，手指可以滑走；时长同 `Notice`（5.10：完成 2 秒、说明 4 秒，提醒、出错、进行中不自己消失） |
@@ -378,7 +379,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 「需要你」按会话聚合待答，点了进入会话（手机根列表或 `NeedYouList`）。桌面会话用 `PinnedAsk` 把待答卡固定在输入栏上方。转上的 Worker 待答带「去 Worker 里看」等入口。
 - 桌面登录请求在首页显示待批卡。客户端显式启用 `HubTransportOptions.announcePairRequests`，且 owner 设备收到 `Welcome.pair_requests` 才显示。审批面板显示设备、系统、来源和核对码，到期停用。Android 入口在空间切换之上用 `usePairRequestRoutes`，把结果交给 `MainScreen.pairRequestRoutes`。`openPairRequest(id)` 用当前空间，`openApproveLink(link)` 按已有空间地址、指纹和 owner 身份定位，再核对 Firelink 返回的四位码。审阅见 `pair-approval/*`。
 - 「管理」里的「添加设备」「添加电脑」仅对收到 `invites` 能力的 owner 显示。面板通过 `CreateInvite` 取一次性配对码，复制设备链接或对应系统的安装命令，到期可重新生成。审阅见 `invites/*`。
-- 会话菜单按角色和能力显示改名字、静音、归档和压缩上下文。自定义名字先显示，可恢复 agent 的标题。静音和归档的菜单状态先更新，首页分组随 fleet 确认。压缩在工作中或已在压缩时禁用。审阅见 `session/rename`。
+- 会话菜单按角色和能力显示改名字、静音和归档，无任何菜单项时隐藏「⋯」按钮；「压缩上下文」随 `ContextRing` 弹出详情按能力与空闲状态展示。自定义名字先显示，可恢复 agent 的标题。静音和归档的菜单状态先更新，首页分组随 fleet 确认。审阅见 `session/rename`、`session/context-warning`、`session/context-danger`、`session/context-popover`、`session/composer-text`、`session/composer-stopping`。
 - 「管理 → Agents 规则」仅对当前空间的 owner 显示，要求 Firelink 有 `teams` 能力。设置自动归档和 Worker 转交时限，修改即保存，失败恢复到上次读到的值。审阅见 `agents-rules/ready`。
 - 布局 H 的项目和独行行沿用 `AskPanel`、`useAsks`。纯文字求助只有在没有待答交互时才允许输字，发送前再查一次 `pendingCards` 和当前问题。草稿按问题保存，内容相同的重试复用 `DraftId`，已发未确认按 `MaybeDoneError` 处理（第 8.2 节）。
 - 还没有 Fire Keeper 时，hub 报 `ledger`、设备是 owner 且有在线本机 `runtime` 环境才显示「开一个 Fire Keeper」。有已结束的旧会话时可只读查看（`layout.md` 第 12.7 节）。

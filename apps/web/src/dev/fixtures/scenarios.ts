@@ -397,6 +397,28 @@ function codexAtWork(): HubSnapshot {
   return snap;
 }
 
+/** Context usage preview states for ContextRing normal/warning/danger & open popover (idle so compact is active). */
+function withContextLevel(used: number, window = 200_000): HubSnapshot {
+  const snap = baseSnapshot();
+  const leader = snap.sessions.find((s) => s.id === "claude:l-login");
+  if (leader) {
+    leader.attention = "quiet";
+    leader.context = { used, window };
+  }
+  return snap;
+}
+
+/** Running Leader with an unsent draft in the composer: shows Send primary + small round ghost Stop. */
+function workingLeaderWithDraft(): HubSnapshot {
+  const snap = baseSnapshot();
+  const leader = snap.sessions.find((s) => s.id === "claude:l-login");
+  if (leader) {
+    leader.attention = "working";
+    leader.draft = { text: "先把失败用例补全再交给我看", deviceName: "本机", at: minutesAgo(2) };
+  }
+  return snap;
+}
+
 /** Questions asked in words, with no card (docs/web-ui.md 9): a solo session's and a Smith's, answered from the row with a line. */
 function askedInWords(): HubSnapshot {
   const snap = baseSnapshot();
@@ -921,6 +943,9 @@ export const SCENARIOS = {
   "long-titles": { title: "很长的标题（中英各一）", snapshot: withLongTitles },
   many: { title: "200 个会话（12 个项目、40 个 Leader）", snapshot: manySessions },
   "actions-fail": { title: "回答、中断都失败", snapshot: baseSnapshot, fake: { failActions: true } },
+  "context-warning": { title: "上下文 84%（警戒色圆环，可压缩）", snapshot: () => withContextLevel(168_000) },
+  "context-danger": { title: "上下文 97%（危险色圆环，接近上限）", snapshot: () => withContextLevel(194_000) },
+  "composer-text": { title: "工作中、框里有字（发送为主，左侧小圆停止）", snapshot: workingLeaderWithDraft },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
   "no-smith": { title: "项目没有在跑的 Smith（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },

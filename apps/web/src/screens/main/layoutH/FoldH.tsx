@@ -319,6 +319,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           sessionId={detail.id}
           asks={asks}
           scrollToQuestion={detail.jumpSeq}
+          defaultContextOpen={initial?.contextOpen}
+          composerStopping={initial?.composerStopping}
           onOpenSession={(id) => openSession(id)}
           onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: leaderLabel })}
           onOpenProject={(id, tab) => openProjectPage(id, tab)}
@@ -407,6 +409,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                       sessionId={rightOverlay.id}
                       backLabel={rightOverlay.backLabel}
                       asks={asks}
+                      defaultContextOpen={initial?.contextOpen}
+                      composerStopping={initial?.composerStopping}
                       onBack={() => setRightOverlay(null)}
                       onOpenSession={(id) => openSession(id)}
                       onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: rightOverlay.backLabel })}

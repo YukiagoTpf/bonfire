@@ -239,6 +239,19 @@ export const GALLERY: Record<string, GalleryScreen> = {
       media: sessionState("图片和文件：提示附件、轮次图片、分享文件（HTML 不渲染）", "media", "claude:s-slog"),
       form: sessionState("表单卡：按 JSON Schema 渲染字段，支持提交、拒绝和取消", "form", "claude:s-slog"),
       "actions-fail": sessionState("回答失败（卡片恢复原样）", "actions-fail", "codex:w-login-1"),
+      "context-warning": sessionState("上下文环：警戒（84%）", "context-warning", "claude:l-login"),
+      "context-danger": sessionState("上下文环：危险（97%）", "context-danger", "claude:l-login"),
+      "context-popover": placeState("上下文浮层展开（精确用量与压缩）", "context-warning", {
+        page: "agents",
+        session: "claude:l-login",
+        contextOpen: true,
+      }),
+      "composer-text": sessionState("工作中、框里有字（发送为主，左侧小圆停止）", "composer-text", "claude:l-login"),
+      "composer-stopping": placeState("工作中、已点停止（转圈保持直到结束）", "default", {
+        page: "agents",
+        session: "claude:l-login",
+        composerStopping: true,
+      }),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
       rename: showcase("改会话名字", () => {

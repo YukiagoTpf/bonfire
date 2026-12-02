@@ -375,6 +375,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 scrollToQuestion={frame.jumpSeq}
                 safeTop
                 safeBottom
+                defaultContextOpen={initial?.contextOpen}
+                composerStopping={initial?.composerStopping}
                 onBack={popToHere}
                 onOpenSession={(id) => openSession(id, { backLabel: workerBack })}
                 onOpenWorker={(workerId) => push({ kind: "worker", id: workerId, backLabel: workerBack })}

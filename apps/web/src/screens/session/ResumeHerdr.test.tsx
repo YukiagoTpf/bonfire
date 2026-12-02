@@ -24,7 +24,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function makeEndedHerdrTransport(hostState: "down" | "starting", fake?: Scenario["fake"]) {
+function makeEndedHerdrTransport(hostState: "down" | "starting", fake?: Scenario["fake"], launchable = true) {
   return new FakeTransport({
     title: "ended-herdr",
     snapshot(): HubSnapshot {
@@ -32,7 +32,7 @@ function makeEndedHerdrTransport(hostState: "down" | "starting", fake?: Scenario
       const herdr = snap.envs.find((e) => e.machineId === "m-1" && e.hostKind === "herdr")!;
       herdr.online = false;
       herdr.hostState = hostState;
-      herdr.launchable = true;
+      herdr.launchable = launchable;
       const base = snap.sessions.find((s) => s.id === "codex:s-old")!;
       const id = "m-1/herdr/codex:s-old";
       snap.sessions = [{ ...base, id, ended: true, caps: { ...base.caps, resume: true } }];
@@ -124,5 +124,25 @@ describe("resume paths on HOST_DOWN / HOST_STARTING herdr env", () => {
     expect(alert?.textContent).toBe("herdr 没在运行，在电脑上打开 herdr 后再试");
     expect(alert?.textContent).not.toContain("没恢复成");
     expect(alert?.textContent).not.toContain("再点一次");
+  });
+  it("SessionView does not claim herdr is starting when the computer is offline", () => {
+    const transport = makeEndedHerdrTransport("down", undefined, false);
+    vi.spyOn(transport, "resumeSession").mockReturnValueOnce(new Promise<void>(() => {}));
+
+    act(() => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <LiveRegionProvider>
+            <TooltipProvider>
+              <SessionView sessionId="m-1/herdr/codex:s-old" showConnection={false} />
+            </TooltipProvider>
+          </LiveRegionProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const resumeBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("恢复会话"))!;
+    act(() => resumeBtn.click());
+    expect(host.textContent).not.toContain("正在启动 herdr…");
   });
 });

@@ -588,7 +588,7 @@ function SessionComposer({
   if (session.ended) {
     if (!caps.resume || session.role === "super") return <Notice tone="info">会话已结束</Notice>;
     const env = sessionEnv(hub, session.id);
-    const startingHerdr = Boolean(env && (env.hostState === "starting" || (resuming && env.hostState === "down")));
+    const startingHerdr = Boolean(env && (env.hostState === "starting" || (resuming && env.launchable && env.hostState === "down")));
     const resumeNotice = files.uploadNotice ?? (notice ? (
       <Notice tone={notice.tone} onDismiss={() => onNotice(null)}>
         {notice.text}

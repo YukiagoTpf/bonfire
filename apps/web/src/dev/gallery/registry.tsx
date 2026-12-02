@@ -363,6 +363,9 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "swap-handoff": placeState("正在交接", "fire-keeper-swapping", { page: "fire-keeper", openFireKeeper: true }),
       "swap-success": placeState("已换成 Claude Code", "fire-keeper-swapped", { page: "fire-keeper", openFireKeeper: true }),
       "swap-failed": placeState("换 agent 失败", "fire-keeper-swap-failed", { page: "fire-keeper", openFireKeeper: true }),
+      "swap-herdr-missing": placeState("换 agent 失败：没装 herdr", "fire-keeper-swap-herdr-missing", { page: "fire-keeper", openFireKeeper: true }),
+      "swap-herdr-too-old": placeState("换 agent 失败：herdr 太旧", "fire-keeper-swap-herdr-too-old", { page: "fire-keeper", openFireKeeper: true }),
+      "swap-herdr-down": placeState("换 agent 失败：herdr 没在运行", "fire-keeper-swap-herdr-down", { page: "fire-keeper", openFireKeeper: true }),
       "no-runtime": placeState("空态：无可用运行时环境", "no-fire-keeper-no-runtime", { page: "fire-keeper", openFireKeeper: true }),
       "non-owner": placeState("空态：非 owner 设备", "no-fire-keeper-non-owner", { page: "fire-keeper", openFireKeeper: true }),
     },
@@ -513,6 +516,33 @@ export const GALLERY: Record<string, GalleryScreen> = {
       code: showcase("登录 · 旧 Firelink 配对码", () => <DesktopDemo signIn="code" />),
       add: showcase("添加 Firelink", () => <DesktopDemo paired panel="add" />),
       "local-paired": showcase("本机 · 已配对", () => <DesktopDemo paired panel="local" />),
+      "local-herdr-down": showcase("本机 · herdr 未运行（仍可新建会话）", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-down"]} herdrHostState="down" />
+      )),
+      "local-herdr-starting": showcase("本机 · 正在启动 herdr…", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-starting"]} herdrHostState="starting" />
+      )),
+      "new-session-herdr-starting": showcase("新建会话 · 正在启动 herdr…", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-starting"]} herdrHostState="starting" initialLaunching />
+      )),
+      "new-session-fail-missing": showcase("新建会话 · 失败：没装 herdr", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-missing"]} herdrHostState="down" initialLaunching />
+      )),
+      "new-session-fail-too-old": showcase("新建会话 · 失败：herdr 太旧", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-too-old"]} herdrHostState="down" initialLaunching />
+      )),
+      "new-session-fail-too-old-unknown": showcase("新建会话 · 失败：herdr 版本读不出来", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-too-old-unknown"]} herdrHostState="down" initialLaunching />
+      )),
+      "new-session-fail-start-failed": showcase("新建会话 · 失败：herdr 没能启动", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-start-failed"]} herdrHostState="down" initialLaunching />
+      )),
+      "new-session-fail-autostart-off": showcase("新建会话 · 失败：关了自动启动", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-autostart-off"]} herdrHostState="down" initialLaunching />
+      )),
+      "new-session-fail-no-detail": showcase("新建会话 · 失败：herdr 没在运行", () => (
+        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-no-detail"]} herdrHostState="down" initialLaunching />
+      )),
       "local-unpaired": showcase("本机 · 未配对", () => <DesktopDemo panel="local" />),
       "chrome-mac": showcase("macOS 标题栏", () => <DesktopDemo paired />),
       "chrome-windows": showcase("Windows 标题栏", () => <DesktopDemo paired platform="windows" />),

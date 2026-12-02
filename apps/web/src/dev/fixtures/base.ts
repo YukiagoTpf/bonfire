@@ -1150,9 +1150,9 @@ export function baseSnapshot(): HubSnapshot {
       { id: "m-2", name: "dev-box", online: true, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
     ],
     envs: [
-      { machineId: "m-1", machineName: "my-mac", envId: "native", name: "本机", online: true, hostKind: "runtime", caps: [] },
-      { machineId: "m-1", machineName: "my-mac", envId: "herdr", name: "herdr", online: true, hostKind: "herdr", caps: [] },
-      { machineId: "m-2", machineName: "dev-box", envId: "native", name: "本机", online: true, hostKind: "runtime", caps: ["ledger"] },
+      { machineId: "m-1", machineName: "my-mac", envId: "native", name: "本机", online: true, hostState: "ready", launchable: true, hostKind: "runtime", caps: [] },
+      { machineId: "m-1", machineName: "my-mac", envId: "herdr", name: "herdr", online: true, hostState: "ready", launchable: true, hostKind: "herdr", caps: [] },
+      { machineId: "m-2", machineName: "dev-box", envId: "native", name: "本机", online: true, hostState: "ready", launchable: true, hostKind: "runtime", caps: ["ledger"] },
     ],
     projects: [
       {

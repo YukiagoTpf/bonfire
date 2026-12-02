@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ConflictError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
+import { ConflictError, HostUnavailableError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
 
 import { NOW, baseSnapshot } from "./fixtures/base";
-import { SAMPLE_HUB_PLUGIN_APPROVAL } from "./fixtures/scenarios";
+import { SAMPLE_HUB_PLUGIN_APPROVAL, SCENARIOS } from "./fixtures/scenarios";
 import { FakeTransport } from "./FakeTransport";
 
 // Round 2, 7: a refused send does not use up its message id, or the retry silently does nothing.
@@ -345,6 +345,40 @@ describe("FakeTransport", () => {
       expect(t.getSnapshot().pluginApprovals?.map((a) => a.id)).toEqual(["appr-re"]);
     } finally {
       t.dispose();
+    }
+  });
+
+  it("transitions HOST_DOWN herdr env through starting to ready on startSession, and reverts with HostUnavailableError on problem", async () => {
+    const ok = new FakeTransport(SCENARIOS["herdr-down"]);
+    const seenStates: string[] = [];
+    const unsub = ok.subscribe(() => {
+      const env = ok.getSnapshot().envs.find((e) => e.machineId === "m-1" && e.envId === "herdr");
+      if (env && seenStates.at(-1) !== env.hostState) seenStates.push(env.hostState);
+    });
+    try {
+      const session = await ok.startSession({ machineId: "m-1", envId: "herdr", launcher: "claude-default", cwd: "/home/me/acme-api" });
+      expect(session.id).toContain("m-1/herdr/");
+      expect(seenStates).toEqual(["starting", "ready"]);
+      expect(ok.getSnapshot().envs.find((e) => e.machineId === "m-1" && e.envId === "herdr")?.online).toBe(true);
+    } finally {
+      unsub();
+      ok.dispose();
+    }
+
+    const fail = new FakeTransport(SCENARIOS["herdr-fail-start-failed"]);
+    try {
+      let caught: unknown;
+      try {
+        await fail.startSession({ machineId: "m-1", envId: "herdr", launcher: "claude-default", cwd: "/home/me/acme-api" });
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(HostUnavailableError);
+      expect((caught as HostUnavailableError).message).toContain("herdr 没能启动");
+      expect((caught as HostUnavailableError).detail).toContain("address already in use");
+      expect(fail.getSnapshot().envs.find((e) => e.machineId === "m-1" && e.envId === "herdr")?.hostState).toBe("down");
+    } finally {
+      fail.dispose();
     }
   });
 });

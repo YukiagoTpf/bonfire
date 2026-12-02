@@ -299,6 +299,9 @@ const SWAP_ERRORS: Record<string, string> = {
   end_unconfirmed: "旧会话是否结束还不确定，请查看当前状态",
   start_failed: "没启动新 agent，请检查目标电脑后重新开启 Fire Keeper",
   hub_restarted: "Firelink 重启时中止了换 agent，请查看当前会话",
+  herdr_missing: "这台电脑没装 herdr。装好 herdr 后再试",
+  herdr_too_old: "这台电脑的 herdr 太旧。在电脑上运行 herdr update 后再试",
+  herdr_down: "herdr 没在运行，在电脑上打开 herdr 后再试",
 };
 
 function FireKeeperSwapLine({ swap, pending }: { swap?: FireKeeperSwapView; pending?: string }) {

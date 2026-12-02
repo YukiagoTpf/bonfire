@@ -929,4 +929,42 @@ describe("L3 ledger, project, task and Fire Keeper mapping", () => {
     expect(afterDelete.personas?.claude).toBeUndefined();
     expect(afterDelete.personas?.gpt?.url).toBe("/v1/personas/gpt?v=g222");
   });
+
+  it("maps herdr HOST_DOWN and HOST_STARTING as launchable with hostState while keeping online unchanged", () => {
+    const fleet = applyFleet(
+      EMPTY_FLEET,
+      create(FleetUpdateSchema, {
+        full: true,
+        rev: 1n,
+        machines: [
+          create(MachineSchema, { machineId: "m1", name: "my-mac", online: true }),
+          create(MachineSchema, { machineId: "m2", name: "off-box", online: false }),
+        ],
+        envs: [
+          create(EnvSchema, { machineId: "m1", envId: "native", name: "herdr", status: EnvStatus.ONLINE, hostKind: "herdr" }),
+          create(EnvSchema, { machineId: "m1", envId: "herdr-down", name: "herdr-down", status: EnvStatus.HOST_DOWN, hostKind: "herdr" }),
+          create(EnvSchema, { machineId: "m1", envId: "herdr-starting", name: "herdr-starting", status: EnvStatus.HOST_STARTING, hostKind: "herdr" }),
+          create(EnvSchema, { machineId: "m1", envId: "wsl:Ubuntu", name: "wsl:Ubuntu", status: EnvStatus.SLEEPING, hostKind: "herdr" }),
+          create(EnvSchema, { machineId: "m1", envId: "runtime-down", name: "runtime-down", status: EnvStatus.HOST_DOWN, hostKind: "runtime" }),
+          create(EnvSchema, { machineId: "m2", envId: "native", name: "herdr-off", status: EnvStatus.HOST_DOWN, hostKind: "herdr" }),
+        ],
+      }),
+    );
+    const snap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 1000,
+    });
+    const byId = (machineId: string, envId: string) => snap.envs.find((e) => e.machineId === machineId && e.envId === envId);
+    expect(byId("m1", "native")).toMatchObject({ online: true, hostState: "ready", launchable: true });
+    expect(byId("m1", "herdr-down")).toMatchObject({ online: false, hostState: "down", launchable: true });
+    expect(byId("m1", "herdr-starting")).toMatchObject({ online: false, hostState: "starting", launchable: true });
+    expect(byId("m1", "wsl:Ubuntu")).toMatchObject({ online: false, hostState: "down", launchable: false });
+    expect(byId("m1", "runtime-down")).toMatchObject({ online: false, hostState: "down", launchable: false });
+    expect(byId("m2", "native")).toMatchObject({ online: false, hostState: "down", launchable: false });
+  });
 });

@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { agoFor, duration, modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
-import { projectById, sessionProjectKey, workersOf } from "@/model/selectors";
+import { projectById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
@@ -532,10 +532,13 @@ function BriefHead({ session }: { session: Session }) {
 
 /** An ended session's foot: 恢复, a spinner while it goes (1.8); a failure stays under it, not retried (5.7, 5.10). */
 function EndedBar({ session }: { session: Session }) {
+  const hub = useHub();
   const transport = useTransport();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!session.caps.resume) return <Notice tone="info">已结束</Notice>;
+  const env = sessionEnv(hub, session.id);
+  const startingHerdr = Boolean(!error && env && (env.hostState === "starting" || (busy && env.hostState === "down")));
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
@@ -555,7 +558,9 @@ function EndedBar({ session }: { session: Session }) {
           恢复
         </Button>
       </div>
-      {error ? (
+      {startingHerdr ? (
+        <Notice tone="progress">正在启动 herdr…</Notice>
+      ) : error ? (
         <Notice tone="error" onDismiss={() => setError(null)}>
           {error}
         </Notice>

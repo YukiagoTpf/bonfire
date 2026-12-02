@@ -2,6 +2,7 @@ import { useState, type ReactNode, type RefObject } from "react";
 
 import { runsOnMachine } from "@/model/localMachine";
 import { useNames } from "@/model/names";
+import { isLaunchEnv } from "@/model/selectors";
 import type { EnvView, HubSnapshot } from "@/model/types";
 import { agentName } from "@/model/words";
 import { refParts } from "@/net/fleet";
@@ -19,6 +20,7 @@ import { Notice } from "@/ui/Notice";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { Separator } from "@/ui/Separator";
 import { SkeletonRow } from "@/ui/Skeleton";
+import { Spinner } from "@/ui/Spinner";
 import { StateLabel, type StateTone } from "@/ui/StatusDot";
 
 import type { DesktopBridge, LocalAction, LocalStatus } from "./bridge";
@@ -203,17 +205,33 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
                       const titleText = envDisplayName(env);
                       const subtitleText = envSubtitle(env);
                       const envKey = `${env.machineId}/${env.envId}`;
-                      const launchable = Boolean(newSession && env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+                      const launchable = Boolean(newSession && isLaunchEnv(env));
+                      const herdrStarting = !env.online && env.launchable && env.hostState === "starting";
+                      const herdrDown = !env.online && env.launchable && env.hostState === "down";
+                      const statusText = env.online
+                        ? "在线"
+                        : herdrStarting
+                          ? "正在启动 herdr…"
+                          : herdrDown
+                            ? "herdr 未运行"
+                            : "离线";
                       const titleNode = (
                         <span className="inline-flex min-w-0 items-center gap-1.5">
                           <span className="truncate">{titleText}</span>
                           {wsl ? <Badge tone="neutral">WSL</Badge> : null}
                         </span>
                       );
-                      const statusNode = (
-                        <StateLabel tone={env.online ? "new" : "offline"}>
-                          {env.online ? "在线" : "离线"}
-                        </StateLabel>
+                      const statusNode = env.online ? (
+                        <StateLabel tone="new">{statusText}</StateLabel>
+                      ) : herdrStarting ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-secondary">
+                          <Spinner size="sm" />
+                          <span>{statusText}</span>
+                        </span>
+                      ) : herdrDown ? (
+                        <StateLabel tone="idle">{statusText}</StateLabel>
+                      ) : (
+                        <StateLabel tone="offline">{statusText}</StateLabel>
                       );
                       if (launchable) {
                         return (
@@ -223,7 +241,7 @@ export default function LocalPanel({ local, bridge, open, close, onClosed, final
                               subtitle={subtitleText}
                               aside={statusNode}
                               chevron
-                              label={`在 ${titleText} 开启会话，${env.online ? "在线" : "离线"}`}
+                              label={`在 ${titleText} 开启会话，${statusText}`}
                               onOpen={() => newSession?.(envKey)}
                             />
                           </li>

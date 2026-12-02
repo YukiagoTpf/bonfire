@@ -15,9 +15,14 @@ import { cleanSessionTitle, sessionActions } from "@/model/sessionActions";
 import { SessionDraftStore } from "@/model/sessionDrafts";
 import {
   ConflictError,
+  HOST_UNAVAILABLE_FALLBACK,
+  HostUnavailableError,
   HubPluginDecideLostError,
   MaybeDoneError,
   PluginApprovalExpiredError,
+  hostProblemMessage,
+  type HostProblemCode,
+  type HostProblemInput,
   type LauncherOption,
   type ModelOption,
   type PluginChangeResult,
@@ -117,7 +122,7 @@ import {
   type PluginRequest,
 } from "@/protocol/bonfire/v1/plugins_pb";
 import { HubPluginApprovalsSchema, HubPluginDecideSchema } from "@/protocol/bonfire/v1/hub_plugins_pb";
-import { AttachmentSchema, Delivery as PDelivery, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
+import { AttachmentSchema, Delivery as PDelivery, HostProblemKind, HostStatus, Refusal, SessionRole, SessionState, SessionRefSchema, type Interaction, type SessionSummary } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, refParts, sessionKey, type Fleet } from "./fleet";
 import type { Body } from "./envelope";
@@ -304,6 +309,24 @@ const MAYBE = {
   pluginApproval: "可能已经处理了，先看这条调用还在不在",
 } as const;
 
+const HOST_PROBLEM_KIND: Partial<Record<HostProblemKind, HostProblemCode>> = {
+  [HostProblemKind.MISSING]: "missing",
+  [HostProblemKind.TOO_OLD]: "too_old",
+  [HostProblemKind.START_FAILED]: "start_failed",
+  [HostProblemKind.AUTOSTART_OFF]: "autostart_off",
+};
+
+function hostProblemOf(e: HubError): HostProblemInput | undefined {
+  const problem = e.detail?.detail.case === "hostProblem" ? e.detail.detail.value : undefined;
+  if (!problem) return undefined;
+  return {
+    kind: HOST_PROBLEM_KIND[problem.kind] ?? "unknown",
+    version: problem.version,
+    minVersion: problem.minVersion,
+    detail: problem.detail,
+  };
+}
+
 function reasonOf(e: unknown, maybe: string = MAYBE.done): string {
   if (!(e instanceof HubError)) return e instanceof Error ? e.message : String(e);
   const refusal = e.detail?.detail.case === "refusal" ? e.detail.detail.value : undefined;
@@ -316,7 +339,16 @@ function reasonOf(e: unknown, maybe: string = MAYBE.done): string {
     return who ? `已经在 ${who} 上答过了` : "别处已经答过了";
   }
   if (e.inFlight) return maybe;
+  if (e.code === "host_unavailable") return hostProblemMessage(hostProblemOf(e));
   return CODE[e.code] ?? (e.message || e.code);
+}
+
+function errorOf(e: unknown): Error {
+  if (e instanceof HubError && e.code === "host_unavailable") {
+    const problem = hostProblemOf(e);
+    return new HostUnavailableError(hostProblemMessage(problem), problem?.detail, { cause: e });
+  }
+  return new Error(reasonOf(e), { cause: e });
 }
 
 const REFUSAL: Partial<Record<Refusal, string>> = {
@@ -340,6 +372,7 @@ const CODE: Record<string, string> = {
   not_found: "已经不在了",
   conflict: "内容已被别处修改",
   env_offline: "那台电脑离线了",
+  host_unavailable: HOST_UNAVAILABLE_FALLBACK,
   expired: "这件事已经不在等了",
   prompt_changed: "电脑上的对话框变了，看看新的",
   too_large: "内容太大，发不出去",
@@ -391,7 +424,7 @@ async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
     // Typed halfway (a refusal with delivery unknown) is a maybe too: the words may be in the agent's box.
     const typedHalfway = e instanceof HubError && e.detail?.detail.case === "refusal" && e.detail.detail.value.delivery === PDelivery.UNKNOWN;
     if (typedHalfway || (e instanceof HubError && e.inFlight && e.detail?.detail.case !== "refusal")) throw new MaybeDoneError(said, { cause: e });
-    throw new Error(said, { cause: e });
+    throw errorOf(e);
   }
 }
 
@@ -1063,7 +1096,7 @@ export class HubTransport implements Transport {
       reply = await this.link.call({ case: "listModels", value: create(ListModelsSchema, { session: refOf(sessionId) }) });
     } catch (e) {
       if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
-      throw new Error(reasonOf(e), { cause: e });
+      throw errorOf(e);
     }
     if (reply.body.case !== "modelList") return [];
     return reply.body.value.models.map((m) => ({
@@ -1253,7 +1286,7 @@ export class HubTransport implements Transport {
       });
     } catch (e) {
       if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
-      throw new Error(reasonOf(e), { cause: e });
+      throw errorOf(e);
     }
     if (reply.body.case === "ledgerPageReply") {
       this.ledgers.set(projectId, applyLedgerPage(this.ledgers.get(projectId) ?? EMPTY_LEDGER, reply.body.value, true, Date.now()));
@@ -1310,7 +1343,7 @@ export class HubTransport implements Transport {
       reply = await this.link.call({ case: "ledgerNotes", value: create(LedgerNotesSchema, { projectId }) });
     } catch (e) {
       if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
-      throw new Error(reasonOf(e), { cause: e });
+      throw errorOf(e);
     }
     if (reply.body.case !== "ledgerNotesReply") return [];
     const next = applyLedgerNotes(this.ledgers.get(projectId) ?? EMPTY_LEDGER, reply.body.value, Date.now());
@@ -1358,7 +1391,7 @@ export class HubTransport implements Transport {
       reply = await this.link.call({ case: "listLaunchers", value: create(ListLaunchersSchema, { machineId, envId }) });
     } catch (e) {
       if (e instanceof HubError && e.inFlight) throw new Error(CODE[e.code] ?? reasonOf(e), { cause: e });
-      throw new Error(reasonOf(e), { cause: e });
+      throw errorOf(e);
     }
     if (reply.body.case !== "launcherList") return [];
     return reply.body.value.launchers.map((l) => ({
@@ -1411,7 +1444,7 @@ export class HubTransport implements Transport {
     } catch (e) {
       if (role === SessionRole.FIRE_KEEPER && e instanceof HubError && e.code === "conflict") throw new ConflictError("Fire Keeper 已经在运行了", { cause: e });
       if (e instanceof HubError && e.inFlight) throw new MaybeDoneError("可能已经在开启了，稍等看看对话", { cause: e });
-      throw new Error(reasonOf(e), { cause: e });
+      throw errorOf(e);
     }
     if (reply.body.case !== "sessionSummary") throw new Error("Firelink 没有返回开启结果");
     const sum = reply.body.value;

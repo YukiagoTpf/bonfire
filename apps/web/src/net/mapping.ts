@@ -57,6 +57,7 @@ import type {
   Brief,
   DeviceRole,
   DraftView,
+  EnvHostState,
   EnvView,
   EscalationView,
   FireKeeperAvatarView,
@@ -1239,12 +1240,26 @@ export function taskView(t: PTask): TaskView {
 
 function envView(e: Env, fleet: Fleet): EnvView {
   const machine = fleet.machines.get(e.machineId);
+  const machineOnline = machine?.online ?? true;
+  const online = e.status === EnvStatus.ONLINE && machineOnline;
+  const herdr = e.hostKind === "herdr";
+  const hostState: EnvHostState = online
+    ? "ready"
+    : machineOnline && herdr && e.status === EnvStatus.HOST_STARTING
+      ? "starting"
+      : "down";
+  const launchable = machineOnline && (
+    e.status === EnvStatus.ONLINE ||
+    (herdr && (e.status === EnvStatus.HOST_DOWN || e.status === EnvStatus.HOST_STARTING))
+  );
   return {
     machineId: e.machineId,
     machineName: machine?.name || e.machineId,
     envId: e.envId,
     name: e.name || (e.board?.columns.length ? e.envId.replace(/^plugin:/u, "") : e.envId),
-    online: e.status === EnvStatus.ONLINE && (machine?.online ?? true),
+    online,
+    hostState,
+    launchable,
     hostKind: e.hostKind,
     ...(machine?.hubId ? { chained: true } : {}),
     caps: [...e.caps],

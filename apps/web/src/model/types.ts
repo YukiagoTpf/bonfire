@@ -446,12 +446,18 @@ export interface FireKeeperSwapView {
   problem?: string;
 }
 
+export type EnvHostState = "ready" | "starting" | "down";
+
 export interface EnvView {
   machineId: string;
   machineName: string;
   envId: string;
   name: string;
   online: boolean;
+  /** Host availability for display and on-demand herdr startup. */
+  hostState: EnvHostState;
+  /** Machine online and either ONLINE, or a herdr env in HOST_DOWN / HOST_STARTING. */
+  launchable: boolean;
   /** "runtime", "herdr", or a plugin host name. */
   hostKind: string;
   /** True when the machine belongs to a chained hub (Fire Keeper runs only on local runtimes). */

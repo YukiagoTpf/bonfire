@@ -6,7 +6,9 @@ import { UpdatePrompt } from "@/desktop/UpdatePrompt";
 import LocalPanel from "@/desktop/LocalPanel";
 import { PairForm } from "@/desktop/PairForm";
 import { useHub, useTransport } from "@/model/hub";
-import type { HubSnapshot } from "@/model/types";
+import { isLaunchEnv } from "@/model/selectors";
+import { hostProblemMessage } from "@/model/transport";
+import type { EnvHostState, HubSnapshot } from "@/model/types";
 import { MainScreen } from "@/screens/main/MainScreen";
 import NewSession from "@/screens/main/NewSessionForm";
 import { SpaceSwitcher, SpaceSwitcherInToolbar, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
@@ -49,8 +51,8 @@ const company: SpaceSwitcherEntry = { id: "company", name: "团队空间", icon:
  * so `desktop/local-paired` exercises environments (incl. WSL), running agents
  * with state marks, and launching a new session without changing shared fixtures.
  */
-function buildDesktopSnapshot(): HubSnapshot {
-  const base = SCENARIOS.default.snapshot();
+function buildDesktopSnapshot(baseScenario: Scenario = SCENARIOS.default, herdrHostState?: EnvHostState): HubSnapshot {
+  const base = baseScenario.snapshot();
   const idMap = new Map<string, string>();
   for (const s of base.sessions) {
     if (s.machine !== "my-mac") continue;
@@ -61,6 +63,14 @@ function buildDesktopSnapshot(): HubSnapshot {
   const mapOpt = (id?: string) => (id ? mapId(id) : undefined);
 
   const envs = [...base.envs];
+  if (herdrHostState) {
+    const herdr = envs.find((e) => e.machineId === "m-1" && e.hostKind === "herdr");
+    if (herdr) {
+      herdr.online = herdrHostState === "ready";
+      herdr.hostState = herdrHostState;
+      herdr.launchable = true;
+    }
+  }
   const nativeIdx = envs.findIndex((e) => e.machineId === "m-1" && e.envId === "native");
   const wslEnv = {
     machineId: "m-1",
@@ -68,6 +78,8 @@ function buildDesktopSnapshot(): HubSnapshot {
     envId: "wsl:Ubuntu",
     name: "wsl:Ubuntu",
     online: true,
+    hostState: "ready" as const,
+    launchable: true,
     hostKind: "runtime",
     caps: ["ledger"],
   };
@@ -107,7 +119,7 @@ function buildDesktopSnapshot(): HubSnapshot {
 
 const DESKTOP_SCENARIO: Scenario = {
   title: SCENARIOS.default.title,
-  snapshot: buildDesktopSnapshot,
+  snapshot: () => buildDesktopSnapshot(),
 };
 
 export function createDesktopReviewBridge(state: SignInState, gates?: { request: Promise<void>; approval: Promise<SignInResult> }):
@@ -148,12 +160,20 @@ function PairedDesktop({
   platform,
   bridge,
   initialPanel,
+  initialLaunching = false,
+  initialLaunchEnv,
+  initialLaunchError,
+  initialLaunchErrorDetail,
   spaces,
   update,
 }: {
   platform: DesktopPlatform;
   bridge: ReturnType<typeof createDesktopReviewBridge>;
   initialPanel?: Panel;
+  initialLaunching?: boolean;
+  initialLaunchEnv?: string;
+  initialLaunchError?: string;
+  initialLaunchErrorDetail?: string;
   spaces?: DesktopSpaces;
   update?: number;
 }) {
@@ -171,12 +191,12 @@ function PairedDesktop({
       : undefined,
   );
   const [session, setSession] = useState<string>();
-  const [launching, setLaunching] = useState(false);
-  const [launchEnv, setLaunchEnv] = useState<string>();
+  const [launching, setLaunching] = useState(initialLaunching);
+  const [launchEnv, setLaunchEnv] = useState<string | undefined>(initialLaunchEnv);
   const add = useRef<HTMLButtonElement>(null);
   const local = useRef<HTMLButtonElement>(null);
 
-  const launchEnvs = snapshot.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+  const launchEnvs = snapshot.envs.filter(isLaunchEnv);
   const openSession = (id: string) => {
     setSession(id);
     setOpen(null);
@@ -249,7 +269,10 @@ function PairedDesktop({
             envs={launchEnvs}
             initialEnvKey={launchEnv}
             machineId={reviewLocal.machineId}
+            locations={snapshot.projects[0]?.locations}
             transport={transport}
+            initialError={initialLaunchError}
+            initialErrorDetail={initialLaunchErrorDetail}
             close={() => {
               setLaunching(false);
               setLaunchEnv(undefined);
@@ -265,23 +288,54 @@ function PairedDesktop({
 // The review page has no shell to restart into: show the busy state for good.
 const reviewApply = () => new Promise<boolean>(() => {});
 
-export function DesktopDemo({ platform = "mac", paired = false, panel, signIn = "address", spaces, update }: {
+export function DesktopDemo({
+  platform = "mac",
+  paired = false,
+  panel,
+  signIn = "address",
+  spaces,
+  update,
+  scenario,
+  herdrHostState,
+  initialLaunching = false,
+}: {
   platform?: DesktopPlatform;
   update?: number;
   paired?: boolean;
   panel?: Panel;
   signIn?: SignInState;
   spaces?: DesktopSpaces;
+  scenario?: Scenario;
+  herdrHostState?: EnvHostState;
+  initialLaunching?: boolean;
 }) {
   const [open, setOpen] = useState<Panel | null>(panel ?? null);
   const [bridge] = useState(() => createDesktopReviewBridge(signIn));
   const local = useRef<HTMLButtonElement>(null);
+  const demoScenario: Scenario = scenario
+    ? { ...scenario, snapshot: () => buildDesktopSnapshot(scenario, herdrHostState) }
+    : herdrHostState
+      ? { ...DESKTOP_SCENARIO, snapshot: () => buildDesktopSnapshot(SCENARIOS.default, herdrHostState) }
+      : DESKTOP_SCENARIO;
+  const problem = scenario?.fake?.startHostProblem;
+  const launchError = problem ? hostProblemMessage(problem) : undefined;
+  const launchErrorDetail = problem?.detail;
 
   return (
     <div data-desktop-review="">
       {paired ? (
-        <Demo scenario={DESKTOP_SCENARIO}>
-          <PairedDesktop platform={platform} bridge={bridge} initialPanel={panel} spaces={spaces} update={update} />
+        <Demo scenario={demoScenario}>
+          <PairedDesktop
+            platform={platform}
+            bridge={bridge}
+            initialPanel={panel}
+            initialLaunching={initialLaunching}
+            initialLaunchEnv={initialLaunching ? "m-1/herdr" : undefined}
+            initialLaunchError={launchError}
+            initialLaunchErrorDetail={launchErrorDetail}
+            spaces={spaces}
+            update={update}
+          />
         </Demo>
       ) : (
         <DesktopFrame

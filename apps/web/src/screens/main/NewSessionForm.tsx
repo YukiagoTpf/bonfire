@@ -1,14 +1,16 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 
-import { MaybeDoneError, failureText, type LauncherOption, type Transport } from "@/model/transport";
+import { HostUnavailableError, MaybeDoneError, failureText, type LauncherOption, type Transport } from "@/model/transport";
 import type { EnvView, ProjectLocationView } from "@/model/types";
 import { pickDefaultLauncher } from "@/screens/project/projectState";
 import { Button } from "@/ui/Button";
+import { Disclosure } from "@/ui/Disclosure";
 import { EmptyState } from "@/ui/EmptyState";
 import { Field } from "@/ui/Field";
 import { ComputerIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
+import { ScrollArea } from "@/ui/ScrollArea";
 import { Select } from "@/ui/Select";
 
 const keyOf = (env: EnvView) => `${env.machineId}/${env.envId}`;
@@ -28,7 +30,18 @@ const envOptionDetail = (env: EnvView, localMachineId?: string) => {
  * directories, fill the directory for the picked environment until the
  * user types one.
  */
-export default function NewSessionForm({ envs, initialEnvKey, machineId, locations = [], transport, close, closeLabel = "返回本机", opened }: {
+export default function NewSessionForm({
+  envs,
+  initialEnvKey,
+  machineId,
+  locations = [],
+  transport,
+  close,
+  closeLabel = "返回本机",
+  opened,
+  initialError,
+  initialErrorDetail,
+}: {
   envs: EnvView[];
   initialEnvKey?: string;
   machineId?: string;
@@ -37,6 +50,8 @@ export default function NewSessionForm({ envs, initialEnvKey, machineId, locatio
   close(): void;
   closeLabel?: string;
   opened(id: string): void;
+  initialError?: string;
+  initialErrorDetail?: string;
 }) {
   const at = (option: EnvView) => locations.some((l) => l.machineId === option.machineId && l.envId === option.envId);
   const initial = (initialEnvKey ? envs.find((option) => keyOf(option) === initialEnvKey) : undefined)
@@ -50,7 +65,8 @@ export default function NewSessionForm({ envs, initialEnvKey, machineId, locatio
   const [launcher, setLauncher] = useState("");
   const [retryCount, setRetryCount] = useState(0);
   const [resolved, setResolved] = useState<{ key: string; list: LauncherOption[]; error?: string }>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError ?? "");
+  const [errorDetail, setErrorDetail] = useState(initialErrorDetail ?? "");
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const environment = envs.find((option) => keyOf(option) === selected);
@@ -97,16 +113,22 @@ export default function NewSessionForm({ envs, initialEnvKey, machineId, locatio
     label: item.name,
   }));
   const canStart = Boolean(environment && cwd.trim() && options?.list.some((entry) => entry.name === launcher) && !busy && !uncertain);
+  const shownError = error || options?.error || "";
+  const startingHerdr = Boolean(
+    environment && !shownError && (environment.hostState === "starting" || (busy && environment.hostState === "down")),
+  );
 
   const start = () => {
     if (!environment || !canStart) return;
     setBusy(true);
     setError("");
+    setErrorDetail("");
     void transport.startSession({ machineId: environment.machineId, envId: environment.envId, cwd: cwd.trim(), launcher })
       .then((session) => opened(session.id))
       .catch((cause: unknown) => {
         if (cause instanceof MaybeDoneError) setUncertain(true);
         setError(failureText("没开成会话", cause));
+        setErrorDetail(cause instanceof HostUnavailableError ? (cause.detail ?? "") : "");
       }).finally(() => setBusy(false));
   };
 
@@ -123,6 +145,9 @@ export default function NewSessionForm({ envs, initialEnvKey, machineId, locatio
           onValueChange={(next) => {
             setSelected(next);
             setLauncher("");
+            setError("");
+            setErrorDetail("");
+            setUncertain(false);
           }}
           options={envOptions}
           placeholder="选择电脑与环境"
@@ -144,14 +169,27 @@ export default function NewSessionForm({ envs, initialEnvKey, machineId, locatio
           placeholder="输入所选环境里的绝对路径"
         />
       </Field>
-      {(error || options?.error) ? (
-        <Notice
-          tone="error"
-          onRetry={options?.error && !error ? () => setRetryCount((n) => n + 1) : undefined}
-          retryText="重试"
-        >
-          {error || options?.error}
-        </Notice>
+      {startingHerdr ? (
+        <Notice tone="progress">正在启动 herdr…</Notice>
+      ) : shownError ? (
+        <div className="flex flex-col gap-2">
+          <Notice
+            tone="error"
+            onRetry={options?.error && !error ? () => setRetryCount((n) => n + 1) : undefined}
+            retryText="重试"
+          >
+            {shownError}
+          </Notice>
+          {error && errorDetail ? (
+            <Disclosure summary="技术细节">
+              <div className="rounded-md bg-surface-sunken">
+                <ScrollArea orientation="both" aria-label="报错技术细节" viewportClassName="max-h-40">
+                  <pre className="p-2 font-mono text-xs whitespace-pre text-secondary">{errorDetail}</pre>
+                </ScrollArea>
+              </div>
+            </Disclosure>
+          ) : null}
+        </div>
       ) : null}
       <div className="flex items-center justify-end gap-2 pt-2">
         <Button variant="ghost" disabled={busy} onClick={close}>{closeLabel}</Button>

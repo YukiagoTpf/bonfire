@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore, type RefObject } from "react
 import { AccountContext } from "@/model/account";
 import { TransportProvider } from "@/model/hub";
 import { LocalMachine, runsOnMachine } from "@/model/localMachine";
+import { isLaunchEnv } from "@/model/selectors";
 import { HubTransport } from "@/net/HubTransport";
 import { MainScreen } from "@/screens/main/MainScreen";
 import NewSession from "@/screens/main/NewSessionForm";
@@ -96,7 +97,7 @@ function SpaceScreen({ transport, space, bridge, initialRoute, local, machineId,
   const localWaiting = localSessions?.filter((entry) => entry.attention === "waiting").length;
   useEffect(() => bridge.connection(connected, waiting, localWorking, localWaiting), [bridge, connected, waiting, localWorking, localWaiting]);
   const target = route && snapshot.sessions.some((entry) => entry.id === route) ? route : undefined;
-  const envs = snapshot.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+  const envs = snapshot.envs.filter(isLaunchEnv);
   const openSession = (id: string) => { setRoute(id); setLocalOpen(false); };
   return (
     <TransportProvider transport={transport}>

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { projectById, sessionById } from "@/model/selectors";
+import { isLaunchEnv, projectById, sessionById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
@@ -279,7 +279,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     setView(next);
   };
 
-  const launchEnvs = hub.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+  const launchEnvs = hub.envs.filter(isLaunchEnv);
   const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
 
   let main;

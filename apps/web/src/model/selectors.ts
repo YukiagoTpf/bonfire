@@ -5,7 +5,7 @@
 import { homeSessions } from "./boards";
 import { NAMES } from "./names";
 import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
-import type { HubSnapshot, ProjectView, SessionView, TaskView } from "./types";
+import type { EnvView, HubSnapshot, ProjectView, SessionView, TaskView } from "./types";
 
 export function byAttention(a: SessionView, b: SessionView): number {
   return ATTENTION_RANK[a.attention] - ATTENTION_RANK[b.attention] || b.updatedAt - a.updatedAt;
@@ -171,4 +171,20 @@ export function lastWords(snapshot: HubSnapshot, sessionId: string): string {
 /** Whether a session currently has non-whitespace unsynced or synced draft text (cleared tombstones carry empty text). */
 export function hasSessionDraft(session: Pick<SessionView, "draft"> | undefined): boolean {
   return Boolean(session?.draft?.text.trim());
+}
+
+/** Environments where 「新建会话」 can launch sessions (runtime or herdr when `launchable`). */
+export function isLaunchEnv(env: EnvView): boolean {
+  return env.launchable && (env.hostKind === "runtime" || env.hostKind === "herdr");
+}
+
+/** Finds the environment owning a `machine/env/session` key, if known in the snapshot. */
+export function sessionEnv(snapshot: HubSnapshot, sessionId: string): EnvView | undefined {
+  const first = sessionId.indexOf("/");
+  if (first <= 0) return undefined;
+  const second = sessionId.indexOf("/", first + 1);
+  if (second <= first + 1) return undefined;
+  const machineId = sessionId.slice(0, first);
+  const envId = sessionId.slice(first + 1, second);
+  return snapshot.envs.find((env) => env.machineId === machineId && env.envId === envId);
 }

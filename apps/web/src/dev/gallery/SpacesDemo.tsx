@@ -184,6 +184,8 @@ export function buildCompanyScenario(waiting: boolean, offlineAt?: number): Scen
             envId: "native",
             name: "work-box",
             online: true,
+            hostState: "ready",
+            launchable: true,
             hostKind: "runtime",
             caps: ["runtime", "ledger"],
           },

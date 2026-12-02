@@ -94,10 +94,11 @@ describe("projectState helpers", () => {
 
   it("filters local online runtime envs for Fire Keeper and defaults launcher to Claude", () => {
     const envs: EnvView[] = [
-      { machineId: "m1", machineName: "my-mac", envId: "native", name: "native", online: true, hostKind: "herdr", caps: [] },
-      { machineId: "m1", machineName: "my-mac", envId: "runtime", name: "runtime", online: true, hostKind: "runtime", caps: [] },
-      { machineId: "m2", machineName: "remote", envId: "runtime", name: "runtime", online: true, hostKind: "runtime", chained: true, caps: [] },
-      { machineId: "m3", machineName: "off", envId: "runtime", name: "runtime", online: false, hostKind: "runtime", caps: [] },
+      { machineId: "m1", machineName: "my-mac", envId: "native", name: "native", online: true, hostState: "ready", launchable: true, hostKind: "herdr", caps: [] },
+      { machineId: "m1", machineName: "my-mac", envId: "herdr-down", name: "herdr-down", online: false, hostState: "down", launchable: true, hostKind: "herdr", caps: [] },
+      { machineId: "m1", machineName: "my-mac", envId: "runtime", name: "runtime", online: true, hostState: "ready", launchable: true, hostKind: "runtime", caps: [] },
+      { machineId: "m2", machineName: "remote", envId: "runtime", name: "runtime", online: true, hostState: "ready", launchable: true, hostKind: "runtime", chained: true, caps: [] },
+      { machineId: "m3", machineName: "off", envId: "runtime", name: "runtime", online: false, hostState: "down", launchable: false, hostKind: "runtime", caps: [] },
     ];
     expect(eligibleFireKeeperEnvs(envs).map((e) => `${e.machineId}/${e.envId}`)).toEqual(["m1/runtime"]);
     expect(pickDefaultLauncher([{ name: "codex-default", agent: "codex" }, { name: "claude-main", agent: "claude" }])).toBe("claude-main");

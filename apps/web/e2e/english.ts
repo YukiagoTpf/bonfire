@@ -17,6 +17,7 @@ export const ALLOWED_WORDS = new Set(
   [
     // The daemon's audit list.
     "bonfire",
+    "herdr",
     "android",
     "build",
     "update",
@@ -99,6 +100,9 @@ export const ALLOWED_WORDS = new Set(
     "Windows",
     "PowerShell",
     "iPad",
+    // herdr diagnostics log filename (herdr-server.log).
+    "server",
+    "log",
     // What agents and users wrote in the gallery's own samples
     // (src/dev/gallery/), which are not in the fixtures.
     "bun",

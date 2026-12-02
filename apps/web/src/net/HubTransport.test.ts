@@ -49,6 +49,8 @@ import {
   Delivery,
   HandoffSchema,
   HandoffState,
+  HostProblemKind,
+  HostProblemSchema,
   ItemSchema,
   LauncherSchema,
   Refusal,
@@ -61,7 +63,7 @@ import {
   TurnState,
 } from "@/protocol/bonfire/v1/types_pb";
 
-import { ConflictError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
+import { ConflictError, HostUnavailableError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError, failureText } from "@/model/transport";
 
 import { HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
@@ -1166,5 +1168,74 @@ describe("HubTransport", () => {
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;
     }
+  });
+
+  it("maps host_unavailable with each HostProblem kind into plain messages without doubling failureText", async () => {
+    const cases = [
+      {
+        label: "MISSING",
+        problem: create(HostProblemSchema, { kind: HostProblemKind.MISSING, minVersion: "0.9.2" }),
+        expected: "这台电脑没装 herdr。装好 herdr 0.9.2 或更新的版本后再试",
+      },
+      {
+        label: "TOO_OLD with version",
+        problem: create(HostProblemSchema, { kind: HostProblemKind.TOO_OLD, version: "0.9.1", minVersion: "0.9.2" }),
+        expected: "这台电脑的 herdr 0.9.1 太旧，需要 0.9.2 或更新。在电脑上运行 herdr update 后再试",
+      },
+      {
+        label: "TOO_OLD without version",
+        problem: create(HostProblemSchema, { kind: HostProblemKind.TOO_OLD, version: "", minVersion: "0.9.2" }),
+        expected: "这台电脑的 herdr 版本读不出来，需要 0.9.2 或更新。在电脑上运行 herdr update 后再试",
+      },
+      {
+        label: "START_FAILED",
+        problem: create(HostProblemSchema, {
+          kind: HostProblemKind.START_FAILED,
+          version: "0.9.2",
+          minVersion: "0.9.2",
+          detail: "exit status 1: socket in use",
+        }),
+        expected: "herdr 没能启动。在电脑上运行 herdr 看看报错，或查看 Bonfire 目录里的 herdr-server.log",
+        detail: "exit status 1: socket in use",
+      },
+      {
+        label: "AUTOSTART_OFF",
+        problem: create(HostProblemSchema, { kind: HostProblemKind.AUTOSTART_OFF, version: "0.9.2", minVersion: "0.9.2" }),
+        expected: "herdr 没在运行，这台电脑关了自动启动。在电脑上打开 herdr 后再试",
+      },
+      {
+        label: "no detail",
+        problem: undefined,
+        expected: "herdr 没在运行，在电脑上打开 herdr 后再试",
+      },
+    ];
+
+    const { t, last } = setup();
+    await online(last());
+
+    for (const c of cases) {
+      const started = t.startSession({ machineId: "m1", envId: "native", launcher: "claude", cwd: "/home/me/app" });
+      await flush();
+      const req = last().requests("startSession").at(-1)!;
+      last().replyError(
+        req.id,
+        "host_unavailable",
+        "raw english fallback",
+        c.problem ? { detail: { case: "hostProblem", value: c.problem } } : {},
+      );
+      let caught: unknown;
+      try {
+        await started;
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught, c.label).toBeInstanceOf(HostUnavailableError);
+      expect((caught as HostUnavailableError).message, c.label).toBe(c.expected);
+      expect((caught as HostUnavailableError).detail, c.label).toBe(c.detail);
+      expect(failureText("没开成会话", caught), c.label).toBe(c.expected);
+      expect(failureText("没恢复成", caught, "，再点一次"), c.label).toBe(c.expected);
+    }
+
+    t.stop();
   });
 });

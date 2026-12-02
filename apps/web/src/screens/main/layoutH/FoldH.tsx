@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { projectById, sessionById } from "@/model/selectors";
+import { isLaunchEnv, projectById, sessionById } from "@/model/selectors";
 import { useActiveSpace, useSpaces } from "@/spaces";
 import { useBackHandler } from "@/ui/back";
 import { Sheet } from "@/ui/Sheet";
@@ -133,7 +133,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   useReportPlace(reportedPlace, initial, onPlace);
 
-  const launchEnvs = hub.envs.filter((env) => env.online && (env.hostKind === "runtime" || env.hostKind === "herdr"));
+  const launchEnvs = hub.envs.filter(isLaunchEnv);
   const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
 
   const activeProjectId = useMemo(() => {

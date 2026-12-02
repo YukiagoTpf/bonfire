@@ -1,8 +1,10 @@
 import {
   ConflictError,
+  HostUnavailableError,
   HubPluginDecideLostError,
   MaybeDoneError,
   PluginApprovalExpiredError,
+  hostProblemMessage,
   type LauncherOption,
   type ModelOption,
   type PluginChangeResult,
@@ -19,6 +21,7 @@ import { clearDraftFiles } from "@/model/draftFiles";
 import { isValidPersonaFamily } from "@/model/personas";
 import { canForwardPorts } from "@/model/ports";
 import { MAX_DRAFT_BYTES, SessionDraftStore } from "@/model/sessionDrafts";
+import { sessionEnv } from "@/model/selectors";
 import { NO_TERMINAL, type TerminalAccess, type TerminalConnection, type TerminalListener, type TerminalSize, type TerminalStatus } from "@/model/terminal";
 import type {
   AttentionRulesView,
@@ -542,9 +545,44 @@ export class FakeTransport implements Transport {
     });
   }
 
+  private async ensureHerdr(machineId: string, envId: string, delayMs: number, actionFailure: string): Promise<void> {
+    const target = this.state.envs.find((e) => e.machineId === machineId && e.envId === envId);
+    const needsStart = Boolean(target && !target.online && target.launchable && target.hostKind === "herdr");
+    if (needsStart) {
+      this.mutate((next) => {
+        const env = next.envs.find((e) => e.machineId === machineId && e.envId === envId);
+        if (env) env.hostState = "starting";
+      });
+    }
+    await this.pause(this.options.startDelayMs ?? delayMs);
+    this.failIfAsked(actionFailure);
+    if (this.options.startHostProblem && target?.hostKind === "herdr") {
+      if (needsStart) {
+        this.mutate((next) => {
+          const env = next.envs.find((e) => e.machineId === machineId && e.envId === envId);
+          if (env) env.hostState = "down";
+        });
+      }
+      throw new HostUnavailableError(hostProblemMessage(this.options.startHostProblem), this.options.startHostProblem.detail);
+    }
+    if (needsStart) {
+      this.mutate((next) => {
+        const env = next.envs.find((e) => e.machineId === machineId && e.envId === envId);
+        if (env) {
+          env.hostState = "ready";
+          env.online = true;
+        }
+      });
+    }
+  }
+
   async resumeSession(sessionId: string): Promise<void> {
-    await this.pause(500);
-    this.failIfAsked("连不上 Firelink");
+    const env = sessionEnv(this.state, sessionId);
+    if (env) await this.ensureHerdr(env.machineId, env.envId, 500, "连不上 Firelink");
+    else {
+      await this.pause(500);
+      this.failIfAsked("连不上 Firelink");
+    }
     this.update(sessionId, (s) => {
       s.ended = false;
       s.sleeping = false;
@@ -583,8 +621,7 @@ export class FakeTransport implements Transport {
   }
 
   async startSession(input: { machineId: string; envId: string; launcher: string; cwd: string }): Promise<SessionView> {
-    await this.pause(200);
-    this.failIfAsked("连不上 Firelink，再点一次");
+    await this.ensureHerdr(input.machineId, input.envId, 200, "连不上 Firelink，再点一次");
     const tail = input.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1) || "新会话";
     const project = this.state.projects.find((p) => p.name === tail);
     return this.createSession(input, "solo", { title: "新会话", project: project?.name ?? tail, projectId: project?.id ?? "" });
@@ -759,7 +796,7 @@ export class FakeTransport implements Transport {
   }
 
   async listLaunchers(_machineId: string, _envId: string): Promise<LauncherOption[]> {
-    if (!this.state.hub.caps.fireKeeperSwap) await this.pause(100);
+    if (!this.state.hub.caps.fireKeeperSwap && !this.options.instantLaunchers && !this.options.startHostProblem) await this.pause(100);
     if (this.options.failActions) throw new Error("连不上 Firelink，再点一次");
     return structuredClone(DEFAULT_LAUNCHERS);
   }

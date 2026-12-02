@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { modelName } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
-import { projectById, sessionById, sessionProjectKey, workersOf } from "@/model/selectors";
+import { projectById, sessionById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import { appendWithdrawn, failureText, interruptFailureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
@@ -561,6 +561,7 @@ function SessionComposer({
   /** An ended session with a composer under it: that composer's send is the primary (1.6), 恢复会话 steps back. */
   resumeSecondary?: boolean;
 }) {
+  const hub = useHub();
   const transport = useTransport();
   const names = useNames();
   const [target, setTarget] = useState<string | null>(null);
@@ -586,13 +587,25 @@ function SessionComposer({
 
   if (session.ended) {
     if (!caps.resume || session.role === "super") return <Notice tone="info">会话已结束</Notice>;
+    const env = sessionEnv(hub, session.id);
+    const startingHerdr = Boolean(env && (env.hostState === "starting" || (resuming && env.hostState === "down")));
+    const resumeNotice = files.uploadNotice ?? (notice ? (
+      <Notice tone={notice.tone} onDismiss={() => onNotice(null)}>
+        {notice.text}
+      </Notice>
+    ) : startingHerdr ? (
+      <Notice tone="progress">正在启动 herdr…</Notice>
+    ) : (
+      pointer ?? null
+    ));
     return (
       <div className="flex flex-col gap-2">
-        {noticeLine}
+        {resumeNotice}
         <Button
           variant={resumeSecondary ? "secondary" : "primary"}
           busy={resuming}
           onClick={async () => {
+            onNotice(null);
             setResuming(true);
             try {
               await transport.resumeSession(session.id);

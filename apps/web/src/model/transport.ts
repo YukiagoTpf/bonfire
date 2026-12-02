@@ -259,9 +259,64 @@ export class MaybeDoneError extends Error {
   override name = "MaybeDoneError";
 }
 
-/** What to say under an action that failed: 「没发出去：<why>」, or a MaybeDoneError's own words. */
+export type HostProblemCode = "missing" | "too_old" | "start_failed" | "autostart_off" | "unknown";
+
+export interface HostProblemInput {
+  kind: HostProblemCode;
+  version?: string;
+  minVersion?: string;
+  detail?: string;
+}
+
+export const HOST_UNAVAILABLE_FALLBACK = "herdr 没在运行，在电脑上打开 herdr 后再试";
+
+/** Formats a `host_unavailable` error into one plain sentence (what + next step, ui-guidelines 5.4, 11.4). */
+export function hostProblemMessage(problem?: HostProblemInput): string {
+  if (!problem) return HOST_UNAVAILABLE_FALLBACK;
+  const minVersion = problem.minVersion?.trim() ?? "";
+  const version = problem.version?.trim() ?? "";
+  switch (problem.kind) {
+    case "missing":
+      return minVersion
+        ? `这台电脑没装 herdr。装好 herdr ${minVersion} 或更新的版本后再试`
+        : "这台电脑没装 herdr。装好 herdr 后再试";
+    case "too_old":
+      if (version) {
+        return minVersion
+          ? `这台电脑的 herdr ${version} 太旧，需要 ${minVersion} 或更新。在电脑上运行 herdr update 后再试`
+          : `这台电脑的 herdr ${version} 太旧。在电脑上运行 herdr update 后再试`;
+      }
+      return minVersion
+        ? `这台电脑的 herdr 版本读不出来，需要 ${minVersion} 或更新。在电脑上运行 herdr update 后再试`
+        : "这台电脑的 herdr 版本读不出来。在电脑上运行 herdr update 后再试";
+    case "start_failed":
+      return "herdr 没能启动。在电脑上运行 herdr 看看报错，或查看 Bonfire 目录里的 herdr-server.log";
+    case "autostart_off":
+      return "herdr 没在运行，这台电脑关了自动启动。在电脑上打开 herdr 后再试";
+    case "unknown":
+      return HOST_UNAVAILABLE_FALLBACK;
+  }
+}
+
+/**
+ * Thrown when the daemon could not start herdr (`host_unavailable`).
+ * Its message is already one complete sentence (what + next step, ui-guidelines 5.4, 11.4),
+ * so `failureText` returns it directly without 「没…成：」 or 「再点一次」.
+ * `detail` holds optional technical output kept out of the main line.
+ */
+export class HostUnavailableError extends Error {
+  override name = "HostUnavailableError";
+  readonly detail?: string;
+
+  constructor(message: string, detail?: string, options?: ErrorOptions) {
+    super(message, options);
+    this.detail = detail?.trim() || undefined;
+  }
+}
+
+/** What to say under an action that failed: 「没发出去：<why>」, or a self-contained error's own words. */
 export function failureText(what: string, e: unknown, after = ""): string {
-  if (e instanceof MaybeDoneError) return e.message;
+  if (e instanceof MaybeDoneError || e instanceof HostUnavailableError) return e.message;
   return `${what}：${e instanceof Error ? e.message : String(e)}${after}`;
 }
 

@@ -1,7 +1,7 @@
 import type { TerminalStatus } from "@/model/terminal";
 import { boardsOf } from "@/model/boards";
-import type { ModelOption } from "@/model/transport";
-import type { AgentKind, HubPluginToolApprovalView, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
+import type { HostProblemInput, ModelOption } from "@/model/transport";
+import type { AgentKind, EnvHostState, HubPluginToolApprovalView, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
 
 import { NOW, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM, baseSnapshot, minutesAgo, todoList } from "./base";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
@@ -47,6 +47,12 @@ export interface Scenario {
     stream?: { sessionId: string; chunks: readonly StreamChunk[] };
     /** A while after it opens, this session starts asking (a new red dot). */
     arrive?: { sessionId: string; afterMs: number; text: string; options: string[] };
+    /** Resolve listLaunchers without waiting on setTimeout (for paused-clock gallery states). */
+    instantLaunchers?: boolean;
+    /** Simulated delay while starting herdr on demand before resolving or failing. */
+    startDelayMs?: number;
+    /** Fail startSession/resumeSession on a herdr env with `host_unavailable`. */
+    startHostProblem?: HostProblemInput;
   };
 }
 
@@ -223,7 +229,7 @@ function androidParity(): HubSnapshot {
   const machineId = "m-1";
   const envId = "plugin:plaza";
   snap.envs.push({
-    machineId, envId, machineName: "my-mac", name: "Plaza", online: true, hostKind: "plugin",
+    machineId, envId, machineName: "my-mac", name: "Plaza", online: true, hostState: "ready", launchable: true, hostKind: "plugin",
     caps: ["board", "send", "tunnel"],
     boardColumns: [
       { id: "todo", name: "待处理", terminal: false, droppable: true, confirm: false },
@@ -858,7 +864,7 @@ export const SAMPLE_UPGRADE_APPROVAL: PluginApprovalView = {
   packageSha256: "9999888877776666555544443333222211110000aaaabbbbccccddddeeeeffff",
 };
 
-function fireKeeperSwapFixture(phase?: "handoff" | "succeeded" | "failed"): HubSnapshot {
+function fireKeeperSwapFixture(phase?: "handoff" | "succeeded" | "failed", problem = "start_failed"): HubSnapshot {
   const hub = baseSnapshot();
   hub.hub.caps.fireKeeperSwap = true;
   const current = hub.sessions.find((s) => s.role === "super");
@@ -873,7 +879,7 @@ function fireKeeperSwapFixture(phase?: "handoff" | "succeeded" | "failed"): HubS
   const details = hub.details[oldId];
   if (details) hub.details[current.id] = details;
   if (phase) {
-    hub.fireKeeperSwap = { phase, agent: phase === "succeeded" ? "claude" : undefined, problem: phase === "failed" ? "start_failed" : undefined };
+    hub.fireKeeperSwap = { phase, agent: phase === "succeeded" ? "claude" : undefined, problem: phase === "failed" ? problem : undefined };
   }
   if (phase === "succeeded" || phase === "failed") {
     current.ended = true;
@@ -883,6 +889,17 @@ function fireKeeperSwapFixture(phase?: "handoff" | "succeeded" | "failed"): HubS
     });
   }
   return hub;
+}
+
+export function herdrHostSnapshot(hostState: Exclude<EnvHostState, "ready">): HubSnapshot {
+  const snap = baseSnapshot();
+  const herdr = snap.envs.find((e) => e.machineId === "m-1" && e.hostKind === "herdr");
+  if (herdr) {
+    herdr.online = false;
+    herdr.hostState = hostState;
+    herdr.launchable = true;
+  }
+  return snap;
 }
 
 export const SCENARIOS = {
@@ -957,6 +974,57 @@ export const SCENARIOS = {
   "fire-keeper-swapping": { title: "正在交接", snapshot: () => fireKeeperSwapFixture("handoff") },
   "fire-keeper-swapped": { title: "已换成 Claude Code", snapshot: () => fireKeeperSwapFixture("succeeded") },
   "fire-keeper-swap-failed": { title: "换 agent 失败", snapshot: () => fireKeeperSwapFixture("failed") },
+  "fire-keeper-swap-herdr-missing": { title: "换 agent 失败：没装 herdr", snapshot: () => fireKeeperSwapFixture("failed", "herdr_missing") },
+  "fire-keeper-swap-herdr-too-old": { title: "换 agent 失败：herdr 太旧", snapshot: () => fireKeeperSwapFixture("failed", "herdr_too_old") },
+  "fire-keeper-swap-herdr-down": { title: "换 agent 失败：herdr 没在运行", snapshot: () => fireKeeperSwapFixture("failed", "herdr_down") },
+  "herdr-down": {
+    title: "herdr 未运行（仍可新建会话并自动启动）",
+    snapshot: () => herdrHostSnapshot("down"),
+    fake: { instantLaunchers: true },
+  },
+  "herdr-starting": {
+    title: "正在启动 herdr…",
+    snapshot: () => herdrHostSnapshot("starting"),
+    fake: { instantLaunchers: true },
+  },
+  "herdr-fail-missing": {
+    title: "开启失败：没装 herdr",
+    snapshot: () => herdrHostSnapshot("down"),
+    fake: { instantLaunchers: true, startHostProblem: { kind: "missing", minVersion: "0.9.2" } },
+  },
+  "herdr-fail-too-old": {
+    title: "开启失败：herdr 版本太旧",
+    snapshot: () => herdrHostSnapshot("down"),
+    fake: { instantLaunchers: true, startHostProblem: { kind: "too_old", version: "0.9.1", minVersion: "0.9.2" } },
+  },
+  "herdr-fail-too-old-unknown": {
+    title: "开启失败：herdr 版本读不出来",
+    snapshot: () => herdrHostSnapshot("down"),
+    fake: { instantLaunchers: true, startHostProblem: { kind: "too_old", version: "", minVersion: "0.9.2" } },
+  },
+  "herdr-fail-start-failed": {
+    title: "开启失败：herdr 没能启动",
+    snapshot: () => herdrHostSnapshot("down"),
+    fake: {
+      instantLaunchers: true,
+      startHostProblem: {
+        kind: "start_failed",
+        version: "0.9.2",
+        minVersion: "0.9.2",
+        detail: "herdr server exited before answering\nlisten unix /tmp/herdr.sock: address already in use",
+      },
+    },
+  },
+  "herdr-fail-autostart-off": {
+    title: "开启失败：关了自动启动",
+    snapshot: () => herdrHostSnapshot("down"),
+    fake: { instantLaunchers: true, startHostProblem: { kind: "autostart_off", version: "0.9.2", minVersion: "0.9.2" } },
+  },
+  "herdr-fail-no-detail": {
+    title: "开启失败：herdr 没在运行",
+    snapshot: () => herdrHostSnapshot("down"),
+    fake: { instantLaunchers: true, startHostProblem: { kind: "unknown" } },
+  },
   "note-conflict": {
     title: "沉淀保存版本冲突（5.12 对照最新内容）",
     snapshot: baseSnapshot,

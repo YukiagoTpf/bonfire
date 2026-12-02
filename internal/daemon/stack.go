@@ -156,16 +156,23 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	return s, nil
 }
 
-// run follows herdr and serves hooks until ctx ends.
-func (s *stack) run(ctx context.Context) {
+// runNative also tries to start herdr at daemon boot. A stdio environment
+// only starts it on demand so following WSL cannot keep a distro awake.
+func (s *stack) runNative(ctx context.Context) {
+	s.run(ctx)
 	if s.actions.starter != nil {
-		starter := s.actions.starter
-		starter.life = ctx
 		go func() {
-			if err := starter.Ensure(ctx); err != nil && ctx.Err() == nil {
+			if err := s.actions.starter.Ensure(ctx); err != nil && ctx.Err() == nil {
 				s.env.log.Info("herdr is unavailable", "err", err)
 			}
 		}()
+	}
+}
+
+// run follows herdr and serves hooks until ctx ends.
+func (s *stack) run(ctx context.Context) {
+	if s.actions.starter != nil {
+		s.actions.starter.life = ctx
 		go maintainHerdrLog(ctx, s.herdrLog)
 	}
 	go s.env.Run(ctx)

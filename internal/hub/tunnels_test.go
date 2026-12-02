@@ -32,7 +32,10 @@ func TestTunnels(t *testing.T) {
 		t.Fatalf("offline: %v", err)
 	}
 
-	d := th.connectWith(t, func(h *pb.DaemonHello) { h.Capabilities = append(h.Capabilities, protocol.CapTunnel) })
+	d := th.connectWith(t, func(h *pb.DaemonHello) {
+		h.Capabilities = append(h.Capabilities, protocol.CapTunnel)
+		h.Envs[0].Status = pb.EnvStatus_ENV_STATUS_HOST_DOWN
+	})
 	if err := open(limited, 8000, "a"); protocol.CodeOf(err) != protocol.CodeForbidden {
 		t.Fatalf("limited: %v", err)
 	}

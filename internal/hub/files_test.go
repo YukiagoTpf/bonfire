@@ -133,8 +133,16 @@ func TestUploadAndFetch(t *testing.T) {
 	if resp := byEnv(owner, th.dev.ID); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("no environment named: %d", resp.StatusCode)
 	}
+	d.send(t, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: &pb.EnvInfo{
+		EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_HOST_STARTING,
+	}}}})
+	waitFor(t, "herdr starting", func() bool {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		return th.envs[th.dev.ID+"/native"].GetStatus() == pb.EnvStatus_ENV_STATUS_HOST_STARTING
+	})
 	if resp := byEnv(owner, th.dev.ID+"/native"); resp.StatusCode != http.StatusCreated {
-		t.Fatalf("upload by environment: %d", resp.StatusCode)
+		t.Fatalf("upload by environment while herdr starts: %d", resp.StatusCode)
 	}
 	d.mu.Lock()
 	onMachine, sid := d.put[idOf(note)+"/notes.txt"], d.putFor[idOf(note)]

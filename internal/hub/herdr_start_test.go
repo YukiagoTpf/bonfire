@@ -2,7 +2,9 @@ package hub
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -46,6 +48,87 @@ func TestStartSessionForwardsHerdrProblem(t *testing.T) {
 			if protocol.CodeOf(err) != protocol.CodeEnvOffline {
 				t.Fatalf("unexpected forwarding of SendKeys: %v", err)
 			}
+		})
+	}
+}
+
+func TestForwardsWithoutHerdr(t *testing.T) {
+	for _, status := range []pb.EnvStatus{
+		pb.EnvStatus_ENV_STATUS_HOST_DOWN,
+		pb.EnvStatus_ENV_STATUS_HOST_STARTING,
+		pb.EnvStatus_ENV_STATUS_SLEEPING,
+		pb.EnvStatus_ENV_STATUS_OFFLINE,
+	} {
+		t.Run(status.String(), func(t *testing.T) {
+			th := newTestHub(t)
+			const envID = "native"
+			ref := &pb.SessionRef{MachineId: th.dev.ID, EnvId: envID, SessionId: "claude:old"}
+			d := th.connectWith(t, func(hello *pb.DaemonHello) { hello.Envs[0].Status = status })
+			want := &pb.LauncherList{Launchers: []*pb.Launcher{{Name: "claude", Agent: "claude"}}}
+			d.mu.Lock()
+			d.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+				if req.GetListLaunchers() != nil {
+					return &pb.Envelope{Body: &pb.Envelope_LauncherList{LauncherList: want}}, nil
+				}
+				return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
+			}
+			d.mu.Unlock()
+			client := th.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+			peer := &linkPeer{h: th.Hub, scope: LinkScope{All: true}, dev: &Device{Role: pb.DeviceRole_DEVICE_ROLE_OWNER}}
+			peer.welcomed.Store(true)
+			awake := status == pb.EnvStatus_ENV_STATUS_HOST_DOWN || status == pb.EnvStatus_ENV_STATUS_HOST_STARTING
+			check := func(t *testing.T, err error, forwarded bool) {
+				t.Helper()
+				if forwarded && err != nil || !forwarded && protocol.CodeOf(err) != protocol.CodeEnvOffline {
+					t.Fatalf("forwarded=%t, got %v", forwarded, err)
+				}
+			}
+			t.Run("client launchers", func(t *testing.T) {
+				reply, err := client.call(t, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{
+					ListLaunchers: &pb.ListLaunchers{MachineId: th.dev.ID, EnvId: envID},
+				}})
+				check(t, err, awake)
+				if awake && !proto.Equal(reply.GetLauncherList(), want) {
+					t.Fatalf("launcher list: %v", reply)
+				}
+			})
+			t.Run("linked launchers", func(t *testing.T) {
+				reply, err := peer.HandleRequest(t.Context(), &pb.Envelope{Body: &pb.Envelope_ListLaunchers{
+					ListLaunchers: &pb.ListLaunchers{MachineId: th.dev.ID, EnvId: envID},
+				}})
+				check(t, err, awake)
+				if awake && !proto.Equal(reply.GetLauncherList(), want) {
+					t.Fatalf("linked launcher list: %v", reply)
+				}
+			})
+			for _, req := range []*pb.Envelope{
+				{Body: &pb.Envelope_ListModels{ListModels: &pb.ListModels{MachineId: th.dev.ID, EnvId: envID, Launcher: "claude"}}},
+				{Body: &pb.Envelope_ListCommands{ListCommands: &pb.ListCommands{Session: ref}}},
+				{Body: &pb.Envelope_ListFiles{ListFiles: &pb.ListFiles{Session: ref}}},
+				{Body: &pb.Envelope_ListChanges{ListChanges: &pb.ListChanges{Session: ref}}},
+				{Body: &pb.Envelope_FetchFile{FetchFile: &pb.FetchFile{Session: ref}}},
+			} {
+				t.Run(fmt.Sprintf("%T", req.GetBody()), func(t *testing.T) {
+					_, err := client.call(t, req)
+					check(t, err, awake)
+				})
+			}
+			for _, req := range []*pb.Envelope{
+				{Body: &pb.Envelope_SourceItemsRequest{SourceItemsRequest: &pb.SourceItemsRequest{Session: ref}}},
+				{Body: &pb.Envelope_SourceItemFull{SourceItemFull: &pb.SourceItemFull{Session: ref}}},
+				{Body: &pb.Envelope_PutFile{PutFile: &pb.PutFile{Session: ref}}},
+				{Body: &pb.Envelope_ReadBlob{ReadBlob: &pb.ReadBlob{Session: ref}}},
+				{Body: &pb.Envelope_InputIdleRequest{InputIdleRequest: &pb.InputIdleRequest{}}},
+			} {
+				t.Run(fmt.Sprintf("%T", req.GetBody()), func(t *testing.T) {
+					_, err := th.forward(th.dev.ID, envID, req, time.Second)
+					check(t, err, awake)
+				})
+			}
+			t.Run("session models still require a pane", func(t *testing.T) {
+				_, err := client.call(t, &pb.Envelope{Body: &pb.Envelope_ListModels{ListModels: &pb.ListModels{Session: ref}}})
+				check(t, err, false)
+			})
 		})
 	}
 }

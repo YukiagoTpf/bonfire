@@ -126,18 +126,21 @@ func (s *herdrStarter) ensure(ctx context.Context) error {
 	if s.now().Before(s.retryAt) {
 		return s.last
 	}
-	err := s.start(ctx)
-	if err == nil {
+	problem := s.start(ctx)
+	if problem == nil {
 		s.failures, s.last, s.retryAt = 0, nil, time.Time{}
 		return nil
 	}
-	s.last = err
-	s.retryAt = s.now().Add(herdrRetryDelays[s.failures])
-	s.failures = min(s.failures+1, len(herdrRetryDelays)-1)
-	return err
+	// Look up missing or outdated binaries again on the next request.
+	if problem.Msg.GetHostProblem().GetKind() == pb.HostProblemKind_HOST_PROBLEM_KIND_START_FAILED {
+		s.last = problem
+		s.retryAt = s.now().Add(herdrRetryDelays[s.failures])
+		s.failures = min(s.failures+1, len(herdrRetryDelays)-1)
+	}
+	return problem
 }
 
-func (s *herdrStarter) start(ctx context.Context) error {
+func (s *herdrStarter) start(ctx context.Context) *protocol.Error {
 	const (
 		missing = pb.HostProblemKind_HOST_PROBLEM_KIND_MISSING
 		old     = pb.HostProblemKind_HOST_PROBLEM_KIND_TOO_OLD
@@ -199,7 +202,7 @@ func (s *herdrStarter) start(ctx context.Context) error {
 	}
 }
 
-func (s *herdrStarter) startFailed(version string, err error) error {
+func (s *herdrStarter) startFailed(version string, err error) *protocol.Error {
 	detail := err.Error()
 	if tail := s.logTail(); tail != "" {
 		detail += "\n" + tail
@@ -208,7 +211,7 @@ func (s *herdrStarter) startFailed(version string, err error) error {
 		"Herdr did not start. Check herdr-server.log in your Bonfire home, then try again or start herdr manually.")
 }
 
-func herdrProblem(kind pb.HostProblemKind, version, detail, message string) error {
+func herdrProblem(kind pb.HostProblemKind, version, detail, message string) *protocol.Error {
 	return &protocol.Error{Msg: &pb.Error{
 		Code: protocol.CodeHostUnavailable, Message: message,
 		Detail: &pb.Error_HostProblem{HostProblem: &pb.HostProblem{

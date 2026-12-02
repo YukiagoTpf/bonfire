@@ -884,13 +884,37 @@ func (h *Hub) forwardSession(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope
 	return h.forward(ref.GetMachineId(), ref.GetEnvId(), req, callTimeout)
 }
 
-// A daemon can start its host on demand for StartSession.
-func (h *Hub) canForwardLocked(machineID, envID string, req *pb.Envelope) bool {
+// envConnectedLocked also accepts an awake environment whose host is down.
+// A sleeping WSL environment has no connection to the daemon.
+func (h *Hub) envConnectedLocked(machineID, envID string) bool {
+	if h.daemons[machineID] == nil {
+		return false
+	}
 	switch h.envs[machineID+"/"+envID].GetStatus() {
-	case pb.EnvStatus_ENV_STATUS_ONLINE:
+	case pb.EnvStatus_ENV_STATUS_ONLINE, pb.EnvStatus_ENV_STATUS_HOST_DOWN, pb.EnvStatus_ENV_STATUS_HOST_STARTING:
 		return true
-	case pb.EnvStatus_ENV_STATUS_HOST_DOWN, pb.EnvStatus_ENV_STATUS_HOST_STARTING:
-		return req.GetStartSession() != nil
+	default:
+		return false
+	}
+}
+
+// A connected daemon can answer host-independent requests and start its
+// host on demand for StartSession. Pane operations still require the host.
+func (h *Hub) canForwardLocked(machineID, envID string, req *pb.Envelope) bool {
+	if h.envOnlineLocked(machineID, envID) {
+		return true
+	}
+	if !h.envConnectedLocked(machineID, envID) {
+		return false
+	}
+	switch b := req.GetBody().(type) {
+	case *pb.Envelope_StartSession, *pb.Envelope_ListLaunchers,
+		*pb.Envelope_ListCommands, *pb.Envelope_ListFiles, *pb.Envelope_ListChanges,
+		*pb.Envelope_SourceItemsRequest, *pb.Envelope_SourceItemFull, *pb.Envelope_FetchFile,
+		*pb.Envelope_PutFile, *pb.Envelope_ReadBlob, *pb.Envelope_InputIdleRequest:
+		return true
+	case *pb.Envelope_ListModels:
+		return b.ListModels.GetSession() == nil
 	default:
 		return false
 	}

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { meterLevel, modelName, percent, tokens } from "@/model/format";
+import { modelName } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { projectById, sessionById, sessionProjectKey, workersOf } from "@/model/selectors";
-import { appendWithdrawn, failureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
+import { appendWithdrawn, failureText, interruptFailureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
 import { SessionAvatar } from "@/ui/Avatar";
@@ -12,6 +12,7 @@ import { BackButton } from "@/ui/BackButton";
 import { Button } from "@/ui/Button";
 import { Composer, type ComposerHandle } from "@/ui/Composer";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { ContextRing } from "@/ui/ContextRing";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import {
@@ -41,7 +42,7 @@ import { useSessionDraft } from "@/model/useSessionDraft";
 import { ConnectionLine } from "../main/parts";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
-import { useSessionMenuActions } from "./SessionActions";
+import { useSessionCompact, useSessionMenuActions } from "./SessionActions";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
@@ -70,6 +71,8 @@ export function SessionView({
   teamTab = true,
   compactControls = false,
   composerAccessory,
+  defaultContextOpen = false,
+  composerStopping,
   shortHeader = false,
   header = true,
   showTerminalStrip = true,
@@ -114,6 +117,10 @@ export function SessionView({
    * SuperAgent's 「交给 acme-api ›」 (docs/layout.md 12.4). Notices win.
    */
   composerAccessory?: ReactNode;
+  /** Preview helper: start with the context popover expanded. */
+  defaultContextOpen?: boolean;
+  /** Preview helper: lock the stop button in its busy stopping state. */
+  composerStopping?: boolean;
   /** A 48 px header instead of 56, for short windows (680 px high or less, docs/layout.md 12.2). */
   shortHeader?: boolean;
   /** The header with its name and 「⋯」; off where the page's own bar already says whose it is (layout H's Fire Keeper page). */
@@ -306,6 +313,8 @@ export function SessionView({
               notice={notice}
               onNotice={setNotice}
               compact={compact}
+              defaultContextOpen={defaultContextOpen}
+              stopping={composerStopping}
               pointer={
                 pendingOut ? (
                   // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
@@ -515,6 +524,8 @@ function SessionComposer({
   onNotice,
   pointer,
   compact,
+  defaultContextOpen = false,
+  stopping,
   chat,
   suggestions,
 }: {
@@ -531,11 +542,15 @@ function SessionComposer({
   onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
   /** The pills as one line that opens them in a sheet. */
   compact: boolean;
+  defaultContextOpen?: boolean;
+  stopping?: boolean;
   /** 「有一个提问要你回答 ›」 when that card is out of view. */
   pointer?: ReactNode;
 }) {
+  const hub = useHub();
   const transport = useTransport();
   const names = useNames();
+  const compactAction = useSessionCompact(hub.hub, session, onNotice);
   const [target, setTarget] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -584,8 +599,18 @@ function SessionComposer({
 
   const change = (option: SessionOption) => (value: string, options?: { relaunch?: boolean }) =>
     transport.setOption(session.id, option, value, options).catch((e: unknown) => onNotice({ tone: "error", text: failureText("没换成功", e) }));
-  const context = caps.contextWindow && session.context ? session.context.used / session.context.window : undefined;
-  const level = context === undefined ? "normal" : meterLevel(context);
+  const renderContextRing = (autoOpen = false) =>
+    caps.contextWindow && session.context ? (
+      <ContextRing
+        used={session.context.used}
+        window={session.context.window}
+        canCompact={compactAction.canCompact}
+        compactDisabled={compactAction.compactDisabled}
+        compacting={compactAction.compacting}
+        onCompact={compactAction.onCompact}
+        defaultOpen={autoOpen}
+      />
+    ) : null;
 
   const toolbar = (
     <>
@@ -635,11 +660,7 @@ function SessionComposer({
           {`忙时：${BUSY_WAY[busyWay]}`}
         </Pill>
       ) : null}
-      {context !== undefined && session.context ? (
-        <Pill label="上下文" tone={level === "normal" ? "default" : level}>
-          {`上下文 ${percent(context)} · ${tokens(session.context.used)}`}
-        </Pill>
-      ) : null}
+      {renderContextRing(!compact && defaultContextOpen)}
     </>
   );
 
@@ -649,15 +670,17 @@ function SessionComposer({
     summary.push({ key: "mode", text: permissionModeName(session.permissionMode), tone: DANGEROUS_MODES.has(session.permissionMode) ? "warning" : "default" });
   }
   if (both) summary.push({ key: "busy", text: `忙时：${BUSY_WAY[busyWay]}` });
-  if (context !== undefined) summary.push({ key: "context", text: `上下文 ${percent(context)}`, tone: level === "normal" ? "default" : level });
 
   const controls = compact ? (
-    <>
-      <PillSummary items={summary} label="改模型、思考强度和权限模式" onOpen={() => setControlsOpen(true)} />
-      <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="会话设置">
-        <div className="flex flex-wrap items-center gap-1.5">{toolbar}</div>
-      </Sheet>
-    </>
+    <div className="flex min-w-0 items-center gap-2">
+      {summary.length > 0 ? <PillSummary items={summary} label="改模型、思考强度和权限模式" onOpen={() => setControlsOpen(true)} /> : null}
+      {renderContextRing(defaultContextOpen)}
+      {summary.length > 0 ? (
+        <Sheet open={controlsOpen} onOpenChange={setControlsOpen} title="会话设置">
+          <div className="flex flex-wrap items-center gap-1.5">{toolbar}</div>
+        </Sheet>
+      ) : null}
+    </div>
   ) : (
     toolbar
   );
@@ -704,9 +727,15 @@ function SessionComposer({
           onNotice({ tone: "error", text: failureText("没发出去", e) });
         });
       }}
+      stopping={stopping}
+      sessionKey={session.id}
       onInterrupt={
         caps.interrupt
-          ? () => transport.interrupt(session.id).catch((e: unknown) => onNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) }))
+          ? () =>
+              transport.interrupt(session.id).catch((e: unknown) => {
+                onNotice({ tone: "error", text: interruptFailureText(e) });
+                throw e;
+              })
           : undefined
       }
       above={

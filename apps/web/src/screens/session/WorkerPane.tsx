@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { leaderStatus } from "@/model/leaderStatus";
 import type { SessionView as Session } from "@/model/types";
-import { failureText } from "@/model/transport";
+import { interruptFailureText } from "@/model/transport";
 import { SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
@@ -42,10 +42,10 @@ export function SessionStateWords({ session }: { session: Session }) {
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden">
       <StateMark state={state} slot={false} />
-      <span className="shrink-0">{STATE_WORDS[state]}</span>
+      {state === "idle" ? null : <span className="shrink-0">{STATE_WORDS[state]}</span>}
       {session.ended ? null : (
         <span className="min-w-0 truncate tabular-nums">
-          · <CardTimeText time={status.time} />
+          {state === "idle" ? <CardTimeText time={status.time} /> : <>· <CardTimeText time={status.time} /></>}
         </span>
       )}
     </span>
@@ -133,7 +133,7 @@ export function WorkerPane({
                 setError(null);
                 transport
                   .interrupt(worker.id)
-                  .catch((e: unknown) => setError(failureText("没中断成", e)))
+                  .catch((e: unknown) => setError(interruptFailureText(e)))
                   .finally(() => setStopping(false));
               }}
             >

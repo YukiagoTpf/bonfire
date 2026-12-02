@@ -306,6 +306,7 @@ export function SessionView({
             <SessionComposer
               key={session.id}
               field={composer}
+              resumeSecondary={endedComposer !== undefined}
               files={files}
               chat={chat}
               draft={draft}
@@ -532,6 +533,7 @@ function SessionComposer({
   stopping,
   chat,
   suggestions,
+  resumeSecondary = false,
 }: {
   field: RefObject<ComposerHandle | null>;
   files: ReturnType<typeof useSessionAttachments>;
@@ -550,6 +552,8 @@ function SessionComposer({
   stopping?: boolean;
   /** 「有一个提问要你回答 ›」 when that card is out of view. */
   pointer?: ReactNode;
+  /** An ended session with a composer under it: that composer's send is the primary (1.6), 恢复会话 steps back. */
+  resumeSecondary?: boolean;
 }) {
   const hub = useHub();
   const transport = useTransport();
@@ -582,7 +586,7 @@ function SessionComposer({
       <div className="flex flex-col gap-2">
         {noticeLine}
         <Button
-          variant="primary"
+          variant={resumeSecondary ? "secondary" : "primary"}
           busy={resuming}
           onClick={async () => {
             setResuming(true);

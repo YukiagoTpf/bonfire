@@ -127,6 +127,8 @@ describe("layoutH components", () => {
       </Demo>,
     );
     expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Smith 说要做什么（会在 .+ 上开一个）"/u);
+    // The composer's send is the one primary (1.6); 恢复会话 steps back to secondary.
+    expect(html).toMatch(/<button[^>]*class="[^"]*bg-control [^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*恢复会话/u);
   });
 
   it("renders ConversationScreen (Leader workers bar + inspector trigger) and read-only WorkerScreen", () => {

@@ -463,6 +463,16 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	if q := req.GetReportGitCommits(); q != nil {
 		return r.forwardLedger(ctx, q.GetEnvId(), req)
 	}
+	if q := req.GetRestoreDraft(); q != nil {
+		if r.plugin != nil || q.GetEnvId() != r.id {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "draft restore only for the environment's own sessions")
+		}
+		up, ok := r.w.uplink().(*connUplink)
+		if !ok {
+			return nil, protocol.Errorf(protocol.CodeDisconnected, "not connected to the hub")
+		}
+		return up.Call(ctx, req)
+	}
 	hello := req.GetDaemonHello()
 	if hello == nil {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "unsupported request")
@@ -484,11 +494,16 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	r.mu.Unlock()
 	r.w.log.Info("environment up", "env", r.id, "by", r.String(), "version", hello.GetDaemonVersion())
 	welcome := &pb.DaemonWelcome{Cursors: cursors}
-	if up, ok := r.w.uplink().(*connUplink); r.plugin == nil && ok && up.ledger != nil {
-		welcome.MachineId = up.machine
-		welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedger)
-		if up.syncLedger {
-			welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedgerSync)
+	if up, ok := r.w.uplink().(*connUplink); r.plugin == nil && ok {
+		if up.ledger != nil {
+			welcome.MachineId = up.machine
+			welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedger)
+			if up.syncLedger {
+				welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedgerSync)
+			}
+		}
+		if up.restoreDraft {
+			welcome.Capabilities = append(welcome.Capabilities, protocol.CapRestoreDraft)
 		}
 	}
 	return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: welcome}}, nil

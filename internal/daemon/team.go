@@ -465,6 +465,9 @@ func (u *connUplink) Call(ctx context.Context, req *pb.Envelope) (*pb.Envelope, 
 	if req.GetHubPluginAgentCall() != nil && !u.hubPlugins {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "hub plugin tools are unavailable")
 	}
+	if req.GetRestoreDraft() != nil && !u.restoreDraft {
+		return nil, protocol.Errorf(protocol.CodeUnsupported, "draft restore is unavailable")
+	}
 	return u.conn.Call(ctx, req)
 }
 

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"math"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -36,6 +37,35 @@ func (h *Hub) saveDraft(dev *Device, m *pb.SaveDraft) error {
 	s.sum.Draft = &pb.Draft{Text: m.GetText(), EditedAtMs: m.GetEditedAtMs(), DeviceId: dev.ID, DeviceName: dev.Name}
 	h.publishLocked([]proto.Message{s.sum}, nil)
 	return nil
+}
+
+// restoreDraft takes an interrupted prompt only when it can be saved without
+// replacing different text. The machine comes from the authenticated connection.
+func (h *Hub) restoreDraft(machine string, r *pb.RestoreDraft) (bool, error) {
+	if !validID(r.GetEnvId()) || !validID(r.GetSessionId()) {
+		return false, protocol.Errorf(protocol.CodeInvalid, "missing session")
+	}
+	ref := &pb.SessionRef{MachineId: machine, EnvId: r.GetEnvId(), SessionId: r.GetSessionId()}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.sessions[sessionKey(ref)]
+	if s == nil {
+		return false, errNotFound("session")
+	}
+	text, cur := r.GetText(), s.sum.GetDraft()
+	if text == "" || len(text) > maxDraft || cur.GetText() != "" && cur.GetText() != text || cur.GetEditedAtMs() == math.MaxInt64 {
+		return false, nil
+	}
+	oldRev := s.sum.GetRev()
+	s.sum.Draft = &pb.Draft{
+		Text: text, EditedAtMs: max(h.now().UnixMilli(), cur.GetEditedAtMs()+1),
+		DeviceId: machine, DeviceName: h.machines[machine].GetName(),
+	}
+	if err := h.publishWithLocked([]proto.Message{s.sum}, nil, nil); err != nil {
+		s.sum.Draft, s.sum.Rev = cur, oldRev
+		return false, err
+	}
+	return true, nil
 }
 
 // returnToComputer gives a session back to the computer: whoever drives

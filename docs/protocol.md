@@ -85,7 +85,7 @@ message Error {
 | --- | --- |
 | 100–199 | 握手和通用应答（`ClientHello` 100、`Welcome` 101、`DaemonHello` 102、`DaemonWelcome` 103、`Ok` 110） |
 | 200–399 | 客户端连接：订阅和推送 200–206，分页 220–225，会话操作 240–279，首页和队伍 280–287，邀请 288–289，看板 `MoveCard` 290，Firelink 有新版 `HubUpdate` 291（第 3.6 节） |
-| 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（daemon 发给 hub，第 11.12 节） |
+| 400–599 | 机器连接：daemon 报的 400–407，hub 发给 daemon 的请求 420–429，队伍请求 `TeamRequest` 430、`TeamReply` 431（第 11.12 节），草稿恢复 `RestoreDraft` 432、`RestoreDraftResult` 433（第 8.4 节）。后两组由 daemon 发给 hub |
 | 600–699 | 终端：客户端的 600–606，hub 发给 daemon 的 620–622；端口转发 640–644 |
 | 700–719 | 登录请求（第 9.8 节）：`GetPairRequest` 700、`PairRequest` 701、`AnswerPairRequest` 702、`PairRequestsUpdate` 703（事件）、机器连接上的 `RequestLocalPairing` 704 和应答 `LocalPairingTicket` 705。和 950 段一样同时走客户端和机器连接 |
 | 720–739 | hub 串联 720–723（`LinkAttention` 723） |
@@ -130,6 +130,7 @@ message Error {
 | `hub_update` | iOS、Android（`ClientHello`） | Firelink 有新版时，hub 给它推 `HubUpdate` 事件（第 3.6 节） |
 | `briefs` | hub | 简报和首页：会话摘要带 `brief`、`attention`，轮次带 `digest`；接 `SetSessionMuted`、`ArchiveSession`、`GetAttentionRules`、`AttentionRules`（第 5.7 节） |
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
+| `restore_draft` | hub（`DaemonWelcome`） | 接收 daemon 从终端取回的草稿（第 8.4 节） |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
 | `runtime` | daemon（`DaemonHello`）、hub（两种 Welcome）、网页与桌面（`ClientHello`） | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
 | `ledger` | hub（两种 Welcome）、daemon（`DaemonHello`）、网页、桌面、iOS（`ClientHello`） | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
@@ -1305,6 +1306,8 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
 
+Claude 把 Bonfire 刚发的消息退回终端输入框时，daemon 能识别它。下次发送前，daemon 逐步清掉这段草稿，确认输入框已空才发。原消息仍在 Claude 的对话记录里。电脑上输入或改过、匹配不上的草稿仍按 `input_draft` 和 `clear_draft` 处理。无界面运行时没有终端输入框，也没有 `input_draft` 拒绝。
+
 ### 8.1.1 看电脑上的文件
 
 `FetchFile{session, path}`：回答里提到的图片、视频、PDF（`features.md` 第 4.4 节）。图片在回答出现在屏幕上时取，视频和 PDF 在用户点了「查看」时取；App 记住取到的结果，同一个路径不重复问。hub 转给 daemon；应答是 `Attachment`，再用 `GET /v1/blobs/{id}` 取。owner、limited 设备能用。
@@ -1315,9 +1318,11 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 ### 8.2 按键和中断
 
 - `SendKeys{session, keys[], text}`：键名用统一的写法，比如 `esc`、`enter`、`up`、`ctrl+c`。
-- `Interrupt{session}`：Claude、Codex、Pi 和 Agy 都发 Esc。有的对话框和提问也会被 Esc 取消。有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
+- `Interrupt{session}`：Claude、Codex、Pi 和 Agy 都发 Esc。daemon 先读屏，有对话框或菜单时回 `refused`（`dialog_open`）。有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
 
-这两种都不检查草稿，只做窗格身份校验（`architecture.md` 第 8.5 节的第 1 项）。都回 `Ok`。`[policy] disable_send` 时 `SendKeys` 回 `forbidden`，`Interrupt` 照常。
+这两种都核对窗格身份，发出按键就回 `Ok`。`[policy] disable_send` 时 `SendKeys` 回 `forbidden`，`Interrupt` 仍能停止当前轮。
+
+Claude 在还没输出时被中断，可能把刚收到的消息退回终端输入框。中断前没看到草稿时，daemon 在回 `Ok` 的同时开始后台读屏，最长约 2 秒。只有输入框可见、没有对话框、草稿匹配 Bonfire 最近发过的消息时，才请 hub 存到会话草稿里（第 8.4 节）。屏幕折行不影响匹配，长文本显示成一个 `[Pasted text #N +K lines]` 时用行数找回原文。hub 确认接收后，daemon 逐步按 Ctrl+E、Ctrl+U，每步读屏核对。hub 拒绝、不支持恢复、离线或出错时，终端草稿保留。禁用发送时也保留。
 
 读屏：`ReadScreen{session, lines, recent, ansi}`，应答 `Screen{text, host_status}`。读一次窗格的屏幕：`recent` 连回滚区一起，`ansi` 带颜色。命令行 `bonfire screen` 用；App 看终端走第 9 节的终端流。agent 不在运行回 `refused`（`session_offline`）。
 
@@ -1365,6 +1370,23 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
   - `edited_at_ms`：这台设备上最后一次改的时间，用它自己的钟。
   - `text` 为空：发出去了，或者删光了。最长 64 KB，超了回 `invalid`。
 - hub 把它放进会话摘要的 `draft`（`text`、`edited_at_ms`、`device_id`、`device_name`），随 `fleet` 推给所有端，写进库里，重启不丢。daemon 报的会话列表不动它。
+- **最后改的算数**：`SaveDraft.edited_at_ms` 不比 hub 上的新，hub 不理。所以清空以后，空草稿连同时间留着，别的设备上更早的旧字不会再冒出来。hub 上还没有草稿时，空的直接不理。
+- App 的做法：
+  - 打字停 1 秒再发，发出去或删光时马上发。
+  - 收到会话摘要时比时间。hub 上的新就换成它，会话页正开着也换。自己的新（断线时改的）就再发一次。
+  - 连上 hub 后，把断线时改的补发。
+  - 首页会话行上标「草稿」。
+- 只有文字，附件不跟着走。
+
+机器也可以还回 Claude 中断后退回的草稿（第 8.2 节）。
+
+| 信封号 | daemon 发给 hub | 应答 |
+| --- | --- | --- |
+| 432 / 433 | `RestoreDraft{env_id, session_id, text}` | `RestoreDraftResult{taken}` |
+
+- daemon 只在 `DaemonWelcome` 声明 `restore_draft` 后发送。hub 按已登录的机器查会话。查不到回 `not_found`，串联的机器连接回 `unsupported`。
+- hub 原草稿为空、没有草稿或文字相同时才接收。当前有其他字，或还回的文字超过 64 KB，就回 `taken: false`。
+- 收到时用较大的时间，取 hub 当前时间和上一版 `edited_at_ms + 1`。`device_id`、`device_name` 用机器的 id 和名字。写入并随 `fleet` 推送后回 `taken: true`。
 
 ### 8.5 无界面运行时操作（能力 `runtime`，800–849 号段）
 
@@ -1376,13 +1398,6 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 | 802 / 803 | `ListImportableSessions{machine_id, env_id, agent, cwd, limit}` | `ImportableSessionList{sessions[]}` | 列出电脑上 agent 原生存储里已有会话供导入（每项 `ImportableSession{agent, native_id, title, cwd, updated_at_ms, model}`） |
 | 804 / 805 | `SideQuestion{session, question, history[]}` | `SideQuestionReply{answer, synthetic}` | 旁路提问（如 `/btw`，仅 `AgentCaps.side_question` 为真时开放），不污染主对话 |
 | 806 | `ReleaseSession{session}` | `Ok`（110） | 显式释放空闲会话的底层进程（保持 `IDLE` 且 `sleeping: true`，需 `AgentCaps.idle_release` 为真），方便在终端接手不撞锁 |
-- **最后改的算数**：`edited_at_ms` 不比 hub 上的新，hub 不理。所以清空以后，空草稿连同时间留着，别的设备上更早的旧字不会再冒出来。hub 上还没有草稿时，空的直接不理。
-- App 的做法：
-  - 打字停 1 秒再发；发出去、删光时马上发；
-  - 收到会话摘要时比时间：hub 上的新，就换成它，会话页正开着也换；自己的新（断线时改的），就再发一次；
-  - 连上 hub 后，把断线时改的补发；
-  - 首页会话行上标「草稿」。
-- 只有文字，附件不跟着走。
 
 ## 9. 终端
 
@@ -1598,7 +1613,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，由适配器 `runtime.Caps` 与 daemon 运行时统一提供的 5 项本地排队字段 `queue_after_turn`/`withdraw_queued`/`clear_queue`/`queue_send_now`/`busy_default` 合成）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
-- hub 回 `DaemonWelcome`，其中 `capabilities` 固定带 `teams`、`runtime`、`ledger`、`ledger_sync`；daemon 报了 `plugins` 时再加 `plugins`；hub 开了插件宿主且 daemon 报了 `hub_plugins` 时再加 `hub_plugins`；并带每个会话在 hub 上的游标（`ItemCursor`），daemon 从这些位置接着报条目。
+- hub 回 `DaemonWelcome`，其中 `capabilities` 固定带 `teams`、`runtime`、`ledger`、`ledger_sync`、`restore_draft`。daemon 报了 `plugins` 时再加 `plugins`。hub 开了插件宿主且 daemon 报了 `hub_plugins` 时再加 `hub_plugins`。应答还带每个会话的 `ItemCursor`，daemon 从这些位置接着报条目。
 - 同一台机器的新连接会挤掉旧连接（4409）。
 
 ### 11.2 daemon 推给 hub 的
@@ -1651,7 +1666,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 - Windows 上的 daemon 用 `wsl.exe -d <发行版> -e sh -lc '... bonfire env --stdio --id wsl:<发行版>'` 拉起 WSL 里的 daemon（环境 daemon）。
 - stdin / stdout 上传和第 11 节一样的 `Envelope`。因为管道上没有天然的消息边界，每帧前面加 4 字节的大端长度。stderr 是日志，Windows 上的 daemon 收进自己的日志。
 - WSL 里的 daemon 只管一个环境，不自己连 hub，也没有自己的 token。
-- 握手：环境 daemon 发 `DaemonHello`（`envs` 里只有它自己）；Windows 上的 daemon 回 `DaemonWelcome`，带这个环境的游标和 hub 分配的机器 id，并转告账本能力。WSL 里的仓库根目录照 Linux 路径上报。
+- 握手：环境 daemon 发 `DaemonHello`（`envs` 里只有它自己）；Windows 上的 daemon 回 `DaemonWelcome`，带这个环境的游标和 hub 分配的机器 id，并转告账本和草稿恢复能力。WSL 里的仓库根目录照 Linux 路径上报。
 - 转发：
   - hub 发来的请求和事件，按消息里的 `env_id` 或会话的 `env_id` 转给对应的环境；`TerminalKeepalive` 按环境拆开。
   - `ResolveInteraction` 只有卡片 id：转给开这张卡片的环境（Windows 上的 daemon 记着每个环境的 `InteractionOpened`）。
@@ -1659,7 +1674,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
   - 环境在睡：请求回 `env_offline`。
 - 环境 daemon 只在 Windows 上的 daemon 连着 hub 时运行，断线就结束，重连后再拉起。
 - Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
-- 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）和账本同步请求（第 5.9 节）。Windows 上的 daemon 只转 `env_id` 是这个环境自己的，其他环境或插件发的一律回 `forbidden`。
+- 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）、账本同步请求（第 5.9 节）和 `RestoreDraft`（第 8.4 节）。Windows 上的 daemon 只转 `env_id` 是这个环境自己的，其他环境或插件发的一律回 `forbidden`。
 - 环境 daemon 结束时，Windows 上的 daemon 替它告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。
 
 ### 11.5 终端流

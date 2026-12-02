@@ -206,10 +206,13 @@ func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 		return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "the prompt box is not on screen")
 	}
 	if st.Draft != "" {
-		if m.GetClearDraft() == "" || m.GetClearDraft() != st.Draft || st.DraftLines != 1 {
+		if _, matched := a.restoredPrompt(ad, sid, st.Draft); matched {
+			if err := a.clearRestoredPrompt(ctx, paneID, ad, st.Draft); err != nil {
+				return nil, refused(pb.Refusal_REFUSAL_INPUT_DRAFT, "the restored draft did not clear")
+			}
+		} else if m.GetClearDraft() == "" || m.GetClearDraft() != st.Draft || st.DraftLines != 1 {
 			return nil, draftRefusal(st)
-		}
-		if err := a.clearDraft(ctx, paneID, ad); err != nil {
+		} else if err := a.clearDraft(ctx, paneID, ad); err != nil {
 			return nil, err
 		}
 	}
@@ -387,12 +390,26 @@ func (a *Actions) SendKeys(ctx context.Context, m *pb.SendKeys) error {
 
 // Interrupt stops the agent's current turn.
 func (a *Actions) Interrupt(ctx context.Context, m *pb.Interrupt) error {
-	paneID, ad, err := a.pane(ctx, m.GetSession().GetSessionId())
+	sid := m.GetSession().GetSessionId()
+	paneID, ad, err := a.pane(ctx, sid)
 	if err != nil {
 		return err
 	}
-	a.env.touch(m.GetSession().GetSessionId())
-	return a.env.host.SendKeys(ctx, paneID, ad.InterruptKeys())
+	st, err := a.readScreen(ctx, paneID, ad)
+	if err != nil {
+		return refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen")
+	}
+	if st.Dialog != nil {
+		return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
+	}
+	a.env.touch(sid)
+	if err := a.env.host.SendKeys(ctx, paneID, ad.InterruptKeys()); err != nil {
+		return err
+	}
+	if restorer, ok := ad.(agent.PromptRestorer); ok && st.Draft == "" && !a.cfg.Policy.DisableSend {
+		go a.restoreInterruptedPrompt(sid, paneID, ad, restorer)
+	}
+	return nil
 }
 
 // ReadScreen returns the pane's screen.

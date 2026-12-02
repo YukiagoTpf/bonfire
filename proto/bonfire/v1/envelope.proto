@@ -139,6 +139,8 @@ message Envelope {
     UpdateDaemon update_daemon = 429;
     TeamRequest team_request = 430;
     TeamReply team_reply = 431;
+    RestoreDraft restore_draft = 432;
+    RestoreDraftResult restore_draft_result = 433;
 
     TerminalFrame terminal_frame = 600;
     TerminalState terminal_state = 601;

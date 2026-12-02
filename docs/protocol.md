@@ -1318,11 +1318,11 @@ Claude 把 Bonfire 刚发的消息退回终端输入框时，daemon 能识别它
 ### 8.2 按键和中断
 
 - `SendKeys{session, keys[], text}`：键名用统一的写法，比如 `esc`、`enter`、`up`、`ctrl+c`。
-- `Interrupt{session}`：Claude、Codex、Pi 和 Agy 都发 Esc。daemon 先读屏，有对话框或菜单时回 `refused`（`dialog_open`）。有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
+- `Interrupt{session}`：Claude、Codex、Pi 和 Agy 都发 Esc。有的对话框和提问也会被 Esc 取消。有提问卡片时，App 先让用户确认（`ui-polish.md` F17）。
 
-这两种都核对窗格身份，发出按键就回 `Ok`。`[policy] disable_send` 时 `SendKeys` 回 `forbidden`，`Interrupt` 仍能停止当前轮。
+这两种都不检查草稿，只做窗格身份校验（`architecture.md` 第 8.5 节的第 1 项），发出按键就回 `Ok`。`[policy] disable_send` 时 `SendKeys` 回 `forbidden`，`Interrupt` 照常。
 
-Claude 在还没输出时被中断，可能把刚收到的消息退回终端输入框。中断前没看到草稿时，daemon 在回 `Ok` 的同时开始后台读屏，最长约 2 秒。只有输入框可见、没有对话框、草稿匹配 Bonfire 最近发过的消息时，才请 hub 存到会话草稿里（第 8.4 节）。屏幕折行不影响匹配，长文本显示成一个 `[Pasted text #N +K lines]` 时用行数找回原文。hub 确认接收后，daemon 逐步按 Ctrl+E、Ctrl+U，每步读屏核对。hub 拒绝、不支持恢复、离线或出错时，终端草稿保留。禁用发送时也保留。
+Claude 在还没输出时被中断，会把刚收到的消息退回终端输入框（Codex、Pi、Agy 不会，2026-12-02 实测）。对 Claude，daemon 按 Esc 前先读一次屏：输入框可见、没有对话框、没有草稿时，回 `Ok` 的同时开始后台读屏，最长约 2 秒；读屏失败或有对话框时照样按 Esc，只是不看。只有输入框可见、没有对话框、草稿匹配 Bonfire 最近发过的消息时，才请 hub 存到会话草稿里（第 8.4 节）。屏幕折行不影响匹配，长文本显示成一个 `[Pasted text #N +K lines]` 时用行数找回原文。hub 确认接收后，daemon 逐步按 Ctrl+E、Ctrl+U，每步读屏核对。hub 拒绝、不支持恢复、离线或出错时，终端草稿保留。禁用发送时也保留。
 
 读屏：`ReadScreen{session, lines, recent, ansi}`，应答 `Screen{text, host_status}`。读一次窗格的屏幕：`recent` 连回滚区一起，`ansi` 带颜色。命令行 `bonfire screen` 用；App 看终端走第 9 节的终端流。agent 不在运行回 `refused`（`session_offline`）。
 

@@ -388,25 +388,29 @@ func (a *Actions) SendKeys(ctx context.Context, m *pb.SendKeys) error {
 	return nil
 }
 
-// Interrupt stops the agent's current turn.
+// Interrupt stops the agent's current turn. The keys go out whatever the
+// screen shows: Esc also cancels dialogs, and the user may mean that.
+// For agents that put an interrupted message back into their prompt box
+// (Claude), a clean screen before the keys starts a short watch that hands
+// such a message back to Bonfire (restore.go).
 func (a *Actions) Interrupt(ctx context.Context, m *pb.Interrupt) error {
 	sid := m.GetSession().GetSessionId()
 	paneID, ad, err := a.pane(ctx, sid)
 	if err != nil {
 		return err
 	}
-	st, err := a.readScreen(ctx, paneID, ad)
-	if err != nil {
-		return refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen")
-	}
-	if st.Dialog != nil {
-		return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
+	restorer, watch := ad.(agent.PromptRestorer)
+	if watch && !a.cfg.Policy.DisableSend {
+		st, err := a.readScreen(ctx, paneID, ad)
+		watch = err == nil && st.Dialog == nil && st.InputVisible && st.Draft == ""
+	} else {
+		watch = false
 	}
 	a.env.touch(sid)
 	if err := a.env.host.SendKeys(ctx, paneID, ad.InterruptKeys()); err != nil {
 		return err
 	}
-	if restorer, ok := ad.(agent.PromptRestorer); ok && st.Draft == "" && !a.cfg.Policy.DisableSend {
+	if watch {
 		go a.restoreInterruptedPrompt(sid, paneID, ad, restorer)
 	}
 	return nil

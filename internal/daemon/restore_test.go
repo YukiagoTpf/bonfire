@@ -139,16 +139,31 @@ func testInterruptRestore(t *testing.T, code, afterReply string, taken bool) {
 	}
 }
 
-func TestInterruptLeavesDialogAlone(t *testing.T) {
+func TestInterruptOnDialogPressesKeysWithoutWatching(t *testing.T) {
 	r := newActionRig(t)
 	const pane = "w1:p1"
-	dialog := screenOf(t, "dialog_permission")
-	r.host.setScreen(pane, dialog)
-	if err := r.act.Interrupt(r.ctx, &pb.Interrupt{Session: s1}); refusalOf(err) != pb.Refusal_REFUSAL_DIALOG_OPEN {
+	r.act.noteTyped(s1.GetSessionId(), restoredSingle)
+	var asked atomic.Int32
+	up := &restoreUplink{call: func(*pb.RestoreDraft) (*pb.Envelope, error) {
+		asked.Add(1)
+		return &pb.Envelope{Body: &pb.Envelope_RestoreDraftResult{RestoreDraftResult: &pb.RestoreDraftResult{Taken: true}}}, nil
+	}}
+	if err := r.env.Attach(r.ctx, up, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.host.setScreen(pane, screenOf(t, "dialog_permission"))
+	if err := r.act.Interrupt(r.ctx, &pb.Interrupt{Session: s1}); err != nil {
 		t.Fatalf("interrupt on a dialog = %v", err)
 	}
-	if got := r.host.sentLog(); len(got) != 0 {
-		t.Fatalf("keys on a dialog = %v", got)
+	// Esc cancels the dialog; the restored prompt shows up afterwards but
+	// was not watched for, so it stays in the terminal.
+	r.host.setScreen(pane, screenOf(t, "interrupt_restored"))
+	time.Sleep(interruptRestoreWait + 200*time.Millisecond)
+	if got := r.host.sentLog(); !slices.Equal(got, []string{escapeKey}) {
+		t.Fatalf("keys = %v, want only the interrupt", got)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("restore requests = %d, want none", n)
 	}
 }
 
@@ -189,8 +204,8 @@ func TestInterruptDoesNotWatchOtherAgents(t *testing.T) {
 			if _, ok := ad.(agent.PromptRestorer); ok {
 				t.Fatal("only Claude may start a restore watcher")
 			}
-			if got := host.reads.Load() - reads; got != 1 {
-				t.Fatalf("screen reads = %d, want only the dialog check", got)
+			if got := host.reads.Load() - reads; got != 0 {
+				t.Fatalf("screen reads = %d, want none", got)
 			}
 			if got := host.sentLog(); !slices.Equal(got, []string{escapeKey}) {
 				t.Fatalf("keys = %v", got)

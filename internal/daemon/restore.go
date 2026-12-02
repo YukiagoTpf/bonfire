@@ -23,10 +23,13 @@ func (a *Actions) clearRestoredPrompt(ctx context.Context, paneID string, ad age
 	return a.emptyBoxMatching(ctx, paneID, ad, []string{"ctrl+e", "ctrl+u"}, draft)
 }
 
+// restoreInterruptedPrompt watches for a message the agent put back into
+// its prompt box after an interrupt and hands it to the hub as the
+// session's draft; once the hub has it, the terminal box is emptied
+// (docs/protocol.md §8.2). It waits without the typing lock, so a message
+// sent right after the interrupt is not held up, and checks again under it.
 func (a *Actions) restoreInterruptedPrompt(sid, paneID string, ad agent.Adapter, restorer agent.PromptRestorer) {
-	defer a.lockTyping(sid)()
-	typed := a.typed(sid)
-	if len(typed) == 0 {
+	if len(a.typed(sid)) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
@@ -39,11 +42,16 @@ func (a *Actions) restoreInterruptedPrompt(sid, paneID string, ad agent.Adapter,
 	if err != nil || st.Dialog != nil {
 		return
 	}
-	text, ok := restorer.RestoredPrompt(st.Draft, typed)
-	if !ok {
+	defer a.lockTyping(sid)()
+	if currentPane, _, err := a.pane(ctx, sid); err != nil || currentPane != paneID {
 		return
 	}
-	if currentPane, _, err := a.pane(ctx, sid); err != nil || currentPane != paneID {
+	// A send may have gone in meanwhile: read again under the lock.
+	if st, err = a.readScreen(ctx, paneID, ad); err != nil || st.Dialog != nil || !st.InputVisible || st.Draft == "" {
+		return
+	}
+	text, ok := restorer.RestoredPrompt(st.Draft, a.typed(sid))
+	if !ok {
 		return
 	}
 	taken, err := a.requestDraftRestore(ctx, sid, text)

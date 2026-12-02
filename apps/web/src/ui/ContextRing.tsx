@@ -130,6 +130,7 @@ export function ContextRing({
       sideOffset={8}
       tooltip={tooltip}
       ariaLabel={label}
+      focusPanel
       className="w-60 p-3"
       trigger={
         <button

@@ -44,7 +44,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
 | `Pill` | 模型、思考强度、权限模式 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
 | `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto」），点了打开胶囊（会话页放在 `Sheet` 里，旁边的 `ContextRing` 保持独立可点）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
-| `ContextRing` | 输入栏上下文用量圆环 | 18 px 圆环进度（按 `meterLevel` 取正常 / `warning` / `danger` 色，减弱动效下静止，读屏 `上下文 N%`）；悬停显示百分比与用量，点击弹出 `Popover` 展示 `used / window` 与按能力门控的「压缩上下文」操作 |
+| `ContextRing` | 输入栏上下文用量圆环 | 18 px 圆环进度（按 `meterLevel` 取正常 / `warning` / `danger` 色，减弱动效下静止，读屏 `上下文 N%`）；悬停显示百分比与用量，点击弹出 `Popover` 展示 `used / window` 与按能力门控的「压缩上下文」操作；弹层打开时焦点落在弹层本身（`focusPanel`），不落在压缩按钮上，避免回车直接压缩 |
 | `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块用 `ease-standard`，数目用 `text-2xs`，外层锁定 `overflow-y-hidden` 只留横向滚动 |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
 | `Card` | 卡片 | 圆角 12 px，内边距默认 16 px（`sm` 为 12 px）。通常用中性底和细边，`elevated` 加 `shadow-card`。会话待答卡用中性底和单个红点。可点的卡用填色反馈，内容里避免再套卡片 |

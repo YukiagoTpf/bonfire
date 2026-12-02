@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ComposerSendSlot, useComposerInterrupt } from "./ComposerSendSlot";
+import { ComposerSendSlot, STOP_RETRY_MS, useComposerInterrupt } from "./ComposerSendSlot";
 import { TooltipProvider } from "./Tooltip";
 
 describe("ComposerSendSlot & useComposerInterrupt", () => {
@@ -112,6 +112,40 @@ describe("ComposerSendSlot & useComposerInterrupt", () => {
       await Promise.resolve();
     });
     expect(nextStopBtn.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("lets the user press stop again when an accepted interrupt does not end the turn", async () => {
+    vi.useFakeTimers();
+    try {
+      const onInterrupt = vi.fn(() => Promise.resolve());
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <ComposerSendSlot working canInterrupt empty sessionKey="s-1" sendLabel="等这轮结束再发" onSend={() => {}} onInterrupt={onInterrupt} />
+          </TooltipProvider>,
+        );
+      });
+      const stop = () => host.querySelector<HTMLButtonElement>('button[aria-label="中断这一轮"]')!;
+      await act(async () => {
+        stop().click();
+        await Promise.resolve();
+      });
+      expect(stop().getAttribute("aria-busy")).toBe("true");
+      await act(async () => {
+        vi.advanceTimersByTime(STOP_RETRY_MS - 1);
+      });
+      expect(stop().getAttribute("aria-busy")).toBe("true");
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(stop().getAttribute("aria-busy")).toBeNull();
+      await act(async () => {
+        stop().click();
+      });
+      expect(onInterrupt).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("useComposerInterrupt allows Esc only when empty, unblocked, capable, and not already stopping", async () => {

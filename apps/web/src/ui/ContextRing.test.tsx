@@ -68,6 +68,11 @@ describe("ContextRing", () => {
     expect(dialog.textContent).toContain("124.00K / 200.00K");
     const btn = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes("压缩上下文"))!;
     expect(btn).toBeTruthy();
+    // Opening must not land focus on the compact button, where Enter would compact at once.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).not.toBe(btn);
 
     await act(async () => {
       btn.click();

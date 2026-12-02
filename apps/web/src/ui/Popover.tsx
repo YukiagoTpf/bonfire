@@ -1,5 +1,5 @@
 import { Popover as BasePopover } from "@base-ui/react/popover";
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 
 import { usePopupBack } from "./back";
 import { cn } from "./cn";
@@ -18,6 +18,8 @@ export interface PopoverProps {
   tooltip?: string;
   /** Accessible name for the dialog popup when omitting a visible heading. */
   ariaLabel?: string;
+  /** Focus the panel itself on open instead of its first button (for panels whose first button acts at once). */
+  focusPanel?: boolean;
   /** Optional heading rendered inside the popup (`text-base font-medium`). */
   title?: ReactNode;
   /** Optional secondary description under the title. */
@@ -42,6 +44,7 @@ export function Popover({
   trigger,
   tooltip,
   ariaLabel,
+  focusPanel = false,
   title,
   description,
   side = "bottom",
@@ -61,6 +64,7 @@ export function Popover({
     setShown(next);
     onOpenChange?.(next);
   });
+  const panel = useRef<HTMLDivElement>(null);
   const triggerEl = <BasePopover.Trigger render={trigger} />;
   return (
     <BasePopover.Root
@@ -84,7 +88,7 @@ export function Popover({
           collisionPadding={collisionPadding}
           className="z-50 outline-none"
         >
-          <BasePopover.Popup aria-label={ariaLabel} className={cn(popoverPanelClass, "motion-popup", className)}>
+          <BasePopover.Popup ref={panel} initialFocus={focusPanel ? panel : undefined} aria-label={ariaLabel} className={cn(popoverPanelClass, "motion-popup", className)}>
             {title !== undefined || description !== undefined ? (
               <div className="mb-3 flex flex-col gap-0.5">
                 {title !== undefined ? <BasePopover.Title className="text-base font-medium text-text">{title}</BasePopover.Title> : null}

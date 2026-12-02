@@ -5,6 +5,9 @@ import { IconButton } from "./IconButton";
 import { SendIcon, StopIcon } from "./icons";
 import { Tooltip } from "./Tooltip";
 
+/** How long the stop button stays busy after an accepted interrupt before it can be pressed again. */
+export const STOP_RETRY_MS = 10_000;
+
 /**
  * Shared interrupt lifecycle for both composers: guards against double-sends,
  * keeps the stop button busy after click/Esc until the turn leaves `working`
@@ -49,19 +52,27 @@ export function useComposerInterrupt({
     if (!active || !onInterrupt || controlledStopping) return;
     if (inFlightRef.current && inFlightRef.current.session === sessionKey) return;
     const token = { session: sessionKey };
+    const release = () => {
+      if (inFlightRef.current === token) inFlightRef.current = null;
+      setStoppingState((cur) => (cur === token ? null : cur));
+    };
     inFlightRef.current = token;
     setStoppingState(token);
     try {
       const res = onInterrupt();
       if (res && typeof (res as PromiseLike<unknown>).then === "function") {
-        Promise.resolve(res).catch(() => {
-          if (inFlightRef.current === token) inFlightRef.current = null;
-          setStoppingState((cur) => (cur === token ? null : cur));
-        });
+        Promise.resolve(res).then(
+          () => {
+            // The call went through but the turn may not end (the agent ignored it): let the user press stop again.
+            setTimeout(release, STOP_RETRY_MS);
+          },
+          release,
+        );
+      } else {
+        setTimeout(release, STOP_RETRY_MS);
       }
     } catch {
-      if (inFlightRef.current === token) inFlightRef.current = null;
-      setStoppingState((cur) => (cur === token ? null : cur));
+      release();
     }
   };
 

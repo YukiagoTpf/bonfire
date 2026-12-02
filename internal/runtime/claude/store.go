@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -87,6 +88,8 @@ type entry struct {
 	AITitle         string           `json:"aiTitle"`
 	Timestamp       string           `json:"timestamp"`
 	CompactMetadata *compactMetadata `json:"compactMetadata"`
+
+	Attachment *historyAttachment `json:"attachment"`
 }
 
 type turnPosition struct {
@@ -94,14 +97,37 @@ type turnPosition struct {
 	TurnIndex   int `json:"turnIndex"`
 }
 
-// isPrompt reports whether a transcript entry opens a turn.
+type historyAttachment struct {
+	Type        string          `json:"type"`
+	Prompt      json.RawMessage `json:"prompt"`
+	CommandMode string          `json:"commandMode"`
+	Origin      struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+}
+
+// isPrompt reports whether a transcript entry is a prompt or a steer.
 func (e *entry) isPrompt() bool {
 	return e.Type == "user" && !e.IsSidechain && !e.IsMeta && !e.IsCompact &&
-		e.TurnPosition != nil && e.TurnPosition.PromptIndex == 0
+		e.TurnPosition != nil && e.Message != nil
+}
+
+// startsAfter handles both SDK transcripts, where the opening prompt has
+// index zero, and terminal transcripts, where prompt indexes span the session.
+func (p *turnPosition) startsAfter(previous *turnPosition) bool {
+	return previous == nil || p.PromptIndex == 0 || p.TurnIndex != previous.TurnIndex
+}
+
+func (e *entry) endsTurn() bool {
+	return e.Type == "system" && (e.Subtype == "stop_hook_summary" || e.Subtype == "turn_duration")
 }
 
 func (e *entry) promptText() string {
-	text, bs := e.Message.blocks()
+	return historyPromptText(e.Message)
+}
+
+func historyPromptText(message *apiMessage) string {
+	text, bs := message.blocks()
 	if text != "" {
 		return text
 	}
@@ -115,7 +141,7 @@ func (e *entry) promptText() string {
 
 // scanEntries calls fn for each complete transcript line starting at offset; it
 // returns the offset after the last complete line.
-func scanEntries(path string, offset int64, fn func(e *entry, raw []byte) bool) (int64, error) {
+func scanEntries(path string, offset int64, fn func(e *entry, offset int64) bool) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return offset, err
@@ -129,10 +155,11 @@ func scanEntries(path string, offset int64, fn func(e *entry, raw []byte) bool) 
 	for {
 		ln, err := br.ReadBytes('\n')
 		if len(ln) > 0 && ln[len(ln)-1] == '\n' {
+			start := pos
 			pos += int64(len(ln))
 			var e entry
 			if json.Unmarshal(bytes.TrimSpace(ln), &e) == nil {
-				if !fn(&e, ln) {
+				if !fn(&e, start) {
 					return pos, nil
 				}
 			}
@@ -223,7 +250,7 @@ func summarize(path string) (runtime.NativeSession, bool) {
 	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	ns := runtime.NativeSession{Ref: runtime.SessionRef{Agent: runtime.KindClaude, NativeID: id}}
 	var firstPrompt, aiTitle, customTitle string
-	_, _ = scanEntries(path, 0, func(e *entry, _ []byte) bool {
+	_, _ = scanEntries(path, 0, func(e *entry, _ int64) bool {
 		if ns.Cwd == "" && e.Cwd != "" {
 			ns.Cwd = e.Cwd
 		}
@@ -246,8 +273,45 @@ func summarize(path string) (runtime.NativeSession, bool) {
 	return ns, true
 }
 
-// ReadHistory maps a transcript to canonical events. The cursor is the byte offset after
-// the last line read, suffixed with ":open" when the batch ended inside a turn.
+const historyCursorVersion = "v2"
+
+type historyCursor struct {
+	offset      int64
+	seq         uint64
+	turnStart   int64 // byte offset of the opening prompt, or -1 if the turn ended
+	inferredEnd bool  // closed at EOF from the last answer, before a native end record
+}
+
+func parseHistoryCursor(cursor string) (historyCursor, bool) {
+	start := historyCursor{turnStart: -1}
+	if cursor == "" {
+		return start, true
+	}
+	cursor, inferred := strings.CutSuffix(cursor, ":inferred")
+	fields := strings.SplitN(cursor, ":", 5)
+	if len(fields) != 4 || fields[0] != historyCursorVersion {
+		return start, false
+	}
+	offset, offsetErr := strconv.ParseInt(fields[1], 10, 64)
+	seq, seqErr := strconv.ParseUint(fields[2], 10, 64)
+	turnStart, startErr := strconv.ParseInt(fields[3], 10, 64)
+	if offsetErr != nil || seqErr != nil || startErr != nil ||
+		offset < 0 || turnStart < -1 || turnStart >= offset || (inferred && turnStart >= 0) {
+		return start, false
+	}
+	return historyCursor{offset: offset, seq: seq, turnStart: turnStart, inferredEnd: inferred}, true
+}
+
+func (c historyCursor) String() string {
+	cursor := fmt.Sprintf("%s:%d:%d:%d", historyCursorVersion, c.offset, c.seq, c.turnStart)
+	if c.inferredEnd {
+		cursor += ":inferred"
+	}
+	return cursor
+}
+
+// ReadHistory maps a transcript to canonical events. A cursor within a turn
+// lets us recover its prompt and unfinished calls without replaying its events.
 func (ad *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runtime.SessionRef, historyID, afterCursor string) (*runtime.HistoryBatch, error) {
 	id := firstNonEmpty(ref.NativeID, historyID)
 	path, err := findTranscript(host, runtime.LauncherConfig{}, id)
@@ -260,43 +324,78 @@ func (ad *Adapter) ReadHistory(ctx context.Context, host runtime.Host, ref runti
 	if err != nil {
 		return nil, err
 	}
-	var offset int64
-	open := false
-	if afterCursor != "" {
-		num, flag, _ := strings.Cut(afterCursor, ":")
-		offset, _ = strconv.ParseInt(num, 10, 64)
-		open = flag == "open"
-	}
 	batch := &runtime.HistoryBatch{HistoryID: id}
-	if info, err := os.Stat(path); err == nil && offset > info.Size() {
-		batch.Reset, offset, open = true, 0, false
+	cursor, valid := parseHistoryCursor(afterCursor)
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
 	}
-	h := &historyMapper{host: host, open: open}
-	end, err := scanEntries(path, offset, func(e *entry, _ []byte) bool {
-		h.add(e)
+	if !valid || cursor.offset > info.Size() {
+		// Old cursors were produced with different turn boundaries.
+		batch.Reset, cursor = true, historyCursor{turnStart: -1}
+	} else if afterCursor != "" && cursor.offset == info.Size() {
+		batch.Cursor = afterCursor
+		return batch, nil
+	} else if cursor.inferredEnd {
+		// The native end record or more output may have reached disk after
+		// our inferred close. Rebuild once there is a complete new record.
+		more := false
+		_, err := scanEntries(path, cursor.offset, func(_ *entry, _ int64) bool {
+			more = true
+			return false
+		})
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			batch.Cursor = afterCursor
+			return batch, nil
+		}
+		batch.Reset, cursor = true, historyCursor{turnStart: -1}
+	}
+
+	h := &historyMapper{turnStart: -1}
+	scanFrom := cursor.offset
+	resumed := cursor.turnStart < 0
+	if resumed {
+		h.seq = cursor.seq
+	} else {
+		scanFrom = cursor.turnStart
+	}
+	end, err := scanEntries(path, scanFrom, func(e *entry, start int64) bool {
+		if !resumed && start >= cursor.offset {
+			h.seq, resumed = cursor.seq, true
+		}
+		h.add(e, start)
+		if !resumed {
+			h.evs = h.evs[:0]
+		}
 		return ctx.Err() == nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	h.finish()
-	batch.Events = h.evs
-	batch.Cursor = strconv.FormatInt(end, 10)
-	if h.open {
-		batch.Cursor += ":open"
+	if !resumed {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		h.seq = cursor.seq
 	}
+	inferred := h.finish()
+	batch.Events = h.evs
+	batch.Cursor = (historyCursor{offset: end, seq: h.seq, turnStart: h.turnStart, inferredEnd: inferred}).String()
 	return batch, nil
 }
 
 // historyMapper converts transcript entries to the same events a live runner emits.
 type historyMapper struct {
-	host     runtime.Host
-	evs      []runtime.Event
-	seq      uint64
-	open     bool
-	turnID   string
-	lastStop string
-	tools    map[string]bool
+	evs       []runtime.Event
+	seq       uint64
+	position  *turnPosition
+	turnID    string
+	turnStart int64
+	lastStop  string
+	tools     map[string]bool
 }
 
 func (h *historyMapper) meta(e *entry) runtime.EventMeta {
@@ -309,18 +408,18 @@ func (h *historyMapper) meta(e *entry) runtime.EventMeta {
 }
 
 func (h *historyMapper) endTurn(e *entry) {
-	if !h.open {
+	if h.position == nil {
 		return
 	}
-	for id := range h.tools {
+	for _, id := range slices.Sorted(maps.Keys(h.tools)) {
 		h.evs = append(h.evs, runtime.ToolCompletedEvent{EventMeta: h.meta(e), ToolUseID: id, IsError: true, Output: "interrupted"})
 	}
 	h.tools = nil
 	h.evs = append(h.evs, runtime.TurnEndedEvent{EventMeta: h.meta(e), Status: runtime.TurnCompleted})
-	h.open, h.turnID = false, ""
+	h.position, h.turnID, h.turnStart, h.lastStop = nil, "", -1, ""
 }
 
-func (h *historyMapper) add(e *entry) {
+func (h *historyMapper) add(e *entry, offset int64) {
 	if e.IsSidechain {
 		return
 	}
@@ -328,19 +427,31 @@ func (h *historyMapper) add(e *entry) {
 	case "custom-title", "ai-title":
 		h.evs = append(h.evs, runtime.SessionMetaEvent{EventMeta: h.meta(e), Title: firstNonEmpty(e.CustomTitle, e.AITitle)})
 	case "system":
-		switch e.Subtype {
-		case "stop_hook_summary":
+		switch {
+		case e.endsTurn():
 			h.endTurn(e)
-		case "compact_boundary":
+		case e.Subtype == "compact_boundary":
 			c := &runtime.Compaction{}
 			if md := e.CompactMetadata; md != nil {
 				c.Manual, c.TokensBefore, c.TokensAfter = md.Trigger == "manual", md.PreTokens, md.PostTokens
 			}
 			h.evs = append(h.evs, runtime.NoticeEvent{EventMeta: h.meta(e), NoticeKind: "compacted", Text: "context compacted", Compaction: c})
 		}
+	case "attachment":
+		a := e.Attachment
+		if h.position != nil && a != nil && a.Type == "queued_command" && a.CommandMode == "prompt" && a.Origin.Kind == "human" {
+			if text := historyPromptText(&apiMessage{Content: a.Prompt}); strings.TrimSpace(text) != "" {
+				h.addInterjection(e, text)
+			}
+		}
 	case "user":
 		if e.isPrompt() {
+			if !e.TurnPosition.startsAfter(h.position) {
+				h.addInterjection(e, e.promptText())
+				return
+			}
 			h.endTurn(e)
+			h.tools = nil
 			prompt := e.promptText()
 			ev := runtime.TurnStartedEvent{Trigger: runtime.TriggerUser, Prompt: prompt, NativeAnchor: e.UUID}
 			if e.TurnOrigin == "task_notification" {
@@ -348,17 +459,12 @@ func (h *historyMapper) add(e *entry) {
 				ev.TriggerTaskID = xmlTag(prompt, "task-id")
 				ev.Prompt = firstNonEmpty(xmlTag(prompt, "summary"), prompt)
 			}
-			h.open, h.turnID = true, e.UUID
+			h.position, h.turnID, h.turnStart, h.lastStop = e.TurnPosition, e.UUID, offset, ""
 			ev.EventMeta = h.meta(e)
 			h.evs = append(h.evs, ev)
 			return
 		}
 		if e.IsMeta || e.IsCompact {
-			return
-		}
-		if e.TurnPosition != nil {
-			// A later prompt merged into the running turn.
-			h.evs = append(h.evs, runtime.MessageEvent{EventMeta: h.meta(e), ItemID: e.UUID, Role: runtime.RoleUser, Text: e.promptText(), Interjection: true})
 			return
 		}
 		_, bs := e.Message.blocks()
@@ -404,12 +510,18 @@ func (h *historyMapper) add(e *entry) {
 	}
 }
 
+func (h *historyMapper) addInterjection(e *entry, text string) {
+	h.evs = append(h.evs, runtime.MessageEvent{EventMeta: h.meta(e), ItemID: e.UUID, Role: runtime.RoleUser, Text: text, Interjection: true})
+}
+
 // finish closes a trailing turn whose last answer was final, so an idle session read
 // from disk does not look busy.
-func (h *historyMapper) finish() {
-	if h.open && (h.lastStop == "end_turn" || h.lastStop == "stop_sequence") && len(h.tools) == 0 {
+func (h *historyMapper) finish() bool {
+	if h.position != nil && (h.lastStop == "end_turn" || h.lastStop == "stop_sequence") && len(h.tools) == 0 {
 		h.endTurn(&entry{})
+		return true
 	}
+	return false
 }
 
 // --- anchors for rewind and fork ---
@@ -419,7 +531,8 @@ type chainNode struct {
 	uuid, parent string
 	assistant    bool
 	prompt       bool
-	text         string // prompt text
+	position     *turnPosition
+	endsTurn     bool
 }
 
 // activeChain returns the conversation the session continues from, oldest first: the
@@ -428,13 +541,29 @@ type chainNode struct {
 func activeChain(path string) ([]chainNode, error) {
 	nodes := map[string]chainNode{}
 	leaf := ""
-	_, err := scanEntries(path, 0, func(e *entry, _ []byte) bool {
-		if e.UUID == "" || e.IsSidechain {
+	_, err := scanEntries(path, 0, func(e *entry, _ int64) bool {
+		if e.IsSidechain {
 			return true
 		}
-		n := chainNode{uuid: e.UUID, parent: firstNonEmpty(e.ParentUUID, e.LogicalParent), assistant: e.Type == "assistant"}
+		parent := firstNonEmpty(e.ParentUUID, e.LogicalParent)
+		if e.endsTurn() {
+			// A completion record may be missing from the parent chain:
+			// the next prompt can link directly to the last answer.
+			parent = firstNonEmpty(parent, leaf)
+			if node, ok := nodes[parent]; ok {
+				node.endsTurn = true
+				nodes[parent] = node
+			}
+		}
+		if e.UUID == "" {
+			return true
+		}
+		n := chainNode{
+			uuid: e.UUID, parent: parent,
+			assistant: e.Type == "assistant", endsTurn: e.endsTurn(),
+		}
 		if e.isPrompt() {
-			n.prompt, n.text = true, e.promptText()
+			n.position = e.TurnPosition
 		}
 		nodes[e.UUID] = n
 		leaf = e.UUID
@@ -453,6 +582,16 @@ func activeChain(path string) ([]chainNode, error) {
 		id = n.parent
 	}
 	slices.Reverse(chain)
+	var position *turnPosition
+	for i := range chain {
+		n := &chain[i]
+		if n.position != nil && n.position.startsAfter(position) {
+			n.prompt, position = true, n.position
+		}
+		if n.endsTurn {
+			position = nil
+		}
+	}
 	return chain, nil
 }
 

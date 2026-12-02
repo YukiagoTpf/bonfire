@@ -177,7 +177,7 @@ function VideoItem({ file }: { file: AttachmentView }) {
     <div className="flex w-full max-w-sm flex-col gap-1.5 rounded-lg border border-border bg-surface p-2">
       {/* Agent-shared clips carry no separate caption track; controls allow playback or download. */}
       {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- user/agent recorded video clips have no caption track */}
-      <video controls preload="metadata" src={url} onError={() => setFailed(true)} className="max-h-60 w-full rounded-md bg-bg" />
+      <video controls preload="metadata" src={url} aria-label={label} onError={() => setFailed(true)} className="max-h-60 w-full rounded-md bg-bg" />
       <div className="flex items-center gap-2 px-1 text-xs text-secondary">
         <span className="min-w-0 flex-1 truncate text-text">{label}</span>
         {size ? <span className="shrink-0 tabular-nums">{size}</span> : null}

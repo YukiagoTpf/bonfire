@@ -22,8 +22,7 @@ function useSessionActionTask(
   const transport = useTransport();
   const [busy, setBusy] = useState<{ id: string }>();
   const id = session?.id;
-  const busyHere = Boolean(id && busy?.id === id);
-  const disabled = !hub.connected || busyHere;
+  const disabled = !hub.connected || Boolean(id && busy?.id === id);
 
   async function run(action: () => Promise<void>, errorLabel: string, done: string, progress?: string) {
     if (!id || disabled) return;
@@ -40,26 +39,7 @@ function useSessionActionTask(
     }
   }
 
-  return { transport, busyHere, disabled, run };
-}
-
-export function useSessionCompact(
-  hub: HubSnapshot["hub"],
-  session: SessionView | undefined,
-  notify: SessionNotify,
-) {
-  const { transport, busyHere, disabled, run } = useSessionActionTask(hub, session, notify);
-  if (!session) return { canCompact: false, compactDisabled: true, compacting: false, onCompact: () => {} };
-  const { id } = session;
-  const actions = sessionActions(hub, session);
-  return {
-    canCompact: actions.compact,
-    compactDisabled: disabled || actions.compactBusy,
-    compacting: busyHere || actions.compactBusy,
-    onCompact: () => {
-      void run(() => transport.compactSession(id), "上下文没压缩", "已发出压缩请求", "正在压缩上下文…");
-    },
-  };
+  return { transport, disabled, run };
 }
 
 export function useSessionMenuActions(

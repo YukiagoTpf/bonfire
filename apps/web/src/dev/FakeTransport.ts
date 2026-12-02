@@ -215,7 +215,10 @@ export class FakeTransport implements Transport {
 
   async compactSession(id: string): Promise<void> {
     this.update(id, (session) => { session.compacting = true; });
-    this.later(800, () => this.update(id, (session) => { session.compacting = false; }));
+    this.later(800, () => this.update(id, (session) => {
+      session.compacting = false;
+      if (session.context) session.context.used = Math.round(session.context.used / 4);
+    }));
   }
 
   subscribe = (listener: () => void): (() => void) => {

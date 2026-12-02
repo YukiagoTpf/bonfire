@@ -777,7 +777,17 @@ export class HubTransport implements Transport {
     const actions = this.actionsForSession(id);
     if (!actions.compact) throw new Error("这个会话不能压缩上下文");
     if (actions.compactBusy) throw new Error("Agent 正在工作，等这一轮做完");
-    await this.sessionActionCall({ case: "compact", value: create(CompactSchema, { session: refOf(id) }) });
+    try {
+      await this.sessionActionCall({ case: "compact", value: create(CompactSchema, { session: refOf(id) }) });
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      // Legacy Firelinks encode a daemon reply timeout as a generic internal error.
+      if (cause instanceof HubError && cause.code === "internal" &&
+        (cause.message === "internal error" || cause.message === "操作超时，请稍后重试")) {
+        throw new MaybeDoneError(MAYBE.done, { cause });
+      }
+      throw error;
+    }
   }
 
   private actionsForSession(id: string) {

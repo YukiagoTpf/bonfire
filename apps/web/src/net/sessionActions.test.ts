@@ -1,6 +1,7 @@
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { expect, it } from "vitest";
 
+import { MaybeDoneError } from "@/model/transport";
 import { DeviceRole, FleetUpdateSchema } from "@/protocol/bonfire/v1/client_pb";
 import { Attention, SessionRefSchema, SessionState, SessionSummarySchema } from "@/protocol/bonfire/v1/types_pb";
 
@@ -79,6 +80,15 @@ it("encodes compact and refuses it while the agent is working even when muted", 
     await fleet({ muted: true, state: SessionState.WORKING, attention: Attention.QUIET });
     await expect(transport.compactSession(id)).rejects.toThrow("工作");
     expect(socket.requests("compact")).toHaveLength(1);
+  } finally { transport.stop(); }
+});
+
+it("treats a legacy Firelink compact timeout as uncertain delivery", async () => {
+  const { transport, socket } = await connect();
+  try {
+    const compact = transport.compactSession(id);
+    socket.replyError(socket.requests("compact")[0]!.id, "internal", "internal error");
+    await expect(compact).rejects.toBeInstanceOf(MaybeDoneError);
   } finally { transport.stop(); }
 });
 

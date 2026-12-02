@@ -28,6 +28,7 @@ import {
   type AgentCaps as PAgentCaps,
   type ApiError,
   type Attachment,
+  type Compaction,
   type Draft,
   type Env,
   type Handoff as PHandoff,
@@ -43,6 +44,7 @@ import {
 import { blobUrl } from "@/model/attachments";
 import { FIRE_KEEPER_FAMILY, fireKeeperAvatarUrl } from "@/model/avatarImage";
 import { boardsOf } from "@/model/boards";
+import { compactedText } from "@/model/format";
 import { personaImageUrl, pickProjectRepoAvatar } from "@/model/personas";
 import type {
   AgentCaps,
@@ -614,7 +616,15 @@ function apiErrorText(e: ApiError | undefined, text: string): string {
 }
 
 /** A notice in a turn, by what happened (Item.notice_kind, Step.label); undefined: not shown. */
-function noticeBlock(id: string, kind: string, text: string, apiError: ApiError | undefined, rawJson = ""): Block | undefined {
+function noticeBlock(
+  id: string,
+  seq: number,
+  kind: string,
+  text: string,
+  apiError: ApiError | undefined,
+  compacted: Compaction | undefined,
+  rawJson = "",
+): Block | undefined {
   if (kind.startsWith("raw:")) {
     const payload = rawJson.trim() ? rawJson : text;
     return { kind: "rawNotice", id, event: kind.slice(4), ...(payload.trim() ? { payload } : {}) };
@@ -632,8 +642,18 @@ function noticeBlock(id: string, kind: string, text: string, apiError: ApiError 
       return { kind: "notice", id, tone: "error", text: apiErrorText(apiError, t) };
     case "error": // a failed turn without a model API error (runtime agents)
       return { kind: "notice", id, tone: "error", text: t || "这一轮出错了" };
-    case "compacted":
-      return { kind: "notice", id, tone: "info", text: "上下文压缩过了" };
+    case "compacted": {
+      const before = Number(compacted?.tokensBefore) || undefined;
+      const after = Number(compacted?.tokensAfter) || undefined;
+      const error = compacted?.error.trim() || undefined;
+      return {
+        kind: "notice",
+        id,
+        tone: error ? "error" : "info",
+        text: error ? `上下文没压缩：${error}` : compacted ? compactedText(before, after) : "上下文压缩过了",
+        compaction: { seq, manual: compacted?.manual, before, after, error },
+      };
+    }
     default:
       return t ? { kind: "notice", id, tone: "info", text: t } : undefined;
   }
@@ -870,7 +890,7 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
       }
       case ItemKind.NOTICE: {
         if (seq === from && !t.prompt.trim() && !showOpeningNotice(item.noticeKind)) break; // what started it: the turn's prompt
-        const block = noticeBlock(`${t.turnId}-n${seq}`, item.noticeKind, item.text, item.apiError, item.rawJson);
+        const block = noticeBlock(`${t.turnId}-n${seq}`, seq, item.noticeKind, item.text, item.apiError, item.compaction, item.rawJson);
         if (block) {
           close();
           blocks.push(block);
@@ -941,7 +961,7 @@ function blocksFromSteps(t: Turn, session = ""): Block[] {
       }
       case StepKind.NOTICE: {
         if (n === 0 && !t.prompt.trim() && !showOpeningNotice(step.label)) break;
-        const block = noticeBlock(id, step.label, step.text, step.apiError);
+        const block = noticeBlock(id, Number(step.seqFrom), step.label, step.text, step.apiError, step.compaction);
         if (block) blocks.push(block);
         break;
       }
@@ -985,6 +1005,7 @@ export function turnView(t: Turn, data: SessionData, seenAt: number, session = "
   const digest = t.digest.replace(/^你：/u, "").trim();
   return {
     id: t.turnId,
+    seqTo: Number(t.seqTo),
     cause,
     prompt,
     ...(attachments.length ? { attachments } : {}),

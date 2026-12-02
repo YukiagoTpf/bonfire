@@ -299,7 +299,7 @@ export type Block =
       result?: string;
     }
   | { kind: "interaction"; id: string; interaction: InteractionView }
-  | { kind: "notice"; id: string; tone: "info" | "warning" | "error"; text: string }
+  | { kind: "notice"; id: string; tone: "info" | "warning" | "error"; text: string; compaction?: CompactionView }
   | { kind: "rawNotice"; id: string; event: string; payload?: string }
   | { kind: "workflow"; id: string; name: string; steps: WorkflowStep[] }
   /** Images, videos or shared files produced during a turn (Turn.images, Turn.shared, Item.image). */
@@ -330,8 +330,18 @@ export type Block =
 /** What started a turn (docs/layout.md 11.3, 按事分组). */
 export type TurnCause = "you" | "background" | "wake" | "continue" | "team";
 
+export interface CompactionView {
+  /** Transcript sequence shared by the notice item and its summary step. */
+  seq: number;
+  manual?: boolean;
+  before?: number;
+  after?: number;
+  error?: string;
+}
+
 export interface TurnView {
   id: string;
+  seqTo?: number;
   cause: TurnCause;
   /** Your words, or what woke it. */
   prompt: string;

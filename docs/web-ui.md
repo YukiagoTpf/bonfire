@@ -44,7 +44,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `StatusDot`、`StateLabel`、`StateCounts` | 状态、「● 1 ● 2」 | 点总要配字（4.3）；数目读屏念全文，0 不显示 |
 | `Pill` | 模型、思考强度、权限模式 | `ctl-sm` 高、平时没有边框，悬停出底色，打开时 `bg-selected`；有 `menu` 才能点；没有就只显示值（1.11） |
 | `PillSummary` | 矮屏、窄栏的输入栏里 | 几个胶囊收成一行 28px（「Opus 5.5 · high · auto」），点了打开胶囊（会话页放在 `Sheet` 里，旁边的 `ContextRing` 保持独立可点）；点按区域比这一行高（2.1）。会话页用 `SessionView` 的 `compactControls`：`true`，或 `"auto"`（页面高不到 700、或宽 400–500 时收起），默认不收 |
-| `ContextRing` | 输入栏上下文用量圆环 | 18 px 圆环进度（按 `meterLevel` 取正常 / `warning` / `danger` 色，减弱动效下静止，读屏 `上下文 N%`）；悬停显示百分比与用量，点击弹出 `Popover` 展示 `used / window` 与按能力门控的「压缩上下文」操作；弹层打开时焦点落在弹层本身（`focusPanel`），不落在压缩按钮上，避免回车直接压缩 |
+| `ContextRing` | 输入栏上下文用量圆环 | 18 px 圆环进度（按 `meterLevel` 取正常 / `warning` / `danger` 色，读屏 `上下文 N%`）；悬停显示百分比与用量，点击立即弹出 `Popover` 展示 `used / window` 与按能力门控的「压缩上下文」操作。弹层打开时焦点落在弹层本身（`focusPanel`），避免回车直接压缩。压缩中圆弧用 `--animate-spin` 转动，减弱动效时为静态虚线环 |
 | `Tabs` | 一个区域内的分段 | `segmented` 用浅凹槽和带 `shadow-thumb` 的滑块，`pills` 用无边胶囊和 `bg-selected`。总高 `ctl-sm`，滑块用 `ease-standard`，数目用 `text-2xs`，外层锁定 `overflow-y-hidden` 只留横向滚动 |
 | `Disclosure` | 折叠 | 最多两层（7.6）；箭头转 90°，高度用 `motion-collapse`；折起的内容浏览器的「查找」也找得到 |
 | `Card` | 卡片 | 圆角 12 px，内边距默认 16 px（`sm` 为 12 px）。通常用中性底和细边，`elevated` 加 `shadow-card`。会话待答卡用中性底和单个红点。可点的卡用填色反馈，内容里避免再套卡片 |
@@ -182,6 +182,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `motion-sheet-bottom`、`-end`、`-start` | 面板从边上滑进来 280ms，出去 200ms |
 | `motion-appear` | 新出现的一条（新消息、新卡片）上浮 4px 淡入；只给新来的，不给重画的行（7.10） |
 | `motion-fade` | 主对话等内容区域切换时淡入 140 ms |
+| `motion-context-spin` | 压缩期间上下文圆弧按 `--animate-spin` 转动，减弱动效时显示静态虚线环 |
 | `motion-collapse` | Base UI 折叠面板的高度 |
 | `OrbitSpinner`（`ui/orbit/`） | 会话页「工作中」16–18 px 三维点云轨道转圈（共用单 `rAF` 循环，隐藏标签页与视口外自动暂停，减弱动态效果下停为静态单帧） |
 
@@ -323,7 +324,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 | 改动的行数 | 改文件的工具调用要有结果、没出错才算（等着权限的 Write 还没改） |
 | 计划 | 「批准，逐个确认」发送 `default`。会话提供 accept edits（如 `acceptEdits`、`accept-edits`）且计划允许切换时，才提供相应的批准入口。所有批准带具体模式，因为 herdr 上的 Claude 把空模式当成 auto |
 | 提问 | 选项的 `preview` 以预格式化文字放在该选项下方。读预览或展开长预览时不会选择答案 |
-| 轮次提示 | `compacted` 开轮时也显示「上下文压缩过了」。`raw:*` 显示为次要色的一行「未识别的事件：<类型>」，有内容时折叠显示原文 |
+| 轮次提示 | `compacted` 开轮时也显示压缩结果。手动压缩期间，该次结果合入时间线的本地状态行。`raw:*` 显示为次要色的一行「未识别的事件：<类型>」，有内容时折叠显示原文 |
 | 表单卡片 | `FormRequest` 按 `schema_json` 渲染平铺表单字段（字符串含邮箱/网址/日期/密码、数字/整数、布尔、单选 `enum`/`oneOf`、多选数组），本地校验后发 `FormDecision`（`accept` 带 `content_json`，或 `decline`/`cancel`）；不支持的嵌套或超限 schema 失败关闭，只保留拒绝与取消，首页行只打开会话不一键提交 |
 | 轮次里的图片和文件 | `Turn.prompt_attachments`、`Turn.interjection_attachments`、`Turn.images`、`Item.image`、`Turn.shared` 映成轮次附件与 `files` 块。字节经同源 `GET /v1/blobs/{id}?session=...` 带 cookie 取（CSP 放行 `img-src 'self' blob:`、`media-src 'self' blob:`）。光栅图缩略图点开进 `Lightbox` 预览；常见视频直接内联播放并附下载；其它文件（含 HTML、SVG）只做下载卡片，绝不按 HTML 渲染 |
 | 排队、后台任务 | 会话摘要的 `queued`、`background`。排队消息的 id 是「位置:原文」，撤回、立即发送时带上。撤回把 `QueueActionResult.text` 放回输入框，有草稿时换行追加。后台的 `workflow` 和 `schedule` 分别显示「工作流」和「定时任务」，各用对应的图标 |
@@ -381,6 +382,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 桌面登录请求在首页显示待批卡。客户端显式启用 `HubTransportOptions.announcePairRequests`，且 owner 设备收到 `Welcome.pair_requests` 才显示。审批面板显示设备、系统、来源和核对码，到期停用。Android 入口在空间切换之上用 `usePairRequestRoutes`，把结果交给 `MainScreen.pairRequestRoutes`。`openPairRequest(id)` 用当前空间，`openApproveLink(link)` 按已有空间地址、指纹和 owner 身份定位，再核对 Firelink 返回的四位码。审阅见 `pair-approval/*`。
 - 「管理」里的「添加设备」「添加电脑」仅对收到 `invites` 能力的 owner 显示。面板通过 `CreateInvite` 取一次性配对码，复制设备链接或对应系统的安装命令，到期可重新生成。审阅见 `invites/*`。
 - 会话菜单按角色和能力显示改名字、静音和归档，无任何菜单项时隐藏「⋯」按钮；「压缩上下文」随 `ContextRing` 弹出详情按能力与空闲状态展示。自定义名字先显示，可恢复 agent 的标题。静音和归档的菜单状态先更新，首页分组随 fleet 确认。审阅见 `session/rename`、`session/context-warning`、`session/context-danger`、`session/context-popover`、`session/composer-text`、`session/composer-stopping`。
+- 手动压缩点击即收起浮层。圆环和时间线立即显示「正在压缩上下文…」，输入栏不再重复显示提示。完成时写「已压缩上下文」，前后用量都已知时附「180K → 42K」。明确失败显示原因与「重试」。60 秒无结果时停转并显示「压缩可能还在进行，稍后看上下文用量」。收到稍晚的结果仍会更新该行。审阅见 `session/compact-ring`、`session/compact-progress`、`session/compact-done`、`session/compact-error` 和 `session/compact-timeout`。
 - 「管理 → Agents 规则」仅对当前空间的 owner 显示，要求 Firelink 有 `teams` 能力。设置自动归档和 Worker 转交时限，修改即保存，失败恢复到上次读到的值。审阅见 `agents-rules/ready`。
 - 布局 H 的项目和独行行沿用 `AskPanel`、`useAsks`。纯文字求助只有在没有待答交互时才允许输字，发送前再查一次 `pendingCards` 和当前问题。草稿按问题保存，内容相同的重试复用 `DraftId`，已发未确认按 `MaybeDoneError` 处理（第 8.2 节）。
 - 还没有 Fire Keeper 时，hub 报 `ledger`、设备是 owner 且有在线本机 `runtime` 环境才显示「开一个 Fire Keeper」。有已结束的旧会话时可只读查看（`layout.md` 第 12.7 节）。

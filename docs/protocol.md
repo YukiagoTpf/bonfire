@@ -1337,7 +1337,7 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 | `ListModels{session}` | `ModelList{models[]}` | agent 自己列出的模型：名字、说明、是不是当前的。Claude 的选择器会翻到底读全。Claude 启动时没开网关发现的，后面再列网关上它看不到的模型，带 `relaunch`：要结束会话、带 `--model` 恢复才能换（App 用 `EndSession{close_pane}` 加 `StartSession{resume_agent_session_id, model, permission_mode}`） |
 | `ListLaunchers{machine_id, env_id}` | `LauncherList{launchers[], takes_files}` | 那台电脑配好的启动配置（名字、agent、说明），新建会话时选（`deploy.md` 第 2.4 节）。只列这台 daemon 认得那种 agent 的。`takes_files`：首条消息能带文件（`StartSession{attachments}`，2026-11-04 起的 daemon）；旧 daemon 不认这个字段、会把文件丢掉，App 看到 false 就不显示欢迎页的「+」 |
 | `ListModels{machine_id, env_id, launcher}` | `ModelList{models[]}` | 不带 `session`：新会话能用的模型（欢迎页），每个 `ModelOption` 带它支持的强度 `efforts`、是否支持图片 `supports_image` 与上下文窗口 `context_window`（agent 说得出时）。Claude 有网关时问网关的 `GET /v1/models`（按系列排，新版本在前，说明是上下文大小），没有就给 `opus`、`sonnet`、`haiku` 三个别名；Codex 读模型缓存；Pi 读模型库；Agy 用 `agy models` |
-| `Compact{session, instructions}` | `Ok` | 发 `/compact`（三家一样），可以附一句要保留什么 |
+| `Compact{session, instructions}` | `Ok` | 请求压缩上下文，可以附一句要保留什么。herdr、Claude 和 ACP 在投递后应答。Codex 等 `thread/compact/start` 确认接收。Pi 的原生应答同时返回压缩结果或错误 |
 | `NewConversation{session}` | — | 不用了（2026-11-01）：新对话从欢迎页开，新开标签页（`StartSession`）。字段号保留不复用 |
 | `EndSession{session, close_pane, force}` | `Ok` | 让 agent 自己退出（Claude、Agy `/exit`，Codex、Pi `/quit`），先把对话记录写完；`close_pane` 为真时等 agent 走了再关掉它的窗格（herdr `pane.close`）。之后会话报 `not_running`，可以恢复。agent 在干活、有对话框或草稿时回 `refused`；带 `force` 时改成直接关窗格（hub 结束队伍成员时用，第 11.12 节）。只有 owner 能发 |
 
@@ -1352,6 +1352,7 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
   - 恢复之前 daemon 先现看一遍 herdr（`ui-research.md` R18）：这个会话已经在一个窗格里开着（比如刚在电脑上开的），就不再开第二份，直接回那个会话的摘要，App 接着往那里发；开在好几个窗格里、或者要带别的模型、强度、权限恢复，回 `refused`、`open_elsewhere`。两份 agent 写同一个对话记录会互相盖掉。
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
+- 客户端可以在 `Compact` 应答前显示进度。压缩结果由 `compacted` 条目或步骤报告（第 5.1 节）；旧记录也可用上下文用量或压缩轮次的结束判断。Firelink 等 daemon 应答超时时，压缩仍可能在执行。
 - Claude 的做法：打开 `/effort`（滑杆）或 `/model`（列表），每按一次方向键读一次屏，确认到了目标再按 `s`，只用于这个会话（回车会存成用户的默认，不用）。选择器关掉、屏上出现「Set … (this session only)」才算成功，否则按 Esc 退出，回 `not_confirmed`。`ListModels` 读完列表就按 Esc。
 - Claude 的强度被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 定住时，`/effort` 照样说改好了，其实不生效。daemon 先看这个变量：进程的环境（macOS、Linux 能读到时），再看设置文件的 `env`（项目的 `.claude/settings.local.json`、`.claude/settings.json`，用户的 `settings.json`）。设了就不打 `/effort`，回 `refused`、`pinned`，App 如实告诉用户（`ui-research.md` R18）。
 - Claude 的权限模式：按一次 Shift+Tab 读一次底栏（「⏵⏵ accept edits on」「⏸ manual mode on」），到目标为止。这个会话能用的模式才在循环里，转一圈没有就回 `invalid`，这时正好回到原来的模式。Claude 要到下一条消息才把新模式写进对话记录，所以切成功后 daemon 在下一次 `ItemsReport` 的 `meta` 里直接报新模式。

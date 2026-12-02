@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
 
 import { attachmentSendBlock } from "@/model/draftFiles";
-import { useHub, useTransport } from "@/model/hub";
+import { useTransport } from "@/model/hub";
 import type { Delivery, SessionView as Session } from "@/model/types";
 import { appendWithdrawn, failureText, interruptFailureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
@@ -22,11 +22,11 @@ import {
 import { ComposerSendSlot, useComposerInterrupt } from "@/ui/ComposerSendSlot";
 import { ContextRing } from "@/ui/ContextRing";
 import { enterAction, escapeAction } from "@/ui/enterToSend";
-import { Notice, type NoticeTone } from "@/ui/Notice";
+import { Notice } from "@/ui/Notice";
 import { useComposerComposition } from "@/ui/useComposerComposition";
 
-import { useSessionCompact } from "../../session/SessionActions";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, type useSessionAttachments } from "../../session/SessionAttachments";
+import type { useSessionCompact } from "../../session/SessionCompaction";
 import { ANSWERED_MS } from "../layoutH/useAsks";
 import { MOD } from "./keys";
 
@@ -62,25 +62,18 @@ export const SendBox = forwardRef<SendBoxHandle, {
   line?: boolean;
   focusOnMount?: boolean;
   defaultContextOpen?: boolean;
+  compactRing?: ReturnType<typeof useSessionCompact>["ring"];
   stopping?: boolean;
   onSent?: (how: Sent) => void;
   onCancel?: () => void;
   files?: ReturnType<typeof useSessionAttachments>;
-}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, stopping, onSent, onCancel, files }, ref) {
-  const hub = useHub();
+}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, stopping, onSent, onCancel, files }, ref) {
   const transport = useTransport();
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
   const [value, setValue, setDraftComposing] = useSessionDraft(transport, session.id, `sendbox:${line ? "line:" : ""}${session.id}`);
   const [said, setSaid] = useState<Sent | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [compactNotice, setCompactNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
-  const notifyCompact = (next: { tone: NoticeTone; text: string } | null) => {
-    setError(null);
-    setSaid(null);
-    setCompactNotice(next);
-  };
-  const compactAction = useSessionCompact(hub.hub, session, notifyCompact);
   const { field, focus, insertPaths } = useComposerField(value, setValue, line ? 72 : undefined);
   const composition = useComposerComposition(value, setDraftComposing);
   useImperativeHandle(
@@ -111,7 +104,6 @@ export const SendBox = forwardRef<SendBoxHandle, {
   const handleInterrupt = () => {
     setError(null);
     setSaid(null);
-    setCompactNotice(null);
     return transport.interrupt(session.id).catch((e: unknown) => {
       setError(interruptFailureText(e));
       throw e;
@@ -139,7 +131,6 @@ export const SendBox = forwardRef<SendBoxHandle, {
     if (!result) return;
     setValue("");
     setError(null);
-    setCompactNotice(null);
     focus();
     void result.then(
       () => {
@@ -168,17 +159,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   };
 
   const contextRing =
-    !line && session.caps.contextWindow && session.context ? (
-      <ContextRing
-        used={session.context.used}
-        window={session.context.window}
-        canCompact={compactAction.canCompact}
-        compactDisabled={compactAction.compactDisabled}
-        compacting={compactAction.compacting}
-        onCompact={compactAction.onCompact}
-        defaultOpen={defaultContextOpen}
-      />
-    ) : null;
+    !line && compactRing ? <ContextRing {...compactRing} defaultOpen={defaultContextOpen} /> : null;
 
   const sendOrStop = (
     <ComposerSendSlot
@@ -202,13 +183,6 @@ export const SendBox = forwardRef<SendBoxHandle, {
     (error ? (
       <Notice tone="error" onDismiss={() => setError(null)}>
         {error}
-      </Notice>
-    ) : compactNotice ? (
-      <Notice
-        tone={compactNotice.tone}
-        onDismiss={compactNotice.tone === "progress" ? undefined : () => setCompactNotice(null)}
-      >
-        {compactNotice.text}
       </Notice>
     ) : said ? (
       <Notice tone="done">{SENT_WORDS[said]}</Notice>

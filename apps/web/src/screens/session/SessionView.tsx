@@ -42,7 +42,8 @@ import { useSessionDraft } from "@/model/useSessionDraft";
 import { ConnectionLine } from "../main/parts";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, useSessionAttachments } from "./SessionAttachments";
-import { useSessionCompact, useSessionMenuActions } from "./SessionActions";
+import { useSessionMenuActions } from "./SessionActions";
+import { CompactionStatus, useSessionCompact } from "./SessionCompaction";
 import { BackgroundTasks, BriefLines, QueuedList, SessionStateLine, WorkerBanner, sendLabel, showPendingCard, takesBothWays } from "./SessionParts";
 import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
@@ -148,6 +149,7 @@ export function SessionView({
   const names = useNames();
   const session = sessionById(hub, sessionId);
   const detail = hub.details[sessionId];
+  const compaction = useSessionCompact(hub.hub, session, detail?.turns);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [draft, setDraft, setDraftComposing] = useSessionDraft(transport, sessionId, `session:${sessionId}`);
   const terminal = useTerminalActions(session, (tone, text) => setNotice({ tone, text }));
@@ -256,12 +258,12 @@ export function SessionView({
             <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
             {chat ? (
               <ChatTimeline
-                turns={detail.turns}
+                turns={compaction.turns}
                 handoffs={session.handoffs}
                 session={session}
                 cwd={session.cwd}
                 readOnly={session.ended}
-                live={session.attention === "working"}
+                live={session.attention === "working" && !compaction.compacting}
                 now={hub.now}
                 onOpenSession={onOpenSession}
                 onOpenProject={onOpenProject}
@@ -269,16 +271,17 @@ export function SessionView({
               />
             ) : (
               <Timeline
-                turns={detail.turns}
+                turns={compaction.turns}
                 session={session}
                 cwd={session.cwd}
-                live={session.attention === "working"}
+                live={session.attention === "working" && !compaction.compacting}
                 now={hub.now}
                 onOpenSession={openWorkerOrSession}
                 // A failure is said under the card that failed (ui-guidelines 5.11).
                 onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
               />
             )}
+            <CompactionStatus status={compaction.status} onRetry={compaction.retry} retryDisabled={compaction.retryDisabled} />
             <BackgroundTasks session={session} tasks={detail.background} onError={fail} />
             <QueuedList
               session={session}
@@ -317,6 +320,7 @@ export function SessionView({
               notice={notice}
               onNotice={setNotice}
               compact={compact}
+              compactRing={compaction.ring}
               defaultContextOpen={defaultContextOpen}
               stopping={composerStopping}
               pointer={
@@ -529,6 +533,7 @@ function SessionComposer({
   onNotice,
   pointer,
   compact,
+  compactRing,
   defaultContextOpen = false,
   stopping,
   chat,
@@ -548,6 +553,7 @@ function SessionComposer({
   onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
   /** The pills as one line that opens them in a sheet. */
   compact: boolean;
+  compactRing?: ReturnType<typeof useSessionCompact>["ring"];
   defaultContextOpen?: boolean;
   stopping?: boolean;
   /** 「有一个提问要你回答 ›」 when that card is out of view. */
@@ -555,10 +561,8 @@ function SessionComposer({
   /** An ended session with a composer under it: that composer's send is the primary (1.6), 恢复会话 steps back. */
   resumeSecondary?: boolean;
 }) {
-  const hub = useHub();
   const transport = useTransport();
   const names = useNames();
-  const compactAction = useSessionCompact(hub.hub, session, onNotice);
   const [target, setTarget] = useState<string | null>(null);
   const [resuming, setResuming] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -608,17 +612,7 @@ function SessionComposer({
   const change = (option: SessionOption) => (value: string, options?: { relaunch?: boolean }) =>
     transport.setOption(session.id, option, value, options).catch((e: unknown) => onNotice({ tone: "error", text: failureText("没换成功", e) }));
   const renderContextRing = (autoOpen = false) =>
-    caps.contextWindow && session.context ? (
-      <ContextRing
-        used={session.context.used}
-        window={session.context.window}
-        canCompact={compactAction.canCompact}
-        compactDisabled={compactAction.compactDisabled}
-        compacting={compactAction.compacting}
-        onCompact={compactAction.onCompact}
-        defaultOpen={autoOpen}
-      />
-    ) : null;
+    compactRing ? <ContextRing {...compactRing} defaultOpen={autoOpen} /> : null;
 
   const toolbar = (
     <>
@@ -668,7 +662,7 @@ function SessionComposer({
           {`忙时：${BUSY_WAY[busyWay]}`}
         </Pill>
       ) : null}
-      {renderContextRing(!compact && defaultContextOpen)}
+      {!compact ? renderContextRing(defaultContextOpen) : null}
     </>
   );
 

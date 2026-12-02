@@ -80,6 +80,12 @@ export function tokens(n: number): string {
   return String(n);
 }
 
+const compactTokenCount = (n: number) => tokens(n).replace(/\.00([KM])$/u, "$1");
+
+export function compactedText(before?: number, after?: number): string {
+  return before && after ? `已压缩上下文 · ${compactTokenCount(before)} → ${compactTokenCount(after)}` : "已压缩上下文";
+}
+
 /** 45% */
 export function percent(fraction: number): string {
   return `${Math.round(fraction * 100)}%`;

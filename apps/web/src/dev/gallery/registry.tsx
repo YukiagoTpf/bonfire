@@ -13,6 +13,8 @@ import { PairRequestSheet } from "@/screens/main/PairRequests";
 import type { Place } from "@/screens/main/parts";
 import { PersonasPage } from "@/screens/main/PersonasPage";
 import { SessionTitleSheet } from "@/screens/session/SessionActions";
+import { CompactionStatus } from "@/screens/session/SessionCompaction";
+import { ContextRing } from "@/ui/ContextRing";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { sampleInvite } from "../fixtures/invite";
@@ -246,6 +248,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
         session: "claude:l-login",
         contextOpen: true,
       }),
+      "compact-ring": showcase("压缩中的上下文环", () => <ContextRing used={180_000} window={200_000} compacting />),
+      "compact-progress": showcase("压缩进行中", () => <CompactionStatus status={{ kind: "progress" }} />),
+      "compact-done": showcase("压缩完成", () => <CompactionStatus status={{ kind: "done", before: 180_000, after: 42_000 }} />),
+      "compact-error": showcase("压缩失败", () => <CompactionStatus status={{ kind: "error", text: "上下文没压缩：模型服务暂时不可用" }} onRetry={() => undefined} />),
+      "compact-timeout": showcase("压缩结果待确认", () => <CompactionStatus status={{ kind: "timeout" }} />),
       "composer-text": sessionState("工作中、框里有字（发送为主，左侧小圆停止）", "composer-text", "claude:l-login"),
       "composer-stopping": placeState("工作中、已点停止（转圈保持直到结束）", "default", {
         page: "agents",

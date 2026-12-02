@@ -141,6 +141,16 @@
   }
 }
 
+/* Only the solid context arc moves. Reduced motion shows the dashed arc. */
+@utility motion-context-spin {
+  transform-origin: center;
+  animation: var(--animate-spin);
+  @media (prefers-reduced-motion: reduce) {
+    display: none;
+    animation: none;
+  }
+}
+
 /* Stream arrivals fade once, without moving the text already on screen. */
 @utility motion-stream-in {
   @media (prefers-reduced-motion: no-preference) {

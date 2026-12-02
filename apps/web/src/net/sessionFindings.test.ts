@@ -117,6 +117,30 @@ describe("runtime session mapping", () => {
     });
   });
 
+  it.each([true, false])("maps compaction counts and errors with stable sequence numbers (has items: %s)", (hasItems) => {
+    const done = { manual: true, tokensBefore: 180_000n, tokensAfter: 42_000n };
+    const failed = { manual: true, error: "上下文太短" };
+    const turn = create(TurnSchema, {
+      turnId: "t",
+      seqFrom: 1n,
+      seqTo: 2n,
+      state: TurnState.DONE,
+      steps: [done, failed].map((compaction, i) => ({
+        kind: StepKind.NOTICE, label: "compacted", seqFrom: BigInt(i + 1), compaction,
+      })),
+    });
+    const items = new Map([done, failed].map((compaction, i) => [
+      i + 1, create(ItemSchema, { seq: BigInt(i + 1), kind: ItemKind.NOTICE, noticeKind: "compacted", compaction }),
+    ]));
+    expect(turnView(turn, hasItems ? { ...EMPTY_SESSION, items } : EMPTY_SESSION, 0)).toMatchObject({
+      seqTo: 2,
+      blocks: [
+        { text: "已压缩上下文 · 180K → 42K", compaction: { seq: 1, manual: true, before: 180_000, after: 42_000 } },
+        { tone: "error", text: "上下文没压缩：上下文太短", compaction: { seq: 2, manual: true, error: "上下文太短" } },
+      ],
+    });
+  });
+
   it("keeps workflow and scheduled task types", () => {
     const session = create(SessionSummarySchema, {
       ref,

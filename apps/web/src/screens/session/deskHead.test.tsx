@@ -422,7 +422,9 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
       agy.caps = { ...agy.caps, contextWindow: true, compact: false };
       agy.context = { used: 194_000, window: 200_000 };
     });
-    const compactSpy = vi.spyOn(transport, "compactSession");
+    let delivered!: () => void;
+    const delivery = new Promise<void>((resolve) => { delivered = resolve; });
+    const compactSpy = vi.spyOn(transport, "compactSession").mockImplementationOnce(() => delivery);
 
     await act(async () => {
       root.render(
@@ -454,19 +456,27 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
 
     await act(async () => {
       compactBtn!.click();
-      await Promise.resolve();
+      compactBtn!.click();
     });
     expect(compactSpy).toHaveBeenCalledWith("claude:k-acme");
-    expect(host.textContent).toContain("已发出压缩请求");
+    expect(compactSpy).toHaveBeenCalledTimes(1);
+    expect(ring?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[role="dialog"]:not([data-closed])')).toBeNull();
+    expect(ring?.getAttribute("aria-busy")).toBe("true");
+    expect(host.querySelector("[data-session-scroller]")?.textContent).toContain("正在压缩上下文…");
+    await act(async () => { delivered(); });
+    expect(host.querySelector("[data-compaction-status]")?.textContent).toBe("正在压缩上下文…");
 
-    // Layout I SendBox (!line) also renders ContextRing so Leader/solo sessions can inspect and compact context.
+    // Layout I presents the same ring and timeline feedback.
     // While working, 压缩上下文 is disabled; once idle, clicking 压缩上下文 invokes compactSession.
     const workingLeader = transport.getSnapshot().sessions.find((s) => s.id === "claude:l-login")!;
     await act(async () => {
       root.render(
         <TooltipProvider>
           <TransportProvider transport={transport}>
-            <SendBox session={workingLeader} name="修登录超时" />
+            <LiveRegionProvider>
+              <SessionPane session={workingLeader} onWorker={() => {}} onOpen={() => {}} />
+            </LiveRegionProvider>
           </TransportProvider>
         </TooltipProvider>,
       );
@@ -477,15 +487,21 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
     await act(async () => {
       sendBoxRing!.click();
     });
-    const disabledCompactBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("压缩上下文"));
+    const disabledCompactBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"]:not([data-closed]) button')]
+      .find((b) => b.textContent?.includes("压缩上下文"));
     expect(disabledCompactBtn?.disabled).toBe(true);
+    expect(disabledCompactBtn?.hasAttribute("aria-busy")).toBe(false);
+    expect(sendBoxRing?.hasAttribute("aria-busy")).toBe(false);
+    expect(document.getElementById(disabledCompactBtn!.getAttribute("aria-describedby")!)?.textContent).toBe("这轮做完才能压缩");
 
-    const idleLeader = { ...workingLeader, attention: "quiet" as const };
+    const idleLeader = { ...workingLeader, attention: "quiet" as const, working: false };
     await act(async () => {
       root.render(
         <TooltipProvider>
           <TransportProvider transport={transport}>
-            <SendBox key="idle-leader" session={idleLeader} name="修登录超时" />
+            <LiveRegionProvider>
+              <SessionPane key="idle-leader" session={idleLeader} onWorker={() => {}} onOpen={() => {}} />
+            </LiveRegionProvider>
           </TransportProvider>
         </TooltipProvider>,
       );
@@ -494,14 +510,16 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
     await act(async () => {
       idleRing!.click();
     });
-    const sendBoxCompactBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("压缩上下文"));
+    const sendBoxCompactBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"]:not([data-closed]) button')]
+      .find((b) => b.textContent?.includes("压缩上下文"));
     expect(sendBoxCompactBtn?.disabled).toBe(false);
     await act(async () => {
       sendBoxCompactBtn!.click();
       await Promise.resolve();
     });
     expect(compactSpy).toHaveBeenCalledWith("claude:l-login");
-    expect(host.textContent).toContain("已发出压缩请求");
+    expect(host.querySelector("[data-session-scroller] [data-compaction-status]")?.textContent).toBe("正在压缩上下文…");
+    expect(host.textContent?.match(/正在压缩上下文…/gu)).toHaveLength(1);
 
     // Line-mode SendBox omits ContextRing.
     const lineHtml = renderToStaticMarkup(

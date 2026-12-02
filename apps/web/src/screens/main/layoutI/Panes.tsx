@@ -22,6 +22,7 @@ import { Tooltip } from "@/ui/Tooltip";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "../../session/EarlierTurns";
 import { useSessionMenuActions } from "../../session/SessionActions";
 import { useSessionAttachments } from "../../session/SessionAttachments";
+import { CompactionStatus, useSessionCompact } from "../../session/SessionCompaction";
 import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
@@ -147,6 +148,7 @@ function SessionPaneBody({
   const hub = useHub();
   const transport = useTransport();
   const detail = hub.details[session.id]!;
+  const compaction = useSessionCompact(hub.hub, session, detail.turns);
   const name = nameOf(session);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
@@ -279,14 +281,15 @@ function SessionPaneBody({
           <BriefHead session={session} />
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
           <Timeline
-            turns={withoutPending(detail.turns)}
+            turns={withoutPending(compaction.turns)}
             session={session}
             cwd={session.cwd}
-            live={working}
+            live={working && !compaction.compacting}
             now={hub.now}
             onOpenSession={(id) => (workers.some((w) => w.id === id) ? onWorker(id) : onOpen(id))}
             onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
           />
+          <CompactionStatus status={compaction.status} onRetry={compaction.retry} retryDisabled={compaction.retryDisabled} />
           <BackgroundTasks session={session} tasks={detail.background} onError={failText} />
           <QueuedList
             session={session}
@@ -321,6 +324,7 @@ function SessionPaneBody({
               name={name}
               files={files}
               defaultContextOpen={defaultContextOpen}
+              compactRing={compaction.ring}
               stopping={composerStopping}
             />
           )}

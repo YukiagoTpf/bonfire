@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { meterLevel, percent, tokens } from "@/model/format";
 
@@ -34,7 +34,8 @@ export interface ContextRingProps {
   canCompact?: boolean;
   /** Disabled while the agent works, offline, or already compacting. */
   compactDisabled?: boolean;
-  /** Spinner on the compact button while compacting is in progress. */
+  compactDisabledReason?: string;
+  /** The ring shows an indeterminate arc during a compact action. */
   compacting?: boolean;
   onCompact?: () => void | Promise<unknown>;
   open?: boolean;
@@ -50,9 +51,10 @@ export function ContextPopoverContent({
   window,
   canCompact = false,
   compactDisabled = false,
-  compacting = false,
+  compactDisabledReason,
   onCompact,
-}: Pick<ContextRingProps, "used" | "window" | "canCompact" | "compactDisabled" | "compacting" | "onCompact">) {
+}: Pick<ContextRingProps, "used" | "window" | "canCompact" | "compactDisabled" | "compactDisabledReason" | "onCompact">) {
+  const reasonId = useId();
   const safeWindow = window > 0 ? window : 0;
   const fraction = safeWindow > 0 ? Math.max(0, Math.min(1, used / safeWindow)) : 0;
   const level = meterLevel(fraction);
@@ -73,9 +75,18 @@ export function ContextPopoverContent({
         <p className="text-xs text-secondary tabular-nums">{`${tokens(used)} / ${tokens(safeWindow)}`}</p>
       </div>
       {canCompact ? (
-        <Button size="sm" variant="secondary" disabled={compactDisabled} busy={compacting} onClick={() => void onCompact?.()}>
-          压缩上下文
-        </Button>
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={compactDisabled}
+            aria-describedby={compactDisabledReason ? reasonId : undefined}
+            onClick={() => void onCompact?.()}
+          >
+            压缩上下文
+          </Button>
+          {compactDisabledReason ? <p id={reasonId} className="text-xs text-secondary">{compactDisabledReason}</p> : null}
+        </>
       ) : null}
     </div>
   );
@@ -91,6 +102,7 @@ export function ContextRing({
   window,
   canCompact = false,
   compactDisabled = false,
+  compactDisabledReason,
   compacting = false,
   onCompact,
   open: controlledOpen,
@@ -131,11 +143,13 @@ export function ContextRing({
       tooltip={tooltip}
       ariaLabel={label}
       focusPanel
+      instant
       className="w-60 p-3"
       trigger={
         <button
           type="button"
           aria-label={label}
+          aria-busy={compacting || undefined}
           data-context-ring={level}
           className={cn(
             "relative inline-flex size-ctl-sm shrink-0 cursor-pointer items-center justify-center rounded-full outline-none select-none press press-icon hover:bg-hover active:bg-selected data-[popup-open]:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
@@ -144,7 +158,21 @@ export function ContextRing({
         >
           <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className="size-4.5 shrink-0">
             <circle cx="9" cy="9" r={RADIUS} className="stroke-border-strong" strokeWidth="2" />
-            {fraction > 0 ? (
+            {compacting ? (
+              <>
+                <circle
+                  cx="9"
+                  cy="9"
+                  r={RADIUS}
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={`${CIRCUMFERENCE * 0.28} ${CIRCUMFERENCE * 0.72}`}
+                  className="motion-context-spin"
+                />
+                <circle cx="9" cy="9" r={RADIUS} stroke="currentColor" strokeWidth="2" strokeDasharray="2 2" className="hidden motion-reduce:inline" />
+              </>
+            ) : fraction > 0 ? (
               <circle
                 cx="9"
                 cy="9"
@@ -166,8 +194,8 @@ export function ContextRing({
         used={used}
         window={safeWindow}
         canCompact={canCompact}
-        compactDisabled={compactDisabled}
-        compacting={compacting}
+        compactDisabled={compactDisabled || compacting}
+        compactDisabledReason={compactDisabledReason}
         onCompact={handleCompact}
       />
     </Popover>

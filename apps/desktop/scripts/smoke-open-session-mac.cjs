@@ -140,9 +140,10 @@ async function exercise(page, rig, step, shot) {
     await expect(split.locator('textarea')).toHaveCount(0);
     await shot('03-worker-split');
     await button('关掉 Worker Smoke Worker', split).click();
-    await button('回 Smith', main).click();
+    // The header's project breadcrumb is the way back to the Smith (no separate 回 Smith button).
+    await button(active, main).click();
     await visible(reply(smithMessage));
-    return 'Worker opened in a read-only split; 回 Smith returned to the Smith transcript';
+    return 'Worker opened in a read-only split; the project breadcrumb returned to the Smith transcript';
   });
 
   await step('04-ended-smith', async () => {

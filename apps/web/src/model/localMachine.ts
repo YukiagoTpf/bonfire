@@ -1,11 +1,30 @@
 import { createContext, use } from "react";
 
+import type { LocalMachineIdentity } from "@/desktop/bridge";
 import type { HubSnapshot } from "./types";
 
-export const LocalMachine = createContext<{ machineId?: string } | null>(null);
+export const LocalMachine = createContext<{
+  spaceId: string;
+  machineId?: string;
+  identity?: LocalMachineIdentity;
+} | undefined>(undefined);
 
 export function useLocalMachine() {
   return use(LocalMachine);
+}
+
+/**
+ * The local daemon's pairing as the desktop state reports it: its home
+ * Firelink and machine ID, or undefined while the daemon is unknown,
+ * not installed or not paired.
+ */
+export function desktopLocalIdentity(
+  local: { state?: string; machineId?: string } | undefined,
+  homeHub: string | null | undefined,
+): LocalMachineIdentity | undefined {
+  if (!local || (local.state !== "running" && local.state !== "stopped")) return undefined;
+  if (!homeHub || !local.machineId) return undefined;
+  return { hubId: homeHub, machineId: local.machineId };
 }
 
 export function runsOnMachine(sessionId: string, machineId: string) {

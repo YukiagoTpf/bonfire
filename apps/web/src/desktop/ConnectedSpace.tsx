@@ -9,7 +9,7 @@ import NewSession from "@/screens/main/NewSessionForm";
 import { Notice } from "@/ui/Notice";
 import { SkeletonRow } from "@/ui/Skeleton";
 
-import type { DesktopBridge, LocalStatus, Space } from "./bridge";
+import type { DesktopBridge, LocalMachineIdentity, LocalStatus, Space } from "./bridge";
 import LocalPanel from "./LocalPanel";
 import { desktopSocket } from "./socket";
 
@@ -19,6 +19,7 @@ interface Props {
   initialRoute?: string;
   local: LocalStatus;
   machineId?: string;
+  localIdentity?: LocalMachineIdentity;
   homeHub: string | null;
   localOpen: boolean;
   setLocalOpen(open: boolean): void;
@@ -78,7 +79,7 @@ export default function ConnectedSpace(props: Props) {
   return <SpaceScreen transport={transport} {...props} />;
 }
 
-function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHub, localOpen, setLocalOpen, localRef }: Props & { transport: HubTransport }) {
+function SpaceScreen({ transport, space, bridge, initialRoute, local, machineId, localIdentity, homeHub, localOpen, setLocalOpen, localRef }: Props & { transport: HubTransport }) {
   const snapshot = useSyncExternalStore(
     (listener) => transport.subscribe(listener),
     () => transport.getSnapshot(),
@@ -100,7 +101,7 @@ function SpaceScreen({ transport, bridge, initialRoute, local, machineId, homeHu
   return (
     <TransportProvider transport={transport}>
       <AccountContext value={{ signOut: () => bridge.forget() }}>
-        <LocalMachine value={{ machineId }}>
+        <LocalMachine value={{ spaceId: space.id, machineId, identity: localIdentity }}>
           <div data-desktop-space-enter="" className="h-full motion-fade">
             <MainScreen key={target ?? "workspace"} initial={target ? { page: "agents", session: target } : undefined} />
           </div>

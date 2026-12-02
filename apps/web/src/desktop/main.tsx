@@ -1,8 +1,9 @@
-import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { preventWindowFileDrop } from "@/app/fileDrop";
 import { applyTheme } from "@/app/theme";
+import { desktopLocalIdentity } from "@/model/localMachine";
 import { projectColorIndex } from "@/model/projectColor";
 import { SpaceSwitcher, SpaceSwitcherInToolbar, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
 import { SPACE_COLORS } from "@/spaces/types";
@@ -33,6 +34,7 @@ function Desktop() {
   const addRef = useRef<HTMLButtonElement>(null);
   const localRef = useRef<HTMLButtonElement>(null);
   const finishPairing = useCallback(() => setPanel((current) => current === "pair" ? null : current), []);
+  const localIdentity = useMemo(() => desktopLocalIdentity(state?.local, state?.homeHub), [state?.local, state?.homeHub]);
 
   useEffect(() => {
     let live = true;
@@ -96,7 +98,8 @@ function Desktop() {
                 {local}
               </>}>
                 <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
-                  machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} localRef={localRef} />
+                  machineId={machineId} localIdentity={localIdentity} homeHub={otherHome}
+                  localOpen={localOpen} setLocalOpen={setLocalOpen} localRef={localRef} />
               </Suspense>
             </SpaceSwitcherInToolbar>
           </WorkspaceVisible>

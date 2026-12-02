@@ -1,6 +1,7 @@
 import { createContext, use, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { useTransport } from "@/model/hub";
+import { runsOnMachine, useLocalMachine } from "@/model/localMachine";
 import { failureText } from "@/model/transport";
 import type { SessionView } from "@/model/types";
 import { useBackHandler } from "@/ui/back";
@@ -117,6 +118,11 @@ export function TerminalOverlay({ children, initial, dock = null }: { children?:
 export function useTerminalActions(session: SessionView | undefined, note: (tone: NoticeTone, text: string) => void) {
   const transport = useTransport();
   const open = use(OpenTerminal);
+  const local = useLocalMachine();
+  const identity = local?.identity;
+  // A chained fleet prefixes each machine ID with its source hub ID (protocol 11.7).
+  const localMachineId = identity && (identity.hubId === local?.spaceId ? identity.machineId : `${identity.hubId}:${identity.machineId}`);
+  const onThisComputer = session && localMachineId && runsOnMachine(session.id, localMachineId);
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const access = session && !session.ended ? transport.terminalAccess(session.id) : undefined;
@@ -141,7 +147,7 @@ export function useTerminalActions(session: SessionView | undefined, note: (tone
   };
   return {
     open: access?.mirror && session && open ? () => open(session) : undefined,
-    focus: access?.focus ? focus : undefined,
+    focus: access?.focus && !onThisComputer ? focus : undefined,
     busy,
   };
 }

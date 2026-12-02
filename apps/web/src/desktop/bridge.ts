@@ -36,6 +36,7 @@ export interface LocalStatus {
 }
 
 export type LocalAction = "start" | "install";
+export interface LocalMachineIdentity { hubId: string; machineId: string }
 
 export interface PairTarget { address: string; pin: string }
 export interface PairInput extends PairTarget { code: string }

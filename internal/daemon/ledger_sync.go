@@ -10,17 +10,19 @@ import (
 )
 
 type connUplink struct {
-	conn       *protocol.Conn
-	ledger     *repogit.Tracker
-	local      map[string]bool
-	machine    string
-	syncLedger bool
-	hubPlugins bool
+	conn         *protocol.Conn
+	ledger       *repogit.Tracker
+	local        map[string]bool
+	machine      string
+	syncLedger   bool
+	hubPlugins   bool
+	restoreDraft bool
 }
 
 func newLedgerUplink(conn *protocol.Conn, welcome *pb.DaemonWelcome, tracker *repogit.Tracker) *connUplink {
 	u := &connUplink{conn: conn, local: map[string]bool{}, machine: welcome.GetMachineId(),
-		hubPlugins: protocol.HasCap(welcome.GetCapabilities(), protocol.CapHubPlugins)}
+		hubPlugins:   protocol.HasCap(welcome.GetCapabilities(), protocol.CapHubPlugins),
+		restoreDraft: protocol.HasCap(welcome.GetCapabilities(), protocol.CapRestoreDraft)}
 	if u.machine != "" && protocol.HasCap(welcome.GetCapabilities(), protocol.CapLedger) {
 		u.ledger = tracker
 		u.syncLedger = protocol.HasCap(welcome.GetCapabilities(), protocol.CapLedgerSync)

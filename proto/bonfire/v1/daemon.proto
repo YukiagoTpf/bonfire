@@ -452,3 +452,16 @@ message TeamMember {
   TeamCounts team = 8;
   string pane_id = 9;
 }
+
+// Daemon → hub request: return a prompt restored after an interrupt to
+// the session's synced draft (docs/protocol.md §8.4). The connection
+// identifies the machine.
+message RestoreDraft {
+  string env_id = 1;
+  string session_id = 2;
+  string text = 3;
+}
+
+message RestoreDraftResult {
+  bool taken = 1;
+}

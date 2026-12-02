@@ -45,6 +45,13 @@ type DialogsWhileIdle interface {
 	DialogsWhileIdle() bool
 }
 
+// PromptRestorer recognizes recently sent text that an agent put back in
+// its prompt box after an interrupt.
+type PromptRestorer interface {
+	// typed is oldest first. A match returns the full original text.
+	RestoredPrompt(draft string, typed []string) (string, bool)
+}
+
 // What a phone may ask of an agent's sessions beyond messages and keys,
 // as AgentInfo.actions names it (docs/protocol.md §6.5–6.7).
 // Canonical string values live in internal/protocol/runtimecaps.go.

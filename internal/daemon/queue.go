@@ -122,22 +122,40 @@ func (a *Actions) withdraw(ctx context.Context, paneID string, ad agent.Adapter,
 // emptyBox empties the prompt box one key at a time, checking as it goes:
 // in an empty box the same key does something else (Claude scrolls up).
 func (a *Actions) emptyBox(ctx context.Context, paneID string, ad agent.Adapter, clear []string) error {
+	return a.emptyBoxMatching(ctx, paneID, ad, clear, "")
+}
+
+// With an expected draft, stop if the box changed before clearing or
+// shows anything other than the remaining prefix between key presses.
+func (a *Actions) emptyBoxMatching(ctx context.Context, paneID string, ad agent.Adapter, clear []string, expected string) error {
 	st, err := a.readScreen(ctx, paneID, ad)
 	if err != nil {
 		return err
 	}
-	for n := 4*st.DraftLines + 4; st.Draft != "" && n > 0; n-- {
+	if expected != "" && st.Draft != expected && st.Draft != "" {
+		return errors.New("the draft changed before clearing")
+	}
+	for n := 4*st.DraftLines + 4; ; n-- {
+		if st.Dialog != nil || !st.InputVisible {
+			return errors.New("the prompt box is unavailable")
+		}
+		if st.Draft == "" {
+			return nil
+		}
+		if n == 0 {
+			return errors.New("the prompt box did not empty")
+		}
+		previous := st.Draft
 		if err := a.env.host.SendKeys(ctx, paneID, clear); err != nil {
 			return err
 		}
 		if st, err = a.readScreen(ctx, paneID, ad); err != nil {
 			return err
 		}
+		if expected != "" && !strings.HasPrefix(previous, st.Draft) {
+			return errors.New("the draft changed while clearing")
+		}
 	}
-	if st.Draft != "" {
-		return errors.New("the prompt box did not empty")
-	}
-	return nil
 }
 
 // findQueued finds a message the phone showed in the queue (the hub keeps

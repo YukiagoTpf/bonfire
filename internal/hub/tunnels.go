@@ -33,10 +33,10 @@ func (h *Hub) openTunnel(c sink, m *pb.TunnelOpen) (*pb.TunnelOpened, error) {
 	}
 	h.mu.Lock()
 	d := h.daemons[m.GetMachineId()]
-	online := h.envOnlineLocked(m.GetMachineId(), m.GetEnvId())
+	connected := h.envConnectedLocked(m.GetMachineId(), m.GetEnvId())
 	can := d != nil && protocol.HasCap(d.caps, protocol.CapTunnel)
 	h.mu.Unlock()
-	if d == nil || !online {
+	if !connected {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
 	}
 	if !can {

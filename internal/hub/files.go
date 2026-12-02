@@ -49,11 +49,11 @@ func (h *Hub) hasSession(ref *pb.SessionRef) bool {
 	return h.sessions[sessionKey(ref)] != nil
 }
 
-// envOnline tells whether an environment is there to take a file.
-func (h *Hub) envOnline(machineID, envID string) bool {
+// envAcceptsFiles tells whether an environment is connected to take a file.
+func (h *Hub) envAcceptsFiles(machineID, envID string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.envOnlineLocked(machineID, envID)
+	return h.envConnectedLocked(machineID, envID)
 }
 
 // upload takes a file for a session: the raw body, its type in
@@ -87,7 +87,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, http.StatusBadRequest, "bad env")
 			return
 		}
-		if !h.envOnline(machine, envID) {
+		if !h.envAcceptsFiles(machine, envID) {
 			jsonError(w, http.StatusServiceUnavailable, "the environment is offline")
 			return
 		}

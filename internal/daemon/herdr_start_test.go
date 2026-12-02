@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -76,6 +78,102 @@ func TestHerdrStartProblems(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestHerdrPreflightProblemsDoNotBackOff(t *testing.T) {
+	const (
+		missing = pb.HostProblemKind_HOST_PROBLEM_KIND_MISSING
+		old     = pb.HostProblemKind_HOST_PROBLEM_KIND_TOO_OLD
+		off     = pb.HostProblemKind_HOST_PROBLEM_KIND_AUTOSTART_OFF
+	)
+	for _, kind := range []pb.HostProblemKind{missing, old, off} {
+		t.Run(kind.String(), func(t *testing.T) {
+			s := stubHerdrStarter(t, NewEnv("test", nil, nil, nil))
+			s.now = func() time.Time { return time.Unix(0, 0) }
+			installed, version, ready := kind != missing, "0.9.5", false
+			if kind == old {
+				version = "0.9.1"
+			}
+			s.disabled = kind == off
+			s.find = func() (string, error) {
+				if !installed {
+					return "", errors.New("not installed")
+				}
+				return "/bin/herdr", nil
+			}
+			s.version = func(context.Context, string) (string, error) { return version, nil }
+			s.ping = func(context.Context) error {
+				if ready {
+					return nil
+				}
+				return testHerdrDown
+			}
+			if kind != off {
+				s.spawn = func(context.Context, string) (<-chan error, error) {
+					ready = true
+					return make(chan error), nil
+				}
+			}
+			foundVersion := version
+			if !installed {
+				foundVersion = ""
+			}
+			assertHerdrProblem(t, s.Ensure(t.Context()), kind, foundVersion)
+			installed, version = true, "0.9.6"
+			err := s.Ensure(t.Context())
+			if kind == off {
+				assertHerdrProblem(t, err, off, version)
+			} else if err != nil {
+				t.Fatalf("newly installed herdr was not rechecked: %v", err)
+			}
+		})
+	}
+}
+
+func TestStdioStackStartsHerdrOnlyOnRequest(t *testing.T) {
+	home := t.TempDir()
+	off := false
+	cfg := &Config{
+		HerdrSocket: filepath.Join(home, "herdr.sock"),
+		HerdrPath:   filepath.Join(home, "herdr"),
+		Launchers:   DefaultLaunchers(),
+		Avatars:     Avatars{PickEmoji: &off, RepoAvatars: &off},
+		Digest:      Digest{Enabled: &off},
+	}
+	const envID = "wsl:example"
+	st, err := buildStack(envID, home, cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	pinged := make(chan struct{}, 2)
+	s := stubHerdrStarter(t, st.env)
+	s.ping = func(context.Context) error {
+		pinged <- struct{}{}
+		return testHerdrDown
+	}
+	s.find = func() (string, error) { return "", errors.New("not installed") }
+	st.actions.starter = s
+	st.run(ctx) // the startup path used by RunEnv for stdio
+	defer func() {
+		cancel()
+		<-st.env.stopped
+	}()
+	select {
+	case <-pinged:
+		t.Fatal("stdio stack called Ensure at startup")
+	case <-time.After(150 * time.Millisecond):
+	}
+	_, err = st.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		EnvId: envID, Cwd: home, Launcher: "claude",
+	}}})
+	assertHerdrProblem(t, err, pb.HostProblemKind_HOST_PROBLEM_KIND_MISSING, "")
+	select {
+	case <-pinged:
+	default:
+		t.Fatal("StartSession did not check herdr")
 	}
 }
 

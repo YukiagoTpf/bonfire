@@ -1351,6 +1351,7 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 - 恢复已结束的会话：也用 `StartSession`。用户在电脑上自己开的会话没有启动配置，`launcher` 留空时 daemon 按会话 id 前面的 agent 用它的第一个启动配置；带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`。daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 或 `agy --conversation` 在新窗格恢复原来的会话 id。
   - 恢复之前 daemon 先现看一遍 herdr（`ui-research.md` R18）：这个会话已经在一个窗格里开着（比如刚在电脑上开的），就不再开第二份，直接回那个会话的摘要，App 接着往那里发；开在好几个窗格里、或者要带别的模型、强度、权限恢复，回 `refused`、`open_elsewhere`。两份 agent 写同一个对话记录会互相盖掉。
 - hub 会把 `StartSession` 转给处于 `HOST_DOWN` 或 `HOST_STARTING` 的环境。daemon 最多等约 15 秒让 herdr 就绪，然后开窗格。等不到就回 `host_unavailable`，hub 原样转发。
+- 这两个状态仍可查启动配置、新会话模型、已知会话的文件和历史，也可上传附件和转发端口。需要活动窗格的请求回 `env_offline`。
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
 - 客户端可以在 `Compact` 应答前显示进度。压缩结果由 `compacted` 条目或步骤报告（第 5.1 节）；旧记录也可用上下文用量或压缩轮次的结束判断。Firelink 等 daemon 应答超时时，压缩仍可能在执行。
@@ -1680,6 +1681,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
   - 环境 daemon 上报的事件原样转给 hub；`env_id` 不是它自己的，丢掉。
   - 环境在睡：请求回 `env_offline`。
 - 环境 daemon 只在 Windows 上的 daemon 连着 hub 时运行，断线就结束，重连后再拉起。
+- 环境 daemon 收到 `StartSession` 时可启动 herdr。
 - Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
 - 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）、账本同步请求（第 5.9 节）和 `RestoreDraft`（第 8.4 节）。Windows 上的 daemon 只转 `env_id` 是这个环境自己的，其他环境或插件发的一律回 `forbidden`。
 - 环境 daemon 结束时，Windows 上的 daemon 替它告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。

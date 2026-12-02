@@ -418,6 +418,7 @@ bonfire wsl list
 ```
 
 - 发行版在运行时，30 秒内出现在 App 里；没运行时显示「休眠」，Bonfire 不会去启动它。
+- 环境 daemon 启动时只跟随已有的 herdr。新建或恢复会话时才按需启动 herdr，空闲的发行版仍可休眠。
 - 安装命令会把 Linux holder 同时装成发行版里的 `~/.bonfire/bin/bonfire-holder-1`；Windows daemon 更新时也会同步这两份 Linux 程序。
   - holder 先在发行版里跑一下 `-version`，协议主版本和 Windows daemon 的对不上就不装（Windows 上没法替它检查）。
   - 发行版里的环境每次启动时清掉旧主版本的 holder；还有 holder 在跑就等下次。
@@ -525,7 +526,7 @@ command = ["/home/me/bin/echo-plugin"]
 - **Agent 队伍**：`[team]` 由开 agent 的这台电脑查，hub 放宽不了。超了 `spawn` 报错，原因写给 agent 看。目录限制同 `[policy] allowed_dirs`。计数和队伍窗格记在 `~/.bonfire/team.json`，一天按本机时间算。
   - 队伍的会话默认不问权限（`ask_permissions = false`）：Leader 读个文件都开卡片，卡片又要 Leader、Keeper、用户一级级转，队伍就走不动。代价是这些 agent 能不经确认改文件、跑命令；要它们照常问，改成 `true`。用户自己开的会话不受影响。
 - `herdr_socket`、`herdr_path` 用来指定自定义 socket 或 herdr 程序。daemon 启动的服务用 `HERDR_SOCKET_PATH` 监听同一个 socket。
-- 顶层的 `herdr_autostart` 默认开启。daemon 启动时会在后台启动未运行的 herdr，新建或恢复会话时也会尝试启动。想手动启动就写 `herdr_autostart = false`。
+- 顶层的 `herdr_autostart` 默认开启。原生 daemon 启动时会在后台启动未运行的 herdr，原生和 WSL 环境在新建或恢复会话时也会尝试。想手动启动就写 `herdr_autostart = false`。
 - macOS、Linux（含 WSL）用新的进程会话和用户的登录 shell 启动 herdr。Linux 的 systemd 用户服务优先为它另建 scope（独立的进程分组）。Windows 后台启动，尽量脱离 daemon 所在的 Job，不弹控制台。
 - daemon 退出或更新时会让 herdr 继续运行。启动的标准输出和错误输出追加到 `~/.bonfire/herdr-server.log`（使用 `BONFIRE_HOME` 时在该目录下），daemon 运行时定期限制文件大小。
 

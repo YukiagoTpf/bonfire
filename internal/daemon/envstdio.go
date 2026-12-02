@@ -38,6 +38,7 @@ func RunEnv(ctx context.Context, id string, r io.Reader, w io.Writer, log *slog.
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Following a running distribution must still let it go idle.
 	st.run(ctx)
 	return serveParent(ctx, st, r, w, log)
 }

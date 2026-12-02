@@ -1,24 +1,29 @@
 set -eu
+trap '' HUP TERM INT
 
 pid=$1
 target=$2
 stage=$3
 download=$4
 profile=$5
+reopen=$6
 previous=$stage/previous.app
 
 case "$pid" in ''|*[!0-9]*) exit 1 ;; esac
 [ "$pid" -gt 1 ] || exit 1
+case "$reopen" in 0|1) ;; *) exit 1 ;; esac
 
 cleanup() {
     /bin/rm -rf "$stage" "$download"
 }
 
 open_app() {
-    /usr/bin/open "$target" --args "--user-data-dir=$profile"
+    if [ "$reopen" = 1 ]; then
+        /usr/bin/open -n "$target" --args "--user-data-dir=$profile"
+    fi
 }
 
-reopen_previous() {
+restore_previous() {
     echo "Desktop update failed, restoring the previous app."
     if [ ! -e "$target" ] && /bin/mv "$previous" "$target"; then
         cleanup
@@ -47,10 +52,10 @@ if ! /bin/mv "$target" "$previous"; then
     exit 1
 fi
 if [ -e "$target" ] || ! /bin/mv "$stage/Bonfire.app" "$target"; then
-    reopen_previous
+    restore_previous
 fi
 if ! open_app; then
     /bin/mv "$target" "$stage/failed.app" || exit 1
-    reopen_previous
+    restore_previous
 fi
 cleanup

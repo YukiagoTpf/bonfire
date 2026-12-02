@@ -62,6 +62,7 @@ function state(context) {
     localPairing: context.offerLocalPairing && !spaces.find(daemon.status.hubId)
       ? { address: daemon.status.hubURL ?? '', pin: daemon.status.pin ?? '' } : undefined,
     attention, relay: online(context) ? context.wire.relay?.label : undefined,
+    update: updater?.pending ? { build: updater.pending.build, applying: updater.applying } : null,
     route: context.route, focused: visible === context && available() && context.win.isFocused() };
 }
 
@@ -84,11 +85,12 @@ function windowVisible() {
 
 const updateLabel = (build) => `有新版本 build ${build}，重启更新`;
 
-function updateChanged(build) {
-  refreshTray();
+function updateChanged() {
+  publishState();
   updateNotice?.close();
   updateNotice = null;
-  if (!build || !windowVisible() || !Notification.isSupported()) return;
+  const build = updater.pending?.build;
+  if (!build || updater.applying || quitting || !windowVisible() || visible.win.isFocused() || !Notification.isSupported()) return;
   const notice = new Notification({ title: 'Bonfire', body: updateLabel(build), silent: true });
   updateNotice = notice;
   notice.once('click', () => {
@@ -101,6 +103,7 @@ function updateChanged(build) {
 }
 
 function publishState() {
+  if (updateNotice && (!windowVisible() || visible.win.isFocused())) updateNotice.close();
   for (const context of contexts.values()) {
     reportNotificationState(context);
     if (!context.retired && !context.win.isDestroyed()) context.win.webContents.send('desktop:state', state(context));
@@ -226,6 +229,10 @@ function createSpaceWindow(record) {
   });
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   for (const event of ['focus', 'blur', 'restore', 'show']) win.on(event, publishState);
+  win.on('focus', () => { if (visible === context) updater?.nudge('focus'); });
+  if (process.platform === 'win32') {
+    for (const event of ['query-session-end', 'session-end']) win.on(event, () => updater?.systemShutdown());
+  }
   win.on('minimize', () => {
     if (visible === context) parkWires();
     updater?.visibilityChanged();
@@ -258,18 +265,19 @@ function createSpaceWindow(record) {
   return context;
 }
 
-function showSpace(id) {
+function showSpace(id, startHidden = false) {
   if (quitting) return;
   const record = id ? spaces.find(id) : null;
   if (id && !record) return;
   const target = spaceContext(record) ?? createSpaceWindow(record);
   const previous = visible;
-  target.presenting = true;
+  target.presenting = !startHidden;
   visible = target;
   if (previous && previous !== target && !previous.win.isDestroyed()) previous.win.hide();
+  if (startHidden) return target;
   void target.loaded.then(() => {
     target.presenting = false;
-    if (visible !== target || target.retired) return;
+    if (quitting || visible !== target || target.retired) return;
     if (target.win.isMinimized()) target.win.restore();
     target.win.show();
     target.win.focus();
@@ -333,7 +341,10 @@ function bindWire(context, wire, socket, route) {
         info.value.deviceId === context.record.deviceId && info.value.capabilities.includes('desktop_notify');
       publishState();
     }
-    if (info?.case === 'fleetUpdate' && wire.supportsSpaces && updateLinks(wire, info.value)) routeChanged();
+    if (info?.case === 'fleetUpdate' && wire.welcomed) {
+      updater?.observeFleet(context.record, info.value.machines);
+      if (wire.supportsSpaces && updateLinks(wire, info.value)) routeChanged();
+    }
     if (info?.case === 'desktopNotification') {
       if (wire.supportsDesktopNotify) showNotification(context, info.value);
       return;
@@ -395,6 +406,7 @@ async function savePairedSpace(next, approvalWindow) {
 
 function registerBridge() {
   handle('bootstrap', state);
+  handle('update-apply', () => updater.apply(true));
   handle('pair', async (context, input) => {
     if (pairing) throw new Error('已有配对正在进行');
     context.offerLocalPairing = false;
@@ -486,7 +498,8 @@ function refreshTray() {
   const login = app.isPackaged ? app.getLoginItemSettings() : null;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Bonfire', click: () => showSpace(spaces.active) },
-    ...(updater?.pending ? [{ label: updateLabel(updater.pending.build), click: () => void updater.apply(true) }] : []),
+    ...(updater?.pending ? [{ label: updateLabel(updater.pending.build), enabled: !updater.applying,
+      click: () => void updater.apply(true) }] : []),
     { label: localLine, enabled: false },
     ...entries.map(({ record, status, enabled, supported }) => ({
       label: `${record.label} · ${status}`,
@@ -546,7 +559,9 @@ else {
     if (url) route(url); else if (ready) showSpace(spaces.active);
   });
   app.on('activate', () => { if (ready) showSpace(spaces.active); });
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
+    updater?.beforeQuit(event);
+    if (quitting) return;
     quitting = true;
     signIn?.cancel();
     clearInterval(localPoll);
@@ -563,6 +578,14 @@ else {
       : path.join(__dirname, '../resources', process.platform === 'win32' ? 'daemon-win' : 'daemon-mac');
     daemon = new LocalDaemon(path.join(daemonDir, process.platform === 'win32' ? 'bonfire.exe' : 'bonfire'), publishState);
     signIn = new SignIn(daemon, savePairedSpace, (id) => spaces.find(id), () => spaces.ready());
+    updater = new Updater({
+      app, space: () => updateSpace(spaces, daemon.status), token: (record) => spaces.token(record),
+      windowVisible, changed: updateChanged, canAutoApply: () => !!tray && !quitting,
+    });
+    powerMonitor.on('shutdown', () => updater.systemShutdown());
+    const startHidden = await updater.consumeStartHidden();
+    if (quitting) return;
+    if (await updater.applyAtStartup() || quitting) return;
     if (process.platform === 'win32') nativeTheme.on('updated', () => {
       const overlay = titleBarOverlay();
       for (const { win } of contexts.values()) if (!win.isDestroyed()) win.setTitleBarOverlay(overlay);
@@ -570,6 +593,7 @@ else {
     await daemon.refresh();
     const initial = defaultSpace(spaces.view(), daemon.status);
     if (initial && initial !== spaces.active) await spaces.activate(initial);
+    if (quitting) return;
     localPoll = setInterval(() => void daemon.refresh(), 8_000);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
@@ -580,7 +604,7 @@ else {
     powerMonitor.on('lock-screen', () => { locked = true; parkWires(); });
     powerMonitor.on('unlock-screen', () => { locked = false; publishState(); });
     powerMonitor.on('suspend', () => { sleeping = true; parkWires(); });
-    powerMonitor.on('resume', () => { sleeping = false; publishState(); });
+    powerMonitor.on('resume', () => { sleeping = false; publishState(); updater.nudge('resume'); });
     const iconPath = app.isPackaged
       ? path.join(process.resourcesPath, 'ui', 'tray.png')
       : path.join(__dirname, '../resources/ui/tray.png');
@@ -591,13 +615,9 @@ else {
       refreshTray();
     }
     ready = true;
-    const initialWindow = showSpace(spaces.active);
+    const initialWindow = showSpace(spaces.active, startHidden && !!tray);
     initialWindow.offerLocalPairing = !!daemon.status.machineId && !!daemon.status.hubId && !spaces.find(daemon.status.hubId);
     route(incoming ?? process.argv.find((arg) => arg.startsWith('bonfire://')));
-    updater = new Updater({
-      app, space: () => updateSpace(spaces, daemon.status), token: (record) => spaces.token(record),
-      windowVisible, changed: updateChanged,
-    });
     updater.start();
   }).catch(() => {
     dialog.showErrorBox('Bonfire', '桌面账户数据无法打开');

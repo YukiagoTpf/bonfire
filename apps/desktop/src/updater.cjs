@@ -1,7 +1,7 @@
 const { execFile, spawn } = require('node:child_process');
 const { createHash, createPublicKey, verify } = require('node:crypto');
 const { once } = require('node:events');
-const { constants, createWriteStream } = require('node:fs');
+const { constants, createReadStream, createWriteStream } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
@@ -10,8 +10,13 @@ const { request, verifiedAgent } = require('./network.cjs');
 const { bonfireBuild, bonfireReleaseKeys } = require('../package.json');
 
 const runFile = promisify(execFile);
-const firstCheck = 15_000;
+const firstCheck = 5_000;
 const checkInterval = 6 * 60 * 60_000;
+const nudgeInterval = 10 * 60_000;
+const fleetInterval = 60_000;
+const quitTimeout = 20_000;
+const hiddenLifetime = 10 * 60_000;
+const maxInstallLog = 256 * 1024;
 const maxPackage = 512 * 1024 * 1024;
 const maxMetadata = 128 * 1024;
 const platforms = {
@@ -148,10 +153,15 @@ async function installedPath(app) {
   return bundle;
 }
 
-async function extractMac({ file, dir }, release) {
+async function extractMac({ file, dir }, release, signal) {
   const extract = path.join(dir, 'extract');
-  await runFile('/usr/bin/ditto', ['-x', '-k', file, extract], { timeout: 5 * 60_000 });
+  await runFile('/usr/bin/ditto', ['-x', '-k', file, extract], { timeout: 5 * 60_000, signal });
   const bundle = path.join(extract, 'Bonfire.app');
+  await verifyMacBundle(bundle, release);
+  return bundle;
+}
+
+async function verifyMacBundle(bundle, release) {
   const plist = path.join(bundle, 'Contents', 'Info.plist');
   const { stdout } = await runFile('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist]);
   const info = JSON.parse(stdout);
@@ -160,7 +170,6 @@ async function extractMac({ file, dir }, release) {
       packaged.version !== release.version || Number(packaged.bonfireBuild) !== release.build) {
     throw new Error('macOS bundle does not match the desktop release');
   }
-  return bundle;
 }
 
 async function detached(command, args, stdio = 'ignore') {
@@ -169,27 +178,32 @@ async function detached(command, args, stdio = 'ignore') {
   child.unref();
 }
 
-async function installMac(pending, target, root, mayApply) {
+async function installMac(pending, target, { root, reopen, handoff, signal }) {
   // The download and Applications can be on different volumes. Stage beside
   // the existing bundle so the helper only has to rename directories.
   const stage = await fs.mkdtemp(path.join(path.dirname(target), '.bonfire-update-'));
   let handedOff = false;
   try {
-    await runFile('/usr/bin/ditto', [pending.bundle, path.join(stage, 'Bonfire.app')], { timeout: 5 * 60_000 });
+    await runFile('/usr/bin/ditto', [pending.bundle, path.join(stage, 'Bonfire.app')], { timeout: 5 * 60_000, signal });
     const helper = await fs.readFile(path.join(__dirname, 'update-mac.sh'), 'utf8');
+    await trimInstallLog(root);
     const log = await fs.open(path.join(root, 'install.log'), 'a', 0o600);
     try {
-      if (!mayApply()) return false;
-      await detached('/bin/sh', ['-c', helper, 'bonfire-update', String(process.pid), target, stage, pending.dir, path.dirname(root)],
-        ['ignore', log.fd, log.fd]);
-      handedOff = true;
-      return true;
+      handedOff = await handoff(() => detached('/bin/sh',
+        ['-c', helper, 'bonfire-update', String(process.pid), target, stage, pending.dir, path.dirname(root), reopen ? '1' : '0'],
+        ['ignore', log.fd, log.fd]));
     } finally {
       await log.close().catch(report);
     }
   } finally {
     if (!handedOff) await remove(stage);
   }
+}
+
+function installUpdate(pending, target, options) {
+  if (pending.bundle) return installMac(pending, target, options);
+  const args = ['/S', ...(options.reopen ? ['--force-run'] : []), '--updated'];
+  return options.handoff(() => detached(pending.file, args));
 }
 
 function report(error) {
@@ -200,67 +214,225 @@ async function remove(dir) {
   if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(report);
 }
 
-async function removeOldDownloads(root, pending) {
+function downloadDir(root, dir) {
+  if (typeof dir !== 'string') return;
+  const name = path.basename(dir);
+  if (name.startsWith('download-') && dir === path.join(root, name)) return dir;
+}
+
+async function removeOtherDownloads(root, pending) {
   const entries = await fs.readdir(root, { withFileTypes: true }).catch((error) => {
     if (error.code !== 'ENOENT') throw error;
     return [];
   });
-  const cutoff = Date.now() - 2 * 24 * 60 * 60_000;
   for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith('download-')) continue;
+    if ((!entry.isDirectory() && !entry.isSymbolicLink()) || !entry.name.startsWith('download-')) continue;
     const dir = path.join(root, entry.name);
-    if (dir === pending) continue;
-    if ((await fs.stat(dir)).mtimeMs < cutoff) await remove(dir);
+    if (dir !== pending) await remove(dir);
+  }
+}
+
+async function statIfPresent(file) {
+  return fs.lstat(file).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+}
+
+async function trimInstallLog(root) {
+  const file = path.join(root, 'install.log');
+  const info = await statIfPresent(file);
+  if (info?.isFile() && info.size >= maxInstallLog) await fs.truncate(file, 0);
+}
+
+async function verifyPackage(file, pending, signal) {
+  const info = await fs.lstat(file);
+  if (!info.isFile() || info.size !== pending.size) throw new Error('invalid pending desktop package');
+  const hash = createHash('sha256');
+  let size = 0;
+  for await (const chunk of createReadStream(file, { signal })) {
+    size += chunk.length;
+    if (size > pending.size) throw new Error('pending desktop package exceeds its reported size');
+    hash.update(chunk);
+  }
+  if (size !== pending.size || hash.digest('hex') !== pending.hash) {
+    throw new Error('pending desktop package size or SHA-256 mismatch');
   }
 }
 
 class Updater {
-  constructor({ app, space, token, windowVisible, changed }) {
-    Object.assign(this, { app, space, token, windowVisible, changed });
-    this.platform = platforms[`${process.platform}-${process.arch}`];
-    this.root = path.join(app.getPath('userData'), 'updates');
-    this.build = Number(bonfireBuild);
+  constructor({
+    app, space, token, windowVisible, changed, canAutoApply = () => true,
+    root = path.join(app.getPath('userData'), 'updates'), platform = platforms[`${process.platform}-${process.arch}`],
+    build = Number(bonfireBuild), now = Date.now, timers = globalThis,
+    install = installUpdate, target = () => installedPath(app), verifyBundle = verifyMacBundle,
+  }) {
+    Object.assign(this, { app, space, token, windowVisible, changed, canAutoApply,
+      root, platform, build, now, timers, install, target, verifyBundle });
+    this.pendingFile = path.join(root, 'pending.json');
+    this.marker = path.join(root, 'start-hidden');
     this.controller = new AbortController();
     this.pending = null;
-    this.checking = false;
+    this.checking = null;
     this.applying = false;
     this.applyRequested = false;
+    this.lastCheck = -Infinity;
+    this.launchTimer = null;
+    this.periodicTimer = null;
+    this.quitTimer = null;
+    this.quitController = null;
+    this.shuttingDown = false;
+  }
+
+  enabled() {
+    return this.app.isPackaged && this.platform && Number.isSafeInteger(this.build) && this.build > 0;
   }
 
   start() {
-    if (!this.app.isPackaged || !this.platform || !Number.isSafeInteger(this.build) || this.build <= 0) {
+    if (!this.enabled()) {
       report(new Error('automatic updates need a packaged desktop build'));
       return;
     }
-    this.timer = setTimeout(() => {
+    if (this.launchTimer !== null || this.periodicTimer !== null || this.controller.signal.aborted) return;
+    this.launchTimer = this.timers.setTimeout(() => {
+      this.launchTimer = null;
+      this.periodicTimer = this.timers.setInterval(() => void this.check(), checkInterval);
       void this.check();
-      this.timer = setInterval(() => void this.check(), checkInterval);
     }, firstCheck);
   }
 
   stop() {
-    clearTimeout(this.timer);
+    this.timers.clearTimeout(this.launchTimer);
+    this.timers.clearInterval(this.periodicTimer);
+    this.launchTimer = null;
+    this.periodicTimer = null;
     this.controller.abort();
-    if (!this.applying) void remove(this.pending?.dir);
   }
 
-  async check() {
-    if (this.checking || this.applying || this.controller.signal.aborted) return;
-    this.checking = true;
+  nudge(reason) {
+    const interval = reason === 'fleet' ? fleetInterval : nudgeInterval;
+    if (this.periodicTimer !== null && this.now() - this.lastCheck >= interval) void this.check();
+  }
+
+  observeFleet(space, machines) {
+    if (space !== this.space()) return;
+    let highest = 0n;
+    for (const { latestBuild } of machines) {
+      if (latestBuild > highest) highest = latestBuild;
+    }
+    if (this.fleetSpace !== space) {
+      // Establish a baseline on the first fleet frame from this hub.
+      this.fleetSpace = space;
+      this.fleetBuild = highest;
+    } else if (highest > this.fleetBuild) {
+      this.fleetBuild = highest;
+      this.nudge('fleet');
+    }
+  }
+
+  async savePending(pending) {
+    const temp = `${this.pendingFile}.tmp`;
+    try {
+      await fs.writeFile(temp, JSON.stringify(pending), { flag: 'wx', mode: 0o600 });
+      await fs.rename(temp, this.pendingFile);
+    } finally {
+      await remove(temp);
+    }
+    const old = this.pending;
+    this.pending = pending;
+    if (old?.dir !== pending.dir) await remove(old?.dir);
+  }
+
+  async discardPending() {
+    const old = this.pending;
+    this.pending = null;
+    await remove(this.pendingFile);
+    await remove(downloadDir(this.root, old?.dir));
+  }
+
+  async cleanup() {
+    if (this.pending && this.pending.build <= this.build) {
+      await this.discardPending();
+      this.changed();
+    }
+    await removeOtherDownloads(this.root, this.pending?.dir);
+    await remove(`${this.pendingFile}.tmp`);
+    await trimInstallLog(this.root);
+  }
+
+  async validatePending(pending) {
+    if (!Number.isSafeInteger(pending?.build) || pending.build <= this.build ||
+        typeof pending.version !== 'string' || !pending.version ||
+        typeof pending.hash !== 'string' || !/^[a-f0-9]{64}$/.test(pending.hash) ||
+        !Number.isSafeInteger(pending.size) || pending.size <= 0 || pending.size > maxPackage ||
+        !downloadDir(this.root, pending.dir) || pending.file !== path.join(pending.dir, this.platform.file)) {
+      throw new Error('invalid or obsolete pending desktop update');
+    }
+    if (!(await fs.lstat(pending.dir)).isDirectory()) throw new Error('invalid pending desktop download directory');
+    await verifyPackage(pending.file, pending, this.controller.signal);
+    if (this.platform.name === 'desktop-darwin-arm64') {
+      const bundle = path.join(pending.dir, 'extract', 'Bonfire.app');
+      if (pending.bundle !== bundle || !(await fs.lstat(path.dirname(bundle))).isDirectory() ||
+          !(await fs.lstat(bundle)).isDirectory()) throw new Error('invalid pending macOS bundle');
+      await this.verifyBundle(bundle, pending);
+    } else if (pending.bundle !== undefined) {
+      throw new Error('unexpected bundle in pending desktop update');
+    }
+  }
+
+  async applyAtStartup() {
+    if (!this.enabled()) return false;
+    try {
+      const info = await statIfPresent(this.pendingFile);
+      if (info) {
+        if (!info.isFile() || info.size > maxMetadata) throw new Error('invalid pending desktop update record');
+        this.pending = JSON.parse(await fs.readFile(this.pendingFile, 'utf8'));
+        await this.validatePending(this.pending);
+      }
+    } catch (error) {
+      if (this.controller.signal.aborted) return false;
+      report(error);
+      await this.discardPending();
+    }
+    await this.cleanup().catch(report);
+    const applied = await this.applyPending({ reopen: true });
+    if (applied) this.app.quit();
+    return applied;
+  }
+
+  async consumeStartHidden() {
+    try {
+      const info = await statIfPresent(this.marker);
+      if (!info?.isFile() || info.size > 32) return false;
+      const timestamp = Number(await fs.readFile(this.marker, 'utf8'));
+      const age = this.now() - timestamp;
+      return timestamp > 0 && age >= 0 && age < hiddenLifetime;
+    } catch (error) {
+      report(error);
+      return false;
+    } finally {
+      await remove(this.marker);
+    }
+  }
+
+  check() {
+    if (!this.enabled() || this.checking || this.applying || this.controller.signal.aborted || this.shuttingDown) return;
+    this.lastCheck = this.now();
+    this.checking = this.downloadUpdate().finally(() => {
+      this.checking = null;
+      if (!this.applyRequested) void this.visibilityChanged();
+    });
+    return this.checking;
+  }
+
+  async downloadUpdate() {
     let agent;
     let staged;
     try {
+      await this.cleanup();
       const space = this.space();
-      if (this.pending && this.pending.space !== space) {
-        const old = this.pending;
-        this.pending = null;
-        this.changed(null);
-        await remove(old.dir);
-      }
-      const target = await installedPath(this.app);
-      if (!target) throw new Error('automatic updates need a writable installed app');
-      await removeOldDownloads(this.root, this.pending?.dir);
-      if (!space) return;
+      if (!space || this.controller.signal.aborted) return;
+      if (!await this.target()) throw new Error('automatic updates need a writable installed app');
       const keys = releaseKeys(bonfireReleaseKeys);
       if (!keys.length) throw new Error('no desktop release keys');
       const token = await this.token(space);
@@ -272,65 +444,111 @@ class Updater {
       const release = await getRelease(get, this.platform, this.pending?.build ?? this.build, keys);
       if (!release) return;
       staged = await download(get, this.platform, release, this.root, AbortSignal.timeout(30 * 60_000));
-      if (process.platform === 'darwin') staged.bundle = await extractMac(staged, release);
+      if (this.platform.name === 'desktop-darwin-arm64') staged.bundle = await extractMac(staged, release, this.controller.signal);
       if (this.controller.signal.aborted || this.space() !== space) return;
-      const old = this.pending;
-      this.pending = { ...staged, ...release, space };
+      await this.savePending({ ...staged, ...release });
       staged = null;
-      this.changed(release.build);
-      await remove(old?.dir);
+      this.changed();
     } catch (error) {
       if (!this.controller.signal.aborted) report(error);
     } finally {
       agent?.destroy();
       await remove(staged?.dir);
-      this.checking = false;
-      if (this.applyRequested) {
-        this.applyRequested = false;
-        void this.apply(true);
-      } else {
-        this.visibilityChanged();
-      }
     }
   }
 
   visibilityChanged() {
-    if (!this.windowVisible()) void this.apply();
+    return this.apply();
   }
 
   async apply(explicit = false) {
-    const pending = this.pending;
-    const mayApply = () => !this.controller.signal.aborted && this.space() === pending?.space &&
-      (explicit || !this.windowVisible());
-    if (!pending || this.applying || !mayApply()) return;
+    if (!this.pending) return false;
     if (this.checking) {
-      this.applyRequested ||= explicit;
+      if (!explicit || this.applyRequested) return false;
+      this.applyRequested = true;
+      await this.checking;
+      this.applyRequested = false;
+    }
+    const applied = await this.applyPending({ reopen: true, hidden: !explicit });
+    if (applied) this.app.quit();
+    return applied;
+  }
+
+  systemShutdown() {
+    this.shuttingDown = true;
+    this.quitController?.abort();
+  }
+
+  beforeQuit(event) {
+    if (this.shuttingDown) return;
+    if (this.quitTimer !== null) {
+      event.preventDefault();
       return;
     }
-    this.applying = true;
-    try {
-      const target = await installedPath(this.app);
-      if (!target) throw new Error('automatic updates need a writable installed app');
-      if (!mayApply()) return;
-      if (process.platform === 'darwin') {
-        if (!(await installMac(pending, target, this.root, mayApply))) {
-          if (!this.controller.signal.aborted && this.space() === pending.space) this.changed(pending.build);
-          return;
-        }
-      } else {
-        await detached(pending.file, ['/S', '--force-run', '--updated']);
-      }
-      this.pending = null;
+    if (!this.pending || this.applying || this.controller.signal.aborted) return;
+    event.preventDefault();
+    this.stop();
+    const controller = this.quitController = new AbortController();
+    const deadline = this.now() + quitTimeout;
+    const finish = () => {
+      if (this.quitTimer === null) return;
+      this.timers.clearTimeout(this.quitTimer);
+      this.quitTimer = null;
+      this.quitController = null;
+      controller.abort();
       this.app.quit();
+    };
+    this.quitTimer = this.timers.setTimeout(finish, quitTimeout);
+    void this.applyOnQuit(controller.signal, deadline).finally(finish);
+  }
+
+  async applyOnQuit(signal, deadline) {
+    // A check may already be committing a newer pending record.
+    await this.checking;
+    await this.applyPending({ reopen: false, signal, deadline });
+  }
+
+  async applyPending({ reopen, hidden = false, signal = this.controller.signal, deadline = Infinity }) {
+    const pending = this.pending;
+    const interrupted = () => signal.aborted || this.shuttingDown || this.now() >= deadline;
+    const mayApply = () => !interrupted() &&
+      (!hidden || (this.canAutoApply() && !this.windowVisible()));
+    if (!pending || this.applying || !mayApply()) return false;
+    this.applying = true;
+    let wroteMarker = false;
+    let handedOff = false;
+    try {
+      this.changed();
+      const target = await this.target();
+      if (!target) throw new Error('automatic updates need a writable installed app');
+      if (mayApply()) {
+        await this.install(pending, target, { root: this.root, reopen, signal, handoff: async (launch) => {
+          if (!mayApply()) return false;
+          if (hidden) {
+            wroteMarker = true;
+            await fs.writeFile(this.marker, String(this.now()), { mode: 0o600 });
+          }
+          if (!mayApply()) return false;
+          await launch();
+          handedOff = true;
+          return true;
+        } });
+      }
+      if (handedOff) {
+        this.pending = null;
+        await remove(this.pendingFile);
+      }
     } catch (error) {
-      this.pending = null;
-      this.changed(null);
-      await remove(pending.dir);
-      report(error);
+      if (!interrupted()) {
+        report(error);
+        await this.discardPending();
+      }
     } finally {
+      if (!handedOff && wroteMarker) await remove(this.marker);
       this.applying = false;
-      if (this.controller.signal.aborted) await remove(this.pending?.dir);
+      this.changed();
     }
+    return handedOff;
   }
 }
 

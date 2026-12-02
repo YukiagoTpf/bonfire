@@ -869,9 +869,9 @@ func (h *Hub) itemFull(r *pb.ItemFullRequest) (*pb.Item, error) {
 func (h *Hub) forward(machineID, envID string, req *pb.Envelope, timeout time.Duration) (*pb.Envelope, error) {
 	h.mu.Lock()
 	d := h.daemons[machineID]
-	online := h.envOnlineLocked(machineID, envID)
+	available := h.canForwardLocked(machineID, envID, req)
 	h.mu.Unlock()
-	if d == nil || !online {
+	if d == nil || !available {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -884,15 +884,27 @@ func (h *Hub) forwardSession(ref *pb.SessionRef, req *pb.Envelope) (*pb.Envelope
 	return h.forward(ref.GetMachineId(), ref.GetEnvId(), req, callTimeout)
 }
 
+// A daemon can start its host on demand for StartSession.
+func (h *Hub) canForwardLocked(machineID, envID string, req *pb.Envelope) bool {
+	switch h.envs[machineID+"/"+envID].GetStatus() {
+	case pb.EnvStatus_ENV_STATUS_ONLINE:
+		return true
+	case pb.EnvStatus_ENV_STATUS_HOST_DOWN, pb.EnvStatus_ENV_STATUS_HOST_STARTING:
+		return req.GetStartSession() != nil
+	default:
+		return false
+	}
+}
+
 // forwardRuntime forwards a 800-range runtime request only to daemons that
 // announced protocol.CapRuntime in DaemonHello.
 func (h *Hub) forwardRuntime(machineID, envID string, req *pb.Envelope, timeout time.Duration) (*pb.Envelope, error) {
 	h.mu.Lock()
 	d := h.daemons[machineID]
-	online := h.envOnlineLocked(machineID, envID)
+	available := h.canForwardLocked(machineID, envID, req)
 	hasRuntime := d != nil && protocol.HasCap(d.caps, protocol.CapRuntime)
 	h.mu.Unlock()
-	if d == nil || !online {
+	if d == nil || !available {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")
 	}
 	if !hasRuntime {

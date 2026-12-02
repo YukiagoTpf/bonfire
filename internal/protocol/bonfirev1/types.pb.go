@@ -33,6 +33,8 @@ const (
 	// WSL "follow" mode: the distribution is stopped.
 	EnvStatus_ENV_STATUS_SLEEPING EnvStatus = 4
 	EnvStatus_ENV_STATUS_ERROR    EnvStatus = 5
+	// The daemon is starting its headless herdr server.
+	EnvStatus_ENV_STATUS_HOST_STARTING EnvStatus = 6
 )
 
 // Enum value maps for EnvStatus.
@@ -44,14 +46,16 @@ var (
 		3: "ENV_STATUS_HOST_DOWN",
 		4: "ENV_STATUS_SLEEPING",
 		5: "ENV_STATUS_ERROR",
+		6: "ENV_STATUS_HOST_STARTING",
 	}
 	EnvStatus_value = map[string]int32{
-		"ENV_STATUS_UNSPECIFIED": 0,
-		"ENV_STATUS_ONLINE":      1,
-		"ENV_STATUS_OFFLINE":     2,
-		"ENV_STATUS_HOST_DOWN":   3,
-		"ENV_STATUS_SLEEPING":    4,
-		"ENV_STATUS_ERROR":       5,
+		"ENV_STATUS_UNSPECIFIED":   0,
+		"ENV_STATUS_ONLINE":        1,
+		"ENV_STATUS_OFFLINE":       2,
+		"ENV_STATUS_HOST_DOWN":     3,
+		"ENV_STATUS_SLEEPING":      4,
+		"ENV_STATUS_ERROR":         5,
+		"ENV_STATUS_HOST_STARTING": 6,
 	}
 )
 
@@ -1216,6 +1220,61 @@ func (x Refusal) Number() protoreflect.EnumNumber {
 // Deprecated: Use Refusal.Descriptor instead.
 func (Refusal) EnumDescriptor() ([]byte, []int) {
 	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{19}
+}
+
+type HostProblemKind int32
+
+const (
+	HostProblemKind_HOST_PROBLEM_KIND_UNSPECIFIED   HostProblemKind = 0
+	HostProblemKind_HOST_PROBLEM_KIND_MISSING       HostProblemKind = 1
+	HostProblemKind_HOST_PROBLEM_KIND_TOO_OLD       HostProblemKind = 2
+	HostProblemKind_HOST_PROBLEM_KIND_START_FAILED  HostProblemKind = 3
+	HostProblemKind_HOST_PROBLEM_KIND_AUTOSTART_OFF HostProblemKind = 4
+)
+
+// Enum value maps for HostProblemKind.
+var (
+	HostProblemKind_name = map[int32]string{
+		0: "HOST_PROBLEM_KIND_UNSPECIFIED",
+		1: "HOST_PROBLEM_KIND_MISSING",
+		2: "HOST_PROBLEM_KIND_TOO_OLD",
+		3: "HOST_PROBLEM_KIND_START_FAILED",
+		4: "HOST_PROBLEM_KIND_AUTOSTART_OFF",
+	}
+	HostProblemKind_value = map[string]int32{
+		"HOST_PROBLEM_KIND_UNSPECIFIED":   0,
+		"HOST_PROBLEM_KIND_MISSING":       1,
+		"HOST_PROBLEM_KIND_TOO_OLD":       2,
+		"HOST_PROBLEM_KIND_START_FAILED":  3,
+		"HOST_PROBLEM_KIND_AUTOSTART_OFF": 4,
+	}
+)
+
+func (x HostProblemKind) Enum() *HostProblemKind {
+	p := new(HostProblemKind)
+	*p = x
+	return p
+}
+
+func (x HostProblemKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (HostProblemKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_bonfire_v1_types_proto_enumTypes[20].Descriptor()
+}
+
+func (HostProblemKind) Type() protoreflect.EnumType {
+	return &file_bonfire_v1_types_proto_enumTypes[20]
+}
+
+func (x HostProblemKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use HostProblemKind.Descriptor instead.
+func (HostProblemKind) EnumDescriptor() ([]byte, []int) {
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{20}
 }
 
 type Machine struct {
@@ -7267,6 +7326,74 @@ func (x *AlreadyResolved) GetResolution() *Resolution {
 	return nil
 }
 
+type HostProblem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          HostProblemKind        `protobuf:"varint,1,opt,name=kind,proto3,enum=bonfire.v1.HostProblemKind" json:"kind,omitempty"`
+	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	MinVersion    string                 `protobuf:"bytes,3,opt,name=min_version,json=minVersion,proto3" json:"min_version,omitempty"`
+	Detail        string                 `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HostProblem) Reset() {
+	*x = HostProblem{}
+	mi := &file_bonfire_v1_types_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HostProblem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HostProblem) ProtoMessage() {}
+
+func (x *HostProblem) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_types_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HostProblem.ProtoReflect.Descriptor instead.
+func (*HostProblem) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *HostProblem) GetKind() HostProblemKind {
+	if x != nil {
+		return x.Kind
+	}
+	return HostProblemKind_HOST_PROBLEM_KIND_UNSPECIFIED
+}
+
+func (x *HostProblem) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *HostProblem) GetMinVersion() string {
+	if x != nil {
+		return x.MinVersion
+	}
+	return ""
+}
+
+func (x *HostProblem) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
 type Error struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Machine-readable code, see docs/protocol.md §10.
@@ -7278,6 +7405,7 @@ type Error struct {
 	//
 	//	*Error_Refusal
 	//	*Error_AlreadyResolved
+	//	*Error_HostProblem
 	Detail        isError_Detail `protobuf_oneof:"detail"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7285,7 +7413,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[54]
+	mi := &file_bonfire_v1_types_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7297,7 +7425,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[54]
+	mi := &file_bonfire_v1_types_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7310,7 +7438,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{54}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *Error) GetCode() string {
@@ -7359,6 +7487,15 @@ func (x *Error) GetAlreadyResolved() *AlreadyResolved {
 	return nil
 }
 
+func (x *Error) GetHostProblem() *HostProblem {
+	if x != nil {
+		if x, ok := x.Detail.(*Error_HostProblem); ok {
+			return x.HostProblem
+		}
+	}
+	return nil
+}
+
 type isError_Detail interface {
 	isError_Detail()
 }
@@ -7371,9 +7508,15 @@ type Error_AlreadyResolved struct {
 	AlreadyResolved *AlreadyResolved `protobuf:"bytes,11,opt,name=already_resolved,json=alreadyResolved,proto3,oneof"`
 }
 
+type Error_HostProblem struct {
+	HostProblem *HostProblem `protobuf:"bytes,12,opt,name=host_problem,json=hostProblem,proto3,oneof"`
+}
+
 func (*Error_Refusal) isError_Detail() {}
 
 func (*Error_AlreadyResolved) isError_Detail() {}
+
+func (*Error_HostProblem) isError_Detail() {}
 
 // What `bonfire doctor` found on a machine (docs/protocol.md §5.8): the
 // daemon checks when it starts and every hour.
@@ -7381,7 +7524,7 @@ type SetupCheck struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Empty when herdr is not found.
 	HerdrVersion string `protobuf:"bytes,1,opt,name=herdr_version,json=herdrVersion,proto3" json:"herdr_version,omitempty"`
-	// herdr is found, new enough and running.
+	// herdr is found, new enough and either running or set to autostart.
 	HerdrOk bool          `protobuf:"varint,2,opt,name=herdr_ok,json=herdrOk,proto3" json:"herdr_ok,omitempty"`
 	Agents  []*AgentSetup `protobuf:"bytes,3,rep,name=agents,proto3" json:"agents,omitempty"`
 	// Problems and how to fix them, one line each, in English.
@@ -7393,7 +7536,7 @@ type SetupCheck struct {
 
 func (x *SetupCheck) Reset() {
 	*x = SetupCheck{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[55]
+	mi := &file_bonfire_v1_types_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7405,7 +7548,7 @@ func (x *SetupCheck) String() string {
 func (*SetupCheck) ProtoMessage() {}
 
 func (x *SetupCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[55]
+	mi := &file_bonfire_v1_types_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7418,7 +7561,7 @@ func (x *SetupCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetupCheck.ProtoReflect.Descriptor instead.
 func (*SetupCheck) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{55}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *SetupCheck) GetHerdrVersion() string {
@@ -7471,7 +7614,7 @@ type AgentSetup struct {
 
 func (x *AgentSetup) Reset() {
 	*x = AgentSetup{}
-	mi := &file_bonfire_v1_types_proto_msgTypes[56]
+	mi := &file_bonfire_v1_types_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7483,7 +7626,7 @@ func (x *AgentSetup) String() string {
 func (*AgentSetup) ProtoMessage() {}
 
 func (x *AgentSetup) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_types_proto_msgTypes[56]
+	mi := &file_bonfire_v1_types_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7496,7 +7639,7 @@ func (x *AgentSetup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentSetup.ProtoReflect.Descriptor instead.
 func (*AgentSetup) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{56}
+	return file_bonfire_v1_types_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *AgentSetup) GetName() string {
@@ -8130,14 +8273,21 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"resolvedBy\x126\n" +
 	"\n" +
 	"resolution\x18\x02 \x01(\v2\x16.bonfire.v1.ResolutionR\n" +
-	"resolution\"\xdb\x01\n" +
+	"resolution\"\x91\x01\n" +
+	"\vHostProblem\x12/\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\x1b.bonfire.v1.HostProblemKindR\x04kind\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12\x1f\n" +
+	"\vmin_version\x18\x03 \x01(\tR\n" +
+	"minVersion\x12\x16\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\"\x99\x02\n" +
 	"\x05Error\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1b\n" +
 	"\tin_flight\x18\x03 \x01(\bR\binFlight\x123\n" +
 	"\arefusal\x18\n" +
 	" \x01(\v2\x17.bonfire.v1.SendRefusalH\x00R\arefusal\x12H\n" +
-	"\x10already_resolved\x18\v \x01(\v2\x1b.bonfire.v1.AlreadyResolvedH\x00R\x0falreadyResolvedB\b\n" +
+	"\x10already_resolved\x18\v \x01(\v2\x1b.bonfire.v1.AlreadyResolvedH\x00R\x0falreadyResolved\x12<\n" +
+	"\fhost_problem\x18\f \x01(\v2\x17.bonfire.v1.HostProblemH\x00R\vhostProblemB\b\n" +
 	"\x06detail\"\xb6\x01\n" +
 	"\n" +
 	"SetupCheck\x12#\n" +
@@ -8151,14 +8301,15 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05found\x18\x02 \x01(\bR\x05found\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x19\n" +
-	"\bhooks_ok\x18\x04 \x01(\bR\ahooksOk*\x9f\x01\n" +
+	"\bhooks_ok\x18\x04 \x01(\bR\ahooksOk*\xbd\x01\n" +
 	"\tEnvStatus\x12\x1a\n" +
 	"\x16ENV_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11ENV_STATUS_ONLINE\x10\x01\x12\x16\n" +
 	"\x12ENV_STATUS_OFFLINE\x10\x02\x12\x18\n" +
 	"\x14ENV_STATUS_HOST_DOWN\x10\x03\x12\x17\n" +
 	"\x13ENV_STATUS_SLEEPING\x10\x04\x12\x14\n" +
-	"\x10ENV_STATUS_ERROR\x10\x05*\xbd\x01\n" +
+	"\x10ENV_STATUS_ERROR\x10\x05\x12\x1c\n" +
+	"\x18ENV_STATUS_HOST_STARTING\x10\x06*\xbd\x01\n" +
 	"\n" +
 	"HostStatus\x12\x1b\n" +
 	"\x17HOST_STATUS_UNSPECIFIED\x10\x00\x12\x14\n" +
@@ -8289,7 +8440,13 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\fREFUSAL_BUSY\x10\x06\x12\x19\n" +
 	"\x15REFUSAL_NOT_CONFIRMED\x10\a\x12\x12\n" +
 	"\x0eREFUSAL_PINNED\x10P\x12\x1a\n" +
-	"\x16REFUSAL_OPEN_ELSEWHERE\x10QBEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
+	"\x16REFUSAL_OPEN_ELSEWHERE\x10Q*\xbb\x01\n" +
+	"\x0fHostProblemKind\x12!\n" +
+	"\x1dHOST_PROBLEM_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19HOST_PROBLEM_KIND_MISSING\x10\x01\x12\x1d\n" +
+	"\x19HOST_PROBLEM_KIND_TOO_OLD\x10\x02\x12\"\n" +
+	"\x1eHOST_PROBLEM_KIND_START_FAILED\x10\x03\x12#\n" +
+	"\x1fHOST_PROBLEM_KIND_AUTOSTART_OFF\x10\x04BEZCgithub.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1;bonfirev1b\x06proto3"
 
 var (
 	file_bonfire_v1_types_proto_rawDescOnce sync.Once
@@ -8303,8 +8460,8 @@ func file_bonfire_v1_types_proto_rawDescGZIP() []byte {
 	return file_bonfire_v1_types_proto_rawDescData
 }
 
-var file_bonfire_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 20)
-var file_bonfire_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 57)
+var file_bonfire_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 21)
+var file_bonfire_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
 var file_bonfire_v1_types_proto_goTypes = []any{
 	(EnvStatus)(0),             // 0: bonfire.v1.EnvStatus
 	(HostStatus)(0),            // 1: bonfire.v1.HostStatus
@@ -8326,161 +8483,165 @@ var file_bonfire_v1_types_proto_goTypes = []any{
 	(PlanMode)(0),              // 17: bonfire.v1.PlanMode
 	(Delivery)(0),              // 18: bonfire.v1.Delivery
 	(Refusal)(0),               // 19: bonfire.v1.Refusal
-	(*Machine)(nil),            // 20: bonfire.v1.Machine
-	(*AgentUsage)(nil),         // 21: bonfire.v1.AgentUsage
-	(*Account)(nil),            // 22: bonfire.v1.Account
-	(*Quota)(nil),              // 23: bonfire.v1.Quota
-	(*AgentInfo)(nil),          // 24: bonfire.v1.AgentInfo
-	(*AgentCaps)(nil),          // 25: bonfire.v1.AgentCaps
-	(*McpServerStatus)(nil),    // 26: bonfire.v1.McpServerStatus
-	(*Env)(nil),                // 27: bonfire.v1.Env
-	(*Board)(nil),              // 28: bonfire.v1.Board
-	(*BoardColumn)(nil),        // 29: bonfire.v1.BoardColumn
-	(*Launcher)(nil),           // 30: bonfire.v1.Launcher
-	(*SessionRef)(nil),         // 31: bonfire.v1.SessionRef
-	(*SessionSummary)(nil),     // 32: bonfire.v1.SessionSummary
-	(*Handoff)(nil),            // 33: bonfire.v1.Handoff
-	(*TeamCounts)(nil),         // 34: bonfire.v1.TeamCounts
-	(*Brief)(nil),              // 35: bonfire.v1.Brief
-	(*Escalation)(nil),         // 36: bonfire.v1.Escalation
-	(*TodoItem)(nil),           // 37: bonfire.v1.TodoItem
-	(*ApiError)(nil),           // 38: bonfire.v1.ApiError
-	(*WorkflowStep)(nil),       // 39: bonfire.v1.WorkflowStep
-	(*BackgroundTask)(nil),     // 40: bonfire.v1.BackgroundTask
-	(*Draft)(nil),              // 41: bonfire.v1.Draft
-	(*SessionMeta)(nil),        // 42: bonfire.v1.SessionMeta
-	(*Compaction)(nil),         // 43: bonfire.v1.Compaction
-	(*Image)(nil),              // 44: bonfire.v1.Image
-	(*Item)(nil),               // 45: bonfire.v1.Item
-	(*Attachment)(nil),         // 46: bonfire.v1.Attachment
-	(*Step)(nil),               // 47: bonfire.v1.Step
-	(*ToolTally)(nil),          // 48: bonfire.v1.ToolTally
-	(*FileEdit)(nil),           // 49: bonfire.v1.FileEdit
-	(*TurnStats)(nil),          // 50: bonfire.v1.TurnStats
-	(*Turn)(nil),               // 51: bonfire.v1.Turn
-	(*QuestionOption)(nil),     // 52: bonfire.v1.QuestionOption
-	(*Question)(nil),           // 53: bonfire.v1.Question
-	(*Questions)(nil),          // 54: bonfire.v1.Questions
-	(*PlanReview)(nil),         // 55: bonfire.v1.PlanReview
-	(*PermissionGrant)(nil),    // 56: bonfire.v1.PermissionGrant
-	(*PermissionOption)(nil),   // 57: bonfire.v1.PermissionOption
-	(*PermissionRequest)(nil),  // 58: bonfire.v1.PermissionRequest
-	(*DialogOption)(nil),       // 59: bonfire.v1.DialogOption
-	(*Dialog)(nil),             // 60: bonfire.v1.Dialog
-	(*FormRequest)(nil),        // 61: bonfire.v1.FormRequest
-	(*ResolvedBy)(nil),         // 62: bonfire.v1.ResolvedBy
-	(*Interaction)(nil),        // 63: bonfire.v1.Interaction
-	(*Answer)(nil),             // 64: bonfire.v1.Answer
-	(*Answers)(nil),            // 65: bonfire.v1.Answers
-	(*PlanDecision)(nil),       // 66: bonfire.v1.PlanDecision
-	(*PermissionDecision)(nil), // 67: bonfire.v1.PermissionDecision
-	(*DialogChoice)(nil),       // 68: bonfire.v1.DialogChoice
-	(*FormDecision)(nil),       // 69: bonfire.v1.FormDecision
-	(*HandBack)(nil),           // 70: bonfire.v1.HandBack
-	(*Resolution)(nil),         // 71: bonfire.v1.Resolution
-	(*SendRefusal)(nil),        // 72: bonfire.v1.SendRefusal
-	(*AlreadyResolved)(nil),    // 73: bonfire.v1.AlreadyResolved
-	(*Error)(nil),              // 74: bonfire.v1.Error
-	(*SetupCheck)(nil),         // 75: bonfire.v1.SetupCheck
-	(*AgentSetup)(nil),         // 76: bonfire.v1.AgentSetup
+	(HostProblemKind)(0),       // 20: bonfire.v1.HostProblemKind
+	(*Machine)(nil),            // 21: bonfire.v1.Machine
+	(*AgentUsage)(nil),         // 22: bonfire.v1.AgentUsage
+	(*Account)(nil),            // 23: bonfire.v1.Account
+	(*Quota)(nil),              // 24: bonfire.v1.Quota
+	(*AgentInfo)(nil),          // 25: bonfire.v1.AgentInfo
+	(*AgentCaps)(nil),          // 26: bonfire.v1.AgentCaps
+	(*McpServerStatus)(nil),    // 27: bonfire.v1.McpServerStatus
+	(*Env)(nil),                // 28: bonfire.v1.Env
+	(*Board)(nil),              // 29: bonfire.v1.Board
+	(*BoardColumn)(nil),        // 30: bonfire.v1.BoardColumn
+	(*Launcher)(nil),           // 31: bonfire.v1.Launcher
+	(*SessionRef)(nil),         // 32: bonfire.v1.SessionRef
+	(*SessionSummary)(nil),     // 33: bonfire.v1.SessionSummary
+	(*Handoff)(nil),            // 34: bonfire.v1.Handoff
+	(*TeamCounts)(nil),         // 35: bonfire.v1.TeamCounts
+	(*Brief)(nil),              // 36: bonfire.v1.Brief
+	(*Escalation)(nil),         // 37: bonfire.v1.Escalation
+	(*TodoItem)(nil),           // 38: bonfire.v1.TodoItem
+	(*ApiError)(nil),           // 39: bonfire.v1.ApiError
+	(*WorkflowStep)(nil),       // 40: bonfire.v1.WorkflowStep
+	(*BackgroundTask)(nil),     // 41: bonfire.v1.BackgroundTask
+	(*Draft)(nil),              // 42: bonfire.v1.Draft
+	(*SessionMeta)(nil),        // 43: bonfire.v1.SessionMeta
+	(*Compaction)(nil),         // 44: bonfire.v1.Compaction
+	(*Image)(nil),              // 45: bonfire.v1.Image
+	(*Item)(nil),               // 46: bonfire.v1.Item
+	(*Attachment)(nil),         // 47: bonfire.v1.Attachment
+	(*Step)(nil),               // 48: bonfire.v1.Step
+	(*ToolTally)(nil),          // 49: bonfire.v1.ToolTally
+	(*FileEdit)(nil),           // 50: bonfire.v1.FileEdit
+	(*TurnStats)(nil),          // 51: bonfire.v1.TurnStats
+	(*Turn)(nil),               // 52: bonfire.v1.Turn
+	(*QuestionOption)(nil),     // 53: bonfire.v1.QuestionOption
+	(*Question)(nil),           // 54: bonfire.v1.Question
+	(*Questions)(nil),          // 55: bonfire.v1.Questions
+	(*PlanReview)(nil),         // 56: bonfire.v1.PlanReview
+	(*PermissionGrant)(nil),    // 57: bonfire.v1.PermissionGrant
+	(*PermissionOption)(nil),   // 58: bonfire.v1.PermissionOption
+	(*PermissionRequest)(nil),  // 59: bonfire.v1.PermissionRequest
+	(*DialogOption)(nil),       // 60: bonfire.v1.DialogOption
+	(*Dialog)(nil),             // 61: bonfire.v1.Dialog
+	(*FormRequest)(nil),        // 62: bonfire.v1.FormRequest
+	(*ResolvedBy)(nil),         // 63: bonfire.v1.ResolvedBy
+	(*Interaction)(nil),        // 64: bonfire.v1.Interaction
+	(*Answer)(nil),             // 65: bonfire.v1.Answer
+	(*Answers)(nil),            // 66: bonfire.v1.Answers
+	(*PlanDecision)(nil),       // 67: bonfire.v1.PlanDecision
+	(*PermissionDecision)(nil), // 68: bonfire.v1.PermissionDecision
+	(*DialogChoice)(nil),       // 69: bonfire.v1.DialogChoice
+	(*FormDecision)(nil),       // 70: bonfire.v1.FormDecision
+	(*HandBack)(nil),           // 71: bonfire.v1.HandBack
+	(*Resolution)(nil),         // 72: bonfire.v1.Resolution
+	(*SendRefusal)(nil),        // 73: bonfire.v1.SendRefusal
+	(*AlreadyResolved)(nil),    // 74: bonfire.v1.AlreadyResolved
+	(*HostProblem)(nil),        // 75: bonfire.v1.HostProblem
+	(*Error)(nil),              // 76: bonfire.v1.Error
+	(*SetupCheck)(nil),         // 77: bonfire.v1.SetupCheck
+	(*AgentSetup)(nil),         // 78: bonfire.v1.AgentSetup
 }
 var file_bonfire_v1_types_proto_depIdxs = []int32{
-	21, // 0: bonfire.v1.Machine.usage:type_name -> bonfire.v1.AgentUsage
-	22, // 1: bonfire.v1.AgentUsage.accounts:type_name -> bonfire.v1.Account
-	23, // 2: bonfire.v1.Account.windows:type_name -> bonfire.v1.Quota
-	25, // 3: bonfire.v1.AgentInfo.caps:type_name -> bonfire.v1.AgentCaps
+	22, // 0: bonfire.v1.Machine.usage:type_name -> bonfire.v1.AgentUsage
+	23, // 1: bonfire.v1.AgentUsage.accounts:type_name -> bonfire.v1.Account
+	24, // 2: bonfire.v1.Account.windows:type_name -> bonfire.v1.Quota
+	26, // 3: bonfire.v1.AgentInfo.caps:type_name -> bonfire.v1.AgentCaps
 	0,  // 4: bonfire.v1.Env.status:type_name -> bonfire.v1.EnvStatus
-	24, // 5: bonfire.v1.Env.agents:type_name -> bonfire.v1.AgentInfo
-	75, // 6: bonfire.v1.Env.setup:type_name -> bonfire.v1.SetupCheck
-	28, // 7: bonfire.v1.Env.board:type_name -> bonfire.v1.Board
-	29, // 8: bonfire.v1.Board.columns:type_name -> bonfire.v1.BoardColumn
-	31, // 9: bonfire.v1.SessionSummary.ref:type_name -> bonfire.v1.SessionRef
+	25, // 5: bonfire.v1.Env.agents:type_name -> bonfire.v1.AgentInfo
+	77, // 6: bonfire.v1.Env.setup:type_name -> bonfire.v1.SetupCheck
+	29, // 7: bonfire.v1.Env.board:type_name -> bonfire.v1.Board
+	30, // 8: bonfire.v1.Board.columns:type_name -> bonfire.v1.BoardColumn
+	32, // 9: bonfire.v1.SessionSummary.ref:type_name -> bonfire.v1.SessionRef
 	1,  // 10: bonfire.v1.SessionSummary.host_status:type_name -> bonfire.v1.HostStatus
 	2,  // 11: bonfire.v1.SessionSummary.state:type_name -> bonfire.v1.SessionState
 	11, // 12: bonfire.v1.SessionSummary.activity_kind:type_name -> bonfire.v1.ToolKind
-	41, // 13: bonfire.v1.SessionSummary.draft:type_name -> bonfire.v1.Draft
-	40, // 14: bonfire.v1.SessionSummary.background:type_name -> bonfire.v1.BackgroundTask
-	37, // 15: bonfire.v1.SessionSummary.todos:type_name -> bonfire.v1.TodoItem
+	42, // 13: bonfire.v1.SessionSummary.draft:type_name -> bonfire.v1.Draft
+	41, // 14: bonfire.v1.SessionSummary.background:type_name -> bonfire.v1.BackgroundTask
+	38, // 15: bonfire.v1.SessionSummary.todos:type_name -> bonfire.v1.TodoItem
 	3,  // 16: bonfire.v1.SessionSummary.role:type_name -> bonfire.v1.SessionRole
-	31, // 17: bonfire.v1.SessionSummary.parent:type_name -> bonfire.v1.SessionRef
-	34, // 18: bonfire.v1.SessionSummary.team:type_name -> bonfire.v1.TeamCounts
-	35, // 19: bonfire.v1.SessionSummary.brief:type_name -> bonfire.v1.Brief
+	32, // 17: bonfire.v1.SessionSummary.parent:type_name -> bonfire.v1.SessionRef
+	35, // 18: bonfire.v1.SessionSummary.team:type_name -> bonfire.v1.TeamCounts
+	36, // 19: bonfire.v1.SessionSummary.brief:type_name -> bonfire.v1.Brief
 	7,  // 20: bonfire.v1.SessionSummary.attention:type_name -> bonfire.v1.Attention
-	36, // 21: bonfire.v1.SessionSummary.escalation:type_name -> bonfire.v1.Escalation
-	26, // 22: bonfire.v1.SessionSummary.mcp_servers:type_name -> bonfire.v1.McpServerStatus
-	33, // 23: bonfire.v1.SessionSummary.handoffs:type_name -> bonfire.v1.Handoff
-	31, // 24: bonfire.v1.SessionSummary.fire_keeper_replaces:type_name -> bonfire.v1.SessionRef
+	37, // 21: bonfire.v1.SessionSummary.escalation:type_name -> bonfire.v1.Escalation
+	27, // 22: bonfire.v1.SessionSummary.mcp_servers:type_name -> bonfire.v1.McpServerStatus
+	34, // 23: bonfire.v1.SessionSummary.handoffs:type_name -> bonfire.v1.Handoff
+	32, // 24: bonfire.v1.SessionSummary.fire_keeper_replaces:type_name -> bonfire.v1.SessionRef
 	4,  // 25: bonfire.v1.Handoff.state:type_name -> bonfire.v1.HandoffState
-	31, // 26: bonfire.v1.Handoff.smith:type_name -> bonfire.v1.SessionRef
+	32, // 26: bonfire.v1.Handoff.smith:type_name -> bonfire.v1.SessionRef
 	5,  // 27: bonfire.v1.Brief.kind:type_name -> bonfire.v1.BriefKind
 	6,  // 28: bonfire.v1.Brief.source:type_name -> bonfire.v1.BriefSource
-	31, // 29: bonfire.v1.Escalation.from:type_name -> bonfire.v1.SessionRef
-	46, // 30: bonfire.v1.Escalation.attachments:type_name -> bonfire.v1.Attachment
-	31, // 31: bonfire.v1.Escalation.files_from:type_name -> bonfire.v1.SessionRef
+	32, // 29: bonfire.v1.Escalation.from:type_name -> bonfire.v1.SessionRef
+	47, // 30: bonfire.v1.Escalation.attachments:type_name -> bonfire.v1.Attachment
+	32, // 31: bonfire.v1.Escalation.files_from:type_name -> bonfire.v1.SessionRef
 	8,  // 32: bonfire.v1.TodoItem.status:type_name -> bonfire.v1.TodoStatus
-	39, // 33: bonfire.v1.BackgroundTask.workflow_progress:type_name -> bonfire.v1.WorkflowStep
-	23, // 34: bonfire.v1.SessionMeta.quotas:type_name -> bonfire.v1.Quota
-	26, // 35: bonfire.v1.SessionMeta.mcp_servers:type_name -> bonfire.v1.McpServerStatus
+	40, // 33: bonfire.v1.BackgroundTask.workflow_progress:type_name -> bonfire.v1.WorkflowStep
+	24, // 34: bonfire.v1.SessionMeta.quotas:type_name -> bonfire.v1.Quota
+	27, // 35: bonfire.v1.SessionMeta.mcp_servers:type_name -> bonfire.v1.McpServerStatus
 	10, // 36: bonfire.v1.Item.kind:type_name -> bonfire.v1.ItemKind
 	9,  // 37: bonfire.v1.Item.role:type_name -> bonfire.v1.Role
-	44, // 38: bonfire.v1.Item.image:type_name -> bonfire.v1.Image
+	45, // 38: bonfire.v1.Item.image:type_name -> bonfire.v1.Image
 	11, // 39: bonfire.v1.Item.tool_kind:type_name -> bonfire.v1.ToolKind
-	43, // 40: bonfire.v1.Item.compaction:type_name -> bonfire.v1.Compaction
-	46, // 41: bonfire.v1.Item.attachments:type_name -> bonfire.v1.Attachment
-	38, // 42: bonfire.v1.Item.api_error:type_name -> bonfire.v1.ApiError
+	44, // 40: bonfire.v1.Item.compaction:type_name -> bonfire.v1.Compaction
+	47, // 41: bonfire.v1.Item.attachments:type_name -> bonfire.v1.Attachment
+	39, // 42: bonfire.v1.Item.api_error:type_name -> bonfire.v1.ApiError
 	13, // 43: bonfire.v1.Step.kind:type_name -> bonfire.v1.StepKind
-	43, // 44: bonfire.v1.Step.compaction:type_name -> bonfire.v1.Compaction
-	38, // 45: bonfire.v1.Step.api_error:type_name -> bonfire.v1.ApiError
-	48, // 46: bonfire.v1.Step.tools:type_name -> bonfire.v1.ToolTally
+	44, // 44: bonfire.v1.Step.compaction:type_name -> bonfire.v1.Compaction
+	39, // 45: bonfire.v1.Step.api_error:type_name -> bonfire.v1.ApiError
+	49, // 46: bonfire.v1.Step.tools:type_name -> bonfire.v1.ToolTally
 	11, // 47: bonfire.v1.ToolTally.kind:type_name -> bonfire.v1.ToolKind
-	47, // 48: bonfire.v1.Turn.steps:type_name -> bonfire.v1.Step
-	50, // 49: bonfire.v1.Turn.stats:type_name -> bonfire.v1.TurnStats
+	48, // 48: bonfire.v1.Turn.steps:type_name -> bonfire.v1.Step
+	51, // 49: bonfire.v1.Turn.stats:type_name -> bonfire.v1.TurnStats
 	12, // 50: bonfire.v1.Turn.state:type_name -> bonfire.v1.TurnState
-	49, // 51: bonfire.v1.Turn.edits:type_name -> bonfire.v1.FileEdit
+	50, // 51: bonfire.v1.Turn.edits:type_name -> bonfire.v1.FileEdit
 	11, // 52: bonfire.v1.Turn.activity_kind:type_name -> bonfire.v1.ToolKind
-	46, // 53: bonfire.v1.Turn.prompt_attachments:type_name -> bonfire.v1.Attachment
-	46, // 54: bonfire.v1.Turn.images:type_name -> bonfire.v1.Attachment
-	46, // 55: bonfire.v1.Turn.shared:type_name -> bonfire.v1.Attachment
-	46, // 56: bonfire.v1.Turn.interjection_attachments:type_name -> bonfire.v1.Attachment
-	52, // 57: bonfire.v1.Question.options:type_name -> bonfire.v1.QuestionOption
-	53, // 58: bonfire.v1.Questions.questions:type_name -> bonfire.v1.Question
+	47, // 53: bonfire.v1.Turn.prompt_attachments:type_name -> bonfire.v1.Attachment
+	47, // 54: bonfire.v1.Turn.images:type_name -> bonfire.v1.Attachment
+	47, // 55: bonfire.v1.Turn.shared:type_name -> bonfire.v1.Attachment
+	47, // 56: bonfire.v1.Turn.interjection_attachments:type_name -> bonfire.v1.Attachment
+	53, // 57: bonfire.v1.Question.options:type_name -> bonfire.v1.QuestionOption
+	54, // 58: bonfire.v1.Questions.questions:type_name -> bonfire.v1.Question
 	16, // 59: bonfire.v1.PermissionGrant.scope:type_name -> bonfire.v1.PermissionScope
 	16, // 60: bonfire.v1.PermissionRequest.scopes:type_name -> bonfire.v1.PermissionScope
-	56, // 61: bonfire.v1.PermissionRequest.grants:type_name -> bonfire.v1.PermissionGrant
-	57, // 62: bonfire.v1.PermissionRequest.options:type_name -> bonfire.v1.PermissionOption
-	59, // 63: bonfire.v1.Dialog.options:type_name -> bonfire.v1.DialogOption
-	31, // 64: bonfire.v1.Interaction.session:type_name -> bonfire.v1.SessionRef
+	57, // 61: bonfire.v1.PermissionRequest.grants:type_name -> bonfire.v1.PermissionGrant
+	58, // 62: bonfire.v1.PermissionRequest.options:type_name -> bonfire.v1.PermissionOption
+	60, // 63: bonfire.v1.Dialog.options:type_name -> bonfire.v1.DialogOption
+	32, // 64: bonfire.v1.Interaction.session:type_name -> bonfire.v1.SessionRef
 	15, // 65: bonfire.v1.Interaction.via:type_name -> bonfire.v1.InteractionVia
 	14, // 66: bonfire.v1.Interaction.state:type_name -> bonfire.v1.InteractionState
-	54, // 67: bonfire.v1.Interaction.question:type_name -> bonfire.v1.Questions
-	55, // 68: bonfire.v1.Interaction.plan:type_name -> bonfire.v1.PlanReview
-	58, // 69: bonfire.v1.Interaction.permission:type_name -> bonfire.v1.PermissionRequest
-	60, // 70: bonfire.v1.Interaction.dialog:type_name -> bonfire.v1.Dialog
-	61, // 71: bonfire.v1.Interaction.form:type_name -> bonfire.v1.FormRequest
-	31, // 72: bonfire.v1.Interaction.handled_by:type_name -> bonfire.v1.SessionRef
-	62, // 73: bonfire.v1.Interaction.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	71, // 74: bonfire.v1.Interaction.resolution:type_name -> bonfire.v1.Resolution
-	64, // 75: bonfire.v1.Answers.answers:type_name -> bonfire.v1.Answer
+	55, // 67: bonfire.v1.Interaction.question:type_name -> bonfire.v1.Questions
+	56, // 68: bonfire.v1.Interaction.plan:type_name -> bonfire.v1.PlanReview
+	59, // 69: bonfire.v1.Interaction.permission:type_name -> bonfire.v1.PermissionRequest
+	61, // 70: bonfire.v1.Interaction.dialog:type_name -> bonfire.v1.Dialog
+	62, // 71: bonfire.v1.Interaction.form:type_name -> bonfire.v1.FormRequest
+	32, // 72: bonfire.v1.Interaction.handled_by:type_name -> bonfire.v1.SessionRef
+	63, // 73: bonfire.v1.Interaction.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	72, // 74: bonfire.v1.Interaction.resolution:type_name -> bonfire.v1.Resolution
+	65, // 75: bonfire.v1.Answers.answers:type_name -> bonfire.v1.Answer
 	17, // 76: bonfire.v1.PlanDecision.mode:type_name -> bonfire.v1.PlanMode
 	16, // 77: bonfire.v1.PermissionDecision.scope:type_name -> bonfire.v1.PermissionScope
-	65, // 78: bonfire.v1.Resolution.answers:type_name -> bonfire.v1.Answers
-	66, // 79: bonfire.v1.Resolution.plan:type_name -> bonfire.v1.PlanDecision
-	67, // 80: bonfire.v1.Resolution.permission:type_name -> bonfire.v1.PermissionDecision
-	68, // 81: bonfire.v1.Resolution.dialog:type_name -> bonfire.v1.DialogChoice
-	70, // 82: bonfire.v1.Resolution.hand_back:type_name -> bonfire.v1.HandBack
-	69, // 83: bonfire.v1.Resolution.form:type_name -> bonfire.v1.FormDecision
+	66, // 78: bonfire.v1.Resolution.answers:type_name -> bonfire.v1.Answers
+	67, // 79: bonfire.v1.Resolution.plan:type_name -> bonfire.v1.PlanDecision
+	68, // 80: bonfire.v1.Resolution.permission:type_name -> bonfire.v1.PermissionDecision
+	69, // 81: bonfire.v1.Resolution.dialog:type_name -> bonfire.v1.DialogChoice
+	71, // 82: bonfire.v1.Resolution.hand_back:type_name -> bonfire.v1.HandBack
+	70, // 83: bonfire.v1.Resolution.form:type_name -> bonfire.v1.FormDecision
 	19, // 84: bonfire.v1.SendRefusal.refusal:type_name -> bonfire.v1.Refusal
 	18, // 85: bonfire.v1.SendRefusal.delivery:type_name -> bonfire.v1.Delivery
-	62, // 86: bonfire.v1.AlreadyResolved.resolved_by:type_name -> bonfire.v1.ResolvedBy
-	71, // 87: bonfire.v1.AlreadyResolved.resolution:type_name -> bonfire.v1.Resolution
-	72, // 88: bonfire.v1.Error.refusal:type_name -> bonfire.v1.SendRefusal
-	73, // 89: bonfire.v1.Error.already_resolved:type_name -> bonfire.v1.AlreadyResolved
-	76, // 90: bonfire.v1.SetupCheck.agents:type_name -> bonfire.v1.AgentSetup
-	91, // [91:91] is the sub-list for method output_type
-	91, // [91:91] is the sub-list for method input_type
-	91, // [91:91] is the sub-list for extension type_name
-	91, // [91:91] is the sub-list for extension extendee
-	0,  // [0:91] is the sub-list for field type_name
+	63, // 86: bonfire.v1.AlreadyResolved.resolved_by:type_name -> bonfire.v1.ResolvedBy
+	72, // 87: bonfire.v1.AlreadyResolved.resolution:type_name -> bonfire.v1.Resolution
+	20, // 88: bonfire.v1.HostProblem.kind:type_name -> bonfire.v1.HostProblemKind
+	73, // 89: bonfire.v1.Error.refusal:type_name -> bonfire.v1.SendRefusal
+	74, // 90: bonfire.v1.Error.already_resolved:type_name -> bonfire.v1.AlreadyResolved
+	75, // 91: bonfire.v1.Error.host_problem:type_name -> bonfire.v1.HostProblem
+	78, // 92: bonfire.v1.SetupCheck.agents:type_name -> bonfire.v1.AgentSetup
+	93, // [93:93] is the sub-list for method output_type
+	93, // [93:93] is the sub-list for method input_type
+	93, // [93:93] is the sub-list for extension type_name
+	93, // [93:93] is the sub-list for extension extendee
+	0,  // [0:93] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_types_proto_init() }
@@ -8503,17 +8664,18 @@ func file_bonfire_v1_types_proto_init() {
 		(*Resolution_HandBack)(nil),
 		(*Resolution_Form)(nil),
 	}
-	file_bonfire_v1_types_proto_msgTypes[54].OneofWrappers = []any{
+	file_bonfire_v1_types_proto_msgTypes[55].OneofWrappers = []any{
 		(*Error_Refusal)(nil),
 		(*Error_AlreadyResolved)(nil),
+		(*Error_HostProblem)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_types_proto_rawDesc), len(file_bonfire_v1_types_proto_rawDesc)),
-			NumEnums:      20,
-			NumMessages:   57,
+			NumEnums:      21,
+			NumMessages:   58,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

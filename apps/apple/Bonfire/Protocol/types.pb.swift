@@ -34,6 +34,9 @@ public nonisolated enum Bonfire_V1_EnvStatus: SwiftProtobuf.Enum, Swift.CaseIter
   /// WSL "follow" mode: the distribution is stopped.
   case sleeping // = 4
   case error // = 5
+
+  /// The daemon is starting its headless herdr server.
+  case hostStarting // = 6
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -48,6 +51,7 @@ public nonisolated enum Bonfire_V1_EnvStatus: SwiftProtobuf.Enum, Swift.CaseIter
     case 3: self = .hostDown
     case 4: self = .sleeping
     case 5: self = .error
+    case 6: self = .hostStarting
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -60,6 +64,7 @@ public nonisolated enum Bonfire_V1_EnvStatus: SwiftProtobuf.Enum, Swift.CaseIter
     case .hostDown: return 3
     case .sleeping: return 4
     case .error: return 5
+    case .hostStarting: return 6
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -72,6 +77,7 @@ public nonisolated enum Bonfire_V1_EnvStatus: SwiftProtobuf.Enum, Swift.CaseIter
     .hostDown,
     .sleeping,
     .error,
+    .hostStarting,
   ]
 
 }
@@ -1087,6 +1093,52 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     .notConfirmed,
     .pinned,
     .openElsewhere,
+  ]
+
+}
+
+public nonisolated enum Bonfire_V1_HostProblemKind: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public typealias RawValue = Int
+  case unspecified // = 0
+  case missing // = 1
+  case tooOld // = 2
+  case startFailed // = 3
+  case autostartOff // = 4
+  case UNRECOGNIZED(Int)
+
+  public init() {
+    self = .unspecified
+  }
+
+  public init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .missing
+    case 2: self = .tooOld
+    case 3: self = .startFailed
+    case 4: self = .autostartOff
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  public var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .missing: return 1
+    case .tooOld: return 2
+    case .startFailed: return 3
+    case .autostartOff: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  public static let allCases: [Bonfire_V1_HostProblemKind] = [
+    .unspecified,
+    .missing,
+    .tooOld,
+    .startFailed,
+    .autostartOff,
   ]
 
 }
@@ -3781,6 +3833,24 @@ public nonisolated struct Bonfire_V1_AlreadyResolved: Sendable {
   fileprivate var _resolution: Bonfire_V1_Resolution? = nil
 }
 
+public nonisolated struct Bonfire_V1_HostProblem: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var kind: Bonfire_V1_HostProblemKind = .unspecified
+
+  public var version: String = String()
+
+  public var minVersion: String = String()
+
+  public var detail: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 public nonisolated struct Bonfire_V1_Error: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -3812,11 +3882,20 @@ public nonisolated struct Bonfire_V1_Error: Sendable {
     set {detail = .alreadyResolved(newValue)}
   }
 
+  public var hostProblem: Bonfire_V1_HostProblem {
+    get {
+      if case .hostProblem(let v)? = detail {return v}
+      return Bonfire_V1_HostProblem()
+    }
+    set {detail = .hostProblem(newValue)}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Detail: Equatable, Sendable {
     case refusal(Bonfire_V1_SendRefusal)
     case alreadyResolved(Bonfire_V1_AlreadyResolved)
+    case hostProblem(Bonfire_V1_HostProblem)
 
   }
 
@@ -3833,7 +3912,7 @@ public nonisolated struct Bonfire_V1_SetupCheck: Sendable {
   /// Empty when herdr is not found.
   public var herdrVersion: String = String()
 
-  /// herdr is found, new enough and running.
+  /// herdr is found, new enough and either running or set to autostart.
   public var herdrOk: Bool = false
 
   public var agents: [Bonfire_V1_AgentSetup] = []
@@ -3874,7 +3953,7 @@ public nonisolated struct Bonfire_V1_AgentSetup: Sendable {
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_EnvStatus: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ENV_STATUS_UNSPECIFIED\0\u{1}ENV_STATUS_ONLINE\0\u{1}ENV_STATUS_OFFLINE\0\u{1}ENV_STATUS_HOST_DOWN\0\u{1}ENV_STATUS_SLEEPING\0\u{1}ENV_STATUS_ERROR\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ENV_STATUS_UNSPECIFIED\0\u{1}ENV_STATUS_ONLINE\0\u{1}ENV_STATUS_OFFLINE\0\u{1}ENV_STATUS_HOST_DOWN\0\u{1}ENV_STATUS_SLEEPING\0\u{1}ENV_STATUS_ERROR\0\u{1}ENV_STATUS_HOST_STARTING\0")
 }
 
 nonisolated extension Bonfire_V1_HostStatus: SwiftProtobuf._ProtoNameProviding {
@@ -3951,6 +4030,10 @@ nonisolated extension Bonfire_V1_Delivery: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension Bonfire_V1_Refusal: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REFUSAL_UNSPECIFIED\0\u{1}REFUSAL_DIALOG_OPEN\0\u{1}REFUSAL_INPUT_DRAFT\0\u{1}REFUSAL_PANE_CHANGED\0\u{1}REFUSAL_SESSION_OFFLINE\0\u{1}REFUSAL_ENV_OFFLINE\0\u{1}REFUSAL_BUSY\0\u{1}REFUSAL_NOT_CONFIRMED\0\u{2}I\u{1}REFUSAL_PINNED\0\u{1}REFUSAL_OPEN_ELSEWHERE\0")
+}
+
+nonisolated extension Bonfire_V1_HostProblemKind: SwiftProtobuf._ProtoNameProviding {
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0HOST_PROBLEM_KIND_UNSPECIFIED\0\u{1}HOST_PROBLEM_KIND_MISSING\0\u{1}HOST_PROBLEM_KIND_TOO_OLD\0\u{1}HOST_PROBLEM_KIND_START_FAILED\0\u{1}HOST_PROBLEM_KIND_AUTOSTART_OFF\0")
 }
 
 nonisolated extension Bonfire_V1_Machine: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -8425,9 +8508,54 @@ nonisolated extension Bonfire_V1_AlreadyResolved: SwiftProtobuf.Message, SwiftPr
   }
 }
 
+nonisolated extension Bonfire_V1_HostProblem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".HostProblem"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}version\0\u{3}min_version\0\u{1}detail\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularEnumField(value: &self.kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.version) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.minVersion) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.detail) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.kind != .unspecified {
+      try visitor.visitSingularEnumField(value: self.kind, fieldNumber: 1)
+    }
+    if !self.version.isEmpty {
+      try visitor.visitSingularStringField(value: self.version, fieldNumber: 2)
+    }
+    if !self.minVersion.isEmpty {
+      try visitor.visitSingularStringField(value: self.minVersion, fieldNumber: 3)
+    }
+    if !self.detail.isEmpty {
+      try visitor.visitSingularStringField(value: self.detail, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_HostProblem, rhs: Bonfire_V1_HostProblem) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.version != rhs.version {return false}
+    if lhs.minVersion != rhs.minVersion {return false}
+    if lhs.detail != rhs.detail {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Bonfire_V1_Error: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Error"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}code\0\u{1}message\0\u{3}in_flight\0\u{2}\u{7}refusal\0\u{3}already_resolved\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}code\0\u{1}message\0\u{3}in_flight\0\u{2}\u{7}refusal\0\u{3}already_resolved\0\u{3}host_problem\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -8464,6 +8592,19 @@ nonisolated extension Bonfire_V1_Error: SwiftProtobuf.Message, SwiftProtobuf._Me
           self.detail = .alreadyResolved(v)
         }
       }()
+      case 12: try {
+        var v: Bonfire_V1_HostProblem?
+        var hadOneofValue = false
+        if let current = self.detail {
+          hadOneofValue = true
+          if case .hostProblem(let m) = current {v = m}
+        }
+        try decoder.decodeSingularMessageField(value: &v)
+        if let v = v {
+          if hadOneofValue {try decoder.handleConflictingOneOf()}
+          self.detail = .hostProblem(v)
+        }
+      }()
       default: break
       }
     }
@@ -8491,6 +8632,10 @@ nonisolated extension Bonfire_V1_Error: SwiftProtobuf.Message, SwiftProtobuf._Me
     case .alreadyResolved?: try {
       guard case .alreadyResolved(let v)? = self.detail else { preconditionFailure() }
       try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+    }()
+    case .hostProblem?: try {
+      guard case .hostProblem(let v)? = self.detail else { preconditionFailure() }
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
     }()
     case nil: break
     }

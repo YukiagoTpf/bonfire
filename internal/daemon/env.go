@@ -51,15 +51,16 @@ type Env struct {
 	requests chan func()
 	stopped  chan struct{} // closed when Run returns
 
-	mu        sync.Mutex
-	sessions  map[string]*session // by session id
-	byPane    map[string]*session
-	uplink    Uplink
-	hostUp    bool
-	reported  []byte // last SessionsReport, to skip duplicates
-	watched   []string
-	expected  map[string]string // session id or "pane:<id>" -> launcher, for our launches
-	ambiguous map[string]bool   // sessions seen in more than one pane
+	mu           sync.Mutex
+	sessions     map[string]*session // by session id
+	byPane       map[string]*session
+	uplink       Uplink
+	hostUp       bool
+	hostStarting bool
+	reported     []byte // last SessionsReport, to skip duplicates
+	watched      []string
+	expected     map[string]string // session id or "pane:<id>" -> launcher, for our launches
+	ambiguous    map[string]bool   // sessions seen in more than one pane
 	// Agent session id of each pane we launched an agent in, kept in
 	// launchesFile ("" keeps it in memory only) across restarts.
 	paneSession  map[string]string
@@ -584,13 +585,44 @@ func hostStatus(s string) pb.HostStatus {
 }
 
 func (e *Env) setHostUp(ctx context.Context, up bool) {
+	status := pb.EnvStatus_ENV_STATUS_HOST_DOWN
+	if up {
+		status = pb.EnvStatus_ENV_STATUS_ONLINE
+	}
+	e.setHostStatus(ctx, status, false)
+}
+
+func (e *Env) setStarterStatus(ctx context.Context, status pb.EnvStatus) {
+	e.setHostStatus(ctx, status, true)
+}
+
+func (e *Env) setHostStatus(ctx context.Context, status pb.EnvStatus, fromStarter bool) {
 	e.mu.Lock()
-	changed := e.hostUp != up
-	e.hostUp = up
+	if e.hostStarting && !fromStarter {
+		e.mu.Unlock()
+		return
+	}
+	changed := e.hostStatusLocked() != status
+	e.hostUp = status == pb.EnvStatus_ENV_STATUS_ONLINE
+	e.hostStarting = status == pb.EnvStatus_ENV_STATUS_HOST_STARTING
 	link := e.uplink
 	e.mu.Unlock()
 	if changed && link != nil {
 		e.send(ctx, link, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: e.Info()}}})
+	}
+	if changed && fromStarter && status == pb.EnvStatus_ENV_STATUS_ONLINE {
+		e.Kick()
+	}
+}
+
+func (e *Env) hostStatusLocked() pb.EnvStatus {
+	switch {
+	case e.hostStarting:
+		return pb.EnvStatus_ENV_STATUS_HOST_STARTING
+	case e.hostUp:
+		return pb.EnvStatus_ENV_STATUS_ONLINE
+	default:
+		return pb.EnvStatus_ENV_STATUS_HOST_DOWN
 	}
 }
 
@@ -598,17 +630,14 @@ func (e *Env) setHostUp(ctx context.Context, up bool) {
 func (e *Env) Idle() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return !e.hostUp && len(e.sessions) == 0
+	return !e.hostUp && !e.hostStarting && len(e.sessions) == 0
 }
 
 // Info describes the environment for DaemonHello and EnvUpdate.
 func (e *Env) Info() *pb.EnvInfo {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	info := &pb.EnvInfo{EnvId: e.ID, Name: e.ID, Os: runtime.GOOS, Arch: runtime.GOARCH, HostKind: "herdr", Status: pb.EnvStatus_ENV_STATUS_ONLINE}
-	if !e.hostUp {
-		info.Status = pb.EnvStatus_ENV_STATUS_HOST_DOWN
-	}
+	info := &pb.EnvInfo{EnvId: e.ID, Name: e.ID, Os: runtime.GOOS, Arch: runtime.GOARCH, HostKind: "herdr", Status: e.hostStatusLocked()}
 	for kind, ad := range e.adapters {
 		a := &pb.AgentInfo{Kind: kind, Actions: agent.Actions(ad)}
 		if kind == "agy" {

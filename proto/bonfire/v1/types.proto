@@ -91,6 +91,8 @@ enum EnvStatus {
   // WSL "follow" mode: the distribution is stopped.
   ENV_STATUS_SLEEPING = 4;
   ENV_STATUS_ERROR = 5;
+  // The daemon is starting its headless herdr server.
+  ENV_STATUS_HOST_STARTING = 6;
 }
 
 message AgentInfo {
@@ -1232,6 +1234,21 @@ message AlreadyResolved {
   Resolution resolution = 2;
 }
 
+enum HostProblemKind {
+  HOST_PROBLEM_KIND_UNSPECIFIED = 0;
+  HOST_PROBLEM_KIND_MISSING = 1;
+  HOST_PROBLEM_KIND_TOO_OLD = 2;
+  HOST_PROBLEM_KIND_START_FAILED = 3;
+  HOST_PROBLEM_KIND_AUTOSTART_OFF = 4;
+}
+
+message HostProblem {
+  HostProblemKind kind = 1;
+  string version = 2;
+  string min_version = 3;
+  string detail = 4;
+}
+
 message Error {
   // Machine-readable code, see docs/protocol.md §10.
   string code = 1;
@@ -1241,6 +1258,7 @@ message Error {
   oneof detail {
     SendRefusal refusal = 10;
     AlreadyResolved already_resolved = 11;
+    HostProblem host_problem = 12;
   }
 }
 
@@ -1249,7 +1267,7 @@ message Error {
 message SetupCheck {
   // Empty when herdr is not found.
   string herdr_version = 1;
-  // herdr is found, new enough and running.
+  // herdr is found, new enough and either running or set to autostart.
   bool herdr_ok = 2;
   repeated AgentSetup agents = 3;
   // Problems and how to fix them, one line each, in English.

@@ -766,7 +766,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | 字段 | 说明 |
 | --- | --- |
 | `herdr_version` | 找到的 herdr 的版本；没找到是空 |
-| `herdr_ok` | herdr 找到了、不低于 0.9.2、在运行 |
+| `herdr_ok` | herdr 找到了、不低于 0.9.2，且已在运行或允许 daemon 自动启动 |
 | `agents[]` | `AgentSetup{name, found, version, hooks_ok}`：`claude`、`codex`、`pi`、`agy` 各一条。`found` 是 PATH 里找得到；`hooks_ok` 是 herdr 给它的集成（`herdr integration status` 里是 `current`）装好了、是新的。Agy 的集成名是 `antigravity-cli` |
 | `notes[]` | 有问题的项和修法，一项一行，英文（同 `bonfire doctor` 的输出） |
 | `checked_at_ms` | 查的时间 |
@@ -1350,6 +1350,7 @@ Claude 在还没输出时被中断，会把刚收到的消息退回终端输入�
 - 首条消息带文件（2026-11-04）：`StartSession{attachments}`，文件先用 `POST /v1/uploads?env=…` 传上去（第 3.4 节）。daemon 把它们放在收件箱的暂存目录 `inbox/new/<blob id>/`；agent 就绪、要发首条消息时挪进这个会话的收件箱，再和 `prompt` 一起照 `SendMessage{attachments}` 发（`features.md` 第 4.2 节）。`blob_id` 不对回 `invalid`。暂存目录里没用上的文件和收件箱一样 7 天后删。
 - 恢复已结束的会话：也用 `StartSession`。用户在电脑上自己开的会话没有启动配置，`launcher` 留空时 daemon 按会话 id 前面的 agent 用它的第一个启动配置；带上 `resume_agent_session_id`（给会话 ref 即可，daemon 去掉 `<agent>:` 前缀）、原来的 `cwd`、`launcher`、`workspace`。daemon 用 `claude --resume`、`codex resume`、`pi --session-id` 或 `agy --conversation` 在新窗格恢复原来的会话 id。
   - 恢复之前 daemon 先现看一遍 herdr（`ui-research.md` R18）：这个会话已经在一个窗格里开着（比如刚在电脑上开的），就不再开第二份，直接回那个会话的摘要，App 接着往那里发；开在好几个窗格里、或者要带别的模型、强度、权限恢复，回 `refused`、`open_elsewhere`。两份 agent 写同一个对话记录会互相盖掉。
+- hub 会把 `StartSession` 转给处于 `HOST_DOWN` 或 `HOST_STARTING` 的环境。daemon 最多等约 15 秒让 herdr 就绪，然后开窗格。等不到就回 `host_unavailable`，hub 原样转发。
 - 都像发消息一样往输入框里打字，所以先过第 8.1 节的检查（对话框、草稿），另外 agent 正在工作时拒绝：`busy`。
 - 同一个会话的这些请求和发消息一个接一个做，不会往打开着的选择器里打字。
 - 客户端可以在 `Compact` 应答前显示进度。压缩结果由 `compacted` 条目或步骤报告（第 5.1 节）；旧记录也可用上下文用量或压缩轮次的结束判断。Firelink 等 daemon 应答超时时，压缩仍可能在执行。
@@ -1584,6 +1585,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `invalid` | 请求本身不对：格式、取值、长度，或者和当前状态对不上（比如撤回的那条和屏上的对不上，第 6.5 节） |
 | `not_found` | 机器、会话、交互、文件不存在，或者要找的东西不在了 |
 | `env_offline` | 那台机器的环境不在线 |
+| `host_unavailable` | herdr 无法启动，见 `Error.host_problem` |
 | `already_resolved`、`prompt_changed`、`expired` | 见第 7.2 节 |
 | `refused` | 往终端里打字的请求被拒（发消息、改设置、排队操作、回退……），原因见 `detail` 里的 `refusal`（第 8.1 节） |
 | `attach_busy` | 终端接管位被占 |
@@ -1591,6 +1593,10 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `rate_limited` | 按频率限制暂时拒绝请求，例如 `CreateInvite`（第 9.7 节）和 `RequestLocalPairing`（第 9.8 节） |
 | `disconnected` | 等应答时连接断了，带 `in_flight`（可能已经执行）。hub 转给机器的请求遇到机器断线，客户端收到的也是它 |
 | `internal` | 其它，包括 hub 等机器的应答超时（第 11.10 节） |
+
+`Error.detail` 的 `host_problem`（字段 12）带 `kind`、`version`、`min_version` 和可选的简短 `detail`。原因包括 `MISSING`（找不到）、`TOO_OLD`（版本旧或未知）、`START_FAILED`（启动失败或超时）、`AUTOSTART_OFF`（已关闭自动启动）。`Error.message` 给出英文处理方法。
+
+`FireKeeperSwapStatus.problem` 对应 `herdr_missing`、`herdr_too_old`、`herdr_down`，最后一项涵盖启动失败和自动启动已关闭。
 
 大小上限：
 
@@ -1623,7 +1629,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 | 事件 | 说明 |
 | --- | --- |
-| `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、WSL 在睡（`sleeping`）、就绪检查的结果（`setup`，第 5.8 节）。`offline` 是 hub 在机器断线时自己标的 |
+| `EnvUpdate{env}` | 环境（`EnvInfo`）变了：上线、出错、herdr 没在跑（`host_down`）、daemon 正在启动 herdr（`ENV_STATUS_HOST_STARTING = 6`）、WSL 在睡（`sleeping`）、就绪检查的结果（`setup`，第 5.8 节）。`offline` 是 hub 在机器断线时自己标的 |
 | `SessionsReport{env_id, sessions[]}` | 这个环境里在跑的会话的全量列表（`DaemonSession`）：宿主状态、窗格位置、agent 会话 id、标题、目录、启动配置、工作区和标签页、是不是 Bonfire 开的、挂没挂 hook、`waiting`、`sleeping`、`busy_default`、`history`、任务 emoji（`emoji`，第 5.2 节）、仓库和仓库头像（`repo`、`repo_avatar`，第 5.4 节）、简报（`digest_brief`、`turn_digest`、`turn_digest_seq`，第 5.7 节）；插件还报 `group`、`subgroup`、`board_column` 和 `forget`（第 11.11 节）。列表一变就推，另外每 10 秒兜底推一次 |
 | `ItemsReport` | 新条目，和这批行说的设置、用量（`meta`，第 5.1 节）以及结构化待办列表（`todos[]`、`todos_set`）。带 `history` 和两个游标：`prev_cursor`（这批接在哪之后）、`cursor`（这批读到哪）。游标是 daemon 自己定的不透明字符串，hub 只比较是否相等：`prev_cursor` 等于 hub 手里的游标才追加，hub 写进库里以后回 `ItemsAck{cursor}`；对不上时回 `ItemsAck{cursor: hub 手里的, resync: true}`，daemon 从那里重报。`rewritten` 为真：对话记录被改写了，hub 扔掉手里那份从头来 |
 | `InteractionOpened`、`InteractionClosed` | 见第 11.3 节 |

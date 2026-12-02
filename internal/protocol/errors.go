@@ -14,6 +14,7 @@ const (
 	CodeUnsupported     = "unsupported"
 	CodeNotFound        = "not_found"
 	CodeEnvOffline      = "env_offline"
+	CodeHostUnavailable = "host_unavailable"
 	CodeAlreadyResolved = "already_resolved"
 	CodePromptChanged   = "prompt_changed"
 	CodeExpired         = "expired"

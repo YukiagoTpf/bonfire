@@ -28,7 +28,9 @@ type Config struct {
 	Policy    Policy           `toml:"policy"`
 	// herdr socket path; empty for herdr's default.
 	HerdrSocket string `toml:"herdr_socket"`
-	// herdr executable for terminal streams; empty to look it up.
+	// Start herdr when the daemon starts or needs to open a pane. Default: on.
+	HerdrAutostart *bool `toml:"herdr_autostart"`
+	// herdr executable for startup and terminal streams; empty to look it up.
 	HerdrPath string `toml:"herdr_path"`
 	// Update to newer builds from the hub on its own; on unless set to
 	// false (docs/architecture.md §14.2). `bonfire update` works either way.

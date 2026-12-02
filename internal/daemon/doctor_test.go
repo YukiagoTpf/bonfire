@@ -134,8 +134,9 @@ func TestDoctorProblems(t *testing.T) {
 		}
 		return "", errors.New("exit status 2")
 	}
+	d.DisableHerdrAutostart = true
 	r = d.Check(context.Background())
-	if it := item(r, "herdr"); it.State != "fail" || it.Detail != "0.9.4, not running" {
+	if it := item(r, "herdr"); it.State != "fail" || it.Detail != "0.9.4, not running" || !strings.Contains(it.Fix, "herdr_autostart = true") {
 		t.Errorf("herdr %+v", it)
 	}
 	if it := item(r, "claude"); it.State != "fail" || !strings.Contains(it.Detail, "could not say") {
@@ -211,7 +212,8 @@ func TestDoctorFakePath(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	sock := filepath.Join(dir, "h.sock")
-	d := NewDoctor(sock, nil)
+	autostart := false
+	d := NewDoctor(&Config{HerdrSocket: sock, HerdrAutostart: &autostart}, nil)
 	d.LookPath = func(name string) (string, error) {
 		if p := filepath.Join(bin, name); fileExists(p) {
 			return p, nil

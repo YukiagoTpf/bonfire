@@ -183,7 +183,11 @@ func (h *Hub) runFireKeeperSwap(s *pb.FireKeeperSwapStatus, start *pb.StartSessi
 		Body: &pb.Envelope_StartSession{StartSession: validate},
 	}, callTimeout)
 	if err != nil || reply.GetOk() == nil {
-		h.advanceFireKeeperSwap(s, swapFailed, "target_unavailable")
+		problem := fireKeeperHostProblem(err)
+		if problem == "" {
+			problem = "target_unavailable"
+		}
+		h.advanceFireKeeperSwap(s, swapFailed, problem)
 		return
 	}
 
@@ -236,7 +240,11 @@ func (h *Hub) runFireKeeperSwap(s *pb.FireKeeperSwapStatus, start *pb.StartSessi
 	if err != nil {
 		var pe *protocol.Error
 		if errors.As(err, &pe) && !pe.Msg.GetInFlight() && pe.Code() != protocol.CodeDisconnected {
-			h.advanceFireKeeperSwap(s, swapFailed, "start_failed")
+			problem := fireKeeperHostProblem(err)
+			if problem == "" {
+				problem = "start_failed"
+			}
+			h.advanceFireKeeperSwap(s, swapFailed, problem)
 		} else {
 			h.advanceFireKeeperSwap(s, swapUnknown, "start_unknown")
 		}
@@ -244,6 +252,23 @@ func (h *Hub) runFireKeeperSwap(s *pb.FireKeeperSwapStatus, start *pb.StartSessi
 	}
 	s.Replacement, s.Agent = cloneRef(got.Ref), got.Agent
 	h.advanceFireKeeperSwap(s, swapSucceeded, "")
+}
+
+func fireKeeperHostProblem(err error) string {
+	var pe *protocol.Error
+	if !errors.As(err, &pe) || pe.Code() != protocol.CodeHostUnavailable || pe.Msg.GetInFlight() {
+		return ""
+	}
+	switch pe.Msg.GetHostProblem().GetKind() {
+	case pb.HostProblemKind_HOST_PROBLEM_KIND_MISSING:
+		return "herdr_missing"
+	case pb.HostProblemKind_HOST_PROBLEM_KIND_TOO_OLD:
+		return "herdr_too_old"
+	case pb.HostProblemKind_HOST_PROBLEM_KIND_START_FAILED, pb.HostProblemKind_HOST_PROBLEM_KIND_AUTOSTART_OFF:
+		return "herdr_down"
+	default:
+		return ""
+	}
 }
 
 func canSwapHandoff(s *pb.SessionSummary) bool {

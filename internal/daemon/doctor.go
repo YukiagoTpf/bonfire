@@ -48,8 +48,9 @@ type Doctor struct {
 	// Output runs a program and returns its output, stdout and stderr.
 	Output func(ctx context.Context, path string, args ...string) (string, error)
 	// Ping asks the running herdr for its version.
-	Ping   func(ctx context.Context) (string, error)
-	Getenv func(string) string
+	Ping                  func(ctx context.Context) (string, error)
+	DisableHerdrAutostart bool
+	Getenv                func(string) string
 	// The hub, when paired; nil skips that check (the daemon knows from
 	// its connection).
 	Creds  *Credentials
@@ -61,19 +62,18 @@ type Doctor struct {
 	RuntimeHost      runtime.Host
 }
 
-// NewDoctor checks this computer: herdr at its socket (cfg.HerdrSocket or
-// herdr's default).
-func NewDoctor(socket string, creds *Credentials) *Doctor {
+// NewDoctor checks this computer, using the daemon's herdr configuration.
+func NewDoctor(cfg *Config, creds *Credentials) *Doctor {
 	return &Doctor{
-		LookPath: findProgram,
-		Output: func(ctx context.Context, path string, args ...string) (string, error) {
-			cmd := exec.CommandContext(ctx, path, args...)
-			sysproc.HideWindow(cmd)
-			b, err := cmd.CombinedOutput()
-			return string(b), err
+		LookPath: func(name string) (string, error) {
+			if name == "herdr" {
+				return findHerdr(cfg.HerdrPath)
+			}
+			return exec.LookPath(name)
 		},
+		Output: programOutput,
 		Ping: func(ctx context.Context) (string, error) {
-			sock := socket
+			sock := cfg.HerdrSocket
 			if sock == "" {
 				var err error
 				if sock, err = herdr.DefaultSocketPath(); err != nil {
@@ -86,18 +86,26 @@ func NewDoctor(socket string, creds *Credentials) *Doctor {
 			}
 			return p.Version, nil
 		},
-		Getenv: os.Getenv,
-		Creds:  creds,
-		Client: certpin.Client,
+		DisableHerdrAutostart: cfg.HerdrAutostart != nil && !*cfg.HerdrAutostart,
+		Getenv:                os.Getenv,
+		Creds:                 creds,
+		Client:                certpin.Client,
 	}
 }
 
-// findProgram is exec.LookPath, and herdr where its installers put it.
-func findProgram(name string) (string, error) {
-	if name == "herdr" {
-		return herdr.FindBinary()
+func findHerdr(path string) (string, error) {
+	if path != "" {
+		return exec.LookPath(path)
 	}
-	return exec.LookPath(name)
+	return herdr.FindBinary()
+}
+
+func programOutput(ctx context.Context, path string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, path, args...)
+	sysproc.HideWindow(cmd)
+	cmd.WaitDelay = time.Second
+	b, err := cmd.CombinedOutput()
+	return string(b), err
 }
 
 // CheckItem is one line of the check.
@@ -147,7 +155,11 @@ func parseVersion(s string) (v [3]int, text string, ok bool) {
 		return v, "", false
 	}
 	for i, p := range strings.SplitN(text, ".", 3) {
-		v[i], _ = strconv.Atoi(p)
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return v, "", false
+		}
+		v[i] = n
 	}
 	return v, text, true
 }
@@ -159,6 +171,10 @@ func older(a, b [3]int) bool {
 		}
 	}
 	return false
+}
+
+func minHerdrVersion() string {
+	return fmt.Sprintf("%d.%d.%d", MinHerdr[0], MinHerdr[1], MinHerdr[2])
 }
 
 // Check runs the check.
@@ -183,7 +199,7 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 	// herdr: installed, new enough, running.
 	herdrPath, err := d.LookPath("herdr")
 	herdrOK := false
-	minText := fmt.Sprintf("%d.%d.%d", MinHerdr[0], MinHerdr[1], MinHerdr[2])
+	minText := minHerdrVersion()
 	if err != nil {
 		add(CheckItem{State: "fail", Name: "herdr", Detail: "not found", Fix: "install herdr " + minText + " or newer (https://herdr.dev), then run bonfire install again so the service sees it on PATH"})
 	} else {
@@ -202,8 +218,11 @@ func (d *Doctor) Check(ctx context.Context) *CheckReport {
 			add(CheckItem{State: "fail", Name: "herdr", Detail: "found at " + herdrPath + ", but its version is unknown", Fix: "herdr update"})
 		case older(v, MinHerdr):
 			add(CheckItem{State: "fail", Name: "herdr", Detail: text + " is older than " + minText, Fix: "herdr update"})
+		case perr != nil && d.DisableHerdrAutostart:
+			add(CheckItem{State: "fail", Name: "herdr", Detail: text + ", not running", Fix: "start herdr or set herdr_autostart = true in config.toml"})
 		case perr != nil:
-			add(CheckItem{State: "fail", Name: "herdr", Detail: text + ", not running", Fix: "start herdr in a terminal; agents run inside it"})
+			herdrOK = true
+			add(CheckItem{State: "ok", Name: "herdr", Detail: text + ", not running; the daemon starts it when a session opens"})
 		default:
 			herdrOK = true
 			add(CheckItem{State: "ok", Name: "herdr", Detail: text + ", running"})

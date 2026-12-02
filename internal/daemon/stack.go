@@ -27,21 +27,22 @@ const localRetries = 15
 // for the environment end up here, whether it runs in this process or, for
 // WSL, in a bonfire inside the distribution (docs/protocol.md §11.4).
 type stack struct {
-	env     *Env
-	ix      *Interactions
-	dialogs *ScreenDialogs
-	asks    *AskCards
-	actions *Actions
-	terms   *Terminals
-	tunnels *Tunnels
-	live    *LiveTails
-	usage   *Usage
-	local   *LocalServer
-	files   *Files
-	emojis  *Emojis
-	faces   *RepoFaces
-	digests *Digests
-	ledger  *repogit.Tracker
+	env      *Env
+	ix       *Interactions
+	dialogs  *ScreenDialogs
+	asks     *AskCards
+	actions  *Actions
+	terms    *Terminals
+	tunnels  *Tunnels
+	live     *LiveTails
+	usage    *Usage
+	local    *LocalServer
+	files    *Files
+	emojis   *Emojis
+	faces    *RepoFaces
+	digests  *Digests
+	ledger   *repogit.Tracker
+	herdrLog string
 }
 
 // buildStack sets up an environment on this computer: id names it to the
@@ -94,6 +95,8 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 	s.env.KeepLaunches(filepath.Join(home, "launched-panes.json"))
 	s.ix = NewInteractions(s.env, adapters, log)
 	s.actions = NewActions(s.env, cfg, adapters, home, hookCmd, log)
+	s.herdrLog = filepath.Join(home, herdrLogName)
+	s.actions.starter = newHerdrStarter(cfg, hc, s.env, s.herdrLog)
 	s.ix.knownLaunch = s.actions.knownLaunch
 	s.dialogs = NewScreenDialogs(s.env, s.ix, s.actions, log)
 	s.asks = NewAskCards(s.env, s.actions, log)
@@ -155,6 +158,16 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 
 // run follows herdr and serves hooks until ctx ends.
 func (s *stack) run(ctx context.Context) {
+	if s.actions.starter != nil {
+		starter := s.actions.starter
+		starter.life = ctx
+		go func() {
+			if err := starter.Ensure(ctx); err != nil && ctx.Err() == nil {
+				s.env.log.Info("herdr is unavailable", "err", err)
+			}
+		}()
+		go maintainHerdrLog(ctx, s.herdrLog)
+	}
 	go s.env.Run(ctx)
 	go s.dialogs.Run(ctx)
 	if s.asks != nil {

@@ -31,7 +31,7 @@ func doctorCmd(args []string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	doc := daemon.NewDoctor(cfg.HerdrSocket, creds)
+	doc := daemon.NewDoctor(cfg, creds)
 	if cfg.Runtime.Enabled {
 		doc.RuntimeAdapters = daemon.DefaultRuntimeAdapters()
 		doc.RuntimeLaunchers = cfg.Runtime.EffectiveLaunchers()

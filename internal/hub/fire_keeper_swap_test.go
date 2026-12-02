@@ -140,6 +140,7 @@ func TestSwapFireKeeperHandoffAndFailures(t *testing.T) {
 		working       bool
 		finishHandoff bool
 		startErr      error
+		validateErr   error
 		phase         pb.FireKeeperSwapPhase
 		problem       string
 		warn          bool
@@ -149,6 +150,10 @@ func TestSwapFireKeeperHandoffAndFailures(t *testing.T) {
 		{name: "working interrupt", mode: swapInterrupt, working: true, finishHandoff: true, phase: swapSucceeded},
 		{name: "working wait timeout", mode: swapWait, working: true, phase: swapFailed, problem: "old_busy"},
 		{name: "failed start", mode: swapSkip, startErr: protocol.Errorf(protocol.CodeInternal, "agent did not open"), phase: swapFailed, problem: "start_failed"},
+		{name: "herdr missing", mode: swapSkip, validateErr: testHostUnavailable(pb.HostProblemKind_HOST_PROBLEM_KIND_MISSING), phase: swapFailed, problem: "herdr_missing"},
+		{name: "herdr too old", mode: swapSkip, startErr: testHostUnavailable(pb.HostProblemKind_HOST_PROBLEM_KIND_TOO_OLD), phase: swapFailed, problem: "herdr_too_old"},
+		{name: "herdr could not start", mode: swapSkip, startErr: testHostUnavailable(pb.HostProblemKind_HOST_PROBLEM_KIND_START_FAILED), phase: swapFailed, problem: "herdr_down"},
+		{name: "herdr autostart off", mode: swapSkip, startErr: testHostUnavailable(pb.HostProblemKind_HOST_PROBLEM_KIND_AUTOSTART_OFF), phase: swapFailed, problem: "herdr_down"},
 		{name: "unknown start", mode: swapSkip, startErr: &protocol.Error{Msg: &pb.Error{Code: protocol.CodeDisconnected, InFlight: true}}, phase: swapUnknown, problem: "start_unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,7 +191,7 @@ func TestSwapFireKeeperHandoffAndFailures(t *testing.T) {
 					ending <- req.GetEndSession()
 					return ok, nil
 				case req.GetStartSession().GetValidateFireKeeperSwap():
-					return ok, nil
+					return ok, tc.validateErr
 				case req.GetStartSession() != nil:
 					return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
 						Ref: &pb.SessionRef{SessionId: "claude:new"}, HostStatus: ledgerIdle, Launcher: "claude", Agent: "claude",
@@ -235,7 +240,8 @@ func TestSwapFireKeeperHandoffAndFailures(t *testing.T) {
 					t.Fatal(ack)
 				}
 			}
-			if tc.problem != "old_busy" {
+			oldMustKeepRunning := tc.problem == "old_busy" || tc.validateErr != nil
+			if !oldMustKeepRunning {
 				select {
 				case end := <-ending:
 					if end.Force != (tc.warn || tc.mode != swapWait) {
@@ -255,7 +261,7 @@ func TestSwapFireKeeperHandoffAndFailures(t *testing.T) {
 			got := proto.CloneOf(h.ledger.fireSwap)
 			stillRunning := running(h.sessions[sessionKey(ref)].sum)
 			h.mu.Unlock()
-			if got.Phase != tc.phase || got.Problem != tc.problem || got.HandoffUnconfirmed != tc.warn || stillRunning != (tc.problem == "old_busy") {
+			if got.Phase != tc.phase || got.Problem != tc.problem || got.HandoffUnconfirmed != tc.warn || stillRunning != oldMustKeepRunning {
 				t.Fatalf("status %v, old session running: %t", got, stillRunning)
 			}
 			if tc.phase == swapUnknown {

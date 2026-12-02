@@ -37,6 +37,7 @@ const (
 // Actions carries out what clients ask for on this machine's environment.
 type Actions struct {
 	env      *Env
+	starter  *herdrStarter
 	cfg      *Config
 	adapters map[string]agent.Adapter
 	stateDir string
@@ -486,6 +487,11 @@ func (a *Actions) StartSession(ctx context.Context, m *pb.StartSession) (*pb.Ses
 	for _, at := range m.GetAttachments() {
 		if !protocol.ValidBlobID(at.GetBlobId()) {
 			return nil, protocol.Errorf(protocol.CodeInvalid, "bad file id")
+		}
+	}
+	if a.starter != nil {
+		if err := a.starter.Ensure(ctx); err != nil {
+			return nil, err
 		}
 	}
 	// The session ref is "<agent>:<id>"; resuming wants the agent's own id.

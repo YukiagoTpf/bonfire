@@ -1,9 +1,11 @@
 import { useState } from "react";
 
+import { homeSessions } from "@/model/boards";
 import { useHub, useTransport } from "@/model/hub";
 import { isListed } from "@/model/selectors";
 import { failureText } from "@/model/transport";
 import type { SessionView as Session } from "@/model/types";
+import { BoardEntryRow } from "@/screens/board/BoardEntryRow";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
@@ -103,6 +105,7 @@ export function MachinePage({
   asks = EMPTY_ASKS,
   onOpen = noop,
   onOpenProject,
+  onOpenBoard,
   onBack,
   backLabel,
   short,
@@ -111,6 +114,7 @@ export function MachinePage({
   asks?: AskControls;
   onOpen?: OpenSession;
   onOpenProject?: (projectId: string) => void;
+  onOpenBoard?: (boardId: string) => void;
   onBack: () => void;
   backLabel?: string;
   short: boolean;
@@ -123,7 +127,8 @@ export function MachinePage({
 
   const machine = hub.machines.find((m) => m.name === name);
   const problems = setupProblemsCount(machine);
-  const here = hub.sessions.filter((s) => s.machine === name && isLiveSession(s)).sort(bySessionStart);
+  const here = homeSessions(hub).filter((s) => s.machine === name && isLiveSession(s)).sort(bySessionStart);
+  const boardsHere = machine ? hub.boards.filter((b) => b.machineId === machine.id) : [];
   const projectsHere = hub.projects.filter((p) => p.machines.includes(name));
   const shared = { asks, onOpen, dispatchTo, onDispatchTo: setDispatchTo };
 
@@ -212,7 +217,22 @@ export function MachinePage({
           </section>
         ) : null}
 
-        {here.length === 0 ? <EmptyState icon={ComputerIcon} title="这台电脑上没有在跑的会话" /> : null}
+        {boardsHere.length > 0 && onOpenBoard ? (
+          <section aria-label="看板" className="flex flex-col gap-1.5">
+            <SectionHeader title="看板" inset />
+            <div className="rounded-lg bg-surface-sunken py-1">
+              <ul className="flex flex-col gap-0.5">
+                {boardsHere.map((board) => (
+                  <li key={board.id}>
+                    <BoardEntryRow board={board} onOpen={onOpenBoard} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+        ) : null}
+
+        {here.length === 0 && boardsHere.length === 0 ? <EmptyState icon={ComputerIcon} title="这台电脑上没有在跑的会话" /> : null}
         <SessionGroup title="Smith" sessions={here.filter((s) => s.role === "keeper")} {...shared} />
         <SessionGroup title="Leader" sessions={here.filter((s) => s.role === "leader")} {...shared} />
         <SessionGroup title="独行" sessions={here.filter((s) => s.role === "solo")} {...shared} />

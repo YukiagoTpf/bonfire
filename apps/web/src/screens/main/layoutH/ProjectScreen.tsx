@@ -13,6 +13,8 @@ import { ListRow } from "@/ui/ListRow";
 import { Reveal } from "@/ui/Reveal";
 import { SectionHeader } from "@/ui/SectionHeader";
 
+import { BoardEntryRow } from "@/screens/board/BoardEntryRow";
+import { boardsForProject } from "@/screens/board/boardState";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import type { Repo } from "../layoutI/model";
 import { ConnectionLine, type OpenSession } from "../parts";
@@ -41,6 +43,7 @@ export function ProjectScreen({
   onOpenSession,
   onOpenNoSmith,
   onOpenProjectTab,
+  onOpenBoard,
   onDispatch,
 }: {
   repo: Repo;
@@ -53,6 +56,7 @@ export function ProjectScreen({
   onOpenSession: OpenSession;
   onOpenNoSmith: (repo: Repo) => void;
   onOpenProjectTab: (tab: ProjectSegment) => void;
+  onOpenBoard?: (boardId: string) => void;
   onDispatch: () => void;
 }) {
   const hub = useHub();
@@ -67,6 +71,7 @@ export function ProjectScreen({
   const projectId = repo.projectId ?? repo.project;
   const canonical = projectById(hub, repo.projectId);
   const repoAvatar = canonical?.repoAvatar ?? smiths[0]?.repoAvatar ?? repo.lastSmith?.repoAvatar;
+  const projectBoards = boardsForProject(hub, repo.projectId, repo.project);
   const hasLedger = Boolean(hub.hub.caps.ledger && canonical);
   const ledger = hasLedger ? hub.ledgers[projectId] : undefined;
   const unreviewedNotes = ledger ? ledger.notes.filter((n) => !n.deleted && !n.reviewed).length : 0;
@@ -122,6 +127,20 @@ export function ProjectScreen({
             <div className="-mx-3">
               <ConnectionLine />
             </div>
+          ) : null}
+
+          {projectBoards.length > 0 && onOpenBoard ? (
+            <section aria-label="看板">
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {projectBoards.map((board) => (
+                    <li key={board.id}>
+                      <BoardEntryRow board={board} onOpen={onOpenBoard} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
           ) : null}
 
           <section aria-label={NAMES.keeperWord}>

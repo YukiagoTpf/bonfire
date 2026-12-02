@@ -8,6 +8,7 @@ import { useActiveSpace, useSpaces } from "@/spaces";
 import { Sheet } from "@/ui/Sheet";
 
 import type { PluginsInitial } from "../../plugins/PluginsPage";
+import { BoardPage } from "../../board/BoardPage";
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { repoOfSession, treeReposOf, type Repo } from "../layoutI/model";
@@ -29,6 +30,7 @@ import type { NeedYouItem } from "./useAsks";
 type PhoneFrame =
   | { kind: "project"; repoKey: string }
   | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
+  | { kind: "board"; id: string; backLabel: string }
   | { kind: "session"; id: string; backLabel: string; jumpSeq?: number }
   | { kind: "worker"; id: string; backLabel: string }
   | { kind: "fire-keeper"; backLabel: string }
@@ -43,6 +45,8 @@ function frameKey(frame: PhoneFrame): string {
       return `project:${frame.repoKey}`;
     case "project-page":
       return `project-page:${frame.id}`;
+    case "board":
+      return `board:${frame.id}`;
     case "session":
       return `session:${frame.id}`;
     case "worker":
@@ -96,6 +100,10 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       start.push({ kind: "fire-keeper", backLabel: rootTitle });
       return start;
     }
+    if (initial?.board) {
+      start.push({ kind: "board", id: initial.board, backLabel: rootTitle });
+      return start;
+    }
     if (initial?.project) {
       start.push({
         kind: "project-page",
@@ -144,6 +152,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       }
       case "project-page":
         return { page: "agents", project: top.id, projectTab: top.tab };
+      case "board":
+        return { page: "agents", board: top.id };
       case "no-smith": {
         const repo = repos.find((r) => r.key === top.repoKey);
         return { page: "agents", project: repo?.projectId ?? repo?.key };
@@ -179,6 +189,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         return repos.find((r) => r.key === frame.repoKey)?.project ?? rootTitle;
       case "project-page":
         return projectById(hub, frame.id)?.name ?? rootTitle;
+      case "board":
+        return `${hub.boards.find((b) => b.id === frame.id)?.name ?? "看板"} 看板`;
       case "session": {
         const s = sessionById(hub, frame.id);
         return s ? nameOf(s) : rootTitle;
@@ -268,6 +280,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onOpenProject={openProjectScreen}
           onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
           onOpenSolo={() => push({ kind: "solo", backLabel: rootTitle })}
+          onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
           onDispatch={() => openDispatch()}
           onNewSession={canLaunch ? () => setLaunching(true) : undefined}
           onManage={() => push({ kind: "manage", backLabel: rootTitle })}
@@ -294,6 +307,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenSession={(id) => openSession(id, { backLabel: repo.project })}
                 onOpenNoSmith={(r) => push({ kind: "no-smith", repoKey: r.key, backLabel: r.project })}
                 onOpenProjectTab={(tab) => push({ kind: "project-page", id: pid, tab })}
+                onOpenBoard={(id) => push({ kind: "board", id, backLabel: repo.project })}
                 onDispatch={() => openDispatch(pid)}
               />
             ) : (
@@ -305,6 +319,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 short={short}
                 onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
                 onOpenProject={(id) => openProjectDetail(id)}
+                onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
               />
             ),
@@ -326,10 +341,26 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 short={short}
                 onOpenSession={(id) => openSession(id, { backLabel: projectById(hub, frame.id)?.name ?? rootTitle })}
                 onOpenProject={(id) => openProjectDetail(id)}
+                onOpenBoard={(id) => push({ kind: "board", id, backLabel: projectById(hub, frame.id)?.name ?? rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
               />
             ),
           };
+        case "board": {
+          const boardTitle = `${hub.boards.find((b) => b.id === frame.id)?.name ?? "看板"} 看板`;
+          return {
+            key,
+            node: (
+              <BoardPage
+                boardId={frame.id}
+                backLabel={frame.backLabel}
+                short={short}
+                onBack={popToHere}
+                onOpenSession={(id) => openSession(id, { backLabel: boardTitle })}
+              />
+            ),
+          };
+        }
         case "session": {
           const session = sessionById(hub, frame.id);
           const sessionBack = frame.backLabel || rootTitle;
@@ -435,6 +466,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 asks={asks}
                 onOpen={(id) => openSession(id, { backLabel: "管理" })}
                 onOpenProject={(id) => openProjectDetail(id)}
+                onOpenBoard={(id) => push({ kind: "board", id, backLabel: "管理" })}
                 onOpenMachine={(name) => push({ kind: "machine", name, backLabel: "管理" })}
                 onBack={popToHere}
                 backLabel={frame.backLabel}
@@ -451,6 +483,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 asks={asks}
                 onOpen={(id) => openSession(id, { backLabel: frame.name })}
                 onOpenProject={(id) => openProjectDetail(id)}
+                onOpenBoard={(id) => push({ kind: "board", id, backLabel: frame.name })}
                 onBack={popToHere}
                 backLabel={frame.backLabel}
                 short={short}

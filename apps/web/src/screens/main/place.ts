@@ -11,7 +11,7 @@ import type { Place } from "./parts";
  * Fire Keeper) goes on with it until the form opens one of its own.
  */
 export function reportedPlace(own: Place, carried: string | undefined): Place {
-  return { page: own.page, session: own.session ?? carried };
+  return { page: own.page, session: own.session ?? carried, ...(own.board ? { board: own.board } : {}) };
 }
 
 /**
@@ -24,8 +24,8 @@ export function useReportPlace(own: Place, initial: Place | undefined, onPlace: 
   const [carried, setCarried] = useState(() => (own.session === undefined ? initial?.session : undefined));
   // The form opened a session of its own: that is the place from now on.
   if (carried !== undefined && own.session !== undefined) setCarried(undefined);
-  const { page, session } = reportedPlace(own, carried);
-  useEffect(() => onPlace?.({ page, session }), [page, session, onPlace]);
+  const { page, session, board } = reportedPlace(own, carried);
+  useEffect(() => onPlace?.({ page, session, ...(board ? { board } : {}) }), [page, session, board, onPlace]);
 }
 
 const DispatchDraft = createContext<readonly [string, (draft: string) => void] | null>(null);

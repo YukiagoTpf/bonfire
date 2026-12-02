@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { homeSessions } from "@/model/boards";
 import { escalationCard, waitingCard, type AnswerPick, type WaitingCardData } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { DraftId } from "@/model/messageId";
@@ -138,7 +139,7 @@ export interface NeedYouItem {
 /** Every conversation waiting on the user (Smiths, Leaders including Worker asks, and solo sessions). */
 export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
   const out: NeedYouItem[] = [];
-  for (const s of hub.sessions) {
+  for (const s of homeSessions(hub)) {
     const target = askTarget(hub, s);
     if (!target) continue;
     const projectKey = sessionProjectKey(hub, s);

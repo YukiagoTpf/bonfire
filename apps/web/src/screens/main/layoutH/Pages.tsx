@@ -1,3 +1,4 @@
+import { homeSessions } from "@/model/boards";
 import { useHub } from "@/model/hub";
 import { isListed } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
@@ -37,7 +38,7 @@ export function SoloPage({
   short: boolean;
 }) {
   const hub = useHub();
-  const solo = hub.sessions.filter((s) => s.role === "solo" && live(s)).sort(byStart);
+  const solo = homeSessions(hub).filter((s) => s.role === "solo" && live(s)).sort(byStart);
   const groups = (["waiting", "new", "working", "quiet"] as const)
     .map((attention) => ({ attention, list: solo.filter((s) => s.attention === attention) }))
     .filter((g) => g.list.length);
@@ -70,6 +71,7 @@ export function RoutePage({
   asks,
   onOpen,
   onOpenProject,
+  onOpenBoard,
   onDispatch,
   onOpenMachine,
   onBack,
@@ -80,6 +82,7 @@ export function RoutePage({
   asks: AskControls;
   onOpen: OpenSession;
   onOpenProject?: (projectId: string) => void;
+  onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
   onOpenMachine?: (name: string) => void;
   onBack: () => void;
@@ -103,12 +106,13 @@ export function RoutePage({
           short={short}
           onOpenSession={onOpen}
           onOpenProject={onOpenProject}
+          onOpenBoard={onOpenBoard}
           onDispatch={onDispatch}
         />
       );
       break;
     case "machine":
-      body = <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onBack={onBack} backLabel={backLabel} short={short} />;
+      body = <MachinePage name={route.name} asks={asks} onOpen={onOpen} onOpenProject={onOpenProject} onOpenBoard={onOpenBoard} onBack={onBack} backLabel={backLabel} short={short} />;
       break;
     case "solo":
       body = <SoloPage asks={asks} onOpen={onOpen} onBack={onBack} backLabel={backLabel} short={short} />;

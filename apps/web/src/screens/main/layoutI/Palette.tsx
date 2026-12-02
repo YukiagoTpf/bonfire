@@ -6,6 +6,7 @@ import { NAMES } from "@/model/names";
 import type { SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
+import { boardEntryTitle } from "@/screens/board/boardState";
 import { CloseIcon, SearchIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd, KbdGroup } from "@/ui/Kbd";
@@ -31,6 +32,7 @@ interface PaletteProps {
   soloSessions: Session[];
   onRepo: (key: string) => void;
   onProjectPage?: (key: string) => void;
+  onBoard?: (boardId: string) => void;
   onSession: (id: string) => void;
   onFireKeeper: () => void;
 }
@@ -44,7 +46,7 @@ export function Palette(props: PaletteProps) {
   return <PaletteDialog {...props} />;
 }
 
-function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPage, onSession, onFireKeeper }: PaletteProps) {
+function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPage, onBoard, onSession, onFireKeeper }: PaletteProps) {
   const hub = useHub();
   const hasLedger = hub.hub.caps.ledger;
   const [query, setQuery] = useState("");
@@ -66,6 +68,13 @@ function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPag
 
   const entries: Entry[] = [
     { key: "fire-keeper", group: "workspaces", label: NAMES.superAgent, where: "", go: onFireKeeper },
+    ...hub.boards.map((board): Entry => ({
+      key: `board:${board.id}`,
+      group: "workspaces",
+      label: boardEntryTitle(board),
+      where: hub.machines.find((m) => m.id === board.machineId)?.name ?? "",
+      go: () => onBoard?.(board.id),
+    })),
     ...repos.flatMap((r): Entry[] => {
       const workspace: Entry = {
         key: `repo:${r.key}`,

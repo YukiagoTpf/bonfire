@@ -8,7 +8,8 @@ import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
+import { boardEntryTitle } from "@/screens/board/boardState";
+import { AddIcon, BoardIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Separator } from "@/ui/Separator";
@@ -27,6 +28,7 @@ export type View =
   | { kind: "fire-keeper" }
   | { kind: "project"; key: string; smithId?: string }
   | { kind: "session"; id: string }
+  | { kind: "board"; id: string; sessionId?: string }
   | { kind: "settings" };
 
 const navRow =
@@ -66,8 +68,9 @@ export function RepoSidebar({
 
   const projects = treeReposOf(hub, local?.machineId);
   const soloSessions = soloSessionsOf(hub, local?.machineId);
+  const idleBoards = hub.boards.filter((b) => b.waiting === 0);
   const runningFk = hub.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
-  const selectedSessionId = view.kind === "session" ? view.id : undefined;
+  const selectedSessionId = view.kind === "session" ? view.id : view.kind === "board" ? view.sessionId : undefined;
   const activeNeedYouId =
     selectedSessionId ??
     (view.kind === "project" ? projects.find((r) => r.key === view.key)?.smith?.id : undefined);
@@ -209,7 +212,9 @@ export function RepoSidebar({
           <NeedYouList
             variant="tree"
             activeSessionId={activeNeedYouId}
+            activeBoardId={view.kind === "board" ? view.id : undefined}
             onSelect={(item) => (onJumpAsk ? onJumpAsk(item) : onView({ kind: "session", id: item.session.id }))}
+            onSelectBoard={(id) => onView({ kind: "board", id })}
           />
           <section aria-label="项目">
             <h2 className="px-3 pt-4 pb-1 text-xs font-medium text-secondary">项目</h2>
@@ -219,6 +224,38 @@ export function RepoSidebar({
               <p className="px-3 py-1 text-xs text-tertiary">还没有项目</p>
             )}
           </section>
+          {idleBoards.length > 0 ? (
+            <section aria-label="看板" className="pt-2">
+              <div className="px-3 pb-2">
+                <Separator />
+              </div>
+              <h2 className="px-3 pt-1 pb-1 text-xs font-medium text-secondary">看板</h2>
+              <ul className="flex flex-col gap-0.5">
+                {idleBoards.map((board) => {
+                  const active = view.kind === "board" && view.id === board.id;
+                  const label = boardEntryTitle(board);
+                  return (
+                    <li key={board.id} className="flex">
+                      <button
+                        type="button"
+                        data-tree-board={board.id}
+                        aria-current={active ? "page" : undefined}
+                        aria-label={`${label}，打开看板`}
+                        onClick={() => onView({ kind: "board", id: board.id })}
+                        className={cn(
+                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                          active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                        )}
+                      >
+                        <BoardIcon aria-hidden className="size-3.5 shrink-0 text-secondary" />
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
           {soloSessions.length > 0 ? (
             <section aria-label="独行" className="pt-2">
               <div className="px-3 pb-2">

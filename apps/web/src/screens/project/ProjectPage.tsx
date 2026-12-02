@@ -16,6 +16,8 @@ import { Menu, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Tabs } from "@/ui/Tabs";
 
+import { BoardEntryRow } from "../board/BoardEntryRow";
+import { boardsForProject } from "../board/boardState";
 import { nameOf } from "../main/layoutH/names";
 import type { AskControls } from "../main/layoutH/rows";
 import "../main/layoutH/safeArea.css";
@@ -51,6 +53,7 @@ export interface ProjectPageProps {
   sunken?: boolean;
   onOpenSession: OpenSession;
   onOpenProject?: (projectId: string) => void;
+  onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
 }
 
@@ -76,6 +79,7 @@ export function ProjectPage({
   sunken = false,
   onOpenSession,
   onOpenProject,
+  onOpenBoard,
   onDispatch,
 }: ProjectPageProps) {
   const hub = useHub();
@@ -87,6 +91,7 @@ export function ProjectPage({
   useWatchLedger(hasLedger ? projectId : undefined);
 
   const project = projectById(hub, projectId);
+  const projectBoards = project ? boardsForProject(hub, project.id, project.name) : [];
   const ledger = hub.ledgers[projectId];
   const initial = initialTab && initialTab !== "sessions" ? initialTab : "log";
   const [tab, setTab] = useState<ProjectSegment>(initial);
@@ -229,6 +234,20 @@ export function ProjectPage({
             <Notice tone="info" onDismiss={() => setMergedNotice(null)}>
               {shownMergedNotice}
             </Notice>
+          ) : null}
+
+          {projectBoards.length > 0 && onOpenBoard ? (
+            <section aria-label="看板">
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {projectBoards.map((board) => (
+                    <li key={board.id}>
+                      <BoardEntryRow board={board} onOpen={onOpenBoard} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
           ) : null}
 
           <section aria-label="项目信息" className="flex flex-col gap-2">

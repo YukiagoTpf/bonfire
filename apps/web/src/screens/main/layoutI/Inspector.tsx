@@ -35,6 +35,7 @@ export function IInspector({
   session,
   onOpen,
   onOpenProject,
+  onOpenBoard,
   onDispatch,
   onClose,
   initialProjectTab,
@@ -47,6 +48,7 @@ export function IInspector({
   onOpen: OpenSession;
   onOpenWorker?: (workerId: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
   onClose: () => void;
   initialProjectTab?: ProjectSegment;
@@ -84,6 +86,7 @@ export function IInspector({
               initialSheet={initialProjectSheet}
               onOpenSession={onOpen}
               onOpenProject={onOpenProject}
+              onOpenBoard={onOpenBoard}
               onDispatch={onDispatch}
             />
           ) : (

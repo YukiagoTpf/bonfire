@@ -53,7 +53,6 @@ export interface DesktopBridge {
   /** Absolute disk path, or an empty string for a file without one. */
   pathForFile?(file: File): string;
   bootstrap(): Promise<DesktopState>;
-  getLocalMachine?(): Promise<LocalMachineIdentity | undefined>;
   pair(input: PairInput): Promise<unknown>;
   startSignIn(input: PairTarget | null): Promise<SignInTicket | null>;
   waitForSignIn(id: string): Promise<SignInResult>;

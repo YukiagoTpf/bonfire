@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { preferMachine, runsOnMachine } from "./localMachine";
+import { desktopLocalIdentity, preferMachine, runsOnMachine } from "./localMachine";
 import type { HubSnapshot, SessionView } from "./types";
 
 describe("desktop machine ordering", () => {
@@ -22,5 +22,20 @@ describe("desktop machine ordering", () => {
       "this/wsl/three", "this/runtime/four", "other/native/one", "this-extra/native/two",
     ]);
     expect(snapshot.sessions).toBe(sessions);
+  });
+});
+
+describe("desktopLocalIdentity", () => {
+  it("is the home Firelink and machine ID once the daemon is installed and paired", () => {
+    expect(desktopLocalIdentity({ state: "running", machineId: "my-mac" }, "home-hub")).toEqual({ hubId: "home-hub", machineId: "my-mac" });
+    expect(desktopLocalIdentity({ state: "stopped", machineId: "my-mac" }, "home-hub")).toEqual({ hubId: "home-hub", machineId: "my-mac" });
+  });
+
+  it("is undefined while the daemon is unknown, missing or unpaired", () => {
+    expect(desktopLocalIdentity(undefined, "home-hub")).toBeUndefined();
+    expect(desktopLocalIdentity({ state: "unknown", machineId: "my-mac" }, "home-hub")).toBeUndefined();
+    expect(desktopLocalIdentity({ state: "missing", machineId: "my-mac" }, "home-hub")).toBeUndefined();
+    expect(desktopLocalIdentity({ state: "running" }, "home-hub")).toBeUndefined();
+    expect(desktopLocalIdentity({ state: "running", machineId: "my-mac" }, null)).toBeUndefined();
   });
 });

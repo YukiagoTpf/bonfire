@@ -1,9 +1,9 @@
-import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { preventWindowFileDrop } from "@/app/fileDrop";
 import { applyTheme } from "@/app/theme";
-import { useDesktopLocalMachine } from "@/model/localMachine";
+import { desktopLocalIdentity } from "@/model/localMachine";
 import { projectColorIndex } from "@/model/projectColor";
 import { SpaceSwitcher, SpaceSwitcherInToolbar, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
 import { SPACE_COLORS } from "@/spaces/types";
@@ -34,8 +34,7 @@ function Desktop() {
   const addRef = useRef<HTMLButtonElement>(null);
   const localRef = useRef<HTMLButtonElement>(null);
   const finishPairing = useCallback(() => setPanel((current) => current === "pair" ? null : current), []);
-  const localKnown = state?.local.state === "running" || state?.local.state === "stopped";
-  const localIdentity = useDesktopLocalMachine(bridge, localKnown ? state.homeHub : undefined, state?.local.machineId);
+  const localIdentity = useMemo(() => desktopLocalIdentity(state?.local, state?.homeHub), [state?.local, state?.homeHub]);
 
   useEffect(() => {
     let live = true;

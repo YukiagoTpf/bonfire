@@ -42,8 +42,8 @@ internal class ShellController(private val app: BonfireApp) {
     private val uploads = ShellUploads(app.scope, http)
     private var page: BridgeDispatcher? = null
     private var lastState: Map<String, Any?>? = null
-    @Volatile var foreground = false
-        private set
+    private val activities = ActivityForeground(::setForeground)
+    val foreground get() = activities.foreground
 
     init {
         hubs.refreshShellPush = wires::refreshPush
@@ -66,8 +66,9 @@ internal class ShellController(private val app: BonfireApp) {
         resetTransfers()
     }
 
-    fun setForeground(value: Boolean) {
-        foreground = value
+    fun setActivityStarted(activity: Any, started: Boolean) = activities.setStarted(activity, started)
+
+    private fun setForeground(value: Boolean) {
         wires.setForeground(value)
         if (value) updater.onForeground()
         publish()

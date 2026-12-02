@@ -133,7 +133,9 @@ Activity 在首次启动和收到新的 Intent 时处理深链，处理后换成
 
 ### 5.3 后台
 
-- 进后台时页面报 `foreground: false`（`ClientState`），推送接手。60 秒后原生关掉连接，之后 `connect` 回 `false`，直到回到前台；回前台时发 `state`，页面马上重连。
+- 只要有一个 `MainActivity` 已启动，外壳就在前台。最后一个停止时才进后台。
+- 进后台时页面报 `foreground: false`（`ClientState`），推送接手。60 秒后原生关掉连接，之后 `connect` 回 `false`，直到回到前台。
+- 回前台时原生恢复拨号并发 `state`。页面有连接就探测，断了就马上重连。
 - 通知上回答：当前空间的连接在线就插入；不在线就临时连一次，答完就关。
 - 临时连接握手后报 `foreground: false`。回答提问时，在同一连接上订阅 fleet 读卡片。页面重新拨号等该空间的临时连接结束。
 

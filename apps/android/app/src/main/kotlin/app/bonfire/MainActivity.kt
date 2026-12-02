@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        shell.setForeground(true)
+        shell.setActivityStarted(this, started = true)
     }
 
     override fun onResume() {
@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        shell.setForeground(false)
+        shell.setActivityStarted(this, started = false)
         super.onStop()
     }
 

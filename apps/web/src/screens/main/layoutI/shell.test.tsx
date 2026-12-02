@@ -104,7 +104,8 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).toContain("acme-api");
     expect(leaderHtml).toContain("修登录超时");
     expect(leaderHtml).toContain("Leader · Claude Code");
-    expect(leaderHtml).toContain("回 Smith");
+    expect(leaderHtml).not.toContain(">回 Smith<");
+    expect(leaderHtml).not.toContain(">中断<");
     expect(leaderHtml).toContain("展开");
     expect(leaderHtml).toContain("2 个 Worker · 1 个要你回答 · 1 个在跑");
     expect(leaderHtml).not.toContain('role="tablist"');

@@ -386,6 +386,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onDispatch={(project) => setDispatching({ project })}
         onOpen={openSession}
         onOpenProject={openProjectPage}
+        defaultContextOpen={initial?.contextOpen}
+        composerStopping={initial?.composerStopping}
       />
     );
   } else if (view.kind === "session" && activeSession) {
@@ -405,6 +407,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onOpen={openSession}
         onOpenSmith={(projectKey) => goProject(projectKey)}
         onOpenProject={openProjectPage}
+        defaultContextOpen={initial?.contextOpen}
+        composerStopping={initial?.composerStopping}
       />
     );
   } else {

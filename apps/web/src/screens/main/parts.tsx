@@ -138,4 +138,8 @@ export interface Place {
   manage?: boolean;
   addSpaceSheet?: boolean;
   plugins?: PluginsInitial | true;
+  /** Preview helper: open the composer context popover initially. */
+  contextOpen?: boolean;
+  /** Preview helper: lock the composer stop button in busy stopping state. */
+  composerStopping?: boolean;
 }

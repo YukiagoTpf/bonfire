@@ -8,6 +8,7 @@ import { CodeBlock } from "@/ui/CodeBlock";
 import { Composer } from "@/ui/Composer";
 import type { ComposerAttachment } from "@/ui/ComposerAttachments";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
+import { ContextPopoverContent, ContextRing } from "@/ui/ContextRing";
 import { CountBadge } from "@/ui/CountBadge";
 import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
@@ -572,12 +573,6 @@ export function ControlsShowcase() {
         <Pill label="权限模式" tone="warning">
           full access
         </Pill>
-        <Pill label="上下文" tone="warning">
-          上下文 84% · 168.00K
-        </Pill>
-        <Pill label="上下文" tone="danger">
-          上下文 97% · 194.00K
-        </Pill>
         <Pill label="模型" disabled menu={<MenuLabel>工作中不能换</MenuLabel>}>
           gpt-5.5
         </Pill>
@@ -588,10 +583,19 @@ export function ControlsShowcase() {
               { key: "model", text: model },
               { key: "effort", text: effort },
               { key: "mode", text: "auto", tone: "warning" },
-              { key: "ctx", text: "上下文 97%", tone: "danger" },
             ]}
             onOpen={() => setSheet(true)}
           />
+        </div>
+      </Shelf>
+      <Shelf title="上下文圆环与详情浮层（ContextRing）：正常 / 警戒（80%+）/ 危险（95%+）">
+        <div className="flex flex-wrap items-center gap-4">
+          <ContextRing used={124_000} window={200_000} canCompact onCompact={() => {}} />
+          <ContextRing used={168_000} window={200_000} canCompact onCompact={() => {}} />
+          <ContextRing used={194_000} window={200_000} canCompact={false} />
+        </div>
+        <div className="w-60 rounded-lg border border-border bg-surface-raised p-3 shadow-popover">
+          <ContextPopoverContent used={168_000} window={200_000} canCompact onCompact={() => {}} />
         </div>
       </Shelf>
       <Shelf title="分段切换（Tabs）：默认 segmented 滑块槽与 pills 轻量页签">
@@ -766,13 +770,16 @@ export function ComposerShowcase() {
               <Pill label="权限模式" tone="warning">
                 auto
               </Pill>
+              <ContextRing used={124_000} window={200_000} canCompact onCompact={() => {}} />
             </>
           }
         />
-        <Note title="工作中、框里没字：发送换成红色的圆形停止键（1.6）" />
+        <Note title="工作中、框里没字：发送位换成中性的圆形停止键，Esc 中断（1.6）" />
         <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="等这轮结束再发" working onInterrupt={() => {}} sendLabel="等这轮结束再发" />
-        <Note title="工作中、框里有字：按投递方式发；两种都行时默认等这轮结束，⌥Enter 立即发送（8.13）" />
+        <Note title="工作中、框里有字或附件：左侧出现小圆停止键，主按钮发送；⌥Enter 用另一种（8.13）" />
         <Composer value={b} onChange={setB} onSend={() => {}} placeholder="等这轮结束再发" working onInterrupt={() => {}} sendLabel="等这轮结束再发" otherLabel="立即发送" />
+        <Note title="工作中、已点停止：按钮转圈保持禁用直到这轮结束或失败" />
+        <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="正在中断这一轮…" working stopping onInterrupt={() => {}} sendLabel="等这轮结束再发" />
         <Note title="没有 interrupt、没有 images 的 agent：没有停止键、没有加文件键（1.11）" />
         <Composer value="" onChange={() => {}} onSend={() => {}} placeholder="等这轮结束再发" working sendLabel="等这轮结束再发" />
         <Note title="附件上传中，上传成功和上传失败" />

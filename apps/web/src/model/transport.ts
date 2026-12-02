@@ -265,6 +265,12 @@ export function failureText(what: string, e: unknown, after = ""): string {
   return `${what}：${e instanceof Error ? e.message : String(e)}${after}`;
 }
 
+/** Formats an interrupt failure without doubling a pre-prefixed 「没中断成」 error. */
+export function interruptFailureText(e: unknown): string {
+  if (!(e instanceof MaybeDoneError) && e instanceof Error && e.message.startsWith("没中断成")) return e.message;
+  return failureText("没中断成", e);
+}
+
 /**
  * After a failed send: put the words back in the box only when they surely
  * did not go. Ones that may have reached the agent (MaybeDoneError) are

@@ -12,19 +12,21 @@ import { MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 
-export function useSessionMenuActions(
-  hub: HubSnapshot["hub"], session: SessionView | undefined, notify: (notice: { tone: NoticeTone; text: string }) => void,
+type SessionNotify = (notice: { tone: NoticeTone; text: string }) => void;
+
+function useSessionActionTask(
+  hub: HubSnapshot["hub"],
+  session: SessionView | undefined,
+  notify: SessionNotify,
 ) {
   const transport = useTransport();
-  const [renameId, setRenameId] = useState<string>();
   const [busy, setBusy] = useState<{ id: string }>();
-  if (!session) return { items: null, sheet: null };
-  const { id, muted, archived } = session;
-  const actions = sessionActions(hub, session);
-  const disabled = !hub.connected || busy?.id === id;
+  const id = session?.id;
+  const busyHere = Boolean(id && busy?.id === id);
+  const disabled = !hub.connected || busyHere;
 
   async function run(action: () => Promise<void>, errorLabel: string, done: string, progress?: string) {
-    if (disabled) return;
+    if (!id || disabled) return;
     const task = { id };
     setBusy(task);
     if (progress) notify({ tone: "progress", text: progress });
@@ -34,28 +36,69 @@ export function useSessionMenuActions(
     } catch (error) {
       notify({ tone: "error", text: failureText(errorLabel, error) });
     } finally {
-      setBusy((now) => now === task ? undefined : now);
+      setBusy((now) => (now === task ? undefined : now));
     }
   }
 
+  return { transport, busyHere, disabled, run };
+}
+
+export function useSessionCompact(
+  hub: HubSnapshot["hub"],
+  session: SessionView | undefined,
+  notify: SessionNotify,
+) {
+  const { transport, busyHere, disabled, run } = useSessionActionTask(hub, session, notify);
+  if (!session) return { canCompact: false, compactDisabled: true, compacting: false, onCompact: () => {} };
+  const { id } = session;
+  const actions = sessionActions(hub, session);
   return {
-    items: <>
-      {actions.rename ? <MenuItem icon={RenameIcon} disabled={disabled} onSelect={() => setRenameId(id)}>改名字</MenuItem> : null}
-      {actions.organize ? <>
-        <MenuItem icon={muted ? UnmuteIcon : MuteIcon} disabled={disabled}
-          onSelect={() => void run(() => transport.setSessionMuted(id, !muted), muted ? "没取消静音" : "没静音", muted ? "已取消静音" : "已静音")}>
-          {muted ? "取消静音" : "静音"}
-        </MenuItem>
-        <MenuItem icon={archived ? UnarchiveIcon : ArchiveIcon} disabled={disabled}
-          onSelect={() => void run(() => transport.archiveSession(id, !archived), archived ? "没取消归档" : "没归档", archived ? "已取消归档" : "已归档")}>
-          {archived ? "取消归档" : "归档"}
-        </MenuItem>
-      </> : null}
-      {actions.compact ? <MenuItem disabled={disabled || actions.compactBusy}
-        onSelect={() => void run(() => transport.compactSession(id), "上下文没压缩", "已发出压缩请求", "正在压缩上下文…")}>
-        压缩上下文
-      </MenuItem> : null}
-    </>,
+    canCompact: actions.compact,
+    compactDisabled: disabled || actions.compactBusy,
+    compacting: busyHere || actions.compactBusy,
+    onCompact: () => {
+      void run(() => transport.compactSession(id), "上下文没压缩", "已发出压缩请求", "正在压缩上下文…");
+    },
+  };
+}
+
+export function useSessionMenuActions(
+  hub: HubSnapshot["hub"],
+  session: SessionView | undefined,
+  notify: SessionNotify,
+) {
+  const { transport, disabled, run } = useSessionActionTask(hub, session, notify);
+  const [renameId, setRenameId] = useState<string>();
+  if (!session) return { items: null, hasItems: false, sheet: null };
+  const { id, muted, archived } = session;
+  const actions = sessionActions(hub, session);
+  const hasItems = Boolean(actions.rename || actions.organize);
+
+  return {
+    hasItems,
+    items: hasItems ? (
+      <>
+        {actions.rename ? <MenuItem icon={RenameIcon} disabled={disabled} onSelect={() => setRenameId(id)}>改名字</MenuItem> : null}
+        {actions.organize ? (
+          <>
+            <MenuItem
+              icon={muted ? UnmuteIcon : MuteIcon}
+              disabled={disabled}
+              onSelect={() => void run(() => transport.setSessionMuted(id, !muted), muted ? "没取消静音" : "没静音", muted ? "已取消静音" : "已静音")}
+            >
+              {muted ? "取消静音" : "静音"}
+            </MenuItem>
+            <MenuItem
+              icon={archived ? UnarchiveIcon : ArchiveIcon}
+              disabled={disabled}
+              onSelect={() => void run(() => transport.archiveSession(id, !archived), archived ? "没取消归档" : "没归档", archived ? "已取消归档" : "已归档")}
+            >
+              {archived ? "取消归档" : "归档"}
+            </MenuItem>
+          </>
+        ) : null}
+      </>
+    ) : null,
     sheet: renameId === id && actions.rename ? <SessionTitleSheet key={id} session={session} onClose={() => setRenameId(undefined)} /> : null,
   };
 }

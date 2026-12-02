@@ -13,7 +13,7 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
-import { AddIcon, ComputerIcon, DisbandIcon, EndSessionIcon, InspectorIcon, InterjectIcon, MoreIcon, ProjectIcon, StopIcon, TerminalIcon } from "@/ui/icons";
+import { AddIcon, BackIcon, ComputerIcon, DisbandIcon, EndSessionIcon, InspectorIcon, MoreIcon, ProjectIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { Menu, MenuItem } from "@/ui/Menu";
@@ -76,6 +76,10 @@ export function SessionPane(props: {
   /** Clicking the project crumb in a Leader header opens its Smith chat. */
   onOpenSmith?: (projectKey: string) => void;
   onOpenProject?: (projectId: string) => void;
+  /** Preview helper: start with the context popover expanded. */
+  defaultContextOpen?: boolean;
+  /** Preview helper: lock the composer stop button in its busy stopping state. */
+  composerStopping?: boolean;
 }) {
   const hub = useHub();
   const detail = hub.details[props.session.id];
@@ -124,6 +128,8 @@ function SessionPaneBody({
   onOpen,
   onOpenSmith,
   onOpenProject,
+  defaultContextOpen = false,
+  composerStopping,
   workers,
 }: {
   session: Session;
@@ -134,14 +140,14 @@ function SessionPaneBody({
   onOpen: (id: string) => void;
   onOpenSmith?: (projectKey: string) => void;
   onOpenProject?: (projectId: string) => void;
+  defaultContextOpen?: boolean;
+  composerStopping?: boolean;
   workers: Session[];
 }) {
   const hub = useHub();
   const transport = useTransport();
   const detail = hub.details[session.id]!;
   const name = nameOf(session);
-  const [steer, setSteer] = useState(false);
-  const [stopping, setStopping] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
@@ -160,6 +166,8 @@ function SessionPaneBody({
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
   const failText = (text: string) => setNotice({ tone: "error", text });
   const sessionMenu = useSessionMenuActions(hub.hub, session, setNotice);
+  const showBackToSmith = Boolean(isLeader && projectKey && onOpenSmith);
+  const hasMenu = Boolean(showBackToSmith || canOpenProject || terminal.focus || sessionMenu.hasItems || !session.ended);
 
   return (
     <div {...files.dropHandlers} className="relative flex h-full min-h-0 flex-col">
@@ -183,13 +191,15 @@ function SessionPaneBody({
             <div className="flex min-w-0 items-center gap-1.5">
               {isLeader && projectName && projectKey && onOpenSmith ? (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => onOpenSmith(projectKey)}
-                    className="shrink-0 cursor-pointer rounded-sm text-base text-secondary outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg"
-                  >
-                    {projectName}
-                  </button>
+                  <Tooltip label={`回到 ${NAMES.keeper(projectName)}`}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSmith(projectKey)}
+                      className="-mx-1.5 -my-0.5 shrink-0 cursor-pointer rounded-sm px-1.5 py-0.5 text-base text-secondary outline-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-1 focus-visible:ring-offset-bg"
+                    >
+                      {projectName}
+                    </button>
+                  </Tooltip>
                   <span aria-hidden className="shrink-0 text-tertiary">
                     ›
                   </span>
@@ -218,58 +228,28 @@ function SessionPaneBody({
             </div>
           </div>
         </div>
-        {isLeader && projectKey && onOpenSmith ? (
-          <Button size="sm" variant="secondary" onClick={() => onOpenSmith(projectKey)}>
-            回 Smith
-          </Button>
-        ) : null}
-        {!session.ended && session.caps.interrupt ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!working}
-            busy={stopping}
-            onClick={() => {
-              setStopping(true);
-              transport
-                .interrupt(session.id)
-                .catch(fail)
-                .finally(() => setStopping(false));
-            }}
-          >
-            <StopIcon aria-hidden />
-            中断
-          </Button>
-        ) : null}
         {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
-        <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
-          {!session.ended && session.caps.steer ? (
-            <MenuItem
-              icon={InterjectIcon}
-              disabled={!working}
-              onSelect={() => {
-                setSteer((v) => !v);
-                box.current?.focus();
-              }}
-            >
-              {steer ? "取消插话" : "插话"}
-            </MenuItem>
-          ) : null}
-          {canOpenProject && projectKey ? (
-            <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject?.(projectKey)}>
-              打开项目
-            </MenuItem>
-          ) : null}
-          {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
-          {sessionMenu.items}
-          {!session.ended ? (
-            <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
-              {isLeader ? "解散队伍" : "结束会话"}
-            </MenuItem>
-          ) : (
-            <MenuItem disabled>已结束</MenuItem>
-          )}
-        </Menu>
+        {hasMenu ? (
+          <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
+            {showBackToSmith && projectKey ? (
+              <MenuItem icon={BackIcon} onSelect={() => onOpenSmith?.(projectKey)}>
+                {`回到 ${NAMES.keeperWord}`}
+              </MenuItem>
+            ) : null}
+            {canOpenProject && projectKey ? (
+              <MenuItem icon={ProjectIcon} onSelect={() => onOpenProject?.(projectKey)}>
+                打开项目
+              </MenuItem>
+            ) : null}
+            {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
+            {sessionMenu.items}
+            {!session.ended ? (
+              <MenuItem icon={isLeader ? DisbandIcon : EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
+                {isLeader ? "解散队伍" : "结束会话"}
+              </MenuItem>
+            ) : null}
+          </Menu>
+        ) : null}
         {onInspector ? (
           <IconButton
             icon={InspectorIcon}
@@ -332,7 +312,18 @@ function SessionPaneBody({
           <SessionCwdProvider cwd={session.cwd}>
             <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
           </SessionCwdProvider>
-          {session.ended ? <EndedBar session={session} /> : <SendBox ref={box} session={session} name={name} steer={steer && working} onSteerOff={() => setSteer(false)} files={files} />}
+          {session.ended ? (
+            <EndedBar session={session} />
+          ) : (
+            <SendBox
+              ref={box}
+              session={session}
+              name={name}
+              files={files}
+              defaultContextOpen={defaultContextOpen}
+              stopping={composerStopping}
+            />
+          )}
         </div>
       </div>
       {files.overlay}
@@ -363,6 +354,8 @@ export function SmithPane({
   onDispatch,
   onOpen,
   onOpenProject,
+  defaultContextOpen = false,
+  composerStopping,
 }: {
   repo: Repo;
   smithId?: string;
@@ -372,10 +365,11 @@ export function SmithPane({
   onDispatch: (projectId: string) => void;
   onOpen: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
+  defaultContextOpen?: boolean;
+  composerStopping?: boolean;
 }) {
   const hub = useHub();
   const transport = useTransport();
-  const [stopping, setStopping] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [notice, setNotice] = useState<{ tone: NoticeTone; text: string } | null>(null);
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
@@ -385,10 +379,10 @@ export function SmithPane({
   const activeSmith = (smithId ? smithList.find((s) => s.id === smithId) : undefined) ?? smithList[0] ?? repo.lastSmith;
   const terminal = useTerminalActions(activeSmith, (tone, text) => setTerminalNotice({ tone, text }));
   const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
-  const working = activeSmith?.attention === "working";
   const name = NAMES.keeper(repo.project);
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
   const sessionMenu = useSessionMenuActions(hub.hub, activeSmith, setNotice);
+  const smithHasMenu = Boolean(activeSmith && (terminal.focus || sessionMenu.hasItems || !activeSmith.ended));
 
   const smithState = activeSmith ? sessionState(hub, activeSmith, true) : undefined;
   const smithStatus = activeSmith ? leaderStatus(activeSmith, hub.now) : undefined;
@@ -452,26 +446,8 @@ export function SmithPane({
           <AddIcon aria-hidden />
           新任务
         </Button>
-        {activeSmith && !activeSmith.ended && activeSmith.caps.interrupt ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!working}
-            busy={stopping}
-            onClick={() => {
-              setStopping(true);
-              transport
-                .interrupt(activeSmith.id)
-                .catch(fail)
-                .finally(() => setStopping(false));
-            }}
-          >
-            <StopIcon aria-hidden />
-            中断
-          </Button>
-        ) : null}
         {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
-        {activeSmith ? (
+        {activeSmith && smithHasMenu ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
             {terminal.focus ? <MenuItem icon={ComputerIcon} disabled={terminal.busy} onSelect={terminal.focus}>回到电脑</MenuItem> : null}
             {sessionMenu.items}
@@ -479,9 +455,7 @@ export function SmithPane({
               <MenuItem icon={EndSessionIcon} danger onSelect={() => setConfirmEnd(true)}>
                 结束会话
               </MenuItem>
-            ) : (
-              <MenuItem disabled>已结束</MenuItem>
-            )}
+            ) : null}
           </Menu>
         ) : null}
         <IconButton
@@ -519,6 +493,8 @@ export function SmithPane({
               showConnection={false}
               teamTab={false}
               compactControls="auto"
+              defaultContextOpen={defaultContextOpen}
+              composerStopping={composerStopping}
               onOpenSession={onOpen}
               onOpenProject={onOpenProject}
             />

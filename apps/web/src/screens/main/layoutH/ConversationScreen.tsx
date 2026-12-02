@@ -102,6 +102,8 @@ export function ConversationScreen({
   scrollToQuestion,
   safeTop = false,
   safeBottom = false,
+  defaultContextOpen = false,
+  composerStopping,
   onBack,
   onOpenSession,
   onOpenWorker,
@@ -114,6 +116,8 @@ export function ConversationScreen({
   scrollToQuestion?: number;
   safeTop?: boolean;
   safeBottom?: boolean;
+  defaultContextOpen?: boolean;
+  composerStopping?: boolean;
   onBack?: () => void;
   onOpenSession: OpenSession;
   onOpenWorker: (workerId: string) => void;
@@ -135,6 +139,8 @@ export function ConversationScreen({
         backLabel={backLabel}
         safeTop={safeTop}
         safeBottom={safeBottom}
+        defaultContextOpen={defaultContextOpen}
+        composerStopping={composerStopping}
       />
     );
   }
@@ -183,6 +189,8 @@ export function ConversationScreen({
         compactControls="auto"
         safeTop={safeTop}
         safeBottom={safeBottom}
+        defaultContextOpen={defaultContextOpen}
+        composerStopping={composerStopping}
         scrollToQuestion={scrollToQuestion}
         topSlot={
           isLeader && workers.length > 0 ? (

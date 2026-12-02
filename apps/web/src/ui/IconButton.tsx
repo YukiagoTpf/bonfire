@@ -1,7 +1,7 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import { installFocusModalityTracker } from "./focusModality";
 import { DoneIcon, type Icon } from "./icons";
@@ -66,6 +66,8 @@ const iconButton = cva(
 export type IconButtonProps = Omit<useRender.ComponentProps<"button">, "children"> &
   VariantProps<typeof iconButton> & {
     icon: Icon;
+    /** Optional custom icon slot (used by ComposerSendSlot to cross-fade glyphs without unmounting). */
+    glyph?: ReactNode;
     /** Verb + object for screen readers and the hover label (ui-guidelines 1.2). */
     label: string;
     busy?: boolean;
@@ -82,6 +84,7 @@ export type IconButtonProps = Omit<useRender.ComponentProps<"button">, "children
 /** A small button is an icon, never one or two words (ui-guidelines 1.1). */
 export function IconButton({
   icon: IconGlyph,
+  glyph,
   label,
   variant,
   size,
@@ -113,7 +116,7 @@ export function IconButton({
     },
     children: (
       <span className="relative inline-flex items-center justify-center">
-        {busy ? <Spinner tone="current" /> : done ? <DoneIcon aria-hidden /> : <IconGlyph aria-hidden />}
+        {busy ? <Spinner tone="current" /> : done ? <DoneIcon aria-hidden /> : (glyph ?? <IconGlyph aria-hidden />)}
       </span>
     ),
   };

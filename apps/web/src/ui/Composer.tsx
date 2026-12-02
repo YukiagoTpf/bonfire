@@ -5,7 +5,6 @@ import { attachmentSendBlock } from "@/model/draftFiles";
 import {
   AttachmentPicker,
   AttachmentStrip,
-  ComposerSendButton,
   composerActions,
   composerField,
   composerShell,
@@ -13,10 +12,9 @@ import {
   useComposerField,
   type ComposerAttachment,
 } from "./ComposerAttachments";
+import { ComposerSendSlot, useComposerInterrupt } from "./ComposerSendSlot";
 import { enterAction, escapeAction } from "./enterToSend";
 import { cn } from "./cn";
-import { StopIcon } from "./icons";
-import { IconButton } from "./IconButton";
 
 /** ⌥ on a Mac, Alt elsewhere. */
 const ALT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌥" : "Alt+";
@@ -28,10 +26,12 @@ const ALT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigato
  * stays.
  *
  * Buttons follow the session's caps (1.11). While the agent works and the
- * field is empty, the send button becomes the red stop (1.6), and Esc in
- * the empty field interrupts (8.11). While it works and takes a message
- * two ways (`otherLabel`), ⌥Enter sends the other way; the one send
- * button stays (8.13). Shortcuts are only in the hover labels.
+ * field is empty, the send slot becomes the neutral filled stop (1.6), and
+ * Esc in the empty field interrupts (8.11); when text or attachments are
+ * present, Send stays primary and a small round ghost stop sits beside it.
+ * While it works and takes a message two ways (`otherLabel`), ⌥Enter sends
+ * the other way; the one send button stays (8.13). Shortcuts are only in
+ * the hover labels.
  */
 export function Composer({
   ref,
@@ -45,6 +45,8 @@ export function Composer({
   sendHint,
   sending = false,
   working = false,
+  stopping,
+  sessionKey,
   onInterrupt,
   attachments = [],
   showPicker = false,
@@ -70,7 +72,9 @@ export function Composer({
   sendHint?: string;
   sending?: boolean;
   working?: boolean;
-  onInterrupt?: () => void;
+  stopping?: boolean;
+  sessionKey?: string;
+  onInterrupt?: () => void | Promise<unknown>;
   attachments?: readonly ComposerAttachment[];
   showPicker?: boolean;
   imagesOnly?: boolean;
@@ -90,6 +94,16 @@ export function Composer({
   useEffect(() => () => onCompositionChange?.(false), [onCompositionChange]);
   const compositionEndedAt = useRef(-Infinity);
   const sendBlocked = attachmentSendBlock(attachments, sending);
+  const empty = value.trim() === "" && !attachments.length;
+  const interrupt = useComposerInterrupt({
+    working,
+    canInterrupt: onInterrupt !== undefined,
+    empty,
+    blocked: Boolean(sendBlocked),
+    stopping,
+    onInterrupt,
+    sessionKey,
+  });
 
   const send = (other = false) => {
     const text = value.trim();
@@ -100,7 +114,6 @@ export function Composer({
   };
   const twoWays = working && otherLabel !== undefined;
 
-  const showStop = working && onInterrupt !== undefined && value.trim() === "" && !attachments.length && !sendBlocked;
   const remove = onRemoveAttachment && ((id: string) => { onRemoveAttachment(id); focus(); });
   const add = onAddFiles && ((files: File[], how: "picker" | "paste") => { onAddFiles(files, how); focus(); });
 
@@ -139,9 +152,9 @@ export function Composer({
                 msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
               };
               // Esc in the empty field while it works: interrupt (the stop button's shortcut), not the input method's Esc.
-              if (escapeAction(key, { line: false, canStop: showStop, canFold: false }) === "interrupt") {
+              if (escapeAction(key, { line: false, canStop: interrupt.canEscInterrupt, canFold: false }) === "interrupt") {
                 event.preventDefault();
-                onInterrupt?.();
+                interrupt.trigger();
                 return;
               }
               const action = enterAction(key, twoWays);
@@ -156,16 +169,18 @@ export function Composer({
         <div className={composerActions}>
           {showPicker && add ? <AttachmentPicker imagesOnly={imagesOnly} onFiles={(files) => add(files, "picker")} /> : null}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{toolbar}</div>
-          {showStop ? (
-            <IconButton icon={StopIcon} label="中断这一轮" hint="Esc" keyShortcuts="Escape" variant="danger" shape="round" onClick={onInterrupt} />
-          ) : (
-            <ComposerSendButton
-              label={sendLabel}
-              hint={sendHint ?? (twoWays ? `${ALT}Enter ${otherLabel}` : undefined)}
-              blocked={sendBlocked}
-              onSend={() => send()}
-            />
-          )}
+          <ComposerSendSlot
+            working={working}
+            canInterrupt={onInterrupt !== undefined}
+            empty={empty}
+            sendLabel={sendLabel}
+            sendHint={sendHint ?? (twoWays ? `${ALT}Enter ${otherLabel}` : undefined)}
+            sendBlocked={sendBlocked}
+            stopping={interrupt.stopping}
+            sessionKey={sessionKey}
+            onSend={() => send()}
+            onInterrupt={interrupt.trigger}
+          />
         </div>
       </div>
     </div>

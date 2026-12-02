@@ -180,6 +180,55 @@ describe("splitFinishedTurn", () => {
     expect(noAnswerTurn[0]).toMatchObject({ kind: "fold", autoOpen: true });
   });
 
+  const command: Block = { kind: "tools", id: "run", calls: [{ id: "check", kind: "run", summary: "make check" }] };
+  const emptyFiles: Block = { kind: "files", id: "empty-files", files: [] };
+  const blankText: Block = { kind: "text", id: "blank", text: " \n\t" };
+  const taskNotice: Block = { kind: "notice", id: "task", tone: "info", text: "Background check completed." };
+  const metadataCases: { agent: string; trailing: Block[]; visible: string[] }[] = [
+    { agent: "Claude", trailing: [taskNotice, emptyFiles], visible: ["answer", "task"] },
+    { agent: "Codex", trailing: [files("report"), taskNotice], visible: ["answer", "report", "task"] },
+    {
+      agent: "Pi",
+      trailing: [{ kind: "notice", id: "compaction", tone: "info", text: "Context compacted." }],
+      visible: ["answer", "compaction"],
+    },
+    {
+      agent: "Agy",
+      trailing: [{
+        kind: "interaction", id: "permission",
+        interaction: { kind: "permission", id: "permission", tool: "shell", summary: "make check", scopes: ["once"], state: "allowed" },
+      }],
+      visible: ["answer", "permission"],
+    },
+    {
+      agent: "Grok",
+      trailing: [{ kind: "rawNotice", id: "event", event: "grok:update" }, blankText],
+      visible: ["answer", "event"],
+    },
+  ];
+
+  for (const { agent, trailing, visible } of metadataCases) {
+    it(`keeps the ${agent} answer visible before trailing metadata`, () => {
+      const pieces = splitFinishedTurn([thinking("thought", 2), text("progress"), command, text("answer"), ...trailing]);
+      expect(pieces[0]).toMatchObject({
+        kind: "fold", autoOpen: false, blocks: [expect.objectContaining({ id: "thought" }), text("progress"), command],
+      });
+      expect(pieces.slice(1).map((p) => p.kind === "block" && p.block.id)).toEqual(visible);
+    });
+  }
+
+  it("keeps the last nonblank text and its files outside even before another process step", () => {
+    const pieces = splitFinishedTurn([thinking("before", 2), text("answer"), files("report"), command, blankText]);
+    expect(pieces.map((p) => p.kind === "fold" ? p.id : p.block.id)).toEqual(["before", "answer", "report", "run"]);
+  });
+
+  it("opens by default for blank text and files without an answer", () => {
+    for (const tail of [[blankText], [emptyFiles], [files("report")]]) {
+      const pieces = splitFinishedTurn([command, ...tail]);
+      expect(pieces[0]).toMatchObject({ kind: "fold", autoOpen: true });
+    }
+  });
+
   it("never folds pending interaction cards or warning/error notices, keeping them in place", () => {
     const blocks: Block[] = [
       { kind: "tools", id: "t1", calls: [{ id: "c1", kind: "read", summary: "a.ts" }] },

@@ -62,6 +62,19 @@ describe("Timeline shows every turn", () => {
     expect(html).toContain("a 的回答");
   });
 
+  it("shows the final reply when a notice and an empty files block follow it", () => {
+    const sample = turn("a", "you");
+    sample.blocks.push(
+      { kind: "notice", id: "task", tone: "info", text: "后台检查已完成" },
+      { kind: "files", id: "empty", files: [] },
+    );
+    const shown = visible([sample]);
+    expect(shown.querySelector("button[aria-expanded=false]")?.textContent).toContain("已处理");
+    expect(shown.body.textContent).toContain("a 的回答");
+    expect(shown.body.textContent).toContain("后台检查已完成");
+    expect(shown.body.textContent).not.toContain("a 中间的话");
+  });
+
   it("shows the running turn live, unfolded", () => {
     const running = turn("r", "you", { state: "running", endedAt: undefined });
     const html = render([turn("a", "you"), running], true);

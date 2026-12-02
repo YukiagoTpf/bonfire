@@ -279,29 +279,26 @@ export type FinishedTurnPiece =
 
 const isProcessBlock = (b: Block): boolean => b.kind === "thinking" || b.kind === "tools" || b.kind === "subagent";
 
-const isFinalAnswerBlock = (b: Block): boolean => b.kind === "text" || b.kind === "files";
-
 const isPinnedOutside = (b: Block): boolean =>
   (b.kind === "interaction" && b.interaction.state === "pending") ||
   (b.kind === "notice" && (b.tone === "warning" || b.tone === "error"));
 
 /**
- * Split a finished turn's blocks into folded process runs and outside blocks:
- * trailing text/files form the final answer and stay outside; pending cards
- * and warning/error notices never fold away and stay in place; runs between
- * them that contain process steps fold into one row (auto-opened on failure
- * or when there is no final answer).
+ * Keep the last nonblank text and its following files visible. Pending
+ * cards and warning/error notices also stay in place. Runs with process
+ * steps fold into rows that open on failure or when there is no answer.
  */
 export function splitFinishedTurn(blocks: readonly Block[]): FinishedTurnPiece[] {
-  let tailStart = blocks.length;
-  while (tailStart > 0) {
-    const candidate = blocks[tailStart - 1];
-    if (!candidate || !isFinalAnswerBlock(candidate)) break;
-    tailStart--;
+  const visible = blocks.filter((block) => {
+    if (block.kind === "text") return block.text.trim() !== "";
+    if (block.kind === "files") return block.files.length > 0;
+    return true;
+  });
+  const answerStart = visible.findLastIndex((block) => block.kind === "text");
+  let answerEnd = answerStart + 1;
+  if (answerStart >= 0) {
+    while (visible[answerEnd]?.kind === "files") answerEnd++;
   }
-  const hasFinalAnswer = tailStart < blocks.length;
-  const head = blocks.slice(0, tailStart);
-  const tail = blocks.slice(tailStart);
 
   const out: FinishedTurnPiece[] = [];
   let chunk: Block[] = [];
@@ -317,14 +314,15 @@ export function splitFinishedTurn(blocks: readonly Block[]): FinishedTurnPiece[]
         kind: "fold",
         id: merged[0]?.id ?? "fold",
         blocks: merged,
-        autoOpen: hasFailed || !hasFinalAnswer,
+        autoOpen: hasFailed || answerStart < 0,
       });
     }
     chunk = [];
   };
 
-  for (const block of head) {
-    if (isPinnedOutside(block)) {
+  for (const [index, block] of visible.entries()) {
+    const isAnswer = index >= answerStart && index < answerEnd;
+    if (isAnswer || isPinnedOutside(block)) {
       flushChunk();
       out.push({ kind: "block", block });
     } else {
@@ -333,7 +331,6 @@ export function splitFinishedTurn(blocks: readonly Block[]): FinishedTurnPiece[]
   }
   flushChunk();
 
-  for (const block of tail) out.push({ kind: "block", block });
   return out;
 }
 

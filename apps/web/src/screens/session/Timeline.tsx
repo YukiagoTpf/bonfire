@@ -124,7 +124,7 @@ function TurnBody({
   onOpenSession?: (id: string) => void;
 }) {
   const finished = turn.state === "done" || turn.state === "interrupted";
-  const lastText = turn.blocks.findLast((b): b is Extract<Block, { kind: "text" }> => b.kind === "text");
+  const lastText = turn.blocks.findLast((b) => b.kind === "text" && b.text.trim() !== "");
   const renderOutside = (block: Block) => {
     const node = <BlockView key={block.id} block={block} onRespond={onRespond} onOpenSession={onOpenSession} />;
     if (block.kind === "text" && block === lastText && session) {

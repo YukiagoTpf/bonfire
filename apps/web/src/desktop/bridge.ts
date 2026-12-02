@@ -69,6 +69,8 @@ export interface DesktopBridge {
   forget(): Promise<void>;
   connection(connected: boolean, waiting: number, localWorking?: number, localWaiting?: number): void;
   localAction(action: LocalAction): Promise<void>;
+  /** Hand a link to the system browser; false when refused or it failed. Missing on older shells. */
+  openExternal?(url: string): Promise<boolean>;
   /** Restart into the downloaded build; false when there is none any more. Missing on older shells. */
   applyUpdate?(): Promise<boolean>;
   onState(listener: (state: DesktopState) => void): () => void;

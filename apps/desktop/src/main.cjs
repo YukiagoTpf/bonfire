@@ -1,6 +1,7 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, protocol, safeStorage, session, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, protocol, safeStorage, session, shell, Tray } = require('electron');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
+const { externalURL } = require('./links.cjs');
 const { defaultSpace, LocalDaemon } = require('./local-daemon.cjs');
 const { connectSpace, maxFrame, redeem, verifiedAgent } = require('./network.cjs');
 const { notificationState, notificationDetails, waitingBadge } = require('./notifications.cjs');
@@ -227,7 +228,11 @@ function createSpaceWindow(record) {
     stopWire(context);
     routeChanged();
   });
-  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The window never opens another window; web and mail links go to the system instead.
+  wc.setWindowOpenHandler(({ url }) => {
+    void openExternal(url);
+    return { action: 'deny' };
+  });
   for (const event of ['focus', 'blur', 'restore', 'show']) win.on(event, publishState);
   win.on('focus', () => { if (visible === context) updater?.nudge('focus'); });
   if (process.platform === 'win32') {
@@ -369,6 +374,18 @@ async function forget(context) {
   publishState();
 }
 
+// Resolves true once the system took the link, false when it was refused or failed.
+async function openExternal(raw) {
+  const url = externalURL(raw);
+  if (!url) return false;
+  try {
+    await shell.openExternal(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function handle(name, action) {
   ipcMain.handle(`desktop:${name}`, async (event, input) => action(withSender(event), input));
 }
@@ -441,6 +458,7 @@ function registerBridge() {
     if (visible !== context || !available() || !context.win.isFocused()) throw new Error('请从当前窗口操作本机');
     try { await daemon.perform(action); } catch { throw new Error('操作未确认，请查看当前本机状态'); }
   });
+  handle('open-external', (_context, url) => openExternal(url));
   handle('connect', startWire);
   ipcMain.on('desktop:disconnect', (event, id) => {
     try {

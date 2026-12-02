@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { preventWindowFileDrop } from "@/app/fileDrop";
@@ -9,8 +9,9 @@ import { SpaceSwitcher, SpaceSwitcherInToolbar, type SpaceSwitcherEntry } from "
 import { SPACE_COLORS } from "@/spaces/types";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
 import { Notice } from "@/ui/Notice";
+import { OpenActionsContext, type OpenActions } from "@/ui/openActions";
 import { WorkspaceVisible } from "@/ui/paneVisible";
-import { ToastProvider } from "@/ui/Toast";
+import { ToastProvider, useToast } from "@/ui/Toast";
 import { TooltipProvider } from "@/ui/Tooltip";
 import "@/styles/index.css";
 
@@ -124,6 +125,22 @@ function Desktop() {
   );
 }
 
+/** Links in replies, cards and briefs open in the system browser through the shell. */
+function DesktopLinks({ children }: { children: ReactNode }) {
+  const toast = useToast();
+  const showError = toast.error;
+  const actions = useMemo<OpenActions | null>(() => {
+    const open = bridge.openExternal;
+    if (!open) return null;
+    return {
+      external: (url) => {
+        void open(url).then((opened) => { if (!opened) showError("无法打开链接"); }, () => showError("无法打开链接"));
+      },
+    };
+  }, [showError]);
+  return <OpenActionsContext value={actions}>{children}</OpenActionsContext>;
+}
+
 const root = document.getElementById("root");
 if (!root || !bridge) throw new Error("missing desktop bridge");
 preventWindowFileDrop();
@@ -133,7 +150,9 @@ createRoot(root).render(
     <LiveRegionProvider>
       <ToastProvider>
         <TooltipProvider>
-          <Desktop />
+          <DesktopLinks>
+            <Desktop />
+          </DesktopLinks>
         </TooltipProvider>
       </ToastProvider>
     </LiveRegionProvider>

@@ -9,7 +9,7 @@
 | 层 | 做什么 |
 | --- | --- |
 | main | 窗口、托盘、系统通知、凭据、TLS、WebSocket、受限的附件读取和流式上传、安装与更新 |
-| preload | 每种操作单独定义参数和结果。配对和账户、连接和消息、附件、拖入文件的路径、窗口状态、深链、安装检查。事件监听返回取消函数 |
+| preload | 每种操作单独定义参数和结果。配对和账户、连接和消息、附件、拖入文件的路径、打开外部链接、窗口状态、深链、安装检查。事件监听返回取消函数 |
 | renderer | 共享 React 页面、`HubTransport` 状态、草稿、xterm。连接与 HTTP 依赖由桌面入口注入 |
 
 - 打包资源从 `bonfire-app://ui/` 加载。显式开 `contextIsolation`、`sandbox`、`webSecurity`，关 Node、`webview`、子框架 preload。主进程校验 IPC 的窗口、主框架、来源、操作和大小。只暴露固定方法。Token、原始 IPC、任意网络请求、任意文件读取和命令执行无入口。
@@ -17,6 +17,11 @@
 - 上传请求空闲超时为 10 分钟。Firelink 等目标机器收齐文件后才回复，并按类型限额。见 [协议第 3.4 节](protocol.md#34-http-接口)。
 - 桌面页面用 `body: file.stream()`、`duplex: 'half'` 发送，并显式填写 `Content-Type`。Electron 45 直接收到 `Blob` 或 `File` 请求体时，会先在主进程读完再交给协议处理器。
 - `bonfireDesktop.pathForFile(file)` 只用于用户拖入的文件或目录。preload 调用 `webUtils.getPathForFile`，只向页面返回路径字符串。输入没有磁盘路径或处理失败时返回空字符串。窗口禁止拖放导航和新开窗口。
+- 外部链接交给系统默认浏览器，窗口本身不跳转：
+  - 回复、卡片、简报、账本等 Markdown 里的链接，点击时经 `bonfireDesktop.openExternal(url)` 交给主进程。主进程用 `shell.openExternal` 打开，结果为是否已交出；失败时页面提示「无法打开链接」。
+  - 其它 `target="_blank"` 链接和 `window.open` 走窗口的新开窗口处理器，按同一规则交出，再拒绝新开窗口。
+  - 只交出 `http:`、`https:`（要有主机名，不带用户名和密码，含 `localhost`、`127.0.0.1` 的预览）和 `mailto:`，长度不超过 4096。`file:`、`javascript:`、`data:`、`bonfire-app:` 和其它自定义协议一律拒绝。`bonfire://warp` 只从系统深链进入，见第 5 节。
+  - 不认识 `openExternal` 的旧外壳上，链接仍不打开，不会跳转。
 - CSP 只加载本包脚本和静态资源，网络由主进程代办。样式沿用 Web 对动态样式的支持。拒绝外部导航、新窗口和权限请求。附件以独立内部资源来源或 blob 显示，限制类型和大小，拒绝同源执行 HTML/SVG。开发代理、gallery 和测试 token 不进包。[Electron 安全清单](https://www.electronjs.org/docs/latest/tutorial/security) · [上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation) · [进程沙箱](https://www.electronjs.org/docs/latest/tutorial/sandbox) · [本地协议](https://www.electronjs.org/docs/latest/api/protocol)
 
 ## 2. 配对与独立空间
@@ -97,7 +102,7 @@
 - 用 electron-builder。与 Forge 都是 MIT，选它的 macOS DMG/ZIP 和 Windows NSIS。固定版本并在引入时把许可证和实际打入的第三方组件登记到 `THIRD_PARTY_NOTICES.md`。[builder 许可证](https://github.com/electron-userland/electron-builder/blob/master/LICENSE) · [Forge 许可证](https://github.com/electron/forge/blob/main/LICENSE) · [NSIS 配置](https://www.electron.build/docs/nsis/)
 - Windows 用当前用户安装。桌面进程名是 `BonfireDesktop.exe`，给 NSIS 安装和升级单独识别。后续 daemon 的登录任务启动 GUI 子系统的 `bonfirew.exe`。终端里仍用 `bonfire.exe`。后台子进程用 `CREATE_NO_WINDOW`，沿用 `020442a` 与 `sysproc.HideWindow`，禁用 `DETACHED_PROCESS`。任务按用户区分并接入该用户原有的 `Bonfire` 任务。WSL 由 daemon 按现有规则管理，桌面照 hub 的环境列表显示。
 - macOS 发布用 Developer ID Application 加固运行时签名，再公证和 staple。首版若缺证书用 ad-hoc，标记为测试包。Windows 有证书时用 Authenticode 并加时间戳。首版可以 unsigned，注明 SmartScreen 可能提示或阻止。Firelink 新目标的发布包也用项目的发布钥匙签名，给公司 Firelink 的包另附在 GitHub prerelease。[Electron 签名](https://www.electronjs.org/docs/latest/tutorial/code-signing) · [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
-- `apps/desktop` 放主进程、preload 和打包。桌面入口、共享界面、protobuf、终端和业务状态在 `apps/web`。Node 24 以上用 `make desktop-check` 检查。在 Mac 上用 `make desktop-package-mac` 打 arm64 ZIP，用 `make desktop-package-win` 交叉打包 x64 NSIS。产物在 `apps/desktop/release/`。打包后可用 `make desktop-smoke-mac` 跑双空间测试。开会话的冒烟（布局 I 和 H 下开 Fire Keeper、给没有 Smith 的项目派活、打开已结束的 Smith、新建会话）：先打包、在 `.cache/test/firelink` 放 macOS 版 Firelink，再从 `apps/desktop` 跑 `node scripts/smoke-open-session-mac.cjs`。它用 `/tmp` 下的临时 Firelink、daemon 和假 agent，不碰本机在跑的 daemon。
+- `apps/desktop` 放主进程、preload 和打包。桌面入口、共享界面、protobuf、终端和业务状态在 `apps/web`。Node 24 以上用 `make desktop-check` 检查。在 Mac 上用 `make desktop-package-mac` 打 arm64 ZIP，用 `make desktop-package-win` 交叉打包 x64 NSIS。产物在 `apps/desktop/release/`。打包后可用 `make desktop-smoke-mac` 跑双空间测试。开会话的冒烟（布局 I 和 H 下开 Fire Keeper、给没有 Smith 的项目派活、打开已结束的 Smith、新建会话、回复里的链接交给系统浏览器）：先打包、在 `.cache/test/firelink` 放 macOS 版 Firelink，再从 `apps/desktop` 跑 `node scripts/smoke-open-session-mac.cjs`。它用 `/tmp` 下的临时 Firelink、daemon 和假 agent，不碰本机在跑的 daemon。
 - 验证 macOS 通知时，先交叉编译 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o apps/desktop/.cache/test/notify-hub ./internal/hub`。把这个测试程序放到 Mac 上相同的相对路径，从 `apps/desktop` 跑 `node scripts/smoke-notify-mac.cjs`。它启动临时 Firelink 和假手机推送器，用打包应用检查系统通知。
 - macOS 打包从登录钥匙串找 Developer ID Application，没有就用 ad-hoc。首版两条命令只生成本地包。可在 `apps/desktop/.cache/runtime/` 放官方 Electron ZIP，打包前会核对固定版本的 SHA-256。[Electron Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
 

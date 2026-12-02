@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('bonfireDesktop', {
   onWire: (listener) => listen('desktop:wire', listener),
   connection: (connected, count, working, waiting) => ipcRenderer.send('desktop:connection', connected, count, working, waiting),
   localAction: (action) => ipcRenderer.invoke('desktop:local-action', action),
+  openExternal: (url) => ipcRenderer.invoke('desktop:open-external', String(url)),
   pathForFile: (file) => {
     try { return webUtils.getPathForFile(file); }
     catch { return ''; }

@@ -207,6 +207,27 @@ async function exercise(page, rig, step, shot) {
   };
   await step('05-sidebar-solo', () => solo(false));
   await step('05-local-solo', () => solo(true));
+
+  await step('06-reply-link', async () => {
+    // Observe the system browser hand-off instead of opening one.
+    await rig.app.evaluate(({ shell }) => {
+      globalThis.smokeOpened = [];
+      shell.openExternal = async (url) => { globalThis.smokeOpened.push(url); };
+    });
+    const before = page.url();
+    const windows = rig.app.windows().length;
+    await typeLine(composer, 'Smoke link [docs](https://example.com/smoke?a=1) [preview](http://127.0.0.1:8765/) end');
+    await visible(main.getByText(/^Echo: Smoke link/));
+    const echo = main.getByText(/^Echo: Smoke link/).last();
+    await echo.getByRole('link', exact('docs')).click();
+    await echo.getByRole('link', exact('preview')).click({ modifiers: ['Meta'] });
+    await page.evaluate(() => { window.open('https://example.com/window-open'); window.open('file:///etc/hosts'); });
+    const expected = ['https://example.com/smoke?a=1', 'http://127.0.0.1:8765/', 'https://example.com/window-open'];
+    await expect.poll(() => rig.app.evaluate(() => globalThis.smokeOpened), { timeout }).toEqual(expected);
+    assert.equal(page.url(), before, 'the app window must not navigate');
+    assert.equal(rig.app.windows().length, windows, 'links must not open app windows');
+    return 'Reply links and window.open went to the system browser hand-off; file: was refused; the window stayed put';
+  });
 }
 
 async function run(width) {
@@ -273,6 +294,7 @@ async function run(width) {
     assert.deepEqual(await frame.evaluate((win) => win.getSize()), [width, 900]);
     await visible(navigation(page));
     await visible(page.getByRole('button', exact('本机')));
+    rig.app = instance;
     await exercise(page, rig, step, shot);
   } catch (error) {
     const record = { width, step: 'setup', status: 'broken', detail: redact(error.message), required: true };

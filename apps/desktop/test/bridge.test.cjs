@@ -38,6 +38,20 @@ test('the preload returns only a path string for a user-provided File', () => {
   }
 });
 
+test('the preload sends links to the main process as strings only', async () => {
+  let bridge;
+  const calls = [];
+  loadSource('preload.cjs', {
+    require: () => ({
+      contextBridge: { exposeInMainWorld(_key, api) { bridge = api; } },
+      ipcRenderer: { invoke: async (...args) => { calls.push(args); return true; } },
+    }),
+  });
+  assert.equal(await bridge.openExternal('https://example.com/'), true);
+  await bridge.openExternal({ toString: () => 'http://127.0.0.1:1/' });
+  assert.deepEqual(calls, [['desktop:open-external', 'https://example.com/'], ['desktop:open-external', 'http://127.0.0.1:1/']]);
+});
+
 test('space windows refuse navigation on drop and keep uploads scoped to their window and credentials', async () => {
   const records = [{ id: 'first' }, { id: 'second' }];
   let id = 0;
@@ -73,7 +87,9 @@ test('space windows refuse navigation on drop and keep uploads scoped to their w
     }) },
     protocol: { registerSchemesAsPrivileged([scheme]) { privileges = scheme.privileges; } },
     nativeTheme: {},
+    shell: { openExternal: async (url) => { opened.push(url); } },
   };
+  const opened = [];
   const { createSpaceWindow, showSpace, savePairedSpace, retire } = loadSource('main.cjs', {
     AbortController, process, records, setTimeout() {},
     require(name) {
@@ -82,6 +98,7 @@ test('space windows refuse navigation on drop and keep uploads scoped to their w
       if (name === './network.cjs') return { verifiedAgent() {} };
       if (name === './protocol.cjs') return { serveUI() {} };
       if (name === './relay.cjs') return { online: () => false };
+      if (name === './links.cjs') return require('../src/links.cjs');
       return {};
     },
   }, `
@@ -110,6 +127,11 @@ test('space windows refuse navigation on drop and keep uploads scoped to their w
     assert.equal(prevented, true, event);
   }
   assert.equal(win.open({ url }).action, 'deny');
+  for (const link of ['https://example.com/docs', 'http://127.0.0.1:8765/', 'javascript:alert(1)', 'bonfire-app://ui/x']) {
+    assert.equal(win.open({ url: link }).action, 'deny', link);
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(opened, ['https://example.com/docs', 'http://127.0.0.1:8765/']);
   first.session.webRequest.beforeRequest({ url }, (decision) => assert.equal(decision.cancel, true));
 
   const second = showSpace('second');

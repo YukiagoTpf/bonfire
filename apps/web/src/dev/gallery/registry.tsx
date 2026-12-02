@@ -496,6 +496,8 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "local-unpaired": showcase("本机 · 未配对", () => <DesktopDemo panel="local" />),
       "chrome-mac": showcase("macOS 标题栏", () => <DesktopDemo paired />),
       "chrome-windows": showcase("Windows 标题栏", () => <DesktopDemo paired platform="windows" />),
+      update: showcase("新版本已就绪 · 重启更新", () => <DesktopDemo paired update={1301} />),
+      "update-windows": showcase("新版本已就绪 · Windows 标题栏", () => <DesktopDemo paired platform="windows" update={1301} />),
       spaces: showcase("两个空间：个人（当前）+ 公司（红点）", () => <DesktopDemo paired spaces={{ active: "personal" }} />),
       "spaces-relay": showcase("两个空间：公司（当前，经个人中转）", () => <DesktopDemo paired spaces={{ active: "company", relayed: true }} />),
       "spaces-offline": showcase("两个空间：公司连不上（经个人中转，显示 14:15 的缓存）", () => (

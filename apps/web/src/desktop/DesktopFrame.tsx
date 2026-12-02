@@ -9,10 +9,12 @@ import "./desktop.css";
 
 export type DesktopPlatform = "mac" | "windows" | "other";
 
-export function DesktopFrame({ platform, switcher, windowControls, localRef, onLocal, children }: {
+export function DesktopFrame({ platform, switcher, windowControls, update, localRef, onLocal, children }: {
   platform: DesktopPlatform;
   switcher?: ReactNode;
   windowControls?: ReactNode;
+  /** The restart-to-update prompt, shown before 「本机」. */
+  update?: ReactNode;
   localRef?: RefObject<HTMLButtonElement | null>;
   onLocal?: () => void;
   children: ReactNode;
@@ -26,6 +28,7 @@ export function DesktopFrame({ platform, switcher, windowControls, localRef, onL
         </span>
         {switcher && <div data-desktop-switcher="" className="flex min-w-0 items-center pl-1">{switcher}</div>}
         <span className="flex-1" />
+        {update}
         {onLocal && <Button ref={localRef} size="sm" variant="ghost" onClick={onLocal} aria-haspopup="dialog">
           <ComputerIcon aria-hidden />本机
         </Button>}

@@ -119,3 +119,10 @@
   border-radius: 1rem;
   background: var(--color-secondary);
 }
+
+/* Narrow windows keep only 「重启更新」; the button's name stays the full sentence. */
+@media (width < 56rem) {
+  [data-desktop-update-detail] {
+    display: none;
+  }
+}

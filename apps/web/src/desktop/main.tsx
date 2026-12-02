@@ -18,6 +18,7 @@ import type { DesktopState, PairTarget } from "./bridge";
 import { DesktopFrame, DesktopSheet, type DesktopPlatform } from "./DesktopFrame";
 import LocalPanel from "./LocalPanel";
 import { PairForm } from "./PairForm";
+import { UpdatePrompt } from "./UpdatePrompt";
 
 const ConnectedSpace = lazy(() => import("./ConnectedSpace"));
 const bridge = window.bonfireDesktop;
@@ -84,10 +85,13 @@ function Desktop() {
     <SpaceSwitcher variant="toolbar" snapshot={{ active, visible }} onSelect={switchSpace} relayedBy={state.relay}
       disabled={switching} onAdd={() => setPanel("pair")} addRef={addRef} />
   );
+  const update = state.update && bridge.applyUpdate && (
+    <UpdatePrompt update={state.update} apply={bridge.applyUpdate} failed={() => setError("新版本没装上，先继续用当前版本，稍后会再试")} />
+  );
   const local = <LocalPanel bridge={bridge} local={state.local} homeHub={otherHome} open={localOpen} close={closeLocal} finalFocus={localRef} />;
 
   return (
-    <DesktopFrame platform={platform} switcher={switcher} localRef={localRef} onLocal={() => setLocalOpen(true)}>
+    <DesktopFrame platform={platform} switcher={switcher} update={update} localRef={localRef} onLocal={() => setLocalOpen(true)}>
       {error && <div className="absolute inset-x-4 top-4 z-20 mx-auto max-w-md"><Notice tone="error" onDismiss={() => setError("")}>{error}</Notice></div>}
       {state.current ? (
         <>

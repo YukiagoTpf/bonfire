@@ -19,6 +19,14 @@ export interface DesktopState {
   local: LocalStatus;
   route?: string;
   localPairing?: PairTarget;
+  /** A downloaded, verified desktop build waiting for a restart; absent from older shells. */
+  update?: DesktopUpdate | null;
+}
+
+export interface DesktopUpdate {
+  build: number;
+  /** The shell is installing it and will quit and reopen. */
+  applying: boolean;
 }
 
 export interface LocalStatus {
@@ -60,6 +68,8 @@ export interface DesktopBridge {
   forget(): Promise<void>;
   connection(connected: boolean, waiting: number, localWorking?: number, localWaiting?: number): void;
   localAction(action: LocalAction): Promise<void>;
+  /** Restart into the downloaded build; false when there is none any more. Missing on older shells. */
+  applyUpdate?(): Promise<boolean>;
   onState(listener: (state: DesktopState) => void): () => void;
   onRoute(listener: (route: string) => void): () => void;
   connect(id: string): Promise<boolean>;

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 
 import type { DesktopBridge, LocalStatus, SignInResult } from "@/desktop/bridge";
 import { DesktopFrame, DesktopSheet, type DesktopPlatform } from "@/desktop/DesktopFrame";
+import { UpdatePrompt } from "@/desktop/UpdatePrompt";
 import LocalPanel from "@/desktop/LocalPanel";
 import { PairForm } from "@/desktop/PairForm";
 import { useHub, useTransport } from "@/model/hub";
@@ -148,11 +149,13 @@ function PairedDesktop({
   bridge,
   initialPanel,
   spaces,
+  update,
 }: {
   platform: DesktopPlatform;
   bridge: ReturnType<typeof createDesktopReviewBridge>;
   initialPanel?: Panel;
   spaces?: DesktopSpaces;
+  update?: number;
 }) {
   const snapshot = useHub();
   const transport = useTransport();
@@ -198,6 +201,7 @@ function PairedDesktop({
       platform={platform}
       windowControls={<ReviewWindowControls platform={platform} />}
       switcher={switcher}
+      update={update ? <UpdatePrompt update={{ build: update, applying: false }} apply={reviewApply} failed={() => {}} /> : undefined}
       localRef={local}
       onLocal={() => setOpen("local")}
     >
@@ -258,8 +262,12 @@ function PairedDesktop({
   );
 }
 
-export function DesktopDemo({ platform = "mac", paired = false, panel, signIn = "address", spaces }: {
+// The review page has no shell to restart into: show the busy state for good.
+const reviewApply = () => new Promise<boolean>(() => {});
+
+export function DesktopDemo({ platform = "mac", paired = false, panel, signIn = "address", spaces, update }: {
   platform?: DesktopPlatform;
+  update?: number;
   paired?: boolean;
   panel?: Panel;
   signIn?: SignInState;
@@ -273,7 +281,7 @@ export function DesktopDemo({ platform = "mac", paired = false, panel, signIn = 
     <div data-desktop-review="">
       {paired ? (
         <Demo scenario={DESKTOP_SCENARIO}>
-          <PairedDesktop platform={platform} bridge={bridge} initialPanel={panel} spaces={spaces} />
+          <PairedDesktop platform={platform} bridge={bridge} initialPanel={panel} spaces={spaces} update={update} />
         </Demo>
       ) : (
         <DesktopFrame

@@ -10,6 +10,7 @@ import { Demo } from "@/dev/gallery/Demo";
 import { TransportProvider } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
 import { MachinePage } from "@/screens/main/MachinePage";
+import { FoldH } from "@/screens/main/layoutH/FoldH";
 import { NeedYouList } from "@/screens/main/NeedYouList";
 import { RootList } from "@/screens/main/layoutH/RootList";
 import type { AskControls } from "@/screens/main/layoutH/rows";
@@ -40,6 +41,17 @@ describe("Board state, entries, and interactions", () => {
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    if (!Element.prototype.getAnimations) {
+      Element.prototype.getAnimations = () => [];
+    }
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = noop;
+        unobserve = noop;
+        disconnect = noop;
+      },
+    );
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       configurable: true,
@@ -220,5 +232,107 @@ describe("Board state, entries, and interactions", () => {
     const pane = host.querySelector('[data-board-session-pane]');
     expect(pane).not.toBeNull();
     expect(pane?.textContent).toContain("检查新版结账页");
+  });
+
+  it("keeps FoldH wide board touch-scrollable horizontally, inline counts visible, and scrolls waiting column into view", async () => {
+    const base = SCENARIOS["android-parity"].snapshot();
+    // Simulate a board where 待处理 is empty and the waiting card sits in 进行中 (column 1).
+    const baseBoard = base.boards[0]!;
+    const card = baseBoard.lanes[2]!.cards.find((c) => c.attention === "waiting")!;
+    const movedCard = { ...card, boardColumn: "working" };
+    const snap = {
+      ...base,
+      boards: [
+        {
+          ...baseBoard,
+          lanes: [
+            { column: baseBoard.lanes[0]!.column, cards: [], waiting: 0 },
+            { column: baseBoard.lanes[1]!.column, cards: [movedCard], waiting: 1 },
+            ...baseBoard.lanes.slice(2),
+          ],
+        },
+      ],
+    };
+
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query === "(min-width: 600px)",
+        media: query,
+        onchange: null,
+        addEventListener: noop,
+        removeEventListener: noop,
+        dispatchEvent: () => false,
+      })),
+    });
+
+    const transport = new FakeTransport({ title: "fold-board-scroll", snapshot: () => snap });
+    await act(async () => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <LiveRegionProvider>
+            <FoldH initial={{ page: "agents", board: "m-1/plugin:plaza" }} />
+          </LiveRegionProvider>
+        </TransportProvider>,
+      );
+    });
+
+    // Ancestor NavStack must not lock touch-action to pan-y (blocks horizontal touch pan in Android WebView).
+    for (const stack of Array.from(host.querySelectorAll("[data-nav-stack]"))) {
+      expect(stack.className).not.toContain("touch-pan-y");
+    }
+
+    const scroller = host.querySelector("[data-board-columns]") as HTMLDivElement | null;
+    expect(scroller).not.toBeNull();
+    expect(scroller!.className).toContain("overflow-x-auto");
+    expect(scroller!.className).toContain("overflow-y-hidden");
+
+    // Inner column vertical scroller must keep touch-manipulation so swiping on cards pans horizontally.
+    const workingCol = host.querySelector('[data-board-column="working"]') as HTMLElement | null;
+    expect(workingCol).not.toBeNull();
+    expect(workingCol!.querySelector(".overflow-y-auto")?.className).toContain("touch-manipulation");
+
+    // Column headers place title + count inline instead of right-aligning past a partially clipped pane.
+    const workingHeading = workingCol!.querySelector("h2");
+    expect(workingHeading?.parentElement?.textContent).toBe("进行中1");
+
+    // Re-render standalone BoardPage with mocked geometry and verify initial scroll effect reveals 进行中.
+    const getRectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-board-columns")) {
+        return { left: 0, right: 527, top: 0, bottom: 560, width: 527, height: 560, x: 0, y: 0, toJSON: () => ({}) };
+      }
+      if (this.getAttribute("data-board-column") === "working") {
+        return { left: 320, right: 608, top: 16, bottom: 540, width: 288, height: 524, x: 320, y: 16, toJSON: () => ({}) };
+      }
+      return { left: 16, right: 304, top: 16, bottom: 540, width: 288, height: 524, x: 16, y: 16, toJSON: () => ({}) };
+    });
+    const cwSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-board-columns") ? 527 : 288;
+    });
+    const swSpy = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-board-columns") ? 1500 : 288;
+    });
+    const computedSpy = vi.spyOn(window, "getComputedStyle").mockImplementation(
+      () => ({ paddingLeft: "16px" }) as unknown as CSSStyleDeclaration,
+    );
+
+    await act(async () => {
+      root.render(
+        <TransportProvider transport={transport}>
+          <LiveRegionProvider>
+            <BoardPage boardId="m-1/plugin:plaza" layout="wide" onOpenSession={noop} />
+          </LiveRegionProvider>
+        </TransportProvider>,
+      );
+    });
+
+    const boardCols = host.querySelector("[data-board-columns]") as HTMLDivElement;
+    expect(boardCols.scrollLeft).toBeGreaterThanOrEqual(300);
+
+    getRectSpy.mockRestore();
+    cwSpy.mockRestore();
+    swSpy.mockRestore();
+    computedSpy.mockRestore();
   });
 });

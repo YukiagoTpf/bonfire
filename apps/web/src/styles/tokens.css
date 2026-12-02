@@ -568,6 +568,14 @@
     touch-action: pan-x pan-y pinch-zoom;
   }
 
+  /* Vertical scrollers nested inside a horizontal scroller (e.g. board columns) must allow pan-x so finger swipes scroll sideways too. */
+  .overflow-x-auto .overflow-y-auto,
+  .overflow-x-auto .overflow-y-scroll,
+  .overflow-x-scroll .overflow-y-auto,
+  .overflow-x-scroll .overflow-y-scroll {
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+
   :focus-visible {
     outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
     outline-offset: 2px;

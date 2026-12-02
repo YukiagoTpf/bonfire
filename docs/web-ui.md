@@ -384,7 +384,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 项目页、账本、任务和 Fire Keeper 已按 `layout.md` 第 12.7 节接通真实协议与 dev gallery。
 - 布局 H、I 共用 Fire Keeper 的「换 agent」面板与页内进度（`layout.md` 第 12.4 节）。由 `fire_keeper_swap` 能力控制，重连按订阅恢复进度，已发未答时保留查看状态的提示。
 - 插件看板与跨端细节（`screens/board/`、`MachinePage.tsx`、`SetupList.tsx`、`FirelinkUpdateSheet.tsx`、`PersonasPage.tsx`、`PortChips.tsx`、`DraftMark.tsx`）：
-  - **看板**：根列表、`NeedYouList` / 侧栏（等待中列在「需要你」并计入待答总数，无等待列在「看板」）、电脑页和项目页顶部显示 `「<env>：N 件等你 ›」` / `「<env>：看板 ›」`；窄屏（`< 600 px`）用 `Tabs` 计数胶囊 + `ShellPager` 左右切列并默认打开首列含待答的列；宽屏（`>= 600 px`）横排 `min-w-66` 滚动列与拖放；每张卡提供「移到…」菜单，只列 `droppable` 目标列，确认列弹 `ConfirmDialog`，失败显示 `Notice`；布局 H 推入会话，布局 I 宽屏分栏在右侧打开卡片会话；常规首页选择器过滤看板会话但保留等待统计。
+  - **看板**：根列表、`NeedYouList` / 侧栏（等待中列在「需要你」并计入待答总数，无等待列在「看板」）、电脑页和项目页顶部显示 `「<env>：N 件等你 ›」` / `「<env>：看板 ›」`；窄屏（`< 600 px`）用 `Tabs` 计数胶囊 + `ShellPager` 左右切列并默认打开首列含待答的列；宽屏（`>= 600 px`）横排 `min-w-66` 横向滚动列并自动将首个含待答/非空列滚入视野，列计数紧跟列标题以防半露出时被裁掉，纵滚列体保留 `pan-x pan-y` 触控滑动且仅细指针启用卡片拖拽；每张卡提供「移到…」菜单，只列 `droppable` 目标列，确认列弹 `ConfirmDialog`，失败显示 `Notice`；布局 H 推入会话，布局 I 宽屏分栏在右侧打开卡片会话；常规首页选择器过滤看板会话但保留等待统计。
   - **更新与电脑就绪**：owner 设备在「管理」看到 `「Firelink 有新版」` 及命令面板（`sudo firelink update`，可复制）；「管理 → 电脑」与 `MachinePage`（含桌面 `LocalPanel`）显示 `「旧版」` 标签、`「更新到 build N」` 按钮及返回提示，并发 `SetupList`（已就绪 / 问题与可复制 `fix` / 未安装；「添加电脑」连上后亦即显示）。
   - **人设头像页**：`ManagePage` 保留 `FireKeeperAvatarCard` 并新增 `「头像」` 子页列全 `PERSONA_FAMILIES` 与自定义模型家族；两者统一按 `hub.hub.canEditPersonas` 决定是否允许选图裁切上传或确认恢复默认。
   - **本机端口按钮**：`PortOpenerContext` 非空且 `transport.canForwardPorts` 允许时，已结束文本回复下方按 `namedPorts` 探测 `:port · 标题`（`null` 显示 `没在运行`），点按打开并重探。

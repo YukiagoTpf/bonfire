@@ -27,6 +27,24 @@ import { boardCardSummary, droppableTargets, filterBoardLanes, initialLaneIndex,
 
 const MOVE_TIMEOUT_MS = 15_000;
 
+function readFinePointer(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(pointer: fine)").matches;
+}
+
+function useFinePointer(): boolean {
+  const [fine, setFine] = useState<boolean>(readFinePointer);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(pointer: fine)");
+    const sync = () => setFine(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return fine;
+}
+
 interface ConfirmMove {
   card: SessionView;
   target: BoardColumnView;
@@ -214,6 +232,7 @@ export function BoardPage({
   const hub = useHub();
   const transport = useTransport();
   const form = useForm();
+  const finePointer = useFinePointer();
   const mode: "phone" | "wide" = layout ?? (form === "phone" ? "phone" : "wide");
 
   const board = hub.boards.find((b) => b.id === boardId);
@@ -228,6 +247,9 @@ export function BoardPage({
 
   const [movingCards, setMovingCards] = useState<Readonly<Record<string, string>>>({});
   const moveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const wideScrollerRef = useRef<HTMLDivElement>(null);
+  const columnRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const scrolledKeyRef = useRef<string | null>(null);
   const [confirmMove, setConfirmMove] = useState<ConfirmMove | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [dragging, setDragging] = useState<{ cardId: string; fromColumnId: string } | null>(null);
@@ -245,6 +267,34 @@ export function BoardPage({
   const defaultIndex = board ? initialLaneIndex(lanes) : 0;
   const rawIndex = tabState.boardId === boardId ? tabState.index : defaultIndex;
   const activeIndex = lanes.length > 0 ? Math.min(Math.max(rawIndex, 0), lanes.length - 1) : 0;
+  const focusKey = lanes[defaultIndex] ? laneTabValue(lanes[defaultIndex].column.id) : null;
+  const hasAnyCards = lanes.some((lane) => lane.cards.length > 0);
+
+  useEffect(() => {
+    if (mode !== "wide" || !board || !focusKey) {
+      if (mode !== "wide") scrolledKeyRef.current = null;
+      return;
+    }
+    if (!hasAnyCards && defaultIndex === 0) return;
+    const scrollKey = `${board.id}:${activeGroup ?? ""}`;
+    if (scrolledKeyRef.current === scrollKey) return;
+    const scroller = wideScrollerRef.current;
+    const colEl = columnRefs.current.get(focusKey);
+    if (!scroller || !colEl) return;
+    scrolledKeyRef.current = scrollKey;
+    if (defaultIndex <= 0) {
+      scroller.scrollLeft = 0;
+      return;
+    }
+    const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    if (maxScroll <= 0) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const colRect = colEl.getBoundingClientRect();
+    if (colRect.left >= scrollerRect.left && colRect.right <= scrollerRect.right) return;
+    const padLeft = Number.parseFloat(getComputedStyle(scroller).paddingLeft) || 0;
+    const desired = scroller.scrollLeft + (colRect.left - scrollerRect.left - padLeft);
+    scroller.scrollLeft = Math.min(Math.max(0, desired), maxScroll);
+  }, [mode, board, focusKey, hasAnyCards, defaultIndex, activeGroup]);
 
   // Compute cards whose boardColumn already changed cleanly so moving indicator clears without setState-in-effect.
   const movingIds = useMemo(() => {
@@ -452,13 +502,22 @@ export function BoardPage({
           )}
         </div>
       ) : (
-        <div data-safe-bottom="" className="flex min-h-0 flex-1 gap-4 overflow-x-auto px-4 py-4 sm:px-6">
+        <div
+          ref={wideScrollerRef}
+          data-board-columns=""
+          data-safe-bottom=""
+          className="relative flex min-h-0 min-w-0 flex-1 gap-4 overflow-x-auto overflow-y-hidden px-4 py-4 sm:px-6"
+        >
           {lanes.map((lane) => {
             const colId = lane.column.id || STRAY_LANE_KEY;
             const isDropTarget = dropTargetId === lane.column.id && lane.column.droppable && lane.column.id !== "";
             return (
               <section
                 key={colId}
+                ref={(el) => {
+                  if (el) columnRefs.current.set(colId, el);
+                  else columnRefs.current.delete(colId);
+                }}
                 data-sunken=""
                 data-board-column={colId}
                 aria-label={lane.column.name}
@@ -475,21 +534,19 @@ export function BoardPage({
                   }}
                   onDrop={(event) => onColumnDrop(event, lane.column)}
                 >
-                  <div className="mb-2 flex shrink-0 items-center justify-between gap-2 px-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <h2 className="truncate text-sm font-medium text-text">{lane.column.name}</h2>
-                      {lane.waiting > 0 ? <StatusDot tone="waiting" /> : null}
-                    </div>
+                  <div className="mb-2 flex min-w-0 shrink-0 items-center gap-1.5 px-1">
+                    <h2 className="truncate text-sm font-medium text-text">{lane.column.name}</h2>
                     <span className="shrink-0 text-xs text-secondary tabular-nums">{lane.cards.length}</span>
+                    {lane.waiting > 0 ? <StatusDot tone="waiting" /> : null}
                   </div>
-                  <div className="min-h-0 flex-1 overflow-y-auto">
+                  <div className="min-h-0 flex-1 overflow-y-auto touch-manipulation">
                     <ColumnBody
                       board={board}
                       lane={lane}
                       selectedSessionId={selectedSessionId}
                       movingIds={movingIds}
                       connected={hub.hub.connected}
-                      draggableCards
+                      draggableCards={finePointer}
                       onOpenSession={onOpenSession}
                       onMove={requestMove}
                       onDragStart={onCardDragStart}

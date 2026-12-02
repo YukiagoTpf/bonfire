@@ -99,6 +99,31 @@ struct OutputProcessTests {
         #expect(folds.map { $0.summary.failed } == [0, 0])
     }
 
+    @Test func finalReplyStaysVisibleBeforeTrailingMetadata() throws {
+        let report = block("out", .files([.with { $0.name = "report.pdf" }]))
+        let blankText = block("blank", .text(.with { $0.text = " \n\t" }))
+        let emptyFiles = block("empty", .files([]))
+        let compacted = notice("compacted", .info)
+        let blocks = [thinking("thought", 1000), words("progress"), tools("check", .run), words("answer"),
+                      report, compacted, blankText, emptyFiles]
+        let result = FinishedProcess(blocks: blocks)
+        #expect(result.finalAnswer.map(\.id) == ["answer", "out"])
+        #expect(result.pieces.map(\.id) == ["thought", "answer", "out", "compacted"])
+        let fold = try #require(result.pieces.compactMap(folded).first)
+        #expect(fold.blocks.map(\.id) == ["thought", "progress", "check"])
+        #expect(!fold.opensByDefault)
+
+        let trailingTool = FinishedProcess(blocks: [thinking("thought", 1000), words("answer"), report, tools("after", .run)])
+        #expect(trailingTool.pieces.map(\.id) == ["thought", "answer", "out", "after"])
+        #expect(trailingTool.finalAnswer.map(\.id) == ["answer", "out"])
+
+        for tail in [blankText, emptyFiles, report] {
+            let withoutText = FinishedProcess(blocks: [tools("check", .run), tail])
+            #expect(withoutText.finalAnswer.isEmpty)
+            #expect(withoutText.pieces.compactMap(folded).first?.opensByDefault == true)
+        }
+    }
+
     @Test func changesAggregateByWirePathAndRetainDiffsAndPreview() {
         let edits: [ProcessCall] = [
             .init(id: "e1", kind: .edit, summary: "Edit first", filePath: "/repo/a", diff: "+a\n", added: 3, removed: 1),
@@ -148,7 +173,7 @@ struct OutputProcessTests {
         let model = TurnProcess(turn: turn, items: items(transcript), cwd: "c:/work")
         let result = try #require(model.finished)
         #expect(result.pieces.map(\.id) == ["turn-tools-2", "turn-notice-6", "turn-shared-7", "turn-text-8"])
-        #expect(result.finalAnswer.map(\.id) == ["turn-shared-7", "turn-text-8"])
+        #expect(result.finalAnswer.map(\.id) == ["turn-text-8"])
         let fold = try #require(result.pieces.compactMap(folded).first)
         #expect(fold.summary.line == "已处理 2 分 10 秒 · 修改 1 个文件 +1 −0")
         #expect(!fold.opensByDefault && model.chatFold?.opensByDefault == false)
@@ -237,7 +262,7 @@ struct OutputProcessTests {
         ]
         let model = TurnProcess(turn: turn, items: items(transcript))
         let fold = try #require(model.finished?.pieces.compactMap(folded).first)
-        #expect(fold.summary.parts == ["子 agent 1 个"] && !fold.opensByDefault)
+        #expect(fold.summary.parts == ["子 agent 1 个"] && fold.opensByDefault)
         #expect(model.chatFold?.opensByDefault == true)
         #expect(model.changes?.files.first?.diffs.map(\.id) == ["child"])
         guard case .subagent(let parent, let children) = try #require(fold.blocks.first).content else {

@@ -128,6 +128,7 @@ export interface Place {
   rootFocus?: "top" | "needs-you";
   openFireKeeper?: boolean;
   session?: string;
+  board?: string;
   project?: string;
   projectTab?: "sessions" | "log" | "notes" | "tasks" | "diff";
   projectConflictNoteId?: string;

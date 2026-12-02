@@ -211,4 +211,38 @@ describe("layoutH components", () => {
     const pageProjHtml = renderWithDemo(<ProjectPage projectId={projectId} mode="page" onBack={noop} onOpenSession={noop} />);
     expect(pageProjHtml).toContain("overflow-y-auto");
   });
+
+  it("shows 草稿 mark only for non-empty trimmed session drafts", () => {
+    const htmlWithDraft = renderWithDemo(
+      <Demo
+        scenario={{
+          title: "draft-mark",
+          snapshot: () => {
+            const snap = SCENARIOS.default.snapshot();
+            snap.sessions = snap.sessions.map((s) => {
+              if (s.id === "claude:l-login") return { ...s, draft: { text: "加一个重试开关", deviceName: "my-phone", at: snap.now } };
+              if (s.id === "claude:s-plan") return { ...s, draft: { text: "   ", deviceName: "my-phone", at: snap.now } };
+              return s;
+            });
+            return snap;
+          },
+        }}
+      >
+        <RootList
+          asks={EMPTY_ASKS}
+          onOpenFireKeeper={noop}
+          onJumpAsk={noop}
+          onOpenProject={noop}
+          onOpenSession={noop}
+          onOpenSolo={noop}
+          onDispatch={noop}
+          onManage={noop}
+          onOpenPlugins={noop}
+        />
+      </Demo>,
+    );
+    expect(htmlWithDraft.match(/data-need-you="claude:l-login"[\s\S]*?<\/button>/u)?.[0]).toContain("data-draft-mark=");
+    expect(htmlWithDraft.match(/data-need-you="claude:s-plan"[\s\S]*?<\/button>/u)?.[0]).not.toContain("data-draft-mark=");
+    expect(htmlWithDraft).toContain("草稿");
+  });
 });

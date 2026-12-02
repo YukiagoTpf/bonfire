@@ -4,7 +4,7 @@ import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/
 import { clock, elapsed } from "@/model/format";
 import { mergeAdjacentTools } from "@/model/process";
 import type { Resolution } from "@/model/transport";
-import type { AttachmentView, HandoffView, TurnView } from "@/model/types";
+import type { AttachmentView, HandoffView, SessionView, TurnView } from "@/model/types";
 import { Elapsed } from "@/ui/Elapsed";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { LazyMarkdown } from "@/ui/LazyMarkdown";
@@ -15,6 +15,7 @@ import { HandoffCard, handoffFromBlock } from "./HandoffCard";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
+import { PortChips } from "./PortChips";
 import { RawNotice } from "./RawNotice";
 import { ProcessFold, SessionCwdProvider } from "./ToolCalls";
 
@@ -28,6 +29,7 @@ import { ProcessFold, SessionCwdProvider } from "./ToolCalls";
 export function ChatTimeline({
   turns,
   handoffs,
+  session,
   cwd,
   readOnly,
   live,
@@ -38,6 +40,7 @@ export function ChatTimeline({
 }: {
   turns: TurnView[];
   handoffs?: readonly HandoffView[];
+  session?: SessionView;
   cwd?: string;
   readOnly?: boolean;
   live: boolean;
@@ -55,6 +58,7 @@ export function ChatTimeline({
             <ChatRow
               item={item}
               turn={item.kind === "reply" ? turns.find((t) => t.id === item.turnId) : undefined}
+              session={session}
               live={live}
               readOnly={readOnly}
               now={now}
@@ -73,6 +77,7 @@ function ChatRow({
   item,
   readOnly,
   turn,
+  session,
   live,
   now,
   onRespond,
@@ -82,6 +87,7 @@ function ChatRow({
   item: ChatItem;
   readOnly?: boolean;
   turn?: TurnView;
+  session?: SessionView;
   live: boolean;
   now: number;
   onRespond: (id: string, r: Resolution) => Promise<void>;
@@ -104,7 +110,7 @@ function ChatRow({
         </AgentRow>
       );
     case "reply":
-      return turn ? <Reply item={item} turn={turn} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} /> : null;
+      return turn ? <Reply item={item} turn={turn} session={session} live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} /> : null;
   }
 }
 
@@ -156,9 +162,14 @@ function Doing({ turn, now }: { turn: TurnView; now: number }) {
   );
 }
 
+function ReplyPortRow({ children }: { children: ReactNode }) {
+  return <AgentRow avatar={false}>{children}</AgentRow>;
+}
+
 function Reply({
   item,
   turn,
+  session,
   live,
   now,
   onRespond,
@@ -167,6 +178,7 @@ function Reply({
 }: {
   item: Extract<ChatItem, { kind: "reply" }>;
   turn: TurnView;
+  session?: SessionView;
   live: boolean;
   now: number;
   onRespond: (id: string, r: Resolution) => Promise<void>;
@@ -174,8 +186,9 @@ function Reply({
   onOpenProject?: (projectId: string) => void;
 }) {
   const working = item.running && live;
-  const bubbles = item.parts.filter((p) => p.kind === "bubble" && p.text);
+  const bubbles = item.parts.filter((p): p is Extract<ReplyPart, { kind: "bubble" }> => p.kind === "bubble" && Boolean(p.text));
   const firstBubble = bubbles[0];
+  const lastBubble = bubbles.at(-1);
   // No words yet: spinner and status directly in the reading column.
   const waitingForWords = working && bubbles.length === 0;
   const finished = turn.state !== "running";
@@ -189,6 +202,14 @@ function Reply({
       {item.parts.map((part, index) => (
         <Part key={partKey(part, index)} part={part} first={part === firstBubble} onRespond={onRespond} onOpenSession={onOpenSession} onOpenProject={onOpenProject} />
       ))}
+      {lastBubble && session ? (
+        <PortChips
+          session={session}
+          text={lastBubble.text}
+          streaming={lastBubble.streaming}
+          Wrapper={ReplyPortRow}
+        />
+      ) : null}
       {waitingForWords ? (
         <AgentRow avatar>
           <Doing turn={turn} now={now} />

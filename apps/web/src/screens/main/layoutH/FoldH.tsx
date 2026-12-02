@@ -9,6 +9,7 @@ import { useBackHandler } from "@/ui/back";
 import { Sheet } from "@/ui/Sheet";
 
 import type { PluginsInitial } from "../../plugins/PluginsPage";
+import { BoardPage } from "../../board/BoardPage";
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { repoOfSession, treeReposOf, type Repo } from "../layoutI/model";
@@ -31,12 +32,14 @@ type LeftFrame = { kind: "project"; repoKey: string } | { kind: "solo" };
 type FoldDetail =
   | { kind: "fire-keeper" }
   | { kind: "session"; id: string; jumpSeq?: number }
+  | { kind: "board"; id: string }
   | { kind: "no-smith"; repoKey: string }
   | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
   | { kind: "manage"; plugins?: PluginsInitial | true; addSpaceSheet?: boolean };
 
 type RightOverlay =
   | { kind: "worker"; id: string; backLabel: string }
+  | { kind: "board-session"; id: string; backLabel: string }
   | { kind: "machine"; name: string };
 
 /**
@@ -71,6 +74,9 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) {
       return { kind: "manage", plugins: initial.plugins, addSpaceSheet: initial.addSpaceSheet };
     }
+    if (initial?.board) {
+      return { kind: "board", id: initial.board };
+    }
     if (initial?.project) {
       return {
         kind: "project",
@@ -100,12 +106,14 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const [newChat, setNewChat] = useState(false);
 
   const reportedPlace = useMemo<Place>(() => {
-    if (rightOverlay?.kind === "worker") return { page: "agents", session: rightOverlay.id };
+    if (rightOverlay?.kind === "worker" || rightOverlay?.kind === "board-session") return { page: "agents", session: rightOverlay.id };
     switch (detail.kind) {
       case "fire-keeper":
         return { page: "fire-keeper", ...(initial?.openFireKeeper ? { openFireKeeper: true } : {}) };
       case "session":
         return { page: "agents", session: detail.id };
+      case "board":
+        return { page: "agents", board: detail.id };
       case "project":
         return { page: "agents", project: detail.id, projectTab: detail.tab };
       case "no-smith": {
@@ -196,6 +204,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           selectedFireKeeper={detail.kind === "fire-keeper" && !rightOverlay}
           selectedSessionId={selectedSessionId}
           selectedProjectKey={selectedProjectKey}
+          selectedBoardId={detail.kind === "board" && !rightOverlay ? detail.id : undefined}
           onOpenFireKeeper={() => {
             setRightOverlay(null);
             setDetail({ kind: "fire-keeper" });
@@ -204,6 +213,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           onOpenProject={openProjectFromRoot}
           onOpenSession={(id) => openSession(id)}
           onOpenSolo={() => setLeftStack([{ kind: "solo" }])}
+          onOpenBoard={(id) => {
+            setRightOverlay(null);
+            setDetail({ kind: "board", id });
+          }}
           onDispatch={() => openDispatch()}
           onNewSession={canLaunch ? () => setLaunching(true) : undefined}
           onManage={() => {
@@ -252,6 +265,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
               setDetail({ kind: "no-smith", repoKey: r.key });
             }}
             onOpenProjectTab={(tab) => openProjectPage(pid, tab)}
+            onOpenBoard={(id) => {
+              setRightOverlay(null);
+              setDetail({ kind: "board", id });
+            }}
             onDispatch={() => openDispatch(pid)}
           />
         ) : (
@@ -282,6 +299,18 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
         />
       );
       break;
+    case "board": {
+      const boardName = hub.boards.find((b) => b.id === detail.id)?.name ?? "看板";
+      rightBase = (
+        <BoardPage
+          boardId={detail.id}
+          selectedSessionId={rightOverlay?.kind === "board-session" ? rightOverlay.id : undefined}
+          short={short}
+          onOpenSession={(id) => setRightOverlay({ kind: "board-session", id, backLabel: `${boardName} 看板` })}
+        />
+      );
+      break;
+    }
     case "session": {
       const s = sessionById(hub, detail.id);
       const leaderLabel = s ? nameOf(s) : rootTitle;
@@ -327,6 +356,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           short={short}
           onOpenSession={(id) => openSession(id)}
           onOpenProject={(id) => openProjectPage(id)}
+          onOpenBoard={(id) => {
+            setRightOverlay(null);
+            setDetail({ kind: "board", id });
+          }}
           onDispatch={(id) => openDispatch(id)}
         />
       );
@@ -338,6 +371,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           asks={asks}
           onOpen={(id) => openSession(id)}
           onOpenProject={(id) => openProjectPage(id)}
+          onOpenBoard={(id) => {
+            setRightOverlay(null);
+            setDetail({ kind: "board", id });
+          }}
           onOpenMachine={(name) => setRightOverlay({ kind: "machine", name })}
           onBack={() => setDetail({ kind: "fire-keeper" })}
           short={short}
@@ -362,20 +399,40 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                   />
                 ),
               }
-            : {
-                key: `fold-machine:${rightOverlay.name}`,
-                node: (
-                  <RoutePage
-                    route={{ kind: "machine", name: rightOverlay.name }}
-                    asks={asks}
-                    onOpen={(id) => openSession(id)}
-                    onOpenProject={(id) => openProjectPage(id)}
-                    onBack={() => setRightOverlay(null)}
-                    backLabel="管理"
-                    short={short}
-                  />
-                ),
-              },
+            : rightOverlay.kind === "board-session"
+              ? {
+                  key: `fold-board-session:${rightOverlay.id}`,
+                  node: (
+                    <ConversationScreen
+                      sessionId={rightOverlay.id}
+                      backLabel={rightOverlay.backLabel}
+                      asks={asks}
+                      onBack={() => setRightOverlay(null)}
+                      onOpenSession={(id) => openSession(id)}
+                      onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: rightOverlay.backLabel })}
+                      onOpenProject={(id, tab) => openProjectPage(id, tab)}
+                      onDispatch={(pid) => openDispatch(pid)}
+                    />
+                  ),
+                }
+              : {
+                  key: `fold-machine:${rightOverlay.name}`,
+                  node: (
+                    <RoutePage
+                      route={{ kind: "machine", name: rightOverlay.name }}
+                      asks={asks}
+                      onOpen={(id) => openSession(id)}
+                      onOpenProject={(id) => openProjectPage(id)}
+                      onOpenBoard={(id) => {
+                        setRightOverlay(null);
+                        setDetail({ kind: "board", id });
+                      }}
+                      onBack={() => setRightOverlay(null)}
+                      backLabel="管理"
+                      short={short}
+                    />
+                  ),
+                },
         ]
       : []),
   ];

@@ -248,6 +248,7 @@ export function SessionView({
               <ChatTimeline
                 turns={detail.turns}
                 handoffs={session.handoffs}
+                session={session}
                 cwd={session.cwd}
                 readOnly={session.ended}
                 live={session.attention === "working"}
@@ -259,6 +260,7 @@ export function SessionView({
             ) : (
               <Timeline
                 turns={detail.turns}
+                session={session}
                 cwd={session.cwd}
                 live={session.attention === "working"}
                 now={hub.now}

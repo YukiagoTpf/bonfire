@@ -11,7 +11,7 @@ import {
   type TurnFileEdit,
 } from "@/model/process";
 import type { Resolution } from "@/model/transport";
-import type { AttachmentView, Block, TurnCause, TurnView } from "@/model/types";
+import type { AttachmentView, Block, SessionView, TurnCause, TurnView } from "@/model/types";
 import { Card } from "@/ui/Card";
 import { cn } from "@/ui/cn";
 import { CodeBlock } from "@/ui/CodeBlock";
@@ -35,6 +35,7 @@ import { Tooltip } from "@/ui/Tooltip";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
+import { PortChips } from "./PortChips";
 import { RawNotice } from "./RawNotice";
 import {
   DiffCounts,
@@ -73,6 +74,7 @@ function CauseMark({ cause }: { cause: TurnCause }) {
  */
 export function Timeline({
   turns,
+  session,
   cwd,
   live,
   now,
@@ -80,6 +82,8 @@ export function Timeline({
   onOpenSession,
 }: {
   turns: TurnView[];
+  /** Present on session screens so finished replies can offer localhost port shortcuts. */
+  session?: SessionView;
   /** The session's working directory (`SessionView.cwd`), used to shorten paths inside it. */
   cwd?: string;
   /** The agent is working (not waiting on the user): the running turn shows what it does. */
@@ -94,7 +98,7 @@ export function Timeline({
       <ol className="flex flex-col gap-6">
         {turns.map((turn) => (
           <li key={turn.id} className="flex flex-col">
-            <TurnBody turn={turn} appear live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
+            <TurnBody turn={turn} session={session} appear live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
           </li>
         ))}
       </ol>
@@ -104,6 +108,7 @@ export function Timeline({
 
 function TurnBody({
   turn,
+  session,
   appear = false,
   live,
   now,
@@ -111,6 +116,7 @@ function TurnBody({
   onOpenSession,
 }: {
   turn: TurnView;
+  session?: SessionView;
   appear?: boolean;
   live: boolean;
   now: number;
@@ -118,7 +124,19 @@ function TurnBody({
   onOpenSession?: (id: string) => void;
 }) {
   const finished = turn.state === "done" || turn.state === "interrupted";
-  const renderOutside = (block: Block) => <BlockView key={block.id} block={block} onRespond={onRespond} onOpenSession={onOpenSession} />;
+  const lastText = turn.blocks.findLast((b): b is Extract<Block, { kind: "text" }> => b.kind === "text");
+  const renderOutside = (block: Block) => {
+    const node = <BlockView key={block.id} block={block} onRespond={onRespond} onOpenSession={onOpenSession} />;
+    if (block.kind === "text" && block === lastText && session) {
+      return (
+        <div key={block.id} className="flex flex-col gap-2">
+          <BlockView block={block} onRespond={onRespond} onOpenSession={onOpenSession} />
+          <PortChips session={session} text={block.text} streaming={block.streaming} />
+        </div>
+      );
+    }
+    return node;
+  };
 
   if (finished) {
     const pieces = splitFinishedTurn(turn.blocks);

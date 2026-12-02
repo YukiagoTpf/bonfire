@@ -184,7 +184,7 @@ const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.lo
 export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
   const order = machineId ? (a: Session, b: Session) =>
     Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b) : byStart;
-  const sessions = hub.sessions.filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
+  const sessions = homeSessions(hub).filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
   if (hub.hub.caps.ledger) {
     const out: Repo[] = [];
     const knownIds = new Set(hub.projects.map((p) => p.id));

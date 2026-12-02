@@ -155,7 +155,7 @@ export function NavStack({
       onPointerMove={onPointerMove}
       onPointerUp={(e) => finishSwipe(e, false)}
       onPointerCancel={(e) => finishSwipe(e, true)}
-      className={cn("relative h-full min-h-0 overflow-hidden bg-bg touch-pan-y overscroll-x-none", className)}
+      className={cn("relative h-full min-h-0 overflow-hidden bg-bg overscroll-x-none", className)}
     >
       {frames.map((frame, index) => {
         const isTop = index === count - 1;

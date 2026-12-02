@@ -1,13 +1,18 @@
 import type { ReactNode } from "react";
 
-import { MainScreen } from "@/screens/main/MainScreen";
-import { HomeRulesPage } from "@/screens/main/HomeRulesPage";
-import { InviteSheet } from "@/screens/main/InviteSheet";
-import { PairRequestSheet } from "@/screens/main/PairRequests";
-import { SessionTitleSheet } from "@/screens/session/SessionActions";
-import type { Place } from "@/screens/main/parts";
+import { PortOpenerContext, type PortOpener } from "@/model/ports";
 import type { TerminalStatus } from "@/model/terminal";
 import type { InviteTarget, PairRequestView } from "@/model/types";
+import { BoardPage } from "@/screens/board/BoardPage";
+import { HomeRulesPage } from "@/screens/main/HomeRulesPage";
+import { InviteSheet } from "@/screens/main/InviteSheet";
+import { MachinePage } from "@/screens/main/MachinePage";
+import { MainScreen } from "@/screens/main/MainScreen";
+import { ManagePage } from "@/screens/main/ManagePage";
+import { PairRequestSheet } from "@/screens/main/PairRequests";
+import type { Place } from "@/screens/main/parts";
+import { PersonasPage } from "@/screens/main/PersonasPage";
+import { SessionTitleSheet } from "@/screens/session/SessionActions";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { sampleInvite } from "../fixtures/invite";
@@ -107,6 +112,47 @@ function sessionFixture(title: string, scenario: Scenario, sessionId: string): G
   };
 }
 
+const DEMO_PORT_OPENER: PortOpener = {
+  async title(_machineId, _envId, port) {
+    if (port === 5173) return "结账预览";
+    if (port === 4173) return null;
+    return "";
+  },
+  async open() {},
+};
+
+const PORT_CHIPS_SCENARIO: Scenario = {
+  title: "本机端口状态（运行中 / 没在运行 / 无标题）",
+  snapshot() {
+    const snap = SCENARIOS["android-parity"].snapshot();
+    const id = "m-1/plugin:plaza/codex:preview";
+    const turns = snap.details[id]?.turns;
+    const block = turns?.[0]?.blocks[0];
+    if (block?.kind === "text") {
+      block.text = "预览已经启动，可以打开 http://localhost:5173/checkout ，备用服务在 http://localhost:4173 和 http://localhost:3000。";
+    }
+    return snap;
+  },
+};
+
+const READ_ONLY_PERSONAS_SCENARIO: Scenario = {
+  title: "只读人设头像",
+  snapshot() {
+    const snap = SCENARIOS["android-parity"].snapshot();
+    return { ...snap, hub: { ...snap.hub, role: "limited", canEditPersonas: false } };
+  },
+};
+
+function PortChipsShowcase() {
+  return (
+    <PortOpenerContext value={DEMO_PORT_OPENER}>
+      <Demo scenario={PORT_CHIPS_SCENARIO}>
+        <MainScreen initial={{ page: "agents", session: "m-1/plugin:plaza/codex:preview" }} />
+      </Demo>
+    </PortOpenerContext>
+  );
+}
+
 const showcase = (title: string, node: () => ReactNode): GalleryState => ({ title, render: node });
 
 function placeState(title: string, name: ScenarioName, initial: Place): GalleryState {
@@ -200,6 +246,59 @@ export const GALLERY: Record<string, GalleryScreen> = {
         const session = scenario.snapshot().sessions.find((item) => item.id === AGENT_SHOWCASE.claude)!;
         return <Demo scenario={scenario}><SessionTitleSheet session={{ ...session, titleByUser: true, agentTitle: "修复登录" }} onClose={() => undefined} /></Demo>;
       }),
+      "port-chips": showcase("本机端口按钮（运行中 / 没在运行 / 无标题）", () => <PortChipsShowcase />),
+    },
+  },
+  board: {
+    title: "插件看板",
+    states: {
+      phone: showcase("窄屏分页看板（< 600 px）", () => (
+        <Demo scenario={SCENARIOS["android-parity"]}>
+          <div className="h-dvh min-h-0 bg-bg">
+            <BoardPage boardId="m-1/plugin:plaza" layout="phone" onOpenSession={() => undefined} onBack={() => undefined} />
+          </div>
+        </Demo>
+      )),
+      wide: showcase("宽屏多列看板（>= 600 px）", () => (
+        <Demo scenario={SCENARIOS["android-parity"]}>
+          <div className="h-dvh min-h-0 bg-bg">
+            <BoardPage boardId="m-1/plugin:plaza" layout="wide" selectedSessionId="m-1/plugin:plaza/codex:preview" onOpenSession={() => undefined} />
+          </div>
+        </Demo>
+      )),
+      main: placeState("主界面看板入口与分栏联动", "android-parity", {
+        page: "agents",
+        board: "m-1/plugin:plaza",
+        session: "m-1/plugin:plaza/codex:preview",
+      }),
+    },
+  },
+  machines: {
+    title: "电脑与更新",
+    states: {
+      behind: showcase("电脑页：旧版 + 就地更新到 build 103", () => (
+        <Demo scenario={SCENARIOS["android-parity"]}>
+          <MachinePage name="my-mac" short={false} onBack={() => undefined} onOpenBoard={() => undefined} />
+        </Demo>
+      )),
+      "setup-problems": showcase("电脑页：就绪检查（2 项没就绪）", () => (
+        <Demo scenario={SCENARIOS["android-parity"]}>
+          <MachinePage name="dev-box" short={false} onBack={() => undefined} />
+        </Demo>
+      )),
+      "joined-setup": showcase("添加电脑：连上后的就绪检查", () => {
+        const devBox = SCENARIOS["android-parity"].snapshot().machines[1]!;
+        return (
+          <Demo scenario={SCENARIOS["android-parity"]}>
+            <InviteSheet kind="machine" joinedMachine={devBox} onClose={() => undefined} />
+          </Demo>
+        );
+      }),
+      "firelink-update": showcase("Firelink 有新版：命令复制面板", () => (
+        <Demo scenario={SCENARIOS["android-parity"]}>
+          <ManagePage short={false} initialFirelinkUpdate onBack={() => undefined} />
+        </Demo>
+      )),
     },
   },
   render: {
@@ -264,6 +363,16 @@ export const GALLERY: Record<string, GalleryScreen> = {
         project: "acme-api",
         projectTab: "tasks",
       }),
+      "personas-owner": showcase("头像页：模型人设（owner 可编辑）", () => (
+        <Demo scenario={SCENARIOS["android-parity"]}>
+          <ManagePage short={false} initialPersonas onBack={() => undefined} />
+        </Demo>
+      )),
+      "personas-readonly": showcase("头像页：模型人设（只读设备）", () => (
+        <Demo scenario={READ_ONLY_PERSONAS_SCENARIO}>
+          <PersonasPage short={false} onBack={() => undefined} />
+        </Demo>
+      )),
     },
   },
   plugins: {

@@ -268,7 +268,7 @@
 - 8.15 桌面窗口保留系统窗口按钮。标题栏空白可拖动，可点的控件排在系统按钮的区域之外。桌面「本机」和「添加 Firelink」面板右上角的关闭图标读作「关闭」。Esc、遮罩和关闭图标走同一条退出路径，焦点回到打开面板的控件。
 - 8.16 Web 滚动、手势与系统壳（含 Android WebView）：
   - 根文档禁用回弹与默认点击高亮（`overscroll-behavior: none`、`-webkit-tap-highlight-color: transparent`）；按钮、行与输入框开启 `touch-action: manipulation`。
-  - 内层纵向滚动区用 `overscroll-behavior-y: contain` + `touch-action: pan-y pinch-zoom`；横向代码块、表格与标签栏用 `overscroll-behavior-x: contain` + `touch-action: pan-x pan-y pinch-zoom`（保留双指缩放）。不叠套两层同向主滚动容器（例如弹窗内嵌页面应去掉内层滚动）。
+  - 内层纵向滚动区用 `overscroll-behavior-y: contain` + `touch-action: pan-y pinch-zoom`；横向代码块、表格与标签栏用 `overscroll-behavior-x: contain` + `touch-action: pan-x pan-y pinch-zoom`（保留双指缩放）；嵌套在横向滚动区内的纵滚列（如看板列）须保留 `pan-x pan-y pinch-zoom`，`NavStack` 等外层导航容器不得用 `touch-pan-y` 屏蔽子级横向滚动。不叠套两层同向主滚动容器（例如弹窗内嵌页面应去掉内层滚动）。
   - Android 原生已给 WebView 留出系统栏安全区（`env(safe-area-*)` 为 0），Web 只做 `max(1rem, env(safe-area-inset-bottom, 0px))` 这类向下兼容的兜底，不靠静态写死系统边距。
   - 无悬停能力（`hover: none`）与粗指针下一样直接展示操作按钮，不出现纯悬停才能点的控件；正文、简报、笔记和任务文本保留 `select-text`，操作栏保持 `select-none`。
   - 680 px 以下矮屏上的底部面板高度上限放宽到 92 dvh，派活/启动等表单的取消与主按钮并排显示以适应软键盘高度。

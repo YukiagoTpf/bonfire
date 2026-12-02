@@ -4,7 +4,7 @@ import { ago } from "@/model/format";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { lastWords, projectById } from "@/model/selectors";
+import { hasSessionDraft, lastWords, projectById } from "@/model/selectors";
 import type { HubSnapshot } from "@/model/types";
 import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
@@ -12,14 +12,17 @@ import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
-import { AddIcon, AskKeeperIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
+import { AddIcon, AskKeeperIcon, BoardIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
+import { BoardEntryRow } from "../../board/BoardEntryRow";
+import { boardEntryTitle, boardsWaitingTotal } from "../../board/boardState";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { PairRequestCards } from "../PairRequests";
+import { DraftMark } from "../DraftMark";
 import { projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
@@ -71,11 +74,13 @@ export function RootList({
   selectedFireKeeper = false,
   selectedSessionId,
   selectedProjectKey,
+  selectedBoardId,
   onOpenFireKeeper,
   onJumpAsk,
   onOpenProject,
   onOpenSession,
   onOpenSolo,
+  onOpenBoard,
   onDispatch,
   onNewSession,
   onManage,
@@ -87,11 +92,13 @@ export function RootList({
   selectedFireKeeper?: boolean;
   selectedSessionId?: string;
   selectedProjectKey?: string;
+  selectedBoardId?: string;
   onOpenFireKeeper: () => void;
   onJumpAsk: (item: NeedYouItem) => void;
   onOpenProject: (repo: Repo) => void;
   onOpenSession: OpenSession;
   onOpenSolo: () => void;
+  onOpenBoard?: (boardId: string) => void;
   onDispatch: () => void;
   onNewSession?: () => void;
   onManage: () => void;
@@ -118,6 +125,9 @@ export function RootList({
 
   const runningFk = hub.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
   const needYou = needYouItems(hub);
+  const waitingBoards = hub.boards.filter((b) => b.waiting > 0);
+  const idleBoards = hub.boards.filter((b) => b.waiting === 0);
+  const waitingCount = needYou.length + boardsWaitingTotal(waitingBoards);
   const rawRepos = treeReposOf(hub, localMachine);
   const repos = [...rawRepos].sort((a, b) => {
     const ap = projectById(hub, a.projectId)?.pinned ? 1 : 0;
@@ -204,13 +214,14 @@ export function RootList({
                 avatar={<FireKeeperAvatar size="md" />}
                 title={NAMES.superAgent}
                 subtitle={fkSubtitle}
+                meta={runningFk && hasSessionDraft(runningFk) ? <DraftMark /> : undefined}
                 time={runningFk ? ago(runningFk.updatedAt, hub.now) : undefined}
                 tone={runningFk?.attention === "working" ? "working" : undefined}
                 chevron={variant === "phone"}
                 selected={selectedFireKeeper}
                 label={
                   runningFk
-                    ? `${NAMES.superAgent}，${runningFk.attention === "working" ? "正在回复" : fkLast || fleet || "空闲"}`
+                    ? `${NAMES.superAgent}，${runningFk.attention === "working" ? "正在回复" : fkLast || fleet || "空闲"}${hasSessionDraft(runningFk) ? "，草稿" : ""}`
                     : `${NAMES.superAgent}，还没有开启`
                 }
                 onOpen={onOpenFireKeeper}
@@ -218,15 +229,15 @@ export function RootList({
             </div>
           </section>
 
-          {needYou.length > 0 || focus === "needs-you" ? (
+          {waitingCount > 0 || focus === "needs-you" ? (
             <section aria-label="需要你" className="flex flex-col gap-1.5">
               <div className="flex items-center gap-2 px-1">
                 <h2 ref={needsYouHeading} tabIndex={focus === "needs-you" ? -1 : undefined} className="text-xs font-medium text-secondary">需要你</h2>
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
-                  {needYou.length}
+                  {waitingCount}
                 </span>
               </div>
-              {needYou.length === 0 ? <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p> : <div className="rounded-lg bg-surface-sunken py-1">
+              {waitingCount === 0 ? <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p> : <div className="rounded-lg bg-surface-sunken py-1">
                 <ul className="flex flex-col gap-0.5">
                   {needYou.map((item) => {
                     const active = selectedSessionId === item.session.id;
@@ -236,7 +247,7 @@ export function RootList({
                           type="button"
                           data-need-you={item.session.id}
                           aria-current={active ? "true" : undefined}
-                          aria-label={`${item.title}，${item.where}，${item.question}`}
+                          aria-label={`${item.title}，${item.where}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
                           onClick={() => onJumpAsk(item)}
                           className={cn(
                             "mx-1 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
@@ -245,9 +256,35 @@ export function RootList({
                         >
                           <StateMark state="asks" />
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="truncate text-base font-medium text-text">{item.title}</span>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{item.title}</span>
+                              {hasSessionDraft(item.session) ? <DraftMark /> : null}
+                            </span>
                             <span className="truncate text-sm text-secondary">{`${item.where} · ${item.question}`}</span>
                           </span>
+                          <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {waitingBoards.map((board) => {
+                    const active = selectedBoardId === board.id;
+                    const label = boardEntryTitle(board);
+                    return (
+                      <li key={`board:${board.id}`} data-board-row={board.id} className="flex">
+                        <button
+                          type="button"
+                          data-need-you-board={board.id}
+                          aria-current={active ? "true" : undefined}
+                          aria-label={`${label}，打开看板`}
+                          onClick={() => onOpenBoard?.(board.id)}
+                          className={cn(
+                            "mx-1 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+                            active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                          )}
+                        >
+                          <BoardIcon aria-hidden className="size-4 shrink-0 text-waiting-text" />
+                          <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{label}</span>
                           <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                         </button>
                       </li>
@@ -266,6 +303,7 @@ export function RootList({
                   {repos.map((repo) => {
                     const runningCount = runningLeaders(repo);
                     const liveSmith = repo.smith ?? repo.smiths?.[0];
+                    const hasDraft = Boolean(liveSmith && hasSessionDraft(liveSmith));
                     const treeState = projectTreeState(hub, repo);
                     const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? liveSmith?.repoAvatar ?? repo.lastSmith?.repoAvatar;
                     const subtitle =
@@ -278,7 +316,18 @@ export function RootList({
                       treeState === "asks" || treeState === "error" || treeState === "working" || treeState === "unseen" ? (
                         <StateMark state={treeState} />
                       ) : undefined;
-                    const spokenState = treeState === "idle" ? subtitle : `${subtitle}，${STATE_WORDS[treeState]}`;
+                    const rowMeta =
+                      hasDraft || mark ? (
+                        <>
+                          {hasDraft ? <DraftMark /> : null}
+                          {mark}
+                        </>
+                      ) : undefined;
+                    const spokenParts = [
+                      subtitle,
+                      treeState === "idle" ? "" : STATE_WORDS[treeState],
+                      hasDraft ? "草稿" : "",
+                    ].filter(Boolean);
                     return (
                       <li key={repo.key} data-repo={repo.key}>
                         <ListRow
@@ -287,10 +336,10 @@ export function RootList({
                           avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
                           title={repo.project}
                           subtitle={subtitle}
-                          meta={mark}
+                          meta={rowMeta}
                           chevron
                           selected={selectedProjectKey === repo.key}
-                          label={`${repo.project}，${spokenState}`}
+                          label={`${repo.project}，${spokenParts.join("，")}`}
                           onOpen={() => onOpenProject(repo)}
                         />
                       </li>
@@ -298,12 +347,27 @@ export function RootList({
                   })}
                 </ul>
               </div>
-            ) : soloSessions.length === 0 && !runningFk ? (
+            ) : soloSessions.length === 0 && hub.boards.length === 0 && !runningFk ? (
               <NoSessionsH onDispatch={onDispatch} />
             ) : (
               <p className="px-1 text-sm text-secondary">还没有项目</p>
             )}
           </section>
+
+          {idleBoards.length > 0 ? (
+            <section aria-label="看板" className="flex flex-col gap-1.5">
+              <SectionHeader title="看板" count={idleBoards.length} inset />
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">
+                  {idleBoards.map((board) => (
+                    <li key={board.id} data-board-row={board.id}>
+                      <BoardEntryRow board={board} selected={selectedBoardId === board.id} onOpen={(id) => onOpenBoard?.(id)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
+          ) : null}
 
           {soloSessions.length > 0 ? (
             <section ref={soloContainerRef} aria-label="独行" className="flex flex-col gap-1.5">

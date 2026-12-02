@@ -8,9 +8,13 @@ import type { SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
+import { CloseIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
 import { Sheet } from "@/ui/Sheet";
 
+import { BoardPage } from "../../board/BoardPage";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { SessionView } from "../../session/SessionView";
 import { PairRequestCards } from "../PairRequests";
 import { TerminalDock } from "../../terminal/TerminalOverlay";
 import { DispatchSheet } from "../layoutH/DispatchSheet";
@@ -48,6 +52,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const [view, setView] = useState<View>(() => {
     if (initial?.manage || initial?.plugins || initial?.addSpaceSheet) return { kind: "settings" };
+    if (initial?.board) return { kind: "board", id: initial.board, sessionId: initial.session };
     if (initialProjectRepo) return { kind: "project", key: initialProjectRepo.key };
     if (given && initial?.page === "agents" && given.role !== "super") {
       if (given.role === "keeper" && givenRepo) return { kind: "project", key: givenRepo.key, smithId: given.id };
@@ -193,7 +198,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   useReportPlace(
     {
       page: view.kind === "fire-keeper" ? "fire-keeper" : "agents",
-      session: view.kind === "project" ? activeSmith?.id : view.kind === "session" ? focusedSession?.id : undefined,
+      session: view.kind === "project" ? activeSmith?.id : view.kind === "board" ? view.sessionId : view.kind === "session" ? focusedSession?.id : undefined,
+      board: view.kind === "board" ? view.id : undefined,
       project: view.kind === "project" && inspector ? activeRepo?.projectId : undefined,
     },
     initial,
@@ -331,7 +337,42 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         short={false}
         initialPlugins={initial?.plugins ?? (openPlugins ? true : undefined)}
         initialAddSpace={initial?.addSpaceSheet}
+        onOpenBoard={(id) => setView({ kind: "board", id })}
       />
+    );
+  } else if (view.kind === "board") {
+    const boardSession = view.sessionId ? sessionById(hub, view.sessionId) : undefined;
+    main = (
+      <div className="flex h-full min-h-0">
+        <div className="min-w-0 flex-1">
+          <BoardPage
+            boardId={view.id}
+            layout="wide"
+            selectedSessionId={boardSession?.id}
+            onOpenSession={(id) => setView({ kind: "board", id: view.id, sessionId: id })}
+          />
+        </div>
+        {boardSession ? (
+          <aside aria-label="看板卡片会话" data-board-session-pane="" className="flex min-h-0 w-96 shrink-0 flex-col border-l border-border bg-bg xl:w-120">
+            <SessionView
+              sessionId={boardSession.id}
+              compactControls
+              headerActions={
+                <IconButton
+                  icon={CloseIcon}
+                  label="关闭会话窗格"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setView({ kind: "board", id: view.id })}
+                />
+              }
+              onOpenSession={openSession}
+              onOpenProject={openProjectPage}
+              showConnection={false}
+            />
+          </aside>
+        ) : null}
+      </div>
     );
   } else if (view.kind === "project" && activeRepo) {
     main = (
@@ -373,7 +414,13 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const showInspector =
     inspector && ((view.kind === "project" && Boolean(activeRepo)) || (view.kind === "session" && Boolean(focusedSession)));
   const viewFadeKey =
-    view.kind === "project" ? `project:${activeRepo?.key ?? ""}` : view.kind === "session" ? `session:${activeSession?.id ?? ""}` : view.kind;
+    view.kind === "project"
+      ? `project:${activeRepo?.key ?? ""}`
+      : view.kind === "board"
+        ? `board:${view.id}`
+        : view.kind === "session"
+          ? `session:${activeSession?.id ?? ""}`
+          : view.kind;
 
   return (
     <div className="flex h-dvh min-h-0 bg-bg">
@@ -436,6 +483,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               setWorkerFocused(true);
             }}
             onOpenProject={openProjectPage}
+            onOpenBoard={(id) => setView({ kind: "board", id })}
             onDispatch={(project) => setDispatching({ project })}
             onClose={() => setInspector(false)}
             initialProjectTab={initial?.projectTab}
@@ -451,6 +499,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         soloSessions={soloSessions}
         onRepo={(key) => goProject(key)}
         onProjectPage={(key) => goProject(key, undefined, true)}
+        onBoard={(id) => setView({ kind: "board", id })}
         onSession={openSession}
         onFireKeeper={() => setView({ kind: "fire-keeper" })}
       />

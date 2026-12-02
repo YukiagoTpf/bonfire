@@ -300,6 +300,7 @@ function SessionPaneBody({
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
           <Timeline
             turns={withoutPending(detail.turns)}
+            session={session}
             cwd={session.cwd}
             live={working}
             now={hub.now}

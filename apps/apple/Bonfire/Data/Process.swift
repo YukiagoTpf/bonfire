@@ -165,9 +165,10 @@ struct ProcessBlock: Equatable, Identifiable {
         }
     }
 
-    fileprivate var isAnswer: Bool {
+    fileprivate var isEmptyContent: Bool {
         switch content {
-        case .text, .files: true
+        case .text(let step): step.text.trimmed.isEmpty
+        case .files(let files): files.isEmpty
         default: false
         }
     }
@@ -322,16 +323,27 @@ struct FinishedProcess: Equatable {
     let finalAnswer: [ProcessBlock]
 
     init(blocks: [ProcessBlock], turnDurationMs: Int64 = 0) {
-        let tail = blocks.lastIndex { !$0.isAnswer }.map { $0 + 1 } ?? 0
-        let answer = Array(blocks[tail...])
-        finalAnswer = answer
+        let visible = blocks.filter { !$0.isEmptyContent }
+        let answerStart = visible.lastIndex { block in
+            if case .text = block.content { return true }
+            return false
+        }
+        let answer: Range<Int>
+        if let answerStart {
+            var end = answerStart + 1
+            while end < visible.endIndex, case .files = visible[end].content { end += 1 }
+            answer = answerStart..<end
+        } else {
+            answer = 0..<0
+        }
+        finalAnswer = Array(visible[answer])
         var runs: [[ProcessBlock]] = []
         var chunk: [ProcessBlock] = []
         func flush() {
             if !chunk.isEmpty { runs.append(chunk); chunk = [] }
         }
-        for block in blocks[..<tail] {
-            if block.staysOutside {
+        for (index, block) in visible.enumerated() {
+            if answer.contains(index) || block.staysOutside {
                 flush()
                 runs.append([block])
             } else {
@@ -352,7 +364,6 @@ struct FinishedProcess: Equatable {
                 pieces.append(contentsOf: run.map(ProcessPiece.block))
             }
         }
-        pieces.append(contentsOf: answer.map(ProcessPiece.block))
         self.pieces = pieces
     }
 }

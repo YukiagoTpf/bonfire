@@ -1,0 +1,17 @@
+{"type":"user","uuid":"p1","turnOrigin":"human","promptSource":"typed","turnPosition":{"promptIndex":1,"turnIndex":3},"message":{"role":"user","content":"Run the build"}}
+{"type":"assistant","uuid":"tool","parentUuid":"p1","message":{"id":"m1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"call-a","name":"Bash","input":{"command":"make build"}},{"type":"tool_use","id":"call-b","name":"Bash","input":{"command":"make docs"}}]}}
+{"type":"attachment","uuid":"queued","parentUuid":"tool","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"Include the docs"}]}}
+{"type":"user","uuid":"result","parentUuid":"queued","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-a","content":"Built"}]}}
+{"type":"attachment","uuid":"task-event","parentUuid":"result","attachment":{"type":"queued_command","commandMode":"task-notification","origin":{"kind":"task-notification"},"prompt":"<task-notification><task-id>task-a</task-id><summary>Task updated</summary></task-notification>"}}
+{"type":"user","uuid":"steer","parentUuid":"task-event","turnOrigin":"human","promptSource":"typed","turnPosition":{"promptIndex":2,"turnIndex":3},"message":{"role":"user","content":"Mention the output path"}}
+{"type":"assistant","uuid":"a1","parentUuid":"steer","message":{"id":"m2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"The report is ready."}]}}
+{"type":"system","subtype":"stop_hook_summary"}
+{"type":"user","uuid":"wake","parentUuid":"a1","turnOrigin":"task_notification","promptSource":"system","turnPosition":{"promptIndex":2,"turnIndex":4},"message":{"role":"user","content":"<task-notification><task-id>task-a</task-id><summary>Task finished</summary></task-notification>"}}
+{"type":"assistant","uuid":"a2","parentUuid":"wake","message":{"id":"m3","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"The check passed."}]}}
+{"type":"system","subtype":"turn_duration"}
+{"type":"user","uuid":"p2","parentUuid":"a2","turnOrigin":"human","turnPosition":{"promptIndex":3,"turnIndex":4},"message":{"role":"user","content":"Check the archive"}}
+{"type":"assistant","uuid":"a3","parentUuid":"p2","message":{"id":"m4","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"The archive is readable."}]}}
+{"type":"system","subtype":"stop_hook_summary","uuid":"end-archive","parentUuid":"a3","timestamp":"2026-01-02T03:04:05Z"}
+{"type":"user","uuid":"sdk","parentUuid":"a3","turnOrigin":"sdk","turnPosition":{"promptIndex":0,"turnIndex":9},"message":{"role":"user","content":"List the artifacts"}}
+{"type":"assistant","uuid":"a4","parentUuid":"sdk","message":{"id":"m5","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"There are two artifacts."}]}}
+{"type":"system","subtype":"stop_hook_summary","uuid":"end-session"}

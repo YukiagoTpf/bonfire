@@ -92,7 +92,7 @@ export function useSessionCompact(
   const actions = session && sessionActions(hub, session);
   const compacting = here?.status.kind === "progress";
   const working = session?.working ?? (session?.attention === "working");
-  const blocked = !actions?.compact || !hub.connected || actions.compactBusy || compacting || here?.status.kind === "timeout";
+  const blocked = !actions?.compact || !hub.connected || actions.compactBusy || compacting;
 
   useEffect(() => {
     if (!compacting || !attempt) return;
@@ -141,8 +141,7 @@ export function useSessionCompact(
       compactDisabled: blocked,
       compactDisabledReason: compacting || session.compacting ? PROGRESS
         : working ? "这轮做完才能压缩"
-          : here?.status.kind === "timeout" ? TIMEOUT
-            : !hub.connected ? "连上 Firelink 后再试" : undefined,
+          : !hub.connected ? "连上 Firelink 后再试" : undefined,
       compacting,
       onCompact: start,
     } : undefined,

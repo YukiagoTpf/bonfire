@@ -20,8 +20,6 @@ export interface PopoverProps {
   ariaLabel?: string;
   /** Focus the panel itself on open instead of its first button (for panels whose first button acts at once). */
   focusPanel?: boolean;
-  /** Show and hide without the popup transition. */
-  instant?: boolean;
   /** Optional heading rendered inside the popup (`text-base font-medium`). */
   title?: ReactNode;
   /** Optional secondary description under the title. */
@@ -47,7 +45,6 @@ export function Popover({
   tooltip,
   ariaLabel,
   focusPanel = false,
-  instant = false,
   title,
   description,
   side = "bottom",
@@ -91,7 +88,7 @@ export function Popover({
           collisionPadding={collisionPadding}
           className="z-50 outline-none"
         >
-          <BasePopover.Popup ref={panel} initialFocus={focusPanel ? panel : undefined} aria-label={ariaLabel} className={cn(popoverPanelClass, instant ? "data-[closed]:invisible" : "motion-popup", className)}>
+          <BasePopover.Popup ref={panel} initialFocus={focusPanel ? panel : undefined} aria-label={ariaLabel} className={cn(popoverPanelClass, "motion-popup", className)}>
             {title !== undefined || description !== undefined ? (
               <div className="mb-3 flex flex-col gap-0.5">
                 {title !== undefined ? <BasePopover.Title className="text-base font-medium text-text">{title}</BasePopover.Title> : null}

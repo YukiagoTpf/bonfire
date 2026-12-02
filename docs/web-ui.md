@@ -382,7 +382,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 - 桌面登录请求在首页显示待批卡。客户端显式启用 `HubTransportOptions.announcePairRequests`，且 owner 设备收到 `Welcome.pair_requests` 才显示。审批面板显示设备、系统、来源和核对码，到期停用。Android 入口在空间切换之上用 `usePairRequestRoutes`，把结果交给 `MainScreen.pairRequestRoutes`。`openPairRequest(id)` 用当前空间，`openApproveLink(link)` 按已有空间地址、指纹和 owner 身份定位，再核对 Firelink 返回的四位码。审阅见 `pair-approval/*`。
 - 「管理」里的「添加设备」「添加电脑」仅对收到 `invites` 能力的 owner 显示。面板通过 `CreateInvite` 取一次性配对码，复制设备链接或对应系统的安装命令，到期可重新生成。审阅见 `invites/*`。
 - 会话菜单按角色和能力显示改名字、静音和归档，无任何菜单项时隐藏「⋯」按钮；「压缩上下文」随 `ContextRing` 弹出详情按能力与空闲状态展示。自定义名字先显示，可恢复 agent 的标题。静音和归档的菜单状态先更新，首页分组随 fleet 确认。审阅见 `session/rename`、`session/context-warning`、`session/context-danger`、`session/context-popover`、`session/composer-text`、`session/composer-stopping`。
-- 手动压缩点击即收起浮层。圆环和时间线立即显示「正在压缩上下文…」，输入栏不再重复显示提示。完成时写「已压缩上下文」，前后用量都已知时附「180K → 42K」。明确失败显示原因与「重试」。60 秒无结果时停转并显示「压缩可能还在进行，稍后看上下文用量」。收到稍晚的结果仍会更新该行。审阅见 `session/compact-ring`、`session/compact-progress`、`session/compact-done`、`session/compact-error` 和 `session/compact-timeout`。
+- 手动压缩点击即收起浮层。圆环和时间线立即显示「正在压缩上下文…」，输入栏不再重复显示提示。完成时写「已压缩上下文」，前后用量都已知时附「180K → 42K」。明确失败显示原因与「重试」。60 秒无结果时停转并显示「压缩可能还在进行，稍后看上下文用量」，不自动重发，「压缩上下文」可以再按。收到稍晚的结果仍会更新该行。审阅见 `session/compact-ring`、`session/compact-progress`、`session/compact-done`、`session/compact-error` 和 `session/compact-timeout`。
 - 「管理 → Agents 规则」仅对当前空间的 owner 显示，要求 Firelink 有 `teams` 能力。设置自动归档和 Worker 转交时限，修改即保存，失败恢复到上次读到的值。审阅见 `agents-rules/ready`。
 - 布局 H 的项目和独行行沿用 `AskPanel`、`useAsks`。纯文字求助只有在没有待答交互时才允许输字，发送前再查一次 `pendingCards` 和当前问题。草稿按问题保存，内容相同的重试复用 `DraftId`，已发未确认按 `MaybeDoneError` 处理（第 8.2 节）。
 - 还没有 Fire Keeper 时，hub 报 `ledger`、设备是 owner 且有在线本机 `runtime` 环境才显示「开一个 Fire Keeper」。有已结束的旧会话时可只读查看（`layout.md` 第 12.7 节）。

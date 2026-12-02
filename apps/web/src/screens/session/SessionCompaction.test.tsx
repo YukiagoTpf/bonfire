@@ -108,7 +108,7 @@ describe("manual session compaction", () => {
     expect(host.querySelector("[data-notices]")?.textContent).toBe("自动压缩");
   });
 
-  it("caps uncertain delivery without a retry and accepts a later transcript result", async () => {
+  it("caps uncertain delivery without an automatic retry, re-enables the action, and accepts a later transcript result", async () => {
     vi.spyOn(transport, "compactSession").mockRejectedValue(new MaybeDoneError("请求可能已送达"));
     render();
     await start();
@@ -117,7 +117,8 @@ describe("manual session compaction", () => {
     act(() => vi.advanceTimersByTime(1));
     expect(status()?.textContent).toBe("压缩可能还在进行，稍后看上下文用量");
     expect(host.querySelector('button[aria-label="重试压缩上下文"]')).toBeNull();
-    expect(host.querySelector<HTMLButtonElement>("[data-compact]")?.disabled).toBe(true);
+    // No automatic retry, but the user can press 压缩上下文 again (a second compact is harmless).
+    expect(host.querySelector<HTMLButtonElement>("[data-compact]")?.disabled).toBe(false);
 
     render(session, [previous, receipt({ seq: 5, manual: true, before: 180_000, after: 42_000 })]);
     expect(status()?.textContent).toBe("已压缩上下文 · 180K → 42K");

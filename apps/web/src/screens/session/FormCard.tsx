@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 
 import { initialFormValues, parseFormSchema, validateFormValues, type FormField, type FormValues } from "@/model/formSchema";
 import { useNames } from "@/model/names";
@@ -12,6 +12,7 @@ import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
 import { StatusDot } from "@/ui/StatusDot";
+import { useComposerComposition } from "@/ui/useComposerComposition";
 
 import type { InteractionHeader } from "./InteractionCard";
 
@@ -171,12 +172,18 @@ function FieldRow({
   onChange: (next: string | boolean | string[]) => void;
   onToggleMulti: (option: string, checked: boolean) => void;
 }) {
-  const composing = useRef(false);
+  const text = typeof value === "string" ? value : "";
+  const composition = useComposerComposition(text);
   const guardImeEnter = (event: KeyboardEvent<HTMLInputElement>) => {
-    // Guard IME composition Enter so selecting Chinese candidates never submits the form (ui-guidelines 3.6).
-    if (event.key === "Enter" && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) {
+    const key = composition.keyDown(event);
+    // Block the browser's implicit submission from single-line fields.
+    if (key.key === "Enter" && (key.composing || key.shiftKey)) {
       event.preventDefault();
     }
+  };
+  const editText = (event: ChangeEvent<HTMLInputElement>) => {
+    composition.markEdit(event.currentTarget.value);
+    onChange(event.currentTarget.value);
   };
   const errorId = error ? `${id}-err` : undefined;
   const descId = field.description ? `${id}-desc` : undefined;
@@ -264,17 +271,12 @@ function FieldRow({
             size="sm"
             type={inputType(field.format)}
             mono={field.format === "uri" || field.format === "email"}
-            value={typeof value === "string" ? value : ""}
+            value={text}
             minLength={field.minLength}
             maxLength={field.maxLength}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-            }}
+            {...composition.handlers}
             onKeyDown={guardImeEnter}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={editText}
           />
         ) : (
           <Input
@@ -285,15 +287,10 @@ function FieldRow({
             step={field.kind === "integer" ? "1" : "any"}
             min={field.minimum}
             max={field.maximum}
-            value={typeof value === "string" ? value : ""}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-            }}
+            value={text}
+            {...composition.handlers}
             onKeyDown={guardImeEnter}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={editText}
           />
         )}
       </Field>

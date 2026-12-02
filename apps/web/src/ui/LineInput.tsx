@@ -4,6 +4,7 @@ import { cn } from "./cn";
 import { enterAction } from "./enterToSend";
 import { AttachIcon, SendIcon } from "./icons";
 import { IconButton } from "./IconButton";
+import { useComposerComposition } from "./useComposerComposition";
 
 const ALT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌥" : "Alt+";
 
@@ -63,8 +64,7 @@ export function LineInput({
   useEffect(() => {
     if (focusOnMount) field.current?.focus();
   }, [focusOnMount]);
-  const composing = useRef(false);
-  const compositionEndedAt = useRef(-Infinity);
+  const composition = useComposerComposition(value, onCompositionChange);
   const send = (other = false) => {
     const text = value.trim();
     if (!text || busy) return;
@@ -85,35 +85,19 @@ export function LineInput({
         type="text"
         value={value}
         aria-label={label ?? placeholder}
+        {...composition.handlers}
         onFocus={() => onFocusChange?.(true)}
         onBlur={() => {
           onFocusChange?.(false);
-          onCompositionChange?.(false);
+          composition.handlers.onBlur();
         }}
         placeholder={placeholder}
-        onChange={(e) => setValue(e.target.value)}
-        onCompositionStart={() => {
-          composing.current = true;
-          onCompositionChange?.(true);
-        }}
-        onCompositionEnd={() => {
-          composing.current = false;
-          compositionEndedAt.current = performance.now();
-          onCompositionChange?.(false);
+        onChange={(event) => {
+          composition.markEdit(event.currentTarget.value);
+          setValue(event.currentTarget.value);
         }}
         onKeyDown={(event) => {
-          const action = enterAction(
-            {
-              key: event.key,
-              shiftKey: event.shiftKey,
-              altKey: event.altKey,
-              isComposing: event.nativeEvent.isComposing,
-              keyCode: event.keyCode,
-              composing: composing.current,
-              msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-            },
-            otherLabel !== undefined,
-          );
+          const action = enterAction(composition.keyDown(event), otherLabel !== undefined);
           if (action) {
             event.preventDefault();
             send(action === "send-other");

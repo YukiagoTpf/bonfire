@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
 
 import { attachmentSendBlock } from "@/model/draftFiles";
 import { useHub, useTransport } from "@/model/hub";
@@ -23,6 +23,7 @@ import { ComposerSendSlot, useComposerInterrupt } from "@/ui/ComposerSendSlot";
 import { ContextRing } from "@/ui/ContextRing";
 import { enterAction, escapeAction } from "@/ui/enterToSend";
 import { Notice, type NoticeTone } from "@/ui/Notice";
+import { useComposerComposition } from "@/ui/useComposerComposition";
 
 import { useSessionCompact } from "../../session/SessionActions";
 import { ATTACHMENT_QUEUE_HINT, ATTACHMENT_QUEUE_LABEL, type useSessionAttachments } from "../../session/SessionAttachments";
@@ -81,8 +82,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
   };
   const compactAction = useSessionCompact(hub.hub, session, notifyCompact);
   const { field, focus, insertPaths } = useComposerField(value, setValue, line ? 72 : undefined);
-  const composing = useRef(false);
-  const compositionEndedAt = useRef(-Infinity);
+  const composition = useComposerComposition(value, setDraftComposing);
   useImperativeHandle(
     ref,
     () => ({
@@ -227,30 +227,15 @@ export const SendBox = forwardRef<SendBoxHandle, {
             value={value}
             aria-label={line ? `插话给「${name}」` : `给「${name}」的话`}
             placeholder={placeholder}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(event) => {
+              composition.markEdit(event.currentTarget.value);
+              setValue(event.currentTarget.value);
+            }}
             onPaste={(event) => pasteAttachments(event, files?.onAddFiles && ((picked) => add(picked, "paste")))}
-            onCompositionStart={() => {
-              composing.current = true;
-              setDraftComposing(true);
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-              compositionEndedAt.current = performance.now();
-              setDraftComposing(false);
-            }}
-            onBlur={() => setDraftComposing(false)}
+            {...composition.handlers}
             onKeyDown={(event) => {
-              const native = event.nativeEvent;
-              const key = {
-                key: event.key,
-                shiftKey: event.shiftKey,
-                // ⌘↩ (Ctrl+Enter elsewhere) and ⌥↩ both steer.
-                altKey: event.altKey || event.metaKey || event.ctrlKey,
-                isComposing: native.isComposing,
-                keyCode: event.keyCode,
-                composing: composing.current,
-                msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-              };
+              // ⌘↩ (Ctrl+Enter elsewhere) and ⌥↩ both steer.
+              const key = composition.keyDown(event, event.altKey || event.metaKey || event.ctrlKey);
               if (event.key === "Escape") {
                 const esc = escapeAction(key, { line, canStop: interrupt.canEscInterrupt, canFold: onCancel !== undefined });
                 if (esc) event.preventDefault();

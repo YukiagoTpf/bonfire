@@ -25,6 +25,7 @@ import { IconButton } from "@/ui/IconButton";
 import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { SkeletonRow } from "@/ui/Skeleton";
+import { useComposerComposition } from "@/ui/useComposerComposition";
 
 import { nameOf } from "../main/layoutH/names";
 import { ledgerTime, shortCommit } from "./projectState";
@@ -145,8 +146,7 @@ export function LedgerLogTab({
       .finally(() => setSending(false));
   };
 
-  const composing = useRef(false);
-  const compositionEndedAt = useRef(-Infinity);
+  const composition = useComposerComposition(draft);
 
   const loadMore = async () => {
     if (loadingMore || !ledger?.moreBefore) return;
@@ -190,32 +190,17 @@ export function LedgerLogTab({
             aria-label="记一条流水"
             aria-invalid={overLimit || undefined}
             value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
+            onChange={(event) => {
+              composition.markEdit(event.currentTarget.value);
+              setDraft(event.currentTarget.value);
               if (sendError) setSendError(null);
             }}
             placeholder="记一条流水…"
             maxLength={MAX_ENTRY_LEN + 20}
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-              compositionEndedAt.current = performance.now();
-            }}
-            onKeyDown={(e) => {
-              if (
-                enterSends({
-                  key: e.key,
-                  shiftKey: e.shiftKey,
-                  altKey: e.altKey,
-                  isComposing: e.nativeEvent.isComposing,
-                  keyCode: e.keyCode,
-                  composing: composing.current,
-                  msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-                })
-              ) {
-                e.preventDefault();
+            {...composition.handlers}
+            onKeyDown={(event) => {
+              if (enterSends(composition.keyDown(event))) {
+                event.preventDefault();
                 submit();
               }
             }}

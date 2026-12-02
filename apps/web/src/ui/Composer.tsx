@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useImperativeHandle, type ReactNode, type Ref } from "react";
 
 import { attachmentSendBlock } from "@/model/draftFiles";
 
@@ -15,6 +15,7 @@ import {
 import { ComposerSendSlot, useComposerInterrupt } from "./ComposerSendSlot";
 import { enterAction, escapeAction } from "./enterToSend";
 import { cn } from "./cn";
+import { useComposerComposition } from "./useComposerComposition";
 
 /** ⌥ on a Mac, Alt elsewhere. */
 const ALT = typeof navigator !== "undefined" && /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌥" : "Alt+";
@@ -90,9 +91,8 @@ export function Composer({
 }) {
   const { field, focus, insertPaths } = useComposerField(value, onChange);
   useImperativeHandle(ref, () => ({ focus, insertPaths }));
-  const composing = useRef(false);
   useEffect(() => () => onCompositionChange?.(false), [onCompositionChange]);
-  const compositionEndedAt = useRef(-Infinity);
+  const composition = useComposerComposition(value, onCompositionChange);
   const sendBlocked = attachmentSendBlock(attachments, sending);
   const empty = value.trim() === "" && !attachments.length;
   const interrupt = useComposerInterrupt({
@@ -129,28 +129,14 @@ export function Composer({
             value={value}
             aria-label={placeholder}
             placeholder={placeholder}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              composition.markEdit(event.currentTarget.value);
+              onChange(event.currentTarget.value);
+            }}
             onPaste={(event) => pasteAttachments(event, add && ((files) => add(files, "paste")))}
-            onCompositionStart={() => {
-              composing.current = true;
-              onCompositionChange?.(true);
-            }}
-            onCompositionEnd={() => {
-              composing.current = false;
-              compositionEndedAt.current = performance.now();
-              onCompositionChange?.(false);
-            }}
-            onBlur={() => onCompositionChange?.(false)}
+            {...composition.handlers}
             onKeyDown={(event) => {
-              const key = {
-                key: event.key,
-                shiftKey: event.shiftKey,
-                altKey: event.altKey,
-                isComposing: event.nativeEvent.isComposing,
-                keyCode: event.keyCode,
-                composing: composing.current,
-                msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-              };
+              const key = composition.keyDown(event);
               // Esc in the empty field while it works: interrupt (the stop button's shortcut), not the input method's Esc.
               if (escapeAction(key, { line: false, canStop: interrupt.canEscInterrupt, canFold: false }) === "interrupt") {
                 event.preventDefault();

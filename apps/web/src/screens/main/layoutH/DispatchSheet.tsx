@@ -13,6 +13,7 @@ import { Notice } from "@/ui/Notice";
 import { Select } from "@/ui/Select";
 import { Sheet } from "@/ui/Sheet";
 import { Textarea } from "@/ui/Textarea";
+import { useComposerComposition } from "@/ui/useComposerComposition";
 
 import type { OpenSession } from "../parts";
 import { useDispatchDraft } from "../place";
@@ -32,8 +33,7 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
   // Kept by MainScreen: crossing 600 px (a Fold opened or closed) keeps what was written.
   const [draft, setDraft] = useDispatchDraft();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const composing = useRef(false);
-  const compositionEndedAt = useRef(0);
+  const composition = useComposerComposition(draft);
 
   useEffect(() => {
     if (open && project) fieldRef.current?.focus();
@@ -111,30 +111,14 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
                 autoGrow
                 maxRows={5}
                 value={draft}
-                onChange={(e) => {
-                  setDraft(e.target.value);
+                onChange={(event) => {
+                  composition.markEdit(event.currentTarget.value);
+                  setDraft(event.currentTarget.value);
                   if (result?.tone === "error") setResult(null);
                 }}
-                onCompositionStart={() => {
-                  composing.current = true;
-                }}
-                onCompositionEnd={() => {
-                  composing.current = false;
-                  compositionEndedAt.current = performance.now();
-                }}
+                {...composition.handlers}
                 onKeyDown={(event) => {
-                  const action = enterAction(
-                    {
-                      key: event.key,
-                      shiftKey: event.shiftKey,
-                      altKey: event.altKey,
-                      isComposing: event.nativeEvent.isComposing,
-                      keyCode: event.keyCode,
-                      composing: composing.current,
-                      msSinceCompositionEnd: performance.now() - compositionEndedAt.current,
-                    },
-                    false,
-                  );
+                  const action = enterAction(composition.keyDown(event), false);
                   if (action) {
                     event.preventDefault();
                     submit();

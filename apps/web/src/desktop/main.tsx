@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import { preventWindowFileDrop } from "@/app/fileDrop";
 import { applyTheme } from "@/app/theme";
+import { useDesktopLocalMachine } from "@/model/localMachine";
 import { projectColorIndex } from "@/model/projectColor";
 import { SpaceSwitcher, SpaceSwitcherInToolbar, type SpaceSwitcherEntry } from "@/spaces/SpaceSwitcher";
 import { SPACE_COLORS } from "@/spaces/types";
@@ -33,6 +34,8 @@ function Desktop() {
   const addRef = useRef<HTMLButtonElement>(null);
   const localRef = useRef<HTMLButtonElement>(null);
   const finishPairing = useCallback(() => setPanel((current) => current === "pair" ? null : current), []);
+  const localKnown = state?.local.state === "running" || state?.local.state === "stopped";
+  const localIdentity = useDesktopLocalMachine(bridge, localKnown ? state.homeHub : undefined, state?.local.machineId);
 
   useEffect(() => {
     let live = true;
@@ -96,7 +99,8 @@ function Desktop() {
                 {local}
               </>}>
                 <ConnectedSpace key={state.current.id} space={state.current} bridge={bridge} initialRoute={state.route} local={state.local}
-                  machineId={machineId} homeHub={otherHome} localOpen={localOpen} setLocalOpen={setLocalOpen} localRef={localRef} />
+                  machineId={machineId} localIdentity={localIdentity} homeHub={otherHome}
+                  localOpen={localOpen} setLocalOpen={setLocalOpen} localRef={localRef} />
               </Suspense>
             </SpaceSwitcherInToolbar>
           </WorkspaceVisible>

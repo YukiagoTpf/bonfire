@@ -17,6 +17,7 @@
 - 上传请求空闲超时为 10 分钟。Firelink 等目标机器收齐文件后才回复，并按类型限额。见 [协议第 3.4 节](protocol.md#34-http-接口)。
 - 桌面页面用 `body: file.stream()`、`duplex: 'half'` 发送，并显式填写 `Content-Type`。Electron 45 直接收到 `Blob` 或 `File` 请求体时，会先在主进程读完再交给协议处理器。
 - `bonfireDesktop.pathForFile(file)` 只用于用户拖入的文件或目录。preload 调用 `webUtils.getPathForFile`，只向页面返回路径字符串。输入没有磁盘路径或处理失败时返回空字符串。窗口禁止拖放导航和新开窗口。
+- `bonfireDesktop.getLocalMachine()` 只读，返回本机 daemon 已配对的 `{ hubId, machineId }`。daemon 状态不明、未安装或缺任一配对 ID 时返回 `undefined`。
 - CSP 只加载本包脚本和静态资源，网络由主进程代办。样式沿用 Web 对动态样式的支持。拒绝外部导航、新窗口和权限请求。附件以独立内部资源来源或 blob 显示，限制类型和大小，拒绝同源执行 HTML/SVG。开发代理、gallery 和测试 token 不进包。[Electron 安全清单](https://www.electronjs.org/docs/latest/tutorial/security) · [上下文隔离](https://www.electronjs.org/docs/latest/tutorial/context-isolation) · [进程沙箱](https://www.electronjs.org/docs/latest/tutorial/sandbox) · [本地协议](https://www.electronjs.org/docs/latest/api/protocol)
 
 ## 2. 配对与独立空间

@@ -1,11 +1,35 @@
-import { createContext, use } from "react";
+import { createContext, use, useEffect, useState } from "react";
 
+import type { DesktopBridge, LocalMachineIdentity } from "@/desktop/bridge";
 import type { HubSnapshot } from "./types";
 
-export const LocalMachine = createContext<{ machineId?: string } | null>(null);
+export const LocalMachine = createContext<{
+  spaceId: string;
+  machineId?: string;
+  identity?: LocalMachineIdentity;
+} | undefined>(undefined);
 
 export function useLocalMachine() {
   return use(LocalMachine);
+}
+
+/** Fetch once per local daemon identity reported in the desktop state. */
+export function useDesktopLocalMachine(
+  bridge: Pick<DesktopBridge, "getLocalMachine"> | undefined,
+  hubId: string | null | undefined,
+  machineId: string | undefined,
+): LocalMachineIdentity | undefined {
+  const [identity, setIdentity] = useState<LocalMachineIdentity>();
+  useEffect(() => {
+    if (!hubId || !machineId || !bridge?.getLocalMachine) return;
+    let live = true;
+    void bridge.getLocalMachine().then(
+      (next) => { if (live) setIdentity(next); },
+      () => { if (live) setIdentity(undefined); },
+    );
+    return () => { live = false; };
+  }, [bridge, hubId, machineId]);
+  return identity && identity.hubId === hubId && identity.machineId === machineId ? identity : undefined;
 }
 
 export function runsOnMachine(sessionId: string, machineId: string) {

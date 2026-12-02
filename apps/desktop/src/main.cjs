@@ -395,6 +395,10 @@ async function savePairedSpace(next, approvalWindow) {
 
 function registerBridge() {
   handle('bootstrap', state);
+  handle('get-local-machine', () => {
+    const { state, hubId, machineId } = daemon.status;
+    if ((state === 'running' || state === 'stopped') && hubId && machineId) return { hubId, machineId };
+  });
   handle('pair', async (context, input) => {
     if (pairing) throw new Error('已有配对正在进行');
     context.offerLocalPairing = false;

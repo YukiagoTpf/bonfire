@@ -36,6 +36,7 @@ export interface LocalStatus {
 }
 
 export type LocalAction = "start" | "install";
+export interface LocalMachineIdentity { hubId: string; machineId: string }
 
 export interface PairTarget { address: string; pin: string }
 export interface PairInput extends PairTarget { code: string }
@@ -52,6 +53,7 @@ export interface DesktopBridge {
   /** Absolute disk path, or an empty string for a file without one. */
   pathForFile?(file: File): string;
   bootstrap(): Promise<DesktopState>;
+  getLocalMachine?(): Promise<LocalMachineIdentity | undefined>;
   pair(input: PairInput): Promise<unknown>;
   startSignIn(input: PairTarget | null): Promise<SignInTicket | null>;
   waitForSignIn(id: string): Promise<SignInResult>;

@@ -38,6 +38,68 @@ test('the preload returns only a path string for a user-provided File', () => {
   }
 });
 
+test('local machine identity is read-only, available when paired and scoped to trusted senders', async () => {
+  const page = 'bonfire-app://ui/desktop.html';
+  const mainFrame = { url: page };
+  const sender = { id: 1, mainFrame };
+  let event = { sender, senderFrame: mainFrame };
+  const status = { state: 'running', hubId: 'home-hub', machineId: 'my-mac', hubURL: 'https://hub.example.com' };
+  const handlers = new Map();
+  const context = loadSource('main.cjs', {
+    status,
+    require(name) {
+      if (name === 'electron') return {
+        app: { requestSingleInstanceLock: () => false, quit() {} },
+        protocol: { registerSchemesAsPrivileged() {} },
+        ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), on() {} },
+      };
+      if (name === './protocol.cjs') return { page };
+      return {};
+    },
+  }, `
+    daemon = { status };
+    const context = {};
+    contexts.set(1, context);
+    registerBridge();
+    context;
+  `);
+  let bridge;
+  loadSource('preload.cjs', {
+    require() {
+      return {
+        contextBridge: { exposeInMainWorld: (_key, api) => { bridge = api; } },
+        ipcRenderer: { invoke: (channel) => handlers.get(channel)(event) },
+      };
+    },
+  });
+
+  const expected = { hubId: 'home-hub', machineId: 'my-mac' };
+  const identity = await bridge.getLocalMachine();
+  assert.deepEqual({ ...identity }, expected);
+  identity.machineId = 'other';
+  status.state = 'stopped';
+  assert.deepEqual({ ...await bridge.getLocalMachine() }, expected);
+
+  status.state = 'unknown';
+  assert.equal(await bridge.getLocalMachine(), undefined);
+  status.state = 'running';
+  status.machineId = '';
+  assert.equal(await bridge.getLocalMachine(), undefined);
+  status.machineId = 'my-mac';
+  status.hubId = '';
+  assert.equal(await bridge.getLocalMachine(), undefined);
+  status.hubId = 'home-hub';
+
+  event = { sender, senderFrame: { url: page } };
+  await assert.rejects(bridge.getLocalMachine(), /invalid desktop sender/);
+  event = { sender, senderFrame: mainFrame };
+  mainFrame.url = 'https://hub.example.com';
+  await assert.rejects(bridge.getLocalMachine(), /invalid desktop sender/);
+  mainFrame.url = page;
+  context.retired = true;
+  await assert.rejects(bridge.getLocalMachine(), /invalid desktop sender/);
+});
+
 test('space windows refuse navigation on drop and keep uploads scoped to their window and credentials', async () => {
   const records = [{ id: 'first' }, { id: 'second' }];
   let id = 0;

@@ -8,6 +8,7 @@ function listen(channel, callback) {
 
 contextBridge.exposeInMainWorld('bonfireDesktop', {
   bootstrap: () => ipcRenderer.invoke('desktop:bootstrap'),
+  getLocalMachine: () => ipcRenderer.invoke('desktop:get-local-machine'),
   pair: (input) => ipcRenderer.invoke('desktop:pair', input),
   startSignIn: (input) => ipcRenderer.invoke('desktop:sign-in-start', input),
   waitForSignIn: (id) => ipcRenderer.invoke('desktop:sign-in-wait', id),

@@ -372,7 +372,7 @@ export function BoardPage({
 
   if (!board) {
     return (
-      <div data-board-page={boardId} data-board-layout={mode} className="flex h-full min-h-0 flex-col bg-bg">
+      <div data-board-page={boardId} data-board-layout={mode} className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-x-hidden bg-bg">
         {header}
         <EmptyState icon={BoardIcon} title="没有这个看板" detail="这个环境可能已离线或移除。" />
       </div>
@@ -382,7 +382,7 @@ export function BoardPage({
   const activeLane = lanes[activeIndex];
 
   return (
-    <div data-board-page={board.id} data-board-layout={mode} className="flex h-full min-h-0 flex-col bg-bg">
+    <div data-board-page={board.id} data-board-layout={mode} className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-x-hidden bg-bg">
       {header}
       {moveError ? (
         <div className="shrink-0 px-4 pt-2">

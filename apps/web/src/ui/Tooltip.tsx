@@ -37,9 +37,10 @@ export function focusQuietly(el: HTMLElement | null | undefined): void {
  * touch user needs is visible or in the screen reader name. Replaces the
  * native title attribute (lint: bonfire/no-native-title).
  */
-export function Tooltip({ label, children }: { label: string; children: ReactElement }) {
+export function Tooltip({ label, disabled = false, children }: { label: string; disabled?: boolean; children: ReactElement }) {
   return (
     <Base.Root
+      disabled={disabled}
       onOpenChange={(open, details) => {
         if (
           open &&

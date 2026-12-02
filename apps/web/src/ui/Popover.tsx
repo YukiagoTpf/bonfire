@@ -1,9 +1,10 @@
 import { Popover as BasePopover } from "@base-ui/react/popover";
-import type { ReactElement, ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 
 import { usePopupBack } from "./back";
 import { cn } from "./cn";
 import { installFocusModalityTracker } from "./focusModality";
+import { Tooltip } from "./Tooltip";
 
 installFocusModalityTracker();
 
@@ -13,6 +14,10 @@ export const popoverPanelClass =
 export interface PopoverProps {
   /** Trigger element rendered via Base UI `render` prop (docs/web-ui.md section 4). */
   trigger: ReactElement;
+  /** Optional hover/focus tooltip shown on the trigger while the popover is closed. */
+  tooltip?: string;
+  /** Accessible name for the dialog popup when omitting a visible heading. */
+  ariaLabel?: string;
   /** Optional heading rendered inside the popup (`text-base font-medium`). */
   title?: ReactNode;
   /** Optional secondary description under the title. */
@@ -20,6 +25,7 @@ export interface PopoverProps {
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
   sideOffset?: number;
+  collisionPadding?: number;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -34,11 +40,14 @@ export interface PopoverProps {
  */
 export function Popover({
   trigger,
+  tooltip,
+  ariaLabel,
   title,
   description,
   side = "bottom",
   align = "start",
   sideOffset = 6,
+  collisionPadding = 8,
   open,
   defaultOpen,
   onOpenChange,
@@ -46,7 +55,13 @@ export function Popover({
   className,
   children,
 }: PopoverProps) {
-  const popup = usePopupBack(open, defaultOpen, onOpenChange);
+  const [shown, setShown] = useState(Boolean(defaultOpen));
+  const isOpen = open ?? shown;
+  const popup = usePopupBack(open, defaultOpen, (next) => {
+    setShown(next);
+    onOpenChange?.(next);
+  });
+  const triggerEl = <BasePopover.Trigger render={trigger} />;
   return (
     <BasePopover.Root
       open={open}
@@ -54,10 +69,22 @@ export function Popover({
       {...popup}
       modal={modal}
     >
-      <BasePopover.Trigger render={trigger} />
+      {tooltip ? (
+        <Tooltip label={tooltip} disabled={isOpen}>
+          {triggerEl}
+        </Tooltip>
+      ) : (
+        triggerEl
+      )}
       <BasePopover.Portal>
-        <BasePopover.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50 outline-none">
-          <BasePopover.Popup className={cn(popoverPanelClass, "motion-popup", className)}>
+        <BasePopover.Positioner
+          side={side}
+          align={align}
+          sideOffset={sideOffset}
+          collisionPadding={collisionPadding}
+          className="z-50 outline-none"
+        >
+          <BasePopover.Popup aria-label={ariaLabel} className={cn(popoverPanelClass, "motion-popup", className)}>
             {title !== undefined || description !== undefined ? (
               <div className="mb-3 flex flex-col gap-0.5">
                 {title !== undefined ? <BasePopover.Title className="text-base font-medium text-text">{title}</BasePopover.Title> : null}

@@ -1,0 +1,174 @@
+import { useState } from "react";
+
+import { meterLevel, percent, tokens } from "@/model/format";
+
+import { Button } from "./Button";
+import { cn } from "./cn";
+import { Popover } from "./Popover";
+
+const RADIUS = 6.5;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+
+const RING_TONE = {
+  normal: "text-secondary hover:text-text data-[popup-open]:text-text",
+  warning: "text-warning",
+  danger: "text-danger",
+} as const;
+
+const TEXT_TONE = {
+  normal: "text-secondary",
+  warning: "text-warning",
+  danger: "text-danger",
+} as const;
+
+const BAR_TONE = {
+  normal: "bg-secondary",
+  warning: "bg-warning",
+  danger: "bg-danger",
+} as const;
+
+export interface ContextRingProps {
+  used: number;
+  window: number;
+  /** Whether the session's caps and device role allow compacting context (ui-guidelines 1.11). */
+  canCompact?: boolean;
+  /** Disabled while the agent works, offline, or already compacting. */
+  compactDisabled?: boolean;
+  /** Spinner on the compact button while compacting is in progress. */
+  compacting?: boolean;
+  onCompact?: () => void | Promise<unknown>;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  side?: "top" | "bottom" | "left" | "right";
+  align?: "start" | "center" | "end";
+}
+
+/** Popover body for context window usage and optional compact action. */
+export function ContextPopoverContent({
+  used,
+  window,
+  canCompact = false,
+  compactDisabled = false,
+  compacting = false,
+  onCompact,
+}: Pick<ContextRingProps, "used" | "window" | "canCompact" | "compactDisabled" | "compacting" | "onCompact">) {
+  const safeWindow = window > 0 ? window : 0;
+  const fraction = safeWindow > 0 ? Math.max(0, Math.min(1, used / safeWindow)) : 0;
+  const level = meterLevel(fraction);
+  const pct = percent(fraction);
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-sm font-medium text-text">上下文</span>
+        <span className={cn("text-sm font-medium tabular-nums", TEXT_TONE[level])}>{pct}</span>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <div aria-hidden="true" className="h-1.5 w-full overflow-hidden rounded-full bg-control">
+          <div
+            className={cn("h-full rounded-full transition-[width,background-color] duration-base ease-standard", BAR_TONE[level])}
+            style={{ width: `${Math.round(fraction * 100)}%` }}
+          />
+        </div>
+        <p className="text-xs text-secondary tabular-nums">{`${tokens(used)} / ${tokens(safeWindow)}`}</p>
+      </div>
+      {canCompact ? (
+        <Button size="sm" variant="secondary" disabled={compactDisabled} busy={compacting} onClick={() => void onCompact?.()}>
+          压缩上下文
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Quiet 18 px circular progress ring showing context window usage (meterLevel
+ * normal / warning / danger, static under reduced motion). Clicking opens a
+ * small Popover with exact token counts and optional 「压缩上下文」.
+ */
+export function ContextRing({
+  used,
+  window,
+  canCompact = false,
+  compactDisabled = false,
+  compacting = false,
+  onCompact,
+  open: controlledOpen,
+  defaultOpen = false,
+  onOpenChange,
+  side = "top",
+  align = "start",
+}: ContextRingProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (!isControlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+
+  const safeWindow = window > 0 ? window : 0;
+  const fraction = safeWindow > 0 ? Math.max(0, Math.min(1, used / safeWindow)) : 0;
+  const level = meterLevel(fraction);
+  const pct = percent(fraction);
+  const label = `上下文 ${pct}`;
+  const tooltip = `${label} · ${tokens(used)} / ${tokens(safeWindow)}`;
+  const dashOffset = CIRCUMFERENCE * (1 - fraction);
+
+  const handleCompact = () => {
+    if (compactDisabled || compacting) return;
+    setOpen(false);
+    void onCompact?.();
+  };
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      side={side}
+      align={align}
+      sideOffset={8}
+      tooltip={tooltip}
+      ariaLabel={label}
+      className="w-60 p-3"
+      trigger={
+        <button
+          type="button"
+          aria-label={label}
+          data-context-ring={level}
+          className={cn(
+            "relative inline-flex size-ctl-sm shrink-0 cursor-pointer items-center justify-center rounded-full outline-none select-none press press-icon hover:bg-hover active:bg-selected data-[popup-open]:bg-selected focus-visible:ring-2 focus-visible:ring-focus/45 focus-visible:ring-offset-2 focus-visible:ring-offset-bg pointer-coarse:after:absolute pointer-coarse:after:-inset-1",
+            RING_TONE[level],
+          )}
+        >
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true" className="size-4.5 shrink-0">
+            <circle cx="9" cy="9" r={RADIUS} className="stroke-border-strong" strokeWidth="2" />
+            {fraction > 0 ? (
+              <circle
+                cx="9"
+                cy="9"
+                r={RADIUS}
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeDasharray={CIRCUMFERENCE}
+                strokeDashoffset={dashOffset}
+                transform="rotate(-90 9 9)"
+                className="transition-[stroke-dashoffset,color] duration-base ease-standard"
+              />
+            ) : null}
+          </svg>
+        </button>
+      }
+    >
+      <ContextPopoverContent
+        used={used}
+        window={safeWindow}
+        canCompact={canCompact}
+        compactDisabled={compactDisabled}
+        compacting={compacting}
+        onCompact={handleCompact}
+      />
+    </Popover>
+  );
+}

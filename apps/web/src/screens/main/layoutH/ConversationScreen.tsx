@@ -1,18 +1,14 @@
 import { useState } from "react";
 
-import { useHub, useTransport } from "@/model/hub";
+import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
-import { projectById, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
-import { failureText, putBack } from "@/model/transport";
+import { projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
-import { useSpaceDraft } from "@/spaces";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { BackButton } from "@/ui/BackButton";
 import { BackIcon, ForwardIcon, InspectorIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { LineInput } from "@/ui/LineInput";
 import { ListRow } from "@/ui/ListRow";
-import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
 
@@ -24,6 +20,7 @@ import { Changes, editsOf, LeaderChecklist } from "../layoutI/Inspector";
 import { sessionState } from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import type { OpenSession } from "../parts";
+import { NoSmith, StartSmithComposer } from "../StartSmithComposer";
 import { nameOf } from "./names";
 import "./safeArea.css";
 import type { AskControls } from "./rows";
@@ -109,6 +106,7 @@ export function ConversationScreen({
   onOpenWorker,
   onOpenProject,
   onDispatch,
+  onSmithStarted,
 }: {
   sessionId: string;
   backLabel?: string;
@@ -123,6 +121,7 @@ export function ConversationScreen({
   onOpenWorker: (workerId: string) => void;
   onOpenProject: (projectId: string, tab?: ProjectSegment) => void;
   onDispatch?: (projectId: string) => void;
+  onSmithStarted?: OpenSession;
 }) {
   const hub = useHub();
   const session = sessionById(hub, sessionId);
@@ -150,6 +149,9 @@ export function ConversationScreen({
   const workers = isLeader ? workersOf(hub, session.id) : [];
   const projectKey = sessionProjectKey(hub, session);
   const project = projectKey ? projectById(hub, projectKey) : undefined;
+  const startSmith = isKeeper && session.ended && projectKey && projectKeepers(hub, projectKey).length === 0 ? (
+    <StartSmithComposer key={projectKey} projectId={projectKey} onStarted={onSmithStarted} />
+  ) : undefined;
   const edits = isLeader || session.role === "solo" ? editsOf(hub, session) : [];
   const task = isLeader ? taskOfSession(hub, session) : undefined;
 
@@ -191,6 +193,7 @@ export function ConversationScreen({
         safeBottom={safeBottom}
         defaultContextOpen={defaultContextOpen}
         composerStopping={composerStopping}
+        endedComposer={startSmith}
         scrollToQuestion={scrollToQuestion}
         topSlot={
           isLeader && workers.length > 0 ? (
@@ -339,27 +342,24 @@ export function WorkerScreen({
   );
 }
 
-/** A project that has computers and locations, with no Smith yet: dispatch starts it. */
+/** A project that has never had a Smith. */
 export function NoSmithScreen({
   repo,
   backLabel = "Bonfire",
   safeTop = false,
+  safeBottom = false,
   onBack,
   onStarted,
 }: {
   repo: { key: string; project: string; projectId?: string; machine: string };
   backLabel?: string;
   safeTop?: boolean;
+  safeBottom?: boolean;
   onBack: () => void;
   onStarted: (sessionId: string) => void;
 }) {
-  const transport = useTransport();
-  const [draft, setDraft] = useSpaceDraft(`nosmith:${repo.key}`);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { edge, onScrollCapture } = useScrollEdgeKey(`nosmith:${repo.key}`);
   const name = NAMES.keeper(repo.project);
-  const targetProject = repo.projectId ?? repo.project;
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg">
@@ -380,34 +380,8 @@ export function NoSmithScreen({
           </div>
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-8" onScrollCapture={onScrollCapture}>
-        <div className="mx-auto flex w-full max-w-chat flex-col gap-4">
-          <p className="text-sm text-secondary">{`这个项目还没有 ${NAMES.keeperWord}。写一条派给它，现在就启动。`}</p>
-          <LineInput
-            value={draft}
-            onChange={setDraft}
-            busy={busy}
-            focusOnMount
-            placeholder={`派活给 ${name}`}
-            sendLabel={`发给 ${name}`}
-            onSend={(text) => {
-              setBusy(true);
-              setError(null);
-              transport
-                .askKeeper(targetProject, text)
-                .then((opened) => {
-                  setDraft("");
-                  if (opened) onStarted(opened);
-                })
-                .catch((e: unknown) => {
-                  if (putBack(e)) setDraft(text);
-                  setError(failureText("没派出去", e));
-                })
-                .finally(() => setBusy(false));
-            }}
-          />
-          {error ? <Notice tone="error">{error}</Notice> : null}
-        </div>
+      <div className="min-h-0 flex-1" onScrollCapture={onScrollCapture}>
+        <NoSmith project={repo.project} projectId={repo.projectId ?? repo.project} safeBottom={safeBottom} onStarted={onStarted} />
       </div>
     </div>
   );

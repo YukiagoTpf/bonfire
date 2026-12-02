@@ -61,8 +61,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const repos = treeReposOf(hub, localMachine);
   const asks = useAsks({ announce: true });
   const jumpCounter = useRef(0);
+  const initialSmithRepo = initial?.openSmith ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
 
   const [leftStack, setLeftStack] = useState<LeftFrame[]>(() => {
+    if (initialSmithRepo) return [{ kind: "project", repoKey: initialSmithRepo.key }];
     if (initial?.session) {
       const repo = repoOfSession(hub, repos, initial.session);
       if (repo) return [{ kind: "project", repoKey: repo.key }];
@@ -76,6 +78,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     }
     if (initial?.board) {
       return { kind: "board", id: initial.board };
+    }
+    if (initialSmithRepo) {
+      const smith = initialSmithRepo.smith ?? initialSmithRepo.lastSmith;
+      return smith ? { kind: "session", id: smith.id } : { kind: "no-smith", repoKey: initialSmithRepo.key };
     }
     if (initial?.project) {
       return {
@@ -166,6 +172,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     if (opts?.jump) jumpCounter.current += 1;
     setDetail({ kind: "session", id, jumpSeq: opts?.jump ? jumpCounter.current : undefined });
   };
+  const replaceWithSmith = (id: string) =>
+    setDetail((current) => current === detail ? { kind: "session", id } : current);
 
   const openProjectFromRoot = (repo: Repo) => {
     setLeftStack([{ kind: "project", repoKey: repo.key }]);
@@ -269,7 +277,6 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
               setRightOverlay(null);
               setDetail({ kind: "board", id });
             }}
-            onDispatch={() => openDispatch(pid)}
           />
         ) : (
           <SoloPage asks={asks} onOpen={(id) => openSession(id)} onBack={popToHere} backLabel={rootTitle} short={short} />
@@ -325,6 +332,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: leaderLabel })}
           onOpenProject={(id, tab) => openProjectPage(id, tab)}
           onDispatch={(pid) => openDispatch(pid)}
+          onSmithStarted={replaceWithSmith}
         />
       );
       break;
@@ -340,7 +348,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           repo={repo}
           backLabel={NAMES.superAgent}
           onBack={() => setDetail({ kind: "fire-keeper" })}
-          onStarted={(sessionId) => openSession(sessionId)}
+          onStarted={replaceWithSmith}
         />
       );
       break;
@@ -416,6 +424,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
                       onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: rightOverlay.backLabel })}
                       onOpenProject={(id, tab) => openProjectPage(id, tab)}
                       onDispatch={(pid) => openDispatch(pid)}
+                      onSmithStarted={(id) => setRightOverlay((current) => current === rightOverlay ? { ...rightOverlay, id } : current)}
                     />
                   ),
                 }

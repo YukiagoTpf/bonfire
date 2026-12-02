@@ -1,0 +1,97 @@
+import { useRef, useState } from "react";
+
+import { useHub, useTransport } from "@/model/hub";
+import { NAMES } from "@/model/names";
+import { smithMachine } from "@/model/selectors";
+import { appendWithdrawn, failureText, putBack, type Transport } from "@/model/transport";
+import { useSpaceDraft } from "@/spaces";
+import { Composer } from "@/ui/Composer";
+import { EmptyState } from "@/ui/EmptyState";
+import { Notice } from "@/ui/Notice";
+
+// AskKeeper has no client message ID. Keep one request in flight per project
+// in this transport, even if the user leaves the pane and mounts it again.
+const starting = new WeakMap<Transport, Set<string>>();
+
+export function StartSmithComposer({ projectId, onStarted }: {
+  projectId: string;
+  onStarted?: (sessionId: string) => void;
+}) {
+  const hub = useHub();
+  const transport = useTransport();
+  const [draft, setDraft] = useSpaceDraft(`nosmith:${projectId}`);
+  const latestDraft = useRef(draft);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const smith = NAMES.keeperWord;
+  const machine = smithMachine(hub, projectId);
+  const where = machine ? `在 ${machine} 上` : "在这个项目的电脑上";
+
+  const start = async (text: string, projects: Set<string>) => {
+    let sessionId: string | undefined;
+    try {
+      sessionId = await transport.askKeeper(projectId, text);
+    } catch (e) {
+      if (putBack(e)) setDraft((current) => appendWithdrawn(current, text));
+      setError(failureText("没开成", e));
+    } finally {
+      projects.delete(projectId);
+      setBusy(false);
+    }
+    if (!sessionId) return;
+    if (latestDraft.current && transport.drafts) {
+      const next = latestDraft.current;
+      transport.drafts.edit(sessionId, (current) => appendWithdrawn(current, next));
+      setDraft("");
+    }
+    onStarted?.(sessionId);
+  };
+
+  return (
+    <div className="[&_textarea:placeholder-shown]:truncate">
+      <Composer
+        value={draft}
+        onChange={(value) => {
+          latestDraft.current = value;
+          setDraft(value);
+        }}
+        placeholder={`跟 ${smith} 说要做什么（会${where}开一个）`}
+        sendLabel={`发给 ${smith}，开一个新的`}
+        sending={busy}
+        notice={busy ? <Notice tone="info">{`正在开 ${smith}，可能要一分钟`}</Notice> : error ? (
+          <Notice tone="error" onDismiss={() => setError(undefined)}>{error}</Notice>
+        ) : null}
+        onSend={(text) => {
+          const projects = starting.get(transport) ?? new Set<string>();
+          if (projects.has(projectId)) return false;
+          projects.add(projectId);
+          starting.set(transport, projects);
+          setBusy(true);
+          setError(undefined);
+          void start(text, projects);
+        }}
+      />
+    </div>
+  );
+}
+
+export function NoSmith({ project, projectId, safeBottom = false, onStarted }: {
+  project: string;
+  projectId: string;
+  safeBottom?: boolean;
+  onStarted?: (sessionId: string) => void;
+}) {
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-4 sm:px-6">
+        <EmptyState title={`${project} 还没有 ${NAMES.keeperWord}`} detail="它把要做的事拆成任务、开 Leader。" />
+      </div>
+      <div
+        data-safe-composer={safeBottom ? "" : undefined}
+        className={safeBottom ? "mx-auto w-full max-w-chat px-4 pt-2 sm:px-6" : "mx-auto w-full max-w-chat px-4 pt-2 pb-3 sm:px-6"}
+      >
+        <StartSmithComposer projectId={projectId} onStarted={onStarted} />
+      </div>
+    </div>
+  );
+}

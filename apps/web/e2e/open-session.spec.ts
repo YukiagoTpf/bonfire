@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 // Layout I (desktop) & H (narrow): in IA-1 a project row opens its Smith chat directly;
-// without a running Smith, 「派活」 starts one; an ended Smith shows 恢复会话;
+// without a running Smith, the bottom composer starts one; an ended Smith can also resume;
 // 「新建会话」 is beside Fire Keeper; Workers fold under a Leader's header.
 
 const wide = async (page: Page, path: string) => {
@@ -10,37 +10,17 @@ const wide = async (page: Page, path: string) => {
 };
 
 test.describe("layout I: start and open Smiths and sessions", () => {
-  test("a project that never had a Smith opens its dispatch pane and starts one", async ({ page }) => {
+  test("the command palette still opens a project's Smith composer", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
-    await expect(page.getByText("notes 还没有 Smith")).toBeVisible();
-
-    const line = page.getByRole("textbox", { name: "派活给 notes Smith" });
-    await line.fill("整理一下这周的笔记");
-    await line.press("Enter");
-    // The Smith runs: the pane turns into its conversation, with the words sent.
-    await expect(page.getByText("notes 还没有 Smith")).toHaveCount(0);
-    await expect(page.locator("[data-smith-pane]").getByText("整理一下这周的笔记").first()).toBeVisible();
-    await expect(page.locator("[data-smith-pane] textarea")).toBeVisible();
-  });
-
-  test("the Smith header's 「新任务」 opens the sheet when no Smith runs, and the Smith it starts opens", async ({ page }) => {
-    await wide(page, "/dev/frame/project/no-smith?theme=light");
-    await page.getByRole("button", { name: "新任务" }).click();
-    const sheet = page.getByRole("dialog", { name: "派活" });
-    await expect(sheet).toBeVisible();
-    await expect(sheet.getByText(/还没有 notes Smith，会在 .+ 上开一个/u)).toBeVisible();
-    const line = sheet.getByRole("textbox", { name: "派活给 notes Smith" });
-    await line.fill("先看看 README");
-    await line.press("Enter");
-    await expect(sheet).toHaveCount(0);
-    await expect(page.locator('[data-repo="notes"]')).toHaveAttribute("aria-current", "page");
-    await expect(page.locator("[data-smith-pane] textarea")).toBeVisible();
-  });
-
-  test("an ended Smith's conversation opens in its project view, with 恢复会话", async ({ page }) => {
-    await wide(page, "/dev/frame/project/smith-ended?theme=light");
-    await expect(page.locator("[data-smith-pane]").getByRole("button", { name: "恢复会话" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "新任务" })).toBeVisible();
+    const composer = page.getByRole("textbox", { name: /^跟 Smith/u });
+    await composer.click();
+    await composer.press("ControlOrMeta+KeyK");
+    const palette = page.getByRole("dialog", { name: "跳到" });
+    await expect(palette).toBeVisible();
+    await palette.getByRole("textbox").fill("web-shop");
+    await palette.getByRole("button", { name: /^web-shop(?:，|$)/u }).click();
+    await expect(page.getByRole("button", { name: "恢复会话" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /^跟 Smith/u })).toBeVisible();
   });
 
   test("「新建会话」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
@@ -63,4 +43,38 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await page.getByRole("list", { name: "Worker" }).getByRole("button").first().click();
     await expect(page.getByRole("region", { name: /^Worker .*，只读$/ })).toBeVisible();
   });
+});
+
+for (const width of [402, 1440]) {
+  test(`the Smith composer starts a first conversation at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 874 });
+    await page.goto("/dev/frame/project/no-smith?theme=light");
+    await expect(page.getByText("notes 还没有 Smith")).toBeVisible();
+    const composer = page.getByRole("textbox", { name: /^跟 Smith/u });
+    await composer.fill("整理一下这周的笔记");
+    await composer.press("Enter");
+    await expect(page.getByText("notes 还没有 Smith")).toHaveCount(0);
+    await expect(page.locator("[data-session-scroller]").getByText("整理一下这周的笔记").first()).toBeVisible();
+    await expect(composer).toHaveCount(0);
+    await expect(page.getByRole("textbox")).toBeVisible();
+  });
+
+  test(`an ended Smith can start a fresh conversation at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 874 });
+    await page.goto("/dev/frame/project/smith-ended?theme=light");
+    await expect(page.getByRole("button", { name: "恢复会话" })).toBeVisible();
+    const composer = page.getByRole("textbox", { name: /^跟 Smith/u });
+    await composer.fill("检查新的优惠券规则");
+    await page.getByRole("button", { name: "发给 Smith，开一个新的" }).click();
+    await expect(page.locator("[data-session-scroller]").getByText("检查新的优惠券规则").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "恢复会话" })).toHaveCount(0);
+    await expect(composer).toHaveCount(0);
+  });
+}
+
+test("the phone root still opens the dispatch sheet", async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.goto("/dev/frame/main/default?theme=light");
+  await page.getByRole("button", { name: "派活给一个 Smith" }).click();
+  await expect(page.getByRole("dialog", { name: "派活" })).toBeVisible();
 });

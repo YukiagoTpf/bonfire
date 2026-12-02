@@ -335,8 +335,8 @@ export const GALLERY: Record<string, GalleryScreen> = {
       rename: placeState("改项目名（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "rename" }),
       merge: placeState("合并项目（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "merge" }),
       legacy: placeState("旧 Firelink 降级（无 ledger 能力）", "legacy-hub", { page: "agents", project: "acme-api", projectTab: "tasks" }),
-      "no-smith": placeState("还没有 Smith：派活开一个", "no-smith", { page: "agents", project: "notes" }),
-      "smith-ended": placeState("Smith 已结束：看上次的对话、恢复或派活开新的", "no-smith", { page: "agents", project: "web-shop" }),
+      "no-smith": placeState("还没有 Smith：底部输入栏开启会话", "no-smith", { page: "agents", project: "notes", openSmith: true }),
+      "smith-ended": placeState("Smith 已结束：恢复会话或在输入栏开启新的", "no-smith", { page: "agents", project: "web-shop", openSmith: true }),
     },
   },
   "fire-keeper": {

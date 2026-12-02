@@ -89,13 +89,12 @@ describe("layoutH components", () => {
           onOpenSession={noop}
           onOpenNoSmith={noop}
           onOpenProjectTab={noop}
-          onDispatch={noop}
         />
       </Demo>,
     );
     expect(projectHtml).toContain("acme-api");
     expect(projectHtml).toContain("Smith");
-    expect(projectHtml).toContain("新任务");
+    expect(projectHtml).not.toContain("新任务");
     expect(projectHtml).toContain("已完成 1");
     expect(projectHtml).toContain("账本");
     expect(projectHtml).toContain("任务");
@@ -117,6 +116,17 @@ describe("layoutH components", () => {
     expect(stackHtml).toContain('aria-hidden="true"');
     expect(stackHtml).toContain("invisible");
     expect(stackHtml).toContain("shadow-dialog");
+  });
+
+  it("shows a start composer below the ended Smith's resume action on phone", () => {
+    const html = renderToStaticMarkup(
+      <Demo scenario={SCENARIOS["no-smith"]}>
+        <LiveRegionProvider>
+          <PhoneH initial={{ page: "agents", project: "web-shop", openSmith: true }} />
+        </LiveRegionProvider>
+      </Demo>,
+    );
+    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Smith 说要做什么（会在 .+ 上开一个）"/u);
   });
 
   it("renders ConversationScreen (Leader workers bar + inspector trigger) and read-only WorkerScreen", () => {
@@ -199,7 +209,7 @@ describe("layoutH components", () => {
     expect(foldHtml).toContain("w-72 shrink-0 flex-col border-r border-border bg-surface-sunken lg:w-80");
 
     const projHtml = renderWithDemo(
-      <ProjectScreen repo={firstRepo} asks={EMPTY_ASKS} onBack={noop} onOpenSession={noop} onOpenNoSmith={noop} onOpenProjectTab={noop} onDispatch={noop} />,
+      <ProjectScreen repo={firstRepo} asks={EMPTY_ASKS} onBack={noop} onOpenSession={noop} onOpenNoSmith={noop} onOpenProjectTab={noop} />,
     );
     expect(projHtml).toContain("pointer-coarse:after:-inset-y-1");
 

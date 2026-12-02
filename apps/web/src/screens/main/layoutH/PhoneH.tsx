@@ -105,6 +105,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
       return start;
     }
     if (initial?.project) {
+      const repo = initial.openSmith ? repos.find((r) => r.projectId === initial.project || r.key === initial.project) : undefined;
+      if (repo) {
+        const smith = repo.smith ?? repo.lastSmith;
+        return [
+          { kind: "project", repoKey: repo.key },
+          smith ? { kind: "session", id: smith.id, backLabel: repo.project } : { kind: "no-smith", repoKey: repo.key, backLabel: repo.project },
+        ];
+      }
       start.push({
         kind: "project-page",
         id: initial.project,
@@ -291,6 +299,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     ...stack.map((frame, index): NavFrame => {
       const key = frameKey(frame);
       const popToHere = () => setStack((cur) => cur.slice(0, index));
+      const replaceWithSmith = (id: string, backLabel: string) =>
+        setStack((cur) => cur.map((item) => item === frame ? { kind: "session", id, backLabel } : item));
       switch (frame.kind) {
         case "project": {
           const repo = repos.find((r) => r.key === frame.repoKey);
@@ -308,7 +318,6 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenNoSmith={(r) => push({ kind: "no-smith", repoKey: r.key, backLabel: r.project })}
                 onOpenProjectTab={(tab) => push({ kind: "project-page", id: pid, tab })}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: repo.project })}
-                onDispatch={() => openDispatch(pid)}
               />
             ) : (
               <LazyProjectPage
@@ -382,6 +391,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenWorker={(workerId) => push({ kind: "worker", id: workerId, backLabel: workerBack })}
                 onOpenProject={openProjectDetail}
                 onDispatch={(pid) => openDispatch(pid)}
+                onSmithStarted={(id) => replaceWithSmith(id, sessionBack)}
               />
             ),
           };
@@ -434,13 +444,9 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 repo={repo}
                 backLabel={frame.backLabel}
                 safeTop
+                safeBottom
                 onBack={popToHere}
-                onStarted={(sessionId) => {
-                  setStack((cur) => [
-                    ...cur.slice(0, index),
-                    { kind: "session", id: sessionId, backLabel: frame.backLabel },
-                  ]);
-                }}
+                onStarted={(id) => replaceWithSmith(id, frame.backLabel)}
               />
             ),
           };

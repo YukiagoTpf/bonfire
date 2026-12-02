@@ -130,6 +130,8 @@ export interface Place {
   session?: string;
   board?: string;
   project?: string;
+  /** Open the project's Smith conversation or empty state, instead of project details. */
+  openSmith?: boolean;
   projectTab?: "sessions" | "log" | "notes" | "tasks" | "diff";
   projectConflictNoteId?: string;
   projectSheet?: "rename" | "merge";

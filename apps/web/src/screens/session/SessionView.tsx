@@ -71,6 +71,7 @@ export function SessionView({
   teamTab = true,
   compactControls = false,
   composerAccessory,
+  endedComposer,
   defaultContextOpen = false,
   composerStopping,
   shortHeader = false,
@@ -117,6 +118,8 @@ export function SessionView({
    * SuperAgent's 「交给 acme-api ›」 (docs/layout.md 12.4). Notices win.
    */
   composerAccessory?: ReactNode;
+  /** A project's start-Smith composer below its ended conversation's resume action. */
+  endedComposer?: ReactNode;
   /** Preview helper: start with the context popover expanded. */
   defaultContextOpen?: boolean;
   /** Preview helper: lock the stop button in its busy stopping state. */
@@ -326,6 +329,7 @@ export function SessionView({
                 )
               }
             />
+            {session.ended ? endedComposer : null}
           </div>
         </div>
         {files.overlay}

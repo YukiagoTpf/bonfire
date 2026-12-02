@@ -376,6 +376,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 `layout.md` 第 12 节定排法；这里记 Web 怎么做到、用哪些代码。
 
 - 布局 H 用 `RootList`、`ProjectScreen`、`ConversationScreen` 和 `NavStack`。折叠屏在左右栏各走自己的页面栈。布局 I 用 `RepoSidebar` 切项目或会话，`IInspector` 显示当前内容的检视。桌面窄窗和宽窗都由外壳标题栏提供空间切换。
+- 布局 H、I 的 Smith 空态和已结束会话共用贴底的 `StartSmithComposer`。用 `smithMachine` 显示启动电脑，经 `askKeeper` 启动，按空间和项目存草稿。同一项目的启动请求正在发送时不再发第二次，输入框仍可编辑。确认未送达时放回文字，结果不明时沿用第 8.2 节的提示。已结束会话的恢复操作仍在。两种视口可在 `project/no-smith`、`project/smith-ended` 审阅。
 - 「需要你」按会话聚合待答，点了进入会话（手机根列表或 `NeedYouList`）。桌面会话用 `PinnedAsk` 把待答卡固定在输入栏上方。转上的 Worker 待答带「去 Worker 里看」等入口。
 - 桌面登录请求在首页显示待批卡。客户端显式启用 `HubTransportOptions.announcePairRequests`，且 owner 设备收到 `Welcome.pair_requests` 才显示。审批面板显示设备、系统、来源和核对码，到期停用。Android 入口在空间切换之上用 `usePairRequestRoutes`，把结果交给 `MainScreen.pairRequestRoutes`。`openPairRequest(id)` 用当前空间，`openApproveLink(link)` 按已有空间地址、指纹和 owner 身份定位，再核对 Firelink 返回的四位码。审阅见 `pair-approval/*`。
 - 「管理」里的「添加设备」「添加电脑」仅对收到 `invites` 能力的 owner 显示。面板通过 `CreateInvite` 取一次性配对码，复制设备链接或对应系统的安装命令，到期可重新生成。审阅见 `invites/*`。

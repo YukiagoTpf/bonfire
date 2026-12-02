@@ -98,7 +98,7 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
     const smithHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <LiveRegionProvider>
-          <SmithPane repo={repo} inspector={false} onInspector={() => {}} onDispatch={() => {}} onOpen={() => {}} />
+          <SmithPane repo={repo} inspector={false} onInspector={() => {}} onOpen={() => {}} />
         </LiveRegionProvider>
       </TransportProvider>,
     );
@@ -233,7 +233,7 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
     const roSmithHtml = renderToStaticMarkup(
       <TransportProvider transport={roTransport}>
         <LiveRegionProvider>
-          <SmithPane repo={roRepo} inspector={false} onInspector={() => {}} onDispatch={() => {}} onOpen={() => {}} />
+          <SmithPane repo={roRepo} inspector={false} onInspector={() => {}} onOpen={() => {}} />
         </LiveRegionProvider>
       </TransportProvider>,
     );

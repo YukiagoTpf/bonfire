@@ -383,7 +383,6 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         onSelectSmith={(smithId) => goProject(activeRepo.key, smithId)}
         inspector={inspector}
         onInspector={() => setInspector((v) => !v)}
-        onDispatch={(project) => setDispatching({ project })}
         onOpen={openSession}
         onOpenProject={openProjectPage}
         defaultContextOpen={initial?.contextOpen}

@@ -5,10 +5,9 @@ import { NAMES } from "@/model/names";
 import { lastWords, projectById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
-import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { BackButton } from "@/ui/BackButton";
-import { AddIcon, AskKeeperIcon, ForwardIcon, LedgerIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
+import { ForwardIcon, LedgerIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
 import { ListRow } from "@/ui/ListRow";
 import { Reveal } from "@/ui/Reveal";
 import { SectionHeader } from "@/ui/SectionHeader";
@@ -25,7 +24,7 @@ import { useScrollEdgeKey } from "./useScrollEdge";
 
 /**
  * Project screen (pushed on Phone, left-pane detail on Fold):
- * - Nav bar: 「‹ backLabel」 and 「新任务」 dispatch action
+ * - Nav bar: 「‹ backLabel」
  * - Large title = project name, subtitle = computers
  * - First row: 「Smith」 (its last line, inline dispatch & answer-in-place)
  * - Live Leaders (state dot, title, brief.now / question, answer-in-place)
@@ -44,7 +43,6 @@ export function ProjectScreen({
   onOpenNoSmith,
   onOpenProjectTab,
   onOpenBoard,
-  onDispatch,
 }: {
   repo: Repo;
   asks: AskControls;
@@ -57,7 +55,6 @@ export function ProjectScreen({
   onOpenNoSmith: (repo: Repo) => void;
   onOpenProjectTab: (tab: ProjectSegment) => void;
   onOpenBoard?: (boardId: string) => void;
-  onDispatch: () => void;
 }) {
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
@@ -100,10 +97,6 @@ export function ProjectScreen({
           >
             {repo.project}
           </span>
-          <Button size="sm" variant="secondary" onClick={onDispatch}>
-            <AddIcon aria-hidden />
-            新任务
-          </Button>
         </div>
       </header>
 
@@ -183,7 +176,7 @@ export function ProjectScreen({
                   size="lg"
                   avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size={compact ? "sm" : undefined} />}
                   title={NAMES.keeperWord}
-                  subtitle="还没有开启 · 点这里派活"
+                  subtitle="还没有开启"
                   chevron
                   label={`${NAMES.keeper(repo.project)}，还没有开启`}
                   onOpen={() => onOpenNoSmith(repo)}
@@ -286,15 +279,6 @@ export function ProjectScreen({
               </ul>
             </div>
           </section>
-
-          {!smiths.length && !repo.lastSmith && liveLeaders.length === 0 ? (
-            <div className="flex justify-center pt-2">
-              <Button variant="secondary" onClick={onDispatch}>
-                <AskKeeperIcon aria-hidden />
-                {`派活给 ${NAMES.keeper(repo.project)}`}
-              </Button>
-            </div>
-          ) : null}
         </div>
       </div>
     </div>

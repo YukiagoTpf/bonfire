@@ -81,14 +81,14 @@ describe("Layout I shell & desktop title bar", () => {
     const smithHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
         <LiveRegionProvider>
-          <SmithPane repo={repo} inspector={false} onInspector={() => {}} onDispatch={() => {}} onOpen={() => {}} />
+          <SmithPane repo={repo} inspector={false} onInspector={() => {}} onOpen={() => {}} />
         </LiveRegionProvider>
       </TransportProvider>,
     );
     expect(smithHtml).toContain("h-11");
     expect(smithHtml).toContain("acme-api");
     expect(smithHtml).toContain("Smith · Claude Code · my-mac");
-    expect(smithHtml).toContain("新任务");
+    expect(smithHtml).not.toContain("新任务");
     expect(smithHtml).not.toContain('role="tablist"');
     expect(smithHtml).not.toContain("Leader 面板");
 
@@ -141,6 +141,19 @@ describe("Layout I shell & desktop title bar", () => {
     expect(projectHtml).toContain('aria-label="检视：acme-api"');
     expect(projectHtml).toContain("w-83");
     expect(projectHtml).toContain("项目");
+  });
+
+  it("shows a start composer below the ended Smith's resume action", () => {
+    const transport = new FakeTransport(SCENARIOS["no-smith"]);
+    const repo = treeReposOf(transport.getSnapshot()).find((r) => r.project === "web-shop")!;
+    const html = renderToStaticMarkup(
+      <TransportProvider transport={transport}>
+        <LiveRegionProvider>
+          <SmithPane repo={repo} inspector={false} onInspector={() => {}} onOpen={() => {}} />
+        </LiveRegionProvider>
+      </TransportProvider>,
+    );
+    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Smith 说要做什么（会在 .+ 上开一个）"/u);
   });
 
   it("renders DesktopFrame sunken title bar with toolbar space pills and sm ghost 本机 button", () => {

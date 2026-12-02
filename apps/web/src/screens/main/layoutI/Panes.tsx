@@ -3,19 +3,18 @@ import { useRef, useState, type ReactNode } from "react";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { agoFor, duration, modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
-import { projectById, sessionProjectKey, smithMachine, workersOf } from "@/model/selectors";
+import { projectById, sessionProjectKey, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { failureText, putBack } from "@/model/transport";
+import { failureText } from "@/model/transport";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { EmptyState } from "@/ui/EmptyState";
-import { AddIcon, BackIcon, ComputerIcon, DisbandIcon, EndSessionIcon, InspectorIcon, MoreIcon, ProjectIcon, TerminalIcon } from "@/ui/icons";
+import { BackIcon, ComputerIcon, DisbandIcon, EndSessionIcon, InspectorIcon, MoreIcon, ProjectIcon, TerminalIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { LineInput } from "@/ui/LineInput";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice, type NoticeTone } from "@/ui/Notice";
 import { Tooltip } from "@/ui/Tooltip";
@@ -32,6 +31,7 @@ import { SessionStateWords, useMarkSeen, WorkerPane } from "../../session/Worker
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
 import { nameOf } from "../layoutH/names";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
+import { NoSmith, StartSmithComposer } from "../StartSmithComposer";
 import { MOD } from "./keys";
 import { sessionState, type Repo } from "./model";
 import { PinnedAsk } from "./PinnedAsk";
@@ -343,7 +343,7 @@ function SessionPaneBody({
  * A project's Smith chat (IA-1, ia-common rules 2, 3, 4):
  * - Header: project avatar + project name + multi-computer sub-line 「my-mac · dev-box」 + Smith controls + inspector toggle.
  * - Body: full-width Smith conversation (InlineLeader shows single event lines, no LeaderBoard beside it).
- * - Without a running Smith: shows the last ended Smith (with 恢复会话) or NoSmith dispatch line.
+ * - Without a running Smith: show the start composer below the last conversation or empty state.
  */
 export function SmithPane({
   repo,
@@ -351,7 +351,6 @@ export function SmithPane({
   onSelectSmith,
   inspector,
   onInspector,
-  onDispatch,
   onOpen,
   onOpenProject,
   defaultContextOpen = false,
@@ -362,7 +361,6 @@ export function SmithPane({
   onSelectSmith?: (id: string) => void;
   inspector: boolean;
   onInspector: () => void;
-  onDispatch: (projectId: string) => void;
   onOpen: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
   defaultContextOpen?: boolean;
@@ -377,6 +375,7 @@ export function SmithPane({
 
   const smithList = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
   const activeSmith = (smithId ? smithList.find((s) => s.id === smithId) : undefined) ?? smithList[0] ?? repo.lastSmith;
+  const projectId = repo.projectId ?? repo.project;
   const terminal = useTerminalActions(activeSmith, (tone, text) => setTerminalNotice({ tone, text }));
   const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
   const name = NAMES.keeper(repo.project);
@@ -442,10 +441,6 @@ export function SmithPane({
             )}
           </div>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => onDispatch(repo.projectId ?? repo.project)}>
-          <AddIcon aria-hidden />
-          新任务
-        </Button>
         {terminal.open ? <IconButton icon={TerminalIcon} label="打开终端" size="sm" variant="ghost" onClick={terminal.open} /> : null}
         {activeSmith && smithHasMenu ? (
           <Menu trigger={<IconButton icon={MoreIcon} size="sm" variant="ghost" label={`${name}的更多操作`} noTooltip />}>
@@ -495,12 +490,13 @@ export function SmithPane({
               compactControls="auto"
               defaultContextOpen={defaultContextOpen}
               composerStopping={composerStopping}
+              endedComposer={activeSmith.ended ? <StartSmithComposer projectId={projectId} /> : undefined}
               onOpenSession={onOpen}
               onOpenProject={onOpenProject}
             />
           </TerminalDock>
         ) : (
-          <NoSmith project={repo.project} projectId={repo.projectId ?? repo.project} />
+          <NoSmith project={repo.project} projectId={projectId} />
         )}
       </div>
       {activeSmith ? (
@@ -567,49 +563,4 @@ function EndedBar({ session }: { session: Session }) {
 /** What a failed 恢复 says: what did not happen, then why (5.4). */
 function resumeFailed(e: unknown): string {
   return failureText("没恢复成", e, "，再点一次");
-}
-
-/**
- * The Smith view of a project with no Smith ever: one line to dispatch, and the hub
- * starts the Smith with it (AskKeeper); once it runs, the view turns into its conversation.
- */
-function NoSmith({ project, projectId }: { project: string; projectId: string }) {
-  const hub = useHub();
-  const transport = useTransport();
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const name = NAMES.keeper(project);
-  const machine = smithMachine(hub, projectId);
-  return (
-    <div className="flex h-full items-center justify-center p-6">
-      <div className="flex w-full max-w-md flex-col gap-3">
-        <EmptyState title={`${project} 还没有 ${NAMES.keeperWord}`} detail={`派活给它，会在 ${machine ?? "这个项目的电脑"} 上开一个 ${name}，它拆成任务、开 Leader。`} />
-        <LineInput
-          value={draft}
-          onChange={setDraft}
-          busy={busy}
-          placeholder={`派活给 ${name}`}
-          sendLabel={`发给 ${name}，开一个 ${NAMES.keeperWord}`}
-          onSend={(text) => {
-            setBusy(true);
-            setError("");
-            transport
-              .askKeeper(projectId, text)
-              .catch((e: unknown) => {
-                if (putBack(e)) setDraft(text);
-                setError(failureText("没开成", e));
-              })
-              .finally(() => setBusy(false));
-          }}
-        />
-        {busy ? <Notice tone="info">{`正在开 ${name}，可能要一分钟`}</Notice> : null}
-        {error ? (
-          <Notice tone="error" onDismiss={() => setError("")}>
-            {error}
-          </Notice>
-        ) : null}
-      </div>
-    </div>
-  );
 }

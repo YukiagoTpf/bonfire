@@ -148,7 +148,7 @@ struct SessionInspectorView: View {
                         embeddedHasChanges: true,
                         embeddedInitialChanges: initialFocus == .changes,
                         embeddedSessionSections: {
-                            AnyView(BackgroundTasksSection(session: s, fleet: hub.fleet))
+                            AnyView(BackgroundTasksSection(session: s, fleet: hub.fleet, collapsed: true))
                         },
                         embeddedChangesSection: {
                             AnyView(
@@ -366,24 +366,51 @@ private struct LeaderInspectorBody: View {
     }
 }
 
+/// Background tasks in 检视: running first, then the latest finished (docs/protocol.md §6.7).
+/// `collapsed` starts it folded to one row, for a Smith whose ledger tabs sit below it.
 private struct BackgroundTasksSection: View {
     let session: SessionSummary
     let fleet: Fleet
+    var collapsed = false
+    @State private var expanded = false
 
     var body: some View {
         if !session.background.isEmpty, fleet.supportsBackgroundTasks(session) {
             let history = BackgroundTasks.history(session.background, hostStatus: session.hostStatus)
-            Section {
-                ForEach(history.running + history.finished, id: \.toolUseID) { task in
-                    BackgroundTaskRow(task: task, hostStatus: session.hostStatus)
+            if collapsed {
+                Section {
+                    DisclosureGroup(isExpanded: $expanded) {
+                        rows(history)
+                        if history.moreCount > 0 {
+                            Text("还有 \(history.moreCount) 个更早的没列出")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } label: {
+                        HStack {
+                            Label("后台任务", systemImage: "timer")
+                            Spacer()
+                            Text(BackgroundTasks.foldedCount(history))
+                                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
                 }
-            } header: {
-                Text("后台任务")
-            } footer: {
-                if history.moreCount > 0 {
-                    Text("还有 \(history.moreCount) 个更早的没列出")
+            } else {
+                Section {
+                    rows(history)
+                } header: {
+                    Text("后台任务")
+                } footer: {
+                    if history.moreCount > 0 {
+                        Text("还有 \(history.moreCount) 个更早的没列出")
+                    }
                 }
             }
+        }
+    }
+
+    private func rows(_ history: (running: [BackgroundTask], finished: [BackgroundTask], moreCount: Int)) -> some View {
+        ForEach(history.running + history.finished, id: \.toolUseID) { task in
+            BackgroundTaskRow(task: task, hostStatus: session.hostStatus)
         }
     }
 }

@@ -33,6 +33,13 @@ enum BackgroundTasks {
         return elapsed >= 0 && elapsed < lingerSeconds
     }
 
+    /// The folded row's count: what runs, else how many it lists.
+    static func foldedCount(_ history: (running: [BackgroundTask], finished: [BackgroundTask], moreCount: Int)) -> String {
+        history.running.isEmpty
+            ? "\(history.finished.count + history.moreCount) 个"
+            : "\(history.running.count) 个在跑"
+    }
+
     private static func historyTime(_ task: BackgroundTask) -> Int64 {
         task.endedAtMs > 0 ? task.endedAtMs : task.startedAtMs
     }

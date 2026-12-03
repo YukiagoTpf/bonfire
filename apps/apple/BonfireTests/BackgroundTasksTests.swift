@@ -78,6 +78,14 @@ struct BackgroundTasksTests {
         #expect(SessionInspectorRules.canInspect(session: session, turns: [], fleet: fleet, hasCanonicalProject: false))
     }
 
+    @Test func foldedCountSaysWhatRunsElseHowMany() {
+        let finished = (1...23).map { task("\($0)", state: "completed", ended: Int64($0)) }
+        #expect(BackgroundTasks.foldedCount(BackgroundTasks.history(finished, hostStatus: .idle)) == "23 个")
+        let mixed = [task("r", state: "running")] + finished
+        #expect(BackgroundTasks.foldedCount(BackgroundTasks.history(mixed, hostStatus: .idle)) == "1 个在跑")
+        #expect(BackgroundTasks.foldedCount(BackgroundTasks.history(mixed, hostStatus: .notRunning)) == "24 个")
+    }
+
     private func task(_ id: String, state: String, started: Int64 = 0, ended: Int64 = 0) -> BackgroundTask {
         .with {
             $0.toolUseID = id

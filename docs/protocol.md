@@ -1035,6 +1035,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | daemon | Claude 的任务通知（`<task-notification>`）报成 `task_notification` 条目，正文是它的 `<summary>`，`tool_use_id` 是启动它的那次工具调用（有的话），`task_id` 是 `<task-id>`。失败时带 `is_error`。有 `<status>`，或 `<event>` 以 `[Monitor expired` 开头，则 `task_ended` 为真；Monitor 的中间事件没有 status、只有普通 `<event>`，`task_ended` 为假。一轮结束后才收下的报成 `notice`（对话里显示「后台任务」）；干活中途收下的（`queued_command` 附件）报成 `marker`，不显示 |
 | hub | 工具结果里出现下面这些话，就算这次调用启动了后台任务，说明取调用的 `description`，没有就用命令，并从结果里读出原生 `task_id`：<br>- `Command running in background with ID:`（`run_in_background`）；<br>- `moved to the background (ID:`（Ctrl+B，或者第 6.5 节的立即发送）；<br>- `Monitor started (task`；<br>- `Async agent launched successfully`（后台子 agent）。<br>结束一条在跑的任务：结束通知点名它的 `tool_use_id` 或 `task_id`（`task_ended`，或者旧 daemon 只带了 `tool_use_id`）；`TaskStop` / `KillShell` / `KillBash` 的工具结果按 `task_id`（或 shell id）对上。状态：`failed`（`is_error` 或 status failed）、`stopped`（TaskStop/Kill，或总结里有 killed、stopped）、`completed`（含 Monitor 到期）。Monitor 中间事件不结束。对话记录被改写时清空并重折 |
 | 客户端 | 有在跑的（会话还在运行）就在控制条上显示「后台 N」，点开列出在跑的和结束了的：说明、种类、跑了多久或结束的时间、结束时的总结 |
+| iOS 客户端 | 最后一个后台任务结束后，控制条再显示「后台 · 刚结束」5 秒，面板打开时保留入口至关闭。「检视」先列在跑的，再按结束时间（缺失时用开始时间）倒序列出收到的最近 20 个已结束任务。结束行显示耗时和距今时间 |
 
 - 2026-11-02 实测的说法（Claude Code 2.1.308）。hub 开始跟这个会话之前就在跑的任务，看不到开始，也就不列。
 - **Codex**（0.166 实测）：命令跑在「后台终端」里，工具调用先返回（`yield_time_ms` 到了），模型再去轮询；底栏写着「1 background terminal running · /ps to view · /stop to close」。daemon 从对话记录里认：

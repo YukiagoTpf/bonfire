@@ -24,21 +24,53 @@ struct ControlBar: View {
     /// Its environment takes changes to the settings (docs/protocol.md §11.11); else they only show.
     var canChange = true
     @Environment(NoticeBoard.self) private var board
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var models = false
     @State private var showUsage = false
     @State private var showBackground = false
+    @State private var backgroundWasRunning = false
+    @State private var lastRunningEnd: Date?
     /// The chip whose change is under way: it spins in its place (1.8).
     @State private var changing: Chip.Kind?
     @State private var done = 0
 
     var body: some View {
+        let running = BackgroundTasks.runningCount(session.background, hostStatus: session.hostStatus)
+        let now = Date.now
+        let chipVisible = BackgroundTasks.chipVisible(
+            tasks: session.background, hostStatus: session.hostStatus, now: now, popoverOpen: showBackground,
+            // Keep the chip mounted until onChange records the transition.
+            lastRunningEnd: backgroundWasRunning ? now : lastRunningEnd
+        )
+        let showSettings = session.hostStatus != .notRunning
+            && (!session.model.isEmpty || session.contextWindow > 0 || !session.permissionMode.isEmpty)
+        chips(showSettings: showSettings, showBackgroundChip: chipVisible, running: running)
+            .animation(reduceMotion ? nil : .snappy, value: chipVisible)
+            .onChange(of: running > 0, initial: true) { wasRunning, isRunning in
+                backgroundWasRunning = isRunning
+                lastRunningEnd = wasRunning && !isRunning ? .now : nil
+            }
+            .task(id: lastRunningEnd) {
+                guard let lastRunningEnd else { return }
+                let remaining = lastRunningEnd.addingTimeInterval(BackgroundTasks.lingerSeconds).timeIntervalSinceNow
+                do {
+                    try await Task.sleep(for: .seconds(max(0, remaining)))
+                    if self.lastRunningEnd == lastRunningEnd { self.lastRunningEnd = nil }
+                } catch {
+                    // A new task started or the session view went away.
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func chips(showSettings: Bool, showBackgroundChip: Bool, running: Int) -> some View {
         let s = session
         let options = canChange && canChangeOptions(s.agent)
         let changeable = options && s.state != .working
-        if !s.model.isEmpty || s.contextWindow > 0 || !s.permissionMode.isEmpty {
+        if showSettings || showBackgroundChip {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    if !s.model.isEmpty {
+                    if showSettings && !s.model.isEmpty {
                         Button { models = true } label: {
                             Chip(symbol: "cpu", text: modelName(s.model), menu: options)
                         }
@@ -52,7 +84,7 @@ struct ControlBar: View {
                                 .presentationDetents([.medium, .large])
                         }
                     }
-                    if !s.effort.isEmpty {
+                    if showSettings && !s.effort.isEmpty {
                         Menu {
                             ForEach(effortLevels(s), id: \.self) { level in
                                 Choice(title: level, subtitle: effortHint(level) ?? "", on: level == s.effort) { change(effort: level) }
@@ -64,7 +96,7 @@ struct ControlBar: View {
                         .accessibilityLabel("换思考强度")
                         .accessibilityValue(s.effort)
                     }
-                    if let p = permission(s.agent, s.permissionMode) {
+                    if showSettings, let p = permission(s.agent, s.permissionMode) {
                         let modes = canChange ? permissionMenu(s.agent, current: s.permissionMode) : []
                         if modes.isEmpty {
                             Chip(symbol: p.symbol, text: p.name, tint: p.loud ? .warning : nil)
@@ -94,7 +126,7 @@ struct ControlBar: View {
                             .accessibilityValue(p.name)
                         }
                     }
-                    if s.contextWindow > 0 {
+                    if showSettings && s.contextWindow > 0 {
                         Button { showUsage = true } label: {
                             ContextBar(used: s.contextTokens, window: s.contextWindow)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -112,14 +144,13 @@ struct ControlBar: View {
                         }
                     }
                     // What it left running (docs/protocol.md §6.7).
-                    let running = s.hostStatus == .notRunning ? 0 : s.background.filter { $0.state == "running" }.count
-                    if running > 0 {
+                    if showBackgroundChip {
                         Button { showBackground = true } label: {
-                            Chip(symbol: "timer", text: "后台 \(running)")
+                            Chip(symbol: "timer", text: running > 0 ? "后台 \(running)" : "后台 · 刚结束")
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("看后台任务")
-                        .accessibilityValue("\(running) 个在跑")
+                        .accessibilityValue(running > 0 ? "\(running) 个在跑" : "刚结束")
                         .popover(isPresented: $showBackground) {
                             BackgroundPanel(session: s, model: model, taskStop: taskStop)
                                 .presentationCompactAdaptation(.sheet)
@@ -361,20 +392,20 @@ struct BackgroundPanel: View {
     @State private var stopping: Set<String> = []
     @State private var confirmAll = false
     /// The task a swipe asked to stop, until confirmed.
-    @State private var confirmOne: Bonfire_V1_BackgroundTask?
+    @State private var confirmOne: BackgroundTask?
     @State private var error: String?
     @State private var done = 0
 
     var body: some View {
-        let tasks = session.background
-        let running = tasks.filter { $0.state == "running" }.reversed()
-        let ended = tasks.filter { $0.state != "running" }.reversed()
+        let tasks = session.background.reversed()
+        let running = tasks.filter { BackgroundTasks.isRunning($0, hostStatus: session.hostStatus) }
+        let ended = tasks.filter { !BackgroundTasks.isRunning($0, hostStatus: session.hostStatus) }
         NavigationStack {
             List {
                 if !running.isEmpty {
                     Section {
-                        ForEach(Array(running), id: \.toolUseID) { t in
-                            row(t)
+                        ForEach(running, id: \.toolUseID) { t in
+                            BackgroundTaskRow(task: t, hostStatus: session.hostStatus, stopping: stopping.contains(t.toolUseID))
                                 .swipeActions(edge: .trailing) {
                                     if taskStop == .each, model != nil, !stopping.contains(t.toolUseID) {
                                         Button("停止", systemImage: "stop.fill", role: .destructive) { confirmOne = t }
@@ -392,7 +423,11 @@ struct BackgroundPanel: View {
                     }
                 }
                 if !ended.isEmpty {
-                    Section("结束了") { ForEach(Array(ended), id: \.toolUseID) { row($0) } }
+                    Section(session.hostStatus == .notRunning ? "记录" : "结束了") {
+                        ForEach(ended, id: \.toolUseID) { t in
+                            BackgroundTaskRow(task: t, hostStatus: session.hostStatus)
+                        }
+                    }
                 }
             }
             .navigationTitle("后台任务")
@@ -423,11 +458,11 @@ struct BackgroundPanel: View {
     }
 
     private func stop(_ ids: [String], all: Bool) {
-        guard let model else { return }
+        guard let model, session.hostStatus != .notRunning, let id = ids.first else { return }
         stopping.formUnion(ids)
         error = nil
         Task {
-            let failed = await model.stopBackground(ids.first ?? "", all: all)
+            let failed = await model.stopBackground(id, all: all)
             if let failed {
                 stopping.subtract(ids)
                 error = failed
@@ -436,35 +471,51 @@ struct BackgroundPanel: View {
             }
         }
     }
+}
 
-    private func row(_ t: Bonfire_V1_BackgroundTask) -> some View {
+struct BackgroundTaskRow: View {
+    let task: BackgroundTask
+    let hostStatus: Bonfire_V1_HostStatus
+    var stopping = false
+
+    var body: some View {
+        let t = task
         let (symbol, kind): (String, String) = switch t.kind {
         case "shell": ("terminal", "命令")
         case "agent": ("person.2", "子 agent")
         case "monitor": ("dot.radiowaves.left.and.right", "监视")
         default: ("gearshape", t.kind)
         }
-        let when = t.state == "running" ? "已跑 " + elapsed(since: t.startedAtMs) : ago(t.endedAtMs)
-        let tone: Color = t.state == "failed" ? .danger : .secondary
-        let word = t.state == "running" && stopping.contains(t.toolUseID) ? "停止中…" : stateWord(t.state)
-        return VStack(alignment: .leading, spacing: 3) {
-            Label(t.description_p.isEmpty ? kind : t.description_p, systemImage: symbol).lineLimit(2)
-            Text([kind, word, when].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.footnote).foregroundStyle(tone)
-            if !t.summary.isEmpty, t.state != "running" {
-                Text(t.summary).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
-    }
-
-    private func stateWord(_ s: String) -> String {
-        switch s {
-        case "running": "在跑"
+        let running = BackgroundTasks.isRunning(t, hostStatus: hostStatus)
+        let word = switch t.state {
+        case "running": running ? (stopping ? "停止中…" : "在跑") : "状态未知"
         case "completed": "完成"
         case "failed": "失败"
         case "stopped": "停了"
-        default: s
+        default: t.state
         }
+        let hasTiming = t.startedAtMs > 0 && t.endedAtMs >= t.startedAtMs
+        let timing = if running && t.startedAtMs > 0 {
+            "已跑 " + elapsed(since: t.startedAtMs)
+        } else if !running && hasTiming {
+            "用了 " + elapsed(since: t.startedAtMs, now: t.endedAtMs)
+        } else {
+            ""
+        }
+        let when = running ? "" : ago(t.endedAtMs)
+        let tone: Color = t.state == "failed" ? .danger : .secondary
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).accessibilityHidden(true)
+                Text(t.description_p.isEmpty ? kind : t.description_p).lineLimit(2)
+            }
+            Text([kind, word, timing, when].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.footnote).foregroundStyle(tone)
+            if !t.summary.isEmpty, !running {
+                Text(t.summary).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

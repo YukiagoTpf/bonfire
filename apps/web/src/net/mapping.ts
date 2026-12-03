@@ -1128,14 +1128,19 @@ export function sessionDetail(s: SessionSummary, data: SessionData | undefined, 
     ...(hasEarlier ? { hasEarlier: true } : {}),
     ...(suggestion ? { suggestions: [suggestion] } : {}),
     queued: s.queued.map((text, i) => ({ id: queuedId(i, text), text })),
-    background: s.background.map((b) => ({
-      id: b.toolUseId,
-      kind: TASK_KIND.get(b.kind) ?? "shell",
-      description: b.description || b.summary,
-      state: TASK_STATE[b.state] ?? "completed",
-      startedAt: ms(b.startedAtMs),
-      ...(b.endedAtMs ? { endedAt: ms(b.endedAtMs) } : {}),
-    })),
+    background: s.background.map((b) => {
+      const description = b.description || b.summary;
+      const summary = b.summary.trim();
+      return {
+        id: b.toolUseId,
+        kind: TASK_KIND.get(b.kind) ?? "shell",
+        description,
+        ...(summary && summary !== description.trim() ? { summary } : {}),
+        state: TASK_STATE[b.state] ?? "completed",
+        startedAt: ms(b.startedAtMs),
+        ...(b.endedAtMs ? { endedAt: ms(b.endedAtMs) } : {}),
+      };
+    }),
   };
 }
 

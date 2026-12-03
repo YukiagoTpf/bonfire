@@ -62,7 +62,7 @@ import {
 } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, sessionKey, type Fleet } from "./fleet";
-import { capsOf, interactionView, parseQueuedId, sessionView, toSnapshot, turnView } from "./mapping";
+import { capsOf, interactionView, parseQueuedId, sessionDetail, sessionView, toSnapshot, turnView } from "./mapping";
 import { answerData, waitingCard } from "@/model/cards";
 
 import { resolutionOf } from "./resolution";
@@ -966,5 +966,28 @@ describe("L3 ledger, project, task and Fire Keeper mapping", () => {
     expect(byId("m1", "wsl:Ubuntu")).toMatchObject({ online: false, hostState: "down", launchable: false });
     expect(byId("m1", "runtime-down")).toMatchObject({ online: false, hostState: "down", launchable: false });
     expect(byId("m2", "native")).toMatchObject({ online: false, hostState: "down", launchable: false });
+  });
+});
+
+describe("background task mapping", () => {
+  it("maps summary only when non-empty and different from description, and marks host NOT_RUNNING as ended", () => {
+    const endedSummary = summary("claude:ended-bg", {
+      hostStatus: HostStatus.NOT_RUNNING,
+      background: [
+        { toolUseId: "bg-1", kind: "shell", description: "npm test", summary: "passed (exit code 0)", state: "running", startedAtMs: 1_000n },
+        { toolUseId: "bg-2", kind: "agent", description: "audit", summary: "audit", state: "completed", startedAtMs: 2_000n, endedAtMs: 8_000n },
+        { toolUseId: "bg-3", kind: "workflow", description: "", summary: "build finished", state: "completed", startedAtMs: 3_000n, endedAtMs: 9_000n },
+        { toolUseId: "bg-4", kind: "monitor", description: "watch logs", summary: "   ", state: "failed", startedAtMs: 4_000n, endedAtMs: 5_000n },
+      ],
+    });
+    const fleet = fleetOf({ sessions: [endedSummary] });
+    expect(sessionView(endedSummary, fleet).ended).toBe(true);
+    const { background } = sessionDetail(endedSummary, undefined, fleet, new Map(), false);
+    expect(background).toEqual([
+      { id: "bg-1", kind: "shell", description: "npm test", summary: "passed (exit code 0)", state: "running", startedAt: 1_000 },
+      { id: "bg-2", kind: "agent", description: "audit", state: "completed", startedAt: 2_000, endedAt: 8_000 },
+      { id: "bg-3", kind: "workflow", description: "build finished", state: "completed", startedAt: 3_000, endedAt: 9_000 },
+      { id: "bg-4", kind: "monitor", description: "watch logs", state: "failed", startedAt: 4_000, endedAt: 5_000 },
+    ]);
   });
 });

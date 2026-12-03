@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { ago, duration } from "@/model/format";
-import { Elapsed } from "@/ui/Elapsed";
 import { resolutionLine } from "@/model/answered";
+import { effectiveBackgroundState, isBackgroundTaskRunning } from "@/model/backgroundTasks";
 import { answerData, escalationCard } from "@/model/cards";
+import { duration } from "@/model/format";
 import { useHub, useTransport } from "@/model/hub";
 import { sessionById, sessionName, taskOfSession } from "@/model/selectors";
 import type { BackgroundTaskView, Delivery, QueuedMessage, SessionView } from "@/model/types";
@@ -13,12 +13,22 @@ import { ATTENTION_TONE, SEND_WHILE_WORKING } from "@/model/words";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { Disclosure } from "@/ui/Disclosure";
-import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MonitorTaskIcon, MoreIcon, SendIcon, StopIcon, WakeIcon, WorkflowIcon, type Icon } from "@/ui/icons";
+import { Elapsed } from "@/ui/Elapsed";
+import { BackgroundTaskIcon, DeleteIcon, ForwardIcon, MoreIcon, SendIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
+import { Reveal } from "@/ui/Reveal";
 import { StateLabel, StatusDot } from "@/ui/StatusDot";
+import { Tooltip } from "@/ui/Tooltip";
 
+import {
+  BACKGROUND_TASK_KIND,
+  BackgroundTaskStatusLabel,
+  BackgroundTaskStopButton,
+  formatBackgroundTaskTitle,
+  useStopBackgroundTask,
+} from "./BackgroundHistory";
 import { AnsweredLine } from "../cards/AnsweredLine";
 import { AnswerButtons } from "../cards/AnswerButtons";
 import { useCardAnswer } from "../cards/useCardAnswer";
@@ -244,74 +254,403 @@ export function QueuedList({
   );
 }
 
-const TASK_WORD = { running: "在跑", completed: "完成", failed: "出错", stopped: "已停止" } as const;
-const BACKGROUND_TASK_KIND: Record<BackgroundTaskView["kind"], { icon: Icon; label?: string }> = {
-  shell: { icon: BackgroundTaskIcon },
-  agent: { icon: BackgroundTaskIcon },
-  monitor: { icon: MonitorTaskIcon },
-  workflow: { icon: WorkflowIcon, label: "工作流" },
-  schedule: { icon: WakeIcon, label: "定时任务" },
-};
+export const BACKGROUND_LINGER_MS = 5_000;
+export const BACKGROUND_HOLD_CAP_MS = 30_000;
+const BAR_EXIT_MS = 220;
 
-/** The agent's background tasks (redesign 4.5): quiet disclosure, hover/focus ghost stop button. */
-export function BackgroundTasks({ session, tasks, onError }: { session: SessionView; tasks: BackgroundTaskView[]; onError: (m: string) => void }) {
-  const hub = useHub();
-  const transport = useTransport();
-  const [stopping, setStopping] = useState<string | null>(null);
-  if (tasks.length === 0 || !session.caps.backgroundTasks) return null;
-  const running = tasks.filter((t) => t.state === "running").length;
-  const stop = async (id: string) => {
-    setStopping(id);
-    try {
-      await transport.stopTask(session.id, id);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setStopping(null);
+interface BarState {
+  sessionId: string;
+  ended: boolean;
+  cap: boolean;
+  tasksRef: readonly BackgroundTaskView[];
+  inside: boolean;
+  capReached: boolean;
+  knownRunning: ReadonlyMap<string, BackgroundTaskView>;
+  linger: ReadonlyMap<string, BackgroundTaskView>;
+  held: ReadonlyMap<string, BackgroundTaskView>;
+  order: readonly string[];
+  closing: boolean;
+}
+
+function createBarState(session: SessionView, tasks: readonly BackgroundTaskView[]): BarState {
+  const cap = Boolean(session.caps.backgroundTasks);
+  const ended = Boolean(session.ended);
+  const running = cap && !ended ? tasks.filter((t) => isBackgroundTaskRunning(session, t)) : [];
+  return {
+    sessionId: session.id,
+    ended,
+    cap,
+    tasksRef: tasks,
+    inside: false,
+    capReached: false,
+    knownRunning: new Map(running.map((t) => [t.id, t])),
+    linger: new Map(),
+    held: new Map(),
+    order: running.map((t) => t.id),
+    closing: false,
+  };
+}
+
+function buildOrder(
+  prevOrder: readonly string[],
+  running: readonly BackgroundTaskView[],
+  linger: ReadonlyMap<string, BackgroundTaskView>,
+  held: ReadonlyMap<string, BackgroundTaskView>,
+  freezeOrder: boolean,
+): string[] {
+  const presentIds = new Set<string>([...running.map((t) => t.id), ...linger.keys(), ...held.keys()]);
+  const order: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      order.push(id);
     }
   };
+  if (freezeOrder) {
+    for (const id of prevOrder) if (presentIds.has(id)) push(id);
+    for (const t of running) push(t.id);
+    for (const id of linger.keys()) push(id);
+    return order;
+  }
+  for (const t of running) push(t.id);
+  for (const id of prevOrder) if (linger.has(id)) push(id);
+  for (const id of linger.keys()) push(id);
+  return order;
+}
+
+function syncBarFromProps(prev: BarState, session: SessionView, tasks: readonly BackgroundTaskView[]): BarState {
+  if (session.id !== prev.sessionId) return createBarState(session, tasks);
+
+  const cap = Boolean(session.caps.backgroundTasks);
+  const ended = Boolean(session.ended);
+  const hadVisible = prev.order.length > 0 && prev.cap && !prev.ended;
+
+  if (!cap || ended) {
+    return {
+      sessionId: session.id,
+      ended,
+      cap,
+      tasksRef: tasks,
+      inside: prev.inside,
+      capReached: false,
+      knownRunning: new Map(),
+      linger: new Map(),
+      held: new Map(),
+      order: [],
+      closing: hadVisible ? true : prev.closing,
+    };
+  }
+
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const running = tasks.filter((t) => isBackgroundTaskRunning(session, t));
+  const runningById = new Map(running.map((t) => [t.id, t]));
+
+  const nextLinger = new Map<string, BackgroundTaskView>();
+  for (const [id, task] of prev.linger) {
+    if (runningById.has(id)) continue;
+    const latest = byId.get(id);
+    nextLinger.set(id, latest ? { ...latest, state: effectiveBackgroundState(session, latest) } : task);
+  }
+
+  const nextHeld = new Map<string, BackgroundTaskView>();
+  if (prev.inside && !prev.capReached) {
+    for (const [id, task] of prev.held) {
+      if (runningById.has(id)) continue;
+      const latest = byId.get(id);
+      nextHeld.set(id, latest ? { ...latest, state: effectiveBackgroundState(session, latest) } : task);
+    }
+  }
+
+  for (const [id, prevTask] of prev.knownRunning) {
+    if (runningById.has(id)) continue;
+    nextHeld.delete(id);
+    const latest = byId.get(id);
+    nextLinger.set(
+      id,
+      latest
+        ? { ...latest, state: effectiveBackgroundState(session, latest) }
+        : { ...prevTask, state: "completed" },
+    );
+  }
+
+  const order = buildOrder(prev.order, running, nextLinger, nextHeld, prev.inside && !prev.capReached);
+  const hasVisible = order.length > 0;
+  return {
+    sessionId: session.id,
+    ended,
+    cap,
+    tasksRef: tasks,
+    inside: prev.inside,
+    capReached: prev.capReached,
+    knownRunning: runningById,
+    linger: nextLinger,
+    held: nextHeld,
+    order,
+    closing: hasVisible ? false : hadVisible ? true : prev.closing,
+  };
+}
+
+function expireLingerTask(prev: BarState, id: string): BarState {
+  const lingeringTask = prev.linger.get(id);
+  if (!lingeringTask) return prev;
+  const hadVisible = prev.order.length > 0 && prev.cap && !prev.ended;
+  const nextLinger = new Map(prev.linger);
+  nextLinger.delete(id);
+  const nextHeld = new Map(prev.held);
+  if (prev.inside && !prev.capReached) {
+    nextHeld.set(id, lingeringTask);
+    return { ...prev, linger: nextLinger, held: nextHeld };
+  }
+  const running = [...prev.knownRunning.values()];
+  const order = buildOrder(prev.order, running, nextLinger, nextHeld, false);
+  return {
+    ...prev,
+    linger: nextLinger,
+    held: nextHeld,
+    order,
+    closing: order.length > 0 ? false : hadVisible ? true : prev.closing,
+  };
+}
+
+function setInsideState(prev: BarState, inside: boolean): BarState {
+  if (prev.inside === inside) return prev;
+  if (inside) return { ...prev, inside: true, capReached: false };
+  const hadVisible = prev.order.length > 0 && prev.cap && !prev.ended;
+  const running = [...prev.knownRunning.values()];
+  const order = buildOrder(prev.order, running, prev.linger, new Map(), false);
+  return {
+    ...prev,
+    inside: false,
+    capReached: false,
+    held: new Map(),
+    order,
+    closing: order.length > 0 ? false : hadVisible ? true : prev.closing,
+  };
+}
+
+function releaseHoldOnCap(prev: BarState): BarState {
+  if (!prev.inside || (prev.held.size === 0 && prev.linger.size === 0)) return prev;
+  const hadVisible = prev.order.length > 0 && prev.cap && !prev.ended;
+  const running = [...prev.knownRunning.values()];
+  const order = buildOrder(prev.order, running, prev.linger, new Map(), false);
+  return {
+    ...prev,
+    capReached: true,
+    held: new Map(),
+    order,
+    closing: order.length > 0 ? false : hadVisible ? true : prev.closing,
+  };
+}
+
+function backgroundSummaryText(runningCount: number, justFinishedCount: number): string {
+  if (runningCount > 0 && justFinishedCount > 0) {
+    return `后台任务 · ${runningCount} 个在跑，${justFinishedCount} 个刚结束`;
+  }
+  if (runningCount > 0) return `后台任务 · ${runningCount} 个在跑`;
+  return "后台任务 · 刚结束";
+}
+
+function BackgroundBarDisclosure({
+  session,
+  rows,
+  now,
+  onError,
+}: {
+  session: SessionView;
+  rows: Array<{ task: BackgroundTaskView; justFinished: boolean }>;
+  now: number;
+  onError: (m: string) => void;
+}) {
+  const [open, setOpen] = useState(true);
+  const { stopping, stop } = useStopBackgroundTask(session.id, onError);
+  const runningCount = rows.filter((r) => !r.justFinished).length;
+  const justFinishedCount = rows.length - runningCount;
+
   return (
     <Disclosure
-      defaultOpen={running > 0}
+      open={open}
+      onOpenChange={setOpen}
       summary={
         <>
           <BackgroundTaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-          <span>
-            后台任务 · {running} 个在跑{tasks.length > running ? `，${tasks.length - running} 个结束` : ""}
-          </span>
+          <span>{backgroundSummaryText(runningCount, justFinishedCount)}</span>
         </>
       }
     >
       <ul className="mt-1 flex flex-col gap-0.5 pl-4">
-        {tasks.map((task) => {
-          const { icon: TaskIcon, label } = BACKGROUND_TASK_KIND[task.kind];
+        {rows.map(({ task, justFinished }) => {
+          const { icon: TaskIcon } = BACKGROUND_TASK_KIND[task.kind];
+          const title = formatBackgroundTaskTitle(task);
+          const state = justFinished ? effectiveBackgroundState(session, task) : "running";
+          const canStop = !justFinished && session.caps.stopSingleTask;
           return (
             <li key={task.id} className="group/bg flex min-h-ctl-xs items-center gap-2 rounded-md px-2 py-0.5 transition-colors duration-fast hover:bg-hover">
               <TaskIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
-              <span className="min-w-0 flex-1 truncate text-sm text-secondary sm:w-56 sm:flex-none">
-                {label ? `${label} · ${task.description}` : task.description}
+              <Tooltip label={title}>
+                <span className="min-w-0 flex-1 truncate text-sm text-secondary sm:w-56 sm:flex-none">{title}</span>
+              </Tooltip>
+              <span className={cn("shrink-0 text-xs tabular-nums", state === "failed" ? "text-danger" : "text-tertiary")}>
+                <BackgroundTaskStatusLabel task={task} state={state} now={now} />
               </span>
-              <span className={cn("shrink-0 text-xs tabular-nums", task.state === "failed" ? "text-danger" : "text-tertiary")}>
-                {TASK_WORD[task.state]} · {task.state === "running" ? duration(hub.now - task.startedAt) : ago(task.endedAt ?? task.startedAt, hub.now)}
-              </span>
-              {task.state === "running" && session.caps.stopSingleTask ? (
-                <span className="shrink-0 opacity-0 transition-opacity duration-fast group-hover/bg:opacity-100 group-focus-within/bg:opacity-100 pointer-coarse:opacity-100">
-                  <IconButton
-                    icon={StopIcon}
-                    variant="ghost"
-                    shape="round"
-                    label={`停止后台任务 ${task.description}`}
-                    size="sm"
-                    busy={stopping === task.id}
-                    onClick={() => stop(task.id)}
-                  />
-                </span>
-              ) : null}
+              {canStop ? <BackgroundTaskStopButton task={task} stopping={stopping} onStop={stop} /> : null}
             </li>
           );
         })}
       </ul>
     </Disclosure>
+  );
+}
+
+/**
+ * The agent's background tasks bar (ui-guidelines 7.10, 9.1):
+ * renders only while at least 1 task is running, plus a 5s linger for just-finished
+ * rows, held while hovered or focused (up to 30s), then slides collapsed out.
+ */
+export function BackgroundTasks({
+  session,
+  tasks,
+  onError,
+}: {
+  session: SessionView;
+  tasks: BackgroundTaskView[];
+  onError: (m: string) => void;
+}) {
+  const hub = useHub();
+  const [barEl, setBarEl] = useState<HTMLElement | null>(null);
+  const [state, setState] = useState<BarState>(() => createBarState(session, tasks));
+  const lingerTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const cap = Boolean(session.caps.backgroundTasks);
+  const ended = Boolean(session.ended);
+  if (state.sessionId !== session.id || state.ended !== ended || state.cap !== cap || state.tasksRef !== tasks) {
+    setState(syncBarFromProps(state, session, tasks));
+  }
+
+  useEffect(() => {
+    if (!barEl) return;
+    let hovered = false;
+    let focusNode: Element | null = null;
+    const sync = () => {
+      if (focusNode && (!focusNode.isConnected || !barEl.contains(focusNode))) {
+        focusNode = null;
+      }
+      const nextInside = hovered || focusNode !== null;
+      setState((prev) => setInsideState(prev, nextInside));
+    };
+
+    const onPointerEnter = () => {
+      hovered = true;
+      sync();
+    };
+    const onPointerLeave = () => {
+      hovered = false;
+      sync();
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      focusNode = e.target instanceof Element ? e.target : barEl;
+      sync();
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      const next = e.relatedTarget;
+      if (!(next instanceof Node) || !barEl.contains(next)) {
+        focusNode = null;
+      } else if (next instanceof Element) {
+        focusNode = next;
+      }
+      sync();
+    };
+
+    const observer = new MutationObserver(sync);
+    observer.observe(barEl, { childList: true, subtree: true });
+    barEl.addEventListener("pointerenter", onPointerEnter);
+    barEl.addEventListener("mouseenter", onPointerEnter);
+    barEl.addEventListener("pointerleave", onPointerLeave);
+    barEl.addEventListener("mouseleave", onPointerLeave);
+    barEl.addEventListener("focusin", onFocusIn);
+    barEl.addEventListener("focusout", onFocusOut);
+    return () => {
+      observer.disconnect();
+      barEl.removeEventListener("pointerenter", onPointerEnter);
+      barEl.removeEventListener("mouseenter", onPointerEnter);
+      barEl.removeEventListener("pointerleave", onPointerLeave);
+      barEl.removeEventListener("mouseleave", onPointerLeave);
+      barEl.removeEventListener("focusin", onFocusIn);
+      barEl.removeEventListener("focusout", onFocusOut);
+    };
+  }, [barEl]);
+
+  useEffect(() => {
+    const timers = lingerTimersRef.current;
+    for (const [id, timer] of timers) {
+      if (!state.linger.has(id)) {
+        clearTimeout(timer);
+        timers.delete(id);
+      }
+    }
+    for (const id of state.linger.keys()) {
+      if (!timers.has(id)) {
+        timers.set(
+          id,
+          setTimeout(() => {
+            timers.delete(id);
+            setState((prev) => expireLingerTask(prev, id));
+          }, BACKGROUND_LINGER_MS),
+        );
+      }
+    }
+  }, [state.linger]);
+
+  useEffect(() => {
+    const timers = lingerTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const holding = state.inside && (state.linger.size > 0 || state.held.size > 0);
+  useEffect(() => {
+    if (!holding) return;
+    const timer = setTimeout(() => {
+      setState((prev) => releaseHoldOnCap(prev));
+    }, BACKGROUND_HOLD_CAP_MS);
+    return () => clearTimeout(timer);
+  }, [holding]);
+
+  const isEmpty = !state.cap || state.ended || state.order.length === 0;
+  useEffect(() => {
+    if (!state.closing || !isEmpty) return;
+    const timer = setTimeout(() => {
+      setState((prev) => (prev.closing ? { ...prev, closing: false } : prev));
+    }, BAR_EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [state.closing, isEmpty]);
+
+  const rows: Array<{ task: BackgroundTaskView; justFinished: boolean }> = [];
+  if (state.cap && !state.ended) {
+    for (const id of state.order) {
+      const runningTask = state.knownRunning.get(id);
+      if (runningTask) {
+        rows.push({ task: runningTask, justFinished: false });
+      } else {
+        const finishedTask = state.linger.get(id) ?? state.held.get(id);
+        if (finishedTask) rows.push({ task: finishedTask, justFinished: true });
+      }
+    }
+  }
+
+  const open = rows.length > 0;
+  if (!open && !state.closing) return null;
+
+  return (
+    <div ref={setBarEl} data-background-tasks="">
+      <Reveal open={open}>
+        {rows.length > 0 ? (
+          <BackgroundBarDisclosure session={session} rows={rows} now={hub.now} onError={onError} />
+        ) : null}
+      </Reveal>
+    </div>
   );
 }
 

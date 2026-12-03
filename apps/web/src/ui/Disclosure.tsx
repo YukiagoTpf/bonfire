@@ -18,6 +18,8 @@ const trigger = cva(
           "min-h-ctl-xs px-1.5 text-sm text-secondary hover:text-text pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-1.5",
         // A thing that happened (按事分组): a full row.
         row: "min-h-ctl-row px-2 text-sm text-text",
+        // Docked panel header (e.g. Layout I bottom drawer).
+        dock: "min-h-ctl-sm shrink-0 rounded-none px-4 text-xs font-medium text-secondary hover:text-text",
       },
     },
     defaultVariants: { look: "quiet" },
@@ -44,13 +46,15 @@ export function Disclosure({
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
-  look?: "quiet" | "row";
+  look?: "quiet" | "row" | "dock";
 }) {
+  const dock = look === "dock";
   return (
     <Base.Root
       {...(open !== undefined ? { open } : {})}
       {...(defaultOpen !== undefined ? { defaultOpen } : {})}
       onOpenChange={(next) => onOpenChange?.(next)}
+      className={dock ? "flex min-h-0 flex-initial flex-col" : undefined}
     >
       <Base.Trigger className={trigger({ look })}>
         <ForwardIcon
@@ -61,7 +65,11 @@ export function Disclosure({
       </Base.Trigger>
       <Base.Panel
         hiddenUntilFound
-        className="motion-collapse [&[hidden]:not([hidden='until-found'])]:hidden"
+        className={
+          dock
+            ? "motion-collapse flex min-h-0 flex-initial flex-col overflow-hidden [&[hidden]:not([hidden='until-found'])]:hidden"
+            : "motion-collapse [&[hidden]:not([hidden='until-found'])]:hidden"
+        }
       >
         {children}
       </Base.Panel>

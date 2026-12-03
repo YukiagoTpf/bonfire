@@ -366,6 +366,7 @@ export interface BackgroundTaskView {
   id: string;
   kind: "shell" | "agent" | "monitor" | "workflow" | "schedule";
   description: string;
+  summary?: string;
   state: "running" | "completed" | "failed" | "stopped";
   startedAt: number;
   endedAt?: number;

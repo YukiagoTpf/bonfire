@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
 import { useHub } from "@/model/hub";
 import { projectById, sessionById, taskOfSession } from "@/model/selectors";
 import type { SessionView as Session, TodoView } from "@/model/types";
@@ -15,6 +16,7 @@ import { Tabs } from "@/ui/Tabs";
 
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
+import { DockedBackgroundTasks } from "../../session/BackgroundHistory";
 import { nameOf } from "../layoutH/names";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { type OpenSession } from "../parts";
@@ -111,6 +113,7 @@ export function IInspector({
             </ScrollArea>
           )}
         </div>
+        {session ? <DockedBackgroundTasks key={session.id} session={session} /> : null}
       </aside>
     );
   }
@@ -122,6 +125,8 @@ export function IInspector({
 
   // 2. 独行 session -> 改动 only.
   if (session.role === "solo") {
+    const soloBgTasks = hub.details[session.id]?.background ?? [];
+    const soloTitle = fileCount === 0 && sessionHasBackgroundTasks(session, soloBgTasks) ? "检视" : "改动";
     return (
       <aside data-sunken="" aria-label={`检视：${nameOf(session)}`} className="flex h-full w-83 shrink-0 flex-col border-l border-border bg-surface-sunken">
         <div
@@ -130,7 +135,7 @@ export function IInspector({
             edge ? "border-border" : "border-transparent",
           )}
         >
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">改动</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{soloTitle}</span>
           <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
         </div>
         <p className="truncate px-4 pt-3 pb-1 text-xs text-secondary">{nameOf(session)}</p>
@@ -147,6 +152,7 @@ export function IInspector({
             </div>
           </ScrollArea>
         </div>
+        <DockedBackgroundTasks key={session.id} session={session} />
       </aside>
     );
   }
@@ -192,6 +198,7 @@ export function IInspector({
           </div>
         </ScrollArea>
       </div>
+      <DockedBackgroundTasks key={session.id} session={session} />
     </aside>
   );
 }

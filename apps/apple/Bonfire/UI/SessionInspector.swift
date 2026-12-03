@@ -53,9 +53,8 @@ struct SessionInspectorPresentation<InspectorContent: View, SheetContent: View>:
     }
 }
 
-/// Context inspector for Leader (checklist + changes), Smith (project ledger/tasks + changes),
-/// and Solo / edited Worker (changes only). Presented in `.sheet` on compact width and
-/// `.inspector` on iPad regular width.
+/// Session context: background tasks and changes, plus the Leader checklist or Smith ledger.
+/// Presented in `.sheet` on compact width and `.inspector` on iPad regular width.
 struct SessionInspectorView: View {
     let hubs: Hubs
     let hub: Hub
@@ -148,6 +147,9 @@ struct SessionInspectorView: View {
                         embeddedMode: true,
                         embeddedHasChanges: true,
                         embeddedInitialChanges: initialFocus == .changes,
+                        embeddedSessionSections: {
+                            AnyView(BackgroundTasksSection(session: s, fleet: hub.fleet))
+                        },
                         embeddedChangesSection: {
                             AnyView(
                                 Group {
@@ -168,6 +170,7 @@ struct SessionInspectorView: View {
                         }
                         ChangesSections(model: model, onPick: { pickedFile = $0 })
                         turnEditsSection(cwd: s.cwd)
+                        BackgroundTasksSection(session: s, fleet: hub.fleet)
                     }
                     .listStyle(.insetGrouped)
                 }
@@ -175,6 +178,7 @@ struct SessionInspectorView: View {
                 List {
                     ChangesSections(model: model, onPick: { pickedFile = $0 })
                     turnEditsSection(cwd: s.cwd)
+                    BackgroundTasksSection(session: s, fleet: hub.fleet)
                 }
                 .listStyle(.insetGrouped)
             }
@@ -251,6 +255,7 @@ private struct LeaderInspectorBody: View {
                     }
                 }
             }
+            BackgroundTasksSection(session: session, fleet: hub.fleet)
         }
         .listStyle(.insetGrouped)
         .onChange(of: initialFocus) { _, newValue in
@@ -357,6 +362,28 @@ private struct LeaderInspectorBody: View {
                 .font(.body)
                 .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 .accessibilityLabel("待办")
+        }
+    }
+}
+
+private struct BackgroundTasksSection: View {
+    let session: SessionSummary
+    let fleet: Fleet
+
+    var body: some View {
+        if !session.background.isEmpty, fleet.supportsBackgroundTasks(session) {
+            let history = BackgroundTasks.history(session.background, hostStatus: session.hostStatus)
+            Section {
+                ForEach(history.running + history.finished, id: \.toolUseID) { task in
+                    BackgroundTaskRow(task: task, hostStatus: session.hostStatus)
+                }
+            } header: {
+                Text("后台任务")
+            } footer: {
+                if history.moreCount > 0 {
+                    Text("还有 \(history.moreCount) 个更早的没列出")
+                }
+            }
         }
     }
 }

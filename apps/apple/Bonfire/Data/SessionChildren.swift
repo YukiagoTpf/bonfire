@@ -527,9 +527,15 @@ enum SessionInspectorRules {
     static func canInspect(
         session: SessionSummary?,
         turns: [Turn],
-        fleet _: Fleet,
+        fleet: Fleet,
         hasCanonicalProject: Bool
     ) -> Bool {
+        guard let session else { return false }
+        return (!session.background.isEmpty && fleet.supportsBackgroundTasks(session))
+            || canInspectChanges(session: session, turns: turns, hasCanonicalProject: hasCanonicalProject)
+    }
+
+    static func canInspectChanges(session: SessionSummary?, turns: [Turn], hasCanonicalProject: Bool) -> Bool {
         guard let session else { return false }
         if session.isFireKeeper { return false }
         switch session.role {

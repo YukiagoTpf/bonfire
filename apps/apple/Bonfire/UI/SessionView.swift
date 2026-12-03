@@ -610,7 +610,9 @@ struct SessionView: View {
         let running = summary?.hostStatus != .notRunning
         let newSession = caps.start ? onNewSession : nil
         let isCompact = sizeClass != .regular
-        let canChangesShortcut = inspectable
+        let canChangesShortcut = SessionInspectorRules.canInspectChanges(
+            session: summary, turns: model.turns, hasCanonicalProject: canonicalProjectId(for: summary, hub: hub) != nil
+        )
         let hasExtraMenuActions = newSession != nil
             || (hub.canSetEmoji && summary != nil)
             || (hub.canRename && summary != nil)
@@ -1120,11 +1122,14 @@ private struct Composer: View {
             notice
             GlassEffectContainer(spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let session, !chat {
+                        ControlBar(session: session, usage: usage, model: model, taskStop: taskStop, canChange: caps.options)
+                            .id(session.ref.key)
+                    }
                     if ended {
                         // Run again where its environment can (docs/protocol.md §11.11).
                         if caps.start && !chat { resumeButton }
                     } else {
-                        if let session, !chat { ControlBar(session: session, usage: usage, model: model, taskStop: taskStop, canChange: caps.options) }
                         // Nothing can be typed here: at most the key that stops the agent.
                         if !caps.send, stop {
                             HStack {

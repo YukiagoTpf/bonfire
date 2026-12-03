@@ -13,6 +13,7 @@ struct ProjectLedgerPage: View {
     var embeddedMode: Bool = false
     var embeddedHasChanges: Bool = false
     var embeddedInitialChanges: Bool = false
+    var embeddedSessionSections: () -> AnyView = { AnyView(EmptyView()) }
     var embeddedChangesSection: () -> AnyView = { AnyView(EmptyView()) }
     var embeddedOnOpenSession: ((String) -> Void)? = nil
 
@@ -68,6 +69,7 @@ struct ProjectLedgerPage: View {
         embeddedMode: Bool = false,
         embeddedHasChanges: Bool = false,
         embeddedInitialChanges: Bool = false,
+        embeddedSessionSections: @escaping () -> AnyView = { AnyView(EmptyView()) },
         embeddedChangesSection: @escaping () -> AnyView = { AnyView(EmptyView()) },
         embeddedOnOpenSession: ((String) -> Void)? = nil
     ) {
@@ -79,6 +81,7 @@ struct ProjectLedgerPage: View {
         self.embeddedMode = embeddedMode
         self.embeddedHasChanges = embeddedHasChanges
         self.embeddedInitialChanges = embeddedInitialChanges
+        self.embeddedSessionSections = embeddedSessionSections
         self.embeddedChangesSection = embeddedChangesSection
         self.embeddedOnOpenSession = embeddedOnOpenSession
         _activeProjectId = State(initialValue: initialProjectId)
@@ -245,6 +248,9 @@ struct ProjectLedgerPage: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
 
+                if embeddedMode {
+                    embeddedSessionSections()
+                }
                 if embeddedMode && embeddedChangesActive {
                     embeddedChangesSection()
                 } else {

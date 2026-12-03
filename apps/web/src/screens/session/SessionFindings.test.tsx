@@ -124,6 +124,7 @@ describe("runtime session rendering", () => {
       background: [
         { toolUseId: "w", kind: "workflow", description: "Build docs", state: "running" },
         { toolUseId: "s", kind: "schedule", description: "Check inbox", state: "running" },
+        { toolUseId: "d", kind: "shell", description: "Old command", state: "completed" },
       ],
     });
     const { background } = sessionDetail(summary, undefined, EMPTY_FLEET, new Map(), false);
@@ -132,7 +133,9 @@ describe("runtime session rendering", () => {
         <BackgroundTasks session={session} tasks={background} onError={() => {}} />
       </TransportProvider>,
     );
+    expect(html).toContain("后台任务 · 2 个在跑");
     expect(html).toMatch(/工作流.*Build docs/u);
     expect(html).toMatch(/定时任务.*Check inbox/u);
+    expect(html).not.toContain("Old command");
   });
 });

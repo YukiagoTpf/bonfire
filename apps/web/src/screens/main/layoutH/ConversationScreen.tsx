@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
 import { projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
@@ -14,6 +15,7 @@ import { Tabs } from "@/ui/Tabs";
 
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
+import { BackgroundTaskHistory } from "../../session/BackgroundHistory";
 import { SessionView } from "../../session/SessionView";
 import { WorkerPane } from "../../session/WorkerPane";
 import { Changes, editsOf, LeaderChecklist } from "../layoutI/Inspector";
@@ -154,9 +156,24 @@ export function ConversationScreen({
   ) : undefined;
   const edits = isLeader || session.role === "solo" ? editsOf(hub, session) : [];
   const task = isLeader ? taskOfSession(hub, session) : undefined;
+  const bgTasks = hub.details[session.id]?.background ?? [];
+  const hasBgTasks = sessionHasBackgroundTasks(session, bgTasks);
 
-  const canInspect = isLeader || (isKeeper && Boolean(projectKey && project)) || (session.role === "solo" && edits.length > 0);
-  const inspectorLabel = isLeader ? "清单与改动" : isKeeper ? "账本与任务" : "改动";
+  const canInspect = isLeader || (isKeeper && Boolean(projectKey && project)) || (session.role === "solo" && edits.length > 0) || hasBgTasks;
+  const inspectorLabel = isLeader
+    ? "清单与改动"
+    : isKeeper && projectKey && project
+      ? "账本与任务"
+      : edits.length > 0
+        ? "改动"
+        : "检视";
+  const inspectorTitle = isKeeper && project
+    ? project.name
+    : isLeader
+      ? nameOf(session)
+      : edits.length === 0 && hasBgTasks
+        ? "检视"
+        : "改动";
 
   const openInspector = (tab?: LeaderTab | ProjectSegment) => {
     if (tab === "checklist" || tab === "diff") {
@@ -255,41 +272,44 @@ export function ConversationScreen({
       <Sheet
         open={inspectorOpen}
         onOpenChange={setInspectorOpen}
-        title={isKeeper && project ? project.name : isLeader ? nameOf(session) : "改动"}
+        title={inspectorTitle}
       >
-        {isLeader ? (
-          <div className="flex flex-col gap-4">
-            <Tabs value={leaderTab} onChange={setLeaderTab} items={resolvedLeaderTabs} label="清单与改动" />
-            {leaderTab === "checklist" ? <LeaderChecklist session={session} /> : <Changes session={session} edits={edits} />}
-          </div>
-        ) : isKeeper && projectKey ? (
-          <LazyProjectPage
-            key={`${projectKey}:${smithTab}`}
-            projectId={projectKey}
-            mode="tab"
-            inSheet
-            initialTab={smithTab}
-            asks={asks}
-            onOpenSession={(id) => {
-              setInspectorOpen(false);
-              onOpenSession(id);
-            }}
-            onOpenProject={(id) => {
-              setInspectorOpen(false);
-              onOpenProject(id);
-            }}
-            onDispatch={
-              onDispatch
-                ? (id) => {
-                    setInspectorOpen(false);
-                    onDispatch(id);
-                  }
-                : undefined
-            }
-          />
-        ) : (
-          <Changes session={session} edits={edits} />
-        )}
+        <div className="flex flex-col gap-4">
+          {isLeader ? (
+            <>
+              <Tabs value={leaderTab} onChange={setLeaderTab} items={resolvedLeaderTabs} label="清单与改动" />
+              {leaderTab === "checklist" ? <LeaderChecklist session={session} /> : <Changes session={session} edits={edits} />}
+            </>
+          ) : isKeeper && projectKey ? (
+            <LazyProjectPage
+              key={`${projectKey}:${smithTab}`}
+              projectId={projectKey}
+              mode="tab"
+              inSheet
+              initialTab={smithTab}
+              asks={asks}
+              onOpenSession={(id) => {
+                setInspectorOpen(false);
+                onOpenSession(id);
+              }}
+              onOpenProject={(id) => {
+                setInspectorOpen(false);
+                onOpenProject(id);
+              }}
+              onDispatch={
+                onDispatch
+                  ? (id) => {
+                      setInspectorOpen(false);
+                      onDispatch(id);
+                    }
+                  : undefined
+              }
+            />
+          ) : edits.length > 0 || !hasBgTasks ? (
+            <Changes session={session} edits={edits} />
+          ) : null}
+          <BackgroundTaskHistory session={session} tasks={bgTasks} inset />
+        </div>
       </Sheet>
     </>
   );

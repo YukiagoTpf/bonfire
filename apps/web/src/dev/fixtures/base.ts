@@ -555,8 +555,59 @@ const details: Record<string, SessionDetail> = {
     ],
     background: [
       { id: "bg-1", kind: "shell", description: "npm test（全量）", state: "running", startedAt: minutesAgo(3) },
-      { id: "bg-2", kind: "monitor", description: "盯着 staging 的错误率", state: "running", startedAt: minutesAgo(50) },
-      { id: "bg-3", kind: "shell", description: "k6 压测", state: "completed", startedAt: minutesAgo(36), endedAt: minutesAgo(30) },
+      {
+        id: "bg-2",
+        kind: "shell",
+        description: "k6 压测",
+        summary: "p95 从 2.4 s 降到 420 ms（exit code 0）",
+        state: "completed",
+        startedAt: minutesAgo(36),
+        endedAt: minutesAgo(30),
+      },
+      {
+        id: "bg-3",
+        kind: "monitor",
+        description: "盯着 staging 的错误率",
+        summary: "连续 15 分钟错误率为 0，已手动停掉",
+        state: "stopped",
+        startedAt: minutesAgo(55),
+        endedAt: minutesAgo(40),
+      },
+      {
+        id: "bg-4",
+        kind: "workflow",
+        description: "回归镜像构建",
+        summary: "acme-api-test:local 构建完成",
+        state: "completed",
+        startedAt: minutesAgo(62),
+        endedAt: minutesAgo(58),
+      },
+      {
+        id: "bg-5",
+        kind: "shell",
+        description: "试跑第 3 片超时测试",
+        summary: "超时用例重试失败（exit code 1）",
+        state: "failed",
+        startedAt: minutesAgo(75),
+        endedAt: minutesAgo(71),
+      },
+      ...Array.from({ length: 18 }, (_, i) => {
+        const index = i + 6;
+        const start = 80 + i * 5;
+        return {
+          id: `bg-${index}`,
+          kind: (i % 4 === 0 ? "agent" : i % 4 === 1 ? "schedule" : i % 4 === 2 ? "monitor" : "shell") as
+            | "agent"
+            | "schedule"
+            | "monitor"
+            | "shell",
+          description: `历史检查任务 #${index}`,
+          ...(i < 3 ? { summary: `检查批次 #${index} 已通过` } : {}),
+          state: "completed" as const,
+          startedAt: minutesAgo(start),
+          endedAt: minutesAgo(start - 2),
+        };
+      }),
     ],
   },
   "codex:w-login-1": {
@@ -1128,7 +1179,43 @@ const details: Record<string, SessionDetail> = {
       }),
     ],
     queued: [],
-    background: [],
+    background: [
+      {
+        id: "bg-k1",
+        kind: "workflow",
+        description: "每日依赖与漏洞巡检",
+        summary: "0 个高危漏洞，生成巡检摘要",
+        state: "completed",
+        startedAt: minutesAgo(24),
+        endedAt: minutesAgo(21),
+      },
+      {
+        id: "bg-k2",
+        kind: "shell",
+        description: "清理过期预览镜像",
+        summary: "回收 3.2 GB 缓存",
+        state: "completed",
+        startedAt: minutesAgo(65),
+        endedAt: minutesAgo(63),
+      },
+      {
+        id: "bg-k3",
+        kind: "monitor",
+        description: "观察构建队列积压",
+        state: "stopped",
+        startedAt: minutesAgo(95),
+        endedAt: minutesAgo(80),
+      },
+      {
+        id: "bg-k4",
+        kind: "schedule",
+        description: "同步 staging 性能基线",
+        summary: "基线拉取超时（exit code 124）",
+        state: "failed",
+        startedAt: minutesAgo(140),
+        endedAt: minutesAgo(138),
+      },
+    ],
   },
 };
 

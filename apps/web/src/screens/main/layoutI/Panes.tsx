@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 
+import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { agoFor, duration, modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
@@ -170,6 +171,7 @@ function SessionPaneBody({
   const sessionMenu = useSessionMenuActions(hub.hub, session, setNotice);
   const showBackToSmith = Boolean(isLeader && projectKey && onOpenSmith);
   const hasMenu = Boolean(showBackToSmith || canOpenProject || terminal.focus || sessionMenu.hasItems || !session.ended);
+  const hasBgTasks = sessionHasBackgroundTasks(session, detail.background);
 
   return (
     <div {...files.dropHandlers} className="relative flex h-full min-h-0 flex-col">
@@ -257,7 +259,17 @@ function SessionPaneBody({
             icon={InspectorIcon}
             size="sm"
             variant={inspector ? "secondary" : "ghost"}
-            label={inspector ? "收起检视" : isLeader ? "打开检视：清单、改动" : "打开检视：改动"}
+            label={
+              inspector
+                ? "收起检视"
+                : isLeader
+                  ? hasBgTasks
+                    ? "打开检视：清单、改动、后台任务"
+                    : "打开检视：清单、改动"
+                  : hasBgTasks
+                    ? "打开检视：改动、后台任务"
+                    : "打开检视：改动"
+            }
             hint={`${MOD}I`}
             aria-pressed={inspector}
             onClick={onInspector}
@@ -386,6 +398,7 @@ export function SmithPane({
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
   const sessionMenu = useSessionMenuActions(hub.hub, activeSmith, setNotice);
   const smithHasMenu = Boolean(activeSmith && (terminal.focus || sessionMenu.hasItems || !activeSmith.ended));
+  const hasBgTasks = Boolean(activeSmith && sessionHasBackgroundTasks(activeSmith, hub.details[activeSmith.id]?.background ?? []));
 
   const smithState = activeSmith ? sessionState(hub, activeSmith, true) : undefined;
   const smithStatus = activeSmith ? leaderStatus(activeSmith, hub.now) : undefined;
@@ -461,7 +474,7 @@ export function SmithPane({
           icon={InspectorIcon}
           size="sm"
           variant={inspector ? "secondary" : "ghost"}
-          label={inspector ? "收起检视" : "打开检视：账本、任务、改动"}
+          label={inspector ? "收起检视" : hasBgTasks ? "打开检视：账本、任务、改动、后台任务" : "打开检视：账本、任务、改动"}
           hint={`${MOD}I`}
           aria-pressed={inspector}
           onClick={onInspector}

@@ -29,6 +29,7 @@ import {
 } from "../fixtures/scenarios";
 import { HomeCardsShowcase } from "./cards";
 import { AndroidDemo } from "./AndroidDemo";
+import { BackgroundTasksShowcase } from "./BackgroundTasksShowcase";
 import { Demo } from "./Demo";
 import { DesktopDemo } from "./DesktopDemo";
 import { FieldsShowcase } from "./fields";
@@ -267,6 +268,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
         return <Demo scenario={scenario}><SessionTitleSheet session={{ ...session, titleByUser: true, agentTitle: "修复登录" }} onClose={() => undefined} /></Demo>;
       }),
       "port-chips": showcase("本机端口按钮（运行中 / 没在运行 / 无标题）", () => <PortChipsShowcase />),
+      "background-tasks": showcase("后台任务：时间线进度条、5 秒停留与检视历史", () => <BackgroundTasksShowcase />),
     },
   },
   board: {

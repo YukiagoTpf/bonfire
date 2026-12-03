@@ -292,6 +292,19 @@ describe("Session screens restyling", () => {
     expect(bgHtml).not.toContain("bg-surface-sunken");
     expect(bgHtml).toContain("group-hover/bg:opacity-100");
     expect(bgHtml).toContain("停止后台任务");
+    expect(bgHtml).toContain("后台任务 · 1 个在跑");
+    expect(bgHtml).not.toContain("k6 压测");
+
+    const keeper = snap.sessions.find((s) => s.id === "claude:k-acme");
+    const keeperDetail = snap.details["claude:k-acme"];
+    if (!keeper || !keeperDetail) throw new Error("missing claude:k-acme");
+    expect(
+      renderToStaticMarkup(
+        <TransportProvider transport={transport}>
+          <BackgroundTasks session={keeper} tasks={keeperDetail.background} onError={() => {}} />
+        </TransportProvider>,
+      ),
+    ).toBe("");
 
     const qHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>

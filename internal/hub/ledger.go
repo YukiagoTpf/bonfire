@@ -262,7 +262,12 @@ func (h *Hub) mergeProjectsLocked(m *pb.MergeProjects) (*pb.Project, error) {
 			sessions = append(sessions, copy)
 		}
 	}
-	write := func(tx *sql.Tx) error { return mergeLedgerRows(tx, source.Id, p.Id) }
+	write := func(tx *sql.Tx) error {
+		if err := h.recordSplitMerge(tx, source.Id, p.Id, tasks, sessions); err != nil {
+			return err
+		}
+		return mergeLedgerRows(tx, source.Id, p.Id)
+	}
 	if err := h.publishWithLocked(objs, []*pb.Deleted{{Kind: kindProject, Key: source.Id}}, write); err != nil {
 		return nil, err
 	}

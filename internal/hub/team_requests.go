@@ -464,7 +464,7 @@ func (h *Hub) stopTeam(ref *pb.SessionRef) error {
 // askKeeper tells a project's keeper something, starting one if the
 // project has none running (AskKeeper).
 func (h *Hub) askKeeper(m *pb.AskKeeper) (*pb.KeeperReply, error) {
-	if m.ProjectId == "" && strings.TrimSpace(m.Project) == "" {
+	if m.ProjectId == "" && strings.TrimSpace(m.Project) == "" && m.Cwd == "" {
 		return nil, invalidf("missing project")
 	}
 	if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
@@ -526,6 +526,7 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 	if h.ledger.projects[id] == nil {
 		id = h.ledger.dirs.deepest(m.MachineId, m.EnvId, m.Cwd)
 	}
+	cwd := directoryPath(m.Cwd)
 	var found *pb.Project
 	var location *pb.ProjectLocation
 	for _, p := range h.ledger.projects {
@@ -533,7 +534,8 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 			continue
 		}
 		for _, loc := range p.Locations {
-			if m.MachineId != "" && loc.MachineId != m.MachineId || m.EnvId != "" && loc.EnvId != m.EnvId {
+			if m.MachineId != "" && loc.MachineId != m.MachineId || m.EnvId != "" && loc.EnvId != m.EnvId ||
+				m.Cwd != "" && !containsDir(directoryPath(loc.Dir), cwd) {
 				continue
 			}
 			if found != nil && found.Id != p.Id {
@@ -545,7 +547,7 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 		}
 	}
 	if found == nil {
-		return nil, nil, invalidf("no project at the requested location")
+		return nil, nil, invalidf("add the folder as a project first")
 	}
 	return found, location, nil
 }

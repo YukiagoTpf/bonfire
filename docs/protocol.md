@@ -756,7 +756,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `SetSessionMuted{session, muted}` | `Ok` | owner、limited |
 | `ArchiveSession{session, archived}` | `Ok` | owner、limited |
 | `StopTeam{leader}` | `Ok` | 解散队伍：结束 Worker 和 Leader、关页签。owner |
-| `AskKeeper{project, machine_id, env_id, cwd, text, attachments, project_id}` | `KeeperReply{keeper, started}` | 仅 owner。`project_id`（字段 7）有值时，支持 `ledger` 的 hub 只按此 ID 找 Smith，忽略 `project` 名字。ID 未知回 `not_found`。旧客户端省略字段 7 时沿用原有的名字和位置匹配。 |
+| `AskKeeper{project, machine_id, env_id, cwd, text, attachments, project_id}` | `KeeperReply{keeper, started}` | 仅 owner。`project_id`（字段 7）有值时，支持 `ledger` 的 hub 只按此 ID 找 Smith，忽略 `project` 名字。ID 未知回 `not_found`。旧客户端省略字段 7 时按名字和位置匹配。目录尚未添加时回 `invalid`，提示先把目录添加为项目。 |
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
 | `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上，马上按新规则扫一遍。`archive_idle_hours` 最多一年（8760），`escalate_after_minutes` 最多一周（10080），超了回 `invalid`。owner |
@@ -781,7 +781,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - owner 通过 `BrowseFolders{machine_id, env_id, path, query, limit}` 取建议或补全路径。hub 转给目标环境，在返回的 `FolderList` 中给已添加的目录填上 `project_id`。只匹配同一台电脑、同一环境中的确切目录。
 - owner 发 `AddProject{machine_id, env_id, dir}`。hub 用 `CheckFolder` 核实目录，将 daemon 返回的 `dir` 作为项目根。重复添加回同一个 `Project`（860）。新项目随 fleet 发布，即使还没有会话。
 - 身份为 `dir:<machine_id>:<env_id>:<根目录>`。默认名取目录名。Git 检出根和分支只供显示，规范化远端放在 `Project.remote`。相同远端的多个检出各有项目。
-- 会话归入同一电脑、环境中包含其工作目录的最深项目根。Windows 路径忽略大小写，两种分隔符等价。添加目录时立即更新在跑会话的归属。没有匹配目录时 `project_id` 留空，Fire Keeper 始终独立。
+- 会话归入同一电脑、环境中包含其工作目录的最深项目根。Windows 路径忽略大小写，两种分隔符等价。添加目录时立即更新运行中和已结束会话的归属。没有匹配目录时 `project_id` 留空，Fire Keeper 始终独立。
 - daemon 可继续上报 `repo_key` 和 `repo_root`。省略 `repo_key` 保留已有仓库信息，空串表示当前没有仓库。项目和任务共用 fleet 修订号。旧客户端和串联不收账本字段。
 - `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。返回结果不含游标对应的条目，游标须属于请求的项目。目录迁移后，原项目仍可用拆分前的游标从原顺序位置继续读取。默认 20 条，最多 100 条，新条目在前。合并后游标跟随条目迁入目标项目。
 - `LedgerNotes{project_id}` → `LedgerNotesReply`，返回未删除的沉淀。订阅 `ledger/<project_id>` 推 `LedgerUpdate`，无回放，重连时重新取页面和沉淀。合并向源项目推 `merged_into` 后结束订阅，向目标项目推 `refetch`。

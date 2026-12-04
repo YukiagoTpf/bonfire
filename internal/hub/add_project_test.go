@@ -167,6 +167,21 @@ func TestAskKeeperProjectIDOnWire(t *testing.T) {
 	}
 }
 
+func TestLegacyAskKeeperUnaddedFolder(t *testing.T) {
+	r := newTeamRig(t)
+	seedProject(t, r.testHub, "native", "/added/app", "")
+	r.put(t, &pb.DaemonSession{SessionId: "writer", Cwd: "/unadded/app", WorkspaceName: "app", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
+	waitFor(t, "unassigned session", func() bool { return r.sum("writer") != nil })
+	c := ledgerClient(t, r.testHub, ledgerOwner)
+	_, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_AskKeeper{AskKeeper: &pb.AskKeeper{Project: "app", MachineId: r.dev.ID, EnvId: "native", Cwd: "/unadded/app", Text: "work"}}})
+	if code(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "add the folder as a project first") {
+		t.Fatalf("legacy unadded folder: %v", err)
+	}
+	if len(r.starts) != 0 || len(r.d.sends) != 0 {
+		t.Fatal("routed a request for an unadded folder")
+	}
+}
+
 func TestAskKeeperProjectStartFolder(t *testing.T) {
 	r := newTeamRig(t)
 	for _, tc := range []struct {
@@ -279,7 +294,11 @@ func TestProjectDirectoryAttach(t *testing.T) {
 	sibling := ledgerSession("two", "", root+"le")
 	plain := ledgerSession("three", "", root)
 	plain.RepoKey = nil
-	d.send(t, sessionsReport(s, sibling, plain))
+	ended := ledgerSession("ended", "", child+"/history")
+	ended.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+	fire := ledgerSession("fire-history", "", child)
+	fire.HostStatus, fire.TeamRole = pb.HostStatus_HOST_STATUS_NOT_RUNNING, fireKeeperRole
+	d.send(t, sessionsReport(s, sibling, plain, ended, fire))
 	waitFor(t, "initial report", func() bool { return fleet.session(h.skey("three")) != nil })
 	h.mu.Lock()
 	if len(h.ledger.projects) != 0 {
@@ -289,7 +308,7 @@ func TestProjectDirectoryAttach(t *testing.T) {
 	c := projectClient(t, h, ledgerOwner)
 	parent := callLedger(t, c, addFolderRequest(h.dev.ID, "native", root)).GetProject()
 	nested := callLedger(t, c, addFolderRequest(h.dev.ID, "native", child)).GetProject()
-	for id, want := range map[string]string{"one": nested.Id, "two": "", "three": parent.Id} {
+	for id, want := range map[string]string{"one": nested.Id, "two": "", "three": parent.Id, "ended": nested.Id, "fire-history": ""} {
 		sum := fleet.session(h.skey(id))
 		if sum.ProjectId != want {
 			t.Errorf("%s project %q, want %q", id, sum.ProjectId, want)
@@ -299,6 +318,9 @@ func TestProjectDirectoryAttach(t *testing.T) {
 		t.Fatal("lost repository info")
 	}
 	restarted := reloadHub(t, h.store)
+	if got := restarted.sessions[h.skey("ended")].sum; got.ProjectId != nested.Id || running(got) {
+		t.Fatalf("persisted ended session: %v", got)
+	}
 	restarted.sessionsReport(&daemonConn{dev: h.dev}, &pb.SessionsReport{EnvId: "native", Sessions: []*pb.DaemonSession{{SessionId: "new", Cwd: child + "/deep"}, {SessionId: "fire", Cwd: child, TeamRole: fireKeeperRole}}})
 	if got := restarted.sessions[h.skey("new")].sum.ProjectId; got != nested.Id {
 		t.Errorf("after restart: %q", got)

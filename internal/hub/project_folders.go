@@ -181,7 +181,7 @@ func (h *Hub) addProjectLocked(machine, env string, check *pb.FolderCheck) (*pb.
 	var attached []*pb.SessionSummary
 	for _, s := range h.sessions {
 		sum := s.sum
-		if !running(sum) || sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole || sum.Ref.MachineId != machine || sum.Ref.EnvId != env || h.ledger.dirs.deepest(machine, env, sum.Cwd) != p.Id {
+		if sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole || sum.Ref.MachineId != machine || sum.Ref.EnvId != env || h.ledger.dirs.deepest(machine, env, sum.Cwd) != p.Id {
 			continue
 		}
 		copy := proto.CloneOf(sum)

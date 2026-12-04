@@ -187,33 +187,60 @@ struct HPadShell: View {
                     }
                 }
 
-                if !projects.isEmpty {
-                    Section("项目 \(projects.count)") {
-                        ForEach(projects) { p in
-                            let state = projectTreeState(for: p, children: home.sections.children)
-                            let parts = HProjectParts(project: p, children: home.sections.children)
-                            let sub = p.machines.count > 1 ? "\(parts.subtitle) · \(p.machines.joined(separator: " · "))" : parts.subtitle
-                            HStack(spacing: 10) {
-                                ProjectFace(project: p, size: 28)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(projectTitle(p.name))
-                                        .fontWeight(state == .unseen ? .semibold : .regular)
-                                        .lineLimit(1)
-                                    Text(sub)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                let canAdd = hubs.canAddProject(in: spaceId)
+                let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
+                if !projects.isEmpty || canAdd {
+                    Section {
+                        if projects.isEmpty {
+                            Button("添加项目", systemImage: "plus") { actions.addProject(spaceId) }
+                                .buttonStyle(.bordered)
+                        } else {
+                            ForEach(projects) { p in
+                                let state = projectTreeState(for: p, children: home.sections.children)
+                                let parts = HProjectParts(project: p, children: home.sections.children)
+                                let disambig = duplicateNames.contains(p.name)
+                                    ? AddProjectDisplay.disambiguator(for: p, fleet: activeHub?.fleet)
+                                    : (p.machines.count > 1 ? p.machines.joined(separator: " · ") : "")
+                                let sub = disambig.isEmpty ? parts.subtitle : "\(parts.subtitle) · \(disambig)"
+                                HStack(spacing: 10) {
+                                    ProjectFace(project: p, size: 28)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(projectTitle(p.name))
+                                            .fontWeight(state == .unseen ? .semibold : .regular)
+                                            .lineLimit(1)
+                                        Text(sub)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if state != .idle {
+                                        HStateMark(kind: state, size: 9)
+                                            .accessibilityHidden(true)
+                                    }
                                 }
-                                Spacer(minLength: 4)
-                                if state != .idle {
-                                    HStateMark(kind: state, size: 9)
-                                        .accessibilityHidden(true)
-                                }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityLabel("\(projectTitle(p.name))，\(sub)" + (state == .idle ? "" : "，\(state.label)"))
+                                .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
                             }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel("\(projectTitle(p.name))，\(parts.subtitle)" + (state == .idle ? "" : "，\(state.label)"))
-                            .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
                         }
+                    } header: {
+                        HStack(spacing: 6) {
+                            Text(projects.isEmpty ? "项目" : "项目 \(projects.count)")
+                            Spacer(minLength: 0)
+                            if canAdd {
+                                Button { actions.addProject(spaceId) } label: {
+                                    Image(systemName: "plus")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 44, height: 32, alignment: .trailing)
+                                        .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("添加项目")
+                            }
+                        }
+                        .textCase(nil)
                     }
                 }
 

@@ -37,6 +37,9 @@ struct HHomePage: View {
         let needYou = steadyNeedYou(home.needYou, kept: kept?.needYou, live: live, home: home)
         let pinnedSet = Set(pins?.names ?? [])
         let projects = HHome.visibleProjects(from: hubs.projects(hubId: activeSpaceId, hold.fleet), pinned: pinnedSet)
+        let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
+        let activeFleet = hubs.hub(activeSpaceId ?? "").map { hold.fleet($0) }
+        let canAdd = hubs.canAddProject(in: activeSpaceId)
         let solo = SteadyRows.rows(HHome.stable(home.shownSolo, seen: soloSeen.places), kept: kept?.solo, live: live)
 
         List {
@@ -73,22 +76,48 @@ struct HHomePage: View {
                     needYouHeader(count: home.asking > 0 ? home.asking : needYou.count)
                 }
             }
-            if !projects.isEmpty {
+            if !projects.isEmpty || (canAdd && !home.isEmpty) {
                 Section {
-                    ForEach(projects) { p in
-                        let state = projectTreeState(for: p, children: home.sections.children)
-                        let parts = HProjectParts(project: p, children: home.sections.children)
-                        let pinned = pinnedSet.contains(p.name)
-                        NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) {
-                            HProjectListRow(project: p, subtitle: parts.subtitle, state: state)
-                        }
-                        .contextMenu { ProjectMenu(project: p) }
-                        .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
-                            withAnimation(.smooth) { pins?.toggle(p.name) }
+                    if projects.isEmpty {
+                        Button("添加项目", systemImage: "plus") { actions.addProject(activeSpaceId) }
+                            .buttonStyle(.bordered)
+                    } else {
+                        ForEach(projects) { p in
+                            let state = projectTreeState(for: p, children: home.sections.children)
+                            let parts = HProjectParts(project: p, children: home.sections.children)
+                            let note = duplicateNames.contains(p.name)
+                                ? AddProjectDisplay.disambiguator(for: p, fleet: activeFleet)
+                                : nil
+                            let pinned = pinnedSet.contains(p.name)
+                            NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) {
+                                HProjectListRow(project: p, subtitle: parts.subtitle, placeNote: note, state: state)
+                            }
+                            .contextMenu { ProjectMenu(project: p, fleet: activeFleet) }
+                            .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
+                                withAnimation(.smooth) { pins?.toggle(p.name) }
+                            }
                         }
                     }
                 } header: {
-                    header("项目 \(projects.count)")
+                    HStack(spacing: 6) {
+                        Text(projects.isEmpty ? "项目" : "项目 \(projects.count)")
+                        Spacer(minLength: 0)
+                        if canAdd {
+                            Button { actions.addProject(activeSpaceId) } label: {
+                                Image(systemName: "plus")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 44, height: 32, alignment: .trailing)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("添加项目")
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .textCase(nil)
+                    .accessibilityAddTraits(.isHeader)
                 }
             }
             if home.soloCount > 0 {
@@ -116,8 +145,14 @@ struct HHomePage: View {
                     } description: {
                         Text("派活给一个 Smith，它会拆成任务、开会话。")
                     } actions: {
-                        Button { actions.askKeeper(KeeperAsk()) } label: { Text("派活").fixedSize() }
-                            .buttonStyle(.glassProminent).tint(.ember)
+                        VStack(spacing: 10) {
+                            Button { actions.askKeeper(KeeperAsk()) } label: { Text("派活").fixedSize() }
+                                .buttonStyle(.glassProminent).tint(.ember)
+                            if canAdd {
+                                Button("添加项目") { actions.addProject(activeSpaceId) }
+                                    .buttonStyle(.glass)
+                            }
+                        }
                     }
                 }
                 .listRowBackground(Color.clear)

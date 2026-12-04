@@ -197,6 +197,7 @@ struct FoldRow: View {
 /// A long press on a project: pin it, start a session in it.
 struct ProjectMenu: View {
     let project: Project
+    var fleet: Fleet? = nil
     @Environment(PinnedProjects.self) private var pins
     @Environment(\.appActions) private var actions
 
@@ -205,7 +206,7 @@ struct ProjectMenu: View {
         Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
             withAnimation(.smooth) { pins.toggle(project.name) }
         }
-        if let new = actions.newSession, let seed = newSessionSeed(project) {
+        if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
             Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
         }
         if let dir = project.directories.first {
@@ -215,14 +216,33 @@ struct ProjectMenu: View {
 }
 
 /// A new session in a project (docs/layout.md §3.3): where its latest
-/// session ran, in its directory and workspace, with the same agent.
-func newSessionSeed(_ p: Project) -> NewSessionSeed? {
-    guard let h = (p.running.isEmpty ? p.sessions : p.running).filter(\.canStart).max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs })
-    else { return nil }
-    let s = h.session
-    let ws = s.workspaceName.trimmingCharacters(in: .whitespaces)
-    return NewSessionSeed(hubId: h.hubId, machineId: s.ref.machineID, envId: s.ref.envID, cwd: s.cwd,
-                          launcher: s.launcher, agent: s.agent, workspace: ws == p.name ? ws : "")
+/// session ran, or from its canonical project locations when it has no
+/// sessions yet (first location prefilled, all locations in `locationCwds`).
+func newSessionSeed(_ p: Project, fleet: Fleet? = nil) -> NewSessionSeed? {
+    var locationCwds: [String: String] = [:]
+    var eligibleLocs: [Bonfire_V1_ProjectLocation] = []
+    if let hubId = p.hubId, let hp = p.hubProject {
+        for loc in hp.locations where !loc.dir.isEmpty {
+            if let fleet {
+                if let env = fleet.envs["\(loc.machineID)/\(loc.envID)"] {
+                    guard env.status == .online, EnvCaps(env).start else { continue }
+                }
+                if let machine = fleet.machines[loc.machineID], !machine.online { continue }
+            }
+            eligibleLocs.append(loc)
+            locationCwds["\(hubId)|\(loc.machineID)/\(loc.envID)"] = loc.dir
+        }
+    }
+    if let h = (p.running.isEmpty ? p.sessions : p.running).filter(\.canStart).max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs }) {
+        let s = h.session
+        let ws = s.workspaceName.trimmingCharacters(in: .whitespaces)
+        return NewSessionSeed(hubId: h.hubId, machineId: s.ref.machineID, envId: s.ref.envID, cwd: s.cwd,
+                              launcher: s.launcher, agent: s.agent, workspace: ws == p.name ? ws : "",
+                              locationCwds: locationCwds)
+    }
+    guard let hubId = p.hubId, let first = eligibleLocs.first else { return nil }
+    return NewSessionSeed(hubId: hubId, machineId: first.machineID, envId: first.envID, cwd: first.dir,
+                          locationCwds: locationCwds)
 }
 
 /// A project's page (docs/layout.md §3.3, §11.4): where it runs, its
@@ -302,7 +322,7 @@ struct ProjectPage: View {
                     Button(AppLayout.current == .h ? "派活" : "跟 Keeper 说", systemImage: "bubble.left") { actions.askKeeper(KeeperAsk(project: name, at: at)) }
                 }
             }
-            if let new = actions.newSession, let seed = newSessionSeed(project) {
+            if let new = actions.newSession, let seed = newSessionSeed(project, fleet: hubs.hub(project.hubId ?? "").map { hold.fleet($0) }) {
                 Section {
                     Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
                 }

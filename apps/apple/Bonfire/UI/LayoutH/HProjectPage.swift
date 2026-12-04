@@ -47,13 +47,31 @@ struct HProjectPage: View {
     }
 
     private var defaultPlace: KeeperPlace? {
-        if let at { return at }
+        if let at {
+            if !at.envId.isEmpty && !at.cwd.isEmpty { return at }
+            if let hub = resolvedHub, let pid = project.projectId, !pid.isEmpty,
+               let loc = hold.fleet(hub).projects[pid]?.locations.first(where: {
+                   $0.machineID == at.machineId && (at.envId.isEmpty || $0.envID == at.envId)
+               }) {
+                return KeeperPlace(hubId: hub.id, machineId: loc.machineID, envId: loc.envID, cwd: loc.dir)
+            }
+            return at
+        }
         if let hub = resolvedHub,
            let pid = project.projectId, !pid.isEmpty,
            let loc = hold.fleet(hub).projects[pid]?.locations.first {
-            return KeeperPlace(hubId: hub.id, machineId: loc.machineID)
+            return KeeperPlace(hubId: hub.id, machineId: loc.machineID, envId: loc.envID, cwd: loc.dir)
         }
         return project.sessions.first.map { KeeperPlace($0) }
+    }
+
+    private var defaultMachineName: String? {
+        if let place = defaultPlace, let hub = resolvedHub {
+            let name = hold.fleet(hub).machines[place.machineId]?.name.trimmingCharacters(in: .whitespaces)
+            if let name, !name.isEmpty { return name }
+            if !place.machineId.isEmpty { return place.machineId }
+        }
+        return project.machines.first
     }
 
     private var activeTasksCount: Int {
@@ -168,10 +186,18 @@ struct HProjectPage: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("查看上次对话或恢复会话")
             } else {
+                let fleet = resolvedHub.map { hold.fleet($0) }
+                let seed = newSessionSeed(p, fleet: fleet)
+                let smithHint: String = {
+                    if canDispatch {
+                        return defaultMachineName.map { "跟 Smith 说要做什么（会在 \($0) 上开一个）" } ?? "跟 Smith 说要做什么"
+                    }
+                    return "还没有 Smith"
+                }()
                 Button {
                     if canDispatch {
-                        actions.askKeeper(KeeperAsk(project: p.name, at: defaultPlace))
-                    } else if let new = actions.newSession, let seed = newSessionSeed(p) {
+                        actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
+                    } else if let new = actions.newSession, let seed {
                         new(seed)
                     }
                 } label: {
@@ -181,7 +207,7 @@ struct HProjectPage: View {
                             Text(HNames.smith(p.name))
                                 .font(.headline)
                                 .foregroundStyle(.primary)
-                            Text(canDispatch ? "还没有开启 · 点这里派活" : "还没有 Smith")
+                            Text(smithHint)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -195,7 +221,13 @@ struct HProjectPage: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, 4)
-                .disabled(!canDispatch && (actions.newSession == nil || newSessionSeed(p) == nil))
+                .disabled(!canDispatch && (actions.newSession == nil || seed == nil))
+
+                if let new = actions.newSession, let seed {
+                    Button("新建会话", systemImage: "plus") { new(seed) }
+                        .buttonStyle(.bordered)
+                        .listRowSeparator(.hidden)
+                }
             }
         }
     }
@@ -243,19 +275,32 @@ struct HProjectPage: View {
 
     @ToolbarContentBuilder
     private func projectToolbar(_ p: Project) -> some ToolbarContent {
+        let fleet = resolvedHub.map { hold.fleet($0) }
+        let seed = newSessionSeed(p, fleet: fleet)
+        let hasMenu = canDispatch || (actions.newSession != nil && seed != nil) || pins != nil || !p.directories.isEmpty
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canDispatch {
                 Button("新任务", systemImage: "plus") {
-                    actions.askKeeper(KeeperAsk(project: p.name, at: defaultPlace))
+                    actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                 }
-            } else if let new = actions.newSession, let seed = newSessionSeed(p) {
+            } else if let new = actions.newSession, let seed {
                 Button("新建会话", systemImage: "plus") { new(seed) }
             }
-            if let pins {
-                let pinned = pins.contains(p.name)
+            if hasMenu {
                 Menu("更多项目操作", systemImage: "ellipsis.circle") {
-                    Button(pinned ? "取消置顶" : "置顶项目", systemImage: pinned ? "pin.slash" : "pin") {
-                        withAnimation(.smooth) { pins.toggle(p.name) }
+                    if canDispatch {
+                        Button("派活给 \(HNames.smith(p.name))", systemImage: "bubble.left") {
+                            actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
+                        }
+                    }
+                    if let new = actions.newSession, let seed {
+                        Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
+                    }
+                    if let pins {
+                        let pinned = pins.contains(p.name)
+                        Button(pinned ? "取消置顶" : "置顶项目", systemImage: pinned ? "pin.slash" : "pin") {
+                            withAnimation(.smooth) { pins.toggle(p.name) }
+                        }
                     }
                     if let dir = p.directories.first {
                         Button("复制目录", systemImage: "doc.on.doc") {

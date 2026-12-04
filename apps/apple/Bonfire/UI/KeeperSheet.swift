@@ -28,7 +28,17 @@ struct KeeperSheet: View {
 
     private static func targets(_ hubs: Hubs) -> [KeeperTarget] {
         let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
-        return KeeperTargets.build(hubs.listed(hubId: scopeId), steering: Set(hubs.scopedHubs.filter(\.canSteer).map(\.id)))
+        let scoped = scopeId.flatMap { hubs.hub($0).map { [$0] } } ?? hubs.scopedHubs
+        return KeeperTargets.build(
+            hubs.listed(hubId: scopeId),
+            projects: hubs.projects(hubId: scopeId),
+            steering: Set(scoped.filter(\.canSteer).map(\.id)),
+            ledger: Set(scoped.filter { $0.hasLedger || !$0.fleet.projects.isEmpty }.map(\.id)),
+            canStartEnv: { hubId, machineId, envId in
+                guard let env = hubs.hub(hubId)?.fleet.envs["\(machineId)/\(envId)"] else { return true }
+                return EnvCaps(env).start
+            }
+        )
     }
 
     private var targets: [KeeperTarget] { Self.targets(hubs) }
@@ -99,19 +109,29 @@ struct KeeperSheet: View {
                 set: { p in picked = KeeperTargets.pick(targets, KeeperAsk(project: p, at: ask.at))?.id ?? "" })
     }
 
-    private func place(_ t: KeeperTarget) -> String { hubs.placeName(t.latest) }
+    private func place(_ t: KeeperTarget) -> String {
+        let base = hubs.placeName(hubId: t.hubId, machineId: t.machineId, envId: t.envId, machine: t.machine)
+        let dupes = targets.filter { $0.project == t.project && $0.hubId == t.hubId && $0.machineId == t.machineId && $0.envId == t.envId }.count
+        if dupes > 1, !t.cwd.isEmpty {
+            return "\(base) · \(t.cwd)"
+        }
+        return base
+    }
 
     private func send(_ t: KeeperTarget?) {
         guard let t else { return }
         busy = true
         error = nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The directory the user came from, if that is where it goes.
-        let from = ask.at.flatMap { $0.hubId == t.hubId && $0.machineId == t.machineId && $0.envId == t.envId ? $0.cwd : nil }
+        // The directory the user came from, if that is the same project and place.
+        let sameProject = ask.projectId.map { !$0.isEmpty && $0 == t.projectId } ?? (ask.project == t.project)
+        let from = sameProject ? ask.at.flatMap {
+            $0.hubId == t.hubId && $0.machineId == t.machineId && $0.envId == t.envId ? $0.cwd : nil
+        } : nil
         let cwd = from.flatMap { $0.isEmpty ? nil : $0 } ?? t.cwd
         Task {
-            let r = await hubs.askKeeper(t.hubId, project: t.project, machineId: t.machineId,
-                                         envId: t.envId, cwd: cwd, text: words)
+            let r = await hubs.askKeeper(t.hubId, project: t.project, projectId: t.projectId,
+                                         machineId: t.machineId, envId: t.envId, cwd: cwd, text: words)
             busy = false
             switch r {
             case .success(let key): onDone(t.hubId, key)
@@ -126,12 +146,15 @@ extension Hubs {
     /// §11.2): "my-mac", with its environment when not the machine's own
     /// and its hub when more than one is paired.
     func placeName(_ s: HubSession) -> String {
-        let hub = hub(s.hubId)
-        let e = s.session.ref.envID
-        let env = e == "native" || e.isEmpty ? nil
-            : hub?.fleet.envs(of: s.session.ref.machineID).first { $0.envID == e }.map(envName)
-                ?? (e.hasPrefix("wsl:") ? "WSL " + e.dropFirst(4) : e)
-        return [s.machine, env, hubs.count > 1 ? hub?.name : nil].compactMap { $0 }.filter { !$0.isEmpty }
+        placeName(hubId: s.hubId, machineId: s.session.ref.machineID, envId: s.session.ref.envID, machine: s.machine)
+    }
+
+    func placeName(hubId: String, machineId: String, envId: String, machine: String) -> String {
+        let hub = hub(hubId)
+        let env = envId == "native" || envId.isEmpty ? nil
+            : hub?.fleet.envs(of: machineId).first { $0.envID == envId }.map(envName)
+                ?? (envId.hasPrefix("wsl:") ? "WSL " + envId.dropFirst(4) : envId)
+        return [machine, env, hubs.count > 1 ? hub?.name : nil].compactMap { $0 }.filter { !$0.isEmpty }
             .joined(separator: " · ")
     }
 }

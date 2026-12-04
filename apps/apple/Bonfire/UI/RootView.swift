@@ -86,6 +86,7 @@ struct RootView: View {
         case emoji(hubId: String, key: String)
         case rename(hubId: String, key: String)
         case keeper(KeeperAsk)
+        case addProject(hubId: String?)
         var id: String {
             switch self {
             case .pair: "pair"
@@ -97,6 +98,7 @@ struct RootView: View {
             case .emoji(let hubId, let key): "emoji|\(hubId)|\(key)"
             case .rename(let hubId, let key): "rename|\(hubId)|\(key)"
             case .keeper(let a): "keeper|\(a.project ?? "")|\(a.at?.hubId ?? "")|\(a.at?.machineId ?? "")"
+            case .addProject(let hubId): "addProject|\(hubId ?? "")"
             }
         }
     }
@@ -208,8 +210,22 @@ struct RootView: View {
                     withTransaction(still) { activeNavigator(for: hubId).open(.session(hub: hubId, key: key)) }
                     sheet = nil
                 }
+            case .addProject(let hubId):
+                HAddProjectSheet(hubs: hubs, spaceId: hubId) { targetHubId, proj in
+                    openProject(hubId: targetHubId, project: proj)
+                    sheet = nil
+                }
             }
         }
+        #if DEBUG
+        .onAppear {
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_ADD_PROJECT"] == "1",
+               sheet == nil,
+               hubs.canAddProject(in: hubs.activeHub?.id) {
+                sheet = .addProject(hubId: hubs.activeHub?.id)
+            }
+        }
+        #endif
         .onChange(of: inbox.kindle) { _, k in
             if k != nil && !hubs.hubs.isEmpty { sheet = .pair }
         }
@@ -352,6 +368,7 @@ struct RootView: View {
             changeAvatar: { sheet = .emoji(hubId: $0, key: $1) },
             rename: { sheet = .rename(hubId: $0, key: $1) },
             askKeeper: { sheet = .keeper($0) },
+            addProject: { sheet = .addProject(hubId: $0) },
             scanApprove: { sheet = .scanApprove },
             openPairApproval: { sheet = .pairApproval($0) }
         )
@@ -362,6 +379,27 @@ struct RootView: View {
             return spaceMemory.navigator(for: hubId ?? hubs.activeHub?.id ?? "")
         }
         return navs(tab)
+    }
+
+    private func openProject(hubId: String, project: HubProject) {
+        let loc = project.locations.first
+        let place = loc.map { KeeperPlace(hubId: hubId, machineId: $0.machineID, envId: $0.envID, cwd: $0.dir) }
+        let route = Route.project(project.name, at: place, hubId: hubId, projectId: project.id)
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            if AppLayout.current == .h {
+                hubs.selectSpace(hubId)
+                let nav = spaceMemory.navigator(for: hubId)
+                if sizeClass == .regular {
+                    nav.detail = route
+                } else {
+                    nav.open(route)
+                }
+            } else {
+                navs(tab).open(route)
+            }
+        }
     }
 
     /// Shows the session's page at once and starts it; once it has

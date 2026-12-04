@@ -394,36 +394,67 @@ struct HSidebar: View {
             if !query.isEmpty {
                 searchSections(query: query, projects: allProjects, sessions: listed, machines: machines, hubId: activeId ?? "")
             } else {
-                if !projects.isEmpty {
+                let canAdd = hubs.canAddProject(in: activeId)
+                let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
+                if !projects.isEmpty || canAdd {
                     let home = HHome(listed, includeStale: true)
                     Section {
-                        ForEach(projects) { p in
-                            // A Leader whose Worker asks counts, as its row on the home shows (askingWorker).
-                            // Unreviewed notes / evidence never get a red dot (ui-guidelines 4.3).
-                            let state = projectTreeState(for: p, children: home.sections.children)
-                            Button { nav.open(.project(p.name, hubId: p.hubId, projectId: p.projectId)) } label: {
-                                HStack(spacing: 10) {
-                                    ProjectFace(project: p, size: 28)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(projectTitle(p.name)).foregroundStyle(Color.primary).lineLimit(1)
-                                        if p.machines.count > 1 {
-                                            Text(p.machines.joined(separator: " · "))
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
+                        if projects.isEmpty {
+                            Button { actions.addProject(activeId) } label: {
+                                Label("添加项目", systemImage: "plus")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.bordered)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        } else {
+                            ForEach(projects) { p in
+                                // A Leader whose Worker asks counts, as its row on the home shows (askingWorker).
+                                // Unreviewed notes / evidence never get a red dot (ui-guidelines 4.3).
+                                let state = projectTreeState(for: p, children: home.sections.children)
+                                let note: String? = duplicateNames.contains(p.name)
+                                    ? AddProjectDisplay.disambiguator(for: p, fleet: activeHub?.fleet)
+                                    : (p.machines.count > 1 ? p.machines.joined(separator: " · ") : nil)
+                                Button { nav.open(.project(p.name, hubId: p.hubId, projectId: p.projectId)) } label: {
+                                    HStack(spacing: 10) {
+                                        ProjectFace(project: p, size: 28)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(projectTitle(p.name)).foregroundStyle(Color.primary).lineLimit(1)
+                                            if let note, !note.isEmpty {
+                                                Text(note)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: 4)
+                                        if state != .idle {
+                                            HStateMark(kind: state, size: 9)
+                                                .accessibilityHidden(true)
                                         }
                                     }
-                                    Spacer(minLength: 4)
-                                    if state != .idle {
-                                        HStateMark(kind: state, size: 9)
-                                            .accessibilityHidden(true)
-                                    }
+                                    .contentShape(.rect)
                                 }
-                                .contentShape(.rect)
+                                .accessibilityLabel("项目 \(projectTitle(p.name))" + (note.map { "，\($0)" } ?? "") + (state == .idle ? "" : "，\(state.label)"))
                             }
-                            .accessibilityLabel("项目 \(projectTitle(p.name))" + (state == .idle ? "" : "，\(state.label)"))
                         }
-                    } header: { title("项目") }
+                    } header: {
+                        HStack(spacing: 6) {
+                            title("项目")
+                            Spacer(minLength: 0)
+                            if canAdd {
+                                Button { actions.addProject(activeId) } label: {
+                                    Image(systemName: "plus")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 44, height: 32, alignment: .trailing)
+                                        .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("添加项目")
+                            }
+                        }
+                    }
                 }
                 if let activeHub, !machines.isEmpty {
                     Section {

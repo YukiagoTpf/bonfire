@@ -34,7 +34,7 @@ export function NeedYouList({
 
   return (
     <section aria-label="需要你" className={variant === "list" ? "flex flex-col gap-0.5" : undefined}>
-      <div className={cn("flex items-center justify-between px-3 pb-1", variant === "tree" ? "pt-4" : "pt-2")}>
+      <div className={cn("flex items-center justify-between pb-1", variant === "tree" ? "px-4 pt-4" : "px-3 pt-2")}>
         <h2 className="text-xs font-medium text-secondary">需要你</h2>
         <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-danger-solid px-1.5 text-2xs font-medium text-on-danger-solid tabular-nums">
           {waitingCount}

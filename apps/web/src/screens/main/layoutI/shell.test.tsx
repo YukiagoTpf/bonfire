@@ -224,4 +224,58 @@ describe("Layout I shell & desktop title bar", () => {
     expect(treeSolo).not.toContain("data-draft-mark=");
     expect(html).toContain("草稿");
   });
+
+  it("aligns project avatars under the 项目 heading without an empty gutter, puts toggles at the trailing edge, and indents child Leaders with a tree guide", () => {
+    const withEmptyProject = new FakeTransport({
+      title: "tree-hierarchy",
+      snapshot: () => {
+        const snap = SCENARIOS.default.snapshot();
+        snap.projects.push({
+          id: "empty-repo",
+          name: "empty-repo",
+          keys: ["path:m-1/native/home/me/empty-repo"],
+          locations: [{ machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/empty-repo" }],
+          machines: ["my-mac"],
+          dirs: ["/home/me/empty-repo"],
+          createdAt: snap.now - 10_000,
+          rev: 1,
+        });
+        return snap;
+      },
+    });
+    const html = renderToStaticMarkup(
+      <TransportProvider transport={withEmptyProject}>
+        <RepoSidebar
+          view={{ kind: "fire-keeper" }}
+          expanded={{ "acme-api": true }}
+          onToggleProject={() => {}}
+          onView={() => {}}
+          onNewSession={() => {}}
+        />
+      </TransportProvider>,
+    );
+
+    // 「项目」 heading uses px-4 (16 px) matching mx-2 + pl-2 (8 + 8 = 16 px) on project rows.
+    expect(html).toMatch(/<h2[^>]*class="[^"]*px-4[^"]*"[^>]*>项目<\/h2>/u);
+
+    // Expandable row puts [data-repo] before [data-project-toggle] (trailing chevron, no left gutter).
+    const acmeIdx = html.indexOf('data-repo="acme-api"');
+    const toggleIdx = html.indexOf('data-project-toggle="acme-api"');
+    expect(acmeIdx).toBeGreaterThan(-1);
+    expect(toggleIdx).toBeGreaterThan(acmeIdx);
+
+    // Non-expandable project has no toggle button and no reserved empty w-6 gutter.
+    const emptyRow = html.match(/<div class="mx-2 flex min-h-ctl-row items-center rounded-md[^"]*">(?:(?!<\/div>)[\s\S])*data-repo="empty-repo"[\s\S]*?<\/div>/u)?.[0];
+    expect(emptyRow).toBeDefined();
+    expect(emptyRow).not.toContain("data-project-toggle");
+    expect(emptyRow).not.toContain("w-6");
+
+    // Expanded Leader list indents past the parent avatar with a vertical guide line and secondary text.
+    const childList = html.match(/<ul aria-label="acme-api 的任务"[^>]*>[\s\S]*?<\/ul>/u)?.[0];
+    expect(childList).toBeDefined();
+    expect(childList).toMatch(/<ul[^>]*class="[^"]*ml-6[^"]*border-l border-border[^"]*pl-2[^"]*"/u);
+    const loginChild = childList?.match(/<button[^>]*data-tree-session="claude:l-login"[^>]*>/u)?.[0];
+    expect(loginChild).toContain("text-sm");
+    expect(loginChild).toContain("text-secondary");
+  });
 });

@@ -74,8 +74,10 @@ func TestLedgerProjectsRequestsAndMerge(t *testing.T) {
 	h := newTestHub(t)
 	d := h.connect(t)
 	primary := ledgerSession("claude:a", "example.com/team/primary", "/home/me/primary")
-	copy := ledgerSession("claude:b", primary.GetRepoKey(), "/home/me/clone")
+	copy := ledgerSession("claude:b", primary.GetRepoKey(), "/home/me/primary/src")
 	extra := ledgerSession("claude:c", "example.com/team/extra", "/home/me/extra")
+	seedProject(t, h, "native", primary.Cwd, primary.GetRepoKey())
+	seedProject(t, h, "native", extra.Cwd, extra.GetRepoKey())
 	d.send(t, sessionsReport(primary, copy, extra))
 	a, b, c := waitProject(t, h, primary.SessionId), waitProject(t, h, copy.SessionId), waitProject(t, h, extra.SessionId)
 	if a != b || a == c {
@@ -146,7 +148,7 @@ func TestLedgerProjectsRequestsAndMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := callLedger(t, owner, merge).GetProject()
-	if got.Id != c || len(got.Keys) != 2 || len(got.Locations) != 3 {
+	if got.Id != c || len(got.Keys) != 1 || len(got.Locations) != 1 || got.Locations[0].Dir != extra.Cwd {
 		t.Fatal(got)
 	}
 	changes := owner.take(t, 3)
@@ -180,6 +182,7 @@ func TestLedgerProjectsRequestsAndMerge(t *testing.T) {
 func TestLedgerTaskDedupeAndAgentPermissions(t *testing.T) {
 	r := newTeamRig(t)
 	keeper := ledgerSession("claude:k", "example.com/team/repo", "/home/me/repo")
+	seedProject(t, r.testHub, "native", keeper.Cwd, keeper.GetRepoKey())
 	r.put(t, keeper)
 	project := waitProject(t, r.testHub, keeper.SessionId)
 	r.setRole(t, keeper.SessionId, pb.SessionRole_SESSION_ROLE_KEEPER)
@@ -253,6 +256,7 @@ func TestLedgerTaskDedupeAndAgentPermissions(t *testing.T) {
 		return r.findTaskLocked(r.skey(leader)).GetState() == pb.TaskState_TASK_STATE_DONE
 	})
 	target := ledgerSession("claude:target", "example.com/team/target", "/home/me/target")
+	seedProject(t, r.testHub, "native", target.Cwd, target.GetRepoKey())
 	r.put(t, target)
 	destination := waitProject(t, r.testHub, target.SessionId)
 	callLedger(t, owner, &pb.Envelope{Body: &pb.Envelope_MergeProjects{MergeProjects: &pb.MergeProjects{
@@ -281,6 +285,7 @@ func TestLedgerEndTurnDigestDeduplicates(t *testing.T) {
 	h := newTestHub(t)
 	d := h.connect(t)
 	s := ledgerSession("claude:digest", "example.com/team/repo", "/home/me/repo")
+	seedProject(t, h, "native", s.Cwd, s.GetRepoKey())
 	d.send(t, sessionsReport(s))
 	p := waitProject(t, h, s.SessionId)
 	turn := &pb.Turn{TurnId: "turn-a", SeqFrom: 1, EndedAtMs: 1234}
@@ -326,6 +331,7 @@ func TestLedgerFireKeeperAndHandoff(t *testing.T) {
 		}}}, nil
 	}
 	d.mu.Unlock()
+	seedProject(t, h, "native", "/home/me/repo", "example.com/team/repo")
 	d.send(t, sessionsReport(ledgerSession("claude:solo", "example.com/team/repo", "/home/me/repo")))
 	p := waitProject(t, h, "claude:solo")
 	owner := ledgerClient(t, h, ledgerOwner)
@@ -435,13 +441,11 @@ func TestLedgerFireKeeperAndHandoff(t *testing.T) {
 func TestLedgerHandoffRecoveryKeepsOneEntry(t *testing.T) {
 	h := newTestHub(t)
 	ref := &pb.SessionRef{MachineId: h.dev.ID, EnvId: "runtime", SessionId: "fire"}
+	project := seedProject(t, h, "runtime", "/home/me/repo", "example.com/team/repo")
 	h.mu.Lock()
 	p := h.sessionLocked(&pb.SessionRef{MachineId: h.dev.ID, EnvId: "runtime", SessionId: "work"})
 	p.sum.Cwd = "/home/me/repo"
-	if err := h.assignProjectLocked(p.sum, "example.com/team/repo", ""); err != nil {
-		h.mu.Unlock()
-		t.Fatal(err)
-	}
+	p.sum.ProjectId = project.Id
 	s := h.sessionLocked(ref)
 	s.sum.Role = fireKeeperRole
 	draft, err := h.draftHandoffLocked(s.sum, &pb.DraftHandoff{Project: p.sum.ProjectId, Text: "prepared before restart"})

@@ -32,6 +32,7 @@ const usage = `usage:
   firelink setup [-dist <dir>] [-y] ...            set this server up as a hub, as root (firelink setup -h)
   firelink init [-name <hub name>]                 create the database
   firelink serve                                   run the hub
+  firelink projects unsplit                        restore pre-migration projects with the hub stopped
   firelink kindle machine <name>                   pairing code for a machine
   firelink kindle device <name> [-limited]         pairing code for a phone, tablet or CLI
   firelink devices                                 list paired machines and devices
@@ -74,6 +75,8 @@ func main() {
 		err = initCmd(args)
 	case "serve":
 		err = serveCmd(args)
+	case "projects":
+		err = projectsCmd(args)
 	case "plugin":
 		err = firelinkPluginCmd(args)
 	case hubplugin.BootstrapCommand:
@@ -121,7 +124,9 @@ func flags(fs *flag.FlagSet, args []string) ([]string, *string) {
 	}
 }
 
-func openStore(cfg *Config) (*hub.Store, error) {
+func openStore(cfg *Config) (*hub.Store, error) { return openStoreWith(cfg, hub.OpenStore) }
+
+func openStoreWith(cfg *Config, open func(string) (*hub.Store, error)) (*hub.Store, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -129,7 +134,7 @@ func openStore(cfg *Config) (*hub.Store, error) {
 		return nil, err
 	}
 	path := filepath.Join(cfg.DataDir, "hub.db")
-	s, err := hub.OpenStore(path)
+	s, err := open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +176,17 @@ func initCmd(args []string) error {
 }
 
 func serveCmd(args []string) error {
-	cfg, s, _, err := setup(args, nil)
+	_, configPath := flags(flag.NewFlagSet("serve", flag.ContinueOnError), args)
+	cfg, err := loadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	lock, err := lockHub(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	s, err := openStoreWith(cfg, hub.OpenServerStore)
 	if err != nil {
 		return err
 	}

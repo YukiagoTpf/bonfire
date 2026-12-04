@@ -281,6 +281,9 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	h.renewLiveWatches(m)
 
 	w := &pb.DaemonWelcome{HubId: h.ID, MachineId: m, ServerVersion: version.Version, Capabilities: []string{protocol.CapTeams, protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync, protocol.CapPairRequests, protocol.CapRestoreDraft}}
+	if protocol.HasCap(d.caps, protocol.CapAddProject) {
+		w.Capabilities = append(w.Capabilities, protocol.CapAddProject)
+	}
 	if d.supportsPlugins() {
 		w.Capabilities = append(w.Capabilities, protocol.CapPlugins)
 	}
@@ -452,9 +455,15 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		applyReportedBrief(sum, ds, d.link != nil)
 		if d.link == nil {
 			if ds.RepoKey != nil {
-				if err := h.assignProjectLocked(sum, ds.GetRepoKey(), ds.GetRepoRoot()); err != nil {
+				if _, err := projectRemote(m, ds.GetRepoKey()); err == nil {
+					sum.RepoKey = ds.GetRepoKey()
+				} else {
 					h.log.Warn("repository identity rejected", "session", skey, "err", err)
 				}
+			}
+			sum.ProjectId = h.ledger.dirs.deepest(m, r.EnvId, sum.Cwd)
+			if sum.Role == fireKeeperRole || ds.TeamRole == fireKeeperRole {
+				sum.RepoKey, sum.ProjectId = "", ""
 			}
 			h.applyTurnDigestLocked(skey, s, ds)
 		}

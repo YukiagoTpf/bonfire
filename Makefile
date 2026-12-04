@@ -40,8 +40,9 @@ build-windows:
 
 # Everything a new network needs, in dist/<version>/ with SHA256SUMS: the
 # hub for Linux, bonfire and holder for every system (docs/deploy.md §6).
-# WITH_DESKTOP=1 adds both desktop packages. Signed with the key at
-# BONFIRE_SIGNING_KEY when it is there (docs/deploy.md §8).
+# WITH_DESKTOP=1 adds both desktop packages; the macOS one is signed and
+# notarized when the Mac has the identity (see desktop-package-mac). Signed
+# with the key at BONFIRE_SIGNING_KEY when it is there (docs/deploy.md §8).
 DIST := dist/$(VERSION)
 BONFIRE_SIGNING_KEY ?= $(HOME)/.config/bonfire/secrets/release-signing-ed25519.pem
 DESKTOP_ARCHIVES := desktop-darwin-arm64.zip desktop-windows-amd64.exe
@@ -138,6 +139,12 @@ desktop-daemon-win:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DESKTOP)/resources/daemon-win/bonfire-linux ./cmd/bonfire
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o $(DESKTOP)/resources/daemon-win/holder-linux ./cmd/bonfire-holder
 
+# Signs with the first Developer ID Application identity in the login
+# keychain (BONFIRE_MAC_SIGN_IDENTITY overrides), notarizes with the
+# notarytool keychain profile BONFIRE_MAC_NOTARY_PROFILE (default
+# bonfire-notary), staples, then checks the zip with codesign, stapler and
+# spctl. BONFIRE_MAC_NOTARIZE=0 signs only. Without an identity it builds an
+# ad-hoc test package and warns (docs/desktop.md section 6).
 desktop-package-mac: desktop desktop-deps desktop-daemon-mac
 	keys="$$(go run -ldflags "$(LDFLAGS)" ./tools/releasekey public-keys)" && cd $(DESKTOP) && \
 		BONFIRE_DESKTOP_BUILD="$(BUILD)" BONFIRE_DESKTOP_RELEASE_KEYS="$$keys" ELECTRON_BUILDER_CACHE="$$PWD/.cache/builder-mac" npm run package:mac

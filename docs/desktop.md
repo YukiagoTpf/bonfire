@@ -102,10 +102,25 @@
 
 - 用 electron-builder。与 Forge 都是 MIT，选它的 macOS DMG/ZIP 和 Windows NSIS。固定版本并在引入时把许可证和实际打入的第三方组件登记到 `THIRD_PARTY_NOTICES.md`。[builder 许可证](https://github.com/electron-userland/electron-builder/blob/master/LICENSE) · [Forge 许可证](https://github.com/electron/forge/blob/main/LICENSE) · [NSIS 配置](https://www.electron.build/docs/nsis/)
 - Windows 用当前用户安装。桌面进程名是 `BonfireDesktop.exe`，给 NSIS 安装和升级单独识别。后续 daemon 的登录任务启动 GUI 子系统的 `bonfirew.exe`。终端里仍用 `bonfire.exe`。后台子进程用 `CREATE_NO_WINDOW`，沿用 `020442a` 与 `sysproc.HideWindow`，禁用 `DETACHED_PROCESS`。任务按用户区分并接入该用户原有的 `Bonfire` 任务。WSL 由 daemon 按现有规则管理，桌面照 hub 的环境列表显示。
-- macOS 发布用 Developer ID Application 加固运行时签名，再公证和 staple。首版若缺证书用 ad-hoc，标记为测试包。Windows 有证书时用 Authenticode 并加时间戳。首版可以 unsigned，注明 SmartScreen 可能提示或阻止。Firelink 新目标的发布包也用项目的发布钥匙签名，给公司 Firelink 的包另附在 GitHub prerelease。[Electron 签名](https://www.electronjs.org/docs/latest/tutorial/code-signing) · [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
+- macOS 发布用 Developer ID Application 加固运行时签名，再公证和 staple（做法见本节下面）。缺证书的电脑出 ad-hoc 测试包。Windows 有证书时用 Authenticode 并加时间戳。首版可以 unsigned，注明 SmartScreen 可能提示或阻止。Firelink 新目标的发布包也用项目的发布钥匙签名，给公司 Firelink 的包另附在 GitHub prerelease。[Electron 签名](https://www.electronjs.org/docs/latest/tutorial/code-signing) · [Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) · [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
 - `apps/desktop` 放主进程、preload 和打包。桌面入口、共享界面、protobuf、终端和业务状态在 `apps/web`。Node 24 以上用 `make desktop-check` 检查。在 Mac 上用 `make desktop-package-mac` 打 arm64 ZIP，用 `make desktop-package-win` 交叉打包 x64 NSIS。产物在 `apps/desktop/release/`。打包后可用 `make desktop-smoke-mac` 跑双空间测试。开会话的冒烟（布局 I 和 H 下开 Fire Keeper、给没有 Smith 的项目派活、打开已结束的 Smith、新建会话、回复里的链接交给系统浏览器）：先打包、在 `.cache/test/firelink` 放 macOS 版 Firelink，再从 `apps/desktop` 跑 `node scripts/smoke-open-session-mac.cjs`。它用 `/tmp` 下的临时 Firelink、daemon 和假 agent，不碰本机在跑的 daemon。
 - 验证 macOS 通知时，先交叉编译 `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o apps/desktop/.cache/test/notify-hub ./internal/hub`。把这个测试程序放到 Mac 上相同的相对路径，从 `apps/desktop` 跑 `node scripts/smoke-notify-mac.cjs`。它启动临时 Firelink 和假手机推送器，用打包应用检查系统通知。
-- macOS 打包从登录钥匙串找 Developer ID Application，没有就用 ad-hoc。首版两条命令只生成本地包。可在 `apps/desktop/.cache/runtime/` 放官方 Electron ZIP，打包前会核对固定版本的 SHA-256。[Electron Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
+- macOS 签名和公证（`apps/desktop/scripts/package.cjs`）：
+
+  | 情况 | 结果 |
+  | --- | --- |
+  | 登录钥匙串有 Developer ID Application，notarytool 的钥匙串 profile 可用 | 签名、公证、staple，再核对 ZIP（见下） |
+  | 有证书，`BONFIRE_MAC_NOTARIZE=0` | 只签名，打警告。下载后 Gatekeeper 照样拦，只给本机测 |
+  | 有证书，profile 不在或凭据失败 | 上传前就报错，不出半成品 |
+  | 没有证书（CI、别人的电脑） | ad-hoc 测试包，打警告。不开加固运行时：否则库校验拒绝同样 ad-hoc 签名的 Electron 框架，应用起不来。下载后会被说「已损坏」或「无法验证开发者」 |
+
+  - 签名身份和 profile 名不进仓库。`BONFIRE_MAC_SIGN_IDENTITY` 指定身份（名字或 SHA-1，`-` 强制 ad-hoc），默认取钥匙串里第一个 Developer ID Application。`BONFIRE_MAC_NOTARY_PROFILE` 指定 profile，默认 `bonfire-notary`。profile 用 `xcrun notarytool store-credentials` 存进钥匙串。
+  - 加固运行时。主程序和 Electron 的 helper 只给 `com.apple.security.cs.allow-jit`（V8 要用）。`Resources/daemon` 里的 bonfire 和 holder 单独签，不给任何 entitlement（`scripts/sign-mac.cjs`）。框架、helper、daemon 都带时间戳签名，公证才收。
+  - 公证用 electron-builder 自带的流程（`APPLE_KEYCHAIN_PROFILE`），先 staple 进 `Bonfire.app`，再打 ZIP。ZIP 里的应用离线也能过 Gatekeeper。
+  - 打完核对 ZIP 本身：用 `ditto -x -k` 解开（和更新器一样），`codesign --verify --deep --strict`；公证过的还跑 `stapler validate`，加上隔离属性后 `spctl --assess` 要通过。任何一步失败，命令失败。
+  - 整包更新时，桌面解开 ZIP 后也跑 `codesign --verify --deep --strict`，签名坏了就不装。解包、暂存、替换都用 `ditto` 和改名，签名和 staple 原样保留。桌面自己写的文件不带隔离属性。
+  - 从 ad-hoc 版更新到签名版后，第一次读配对 token 时，macOS 可能问一次能否访问钥匙串里的「Bonfire Safe Storage」：ad-hoc 签名每版都变，Developer ID 签名以后不变。点「始终允许」。
+- 可在 `apps/desktop/.cache/runtime/` 放官方 Electron ZIP，打包前会核对固定版本的 SHA-256。[Electron Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses)
 
 | 阶段 | 验收 |
 | --- | --- |

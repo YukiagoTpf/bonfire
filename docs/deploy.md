@@ -953,6 +953,8 @@ iOS 和 Android 先直连公司 hub；连不上再经个人 hub 的 HTTPS `CONNE
 - 生成钥匙：`go run ./tools/releasekey keygen <路径>`。写 0600，只打印公钥，不覆盖已有的文件。
 - `make dist` 最后签名：`BONFIRE_SIGNING_KEY`（默认第 8.2 节的路径）在就签，不在就警告一句、不签。
 - 桌面发版在 Mac 跑 `make dist WITH_DESKTOP=1`。它把两个桌面包放进同一个 dist，再生成并签名 `SHA256SUMS`。两个包用同一个 Git build，版本名取桌面 `package.json`。默认 `make dist` 仍只打原来的包。
+- 发版的 Mac 要有 Developer ID Application 证书（登录钥匙串）和 notarytool 的钥匙串 profile（默认 `bonfire-notary`，`BONFIRE_MAC_NOTARY_PROFILE` 可换）。macOS 包会签名、公证、staple，多花几分钟上传和等 Apple。没有证书时只出 ad-hoc 测试包并警告，这样的包不要发给别人：下载后 Gatekeeper 会拦。细节见 `desktop.md` 第 6 节。
+- 发之前看一眼：`codesign -dv --verbose=2` 解开的 `Bonfire.app`，`Authority=Developer ID Application`，`flags` 有 `runtime`；`spctl -a -vvv -t exec` 写 `source=Notarized Developer ID`。打包命令已经自动核过，这一步是给人看的。
 - 先升级 Firelink，再在 hub 上运行 `firelink release <dist 目录>`。`SHA256SUMS` 列了桌面包就一并提供。没有桌面包的旧 dist 照常发布。
 - 签之前检查这把钥匙是编进程序的那把（`RELEASE_PUBKEYS`），不是就报错：签了也没用，程序会拒绝。
 - 单独签、验：`go run ./tools/releasekey sign <私钥> <dist 目录>`、`go run ./tools/releasekey verify <dist 目录>`。

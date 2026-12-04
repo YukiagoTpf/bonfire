@@ -170,6 +170,10 @@ async function verifyMacBundle(bundle, release) {
       packaged.version !== release.version || Number(packaged.bonfireBuild) !== release.build) {
     throw new Error('macOS bundle does not match the desktop release');
   }
+  // The release key already vouches for the archive. This catches an
+  // extraction that broke the code signature, which macOS would otherwise
+  // only report when the replaced app fails to open.
+  await runFile('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 5 * 60_000 });
 }
 
 async function detached(command, args, stdio = 'ignore') {

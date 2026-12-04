@@ -1,9 +1,10 @@
 import { useState } from "react";
 
 import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
-import { useHub } from "@/model/hub";
+import { useHub, useTransport } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
+import { isLaunchEnv, projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { BackButton } from "@/ui/BackButton";
@@ -22,6 +23,7 @@ import { Changes, editsOf, LeaderChecklist } from "../layoutI/Inspector";
 import { sessionState } from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import type { OpenSession } from "../parts";
+import NewSessionForm from "../NewSessionForm";
 import { NoSmith, StartSmithComposer } from "../StartSmithComposer";
 import { nameOf } from "./names";
 import "./safeArea.css";
@@ -126,11 +128,15 @@ export function ConversationScreen({
   onSmithStarted?: OpenSession;
 }) {
   const hub = useHub();
+  const transport = useTransport();
+  const localMachine = useLocalMachine()?.machineId;
   const session = sessionById(hub, sessionId);
   const [workersOpen, setWorkersOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [launchingProjectId, setLaunchingProjectId] = useState<string | null>(null);
   const [leaderTab, setLeaderTab] = useState<LeaderTab>("checklist");
   const [smithTab, setSmithTab] = useState<ProjectSegment>("log");
+  const launchEnvs = hub.envs.filter(isLaunchEnv);
 
   if (!session) {
     return (
@@ -304,12 +310,39 @@ export function ConversationScreen({
                     }
                   : undefined
               }
+              onNewSession={(id) => {
+                setInspectorOpen(false);
+                setLaunchingProjectId(id);
+              }}
             />
           ) : edits.length > 0 || !hasBgTasks ? (
             <Changes session={session} edits={edits} />
           ) : null}
           <BackgroundTaskHistory session={session} tasks={bgTasks} inset />
         </div>
+      </Sheet>
+
+      <Sheet
+        open={launchingProjectId !== null}
+        onOpenChange={(open) => {
+          if (!open) setLaunchingProjectId(null);
+        }}
+        title="新建会话"
+      >
+        {launchingProjectId !== null ? (
+          <NewSessionForm
+            envs={launchEnvs}
+            machineId={localMachine}
+            locations={projectById(hub, launchingProjectId)?.locations}
+            transport={transport}
+            close={() => setLaunchingProjectId(null)}
+            closeLabel="取消"
+            opened={(id) => {
+              setLaunchingProjectId(null);
+              onOpenSession(id);
+            }}
+          />
+        ) : null}
       </Sheet>
     </>
   );

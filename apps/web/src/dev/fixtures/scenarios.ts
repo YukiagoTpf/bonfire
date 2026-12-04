@@ -53,6 +53,10 @@ export interface Scenario {
     startDelayMs?: number;
     /** Fail startSession/resumeSession on a herdr env with `host_unavailable`. */
     startHostProblem?: HostProblemInput;
+    /** Resolve browseFolders without waiting on setTimeout (for paused-clock gallery states & fast tests). */
+    instantFolders?: boolean;
+    /** Simulated error code for addProject in scenarios/tests. */
+    addProjectError?: "not_found" | "forbidden" | "env_offline" | "timeout" | "internal";
   };
 }
 
@@ -612,7 +616,7 @@ function noFireKeeperNonOwner(): HubSnapshot {
 /** Legacy hub that did not advertise `ledger` capability: degrades cleanly (§12.7). */
 function legacyHubNoLedger(): HubSnapshot {
   const snap = baseSnapshot();
-  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, ledger: false, plugins: false } };
+  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, ledger: false, plugins: false, addProject: false } };
   snap.ledgers = {};
   snap.plugins = {};
   snap.sessions = snap.sessions.filter((s) => s.id !== "claude:s-scratch");
@@ -620,6 +624,22 @@ function legacyHubNoLedger(): HubSnapshot {
 }
 
 /** A session with prompt attachments, turn images, and shared files (HTML stays downloadable, never rendered as HTML). */
+function addProjectShowcase(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.envs.push({
+    machineId: "m-1",
+    machineName: "my-mac",
+    envId: "wsl:Ubuntu",
+    name: "wsl:Ubuntu",
+    online: true,
+    hostState: "ready",
+    launchable: true,
+    hostKind: "runtime",
+    caps: ["folders"],
+  });
+  return snap;
+}
+
 function withTurnMedia(): HubSnapshot {
   const snap = baseSnapshot();
   const id = "claude:s-slog";
@@ -1031,6 +1051,11 @@ export const SCENARIOS = {
     fake: { conflictNoteIds: ["ln-1"] },
   },
   "legacy-hub": { title: "旧 Firelink（无 ledger 能力，降级显示）", snapshot: legacyHubNoLedger },
+  "add-project": {
+    title: "添加项目面板（分组建议、分支与远程提示）",
+    snapshot: addProjectShowcase,
+    fake: { instantFolders: true },
+  },
   earlier: {
     title: "有更早的对话（按需翻页，不跳滚动条）",
     snapshot: withEarlierTurns,

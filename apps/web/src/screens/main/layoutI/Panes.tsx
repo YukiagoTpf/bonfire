@@ -513,7 +513,7 @@ export function SmithPane({
             />
           </TerminalDock>
         ) : (
-          <NoSmith project={repo.project} projectId={projectId} />
+          <NoSmith project={repo.project} projectId={projectId} onSessionCreated={onOpen} />
         )}
       </div>
       {activeSmith ? (

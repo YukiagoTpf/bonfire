@@ -34,6 +34,7 @@ const MAX_ENTRY_LEN = 500;
 const COUNT_THRESHOLD = 450;
 const LONG_ENTRY_CHARS = 120;
 const SETTLE_HOLD_MS = 1500;
+const EMPTY_ENTRIES: LedgerEntry[] = [];
 
 const SOURCE_ICON: Record<LedgerSource, Icon> = {
   session: TerminalIcon,
@@ -77,7 +78,7 @@ export function LedgerLogTab({
   const [holding, setHolding] = useState(false);
   const [heldEntries, setHeldEntries] = useState<LedgerEntry[] | null>(null);
   const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const liveEntries = ledger?.entries ?? [];
+  const liveEntries = ledger?.entries ?? EMPTY_ENTRIES;
 
   useEffect(() => () => clearTimeout(settleTimer.current), []);
 

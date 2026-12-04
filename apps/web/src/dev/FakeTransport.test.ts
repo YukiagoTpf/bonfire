@@ -381,4 +381,58 @@ describe("FakeTransport", () => {
       fail.dispose();
     }
   });
+
+  it("browses grouped suggestions and typed paths, adds projects idempotently, and re-attaches live sessions", async () => {
+    const t = new FakeTransport({
+      title: "add-project",
+      snapshot: () => {
+        const snap = baseSnapshot();
+        snap.sessions.push({
+          id: "m-1/native/claude:solo-ui-kit",
+          title: "整理按钮 tokens",
+          project: "",
+          machine: "my-mac",
+          agent: "claude",
+          role: "solo",
+          attention: "quiet",
+          cwd: "/home/me/work/ui-kit/packages/core",
+          models: ["claude-sonnet-4-6"],
+          model: "claude-sonnet-4-6",
+          efforts: ["low", "medium", "high"],
+          startedAt: NOW,
+          updatedAt: NOW,
+          busyDefault: "after_turn",
+          caps: snap.sessions[0]!.caps,
+          handoffs: [],
+        });
+        return snap;
+      },
+      fake: { instantFolders: true },
+    });
+    try {
+      const suggestions = await t.browseFolders({ machineId: "m-1", envId: "native" });
+      expect(suggestions.home).toBe("/home/me");
+      expect(suggestions.folders.some((f) => f.source === "running" && f.agent === "codex")).toBe(true);
+      expect(suggestions.folders.some((f) => f.source === "scan" && f.name === "ui-kit" && f.remote === "github.com/acme/ui-kit")).toBe(true);
+
+      const children = await t.browseFolders({ machineId: "m-1", envId: "native", path: "~/work/" });
+      expect(children.dir).toBe("/home/me/work");
+      expect(children.folders.map((f) => f.name)).toEqual(["billing", "ui-kit"]);
+
+      await expect(t.browseFolders({ machineId: "m-1", envId: "native", path: "/missing/dir" })).rejects.toThrow("找不到这个文件夹");
+      await expect(t.browseFolders({ machineId: "m-1", envId: "native", path: "/etc/forbidden" })).rejects.toThrow("不允许访问");
+
+      const added = await t.addProject({ machineId: "m-1", envId: "native", dir: "/home/me/work/ui-kit" });
+      expect(added.id).toBe("dir:m-1:native:/home/me/work/ui-kit");
+      expect(added.name).toBe("ui-kit");
+      expect(added.remote).toBe("github.com/acme/ui-kit");
+      expect(t.getSnapshot().projects.some((p) => p.id === added.id)).toBe(true);
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/claude:solo-ui-kit")?.projectId).toBe(added.id);
+
+      const again = await t.addProject({ machineId: "m-1", envId: "native", dir: "/home/me/work/ui-kit" });
+      expect(again.id).toBe(added.id);
+    } finally {
+      t.dispose();
+    }
+  });
 });

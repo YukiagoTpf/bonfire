@@ -10,6 +10,7 @@ import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { boardEntryTitle } from "@/screens/board/boardState";
 import { AddIcon, BoardIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
+import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Separator } from "@/ui/Separator";
@@ -49,6 +50,7 @@ export function RepoSidebar({
   onView,
   onJumpAsk,
   onNewSession,
+  onAddProject,
 }: {
   view: View;
   expanded?: Readonly<Record<string, boolean>>;
@@ -56,6 +58,7 @@ export function RepoSidebar({
   onView: (view: View) => void;
   onJumpAsk?: (item: NeedYouItem) => void;
   onNewSession?: () => void;
+  onAddProject?: () => void;
 }) {
   const hub = useHub();
   const local = useLocalMachine();
@@ -94,28 +97,13 @@ export function RepoSidebar({
             current ? "bg-selected" : "hover:bg-hover active:bg-selected",
           )}
         >
-          {hasChildren ? (
-            <button
-              type="button"
-              data-project-toggle={repo.key}
-              aria-expanded={isExpanded}
-              aria-label={`${isExpanded ? "收起" : "展开"} ${repo.project} 的任务`}
-              onClick={() => toggleProject(repo.key)}
-              className="ml-1 flex h-ctl-row w-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-tertiary outline-none hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
-            >
-              <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
-                <ForwardIcon aria-hidden className="size-3.5" />
-              </span>
-            </button>
-          ) : (
-            <span aria-hidden className="ml-1 w-6 shrink-0" />
-          )}
           <button
             type="button"
             data-repo={repo.key}
             aria-current={current ? "page" : undefined}
             aria-label={[
               repo.project,
+              repo.where ?? "",
               isAsking ? askSpoken(Math.max(askCount, 1)) : "",
               !isExpanded && liveLeaders.length ? `${liveLeaders.length} 个 Leader` : "",
               hasSmithDraft ? "草稿" : "",
@@ -123,13 +111,24 @@ export function RepoSidebar({
               .filter(Boolean)
               .join("，")}
             onClick={() => onView({ kind: "project", key: repo.key })}
-            className="flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-1 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+            className={cn(
+              "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+              repo.where && "py-1",
+              hasChildren ? "pr-1" : "pr-2",
+            )}
           >
             <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
-            <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+            {repo.where ? (
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{repo.project}</span>
+                <span className="truncate text-xs text-secondary">{repo.where}</span>
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+            )}
             {hasSmithDraft ? <DraftMark /> : null}
             {isExpanded ? (
-              repo.machine ? (
+              !repo.where && repo.machine ? (
                 <span className="max-w-16 shrink-0 truncate text-xs text-tertiary">{repo.machine.split(" · ")[0]}</span>
               ) : null
             ) : (
@@ -141,9 +140,23 @@ export function RepoSidebar({
               </>
             )}
           </button>
+          {hasChildren ? (
+            <button
+              type="button"
+              data-project-toggle={repo.key}
+              aria-expanded={isExpanded}
+              aria-label={`${isExpanded ? "收起" : "展开"} ${repo.project} 的任务`}
+              onClick={() => toggleProject(repo.key)}
+              className="relative mr-1 flex size-ctl-xs shrink-0 cursor-pointer items-center justify-center rounded-sm text-tertiary outline-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5"
+            >
+              <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
+                <ForwardIcon aria-hidden className="size-3.5" />
+              </span>
+            </button>
+          ) : null}
         </div>
         {isExpanded ? (
-          <ul aria-label={`${repo.project} 的任务`} className="flex flex-col gap-0.5 pt-0.5 pb-1">
+          <ul aria-label={`${repo.project} 的任务`} className="mt-0.5 mr-2 mb-1 ml-6 flex flex-col gap-0.5 border-l border-border pl-2">
             {liveLeaders.map((l) => {
               const state = sessionState(hub, l);
               const active = selectedSessionId === l.id;
@@ -156,8 +169,12 @@ export function RepoSidebar({
                     aria-label={`${nameOf(l)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${hasSessionDraft(l) ? "，草稿" : ""}`}
                     onClick={() => onView({ kind: "session", id: l.id })}
                     className={cn(
-                      "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-                      active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+                      "flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                      active
+                        ? "bg-selected text-text"
+                        : state === "unseen"
+                          ? "text-text hover:bg-hover active:bg-selected"
+                          : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
                     )}
                   >
                     <StateMark state={state} />
@@ -217,19 +234,29 @@ export function RepoSidebar({
             onSelectBoard={(id) => onView({ kind: "board", id })}
           />
           <section aria-label="项目">
-            <h2 className="px-3 pt-4 pb-1 text-xs font-medium text-secondary">项目</h2>
+            <div className="flex items-center justify-between gap-2 pt-4 pb-1 pr-2">
+              <h2 className="px-4 text-xs font-medium text-secondary">项目</h2>
+              {onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : null}
+            </div>
             {projects.length > 0 ? (
               <ul className="flex flex-col gap-0.5">{projects.map(renderProject)}</ul>
             ) : (
-              <p className="px-3 py-1 text-xs text-tertiary">还没有项目</p>
+              <div className="flex flex-col items-start gap-2 px-4 py-1">
+                <p className="text-xs text-tertiary">还没有项目</p>
+                {onAddProject ? (
+                  <Button variant="secondary" size="sm" onClick={onAddProject}>
+                    添加项目
+                  </Button>
+                ) : null}
+              </div>
             )}
           </section>
           {idleBoards.length > 0 ? (
             <section aria-label="看板" className="pt-2">
-              <div className="px-3 pb-2">
+              <div className="px-4 pb-2">
                 <Separator />
               </div>
-              <h2 className="px-3 pt-1 pb-1 text-xs font-medium text-secondary">看板</h2>
+              <h2 className="px-4 pt-1 pb-1 text-xs font-medium text-secondary">看板</h2>
               <ul className="flex flex-col gap-0.5">
                 {idleBoards.map((board) => {
                   const active = view.kind === "board" && view.id === board.id;
@@ -243,7 +270,7 @@ export function RepoSidebar({
                         aria-label={`${label}，打开看板`}
                         onClick={() => onView({ kind: "board", id: board.id })}
                         className={cn(
-                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                           active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                         )}
                       >
@@ -258,10 +285,10 @@ export function RepoSidebar({
           ) : null}
           {soloSessions.length > 0 ? (
             <section aria-label="独行" className="pt-2">
-              <div className="px-3 pb-2">
+              <div className="px-4 pb-2">
                 <Separator />
               </div>
-              <h2 className="px-3 pt-1 pb-1 text-xs font-medium text-secondary">独行</h2>
+              <h2 className="px-4 pt-1 pb-1 text-xs font-medium text-secondary">独行</h2>
               <ul className="flex flex-col gap-0.5">
                 {soloSessions.map((s) => {
                   const state = sessionState(hub, s);
@@ -275,7 +302,7 @@ export function RepoSidebar({
                         aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${hasSessionDraft(s) ? "，草稿" : ""}`}
                         onClick={() => onView({ kind: "session", id: s.id })}
                         className={cn(
-                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                           active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                         )}
                       >
@@ -326,7 +353,7 @@ function EndedTreeLeaders({
           type="button"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
-          className="mx-2 flex min-h-ctl-xs min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pr-2 pl-8 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+          className="flex min-h-ctl-xs min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
         >
           <span className="tabular-nums">{`已完成 ${leaders.length}`}</span>
           <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", open && "rotate-90")}>
@@ -335,7 +362,7 @@ function EndedTreeLeaders({
         </button>
       </div>
       {open ? (
-        <ul aria-label="已完成的 Leader" className="flex flex-col gap-0.5 pt-0.5">
+        <ul aria-label="已完成的 Leader" className="mt-0.5 ml-3 flex flex-col gap-0.5 border-l border-border pl-1.5">
           {leaders.map((l) => {
             const active = selectedId === l.id;
             return (
@@ -347,7 +374,7 @@ function EndedTreeLeaders({
                   aria-label={`${nameOf(l)}，已结束${hasSessionDraft(l) ? "，草稿" : ""}`}
                   onClick={() => onOpen(l.id)}
                   className={cn(
-                    "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pr-2 pl-8 text-left text-sm text-secondary outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                    "flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
                     active ? "bg-selected text-text" : "hover:bg-hover hover:text-text active:bg-selected",
                   )}
                 >

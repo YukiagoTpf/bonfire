@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { DeletedSchema, FleetUpdateSchema, PersonaSchema, SessionSnapshotSchema } from "@/protocol/bonfire/v1/client_pb";
 import {
+  FolderEntrySchema,
+  FolderListSchema,
   ProjectLocationSchema,
   ProjectSchema,
   TaskAcceptanceSchema,
@@ -62,7 +64,7 @@ import {
 } from "@/protocol/bonfire/v1/types_pb";
 
 import { applyFleet, EMPTY_FLEET, sessionKey, type Fleet } from "./fleet";
-import { capsOf, interactionView, parseQueuedId, sessionDetail, sessionView, toSnapshot, turnView } from "./mapping";
+import { capsOf, folderListView, interactionView, parseQueuedId, projectView, sessionDetail, sessionView, toSnapshot, turnView } from "./mapping";
 import { answerData, waitingCard } from "@/model/cards";
 
 import { resolutionOf } from "./resolution";
@@ -989,5 +991,74 @@ describe("background task mapping", () => {
       { id: "bg-3", kind: "workflow", description: "build finished", state: "completed", startedAt: 3_000, endedAt: 9_000 },
       { id: "bg-4", kind: "monitor", description: "watch logs", state: "failed", startedAt: 4_000, endedAt: 5_000 },
     ]);
+  });
+
+  it("maps Project.remote and FolderList entries (branch, remote, agent, usedAt, projectId)", () => {
+    const fleet = fleetOf({
+      projects: [
+        create(ProjectSchema, {
+          id: "dir:m1:native:/home/me/app",
+          name: "app",
+          keys: ["dir:m1:native:/home/me/app"],
+          remote: "github.com/acme/app",
+          locations: [create(ProjectLocationSchema, { machineId: "m1", envId: "native", dir: "/home/me/app" })],
+          createdAtMs: 5_000n,
+          rev: 1n,
+        }),
+      ],
+    });
+    const pv = projectView(fleet.projects.get("dir:m1:native:/home/me/app")!, fleet);
+    expect(pv.remote).toBe("github.com/acme/app");
+
+    const fl = folderListView(
+      create(FolderListSchema, {
+        dir: "/home/me",
+        home: "/home/me",
+        more: true,
+        folders: [
+          create(FolderEntrySchema, {
+            path: "/home/me/app",
+            name: "app",
+            git: true,
+            source: "running",
+            usedAtMs: 12_000n,
+            projectId: "dir:m1:native:/home/me/app",
+            branch: "main",
+            remote: "github.com/acme/app",
+            agent: "claude",
+          }),
+          create(FolderEntrySchema, {
+            path: "/home/me/notes",
+            name: "notes",
+            git: false,
+            source: "recent",
+          }),
+        ],
+      }),
+    );
+    expect(fl).toEqual({
+      dir: "/home/me",
+      home: "/home/me",
+      more: true,
+      folders: [
+        {
+          path: "/home/me/app",
+          name: "app",
+          git: true,
+          source: "running",
+          usedAt: 12_000,
+          projectId: "dir:m1:native:/home/me/app",
+          branch: "main",
+          remote: "github.com/acme/app",
+          agent: "claude",
+        },
+        {
+          path: "/home/me/notes",
+          name: "notes",
+          git: false,
+          source: "recent",
+        },
+      ],
+    });
   });
 });

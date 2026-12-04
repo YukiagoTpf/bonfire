@@ -54,11 +54,15 @@ export default function NewSessionForm({
   initialErrorDetail?: string;
 }) {
   const at = (option: EnvView) => locations.some((l) => l.machineId === option.machineId && l.envId === option.envId);
+  const firstLoc = locations[0];
+  const firstLocationEnv = firstLoc
+    ? envs.find((option) => option.machineId === firstLoc.machineId && option.envId === firstLoc.envId)
+    : undefined;
   const initial = (initialEnvKey ? envs.find((option) => keyOf(option) === initialEnvKey) : undefined)
-    ?? envs.find((option) => option.machineId === machineId && at(option))
+    ?? firstLocationEnv
+    ?? envs.find(at)
     ?? envs.find((option) => option.machineId === machineId && option.hostKind === "runtime")
     ?? envs.find((option) => option.machineId === machineId)
-    ?? envs.find(at)
     ?? envs[0];
   const [selected, setSelected] = useState(() => (initial ? keyOf(initial) : ""));
   const [typed, setCwd] = useState<string>();

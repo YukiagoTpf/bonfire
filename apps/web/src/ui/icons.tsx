@@ -66,6 +66,7 @@ export {
   ScrollText as LogIcon,
   ListChecks as TaskIcon,
   GitCommitHorizontal as CommitIcon,
+  GitBranch as BranchIcon,
   GitMerge as MergeIcon,
   Puzzle as PluginIcon,
   KeyRound as SecretIcon,

@@ -42,16 +42,23 @@ export function nothingAtAll(hub: HubSnapshot): boolean {
 }
 
 /** Empty hub prompt (ui-guidelines 5.1, 1.6). */
-export function NoSessionsH({ onDispatch }: { onDispatch: () => void }) {
+export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => void; onAddProject?: () => void }) {
   return (
     <EmptyState
       icon={AskKeeperIcon}
       title="还没有会话"
       detail="派活给一个 Smith，它会拆成任务、开会话。"
       action={
-        <Button variant="primary" onClick={onDispatch}>
-          派活
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button variant="primary" onClick={onDispatch}>
+            派活
+          </Button>
+          {onAddProject ? (
+            <Button variant="secondary" onClick={onAddProject}>
+              添加项目
+            </Button>
+          ) : null}
+        </div>
       }
     />
   );
@@ -83,6 +90,7 @@ export function RootList({
   onOpenBoard,
   onDispatch,
   onNewSession,
+  onAddProject,
   onManage,
   onOpenPlugins,
 }: {
@@ -101,6 +109,7 @@ export function RootList({
   onOpenBoard?: (boardId: string) => void;
   onDispatch: () => void;
   onNewSession?: () => void;
+  onAddProject?: () => void;
   onManage: () => void;
   onOpenPlugins: () => void;
 }) {
@@ -296,7 +305,12 @@ export function RootList({
           ) : null}
 
           <section aria-label="项目" className="flex flex-col gap-1.5">
-            <SectionHeader title="项目" count={repos.length > 0 ? repos.length : undefined} inset />
+            <SectionHeader
+              title="项目"
+              count={repos.length > 0 ? repos.length : undefined}
+              trailing={onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : undefined}
+              inset
+            />
             {repos.length > 0 ? (
               <div className="rounded-lg bg-surface-sunken py-1">
                 <ul className="flex flex-col gap-0.5">
@@ -306,12 +320,13 @@ export function RootList({
                     const hasDraft = Boolean(liveSmith && hasSessionDraft(liveSmith));
                     const treeState = projectTreeState(hub, repo);
                     const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? liveSmith?.repoAvatar ?? repo.lastSmith?.repoAvatar;
-                    const subtitle =
+                    const statusText =
                       runningCount > 0
                         ? `${runningCount} 个任务在跑`
                         : liveSmith?.attention === "working"
                           ? `${NAMES.keeperWord} 工作中`
                           : "空闲";
+                    const subtitle = repo.where ? `${repo.where} · ${statusText}` : statusText;
                     const mark =
                       treeState === "asks" || treeState === "error" || treeState === "working" || treeState === "unseen" ? (
                         <StateMark state={treeState} />
@@ -324,7 +339,8 @@ export function RootList({
                         </>
                       ) : undefined;
                     const spokenParts = [
-                      subtitle,
+                      repo.where ?? "",
+                      statusText,
                       treeState === "idle" ? "" : STATE_WORDS[treeState],
                       hasDraft ? "草稿" : "",
                     ].filter(Boolean);
@@ -348,9 +364,16 @@ export function RootList({
                 </ul>
               </div>
             ) : soloSessions.length === 0 && hub.boards.length === 0 && !runningFk ? (
-              <NoSessionsH onDispatch={onDispatch} />
+              <NoSessionsH onDispatch={onDispatch} onAddProject={onAddProject} />
             ) : (
-              <p className="px-1 text-sm text-secondary">还没有项目</p>
+              <div className="flex flex-col items-start gap-2 px-1">
+                <p className="text-sm text-secondary">还没有项目</p>
+                {onAddProject ? (
+                  <Button variant="secondary" size="sm" onClick={onAddProject}>
+                    添加项目
+                  </Button>
+                ) : null}
+              </div>
             )}
           </section>
 

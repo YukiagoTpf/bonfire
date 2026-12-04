@@ -5,12 +5,9 @@ import { NAMES } from "@/model/names";
 import { isListed, projectKeepers, sessionName, sessionProjectKey } from "@/model/selectors";
 import { failureText } from "@/model/transport";
 import type { ProjectView, SessionView as Session } from "@/model/types";
-import { ProjectAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
-import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { Disclosure } from "@/ui/Disclosure";
-import { EmptyState } from "@/ui/EmptyState";
 import { Field } from "@/ui/Field";
 import { Input } from "@/ui/Input";
 import { ListRow } from "@/ui/ListRow";
@@ -99,82 +96,6 @@ export function RenameProjectSheet({
         </div>
       </div>
     </Sheet>
-  );
-}
-
-/** Merge source project into another canonical project on this hub (owner only, docs/layout.md §12.7). */
-export function MergeProjectSheet({
-  source,
-  open,
-  onOpenChange,
-  onMerged,
-}: {
-  source: ProjectView;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onMerged: (targetId: string, targetName: string) => void;
-}) {
-  const hub = useHub();
-  const transport = useTransport();
-  const [target, setTarget] = useState<ProjectView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const candidates = hub.projects.filter((p) => p.id !== source.id);
-
-  const runMerge = async () => {
-    if (!target) return;
-    setError(null);
-    try {
-      const merged = await transport.mergeProjects(source.id, target.id);
-      onOpenChange(false);
-      onMerged(merged.id, merged.name);
-    } catch (e: unknown) {
-      setError(failureText("没合并成", e));
-    }
-  };
-
-  return (
-    <>
-      <Sheet open={open} onOpenChange={onOpenChange} title="合并到别的项目">
-        <div className="flex flex-col gap-3">
-          <p className="text-sm text-secondary">{`选一个目标项目，把「${source.name}」的流水、沉淀、任务、会话和目录合并过去。`}</p>
-          {error ? (
-            <Notice tone="error" onDismiss={() => setError(null)}>
-              {error}
-            </Notice>
-          ) : null}
-          {candidates.length === 0 ? (
-            <EmptyState title="没有可合并的项目" detail="本 Firelink 上没有别的项目。" />
-          ) : (
-            <Card padding="none">
-              <ul className="divide-y divide-border">
-                {candidates.map((p) => (
-                  <li key={p.id}>
-                    <ListRow
-                      avatar={<ProjectAvatar project={p.name} projectId={p.id} repoAvatar={p.repoAvatar} size="sm" />}
-                      title={p.name}
-                      subtitle={p.machines.length > 0 ? p.machines.join(" · ") : undefined}
-                      chevron
-                      label={`合并到 ${p.name}`}
-                      onOpen={() => setTarget(p)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-        </div>
-      </Sheet>
-      <ConfirmDialog
-        open={Boolean(target)}
-        onOpenChange={(next) => {
-          if (!next) setTarget(null);
-        }}
-        title={target ? `把「${source.name}」合并到「${target.name}」？` : "合并项目"}
-        description="流水、沉淀、任务、会话和目录都会搬过去，合并后不能撤销。"
-        confirmLabel="合并项目"
-        onConfirm={runMerge}
-      />
-    </>
   );
 }
 

@@ -943,9 +943,9 @@ public nonisolated struct Bonfire_V1_ProjectContextRequest: Sendable {
 
   public var sinceID: String = String()
 
-  /// The session's checkout root, or its working folder when not in git. The
-  /// hub picks the project whose folder on this machine and environment
-  /// contains it (docs/ledger.md §2). Older daemons omit it.
+  /// The session's working folder. The hub picks the deepest project folder
+  /// on this machine and environment containing it (docs/ledger.md §2).
+  /// Older daemons omit it.
   public var dir: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1017,7 +1017,7 @@ public nonisolated struct Bonfire_V1_FolderEntry: Sendable {
   /// Last path element, for display.
   public var name: String = String()
 
-  /// A git checkout's root (suggestions), or inside one (subfolder listing).
+  /// Inside a git checkout (or its root).
   public var git: Bool = false
 
   /// "running" (an agent session is there now), "workspace" (a herdr

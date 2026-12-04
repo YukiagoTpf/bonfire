@@ -20,7 +20,7 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 ### 2.1 对象
 
 - hub 上的对象 `Project`：`id`、`name`、`keys`、`locations`、`created_at_ms`、`pinned`、`rev`、`remote`。
-- `locations` 只有一项：`machine_id`、`env_id`、`dir`。`dir` 是项目根：选的文件夹在 git 检出里时取检出根，否则取这个文件夹。
+- `locations` 只有一项：`machine_id`、`env_id`、`dir`。`dir` 是项目根，就是用户选的那个文件夹，不往上找检出根。monorepo 里的不同子文件夹可以是不同的项目，就像两个检出一样。2.6 节迁移来的项目，根照旧是原来记下的位置（检出根）。
 - 身份：`keys` 只有一项 `dir:<machine_id>:<env_id>:<项目根>`。同一电脑、同一环境、同一个根只有一个项目。
 - `remote`：检出的规范化远端，只用来显示，也可以在添加面板里提示「同一个仓库的另一个检出」。两个检出（比如 `trunk` 和 `trunk_02`）即使远端相同、分支不同，也是两个项目，各有自己的 Smith、任务和账本。
 - 名字：默认取项目根的最后一段。重名的项目照样可以有；客户端靠电脑名和目录区分。用户能改名。
@@ -29,24 +29,26 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 
 | 文件夹 | 项目根 | `remote` |
 | --- | --- | --- |
-| git 检出，有远端（GitHub、自建 GitLab、任何主机） | 检出根 | 规范化远端：去掉协议、用户名和口令、末尾的 `.git`，主机名小写。`git@github.com:me/x.git` 和 `https://github.com/me/x` 都是 `github.com/me/x`。远端选法同 `repoface.go`（origin 优先）。不联网 |
-| git 检出，没有远端 | 检出根 | 空 |
-| 不在 git 里 | 这个文件夹 | 空 |
+| 在 git 检出里，有远端（GitHub、自建 GitLab、任何主机） | 选的文件夹 | 规范化远端：去掉协议、用户名和口令、末尾的 `.git`，主机名小写。`git@github.com:me/x.git` 和 `https://github.com/me/x` 都是 `github.com/me/x`。远端选法同 `repoface.go`（origin 优先）。不联网 |
+| 在 git 检出里，没有远端 | 选的文件夹 | 空 |
+| 不在 git 里 | 选的文件夹 | 空 |
+
+- 文件夹在 git 检出里时，所在的检出根、分支和远端只作为信息显示。
 
 - 仓库头像在自建或私有主机上取不到时，安静地退回文件夹头像。
-- 嵌套：会话归到同一电脑、同一环境里包含它工作目录的最深的项目根。不在任何项目根下的会话不归项目，在界面上是独行（发现的 agent）。
+- 嵌套：会话归到同一电脑、同一环境里包含它工作目录的最深的项目根（项目根就是添加的文件夹）。不在任何项目根下的会话不归项目，在界面上是独行（发现的 agent）。
 
 ### 2.3 会话怎么归项目
 
-- daemon 照旧在会话摘要里报 `repo_key`、`repo_root`。它们只是信息：hub 用 `repo_root`（省略时用工作目录）按上面的「最深的项目根」找项目，填 `SessionSummary.project_id`。
+- daemon 照旧在会话摘要里报 `repo_key`、`repo_root`。它们只是信息：hub 用会话的工作目录按上面的「最深的项目根」找项目，填 `SessionSummary.project_id`。
 - 没有找到就留空。hub 不为任何会话自动建项目。
 - 路径比较：同一环境按它报的路径比。Windows 路径不分大小写，`\` 和 `/` 等同。
-- `ProjectContextRequest`、`ReportGitCommits` 也按环境和目录找项目（`dir`、`repo_root`）。旧 daemon 只给 `repo_key` 时，只在这个环境恰好有一个项目的检出用这个远端时采用。
+- `ProjectContextRequest` 按环境和会话工作目录（`dir`）找项目。`ReportGitCommits` 报的是一个检出，流水记给这个环境里根在这个检出里面或就是检出根的每个项目（同一检出的几个子文件夹项目都收到主干提交，各自去重）。旧 daemon 不给 `dir` 时，只在这个环境恰好有一个项目带这个远端时采用。
 
 ### 2.4 添加项目
 
 - owner 在 App 里选电脑和环境，再选文件夹：电脑上在跑的 agent 的目录、herdr 工作区（带分支）、最近的目录、常用目录下找到的检出、手输的路径（带补全），桌面端在本机时可用系统的文件夹选择框。
-- daemon 检查文件夹存在、可读、在 `[policy] allowed_dirs` 里，并报检出根、远端和分支（`CheckFolder`）。hub 按 2.1 节的身份找到或新建项目，回 `Project`。重复添加同一个根回已有的项目。
+- daemon 检查文件夹存在、可读、在 `[policy] allowed_dirs` 里，并报所在的检出根、远端和分支（`CheckFolder`）。hub 以选的文件夹为根，按 2.1 节的身份找到或新建项目，回 `Project`。重复添加同一个文件夹回已有的项目。已有会话的工作目录在新项目根下、且这是最深的根时，改归新项目。
 - 添加以后，项目没有会话也照常显示、能开 Smith、能新建会话。
 - 协议见 `protocol.md` 第 5.9 节（能力 `add_project`，环境能力 `folders`）。
 

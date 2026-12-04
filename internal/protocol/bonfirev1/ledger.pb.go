@@ -2215,9 +2215,9 @@ type ProjectContextRequest struct {
 	// When true, return the next page of entries instead of the startup brief.
 	Delta   bool   `protobuf:"varint,3,opt,name=delta,proto3" json:"delta,omitempty"`
 	SinceId string `protobuf:"bytes,4,opt,name=since_id,json=sinceId,proto3" json:"since_id,omitempty"`
-	// The session's checkout root, or its working folder when not in git. The
-	// hub picks the project whose folder on this machine and environment
-	// contains it (docs/ledger.md §2). Older daemons omit it.
+	// The session's working folder. The hub picks the deepest project folder
+	// on this machine and environment containing it (docs/ledger.md §2).
+	// Older daemons omit it.
 	Dir           string `protobuf:"bytes,5,opt,name=dir,proto3" json:"dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2491,7 +2491,7 @@ type FolderEntry struct {
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// Last path element, for display.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// A git checkout's root (suggestions), or inside one (subfolder listing).
+	// Inside a git checkout (or its root).
 	Git bool `protobuf:"varint,3,opt,name=git,proto3" json:"git,omitempty"`
 	// "running" (an agent session is there now), "workspace" (a herdr
 	// workspace), "recent" (a session ran there), "scan" (found under common

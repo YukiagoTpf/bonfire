@@ -249,9 +249,9 @@ message ProjectContextRequest {
   // When true, return the next page of entries instead of the startup brief.
   bool delta = 3;
   string since_id = 4;
-  // The session's checkout root, or its working folder when not in git. The
-  // hub picks the project whose folder on this machine and environment
-  // contains it (docs/ledger.md §2). Older daemons omit it.
+  // The session's working folder. The hub picks the deepest project folder
+  // on this machine and environment containing it (docs/ledger.md §2).
+  // Older daemons omit it.
   string dir = 5;
 }
 
@@ -286,7 +286,7 @@ message FolderEntry {
   string path = 1;
   // Last path element, for display.
   string name = 2;
-  // A git checkout's root (suggestions), or inside one (subfolder listing).
+  // Inside a git checkout (or its root).
   bool git = 3;
   // "running" (an agent session is there now), "workspace" (a herdr
   // workspace), "recent" (a session ran there), "scan" (found under common

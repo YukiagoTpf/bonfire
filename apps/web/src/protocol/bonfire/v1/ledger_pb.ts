@@ -894,9 +894,9 @@ export type ProjectContextRequest = Message<"bonfire.v1.ProjectContextRequest"> 
   sinceId: string;
 
   /**
-   * The session's checkout root, or its working folder when not in git. The
-   * hub picks the project whose folder on this machine and environment
-   * contains it (docs/ledger.md §2). Older daemons omit it.
+   * The session's working folder. The hub picks the deepest project folder
+   * on this machine and environment containing it (docs/ledger.md §2).
+   * Older daemons omit it.
    *
    * @generated from field: string dir = 5;
    */
@@ -1022,7 +1022,7 @@ export type FolderEntry = Message<"bonfire.v1.FolderEntry"> & {
   name: string;
 
   /**
-   * A git checkout's root (suggestions), or inside one (subfolder listing).
+   * Inside a git checkout (or its root).
    *
    * @generated from field: bool git = 3;
    */

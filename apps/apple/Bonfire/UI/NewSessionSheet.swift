@@ -15,6 +15,9 @@ struct NewSessionSeed: Identifiable, Hashable {
     /// The herdr workspace, from a project's page (docs/layout.md §3.3);
     /// "": the one named like the directory.
     var workspace = ""
+    /// Project directories keyed by `"hubId|machineId/envId"` so switching
+    /// computers on a multi-location project with no sessions prefills cwd.
+    var locationCwds: [String: String] = [:]
 }
 
 /// The welcome page (docs/features.md §3.11): a quiet page with, at the
@@ -84,16 +87,22 @@ struct NewSessionSheet: View {
         }
     }
 
-    /// Directories sessions there used, latest first.
+    /// Directories sessions there used, latest first (plus any seeded location for this place).
     private var recent: [String] {
         guard let p = place, let h = hubs.hub(p.hubId) else { return [] }
         var seen = Set<String>()
-        return h.fleet.sessions.values
-            .filter { $0.ref.machineID == p.machineId && $0.ref.envID == p.envId && !$0.cwd.isEmpty }
-            .sorted { $0.updatedAtMs > $1.updatedAtMs }
-            .map(\.cwd)
-            .filter { seen.insert($0).inserted }
-            .prefix(10).map { $0 }
+        var list: [String] = []
+        if let locCwd = seed.locationCwds["\(p.hubId)|\(p.machineId)/\(p.envId)"],
+           !locCwd.isEmpty, seen.insert(locCwd).inserted {
+            list.append(locCwd)
+        }
+        for d in h.fleet.sessions.values
+            .filter({ $0.ref.machineID == p.machineId && $0.ref.envID == p.envId && !$0.cwd.isEmpty })
+            .sorted(by: { $0.updatedAtMs > $1.updatedAtMs })
+            .map(\.cwd) where seen.insert(d).inserted {
+            list.append(d)
+        }
+        return Array(list.prefix(10))
     }
 
     /// Workspaces with sessions running there.
@@ -400,9 +409,12 @@ struct NewSessionSheet: View {
     private func loadLaunchers() async {
         let previous = launchers.first { $0.name == launcher }
         guard let p = place, let link = hubs.hub(p.hubId)?.link else { return }
-        // Another machine: its latest project, unless this is the seed's.
-        if !(p.hubId == seed.hubId && p.machineId == seed.machineId && p.envId == seed.envId) && !recent.contains(cwd) {
-            cwd = recent.first ?? ""
+        // Another machine: use the project's location there when known, else its latest directory.
+        let key = "\(p.hubId)|\(p.machineId)/\(p.envId)"
+        if !(p.hubId == seed.hubId && p.machineId == seed.machineId && p.envId == seed.envId) {
+            cwd = seed.locationCwds[key] ?? (recent.contains(cwd) ? cwd : recent.first ?? "")
+        } else if cwd.isEmpty {
+            cwd = seed.locationCwds[key] ?? recent.first ?? ""
         }
         do {
             let r = try await link.call(.with { $0.listLaunchers = .with { $0.machineID = p.machineId; $0.envID = p.envId } })

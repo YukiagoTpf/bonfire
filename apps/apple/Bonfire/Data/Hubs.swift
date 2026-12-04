@@ -789,6 +789,13 @@ extension Hub {
     /// Steers teams here: an owner's, on a hub that runs them.
     var canSteer: Bool { account.role == "owner" && hasTeams }
 
+    /// The hub supports adding a folder as a project (`add_project` capability, docs/protocol.md §5.9).
+    var hasAddProject: Bool {
+        if demo { return demoTeams }
+        if case .online(let w) = link.status { return w.capabilities.contains("add_project") }
+        return false
+    }
+
     /// The hub supports canonical projects, tasks, ledger, and Fire Keeper (docs/protocol.md §5.9).
     var hasLedger: Bool {
         if demo { return demoTeams }
@@ -1064,7 +1071,12 @@ extension Hubs {
                 h.fleet.rev += 1
                 return .success(k.ref.key)
             }
-            let k = DemoFleet.keeper(project: project, machineId: machineId, envId: envId, cwd: cwd, text: text)
+            var k = DemoFleet.keeper(project: project, machineId: machineId, envId: envId, cwd: cwd, text: text)
+            if let matched = h.fleet.projects.values.first(where: { p in
+                p.locations.contains { $0.machineID == machineId && $0.envID == envId && ($0.dir == cwd || cwd.hasPrefix($0.dir + "/")) }
+            }) ?? h.fleet.projects.values.first(where: { $0.name == project }) {
+                k.projectID = matched.id
+            }
             h.fleet.sessions[k.ref.key] = k
             h.fleet.rev += 1
             return .success(k.ref.key)
@@ -1420,6 +1432,109 @@ extension Hubs {
             return (nil, nil, true)
         } catch {
             return (nil, ledgerErrorText(error, fallback: "没开启成，再试一次"), false)
+        }
+    }
+
+    // MARK: - Add Project (docs/ledger.md §2, docs/protocol.md §5.9)
+
+    /// Online environments eligible to browse and add projects from (`Env.caps` lists `"folders"`).
+    func addProjectPlaces(in hubId: String? = nil) -> [AddProjectPlace] {
+        let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
+        return targetHubs.flatMap { h in
+            eligibleAddProjectPlaces(
+                hubId: h.id,
+                isOnline: h.demo ? !h.debugOffline : h.status.isOnline,
+                role: h.account.role,
+                hasAddProject: h.hasAddProject,
+                fleet: h.fleet
+            ) { shows(h, machineID: $0) }
+        }
+    }
+
+    /// True when the scoped hub (or any hub) allows adding a project here and has an eligible env.
+    func canAddProject(in hubId: String?) -> Bool {
+        !addProjectPlaces(in: hubId).isEmpty
+    }
+
+    /// Lists suggested folders or subfolder completions on an environment (`BrowseFolders`).
+    func browseFolders(
+        _ hubId: String,
+        machineId: String,
+        envId: String,
+        path: String,
+        query: String,
+        limit: UInt32 = 50
+    ) async -> (list: Bonfire_V1_FolderList?, error: String?) {
+        guard let h = hub(hubId) else { return (nil, "没连上 Firelink") }
+        #if DEBUG
+        if h.demo {
+            return (DemoFleet.browseFolders(h.fleet, machineId: machineId, envId: envId, path: path, query: query, limit: limit), nil)
+        }
+        #endif
+        guard h.status.isOnline else { return (nil, "没连上 Firelink") }
+        do {
+            let reply = try await h.link.call(.with {
+                $0.browseFolders = .with {
+                    $0.machineID = machineId
+                    $0.envID = envId
+                    $0.path = path
+                    $0.query = query
+                    $0.limit = limit
+                }
+            }, timeout: .seconds(20))
+            guard case .folderList(let list) = reply.body else {
+                return (nil, "Firelink 没返回目录列表")
+            }
+            return (list, nil)
+        } catch let e as HubError {
+            switch e.code {
+            case "not_found": return (nil, "找不到这个文件夹")
+            case "forbidden": return (nil, "这台电脑的设置不允许访问这个文件夹")
+            case "env_offline": return (nil, "这台电脑现在不在线")
+            case "unsupported": return (nil, "这台电脑或 Firelink 还不支持添加项目")
+            case "disconnected": return (nil, "没连上 Firelink")
+            default:
+                let reason = plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)
+                return (nil, "没读到目录：\(reason)")
+            }
+        } catch {
+            return (nil, "没读到目录：\(plainReason(error) ?? "再试一次")")
+        }
+    }
+
+    /// Adds a folder on an environment as a project (`AddProject`), returning the created/existing project.
+    func addProject(
+        _ hubId: String,
+        machineId: String,
+        envId: String,
+        dir: String
+    ) async -> (project: HubProject?, error: String?, maybeDone: Bool) {
+        guard let h = hub(hubId) else { return (nil, "没连上 Firelink", false) }
+        #if DEBUG
+        if h.demo {
+            try? await Task.sleep(for: .milliseconds(350))
+            let proj = DemoFleet.addProject(&h.fleet, machineId: machineId, envId: envId, dir: dir)
+            h.fleet.rev += 1
+            return (proj, nil, false)
+        }
+        #endif
+        guard h.status.isOnline else { return (nil, "没连上 Firelink", false) }
+        do {
+            let reply = try await h.link.call(.with {
+                $0.addProject = .with {
+                    $0.machineID = machineId
+                    $0.envID = envId
+                    $0.dir = dir
+                }
+            }, timeout: .seconds(30))
+            guard case .project(let proj) = reply.body else {
+                return (nil, "没加成：Firelink 没回项目信息", false)
+            }
+            h.fleet.projects[proj.id] = proj
+            return (proj, nil, false)
+        } catch {
+            let mapped = AddProjectDisplay.errorMessage(error)
+            return (nil, mapped.text, mapped.maybeDone)
         }
     }
 }

@@ -279,12 +279,14 @@ struct HNeedYouRow: View {
 struct HProjectListRow: View {
     let project: Project
     let subtitle: String
+    var placeNote: String? = nil
     let state: HStateMarkKind
 
     @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let shape = RowShape(size)
+        let detail = [subtitle, placeNote].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         HStack(spacing: 12) {
             ProjectFace(project: project, size: 36)
             VStack(alignment: .leading, spacing: 2) {
@@ -292,7 +294,7 @@ struct HProjectListRow: View {
                     .font(.body.weight(state == .unseen ? .semibold : .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(shape == .stacked ? 2 : 1)
-                Text(subtitle)
+                Text(detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(shape == .stacked ? 2 : 1)
@@ -305,7 +307,7 @@ struct HProjectListRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(projectTitle(project.name))，\(subtitle)" + (state == .idle ? "" : "，\(state.label)"))
+        .accessibilityLabel("\(projectTitle(project.name))，\(detail)" + (state == .idle ? "" : "，\(state.label)"))
     }
 }
 

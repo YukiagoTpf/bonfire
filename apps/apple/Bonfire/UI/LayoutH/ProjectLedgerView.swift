@@ -32,7 +32,6 @@ struct ProjectLedgerPage: View {
     // Header & menus
     @State private var showAllLocations = false
     @State private var renameOpen = false
-    @State private var mergeOpen = false
 
     // Sessions tab state (mirrors legacy ProjectPage)
     @State private var showEndedSessions = false
@@ -120,12 +119,6 @@ struct ProjectLedgerPage: View {
                        locationMachines: locMachines, locationDirs: locDirs)
     }
 
-    private var otherProjects: [HubProject] {
-        fleet.projects.values
-            .filter { $0.id != activeProjectId }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
     private var projectTasks: [HubTask] {
         fleet.tasks.values.filter { $0.projectID == activeProjectId }
     }
@@ -133,7 +126,18 @@ struct ProjectLedgerPage: View {
     private var offline: Bool { !hub.demo && hub.isStale }
 
     private var defaultKeeperPlace: KeeperPlace? {
-        at ?? canonical.locations.first.map { KeeperPlace(hubId: hub.id, machineId: $0.machineID) }
+        if let at {
+            if !at.envId.isEmpty && !at.cwd.isEmpty { return at }
+            if let loc = canonical.locations.first(where: {
+                $0.machineID == at.machineId && (at.envId.isEmpty || $0.envID == at.envId)
+            }) {
+                return KeeperPlace(hubId: hub.id, machineId: loc.machineID, envId: loc.envID, cwd: loc.dir)
+            }
+            return at
+        }
+        return canonical.locations.first.map {
+            KeeperPlace(hubId: hub.id, machineId: $0.machineID, envId: $0.envID, cwd: $0.dir)
+        }
     }
 
     var body: some View {
@@ -172,17 +176,6 @@ struct ProjectLedgerPage: View {
                 RenameProjectSheet(currentName: canonical.name) { newName in
                     let err = await hubs.renameProject(hub.id, projectId: activeProjectId, name: newName)
                     if err == nil { board.done("项目已改名为 \(newName)") }
-                    return err
-                }
-            }
-            .sheet(isPresented: $mergeOpen) {
-                MergeProjectSheet(source: canonical, targets: otherProjects) { target in
-                    let err = await hubs.mergeProjects(hub.id, sourceId: activeProjectId, targetId: target.id)
-                    if err == nil {
-                        activeProjectId = target.id
-                        await model.switchProject(to: target.id)
-                        board.done("已合并到 \(target.name)")
-                    }
                     return err
                 }
             }
@@ -297,7 +290,8 @@ struct ProjectLedgerPage: View {
                     Button("派活给 \(projectTitle(canonical.name)) Smith", systemImage: "bubble.left") {
                         actions.askKeeper(KeeperAsk(project: canonical.name, at: defaultKeeperPlace))
                     }
-                } else if let new = actions.newSession, let seed = newSessionSeed(project) {
+                }
+                if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
                     Button("在这个项目里新建会话", systemImage: "plus") { new(seed) }
                 }
                 let pinned = pins.contains(canonical.name)
@@ -306,13 +300,6 @@ struct ProjectLedgerPage: View {
                 }
                 if hub.canManageProjects {
                     Button("改项目名", systemImage: "character.cursor.ibeam") { renameOpen = true }
-                    if !otherProjects.isEmpty {
-                        Section {
-                            Button("合并到别的项目…", systemImage: "arrow.triangle.merge", role: .destructive) {
-                                mergeOpen = true
-                            }
-                        }
-                    }
                 }
             }
             .accessibilityLabel("更多项目操作")
@@ -647,14 +634,17 @@ struct ProjectLedgerPage: View {
                 } description: {
                     Text("给 \(projectTitle(canonical.name)) Smith 派活，或在这里新建一个会话。")
                 } actions: {
-                    if hub.hasTeams && hub.canSteer {
-                        Button("派活给 \(projectTitle(canonical.name)) Smith") {
-                            actions.askKeeper(KeeperAsk(project: canonical.name, at: defaultKeeperPlace))
-                        }
-                        .buttonStyle(.bordered)
-                    } else if let new = actions.newSession, let seed = newSessionSeed(project) {
-                        Button("新建会话") { new(seed) }
+                    VStack(spacing: 10) {
+                        if hub.hasTeams && hub.canSteer {
+                            Button("派活给 \(projectTitle(canonical.name)) Smith") {
+                                actions.askKeeper(KeeperAsk(project: canonical.name, at: defaultKeeperPlace))
+                            }
                             .buttonStyle(.bordered)
+                        }
+                        if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
+                            Button("新建会话") { new(seed) }
+                                .buttonStyle(.bordered)
+                        }
                     }
                 }
             }
@@ -1731,98 +1721,6 @@ private struct RenameProjectSheet: View {
                 error = err
             } else {
                 dismiss()
-            }
-        }
-    }
-}
-
-private struct MergeProjectSheet: View {
-    let source: HubProject
-    let targets: [HubProject]
-    let onMerge: (HubProject) async -> String?
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var picked: HubProject?
-    @State private var confirming = false
-    @State private var merging = false
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let error {
-                    Section {
-                        NoticeLine(kind: .error, text: error)
-                            .font(.footnote)
-                    }
-                }
-                Section {
-                    ForEach(targets, id: \.id) { target in
-                        Button {
-                            picked = target
-                            confirming = true
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(projectTitle(target.name)).foregroundStyle(.primary)
-                                    if let dir = target.locations.first?.dir, !dir.isEmpty {
-                                        Text(dir)
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                }
-                                Spacer()
-                                if merging && picked?.id == target.id {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(merging)
-                    }
-                } header: {
-                    Text("选择要合并到的目标项目").textCase(nil)
-                } footer: {
-                    Text("「\(projectTitle(source.name))」的流水、沉淀、任务、会话和目录都会搬到目标项目，合并后不能撤销。")
-                }
-            }
-            .navigationTitle("合并项目")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-            }
-            .confirmationDialog(
-                picked.map { "把「\(projectTitle(source.name))」合并到「\(projectTitle($0.name))」？" } ?? "",
-                isPresented: $confirming,
-                titleVisibility: .visible
-            ) {
-                if let target = picked {
-                    Button("合并项目", role: .destructive) {
-                        merging = true
-                        error = nil
-                        Task {
-                            let err = await onMerge(target)
-                            merging = false
-                            if let err {
-                                error = err
-                            } else {
-                                dismiss()
-                            }
-                        }
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("流水、沉淀、任务、会话和目录都会搬过去，合并后不能撤销。")
             }
         }
     }

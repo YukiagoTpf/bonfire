@@ -58,6 +58,10 @@ const (
 	// Linked spaces this hub relays to (docs/spaces.md): FleetUpdate.spaces
 	// and LinkAttention.
 	CapSpaces = "spaces"
+	// Adding a project from an app (docs/ledger.md §2): BrowseFolders,
+	// AddProject. The hub announces it to owners that announced it; the
+	// daemon announces it when it answers CheckFolder.
+	CapAddProject = "add_project"
 )
 
 // What clients may do in an environment whose host is not herdr: a
@@ -77,6 +81,9 @@ const (
 	// MoveCard. A plugin offering one also announces CapBoard in its
 	// DaemonHello.
 	EnvCapBoard = "board"
+	// BrowseFolders and CheckFolder (docs/ledger.md §2). Listed by herdr
+	// and runtime environments too, unlike the caps above.
+	EnvCapFolders = "folders"
 )
 
 // CapBoard is what a plugin announces in DaemonHello.capabilities when it

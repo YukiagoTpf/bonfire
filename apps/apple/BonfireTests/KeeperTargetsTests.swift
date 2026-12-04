@@ -124,4 +124,99 @@ struct KeeperTargetsTests {
         ], at: KeeperPlace(hubId: "home", machineId: "mac-mini", envId: "native"))
         #expect(ks.map(\.session.ref.sessionID) == ["k1", "k2"])
     }
+
+    @Test func sameNamedCanonicalProjectsOnOneEnvStaySeparateWithSessions() {
+        func canonicalSession(
+            _ id: String,
+            projectId: String,
+            project: String = "api",
+            cwd: String,
+            at: Int64,
+            role: SessionRole = .unspecified
+        ) -> HubSession {
+            let s = SessionSummary.with {
+                $0.ref = .with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = id }
+                $0.state = .idle
+                $0.hostStatus = .idle
+                $0.updatedAtMs = at
+                $0.workspaceName = project
+                $0.cwd = cwd
+                $0.role = role
+                $0.projectID = projectId
+            }
+            return HubSession(
+                hubId: "h",
+                session: s,
+                machine: "my-mac",
+                canStart: true,
+                projectId: projectId,
+                canonicalProjectName: project
+            )
+        }
+
+        let pidWork = "dir:m1:native:/Users/demo/work/api"
+        let pidForks = "dir:m1:native:/Users/demo/forks/api"
+        let hpWork = HubProject.with {
+            $0.id = pidWork
+            $0.name = "api"
+            $0.locations = [.with { $0.machineID = "m1"; $0.envID = "native"; $0.dir = "/Users/demo/work/api" }]
+        }
+        let hpForks = HubProject.with {
+            $0.id = pidForks
+            $0.name = "api"
+            $0.locations = [.with { $0.machineID = "m1"; $0.envID = "native"; $0.dir = "/Users/demo/forks/api" }]
+        }
+        let pWork = Project(name: "api", sessions: [], hubId: "h", projectId: pidWork, hubProject: hpWork,
+                            locationMachines: ["my-mac"], locationDirs: ["/Users/demo/work/api"])
+        let pForks = Project(name: "api", sessions: [], hubId: "h", projectId: pidForks, hubProject: hpForks,
+                             locationMachines: ["my-mac"], locationDirs: ["/Users/demo/forks/api"])
+
+        // Each canonical project has its own sessions on m1/native (pWork in a subfolder, plus its keeper);
+        // an unattached solo session with empty project_id stays out of project targets on a ledger hub.
+        let sessions = [
+            canonicalSession("s-work", projectId: pidWork, cwd: "/Users/demo/work/api/apps/web", at: 10),
+            canonicalSession("k-work", projectId: pidWork, cwd: "/Users/demo/work/api", at: 15, role: .keeper),
+            canonicalSession("s-forks", projectId: pidForks, cwd: "/Users/demo/forks/api", at: 20),
+            canonicalSession("solo", projectId: "", cwd: "/tmp/api", at: 30),
+        ]
+
+        let targets = KeeperTargets.build(
+            sessions,
+            projects: [pWork, pForks],
+            steering: ["h"],
+            ledger: ["h"]
+        )
+        #expect(targets.count == 2)
+        #expect(targets.map(\.projectId) == [pidForks, pidWork])
+        #expect(targets.map(\.id) == ["h|m1/native|id:\(pidForks)", "h|m1/native|id:\(pidWork)"])
+
+        let forksTarget = targets[0]
+        let workTarget = targets[1]
+        #expect(forksTarget.latest?.session.ref.sessionID == "s-forks")
+        #expect(forksTarget.keeper == nil)
+        #expect(workTarget.latest?.session.ref.sessionID == "k-work")
+        #expect(workTarget.keeper?.session.ref.sessionID == "k-work")
+
+        // Picking by canonical project_id disambiguates even when cwd is empty.
+        let pickedWork = KeeperTargets.pick(
+            targets,
+            KeeperAsk(project: "api", projectId: pidWork, at: KeeperPlace(hubId: "h", machineId: "m1", envId: "native"))
+        )
+        let pickedForks = KeeperTargets.pick(
+            targets,
+            KeeperAsk(project: "api", projectId: pidForks, at: KeeperPlace(hubId: "h", machineId: "m1", envId: "native"))
+        )
+        #expect(pickedWork?.projectId == pidWork)
+        #expect(pickedForks?.projectId == pidForks)
+
+        // Without ledger, sessions without project_id fall back to grouping by name.
+        let legacyTargets = KeeperTargets.build(
+            [
+                canonicalSession("l1", projectId: "", project: "api", cwd: "/Users/demo/work/api", at: 10),
+                canonicalSession("l2", projectId: "", project: "api", cwd: "/Users/demo/forks/api", at: 20),
+            ],
+            steering: ["h"]
+        )
+        #expect(legacyTargets.map(\.id) == ["h|m1/native|api"])
+    }
 }

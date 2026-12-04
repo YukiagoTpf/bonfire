@@ -38,8 +38,10 @@ export interface Repo {
   isSolo?: boolean;
   project: string;
   machine: string;
-  /** Tells it from another repo of the project on the same computer (ui-guidelines 7.7): its directory's last part. */
+  /** Tells it from another repo of the project on the same computer (ui-guidelines 7.7), or from same-named projects across folders/machines. */
   where?: string;
+  /** Primary directory path (first project location), used for disambiguation. */
+  dir?: string;
   /** Primary Smith (first live Smith in this workspace). */
   smith?: Session;
   /** All live Smiths in this workspace (multiple when a canonical project runs Smiths on more than one computer). */
@@ -200,6 +202,7 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
         projectId: p.id,
         project: p.name,
         machine: machines.join(" · "),
+        dir: p.locations[0]?.dir,
         smith: smiths[0],
         smiths,
         lastSmith: smiths.length === 0 ? lastEnded(mine) : undefined,
@@ -207,6 +210,7 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
         solo,
       });
     }
+    assignDuplicateProjectWhere(out);
     const ungrouped = sessions.filter((s) => {
       const pid = sessionProjectKey(hub, s);
       return !pid || !knownIds.has(pid);
@@ -266,6 +270,41 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
 /** The Smith that started last among `sessions`, all ended (callers ask only when none runs). */
 function lastEnded(sessions: Session[]): Session | undefined {
   return sessions.filter((s) => s.role === "keeper").sort(byStart).at(-1);
+}
+
+/** Adds a secondary machine/folder qualifier only when canonical projects share the same display name. */
+function assignDuplicateProjectWhere(repos: Repo[]) {
+  const byName = new Map<string, Repo[]>();
+  for (const repo of repos) {
+    if (repo.isSolo) continue;
+    const group = byName.get(repo.project);
+    if (group) group.push(repo);
+    else byName.set(repo.project, [repo]);
+  }
+  for (const group of byName.values()) {
+    if (group.length <= 1) continue;
+    const machineCounts = new Map<string, number>();
+    for (const r of group) machineCounts.set(r.machine, (machineCounts.get(r.machine) ?? 0) + 1);
+    const hasDifferentMachines = machineCounts.size > 1;
+    for (const r of group) {
+      const sameMachineTwins = (machineCounts.get(r.machine) ?? 0) > 1;
+      const folderHint = shortDisambiguatingFolder(r.dir);
+      if (sameMachineTwins && folderHint) {
+        r.where = hasDifferentMachines && r.machine ? `${r.machine} · ${folderHint}` : folderHint;
+      } else if (r.machine) {
+        r.where = r.machine;
+      } else if (folderHint) {
+        r.where = folderHint;
+      }
+    }
+  }
+}
+
+function shortDisambiguatingFolder(dir: string | undefined): string | undefined {
+  if (!dir) return undefined;
+  const parts = dir.replace(/[\\/]+$/u, "").split(/[\\/]/u).filter(Boolean);
+  if (parts.length <= 2) return dir;
+  return parts.slice(-2).join("/");
 }
 
 /** A directory's last part: "/home/me/acme-api-2" → "acme-api-2". */

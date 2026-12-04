@@ -394,6 +394,7 @@ export interface HubCapabilities {
   plugins: boolean;
   /** Owner-only Firelink plugin target and tool-call approvals (protocol §11.14). */
   hubPlugins: boolean;
+  addProject?: boolean;
   fireKeeperSwap?: boolean;
   pairRequests?: boolean;
   invites?: boolean;
@@ -506,6 +507,8 @@ export interface ProjectView {
   id: string;
   name: string;
   keys: string[];
+  /** Display-only normalized repository remote (proto Project.remote). */
+  remote?: string;
   locations: ProjectLocationView[];
   /** Distinct machine names across locations (derived from locations). */
   machines: string[];
@@ -516,6 +519,27 @@ export interface ProjectView {
   createdAt: number;
   pinned?: boolean;
   rev: number;
+}
+
+export type FolderSource = "running" | "workspace" | "recent" | "scan" | "child" | string;
+
+export interface FolderEntryView {
+  path: string;
+  name: string;
+  git: boolean;
+  source: FolderSource;
+  usedAt?: number;
+  projectId?: string;
+  branch?: string;
+  remote?: string;
+  agent?: string;
+}
+
+export interface FolderListView {
+  folders: FolderEntryView[];
+  dir: string;
+  home: string;
+  more: boolean;
 }
 
 export type TaskState = "planning" | "working" | "waiting" | "review" | "done" | "failed";

@@ -24,17 +24,20 @@ struct ChatHandoff: Codable, Equatable, Identifiable {
     /// the Fire Keeper wrote, on its own Firelink, the machine by name.
     var hubId: String? = nil
     var machineId: String? = nil
+    var projectId: String? = nil
 
     static let label = "handoff"
 
-    /// The running Smith it goes to in `fleet` (its Firelink's): the
-    /// project's on its machine, by id when drafted for one, else by name.
-    /// One the Fire Keeper wrote may go to the project's Smith on another
-    /// computer; one drafted for a Smith never does. Nil: one is to start
-    /// there.
+    /// The running Smith it goes to in `fleet` (its Firelink's): by `project_id` when
+    /// known, else the project's on that machine by name. One drafted for a Smith
+    /// stays on that machine. Nil: one is to start there.
     func smithKey(in fleet: Fleet) -> String? {
         let keepers = fleet.sessions.values
-            .filter { $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == project }
+            .filter { s in
+                guard s.role == .keeper, s.hostStatus != .notRunning else { return false }
+                if let projectId, !projectId.isEmpty { return s.projectID == projectId }
+                return projectName(s) == project
+            }
             .sorted { $0.ref.key < $1.ref.key }
         let here = keepers.first { s in machineId.map { s.ref.machineID == $0 } ?? (fleet.machines[s.ref.machineID]?.name == machine) }
         if machineId != nil { return here?.ref.key }

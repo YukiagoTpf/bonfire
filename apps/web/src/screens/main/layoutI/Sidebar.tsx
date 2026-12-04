@@ -10,6 +10,7 @@ import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { boardEntryTitle } from "@/screens/board/boardState";
 import { AddIcon, BoardIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
+import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Separator } from "@/ui/Separator";
@@ -49,6 +50,7 @@ export function RepoSidebar({
   onView,
   onJumpAsk,
   onNewSession,
+  onAddProject,
 }: {
   view: View;
   expanded?: Readonly<Record<string, boolean>>;
@@ -56,6 +58,7 @@ export function RepoSidebar({
   onView: (view: View) => void;
   onJumpAsk?: (item: NeedYouItem) => void;
   onNewSession?: () => void;
+  onAddProject?: () => void;
 }) {
   const hub = useHub();
   const local = useLocalMachine();
@@ -100,6 +103,7 @@ export function RepoSidebar({
             aria-current={current ? "page" : undefined}
             aria-label={[
               repo.project,
+              repo.where ?? "",
               isAsking ? askSpoken(Math.max(askCount, 1)) : "",
               !isExpanded && liveLeaders.length ? `${liveLeaders.length} 个 Leader` : "",
               hasSmithDraft ? "草稿" : "",
@@ -109,14 +113,22 @@ export function RepoSidebar({
             onClick={() => onView({ kind: "project", key: repo.key })}
             className={cn(
               "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+              repo.where && "py-1",
               hasChildren ? "pr-1" : "pr-2",
             )}
           >
             <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
-            <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+            {repo.where ? (
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{repo.project}</span>
+                <span className="truncate text-xs text-secondary">{repo.where}</span>
+              </span>
+            ) : (
+              <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+            )}
             {hasSmithDraft ? <DraftMark /> : null}
             {isExpanded ? (
-              repo.machine ? (
+              !repo.where && repo.machine ? (
                 <span className="max-w-16 shrink-0 truncate text-xs text-tertiary">{repo.machine.split(" · ")[0]}</span>
               ) : null
             ) : (
@@ -222,11 +234,21 @@ export function RepoSidebar({
             onSelectBoard={(id) => onView({ kind: "board", id })}
           />
           <section aria-label="项目">
-            <h2 className="px-4 pt-4 pb-1 text-xs font-medium text-secondary">项目</h2>
+            <div className="flex items-center justify-between gap-2 pt-4 pb-1 pr-2">
+              <h2 className="px-4 text-xs font-medium text-secondary">项目</h2>
+              {onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : null}
+            </div>
             {projects.length > 0 ? (
               <ul className="flex flex-col gap-0.5">{projects.map(renderProject)}</ul>
             ) : (
-              <p className="px-4 py-1 text-xs text-tertiary">还没有项目</p>
+              <div className="flex flex-col items-start gap-2 px-4 py-1">
+                <p className="text-xs text-tertiary">还没有项目</p>
+                {onAddProject ? (
+                  <Button variant="secondary" size="sm" onClick={onAddProject}>
+                    添加项目
+                  </Button>
+                ) : null}
+              </div>
             )}
           </section>
           {idleBoards.length > 0 ? (

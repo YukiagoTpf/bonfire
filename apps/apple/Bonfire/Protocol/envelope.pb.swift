@@ -1254,6 +1254,46 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     set {_uniqueStorage()._body = .fireKeeperSwapStatus(newValue)}
   }
 
+  public var browseFolders: Bonfire_V1_BrowseFolders {
+    get {
+      if case .browseFolders(let v)? = _storage._body {return v}
+      return Bonfire_V1_BrowseFolders()
+    }
+    set {_uniqueStorage()._body = .browseFolders(newValue)}
+  }
+
+  public var folderList: Bonfire_V1_FolderList {
+    get {
+      if case .folderList(let v)? = _storage._body {return v}
+      return Bonfire_V1_FolderList()
+    }
+    set {_uniqueStorage()._body = .folderList(newValue)}
+  }
+
+  public var addProject: Bonfire_V1_AddProject {
+    get {
+      if case .addProject(let v)? = _storage._body {return v}
+      return Bonfire_V1_AddProject()
+    }
+    set {_uniqueStorage()._body = .addProject(newValue)}
+  }
+
+  public var checkFolder: Bonfire_V1_CheckFolder {
+    get {
+      if case .checkFolder(let v)? = _storage._body {return v}
+      return Bonfire_V1_CheckFolder()
+    }
+    set {_uniqueStorage()._body = .checkFolder(newValue)}
+  }
+
+  public var folderCheck: Bonfire_V1_FolderCheck {
+    get {
+      if case .folderCheck(let v)? = _storage._body {return v}
+      return Bonfire_V1_FolderCheck()
+    }
+    set {_uniqueStorage()._body = .folderCheck(newValue)}
+  }
+
   public var pluginState: Bonfire_V1_PluginState {
     get {
       if case .pluginState(let v)? = _storage._body {return v}
@@ -1552,6 +1592,11 @@ public nonisolated struct Bonfire_V1_Envelope: @unchecked Sendable {
     case reportGitCommits(Bonfire_V1_ReportGitCommits)
     case swapFireKeeper(Bonfire_V1_SwapFireKeeper)
     case fireKeeperSwapStatus(Bonfire_V1_FireKeeperSwapStatus)
+    case browseFolders(Bonfire_V1_BrowseFolders)
+    case folderList(Bonfire_V1_FolderList)
+    case addProject(Bonfire_V1_AddProject)
+    case checkFolder(Bonfire_V1_CheckFolder)
+    case folderCheck(Bonfire_V1_FolderCheck)
     case pluginState(Bonfire_V1_PluginState)
     case pluginRequest(Bonfire_V1_PluginRequest)
     case pluginMachineRequest(Bonfire_V1_PluginMachineRequest)
@@ -1584,7 +1629,7 @@ fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Envelope"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{3}set_session_emoji\0\u{3}set_session_title\0\u{3}set_session_muted\0\u{3}archive_session\0\u{3}stop_team\0\u{3}ask_keeper\0\u{3}keeper_reply\0\u{3}take_over\0\u{3}attention_rules\0\u{3}get_attention_rules\0\u{3}create_invite\0\u{1}invite\0\u{3}move_card\0\u{3}hub_update\0\u{3}desktop_notification\0\u{4}l\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{3}team_request\0\u{3}team_reply\0\u{3}restore_draft\0\u{3}restore_draft_result\0\u{4}g\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}8get_pair_request\0\u{3}pair_request\0\u{3}answer_pair_request\0\u{3}pair_requests_update\0\u{3}request_local_pairing\0\u{3}local_pairing_ticket\0\u{4}\u{f}link_hello\0\u{3}link_machine\0\u{3}link_state\0\u{3}link_attention\0\u{4}\u{11}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0\u{4}\u{13}stop_background_task\0\u{4}\u{14}fork_session\0\u{4}\u{2}list_importable_sessions\0\u{3}importable_session_list\0\u{3}side_question\0\u{3}side_question_reply\0\u{3}release_session\0\u{4},ledger_page\0\u{3}ledger_page_reply\0\u{3}ledger_notes\0\u{3}ledger_notes_reply\0\u{3}add_ledger_entry\0\u{3}ledger_entry\0\u{3}save_ledger_note\0\u{3}ledger_note\0\u{3}rename_project\0\u{3}merge_projects\0\u{1}project\0\u{3}ledger_update\0\u{3}confirm_handoff\0\u{1}handoff\0\u{3}project_context_request\0\u{3}project_context_reply\0\u{3}report_git_commits\0\u{3}swap_fire_keeper\0\u{3}fire_keeper_swap_status\0\u{4}R\u{1}plugin_state\0\u{3}plugin_request\0\u{3}plugin_machine_request\0\u{3}plugin_reply\0\u{3}plugin_audit\0\u{3}plugin_audit_page\0\u{4}\u{f}hub_plugin_hello\0\u{3}hub_plugin_welcome\0\u{3}hub_plugin_ping\0\u{3}hub_plugin_event\0\u{3}hub_plugin_notify\0\u{3}hub_plugin_agent_call\0\u{3}hub_plugin_invoke\0\u{3}hub_plugin_tool_result\0\u{3}hub_plugin_approvals\0\u{3}hub_plugin_approval_page\0\u{3}hub_plugin_tool_approval\0\u{3}hub_plugin_decide\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}v\0\u{1}id\0\u{3}reply_to\0\u{1}error\0\u{4}`\u{1}client_hello\0\u{1}welcome\0\u{3}daemon_hello\0\u{3}daemon_welcome\0\u{2}\u{7}ok\0\u{2}Z\u{1}subscribe\0\u{1}unsubscribe\0\u{3}fleet_update\0\u{3}session_snapshot\0\u{3}session_items\0\u{3}turn_update\0\u{3}live_tail\0\u{4}\u{e}turns_page_request\0\u{3}turns_page\0\u{3}items_request\0\u{3}items_page\0\u{3}item_full_request\0\u{1}item\0\u{4}\u{f}start_session\0\u{3}session_summary\0\u{3}send_message\0\u{3}send_result\0\u{3}send_keys\0\u{1}interrupt\0\u{3}resolve_interaction\0\u{3}mark_seen\0\u{3}read_screen\0\u{1}screen\0\u{3}list_launchers\0\u{3}launcher_list\0\u{3}set_session_options\0\u{1}compact\0\u{3}list_models\0\u{3}model_list\0\u{3}new_conversation\0\u{3}end_session\0\u{3}fetch_file\0\u{1}attachment\0\u{3}register_push\0\u{3}unregister_push\0\u{3}client_state\0\u{3}list_commands\0\u{3}command_list\0\u{3}list_changes\0\u{3}change_list\0\u{3}list_files\0\u{3}file_list\0\u{3}save_draft\0\u{3}return_to_computer\0\u{3}returned_to_computer\0\u{3}update_machine\0\u{3}update_started\0\u{3}queue_action\0\u{3}queue_action_result\0\u{1}rewind\0\u{1}rewound\0\u{3}set_session_emoji\0\u{3}set_session_title\0\u{3}set_session_muted\0\u{3}archive_session\0\u{3}stop_team\0\u{3}ask_keeper\0\u{3}keeper_reply\0\u{3}take_over\0\u{3}attention_rules\0\u{3}get_attention_rules\0\u{3}create_invite\0\u{1}invite\0\u{3}move_card\0\u{3}hub_update\0\u{3}desktop_notification\0\u{4}l\u{1}env_update\0\u{3}sessions_report\0\u{3}items_report\0\u{3}items_ack\0\u{3}interaction_opened\0\u{3}interaction_closed\0\u{3}pane_seen\0\u{3}usage_report\0\u{4}\u{d}source_items_request\0\u{3}source_items_page\0\u{3}source_item_full\0\u{3}watch_live\0\u{3}put_file\0\u{3}file_state\0\u{3}read_blob\0\u{3}blob_part\0\u{3}focus_session\0\u{3}update_daemon\0\u{3}team_request\0\u{3}team_reply\0\u{3}restore_draft\0\u{3}restore_draft_result\0\u{4}g\u{2}terminal_frame\0\u{3}terminal_state\0\u{3}terminal_control\0\u{3}terminal_input\0\u{3}terminal_resize\0\u{3}terminal_scroll\0\u{3}terminal_release\0\u{4}\u{e}terminal_open\0\u{3}terminal_close\0\u{3}terminal_keepalive\0\u{4}\u{12}tunnel_open\0\u{3}tunnel_opened\0\u{3}tunnel_data\0\u{3}tunnel_ack\0\u{3}tunnel_close\0\u{4}8get_pair_request\0\u{3}pair_request\0\u{3}answer_pair_request\0\u{3}pair_requests_update\0\u{3}request_local_pairing\0\u{3}local_pairing_ticket\0\u{4}\u{f}link_hello\0\u{3}link_machine\0\u{3}link_state\0\u{3}link_attention\0\u{4}\u{11}register_live_activity\0\u{4}\u{14}input_idle_request\0\u{3}input_idle\0\u{4}\u{13}stop_background_task\0\u{4}\u{14}fork_session\0\u{4}\u{2}list_importable_sessions\0\u{3}importable_session_list\0\u{3}side_question\0\u{3}side_question_reply\0\u{3}release_session\0\u{4},ledger_page\0\u{3}ledger_page_reply\0\u{3}ledger_notes\0\u{3}ledger_notes_reply\0\u{3}add_ledger_entry\0\u{3}ledger_entry\0\u{3}save_ledger_note\0\u{3}ledger_note\0\u{3}rename_project\0\u{3}merge_projects\0\u{1}project\0\u{3}ledger_update\0\u{3}confirm_handoff\0\u{1}handoff\0\u{3}project_context_request\0\u{3}project_context_reply\0\u{3}report_git_commits\0\u{3}swap_fire_keeper\0\u{3}fire_keeper_swap_status\0\u{3}browse_folders\0\u{3}folder_list\0\u{3}add_project\0\u{3}check_folder\0\u{3}folder_check\0\u{4}M\u{1}plugin_state\0\u{3}plugin_request\0\u{3}plugin_machine_request\0\u{3}plugin_reply\0\u{3}plugin_audit\0\u{3}plugin_audit_page\0\u{4}\u{f}hub_plugin_hello\0\u{3}hub_plugin_welcome\0\u{3}hub_plugin_ping\0\u{3}hub_plugin_event\0\u{3}hub_plugin_notify\0\u{3}hub_plugin_agent_call\0\u{3}hub_plugin_invoke\0\u{3}hub_plugin_tool_result\0\u{3}hub_plugin_approvals\0\u{3}hub_plugin_approval_page\0\u{3}hub_plugin_tool_approval\0\u{3}hub_plugin_decide\0")
 
   fileprivate class _StorageClass {
     var _v: UInt32 = 0
@@ -3540,6 +3585,71 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
             _storage._body = .fireKeeperSwapStatus(v)
           }
         }()
+        case 869: try {
+          var v: Bonfire_V1_BrowseFolders?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .browseFolders(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .browseFolders(v)
+          }
+        }()
+        case 870: try {
+          var v: Bonfire_V1_FolderList?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .folderList(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .folderList(v)
+          }
+        }()
+        case 871: try {
+          var v: Bonfire_V1_AddProject?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .addProject(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .addProject(v)
+          }
+        }()
+        case 872: try {
+          var v: Bonfire_V1_CheckFolder?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .checkFolder(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .checkFolder(v)
+          }
+        }()
+        case 873: try {
+          var v: Bonfire_V1_FolderCheck?
+          var hadOneofValue = false
+          if let current = _storage._body {
+            hadOneofValue = true
+            if case .folderCheck(let m) = current {v = m}
+          }
+          try decoder.decodeSingularMessageField(value: &v)
+          if let v = v {
+            if hadOneofValue {try decoder.handleConflictingOneOf()}
+            _storage._body = .folderCheck(v)
+          }
+        }()
         case 950: try {
           var v: Bonfire_V1_PluginState?
           var hadOneofValue = false
@@ -4386,6 +4496,26 @@ nonisolated extension Bonfire_V1_Envelope: SwiftProtobuf.Message, SwiftProtobuf.
       case .fireKeeperSwapStatus?: try {
         guard case .fireKeeperSwapStatus(let v)? = _storage._body else { preconditionFailure() }
         try visitor.visitSingularMessageField(value: v, fieldNumber: 868)
+      }()
+      case .browseFolders?: try {
+        guard case .browseFolders(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 869)
+      }()
+      case .folderList?: try {
+        guard case .folderList(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 870)
+      }()
+      case .addProject?: try {
+        guard case .addProject(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 871)
+      }()
+      case .checkFolder?: try {
+        guard case .checkFolder(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 872)
+      }()
+      case .folderCheck?: try {
+        guard case .folderCheck(let v)? = _storage._body else { preconditionFailure() }
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 873)
       }()
       case .pluginState?: try {
         guard case .pluginState(let v)? = _storage._body else { preconditionFailure() }

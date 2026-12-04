@@ -163,12 +163,20 @@ extension DemoFleet {
             ]
         }
 
-        // Online local runtime environment on my-mac (without `ledger` cap so Fire Keeper start sheet shows cwd field).
+        // Online local environments with "folders" cap so demo mode supports Add Project.
+        f.envs["my-mac/native"]?.status = .online
+        f.envs["my-mac/native"]?.hostKind = "herdr"
+        f.envs["my-mac/native"]?.caps = ["folders"]
+        f.envs["my-pc/native"]?.status = .online
+        f.envs["my-pc/native"]?.hostKind = "herdr"
+        f.envs["my-pc/native"]?.caps = ["folders"]
+
         let rtEnv = Bonfire_V1_Env.with {
             $0.machineID = "my-mac"
             $0.envID = "runtime"
             $0.hostKind = "runtime"
             $0.status = .online
+            $0.caps = ["start", "folders"]
         }
         f.envs["my-mac/runtime"] = rtEnv
 
@@ -183,6 +191,7 @@ extension DemoFleet {
                 ]
                 $0.createdAtMs = now - 7 * 24 * 60 * min
                 $0.rev = 3
+                $0.remote = "github.com/me/bonfire"
             },
             "proj-quiz": .with {
                 $0.id = "proj-quiz"
@@ -192,6 +201,7 @@ extension DemoFleet {
                 ]
                 $0.createdAtMs = now - 5 * 24 * 60 * min
                 $0.rev = 2
+                $0.remote = "github.com/me/quiz-plugin"
             },
             "proj-gw": .with {
                 $0.id = "proj-gw"
@@ -201,6 +211,7 @@ extension DemoFleet {
                 ]
                 $0.createdAtMs = now - 3 * 24 * 60 * min
                 $0.rev = 1
+                $0.remote = "github.com/me/gateway"
             },
         ]
 
@@ -567,6 +578,118 @@ extension DemoFleet {
         }
         return ("翻之前的笔记", .search, "记下了：「\(text)」。\n\n要交给哪个 Smith，跟我说一声，我把前后的想法一起写给它。",
                 [.with { $0.kind = .tools; $0.tools = [.with { $0.kind = .search; $0.count = 1 }, .with { $0.kind = .edit; $0.count = 1 }] }])
+    }
+
+    static func browseFolders(
+        _ fleet: Fleet,
+        machineId: String,
+        envId: String,
+        path: String,
+        query: String,
+        limit: UInt32
+    ) -> Bonfire_V1_FolderList {
+        let home = "/home/me"
+        func projectId(for dir: String) -> String {
+            fleet.projects.values.first { p in
+                p.locations.contains { $0.machineID == machineId && $0.envID == envId && $0.dir == dir }
+            }?.id ?? ""
+        }
+        func makeEntry(
+            _ dir: String,
+            name: String,
+            git: Bool,
+            source: String,
+            branch: String = "",
+            remote: String = "",
+            agent: String = "",
+            usedAtMs: Int64 = 0
+        ) -> Bonfire_V1_FolderEntry {
+            .with {
+                $0.path = dir
+                $0.name = name
+                $0.git = git
+                $0.source = source
+                $0.branch = branch
+                $0.remote = remote
+                $0.agent = agent
+                $0.usedAtMs = usedAtMs
+                $0.projectID = projectId(for: dir)
+            }
+        }
+
+        let trimmedPath = path.trimmingCharacters(in: .whitespaces)
+        if !trimmedPath.isEmpty {
+            let expanded = trimmedPath == "~" ? home : (trimmedPath.hasPrefix("~/") ? home + String(trimmedPath.dropFirst(1)) : trimmedPath)
+            let baseDir = expanded.hasSuffix("/") ? (expanded.count > 1 ? String(expanded.dropLast()) : "/") : (URL(fileURLWithPath: expanded).deletingLastPathComponent().path)
+            let prefix = expanded.hasSuffix("/") ? "" : URL(fileURLWithPath: expanded).lastPathComponent
+            let children: [Bonfire_V1_FolderEntry] = [
+                makeEntry("/home/me/bonfire", name: "bonfire", git: true, source: "child", branch: "main", remote: "github.com/me/bonfire"),
+                makeEntry("/home/me/bonfire-wt", name: "bonfire-wt", git: true, source: "child", branch: "feat/add-project", remote: "github.com/me/bonfire"),
+                makeEntry("/home/me/notes", name: "notes", git: false, source: "child"),
+                makeEntry("/home/me/payments-api", name: "payments-api", git: true, source: "child", branch: "fix/migrate", remote: "github.com/me/payments-api"),
+                makeEntry("/home/me/tidepool", name: "tidepool", git: true, source: "child", branch: "main", remote: "github.com/me/tidepool"),
+            ].filter { prefix.isEmpty || $0.name.lowercased().hasPrefix(prefix.lowercased()) }
+            return .with {
+                $0.dir = baseDir
+                $0.home = home
+                $0.folders = Array(children.prefix(Int(max(1, limit))))
+                $0.more = false
+            }
+        }
+
+        var suggestions: [Bonfire_V1_FolderEntry] = [
+            makeEntry("/home/me/bonfire", name: "bonfire", git: true, source: "running", branch: "main", remote: "github.com/me/bonfire", agent: "claude"),
+            makeEntry("/home/me/payments-api", name: "payments-api", git: true, source: "running", branch: "fix/migrate", remote: "github.com/me/payments-api", agent: "codex"),
+            makeEntry("/home/me/bonfire-wt", name: "bonfire-wt", git: true, source: "workspace", branch: "feat/add-project", remote: "github.com/me/bonfire"),
+            makeEntry("/home/me/notes", name: "notes", git: false, source: "workspace"),
+            makeEntry("/home/me/tidepool", name: "tidepool", git: true, source: "recent", branch: "main", remote: "github.com/me/tidepool", usedAtMs: nowMs() - 180_000),
+            makeEntry("/home/me/code/ledger-tools", name: "ledger-tools", git: true, source: "scan", branch: "main", remote: "github.com/me/ledger-tools"),
+        ]
+        if machineId == "my-pc" {
+            suggestions = [
+                makeEntry("/home/me/gateway", name: "gateway", git: true, source: "running", branch: "main", remote: "github.com/me/gateway", agent: "claude"),
+                makeEntry("/home/me/game-client", name: "game-client", git: true, source: "recent", branch: "main", remote: "github.com/me/game-client", usedAtMs: nowMs() - 360_000),
+                makeEntry("/home/me/notes", name: "notes", git: false, source: "scan"),
+            ]
+        }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            suggestions = suggestions.filter { $0.path.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
+        }
+        return .with {
+            $0.home = home
+            $0.folders = Array(suggestions.prefix(Int(max(1, limit))))
+            $0.more = false
+        }
+    }
+
+    static func addProject(_ fleet: inout Fleet, machineId: String, envId: String, dir: String) -> HubProject {
+        let cleanDir = dir.count > 1 && (dir.hasSuffix("/") || dir.hasSuffix("\\")) ? String(dir.dropLast()) : dir
+        if let existing = fleet.projects.values.first(where: { p in
+            p.locations.contains { $0.machineID == machineId && $0.envID == envId && $0.dir == cleanDir }
+        }) {
+            return existing
+        }
+        let name = cleanDir.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? cleanDir
+        let id = "proj-demo-\(UUID().uuidString.prefix(8).lowercased())"
+        let remote = (cleanDir.hasSuffix("notes") || !cleanDir.hasPrefix("/")) ? "" : "github.com/me/\(name)"
+        let proj = HubProject.with {
+            $0.id = id
+            $0.name = name
+            $0.keys = ["dir:\(machineId):\(envId):\(cleanDir)"]
+            $0.locations = [.with { $0.machineID = machineId; $0.envID = envId; $0.dir = cleanDir }]
+            $0.createdAtMs = nowMs()
+            $0.rev = 1
+            $0.remote = remote
+        }
+        fleet.projects[id] = proj
+        for (k, var s) in fleet.sessions where !s.isFireKeeper && s.ref.machineID == machineId && s.ref.envID == envId {
+            if s.cwd == cleanDir || s.cwd.hasPrefix(cleanDir + "/") {
+                s.projectID = id
+                fleet.sessions[k] = s
+            }
+        }
+        return proj
     }
 }
 

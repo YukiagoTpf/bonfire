@@ -31,15 +31,19 @@ struct KeeperPlace: Hashable {
 /// What the sheet opens on: a project and where, or neither.
 struct KeeperAsk: Hashable {
     var project: String?
+    var projectId: String?
     var at: KeeperPlace?
 
-    init(project: String? = nil, at: KeeperPlace? = nil) {
+    init(project: String? = nil, projectId: String? = nil, at: KeeperPlace? = nil) {
         self.project = project
+        self.projectId = projectId
         self.at = at
     }
 
     /// A session's project, where it runs.
-    init(_ s: HubSession) { self.init(project: s.project, at: KeeperPlace(s)) }
+    init(_ s: HubSession) {
+        self.init(project: s.project, projectId: s.projectId.isEmpty ? nil : s.projectId, at: KeeperPlace(s))
+    }
 }
 
 /// One place a keeper can be asked.
@@ -48,17 +52,43 @@ struct KeeperTarget: Identifiable, Equatable {
     let machineId: String
     let envId: String
     let project: String
+    let projectId: String
     /// The machine's name.
     let machine: String
-    /// The session last active here: a new keeper starts in its directory.
-    let latest: HubSession
+    /// The session last active here when one exists; nil for a project added with no sessions yet.
+    let latest: HubSession?
     /// The keeper running in this place: the hub tells it (internal/hub
     /// askKeeper); one elsewhere is another's.
     var keeper: HubSession?
+    let lastActiveMs: Int64
+    let cwd: String
+    let id: String
 
-    var id: String { "\(hubId)|\(machineId)/\(envId)|\(project)" }
-    var lastActiveMs: Int64 { latest.session.updatedAtMs }
-    var cwd: String { latest.session.cwd }
+    init(
+        hubId: String,
+        machineId: String,
+        envId: String,
+        project: String,
+        projectId: String = "",
+        machine: String,
+        latest: HubSession? = nil,
+        keeper: HubSession? = nil,
+        lastActiveMs: Int64? = nil,
+        cwd: String? = nil,
+        id: String? = nil
+    ) {
+        self.hubId = hubId
+        self.machineId = machineId
+        self.envId = envId
+        self.project = project
+        self.projectId = projectId
+        self.machine = machine
+        self.latest = latest
+        self.keeper = keeper
+        self.lastActiveMs = lastActiveMs ?? latest?.session.updatedAtMs ?? 0
+        self.cwd = cwd ?? latest?.session.cwd ?? ""
+        self.id = id ?? "\(hubId)|\(machineId)/\(envId)|\(project)"
+    }
 
     /// "my-mac 上的 Keeper" (layout H: "my-mac 上的 acme Smith"), or where
     /// a new one would start.
@@ -69,23 +99,101 @@ struct KeeperTarget: Identifiable, Equatable {
 }
 
 enum KeeperTargets {
-    /// The places of the sessions of hubs that run teams, where one can
-    /// start: the latest active first. Keepers are found among all the
-    /// sessions of those hubs.
-    static func build(_ sessions: [HubSession], steering: Set<String>) -> [KeeperTarget] {
-        let mine = sessions.filter { steering.contains($0.hubId) && !$0.project.isEmpty }
-        let keepers = Dictionary(grouping: mine.filter { $0.session.role == .keeper && $0.running }) {
-            keeperPlace($0) + "|" + $0.project
+    /// The places of the sessions (and canonical project locations without sessions)
+    /// of hubs that run teams, where one can start: the latest active first.
+    /// On hubs with `ledger`, targets and keeper matching group by `project_id`;
+    /// hubs without `ledger` fall back to project name.
+    static func build(
+        _ sessions: [HubSession],
+        projects: [Project] = [],
+        steering: Set<String>,
+        ledger: Set<String> = [],
+        canStartEnv: ((_ hubId: String, _ machineId: String, _ envId: String) -> Bool)? = nil
+    ) -> [KeeperTarget] {
+        let ledgerHubs = ledger.union(projects.compactMap { $0.isCanonical ? $0.hubId : nil })
+        let projectById: [String: Project] = Dictionary(
+            projects.compactMap { p in
+                guard let hubId = p.hubId, let pid = p.projectId, !pid.isEmpty else { return nil }
+                return ("\(hubId)|\(pid)", p)
+            },
+            uniquingKeysWith: { a, _ in a }
+        )
+
+        let mine = sessions.filter { s in
+            guard steering.contains(s.hubId) else { return false }
+            if ledgerHubs.contains(s.hubId) {
+                return !sessionProjectId(s).isEmpty
+            }
+            return !s.project.isEmpty
+        }
+        let keepers = Dictionary(grouping: mine.filter { $0.session.role == .keeper && $0.running }) { s in
+            targetKey(s, isLedger: ledgerHubs.contains(s.hubId))
         }.mapValues { $0.max { $0.session.updatedAtMs < $1.session.updatedAtMs }! }
-        return Dictionary(grouping: mine.filter(\.canStart)) { keeperPlace($0) + "|" + $0.project }
-        .values.map { group in
+
+        var targets = Dictionary(grouping: mine.filter(\.canStart)) { s in
+            targetKey(s, isLedger: ledgerHubs.contains(s.hubId))
+        }.values.map { group in
             let latest = group.max { ($0.session.updatedAtMs, $0.id) < ($1.session.updatedAtMs, $1.id) }!
             let ref = latest.session.ref
-            return KeeperTarget(hubId: latest.hubId, machineId: ref.machineID, envId: ref.envID, project: latest.project,
-                                machine: latest.machine, latest: latest,
-                                keeper: keepers[keeperPlace(latest) + "|" + latest.project])
+            let isLedger = ledgerHubs.contains(latest.hubId)
+            let pid = isLedger ? sessionProjectId(latest) : ""
+            let name = isLedger ? (projectById["\(latest.hubId)|\(pid)"]?.name ?? latest.project) : latest.project
+            let key = targetKey(latest, isLedger: isLedger)
+            return KeeperTarget(
+                hubId: latest.hubId,
+                machineId: ref.machineID,
+                envId: ref.envID,
+                project: name,
+                projectId: pid,
+                machine: latest.machine,
+                latest: latest,
+                keeper: keepers[key],
+                id: key
+            )
         }
-        .sorted { ($0.lastActiveMs, $0.id) > ($1.lastActiveMs, $1.id) }
+
+        let sessionPlaces = Set(targets.map(\.id))
+        var seenPlaceProjects = sessionPlaces
+        var seenPlaceDirs = Set(targets.map { "\($0.id)|\($0.cwd)" })
+
+        for p in projects {
+            guard let hubId = p.hubId, steering.contains(hubId), let hp = p.hubProject else { continue }
+            let pid = p.projectId?.isEmpty == false ? p.projectId! : hp.id
+            for (idx, loc) in hp.locations.enumerated() {
+                if let canStartEnv, !canStartEnv(hubId, loc.machineID, loc.envID) { continue }
+                let placeKey = "\(hubId)|\(loc.machineID)/\(loc.envID)|id:\(pid)"
+                if sessionPlaces.contains(placeKey) { continue }
+                let dirKey = "\(placeKey)|\(loc.dir)"
+                guard !seenPlaceDirs.contains(dirKey) else { continue }
+                let duplicatePlace = !seenPlaceProjects.insert(placeKey).inserted
+                seenPlaceDirs.insert(dirKey)
+                let machineName = idx < p.locationMachines.count ? p.locationMachines[idx] : (p.locationMachines.first ?? loc.machineID)
+                targets.append(KeeperTarget(
+                    hubId: hubId,
+                    machineId: loc.machineID,
+                    envId: loc.envID,
+                    project: p.name,
+                    projectId: pid,
+                    machine: machineName.isEmpty ? loc.machineID : machineName,
+                    latest: nil,
+                    keeper: keepers[placeKey],
+                    lastActiveMs: hp.createdAtMs,
+                    cwd: loc.dir,
+                    id: duplicatePlace ? dirKey : placeKey
+                ))
+            }
+        }
+
+        return targets.sorted { ($0.lastActiveMs, $0.id) > ($1.lastActiveMs, $1.id) }
+    }
+
+    private static func sessionProjectId(_ s: HubSession) -> String {
+        s.projectId.isEmpty ? s.session.projectID : s.projectId
+    }
+
+    private static func targetKey(_ s: HubSession, isLedger: Bool) -> String {
+        let scope = isLedger ? "id:\(sessionProjectId(s))" : s.project
+        return keeperPlace(s) + "|" + scope
     }
 
     /// The project names, the latest active first.
@@ -94,15 +202,26 @@ enum KeeperTargets {
         return targets.map(\.project).filter { seen.insert($0).inserted }
     }
 
-    /// The place to preselect: where the user came from (its environment if
-    /// it has one there), else the project's latest, else the latest of all.
+    /// The place to preselect: matching canonical `project_id` first when provided,
+    /// then where the user came from (its environment and folder if known), else
+    /// the project's latest, else the latest of all.
     static func pick(_ targets: [KeeperTarget], _ ask: KeeperAsk) -> KeeperTarget? {
-        let named = ask.project.map { p in targets.filter { $0.project == p } } ?? targets
+        let matching: [KeeperTarget]
+        if let pid = ask.projectId, !pid.isEmpty {
+            let byId = targets.filter { $0.projectId == pid }
+            matching = byId.isEmpty ? (ask.project.map { p in targets.filter { $0.project == p } } ?? targets) : byId
+        } else {
+            matching = ask.project.map { p in targets.filter { $0.project == p } } ?? targets
+        }
         if let at = ask.at {
-            let here = named.filter { $0.hubId == at.hubId && $0.machineId == at.machineId }
+            let here = matching.filter { $0.hubId == at.hubId && $0.machineId == at.machineId }
+            if !at.cwd.isEmpty,
+               let exact = here.first(where: { (at.envId.isEmpty || $0.envId == at.envId) && $0.cwd == at.cwd }) {
+                return exact
+            }
             if let t = here.first(where: { $0.envId == at.envId }) ?? here.first { return t }
         }
-        return named.first ?? targets.first
+        return matching.first ?? targets.first
     }
 
     /// The running keepers of a project's sessions, one a place, the latest

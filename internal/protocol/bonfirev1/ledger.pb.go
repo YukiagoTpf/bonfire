@@ -312,14 +312,18 @@ func (FireKeeperSwapPhase) EnumDescriptor() ([]byte, []int) {
 }
 
 type Project struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Keys          []string               `protobuf:"bytes,3,rep,name=keys,proto3" json:"keys,omitempty"`
-	Locations     []*ProjectLocation     `protobuf:"bytes,4,rep,name=locations,proto3" json:"locations,omitempty"`
-	CreatedAtMs   int64                  `protobuf:"varint,5,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
-	Pinned        bool                   `protobuf:"varint,6,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	Rev           uint64                 `protobuf:"varint,7,opt,name=rev,proto3" json:"rev,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Keys        []string               `protobuf:"bytes,3,rep,name=keys,proto3" json:"keys,omitempty"`
+	Locations   []*ProjectLocation     `protobuf:"bytes,4,rep,name=locations,proto3" json:"locations,omitempty"`
+	CreatedAtMs int64                  `protobuf:"varint,5,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
+	Pinned      bool                   `protobuf:"varint,6,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	Rev         uint64                 `protobuf:"varint,7,opt,name=rev,proto3" json:"rev,omitempty"`
+	// Normalized remote of the checkout (as DaemonSession.repo_key without
+	// "local:"), for display only: projects are never matched or merged by it
+	// (docs/ledger.md §2). Empty for folders without a remote.
+	Remote        string `protobuf:"bytes,8,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -401,6 +405,13 @@ func (x *Project) GetRev() uint64 {
 		return x.Rev
 	}
 	return 0
+}
+
+func (x *Project) GetRemote() string {
+	if x != nil {
+		return x.Remote
+	}
+	return ""
 }
 
 type ProjectLocation struct {
@@ -2202,8 +2213,12 @@ type ProjectContextRequest struct {
 	EnvId   string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
 	RepoKey string                 `protobuf:"bytes,2,opt,name=repo_key,json=repoKey,proto3" json:"repo_key,omitempty"`
 	// When true, return the next page of entries instead of the startup brief.
-	Delta         bool   `protobuf:"varint,3,opt,name=delta,proto3" json:"delta,omitempty"`
-	SinceId       string `protobuf:"bytes,4,opt,name=since_id,json=sinceId,proto3" json:"since_id,omitempty"`
+	Delta   bool   `protobuf:"varint,3,opt,name=delta,proto3" json:"delta,omitempty"`
+	SinceId string `protobuf:"bytes,4,opt,name=since_id,json=sinceId,proto3" json:"since_id,omitempty"`
+	// The session's working folder. The hub picks the deepest project folder
+	// on this machine and environment containing it (docs/ledger.md §2).
+	// Older daemons omit it.
+	Dir           string `protobuf:"bytes,5,opt,name=dir,proto3" json:"dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2262,6 +2277,13 @@ func (x *ProjectContextRequest) GetDelta() bool {
 func (x *ProjectContextRequest) GetSinceId() string {
 	if x != nil {
 		return x.SinceId
+	}
+	return ""
+}
+
+func (x *ProjectContextRequest) GetDir() string {
+	if x != nil {
+		return x.Dir
 	}
 	return ""
 }
@@ -2462,12 +2484,476 @@ func (x *GitCommit) GetAuthor() string {
 	return ""
 }
 
+// A folder offered when adding a project.
+type FolderEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Absolute, as that environment sees it.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Last path element, for display.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Inside a git checkout (or its root).
+	Git bool `protobuf:"varint,3,opt,name=git,proto3" json:"git,omitempty"`
+	// "running" (an agent session is there now), "workspace" (a herdr
+	// workspace), "recent" (a session ran there), "scan" (found under common
+	// folders), "child" (subfolder of a typed path).
+	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	// When a session last ran there, if known (Unix milliseconds).
+	UsedAtMs int64 `protobuf:"varint,5,opt,name=used_at_ms,json=usedAtMs,proto3" json:"used_at_ms,omitempty"`
+	// Filled by the hub: the project this folder already belongs to here.
+	ProjectId string `protobuf:"bytes,6,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// Current branch when the folder is a checkout; empty when detached or
+	// not in git.
+	Branch string `protobuf:"bytes,7,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Normalized remote (as Project.remote), a hint for grouping checkouts of
+	// one repository; never used to merge them.
+	Remote string `protobuf:"bytes,8,opt,name=remote,proto3" json:"remote,omitempty"`
+	// For "running": the agent there now ("claude", "codex", ...).
+	Agent         string `protobuf:"bytes,9,opt,name=agent,proto3" json:"agent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FolderEntry) Reset() {
+	*x = FolderEntry{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FolderEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FolderEntry) ProtoMessage() {}
+
+func (x *FolderEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FolderEntry.ProtoReflect.Descriptor instead.
+func (*FolderEntry) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *FolderEntry) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetGit() bool {
+	if x != nil {
+		return x.Git
+	}
+	return false
+}
+
+func (x *FolderEntry) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetUsedAtMs() int64 {
+	if x != nil {
+		return x.UsedAtMs
+	}
+	return 0
+}
+
+func (x *FolderEntry) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetRemote() string {
+	if x != nil {
+		return x.Remote
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetAgent() string {
+	if x != nil {
+		return x.Agent
+	}
+	return ""
+}
+
+// Owner only. Folders in an environment for "add project". Reply: FolderList.
+type BrowseFolders struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	EnvId     string                 `protobuf:"bytes,2,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	// Empty: suggestions (recent session folders, herdr workspaces, a bounded
+	// scan of common folders), filtered by query. Otherwise a typed path
+	// ("~" allowed): ending in a separator lists its subfolders; otherwise
+	// the subfolders of its parent whose names start with the last element.
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// Case-insensitive substring of the path, for suggestions.
+	Query string `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
+	// Default 50, at most 200.
+	Limit         uint32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BrowseFolders) Reset() {
+	*x = BrowseFolders{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BrowseFolders) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BrowseFolders) ProtoMessage() {}
+
+func (x *BrowseFolders) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BrowseFolders.ProtoReflect.Descriptor instead.
+func (*BrowseFolders) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *BrowseFolders) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+func (x *BrowseFolders) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *BrowseFolders) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *BrowseFolders) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *BrowseFolders) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type FolderList struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Folders []*FolderEntry         `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`
+	// The folder a typed path resolved to (absolute); empty for suggestions.
+	Dir string `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
+	// The environment's home folder, so clients can show "~".
+	Home string `protobuf:"bytes,3,opt,name=home,proto3" json:"home,omitempty"`
+	// More matched than were returned.
+	More          bool `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FolderList) Reset() {
+	*x = FolderList{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FolderList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FolderList) ProtoMessage() {}
+
+func (x *FolderList) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FolderList.ProtoReflect.Descriptor instead.
+func (*FolderList) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *FolderList) GetFolders() []*FolderEntry {
+	if x != nil {
+		return x.Folders
+	}
+	return nil
+}
+
+func (x *FolderList) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *FolderList) GetHome() string {
+	if x != nil {
+		return x.Home
+	}
+	return ""
+}
+
+func (x *FolderList) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
+// Owner only. Adds a folder on a computer as a project, or a location to
+// the project it already belongs to. Reply: Project.
+type AddProject struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MachineId     string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	EnvId         string                 `protobuf:"bytes,2,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Dir           string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddProject) Reset() {
+	*x = AddProject{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddProject) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddProject) ProtoMessage() {}
+
+func (x *AddProject) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddProject.ProtoReflect.Descriptor instead.
+func (*AddProject) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *AddProject) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+func (x *AddProject) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *AddProject) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+// Hub to daemon, for AddProject: is dir a readable folder, and which
+// checkout is it in. Reply: FolderCheck.
+type CheckFolder struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvId         string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
+	Dir           string                 `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckFolder) Reset() {
+	*x = CheckFolder{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckFolder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckFolder) ProtoMessage() {}
+
+func (x *CheckFolder) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckFolder.ProtoReflect.Descriptor instead.
+func (*CheckFolder) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *CheckFolder) GetEnvId() string {
+	if x != nil {
+		return x.EnvId
+	}
+	return ""
+}
+
+func (x *CheckFolder) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+type FolderCheck struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Cleaned absolute path.
+	Dir string `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
+	// The git checkout's root; empty when dir is not in git.
+	RepoRoot string `protobuf:"bytes,2,opt,name=repo_root,json=repoRoot,proto3" json:"repo_root,omitempty"`
+	// As DaemonSession.repo_key; empty when dir is not in git.
+	RepoKey string `protobuf:"bytes,3,opt,name=repo_key,json=repoKey,proto3" json:"repo_key,omitempty"`
+	// Current branch, as FolderEntry.branch.
+	Branch        string `protobuf:"bytes,4,opt,name=branch,proto3" json:"branch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FolderCheck) Reset() {
+	*x = FolderCheck{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FolderCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FolderCheck) ProtoMessage() {}
+
+func (x *FolderCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FolderCheck.ProtoReflect.Descriptor instead.
+func (*FolderCheck) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *FolderCheck) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *FolderCheck) GetRepoRoot() string {
+	if x != nil {
+		return x.RepoRoot
+	}
+	return ""
+}
+
+func (x *FolderCheck) GetRepoKey() string {
+	if x != nil {
+		return x.RepoKey
+	}
+	return ""
+}
+
+func (x *FolderCheck) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
 var File_bonfire_v1_ledger_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\n" +
 	"\x17bonfire/v1/ledger.proto\x12\n" +
-	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xca\x01\n" +
+	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xe2\x01\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -2475,7 +2961,8 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\tlocations\x18\x04 \x03(\v2\x1b.bonfire.v1.ProjectLocationR\tlocations\x12\"\n" +
 	"\rcreated_at_ms\x18\x05 \x01(\x03R\vcreatedAtMs\x12\x16\n" +
 	"\x06pinned\x18\x06 \x01(\bR\x06pinned\x12\x10\n" +
-	"\x03rev\x18\a \x01(\x04R\x03rev\"Y\n" +
+	"\x03rev\x18\a \x01(\x04R\x03rev\x12\x16\n" +
+	"\x06remote\x18\b \x01(\tR\x06remote\"Y\n" +
 	"\x0fProjectLocation\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
@@ -2613,12 +3100,13 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x04note\x18\x04 \x01(\v2\x16.bonfire.v1.LedgerNoteH\x00R\x04note\x12&\n" +
 	"\x04task\x18\x05 \x01(\v2\x10.bonfire.v1.TaskH\x00R\x04task\x12/\n" +
 	"\ahandoff\x18\x06 \x01(\v2\x13.bonfire.v1.HandoffH\x00R\ahandoffB\b\n" +
-	"\x06result\"z\n" +
+	"\x06result\"\x8c\x01\n" +
 	"\x15ProjectContextRequest\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x19\n" +
 	"\brepo_key\x18\x02 \x01(\tR\arepoKey\x12\x14\n" +
 	"\x05delta\x18\x03 \x01(\bR\x05delta\x12\x19\n" +
-	"\bsince_id\x18\x04 \x01(\tR\asinceId\"w\n" +
+	"\bsince_id\x18\x04 \x01(\tR\asinceId\x12\x10\n" +
+	"\x03dir\x18\x05 \x01(\tR\x03dir\"w\n" +
 	"\x13ProjectContextReply\x12\x14\n" +
 	"\x05brief\x18\x01 \x01(\tR\x05brief\x121\n" +
 	"\aentries\x18\x02 \x03(\v2\x17.bonfire.v1.LedgerEntryR\aentries\x12\x17\n" +
@@ -2632,7 +3120,46 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x18\n" +
 	"\asubject\x18\x03 \x01(\tR\asubject\x12\x16\n" +
-	"\x06author\x18\x04 \x01(\tR\x06author*\xb3\x01\n" +
+	"\x06author\x18\x04 \x01(\tR\x06author\"\xe2\x01\n" +
+	"\vFolderEntry\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
+	"\x03git\x18\x03 \x01(\bR\x03git\x12\x16\n" +
+	"\x06source\x18\x04 \x01(\tR\x06source\x12\x1c\n" +
+	"\n" +
+	"used_at_ms\x18\x05 \x01(\x03R\busedAtMs\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x06 \x01(\tR\tprojectId\x12\x16\n" +
+	"\x06branch\x18\a \x01(\tR\x06branch\x12\x16\n" +
+	"\x06remote\x18\b \x01(\tR\x06remote\x12\x14\n" +
+	"\x05agent\x18\t \x01(\tR\x05agent\"\x85\x01\n" +
+	"\rBrowseFolders\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
+	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x12\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x14\n" +
+	"\x05query\x18\x04 \x01(\tR\x05query\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\rR\x05limit\"y\n" +
+	"\n" +
+	"FolderList\x121\n" +
+	"\afolders\x18\x01 \x03(\v2\x17.bonfire.v1.FolderEntryR\afolders\x12\x10\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\x12\x12\n" +
+	"\x04home\x18\x03 \x01(\tR\x04home\x12\x12\n" +
+	"\x04more\x18\x04 \x01(\bR\x04more\"T\n" +
+	"\n" +
+	"AddProject\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
+	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x10\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\"6\n" +
+	"\vCheckFolder\x12\x15\n" +
+	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x10\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\"o\n" +
+	"\vFolderCheck\x12\x10\n" +
+	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x1b\n" +
+	"\trepo_root\x18\x02 \x01(\tR\brepoRoot\x12\x19\n" +
+	"\brepo_key\x18\x03 \x01(\tR\arepoKey\x12\x16\n" +
+	"\x06branch\x18\x04 \x01(\tR\x06branch*\xb3\x01\n" +
 	"\tTaskState\x12\x1a\n" +
 	"\x16TASK_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TASK_STATE_PLANNING\x10\x01\x12\x16\n" +
@@ -2682,7 +3209,7 @@ func file_bonfire_v1_ledger_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_bonfire_v1_ledger_proto_goTypes = []any{
 	(TaskState)(0),                // 0: bonfire.v1.TaskState
 	(LedgerSource)(0),             // 1: bonfire.v1.LedgerSource
@@ -2718,9 +3245,15 @@ var file_bonfire_v1_ledger_proto_goTypes = []any{
 	(*ProjectContextReply)(nil),   // 31: bonfire.v1.ProjectContextReply
 	(*ReportGitCommits)(nil),      // 32: bonfire.v1.ReportGitCommits
 	(*GitCommit)(nil),             // 33: bonfire.v1.GitCommit
-	(*Attachment)(nil),            // 34: bonfire.v1.Attachment
-	(*SessionRef)(nil),            // 35: bonfire.v1.SessionRef
-	(*Handoff)(nil),               // 36: bonfire.v1.Handoff
+	(*FolderEntry)(nil),           // 34: bonfire.v1.FolderEntry
+	(*BrowseFolders)(nil),         // 35: bonfire.v1.BrowseFolders
+	(*FolderList)(nil),            // 36: bonfire.v1.FolderList
+	(*AddProject)(nil),            // 37: bonfire.v1.AddProject
+	(*CheckFolder)(nil),           // 38: bonfire.v1.CheckFolder
+	(*FolderCheck)(nil),           // 39: bonfire.v1.FolderCheck
+	(*Attachment)(nil),            // 40: bonfire.v1.Attachment
+	(*SessionRef)(nil),            // 41: bonfire.v1.SessionRef
+	(*Handoff)(nil),               // 42: bonfire.v1.Handoff
 }
 var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	6,  // 0: bonfire.v1.Project.locations:type_name -> bonfire.v1.ProjectLocation
@@ -2728,7 +3261,7 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	8,  // 2: bonfire.v1.Task.acceptance:type_name -> bonfire.v1.TaskAcceptance
 	9,  // 3: bonfire.v1.TaskAcceptance.criteria:type_name -> bonfire.v1.TaskCriterion
 	10, // 4: bonfire.v1.TaskAcceptance.evidence:type_name -> bonfire.v1.TaskEvidence
-	34, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
+	40, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
 	1,  // 6: bonfire.v1.LedgerEntry.source:type_name -> bonfire.v1.LedgerSource
 	2,  // 7: bonfire.v1.LedgerNote.kind:type_name -> bonfire.v1.LedgerNoteKind
 	11, // 8: bonfire.v1.LedgerPageReply.entries:type_name -> bonfire.v1.LedgerEntry
@@ -2739,11 +3272,11 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	0,  // 13: bonfire.v1.EditTask.state:type_name -> bonfire.v1.TaskState
 	10, // 14: bonfire.v1.EditTask.evidence:type_name -> bonfire.v1.TaskEvidence
 	23, // 15: bonfire.v1.EditTask.tools:type_name -> bonfire.v1.TaskTools
-	35, // 16: bonfire.v1.SwapFireKeeper.previous:type_name -> bonfire.v1.SessionRef
+	41, // 16: bonfire.v1.SwapFireKeeper.previous:type_name -> bonfire.v1.SessionRef
 	3,  // 17: bonfire.v1.SwapFireKeeper.handoff:type_name -> bonfire.v1.FireKeeperSwapHandoff
 	26, // 18: bonfire.v1.FireKeeperSwapStatus.request:type_name -> bonfire.v1.SwapFireKeeper
 	4,  // 19: bonfire.v1.FireKeeperSwapStatus.phase:type_name -> bonfire.v1.FireKeeperSwapPhase
-	35, // 20: bonfire.v1.FireKeeperSwapStatus.replacement:type_name -> bonfire.v1.SessionRef
+	41, // 20: bonfire.v1.FireKeeperSwapStatus.replacement:type_name -> bonfire.v1.SessionRef
 	13, // 21: bonfire.v1.AgentLedgerRequest.page:type_name -> bonfire.v1.LedgerPage
 	15, // 22: bonfire.v1.AgentLedgerRequest.notes:type_name -> bonfire.v1.LedgerNotes
 	18, // 23: bonfire.v1.AgentLedgerRequest.add:type_name -> bonfire.v1.AddLedgerEntry
@@ -2755,14 +3288,15 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	11, // 29: bonfire.v1.AgentLedgerReply.entry:type_name -> bonfire.v1.LedgerEntry
 	12, // 30: bonfire.v1.AgentLedgerReply.note:type_name -> bonfire.v1.LedgerNote
 	7,  // 31: bonfire.v1.AgentLedgerReply.task:type_name -> bonfire.v1.Task
-	36, // 32: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
+	42, // 32: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
 	11, // 33: bonfire.v1.ProjectContextReply.entries:type_name -> bonfire.v1.LedgerEntry
 	33, // 34: bonfire.v1.ReportGitCommits.commits:type_name -> bonfire.v1.GitCommit
-	35, // [35:35] is the sub-list for method output_type
-	35, // [35:35] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	34, // 35: bonfire.v1.FolderList.folders:type_name -> bonfire.v1.FolderEntry
+	36, // [36:36] is the sub-list for method output_type
+	36, // [36:36] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_ledger_proto_init() }
@@ -2801,7 +3335,7 @@ func file_bonfire_v1_ledger_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_ledger_proto_rawDesc), len(file_bonfire_v1_ledger_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   29,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

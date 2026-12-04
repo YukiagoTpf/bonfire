@@ -7,13 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
+	"github.com/YukiagoTpf/bonfire/internal/folders"
 	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
 	"github.com/YukiagoTpf/bonfire/internal/secret"
@@ -238,17 +238,7 @@ func (c *Config) LauncherOf(kind string) (agent.Launcher, bool) {
 
 // DirAllowed reports whether a new session may start in dir.
 func (p Policy) DirAllowed(dir string) bool {
-	if len(p.AllowedDirs) == 0 {
-		return true
-	}
-	dir = filepath.Clean(dir)
-	for _, a := range p.AllowedDirs {
-		a = filepath.Clean(a)
-		if dir == a || strings.HasPrefix(dir, a+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
+	return folders.PathAllowed(p.AllowedDirs, dir)
 }
 
 // LoadCredentials reads the credentials written by `bonfire kindle`.

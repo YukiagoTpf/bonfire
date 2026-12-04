@@ -289,6 +289,11 @@ public nonisolated struct Bonfire_V1_Project: Sendable {
 
   public var rev: UInt64 = 0
 
+  /// Normalized remote of the checkout (as DaemonSession.repo_key without
+  /// "local:"), for display only: projects are never matched or merged by it
+  /// (docs/ledger.md §2). Empty for folders without a remote.
+  public var remote: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -938,6 +943,11 @@ public nonisolated struct Bonfire_V1_ProjectContextRequest: Sendable {
 
   public var sinceID: String = String()
 
+  /// The session's working folder. The hub picks the deepest project folder
+  /// on this machine and environment containing it (docs/ledger.md §2).
+  /// Older daemons omit it.
+  public var dir: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -995,6 +1005,152 @@ public nonisolated struct Bonfire_V1_GitCommit: Sendable {
   public init() {}
 }
 
+/// A folder offered when adding a project.
+public nonisolated struct Bonfire_V1_FolderEntry: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Absolute, as that environment sees it.
+  public var path: String = String()
+
+  /// Last path element, for display.
+  public var name: String = String()
+
+  /// Inside a git checkout (or its root).
+  public var git: Bool = false
+
+  /// "running" (an agent session is there now), "workspace" (a herdr
+  /// workspace), "recent" (a session ran there), "scan" (found under common
+  /// folders), "child" (subfolder of a typed path).
+  public var source: String = String()
+
+  /// When a session last ran there, if known (Unix milliseconds).
+  public var usedAtMs: Int64 = 0
+
+  /// Filled by the hub: the project this folder already belongs to here.
+  public var projectID: String = String()
+
+  /// Current branch when the folder is a checkout; empty when detached or
+  /// not in git.
+  public var branch: String = String()
+
+  /// Normalized remote (as Project.remote), a hint for grouping checkouts of
+  /// one repository; never used to merge them.
+  public var remote: String = String()
+
+  /// For "running": the agent there now ("claude", "codex", ...).
+  public var agent: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Owner only. Folders in an environment for "add project". Reply: FolderList.
+public nonisolated struct Bonfire_V1_BrowseFolders: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var machineID: String = String()
+
+  public var envID: String = String()
+
+  /// Empty: suggestions (recent session folders, herdr workspaces, a bounded
+  /// scan of common folders), filtered by query. Otherwise a typed path
+  /// ("~" allowed): ending in a separator lists its subfolders; otherwise
+  /// the subfolders of its parent whose names start with the last element.
+  public var path: String = String()
+
+  /// Case-insensitive substring of the path, for suggestions.
+  public var query: String = String()
+
+  /// Default 50, at most 200.
+  public var limit: UInt32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_FolderList: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var folders: [Bonfire_V1_FolderEntry] = []
+
+  /// The folder a typed path resolved to (absolute); empty for suggestions.
+  public var dir: String = String()
+
+  /// The environment's home folder, so clients can show "~".
+  public var home: String = String()
+
+  /// More matched than were returned.
+  public var more: Bool = false
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Owner only. Adds a folder on a computer as a project, or a location to
+/// the project it already belongs to. Reply: Project.
+public nonisolated struct Bonfire_V1_AddProject: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var machineID: String = String()
+
+  public var envID: String = String()
+
+  public var dir: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+/// Hub to daemon, for AddProject: is dir a readable folder, and which
+/// checkout is it in. Reply: FolderCheck.
+public nonisolated struct Bonfire_V1_CheckFolder: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var envID: String = String()
+
+  public var dir: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Bonfire_V1_FolderCheck: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Cleaned absolute path.
+  public var dir: String = String()
+
+  /// The git checkout's root; empty when dir is not in git.
+  public var repoRoot: String = String()
+
+  /// As DaemonSession.repo_key; empty when dir is not in git.
+  public var repoKey: String = String()
+
+  /// Current branch, as FolderEntry.branch.
+  public var branch: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
@@ -1021,7 +1177,7 @@ nonisolated extension Bonfire_V1_FireKeeperSwapPhase: SwiftProtobuf._ProtoNamePr
 
 nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Project"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}keys\0\u{1}locations\0\u{3}created_at_ms\0\u{1}pinned\0\u{1}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}keys\0\u{1}locations\0\u{3}created_at_ms\0\u{1}pinned\0\u{1}rev\0\u{1}remote\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1036,6 +1192,7 @@ nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._
       case 5: try { try decoder.decodeSingularInt64Field(value: &self.createdAtMs) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.pinned) }()
       case 7: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.remote) }()
       default: break
       }
     }
@@ -1063,6 +1220,9 @@ nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._
     if self.rev != 0 {
       try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 7)
     }
+    if !self.remote.isEmpty {
+      try visitor.visitSingularStringField(value: self.remote, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1074,6 +1234,7 @@ nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.createdAtMs != rhs.createdAtMs {return false}
     if lhs.pinned != rhs.pinned {return false}
     if lhs.rev != rhs.rev {return false}
+    if lhs.remote != rhs.remote {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2381,7 +2542,7 @@ nonisolated extension Bonfire_V1_AgentLedgerReply: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ProjectContextRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}repo_key\0\u{1}delta\0\u{3}since_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}repo_key\0\u{1}delta\0\u{3}since_id\0\u{1}dir\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2393,6 +2554,7 @@ nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, S
       case 2: try { try decoder.decodeSingularStringField(value: &self.repoKey) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.delta) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.sinceID) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.dir) }()
       default: break
       }
     }
@@ -2411,6 +2573,9 @@ nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, S
     if !self.sinceID.isEmpty {
       try visitor.visitSingularStringField(value: self.sinceID, fieldNumber: 4)
     }
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2419,6 +2584,7 @@ nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, S
     if lhs.repoKey != rhs.repoKey {return false}
     if lhs.delta != rhs.delta {return false}
     if lhs.sinceID != rhs.sinceID {return false}
+    if lhs.dir != rhs.dir {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2549,6 +2715,291 @@ nonisolated extension Bonfire_V1_GitCommit: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.atMs != rhs.atMs {return false}
     if lhs.subject != rhs.subject {return false}
     if lhs.author != rhs.author {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_FolderEntry: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FolderEntry"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}path\0\u{1}name\0\u{1}git\0\u{1}source\0\u{3}used_at_ms\0\u{3}project_id\0\u{1}branch\0\u{1}remote\0\u{1}agent\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.path) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.git) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.source) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self.usedAtMs) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.branch) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.remote) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.agent) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.path.isEmpty {
+      try visitor.visitSingularStringField(value: self.path, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if self.git != false {
+      try visitor.visitSingularBoolField(value: self.git, fieldNumber: 3)
+    }
+    if !self.source.isEmpty {
+      try visitor.visitSingularStringField(value: self.source, fieldNumber: 4)
+    }
+    if self.usedAtMs != 0 {
+      try visitor.visitSingularInt64Field(value: self.usedAtMs, fieldNumber: 5)
+    }
+    if !self.projectID.isEmpty {
+      try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 6)
+    }
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 7)
+    }
+    if !self.remote.isEmpty {
+      try visitor.visitSingularStringField(value: self.remote, fieldNumber: 8)
+    }
+    if !self.agent.isEmpty {
+      try visitor.visitSingularStringField(value: self.agent, fieldNumber: 9)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_FolderEntry, rhs: Bonfire_V1_FolderEntry) -> Bool {
+    if lhs.path != rhs.path {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.git != rhs.git {return false}
+    if lhs.source != rhs.source {return false}
+    if lhs.usedAtMs != rhs.usedAtMs {return false}
+    if lhs.projectID != rhs.projectID {return false}
+    if lhs.branch != rhs.branch {return false}
+    if lhs.remote != rhs.remote {return false}
+    if lhs.agent != rhs.agent {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_BrowseFolders: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".BrowseFolders"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}path\0\u{1}query\0\u{1}limit\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.path) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.query) }()
+      case 5: try { try decoder.decodeSingularUInt32Field(value: &self.limit) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.machineID.isEmpty {
+      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 1)
+    }
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 2)
+    }
+    if !self.path.isEmpty {
+      try visitor.visitSingularStringField(value: self.path, fieldNumber: 3)
+    }
+    if !self.query.isEmpty {
+      try visitor.visitSingularStringField(value: self.query, fieldNumber: 4)
+    }
+    if self.limit != 0 {
+      try visitor.visitSingularUInt32Field(value: self.limit, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_BrowseFolders, rhs: Bonfire_V1_BrowseFolders) -> Bool {
+    if lhs.machineID != rhs.machineID {return false}
+    if lhs.envID != rhs.envID {return false}
+    if lhs.path != rhs.path {return false}
+    if lhs.query != rhs.query {return false}
+    if lhs.limit != rhs.limit {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_FolderList: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FolderList"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}folders\0\u{1}dir\0\u{1}home\0\u{1}more\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.folders) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.dir) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.home) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.more) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.folders.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.folders, fieldNumber: 1)
+    }
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 2)
+    }
+    if !self.home.isEmpty {
+      try visitor.visitSingularStringField(value: self.home, fieldNumber: 3)
+    }
+    if self.more != false {
+      try visitor.visitSingularBoolField(value: self.more, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_FolderList, rhs: Bonfire_V1_FolderList) -> Bool {
+    if lhs.folders != rhs.folders {return false}
+    if lhs.dir != rhs.dir {return false}
+    if lhs.home != rhs.home {return false}
+    if lhs.more != rhs.more {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_AddProject: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".AddProject"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}machine_id\0\u{3}env_id\0\u{1}dir\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.machineID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.dir) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.machineID.isEmpty {
+      try visitor.visitSingularStringField(value: self.machineID, fieldNumber: 1)
+    }
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 2)
+    }
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_AddProject, rhs: Bonfire_V1_AddProject) -> Bool {
+    if lhs.machineID != rhs.machineID {return false}
+    if lhs.envID != rhs.envID {return false}
+    if lhs.dir != rhs.dir {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_CheckFolder: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".CheckFolder"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}dir\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.envID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.dir) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.envID.isEmpty {
+      try visitor.visitSingularStringField(value: self.envID, fieldNumber: 1)
+    }
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_CheckFolder, rhs: Bonfire_V1_CheckFolder) -> Bool {
+    if lhs.envID != rhs.envID {return false}
+    if lhs.dir != rhs.dir {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_FolderCheck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".FolderCheck"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}dir\0\u{3}repo_root\0\u{3}repo_key\0\u{1}branch\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.dir) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.repoRoot) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.repoKey) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.branch) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 1)
+    }
+    if !self.repoRoot.isEmpty {
+      try visitor.visitSingularStringField(value: self.repoRoot, fieldNumber: 2)
+    }
+    if !self.repoKey.isEmpty {
+      try visitor.visitSingularStringField(value: self.repoKey, fieldNumber: 3)
+    }
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_FolderCheck, rhs: Bonfire_V1_FolderCheck) -> Bool {
+    if lhs.dir != rhs.dir {return false}
+    if lhs.repoRoot != rhs.repoRoot {return false}
+    if lhs.repoKey != rhs.repoKey {return false}
+    if lhs.branch != rhs.branch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

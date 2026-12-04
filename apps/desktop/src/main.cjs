@@ -459,6 +459,15 @@ function registerBridge() {
     try { await daemon.perform(action); } catch { throw new Error('操作未确认，请查看当前本机状态'); }
   });
   handle('open-external', (_context, url) => openExternal(url));
+  handle('pick-folder', async (context) => {
+    if (visible !== context || context.retired || context.win.isDestroyed() || !context.win.isVisible() || context.win.isMinimized()) {
+      return undefined;
+    }
+    const result = await dialog.showOpenDialog(context.win, { properties: ['openDirectory'] });
+    if (result.canceled) return undefined;
+    const chosen = result.filePaths?.[0];
+    return typeof chosen === 'string' && chosen ? chosen : undefined;
+  });
   handle('connect', startWire);
   ipcMain.on('desktop:disconnect', (event, id) => {
     try {

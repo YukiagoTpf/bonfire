@@ -14,6 +14,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	"github.com/YukiagoTpf/bonfire/internal/agent/codex"
 	"github.com/YukiagoTpf/bonfire/internal/agent/pi"
+	"github.com/YukiagoTpf/bonfire/internal/folders"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -42,6 +43,7 @@ type stack struct {
 	faces    *RepoFaces
 	digests  *Digests
 	ledger   *repogit.Tracker
+	folders  folders.Browser
 	herdrLog string
 }
 
@@ -219,7 +221,7 @@ func (s *stack) Info() *pb.EnvInfo {
 
 // Capabilities reports handshake capabilities provided by this stack.
 func (s *stack) Capabilities() []string {
-	var caps []string
+	caps := []string{protocol.CapAddProject}
 	if s.ledger != nil {
 		caps = append(caps, protocol.CapLedger, protocol.CapLedgerSync)
 	}
@@ -293,6 +295,18 @@ func (s *stack) Detach(ctx context.Context) {
 // HandleRequest carries out the hub's requests (docs/protocol.md §11).
 func (s *stack) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
 	switch b := req.Body.(type) {
+	case *pb.Envelope_BrowseFolders:
+		r, err := s.folders.Browse(ctx, b.BrowseFolders, s.actions.cfg.Policy.AllowedDirs, s.env.folderSources)
+		return wrap(&pb.Envelope{Body: &pb.Envelope_FolderList{FolderList: r}}, err)
+	case *pb.Envelope_CheckFolder:
+		s.env.mu.Lock()
+		machine := folders.MachineID(s.env.uplink)
+		s.env.mu.Unlock()
+		r, err := s.folders.Check(ctx, b.CheckFolder.GetDir(), s.actions.cfg.Policy.AllowedDirs, machine)
+		if err == nil {
+			s.ledger.WatchCheckout(s.ID(), r.RepoRoot, r.RepoKey)
+		}
+		return wrap(&pb.Envelope{Body: &pb.Envelope_FolderCheck{FolderCheck: r}}, err)
 	case *pb.Envelope_StartSession:
 		r, err := s.actions.StartSession(ctx, b.StartSession)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: r}}, err)

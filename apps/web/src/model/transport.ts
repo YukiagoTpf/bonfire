@@ -5,6 +5,7 @@ import type {
   AcceptEditsMode,
   AttentionRulesView,
   Delivery,
+  FolderListView,
   HandoffView,
   HubSnapshot,
   InviteTarget,
@@ -76,6 +77,22 @@ export interface SaveLedgerNoteInput {
   /** Current revision when updating or deleting; ignored on create. */
   rev?: number;
   deleted?: boolean;
+}
+
+/** Input for querying suggested or child folders on an environment (BrowseFolders). */
+export interface BrowseFoldersInput {
+  machineId: string;
+  envId: string;
+  path?: string;
+  query?: string;
+  limit?: number;
+}
+
+/** Input for creating or opening a project from an environment folder (AddProject). */
+export interface AddProjectInput {
+  machineId: string;
+  envId: string;
+  dir: string;
 }
 
 /**
@@ -162,6 +179,10 @@ export interface Transport {
   fetchLedgerNotes(projectId: string): Promise<LedgerNote[]>;
   /** Renames a canonical project (owner only, RenameProject). */
   renameProject(projectId: string, name: string): Promise<ProjectView>;
+  /** Browses suggested or child folders on an environment (owner only, BrowseFolders). */
+  browseFolders(input: BrowseFoldersInput): Promise<FolderListView>;
+  /** Adds a folder on an environment as a project (owner only, AddProject). Throws MaybeDoneError on timeout/in-flight. */
+  addProject(input: AddProjectInput): Promise<ProjectView>;
   /** Merges source project into target project (owner only, MergeProjects). */
   mergeProjects(sourceId: string, targetId: string): Promise<ProjectView>;
   /** Toggles pinned state for a project locally (honoring hub Project.pinned as initial value). */

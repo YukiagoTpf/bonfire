@@ -22,6 +22,7 @@ func TestLedgerSyncRootCommitsAndContext(t *testing.T) {
 	const root, key = "/home/me/repo", "example.com/team/repo"
 	s1, s2 := ledgerSession("claude:a", key, root+"/web"), ledgerSession("claude:b", key, root+"/server")
 	s1.RepoRoot, s2.RepoRoot = proto.String(root), proto.String(root)
+	seedProject(t, h, "native", root, key)
 	d.send(t, sessionsReport(s1, s2))
 	p := waitProject(t, h, s2.SessionId)
 	h.mu.Lock()
@@ -113,6 +114,8 @@ func TestLedgerSyncGitDedupeIsPerProject(t *testing.T) {
 	d := h.connectWith(t, func(m *pb.DaemonHello) { m.Capabilities = append(m.Capabilities, protocol.CapLedgerSync) })
 	upstream := ledgerSession("claude:upstream", "example.com/team/upstream", "/home/me/upstream")
 	fork := ledgerSession("claude:fork", "example.com/team/fork", "/home/me/fork")
+	seedProject(t, h, "native", upstream.Cwd, upstream.GetRepoKey())
+	seedProject(t, h, "native", fork.Cwd, fork.GetRepoKey())
 	d.send(t, sessionsReport(upstream, fork))
 	upstreamID, forkID := waitProject(t, h, upstream.SessionId), waitProject(t, h, fork.SessionId)
 	owner := ledgerClient(t, h, ledgerOwner)
@@ -150,7 +153,7 @@ func TestLedgerSyncGitDedupeIsPerProject(t *testing.T) {
 		SourceId: upstreamID, TargetId: forkID,
 	}}})
 	report(fork, sourceOnly)
-	report(upstream, sourceOnly)
+	// The merged checkout no longer has a project at its old root.
 	if got := entries(forkID); len(got) != 5 || got[0].Ref != sourceOnly {
 		t.Fatalf("merged entries should be retained and replays ignored: %v", got)
 	}
@@ -165,6 +168,7 @@ func TestLedgerSyncProjectContextRequiresRegisteredLocation(t *testing.T) {
 	})
 	const key = "example.com/team/project"
 	s := ledgerSession("claude:project", key, "/home/me/project")
+	seedProject(t, h, "native", s.Cwd, key)
 	d.send(t, sessionsReport(s))
 	p := waitProject(t, h, s.SessionId)
 	owner := ledgerClient(t, h, ledgerOwner)

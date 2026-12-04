@@ -97,6 +97,7 @@
 | 空间：个人、公司（2026-11-29） | `house`、`building.2` | — | `SpaceHomeIcon`（`Home`）、`SpaceWorkIcon`（`Building2`） |
 | 经……中转（2026-11-30） | `arrow.triangle.branch` | `AutoMirrored.AltRoute` | `SpaceRelayIcon`（`Route`） |
 | 代码块自动换行开关（Web，2026-12-01） | — | — | `WrapIcon`（`WrapText`） |
+| git 检出与分支（2026-12-04） | `arrow.triangle.branch` | — | `BranchIcon`（`GitBranch`） |
 
   iOS 用第一列。Android、桌面和 Web 的 React 界面从 `src/ui/icons.tsx` 取图标；Android 的原生控件用 drawable 资源。
 

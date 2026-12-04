@@ -214,8 +214,10 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 		s.teamStarted = h.now()
 	}
 	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
-	if p := h.sessions[sessionKey(parent)]; p != nil && s.sum.ProjectId == "" {
-		s.sum.ProjectId = p.sum.ProjectId
+	s.sum.Cwd = orElse(s.sum.Cwd, m.Cwd)
+	s.sum.ProjectId = h.ledger.dirs.deepest(ref.MachineId, ref.EnvId, s.sum.Cwd)
+	if m.Role == fireKeeperRole {
+		s.sum.ProjectId = ""
 	}
 	s.sum.State = h.stateLocked(s.sum)
 	if m.Role == pb.SessionRole_SESSION_ROLE_LEADER && parent != nil {

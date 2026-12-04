@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -385,6 +386,25 @@ func TestRepoFacesUnreachable(t *testing.T) {
 	}
 	if !f.due(rig.clock.now().Add(faceRetry)) || f.due(rig.clock.now().Add(faceRetry-time.Second)) {
 		t.Error("not looked at again an hour later")
+	}
+}
+
+func TestRepoFacePrivateForgeFallsBackQuietly(t *testing.T) {
+	rig := newRepoRig(t)
+	var logs bytes.Buffer
+	rig.log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer forge.Close()
+	dir := t.TempDir()
+	rig.remotes[dir] = forge.URL + "/team/private.git"
+	f := rig.face(dir)
+	if f.Repo == "" || f.Face != "" || f.Retry || logs.Len() != 0 {
+		t.Fatalf("private repository: %+v, warnings %q", f, logs.String())
+	}
+	if repo, face := rig.For(dir); repo != f.Repo || face != "" {
+		t.Errorf("cached folder fallback: %q, %q", repo, face)
 	}
 }
 

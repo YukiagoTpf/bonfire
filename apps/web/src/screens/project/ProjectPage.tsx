@@ -2,18 +2,20 @@ import { useEffect, useState } from "react";
 
 import { clock } from "@/model/format";
 import { useHub, useTransport, useWatchLedger } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { projectById, sessionProjectKey } from "@/model/selectors";
+import { isLaunchEnv, projectById, sessionProjectKey } from "@/model/selectors";
 import type { ProjectLocationView } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AskKeeperIcon, BackIcon, ChangesIcon, CopyIcon, DoneIcon, MergeIcon, MoreIcon, PinIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
+import { AddIcon, AskKeeperIcon, BackIcon, ChangesIcon, CopyIcon, DoneIcon, MoreIcon, PinIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
+import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
 
 import { BoardEntryRow } from "../board/BoardEntryRow";
@@ -23,10 +25,11 @@ import type { AskControls } from "../main/layoutH/rows";
 import "../main/layoutH/safeArea.css";
 import { useScreenScroll } from "../main/layoutH/useScreenScroll";
 import { useScrollEdgeKey } from "../main/layoutH/useScrollEdge";
+import NewSessionForm from "../main/NewSessionForm";
 import { ConnectionLine, type OpenSession } from "../main/parts";
 import { LedgerLogTab } from "./LedgerLogTab";
 import { LedgerNotesTab } from "./LedgerNotesTab";
-import { EndedSessionsDisclosure, MergeProjectSheet, RenameProjectSheet } from "./ProjectActions";
+import { EndedSessionsDisclosure, RenameProjectSheet } from "./ProjectActions";
 import { formatLocation } from "./projectState";
 import { ProjectTasksTab } from "./ProjectTasksTab";
 
@@ -40,8 +43,8 @@ export interface ProjectPageProps {
   initialTab?: ProjectSegment;
   /** Gallery preview hook: pre-opens the note editor with a simulated conflict banner. */
   initialConflictNoteId?: string;
-  /** Gallery preview hook: pre-opens rename or merge sheet. */
-  initialSheet?: "rename" | "merge";
+  /** Gallery preview hook: pre-opens rename sheet. */
+  initialSheet?: "rename";
   /** Layout H ask controls (kept optional for callers). */
   asks?: AskControls;
   /** Back action (shown in header on phone; omitted on Fold right pane and Layout I inspector). */
@@ -55,6 +58,7 @@ export interface ProjectPageProps {
   onOpenProject?: (projectId: string) => void;
   onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
+  onNewSession?: (projectId: string) => void;
 }
 
 const MAX_SHOWN_LOCATIONS = 2;
@@ -62,9 +66,9 @@ const MAX_SHOWN_LOCATIONS = 2;
 /**
  * L3 Project Page (docs/layout.md §12.7):
  * - Header: avatar, canonical Project.name, copyable locations (2 shown + 「还有 N 处」),
- *   and 「⋯」 menu (派活, 置顶/取消置顶, owner-only 改项目名 & 合并到别的项目…).
+ *   and 「⋯」 menu (在这个项目里新建会话, 派活, 置顶/取消置顶, owner-only 改项目名).
  * - Subscribes to `ledger/<id>` when hub supports `ledger`, automatically redirects on
- *   `merged_into`, shows offline cache notice, and degrades cleanly on legacy hubs.
+ *   `merged_into` from older hubs, shows offline cache notice, and degrades cleanly on legacy hubs.
  */
 export function ProjectPage({
   projectId,
@@ -81,12 +85,16 @@ export function ProjectPage({
   onOpenProject,
   onOpenBoard,
   onDispatch,
+  onNewSession,
 }: ProjectPageProps) {
   const hub = useHub();
   const transport = useTransport();
+  const localMachine = useLocalMachine()?.machineId;
   const hasLedger = hub.hub.caps.ledger;
   const isOwner = hub.hub.role === "owner";
   const canWrite = isOwner || hub.hub.role === "limited";
+  const launchEnvs = hub.envs.filter(isLaunchEnv);
+  const canLaunch = isOwner && hub.hub.connected && launchEnvs.length > 0;
 
   useWatchLedger(hasLedger ? projectId : undefined);
 
@@ -97,8 +105,7 @@ export function ProjectPage({
   const [tab, setTab] = useState<ProjectSegment>(initial);
   const [highlightTaskId, setHighlightTaskId] = useState<string | undefined>();
   const [allLocations, setAllLocations] = useState(false);
-  const [sheet, setSheet] = useState<"rename" | "merge" | null>(initialSheet ?? null);
-  const [mergedNotice, setMergedNotice] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<"rename" | "new-session" | null>(initialSheet ?? null);
   const pageScroll = useScrollEdgeKey(mode === "page" ? projectId : undefined);
   const { scroller, onScroll } = useScreenScroll(`project-page:${mode}:${projectId}`);
 
@@ -108,8 +115,7 @@ export function ProjectPage({
     if (!mergedInto || mergedInto === projectId) return;
     onOpenProject?.(mergedInto);
   }, [mergedInto, projectId, onOpenProject]);
-  const autoMergedNotice = mergedInto && mergedInto !== projectId ? `已合并到 ${projectById(hub, mergedInto)?.name ?? mergedInto}` : null;
-  const shownMergedNotice = mergedNotice ?? autoMergedNotice;
+  const shownMergedNotice = mergedInto && mergedInto !== projectId ? `已合并到 ${projectById(hub, mergedInto)?.name ?? mergedInto}` : null;
 
   if (!project) {
     return (
@@ -122,7 +128,7 @@ export function ProjectPage({
             </div>
           </header>
         ) : null}
-        <EmptyState title="这个项目不在了" detail="它可能已被合并到别的项目，或会话都已结束。" />
+        <EmptyState title="这个项目不在了" detail="这个项目现在不在项目列表里，或会话都已结束。" />
       </div>
     );
   }
@@ -147,6 +153,17 @@ export function ProjectPage({
 
   const menu = (
     <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${project.name} 的更多操作`} noTooltip />}>
+      {canLaunch ? (
+        <MenuItem
+          icon={AddIcon}
+          onSelect={() => {
+            if (onNewSession) onNewSession(project.id);
+            else setSheet("new-session");
+          }}
+        >
+          在这个项目里新建会话
+        </MenuItem>
+      ) : null}
       {hub.hub.caps.teams && canWrite && onDispatch ? (
         <MenuItem icon={AskKeeperIcon} onSelect={() => onDispatch(project.id)}>
           {`派活给 ${NAMES.keeper(project.name)}`}
@@ -164,11 +181,6 @@ export function ProjectPage({
           <MenuItem icon={RenameIcon} disabled={!hub.hub.connected} onSelect={() => setSheet("rename")}>
             改项目名
           </MenuItem>
-          {hub.projects.length >= 2 ? (
-            <MenuItem icon={MergeIcon} danger disabled={!hub.hub.connected} onSelect={() => setSheet("merge")}>
-              合并到别的项目…
-            </MenuItem>
-          ) : null}
         </>
       ) : null}
     </Menu>
@@ -231,7 +243,7 @@ export function ProjectPage({
           ) : null}
 
           {shownMergedNotice ? (
-            <Notice tone="info" onDismiss={() => setMergedNotice(null)}>
+            <Notice tone="info">
               {shownMergedNotice}
             </Notice>
           ) : null}
@@ -316,28 +328,39 @@ export function ProjectPage({
       </div>
 
       {hasLedger && isOwner ? (
-        <>
-          <RenameProjectSheet
-            key={`rename-${project.id}-${project.rev}`}
-            project={project}
-            open={sheet === "rename"}
-            onOpenChange={(open) => {
-              if (!open) setSheet(null);
-            }}
-          />
-          <MergeProjectSheet
-            key={`merge-${project.id}`}
-            source={project}
-            open={sheet === "merge"}
-            onOpenChange={(open) => {
-              if (!open) setSheet(null);
-            }}
-            onMerged={(targetId, targetName) => {
-              setMergedNotice(`已合并到 ${targetName}`);
-              onOpenProject?.(targetId);
-            }}
-          />
-        </>
+        <RenameProjectSheet
+          key={`rename-${project.id}-${project.rev}`}
+          project={project}
+          open={sheet === "rename"}
+          onOpenChange={(open) => {
+            if (!open) setSheet(null);
+          }}
+        />
+      ) : null}
+
+      {canLaunch && !onNewSession ? (
+        <Sheet
+          open={sheet === "new-session"}
+          onOpenChange={(open) => {
+            if (!open) setSheet(null);
+          }}
+          title="新建会话"
+        >
+          {sheet === "new-session" ? (
+            <NewSessionForm
+              envs={launchEnvs}
+              machineId={localMachine}
+              locations={locations}
+              transport={transport}
+              close={() => setSheet(null)}
+              closeLabel="取消"
+              opened={(sessionId) => {
+                setSheet(null);
+                onOpenSession(sessionId);
+              }}
+            />
+          ) : null}
+        </Sheet>
       ) : null}
     </div>
   );

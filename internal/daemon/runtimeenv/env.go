@@ -23,6 +23,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/YukiagoTpf/bonfire/internal/folders"
 	holderclient "github.com/YukiagoTpf/bonfire/internal/holder/client"
 	holderproto "github.com/YukiagoTpf/bonfire/internal/holder/protocol"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
@@ -104,6 +105,7 @@ var runtimeEnvCaps = []string{
 	protocol.EnvCapEnd,
 	protocol.EnvCapOptions,
 	protocol.EnvCapFiles,
+	protocol.EnvCapFolders,
 	protocol.EnvCapCommands,
 }
 
@@ -116,17 +118,7 @@ type Policy struct {
 
 // DirAllowed reports whether dir is permitted for a new session.
 func (p Policy) DirAllowed(dir string) bool {
-	if len(p.AllowedDirs) == 0 {
-		return true
-	}
-	dir = filepath.Clean(dir)
-	for _, a := range p.AllowedDirs {
-		a = filepath.Clean(a)
-		if dir == a || strings.HasPrefix(dir, a+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
+	return folders.PathAllowed(p.AllowedDirs, dir)
 }
 
 // Config configures a headless runtime Environment.
@@ -322,6 +314,7 @@ type Env struct {
 	holders           HolderManager
 	host              *DaemonHost
 	files             FileStore
+	folders           folders.Browser
 	policy            Policy
 	idleTimeout       time.Duration
 	idleCheckInterval time.Duration
@@ -364,6 +357,7 @@ type Env struct {
 	reported         []byte
 	pendingContinued []*pb.DaemonSession
 	sessions         map[string]*rtSession // by current SessionID
+	recentFolders    map[string]int64      // ended sessions' directories and last activity, guarded by mu
 	byKey            map[string]*rtSession // by SessionKey
 	activeNative     map[string]string     // "<agent>:<native_id>" -> sessionKey (Rule 3 mutex)
 	tokens           map[string]*rtSession // session token -> session
@@ -516,7 +510,7 @@ func (e *Env) ID() string { return e.id }
 
 // Capabilities returns the DaemonHello capabilities for this environment.
 func (e *Env) Capabilities() []string {
-	return []string{protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync}
+	return []string{protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync, protocol.CapAddProject}
 }
 
 // Info describes the headless runtime environment for DaemonHello / EnvUpdate.
@@ -1885,6 +1879,15 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 		return nil, err
 	}
 	switch b := req.Body.(type) {
+	case *pb.Envelope_BrowseFolders:
+		r, err := e.folders.Browse(ctx, b.BrowseFolders, e.policy.AllowedDirs, e.folderSources)
+		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_FolderList{FolderList: r}}, err)
+	case *pb.Envelope_CheckFolder:
+		e.mu.Lock()
+		machine := folders.MachineID(e.uplink)
+		e.mu.Unlock()
+		r, err := e.folders.Check(ctx, b.CheckFolder.GetDir(), e.policy.AllowedDirs, machine)
+		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_FolderCheck{FolderCheck: r}}, err)
 	case *pb.Envelope_StartSession:
 		sum, err := e.startSession(ctx, b.StartSession)
 		if b.StartSession.GetValidateFireKeeperSwap() {
@@ -5365,6 +5368,7 @@ func lostTaskLabel(t runtime.BackgroundTask) string {
 }
 
 func (e *Env) removeSessionLocked(s *rtSession) {
+	e.rememberFolderLocked(s)
 	s.closed = true
 	s.removed = true
 	s.sleeping = false

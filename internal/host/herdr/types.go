@@ -41,6 +41,9 @@ type Workspace struct {
 	TabCount    int    `json:"tab_count"`
 	ActiveTabID string `json:"active_tab_id"`
 	AgentStatus string `json:"agent_status"`
+	Worktree    *struct {
+		CheckoutPath string `json:"checkout_path"`
+	} `json:"worktree,omitempty"`
 }
 
 type Tab struct {

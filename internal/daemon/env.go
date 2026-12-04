@@ -19,6 +19,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -61,6 +62,8 @@ type Env struct {
 	watched      []string
 	expected     map[string]string // session id or "pane:<id>" -> launcher, for our launches
 	ambiguous    map[string]bool   // sessions seen in more than one pane
+	// Working folder of each workspace in the last herdr snapshot.
+	workspaceDirs []string
 	// Agent session id of each pane we launched an agent in, kept in
 	// launchesFile ("" keeps it in memory only) across restarts.
 	paneSession  map[string]string
@@ -362,6 +365,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	for _, p := range snap.Panes {
 		inSnapshot[p.PaneID] = true
 	}
+	workspaceDirs := workspaceFolders(snap)
 	if team != nil {
 		// A closed pane's place goes with it; one whose agent was cleared
 		// or resumed in place keeps it.
@@ -378,6 +382,7 @@ func (e *Env) reconcile(ctx context.Context) {
 
 	var events []*pb.Envelope
 	e.mu.Lock()
+	e.workspaceDirs = workspaceDirs
 	now := e.now()
 	live := map[string]bool{}
 	ambiguous := map[string]bool{}
@@ -638,6 +643,7 @@ func (e *Env) Info() *pb.EnvInfo {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	info := &pb.EnvInfo{EnvId: e.ID, Name: e.ID, Os: runtime.GOOS, Arch: runtime.GOARCH, HostKind: "herdr", Status: e.hostStatusLocked()}
+	info.Caps = []string{protocol.EnvCapFolders}
 	for kind, ad := range e.adapters {
 		a := &pb.AgentInfo{Kind: kind, Actions: agent.Actions(ad)}
 		if kind == "agy" {

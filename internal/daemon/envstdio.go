@@ -49,7 +49,10 @@ func serveParent(ctx context.Context, st *stack, r io.Reader, w io.Writer, log *
 	go func() { runErr <- conn.Run(ctx) }()
 	defer conn.Close("bye")
 
-	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, DaemonVersion: version.Version, Envs: []*pb.EnvInfo{st.Info()}}
+	hello := &pb.DaemonHello{
+		ProtocolVersion: protocol.Version, DaemonVersion: version.Version,
+		Envs: []*pb.EnvInfo{st.Info()}, Capabilities: []string{protocol.CapAddProject},
+	}
 	if st.ledger != nil {
 		hello.Capabilities = append(hello.Capabilities, protocol.CapLedger, protocol.CapLedgerSync)
 	}

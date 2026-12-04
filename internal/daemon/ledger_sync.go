@@ -30,6 +30,8 @@ func newLedgerUplink(conn *protocol.Conn, welcome *pb.DaemonWelcome, tracker *re
 	return u
 }
 
+func (u *connUplink) MachineID() string { return u.machine }
+
 func (u *connUplink) Notify(ctx context.Context, ev *pb.Envelope) error {
 	ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
 	defer cancel()
@@ -65,18 +67,14 @@ func (u *connUplink) runLedger(ctx context.Context) func() {
 }
 
 func (u *connUplink) ProjectContext(ctx context.Context, env, cwd string, delta bool, since string) (*pb.ProjectContextReply, error) {
-	if u.ledger == nil || !u.syncLedger || !u.local[env] {
+	if u.ledger == nil || !u.syncLedger || !u.local[env] || cwd == "" {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	repo, _ := u.ledger.Cache.Lookup(ctx, cwd)
-	key := repo.Key(u.machine)
-	if key == "" {
-		return nil, nil
-	}
 	reply, err := u.Call(ctx, &pb.Envelope{Body: &pb.Envelope_ProjectContextRequest{ProjectContextRequest: &pb.ProjectContextRequest{
-		EnvId: env, RepoKey: key, Delta: delta, SinceId: since,
+		EnvId: env, Dir: cwd, RepoKey: repo.Key(u.machine), Delta: delta, SinceId: since,
 	}}})
 	return reply.GetProjectContextReply(), err
 }

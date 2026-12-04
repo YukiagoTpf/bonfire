@@ -196,7 +196,7 @@ struct HProjectPage: View {
                 }()
                 Button {
                     if canDispatch {
-                        actions.askKeeper(KeeperAsk(project: p.name, at: defaultPlace))
+                        actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                     } else if let new = actions.newSession, let seed {
                         new(seed)
                     }
@@ -281,7 +281,7 @@ struct HProjectPage: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canDispatch {
                 Button("新任务", systemImage: "plus") {
-                    actions.askKeeper(KeeperAsk(project: p.name, at: defaultPlace))
+                    actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                 }
             } else if let new = actions.newSession, let seed {
                 Button("新建会话", systemImage: "plus") { new(seed) }
@@ -290,7 +290,7 @@ struct HProjectPage: View {
                 Menu("更多项目操作", systemImage: "ellipsis.circle") {
                     if canDispatch {
                         Button("派活给 \(HNames.smith(p.name))", systemImage: "bubble.left") {
-                            actions.askKeeper(KeeperAsk(project: p.name, at: defaultPlace))
+                            actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                         }
                     }
                     if let new = actions.newSession, let seed {

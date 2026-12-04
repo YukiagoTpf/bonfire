@@ -1013,8 +1013,8 @@ struct HDispatchLine: View {
         error = nil
         let s = keeper.session
         Task {
-            switch await hubs.askKeeper(keeper.hubId, project: keeper.project, machineId: s.ref.machineID,
-                                        envId: s.ref.envID, cwd: s.cwd, text: words) {
+            switch await hubs.askKeeper(keeper.hubId, project: keeper.project, projectId: keeper.projectId,
+                                        machineId: s.ref.machineID, envId: s.ref.envID, cwd: s.cwd, text: words) {
             case .success:
                 sent += 1
                 text = ""

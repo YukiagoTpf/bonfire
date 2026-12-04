@@ -1050,17 +1050,106 @@ extension Hubs {
         }
     }
 
+    /// Resolves the canonical `project_id` to attach to `AskKeeper`:
+    /// prefers an explicit non-empty `projectId`, otherwise matches the deepest canonical
+    /// location on `(machineId, envId)` containing `cwd`, else a unique canonical project name.
+    static func canonicalProjectId(
+        in fleet: Fleet,
+        hasLedger: Bool,
+        projectId: String = "",
+        project: String,
+        machineId: String,
+        envId: String,
+        cwd: String
+    ) -> String {
+        if !projectId.isEmpty { return projectId }
+        guard hasLedger || !fleet.projects.isEmpty else { return "" }
+
+        let cleanCwd = stripTrailingSeparator(cwd)
+        if !cleanCwd.isEmpty {
+            var bestId = ""
+            var bestLen = -1
+            for p in fleet.projects.values {
+                for loc in p.locations where loc.machineID == machineId && (envId.isEmpty || loc.envID == envId) {
+                    let root = stripTrailingSeparator(loc.dir)
+                    guard !root.isEmpty else { continue }
+                    let matches = isSubpath(cleanCwd, root: root)
+                    if matches && root.count > bestLen {
+                        bestLen = root.count
+                        bestId = p.id
+                    }
+                }
+            }
+            if !bestId.isEmpty { return bestId }
+        }
+
+        let nameMatches = fleet.projects.values.filter { p in
+            guard p.name == project else { return false }
+            if machineId.isEmpty { return true }
+            return p.locations.contains { $0.machineID == machineId && (envId.isEmpty || $0.envID == envId) }
+        }
+        return nameMatches.count == 1 ? nameMatches[0].id : ""
+    }
+
+    private static func stripTrailingSeparator(_ path: String) -> String {
+        var s = path.trimmingCharacters(in: .whitespaces)
+        while s.count > 1 && (s.hasSuffix("/") || s.hasSuffix("\\")) {
+            s.removeLast()
+        }
+        return s
+    }
+
+    private static func isSubpath(_ cwd: String, root: String) -> Bool {
+        let isWin = root.contains("\\") || (root.count >= 2 && root[root.index(after: root.startIndex)] == ":")
+        if isWin {
+            let normCwd = cwd.replacingOccurrences(of: "/", with: "\\")
+            let normRoot = root.replacingOccurrences(of: "/", with: "\\")
+            if normCwd.caseInsensitiveCompare(normRoot) == .orderedSame { return true }
+            let prefix = normRoot.hasSuffix("\\") ? normRoot : normRoot + "\\"
+            return normCwd.lowercased().hasPrefix(prefix.lowercased())
+        }
+        if cwd == root { return true }
+        let prefix = root == "/" ? "/" : root + "/"
+        return cwd.hasPrefix(prefix)
+    }
+
     /// Tells a project's keeper something ("跟 Keeper 说"): the keeper's
     /// key once it has it, else why not.
-    func askKeeper(_ hubId: String, project: String, machineId: String, envId: String, cwd: String,
+    func askKeeper(_ hubId: String, project: String, projectId: String = "", machineId: String, envId: String, cwd: String,
                    text: String) async -> Result<String, KeeperFailure> {
+        await askKeeper(hubId, project: project, projectId: projectId, machineId: machineId, envId: envId, cwd: cwd, text: text) { h, body, timeout in
+            try await h.link.call(body, timeout: timeout)
+        }
+    }
+
+    func askKeeper(
+        _ hubId: String,
+        project: String,
+        projectId: String = "",
+        machineId: String,
+        envId: String,
+        cwd: String,
+        text: String,
+        send: (Hub, Envelope, Duration) async throws -> Envelope
+    ) async -> Result<String, KeeperFailure> {
         guard let h = hub(hubId) else { return .failure(KeeperFailure("没连上 Firelink")) }
+        let resolvedId = Self.canonicalProjectId(
+            in: h.fleet,
+            hasLedger: h.hasLedger,
+            projectId: projectId,
+            project: project,
+            machineId: machineId,
+            envId: envId,
+            cwd: cwd
+        )
         #if DEBUG
         if h.demo {
-            // As the hub does: the machine's keeper, else a new one there.
-            if let k = h.fleet.sessions.values.first(where: {
-                $0.role == .keeper && $0.hostStatus != .notRunning && projectName($0) == project
-                    && $0.ref.machineID == machineId && $0.ref.envID == envId
+            // As the hub does: find this project's keeper on the env (by project_id when canonical), else start one.
+            if let k = h.fleet.sessions.values.first(where: { s in
+                guard s.role == .keeper, s.hostStatus != .notRunning,
+                      s.ref.machineID == machineId, s.ref.envID == envId else { return false }
+                if !resolvedId.isEmpty { return s.projectID == resolvedId }
+                return projectName(s) == project
             }) {
                 // At work on the words now.
                 try? await Task.sleep(for: .milliseconds(500))
@@ -1072,10 +1161,8 @@ extension Hubs {
                 return .success(k.ref.key)
             }
             var k = DemoFleet.keeper(project: project, machineId: machineId, envId: envId, cwd: cwd, text: text)
-            if let matched = h.fleet.projects.values.first(where: { p in
-                p.locations.contains { $0.machineID == machineId && $0.envID == envId && ($0.dir == cwd || cwd.hasPrefix($0.dir + "/")) }
-            }) ?? h.fleet.projects.values.first(where: { $0.name == project }) {
-                k.projectID = matched.id
+            if !resolvedId.isEmpty {
+                k.projectID = resolvedId
             }
             h.fleet.sessions[k.ref.key] = k
             h.fleet.rev += 1
@@ -1083,15 +1170,19 @@ extension Hubs {
         }
         #endif
         do {
-            let r = try await h.link.call(.with {
+            let body = Envelope.with {
                 $0.askKeeper = .with {
                     $0.project = project
                     $0.machineID = machineId
                     $0.envID = envId
                     $0.cwd = cwd
                     $0.text = text
+                    if !resolvedId.isEmpty {
+                        $0.projectID = resolvedId
+                    }
                 }
-            }, timeout: .seconds(60))
+            }
+            let r = try await send(h, body, .seconds(60))
             guard case .keeperReply(let k)? = r.body else { return .failure(KeeperFailure("Firelink 没回话，再试一次")) }
             return .success(k.keeper.ref.key)
         } catch let e as HubError {

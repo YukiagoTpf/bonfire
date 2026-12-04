@@ -286,4 +286,102 @@ struct AddProjectTests {
             "h|m1/rt": "/workspace/rt-on",
         ])
     }
+
+    @Test func askKeeperSendsProjectIdForCanonicalProjects() async {
+        let pidWork = "dir:m1:native:/Users/demo/work/api"
+        let pidForks = "dir:m1:native:/Users/demo/forks/api"
+        let pidUnique = "dir:m1:native:/Users/demo/unique"
+        let fleet = makeFleet(
+            machines: [("m1", "my-mac", true)],
+            envs: [("m1", "native", "Native", "herdr", .online, ["folders"])],
+            projects: [
+                .with {
+                    $0.id = pidWork
+                    $0.name = "api"
+                    $0.locations = [.with { $0.machineID = "m1"; $0.envID = "native"; $0.dir = "/Users/demo/work/api" }]
+                },
+                .with {
+                    $0.id = pidForks
+                    $0.name = "api"
+                    $0.locations = [.with { $0.machineID = "m1"; $0.envID = "native"; $0.dir = "/Users/demo/forks/api" }]
+                },
+                .with {
+                    $0.id = pidUnique
+                    $0.name = "unique"
+                    $0.locations = [.with { $0.machineID = "m1"; $0.envID = "native"; $0.dir = "/Users/demo/unique" }]
+                },
+            ]
+        )
+
+        let account = HubAccount(url: "https://example.invalid", hubId: "h", hubName: "Home",
+                                 deviceId: "dev-1", role: "owner", token: "tok", pin: nil)
+        let hubs = Hubs(testHubs: [(account, fleet, false, false, nil)])
+
+        var sent: [Envelope] = []
+        let okReply = Envelope.with {
+            $0.keeperReply = .with {
+                $0.keeper = .with {
+                    $0.ref = .with { $0.machineID = "m1"; $0.envID = "native"; $0.sessionID = "k1" }
+                }
+            }
+        }
+
+        // Explicit projectId on canonical askKeeper carries project_id = 7.
+        let r1 = await hubs.askKeeper(
+            "h",
+            project: "api",
+            projectId: pidForks,
+            machineId: "m1",
+            envId: "native",
+            cwd: "/Users/demo/forks/api",
+            text: "build check"
+        ) { _, env, _ in
+            sent.append(env)
+            return okReply
+        }
+        #expect((try? r1.get()) == "m1/native/k1")
+        #expect(sent.last?.askKeeper.projectID == pidForks)
+
+        // Subfolder cwd resolves deepest canonical project_id even when projectId omitted.
+        _ = await hubs.askKeeper(
+            "h",
+            project: "api",
+            machineId: "m1",
+            envId: "native",
+            cwd: "/Users/demo/forks/api/packages/app",
+            text: "sub check"
+        ) { _, env, _ in
+            sent.append(env)
+            return okReply
+        }
+        #expect(sent.last?.askKeeper.projectID == pidForks)
+
+        // Unique canonical project name resolves without ambiguity; ambiguous name without cwd stays empty.
+        _ = await hubs.askKeeper("h", project: "unique", machineId: "m1", envId: "native", cwd: "", text: "hi") { _, env, _ in
+            sent.append(env)
+            return okReply
+        }
+        #expect(sent.last?.askKeeper.projectID == pidUnique)
+
+        _ = await hubs.askKeeper("h", project: "api", machineId: "m1", envId: "native", cwd: "", text: "hi") { _, env, _ in
+            sent.append(env)
+            return okReply
+        }
+        #expect(sent.last?.askKeeper.projectID == "")
+
+        // Hub without ledger or canonical projects sends empty project_id.
+        let legacyHubs = Hubs(testHubs: [(
+            HubAccount(url: "https://example.invalid", hubId: "old", hubName: "Old",
+                       deviceId: "dev-1", role: "owner", token: "tok", pin: nil),
+            makeFleet(),
+            false,
+            false,
+            nil
+        )])
+        _ = await legacyHubs.askKeeper("old", project: "api", machineId: "m1", envId: "native", cwd: "/work/api", text: "hi") { _, env, _ in
+            sent.append(env)
+            return okReply
+        }
+        #expect(sent.last?.askKeeper.projectID == "")
+    }
 }

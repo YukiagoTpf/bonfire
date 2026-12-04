@@ -118,7 +118,7 @@ struct ChatTimeline: View {
     private var smiths: [HubSession] {
         let home = HomeSections(hubs.listed(hubId: hub.id))
         var seen = Set<String>()
-        return home.keepers.filter { seen.insert($0.project).inserted }
+        return home.keepers.filter { seen.insert($0.projectId.isEmpty ? $0.project : $0.projectId).inserted }
     }
 
     /// The Firelink a handoff goes to: strictly the Fire Keeper's own space in Layout H.
@@ -147,6 +147,7 @@ struct ChatTimeline: View {
         var h = ChatHandoff(id: "draft-\(UUID().uuidString)", project: smith.project, machine: smith.machine, text: text)
         h.hubId = smith.hubId
         h.machineId = smith.session.ref.machineID
+        if !smith.projectId.isEmpty { h.projectId = smith.projectId }
         withAnimation(.smooth) { store.drafts[key, default: []].append(h) }
     }
 }
@@ -381,7 +382,9 @@ struct HandoffCard: View {
         error = nil
         Task {
             let place = target
-            switch await hubs.askKeeper(hub.id, project: handoff.project, machineId: place.machine, envId: place.env,
+            let pid = place.projectId.isEmpty ? (handoff.projectId ?? "") : place.projectId
+            switch await hubs.askKeeper(hub.id, project: handoff.project, projectId: pid,
+                                        machineId: place.machine, envId: place.env,
                                         cwd: place.cwd, text: handoff.text) {
             case .success(let k):
                 store.smith[handoff.id] = k
@@ -403,12 +406,18 @@ struct HandoffCard: View {
 
     /// Where the Smith runs, or is to start: its machine, environment and
     /// directory.
-    private var target: (machine: String, env: String, cwd: String) {
-        if let k = smithKey, let s = hub.fleet.sessions[k] { return (s.ref.machineID, s.ref.envID, s.cwd) }
+    private var target: (machine: String, env: String, cwd: String, projectId: String) {
+        if let k = smithKey, let s = hub.fleet.sessions[k] {
+            return (s.ref.machineID, s.ref.envID, s.cwd, hub.hasLedger ? s.projectID : "")
+        }
         let machine = handoff.machineId ?? hub.fleet.machines.values.first { $0.name == handoff.machine }?.machineID ?? handoff.machine
-        let latest = hub.fleet.sessions.values.filter { projectName($0) == handoff.project && $0.ref.machineID == machine }
-            .max { $0.updatedAtMs < $1.updatedAtMs }
-        return (machine, latest?.ref.envID ?? "native", latest?.cwd ?? "")
+        let pid = handoff.projectId ?? ""
+        let latest = hub.fleet.sessions.values.filter { s in
+            guard s.ref.machineID == machine else { return false }
+            return !pid.isEmpty ? s.projectID == pid : projectName(s) == handoff.project
+        }
+        .max { $0.updatedAtMs < $1.updatedAtMs }
+        return (machine, latest?.ref.envID ?? "native", latest?.cwd ?? "", pid)
     }
 
     private func markDraft() {

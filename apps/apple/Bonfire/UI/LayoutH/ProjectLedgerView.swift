@@ -288,7 +288,7 @@ struct ProjectLedgerPage: View {
             Menu("项目操作", systemImage: "ellipsis.circle") {
                 if hub.hasTeams && hub.canSteer {
                     Button("派活给 \(projectTitle(canonical.name)) Smith", systemImage: "bubble.left") {
-                        actions.askKeeper(KeeperAsk(project: canonical.name, at: defaultKeeperPlace))
+                        actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                     }
                 }
                 if let new = actions.newSession, let seed = newSessionSeed(project, fleet: fleet) {
@@ -551,7 +551,7 @@ struct ProjectLedgerPage: View {
                         .buttonStyle(.plain)
                         if hub.canSteer {
                             Button("派活") {
-                                actions.askKeeper(KeeperAsk(project: canonical.name, at: KeeperPlace(k)))
+                                actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: KeeperPlace(k)))
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -637,7 +637,7 @@ struct ProjectLedgerPage: View {
                     VStack(spacing: 10) {
                         if hub.hasTeams && hub.canSteer {
                             Button("派活给 \(projectTitle(canonical.name)) Smith") {
-                                actions.askKeeper(KeeperAsk(project: canonical.name, at: defaultKeeperPlace))
+                                actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                             }
                             .buttonStyle(.bordered)
                         }
@@ -1172,7 +1172,7 @@ struct ProjectLedgerPage: View {
                 } actions: {
                     if hub.hasTeams && hub.canSteer {
                         Button("派活给 \(projectTitle(canonical.name)) Smith") {
-                            actions.askKeeper(KeeperAsk(project: canonical.name, at: defaultKeeperPlace))
+                            actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                         }
                         .buttonStyle(.bordered)
                     }

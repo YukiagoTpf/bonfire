@@ -2003,6 +2003,11 @@ public nonisolated struct Bonfire_V1_AskKeeper: Sendable {
 
   public var attachments: [Bonfire_V1_Attachment] = []
 
+  /// The project's id on hubs with ledger (docs/ledger.md §2): the hub finds
+  /// its Smith by it and, when machine_id or cwd are empty, starts one in the
+  /// project's folder. Two projects may share a name; older hubs ignore it.
+  public var projectID: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -5433,7 +5438,7 @@ nonisolated extension Bonfire_V1_StopTeam: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Bonfire_V1_AskKeeper: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AskKeeper"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}project\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}text\0\u{1}attachments\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}project\0\u{3}machine_id\0\u{3}env_id\0\u{1}cwd\0\u{1}text\0\u{1}attachments\0\u{3}project_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5447,6 +5452,7 @@ nonisolated extension Bonfire_V1_AskKeeper: SwiftProtobuf.Message, SwiftProtobuf
       case 4: try { try decoder.decodeSingularStringField(value: &self.cwd) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
       default: break
       }
     }
@@ -5471,6 +5477,9 @@ nonisolated extension Bonfire_V1_AskKeeper: SwiftProtobuf.Message, SwiftProtobuf
     if !self.attachments.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.attachments, fieldNumber: 6)
     }
+    if !self.projectID.isEmpty {
+      try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5481,6 +5490,7 @@ nonisolated extension Bonfire_V1_AskKeeper: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.cwd != rhs.cwd {return false}
     if lhs.text != rhs.text {return false}
     if lhs.attachments != rhs.attachments {return false}
+    if lhs.projectID != rhs.projectID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -138,31 +138,62 @@ const (
 
 // Store is the hub's SQLite database. Writes are serialized by the caller.
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 // OpenStore opens (and creates) the database.
-func OpenStore(path string) (*Store, error) {
+func OpenStore(path string) (*Store, error) { return openStore(path, false) }
+
+// OpenServerStore backs up and migrates a legacy fleet before applying any
+// other schema upgrades. Online administrative commands use OpenStore.
+func OpenServerStore(path string) (*Store, error) { return openStore(path, true) }
+
+func openStore(path string, server bool) (*Store, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // one writer; reads are short
-	if _, err := db.Exec(schema + ledgerSchema + pluginAuditSchema); err != nil {
+	s := &Store{db: db, path: path}
+	if err := s.initialize(server); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("schema: %w", err)
+		return nil, err
 	}
-	for _, c := range columns {
-		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("schema: %s.%s: %w", c[0], c[1], err)
+	return s, nil
+}
+
+func (s *Store) initialize(server bool) error {
+	split := false
+	if server {
+		var err error
+		if split, err = s.prepareProjectSplit(); err != nil {
+			return err
 		}
 	}
-	return &Store{db: db}, nil
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(schema + ledgerSchema + pluginAuditSchema); err != nil {
+		return fmt.Errorf("schema: %w", err)
+	}
+	for _, c := range columns {
+		if err := addColumn(tx, c[0], c[1], c[2]); err != nil {
+			return fmt.Errorf("schema: %s.%s: %w", c[0], c[1], err)
+		}
+	}
+	if split {
+		if err := splitProjects(tx); err != nil {
+			return fmt.Errorf("project migration: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 // addColumn adds a column to a table made by an older hub.
-func addColumn(db *sql.DB, table, column, def string) error {
+func addColumn(db *sql.Tx, table, column, def string) error {
 	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
 	if err != nil {
 		return err
@@ -251,38 +282,53 @@ func (s *Store) put(changes []Change, write func(*sql.Tx) error) (uint64, error)
 		return 0, err
 	}
 	defer tx.Rollback()
-	var cur string
-	tx.QueryRow(`SELECT value FROM meta WHERE key = 'rev'`).Scan(&cur)
-	rev, _ := strconv.ParseUint(cur, 10, 64)
-	rev++
-	for _, c := range changes {
-		var data []byte
-		deleted := 0
-		if c.Msg == nil {
-			deleted = 1
-		} else {
-			if data, err = proto.Marshal(c.Msg); err != nil {
-				return 0, err
-			}
-		}
-		if _, err := tx.Exec(`INSERT INTO objects (kind, key, rev, data, deleted) VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT (kind, key) DO UPDATE SET rev = excluded.rev, data = excluded.data, deleted = excluded.deleted`,
-			c.Kind, c.Key, rev, data, deleted); err != nil {
-			return 0, err
-		}
-		if err := storeLedgerFleetObject(tx, c, data, rev); err != nil {
-			return 0, err
-		}
+	rev, err := nextFleetRevision(tx)
+	if err != nil {
+		return 0, err
+	}
+	if err := storeFleetChanges(tx, changes, rev); err != nil {
+		return 0, err
 	}
 	if write != nil {
 		if err := write(tx); err != nil {
 			return 0, err
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('rev', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, strconv.FormatUint(rev, 10)); err != nil {
-		return 0, err
-	}
 	return rev, tx.Commit()
+}
+
+func nextFleetRevision(tx *sql.Tx) (uint64, error) {
+	var current uint64
+	err := tx.QueryRow("SELECT value FROM meta WHERE key='rev'").Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 1, nil
+	}
+	return current + 1, err
+}
+
+func storeFleetChanges(tx *sql.Tx, changes []Change, rev uint64) error {
+	for _, c := range changes {
+		var data []byte
+		deleted := 0
+		if c.Msg == nil {
+			deleted = 1
+		} else {
+			var err error
+			if data, err = proto.Marshal(c.Msg); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO objects (kind, key, rev, data, deleted) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (kind, key) DO UPDATE SET rev = excluded.rev, data = excluded.data, deleted = excluded.deleted`,
+			c.Kind, c.Key, rev, data, deleted); err != nil {
+			return err
+		}
+		if err := storeLedgerFleetObject(tx, c, data, rev); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec("INSERT INTO meta (key,value) VALUES ('rev',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", strconv.FormatUint(rev, 10))
+	return err
 }
 
 // Change is one object write.

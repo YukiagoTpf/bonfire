@@ -783,7 +783,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - 身份为 `dir:<machine_id>:<env_id>:<根目录>`。默认名取目录名。Git 检出根和分支只供显示，规范化远端放在 `Project.remote`。相同远端的多个检出各有项目。
 - 会话归入同一电脑、环境中包含其工作目录的最深项目根。Windows 路径忽略大小写，两种分隔符等价。添加目录时立即更新在跑会话的归属。没有匹配目录时 `project_id` 留空，Fire Keeper 始终独立。
 - daemon 可继续上报 `repo_key` 和 `repo_root`。省略 `repo_key` 保留已有仓库信息，空串表示当前没有仓库。项目和任务共用 fleet 修订号。旧客户端和串联不收账本字段。
-- `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。游标不含边界，必须属于这个项目。默认 20 条，最多 100 条，新条目在前。合并后游标跟随条目迁入目标项目。
+- `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。返回结果不含游标对应的条目，游标须属于请求的项目。目录迁移后，原项目仍可用拆分前的游标从原顺序位置继续读取。默认 20 条，最多 100 条，新条目在前。合并后游标跟随条目迁入目标项目。
 - `LedgerNotes{project_id}` → `LedgerNotesReply`，返回未删除的沉淀。订阅 `ledger/<project_id>` 推 `LedgerUpdate`，无回放，重连时重新取页面和沉淀。合并向源项目推 `merged_into` 后结束订阅，向目标项目推 `refetch`。
 - `AddLedgerEntry` 写一条用户流水。 `SaveLedgerNote` 空 id 新建，带 id 时必须给当前 `rev`，写入旧版本历史后才递增，版本不对回 `conflict`。带 `deleted` 记删除标记。设备能置 `reviewed`，Smith 的写入会清掉它。项目最多 500 条未删除沉淀。
 - `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，保留目标目录，迁入会话、任务、流水和沉淀，对源项目发 fleet 墓碑。
@@ -792,7 +792,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - owner 客户端与 hub 协商 `fire_keeper_swap`。旧会话和目标都需在本 hub 在线、支持 `fire_keeper_swap` 的运行时环境。客户端发 `SwapFireKeeper{previous, machine_id, env_id, launcher, handoff}`（867）；`previous` 是打开面板时的会话，模式必填（`WAIT`、`INTERRUPT`、`SKIP`）。旧会话已换或另一次换 agent 在进行时回 `conflict`。hub 先持久化再回 `Ok`；已发但未收到回复时查看进度。
 - 订阅 `fire_keeper_swap` 得到最新 `FireKeeperSwapStatus`（868），此后按阶段推送，重连重新订阅。hub 先向目标发 `StartSession{validate_fire_keeper_swap: true}` 检查策略、目录和启动配置。交接消息用 `now_if_idle`，运行时有待答卡片或排队消息时拒绝该消息。hub 从对话确认交接轮结束，再发 `EndSession`。收到结束应答后还要看到旧会话已经停止，才能发启动请求。
 - 启动成功后由 hub 在新会话摘要记录 `fire_keeper_replaces` 和 `fire_keeper_replaced_agent`（80、81）。hub 重启后把中途停止的操作标为失败或结果不明，由目标环境上报的活会话核对已发的启动，结果不明时不再发启动。
-- 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和会话工作目录 `dir`（字段 5）要一份简报，匹配最深项目根。旧 daemon 省略 `dir` 时，只有本机该环境恰好一个项目带这个远端才返回上下文。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。仓库未知或项目没有登记这台电脑和这个环境的位置时回空。
+- 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和会话工作目录 `dir`（字段 5）要一份简报，匹配最深项目根。旧 daemon 省略 `dir` 时，只有本机该环境恰好一个项目带这个远端才返回上下文。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。没有匹配的项目时回空。
 - `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 取同一台电脑、同一环境下根目录等于或位于该检出里的所有项目，逐项目按提交 id 去重。项目合并保留已有条目和游标，之后的提交上报按合并后的项目去重。完成整批持久化才回 `Ok`。
 
 ## 6. `session/<id>`：轮次和条目
@@ -2017,7 +2017,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `spawn` 开的会话，daemon 还没报上来之前，`SessionsReport` 里没有它不算结束：3 分钟内不删、不标成没在运行（`teamSpawnGrace`）。报过一次以后照常。
 - 有角色的会话结束了，即使一条对话记录都没有，也只标成没在运行，不删。
 - 同一个窗格换了新会话（`/clear`，旧的 `continued_by` 是新的）：新会话接过旧的角色、上级、`taken_over`；旧的下级、旧的在管的卡片（`handled_by`）改指向新的。旧的留着，已结束，角色不变。
-- daemon 的提示：`DaemonSession.team_role`、`team_parent_pane` 是 daemon 在 `~/.bonfire/team.json` 里给这个窗格记的位置。hub 没有它的角色时照这个补回来；上级没有时也补：Worker 找同一台电脑、同一环境里在 `team_parent_pane` 窗格运行着的会话，Leader 找同一台电脑、同一环境、同一个工作区运行着的 Keeper。hub 自己有角色时不听 daemon 的。补回 Worker 的位置后，它开着、还没人管、也没交给用户的卡片交给 Leader，推出去的通知照常撤掉（`dismiss`）。
+- daemon 的提示：`DaemonSession.team_role`、`team_parent_pane` 是 daemon 在 `~/.bonfire/team.json` 里给这个窗格记的位置。hub 没有它的角色时照这个补回来；上级没有时也补：Worker 找同一台电脑、同一环境里在 `team_parent_pane` 窗格运行着的会话，Leader 找同一台电脑、同一环境、本项目 `project_id` 下运行着的 Keeper。hub 自己有角色时不听 daemon 的。补回 Worker 的位置后，它开着、还没人管、也没交给用户的卡片交给 Leader，推出去的通知照常撤掉（`dismiss`）。
 - 推送等一下：卡片所在的会话 hub 还不认识，或者 daemon 说它在队伍里、hub 还定不了谁管（没有角色，或是 Worker、上级找不到或没在运行），「需要你」先等 60 秒再定：那时已经交给 Leader 就不推，否则照推。daemon 没说在队伍里的会话照旧马上推。
 - 恢复（2026-11-06，用户在 App 里结束再恢复 Keeper，权限成了 `auto`）：App 发的 `StartSession` 带 `resume_agent_session_id`，hub 在同一台电脑、同一环境上有这个会话、它有角色，就照 hub 记的填回 `role`、`task_title`、`parent_pane_id`，App 填的照旧不认（`Hub.resumedPlaceLocked`）。daemon 于是照队伍成员开：不问权限的模式、回到它在布局里的位置、`team.json` 记上新窗格。
   | 角色 | `task_title` | `parent_pane_id` |

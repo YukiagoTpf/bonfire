@@ -186,6 +186,14 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	// Embedded hubs can be created from an ordinary administrative Store.
+	if marker, err := store.Meta(splitMarker); err != nil {
+		return nil, err
+	} else if marker != "split" && marker != "unsplit" {
+		if err := store.initialize(true); err != nil {
+			return nil, err
+		}
+	}
 	id, name, err := store.Init("")
 	if err != nil {
 		return nil, err

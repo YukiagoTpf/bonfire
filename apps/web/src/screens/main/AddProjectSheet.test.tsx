@@ -28,7 +28,23 @@ function activeDialog() {
 }
 
 function searchInput(container: Element = activeDialog()) {
-  return container.querySelector<HTMLInputElement>('input[placeholder*="搜索或输入路径"]')!;
+  return container.querySelector<HTMLInputElement>('input[placeholder*="搜索，或输入路径"]')!;
+}
+
+function stubPointer(fine: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query.includes("pointer: fine") ? fine : query.includes("pointer: coarse") ? !fine : false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })),
+  );
 }
 
 function findPickerButton() {
@@ -39,6 +55,14 @@ function flushMicrotasks() {
   return act(async () => {
     await Promise.resolve();
     await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function flushFrame() {
+  return act(async () => {
+    await Promise.resolve();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     await Promise.resolve();
   });
 }
@@ -85,6 +109,9 @@ describe("AddProjectSheet & entry points", () => {
       await flushMicrotasks();
 
       const dialog = document.body.querySelector('[role="dialog"]')!;
+      expect(dialog.textContent).toContain("文件夹");
+      expect(searchInput(dialog).getAttribute("placeholder")).toBe("搜索，或输入路径（如 ~/code/app）");
+      expect(dialog.textContent).not.toContain("搜索或输入路径");
       expect(dialog.textContent).toContain("在跑的 agent");
       expect(dialog.textContent).toContain("最近");
       expect(dialog.textContent).toContain("其他检出");
@@ -397,6 +424,50 @@ describe("AddProjectSheet & entry points", () => {
       expect(launchDialog.querySelector<HTMLInputElement>('input[placeholder*="绝对路径"]')?.value).toBe("/home/me/multi-app");
     } finally {
       multiLocTransport.dispose();
+    }
+  });
+
+  it("focuses search field on fine pointers and panel (not input or close button) on touch", async () => {
+    const transport = new FakeTransport(SCENARIOS["add-project"]);
+    try {
+      stubPointer(true);
+      act(() => {
+        root.render(
+          <TransportProvider transport={transport}>
+            <LocalMachine value={{ spaceId: "default", machineId: "m-1" }}>
+              <TooltipProvider>
+                <AddProjectSheet open onOpenChange={() => {}} onAdded={() => {}} onOpenProject={() => {}} />
+              </TooltipProvider>
+            </LocalMachine>
+          </TransportProvider>,
+        );
+      });
+      await flushFrame();
+
+      expect(document.activeElement).toBe(searchInput());
+      expect(document.activeElement).not.toBe(activeDialog().querySelector('button[aria-label="关闭添加项目"]'));
+
+      act(() => root.unmount());
+      root = createRoot(host);
+      stubPointer(false);
+      act(() => {
+        root.render(
+          <TransportProvider transport={transport}>
+            <LocalMachine value={{ spaceId: "default", machineId: "m-1" }}>
+              <TooltipProvider>
+                <AddProjectSheet open onOpenChange={() => {}} onAdded={() => {}} onOpenProject={() => {}} />
+              </TooltipProvider>
+            </LocalMachine>
+          </TransportProvider>,
+        );
+      });
+      await flushFrame();
+
+      expect(document.activeElement).toBe(activeDialog());
+      expect(document.activeElement).not.toBe(searchInput());
+      expect(document.activeElement).not.toBe(activeDialog().querySelector('button[aria-label="关闭添加项目"]'));
+    } finally {
+      transport.dispose();
     }
   });
 });

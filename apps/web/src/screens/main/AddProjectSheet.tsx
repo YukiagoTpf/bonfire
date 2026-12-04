@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 
 import {
   addProjectEnvLabel,
@@ -57,6 +57,10 @@ function isCoarsePointer(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 }
 
+function isFinePointer(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine)").matches;
+}
+
 /**
  * Reusable 「添加项目」 sheet (Layout I & Layout H, v2 spec):
  * - Computer/environment picker (online envs with `"folders"` cap)
@@ -76,10 +80,26 @@ export function AddProjectSheet({
   onAdded: (project: ProjectView) => void;
   onOpenProject: (projectId: string) => void;
 }) {
+  const hub = useHub();
+  const hasEligibleEnvs = eligibleAddProjectEnvs(hub.envs).length > 0;
+  const inputRef = useRef<HTMLInputElement>(null);
+
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="添加项目">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="添加项目"
+      layout={hasEligibleEnvs ? "fill" : "scroll"}
+      initialFocus={(openType, panel) => {
+        if (openType !== "touch" && isFinePointer() && inputRef.current) {
+          return inputRef.current;
+        }
+        return panel;
+      }}
+    >
       {open ? (
         <AddProjectBody
+          inputRef={inputRef}
           onCancel={() => onOpenChange(false)}
           onAdded={onAdded}
           onOpenProject={onOpenProject}
@@ -90,10 +110,12 @@ export function AddProjectSheet({
 }
 
 function AddProjectBody({
+  inputRef,
   onCancel,
   onAdded,
   onOpenProject,
 }: {
+  inputRef: RefObject<HTMLInputElement | null>;
   onCancel: () => void;
   onAdded: (project: ProjectView) => void;
   onOpenProject: (projectId: string) => void;
@@ -131,7 +153,6 @@ function AddProjectBody({
 
   const envFieldId = useId();
   const inputFieldId = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const pathMode = isPathQuery(queryText);
 
@@ -427,70 +448,72 @@ function AddProjectBody({
   };
 
   return (
-    <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(e)}>
-      <Field id={envFieldId} label="电脑" disabled={submitting}>
-        <Select
-          value={activeKey || null}
-          onValueChange={(next) => {
-            setSelectedEnvKey(next);
-            saveLastEnvKey(next);
-            setQueryText("");
-            setDebouncedQuery("");
-            setPickedPath("");
-            setPickedEntry(undefined);
-            setSubmitError(undefined);
-          }}
-          options={envOptions}
-          placeholder="选择电脑"
-        />
-      </Field>
-
-      <div className="flex flex-col gap-2">
-        <Field id={inputFieldId} label="搜索或输入路径" disabled={submitting}>
-          <Input
-            ref={inputRef}
-            mono={pathMode}
-            value={queryText}
-            onChange={(event) => {
-              const next = event.target.value;
-              setQueryText(next);
+    <form className="flex min-h-0 flex-1 flex-col gap-3" onSubmit={(e) => void handleSubmit(e)}>
+      <div className="flex shrink-0 flex-col gap-3">
+        <Field id={envFieldId} label="电脑" disabled={submitting}>
+          <Select
+            value={activeKey || null}
+            onValueChange={(next) => {
+              setSelectedEnvKey(next);
+              saveLastEnvKey(next);
+              setQueryText("");
+              setDebouncedQuery("");
+              setPickedPath("");
+              setPickedEntry(undefined);
               setSubmitError(undefined);
-              if (isPathQuery(next)) {
-                setPickedEntry(undefined);
-              }
             }}
-            onKeyDown={handleInputKeyDown}
-            placeholder="搜索或输入路径（支持 ~ 开头）"
+            options={envOptions}
+            placeholder="选择电脑"
           />
         </Field>
-        {canPickNativeFolder ? (
-          <div className="flex items-center justify-between gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              busy={pickingNative}
-              disabled={submitting}
-              onClick={() => void handleNativePick()}
-            >
-              选择文件夹…
-            </Button>
+
+        <div className="flex flex-col gap-2">
+          <Field id={inputFieldId} label="文件夹" disabled={submitting}>
+            <Input
+              ref={inputRef}
+              mono={pathMode}
+              value={queryText}
+              onChange={(event) => {
+                const next = event.target.value;
+                setQueryText(next);
+                setSubmitError(undefined);
+                if (isPathQuery(next)) {
+                  setPickedEntry(undefined);
+                }
+              }}
+              onKeyDown={handleInputKeyDown}
+              placeholder="搜索，或输入路径（如 ~/code/app）"
+            />
+          </Field>
+          {canPickNativeFolder ? (
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                busy={pickingNative}
+                disabled={submitting}
+                onClick={() => void handleNativePick()}
+              >
+                选择文件夹…
+              </Button>
+            </div>
+          ) : null}
+        </div>
+
+        {pathMode && resolvedDir ? (
+          <div className="flex items-center justify-between gap-2 rounded-md bg-surface-sunken px-3 py-1.5">
+            <span className="min-w-0 truncate font-mono text-xs text-secondary">{formatHomePath(resolvedDir, home)}</span>
+            {parentPathWithSep(resolvedDir) ? (
+              <Button type="button" variant="ghost" size="sm" onClick={stepToParent}>
+                上一级
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>
 
-      {pathMode && resolvedDir ? (
-        <div className="flex items-center justify-between gap-2 rounded-md bg-surface-sunken px-3 py-1.5">
-          <span className="min-w-0 truncate font-mono text-xs text-secondary">{formatHomePath(resolvedDir, home)}</span>
-          {parentPathWithSep(resolvedDir) ? (
-            <Button type="button" variant="ghost" size="sm" onClick={stepToParent}>
-              上一级
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="rounded-lg border border-border bg-surface">
+      <div className="flex min-h-24 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-surface">
         {currentError ? (
           <div className="p-2">
             <Notice
@@ -503,16 +526,16 @@ function AddProjectBody({
             </Notice>
           </div>
         ) : loadingList && folders.length === 0 ? (
-          <output className="flex items-center justify-center gap-2 px-4 py-6 text-sm text-secondary">
+          <output className="m-auto flex items-center justify-center gap-2 px-4 py-6 text-sm text-secondary">
             <Spinner size="sm" />
             <span>正在读取目录…</span>
           </output>
         ) : folders.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-secondary">
+          <p className="m-auto px-4 py-6 text-center text-sm text-secondary">
             {pathMode ? "这个路径下没有子文件夹" : "没有找到匹配的文件夹"}
           </p>
         ) : (
-          <ScrollArea aria-label="文件夹列表" edgeFade fadeFrom="surface" viewportClassName="max-h-60 md:max-h-80">
+          <ScrollArea aria-label="文件夹列表" className="min-h-0 flex-1" edgeFade fadeFrom="surface">
             <div className="flex flex-col gap-2 py-2">
               {pathMode ? (
                 <ul aria-label="子文件夹" className="flex flex-col gap-0.5">
@@ -536,32 +559,34 @@ function AddProjectBody({
         )}
       </div>
 
-      {targetDir ? (
-        <div className="flex flex-col gap-1 rounded-lg bg-surface-sunken px-3 py-2" data-selected-folder="">
-          <div className="flex items-center gap-1.5 text-xs text-text">
-            <ComputerIcon aria-hidden className="size-3.5 shrink-0 text-secondary" />
-            <span className="min-w-0 flex-1 font-mono break-all select-text">{formatHomePath(targetDir, home)}</span>
+      <div className="flex shrink-0 flex-col gap-3">
+        {targetDir ? (
+          <div className="flex flex-col gap-1 rounded-lg bg-surface-sunken px-3 py-2" data-selected-folder="">
+            <div className="flex items-center gap-1.5 text-xs text-text">
+              <ComputerIcon aria-hidden className="size-3.5 shrink-0 text-secondary" />
+              <span className="min-w-0 flex-1 font-mono break-all select-text">{formatHomePath(targetDir, home)}</span>
+            </div>
+            <p className="text-xs text-secondary">{summaryLine}</p>
+            {enclosingCheckout ? (
+              <p className="text-xs text-secondary">{`在 ${enclosingCheckout.name} 检出里`}</p>
+            ) : null}
           </div>
-          <p className="text-xs text-secondary">{summaryLine}</p>
-          {enclosingCheckout ? (
-            <p className="text-xs text-secondary">{`在 ${enclosingCheckout.name} 检出里`}</p>
-          ) : null}
+        ) : null}
+
+        {submitError ? (
+          <Notice tone="error" onDismiss={() => setSubmitError(undefined)}>
+            {submitError}
+          </Notice>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button type="button" variant="ghost" disabled={submitting} onClick={onCancel}>
+            取消
+          </Button>
+          <Button type="submit" variant="primary" busy={submitting} disabled={!targetDir || !selectedEnv || submitting}>
+            {matchedExistingProjectId ? `打开 ${projectById(hub, matchedExistingProjectId)?.name ?? "项目"}` : "添加项目"}
+          </Button>
         </div>
-      ) : null}
-
-      {submitError ? (
-        <Notice tone="error" onDismiss={() => setSubmitError(undefined)}>
-          {submitError}
-        </Notice>
-      ) : null}
-
-      <div className="flex items-center justify-end gap-2 pt-2">
-        <Button type="button" variant="ghost" disabled={submitting} onClick={onCancel}>
-          取消
-        </Button>
-        <Button type="submit" variant="primary" busy={submitting} disabled={!targetDir || !selectedEnv || submitting}>
-          {matchedExistingProjectId ? `打开 ${projectById(hub, matchedExistingProjectId)?.name ?? "项目"}` : "添加项目"}
-        </Button>
       </div>
     </form>
   );

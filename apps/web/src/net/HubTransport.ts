@@ -1219,8 +1219,13 @@ export class HubTransport implements Transport {
    */
   async askKeeper(projectId: string, text: string): Promise<string | undefined> {
     const project = this.fleet.projects.get(projectId);
+    const canonicalProjectId = this.caps.ledger && project ? project.id : undefined;
     const inProject = [...this.fleet.sessions.values()].filter((s) =>
-      this.caps.ledger ? s.projectId === projectId || projectOf(s) === projectId : projectOf(s) === projectId,
+      this.caps.ledger
+        ? canonicalProjectId
+          ? s.projectId === canonicalProjectId
+          : s.projectId === projectId || projectOf(s) === projectId
+        : projectOf(s) === projectId,
     );
     const keeper = inProject.find((s) => s.role === SessionRole.KEEPER && s.hostStatus !== HostStatus.NOT_RUNNING);
     const last = [...inProject].sort((a, b) => Number(b.updatedAtMs - a.updatedAtMs))[0];
@@ -1231,6 +1236,7 @@ export class HubTransport implements Transport {
         case: "askKeeper",
         value: create(AskKeeperSchema, {
           project: where?.workspaceName || project?.name || projectId,
+          ...(canonicalProjectId ? { projectId: canonicalProjectId } : {}),
           machineId: where?.ref?.machineId ?? loc?.machineId ?? "",
           envId: where?.ref?.envId ?? loc?.envId ?? "",
           cwd: keeper ? "" : (last?.cwd ?? loc?.dir ?? ""),

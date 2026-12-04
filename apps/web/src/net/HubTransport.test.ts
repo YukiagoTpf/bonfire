@@ -264,7 +264,66 @@ describe("HubTransport", () => {
     await online(last(), [keeper]);
     void t.askKeeper("acme-api", "ship it").catch(() => undefined);
     await flush();
-    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", machineId: "m1", envId: "native", text: "ship it" });
+    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", projectId: "", machineId: "m1", envId: "native", text: "ship it" });
+  });
+
+  it("sets AskKeeper.projectId for canonical projects on ledger hubs and disambiguates same-named projects", async () => {
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["runtime", "ledger"] });
+    await flush();
+    sock.okAll("subscribe");
+    const projA = create(ProjectSchema, {
+      id: "dir:m1:native:/home/me/a/app",
+      name: "app",
+      keys: ["dir:m1:native:/home/me/a/app"],
+      locations: [create(ProjectLocationSchema, { machineId: "m1", envId: "native", dir: "/home/me/a/app" })],
+    });
+    const projB = create(ProjectSchema, {
+      id: "dir:m2:native:/home/me/b/app",
+      name: "app",
+      keys: ["dir:m2:native:/home/me/b/app"],
+      locations: [create(ProjectLocationSchema, { machineId: "m2", envId: "native", dir: "/home/me/b/app" })],
+    });
+    const keeperA = create(SessionSummarySchema, {
+      ref: ref("claude:ka"),
+      agent: "claude",
+      role: SessionRole.KEEPER,
+      workspaceName: "app",
+      projectId: projA.id,
+      cwd: "/home/me/a/app",
+    });
+    sock.push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, { rev: 5n, full: true, projects: [projA, projB], sessions: [keeperA] }),
+    });
+    await flush();
+
+    // Asking projB routes by canonical projectId and projB's location rather than projA's same-named session.
+    void t.askKeeper(projB.id, "start b").catch(() => undefined);
+    await flush();
+    expect(lastBody(sock, "askKeeper")).toMatchObject({
+      project: "app",
+      projectId: projB.id,
+      machineId: "m2",
+      envId: "native",
+      cwd: "/home/me/b/app",
+      text: "start b",
+    });
+
+    // Asking projA sends projA's canonical projectId and its running Keeper.
+    void t.askKeeper(projA.id, "ask a").catch(() => undefined);
+    await flush();
+    expect(lastBody(sock, "askKeeper")).toMatchObject({
+      project: "app",
+      projectId: projA.id,
+      machineId: "m1",
+      envId: "native",
+      cwd: "",
+      text: "ask a",
+    });
+
+    t.stop();
   });
 
   // The desktop started a Smith for a project without one and then could not open it: the reply names the Smith.

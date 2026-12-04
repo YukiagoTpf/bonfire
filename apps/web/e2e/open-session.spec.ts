@@ -51,6 +51,8 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await page.getByRole("navigation").getByRole("button", { name: "添加项目" }).click();
     const sheet = page.getByRole("dialog", { name: "添加项目" });
     await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("textbox", { name: "文件夹" })).toBeFocused();
+    await expect(sheet.getByRole("button", { name: "关闭添加项目" })).not.toBeFocused();
     await sheet.locator('button[data-folder-entry="/home/me/work/ui-kit"]').click();
     await sheet.getByRole("button", { name: "添加项目", exact: true }).click();
     await expect(sheet).toHaveCount(0);
@@ -100,4 +102,18 @@ test("the phone root still opens the dispatch sheet", async ({ page }) => {
   await page.goto("/dev/frame/main/default?theme=light");
   await page.getByRole("button", { name: "派活给一个 Smith" }).click();
   await expect(page.getByRole("dialog", { name: "派活" })).toBeVisible();
+});
+
+test("add project sheet avoids focusing input or close button on touch devices", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const page = await context.newPage();
+  try {
+    await page.goto("/dev/frame/project/add?theme=light");
+    const sheet = page.getByRole("dialog", { name: "添加项目" });
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("textbox", { name: "文件夹" })).not.toBeFocused();
+    await expect(sheet.getByRole("button", { name: "关闭添加项目" })).not.toBeFocused();
+  } finally {
+    await context.close();
+  }
 });

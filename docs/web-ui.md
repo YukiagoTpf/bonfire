@@ -37,7 +37,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `focusModality` | 焦点和提示 | 记录指针点按与键盘导航，写入 `data-input-modality`。鼠标关菜单时，焦点回到触发器而不闪焦点环或弹提示 |
 | `ChoiceList` | 提问的选项 | 整行大按钮，推荐项标「推荐」，最后一行「自己写…」。有鼠标时显示 1–9、数字键选（8.11、8.12）。有预览时放在对应选项下方，保留缩进，不折行 |
 | `ConfirmDialog` | 改不回来的操作 | 居中、`max-w-dialog`、`motion-dialog`；红色动词按钮；点遮罩等于取消，执行中关不掉（6.3） |
-| `Sheet` | 面板 | 窄屏从下面滑出（带抓手），宽屏从右边出（8.7）；`shadow-dialog`、遮罩 `bg-scrim`；只有正文滚 |
+| `Sheet` | 面板 | 窄屏从下面滑出（带抓手），宽屏从右边出（8.7）；`shadow-dialog`、遮罩 `bg-scrim`；默认 `layout="scroll"` 仅正文滚，`layout="fill"` 让子项 `flex-1` 填满剩余高度并贴底固定操作栏，支持按开启方式和面板 ref 定制 `initialFocus` |
 | `Notice` | 出错、提醒、说明、完成、进行中 | 5.10 的提示行；完成 2 秒、说明 4 秒自己消失 |
 | `ListRow` | 会话行、项目行 | 整行可点，最矮 `ctl-row`。`inset` 是内缩圆角行，`bleed` 铺满。悬停和选中用填色，无颜色过渡。尾部最多一个控件，`meta` 放只读数目，`qualifier` 保留用于区分的文字 |
 | `SessionAvatar`、`ProjectAvatar`、`FireKeeperAvatar` | 头像 | `ProjectAvatar` 优先以白底细边（`bg-avatar-backing` + `border-border`）展示 hub 同步的仓库头像（`/v1/blobs/{id}?session=...`），缺省或加载失败退回项目色（`projectColorIndex`，同 iOS/Android）+ 白色文件夹；`SessionAvatar` 任务模式下无 emoji 时退回 `ProjectAvatar`，角标按 `modelFamily(model, agent)`（`model/personas.ts`）展示对应模型家族人设圆图与 1.5px 家族色环（`--family-*`），未配置或失败退回 `AgentMark`；`FireKeeperAvatar` 圆形展示 `fire_keeper` 人设图，缺省退回应用图标 `bonfire-mark`。三者统一经 `useMediaUrl` 鉴权取图（同源 cookie / 跨域 `Authorization` + 本地 `blob:` 缓存） |

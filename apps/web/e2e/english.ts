@@ -103,6 +103,8 @@ export const ALLOWED_WORDS = new Set(
     // herdr diagnostics log filename (herdr-server.log).
     "server",
     "log",
+    // Path example in AddProjectSheet placeholder (~/code/app).
+    "app",
     // What agents and users wrote in the gallery's own samples
     // (src/dev/gallery/), which are not in the fixtures.
     "bun",

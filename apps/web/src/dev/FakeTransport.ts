@@ -5,6 +5,8 @@ import {
   MaybeDoneError,
   PluginApprovalExpiredError,
   hostProblemMessage,
+  type AddProjectInput,
+  type BrowseFoldersInput,
   type LauncherOption,
   type ModelOption,
   type PluginChangeResult,
@@ -14,6 +16,16 @@ import {
   type Transport,
   type UploadedFile,
 } from "@/model/transport";
+import {
+  ADD_PROJECT_MAYBE,
+  canAddProject,
+  canAddProjectEnv,
+  isStrictAncestorPath,
+  mapAddProjectHubError,
+  mapBrowseFoldersHubError,
+  normalizePathKey,
+  pathTailName,
+} from "@/model/addProject";
 import { attachmentKind } from "@/model/attachments";
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { boardForSession, boardsOf } from "@/model/boards";
@@ -27,6 +39,8 @@ import type {
   AttentionRulesView,
   AttachmentView,
   Delivery,
+  FolderEntryView,
+  FolderListView,
   HandoffView,
   HubSnapshot,
   InviteTarget,
@@ -50,6 +64,7 @@ import type {
 import { formatPluginError, HUB_PLUGIN_KEY, isHubPluginTarget, wipeBytes } from "@/net/pluginData";
 
 import { AGENT_SHOWCASE, SAMPLE_PNG_WARM, minutesAgo } from "./fixtures/base";
+import { fakeEnvFolders } from "./fixtures/folders";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./fixtures/caps";
 import { sampleInvite } from "./fixtures/invite";
 import { SAMPLE_INSTALL_APPROVAL, SAMPLE_UPGRADE_APPROVAL, type Scenario, type StreamChunk } from "./fixtures/scenarios";
@@ -748,6 +763,161 @@ export class FakeTransport implements Transport {
     });
     if (!updated) throw new Error("项目不在了");
     return updated;
+  }
+
+  async browseFolders(input: BrowseFoldersInput): Promise<FolderListView> {
+    if (!this.options.instantFolders) await this.pause(80);
+    if (!this.state.hub.connected) throw new Error(mapBrowseFoldersHubError("disconnected"));
+    if (this.state.hub.role !== "owner") throw new Error(mapBrowseFoldersHubError("forbidden"));
+    if (!this.state.hub.caps.addProject) throw new Error(mapBrowseFoldersHubError("unsupported"));
+    const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
+    if (!env?.online) throw new Error(mapBrowseFoldersHubError("env_offline"));
+    if (!env.caps.includes("folders")) throw new Error(mapBrowseFoldersHubError("unsupported"));
+
+    const data = fakeEnvFolders(input.machineId, input.envId);
+    const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
+    const fillProjectId = (entry: FolderEntryView): FolderEntryView => {
+      const targetKey = normalizePathKey(entry.path);
+      const owner = this.state.projects.find((p) =>
+        p.locations.some((l) => l.machineId === input.machineId && l.envId === input.envId && normalizePathKey(l.dir) === targetKey),
+      );
+      return owner ? { ...entry, projectId: owner.id } : { ...entry, projectId: undefined };
+    };
+
+    const rawPath = (input.path ?? "").trim();
+    if (!rawPath) {
+      const q = (input.query ?? "").trim().toLowerCase();
+      const matched = data.suggestions
+        .filter((e) => !q || e.path.toLowerCase().includes(q) || e.name.toLowerCase().includes(q))
+        .map(fillProjectId);
+      return {
+        folders: matched.slice(0, limit),
+        dir: "",
+        home: data.home,
+        more: matched.length > limit,
+      };
+    }
+
+    const expanded = rawPath === "~"
+      ? data.home
+      : rawPath.startsWith("~/") || rawPath.startsWith("~\\")
+        ? `${data.home}${rawPath.slice(1).replace(/\\/gu, "/")}`
+        : rawPath.replace(/\\/gu, "/");
+    if (expanded.includes("missing") || expanded.includes("not-found")) {
+      throw new Error(mapBrowseFoldersHubError("not_found"));
+    }
+    if (expanded.includes("forbidden") || expanded.includes("restricted")) {
+      throw new Error(mapBrowseFoldersHubError("forbidden"));
+    }
+
+    const endsWithSep = rawPath.endsWith("/") || rawPath.endsWith("\\");
+    const cleanExpanded = expanded.length > 1 ? expanded.replace(/\/+$/u, "") : expanded;
+    let dir: string;
+    let prefix = "";
+    if (endsWithSep || rawPath === "~") {
+      dir = cleanExpanded;
+    } else {
+      const idx = cleanExpanded.lastIndexOf("/");
+      dir = idx <= 0 ? "/" : cleanExpanded.slice(0, idx);
+      prefix = cleanExpanded.slice(idx + 1);
+    }
+
+    const rawChildren = data.children[normalizePathKey(dir)];
+    if (!rawChildren) {
+      // Fall back to empty if user stepped cleanly into an unknown subfolder only when known root exists; else not_found.
+      const knownFolder = Object.values(data.children).flat().some((e) => normalizePathKey(e.path) === normalizePathKey(dir));
+      if (!knownFolder && dir !== data.home && dir !== "/") {
+        throw new Error(mapBrowseFoldersHubError("not_found"));
+      }
+      return { folders: [], dir, home: data.home, more: false };
+    }
+
+    const showHidden = prefix.startsWith(".");
+    const lowPrefix = prefix.toLowerCase();
+    const filtered = rawChildren
+      .filter((e) => (showHidden || !e.name.startsWith(".")) && (!lowPrefix || e.name.toLowerCase().startsWith(lowPrefix)))
+      .map(fillProjectId);
+    return {
+      folders: filtered.slice(0, limit),
+      dir,
+      home: data.home,
+      more: filtered.length > limit,
+    };
+  }
+
+  async addProject(input: AddProjectInput): Promise<ProjectView> {
+    if (!this.options.instantFolders) await this.pause(120);
+    if (this.options.addProjectError === "timeout") {
+      throw new MaybeDoneError(ADD_PROJECT_MAYBE);
+    }
+    if (this.options.addProjectError) {
+      throw new Error(mapAddProjectHubError(this.options.addProjectError));
+    }
+    if (!this.state.hub.connected) throw new Error(mapAddProjectHubError("disconnected"));
+    if (!canAddProject(this.state.hub, this.state.envs)) {
+      const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
+      if (this.state.hub.role !== "owner") throw new Error(mapAddProjectHubError("forbidden"));
+      if (env && !env.online) throw new Error(mapAddProjectHubError("env_offline"));
+      throw new Error(mapAddProjectHubError("unsupported"));
+    }
+    const env = this.state.envs.find((e) => e.machineId === input.machineId && e.envId === input.envId);
+    if (!env?.online) throw new Error(mapAddProjectHubError("env_offline"));
+    if (!canAddProjectEnv(env)) throw new Error(mapAddProjectHubError("unsupported"));
+
+    const data = fakeEnvFolders(input.machineId, input.envId);
+    const trimmed = input.dir.trim();
+    const cleaned = (
+      trimmed === "~"
+        ? data.home
+        : trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+          ? `${data.home}${trimmed.slice(1)}`
+          : trimmed
+    ).replace(/[\\/]+$/u, "") || "/";
+    if (cleaned.includes("missing") || cleaned.includes("not-found")) {
+      throw new Error(mapAddProjectHubError("not_found"));
+    }
+    if (cleaned.includes("forbidden") || cleaned.includes("restricted")) {
+      throw new Error(mapAddProjectHubError("forbidden"));
+    }
+
+    const dirKey = normalizePathKey(cleaned);
+    const existing = this.state.projects.find((p) =>
+      p.locations.some((l) => l.machineId === input.machineId && l.envId === input.envId && normalizePathKey(l.dir) === dirKey),
+    );
+    if (existing) return structuredClone(existing);
+
+    const known = [
+      ...data.suggestions,
+      ...Object.values(data.children).flat(),
+    ].find((e) => normalizePathKey(e.path) === dirKey);
+    const name = pathTailName(cleaned);
+    const id = `dir:${input.machineId}:${input.envId}:${cleaned}`;
+    const remote = known?.remote;
+    const created: ProjectView = {
+      id,
+      name,
+      keys: [id],
+      ...(remote ? { remote } : {}),
+      locations: [{ machineId: input.machineId, machineName: env.machineName, envId: input.envId, dir: cleaned }],
+      machines: [env.machineName],
+      dirs: [cleaned],
+      createdAt: this.state.now,
+      rev: 1,
+    };
+
+    this.mutate((next) => {
+      next.projects.push(structuredClone(created));
+      // Mirror Hub re-attaching matching live sessions (deepest project root on same env).
+      for (const s of next.sessions) {
+        if (s.ended || s.role === "super" || s.role === "worker" || !s.cwd) continue;
+        if (!s.id.startsWith(`${input.machineId}/${input.envId}/`)) continue;
+        if (normalizePathKey(s.cwd) === dirKey || isStrictAncestorPath(cleaned, s.cwd)) {
+          s.projectId = id;
+          s.project = name;
+        }
+      }
+    });
+    return created;
   }
 
   async mergeProjects(sourceId: string, targetId: string): Promise<ProjectView> {

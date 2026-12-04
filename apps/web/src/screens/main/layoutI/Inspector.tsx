@@ -55,7 +55,7 @@ export function IInspector({
   onClose: () => void;
   initialProjectTab?: ProjectSegment;
   initialProjectConflictNoteId?: string;
-  initialProjectSheet?: "rename" | "merge";
+  initialProjectSheet?: "rename";
 }) {
   const hub = useHub();
   const [tab, setTab] = useState<LeaderInspectorTab>("checklist");

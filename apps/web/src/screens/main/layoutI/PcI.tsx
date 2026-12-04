@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, sessionById } from "@/model/selectors";
-import type { SessionView as Session } from "@/model/types";
+import { isLaunchEnv, projectById, projectKeepers, sessionById } from "@/model/selectors";
+import type { ProjectView, SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
@@ -21,6 +22,7 @@ import { DispatchSheet } from "../layoutH/DispatchSheet";
 import { fleetLine, FireKeeperPage } from "../layoutH/FireKeeperPage";
 import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { ManagePage } from "../ManagePage";
+import { AddProjectSheet } from "../AddProjectSheet";
 import NewSessionForm from "../NewSessionForm";
 import { ConnectionLine, type Place } from "../parts";
 import { useReportPlace } from "../place";
@@ -97,6 +99,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
   const [openPlugins, setOpenPlugins] = useState(() => Boolean(initial?.plugins));
   const [dispatching, setDispatching] = useState<{ project?: string } | null>(null);
   const [launching, setLaunching] = useState(false);
+  const canAdd = canAddProject(hub.hub, hub.envs);
+  const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [pendingOpen, setPendingOpen] = useState<string>();
   const fkEdge = useScrollEdgeKey(view.kind === "fire-keeper" ? "fire-keeper" : undefined);
 
@@ -184,6 +188,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     const target = repos.find((r) => r.projectId === projectId || r.key === projectId);
     if (!target) return;
     goProject(target.key, undefined, true);
+  };
+
+  const openAddedProject = (project: ProjectView | string) => {
+    const projectId = typeof project === "string" ? project : project.id;
+    const latest = transport.getSnapshot();
+    const smith = projectKeepers(latest, projectId)[0];
+    setAddingProject(false);
+    goProject(projectId, smith?.id);
   };
 
   const focusedSession: Session | undefined = (() => {
@@ -443,6 +455,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           onView={onView}
           onJumpAsk={(item) => jumpToQuestion(item.session.id)}
           onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+          onAddProject={canAdd ? () => setAddingProject(true) : undefined}
         />
       </div>
       <main className="flex min-w-0 flex-1 flex-col">
@@ -531,6 +544,14 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
             />
           ) : null}
         </Sheet>
+      ) : null}
+      {canAdd ? (
+        <AddProjectSheet
+          open={addingProject}
+          onOpenChange={setAddingProject}
+          onAdded={openAddedProject}
+          onOpenProject={openAddedProject}
+        />
       ) : null}
     </div>
   );

@@ -1,13 +1,18 @@
 import { useRef, useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
+import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { smithMachine } from "@/model/selectors";
+import { isLaunchEnv, projectById, smithMachine } from "@/model/selectors";
 import { appendWithdrawn, failureText, putBack, type Transport } from "@/model/transport";
 import { useSpaceDraft } from "@/spaces";
+import { Button } from "@/ui/Button";
 import { Composer } from "@/ui/Composer";
 import { EmptyState } from "@/ui/EmptyState";
 import { Notice } from "@/ui/Notice";
+import { Sheet } from "@/ui/Sheet";
+
+import NewSessionForm from "./NewSessionForm";
 
 // AskKeeper has no client message ID. Keep one request in flight per project
 // in this transport, even if the user leaves the pane and mounts it again.
@@ -75,12 +80,22 @@ export function StartSmithComposer({ projectId, onStarted }: {
   );
 }
 
-export function NoSmith({ project, projectId, safeBottom = false, onStarted }: {
+export function NoSmith({ project, projectId, safeBottom = false, onStarted, onSessionCreated }: {
   project: string;
   projectId: string;
   safeBottom?: boolean;
   onStarted?: (sessionId: string) => void;
+  onSessionCreated?: (sessionId: string) => void;
 }) {
+  const hub = useHub();
+  const transport = useTransport();
+  const localMachine = useLocalMachine()?.machineId;
+  const [launching, setLaunching] = useState(false);
+
+  const launchEnvs = hub.envs.filter(isLaunchEnv);
+  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+  const locations = projectById(hub, projectId)?.locations;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-4 sm:px-6">
@@ -91,7 +106,32 @@ export function NoSmith({ project, projectId, safeBottom = false, onStarted }: {
         className={safeBottom ? "mx-auto w-full max-w-chat px-4 pt-2 sm:px-6" : "mx-auto w-full max-w-chat px-4 pt-2 pb-3 sm:px-6"}
       >
         <StartSmithComposer projectId={projectId} onStarted={onStarted} />
+        {canLaunch ? (
+          <div className="mt-2 flex justify-center">
+            <Button variant="secondary" size="sm" onClick={() => setLaunching(true)}>
+              新建会话
+            </Button>
+          </div>
+        ) : null}
       </div>
+      {canLaunch ? (
+        <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
+          {launching ? (
+            <NewSessionForm
+              envs={launchEnvs}
+              machineId={localMachine}
+              locations={locations}
+              transport={transport}
+              close={() => setLaunching(false)}
+              closeLabel="取消"
+              opened={(id) => {
+                setLaunching(false);
+                (onSessionCreated ?? onStarted)?.(id);
+              }}
+            />
+          ) : null}
+        </Sheet>
+      ) : null}
     </div>
   );
 }

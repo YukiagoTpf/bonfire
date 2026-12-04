@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from "react";
 
+import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
+import { isLaunchEnv, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
+import type { ProjectView } from "@/model/types";
 import { useActiveSpace, useSpaces } from "@/spaces";
 import { Sheet } from "@/ui/Sheet";
 
@@ -12,6 +14,7 @@ import { BoardPage } from "../../board/BoardPage";
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { repoOfSession, treeReposOf, type Repo } from "../layoutI/model";
+import { AddProjectSheet } from "../AddProjectSheet";
 import NewSessionForm from "../NewSessionForm";
 import type { Place } from "../parts";
 import { useReportPlace } from "../place";
@@ -29,7 +32,7 @@ import type { NeedYouItem } from "./useAsks";
 
 type PhoneFrame =
   | { kind: "project"; repoKey: string }
-  | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
+  | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" }
   | { kind: "board"; id: string; backLabel: string }
   | { kind: "session"; id: string; backLabel: string; jumpSeq?: number }
   | { kind: "worker"; id: string; backLabel: string }
@@ -143,6 +146,8 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
   const [launching, setLaunching] = useState(false);
+  const canAdd = canAddProject(hub.hub, hub.envs);
+  const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [newChat, setNewChat] = useState(false);
 
   const top = stack[stack.length - 1];
@@ -275,6 +280,23 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
     openSession(item.session.id, { backLabel: rootTitle, jump: true });
   };
 
+  const openAddedProject = (project: ProjectView | string) => {
+    const projectId = typeof project === "string" ? project : project.id;
+    const latest = transport.getSnapshot();
+    const projectName = (typeof project === "string" ? projectById(latest, projectId)?.name : project.name) ?? projectId;
+    const smith =
+      projectKeepers(latest, projectId)[0] ??
+      latest.sessions
+        .filter((s) => sessionProjectKey(latest, s) === projectId && s.role === "keeper")
+        .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+        .at(-1);
+    setAddingProject(false);
+    setStack([
+      { kind: "project", repoKey: projectId },
+      smith ? { kind: "session", id: smith.id, backLabel: projectName } : { kind: "no-smith", repoKey: projectId, backLabel: projectName },
+    ]);
+  };
+
   const frames: NavFrame[] = [
     {
       key: "root",
@@ -291,6 +313,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
           onDispatch={() => openDispatch()}
           onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+          onAddProject={canAdd ? () => setAddingProject(true) : undefined}
           onManage={() => push({ kind: "manage", backLabel: rootTitle })}
           onOpenPlugins={() => push({ kind: "manage", backLabel: rootTitle, plugins: true })}
         />
@@ -432,10 +455,12 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
             ),
           };
         case "no-smith": {
+          const canonical = projectById(hub, frame.repoKey);
           const repo = repos.find((r) => r.key === frame.repoKey) ?? {
             key: frame.repoKey,
-            project: frame.repoKey,
-            machine: "",
+            project: canonical?.name ?? frame.repoKey,
+            projectId: canonical?.id,
+            machine: canonical?.machines.join(" · ") ?? "",
           };
           return {
             key,
@@ -528,6 +553,14 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
             />
           ) : null}
         </Sheet>
+      ) : null}
+      {canAdd ? (
+        <AddProjectSheet
+          open={addingProject}
+          onOpenChange={setAddingProject}
+          onAdded={openAddedProject}
+          onOpenProject={openAddedProject}
+        />
       ) : null}
     </div>
   );

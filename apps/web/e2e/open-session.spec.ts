@@ -25,7 +25,7 @@ test.describe("layout I: start and open Smiths and sessions", () => {
 
   test("「新建会话」 in the sidebar starts a session in the project's directory and opens it", async ({ page }) => {
     await wide(page, "/dev/frame/project/no-smith?theme=light");
-    await page.getByRole("button", { name: "新建会话" }).click();
+    await page.getByRole("navigation").getByRole("button", { name: "新建会话" }).click();
     const sheet = page.getByRole("dialog", { name: "新建会话" });
     await expect(sheet).toBeVisible();
     const dir = sheet.getByRole("textbox", { name: "工作目录" });
@@ -33,6 +33,29 @@ test.describe("layout I: start and open Smiths and sessions", () => {
     await sheet.getByRole("button", { name: "开启会话" }).click();
     await expect(sheet).toHaveCount(0);
     await expect(page.locator("[data-pane][data-focused] textarea")).toBeVisible();
+  });
+
+  test("the light 「新建会话」 button on NoSmith opens NewSessionForm prefilled with the project's location", async ({ page }) => {
+    await wide(page, "/dev/frame/project/no-smith?theme=light");
+    await page.locator("[data-smith-pane]").getByRole("button", { name: "新建会话" }).click();
+    const sheet = page.getByRole("dialog", { name: "新建会话" });
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("textbox", { name: "工作目录" })).toHaveValue("/home/me/notes");
+    await sheet.getByRole("button", { name: "开启会话" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.locator("[data-pane][data-focused] textarea")).toBeVisible();
+  });
+
+  test("adding a project opens its Smith page where a new session can be started", async ({ page }) => {
+    await wide(page, "/dev/frame/main/default?theme=light");
+    await page.getByRole("navigation").getByRole("button", { name: "添加项目" }).click();
+    const sheet = page.getByRole("dialog", { name: "添加项目" });
+    await expect(sheet).toBeVisible();
+    await sheet.locator('button[data-folder-entry="/home/me/work/ui-kit"]').click();
+    await sheet.getByRole("button", { name: "添加项目", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(page.getByText("ui-kit 还没有 Smith")).toBeVisible();
+    await expect(page.locator("[data-smith-pane]").getByRole("button", { name: "新建会话" })).toBeVisible();
   });
 
   // Below 1100 px (layout H) a Leader's Workers fold under its header and open read-only beside/over it.

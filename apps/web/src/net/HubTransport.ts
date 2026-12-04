@@ -5,6 +5,11 @@
 
 import { create } from "@bufbuild/protobuf";
 
+import {
+  ADD_PROJECT_MAYBE,
+  mapAddProjectHubError,
+  mapBrowseFoldersHubError,
+} from "@/model/addProject";
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
 import { clearDraftFiles } from "@/model/draftFiles";
@@ -21,6 +26,8 @@ import {
   MaybeDoneError,
   PluginApprovalExpiredError,
   hostProblemMessage,
+  type AddProjectInput,
+  type BrowseFoldersInput,
   type HostProblemCode,
   type HostProblemInput,
   type LauncherOption,
@@ -40,6 +47,7 @@ import type {
   FireKeeperSwapRequest,
   FireKeeperSwapView,
   FirelinkUpdateView,
+  FolderListView,
   HandoffView,
   HubCapabilities,
   HubPluginToolApprovalView,
@@ -96,6 +104,8 @@ import {
 import type { Envelope } from "@/protocol/bonfire/v1/envelope_pb";
 import {
   AddLedgerEntrySchema,
+  AddProjectSchema,
+  BrowseFoldersSchema,
   ConfirmHandoffSchema,
   FireKeeperSwapHandoff,
   FireKeeperSwapPhase,
@@ -140,7 +150,7 @@ import {
 } from "./ledgerData";
 import { CLOSE, HubError, HubLink, TicketRejectedError, type LinkStatus, type SocketLike } from "./link";
 import { requestWsTicket, TicketAuthError, wsUrlForOrigin } from "./pairing";
-import { draftView, handoffView, parseQueuedId, projectOf, projectView, sessionView, toSnapshot } from "./mapping";
+import { draftView, folderListView, handoffView, parseQueuedId, projectOf, projectView, sessionView, toSnapshot } from "./mapping";
 import {
   applyHubPluginToolApproval,
   mapHubPluginToolApproval,
@@ -172,7 +182,7 @@ export const PLATFORM = "web";
  * structured capabilities and the whole queue, `terminal` streams, and
  * `ledger` for projects, tasks, ledger and Fire Keeper.
  */
-export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins", "fire_keeper_swap", "hub_update"];
+export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins", "fire_keeper_swap", "hub_update", "add_project"];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
   [FireKeeperSwapPhase.WAITING]: "waiting",
@@ -523,6 +533,7 @@ export class HubTransport implements Transport {
           terminal: welcome.capabilities.includes("terminal"),
           plugins: welcome.capabilities.includes("plugins"),
           hubPlugins: welcome.capabilities.includes("hub_plugins"),
+          addProject: welcome.capabilities.includes("add_project"),
           fireKeeperSwap: welcome.capabilities.includes("fire_keeper_swap"),
           pairRequests: Boolean(opts.announcePairRequests && welcome.role === DeviceRole.OWNER && welcome.capabilities.includes("pair_requests")),
           invites: welcome.capabilities.includes("invites"),
@@ -1365,6 +1376,61 @@ export class HubTransport implements Transport {
     return projectView(reply.body.value, this.fleet, this.pinnedOverrides.get(reply.body.value.id));
   }
 
+  async browseFolders(input: BrowseFoldersInput): Promise<FolderListView> {
+    if (this.link.getStatus().kind !== "online") throw new Error(mapBrowseFoldersHubError("disconnected"));
+    if (!this.caps.addProject || this.role !== "owner") throw new Error(mapBrowseFoldersHubError("unsupported"));
+    try {
+      const reply = await this.link.callOnline({
+        case: "browseFolders",
+        value: create(BrowseFoldersSchema, {
+          machineId: input.machineId,
+          envId: input.envId,
+          path: input.path ?? "",
+          query: input.query ?? "",
+          limit: input.limit ?? 50,
+        }),
+      });
+      if (reply.body.case !== "folderList") throw new Error(mapBrowseFoldersHubError("internal"));
+      return folderListView(reply.body.value);
+    } catch (error) {
+      if (error instanceof HubError) {
+        throw new Error(mapBrowseFoldersHubError(error.code, error.message), { cause: error });
+      }
+      throw error instanceof Error ? error : new Error(mapBrowseFoldersHubError("internal", String(error)));
+    }
+  }
+
+  async addProject(input: AddProjectInput): Promise<ProjectView> {
+    if (this.link.getStatus().kind !== "online") throw new Error(mapAddProjectHubError("disconnected"));
+    if (!this.caps.addProject || this.role !== "owner") throw new Error(mapAddProjectHubError("unsupported"));
+    let reply: Envelope;
+    try {
+      reply = await this.link.callOnline({
+        case: "addProject",
+        value: create(AddProjectSchema, {
+          machineId: input.machineId,
+          envId: input.envId,
+          dir: input.dir,
+        }),
+      });
+    } catch (error) {
+      if (error instanceof HubError) {
+        if (error.inFlight || error.code === "timeout") {
+          throw new MaybeDoneError(ADD_PROJECT_MAYBE, { cause: error });
+        }
+        throw new Error(mapAddProjectHubError(error.code, error.message), { cause: error });
+      }
+      throw error;
+    }
+    if (reply.body.case !== "project") throw new MaybeDoneError(ADD_PROJECT_MAYBE);
+    const projects = new Map(this.fleet.projects);
+    projects.set(reply.body.value.id, reply.body.value);
+    this.fleet = { ...this.fleet, projects };
+    // Publish immediately so opening the added project's Smith view finds it in snapshot right away.
+    this.flushSnapshot();
+    return projectView(reply.body.value, this.fleet, this.pinnedOverrides.get(reply.body.value.id));
+  }
+
   async mergeProjects(sourceId: string, targetId: string): Promise<ProjectView> {
     const reply = await plain(
       this.link.call({ case: "mergeProjects", value: create(MergeProjectsSchema, { sourceId, targetId }) }),
@@ -2169,6 +2235,13 @@ export class HubTransport implements Transport {
       plugins: this.pluginStates,
       pluginApprovals: this.pluginApprovals,
     }), fireKeeperSwap: this.fireKeeperSwap, pairRequests: this.pairRequests });
+  }
+
+  /** Syncs snapshot immediately (used after addProject so opening the new project finds it at once). */
+  private flushSnapshot() {
+    this.dirty = false;
+    this.snapshot = this.build();
+    for (const listener of this.listeners) listener();
   }
 
   /** A burst of frames makes one new snapshot. */

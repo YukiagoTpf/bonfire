@@ -18,6 +18,8 @@ import {
   TurnsPageSchema,
 } from "@/protocol/bonfire/v1/client_pb";
 import {
+  FolderEntrySchema,
+  FolderListSchema,
   LedgerEntrySchema,
   LedgerNoteKind,
   LedgerNoteSchema,
@@ -28,6 +30,7 @@ import {
   FireKeeperSwapHandoff,
   FireKeeperSwapPhase,
   FireKeeperSwapStatusSchema,
+  ProjectLocationSchema,
   ProjectSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
 import {
@@ -65,7 +68,7 @@ import {
 
 import { ConflictError, HostUnavailableError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError, failureText } from "@/model/transport";
 
-import { HubTransport } from "./HubTransport";
+import { CAPABILITIES, HubTransport } from "./HubTransport";
 import { socketFactory, type FakeSocket } from "./testing";
 
 const ref = (sessionId: string) => create(SessionRefSchema, { machineId: "m1", envId: "native", sessionId });
@@ -1235,6 +1238,100 @@ describe("HubTransport", () => {
       expect(failureText("没开成会话", caught), c.label).toBe(c.expected);
       expect(failureText("没恢复成", caught, "，再点一次"), c.label).toBe(c.expected);
     }
+
+    t.stop();
+  });
+
+  it("announces add_project, parses Welcome capability, browses folders, adds a project into fleet immediately, and maps errors", async () => {
+    expect(CAPABILITIES).toContain("add_project");
+
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["runtime", "ledger", "add_project"] });
+    await flush();
+    sock.okAll("subscribe");
+    sock.push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, { rev: 5n, full: true }),
+    });
+    await flush();
+
+    expect(t.getSnapshot().hub.caps.addProject).toBe(true);
+    const clientHello = sock.requests("clientHello").at(-1);
+    expect(clientHello?.body.case).toBe("clientHello");
+    if (clientHello?.body.case === "clientHello") {
+      expect(clientHello.body.value.capabilities).toContain("add_project");
+    }
+
+    // browseFolders forwards parameters and maps FolderList
+    const browsePromise = t.browseFolders({ machineId: "m1", envId: "native", path: "~/code", query: "", limit: 50 });
+    await flush();
+    const browseReq = sock.requests("browseFolders").at(-1)!;
+    if (browseReq.body.case !== "browseFolders") throw new Error("expected browseFolders");
+    expect(browseReq.body.value.machineId).toBe("m1");
+    expect(browseReq.body.value.envId).toBe("native");
+    expect(browseReq.body.value.path).toBe("~/code");
+    sock.reply(browseReq.id, {
+      case: "folderList",
+      value: create(FolderListSchema, {
+        dir: "/home/me/code",
+        home: "/home/me",
+        more: false,
+        folders: [
+          create(FolderEntrySchema, {
+            path: "/home/me/code/new-app",
+            name: "new-app",
+            git: true,
+            source: "child",
+            branch: "main",
+            remote: "github.com/acme/new-app",
+          }),
+        ],
+      }),
+    });
+    const list = await browsePromise;
+    expect(list.home).toBe("/home/me");
+    expect(list.folders[0]?.name).toBe("new-app");
+
+    // addProject updates snapshot immediately before waiting for a subsequent FleetUpdate
+    const addPromise = t.addProject({ machineId: "m1", envId: "native", dir: "/home/me/code/new-app" });
+    await flush();
+    const addReq = sock.requests("addProject").at(-1)!;
+    sock.reply(addReq.id, {
+      case: "project",
+      value: create(ProjectSchema, {
+        id: "dir:m1:native:/home/me/code/new-app",
+        name: "new-app",
+        keys: ["dir:m1:native:/home/me/code/new-app"],
+        remote: "github.com/acme/new-app",
+        locations: [create(ProjectLocationSchema, { machineId: "m1", envId: "native", dir: "/home/me/code/new-app" })],
+        createdAtMs: 9_000n,
+        rev: 1n,
+      }),
+    });
+    const added = await addPromise;
+    expect(added.id).toBe("dir:m1:native:/home/me/code/new-app");
+    expect(t.getSnapshot().projects.some((p) => p.id === added.id)).toBe(true);
+
+    // Exact error mapping for not_found, forbidden, env_offline, other, and timeout (MaybeDoneError)
+    for (const [code, expected] of [
+      ["not_found", "找不到这个文件夹"],
+      ["forbidden", "这台电脑的设置不允许用这个文件夹"],
+      ["env_offline", "这台电脑现在不在线"],
+      ["invalid", "没加成：not a directory"],
+    ] as const) {
+      const failCall = t.addProject({ machineId: "m1", envId: "native", dir: "/bad" });
+      await flush();
+      const req = sock.requests("addProject").at(-1)!;
+      sock.replyError(req.id, code, code === "invalid" ? "not a directory" : "raw");
+      await expect(failCall).rejects.toThrowError(expected);
+    }
+
+    const timeoutCall = t.addProject({ machineId: "m1", envId: "native", dir: "/slow" });
+    await flush();
+    const timeoutReq = sock.requests("addProject").at(-1)!;
+    sock.replyError(timeoutReq.id, "timeout", "timed out");
+    await expect(timeoutCall).rejects.toBeInstanceOf(MaybeDoneError);
 
     t.stop();
   });

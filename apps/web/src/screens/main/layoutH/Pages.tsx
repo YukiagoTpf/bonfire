@@ -15,7 +15,7 @@ import { SoloRow, type AskControls } from "./rows";
 
 /** Secondary pages pushed onto Phone or shown in Fold right pane. */
 export type Route =
-  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
+  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" }
   | { kind: "machine"; name: string }
   | { kind: "solo" }
   | { kind: "manage"; plugins?: PluginsInitial | true; addSpaceSheet?: boolean };

@@ -1228,7 +1228,7 @@ export function baseSnapshot(): HubSnapshot {
       connected: true,
       role: "owner",
       canEditPersonas: true,
-      caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true },
+      caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true, addProject: true },
     },
     now: NOW,
     boards: [],
@@ -1237,15 +1237,16 @@ export function baseSnapshot(): HubSnapshot {
       { id: "m-2", name: "dev-box", online: true, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
     ],
     envs: [
-      { machineId: "m-1", machineName: "my-mac", envId: "native", name: "本机", online: true, hostState: "ready", launchable: true, hostKind: "runtime", caps: [] },
-      { machineId: "m-1", machineName: "my-mac", envId: "herdr", name: "herdr", online: true, hostState: "ready", launchable: true, hostKind: "herdr", caps: [] },
-      { machineId: "m-2", machineName: "dev-box", envId: "native", name: "本机", online: true, hostState: "ready", launchable: true, hostKind: "runtime", caps: ["ledger"] },
+      { machineId: "m-1", machineName: "my-mac", envId: "native", name: "本机", online: true, hostState: "ready", launchable: true, hostKind: "runtime", caps: ["folders"] },
+      { machineId: "m-1", machineName: "my-mac", envId: "herdr", name: "herdr", online: true, hostState: "ready", launchable: true, hostKind: "herdr", caps: ["folders"] },
+      { machineId: "m-2", machineName: "dev-box", envId: "native", name: "本机", online: true, hostState: "ready", launchable: true, hostKind: "runtime", caps: ["ledger", "folders"] },
     ],
     projects: [
       {
         id: "acme-api",
         name: "acme-api",
         keys: ["git:github.com/acme/acme-api"],
+        remote: "github.com/acme/acme-api",
         locations: [
           { machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/acme-api" },
           { machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/acme-api" },
@@ -1261,6 +1262,7 @@ export function baseSnapshot(): HubSnapshot {
         id: "web-shop",
         name: "web-shop",
         keys: ["git:github.com/acme/web-shop"],
+        remote: "github.com/acme/web-shop",
         locations: [{ machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/web-shop" }],
         machines: ["dev-box"],
         dirs: ["/home/me/web-shop"],

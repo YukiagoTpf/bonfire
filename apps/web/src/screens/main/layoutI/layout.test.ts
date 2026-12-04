@@ -51,6 +51,40 @@ describe("layout I: canonical projects and IA-1 project tree", () => {
     expect(projectTreeState(hub, treeAcme)).toBe("asks");
     expect(projectTreeAskCount(hub, treeAcme)).toBeGreaterThanOrEqual(2);
   });
+
+  it("tells same-named canonical projects apart by machine name and folder", () => {
+    const snap = baseSnapshot();
+    snap.projects.push(
+      {
+        id: "dir:m-2:native:/home/me/web-shop",
+        name: "web-shop",
+        keys: ["dir:m-2:native:/home/me/web-shop"],
+        locations: [{ machineId: "m-2", machineName: "dev-box", envId: "native", dir: "/home/me/other/web-shop" }],
+        machines: ["dev-box"],
+        dirs: ["/home/me/other/web-shop"],
+        createdAt: snap.now,
+        rev: 1,
+      },
+      {
+        id: "dir:m-1:native:/home/me/notes-2",
+        name: "notes",
+        keys: ["dir:m-1:native:/home/me/notes-2"],
+        locations: [{ machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/work/notes" }],
+        machines: ["my-mac"],
+        dirs: ["/home/me/work/notes"],
+        createdAt: snap.now,
+        rev: 1,
+      },
+    );
+    const tree = treeReposOf(snap);
+    expect(tree.find((r) => r.key === "acme-api")?.where).toBeUndefined();
+    // Both web-shop entries are on dev-box -> distinguish by short folder path
+    expect(tree.find((r) => r.key === "web-shop")?.where).toBe("me/web-shop");
+    expect(tree.find((r) => r.key === "dir:m-2:native:/home/me/web-shop")?.where).toBe("other/web-shop");
+    // notes duplicates on my-mac -> distinguish by folder
+    expect(tree.find((r) => r.key === "notes")?.where).toBe("me/notes");
+    expect(tree.find((r) => r.key === "dir:m-1:native:/home/me/notes-2")?.where).toBe("work/notes");
+  });
 });
 
 // The desktop could neither start a Smith for a project without one nor open

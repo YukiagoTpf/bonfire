@@ -134,7 +134,8 @@ export interface Place {
   openSmith?: boolean;
   projectTab?: "sessions" | "log" | "notes" | "tasks" | "diff";
   projectConflictNoteId?: string;
-  projectSheet?: "rename" | "merge";
+  projectSheet?: "rename";
+  addProjectSheet?: boolean;
   startFireKeeperSheet?: boolean;
   swapFireKeeperSheet?: boolean;
   manage?: boolean;

@@ -5,6 +5,8 @@
 
 import {
   TaskState as PTaskState,
+  type FolderEntry as PFolderEntry,
+  type FolderList as PFolderList,
   type Project as PProject,
   type Task as PTask,
   type TaskEvidence as PTaskEvidence,
@@ -62,6 +64,8 @@ import type {
   EscalationView,
   FireKeeperAvatarView,
   FirelinkUpdateView,
+  FolderEntryView,
+  FolderListView,
   HandoffState,
   HandoffView,
   HubCapabilities,
@@ -1167,7 +1171,15 @@ export interface SnapshotInput {
   pluginApprovals?: readonly HubPluginToolApprovalView[];
 }
 
-const DEFAULT_CAPS: HubCapabilities = { ledger: false, teams: true, runtime: false, terminal: false, plugins: false, hubPlugins: false };
+const DEFAULT_CAPS: HubCapabilities = {
+  ledger: false,
+  teams: true,
+  runtime: false,
+  terminal: false,
+  plugins: false,
+  hubPlugins: false,
+  addProject: false,
+};
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
   [PTaskState.PLANNING]: "planning",
@@ -1192,6 +1204,7 @@ export function projectView(p: PProject, fleet: Fleet, pinnedOverride?: boolean,
     id: p.id,
     name: p.name,
     keys: [...p.keys],
+    ...(p.remote ? { remote: p.remote } : {}),
     locations,
     machines,
     dirs,
@@ -1199,6 +1212,29 @@ export function projectView(p: PProject, fleet: Fleet, pinnedOverride?: boolean,
     createdAt: ms(p.createdAtMs),
     ...(pinned ? { pinned: true } : {}),
     rev: Number(p.rev),
+  };
+}
+
+export function folderEntryView(entry: PFolderEntry): FolderEntryView {
+  return {
+    path: entry.path,
+    name: entry.name,
+    git: entry.git,
+    source: entry.source,
+    ...(entry.usedAtMs > 0n ? { usedAt: ms(entry.usedAtMs) } : {}),
+    ...(entry.projectId ? { projectId: entry.projectId } : {}),
+    ...(entry.branch ? { branch: entry.branch } : {}),
+    ...(entry.remote ? { remote: entry.remote } : {}),
+    ...(entry.agent ? { agent: entry.agent } : {}),
+  };
+}
+
+export function folderListView(list: PFolderList): FolderListView {
+  return {
+    folders: list.folders.map(folderEntryView),
+    dir: list.dir,
+    home: list.home,
+    more: list.more,
   };
 }
 

@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from "react";
 
+import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, sessionById } from "@/model/selectors";
+import { isLaunchEnv, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
+import type { ProjectView } from "@/model/types";
 import { useActiveSpace, useSpaces } from "@/spaces";
 import { useBackHandler } from "@/ui/back";
 import { Sheet } from "@/ui/Sheet";
@@ -13,6 +15,7 @@ import { BoardPage } from "../../board/BoardPage";
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { repoOfSession, treeReposOf, type Repo } from "../layoutI/model";
+import { AddProjectSheet } from "../AddProjectSheet";
 import NewSessionForm from "../NewSessionForm";
 import type { Place } from "../parts";
 import { useReportPlace } from "../place";
@@ -34,7 +37,7 @@ type FoldDetail =
   | { kind: "session"; id: string; jumpSeq?: number }
   | { kind: "board"; id: string }
   | { kind: "no-smith"; repoKey: string }
-  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "merge" }
+  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" }
   | { kind: "manage"; plugins?: PluginsInitial | true; addSpaceSheet?: boolean };
 
 type RightOverlay =
@@ -109,6 +112,8 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   const [dispatching, setDispatching] = useState(false);
   const [dispatchProject, setDispatchProject] = useState<string | undefined>();
   const [launching, setLaunching] = useState(false);
+  const canAdd = canAddProject(hub.hub, hub.envs);
+  const [addingProject, setAddingProject] = useState(() => Boolean(initial?.addProjectSheet && canAdd));
   const [newChat, setNewChat] = useState(false);
 
   const reportedPlace = useMemo<Place>(() => {
@@ -191,6 +196,21 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     setDetail({ kind: "project", id: projectId, tab });
   };
 
+  const openAddedProject = (project: ProjectView | string) => {
+    const projectId = typeof project === "string" ? project : project.id;
+    const latest = transport.getSnapshot();
+    const smith =
+      projectKeepers(latest, projectId)[0] ??
+      latest.sessions
+        .filter((s) => sessionProjectKey(latest, s) === projectId && s.role === "keeper")
+        .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+        .at(-1);
+    setAddingProject(false);
+    setLeftStack([{ kind: "project", repoKey: projectId }]);
+    setRightOverlay(null);
+    setDetail(smith ? { kind: "session", id: smith.id } : { kind: "no-smith", repoKey: projectId });
+  };
+
   const handleJumpAsk = (item: NeedYouItem) => {
     const repo = repoOfSession(hub, repos, item.session.id);
     if (repo) setLeftStack([{ kind: "project", repoKey: repo.key }]);
@@ -227,6 +247,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           }}
           onDispatch={() => openDispatch()}
           onNewSession={canLaunch ? () => setLaunching(true) : undefined}
+          onAddProject={canAdd ? () => setAddingProject(true) : undefined}
           onManage={() => {
             setRightOverlay(null);
             setDetail({ kind: "manage" });
@@ -338,10 +359,12 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       break;
     }
     case "no-smith": {
+      const canonical = projectById(hub, detail.repoKey);
       const repo = repos.find((r) => r.key === detail.repoKey) ?? {
         key: detail.repoKey,
-        project: detail.repoKey,
-        machine: "",
+        project: canonical?.name ?? detail.repoKey,
+        projectId: canonical?.id,
+        machine: canonical?.machines.join(" · ") ?? "",
       };
       rightBase = (
         <NoSmithScreen
@@ -481,6 +504,14 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
             />
           ) : null}
         </Sheet>
+      ) : null}
+      {canAdd ? (
+        <AddProjectSheet
+          open={addingProject}
+          onOpenChange={setAddingProject}
+          onAdded={openAddedProject}
+          onOpenProject={openAddedProject}
+        />
       ) : null}
     </div>
   );

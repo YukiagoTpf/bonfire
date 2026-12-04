@@ -1020,15 +1020,16 @@ func (e *Env) paneOf(sessionID string) herdr.Pane {
 	return herdr.Pane{}
 }
 
-// blocked lists live sessions herdr reports as blocked on a dialog.
-// dialogCandidate is a session whose screen may show a dialog.
+// dialogCandidate is a live session whose screen or transcript may ask for input.
 type dialogCandidate struct {
-	id      string
-	blocked bool // the host says so; otherwise the agent's dialogs never show as blocked
+	id, paneID, transcript string
+	adapter                agent.Adapter
+	forms                  agent.QuestionForms
+	blocked, scanScreen    bool
 }
 
-// dialogCandidates lists blocked sessions, and every session of agents
-// whose dialogs the host cannot see (agent.DialogsWhileIdle).
+// Claude can show a form while the host still reports working, idle or done.
+// Poll its transcript independently of the usual reasons to read a screen.
 func (e *Env) dialogCandidates() []dialogCandidate {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1042,8 +1043,13 @@ func (e *Env) dialogCandidates() []dialogCandidate {
 		if a, ok := s.adapter.(agent.DialogsWhileIdle); ok {
 			anyState = a.DialogsWhileIdle()
 		}
-		if blocked || anyState {
-			out = append(out, dialogCandidate{id: id, blocked: blocked})
+		forms, _ := s.adapter.(agent.QuestionForms)
+		if blocked || anyState || forms != nil {
+			c := dialogCandidate{id: id, paneID: s.paneID, adapter: s.adapter, forms: forms, blocked: blocked, scanScreen: blocked || anyState}
+			if forms != nil && s.ident != nil {
+				c.transcript = s.ident.Transcript
+			}
+			out = append(out, c)
 		}
 	}
 	return out

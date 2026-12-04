@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/YukiagoTpf/bonfire/internal/screen"
 )
@@ -193,16 +194,14 @@ func (f *form) readTabs(l screen.Line, text string) bool {
 // readQuestion reads a question tab from its first line on: the question,
 // the options, and what lies below the rule.
 func (f *form) readQuestion(lines []screen.Line, texts []string, i int) bool {
-	var q []string
 	for ; i < len(texts) && !optionRe.MatchString(clipPreview(texts[i])); i++ {
 		if t := strings.TrimSpace(texts[i]); t != "" {
 			if isSolidRule(t) {
 				return false
 			}
-			q = append(q, t)
+			f.question = joinFormLine(f.question, formQuestionText(t))
 		}
 	}
-	f.question = strings.Join(q, " ")
 	indent := 0
 	for ; i < len(texts) && !isSolidRule(texts[i]); i++ {
 		raw := texts[i]
@@ -247,7 +246,7 @@ func (f *form) readQuestion(lines []screen.Line, texts []string, i int) bool {
 		}
 		if len(f.options) > 0 && leadingSpaces(left) > indent {
 			o := &f.options[len(f.options)-1]
-			o.detail = joinLine(o.detail, t)
+			o.detail = joinFormLine(o.detail, t)
 		}
 	}
 	// Below the rule: "Chat about this", then the footer.
@@ -299,7 +298,7 @@ func (f *form) readReview(texts []string, i int) bool {
 	in := ""
 	submit := false
 	for ; i < len(texts); i++ {
-		t := strings.TrimSpace(texts[i])
+		t := formQuestionText(texts[i])
 		switch {
 		case t == "":
 			in = ""
@@ -323,10 +322,10 @@ func (f *form) readReview(texts []string, i int) bool {
 			in = ""
 		case in == "q":
 			a := &r.answers[len(r.answers)-1]
-			a.question += " " + t
+			a.question = joinFormLine(a.question, t)
 		case in == "a":
 			a := &r.answers[len(r.answers)-1]
-			a.answer += " " + t
+			a.answer = joinFormLine(a.answer, t)
 		}
 	}
 	if !submit {
@@ -334,6 +333,26 @@ func (f *form) readReview(texts []string, i int) bool {
 	}
 	f.review = r
 	return true
+}
+
+// Claude 2.1.325 marks each row of the question with a left quote bar,
+// including the question in a review. Older forms print the text directly.
+func formQuestionText(s string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "│ "))
+}
+
+// These are already known to be rows of the same field. A soft wrap
+// between two CJK characters does not stand for a space.
+func joinFormLine(prev, next string) string {
+	if prev == "" {
+		return next
+	}
+	last, _ := utf8.DecodeLastRuneInString(prev)
+	first, _ := utf8.DecodeRuneInString(next)
+	if screen.IsWide(last) && screen.IsWide(first) {
+		return prev + next
+	}
+	return prev + " " + next
 }
 
 // clipPreview cuts a row where the preview box on its right starts.

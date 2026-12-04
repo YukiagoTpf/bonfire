@@ -12,18 +12,15 @@ import (
 var (
 	optionRe   = regexp.MustCompile(`^(\s*)(?:❯\s+)?(\d+)\.\s+(.*\S)\s*$`)
 	checkboxRe = regexp.MustCompile(`^\[([ ✔✓x])\]\s*(.*)$`)
-	footerRe   = regexp.MustCompile(`Esc to cancel|Enter to confirm|Enter to select`)
+	// The plan picker has an editor shortcut in place of the usual footer.
+	footerRe = regexp.MustCompile(`^(?:(?:Esc to cancel|Enter to confirm|Enter to select)(?:$| · )|ctrl\+g to edit in \S+ · )`)
 )
 
 // ParseScreen reads an ANSI screen (pane.read format "ansi", source
 // "visible"). Plain text works too, but then every prompt-box text counts as
 // a draft because gray suggestions cannot be told apart.
 func ParseScreen(ansi string) *screen.State {
-	lines := screen.Parse(ansi)
-	texts := make([]string, len(lines))
-	for i, l := range lines {
-		texts[i] = strings.TrimRight(l.Text(), "  ")
-	}
+	lines, texts := screenRows(ansi)
 	st := &screen.State{PermissionMode: readMode(texts)}
 	inputAt := findInputBox(texts)
 	if f := readForm(lines, texts, inputAt); f != nil {
@@ -42,6 +39,17 @@ func ParseScreen(ansi string) *screen.State {
 		}
 	}
 	return st
+}
+
+// Both card discovery and the per-key form driver read the same left pane.
+func screenRows(ansi string) ([]screen.Line, []string) {
+	lines := screen.Parse(ansi)
+	screen.ClipRightPanel(lines)
+	texts := make([]string, len(lines))
+	for i, l := range lines {
+		texts[i] = strings.TrimRight(l.Text(), "  ")
+	}
+	return lines, texts
 }
 
 // readSuggestion reads the gray text in an empty prompt box: what Claude
@@ -111,23 +119,48 @@ func readDraft(lines []screen.Line, texts []string, at int) (string, int) {
 
 // findDialog looks for a selection dialog below any prompt box.
 func findDialog(texts []string, inputAt int) *screen.Dialog {
+	// A draft can include a cursor glyph, numbered lines and even a footer.
+	// A real picker below an editor starts after its closing rule.
+	if inputAt >= 0 {
+		inputAt++
+		for inputAt < len(texts) && !screen.IsRule(texts[inputAt]) {
+			inputAt++
+		}
+	}
+	end := previousRow(texts, len(texts))
+	if end <= inputAt || !footerRe.MatchString(strings.TrimSpace(texts[end])) {
+		return nil
+	}
+	end = previousRow(texts, end)
+	if end <= inputAt {
+		return nil
+	}
+	texts = texts[:end+1]
 	if d := findNumbered(texts, inputAt); d != nil {
 		return d
 	}
 	return findList(texts, inputAt)
 }
 
-func findNumbered(texts []string, inputAt int) *screen.Dialog {
-	// The last numbered option on screen, below the prompt box.
-	last := -1
-	for i := len(texts) - 1; i > inputAt && i >= len(texts)-40; i-- {
-		if optionRe.MatchString(texts[i]) {
-			last = i
-			break
-		}
+// previousRow finds the previous nonblank row, or -1.
+func previousRow(texts []string, before int) int {
+	i := before - 1
+	for i >= 0 && strings.TrimSpace(texts[i]) == "" {
+		i--
 	}
-	if last < 0 {
-		return nil
+	return i
+}
+
+func findNumbered(texts []string, inputAt int) *screen.Dialog {
+	// Only a single indented hint can separate the last option and footer
+	// (the plan picker's "shift+tab to approve with this feedback").
+	last := len(texts) - 1
+	if !optionRe.MatchString(texts[last]) {
+		hint := texts[last]
+		last = previousRow(texts, last)
+		if last <= inputAt || !optionRe.MatchString(texts[last]) || leadingSpaces(hint) <= numberColumn(texts[last]) {
+			return nil
+		}
 	}
 	indent := numberColumn(texts[last])
 	// Walk up over options, their indented details, blanks and rules.
@@ -144,7 +177,7 @@ func findNumbered(texts []string, inputAt int) *screen.Dialog {
 		break
 	}
 	d := &screen.Dialog{Numbered: true, Cursor: -1}
-	for i := first; i <= last+3 && i < len(texts); i++ {
+	for i := first; i < len(texts); i++ {
 		t := texts[i]
 		if m := optionRe.FindStringSubmatch(t); m != nil {
 			opt := screen.DialogOption{Key: m[2]}
@@ -156,7 +189,10 @@ func findNumbered(texts []string, inputAt int) *screen.Dialog {
 				}
 			}
 			opt.Kind = optionKind(opt.Label)
-			if strings.Contains(t, "❯") {
+			if opt.Kind == "chat" {
+				return nil // an incomplete question form
+			}
+			if strings.HasPrefix(strings.TrimSpace(t), "❯") {
 				d.Cursor = len(d.Options)
 			}
 			d.Options = append(d.Options, opt)
@@ -182,33 +218,55 @@ func findNumbered(texts []string, inputAt int) *screen.Dialog {
 // findList handles dialogs whose options carry no numbers (the folder trust
 // prompt): a block of lines right above a footer, one marked with ❯.
 func findList(texts []string, inputAt int) *screen.Dialog {
-	footer := -1
-	for i := len(texts) - 1; i > inputAt && i >= len(texts)-6; i-- {
-		if footerRe.MatchString(texts[i]) {
-			footer = i
-			break
-		}
-	}
-	if footer < 0 {
-		return nil
-	}
-	end := footer - 1
-	for end > inputAt && strings.TrimSpace(texts[end]) == "" {
-		end--
-	}
+	end := len(texts) - 1
 	first := end
 	for first-1 > inputAt && strings.TrimSpace(texts[first-1]) != "" && !screen.IsRule(texts[first-1]) {
 		first--
+		if end-first >= 10 {
+			return nil
+		}
 	}
 	d := &screen.Dialog{Cursor: -1}
-	for i := first; i <= end; i++ {
-		t := strings.TrimSpace(texts[i])
-		if strings.HasPrefix(t, "❯") {
-			d.Cursor = len(d.Options)
-			t = strings.TrimSpace(strings.TrimPrefix(t, "❯"))
+	labelCol := -1
+	// A continuation can align with the labels on a narrow terminal.
+	// The opening rule gives its width even in a plain-text recording.
+	width := 0
+	for i := first - 1; i > inputAt; i-- {
+		if isSolidRule(texts[i]) {
+			width = screen.Width(texts[i])
+			break
 		}
+	}
+	for i := first; i <= end; i++ {
+		row := texts[i]
+		t := strings.TrimSpace(row)
+		if screen.Width(t) > 80 || optionRe.MatchString(row) || screen.IsRule(t) {
+			return nil
+		}
+		col := leadingSpaces(row)
+		if rest, ok := strings.CutPrefix(t, "❯ "); ok {
+			if d.Cursor >= 0 {
+				return nil
+			}
+			d.Cursor = len(d.Options)
+			col += 2 + leadingSpaces(rest)
+			t = strings.TrimSpace(rest)
+		} else if i > first && width > 0 {
+			word, _, _ := strings.Cut(t, " ")
+			if screen.Width(texts[i-1])+1+screen.Width(word) > width {
+				return nil
+			}
+		}
+		if t == "" || labelCol >= 0 && col != labelCol {
+			return nil // a wrapped description, not another option
+		}
+		labelCol = col
 		label, detail := splitDetail(t)
-		d.Options = append(d.Options, screen.DialogOption{Key: fmt.Sprintf("o%d", len(d.Options)+1), Label: label, Detail: detail, Kind: optionKind(label)})
+		kind := optionKind(label)
+		if kind == "chat" {
+			return nil
+		}
+		d.Options = append(d.Options, screen.DialogOption{Key: fmt.Sprintf("o%d", len(d.Options)+1), Label: label, Detail: detail, Kind: kind})
 	}
 	if d.Cursor < 0 || len(d.Options) < 2 {
 		return nil

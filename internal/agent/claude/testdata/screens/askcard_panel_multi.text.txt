@@ -1,0 +1,48 @@
+  token，从私有仓库下载。要改 hub 的下载代码，token 要放在公司服务器上。"}]},{"question":"公司 hub            │                                                                                      ✕
+  自己的更新：现在 hub 发现新版只会提醒你，要你在服务器上手动跑 firelink                                      │
+  update。要不要让它自己装？","header":"hub 自更新","multiSelect":false,"options":[{"label":"夜里自动装       │
+  (Recommended)","description":"装一个系统定时任务，每天夜里（比如 3 点）检查，有新版就验签、换上、重启       │
+  hub，再把新的 daemon                                                                                        │
+  和桌面端发给公司电脑。可以关。"},{"label":"只提醒，手动装","description":"保持现在这样：App                 │
+  里提醒有新版，你在服务器上跑一条命令。"}]}]}                                                                │
+                                                                                                              │
+⏺ User answered Claude's questions:                                                                           │
+  ⎿  · 公司 hub 拿不到新版：仓库是私有的，hub 自己检查更新、一行安装用的 GitHub                               │
+     下载地址都要公开才能访问；而且最近一次 GitHub Release 停在 11-30（build 1116），之后 5 次只发到了家里的  │
+     hub。发布文件放哪里，公司那边才能直接下载和自动更新？ → 单独公开的发布仓库 (Recommended)                 │
+     · 公司 hub 自己的更新：现在 hub 发现新版只会提醒你，要你在服务器上手动跑 firelink                        │
+     update。要不要让它自己装？ → 夜里自动装 (Recommended)                                                    │
+                                                                                                              │
+⏺ Answer recorded                                                                                             │
+                                                                                                              │
+✻ Worked for 9s · done 12:26 PM                                                                               │
+                                                                                                              │
+❯ /diff                                                                                                       │
+  ⎿  Diff panel shown                                                                                         │
+                                                                                                              │
+❯ This is a terminal rendering test. Immediately invoke the built-in AskUserQuestion exactly once with the    │
+  following JSON verbatim, preserving every character, all options, and all descriptions. When the user       │
+  answers normally, reply with just Answer recorded. If the user chooses Chat about this, continue in Chinese │
+  with three substantial paragraphs about the tradeoffs, three bullet points and a numbered list of five      │                                No changes this session
+  steps. Do not call further tools. {"questions":[{"header":"更新项目","question":"发布之前要检查哪些项目？", │
+  "multiSelect":true,"options":[{"label":"签名验证","description":"在测试环境里先验证每个安装包的签名是否正确 │
+  ，再逐项核对构建记录里的文件清单和实际发布目录里的文件名，最后检查下载完成后的校验结果是否一致。"},{"label" │
+  :"回滚演练","description":"模拟安装后无法启动的情况，观察服务能否回到上一个已经验证过的版本，并在恢复之后重 │
+  新打开客户端检查原来的配置是否仍然可用。"}]}]}                                                              │
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────│
+←  ☐ 更新项目  ✔ Submit  →                                                                                    │
+                                                                                                              │
+发布之前要检查哪些项目？                                                                                      │
+                                                                                                              │
+❯ 1. [ ] 签名验证                                                                                             │
+         在测试环境里先验证每个安装包的签名是否正确，再逐项核对构建记录里的文件清单和实际发布目录里的文件名， │
+         最后检查下载完成后的校验结果是否一致。                                                               │
+  2. [ ] 回滚演练                                                                                             │
+         模拟安装后无法启动的情况，观察服务能否回到上一个已经验证过的版本，并在恢复之后重新打开客户端检查原来 │
+         的配置是否仍然可用。                                                                                 │
+  3. [ ] Type something                                                                                       │
+     Submit                                                                                                   │
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────│
+  4. Chat about this                                                                                          │
+                                                                                                              │
+Enter to select · ↑/↓ to navigate · Esc to cancel                                                             │

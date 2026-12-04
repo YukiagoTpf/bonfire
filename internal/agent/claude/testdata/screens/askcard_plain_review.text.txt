@@ -1,0 +1,47 @@
+
+  - 推荐组合：单独公开的发布仓库 + 夜里自动装（带健康检查和回滚）。改动小，也能根治公司 hub 拿不到新版的问题。
+  - 开源另作计划：清理历史、公开源码以后再单独做，不和这次的分发问题绑在一起。
+  - 发布流程统一：每次发布都同时推到 GitHub Release 和家里的 hub，以后不应再出现两边不同步。
+
+  可以按这五步推进：
+
+  1. 新建公开仓库 bonfire-releases，配好只能推送 release 的权限（比如 fine-grained token 或 deploy key，只在你的发布机器上使用）。
+  2. 改发布脚本：每次构建签名后，自动在 bonfire-releases 建 Release 并上传产物，再推到家里的 hub。把 1116 之后漏掉的 5 个版本补发上去。
+  3. 把 hub 的更新检查地址和一行安装脚本里的下载地址指向 bonfire-releases，确认在没有登录状态的机器上也能下载。
+  4. 给 hub 加夜间自动更新：定时任务大约在 3 点执行，流程是检查 → 验签 → 替换 → 重启 → 健康检查，失败就回滚，并提供关闭开关。
+  5. 先在家里的 hub 上跑几晚，确认回滚确实能用，再在公司 hub 上开启，然后观察 daemon 和桌面端是否正常推送到公司电脑。
+
+  你对哪一点有疑问，或者有我没考虑到的情况（比如公司网络能不能访问 GitHub、有没有代理限制）？告诉我以后，我再把问题调整后重新问你。
+
+✻ Sautéed for 27s · done 12:23 PM
+
+❯ /diff
+  ⎿  Diff panel hidden
+
+❯ This is a terminal rendering test. Immediately invoke the built-in AskUserQuestion exactly once with the following JSON verbatim, preserving every character, all options, and all descriptions.
+  When the user answers normally, reply with just Answer recorded. If the user chooses Chat about this, continue in Chinese with three substantial paragraphs about the tradeoffs, three bullet points
+  and a numbered list of five steps. Do not call further tools. {"questions":[{"question":"公司 hub 拿不到新版：仓库是私有的，hub 自己检查更新、一行安装用的 GitHub
+  下载地址都要公开才能访问；而且最近一次 GitHub Release 停在 11-30（build 1116），之后 5 次只发到了家里的
+  hub。发布文件放哪里，公司那边才能直接下载和自动更新？","header":"发布放哪","multiSelect":false,"options":[{"label":"单独公开的发布仓库
+  (Recommended)","description":"新建一个只放签名安装包的公开仓库（如 bonfire-releases），源码仓库继续私有。公司 hub 的更新地址指过去，一行安装、hub 自检更新、桌面端安装包都能直接下。程序已去掉本机路
+  径，签名照旧验。"},{"label":"源码仓库直接公开","description":"本来就打算开源。最省事，现有机制全部直接可用；但要先确认历史提交里没有个人信息（之前有几处 a-gateway
+  漏进过已推送的提交）。"},{"label":"保持私有，hub 带 token 下载","description":"公司 hub 配一个只读的 GitHub token，从私有仓库下载。要改 hub 的下载代码，token
+  要放在公司服务器上。"}]},{"question":"公司 hub 自己的更新：现在 hub 发现新版只会提醒你，要你在服务器上手动跑 firelink update。要不要让它自己装？","header":"hub
+  自更新","multiSelect":false,"options":[{"label":"夜里自动装 (Recommended)","description":"装一个系统定时任务，每天夜里（比如 3 点）检查，有新版就验签、换上、重启 hub，再把新的 daemon
+  和桌面端发给公司电脑。可以关。"},{"label":"只提醒，手动装","description":"保持现在这样：App 里提醒有新版，你在服务器上跑一条命令。"}]}]}
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ 发布放哪  ☒ hub 自更新  ✔ Submit  →
+
+Review your answers
+
+ │ ● 公司 hub 拿不到新版：仓库是私有的，hub 自己检查更新、一行安装用的 GitHub 下载地址都要公开才能访问；而且最近一次 GitHub Release 停在 11-30（build 1116），之后 5 次只发到了家里的
+ │   hub。发布文件放哪里，公司那边才能直接下载和自动更新？
+   → 单独公开的发布仓库 (Recommended)
+ │ ● 公司 hub 自己的更新：现在 hub 发现新版只会提醒你，要你在服务器上手动跑 firelink update。要不要让它自己装？
+   → 夜里自动装 (Recommended)
+
+Ready to submit your answers?
+
+❯ 1. Submit answers
+  2. Cancel

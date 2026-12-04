@@ -23,7 +23,7 @@ type QuestionForms interface {
 
 // FormWatch reads what a transcript gained since the last call.
 type FormWatch interface {
-	// Waiting returns the latest question call without a result, or nil.
+	// Waiting returns the latest unanswered question in the current turn, or nil.
 	Waiting() (*FormCall, error)
 }
 

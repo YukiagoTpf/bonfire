@@ -1,0 +1,48 @@
+                                                                                                              │                                                                                      ✕
+ ▐▛███▛█   Claude Code v2.1.325                                                                               │1 file changed                                                          Current
+                                                                                                              │                                                                        T1
+ ▝▝   ▝▝   /tmp/project                                                                                       │note.txt
+                                                                                                              │
+⚠ Safe mode: all customizations are disabled (CLAUDE.md, skills, plugins, hooks, MCP, agents, and more)       │───────────────────────────────────────────────────────────────────────────────────────
+  Restart without --safe-mode to re-enable                                                                    │note.txt (untracked)
+                                                                                                              │───────────────────────────────────────────────────────────────────────────────────────
+❯ Use Write once to create note.txt in this scratch directory, containing the single line: Screen fixture.    │New file not yet staged.
+  Reply only with Done.                                                                                       │Run `git add :/note.txt` to see line counts.
+                                                                                                              │
+⏺ Write(note.txt)                                                                                             │
+  ⎿  Wrote 1 line to note.txt                                                                                 │
+      1 Screen fixture                                                                                        │
+                                                                                                              │
+⏺ Done                                                                                                        │
+                                                                                                              │
+✻ Crunched for 3s · done 12:28 PM                                                                             │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

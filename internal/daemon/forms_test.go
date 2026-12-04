@@ -325,3 +325,92 @@ func TestQuestionFormWhileHerdrSaysDone(t *testing.T) {
 		t.Fatalf("card %v", ix)
 	}
 }
+
+func (r *formRig) appendRecordedAsk(t *testing.T, line int) {
+	t.Helper()
+	b, err := os.ReadFile("../agent/claude/testdata/askcard_rejection.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, ident, _ := r.env.lookup("claude:s1")
+	f, err := os.OpenFile(ident.Transcript, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(strings.Split(string(b), "\n")[line] + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQuestionFormPanelRejection(t *testing.T) {
+	old := formCallWait
+	formCallWait = 0 // even an immediate screen fallback must not reopen the finished form
+	t.Cleanup(func() { formCallWait = old })
+	r := newFormRig(t, -1, "askcard_panel_q1")
+	r.appendRecordedAsk(t, 0)
+	r.dlg.scan(r.ctx)
+	ix := openedIx(r.up)
+	qs := ix.GetQuestion().GetQuestions()
+	if len(qs) != 2 || qs[0].Header != "发布放哪" || qs[1].Header != "hub 自更新" ||
+		len(qs[0].Options) != 3 || len(qs[1].Options) != 2 || !strings.HasSuffix(qs[0].Options[0].Description, "签名照旧验。") {
+		t.Fatalf("whole call missing: %v", ix)
+	}
+	r.show(t, "askcard_panel_q2")
+	r.dlg.scan(r.ctx)
+	r.appendRecordedAsk(t, 1)
+	// The transcript gets the rejection before the terminal redraws.
+	r.dlg.scan(r.ctx)
+	if r.dlg.Pending(ix.Id) || closeReason(r.up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
+		t.Fatal("rejected call stayed pending on the last form screen")
+	}
+	for _, name := range []string{"askcard_panel_q2", "askcard_panel_review", "askcard_panel_rejected", "askcard_panel_stream", "askcard_panel_idle"} {
+		r.show(t, name)
+		r.dlg.scan(r.ctx)
+	}
+	if opened, closed := r.events(); !slices.Equal(opened, []string{ix.Id}) || !slices.Equal(closed, opened) {
+		t.Fatalf("opened %v, closed %v", opened, closed)
+	}
+}
+
+func TestQuestionFormUnreadableWhileWaiting(t *testing.T) {
+	for _, next := range []string{"unreadable", "dialog_trust"} {
+		t.Run(next, func(t *testing.T) {
+			r := newFormRig(t, -1, "askcard_panel_idle")
+			r.appendRecordedAsk(t, 0)
+			r.dlg.scan(r.ctx)
+			if opened, _ := r.events(); len(opened) != 0 {
+				t.Fatalf("call at an idle prompt opened %v", opened)
+			}
+			if next == "unreadable" {
+				r.host.setScreen("w1:p1", "redrawing a form")
+			} else {
+				r.show(t, next)
+			}
+			r.dlg.scan(r.ctx)
+			ix := openedIx(r.up)
+			if len(ix.GetQuestion().GetQuestions()) != 2 {
+				t.Fatalf("unreadable screen lost the call: %v", ix)
+			}
+			r.appendRecordedAsk(t, 2) // later assistant message, without a result
+			r.dlg.scan(r.ctx)
+			if closeReason(r.up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
+				t.Fatal("later assistant message did not close the call")
+			}
+		})
+	}
+}
+
+func TestScreenDialogClosesAtPromptWhileBlocked(t *testing.T) {
+	r := newFormRig(t, -1, "dialog_trust")
+	r.dlg.scan(r.ctx)
+	ix := openedIx(r.up)
+	if ix == nil {
+		t.Fatal("trust dialog missing")
+	}
+	r.show(t, "askcard_panel_idle")
+	r.dlg.scan(r.ctx)
+	if r.dlg.Pending(ix.Id) || closeReason(r.up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
+		t.Fatal("prompt returned but dialog stayed pending")
+	}
+}

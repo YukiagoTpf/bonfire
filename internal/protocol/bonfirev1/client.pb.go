@@ -4973,9 +4973,13 @@ type AskKeeper struct {
 	MachineId string `protobuf:"bytes,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	EnvId     string `protobuf:"bytes,3,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
 	// Where to start a new keeper; empty: the project's last directory.
-	Cwd           string        `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
-	Text          string        `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
-	Attachments   []*Attachment `protobuf:"bytes,6,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	Cwd         string        `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Text        string        `protobuf:"bytes,5,opt,name=text,proto3" json:"text,omitempty"`
+	Attachments []*Attachment `protobuf:"bytes,6,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	// The project's id on hubs with ledger (docs/ledger.md §2): the hub finds
+	// its Smith by it and, when machine_id or cwd are empty, starts one in the
+	// project's folder. Two projects may share a name; older hubs ignore it.
+	ProjectId     string `protobuf:"bytes,7,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5050,6 +5054,13 @@ func (x *AskKeeper) GetAttachments() []*Attachment {
 		return x.Attachments
 	}
 	return nil
+}
+
+func (x *AskKeeper) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
 }
 
 type KeeperReply struct {
@@ -6249,7 +6260,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x1a\n" +
 	"\barchived\x18\x02 \x01(\bR\barchived\":\n" +
 	"\bStopTeam\x12.\n" +
-	"\x06leader\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x06leader\"\xbb\x01\n" +
+	"\x06leader\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\x06leader\"\xda\x01\n" +
 	"\tAskKeeper\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12\x1d\n" +
 	"\n" +
@@ -6257,7 +6268,9 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x06env_id\x18\x03 \x01(\tR\x05envId\x12\x10\n" +
 	"\x03cwd\x18\x04 \x01(\tR\x03cwd\x12\x12\n" +
 	"\x04text\x18\x05 \x01(\tR\x04text\x128\n" +
-	"\vattachments\x18\x06 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\"[\n" +
+	"\vattachments\x18\x06 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\a \x01(\tR\tprojectId\"[\n" +
 	"\vKeeperReply\x122\n" +
 	"\x06keeper\x18\x01 \x01(\v2\x1a.bonfire.v1.SessionSummaryR\x06keeper\x12\x18\n" +
 	"\astarted\x18\x02 \x01(\bR\astarted\"<\n" +

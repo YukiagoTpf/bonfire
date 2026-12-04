@@ -14,6 +14,10 @@ message Project {
   int64 created_at_ms = 5;
   bool pinned = 6;
   uint64 rev = 7;
+  // Normalized remote of the checkout (as DaemonSession.repo_key without
+  // "local:"), for display only: projects are never matched or merged by it
+  // (docs/ledger.md §2). Empty for folders without a remote.
+  string remote = 8;
 }
 
 message ProjectLocation {
@@ -245,6 +249,10 @@ message ProjectContextRequest {
   // When true, return the next page of entries instead of the startup brief.
   bool delta = 3;
   string since_id = 4;
+  // The session's working folder. The hub picks the deepest project folder
+  // on this machine and environment containing it (docs/ledger.md §2).
+  // Older daemons omit it.
+  string dir = 5;
 }
 
 message ProjectContextReply {
@@ -278,15 +286,24 @@ message FolderEntry {
   string path = 1;
   // Last path element, for display.
   string name = 2;
-  // A git checkout's root (suggestions), or inside one (subfolder listing).
+  // Inside a git checkout (or its root).
   bool git = 3;
-  // "recent" (a session ran there), "workspace" (a herdr workspace),
-  // "scan" (found under common folders), "child" (subfolder of a typed path).
+  // "running" (an agent session is there now), "workspace" (a herdr
+  // workspace), "recent" (a session ran there), "scan" (found under common
+  // folders), "child" (subfolder of a typed path).
   string source = 4;
   // When a session last ran there, if known (Unix milliseconds).
   int64 used_at_ms = 5;
   // Filled by the hub: the project this folder already belongs to here.
   string project_id = 6;
+  // Current branch when the folder is a checkout; empty when detached or
+  // not in git.
+  string branch = 7;
+  // Normalized remote (as Project.remote), a hint for grouping checkouts of
+  // one repository; never used to merge them.
+  string remote = 8;
+  // For "running": the agent there now ("claude", "codex", ...).
+  string agent = 9;
 }
 
 // Owner only. Folders in an environment for "add project". Reply: FolderList.
@@ -336,4 +353,6 @@ message FolderCheck {
   string repo_root = 2;
   // As DaemonSession.repo_key; empty when dir is not in git.
   string repo_key = 3;
+  // Current branch, as FolderEntry.branch.
+  string branch = 4;
 }

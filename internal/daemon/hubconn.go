@@ -366,10 +366,24 @@ func (h *HubLink) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Enve
 	if r := h.remoteFor(req); r != nil {
 		return r.call(ctx, req)
 	}
-	if env := h.localFor(req); env != nil {
-		return env.HandleRequest(ctx, req)
+	env := h.localFor(req)
+	if env == nil || folderRequest(req) && envOf(req) != env.ID() {
+		return nil, protocol.Errorf(protocol.CodeEnvOffline, "environment %q is not registered", envOf(req))
 	}
-	return nil, protocol.Errorf(protocol.CodeEnvOffline, "environment %q is not registered", envOf(req))
+	reply, err := env.HandleRequest(ctx, req)
+	if checked := reply.GetFolderCheck(); checked != nil && checked.RepoRoot != "" {
+		// The hub can call as soon as it sees the hello, before
+		// the environment has attached its reporting uplink.
+		if checked.RepoKey == "" && h.creds != nil {
+			checked.RepoKey = (repogit.Repo{Root: checked.RepoRoot}).Key(h.creds.MachineID)
+		}
+		h.ledger.WatchCheckout(env.ID(), checked.RepoRoot, checked.RepoKey)
+	}
+	return reply, err
+}
+
+func folderRequest(req *pb.Envelope) bool {
+	return req.GetBrowseFolders() != nil || req.GetCheckFolder() != nil
 }
 
 // HandleEvent routes the hub's events by environment.

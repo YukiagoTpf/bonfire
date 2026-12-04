@@ -312,14 +312,18 @@ func (FireKeeperSwapPhase) EnumDescriptor() ([]byte, []int) {
 }
 
 type Project struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Keys          []string               `protobuf:"bytes,3,rep,name=keys,proto3" json:"keys,omitempty"`
-	Locations     []*ProjectLocation     `protobuf:"bytes,4,rep,name=locations,proto3" json:"locations,omitempty"`
-	CreatedAtMs   int64                  `protobuf:"varint,5,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
-	Pinned        bool                   `protobuf:"varint,6,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	Rev           uint64                 `protobuf:"varint,7,opt,name=rev,proto3" json:"rev,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Keys        []string               `protobuf:"bytes,3,rep,name=keys,proto3" json:"keys,omitempty"`
+	Locations   []*ProjectLocation     `protobuf:"bytes,4,rep,name=locations,proto3" json:"locations,omitempty"`
+	CreatedAtMs int64                  `protobuf:"varint,5,opt,name=created_at_ms,json=createdAtMs,proto3" json:"created_at_ms,omitempty"`
+	Pinned      bool                   `protobuf:"varint,6,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	Rev         uint64                 `protobuf:"varint,7,opt,name=rev,proto3" json:"rev,omitempty"`
+	// Normalized remote of the checkout (as DaemonSession.repo_key without
+	// "local:"), for display only: projects are never matched or merged by it
+	// (docs/ledger.md §2). Empty for folders without a remote.
+	Remote        string `protobuf:"bytes,8,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -401,6 +405,13 @@ func (x *Project) GetRev() uint64 {
 		return x.Rev
 	}
 	return 0
+}
+
+func (x *Project) GetRemote() string {
+	if x != nil {
+		return x.Remote
+	}
+	return ""
 }
 
 type ProjectLocation struct {
@@ -2202,8 +2213,12 @@ type ProjectContextRequest struct {
 	EnvId   string                 `protobuf:"bytes,1,opt,name=env_id,json=envId,proto3" json:"env_id,omitempty"`
 	RepoKey string                 `protobuf:"bytes,2,opt,name=repo_key,json=repoKey,proto3" json:"repo_key,omitempty"`
 	// When true, return the next page of entries instead of the startup brief.
-	Delta         bool   `protobuf:"varint,3,opt,name=delta,proto3" json:"delta,omitempty"`
-	SinceId       string `protobuf:"bytes,4,opt,name=since_id,json=sinceId,proto3" json:"since_id,omitempty"`
+	Delta   bool   `protobuf:"varint,3,opt,name=delta,proto3" json:"delta,omitempty"`
+	SinceId string `protobuf:"bytes,4,opt,name=since_id,json=sinceId,proto3" json:"since_id,omitempty"`
+	// The session's working folder. The hub picks the deepest project folder
+	// on this machine and environment containing it (docs/ledger.md §2).
+	// Older daemons omit it.
+	Dir           string `protobuf:"bytes,5,opt,name=dir,proto3" json:"dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2262,6 +2277,13 @@ func (x *ProjectContextRequest) GetDelta() bool {
 func (x *ProjectContextRequest) GetSinceId() string {
 	if x != nil {
 		return x.SinceId
+	}
+	return ""
+}
+
+func (x *ProjectContextRequest) GetDir() string {
+	if x != nil {
+		return x.Dir
 	}
 	return ""
 }
@@ -2469,15 +2491,24 @@ type FolderEntry struct {
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// Last path element, for display.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// A git checkout's root (suggestions), or inside one (subfolder listing).
+	// Inside a git checkout (or its root).
 	Git bool `protobuf:"varint,3,opt,name=git,proto3" json:"git,omitempty"`
-	// "recent" (a session ran there), "workspace" (a herdr workspace),
-	// "scan" (found under common folders), "child" (subfolder of a typed path).
+	// "running" (an agent session is there now), "workspace" (a herdr
+	// workspace), "recent" (a session ran there), "scan" (found under common
+	// folders), "child" (subfolder of a typed path).
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	// When a session last ran there, if known (Unix milliseconds).
 	UsedAtMs int64 `protobuf:"varint,5,opt,name=used_at_ms,json=usedAtMs,proto3" json:"used_at_ms,omitempty"`
 	// Filled by the hub: the project this folder already belongs to here.
-	ProjectId     string `protobuf:"bytes,6,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	ProjectId string `protobuf:"bytes,6,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// Current branch when the folder is a checkout; empty when detached or
+	// not in git.
+	Branch string `protobuf:"bytes,7,opt,name=branch,proto3" json:"branch,omitempty"`
+	// Normalized remote (as Project.remote), a hint for grouping checkouts of
+	// one repository; never used to merge them.
+	Remote string `protobuf:"bytes,8,opt,name=remote,proto3" json:"remote,omitempty"`
+	// For "running": the agent there now ("claude", "codex", ...).
+	Agent         string `protobuf:"bytes,9,opt,name=agent,proto3" json:"agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2550,6 +2581,27 @@ func (x *FolderEntry) GetUsedAtMs() int64 {
 func (x *FolderEntry) GetProjectId() string {
 	if x != nil {
 		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetRemote() string {
+	if x != nil {
+		return x.Remote
+	}
+	return ""
+}
+
+func (x *FolderEntry) GetAgent() string {
+	if x != nil {
+		return x.Agent
 	}
 	return ""
 }
@@ -2831,7 +2883,9 @@ type FolderCheck struct {
 	// The git checkout's root; empty when dir is not in git.
 	RepoRoot string `protobuf:"bytes,2,opt,name=repo_root,json=repoRoot,proto3" json:"repo_root,omitempty"`
 	// As DaemonSession.repo_key; empty when dir is not in git.
-	RepoKey       string `protobuf:"bytes,3,opt,name=repo_key,json=repoKey,proto3" json:"repo_key,omitempty"`
+	RepoKey string `protobuf:"bytes,3,opt,name=repo_key,json=repoKey,proto3" json:"repo_key,omitempty"`
+	// Current branch, as FolderEntry.branch.
+	Branch        string `protobuf:"bytes,4,opt,name=branch,proto3" json:"branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2887,12 +2941,19 @@ func (x *FolderCheck) GetRepoKey() string {
 	return ""
 }
 
+func (x *FolderCheck) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
 var File_bonfire_v1_ledger_proto protoreflect.FileDescriptor
 
 const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\n" +
 	"\x17bonfire/v1/ledger.proto\x12\n" +
-	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xca\x01\n" +
+	"bonfire.v1\x1a\x16bonfire/v1/types.proto\"\xe2\x01\n" +
 	"\aProject\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -2900,7 +2961,8 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\tlocations\x18\x04 \x03(\v2\x1b.bonfire.v1.ProjectLocationR\tlocations\x12\"\n" +
 	"\rcreated_at_ms\x18\x05 \x01(\x03R\vcreatedAtMs\x12\x16\n" +
 	"\x06pinned\x18\x06 \x01(\bR\x06pinned\x12\x10\n" +
-	"\x03rev\x18\a \x01(\x04R\x03rev\"Y\n" +
+	"\x03rev\x18\a \x01(\x04R\x03rev\x12\x16\n" +
+	"\x06remote\x18\b \x01(\tR\x06remote\"Y\n" +
 	"\x0fProjectLocation\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
@@ -3038,12 +3100,13 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x04note\x18\x04 \x01(\v2\x16.bonfire.v1.LedgerNoteH\x00R\x04note\x12&\n" +
 	"\x04task\x18\x05 \x01(\v2\x10.bonfire.v1.TaskH\x00R\x04task\x12/\n" +
 	"\ahandoff\x18\x06 \x01(\v2\x13.bonfire.v1.HandoffH\x00R\ahandoffB\b\n" +
-	"\x06result\"z\n" +
+	"\x06result\"\x8c\x01\n" +
 	"\x15ProjectContextRequest\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x19\n" +
 	"\brepo_key\x18\x02 \x01(\tR\arepoKey\x12\x14\n" +
 	"\x05delta\x18\x03 \x01(\bR\x05delta\x12\x19\n" +
-	"\bsince_id\x18\x04 \x01(\tR\asinceId\"w\n" +
+	"\bsince_id\x18\x04 \x01(\tR\asinceId\x12\x10\n" +
+	"\x03dir\x18\x05 \x01(\tR\x03dir\"w\n" +
 	"\x13ProjectContextReply\x12\x14\n" +
 	"\x05brief\x18\x01 \x01(\tR\x05brief\x121\n" +
 	"\aentries\x18\x02 \x03(\v2\x17.bonfire.v1.LedgerEntryR\aentries\x12\x17\n" +
@@ -3057,7 +3120,7 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05at_ms\x18\x02 \x01(\x03R\x04atMs\x12\x18\n" +
 	"\asubject\x18\x03 \x01(\tR\asubject\x12\x16\n" +
-	"\x06author\x18\x04 \x01(\tR\x06author\"\x9c\x01\n" +
+	"\x06author\x18\x04 \x01(\tR\x06author\"\xe2\x01\n" +
 	"\vFolderEntry\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
@@ -3066,7 +3129,10 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\n" +
 	"used_at_ms\x18\x05 \x01(\x03R\busedAtMs\x12\x1d\n" +
 	"\n" +
-	"project_id\x18\x06 \x01(\tR\tprojectId\"\x85\x01\n" +
+	"project_id\x18\x06 \x01(\tR\tprojectId\x12\x16\n" +
+	"\x06branch\x18\a \x01(\tR\x06branch\x12\x16\n" +
+	"\x06remote\x18\b \x01(\tR\x06remote\x12\x14\n" +
+	"\x05agent\x18\t \x01(\tR\x05agent\"\x85\x01\n" +
 	"\rBrowseFolders\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
@@ -3088,11 +3154,12 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x03dir\x18\x03 \x01(\tR\x03dir\"6\n" +
 	"\vCheckFolder\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x10\n" +
-	"\x03dir\x18\x02 \x01(\tR\x03dir\"W\n" +
+	"\x03dir\x18\x02 \x01(\tR\x03dir\"o\n" +
 	"\vFolderCheck\x12\x10\n" +
 	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x1b\n" +
 	"\trepo_root\x18\x02 \x01(\tR\brepoRoot\x12\x19\n" +
-	"\brepo_key\x18\x03 \x01(\tR\arepoKey*\xb3\x01\n" +
+	"\brepo_key\x18\x03 \x01(\tR\arepoKey\x12\x16\n" +
+	"\x06branch\x18\x04 \x01(\tR\x06branch*\xb3\x01\n" +
 	"\tTaskState\x12\x1a\n" +
 	"\x16TASK_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TASK_STATE_PLANNING\x10\x01\x12\x16\n" +

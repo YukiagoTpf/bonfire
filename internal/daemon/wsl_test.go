@@ -69,6 +69,7 @@ func TestWSLFollow(t *testing.T) {
 	const id = "wsl:Ubuntu"
 
 	child, childHost := newChildStack(t, id)
+	child.actions.cfg.Policy.AllowedDirs = []string{home}
 	child.run(ctx)
 
 	// wsl.exe, played by pipes and serveParent.
@@ -98,6 +99,7 @@ func TestWSLFollow(t *testing.T) {
 	}
 
 	native := newActionRig(t)
+	native.cfg.Policy.AllowedDirs = []string{t.TempDir()}
 	link := &HubLink{native: &stack{env: native.env, ix: native.ix, actions: native.act, dialogs: NewScreenDialogs(native.env, native.ix, native.act, nil), live: NewLiveTails(native.env, nil)}, remotes: w, log: w.log}
 	if infos := w.infos(); len(infos) != 1 || infos[0].EnvId != id || infos[0].Status != pb.EnvStatus_ENV_STATUS_SLEEPING {
 		t.Fatalf("hello envs %v", infos)
@@ -114,6 +116,24 @@ func TestWSLFollow(t *testing.T) {
 	})
 
 	// Requests go to the environment they name, by env_id or session.
+	if !up.has(func(e *pb.Envelope) bool {
+		info := e.GetEnvUpdate().GetEnv()
+		return info.GetEnvId() == id && slices.Contains(info.GetCaps(), protocol.EnvCapFolders)
+	}) {
+		t.Error("WSL did not advertise folder browsing")
+	}
+	dir := filepath.Join(home, "child")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	browsed, err := link.HandleRequest(ctx, browseRequest(id, home+string(filepath.Separator)))
+	if got := browsed.GetFolderList().GetFolders(); err != nil || len(got) != 1 || got[0].Path != dir {
+		t.Errorf("WSL folder completion: %v, %v", got, err)
+	}
+	checked, err := link.HandleRequest(ctx, checkRequest(id, dir))
+	if err != nil || checked.GetFolderCheck().GetDir() != dir {
+		t.Errorf("WSL folder check: %v, %v", checked, err)
+	}
 	reply, err := link.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{EnvId: id}}})
 	if err != nil || len(reply.GetLauncherList().GetLaunchers()) == 0 {
 		t.Fatalf("launchers: %v, %v", reply, err)

@@ -741,6 +741,10 @@ message AskKeeper {
   string cwd = 4;
   string text = 5;
   repeated Attachment attachments = 6;
+  // The project's id on hubs with ledger (docs/ledger.md §2): the hub finds
+  // its Smith by it and, when machine_id or cwd are empty, starts one in the
+  // project's folder. Two projects may share a name; older hubs ignore it.
+  string project_id = 7;
 }
 
 message KeeperReply {

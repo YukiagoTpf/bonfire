@@ -15,15 +15,70 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 
 ## 2. 项目
 
-- hub 上的对象 `Project`：`id`、`name`、`keys`（认它的身份，下面）、`locations`（每台电脑上的目录：`machine_id`、`env_id`、`dir`）、`created_at_ms`、`pinned`、`rev`。
-- **身份（key）**：daemon 在会话摘要里报 `repo_key`：
-  - 有远端：规范化的远端地址。去掉协议、用户名和口令、端口外的多余部分、末尾的 `.git`，主机名小写。`git@github.com:me/x.git` 和 `https://github.com/me/x` 都是 `github.com/me/x`。远端选法同 `repoface.go`（origin 优先）。
-  - 没有远端：`local:<machine_id>:<仓库根的绝对路径>`。
-  - 不在 git 仓库里：`repo_key` 为空，会话不归项目（独行，界面上照旧按目录名分组）。
-- daemon 同时报 `repo_root`。同一个检出目录下的不同工作子目录共用一个项目位置。旧 daemon 省略根目录时，hub 沿用会话的工作目录。
-- hub 收到一个没见过的 key，自动建项目，名字取远端最后一段或目录名。
-- 用户能改名、合并（把一个项目的 keys 并到另一个；流水、沉淀、任务一起搬）。
-- 会话摘要加 `project_id`（hub 填），客户端按它分组，不再自己推。
+2026-12-04 起，一个项目就是一台电脑上的一个文件夹。项目由用户在 App 里「添加项目」得来，hub 不再按仓库身份自动建项目，也不按远端合并。
+
+### 2.1 对象
+
+- hub 上的对象 `Project`：`id`、`name`、`keys`、`locations`、`created_at_ms`、`pinned`、`rev`、`remote`。
+- `locations` 只有一项：`machine_id`、`env_id`、`dir`。`dir` 是项目根，就是用户选的那个文件夹，不往上找检出根。monorepo 里的不同子文件夹可以是不同的项目，就像两个检出一样。2.6 节迁移来的项目，根照旧是原来记下的位置（检出根）。
+- 身份：`keys` 只有一项 `dir:<machine_id>:<env_id>:<项目根>`。同一电脑、同一环境、同一个根只有一个项目。
+- `remote`：检出的规范化远端，只用来显示，也可以在添加面板里提示「同一个仓库的另一个检出」。两个检出（比如 `trunk` 和 `trunk_02`）即使远端相同、分支不同，也是两个项目，各有自己的 Smith、任务和账本。
+- 名字：默认取项目根的最后一段。重名的项目照样可以有；客户端靠电脑名和目录区分。用户能改名。
+
+### 2.2 三种文件夹
+
+| 文件夹 | 项目根 | `remote` |
+| --- | --- | --- |
+| 在 git 检出里，有远端（GitHub、自建 GitLab、任何主机） | 选的文件夹 | 规范化远端：去掉协议、用户名和口令、末尾的 `.git`，主机名小写。`git@github.com:me/x.git` 和 `https://github.com/me/x` 都是 `github.com/me/x`。远端选法同 `repoface.go`（origin 优先）。不联网 |
+| 在 git 检出里，没有远端 | 选的文件夹 | 空 |
+| 不在 git 里 | 选的文件夹 | 空 |
+
+- 文件夹在 git 检出里时，所在的检出根、分支和远端只作为信息显示。
+
+- 仓库头像在自建或私有主机上取不到时，安静地退回文件夹头像。
+- 嵌套：会话归到同一电脑、同一环境里包含它工作目录的最深的项目根（项目根就是添加的文件夹）。不在任何项目根下的会话不归项目，在界面上是独行（发现的 agent）。
+
+### 2.3 会话怎么归项目
+
+- daemon 照旧在会话摘要里报 `repo_key`、`repo_root`。它们只是信息：hub 用会话的工作目录按上面的「最深的项目根」找项目，填 `SessionSummary.project_id`。
+- 没有找到就留空。hub 不为任何会话自动建项目。
+- 路径比较：同一环境按它报的路径比。Windows 路径不分大小写，`\` 和 `/` 等同。
+- `ProjectContextRequest` 按环境和会话工作目录（`dir`）找项目。`ReportGitCommits` 报的是一个检出，流水记给这个环境里根在这个检出里面或就是检出根的每个项目（同一检出的几个子文件夹项目都收到主干提交，各自去重）。旧 daemon 不给 `dir` 时，只在这个环境恰好有一个项目带这个远端时采用。
+
+### 2.4 添加项目
+
+- owner 在 App 里选电脑和环境，再选文件夹：电脑上在跑的 agent 的目录、herdr 工作区（带分支）、最近的目录、常用目录下找到的检出、手输的路径（带补全），桌面端在本机时可用系统的文件夹选择框。
+- daemon 检查文件夹存在、可读、在 `[policy] allowed_dirs` 里，并报所在的检出根、远端和分支（`CheckFolder`）。hub 以选的文件夹为根，按 2.1 节的身份找到或新建项目，回 `Project`。重复添加同一个文件夹回已有的项目。已有会话的工作目录在新项目根下、且这是最深的根时，改归新项目。
+- 添加以后，项目没有会话也照常显示、能开 Smith、能新建会话。
+- 协议见 `protocol.md` 第 5.9 节（能力 `add_project`，环境能力 `folders`）。
+
+### 2.5 合并和改名
+
+- 改名照旧。
+- `MergeProjects` 保留给旧客户端：把源项目的流水、沉淀、任务、会话搬到目标项目，删掉源项目；源项目的位置不并过去（一个项目只有一个文件夹）。新客户端不再提供「合并」。
+
+### 2.6 迁移（2026-12-04 之前的项目）
+
+旧 hub 按仓库身份自动建项目，一个项目可能有好几处位置。新 hub 第一次启动时迁移一次：
+
+1. **备份**：迁移前用 `VACUUM INTO` 把数据库整份拷成 `hub.db.before-project-split-<时间>`，放在数据目录。
+2. **只有一处位置的项目**：留着，`keys` 换成 `dir:` 身份，`remote` 取原来的远端 key（`local:` 开头的为空）。
+3. **有多处位置的项目**：每处位置一个项目。
+   - **Smith 所在的位置**留用原来的 `id`、名字和置顶。Smith 所在的位置：这个项目最近活动的 Smith 会话的电脑、环境和工作目录落在的那处；没有 Smith 时取第一处位置。
+   - 其他位置各建一个新项目，名字取目录最后一段，置顶照原项目。
+4. **东西跟着位置走**：
+   - 会话：按电脑、环境和工作目录归到对应的新项目（2.3 节的规则）。
+   - 任务：按 Leader 会话的电脑和环境，加 `task.dir`（为空时用 Leader 的工作目录）归位。
+   - 流水：`session` 来源按 `ref` 里的会话归位；`task` 来源跟着任务；`git` 来源、`user` 来源和找不到会话或任务的，留在 Smith 所在的位置。
+   - 沉淀、转交卡（`ledger_handoffs`）、流水游标：留在 Smith 所在的位置。
+5. **可以撤回**：迁移把每个拆出来的项目记进 `project_splits`（新 id、原 id、位置、时间），把搬动过的会话、任务、流水记进 `project_split_moves`（种类、id、原项目、新项目）。原来的 `keys` 存进 `project_splits`。`firelink projects unsplit`（hub 停着时运行）把拆出的项目按 `MergeProjects` 的规则合回原 id，恢复原来的 `keys` 和位置。迁移后新产生的流水、任务也一起合回去。备份文件留作最后的退路。
+6. 迁移只做一次，做没做记在数据库里。迁移在一个事务里完成；失败时 hub 不启动，并报错，数据库保持原样。
+7. 客户端看到的是普通的 fleet 变化：拆出的项目是新增，原项目的位置变少。
+
+### 2.7 旧客户端和旧 daemon
+
+- 旧客户端照 `SessionSummary.project_id` 分组，不受影响；它们没有「添加项目」，只看到迁移来的和别的设备添加的项目。
+- 旧 daemon 不报 `repo_root` 时，hub 用会话工作目录找项目。旧 daemon 没有 `folders`，在它的环境上不能添加项目，客户端不提供这个环境。
 
 ## 3. 任务
 
@@ -39,6 +94,7 @@ SuperAgent 在界面上叫 Fire Keeper，代码和协议里叫 `fire_keeper`（�
 | 表 | 列 |
 | --- | --- |
 | `projects`、`project_keys` | 见第 2 节；key 唯一 |
+| `project_splits`、`project_split_moves` | 第 2.6 节的迁移记录，撤回用 |
 | `tasks` | 见第 3 节 |
 | `ledger_entries` | `id`、`project_id`、`at_ms`、`source`、`text`（一句话，最多 500 字）、`ref`（会话、任务、提交号）、`dedupe`（唯一，可空） |
 | `ledger_notes` | `id`、`project_id`、`kind`（decision、convention、open、pitfall）、`title`、`body`、`reviewed`、`updated_at_ms`、`rev` |

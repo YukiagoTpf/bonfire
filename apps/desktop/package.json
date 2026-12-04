@@ -37,6 +37,7 @@
     "protocols": [{"name": "Bonfire", "schemes": ["bonfire"]}],
     "mac": {
       "category": "public.app-category.developer-tools", "target": "zip", "notarize": false, "icon": "resources/ui/icon.png",
+      "hardenedRuntime": true, "entitlements": "build/entitlements.mac.plist", "entitlementsInherit": "build/entitlements.mac.inherit.plist",
       "extraResources": [{"from": "resources/daemon-mac", "to": "daemon"}]
     },
     "win": {

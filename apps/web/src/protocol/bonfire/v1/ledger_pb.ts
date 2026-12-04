@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bonfire/v1/ledger.proto.
  */
 export const file_bonfire_v1_ledger: GenFile = /*@__PURE__*/
-  fileDesc("Chdib25maXJlL3YxL2xlZGdlci5wcm90bxIKYm9uZmlyZS52MSKVAQoHUHJvamVjdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtleXMYAyADKAkSLgoJbG9jYXRpb25zGAQgAygLMhsuYm9uZmlyZS52MS5Qcm9qZWN0TG9jYXRpb24SFQoNY3JlYXRlZF9hdF9tcxgFIAEoAxIOCgZwaW5uZWQYBiABKAgSCwoDcmV2GAcgASgEIkIKD1Byb2plY3RMb2NhdGlvbhISCgptYWNoaW5lX2lkGAEgASgJEg4KBmVudl9pZBgCIAEoCRILCgNkaXIYAyABKAki7QEKBFRhc2sSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRIMCgRnb2FsGAMgASgJEiQKBXN0YXRlGAQgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGUSGQoRbGVhZGVyX3Nlc3Npb25faWQYBSABKAkSCwoDZGlyGAYgASgJEi4KCmFjY2VwdGFuY2UYByABKAsyGi5ib25maXJlLnYxLlRhc2tBY2NlcHRhbmNlEhUKDWNyZWF0ZWRfYXRfbXMYCCABKAMSFQoNdXBkYXRlZF9hdF9tcxgJIAEoAxILCgNyZXYYCiABKAQieAoOVGFza0FjY2VwdGFuY2USKwoIY3JpdGVyaWEYASADKAsyGS5ib25maXJlLnYxLlRhc2tDcml0ZXJpb24SDQoFdG9vbHMYAiADKAkSKgoIZXZpZGVuY2UYAyADKAsyGC5ib25maXJlLnYxLlRhc2tFdmlkZW5jZSIqCg1UYXNrQ3JpdGVyaW9uEgwKBHRleHQYASABKAkSCwoDbWV0GAIgASgIImIKDFRhc2tFdmlkZW5jZRIkCgRibG9iGAEgASgLMhYuYm9uZmlyZS52MS5BdHRhY2htZW50EgwKBGtpbmQYAiABKAkSDAoEbm90ZRgDIAEoCRIQCghyZXZpZXdlZBgEIAEoCCKBAQoLTGVkZ2VyRW50cnkSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRINCgVhdF9tcxgDIAEoAxIoCgZzb3VyY2UYBCABKA4yGC5ib25maXJlLnYxLkxlZGdlclNvdXJjZRIMCgR0ZXh0GAUgASgJEgsKA3JlZhgGIAEoCSK6AQoKTGVkZ2VyTm90ZRIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEigKBGtpbmQYAyABKA4yGi5ib25maXJlLnYxLkxlZGdlck5vdGVLaW5kEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSEAoIcmV2aWV3ZWQYBiABKAgSFQoNdXBkYXRlZF9hdF9tcxgHIAEoAxILCgNyZXYYCCABKAQSDwoHZGVsZXRlZBgJIAEoCCJUCgpMZWRnZXJQYWdlEhIKCnByb2plY3RfaWQYASABKAkSEQoJYmVmb3JlX2lkGAIgASgJEg0KBWxpbWl0GAMgASgNEhAKCHNpbmNlX2lkGAQgASgJIlAKD0xlZGdlclBhZ2VSZXBseRIoCgdlbnRyaWVzGAEgAygLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeRITCgttb3JlX2JlZm9yZRgCIAEoCCIhCgtMZWRnZXJOb3RlcxISCgpwcm9qZWN0X2lkGAEgASgJIjkKEExlZGdlck5vdGVzUmVwbHkSJQoFbm90ZXMYASADKAsyFi5ib25maXJlLnYxLkxlZGdlck5vdGUimQEKDExlZGdlclVwZGF0ZRISCgpwcm9qZWN0X2lkGAEgASgJEigKB2VudHJpZXMYAiADKAsyFy5ib25maXJlLnYxLkxlZGdlckVudHJ5EiUKBW5vdGVzGAMgAygLMhYuYm9uZmlyZS52MS5MZWRnZXJOb3RlEhMKC21lcmdlZF9pbnRvGAQgASgJEg8KB3JlZmV0Y2gYBSABKAgiMgoOQWRkTGVkZ2VyRW50cnkSEgoKcHJvamVjdF9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJIkoKDlNhdmVMZWRnZXJOb3RlEhIKCnByb2plY3RfaWQYASABKAkSJAoEbm90ZRgCIAEoCzIWLmJvbmZpcmUudjEuTGVkZ2VyTm90ZSIxCg1SZW5hbWVQcm9qZWN0EhIKCnByb2plY3RfaWQYASABKAkSDAoEbmFtZRgCIAEoCSI1Cg1NZXJnZVByb2plY3RzEhEKCXNvdXJjZV9pZBgBIAEoCRIRCgl0YXJnZXRfaWQYAiABKAkitgEKCEVkaXRUYXNrEiYKBXN0YXRlGAEgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGVIABITCgljcml0ZXJpb24YAiABKAlIABINCgNtZXQYAyABKA1IABIsCghldmlkZW5jZRgEIAEoCzIYLmJvbmZpcmUudjEuVGFza0V2aWRlbmNlSAASJgoFdG9vbHMYBSABKAsyFS5ib25maXJlLnYxLlRhc2tUb29sc0gAQggKBmNoYW5nZSIaCglUYXNrVG9vbHMSDQoFdG9vbHMYASADKAkiLQoMRHJhZnRIYW5kb2ZmEg8KB3Byb2plY3QYASABKAkSDAoEdGV4dBgCIAEoCSIkCg5Db25maXJtSGFuZG9mZhISCgpoYW5kb2ZmX2lkGAEgASgJIqQBCg5Td2FwRmlyZUtlZXBlchIoCghwcmV2aW91cxgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhISCgptYWNoaW5lX2lkGAIgASgJEg4KBmVudl9pZBgDIAEoCRIQCghsYXVuY2hlchgEIAEoCRIyCgdoYW5kb2ZmGAUgASgOMiEuYm9uZmlyZS52MS5GaXJlS2VlcGVyU3dhcEhhbmRvZmYi9QEKFEZpcmVLZWVwZXJTd2FwU3RhdHVzEisKB3JlcXVlc3QYASABKAsyGi5ib25maXJlLnYxLlN3YXBGaXJlS2VlcGVyEi4KBXBoYXNlGAIgASgOMh8uYm9uZmlyZS52MS5GaXJlS2VlcGVyU3dhcFBoYXNlEisKC3JlcGxhY2VtZW50GAMgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBWFnZW50GAQgASgJEhsKE2hhbmRvZmZfdW5jb25maXJtZWQYBSABKAgSDwoHcHJvYmxlbRgGIAEoCRIWCg5wcmV2aW91c19hZ2VudBgHIAEoCSKsAgoSQWdlbnRMZWRnZXJSZXF1ZXN0EiYKBHBhZ2UYASABKAsyFi5ib25maXJlLnYxLkxlZGdlclBhZ2VIABIoCgVub3RlcxgCIAEoCzIXLmJvbmZpcmUudjEuTGVkZ2VyTm90ZXNIABIpCgNhZGQYAyABKAsyGi5ib25maXJlLnYxLkFkZExlZGdlckVudHJ5SAASKgoEc2F2ZRgEIAEoCzIaLmJvbmZpcmUudjEuU2F2ZUxlZGdlck5vdGVIABIkCgR0YXNrGAUgASgLMhQuYm9uZmlyZS52MS5FZGl0VGFza0gAEikKBWRyYWZ0GAYgASgLMhguYm9uZmlyZS52MS5EcmFmdEhhbmRvZmZIABIPCgVmbGVldBgHIAEoCEgAQgsKCW9wZXJhdGlvbiKUAgoQQWdlbnRMZWRnZXJSZXBseRIrCgRwYWdlGAEgASgLMhsuYm9uZmlyZS52MS5MZWRnZXJQYWdlUmVwbHlIABItCgVub3RlcxgCIAEoCzIcLmJvbmZpcmUudjEuTGVkZ2VyTm90ZXNSZXBseUgAEigKBWVudHJ5GAMgASgLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeUgAEiYKBG5vdGUYBCABKAsyFi5ib25maXJlLnYxLkxlZGdlck5vdGVIABIgCgR0YXNrGAUgASgLMhAuYm9uZmlyZS52MS5UYXNrSAASJgoHaGFuZG9mZhgGIAEoCzITLmJvbmZpcmUudjEuSGFuZG9mZkgAQggKBnJlc3VsdCJaChVQcm9qZWN0Q29udGV4dFJlcXVlc3QSDgoGZW52X2lkGAEgASgJEhAKCHJlcG9fa2V5GAIgASgJEg0KBWRlbHRhGAMgASgIEhAKCHNpbmNlX2lkGAQgASgJIl8KE1Byb2plY3RDb250ZXh0UmVwbHkSDQoFYnJpZWYYASABKAkSKAoHZW50cmllcxgCIAMoCzIXLmJvbmZpcmUudjEuTGVkZ2VyRW50cnkSDwoHbGFzdF9pZBgDIAEoCSJvChBSZXBvcnRHaXRDb21taXRzEg4KBmVudl9pZBgBIAEoCRIQCghyZXBvX2tleRgCIAEoCRIRCglyZXBvX3Jvb3QYAyABKAkSJgoHY29tbWl0cxgEIAMoCzIVLmJvbmZpcmUudjEuR2l0Q29tbWl0IkcKCUdpdENvbW1pdBIKCgJpZBgBIAEoCRINCgVhdF9tcxgCIAEoAxIPCgdzdWJqZWN0GAMgASgJEg4KBmF1dGhvchgEIAEoCSqzAQoJVGFza1N0YXRlEhoKFlRBU0tfU1RBVEVfVU5TUEVDSUZJRUQQABIXChNUQVNLX1NUQVRFX1BMQU5OSU5HEAESFgoSVEFTS19TVEFURV9XT1JLSU5HEAISFgoSVEFTS19TVEFURV9XQUlUSU5HEAMSFQoRVEFTS19TVEFURV9SRVZJRVcQBBITCg9UQVNLX1NUQVRFX0RPTkUQBRIVChFUQVNLX1NUQVRFX0ZBSUxFRBAGKqkBCgxMZWRnZXJTb3VyY2USHQoZTEVER0VSX1NPVVJDRV9VTlNQRUNJRklFRBAAEhkKFUxFREdFUl9TT1VSQ0VfU0VTU0lPThABEhYKEkxFREdFUl9TT1VSQ0VfVEFTSxACEhYKEkxFREdFUl9TT1VSQ0VfVVNFUhADEhUKEUxFREdFUl9TT1VSQ0VfR0lUEAQSGAoUTEVER0VSX1NPVVJDRV9QTFVHSU4QBSqrAQoOTGVkZ2VyTm90ZUtpbmQSIAocTEVER0VSX05PVEVfS0lORF9VTlNQRUNJRklFRBAAEh0KGUxFREdFUl9OT1RFX0tJTkRfREVDSVNJT04QARIfChtMRURHRVJfTk9URV9LSU5EX0NPTlZFTlRJT04QAhIZChVMRURHRVJfTk9URV9LSU5EX09QRU4QAxIcChhMRURHRVJfTk9URV9LSU5EX1BJVEZBTEwQBCqvAQoVRmlyZUtlZXBlclN3YXBIYW5kb2ZmEigKJEZJUkVfS0VFUEVSX1NXQVBfSEFORE9GRl9VTlNQRUNJRklFRBAAEiEKHUZJUkVfS0VFUEVSX1NXQVBfSEFORE9GRl9XQUlUEAESJgoiRklSRV9LRUVQRVJfU1dBUF9IQU5ET0ZGX0lOVEVSUlVQVBACEiEKHUZJUkVfS0VFUEVSX1NXQVBfSEFORE9GRl9TS0lQEAMqugIKE0ZpcmVLZWVwZXJTd2FwUGhhc2USJgoiRklSRV9LRUVQRVJfU1dBUF9QSEFTRV9VTlNQRUNJRklFRBAAEiIKHkZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfV0FJVElORxABEiIKHkZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfSEFORE9GRhACEiEKHUZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfRU5ESU5HEAMSIwofRklSRV9LRUVQRVJfU1dBUF9QSEFTRV9TVEFSVElORxAEEiQKIEZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfU1VDQ0VFREVEEAUSIQodRklSRV9LRUVQRVJfU1dBUF9QSEFTRV9GQUlMRUQQBhIiCh5GSVJFX0tFRVBFUl9TV0FQX1BIQVNFX1VOS05PV04QB0JFWkNnaXRodWIuY29tL1l1a2lhZ29UcGYvYm9uZmlyZS9pbnRlcm5hbC9wcm90b2NvbC9ib25maXJldjE7Ym9uZmlyZXYxYgZwcm90bzM", [file_bonfire_v1_types]);
+  fileDesc("Chdib25maXJlL3YxL2xlZGdlci5wcm90bxIKYm9uZmlyZS52MSKVAQoHUHJvamVjdBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtleXMYAyADKAkSLgoJbG9jYXRpb25zGAQgAygLMhsuYm9uZmlyZS52MS5Qcm9qZWN0TG9jYXRpb24SFQoNY3JlYXRlZF9hdF9tcxgFIAEoAxIOCgZwaW5uZWQYBiABKAgSCwoDcmV2GAcgASgEIkIKD1Byb2plY3RMb2NhdGlvbhISCgptYWNoaW5lX2lkGAEgASgJEg4KBmVudl9pZBgCIAEoCRILCgNkaXIYAyABKAki7QEKBFRhc2sSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRIMCgRnb2FsGAMgASgJEiQKBXN0YXRlGAQgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGUSGQoRbGVhZGVyX3Nlc3Npb25faWQYBSABKAkSCwoDZGlyGAYgASgJEi4KCmFjY2VwdGFuY2UYByABKAsyGi5ib25maXJlLnYxLlRhc2tBY2NlcHRhbmNlEhUKDWNyZWF0ZWRfYXRfbXMYCCABKAMSFQoNdXBkYXRlZF9hdF9tcxgJIAEoAxILCgNyZXYYCiABKAQieAoOVGFza0FjY2VwdGFuY2USKwoIY3JpdGVyaWEYASADKAsyGS5ib25maXJlLnYxLlRhc2tDcml0ZXJpb24SDQoFdG9vbHMYAiADKAkSKgoIZXZpZGVuY2UYAyADKAsyGC5ib25maXJlLnYxLlRhc2tFdmlkZW5jZSIqCg1UYXNrQ3JpdGVyaW9uEgwKBHRleHQYASABKAkSCwoDbWV0GAIgASgIImIKDFRhc2tFdmlkZW5jZRIkCgRibG9iGAEgASgLMhYuYm9uZmlyZS52MS5BdHRhY2htZW50EgwKBGtpbmQYAiABKAkSDAoEbm90ZRgDIAEoCRIQCghyZXZpZXdlZBgEIAEoCCKBAQoLTGVkZ2VyRW50cnkSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRINCgVhdF9tcxgDIAEoAxIoCgZzb3VyY2UYBCABKA4yGC5ib25maXJlLnYxLkxlZGdlclNvdXJjZRIMCgR0ZXh0GAUgASgJEgsKA3JlZhgGIAEoCSK6AQoKTGVkZ2VyTm90ZRIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEigKBGtpbmQYAyABKA4yGi5ib25maXJlLnYxLkxlZGdlck5vdGVLaW5kEg0KBXRpdGxlGAQgASgJEgwKBGJvZHkYBSABKAkSEAoIcmV2aWV3ZWQYBiABKAgSFQoNdXBkYXRlZF9hdF9tcxgHIAEoAxILCgNyZXYYCCABKAQSDwoHZGVsZXRlZBgJIAEoCCJUCgpMZWRnZXJQYWdlEhIKCnByb2plY3RfaWQYASABKAkSEQoJYmVmb3JlX2lkGAIgASgJEg0KBWxpbWl0GAMgASgNEhAKCHNpbmNlX2lkGAQgASgJIlAKD0xlZGdlclBhZ2VSZXBseRIoCgdlbnRyaWVzGAEgAygLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeRITCgttb3JlX2JlZm9yZRgCIAEoCCIhCgtMZWRnZXJOb3RlcxISCgpwcm9qZWN0X2lkGAEgASgJIjkKEExlZGdlck5vdGVzUmVwbHkSJQoFbm90ZXMYASADKAsyFi5ib25maXJlLnYxLkxlZGdlck5vdGUimQEKDExlZGdlclVwZGF0ZRISCgpwcm9qZWN0X2lkGAEgASgJEigKB2VudHJpZXMYAiADKAsyFy5ib25maXJlLnYxLkxlZGdlckVudHJ5EiUKBW5vdGVzGAMgAygLMhYuYm9uZmlyZS52MS5MZWRnZXJOb3RlEhMKC21lcmdlZF9pbnRvGAQgASgJEg8KB3JlZmV0Y2gYBSABKAgiMgoOQWRkTGVkZ2VyRW50cnkSEgoKcHJvamVjdF9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJIkoKDlNhdmVMZWRnZXJOb3RlEhIKCnByb2plY3RfaWQYASABKAkSJAoEbm90ZRgCIAEoCzIWLmJvbmZpcmUudjEuTGVkZ2VyTm90ZSIxCg1SZW5hbWVQcm9qZWN0EhIKCnByb2plY3RfaWQYASABKAkSDAoEbmFtZRgCIAEoCSI1Cg1NZXJnZVByb2plY3RzEhEKCXNvdXJjZV9pZBgBIAEoCRIRCgl0YXJnZXRfaWQYAiABKAkitgEKCEVkaXRUYXNrEiYKBXN0YXRlGAEgASgOMhUuYm9uZmlyZS52MS5UYXNrU3RhdGVIABITCgljcml0ZXJpb24YAiABKAlIABINCgNtZXQYAyABKA1IABIsCghldmlkZW5jZRgEIAEoCzIYLmJvbmZpcmUudjEuVGFza0V2aWRlbmNlSAASJgoFdG9vbHMYBSABKAsyFS5ib25maXJlLnYxLlRhc2tUb29sc0gAQggKBmNoYW5nZSIaCglUYXNrVG9vbHMSDQoFdG9vbHMYASADKAkiLQoMRHJhZnRIYW5kb2ZmEg8KB3Byb2plY3QYASABKAkSDAoEdGV4dBgCIAEoCSIkCg5Db25maXJtSGFuZG9mZhISCgpoYW5kb2ZmX2lkGAEgASgJIqQBCg5Td2FwRmlyZUtlZXBlchIoCghwcmV2aW91cxgBIAEoCzIWLmJvbmZpcmUudjEuU2Vzc2lvblJlZhISCgptYWNoaW5lX2lkGAIgASgJEg4KBmVudl9pZBgDIAEoCRIQCghsYXVuY2hlchgEIAEoCRIyCgdoYW5kb2ZmGAUgASgOMiEuYm9uZmlyZS52MS5GaXJlS2VlcGVyU3dhcEhhbmRvZmYi9QEKFEZpcmVLZWVwZXJTd2FwU3RhdHVzEisKB3JlcXVlc3QYASABKAsyGi5ib25maXJlLnYxLlN3YXBGaXJlS2VlcGVyEi4KBXBoYXNlGAIgASgOMh8uYm9uZmlyZS52MS5GaXJlS2VlcGVyU3dhcFBoYXNlEisKC3JlcGxhY2VtZW50GAMgASgLMhYuYm9uZmlyZS52MS5TZXNzaW9uUmVmEg0KBWFnZW50GAQgASgJEhsKE2hhbmRvZmZfdW5jb25maXJtZWQYBSABKAgSDwoHcHJvYmxlbRgGIAEoCRIWCg5wcmV2aW91c19hZ2VudBgHIAEoCSKsAgoSQWdlbnRMZWRnZXJSZXF1ZXN0EiYKBHBhZ2UYASABKAsyFi5ib25maXJlLnYxLkxlZGdlclBhZ2VIABIoCgVub3RlcxgCIAEoCzIXLmJvbmZpcmUudjEuTGVkZ2VyTm90ZXNIABIpCgNhZGQYAyABKAsyGi5ib25maXJlLnYxLkFkZExlZGdlckVudHJ5SAASKgoEc2F2ZRgEIAEoCzIaLmJvbmZpcmUudjEuU2F2ZUxlZGdlck5vdGVIABIkCgR0YXNrGAUgASgLMhQuYm9uZmlyZS52MS5FZGl0VGFza0gAEikKBWRyYWZ0GAYgASgLMhguYm9uZmlyZS52MS5EcmFmdEhhbmRvZmZIABIPCgVmbGVldBgHIAEoCEgAQgsKCW9wZXJhdGlvbiKUAgoQQWdlbnRMZWRnZXJSZXBseRIrCgRwYWdlGAEgASgLMhsuYm9uZmlyZS52MS5MZWRnZXJQYWdlUmVwbHlIABItCgVub3RlcxgCIAEoCzIcLmJvbmZpcmUudjEuTGVkZ2VyTm90ZXNSZXBseUgAEigKBWVudHJ5GAMgASgLMhcuYm9uZmlyZS52MS5MZWRnZXJFbnRyeUgAEiYKBG5vdGUYBCABKAsyFi5ib25maXJlLnYxLkxlZGdlck5vdGVIABIgCgR0YXNrGAUgASgLMhAuYm9uZmlyZS52MS5UYXNrSAASJgoHaGFuZG9mZhgGIAEoCzITLmJvbmZpcmUudjEuSGFuZG9mZkgAQggKBnJlc3VsdCJaChVQcm9qZWN0Q29udGV4dFJlcXVlc3QSDgoGZW52X2lkGAEgASgJEhAKCHJlcG9fa2V5GAIgASgJEg0KBWRlbHRhGAMgASgIEhAKCHNpbmNlX2lkGAQgASgJIl8KE1Byb2plY3RDb250ZXh0UmVwbHkSDQoFYnJpZWYYASABKAkSKAoHZW50cmllcxgCIAMoCzIXLmJvbmZpcmUudjEuTGVkZ2VyRW50cnkSDwoHbGFzdF9pZBgDIAEoCSJvChBSZXBvcnRHaXRDb21taXRzEg4KBmVudl9pZBgBIAEoCRIQCghyZXBvX2tleRgCIAEoCRIRCglyZXBvX3Jvb3QYAyABKAkSJgoHY29tbWl0cxgEIAMoCzIVLmJvbmZpcmUudjEuR2l0Q29tbWl0IkcKCUdpdENvbW1pdBIKCgJpZBgBIAEoCRINCgVhdF9tcxgCIAEoAxIPCgdzdWJqZWN0GAMgASgJEg4KBmF1dGhvchgEIAEoCSJuCgtGb2xkZXJFbnRyeRIMCgRwYXRoGAEgASgJEgwKBG5hbWUYAiABKAkSCwoDZ2l0GAMgASgIEg4KBnNvdXJjZRgEIAEoCRISCgp1c2VkX2F0X21zGAUgASgDEhIKCnByb2plY3RfaWQYBiABKAkiXwoNQnJvd3NlRm9sZGVycxISCgptYWNoaW5lX2lkGAEgASgJEg4KBmVudl9pZBgCIAEoCRIMCgRwYXRoGAMgASgJEg0KBXF1ZXJ5GAQgASgJEg0KBWxpbWl0GAUgASgNIl8KCkZvbGRlckxpc3QSKAoHZm9sZGVycxgBIAMoCzIXLmJvbmZpcmUudjEuRm9sZGVyRW50cnkSCwoDZGlyGAIgASgJEgwKBGhvbWUYAyABKAkSDAoEbW9yZRgEIAEoCCI9CgpBZGRQcm9qZWN0EhIKCm1hY2hpbmVfaWQYASABKAkSDgoGZW52X2lkGAIgASgJEgsKA2RpchgDIAEoCSIqCgtDaGVja0ZvbGRlchIOCgZlbnZfaWQYASABKAkSCwoDZGlyGAIgASgJIj8KC0ZvbGRlckNoZWNrEgsKA2RpchgBIAEoCRIRCglyZXBvX3Jvb3QYAiABKAkSEAoIcmVwb19rZXkYAyABKAkqswEKCVRhc2tTdGF0ZRIaChZUQVNLX1NUQVRFX1VOU1BFQ0lGSUVEEAASFwoTVEFTS19TVEFURV9QTEFOTklORxABEhYKElRBU0tfU1RBVEVfV09SS0lORxACEhYKElRBU0tfU1RBVEVfV0FJVElORxADEhUKEVRBU0tfU1RBVEVfUkVWSUVXEAQSEwoPVEFTS19TVEFURV9ET05FEAUSFQoRVEFTS19TVEFURV9GQUlMRUQQBiqpAQoMTGVkZ2VyU291cmNlEh0KGUxFREdFUl9TT1VSQ0VfVU5TUEVDSUZJRUQQABIZChVMRURHRVJfU09VUkNFX1NFU1NJT04QARIWChJMRURHRVJfU09VUkNFX1RBU0sQAhIWChJMRURHRVJfU09VUkNFX1VTRVIQAxIVChFMRURHRVJfU09VUkNFX0dJVBAEEhgKFExFREdFUl9TT1VSQ0VfUExVR0lOEAUqqwEKDkxlZGdlck5vdGVLaW5kEiAKHExFREdFUl9OT1RFX0tJTkRfVU5TUEVDSUZJRUQQABIdChlMRURHRVJfTk9URV9LSU5EX0RFQ0lTSU9OEAESHwobTEVER0VSX05PVEVfS0lORF9DT05WRU5USU9OEAISGQoVTEVER0VSX05PVEVfS0lORF9PUEVOEAMSHAoYTEVER0VSX05PVEVfS0lORF9QSVRGQUxMEAQqrwEKFUZpcmVLZWVwZXJTd2FwSGFuZG9mZhIoCiRGSVJFX0tFRVBFUl9TV0FQX0hBTkRPRkZfVU5TUEVDSUZJRUQQABIhCh1GSVJFX0tFRVBFUl9TV0FQX0hBTkRPRkZfV0FJVBABEiYKIkZJUkVfS0VFUEVSX1NXQVBfSEFORE9GRl9JTlRFUlJVUFQQAhIhCh1GSVJFX0tFRVBFUl9TV0FQX0hBTkRPRkZfU0tJUBADKroCChNGaXJlS2VlcGVyU3dhcFBoYXNlEiYKIkZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfVU5TUEVDSUZJRUQQABIiCh5GSVJFX0tFRVBFUl9TV0FQX1BIQVNFX1dBSVRJTkcQARIiCh5GSVJFX0tFRVBFUl9TV0FQX1BIQVNFX0hBTkRPRkYQAhIhCh1GSVJFX0tFRVBFUl9TV0FQX1BIQVNFX0VORElORxADEiMKH0ZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfU1RBUlRJTkcQBBIkCiBGSVJFX0tFRVBFUl9TV0FQX1BIQVNFX1NVQ0NFRURFRBAFEiEKHUZJUkVfS0VFUEVSX1NXQVBfUEhBU0VfRkFJTEVEEAYSIgoeRklSRV9LRUVQRVJfU1dBUF9QSEFTRV9VTktOT1dOEAdCRVpDZ2l0aHViLmNvbS9ZdWtpYWdvVHBmL2JvbmZpcmUvaW50ZXJuYWwvcHJvdG9jb2wvYm9uZmlyZXYxO2JvbmZpcmV2MWIGcHJvdG8z", [file_bonfire_v1_types]);
 
 /**
  * @generated from message bonfire.v1.Project
@@ -982,6 +982,237 @@ export type GitCommit = Message<"bonfire.v1.GitCommit"> & {
  */
 export const GitCommitSchema: GenMessage<GitCommit> = /*@__PURE__*/
   messageDesc(file_bonfire_v1_ledger, 28);
+
+/**
+ * A folder offered when adding a project.
+ *
+ * @generated from message bonfire.v1.FolderEntry
+ */
+export type FolderEntry = Message<"bonfire.v1.FolderEntry"> & {
+  /**
+   * Absolute, as that environment sees it.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * Last path element, for display.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * A git checkout's root (suggestions), or inside one (subfolder listing).
+   *
+   * @generated from field: bool git = 3;
+   */
+  git: boolean;
+
+  /**
+   * "recent" (a session ran there), "workspace" (a herdr workspace),
+   * "scan" (found under common folders), "child" (subfolder of a typed path).
+   *
+   * @generated from field: string source = 4;
+   */
+  source: string;
+
+  /**
+   * When a session last ran there, if known (Unix milliseconds).
+   *
+   * @generated from field: int64 used_at_ms = 5;
+   */
+  usedAtMs: bigint;
+
+  /**
+   * Filled by the hub: the project this folder already belongs to here.
+   *
+   * @generated from field: string project_id = 6;
+   */
+  projectId: string;
+};
+
+/**
+ * Describes the message bonfire.v1.FolderEntry.
+ * Use `create(FolderEntrySchema)` to create a new message.
+ */
+export const FolderEntrySchema: GenMessage<FolderEntry> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 29);
+
+/**
+ * Owner only. Folders in an environment for "add project". Reply: FolderList.
+ *
+ * @generated from message bonfire.v1.BrowseFolders
+ */
+export type BrowseFolders = Message<"bonfire.v1.BrowseFolders"> & {
+  /**
+   * @generated from field: string machine_id = 1;
+   */
+  machineId: string;
+
+  /**
+   * @generated from field: string env_id = 2;
+   */
+  envId: string;
+
+  /**
+   * Empty: suggestions (recent session folders, herdr workspaces, a bounded
+   * scan of common folders), filtered by query. Otherwise a typed path
+   * ("~" allowed): ending in a separator lists its subfolders; otherwise
+   * the subfolders of its parent whose names start with the last element.
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+
+  /**
+   * Case-insensitive substring of the path, for suggestions.
+   *
+   * @generated from field: string query = 4;
+   */
+  query: string;
+
+  /**
+   * Default 50, at most 200.
+   *
+   * @generated from field: uint32 limit = 5;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message bonfire.v1.BrowseFolders.
+ * Use `create(BrowseFoldersSchema)` to create a new message.
+ */
+export const BrowseFoldersSchema: GenMessage<BrowseFolders> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 30);
+
+/**
+ * @generated from message bonfire.v1.FolderList
+ */
+export type FolderList = Message<"bonfire.v1.FolderList"> & {
+  /**
+   * @generated from field: repeated bonfire.v1.FolderEntry folders = 1;
+   */
+  folders: FolderEntry[];
+
+  /**
+   * The folder a typed path resolved to (absolute); empty for suggestions.
+   *
+   * @generated from field: string dir = 2;
+   */
+  dir: string;
+
+  /**
+   * The environment's home folder, so clients can show "~".
+   *
+   * @generated from field: string home = 3;
+   */
+  home: string;
+
+  /**
+   * More matched than were returned.
+   *
+   * @generated from field: bool more = 4;
+   */
+  more: boolean;
+};
+
+/**
+ * Describes the message bonfire.v1.FolderList.
+ * Use `create(FolderListSchema)` to create a new message.
+ */
+export const FolderListSchema: GenMessage<FolderList> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 31);
+
+/**
+ * Owner only. Adds a folder on a computer as a project, or a location to
+ * the project it already belongs to. Reply: Project.
+ *
+ * @generated from message bonfire.v1.AddProject
+ */
+export type AddProject = Message<"bonfire.v1.AddProject"> & {
+  /**
+   * @generated from field: string machine_id = 1;
+   */
+  machineId: string;
+
+  /**
+   * @generated from field: string env_id = 2;
+   */
+  envId: string;
+
+  /**
+   * @generated from field: string dir = 3;
+   */
+  dir: string;
+};
+
+/**
+ * Describes the message bonfire.v1.AddProject.
+ * Use `create(AddProjectSchema)` to create a new message.
+ */
+export const AddProjectSchema: GenMessage<AddProject> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 32);
+
+/**
+ * Hub to daemon, for AddProject: is dir a readable folder, and which
+ * checkout is it in. Reply: FolderCheck.
+ *
+ * @generated from message bonfire.v1.CheckFolder
+ */
+export type CheckFolder = Message<"bonfire.v1.CheckFolder"> & {
+  /**
+   * @generated from field: string env_id = 1;
+   */
+  envId: string;
+
+  /**
+   * @generated from field: string dir = 2;
+   */
+  dir: string;
+};
+
+/**
+ * Describes the message bonfire.v1.CheckFolder.
+ * Use `create(CheckFolderSchema)` to create a new message.
+ */
+export const CheckFolderSchema: GenMessage<CheckFolder> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 33);
+
+/**
+ * @generated from message bonfire.v1.FolderCheck
+ */
+export type FolderCheck = Message<"bonfire.v1.FolderCheck"> & {
+  /**
+   * Cleaned absolute path.
+   *
+   * @generated from field: string dir = 1;
+   */
+  dir: string;
+
+  /**
+   * The git checkout's root; empty when dir is not in git.
+   *
+   * @generated from field: string repo_root = 2;
+   */
+  repoRoot: string;
+
+  /**
+   * As DaemonSession.repo_key; empty when dir is not in git.
+   *
+   * @generated from field: string repo_key = 3;
+   */
+  repoKey: string;
+};
+
+/**
+ * Describes the message bonfire.v1.FolderCheck.
+ * Use `create(FolderCheckSchema)` to create a new message.
+ */
+export const FolderCheckSchema: GenMessage<FolderCheck> = /*@__PURE__*/
+  messageDesc(file_bonfire_v1_ledger, 34);
 
 /**
  * @generated from enum bonfire.v1.TaskState

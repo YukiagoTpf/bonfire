@@ -197,6 +197,11 @@ type Envelope struct {
 	//	*Envelope_ReportGitCommits
 	//	*Envelope_SwapFireKeeper
 	//	*Envelope_FireKeeperSwapStatus
+	//	*Envelope_BrowseFolders
+	//	*Envelope_FolderList
+	//	*Envelope_AddProject
+	//	*Envelope_CheckFolder
+	//	*Envelope_FolderCheck
 	//	*Envelope_PluginState
 	//	*Envelope_PluginRequest
 	//	*Envelope_PluginMachineRequest
@@ -1608,6 +1613,51 @@ func (x *Envelope) GetFireKeeperSwapStatus() *FireKeeperSwapStatus {
 	return nil
 }
 
+func (x *Envelope) GetBrowseFolders() *BrowseFolders {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_BrowseFolders); ok {
+			return x.BrowseFolders
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFolderList() *FolderList {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_FolderList); ok {
+			return x.FolderList
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetAddProject() *AddProject {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_AddProject); ok {
+			return x.AddProject
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetCheckFolder() *CheckFolder {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_CheckFolder); ok {
+			return x.CheckFolder
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetFolderCheck() *FolderCheck {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_FolderCheck); ok {
+			return x.FolderCheck
+		}
+	}
+	return nil
+}
+
 func (x *Envelope) GetPluginState() *PluginState {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_PluginState); ok {
@@ -2366,6 +2416,26 @@ type Envelope_FireKeeperSwapStatus struct {
 	FireKeeperSwapStatus *FireKeeperSwapStatus `protobuf:"bytes,868,opt,name=fire_keeper_swap_status,json=fireKeeperSwapStatus,proto3,oneof"`
 }
 
+type Envelope_BrowseFolders struct {
+	BrowseFolders *BrowseFolders `protobuf:"bytes,869,opt,name=browse_folders,json=browseFolders,proto3,oneof"`
+}
+
+type Envelope_FolderList struct {
+	FolderList *FolderList `protobuf:"bytes,870,opt,name=folder_list,json=folderList,proto3,oneof"`
+}
+
+type Envelope_AddProject struct {
+	AddProject *AddProject `protobuf:"bytes,871,opt,name=add_project,json=addProject,proto3,oneof"`
+}
+
+type Envelope_CheckFolder struct {
+	CheckFolder *CheckFolder `protobuf:"bytes,872,opt,name=check_folder,json=checkFolder,proto3,oneof"`
+}
+
+type Envelope_FolderCheck struct {
+	FolderCheck *FolderCheck `protobuf:"bytes,873,opt,name=folder_check,json=folderCheck,proto3,oneof"`
+}
+
 type Envelope_PluginState struct {
 	PluginState *PluginState `protobuf:"bytes,950,opt,name=plugin_state,json=pluginState,proto3,oneof"`
 }
@@ -2732,6 +2802,16 @@ func (*Envelope_SwapFireKeeper) isEnvelope_Body() {}
 
 func (*Envelope_FireKeeperSwapStatus) isEnvelope_Body() {}
 
+func (*Envelope_BrowseFolders) isEnvelope_Body() {}
+
+func (*Envelope_FolderList) isEnvelope_Body() {}
+
+func (*Envelope_AddProject) isEnvelope_Body() {}
+
+func (*Envelope_CheckFolder) isEnvelope_Body() {}
+
+func (*Envelope_FolderCheck) isEnvelope_Body() {}
+
 func (*Envelope_PluginState) isEnvelope_Body() {}
 
 func (*Envelope_PluginRequest) isEnvelope_Body() {}
@@ -2773,7 +2853,7 @@ var File_bonfire_v1_envelope_proto protoreflect.FileDescriptor
 const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\n" +
 	"\x19bonfire/v1/envelope.proto\x12\n" +
-	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x1ebonfire/v1/pair_requests.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x18bonfire/v1/plugins.proto\x1a\x1cbonfire/v1/hub_plugins.proto\"\xbdX\n" +
+	"bonfire.v1\x1a\x17bonfire/v1/client.proto\x1a\x17bonfire/v1/daemon.proto\x1a\x1ebonfire/v1/live_activity.proto\x1a\x1ebonfire/v1/pair_requests.proto\x1a\x18bonfire/v1/hublink.proto\x1a\x19bonfire/v1/terminal.proto\x1a\x17bonfire/v1/tunnel.proto\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x18bonfire/v1/plugins.proto\x1a\x1cbonfire/v1/hub_plugins.proto\"\xf8Z\n" +
 	"\bEnvelope\x12\f\n" +
 	"\x01v\x18\x01 \x01(\rR\x01v\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x04R\x02id\x12\x19\n" +
@@ -2953,7 +3033,14 @@ const file_bonfire_v1_envelope_proto_rawDesc = "" +
 	"\x15project_context_reply\x18\xe1\x06 \x01(\v2\x1f.bonfire.v1.ProjectContextReplyH\x00R\x13projectContextReply\x12M\n" +
 	"\x12report_git_commits\x18\xe2\x06 \x01(\v2\x1c.bonfire.v1.ReportGitCommitsH\x00R\x10reportGitCommits\x12G\n" +
 	"\x10swap_fire_keeper\x18\xe3\x06 \x01(\v2\x1a.bonfire.v1.SwapFireKeeperH\x00R\x0eswapFireKeeper\x12Z\n" +
-	"\x17fire_keeper_swap_status\x18\xe4\x06 \x01(\v2 .bonfire.v1.FireKeeperSwapStatusH\x00R\x14fireKeeperSwapStatus\x12=\n" +
+	"\x17fire_keeper_swap_status\x18\xe4\x06 \x01(\v2 .bonfire.v1.FireKeeperSwapStatusH\x00R\x14fireKeeperSwapStatus\x12C\n" +
+	"\x0ebrowse_folders\x18\xe5\x06 \x01(\v2\x19.bonfire.v1.BrowseFoldersH\x00R\rbrowseFolders\x12:\n" +
+	"\vfolder_list\x18\xe6\x06 \x01(\v2\x16.bonfire.v1.FolderListH\x00R\n" +
+	"folderList\x12:\n" +
+	"\vadd_project\x18\xe7\x06 \x01(\v2\x16.bonfire.v1.AddProjectH\x00R\n" +
+	"addProject\x12=\n" +
+	"\fcheck_folder\x18\xe8\x06 \x01(\v2\x17.bonfire.v1.CheckFolderH\x00R\vcheckFolder\x12=\n" +
+	"\ffolder_check\x18\xe9\x06 \x01(\v2\x17.bonfire.v1.FolderCheckH\x00R\vfolderCheck\x12=\n" +
 	"\fplugin_state\x18\xb6\a \x01(\v2\x17.bonfire.v1.PluginStateH\x00R\vpluginState\x12C\n" +
 	"\x0eplugin_request\x18\xb7\a \x01(\v2\x19.bonfire.v1.PluginRequestH\x00R\rpluginRequest\x12Y\n" +
 	"\x16plugin_machine_request\x18\xb8\a \x01(\v2 .bonfire.v1.PluginMachineRequestH\x00R\x14pluginMachineRequest\x12=\n" +
@@ -3137,24 +3224,29 @@ var file_bonfire_v1_envelope_proto_goTypes = []any{
 	(*ReportGitCommits)(nil),       // 146: bonfire.v1.ReportGitCommits
 	(*SwapFireKeeper)(nil),         // 147: bonfire.v1.SwapFireKeeper
 	(*FireKeeperSwapStatus)(nil),   // 148: bonfire.v1.FireKeeperSwapStatus
-	(*PluginState)(nil),            // 149: bonfire.v1.PluginState
-	(*PluginRequest)(nil),          // 150: bonfire.v1.PluginRequest
-	(*PluginMachineRequest)(nil),   // 151: bonfire.v1.PluginMachineRequest
-	(*PluginReply)(nil),            // 152: bonfire.v1.PluginReply
-	(*PluginAudit)(nil),            // 153: bonfire.v1.PluginAudit
-	(*PluginAuditPage)(nil),        // 154: bonfire.v1.PluginAuditPage
-	(*HubPluginHello)(nil),         // 155: bonfire.v1.HubPluginHello
-	(*HubPluginWelcome)(nil),       // 156: bonfire.v1.HubPluginWelcome
-	(*HubPluginPing)(nil),          // 157: bonfire.v1.HubPluginPing
-	(*HubPluginEvent)(nil),         // 158: bonfire.v1.HubPluginEvent
-	(*HubPluginNotify)(nil),        // 159: bonfire.v1.HubPluginNotify
-	(*HubPluginAgentCall)(nil),     // 160: bonfire.v1.HubPluginAgentCall
-	(*HubPluginInvoke)(nil),        // 161: bonfire.v1.HubPluginInvoke
-	(*HubPluginToolResult)(nil),    // 162: bonfire.v1.HubPluginToolResult
-	(*HubPluginApprovals)(nil),     // 163: bonfire.v1.HubPluginApprovals
-	(*HubPluginApprovalPage)(nil),  // 164: bonfire.v1.HubPluginApprovalPage
-	(*HubPluginToolApproval)(nil),  // 165: bonfire.v1.HubPluginToolApproval
-	(*HubPluginDecide)(nil),        // 166: bonfire.v1.HubPluginDecide
+	(*BrowseFolders)(nil),          // 149: bonfire.v1.BrowseFolders
+	(*FolderList)(nil),             // 150: bonfire.v1.FolderList
+	(*AddProject)(nil),             // 151: bonfire.v1.AddProject
+	(*CheckFolder)(nil),            // 152: bonfire.v1.CheckFolder
+	(*FolderCheck)(nil),            // 153: bonfire.v1.FolderCheck
+	(*PluginState)(nil),            // 154: bonfire.v1.PluginState
+	(*PluginRequest)(nil),          // 155: bonfire.v1.PluginRequest
+	(*PluginMachineRequest)(nil),   // 156: bonfire.v1.PluginMachineRequest
+	(*PluginReply)(nil),            // 157: bonfire.v1.PluginReply
+	(*PluginAudit)(nil),            // 158: bonfire.v1.PluginAudit
+	(*PluginAuditPage)(nil),        // 159: bonfire.v1.PluginAuditPage
+	(*HubPluginHello)(nil),         // 160: bonfire.v1.HubPluginHello
+	(*HubPluginWelcome)(nil),       // 161: bonfire.v1.HubPluginWelcome
+	(*HubPluginPing)(nil),          // 162: bonfire.v1.HubPluginPing
+	(*HubPluginEvent)(nil),         // 163: bonfire.v1.HubPluginEvent
+	(*HubPluginNotify)(nil),        // 164: bonfire.v1.HubPluginNotify
+	(*HubPluginAgentCall)(nil),     // 165: bonfire.v1.HubPluginAgentCall
+	(*HubPluginInvoke)(nil),        // 166: bonfire.v1.HubPluginInvoke
+	(*HubPluginToolResult)(nil),    // 167: bonfire.v1.HubPluginToolResult
+	(*HubPluginApprovals)(nil),     // 168: bonfire.v1.HubPluginApprovals
+	(*HubPluginApprovalPage)(nil),  // 169: bonfire.v1.HubPluginApprovalPage
+	(*HubPluginToolApproval)(nil),  // 170: bonfire.v1.HubPluginToolApproval
+	(*HubPluginDecide)(nil),        // 171: bonfire.v1.HubPluginDecide
 }
 var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	1,   // 0: bonfire.v1.Envelope.error:type_name -> bonfire.v1.Error
@@ -3305,29 +3397,34 @@ var file_bonfire_v1_envelope_proto_depIdxs = []int32{
 	146, // 145: bonfire.v1.Envelope.report_git_commits:type_name -> bonfire.v1.ReportGitCommits
 	147, // 146: bonfire.v1.Envelope.swap_fire_keeper:type_name -> bonfire.v1.SwapFireKeeper
 	148, // 147: bonfire.v1.Envelope.fire_keeper_swap_status:type_name -> bonfire.v1.FireKeeperSwapStatus
-	149, // 148: bonfire.v1.Envelope.plugin_state:type_name -> bonfire.v1.PluginState
-	150, // 149: bonfire.v1.Envelope.plugin_request:type_name -> bonfire.v1.PluginRequest
-	151, // 150: bonfire.v1.Envelope.plugin_machine_request:type_name -> bonfire.v1.PluginMachineRequest
-	152, // 151: bonfire.v1.Envelope.plugin_reply:type_name -> bonfire.v1.PluginReply
-	153, // 152: bonfire.v1.Envelope.plugin_audit:type_name -> bonfire.v1.PluginAudit
-	154, // 153: bonfire.v1.Envelope.plugin_audit_page:type_name -> bonfire.v1.PluginAuditPage
-	155, // 154: bonfire.v1.Envelope.hub_plugin_hello:type_name -> bonfire.v1.HubPluginHello
-	156, // 155: bonfire.v1.Envelope.hub_plugin_welcome:type_name -> bonfire.v1.HubPluginWelcome
-	157, // 156: bonfire.v1.Envelope.hub_plugin_ping:type_name -> bonfire.v1.HubPluginPing
-	158, // 157: bonfire.v1.Envelope.hub_plugin_event:type_name -> bonfire.v1.HubPluginEvent
-	159, // 158: bonfire.v1.Envelope.hub_plugin_notify:type_name -> bonfire.v1.HubPluginNotify
-	160, // 159: bonfire.v1.Envelope.hub_plugin_agent_call:type_name -> bonfire.v1.HubPluginAgentCall
-	161, // 160: bonfire.v1.Envelope.hub_plugin_invoke:type_name -> bonfire.v1.HubPluginInvoke
-	162, // 161: bonfire.v1.Envelope.hub_plugin_tool_result:type_name -> bonfire.v1.HubPluginToolResult
-	163, // 162: bonfire.v1.Envelope.hub_plugin_approvals:type_name -> bonfire.v1.HubPluginApprovals
-	164, // 163: bonfire.v1.Envelope.hub_plugin_approval_page:type_name -> bonfire.v1.HubPluginApprovalPage
-	165, // 164: bonfire.v1.Envelope.hub_plugin_tool_approval:type_name -> bonfire.v1.HubPluginToolApproval
-	166, // 165: bonfire.v1.Envelope.hub_plugin_decide:type_name -> bonfire.v1.HubPluginDecide
-	166, // [166:166] is the sub-list for method output_type
-	166, // [166:166] is the sub-list for method input_type
-	166, // [166:166] is the sub-list for extension type_name
-	166, // [166:166] is the sub-list for extension extendee
-	0,   // [0:166] is the sub-list for field type_name
+	149, // 148: bonfire.v1.Envelope.browse_folders:type_name -> bonfire.v1.BrowseFolders
+	150, // 149: bonfire.v1.Envelope.folder_list:type_name -> bonfire.v1.FolderList
+	151, // 150: bonfire.v1.Envelope.add_project:type_name -> bonfire.v1.AddProject
+	152, // 151: bonfire.v1.Envelope.check_folder:type_name -> bonfire.v1.CheckFolder
+	153, // 152: bonfire.v1.Envelope.folder_check:type_name -> bonfire.v1.FolderCheck
+	154, // 153: bonfire.v1.Envelope.plugin_state:type_name -> bonfire.v1.PluginState
+	155, // 154: bonfire.v1.Envelope.plugin_request:type_name -> bonfire.v1.PluginRequest
+	156, // 155: bonfire.v1.Envelope.plugin_machine_request:type_name -> bonfire.v1.PluginMachineRequest
+	157, // 156: bonfire.v1.Envelope.plugin_reply:type_name -> bonfire.v1.PluginReply
+	158, // 157: bonfire.v1.Envelope.plugin_audit:type_name -> bonfire.v1.PluginAudit
+	159, // 158: bonfire.v1.Envelope.plugin_audit_page:type_name -> bonfire.v1.PluginAuditPage
+	160, // 159: bonfire.v1.Envelope.hub_plugin_hello:type_name -> bonfire.v1.HubPluginHello
+	161, // 160: bonfire.v1.Envelope.hub_plugin_welcome:type_name -> bonfire.v1.HubPluginWelcome
+	162, // 161: bonfire.v1.Envelope.hub_plugin_ping:type_name -> bonfire.v1.HubPluginPing
+	163, // 162: bonfire.v1.Envelope.hub_plugin_event:type_name -> bonfire.v1.HubPluginEvent
+	164, // 163: bonfire.v1.Envelope.hub_plugin_notify:type_name -> bonfire.v1.HubPluginNotify
+	165, // 164: bonfire.v1.Envelope.hub_plugin_agent_call:type_name -> bonfire.v1.HubPluginAgentCall
+	166, // 165: bonfire.v1.Envelope.hub_plugin_invoke:type_name -> bonfire.v1.HubPluginInvoke
+	167, // 166: bonfire.v1.Envelope.hub_plugin_tool_result:type_name -> bonfire.v1.HubPluginToolResult
+	168, // 167: bonfire.v1.Envelope.hub_plugin_approvals:type_name -> bonfire.v1.HubPluginApprovals
+	169, // 168: bonfire.v1.Envelope.hub_plugin_approval_page:type_name -> bonfire.v1.HubPluginApprovalPage
+	170, // 169: bonfire.v1.Envelope.hub_plugin_tool_approval:type_name -> bonfire.v1.HubPluginToolApproval
+	171, // 170: bonfire.v1.Envelope.hub_plugin_decide:type_name -> bonfire.v1.HubPluginDecide
+	171, // [171:171] is the sub-list for method output_type
+	171, // [171:171] is the sub-list for method input_type
+	171, // [171:171] is the sub-list for extension type_name
+	171, // [171:171] is the sub-list for extension extendee
+	0,   // [0:171] is the sub-list for field type_name
 }
 
 func init() { file_bonfire_v1_envelope_proto_init() }
@@ -3494,6 +3591,11 @@ func file_bonfire_v1_envelope_proto_init() {
 		(*Envelope_ReportGitCommits)(nil),
 		(*Envelope_SwapFireKeeper)(nil),
 		(*Envelope_FireKeeperSwapStatus)(nil),
+		(*Envelope_BrowseFolders)(nil),
+		(*Envelope_FolderList)(nil),
+		(*Envelope_AddProject)(nil),
+		(*Envelope_CheckFolder)(nil),
+		(*Envelope_FolderCheck)(nil),
 		(*Envelope_PluginState)(nil),
 		(*Envelope_PluginRequest)(nil),
 		(*Envelope_PluginMachineRequest)(nil),

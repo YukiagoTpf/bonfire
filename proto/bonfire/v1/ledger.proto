@@ -266,3 +266,74 @@ message GitCommit {
   string subject = 3;
   string author = 4;
 }
+
+// ---------------------------------------------------------------------------
+// Adding a project from an app (docs/ledger.md §2, docs/protocol.md §5.9).
+// Hub capability add_project; environments that serve these list "folders"
+// in Env.caps.
+
+// A folder offered when adding a project.
+message FolderEntry {
+  // Absolute, as that environment sees it.
+  string path = 1;
+  // Last path element, for display.
+  string name = 2;
+  // A git checkout's root (suggestions), or inside one (subfolder listing).
+  bool git = 3;
+  // "recent" (a session ran there), "workspace" (a herdr workspace),
+  // "scan" (found under common folders), "child" (subfolder of a typed path).
+  string source = 4;
+  // When a session last ran there, if known (Unix milliseconds).
+  int64 used_at_ms = 5;
+  // Filled by the hub: the project this folder already belongs to here.
+  string project_id = 6;
+}
+
+// Owner only. Folders in an environment for "add project". Reply: FolderList.
+message BrowseFolders {
+  string machine_id = 1;
+  string env_id = 2;
+  // Empty: suggestions (recent session folders, herdr workspaces, a bounded
+  // scan of common folders), filtered by query. Otherwise a typed path
+  // ("~" allowed): ending in a separator lists its subfolders; otherwise
+  // the subfolders of its parent whose names start with the last element.
+  string path = 3;
+  // Case-insensitive substring of the path, for suggestions.
+  string query = 4;
+  // Default 50, at most 200.
+  uint32 limit = 5;
+}
+
+message FolderList {
+  repeated FolderEntry folders = 1;
+  // The folder a typed path resolved to (absolute); empty for suggestions.
+  string dir = 2;
+  // The environment's home folder, so clients can show "~".
+  string home = 3;
+  // More matched than were returned.
+  bool more = 4;
+}
+
+// Owner only. Adds a folder on a computer as a project, or a location to
+// the project it already belongs to. Reply: Project.
+message AddProject {
+  string machine_id = 1;
+  string env_id = 2;
+  string dir = 3;
+}
+
+// Hub to daemon, for AddProject: is dir a readable folder, and which
+// checkout is it in. Reply: FolderCheck.
+message CheckFolder {
+  string env_id = 1;
+  string dir = 2;
+}
+
+message FolderCheck {
+  // Cleaned absolute path.
+  string dir = 1;
+  // The git checkout's root; empty when dir is not in git.
+  string repo_root = 2;
+  // As DaemonSession.repo_key; empty when dir is not in git.
+  string repo_key = 3;
+}

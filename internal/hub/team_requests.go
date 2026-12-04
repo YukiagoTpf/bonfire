@@ -464,7 +464,7 @@ func (h *Hub) stopTeam(ref *pb.SessionRef) error {
 // askKeeper tells a project's keeper something, starting one if the
 // project has none running (AskKeeper).
 func (h *Hub) askKeeper(m *pb.AskKeeper) (*pb.KeeperReply, error) {
-	if strings.TrimSpace(m.Project) == "" {
+	if m.ProjectId == "" && strings.TrimSpace(m.Project) == "" {
 		return nil, invalidf("missing project")
 	}
 	if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
@@ -498,9 +498,29 @@ func (h *Hub) askKeeper(m *pb.AskKeeper) (*pb.KeeperReply, error) {
 	return h.keeperReply(ref, true), nil
 }
 
-// Current clients send a project id. A legacy name can be disambiguated by
-// the machine, environment and working directory supplied by that client.
+// A ledger project id is authoritative. Older requests identify the project
+// through the legacy field and optional location hints.
 func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocation, error) {
+	if m.ProjectId != "" {
+		p, err := h.projectLocked(m.ProjectId)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(p.Locations) == 0 {
+			return nil, nil, invalidf("project has no recorded location")
+		}
+		// Use an explicitly requested starting folder only when it belongs
+		// to this project. The registered location works on its own.
+		if m.MachineId != "" && m.Cwd != "" {
+			for _, loc := range p.Locations {
+				if loc.MachineId == m.MachineId && (m.EnvId == "" || m.EnvId == loc.EnvId) &&
+					h.ledger.dirs.deepest(loc.MachineId, loc.EnvId, m.Cwd) == p.Id {
+					return p, &pb.ProjectLocation{MachineId: loc.MachineId, EnvId: loc.EnvId, Dir: m.Cwd}, nil
+				}
+			}
+		}
+		return p, p.Locations[0], nil
+	}
 	name := strings.TrimSpace(m.Project)
 	id := name
 	if h.ledger.projects[id] == nil {

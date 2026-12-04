@@ -756,7 +756,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `SetSessionMuted{session, muted}` | `Ok` | owner、limited |
 | `ArchiveSession{session, archived}` | `Ok` | owner、limited |
 | `StopTeam{leader}` | `Ok` | 解散队伍：结束 Worker 和 Leader、关页签。owner |
-| `AskKeeper{project, machine_id, env_id, cwd, text, attachments}` | `KeeperReply{keeper, started}` | `project` 传项目 id，旧客户端也可传能确定项目的名字和位置。hub 按 `project_id` 找 Smith。没有 Smith 时在项目根目录启动。仅 owner |
+| `AskKeeper{project, machine_id, env_id, cwd, text, attachments, project_id}` | `KeeperReply{keeper, started}` | 仅 owner。`project_id`（字段 7）有值时，支持 `ledger` 的 hub 只按此 ID 找 Smith，忽略 `project` 名字。ID 未知回 `not_found`。旧客户端省略字段 7 时沿用原有的名字和位置匹配。 |
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
 | `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上，马上按新规则扫一遍。`archive_idle_hours` 最多一年（8760），`escalate_after_minutes` 最多一周（10080），超了回 `invalid`。owner |
@@ -2039,7 +2039,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `from_team` 的轮：做完不推送，不算新进展（`attention` 不因它变成 `NEW`，`seen` 照旧：之前看过，`seen_at_ms` 跟到这一轮结束；之前有没看的，仍是 `NEW`）。`last_turn_ended_at_ms` 照常往前走，`TeamWait` 靠它。例外：Leader 调了 `done` 的那一轮照常推、算新进展，那是这件事的结果。
 - 用户要定的事还是走 `escalate`，到首页「等你」。
 - 结束队伍成员（`StopTeam`、`stop`、`done` 结束的 Worker）：hub 发 `EndSession{close_pane, force}`。agent 空着时照常让它自己退出；在干活、开着对话框或有草稿时，daemon 直接关它的窗格。`done` 之后结束 Leader 自己不带 `force`（等它这一轮结束）。旧 daemon 不认 `force`，忙着的成员会留下来。
-- `AskKeeper` 按项目 id 将话发给运行中的 Smith。没有 Smith 时在登记的目录启动，并沿用该项目最近的启动配置。第一条消息随启动请求发送。
+- `AskKeeper.project_id` 有值时，hub 按该 ID 找运行中的 Smith，同一环境的同名项目各收自己的消息。需要新开 Smith 时，省略 `machine_id` 或 `cwd` 就用项目登记的电脑、环境和目录。两者都给出且工作目录归属该项目时，在该目录启动。启动配置沿用项目里最近的会话，第一条消息随启动请求发送。
 
 ### 11.13 机器插件管理
 

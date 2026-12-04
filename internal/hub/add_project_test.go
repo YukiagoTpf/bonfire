@@ -129,6 +129,81 @@ func TestProjectSmithByID(t *testing.T) {
 	}
 }
 
+func TestAskKeeperProjectIDOnWire(t *testing.T) {
+	r := newTeamRig(t)
+	first := seedProject(t, r.testHub, "native", "/first/app", "")
+	second := seedProject(t, r.testHub, "native", "/second/app", "")
+	c := ledgerClient(t, r.testHub, ledgerOwner)
+	ask := func(id, name string) (*pb.KeeperReply, error) {
+		reply, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_AskKeeper{AskKeeper: &pb.AskKeeper{ProjectId: id, Project: name, Text: "work"}}})
+		return reply.GetKeeperReply(), err
+	}
+	for _, tc := range []struct {
+		project    *pb.Project
+		legacyName string
+	}{{first, "app"}, {second, ""}} {
+		t.Run(tc.project.Locations[0].Dir, func(t *testing.T) {
+			got, err := ask(tc.project.Id, tc.legacyName)
+			if err != nil || !got.GetStarted() || got.GetKeeper().GetProjectId() != tc.project.Id {
+				t.Fatalf("start by project_id: %v, %v", got, err)
+			}
+			start := <-r.starts
+			loc := tc.project.Locations[0]
+			if start.MachineId != loc.MachineId || start.EnvId != loc.EnvId || start.Cwd != loc.Dir || start.Workspace != tc.project.Name {
+				t.Fatalf("Smith started at %v, want %v", start, loc)
+			}
+		})
+	}
+	// Even a name containing the other project's valid id cannot redirect a message.
+	got, err := ask(first.Id, second.Id)
+	if err != nil || got.GetStarted() || got.GetKeeper().GetProjectId() != first.Id {
+		t.Fatalf("reuse by project_id: %v, %v", got, err)
+	}
+	if sent := <-r.d.sends; sent.Session.SessionId != got.Keeper.Ref.SessionId || sent.Text != "work" {
+		t.Fatal(sent)
+	}
+	if _, err := ask("missing-id", first.Id); code(err) != protocol.CodeNotFound {
+		t.Fatalf("unknown id fell back to the legacy field: %v", err)
+	}
+}
+
+func TestAskKeeperProjectStartFolder(t *testing.T) {
+	r := newTeamRig(t)
+	for _, tc := range []struct {
+		label        string
+		machine, cwd bool
+		wantSubdir   bool
+	}{
+		{"machine only", true, false, false},
+		{"cwd only", false, true, false},
+		{"machine and cwd", true, true, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			root := "/projects/" + strings.ReplaceAll(tc.label, " ", "-")
+			project := seedProject(t, r.testHub, "native", root, "")
+			q := &pb.AskKeeper{ProjectId: project.Id, Text: "work"}
+			if tc.machine {
+				q.MachineId = r.dev.ID
+			}
+			if tc.cwd {
+				q.Cwd = root + "/subdir"
+			}
+			got, err := r.askKeeper(q)
+			if err != nil || !got.GetStarted() {
+				t.Fatalf("start: %v, %v", got, err)
+			}
+			want := root
+			if tc.wantSubdir {
+				want = q.Cwd
+			}
+			start := <-r.starts
+			if start.Cwd != want || start.EnvId != "native" || start.MachineId != r.dev.ID {
+				t.Fatalf("started at %v, want %s", start, want)
+			}
+		})
+	}
+}
+
 func TestMergeProjectKeepsOnlyTargetFolder(t *testing.T) {
 	h := newTestHub(t)
 	a := seedProject(t, h, "native", "/a", "")

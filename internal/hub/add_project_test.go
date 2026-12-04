@@ -9,6 +9,7 @@ import (
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/repogit"
 )
 
 func projectClient(t *testing.T, h *testHub, role pb.DeviceRole) *fakeClient {
@@ -56,23 +57,21 @@ func TestAddProjectFolderIdentity(t *testing.T) {
 	h := newTestHub(t)
 	const root = "/home/me/code"
 	checks := map[string]*pb.FolderCheck{
-		root:          {Dir: root, RepoRoot: root, RepoKey: "forge.example.com/group/sub/repo"},
+		root:          {Dir: root, RepoRoot: root, RepoKey: repogit.RemoteKey("git@Forge.Example.com:group/sub/repo.git")},
 		root + "/app": {Dir: root + "/app", RepoRoot: root, RepoKey: "forge.example.com/group/sub/repo", Branch: "work"},
 		"/copy":       {Dir: "/copy", RepoRoot: "/copy", RepoKey: "forge.example.com/group/sub/repo"},
-		"/port":       {Dir: "/port", RepoRoot: "/port", RepoKey: "forge.example.com:8443/group/repo"},
-		"/ssh":        {Dir: "/ssh", RepoRoot: "/ssh", RepoKey: "forge.example.com/group/another"},
+		"/port":       {Dir: "/port", RepoRoot: "/port", RepoKey: repogit.RemoteKey("https://Forge.Example.com:8443/group/repo.git")},
+		"/ssh":        {Dir: "/ssh", RepoRoot: "/ssh", RepoKey: repogit.RemoteKey("ssh://user@Forge.Example.com/group/another.git")},
+		"/alias":      {Dir: "/alias", RepoRoot: "/physical/checkout", RepoKey: "forge.example.com/group/sub/repo"},
 		"/bare":       {Dir: "/bare", RepoRoot: "/bare", RepoKey: "local:" + h.dev.ID + ":/bare"},
 		"/notes":      {Dir: "/notes"},
 	}
 	folderDaemon(t, h, checks)
 	c := projectClient(t, h, ledgerOwner)
 	ids := map[string]bool{}
-	for _, dir := range []string{root, root + "/app", "/copy", "/port", "/ssh", "/bare", "/notes"} {
+	for _, dir := range []string{root, root + "/app", "/copy", "/port", "/ssh", "/alias", "/bare", "/notes"} {
 		p := callLedger(t, c, addFolderRequest(h.dev.ID, "native", dir)).GetProject()
-		remote := checks[dir].RepoKey
-		if strings.HasPrefix(remote, "local:") {
-			remote = ""
-		}
+		remote := map[string]string{root: "forge.example.com/group/sub/repo", root + "/app": "forge.example.com/group/sub/repo", "/copy": "forge.example.com/group/sub/repo", "/alias": "forge.example.com/group/sub/repo", "/port": "forge.example.com:8443/group/repo", "/ssh": "forge.example.com/group/another"}[dir]
 		if p == nil || p.Name != dir[strings.LastIndex(dir, "/")+1:] || p.Remote != remote || ids[p.Id] ||
 			!slices.Equal(p.Keys, []string{"dir:" + h.dev.ID + ":native:" + dir}) || len(p.Locations) != 1 || p.Locations[0].Dir != dir {
 			t.Fatalf("added %q: %v", dir, p)
@@ -251,12 +250,24 @@ func TestProjectWindowsPaths(t *testing.T) {
 	if fleet.session(h.skey("win")).ProjectId != p.Id || fleet.session(h.skey("unc")).ProjectId != share.Id || fleet.session(h.skey("other")).ProjectId != "" {
 		t.Fatal("Windows directory membership")
 	}
+	dirs := projectDirs{
+		projectDir{"m", "e", directoryPath("C:/")}:            "drive",
+		projectDir{"m", "e", directoryPath("/")}:              "posix",
+		projectDir{"m", "e", directoryPath("//SERVER/Share")}: "share",
+	}
+	for dir, want := range map[string]string{"C:/../notes": "drive", "D:/notes": "", "//server/share/../notes": "share", "//other/volume": "", "/other": "posix"} {
+		if id := dirs.deepest("m", "e", dir); id != want {
+			t.Errorf("owner for %q: got %q, want %q", dir, id, want)
+		}
+	}
 }
 
 func TestProjectContextAndCommitFanout(t *testing.T) {
 	h := newTestHub(t)
 	const remote = "example.com/group/repo"
-	d := folderDaemon(t, h, map[string]*pb.FolderCheck{"/repo": {Dir: "/repo", RepoRoot: "/repo", RepoKey: remote}, "/repo/sub": {Dir: "/repo/sub", RepoRoot: "/repo", RepoKey: remote}, "/repo2": {Dir: "/repo2", RepoRoot: "/repo2", RepoKey: remote}})
+	longLocal := "/local" + strings.Repeat("/abcdefghij", 100)
+	localKey := "local:" + h.dev.ID + ":" + longLocal
+	d := folderDaemon(t, h, map[string]*pb.FolderCheck{"/repo": {Dir: "/repo", RepoRoot: "/repo", RepoKey: remote}, "/repo/sub": {Dir: "/repo/sub", RepoRoot: "/repo", RepoKey: remote}, "/repo2": {Dir: "/repo2", RepoRoot: "/repo2", RepoKey: remote}, longLocal: {Dir: longLocal, RepoRoot: longLocal, RepoKey: localKey}})
 	c := projectClient(t, h, ledgerOwner)
 	add := func(dir string) string {
 		return callLedger(t, c, addFolderRequest(h.dev.ID, "native", dir)).GetProject().Id
@@ -268,6 +279,10 @@ func TestProjectContextAndCommitFanout(t *testing.T) {
 			t.Fatal(err)
 		}
 		return resp.GetProjectContextReply().GetBrief()
+	}
+	callLedger(t, c, addLedgerRequest(add(longLocal), "local note"))
+	if !strings.Contains(brief(longLocal, localKey), "local note") {
+		t.Fatal("local repository key hid the project")
 	}
 	a := add("/repo")
 	callLedger(t, c, addLedgerRequest(a, "root note"))

@@ -22,21 +22,31 @@ func directoryPath(dir string) string {
 	if !validProjectRoot(dir) {
 		return ""
 	}
-	if strings.HasPrefix(dir, `\\`) || strings.HasPrefix(dir, "//") || (len(dir) >= 3 && dir[1] == ':') {
-		dir = strings.ToLower(strings.ReplaceAll(dir, `\`, "/"))
-		if strings.HasPrefix(dir, "//") {
-			return "/" + path.Clean(dir)
+	if windowsDrive(dir) {
+		slash := strings.ToLower(strings.ReplaceAll(dir, `\`, "/"))
+		return slash[:2] + strings.TrimSuffix(path.Clean(slash[2:]), "/")
+	}
+	if uncPath(dir) {
+		slash := strings.ToLower(strings.ReplaceAll(dir[2:], `\`, "/"))
+		server, rest, _ := strings.Cut(slash, "/")
+		share, tail, _ := strings.Cut(rest, "/")
+		if server == "" || share == "" {
+			return ""
 		}
+		return "//" + server + "/" + share + strings.TrimSuffix(path.Clean("/"+tail), "/")
 	}
 	return path.Clean(dir)
 }
 
 func containsDir(root, dir string) bool {
-	return root != "" && (root == dir || strings.HasPrefix(dir, strings.TrimSuffix(root, "/")+"/"))
+	if root == "" || dir == "" || strings.HasPrefix(root, "//") != strings.HasPrefix(dir, "//") {
+		return false
+	}
+	return root == dir || strings.HasPrefix(dir, strings.TrimSuffix(root, "/")+"/")
 }
 
 func projectFolderName(dir string) string {
-	if strings.HasPrefix(dir, `\\`) || (len(dir) >= 3 && dir[1] == ':') {
+	if windowsDrive(dir) || uncPath(dir) {
 		dir = strings.ReplaceAll(dir, `\`, "/")
 	}
 	return clipTo(path.Base(dir), 128)
@@ -59,7 +69,7 @@ func (dirs projectDirs) deepest(machine, env, dir string) string {
 			return id
 		}
 		i := strings.LastIndexByte(p.path, '/')
-		if i < 0 || p.path == "/" {
+		if i < 0 || p.path == "/" || (i < 2 && strings.HasPrefix(p.path, "//")) {
 			break
 		}
 		p.path = p.path[:max(1, i)]
@@ -72,7 +82,7 @@ func projectRemote(machine, key string) (string, error) {
 	if key == "" {
 		return "", nil
 	}
-	if len(key) > 1024 || !utf8.ValidString(key) || strings.TrimSpace(key) != key || strings.ContainsAny(key, "\x00\r\n") {
+	if len(key) > maxProjectPath+len("local::")+len(machine) || !utf8.ValidString(key) || strings.TrimSpace(key) != key || strings.ContainsAny(key, "\x00\r\n") {
 		return "", invalidf("invalid repository key")
 	}
 	if strings.HasPrefix(key, "local:") {
@@ -81,6 +91,9 @@ func projectRemote(machine, key string) (string, error) {
 			return "", invalidf("invalid local repository key")
 		}
 		return "", nil
+	}
+	if len(key) > 1024 {
+		return "", invalidf("invalid remote repository key")
 	}
 	u, err := url.Parse("https://" + key)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Path == "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(key, `\#`) {
@@ -152,7 +165,7 @@ func (h *Hub) addProjectLocked(machine, env string, check *pb.FolderCheck) (*pb.
 	if at.path == "" {
 		return nil, invalidf("invalid checked folder")
 	}
-	if root := check.GetRepoRoot(); root != "" && !containsDir(directoryPath(root), at.path) {
+	if root := check.GetRepoRoot(); root != "" && !validProjectRoot(root) {
 		return nil, invalidf("invalid checkout root")
 	}
 	remote, err := projectRemote(machine, check.GetRepoKey())

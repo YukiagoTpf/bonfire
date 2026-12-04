@@ -10,13 +10,24 @@ import (
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
+const maxProjectPath = 4096
+
 func validProjectRoot(root string) bool {
-	if len(root) > 4096 || !utf8.ValidString(root) || strings.ContainsAny(root, "\x00\r\n") {
+	if len(root) > maxProjectPath || !utf8.ValidString(root) || strings.ContainsAny(root, "\x00\r\n") {
 		return false
 	}
-	return strings.HasPrefix(root, "/") || strings.HasPrefix(root, `\\`) ||
-		(len(root) >= 3 && root[1] == ':' && (root[2] == '/' || root[2] == '\\') &&
-			(root[0] >= 'A' && root[0] <= 'Z' || root[0] >= 'a' && root[0] <= 'z'))
+	return strings.HasPrefix(root, "/") || uncPath(root) || windowsDrive(root)
+}
+
+func pathSeparator(b byte) bool { return b == '/' || b == '\\' }
+
+func windowsDrive(p string) bool {
+	return len(p) >= 3 && p[1] == ':' && pathSeparator(p[2]) &&
+		(p[0] >= 'A' && p[0] <= 'Z' || p[0] >= 'a' && p[0] <= 'z')
+}
+
+func uncPath(p string) bool {
+	return len(p) >= 2 && pathSeparator(p[0]) && pathSeparator(p[1])
 }
 
 func (d *daemonConn) ledgerSync(req *pb.Envelope) (*pb.Envelope, error) {
@@ -44,8 +55,11 @@ func (d *daemonConn) ledgerSync(req *pb.Envelope) (*pb.Envelope, error) {
 }
 
 func (d *daemonConn) validateLedgerSync(env, key, dir string) error {
-	if !validID(env) || (key == "" && dir == "") || len(key) > 1024 || (dir != "" && !validProjectRoot(dir)) {
+	if !validID(env) || (key == "" && dir == "") || (dir != "" && !validProjectRoot(dir)) {
 		return invalidf("invalid ledger environment or repository")
+	}
+	if _, err := projectRemote(d.dev.ID, key); err != nil {
+		return err
 	}
 	if d.hub.envs[d.dev.ID+"/"+env] == nil {
 		return errNotFound("environment")

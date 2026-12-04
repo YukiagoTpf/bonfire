@@ -111,6 +111,7 @@ func code(err error) string { return protocol.CodeOf(err) }
 func keeperLeaderWorker(t *testing.T) *teamRig {
 	t.Helper()
 	r := newTeamRig(t)
+	seedProject(t, r.testHub, "native", "/home/me/proj", "")
 	r.put(t, &pb.DaemonSession{SessionId: "claude:k", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
 		WorkspaceName: "proj", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
 	waitFor(t, "keeper", func() bool { return r.sum("claude:k") != nil })
@@ -439,6 +440,7 @@ func TestAskKeeper(t *testing.T) {
 	if _, err := r.askKeeper(&pb.AskKeeper{Project: "proj", Text: "hi"}); code(err) != protocol.CodeInvalid {
 		t.Fatalf("unknown project: %v", err)
 	}
+	seedProject(t, r.testHub, "native", "/home/me/proj", "")
 	r.put(t, &pb.DaemonSession{SessionId: "claude:a", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
 		WorkspaceName: "proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, UpdatedAtMs: 5})
 	waitFor(t, "session", func() bool { return r.sum("claude:a") != nil })
@@ -469,6 +471,8 @@ func TestAskKeeper(t *testing.T) {
 // the one on its machine and env, or starts one there.
 func TestAskKeeperOnlyThere(t *testing.T) {
 	r := newTeamRig(t)
+	seedProject(t, r.testHub, "native", "/home/me/proj", "")
+	seedProject(t, r.testHub, "wsl:Ubuntu", "/home/me/wsl/proj", "")
 	r.put(t, &pb.DaemonSession{SessionId: "claude:k", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
 		WorkspaceName: "proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, UpdatedAtMs: 5})
 	waitFor(t, "keeper", func() bool { return r.sum("claude:k") != nil })

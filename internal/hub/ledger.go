@@ -3,8 +3,6 @@ package hub
 import (
 	"crypto/rand"
 	"database/sql"
-	"net/url"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -23,18 +21,18 @@ const (
 
 type ledgerState struct {
 	projects     map[string]*pb.Project
-	byRepo       map[string]string
+	dirs         projectDirs
 	tasks        map[string]*pb.Task
 	byLeader     map[string]string
 	subscribers  map[string]map[sink]bool
 	fireStarting bool
 	fireSwap     *pb.FireKeeperSwapStatus
-	handoffRoute sync.Mutex
+	keeperRoute  sync.Mutex
 }
 
 func newLedgerState() ledgerState {
 	return ledgerState{
-		projects: map[string]*pb.Project{}, byRepo: map[string]string{},
+		projects: map[string]*pb.Project{}, dirs: projectDirs{},
 		tasks: map[string]*pb.Task{}, byLeader: map[string]string{},
 		subscribers: map[string]map[sink]bool{},
 	}
@@ -42,8 +40,8 @@ func newLedgerState() ledgerState {
 
 func (l *ledgerState) retainProject(p *pb.Project) {
 	l.projects[p.Id] = p
-	for _, key := range p.Keys {
-		l.byRepo[key] = p.Id
+	for _, loc := range p.Locations {
+		l.dirs[place(loc)] = p.Id
 	}
 }
 
@@ -96,62 +94,6 @@ func (h *Hub) projectByNameLocked(name string) (*pb.Project, error) {
 		return nil, errNotFound("project")
 	}
 	return found, nil
-}
-
-// Reported keys identify projects. Workspace names are display names only.
-func (h *Hub) assignProjectLocked(s *pb.SessionSummary, key, root string) error {
-	if s.Role == pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
-		s.RepoKey, s.ProjectId = "", ""
-		return nil
-	}
-	if key == "" {
-		s.RepoKey, s.ProjectId = "", ""
-		return nil
-	}
-	if len(key) > 1024 || strings.TrimSpace(key) != key || !utf8.ValidString(key) || strings.ContainsAny(key, "\x00\r\n") {
-		return invalidf("invalid repository key")
-	}
-	keyDir := key
-	if strings.HasPrefix(key, "local:") {
-		machine, dir, ok := strings.Cut(strings.TrimPrefix(key, "local:"), ":")
-		if !ok || machine != s.Ref.MachineId || dir == "" {
-			return invalidf("invalid local repository key")
-		}
-		keyDir = dir
-	} else {
-		u, err := url.Parse("https://" + key)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.Path == "" ||
-			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(key, "\\#") {
-			return invalidf("invalid remote repository key")
-		}
-	}
-	id := h.ledger.byRepo[key]
-	p := h.ledger.projects[id]
-	if p == nil {
-		name := path.Base(strings.TrimRight(strings.ReplaceAll(keyDir, "\\", "/"), "/"))
-		if name == "." || name == "/" {
-			return invalidf("repository key has no name")
-		}
-		p = &pb.Project{Id: ledgerID(), Name: clipTo(name, 128), Keys: []string{key}, CreatedAtMs: h.now().UnixMilli()}
-	}
-	if root != "" && !validProjectRoot(root) {
-		return invalidf("invalid repository root")
-	}
-	if dir := orElse(root, s.Cwd); dir != "" && len(dir) <= 4096 && len(p.Locations) < 500 {
-		loc := &pb.ProjectLocation{MachineId: s.Ref.MachineId, EnvId: s.Ref.EnvId, Dir: dir}
-		if !slices.ContainsFunc(p.Locations, func(old *pb.ProjectLocation) bool { return proto.Equal(old, loc) }) {
-			p = proto.CloneOf(p)
-			p.Locations = append(p.Locations, loc)
-		}
-	}
-	if p != h.ledger.projects[id] {
-		if err := h.publishWithLocked([]proto.Message{p}, nil, nil); err != nil {
-			return err
-		}
-		h.ledger.retainProject(p)
-	}
-	s.RepoKey, s.ProjectId = key, p.Id
-	return nil
 }
 
 func (h *Hub) pushLedgerLocked(update *pb.LedgerUpdate) {
@@ -293,16 +235,7 @@ func (h *Hub) mergeProjectsLocked(m *pb.MergeProjects) (*pb.Project, error) {
 		return nil, invalidf("choose two different projects")
 	}
 	p := proto.CloneOf(target)
-	p.Keys = append(p.Keys, source.Keys...)
-	if len(p.Keys) > 500 || len(p.Locations)+len(source.Locations) > 1000 {
-		return nil, invalidf("merged project would have too many repository keys or locations")
-	}
 	p.Pinned = p.Pinned || source.Pinned
-	for _, loc := range source.Locations {
-		if !slices.ContainsFunc(p.Locations, func(other *pb.ProjectLocation) bool { return proto.Equal(loc, other) }) {
-			p.Locations = append(p.Locations, loc)
-		}
-	}
 	objs := []proto.Message{p}
 	var tasks []*pb.Task
 	for _, task := range h.ledger.tasks {
@@ -334,6 +267,9 @@ func (h *Hub) mergeProjectsLocked(m *pb.MergeProjects) (*pb.Project, error) {
 		return nil, err
 	}
 	delete(h.ledger.projects, source.Id)
+	for _, loc := range source.Locations {
+		delete(h.ledger.dirs, place(loc))
+	}
 	h.ledger.retainProject(p)
 	for _, t := range tasks {
 		h.ledger.retainTask(t)

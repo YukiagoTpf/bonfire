@@ -10,6 +10,7 @@ func TestLedgerAgentAndClientEntryAttribution(t *testing.T) {
 	r := newTeamRig(t)
 	s := ledgerSession("claude:writer", "example.com/team/repo", "/home/me/repo")
 	s.Title = "Parser"
+	seedProject(t, r.testHub, "native", s.Cwd, s.GetRepoKey())
 	r.put(t, s)
 	project := waitProject(t, r.testHub, s.SessionId)
 

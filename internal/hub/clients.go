@@ -58,6 +58,7 @@ type clientConn struct {
 	// Client negotiated protocol.CapRuntime (800-range requests, Form interactions).
 	runtime           atomic.Bool
 	ledger            atomic.Bool
+	addProject        atomic.Bool
 	fireKeeperSwap    atomic.Bool
 	spaces            atomic.Bool
 	plugins           atomic.Bool
@@ -233,6 +234,12 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, err
 		}
 		return nil, h.beginFireKeeperSwap(b.SwapFireKeeper)
+	case *pb.Envelope_BrowseFolders:
+		q := b.BrowseFolders
+		return c.projectFolderRequest(ctx, q.GetMachineId(), q.GetEnvId(), req)
+	case *pb.Envelope_AddProject:
+		q := b.AddProject
+		return c.projectFolderRequest(ctx, q.GetMachineId(), q.GetEnvId(), req)
 	case *pb.Envelope_LedgerPage, *pb.Envelope_LedgerNotes, *pb.Envelope_AddLedgerEntry, *pb.Envelope_SaveLedgerNote,
 		*pb.Envelope_RenameProject, *pb.Envelope_MergeProjects, *pb.Envelope_ConfirmHandoff:
 		return c.ledgerRequest(req)
@@ -517,6 +524,10 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger, protocol.CapSpaces}
+	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(hello.Capabilities, protocol.CapAddProject) && protocol.HasCap(caps, protocol.CapLedger) {
+		c.addProject.Store(true)
+		caps = append(caps, protocol.CapAddProject)
+	}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.fireKeeperSwap.Load() {
 		caps = append(caps, protocol.CapFireKeeperSwap)
 	}

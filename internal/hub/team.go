@@ -419,7 +419,7 @@ func (h *Hub) hintedParentLocked(s *session) *session {
 				return o
 			}
 		case pb.SessionRole_SESSION_ROLE_LEADER:
-			if osum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && osum.WorkspaceName != "" && osum.WorkspaceName == s.sum.WorkspaceName &&
+			if osum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && s.sum.ProjectId != "" && osum.ProjectId == s.sum.ProjectId &&
 				(found == nil || osum.UpdatedAtMs > found.sum.UpdatedAtMs) {
 				found = o
 			}

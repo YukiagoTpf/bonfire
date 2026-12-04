@@ -278,8 +278,8 @@ func (h *Hub) confirmHandoff(id string) (*pb.Handoff, error) {
 		return nil, err
 	}
 
-	h.ledger.handoffRoute.Lock()
-	defer h.ledger.handoffRoute.Unlock()
+	h.ledger.keeperRoute.Lock()
+	defer h.ledger.keeperRoute.Unlock()
 	ref, sendErr := h.sendProjectHandoff(id)
 
 	h.mu.Lock()
@@ -308,22 +308,19 @@ func (h *Hub) sendProjectHandoff(id string) (*pb.SessionRef, error) {
 		h.mu.Unlock()
 		return nil, err
 	}
-	var keeper, recent *pb.SessionSummary
-	for _, s := range h.sessions {
-		sum := s.sum
-		r := sum.Ref
-		if sum.ProjectId != p.Id || !h.envOnlineLocked(r.MachineId, r.EnvId) || h.daemons[r.MachineId] == nil || h.daemons[r.MachineId].link != nil {
-			continue
-		}
-		if sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && running(sum) && (keeper == nil || sum.UpdatedAtMs > keeper.UpdatedAtMs) {
-			keeper = sum
-		}
-		if sum.Cwd != "" && (recent == nil || sum.UpdatedAtMs > recent.UpdatedAtMs) {
-			recent = sum
+	var location *pb.ProjectLocation
+	for _, loc := range p.Locations {
+		if daemon := h.daemons[loc.MachineId]; daemon != nil && daemon.link == nil && h.envOnlineLocked(loc.MachineId, loc.EnvId) {
+			location = loc
+			break
 		}
 	}
-	if keeper != nil {
-		ref := cloneRef(keeper.Ref)
+	if location == nil {
+		h.mu.Unlock()
+		return nil, errNotFound("an online directory for the project")
+	}
+	ref, start := h.keeperTargetLocked(p, location)
+	if ref != nil {
 		h.mu.Unlock()
 		result, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: text, ClientMsgId: "handoff:" + d.Id})
 		if err != nil {
@@ -335,36 +332,13 @@ func (h *Hub) sendProjectHandoff(id string) (*pb.SessionRef, error) {
 		h.answeredEscalation(sessionKey(ref))
 		return ref, nil
 	}
-	start := &pb.StartSession{Role: pb.SessionRole_SESSION_ROLE_KEEPER, TaskTitle: keeperTitle, Workspace: p.Name, Prompt: text}
-	if recent != nil {
-		start.MachineId, start.EnvId, start.Cwd, start.Launcher = recent.Ref.MachineId, recent.Ref.EnvId, recent.Cwd, recent.Launcher
-		start.Workspace = orElse(recent.WorkspaceName, p.Name)
-	} else {
-		for _, loc := range p.Locations {
-			if daemon := h.daemons[loc.MachineId]; daemon != nil && daemon.link == nil && h.envOnlineLocked(loc.MachineId, loc.EnvId) {
-				start.MachineId, start.EnvId, start.Cwd = loc.MachineId, loc.EnvId, loc.Dir
-				break
-			}
-		}
-	}
+	start.Prompt = text
 	h.mu.Unlock()
-	if start.MachineId == "" {
-		return nil, errNotFound("an online directory for the project")
-	}
 	s, err := h.startTeamSession(start, nil)
 	if err != nil {
 		return nil, fmt.Errorf("could not start Smith; check the workspace before confirming another draft: %w", err)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	ref := cloneRef(s.sum.Ref)
-	_, current, err := h.handoffLocked(d.Id)
-	if err != nil {
-		return ref, err
-	}
-	if s.sum.ProjectId == "" {
-		s.sum.ProjectId = current.ProjectId
-		h.publishLocked([]proto.Message{s.sum}, nil)
-	}
-	return ref, nil
+	return cloneRef(s.sum.Ref), nil
 }

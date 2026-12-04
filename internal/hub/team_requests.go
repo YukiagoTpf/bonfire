@@ -464,71 +464,91 @@ func (h *Hub) stopTeam(ref *pb.SessionRef) error {
 // askKeeper tells a project's keeper something, starting one if the
 // project has none running (AskKeeper).
 func (h *Hub) askKeeper(m *pb.AskKeeper) (*pb.KeeperReply, error) {
-	project := strings.TrimSpace(m.Project)
-	if project == "" {
+	if strings.TrimSpace(m.Project) == "" {
 		return nil, invalidf("missing project")
 	}
 	if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
 		return nil, invalidf("nothing to say")
 	}
+	h.ledger.keeperRoute.Lock()
+	defer h.ledger.keeperRoute.Unlock()
 	h.mu.Lock()
-	var keeper, last *session
-	for _, s := range h.sessions {
-		sum := s.sum
-		// One keeper per machine and env: the asked-for place only, never a
-		// same-named project elsewhere.
-		if sum.WorkspaceName != project || (m.MachineId != "" && sum.Ref.MachineId != m.MachineId) ||
-			(m.MachineId != "" && m.EnvId != "" && sum.Ref.EnvId != m.EnvId) {
-			continue
-		}
-		if sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && running(sum) && (keeper == nil || sum.UpdatedAtMs > keeper.sum.UpdatedAtMs) {
-			keeper = s
-		}
-		if last == nil || sum.UpdatedAtMs > last.sum.UpdatedAtMs {
-			last = s
-		}
-	}
-	if keeper != nil {
-		ref := cloneRef(keeper.sum.Ref)
+	p, loc, err := h.askedProjectLocked(m)
+	if err != nil {
 		h.mu.Unlock()
+		return nil, err
+	}
+	ref, start := h.keeperTargetLocked(p, loc)
+	h.mu.Unlock()
+	if ref != nil {
 		if _, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: m.Text, Attachments: m.Attachments}); err != nil {
 			return nil, err
 		}
 		h.answeredEscalation(sessionKey(ref))
 		return h.keeperReply(ref, false), nil
 	}
-	start := &pb.StartSession{
-		MachineId: m.MachineId, EnvId: m.EnvId, Cwd: m.Cwd, Prompt: m.Text, Attachments: m.Attachments,
-		Workspace: project, Role: pb.SessionRole_SESSION_ROLE_KEEPER, TaskTitle: keeperTitle,
-	}
-	if last != nil {
-		if start.MachineId == "" {
-			start.MachineId = last.sum.Ref.MachineId
-		}
-		if start.EnvId == "" && start.MachineId == last.sum.Ref.MachineId {
-			start.EnvId = last.sum.Ref.EnvId
-		}
-		start.Cwd = orElse(start.Cwd, last.sum.Cwd)
-		if start.MachineId == last.sum.Ref.MachineId {
-			start.Launcher = last.sum.Launcher
-		}
-	}
-	if start.MachineId == "" || start.Cwd == "" {
-		h.mu.Unlock()
-		return nil, invalidf("no machine or directory known for project %q", project)
-	}
-	if start.EnvId == "" {
-		start.EnvId = "native"
-	}
-	h.mu.Unlock()
+	start.Prompt, start.Attachments = m.Text, m.Attachments
 	s, err := h.startTeamSession(start, nil)
 	if err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
-	ref := cloneRef(s.sum.Ref)
+	ref = cloneRef(s.sum.Ref)
 	h.mu.Unlock()
 	return h.keeperReply(ref, true), nil
+}
+
+// Current clients send a project id. A legacy name can be disambiguated by
+// the machine, environment and working directory supplied by that client.
+func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocation, error) {
+	name := strings.TrimSpace(m.Project)
+	id := name
+	if h.ledger.projects[id] == nil {
+		id = h.ledger.dirs.deepest(m.MachineId, m.EnvId, m.Cwd)
+	}
+	var found *pb.Project
+	var location *pb.ProjectLocation
+	for _, p := range h.ledger.projects {
+		if id != "" && p.Id != id || id == "" && !strings.EqualFold(p.Name, name) {
+			continue
+		}
+		for _, loc := range p.Locations {
+			if m.MachineId != "" && loc.MachineId != m.MachineId || m.EnvId != "" && loc.EnvId != m.EnvId {
+				continue
+			}
+			if found != nil && found.Id != p.Id {
+				return nil, nil, invalidf("project name is ambiguous; use its id")
+			}
+			if found == nil {
+				found, location = p, loc
+			}
+		}
+	}
+	if found == nil {
+		return nil, nil, invalidf("no project at the requested location")
+	}
+	return found, location, nil
+}
+
+func (h *Hub) keeperTargetLocked(p *pb.Project, loc *pb.ProjectLocation) (*pb.SessionRef, *pb.StartSession) {
+	var keeper, last *pb.SessionSummary
+	for _, s := range h.sessions {
+		sum := s.sum
+		if sum.ProjectId != p.Id || sum.Ref.MachineId != loc.MachineId || sum.Ref.EnvId != loc.EnvId {
+			continue
+		}
+		if sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && running(sum) && (keeper == nil || sum.UpdatedAtMs > keeper.UpdatedAtMs) {
+			keeper = sum
+		}
+		if last == nil || sum.UpdatedAtMs > last.UpdatedAtMs {
+			last = sum
+		}
+	}
+	if keeper != nil {
+		return cloneRef(keeper.Ref), nil
+	}
+	return nil, &pb.StartSession{MachineId: loc.MachineId, EnvId: loc.EnvId, Cwd: loc.Dir, Workspace: p.Name,
+		Role: pb.SessionRole_SESSION_ROLE_KEEPER, TaskTitle: keeperTitle, Launcher: last.GetLauncher()}
 }
 
 func (h *Hub) keeperReply(ref *pb.SessionRef, started bool) *pb.KeeperReply {

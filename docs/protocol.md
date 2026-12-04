@@ -93,7 +93,7 @@ message Error {
 | 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
 | 780–799 | agent 的动作：现在只有停掉后台任务 `StopBackgroundTask` 780 |
 | 800–849 | 无界面运行时（能力 `runtime`）：`ForkSession` 800（应答 `SessionSummary` 241）、`ListImportableSessions` 802、`ImportableSessionList` 803、`SideQuestion` 804、`SideQuestionReply` 805、`ReleaseSession` 806（应答 `Ok` 110） |
-| 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节） |
+| 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节）。目录请求为 `BrowseFolders` 869、`FolderList` 870、`AddProject` 871、`CheckFolder` 872、`FolderCheck` 873 |
 | 900–949 | 预留：信箱与队伍 v2 |
 | 950–969 | 机器插件管理（第 11.13 节）。单独分段，因为它同时走客户端和机器连接，且与环境自己的 400 段请求分开协商 |
 | 970–989 | Firelink 插件进程合同、agent 工具调用和 owner 审批（第 11.14 节） |
@@ -134,6 +134,8 @@ message Error {
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
 | `runtime` | daemon（`DaemonHello`）、hub（两种 Welcome）、网页与桌面（`ClientHello`） | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
 | `ledger` | hub（两种 Welcome）、daemon（`DaemonHello`）、网页、桌面、iOS（`ClientHello`） | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
+| `add_project` | 客户端和 daemon 握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。支持的环境在 `EnvInfo.caps` 中列出 `folders`（第 5.9 节） |
+| `folders` | herdr 和运行时环境，含在线 WSL | 此环境接受 `BrowseFolders`、`CheckFolder`。插件环境省略此项 |
 | `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
 | `fire_keeper_swap` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`）、daemon（运行时的 `EnvInfo.caps`） | 更换 Fire Keeper 的启动配置和查看进度（第 5.9 节） |
 | `plugins` | daemon（`DaemonHello`）、hub（`DaemonWelcome`；`Welcome` 仅对报了此项的 owner 回）、网页、桌面、iOS、命令行（`ClientHello`） | 机器插件目录、管理请求和审计（第 11.13 节） |
@@ -754,7 +756,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `SetSessionMuted{session, muted}` | `Ok` | owner、limited |
 | `ArchiveSession{session, archived}` | `Ok` | owner、limited |
 | `StopTeam{leader}` | `Ok` | 解散队伍：结束 Worker 和 Leader、关页签。owner |
-| `AskKeeper{project, machine_id, env_id, cwd, text, attachments}` | `KeeperReply{keeper, started}` | 跟 Keeper 说。带了 `machine_id`（和 `env_id`）时只认这台电脑（这个环境）上的 Keeper、也开在这里；App 总是带（`layout.md` 第 11.2 节）。项目没有 Keeper 时 hub 在项目最近用过的电脑上开一个（`StartSession{role = keeper}`）再发话。owner |
+| `AskKeeper{project, machine_id, env_id, cwd, text, attachments}` | `KeeperReply{keeper, started}` | `project` 传项目 id，旧客户端也可传能确定项目的名字和位置。hub 按 `project_id` 找 Smith。没有 Smith 时在项目根目录启动。仅 owner |
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
 | `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上，马上按新规则扫一遍。`archive_idle_hours` 最多一年（8760），`escalate_after_minutes` 最多一周（10080），超了回 `invalid`。owner |
@@ -776,18 +778,22 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 ### 5.9 项目、任务、账本和 Fire Keeper
 
-- 机器在 `DaemonSession.repo_key` 报仓库身份。省略时保留已有信息，明确发送空串表示当前无仓库。`DaemonSession.repo_root`（字段 64）为该环境看到的仓库根绝对路径。hub 按 key 建立 `Project`，位置优先取 `repo_root`，省略时取会话工作目录，并在 `SessionSummary` 填 `repo_key` 和 `project_id`。项目和任务共用 fleet 修订号；旧客户端和串联不收账本字段。
+- owner 通过 `BrowseFolders{machine_id, env_id, path, query, limit}` 取建议或补全路径。hub 转给目标环境，在返回的 `FolderList` 中给已添加的目录填上 `project_id`。只匹配同一台电脑、同一环境中的确切目录。
+- owner 发 `AddProject{machine_id, env_id, dir}`。hub 用 `CheckFolder` 核实目录，将 daemon 返回的 `dir` 作为项目根。重复添加回同一个 `Project`（860）。新项目随 fleet 发布，即使还没有会话。
+- 身份为 `dir:<machine_id>:<env_id>:<根目录>`。默认名取目录名。Git 检出根和分支只供显示，规范化远端放在 `Project.remote`。相同远端的多个检出各有项目。
+- 会话归入同一电脑、环境中包含其工作目录的最深项目根。Windows 路径忽略大小写，两种分隔符等价。添加目录时立即更新在跑会话的归属。没有匹配目录时 `project_id` 留空，Fire Keeper 始终独立。
+- daemon 可继续上报 `repo_key` 和 `repo_root`。省略 `repo_key` 保留已有仓库信息，空串表示当前没有仓库。项目和任务共用 fleet 修订号。旧客户端和串联不收账本字段。
 - `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。游标不含边界，必须属于这个项目。默认 20 条，最多 100 条，新条目在前。合并后游标跟随条目迁入目标项目。
 - `LedgerNotes{project_id}` → `LedgerNotesReply`，返回未删除的沉淀。订阅 `ledger/<project_id>` 推 `LedgerUpdate`，无回放，重连时重新取页面和沉淀。合并向源项目推 `merged_into` 后结束订阅，向目标项目推 `refetch`。
 - `AddLedgerEntry` 写一条用户流水。 `SaveLedgerNote` 空 id 新建，带 id 时必须给当前 `rev`，写入旧版本历史后才递增，版本不对回 `conflict`。带 `deleted` 记删除标记。设备能置 `reviewed`，Smith 的写入会清掉它。项目最多 500 条未删除沉淀。
-- `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，搬 keys、目录、会话、任务、流水和沉淀，对源项目发 fleet 墓碑。
+- `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，保留目标目录，迁入会话、任务、流水和沉淀，对源项目发 fleet 墓碑。
 - owner 用 `StartSession{role: FIRE_KEEPER}` 在本 hub 的运行时环境开 Fire Keeper。hub 保证只有一个活着的 Fire Keeper，在会话摘要里记录身份。报了 `ledger` 的 daemon 收到该角色，在 `cwd` 省略时使用权限为 `0700` 的 Fire Keeper 记忆目录。旧 daemon 收到普通运行时启动，请求需带允许的工作目录；hub 保存角色。
 - Fire Keeper 用会话 token 发 `DraftHandoff` 只起草。会话摘要带最近的 `Handoff`。owner 明确发 `ConfirmHandoff` 才写用户流水和投递给目标项目的 Smith，没有就开一个。重复确认同一个 id 回已有状态；hub 重启后不补发结果不明的转交。
 - owner 客户端与 hub 协商 `fire_keeper_swap`。旧会话和目标都需在本 hub 在线、支持 `fire_keeper_swap` 的运行时环境。客户端发 `SwapFireKeeper{previous, machine_id, env_id, launcher, handoff}`（867）；`previous` 是打开面板时的会话，模式必填（`WAIT`、`INTERRUPT`、`SKIP`）。旧会话已换或另一次换 agent 在进行时回 `conflict`。hub 先持久化再回 `Ok`；已发但未收到回复时查看进度。
 - 订阅 `fire_keeper_swap` 得到最新 `FireKeeperSwapStatus`（868），此后按阶段推送，重连重新订阅。hub 先向目标发 `StartSession{validate_fire_keeper_swap: true}` 检查策略、目录和启动配置。交接消息用 `now_if_idle`，运行时有待答卡片或排队消息时拒绝该消息。hub 从对话确认交接轮结束，再发 `EndSession`。收到结束应答后还要看到旧会话已经停止，才能发启动请求。
 - 启动成功后由 hub 在新会话摘要记录 `fire_keeper_replaces` 和 `fire_keeper_replaced_agent`（80、81）。hub 重启后把中途停止的操作标为失败或结果不明，由目标环境上报的活会话核对已发的启动，结果不明时不再发启动。
-- 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和仓库 key 要一份简报。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。仓库未知或项目没有登记这台电脑和这个环境的位置时回空。
-- `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 验证仓库位置已登记给这台电脑和这个环境，并按项目 id 与提交 id 去重。项目合并保留已有条目和游标，之后的提交上报按合并后的项目去重。完成整批持久化才回 `Ok`。
+- 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和会话工作目录 `dir`（字段 5）要一份简报，匹配最深项目根。旧 daemon 省略 `dir` 时，只有本机该环境恰好一个项目带这个远端才返回上下文。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。仓库未知或项目没有登记这台电脑和这个环境的位置时回空。
+- `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 取同一台电脑、同一环境下根目录等于或位于该检出里的所有项目，逐项目按提交 id 去重。项目合并保留已有条目和游标，之后的提交上报按合并后的项目去重。完成整批持久化才回 `Ok`。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -1622,7 +1628,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，由适配器 `runtime.Caps` 与 daemon 运行时统一提供的 5 项本地排队字段 `queue_after_turn`/`withdraw_queued`/`clear_queue`/`queue_send_now`/`busy_default` 合成）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
-- hub 回 `DaemonWelcome`，其中 `capabilities` 固定带 `teams`、`runtime`、`ledger`、`ledger_sync`、`restore_draft`。daemon 报了 `plugins` 时再加 `plugins`。hub 开了插件宿主且 daemon 报了 `hub_plugins` 时再加 `hub_plugins`。应答还带每个会话的 `ItemCursor`，daemon 从这些位置接着报条目。
+- hub 回 `DaemonWelcome`，其中 `capabilities` 固定带 `teams`、`runtime`、`ledger`、`ledger_sync`、`restore_draft`。daemon 报了 `add_project`、`plugins` 时，分别回报对应能力。hub 开了插件宿主且 daemon 报了 `hub_plugins` 时再加 `hub_plugins`。应答还带每个会话的 `ItemCursor`，daemon 从这些位置接着报条目。
 - 同一台机器的新连接会挤掉旧连接（4409）。
 
 ### 11.2 daemon 推给 hub 的
@@ -1867,16 +1873,18 @@ hub 推「做完了」之前问一下那台电脑（`architecture.md` 第 9.1 �
 | --- | --- |
 | `StartSession` | 30 秒 |
 | `Rewind` | 90 秒（一次一个键地找那句话，第 6.6 节） |
+| `BrowseFolders`、`CheckFolder` | 15 秒。目标环境须在线并声明 `folders`，daemon 须声明 `add_project`。环境离线回 `env_offline`，缺能力回 `unsupported` |
 | 其它（发消息、按键、设置、各种列表、排队操作、停后台任务……） | 15 秒 |
 
 - 机器没连着、环境不在线：马上回 `env_offline`。
 - 超时回 `internal`；等的时候机器断了回 `disconnected`（`in_flight`，第 10 节）。
 - 往终端里打字的请求（发消息、排队操作、回退、停后台任务）同一个会话一次一个（第 6.5 节）。
 
-hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、第 9.5 节（`UpdateDaemon`）、第 11.5 节（终端）、第 11.8 节（文件）、第 11.9 节（`InputIdleRequest`）。读对话记录的两个在这里：
+hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、第 9.5 节（`UpdateDaemon`）、第 11.5 节（终端）、第 11.8 节（文件）、第 11.9 节（`InputIdleRequest`）。下表还列出目录检查和对话记录读取。
 
 | 请求 | 应答 | 说明 |
 | --- | --- | --- |
+| `CheckFolder{env_id, dir}` | `FolderCheck{dir, repo_root, repo_key, branch}` | 环境展开 `~`，检查绝对路径、可读性和 `allowed_dirs`。目录不存在回 `not_found`，超出许可回 `forbidden`，文件或不可读目录回 `invalid`。hub 将错误传给请求设备 |
 | `SourceItemFull{session, source}` | `Item` | 按 `Item.source` 从对话记录里读一条的全文，最多 1 MB（第 6.1 节） |
 | `SourceItemsRequest{session, history, after_cursor, limit}` | `SourceItemsPage{history, items, cursor, more}` | 直接从对话记录读一页条目（默认 500 条，最多 2000），给 hub 没存的会话用。daemon 接，hub 现在不发 |
 
@@ -2031,7 +2039,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `from_team` 的轮：做完不推送，不算新进展（`attention` 不因它变成 `NEW`，`seen` 照旧：之前看过，`seen_at_ms` 跟到这一轮结束；之前有没看的，仍是 `NEW`）。`last_turn_ended_at_ms` 照常往前走，`TeamWait` 靠它。例外：Leader 调了 `done` 的那一轮照常推、算新进展，那是这件事的结果。
 - 用户要定的事还是走 `escalate`，到首页「等你」。
 - 结束队伍成员（`StopTeam`、`stop`、`done` 结束的 Worker）：hub 发 `EndSession{close_pane, force}`。agent 空着时照常让它自己退出；在干活、开着对话框或有草稿时，daemon 直接关它的窗格。`done` 之后结束 Leader 自己不带 `force`（等它这一轮结束）。旧 daemon 不认 `force`，忙着的成员会留下来。
-- `AskKeeper`：项目里有运行着的 Keeper 就发话；没有时，在项目最近用过的会话那台电脑、那个目录、用那个启动配置开（`machine_id`、`env_id`、`cwd` 给了就用给的），话作为第一条消息。
+- `AskKeeper` 按项目 id 将话发给运行中的 Smith。没有 Smith 时在登记的目录启动，并沿用该项目最近的启动配置。第一条消息随启动请求发送。
 
 ### 11.13 机器插件管理
 

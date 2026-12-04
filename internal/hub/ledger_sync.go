@@ -3,7 +3,6 @@ package hub
 import (
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -31,21 +30,21 @@ func (d *daemonConn) ledgerSync(req *pb.Envelope) (*pb.Envelope, error) {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "ledger sync is only for local daemons")
 	}
 	if q := req.GetProjectContextRequest(); q != nil {
-		if err := d.validateLedgerSync(q.GetEnvId(), q.GetRepoKey()); err != nil {
+		if err := d.validateLedgerSync(q.GetEnvId(), q.GetRepoKey(), q.GetDir()); err != nil {
 			return nil, err
 		}
 		result, err := h.projectContextLocked(d.dev.ID, q)
 		return wrap(&pb.Envelope{Body: &pb.Envelope_ProjectContextReply{ProjectContextReply: result}}, err)
 	}
 	report := req.GetReportGitCommits()
-	if err := d.validateLedgerSync(report.GetEnvId(), report.GetRepoKey()); err != nil {
+	if err := d.validateLedgerSync(report.GetEnvId(), report.GetRepoKey(), report.GetRepoRoot()); err != nil {
 		return nil, err
 	}
 	return okReply(h.reportGitCommitsLocked(d.dev.ID, report))
 }
 
-func (d *daemonConn) validateLedgerSync(env, key string) error {
-	if !validID(env) || key == "" || len(key) > 1024 {
+func (d *daemonConn) validateLedgerSync(env, key, dir string) error {
+	if !validID(env) || (key == "" && dir == "") || len(key) > 1024 || (dir != "" && !validProjectRoot(dir)) {
 		return invalidf("invalid ledger environment or repository")
 	}
 	if d.hub.envs[d.dev.ID+"/"+env] == nil {
@@ -54,15 +53,21 @@ func (d *daemonConn) validateLedgerSync(env, key string) error {
 	return nil
 }
 
-func hasProjectLocation(p *pb.Project, machine, env, root string) bool {
-	return slices.ContainsFunc(p.GetLocations(), func(loc *pb.ProjectLocation) bool {
-		return loc.MachineId == machine && loc.EnvId == env && (root == "" || loc.Dir == root)
-	})
-}
-
 func (h *Hub) projectContextLocked(machine string, q *pb.ProjectContextRequest) (*pb.ProjectContextReply, error) {
-	p := h.ledger.projects[h.ledger.byRepo[q.GetRepoKey()]]
-	if !hasProjectLocation(p, machine, q.GetEnvId(), "") {
+	id := h.ledger.dirs.deepest(machine, q.EnvId, q.Dir)
+	if q.Dir == "" && q.RepoKey != "" {
+		for at, candidate := range h.ledger.dirs {
+			if at.machine != machine || at.env != q.EnvId || h.ledger.projects[candidate].Remote != q.RepoKey {
+				continue
+			}
+			if id != "" && id != candidate {
+				return &pb.ProjectContextReply{}, nil
+			}
+			id = candidate
+		}
+	}
+	p := h.ledger.projects[id]
+	if p == nil {
 		return &pb.ProjectContextReply{}, nil
 	}
 	if !q.GetDelta() {
@@ -125,8 +130,14 @@ func (h *Hub) reportGitCommitsLocked(machine string, report *pb.ReportGitCommits
 	if !validProjectRoot(root) || len(report.Commits) > 50 {
 		return invalidf("invalid repository root or too many commits")
 	}
-	p := h.ledger.projects[h.ledger.byRepo[report.RepoKey]]
-	if !hasProjectLocation(p, machine, report.EnvId, root) {
+	updates := map[string]*pb.LedgerUpdate{}
+	checkout := directoryPath(root)
+	for at, id := range h.ledger.dirs {
+		if at.machine == machine && at.env == report.EnvId && containsDir(checkout, at.path) {
+			updates[id] = &pb.LedgerUpdate{ProjectId: id}
+		}
+	}
+	if len(updates) == 0 {
 		return errNotFound("repository location")
 	}
 	tx, err := h.store.db.Begin()
@@ -134,7 +145,6 @@ func (h *Hub) reportGitCommitsLocked(machine string, report *pb.ReportGitCommits
 		return err
 	}
 	defer tx.Rollback()
-	update := &pb.LedgerUpdate{ProjectId: p.Id}
 	for _, c := range report.Commits {
 		id := c.GetId()
 		if len(id) != 40 && len(id) != 64 {
@@ -149,21 +159,25 @@ func (h *Hub) reportGitCommitsLocked(machine string, report *pb.ReportGitCommits
 		if author := c.GetAuthor(); author != "" {
 			text = fmt.Sprintf("%s (%s)", text, author)
 		}
-		entry := h.entry(p.Id, pb.LedgerSource_LEDGER_SOURCE_GIT, ledgerText(text), id)
-		entry.AtMs = c.GetAtMs()
-		inserted, err := insertGitLedgerEntry(tx, entry)
-		if err != nil {
-			return err
-		}
-		if inserted {
-			update.Entries = append(update.Entries, entry)
+		for project, update := range updates {
+			entry := h.entry(project, pb.LedgerSource_LEDGER_SOURCE_GIT, ledgerText(text), id)
+			entry.AtMs = c.GetAtMs()
+			inserted, err := insertGitLedgerEntry(tx, entry)
+			if err != nil {
+				return err
+			}
+			if inserted {
+				update.Entries = append(update.Entries, entry)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if len(update.Entries) != 0 {
-		h.pushLedgerLocked(update)
+	for _, update := range updates {
+		if len(update.Entries) != 0 {
+			h.pushLedgerLocked(update)
+		}
 	}
 	return nil
 }

@@ -245,20 +245,3 @@ func TestProjectSplitRollsBackOnFailure(t *testing.T) {
 		t.Fatal("missing backup", files)
 	}
 }
-
-func TestProjectSplitConflictingLocations(t *testing.T) {
-	s := openTestStore(t)
-	for _, id := range []string{"first", "second"} {
-		p := &pb.Project{Id: id, Keys: []string{"forge.example.com/team/" + id}, Locations: []*pb.ProjectLocation{oldLocation("/same")}}
-		if _, err := s.Put([]Change{{kindProject, id, p}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := New(s, nil); err == nil {
-		t.Fatal("started with two original owners of the same folder")
-	}
-	if projectSQLValue(t, s, "SELECT count(*) FROM project_keys WHERE project_id IN ('first','second')") != "2" ||
-		projectSQLValue(t, s, "SELECT count(*) FROM meta WHERE key=?", splitMarker) != "0" {
-		t.Fatal("changed conflicting projects")
-	}
-}

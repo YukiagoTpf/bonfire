@@ -296,6 +296,10 @@ func mergeLedgerRows(tx *sql.Tx, source, target string) error {
 	if notes > ledgerNotesMax {
 		return invalidf("merged project would have too many notes")
 	}
+	return moveLedgerRows(tx, source, target)
+}
+
+func moveLedgerRows(tx *sql.Tx, source, target string) error {
 	for _, statement := range []string{
 		"UPDATE ledger_entries SET project_id=? WHERE project_id=?",
 		"UPDATE ledger_notes SET project_id=? WHERE project_id=?",

@@ -55,13 +55,17 @@ func (s *Store) UnsplitProjects() error {
 type projectSplits struct {
 	parent    map[string]string
 	originals map[string]*pb.Project
+	dirs      projectDirs // Only the elected original owner of each migrated location.
 	// Recorded owners also restore moves to/from an unassigned session or task.
-	sessions, tasks, handoffs map[string]string
+	sessions, tasks, handoffs, cards map[string]string
 }
 
 func readProjectSplits(tx *sql.Tx) (*projectSplits, error) {
-	u := &projectSplits{parent: map[string]string{}, originals: map[string]*pb.Project{}, sessions: map[string]string{}, tasks: map[string]string{}, handoffs: map[string]string{}}
-	rows, err := tx.Query("SELECT project_id,original_id,original_data FROM project_splits")
+	u := &projectSplits{
+		parent: map[string]string{}, originals: map[string]*pb.Project{}, dirs: projectDirs{},
+		sessions: map[string]string{}, tasks: map[string]string{}, handoffs: map[string]string{}, cards: map[string]string{},
+	}
+	rows, err := tx.Query("SELECT project_id,original_id,original_data,machine_id,env_id,dir FROM project_splits")
 	if err != nil {
 		return nil, err
 	}
@@ -69,10 +73,14 @@ func readProjectSplits(tx *sql.Tx) (*projectSplits, error) {
 	for rows.Next() {
 		var id, old string
 		var data []byte
-		if err := rows.Scan(&id, &old, &data); err != nil {
+		var loc pb.ProjectLocation
+		if err := rows.Scan(&id, &old, &data, &loc.MachineId, &loc.EnvId, &loc.Dir); err != nil {
 			return nil, err
 		}
 		u.parent[id] = old
+		if loc.Dir != "" {
+			u.dirs[place(&loc)] = old
+		}
 		if id == old {
 			p := new(pb.Project)
 			if err := proto.Unmarshal(data, p); err != nil {
@@ -95,7 +103,7 @@ func readProjectSplits(tx *sql.Tx) (*projectSplits, error) {
 			return nil, fmt.Errorf("missing migration record for %q", original)
 		}
 	}
-	moves, err := tx.Query("SELECT kind,id,original_id FROM project_split_moves WHERE kind IN ('session','task','handoff')")
+	moves, err := tx.Query("SELECT kind,id,original_id FROM project_split_moves WHERE kind IN ('session','task','handoff','handoff_card')")
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +120,8 @@ func readProjectSplits(tx *sql.Tx) (*projectSplits, error) {
 			u.tasks[id] = old
 		case "handoff":
 			u.handoffs[id] = old
+		case "handoff_card":
+			u.cards[id] = old
 		}
 	}
 	return u, moves.Err()
@@ -135,15 +145,9 @@ func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {
 	}
 	// A folder that was merged and later added again still belongs to its
 	// original location when restoring the pre-split project set.
-	dirs := projectDirs{}
-	for id, p := range u.originals {
-		for _, loc := range p.Locations {
-			dirs[place(loc)] = id
-		}
-	}
 	for id, p := range f.projects {
 		if _, known := u.parent[id]; !known && len(p.Locations) == 1 {
-			if original := dirs[place(p.Locations[0])]; original != "" {
+			if original := u.dirs[place(p.Locations[0])]; original != "" {
 				u.parent[id] = original
 			}
 		}
@@ -159,7 +163,8 @@ func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {
 		if id == original {
 			continue
 		}
-		if err := mergeLedgerRows(tx, id, original); err != nil {
+		// Offline restoration retains every note written since the split.
+		if err := moveLedgerRows(tx, id, original); err != nil {
 			return err
 		}
 		if f.projects[id].GetPinned() {
@@ -179,7 +184,11 @@ func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {
 		changed := id != s.ProjectId
 		s.ProjectId = id
 		for _, d := range s.Handoffs {
-			if original := u.owner(u.handoffs, d.Id, d.ProjectId); original != d.ProjectId {
+			original, ok := u.cards[key+"/"+d.Id]
+			if !ok {
+				original = u.owner(u.handoffs, d.Id, d.ProjectId)
+			}
+			if original != d.ProjectId {
 				d.ProjectId = original
 				changed = true
 			}

@@ -3,11 +3,8 @@ package hub
 import (
 	"database/sql"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -174,38 +171,43 @@ func (f *projectFleet) write(tx *sql.Tx) error {
 }
 
 func (f *projectFleet) split(tx *sql.Tx) error {
-	dirs := projectDirs{}
-	smiths := map[string][]*pb.SessionSummary{}
-	for _, key := range slices.Sorted(maps.Keys(f.sessions)) {
-		s := f.sessions[key]
-		if s.Role == pb.SessionRole_SESSION_ROLE_KEEPER {
-			smiths[s.ProjectId] = append(smiths[s.ProjectId], s)
-		}
+	plan, err := planFolderSplit(f)
+	if err != nil {
+		return err
 	}
-	at := time.Now().UnixMilli()
-	for _, id := range slices.Sorted(maps.Keys(f.projects)) {
-		p := f.projects[id]
-		if err := f.splitLocations(tx, p, smiths[id], dirs, at); err != nil {
-			return fmt.Errorf("splitting project %q: %w", id, err)
-		}
+	if err := f.writeSplitProjects(tx, plan); err != nil {
+		return err
 	}
 	for key, s := range f.sessions {
 		id := ""
 		if s.Role != fireKeeperRole {
-			id = dirs.deepest(s.Ref.MachineId, s.Ref.EnvId, s.Cwd)
+			id = plan.destination(s.ProjectId, s.Ref.MachineId, s.Ref.EnvId, s.Cwd)
+		}
+		changed := false
+		for _, card := range s.Handoffs {
+			if target := plan.folded[card.ProjectId]; target != "" {
+				if err := recordProjectMove(tx, "handoff_card", key+"/"+card.Id, card.ProjectId, target); err != nil {
+					return err
+				}
+				card.ProjectId = target
+				changed = true
+			}
 		}
 		if id != s.ProjectId {
 			if err := recordProjectMove(tx, kindSession, key, s.ProjectId, id); err != nil {
 				return err
 			}
 			s.ProjectId = id
+			changed = true
+		}
+		if changed {
 			f.changes = append(f.changes, Change{kindSession, key, s})
 		}
 	}
 	for key, t := range f.tasks {
 		leader := splitKey(t.LeaderSessionId)
 		cwd := orElse(t.Dir, f.sessions[t.LeaderSessionId].GetCwd())
-		id := dirs.deepest(leader.MachineId, leader.EnvId, cwd)
+		id := plan.destination(t.ProjectId, leader.MachineId, leader.EnvId, cwd)
 		if id != "" && id != t.ProjectId {
 			if err := recordProjectMove(tx, kindTask, key, t.ProjectId, id); err != nil {
 				return err
@@ -214,78 +216,24 @@ func (f *projectFleet) split(tx *sql.Tx) error {
 			f.changes = append(f.changes, Change{kindTask, key, t})
 		}
 	}
-	if err := f.splitEntries(tx); err != nil {
+	if err := f.recordEntryMoves(tx); err != nil {
 		return err
 	}
-	return f.write(tx)
-}
-
-// With overlapping roots the Smith belongs to the deepest one. Session keys
-// order equally recent Smiths deterministically.
-func smithLocation(p *pb.Project, smiths []*pb.SessionSummary) int {
-	best := 0
-	var newest *pb.SessionSummary
-	for _, s := range smiths {
-		if newest != nil && newest.UpdatedAtMs >= s.UpdatedAtMs {
-			continue
-		}
-		depth := 0
-		dir := directoryPath(s.Cwd)
-		for i, loc := range p.Locations {
-			at := place(loc)
-			if at.machine == s.Ref.MachineId && at.env == s.Ref.EnvId && len(at.path) > depth && containsDir(at.path, dir) {
-				best, depth, newest = i, len(at.path), s
-			}
-		}
-	}
-	return best
-}
-
-func (f *projectFleet) splitLocations(tx *sql.Tx, old *pb.Project, smiths []*pb.SessionSummary, dirs projectDirs, at int64) error {
-	if len(old.Locations) == 0 {
-		return fmt.Errorf("no recorded location")
-	}
-	anchor := smithLocation(old, smiths)
-	remote := ""
-	for _, key := range old.Keys {
-		if !strings.HasPrefix(key, "local:") {
-			remote = key
-			break
-		}
-	}
-	seen := map[projectDir]bool{}
-	for i, loc := range old.Locations {
-		where := place(loc)
-		if !validID(where.machine) || !validID(where.env) || where.path == "" {
-			return fmt.Errorf("invalid location %v", loc)
-		}
-		if seen[where] {
-			continue
-		}
-		seen[where] = true
-		if other := dirs[where]; other != "" {
-			return fmt.Errorf("location %v is already owned by %q", loc, other)
-		}
-		p := &pb.Project{Id: old.Id, Name: old.Name, CreatedAtMs: old.CreatedAtMs, Pinned: old.Pinned, Remote: remote,
-			Keys: []string{locationKey(loc)}, Locations: []*pb.ProjectLocation{loc}}
-		var original []byte
-		if i == anchor {
-			var err error
-			original, err = proto.Marshal(old)
-			if err != nil {
-				return err
-			}
-		} else {
-			p.Id, p.Name, p.CreatedAtMs = ledgerID(), projectFolderName(loc.Dir), at
-		}
-		_, err := tx.Exec("INSERT INTO project_splits(project_id,original_id,machine_id,env_id,dir,split_at_ms,original_data) VALUES(?,?,?,?,?,?,?)", p.Id, old.Id, loc.MachineId, loc.EnvId, loc.Dir, at, original)
-		if err != nil {
+	for _, row := range splitLedgerTables {
+		// An attributable entry already has its precise destination. All
+		// remaining rows of a folded original follow its recorded owner.
+		journal := `INSERT INTO project_split_moves(kind,id,original_id,project_id)
+			SELECT ?,r.id,r.project_id,p.project_id
+			FROM ` + row.table + ` AS r JOIN project_split_moves AS p ON p.id=r.project_id
+			WHERE p.kind='project' ON CONFLICT(kind,id) DO NOTHING`
+		if _, err := tx.Exec(journal, row.kind); err != nil {
 			return err
 		}
-		dirs[where] = p.Id
-		f.changes = append(f.changes, Change{kindProject, p.Id, p})
+		if _, err := tx.Exec("UPDATE "+row.table+" SET project_id=m.project_id FROM project_split_moves m WHERE m.kind=? AND m.id="+row.table+".id", row.kind); err != nil {
+			return err
+		}
 	}
-	return nil
+	return f.write(tx)
 }
 
 func recordProjectMove(tx *sql.Tx, kind, key, old, next string) error {
@@ -293,7 +241,7 @@ func recordProjectMove(tx *sql.Tx, kind, key, old, next string) error {
 	return err
 }
 
-func (f *projectFleet) splitEntries(tx *sql.Tx) error {
+func (f *projectFleet) recordEntryMoves(tx *sql.Tx) error {
 	rows, err := tx.Query("SELECT id,project_id,source,ref FROM ledger_entries WHERE source IN (?,?)", pb.LedgerSource_LEDGER_SOURCE_SESSION, pb.LedgerSource_LEDGER_SOURCE_TASK)
 	if err != nil {
 		return err
@@ -315,13 +263,5 @@ func (f *projectFleet) splitEntries(tx *sql.Tx) error {
 			}
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	_, err = tx.Exec(`UPDATE ledger_entries SET project_id=m.project_id FROM project_split_moves AS m
-		WHERE m.kind='entry' AND ledger_entries.id=m.id`)
-	return err
+	return rows.Err()
 }

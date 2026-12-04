@@ -114,14 +114,15 @@ func (s *Store) ledgerAnchor(project, id string, fallback int64) (int64, error) 
 	if errors.Is(err, sql.ErrNoRows) {
 		// A pre-split Smith may have saved a cursor to an entry that now
 		// lives in a sibling folder. Its original sequence remains a valid
-		// boundary for the original project, without disclosing that entry.
+		// boundary for the original project or the owner it folded into.
 		state, metaErr := s.Meta(splitMarker)
 		if metaErr != nil {
 			return 0, metaErr
 		}
 		if state == "split" {
 			err = s.db.QueryRow(`SELECT e.seq FROM project_split_moves m JOIN ledger_entries e ON e.id=m.id
-				WHERE m.kind='entry' AND m.id=? AND m.original_id=?`, id, project).Scan(&seq)
+				LEFT JOIN project_split_moves fold ON fold.kind='project' AND fold.id=m.original_id
+				WHERE m.kind='entry' AND m.id=? AND COALESCE(fold.project_id, m.original_id)=?`, id, project).Scan(&seq)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, errNotFound("ledger cursor")

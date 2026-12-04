@@ -56,17 +56,19 @@ func locationKey(loc *pb.ProjectLocation) string {
 	return "dir:" + loc.MachineId + ":" + loc.EnvId + ":" + loc.Dir
 }
 
-type projectDirs map[projectDir]string
+type directoryIndex[T any] map[projectDir]T
+
+type projectDirs = directoryIndex[string]
 
 func place(loc *pb.ProjectLocation) projectDir {
 	return projectDir{loc.GetMachineId(), loc.GetEnvId(), directoryPath(loc.GetDir())}
 }
 
-func (dirs projectDirs) deepest(machine, env, dir string) string {
+func (dirs directoryIndex[T]) deepest(machine, env, dir string) T {
 	p := projectDir{machine, env, directoryPath(dir)}
 	for p.path != "" {
-		if id := dirs[p]; id != "" {
-			return id
+		if value, ok := dirs[p]; ok {
+			return value
 		}
 		i := strings.LastIndexByte(p.path, '/')
 		if i < 0 || p.path == "/" || (i < 2 && strings.HasPrefix(p.path, "//")) {
@@ -74,7 +76,8 @@ func (dirs projectDirs) deepest(machine, env, dir string) string {
 		}
 		p.path = p.path[:max(1, i)]
 	}
-	return ""
+	var zero T
+	return zero
 }
 
 // The remote is display metadata. A missing or local Git identity has none.

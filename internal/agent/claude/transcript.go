@@ -82,6 +82,7 @@ type attachment struct {
 }
 
 type message struct {
+	ID      string          `json:"id"`
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
 	Model   string          `json:"model"`

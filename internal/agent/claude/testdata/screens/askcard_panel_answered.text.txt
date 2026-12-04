@@ -1,0 +1,48 @@
+                                                                                                              │                                                                                      ✕
+ ▐▛███▛█   Claude Code v2.1.325                                                                               │                                                                       /diff to close
+                                                                                                              │
+ ▝▝   ▝▝   /tmp/project                                                                                       │
+                                                                                                              │
+⚠ Safe mode: all customizations are disabled (CLAUDE.md, skills, plugins, hooks, MCP, agents, and more)       │
+  Restart without --safe-mode to re-enable                                                                    │
+                                                                                                              │
+❯ /diff                                                                                                       │
+  ⎿  Diff panel shown                                                                                         │
+                                                                                                              │
+❯ Immediately call AskUserQuestion with exactly this JSON. Preserve every character. After submission reply   │
+  only with Answer recorded. {"questions":[{"question":"公司 hub 拿不到新版：仓库是私有的，hub                │
+  自己检查更新、一行安装用的 GitHub 下载地址都要公开才能访问；而且最近一次 GitHub Release 停在 11-30（build   │
+  1116），之后 5 次只发到了家里的 hub。发布文件放哪里，公司那边才能直接下载和自动更新？","header":"发布放哪", │
+  "multiSelect":false,"options":[{"label":"单独公开的发布仓库                                                 │
+  (Recommended)","description":"新建一个只放签名安装包的公开仓库（如                                          │
+  bonfire-releases），源码仓库继续私有。公司 hub 的更新地址指过去，一行安装、hub                              │
+  自检更新、桌面端安装包都能直接下。程序已去掉本机路径，签名照旧验。"},{"label":"源码仓库直接公开","descripti │
+  on":"本来就打算开源。最省事，现有机制全部直接可用；但要先确认历史提交里没有个人信息（之前有几处 a-gateway   │
+  漏进过已推送的提交）。"},{"label":"保持私有，hub 带 token 下载","description":"公司 hub 配一个只读的 GitHub │
+  token，从私有仓库下载。要改 hub 的下载代码，token 要放在公司服务器上。"}]},{"question":"公司 hub            │                                No changes this session
+  自己的更新：现在 hub 发现新版只会提醒你，要你在服务器上手动跑 firelink                                      │
+  update。要不要让它自己装？","header":"hub 自更新","multiSelect":false,"options":[{"label":"夜里自动装       │
+  (Recommended)","description":"装一个系统定时任务，每天夜里（比如 3 点）检查，有新版就验签、换上、重启       │
+  hub，再把新的 daemon                                                                                        │
+  和桌面端发给公司电脑。可以关。"},{"label":"只提醒，手动装","description":"保持现在这样：App                 │
+  里提醒有新版，你在服务器上跑一条命令。"}]}]}                                                                │
+                                                                                                              │
+⏺ User answered Claude's questions:                                                                           │
+  ⎿  · 公司 hub 拿不到新版：仓库是私有的，hub 自己检查更新、一行安装用的 GitHub                               │
+     下载地址都要公开才能访问；而且最近一次 GitHub Release 停在 11-30（build 1116），之后 5 次只发到了家里的  │
+     hub。发布文件放哪里，公司那边才能直接下载和自动更新？ → 单独公开的发布仓库 (Recommended)                 │
+     · 公司 hub 自己的更新：现在 hub 发现新版只会提醒你，要你在服务器上手动跑 firelink                        │
+     update。要不要让它自己装？ → 夜里自动装 (Recommended)                                                    │
+                                                                                                              │
+⏺ Answer recorded.                                                                                            │
+                                                                                                              │
+✻ Churned for 7s · done 12:44 PM                                                                              │
+                                                                                                              │
+                                                                                                              │
+                                                                                                              │+1 file edited before this session (show)
+                                                                                                              │
+                                                                                          ◐ medium · /effort  │
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents

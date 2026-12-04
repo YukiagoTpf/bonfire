@@ -12,9 +12,8 @@ import (
 )
 
 // AskUserQuestion waits in the transcript as a tool_use, written as the
-// form comes up, until the tool_result with its id comes back: answered,
-// or cancelled with Esc. Its input has every question of the form; the
-// screen shows one at a time (form.go).
+// form comes up, until its tool_result or a later turn. Its input has
+// every question of the form; the screen shows one at a time (form.go).
 
 var _ agent.QuestionForms = (*Adapter)(nil)
 
@@ -22,8 +21,7 @@ const (
 	// How far back a watch starts in a long transcript: older calls belong
 	// to turns long over.
 	askTail = 4 << 20
-	// Calls kept waiting: one left behind (the conversation went back past
-	// it) never gets its result.
+	// Bound the number of parallel calls in one assistant message.
 	askKeep = 8
 )
 
@@ -58,10 +56,11 @@ func askQuestions(input json.RawMessage) *pb.Questions {
 func (a *Adapter) WatchForms(path string) agent.FormWatch { return &askWatch{path: path} }
 
 type askWatch struct {
-	path    string
-	off     int64
-	rest    []byte
-	waiting []agent.FormCall
+	path      string
+	off       int64
+	rest      []byte
+	messageID string // assistant message containing the waiting calls
+	waiting   []agent.FormCall
 }
 
 func (w *askWatch) Waiting() (*agent.FormCall, error) {
@@ -77,7 +76,7 @@ func (w *askWatch) Waiting() (*agent.FormCall, error) {
 	size := fi.Size()
 	if size < w.off {
 		// Replaced: start over.
-		w.off, w.rest, w.waiting = 0, nil, nil
+		w.off, w.rest, w.waiting, w.messageID = 0, nil, nil, ""
 	}
 	start, skip := w.off, false
 	if start == 0 && size > askTail {
@@ -116,18 +115,36 @@ func (w *askWatch) Waiting() (*agent.FormCall, error) {
 }
 
 func (w *askWatch) line(l []byte) {
-	asks := bytes.Contains(l, []byte(`"`+toolAskUserQuestion+`"`))
-	results := len(w.waiting) > 0 && bytes.Contains(l, []byte(`"tool_result"`))
-	if !asks && !results {
+	if len(w.waiting) == 0 && !bytes.Contains(l, []byte(`"`+toolAskUserQuestion+`"`)) {
 		return
 	}
 	var r record
 	if json.Unmarshal(l, &r) != nil || r.Message == nil || r.IsSidechain {
 		return
 	}
-	for _, b := range contentBlocks(r.Message.Content) {
+	blocks := contentBlocks(r.Message.Content)
+	switch r.Type {
+	case "assistant":
+		id := r.Message.ID
+		if id != "" && w.messageID != "" && id != w.messageID {
+			w.waiting = nil
+		}
+		if len(w.waiting) == 0 || id != "" {
+			w.messageID = id
+		}
+	case "user":
+		// An unrelated tool_result may be a sibling of the question.
+		// Any other user input starts a new turn, including mixed content.
+		if len(blocks) == 0 || slices.ContainsFunc(blocks, func(b block) bool { return b.Type != "tool_result" }) {
+			w.waiting = nil
+			return
+		}
+	default:
+		return
+	}
+	for _, b := range blocks {
 		switch {
-		case b.Type == "tool_use" && b.Name == toolAskUserQuestion && b.ID != "":
+		case r.Type == "assistant" && b.Type == "tool_use" && b.Name == toolAskUserQuestion && b.ID != "":
 			if !slices.ContainsFunc(w.waiting, func(c agent.FormCall) bool { return c.ID == b.ID }) {
 				w.waiting = append(w.waiting, agent.FormCall{ID: b.ID, Questions: askQuestions(b.Input)})
 				if len(w.waiting) > askKeep {

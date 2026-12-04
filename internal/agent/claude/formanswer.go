@@ -464,11 +464,7 @@ func readFormNow(ctx context.Context, d agent.Driver) (*form, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines := screen.Parse(ansi)
-	texts := make([]string, len(lines))
-	for i, l := range lines {
-		texts[i] = strings.TrimRight(l.Text(), "  ")
-	}
+	lines, texts := screenRows(ansi)
 	return readForm(lines, texts, findInputBox(texts)), nil
 }
 

@@ -289,6 +289,11 @@ public nonisolated struct Bonfire_V1_Project: Sendable {
 
   public var rev: UInt64 = 0
 
+  /// Normalized remote of the checkout (as DaemonSession.repo_key without
+  /// "local:"), for display only: projects are never matched or merged by it
+  /// (docs/ledger.md §2). Empty for folders without a remote.
+  public var remote: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -938,6 +943,11 @@ public nonisolated struct Bonfire_V1_ProjectContextRequest: Sendable {
 
   public var sinceID: String = String()
 
+  /// The session's checkout root, or its working folder when not in git. The
+  /// hub picks the project whose folder on this machine and environment
+  /// contains it (docs/ledger.md §2). Older daemons omit it.
+  public var dir: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1010,8 +1020,9 @@ public nonisolated struct Bonfire_V1_FolderEntry: Sendable {
   /// A git checkout's root (suggestions), or inside one (subfolder listing).
   public var git: Bool = false
 
-  /// "recent" (a session ran there), "workspace" (a herdr workspace),
-  /// "scan" (found under common folders), "child" (subfolder of a typed path).
+  /// "running" (an agent session is there now), "workspace" (a herdr
+  /// workspace), "recent" (a session ran there), "scan" (found under common
+  /// folders), "child" (subfolder of a typed path).
   public var source: String = String()
 
   /// When a session last ran there, if known (Unix milliseconds).
@@ -1019,6 +1030,17 @@ public nonisolated struct Bonfire_V1_FolderEntry: Sendable {
 
   /// Filled by the hub: the project this folder already belongs to here.
   public var projectID: String = String()
+
+  /// Current branch when the folder is a checkout; empty when detached or
+  /// not in git.
+  public var branch: String = String()
+
+  /// Normalized remote (as Project.remote), a hint for grouping checkouts of
+  /// one repository; never used to merge them.
+  public var remote: String = String()
+
+  /// For "running": the agent there now ("claude", "codex", ...).
+  public var agent: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1121,6 +1143,9 @@ public nonisolated struct Bonfire_V1_FolderCheck: Sendable {
   /// As DaemonSession.repo_key; empty when dir is not in git.
   public var repoKey: String = String()
 
+  /// Current branch, as FolderEntry.branch.
+  public var branch: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1152,7 +1177,7 @@ nonisolated extension Bonfire_V1_FireKeeperSwapPhase: SwiftProtobuf._ProtoNamePr
 
 nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Project"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}keys\0\u{1}locations\0\u{3}created_at_ms\0\u{1}pinned\0\u{1}rev\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}keys\0\u{1}locations\0\u{3}created_at_ms\0\u{1}pinned\0\u{1}rev\0\u{1}remote\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1167,6 +1192,7 @@ nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._
       case 5: try { try decoder.decodeSingularInt64Field(value: &self.createdAtMs) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.pinned) }()
       case 7: try { try decoder.decodeSingularUInt64Field(value: &self.rev) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.remote) }()
       default: break
       }
     }
@@ -1194,6 +1220,9 @@ nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._
     if self.rev != 0 {
       try visitor.visitSingularUInt64Field(value: self.rev, fieldNumber: 7)
     }
+    if !self.remote.isEmpty {
+      try visitor.visitSingularStringField(value: self.remote, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1205,6 +1234,7 @@ nonisolated extension Bonfire_V1_Project: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.createdAtMs != rhs.createdAtMs {return false}
     if lhs.pinned != rhs.pinned {return false}
     if lhs.rev != rhs.rev {return false}
+    if lhs.remote != rhs.remote {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2512,7 +2542,7 @@ nonisolated extension Bonfire_V1_AgentLedgerReply: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ProjectContextRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}repo_key\0\u{1}delta\0\u{3}since_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{3}repo_key\0\u{1}delta\0\u{3}since_id\0\u{1}dir\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2524,6 +2554,7 @@ nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, S
       case 2: try { try decoder.decodeSingularStringField(value: &self.repoKey) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.delta) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.sinceID) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.dir) }()
       default: break
       }
     }
@@ -2542,6 +2573,9 @@ nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, S
     if !self.sinceID.isEmpty {
       try visitor.visitSingularStringField(value: self.sinceID, fieldNumber: 4)
     }
+    if !self.dir.isEmpty {
+      try visitor.visitSingularStringField(value: self.dir, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2550,6 +2584,7 @@ nonisolated extension Bonfire_V1_ProjectContextRequest: SwiftProtobuf.Message, S
     if lhs.repoKey != rhs.repoKey {return false}
     if lhs.delta != rhs.delta {return false}
     if lhs.sinceID != rhs.sinceID {return false}
+    if lhs.dir != rhs.dir {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2687,7 +2722,7 @@ nonisolated extension Bonfire_V1_GitCommit: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_FolderEntry: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".FolderEntry"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}path\0\u{1}name\0\u{1}git\0\u{1}source\0\u{3}used_at_ms\0\u{3}project_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}path\0\u{1}name\0\u{1}git\0\u{1}source\0\u{3}used_at_ms\0\u{3}project_id\0\u{1}branch\0\u{1}remote\0\u{1}agent\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2701,6 +2736,9 @@ nonisolated extension Bonfire_V1_FolderEntry: SwiftProtobuf.Message, SwiftProtob
       case 4: try { try decoder.decodeSingularStringField(value: &self.source) }()
       case 5: try { try decoder.decodeSingularInt64Field(value: &self.usedAtMs) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.branch) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.remote) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.agent) }()
       default: break
       }
     }
@@ -2725,6 +2763,15 @@ nonisolated extension Bonfire_V1_FolderEntry: SwiftProtobuf.Message, SwiftProtob
     if !self.projectID.isEmpty {
       try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 6)
     }
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 7)
+    }
+    if !self.remote.isEmpty {
+      try visitor.visitSingularStringField(value: self.remote, fieldNumber: 8)
+    }
+    if !self.agent.isEmpty {
+      try visitor.visitSingularStringField(value: self.agent, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2735,6 +2782,9 @@ nonisolated extension Bonfire_V1_FolderEntry: SwiftProtobuf.Message, SwiftProtob
     if lhs.source != rhs.source {return false}
     if lhs.usedAtMs != rhs.usedAtMs {return false}
     if lhs.projectID != rhs.projectID {return false}
+    if lhs.branch != rhs.branch {return false}
+    if lhs.remote != rhs.remote {return false}
+    if lhs.agent != rhs.agent {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2912,7 +2962,7 @@ nonisolated extension Bonfire_V1_CheckFolder: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_FolderCheck: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".FolderCheck"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}dir\0\u{3}repo_root\0\u{3}repo_key\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}dir\0\u{3}repo_root\0\u{3}repo_key\0\u{1}branch\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2923,6 +2973,7 @@ nonisolated extension Bonfire_V1_FolderCheck: SwiftProtobuf.Message, SwiftProtob
       case 1: try { try decoder.decodeSingularStringField(value: &self.dir) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.repoRoot) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.repoKey) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.branch) }()
       default: break
       }
     }
@@ -2938,6 +2989,9 @@ nonisolated extension Bonfire_V1_FolderCheck: SwiftProtobuf.Message, SwiftProtob
     if !self.repoKey.isEmpty {
       try visitor.visitSingularStringField(value: self.repoKey, fieldNumber: 3)
     }
+    if !self.branch.isEmpty {
+      try visitor.visitSingularStringField(value: self.branch, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2945,6 +2999,7 @@ nonisolated extension Bonfire_V1_FolderCheck: SwiftProtobuf.Message, SwiftProtob
     if lhs.dir != rhs.dir {return false}
     if lhs.repoRoot != rhs.repoRoot {return false}
     if lhs.repoKey != rhs.repoKey {return false}
+    if lhs.branch != rhs.branch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

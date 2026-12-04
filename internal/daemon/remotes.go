@@ -425,6 +425,9 @@ func (r *remoteEnv) ended(rest time.Duration) {
 // machine's policy allows.
 func (r *remoteEnv) call(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
 	if r.plugin != nil {
+		if folderRequest(req) {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "plugin environments cannot browse project folders")
+		}
 		if err := r.w.policy.allows(req); err != nil {
 			return nil, err
 		}
@@ -495,8 +498,8 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	r.w.log.Info("environment up", "env", r.id, "by", r.String(), "version", hello.GetDaemonVersion())
 	welcome := &pb.DaemonWelcome{Cursors: cursors}
 	if up, ok := r.w.uplink().(*connUplink); r.plugin == nil && ok {
+		welcome.MachineId = up.machine
 		if up.ledger != nil {
-			welcome.MachineId = up.machine
 			welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedger)
 			if up.syncLedger {
 				welcome.Capabilities = append(welcome.Capabilities, protocol.CapLedgerSync)
@@ -532,6 +535,9 @@ func (r *remoteEnv) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 	if u := ev.GetEnvUpdate(); u != nil {
 		id = u.GetEnv().GetEnvId()
 		own = id == r.id
+		if info := u.GetEnv(); r.plugin != nil && info != nil {
+			info.Caps = slices.DeleteFunc(info.Caps, func(c string) bool { return c == protocol.EnvCapFolders })
+		}
 	}
 	if !own {
 		r.w.log.Warn("dropping an event for another environment", "env", r.id, "for", id)

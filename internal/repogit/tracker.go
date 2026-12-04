@@ -99,14 +99,7 @@ func (t *Tracker) Observe(report *pb.SessionsReport) {
 			continue
 		}
 		live[s.SessionId] = loc
-		id := loc.id()
-		if old, ok := t.locations[id]; ok {
-			if old.Key != loc.Key {
-				t.locations[id], t.due[id] = loc, true
-			}
-		} else if len(t.locations) < 1000 {
-			t.locations[id], t.due[id] = loc, true
-		}
+		t.trackLocked(loc)
 	}
 	for id, gone := range t.sessions[report.EnvId] {
 		if next, ok := live[id]; !ok || next.id() != gone.id() {
@@ -116,6 +109,34 @@ func (t *Tracker) Observe(report *pb.SessionsReport) {
 		}
 	}
 	t.sessions[report.EnvId] = live
+	t.wakeLocked()
+}
+
+// WatchCheckout registers an explicitly picked checkout even if this
+// environment has never had an agent session in it.
+func (t *Tracker) WatchCheckout(env, root, key string) {
+	if t == nil || env == "" || root == "" || key == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.trackLocked(location{Env: env, Root: root, Key: key}) {
+		t.saveLocked()
+		t.wakeLocked()
+	}
+}
+
+func (t *Tracker) trackLocked(loc location) bool {
+	id := loc.id()
+	old, ok := t.locations[id]
+	if ok && old.Key == loc.Key || !ok && len(t.locations) >= 1000 {
+		return false
+	}
+	t.locations[id], t.due[id] = loc, true
+	return true
+}
+
+func (t *Tracker) wakeLocked() {
 	if len(t.due) != 0 {
 		select {
 		case t.wake <- struct{}{}:
@@ -184,6 +205,10 @@ func (t *Tracker) advance(loc location, head string) {
 	}
 	loc.Head = head
 	t.locations[id] = loc
+	t.saveLocked()
+}
+
+func (t *Tracker) saveLocked() {
 	if t.file != "" {
 		if err := saveLocations(t.file, slices.Collect(maps.Values(t.locations))); err != nil {
 			t.log.Warn("cannot save ledger Git cursor", "err", err)

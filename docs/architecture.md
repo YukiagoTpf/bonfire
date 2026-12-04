@@ -280,6 +280,7 @@ Agy 的原生对话记录用 `GENERIC` 条目记工具结果，没有调用编�
   - fleet 对象：机器、环境、会话、交互、人设图的说明，每个带最后一次变化的 `rev`；删掉的留墓碑，给还在追赶的客户端；
   - 项目、目录 key 和任务有各自的表。项目和任务与 fleet 对象同一事务写入。流水和沉淀单独查询，沉淀保留旧版本。转交在 hub 里持久化（`ledger.md` 第 4、6 节）；
   - 首次启动旧库时，先用 `VACUUM INTO` 备份，再按目录拆分项目。`project_splits` 和 `project_split_moves` 记录原身份和数据归属，和 fleet 的修订一起提交（`ledger.md` 第 2.6 节）。
+  - 要撤回拆分，先停掉使用这个数据目录的 `firelink serve`，再用同一份配置运行 `firelink projects unsplit`。命令和服务共用数据目录锁。撤回后会保留备份，重启时会识别撤回标记。
   - 条目、轮，和每个会话的副本读到对话记录的哪里；
   - 推送设备和偏好、iPhone 实时活动的 token；
   - 人设图本身，每个模型家族一张（`persona_images`，`protocol.md` 第 5.3 节）；

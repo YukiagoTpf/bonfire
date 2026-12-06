@@ -248,3 +248,130 @@ func listRank(_ s: HubSession) -> Int {
 func workingSince(_ s: SessionSummary) -> Int64 {
     s.turnStartedAtMs > 0 ? s.turnStartedAtMs : s.updatedAtMs
 }
+
+/// Capability gating, confirmation copy, error mapping, and path matching for 「移除项目」
+/// (docs/protocol.md §5.9, docs/ui-guidelines.md §1.5, §5.4, §5.7, §6.1).
+enum ProjectRemoval {
+    static let confirmMessage = "只从列表里拿掉，文件夹不动。会话会归到上一级项目或独行；任务和账本保留，再添加这个文件夹就会回来。"
+
+    static func confirmTitle(projectName: String) -> String {
+        "移除项目「\(projectTitle(projectName))」？"
+    }
+
+    /// Owner only, online, hub granted `remove_project`, and project is canonical.
+    static func canRemove(
+        isOnline: Bool,
+        role: String,
+        capabilities: [String],
+        isCanonical: Bool
+    ) -> Bool {
+        isOnline && role == "owner" && capabilities.contains("remove_project") && isCanonical
+    }
+
+    /// Maps `RemoveProject` errors per ui-guidelines 5.4 and 5.7.
+    static func errorMessage(_ error: Error) -> (text: String, maybeDone: Bool) {
+        guard let e = error as? HubError else {
+            return ("没移除成：\(plainReason(error) ?? "再试一次")", false)
+        }
+        if e.inFlight || e.code == "timeout" {
+            return ("可能已经移除了，请看看项目列表", true)
+        }
+        switch e.code {
+        case "not_found":
+            return ("没移除成：这个项目已经不在了", false)
+        case "forbidden":
+            return ("没移除成：只有 owner 设备能移除项目", false)
+        case "disconnected":
+            return ("没移除成：没连上 Firelink", false)
+        case "unsupported":
+            return ("没移除成：这个 Firelink 还不支持移除项目", false)
+        default:
+            let reason = plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)
+            return ("没移除成：\(reason)", false)
+        }
+    }
+
+    /// Removes `projectId` from `fleet.projects` and re-homes its sessions to the deepest
+    /// remaining project root on the same `(machineId, envId)`, or clears `projectID` to solo.
+    @discardableResult
+    static func applyRemoval(_ fleet: inout Fleet, projectId: String) -> HubProject? {
+        guard let removed = fleet.projects.removeValue(forKey: projectId) else { return nil }
+        for (k, var s) in fleet.sessions where !s.isFireKeeper && s.projectID == projectId {
+            s.projectID = deepestProjectId(
+                in: fleet.projects,
+                machineId: s.ref.machineID,
+                envId: s.ref.envID,
+                cwd: s.cwd
+            )
+            fleet.sessions[k] = s
+        }
+        return removed
+    }
+
+    /// Finds the deepest canonical project root on `(machineId, envId)` containing `cwd`,
+    /// or `""` when none matches (docs/ledger.md §2.3).
+    static func deepestProjectId(
+        in projects: [String: HubProject],
+        machineId: String,
+        envId: String,
+        cwd: String
+    ) -> String {
+        let cleanCwd = stripTrailingSeparator(cwd)
+        guard !cleanCwd.isEmpty else { return "" }
+        var bestId = ""
+        var bestLen = -1
+        for p in projects.values {
+            for loc in p.locations where loc.machineID == machineId && (envId.isEmpty || loc.envID == envId) {
+                let root = stripTrailingSeparator(loc.dir)
+                guard !root.isEmpty else { continue }
+                if isSubpath(cleanCwd, root: root), root.count > bestLen {
+                    bestLen = root.count
+                    bestId = p.id
+                }
+            }
+        }
+        return bestId
+    }
+
+    static func stripTrailingSeparator(_ path: String) -> String {
+        var s = path.trimmingCharacters(in: .whitespaces)
+        while s.count > 1 && (s.hasSuffix("/") || s.hasSuffix("\\")) {
+            s.removeLast()
+        }
+        return s
+    }
+
+    static func isSubpath(_ cwd: String, root: String) -> Bool {
+        let isWin = root.contains("\\") || (root.count >= 2 && root[root.index(after: root.startIndex)] == ":")
+        if isWin {
+            let normCwd = cwd.replacingOccurrences(of: "/", with: "\\")
+            let normRoot = root.replacingOccurrences(of: "/", with: "\\")
+            if normCwd.caseInsensitiveCompare(normRoot) == .orderedSame { return true }
+            let prefix = normRoot.hasSuffix("\\") ? normRoot : normRoot + "\\"
+            return normCwd.lowercased().hasPrefix(prefix.lowercased())
+        }
+        if cwd == root { return true }
+        let prefix = root == "/" ? "/" : root + "/"
+        return cwd.hasPrefix(prefix)
+    }
+
+    /// Matches a project route/destination against a removed or disappeared project.
+    /// When the route carries a non-empty `routeProjectId`, it matches ONLY that ID
+    /// (never falling back to another project with the same name).
+    static func matchesProjectRoute(
+        routeName: String,
+        routeHubId: String?,
+        routeProjectId: String?,
+        hubId: String,
+        projectId: String?,
+        name: String,
+        defaultHubId: String? = nil
+    ) -> Bool {
+        let effectiveRouteHub = (routeHubId?.isEmpty == false) ? routeHubId : defaultHubId
+        if let effectiveRouteHub, effectiveRouteHub != hubId { return false }
+        if let routeProjectId, !routeProjectId.isEmpty {
+            return routeProjectId == projectId
+        }
+        return routeName == name
+    }
+}

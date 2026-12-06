@@ -16,6 +16,7 @@ struct ProjectLedgerPage: View {
     var embeddedSessionSections: () -> AnyView = { AnyView(EmptyView()) }
     var embeddedChangesSection: () -> AnyView = { AnyView(EmptyView()) }
     var embeddedOnOpenSession: ((String) -> Void)? = nil
+    var onMergedProject: ((String) -> Void)? = nil
 
     @Environment(Navigator.self) private var nav
     @Environment(PinnedProjects.self) private var pins
@@ -32,6 +33,8 @@ struct ProjectLedgerPage: View {
     // Header & menus
     @State private var showAllLocations = false
     @State private var renameOpen = false
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     // Sessions tab state (mirrors legacy ProjectPage)
     @State private var showEndedSessions = false
@@ -70,7 +73,8 @@ struct ProjectLedgerPage: View {
         embeddedInitialChanges: Bool = false,
         embeddedSessionSections: @escaping () -> AnyView = { AnyView(EmptyView()) },
         embeddedChangesSection: @escaping () -> AnyView = { AnyView(EmptyView()) },
-        embeddedOnOpenSession: ((String) -> Void)? = nil
+        embeddedOnOpenSession: ((String) -> Void)? = nil,
+        onMergedProject: ((String) -> Void)? = nil
     ) {
         self.hubs = hubs
         self.hub = hub
@@ -83,6 +87,7 @@ struct ProjectLedgerPage: View {
         self.embeddedSessionSections = embeddedSessionSections
         self.embeddedChangesSection = embeddedChangesSection
         self.embeddedOnOpenSession = embeddedOnOpenSession
+        self.onMergedProject = onMergedProject
         _activeProjectId = State(initialValue: initialProjectId)
         _tab = State(initialValue: embeddedMode && initialTab == .sessions ? .tasks : initialTab)
         _embeddedChangesActive = State(initialValue: embeddedMode && embeddedInitialChanges)
@@ -154,11 +159,13 @@ struct ProjectLedgerPage: View {
                     .navigationTitle(projectTitle(canonical.name))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar { projectToolbar }
+                    .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
             }
         }
             .onAppear {
                 model.onMerged = { targetId in
                     activeProjectId = targetId
+                    onMergedProject?(targetId)
                 }
                 if following == nil {
                     following = LedgerModel.Following(model)
@@ -300,6 +307,14 @@ struct ProjectLedgerPage: View {
                 }
                 if hub.canManageProjects {
                     Button("改项目名", systemImage: "character.cursor.ibeam") { renameOpen = true }
+                }
+                if hub.canRemoveProjects && fleet.projects[activeProjectId] != nil {
+                    Section {
+                        Button("移除项目", systemImage: "trash", role: .destructive) {
+                            removingProject = project
+                        }
+                        .disabled(removingProjectId == activeProjectId)
+                    }
                 }
             }
             .accessibilityLabel("更多项目操作")

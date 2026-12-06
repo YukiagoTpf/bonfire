@@ -23,6 +23,8 @@ struct HHomePage: View {
     @State private var board = NoticeBoard()
     /// The session whose end, or the Leader whose team's, waits for confirmation (6.1).
     @State private var ending: HubSession?
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
     @State private var scrollPosition = ScrollPosition(y: 0)
 
     private var activeSpaceId: String? { spaceId ?? hubs.activeHub?.id }
@@ -92,7 +94,16 @@ struct HHomePage: View {
                             NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) {
                                 HProjectListRow(project: p, subtitle: parts.subtitle, placeNote: note, state: state)
                             }
-                            .contextMenu { ProjectMenu(project: p, fleet: activeFleet) }
+                            .contextMenu {
+                                ProjectMenu(
+                                    project: p,
+                                    fleet: activeFleet,
+                                    canRemove: hubs.canRemoveProject(p),
+                                    isRemoving: removingProjectId == p.projectId
+                                ) {
+                                    removingProject = p
+                                }
+                            }
                             .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
                                 withAnimation(.smooth) { pins?.toggle(p.name) }
                             }
@@ -201,6 +212,7 @@ struct HHomePage: View {
         .animation(.snappy, value: board.shape)
         .environment(board)
         .endConfirmation($ending, hubs: hubs, board: board)
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }
 
     private func steadyNeedYou(_ current: [HNeedYouItem], kept: [String]?, live: [String: HubSession], home: HHome) -> [HNeedYouItem] {

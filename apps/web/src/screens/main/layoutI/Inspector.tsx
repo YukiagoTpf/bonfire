@@ -13,6 +13,7 @@ import { ScrollArea } from "@/ui/ScrollArea";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
+import { TruncatedPath, TruncatedText } from "@/ui/TruncatedText";
 
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
@@ -107,7 +108,7 @@ export function IInspector({
                 {project.machine ? (
                   <div className="flex items-center gap-2 px-4 py-1 text-sm text-text">
                     <ComputerIcon aria-hidden className="size-4 shrink-0 text-secondary" />
-                    <span className="truncate">{project.machine}</span>
+                    <TruncatedText className="min-w-0">{project.machine}</TruncatedText>
                   </div>
                 ) : (
                   <EmptyState title="还没有电脑信息" />
@@ -141,7 +142,11 @@ export function IInspector({
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{soloTitle}</span>
           <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
         </div>
-        <p className="truncate px-4 pt-3 pb-1 text-xs text-secondary">{nameOf(session)}</p>
+        <div className="px-4 pt-3 pb-1">
+          <TruncatedText as="p" size="xs" tone="secondary" className="w-full">
+            {nameOf(session)}
+          </TruncatedText>
+        </div>
         <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
           <ScrollArea
             aria-label="检视内容"
@@ -187,7 +192,11 @@ export function IInspector({
         </div>
         <IconButton icon={CloseIcon} size="sm" variant="ghost" label="收起检视" hint={`${MOD}I`} onClick={onClose} />
       </div>
-      <p className="truncate px-4 pt-3 pb-1 text-xs text-secondary">{nameOf(session)}</p>
+      <div className="px-4 pt-3 pb-1">
+        <TruncatedText as="p" size="xs" tone="secondary" className="w-full">
+          {nameOf(session)}
+        </TruncatedText>
+      </div>
       <div className="flex min-h-0 flex-1 flex-col" onScrollCapture={onScrollCapture}>
         <ScrollArea
           aria-label="检视内容"
@@ -320,8 +329,10 @@ export function Changes({ session, edits }: { session: Session; edits: FileEdit[
       {edits.length ? (
         <ul className="flex flex-col gap-1.5 px-4">
           {edits.map((e) => (
-            <li key={e.path} className="flex items-center gap-2 font-mono text-xs">
-              <span className="min-w-0 flex-1 truncate text-text select-text">{e.path}</span>
+            <li key={e.path} className="flex min-w-0 items-center gap-2 font-mono text-xs">
+              <TruncatedPath tone="text" className="min-w-0 flex-1">
+                {e.path}
+              </TruncatedPath>
               <span className="shrink-0 text-diff-added tabular-nums">+{e.added}</span>
               <span className="shrink-0 text-diff-removed tabular-nums">−{e.removed}</span>
             </li>

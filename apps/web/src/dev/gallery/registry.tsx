@@ -47,6 +47,7 @@ import {
   MarkdownShowcase,
   NoticesShowcase,
   RowsShowcase,
+  TruncatedShowcase,
 } from "./primitives";
 import { SurfacesShowcase } from "./surfaces";
 
@@ -613,6 +614,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
       buttons: showcase("按钮和图标", () => <ButtonsShowcase />),
       notices: showcase("提示行", () => <NoticesShowcase />),
       rows: showcase("列表行、状态、卡片", () => <RowsShowcase />),
+      truncated: showcase("截断与完整提示", () => <TruncatedShowcase />),
       avatars: showcase("头像", () => <AvatarsShowcase />),
       controls: showcase("胶囊、分段、菜单、确认框、面板、折叠", () => <ControlsShowcase />),
       fields: showcase("表单、选择、开关、浮层、提示、滚动区", () => <FieldsShowcase />),

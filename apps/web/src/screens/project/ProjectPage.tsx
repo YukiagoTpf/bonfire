@@ -18,6 +18,8 @@ import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
+import { Tooltip } from "@/ui/Tooltip";
+import { TruncatedPath, TruncatedText } from "@/ui/TruncatedText";
 
 import { BoardEntryRow } from "../board/BoardEntryRow";
 import { boardsForProject } from "../board/boardState";
@@ -220,7 +222,9 @@ export function ProjectPage({
           <div className={cn("flex items-center gap-2 px-2", short ? "min-h-11 py-1" : "min-h-12 py-1")}>
             {onBack ? <IconButton icon={BackIcon} label="返回" insetFocus onClick={onBack} /> : <span className="w-2" />}
             <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
-            <h1 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{project.name}</h1>
+            <TruncatedText as="h1" size="lg" weight="medium" tone="text" className="min-w-0 flex-1">
+              {project.name}
+            </TruncatedText>
             {project.pinned ? <Badge tone="neutral">已置顶</Badge> : null}
             {menu}
           </div>
@@ -265,7 +269,9 @@ export function ProjectPage({
             {mode === "tab" ? (
               <div className="flex items-center gap-2">
                 <ProjectAvatar project={project.name} projectId={project.id} repoAvatar={project.repoAvatar} size="sm" />
-                <h2 className="min-w-0 flex-1 truncate text-lg font-medium text-text">{project.name}</h2>
+                <TruncatedText as="h2" size="lg" weight="medium" tone="text" className="min-w-0 flex-1">
+                  {project.name}
+                </TruncatedText>
                 {project.pinned ? <Badge tone="neutral">已置顶</Badge> : null}
                 {menu}
               </div>
@@ -397,8 +403,10 @@ function ProjectDiffTab({
       {edits.length > 0 ? (
         <ul aria-label="改动的文件" className="flex flex-col gap-1.5">
           {edits.map((e) => (
-            <li key={e.path} className="flex items-center gap-2 font-mono text-xs">
-              <span className="min-w-0 flex-1 truncate text-text select-text">{e.path}</span>
+            <li key={e.path} className="flex min-w-0 items-center gap-2 font-mono text-xs">
+              <TruncatedPath tone="text" className="min-w-0 flex-1">
+                {e.path}
+              </TruncatedPath>
               <span className="shrink-0 text-diff-added tabular-nums">+{e.added}</span>
               <span className="shrink-0 text-diff-removed tabular-nums">−{e.removed}</span>
             </li>
@@ -409,21 +417,40 @@ function ProjectDiffTab({
         <ul aria-label="有改动的会话" className="flex flex-col gap-1">
           {sessions.map((s) => (
             <li key={s.id} className="flex">
-              <button
-                type="button"
-                onClick={() => onOpenSession?.(s.id)}
-                className="flex min-h-ctl-md min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
-              >
-                <span className="min-w-0 flex-1 truncate text-text">{nameOf(s)}</span>
-                <span className="shrink-0 tabular-nums">
-                  <span className="text-diff-added">+{s.linesAdded ?? 0}</span> <span className="text-diff-removed">−{s.linesRemoved ?? 0}</span>
-                </span>
-              </button>
+              <SessionDiffRowButton session={s} onOpenSession={onOpenSession} />
             </li>
           ))}
         </ul>
       ) : null}
     </div>
+  );
+}
+
+function SessionDiffRowButton({
+  session,
+  onOpenSession,
+}: {
+  session: ReturnType<typeof useHub>["sessions"][number];
+  onOpenSession?: OpenSession;
+}) {
+  const [truncated, setTruncated] = useState(false);
+  const name = nameOf(session);
+  return (
+    <Tooltip label={name} variant="wrap" disabled={!truncated}>
+      <button
+        type="button"
+        onClick={() => onOpenSession?.(session.id)}
+        className="flex min-h-ctl-md min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs text-secondary outline-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+      >
+        <TruncatedText tone="text" focusable={false} noTooltip onTruncatedChange={setTruncated} className="min-w-0 flex-1">
+          {name}
+        </TruncatedText>
+        <span className="shrink-0 tabular-nums">
+          <span className="text-diff-added">+{session.linesAdded ?? 0}</span>{" "}
+          <span className="text-diff-removed">−{session.linesRemoved ?? 0}</span>
+        </span>
+      </button>
+    </Tooltip>
   );
 }
 
@@ -436,8 +463,8 @@ function LocationRow({ loc }: { loc: ProjectLocationView }) {
     setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <li className="flex items-center gap-1.5 text-xs text-secondary">
-      <span className="min-w-0 flex-1 truncate font-mono select-text">{line}</span>
+    <li className="flex min-w-0 items-center gap-1.5 text-xs text-secondary">
+      <TruncatedPath className="min-w-0 flex-1">{line}</TruncatedPath>
       <IconButton
         icon={copied ? DoneIcon : CopyIcon}
         size="sm"

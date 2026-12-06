@@ -62,7 +62,8 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `Input`、`Textarea` | 单行、多行输入 | `outline` 或 `filled`。Input 常规与 `sm` 在粗指针下均撑高到 48 px、字号扩至 `text-md`（16 px）以防移动浏览器聚焦缩放。输入聚焦用柔和的 2 px 环，出错用红边。支持路径等宽字，Input 有前后槽，Textarea 可按行数自动长高 |
 | `Checkbox`、`Switch`、`RadioGroup` | 勾选、开关、单选 | 点标签就切换；手指下点按区域补到 44（2.2）；开关的滑块用 `ease-spring`，按住变宽 2px |
 | `Select` | 下拉选择 | 触发器尺寸和变体同 `Input`，浮层用 `MenuHighlight`。选中项右边打勾，支持键盘选择 |
-| `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`，支持可选 `tooltip`（展开时自动禁用提示）和无可见标题时的 `ariaLabel`。Tooltip 为 8 px 圆角，使用 `bg-ink` |
+| `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`，支持可选 `tooltip`（展开时自动禁用提示）和无可见标题时的 `ariaLabel`。Tooltip 为 8 px 圆角，使用 `bg-ink`，支持路径提示加宽换行等宽样式 |
+| `TruncatedText`、`TruncatedPath` | 单行截断标识与路径 | 用 `ResizeObserver` 检测实际溢出（`scrollWidth > clientWidth`），仅截断时在悬停与键盘聚焦时弹出 `Tooltip` 并赋 `tabIndex={0}`（触屏无悬停设备及按钮内嵌场景不加焦点位）；`TruncatedPath` 将末 1–2 级目录拆入尾部 span 实现中间省略，保留完整路径供选中复制，并配合加宽换行等宽 `Tooltip` |
 | `Badge` | 行内的小标签 | 默认中性（`bg-surface-sunken`）；`info`、`warning`、`danger` 是白底描边加有色字（对比度够 4.5:1），`success` 用新进展的浅绿；只表示真的状态（4.3），不当装饰 |
 | `Kbd` | 快捷键 | 等宽 `text-2xs`、`rounded-xs` |
 | `ToastProvider`、`useToast` | 不挡操作的短提示 | 窄屏底部居中、宽屏右下，最多叠 3 条，手指可以滑走；时长同 `Notice`（5.10：完成 2 秒、说明 4 秒，提醒、出错、进行中不自己消失） |
@@ -217,7 +218,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 
 ### 5.1 控件目录、审阅总览与动效
 
-- **原语目录**（`/dev/gallery/primitives/<状态>`）：`agent`、`buttons`、`notices`、`rows`、`avatars`、`controls`、`fields`、`composer`、`markdown`、`loading`、`surfaces`。按钮、表单和表面等页面并列展示可用的款式和状态，包括部分静态悬停、聚焦、按下、禁用及执行结果预览。
+- **原语目录**（`/dev/gallery/primitives/<状态>`）：`agent`、`buttons`、`notices`、`rows`、`truncated`、`avatars`、`controls`、`fields`、`composer`、`markdown`、`loading`、`surfaces`。按钮、表单和表面等页面并列展示可用的款式和状态，包括部分静态悬停、聚焦、按下、禁用及执行结果预览。
 - **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：分为「控件」「卡片」「页面（按布局）」「桌面端」「动效」。顶部可切换浅色、深色与宽度预设。默认并排展示 402、816、1440 三种宽度，可直接跳进完整 gallery。
 - **桌面端**（`desktop/*`）：登录各状态、「添加 Firelink」和已配对、未配对的「本机」面板，标题栏的「重启更新」提示（`desktop/update`、`desktop/update-windows`）。macOS 和 Windows 标题栏的系统按钮由审阅页模拟，其余复用桌面组件。登录与本机操作走审阅专用假 bridge。动效页另有登录状态切换、批准后打开空间和桌面面板开合。
 - **双空间场景**：`desktop/spaces` 展示个人空间与公司空间的待答红点。`desktop/spaces-relay` 展示经个人空间中转。`desktop/spaces-offline` 展示公司空间不可达时的缓存提示。

@@ -51,7 +51,7 @@ func serveParent(ctx context.Context, st *stack, r io.Reader, w io.Writer, log *
 
 	hello := &pb.DaemonHello{
 		ProtocolVersion: protocol.Version, DaemonVersion: version.Version,
-		Envs: []*pb.EnvInfo{st.Info()}, Capabilities: []string{protocol.CapAddProject},
+		Envs: []*pb.EnvInfo{st.Info()}, Capabilities: []string{protocol.CapAddProject, protocol.CapStall},
 	}
 	if st.ledger != nil {
 		hello.Capabilities = append(hello.Capabilities, protocol.CapLedger, protocol.CapLedgerSync)

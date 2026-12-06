@@ -92,6 +92,7 @@ func buildStack(id, home string, cfg *Config, log *slog.Logger) (*stack, error) 
 
 	hc := herdr.New(sock)
 	s := &stack{env: NewEnv(id, NewHerdrHost(hc), adapters, log), files: NewFiles(home)}
+	s.env.stallMinutes = cfg.Stall.Minutes
 	s.ledger = repogit.NewTracker(filepath.Join(home, "ledger-git.json"), log)
 	s.env.files = s.files
 	s.env.KeepLaunches(filepath.Join(home, "launched-panes.json"))
@@ -221,7 +222,7 @@ func (s *stack) Info() *pb.EnvInfo {
 
 // Capabilities reports handshake capabilities provided by this stack.
 func (s *stack) Capabilities() []string {
-	caps := []string{protocol.CapAddProject}
+	caps := []string{protocol.CapAddProject, protocol.CapStall}
 	if s.ledger != nil {
 		caps = append(caps, protocol.CapLedger, protocol.CapLedgerSync)
 	}

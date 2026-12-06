@@ -161,6 +161,8 @@ herdr 适配器的具体做法见第 5.2 节。
 2. 事件只当作「该重新读了」的信号；
 3. 另外每 10 秒兜底取一次快照。
 
+daemon 按会话记录最后一次进展。herdr 的宿主状态改变或读到新对话条目时更新计时。工作中的窗格安静满一分钟后，每分钟最多读一次可见屏幕，过滤转圈和计数后比较内容。无界面运行时在一轮里收到任一 runner 事件就更新计时。停滞档位改变时随会话状态上报，阈值和退避见 `protocol.md` 第 5.10 节。
+
 原生 daemon 启动时在后台检查 herdr。原生和 WSL 环境新建或恢复会话时也检查。herdr 没响应时，同一环境的请求共用一次启动，最多等约 15 秒。实际启动失败才退避，安装或版本问题会在下一次请求时重查。之后仅在快照里发现 herdr 停了时，上报状态。
 
 daemon 启动 `herdr server` 后，终端里的 herdr 可以接入同一个服务。服务和 daemon 的生命周期独立。各平台的启动方式和关闭自动启动的配置见 `deploy.md` 第 2.4 节。
@@ -1290,7 +1292,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
 
 | 内容 | 路径 |
 | --- | --- |
-| 配置（启动配置、本地策略、`[team]`、`[[plugins]]`、`[avatars]`、`[digest]`、`auto_update`） | `~/.bonfire/config.toml` |
+| 配置（启动配置、本地策略、`[team]`、`[[plugins]]`、`[avatars]`、`[digest]`、`[stall]`、`auto_update`） | `~/.bonfire/config.toml` |
 | 机器凭据 | `~/.bonfire/credentials.json`（Windows 上 DPAPI 加密） |
 | 命令行客户端的凭据 | `~/.bonfire/client.json` |
 | 程序 | `~/.bonfire/bin/`（Windows 上还有 `bonfirew.exe`、`bonfire-linux`） |

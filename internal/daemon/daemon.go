@@ -69,8 +69,9 @@ func BuildRuntimeEnv(home string, cfg *Config, files *Files, adapters []agentrt.
 			DisableSend:         cfg.Policy.DisableSend,
 			AllowedDirs:         cfg.Policy.AllowedDirs,
 		},
-		IdleTimeout: cfg.Runtime.EffectiveIdleTimeout(),
-		ListChanges: gitChanges,
+		IdleTimeout:  cfg.Runtime.EffectiveIdleTimeout(),
+		StallMinutes: cfg.Stall.Minutes,
+		ListChanges:  gitChanges,
 		ListFiles: func(ctx context.Context, cwd, query string) (*pb.FileList, error) {
 			return &pb.FileList{Paths: matchFiles(dirFiles.get(ctx, cwd, time.Now()), query)}, nil
 		},

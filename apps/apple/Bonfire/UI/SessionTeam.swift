@@ -348,6 +348,7 @@ struct WorkerCard: View {
                     Text([workerState, agentLabel(item.session.agent)].joined(separator: " · ")).lineLimit(1)
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                ParentToldTroubleNote(item: item)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

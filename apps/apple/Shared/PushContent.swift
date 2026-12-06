@@ -127,6 +127,16 @@ enum PushContent {
         case "turn_done":
             let took = Int64(d["duration_ms"] ?? "").map { "，用了 " + duration($0) } ?? ""
             c.subtitle = joined("做完了" + took, machine)
+        case "trouble":
+            let lead = switch d["trouble_kind"] {
+            case "stalled": "卡住了"
+            case "interrupted": "中断了"
+            default: ""
+            }
+            c.subtitle = joined(lead, machine)
+            if c.body.isEmpty, let text = d["text"], !text.isEmpty {
+                c.body = text
+            }
         default:
             break
         }
@@ -141,6 +151,7 @@ enum PushContent {
     /// What cannot be undone is never allowed from a notification: only
     /// 「拒绝」 (docs/protocol.md §13.3).
     nonisolated static func options(_ d: [String: String]) -> [(key: String, label: String)] {
+        if d["kind"] == "trouble" { return [] }
         switch d["ix_kind"] {
         case "permission":
             return [("allow", "允许"), ("deny", "拒绝")]
@@ -209,9 +220,26 @@ enum PushContent {
         return !pendingRequestIDs.contains(reqId)
     }
 
+    /// Returns true when a delivered `trouble` notification has been resolved.
+    nonisolated static func shouldTidyTrouble(
+        _ delivered: [String: String],
+        knownSessions: Set<String>,
+        troubleSessions: Set<String>,
+        activeBatches: Set<String>
+    ) -> Bool {
+        guard delivered["kind"] == "trouble" else { return false }
+        if let batchId = delivered["batch_id"], !batchId.isEmpty {
+            return !activeBatches.contains(batchId)
+        }
+        guard let key = delivered["session"], !key.isEmpty else { return false }
+        if !knownSessions.contains(key) { return true }
+        return !troubleSessions.contains(key)
+    }
+
     /// A category with this card's own options, or nil when it has none or
     /// a fixed category covers it.
     nonisolated static func cardCategory(_ d: [String: String]) -> UNNotificationCategory? {
+        if d["kind"] == "trouble" { return nil }
         guard let ix = d["ix"], d["ix_kind"] == "question" || d["ix_kind"] == "dialog" else { return nil }
         let opts = options(d)
         guard !opts.isEmpty else { return nil }

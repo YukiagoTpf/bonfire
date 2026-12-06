@@ -198,17 +198,20 @@ struct HNeedYouRow: View {
 
     @Environment(HAsks.self) private var asks
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(Navigator.self) private var nav: Navigator?
 
     private var panelKey: String { "needYou:\(item.id)" }
 
     var body: some View {
         let s = item.session
         let held = asks.held[s.id]
+        let target = item.worker ?? s
+        let trouble = held == nil && target.session.hasUserFacingTrouble ? target.session.activeTrouble : nil
         let asking = asksUser(s, children: item.worker.map { [$0] } ?? [])
         let ask = HAsk(item: s, card: card, worker: item.worker)
         let now = asking ? ask.key : nil
         let isOpen = asks.isOpen(s, asking: asking, panel: panelKey)
-        let showInPlace = ask.canAnswerInPlace || held != nil
+        let showInPlace = trouble == nil && (ask.canAnswerInPlace || held != nil)
         let shape = RowShape(size)
         let subtitleText = held.map { "\(item.whereLabel) · \($0.line)" } ?? item.subtitle
 
@@ -223,10 +226,17 @@ struct HNeedYouRow: View {
                                 .font(.body.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(shape == .stacked ? 2 : 1)
-                            Text(subtitleText)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(shape == .stacked ? 4 : 1)
+                            if let trouble {
+                                TroubleHeadlineText(trouble: trouble, prefix: item.whereLabel)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(shape == .stacked ? 4 : 1)
+                            } else {
+                                Text(subtitleText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(shape == .stacked ? 4 : 1)
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if !showInPlace {
@@ -263,7 +273,18 @@ struct HNeedYouRow: View {
                     .accessibilityLabel(isOpen ? "收起回答 \(item.title)" : "回答 \(item.title)")
                 }
             }
-            if isOpen {
+            if trouble != nil {
+                TroubleActionsPanel(
+                    hubs: hubs,
+                    item: target,
+                    inSession: false,
+                    showsHeadline: false,
+                    compact: true,
+                    onOpen: onOpen,
+                    onOpenTerminal: { nav?.open(.terminal(hub: target.hubId, key: target.session.ref.key)) }
+                )
+                .padding(.leading, 23)
+            } else if isOpen {
                 HAskPanel(hubs: hubs, ask: ask, onOpen: onOpen)
                     .padding(.leading, 23)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -354,6 +375,7 @@ struct HSmithRow: View {
                                 Text(shown.line).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 1)
                             } else {
                                 Text(stateLineText).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 3 : 1)
+                                ParentToldTroubleNote(item: item)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -485,6 +507,7 @@ struct HLeaderRow: View {
                             Text(shown.line).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
                         } else {
                             HStatusLine(item: item, status: status)
+                            ParentToldTroubleNote(item: item)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -645,6 +668,9 @@ struct HSoloRow: View {
                             }
                         }
                         Text(shown?.line ?? where_).font(.footnote).foregroundStyle(.secondary).lineLimit(shape == .stacked ? 4 : 1)
+                        if shown == nil {
+                            ParentToldTroubleNote(item: item)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -684,6 +710,7 @@ struct HAskPanel: View {
     let onOpen: () -> Void
 
     @Environment(HAsks.self) private var asks
+    @Environment(Navigator.self) private var nav: Navigator?
     @State private var busy: String?
     @State private var error: String?
     @State private var answered = 0
@@ -748,6 +775,8 @@ struct HAskPanel: View {
                     NoticeLine(kind: .info, text: "这里看不到要运行的命令，打开会话看清楚再定").font(.footnote)
                 }
             }
+        } else if case .trouble = ask.answer, let t = (ask.worker ?? ask.item).session.activeTrouble {
+            TroubleHeadlineText(trouble: t).font(.subheadline)
         } else if let who = ask.replyTo {
             // The whole question: it is answered right here.
             Text(who.session.escalation.text.trimmed).font(.subheadline).lineLimit(8).textSelection(.enabled)
@@ -790,6 +819,17 @@ struct HAskPanel: View {
                 openButton(prominent: false)
             case .open, .reply:
                 openButton(prominent: true)
+            case .trouble:
+                let target = ask.worker ?? ask.item
+                TroubleActionsPanel(
+                    hubs: hubs,
+                    item: target,
+                    inSession: false,
+                    showsHeadline: false,
+                    compact: true,
+                    onOpen: onOpen,
+                    onOpenTerminal: { nav?.open(.terminal(hub: target.hubId, key: target.session.ref.key)) }
+                )
             }
         }
         .controlSize(.small)

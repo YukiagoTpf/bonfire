@@ -36,6 +36,7 @@ func taskStateLabel(_ state: Bonfire_V1_TaskState) -> String {
     case .working: "进行中"
     case .waiting: "等待"
     case .review: "待验收"
+    case .interrupted: "中断"
     case .done: "已完成"
     case .failed: "失败"
     default: "未知"
@@ -47,16 +48,17 @@ func isTaskFinished(_ state: Bonfire_V1_TaskState) -> Bool {
     state == .done || state == .failed
 }
 
-/// Active task priority: 等待 → 待验收 → 进行中 → 规划中 (docs/layout.md §12.7).
+/// Active task priority: 中断 → 等待 → 待验收 → 进行中 → 规划中 (docs/layout.md §12.7).
 func taskStateRank(_ state: Bonfire_V1_TaskState) -> Int {
     switch state {
-    case .waiting: 0
-    case .review: 1
-    case .working: 2
-    case .planning: 3
-    case .done: 4
-    case .failed: 5
-    default: 6
+    case .interrupted: 0
+    case .waiting: 1
+    case .review: 2
+    case .working: 3
+    case .planning: 4
+    case .done: 5
+    case .failed: 6
+    default: 7
     }
 }
 

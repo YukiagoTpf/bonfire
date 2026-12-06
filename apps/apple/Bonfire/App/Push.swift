@@ -148,6 +148,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 case "turn_done":
                     guard let s = hub.fleet.sessions[d["session"] ?? ""] else { return false }
                     return s.lastTurnEndedAtMs > 0 && s.seenAtMs >= s.lastTurnEndedAtMs
+                case "trouble":
+                    let known = Set(hub.fleet.sessions.keys)
+                    let troubling = Set(hub.fleet.sessions.values.filter {
+                        $0.hasTrouble && $0.trouble.kind != .unspecified
+                    }.map(\.ref.key))
+                    let batches = Set(hub.fleet.sessions.values.compactMap {
+                        $0.hasTrouble && $0.trouble.kind == .interrupted && !$0.trouble.batchID.isEmpty ? $0.trouble.batchID : nil
+                    })
+                    return PushContent.shouldTidyTrouble(
+                        d,
+                        knownSessions: known,
+                        troubleSessions: troubling,
+                        activeBatches: batches
+                    )
                 default:
                     return false
                 }

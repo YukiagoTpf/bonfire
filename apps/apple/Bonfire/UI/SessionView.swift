@@ -102,7 +102,15 @@ struct SessionView: View {
 
     /// The session as the lists know it, with its team's place.
     private var item: HubSession? {
-        summary.map { HubSession(hubId: hub.id, session: $0, machine: hub.fleet.machines[$0.ref.machineID]?.name ?? "", stale: hub.isStale) }
+        summary.map {
+            HubSession(
+                hubId: hub.id,
+                session: $0,
+                machine: hub.fleet.machines[$0.ref.machineID]?.name ?? "",
+                stale: hub.isStale,
+                canStart: hub.fleet.caps($0).start
+            )
+        }
     }
 
     /// A worker's leader.
@@ -356,24 +364,7 @@ struct SessionView: View {
             model.reconcileQueued(yours)
         }
         // A bar, not an inset: the scroll edge softens under the glass.
-        .safeAreaBar(edge: .bottom) {
-            if isReadOnlyWorker {
-                readOnlyBottomBar(cards: cards)
-            } else {
-                Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
-                         asking: cards.contains { if case .question = $0.content { true } else { false } },
-                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
-                         focusFirst: focusFirst, caps: caps,
-                         interrupts: false,
-                         chat: chat, quick: chat ? chatSuggestions : [],
-                         remoteDraftNonce: remoteDraftNonce,
-                         onSendStarted: {
-                             nearBottom = true
-                             position.scrollTo(edge: .bottom)
-                         })
-                    .background { BarFade() }
-            }
-        }
+        .safeAreaBar(edge: .bottom) { bottomBar(cards: cards) }
         }
         .safeAreaBar(edge: .top) { header }
         .photosPicker(isPresented: $pickPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
@@ -575,9 +566,26 @@ struct SessionView: View {
     @ViewBuilder private var header: some View {
         VStack(spacing: 0) {
             teamHeader
+            if let currentItem = item, currentItem.session.hasParentToldTrouble {
+                parentToldNotice(currentItem)
+            }
             if hub.status.isOffline && !hub.demo { linkNotice }
         }
         .animation(.smooth, value: hub.status.isOffline)
+    }
+
+    private func parentToldNotice(_ currentItem: HubSession) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { ctx in
+            let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
+            if let note = currentItem.parentToldTroubleNote(now: now) {
+                NoticeLine(kind: .warning, text: note)
+                    .font(.footnote)
+                    .noticeSurface()
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .frame(maxWidth: readableWidth)
+                    .frame(maxWidth: .infinity)
+            }
+        }
     }
 
     /// The hub is lost for more than a few seconds: one line under the
@@ -616,6 +624,49 @@ struct SessionView: View {
                 .padding(.vertical, 6)
                 .frame(maxWidth: readableWidth)
                 .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func troubleBarIfNeeded() -> some View {
+        if let currentItem = item, currentItem.session.hasUserFacingTrouble {
+            SessionTroubleBar(
+                hubs: hubs,
+                item: currentItem,
+                onOpenTerminal: { terminal = true },
+                onEnd: {
+                    if currentItem.role == .leader && hub.canSteer {
+                        confirmStopTeam = true
+                    } else {
+                        confirmEnd = true
+                    }
+                }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func bottomBar(cards: [Interaction]) -> some View {
+        let hideResume = item?.session.hasUserFacingTrouble == true && item?.session.isInterruptedTrouble == true
+        VStack(spacing: 8) {
+            troubleBarIfNeeded()
+            if isReadOnlyWorker {
+                readOnlyBottomBar(cards: cards)
+            } else {
+                Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
+                         asking: cards.contains { if case .question = $0.content { true } else { false } },
+                         session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
+                         focusFirst: focusFirst, caps: caps,
+                         interrupts: false,
+                         chat: chat, quick: chat ? chatSuggestions : [],
+                         remoteDraftNonce: remoteDraftNonce,
+                         onSendStarted: {
+                             nearBottom = true
+                             position.scrollTo(edge: .bottom)
+                         },
+                         hideResume: hideResume)
+                    .background { BarFade() }
             }
         }
     }
@@ -1147,6 +1198,7 @@ private struct Composer: View {
     var quick: [String] = []
     var remoteDraftNonce = 0
     var onSendStarted: () -> Void = {}
+    var hideResume = false
 
     @State private var focusedFirst = false
     @State private var askInterrupt = false
@@ -1221,7 +1273,7 @@ private struct Composer: View {
                     }
                     if ended {
                         // Run again where its environment can (docs/protocol.md §11.11).
-                        if caps.start && !chat { resumeButton }
+                        if caps.start && !chat && !hideResume { resumeButton }
                     } else {
                         // Nothing can be typed here: at most the key that stops the agent.
                         if !caps.send, stop {

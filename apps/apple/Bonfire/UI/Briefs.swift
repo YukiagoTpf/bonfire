@@ -49,13 +49,16 @@ struct BriefCard: View {
     var link: HubLink?
     /// Who asked first, when it passes on someone else's question.
     var asker: String?
+    var hubs: Hubs? = nil
     let onAnswer: (Resolution) async -> String?
     let onOpen: () -> Void
 
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(Navigator.self) private var nav: Navigator?
 
     var body: some View {
         let waits = item.waitsOnYou
+        let trouble = waits && item.session.hasUserFacingTrouble ? item.session.activeTrouble : nil
         HStack(alignment: .top, spacing: 12) {
             SessionFace(hubId: item.hubId, session: item.session, project: item.project, size: compact ? 28 : 36)
                 .accessibilityHidden(true)
@@ -65,16 +68,24 @@ struct BriefCard: View {
                     .font(compact ? .subheadline.weight(.semibold) : .headline)
                     .lineLimit(size.isAccessibilitySize ? 3 : 1)
                 // A permission as 「要运行 <the command>」, not the agent's words for it (6.4).
-                let second = waits ? (item.askLine ?? card.map(cardLine) ?? item.nowLine) : item.nowLine
-                if !second.isEmpty {
-                    Text(second)
+                if let trouble {
+                    TroubleHeadlineText(trouble: trouble)
                         .font(compact ? .footnote : .subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(size.isAccessibilitySize ? 4 : 1)
+                } else {
+                    let second = waits ? (item.askLine ?? card.map(cardLine) ?? item.nowLine) : item.nowLine
+                    if !second.isEmpty {
+                        Text(second)
+                            .font(compact ? .footnote : .subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(size.isAccessibilitySize ? 4 : 1)
+                    }
                 }
                 metaLine
+                ParentToldTroubleNote(item: item)
                 // Big text: the answer under the lines, not squeezing them (3.5).
-                if waits && size.isAccessibilitySize {
+                if waits && size.isAccessibilitySize && trouble == nil {
                     CardAnswer(card: card, onAnswer: onAnswer, onOpen: onOpen).padding(.top, 4)
                 }
             }
@@ -83,6 +94,17 @@ struct BriefCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onOpen() }
+                if trouble != nil, let hubs {
+                    TroubleActionsPanel(
+                        hubs: hubs,
+                        item: item,
+                        inSession: false,
+                        showsHeadline: false,
+                        compact: compact,
+                        onOpen: onOpen,
+                        onOpenTerminal: { nav?.open(.terminal(hub: item.hubId, key: item.session.ref.key)) }
+                    )
+                }
                 // Each file its own element, opened in place (10.2).
                 if waits, let files = escalationFiles {
                     EscalationFiles(files: item.session.escalation.attachments)
@@ -90,7 +112,7 @@ struct BriefCard: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if waits && !size.isAccessibilitySize {
+            if waits && !size.isAccessibilitySize && trouble == nil {
                 CardAnswer(card: card, onAnswer: onAnswer, onOpen: onOpen)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
@@ -213,11 +235,15 @@ struct KeeperRow: View {
     /// Where it runs, after its name, when its project has keepers on more
     /// than one machine: "my-mac", "my-mac · Firelink" (docs/layout.md §11.2).
     var place: String?
+    var hubs: Hubs? = nil
+    var onOpen: (() -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(Navigator.self) private var nav: Navigator?
 
     var body: some View {
         // Big text: more lines, no faces on the right (ui-guidelines 3.5).
         let big = size.isAccessibilitySize
+        let trouble = item.waitsOnYou && item.session.hasUserFacingTrouble ? item.session.activeTrouble : nil
         HStack(alignment: .top, spacing: 12) {
             ProjectFace(project: Project(name: item.project, sessions: [item]), size: 36)
                 .accessibilityHidden(true)
@@ -233,13 +259,30 @@ struct KeeperRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 // Waiting on you: its question, not where it stands.
-                let line = item.waitsOnYou ? (item.askLine ?? item.nowLine) : item.nowLine
-                if !line.isEmpty {
-                    Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(big ? 4 : item.waitsOnYou ? 2 : 1)
+                if let trouble {
+                    TroubleHeadlineText(trouble: trouble)
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(big ? 4 : 2)
+                } else {
+                    let line = item.waitsOnYou ? (item.askLine ?? item.nowLine) : item.nowLine
+                    if !line.isEmpty {
+                        Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(big ? 4 : item.waitsOnYou ? 2 : 1)
+                    }
                 }
+                ParentToldTroubleNote(item: item)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
+                if trouble != nil, let hubs {
+                    TroubleActionsPanel(
+                        hubs: hubs,
+                        item: item,
+                        inSession: false,
+                        showsHeadline: false,
+                        compact: true,
+                        onOpen: onOpen,
+                        onOpenTerminal: { nav?.open(.terminal(hub: item.hubId, key: item.session.ref.key)) }
+                    )
+                }
                 // Each file its own element, opened in place (10.2).
                 if item.waitsOnYou, let files = escalationSource(item, link) {
                     EscalationFiles(files: item.session.escalation.attachments)

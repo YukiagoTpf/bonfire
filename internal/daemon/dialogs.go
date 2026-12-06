@@ -18,9 +18,8 @@ import (
 
 const dialogScanEvery = time.Second
 
-// The transcript gets a question call as its form comes up; a form with no
-// call for it gets the card read off the screen after this (a variable for
-// tests).
+// Give a transcript call time to acquire its hook, or a visible form time
+// to acquire its transcript call.
 var formCallWait = 3 * time.Second
 
 // ScreenDialogs turns dialogs on screen into interaction cards for sessions
@@ -54,15 +53,26 @@ type screenIx struct {
 	answering bool
 }
 
-// formWatch follows a session's transcript for the call of the form on
-// screen.
+// formWatch follows one session's screen, transcript and blocking hooks.
 type formWatch struct {
+	// Order this session's card notices. Never held while reading the
+	// terminal or transcript, pressing keys, or waiting for a hook answer.
+	publish sync.Mutex
+	// A hook can start and finish during one screen read.
+	hookVersion uint64
+	handled     map[string]pb.InteractionCloseReason // until no call is waiting
+	// A hook can arrive before the host's first session snapshot.
+	lastUse time.Time // protected by ScreenDialogs.mu
+
 	path  string
 	watch agent.FormWatch
 	// When the form came up with no call for it.
 	since time.Time
+	// When the scanner first saw this waiting call in the transcript.
+	waiting   string
+	callSince time.Time
 	// A call can finish before its last screen redraws. Do not promote
-	// that screen to a fresh fallback card. Only the scanner uses these.
+	// that screen to a fresh fallback card.
 	covered    *pb.Questions
 	coveredRev string
 	// The card answered or handed back from here: it does not come back
@@ -74,7 +84,11 @@ func NewScreenDialogs(env *Env, ix *Interactions, actions *Actions, log *slog.Lo
 	if log == nil {
 		log = slog.Default()
 	}
-	return &ScreenDialogs{env: env, ix: ix, actions: actions, log: log, open: map[string]*screenIx{}, forms: map[string]*formWatch{}}
+	d := &ScreenDialogs{env: env, ix: ix, actions: actions, log: log, open: map[string]*screenIx{}, forms: map[string]*formWatch{}}
+	ix.mu.Lock()
+	ix.screens = d
+	ix.mu.Unlock()
+	return d
 }
 
 // Pending reports whether an open screen dialog has this interaction id.
@@ -93,14 +107,20 @@ func (d *ScreenDialogs) Pending(id string) bool {
 func (d *ScreenDialogs) SetUplink(ctx context.Context, up Uplink) {
 	d.mu.Lock()
 	d.uplink = up
-	var open []*pb.Interaction
+	var open []*screenIx
 	for _, o := range d.open {
-		open = append(open, o.ix)
+		open = append(open, o)
 	}
 	d.mu.Unlock()
 	if up != nil {
-		for _, ix := range open {
-			up.Notify(ctx, opened(d.env.ID, ix))
+		for _, o := range open {
+			sid := o.ix.GetSession().GetSessionId()
+			fw := d.session(sid)
+			fw.publish.Lock()
+			if cur, _ := d.current(sid); cur == o {
+				up.Notify(ctx, opened(d.env.ID, o.ix))
+			}
+			fw.publish.Unlock()
 		}
 	}
 }
@@ -131,8 +151,11 @@ func (d *ScreenDialogs) scan(ctx context.Context) {
 			gone[sid] = cur
 		}
 	}
-	for sid := range d.forms {
-		if _, _, _, live := d.env.lookup(sid); !live {
+	for sid, fw := range d.forms {
+		if _, scanned := keep[sid]; scanned || d.open[sid] != nil || time.Since(fw.lastUse) < 2*snapshotEvery {
+			continue
+		}
+		if _, _, _, live := d.env.lookup(sid); !live && !d.ix.pendingForSession(sid) {
 			delete(d.forms, sid)
 		}
 	}
@@ -142,45 +165,78 @@ func (d *ScreenDialogs) scan(ctx context.Context) {
 	}
 }
 
+func (d *ScreenDialogs) current(sid string) (*screenIx, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	cur := d.open[sid]
+	return cur, cur != nil && cur.answering
+}
+
 // scanSession reports whether this session's card should remain open.
 func (d *ScreenDialogs) scanSession(ctx context.Context, c dialogCandidate) bool {
-	d.mu.Lock()
-	cur := d.open[c.id]
-	answering := cur != nil && cur.answering
-	d.mu.Unlock()
-	if answering {
-		return true // its keys are being pressed
+	fw := d.session(c.id)
+	fw.publish.Lock()
+	version := fw.hookVersion
+	cur, answering := d.current(c.id)
+	checkScreen := c.scanScreen || cur != nil && cur.form || fw.covered != nil
+	pending := d.ix.pendingForSession(c.id)
+	fw.publish.Unlock()
+	if pending || answering {
+		return true
 	}
 
-	var fw *formWatch
 	var call *agent.FormCall
+	var callErr error
 	if c.transcript != "" {
-		fw = d.formWatch(c.id, c.transcript, c.forms)
-		var err error
-		call, err = fw.watch.Waiting()
-		if err != nil {
-			d.log.Debug("question calls not read", "session", c.id, "err", err)
-		} else if cur != nil && cur.call != "" && (call == nil || call.ID != cur.call) {
+		if fw.path != c.transcript {
+			fw.path, fw.watch = c.transcript, c.forms.WatchForms(c.transcript)
+		}
+		call, callErr = fw.watch.Waiting()
+		if callErr != nil {
+			d.log.Debug("question calls not read", "session", c.id, "err", callErr)
+		}
+	}
+	var st *screen.State
+	var err error
+	if checkScreen || call != nil {
+		st, err = d.actions.readScreen(ctx, c.paneID, c.adapter)
+	}
+	fw.publish.Lock()
+	defer fw.publish.Unlock()
+	if fw.hookVersion != version {
+		return true // the hook took over while we read
+	}
+	cur, answering = d.current(c.id)
+	if answering {
+		return true
+	}
+	if c.transcript != "" && callErr == nil {
+		if call == nil {
+			fw.waiting = ""
+			clear(fw.handled)
+		} else if call.ID != fw.waiting {
+			fw.waiting, fw.callSince = call.ID, time.Now()
+		}
+		if cur != nil && cur.call != "" && (call == nil || call.ID != cur.call) {
 			// The result or next turn can arrive before the screen redraws.
-			d.close(ctx, c.id, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY)
+			d.closeCard(ctx, c.id, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY)
 			cur = nil
 		}
 	}
-	if d.ix.pendingForSession(c.id) {
-		return c.blocked // the hook owns this interaction
-	}
-	if !c.scanScreen && call == nil && (cur == nil || !cur.form) && (fw == nil || fw.covered == nil) {
-		return false
-	}
-	st, err := d.actions.readScreen(ctx, c.paneID, c.adapter)
 	if err != nil {
 		return true // unknown: leave the card as it is
+	}
+	if st == nil {
+		return false
 	}
 	dlg := st.Dialog
 	atPrompt := st.InputVisible && dlg == nil
 	if call != nil && !atPrompt {
 		fw.since = time.Time{}
 		fw.covered = call.Questions
+		if !fw.canOpen(call, dlg) {
+			return cur != nil && (cur.call == call.ID || dlg != nil && cur.rev == dlg.Rev)
+		}
 		if dlg != nil {
 			fw.coveredRev = dlg.Rev
 		}
@@ -190,7 +246,7 @@ func (d *ScreenDialogs) scanSession(ctx context.Context, c dialogCandidate) bool
 	if cur != nil && cur.call != "" && !atPrompt {
 		return true // no transcript update: keep the current call's card
 	}
-	if fw != nil && fw.covered != nil {
+	if fw.covered != nil && call == nil {
 		if dlg != nil && (dlg.Rev == fw.coveredRev || dlg.Form != nil && formAsks(dlg, fw.covered)) {
 			return false // the finished call's last screen
 		}
@@ -204,7 +260,7 @@ func (d *ScreenDialogs) scanSession(ctx context.Context, c dialogCandidate) bool
 	if dlg == nil {
 		return c.blocked && !atPrompt
 	}
-	if dlg.Form != nil && fw != nil && fw.waitForCall() {
+	if dlg.Form != nil && c.transcript != "" && fw.waitForCall() {
 		return true
 	}
 	d.screenCard(ctx, c.id, dlg, cur)
@@ -217,7 +273,7 @@ func (d *ScreenDialogs) screenCard(ctx context.Context, sid string, dlg *screen.
 		return
 	}
 	if cur != nil {
-		d.close(ctx, sid, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY)
+		d.closeCard(ctx, sid, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY)
 	}
 	h := sha256.Sum256([]byte(sid + "\x00" + dlg.Rev))
 	ix := &pb.Interaction{
@@ -246,6 +302,17 @@ func (fw *formWatch) waitForCall() bool {
 	return time.Since(fw.since) < formCallWait
 }
 
+func (fw *formWatch) canOpen(call *agent.FormCall, dlg *screen.Dialog) bool {
+	reason, handled := fw.handled[call.ID]
+	if handled && reason != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED {
+		return false
+	}
+	if dlg != nil && dlg.Form != nil && formAsks(dlg, call.Questions) {
+		return true
+	}
+	return !handled && time.Since(fw.callSince) >= formCallWait
+}
+
 // formCard shows the whole waiting call, including tabs not yet visible.
 func (d *ScreenDialogs) formCard(ctx context.Context, sid string, call *agent.FormCall, cur *screenIx) {
 	id := formCardID(sid, call.ID)
@@ -253,7 +320,7 @@ func (d *ScreenDialogs) formCard(ctx context.Context, sid string, call *agent.Fo
 		return
 	}
 	if cur != nil {
-		d.close(ctx, sid, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED)
+		d.closeCard(ctx, sid, cur, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED)
 	}
 	if d.settled(sid, id) {
 		return
@@ -280,19 +347,15 @@ func (d *ScreenDialogs) openCard(ctx context.Context, sid string, o *screenIx) {
 	}
 }
 
-// formWatch returns the watch on a session's transcript.
-func (d *ScreenDialogs) formWatch(sid, transcript string, qf agent.QuestionForms) *formWatch {
+func (d *ScreenDialogs) session(sid string) *formWatch {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	fw := d.forms[sid]
-	if fw == nil || fw.watch == nil || fw.path != transcript {
-		settled := ""
-		if fw != nil {
-			settled = fw.settled
-		}
-		fw = &formWatch{path: transcript, watch: qf.WatchForms(transcript), settled: settled}
+	if fw == nil {
+		fw = &formWatch{}
 		d.forms[sid] = fw
 	}
+	fw.lastUse = time.Now()
 	return fw
 }
 
@@ -366,17 +429,29 @@ func clipTitle(s string) string {
 }
 
 func (d *ScreenDialogs) close(ctx context.Context, sid string, cur *screenIx, reason pb.InteractionCloseReason) {
+	fw := d.session(sid)
+	fw.publish.Lock()
+	defer fw.publish.Unlock()
+	d.closeCard(ctx, sid, cur, reason)
+}
+
+// closeCard is called with this session's publish lock.
+func (d *ScreenDialogs) closeCard(ctx context.Context, sid string, cur *screenIx, reason pb.InteractionCloseReason) {
+	if o, up := d.takeCard(sid, cur); o != nil && up != nil {
+		up.Notify(ctx, closed(d.env.ID, o.ix.Id, reason))
+	}
+}
+
+// takeCard removes the expected card, or any screen card when a hook takes over.
+func (d *ScreenDialogs) takeCard(sid string, expected *screenIx) (*screenIx, Uplink) {
 	d.mu.Lock()
-	if d.open[sid] != cur {
-		d.mu.Unlock()
-		return
+	defer d.mu.Unlock()
+	cur := d.open[sid]
+	if expected != nil && cur != expected {
+		return nil, nil
 	}
 	delete(d.open, sid)
-	up := d.uplink
-	d.mu.Unlock()
-	if up != nil {
-		up.Notify(ctx, closed(d.env.ID, cur.ix.Id, reason))
-	}
+	return cur, d.uplink
 }
 
 // Resolve answers a screen card. handled is false if the id is not ours.

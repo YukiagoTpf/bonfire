@@ -35,9 +35,8 @@ func newFormRig(t *testing.T, call int, screen string) *formRig {
 	r := &formRig{actionRig: newActionRig(t), up: &fakeUplink{}}
 	r.dlg = NewScreenDialogs(r.env, r.ix, r.act, nil)
 	r.dlg.SetUplink(r.ctx, r.up)
-	_, _, ident, _ := r.env.lookup("claude:s1")
 	if call >= 0 {
-		r.appendTranscript(t, ident.Transcript, call)
+		r.appendTranscript(t, "asks", call)
 	}
 	r.show(t, screen)
 	r.host.onKeys = func(_ string, keys []string) {
@@ -52,18 +51,21 @@ func newFormRig(t *testing.T, call int, screen string) *formRig {
 	return r
 }
 
-func (r *formRig) appendTranscript(t *testing.T, path string, line int) {
+func (r *formRig) appendTranscript(t *testing.T, fixture string, line int) {
 	t.Helper()
-	b, err := os.ReadFile("../agent/claude/testdata/asks.jsonl")
+	b, err := os.ReadFile("../agent/claude/testdata/" + fixture + ".jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	_, _, ident, _ := r.env.lookup("claude:s1")
+	f, err := os.OpenFile(ident.Transcript, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	f.WriteString(strings.Split(string(b), "\n")[line] + "\n")
+	if _, err := f.WriteString(strings.Split(string(b), "\n")[line] + "\n"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (r *formRig) show(t *testing.T, name string) {
@@ -264,12 +266,17 @@ func TestQuestionFormRefuses(t *testing.T) {
 	}
 }
 
+func setFormCallWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	old := formCallWait
+	formCallWait = wait
+	t.Cleanup(func() { formCallWait = old })
+}
+
 // No call in the transcript: after a moment the card read off the screen,
 // the question showing, clean.
 func TestQuestionFormWithoutCall(t *testing.T) {
-	old := formCallWait
-	formCallWait = 50 * time.Millisecond
-	t.Cleanup(func() { formCallWait = old })
+	setFormCallWait(t, 50*time.Millisecond)
 	r := newFormRig(t, -1, "form_preview_tall")
 	r.dlg.scan(r.ctx)
 	if opened, _ := r.events(); len(opened) != 0 {
@@ -283,8 +290,7 @@ func TestQuestionFormWithoutCall(t *testing.T) {
 		t.Fatalf("card %v", ix)
 	}
 	// The call shows up: its card takes over.
-	_, _, ident, _ := r.env.lookup("claude:s1")
-	r.appendTranscript(t, ident.Transcript, 0)
+	r.appendTranscript(t, "asks", 0)
 	r.show(t, "form_three_q1")
 	r.dlg.scan(r.ctx)
 	if opened, closed := r.events(); len(opened) != 2 || !strings.HasPrefix(opened[1], "ix_q") || !slices.Equal(closed, []string{ix.Id}) {
@@ -304,8 +310,7 @@ func TestQuestionFormWhileHerdrSaysWorking(t *testing.T) {
 		t.Fatalf("card %v", ix)
 	}
 	// Answered on the computer: the result is in, the form gone.
-	_, _, ident, _ := r.env.lookup("claude:s1")
-	r.appendTranscript(t, ident.Transcript, 1)
+	r.appendTranscript(t, "asks", 1)
 	r.show(t, "working")
 	r.dlg.scan(r.ctx)
 	if _, closed := r.events(); len(closed) != 1 {
@@ -326,29 +331,10 @@ func TestQuestionFormWhileHerdrSaysDone(t *testing.T) {
 	}
 }
 
-func (r *formRig) appendRecordedAsk(t *testing.T, line int) {
-	t.Helper()
-	b, err := os.ReadFile("../agent/claude/testdata/askcard_rejection.jsonl")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, ident, _ := r.env.lookup("claude:s1")
-	f, err := os.OpenFile(ident.Transcript, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := f.WriteString(strings.Split(string(b), "\n")[line] + "\n"); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestQuestionFormPanelRejection(t *testing.T) {
-	old := formCallWait
-	formCallWait = 0 // even an immediate screen fallback must not reopen the finished form
-	t.Cleanup(func() { formCallWait = old })
+	setFormCallWait(t, 0) // even an immediate screen fallback must not reopen the finished form
 	r := newFormRig(t, -1, "askcard_panel_q1")
-	r.appendRecordedAsk(t, 0)
+	r.appendTranscript(t, "askcard_rejection", 0)
 	r.dlg.scan(r.ctx)
 	ix := openedIx(r.up)
 	qs := ix.GetQuestion().GetQuestions()
@@ -358,7 +344,7 @@ func TestQuestionFormPanelRejection(t *testing.T) {
 	}
 	r.show(t, "askcard_panel_q2")
 	r.dlg.scan(r.ctx)
-	r.appendRecordedAsk(t, 1)
+	r.appendTranscript(t, "askcard_rejection", 1)
 	// The transcript gets the rejection before the terminal redraws.
 	r.dlg.scan(r.ctx)
 	if r.dlg.Pending(ix.Id) || closeReason(r.up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
@@ -376,8 +362,9 @@ func TestQuestionFormPanelRejection(t *testing.T) {
 func TestQuestionFormUnreadableWhileWaiting(t *testing.T) {
 	for _, next := range []string{"unreadable", "dialog_trust"} {
 		t.Run(next, func(t *testing.T) {
+			setFormCallWait(t, time.Hour)
 			r := newFormRig(t, -1, "askcard_panel_idle")
-			r.appendRecordedAsk(t, 0)
+			r.appendTranscript(t, "askcard_rejection", 0)
 			r.dlg.scan(r.ctx)
 			if opened, _ := r.events(); len(opened) != 0 {
 				t.Fatalf("call at an idle prompt opened %v", opened)
@@ -388,11 +375,19 @@ func TestQuestionFormUnreadableWhileWaiting(t *testing.T) {
 				r.show(t, next)
 			}
 			r.dlg.scan(r.ctx)
+			if opened, _ := r.events(); len(opened) != 0 {
+				t.Fatalf("call opened before the hook wait elapsed: %v", opened)
+			}
+			formCallWait = 50 * time.Millisecond
+			waitFor(t, "transcript fallback", func() bool {
+				r.dlg.scan(r.ctx)
+				return openedIx(r.up) != nil
+			})
 			ix := openedIx(r.up)
 			if len(ix.GetQuestion().GetQuestions()) != 2 {
 				t.Fatalf("unreadable screen lost the call: %v", ix)
 			}
-			r.appendRecordedAsk(t, 2) // later assistant message, without a result
+			r.appendTranscript(t, "askcard_rejection", 2) // later assistant message, without a result
 			r.dlg.scan(r.ctx)
 			if closeReason(r.up, ix.Id) != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY {
 				t.Fatal("later assistant message did not close the call")

@@ -63,6 +63,7 @@ type Interactions struct {
 	mu      sync.Mutex
 	uplink  Uplink
 	pending map[string]*pendingIx
+	screens *ScreenDialogs
 }
 
 type pendingIx struct {
@@ -72,6 +73,7 @@ type pendingIx struct {
 	done    chan struct{}
 	err     error
 	waiters int
+	screen  *formWatch
 }
 
 // NewInteractions creates the manager for an environment's hooks.
@@ -91,16 +93,27 @@ func NewInteractions(env *Env, adapters []agent.Adapter, log *slog.Logger) *Inte
 func (m *Interactions) SetUplink(ctx context.Context, up Uplink) {
 	m.mu.Lock()
 	m.uplink = up
-	var open []*pb.Interaction
+	var open []*pendingIx
 	for _, p := range m.pending {
-		open = append(open, p.ix)
+		open = append(open, p)
 	}
 	m.mu.Unlock()
 	if up == nil {
 		return
 	}
-	for _, ix := range open {
-		up.Notify(ctx, opened(m.env.ID, ix))
+	for _, p := range open {
+		if p.screen != nil {
+			p.screen.publish.Lock()
+		}
+		m.mu.Lock()
+		current := m.pending[p.ix.Id] == p
+		m.mu.Unlock()
+		if current {
+			up.Notify(ctx, opened(m.env.ID, p.ix))
+		}
+		if p.screen != nil {
+			p.screen.publish.Unlock()
+		}
 	}
 }
 
@@ -134,7 +147,7 @@ func (m *Interactions) HandleHook(ctx context.Context, req *HookRequest) HookRes
 		return passthrough
 	}
 	m.mu.Lock()
-	up := m.uplink
+	up, screens := m.uplink, m.screens
 	m.mu.Unlock()
 	if up == nil {
 		return passthrough // nobody can answer: the terminal asks
@@ -145,12 +158,10 @@ func (m *Interactions) HandleHook(ctx context.Context, req *HookRequest) HookRes
 	now := time.Now()
 	ix.CreatedAtMs, ix.ExpiresAtMs = now.UnixMilli(), now.Add(m.wait).UnixMilli()
 
-	p, isNew := m.register(ix, h)
+	p, err := m.openHook(ctx, up, screens, ix, h)
 	defer m.release(ix.Id, p)
-	if isNew {
-		if err := up.Notify(ctx, opened(m.env.ID, ix)); err != nil {
-			return passthrough
-		}
+	if err != nil {
+		return passthrough
 	}
 
 	timer := time.NewTimer(m.wait)
@@ -197,16 +208,34 @@ func (m *Interactions) HandleHook(ctx context.Context, req *HookRequest) HookRes
 	}
 }
 
-func (m *Interactions) register(ix *pb.Interaction, h agent.Hook) (*pendingIx, bool) {
+func (m *Interactions) openHook(ctx context.Context, up Uplink, screens *ScreenDialogs, ix *pb.Interaction, h agent.Hook) (*pendingIx, error) {
+	sid := ix.GetSession().GetSessionId()
+	var fw *formWatch
+	var previous *screenIx
+	if screens != nil {
+		fw = screens.session(sid)
+		fw.publish.Lock()
+		defer fw.publish.Unlock()
+		previous, _ = screens.takeCard(sid, nil)
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if p := m.pending[ix.Id]; p != nil {
 		p.waiters++
-		return p, false
+		m.mu.Unlock()
+		return p, nil
 	}
-	p := &pendingIx{ix: ix, hook: h, answer: make(chan *pb.Resolution, 1), done: make(chan struct{}), waiters: 1}
+	p := &pendingIx{ix: ix, hook: h, answer: make(chan *pb.Resolution, 1), done: make(chan struct{}), waiters: 1, screen: fw}
 	m.pending[ix.Id] = p
-	return p, true
+	m.mu.Unlock()
+	if fw != nil {
+		fw.hookVersion++
+	}
+	if previous != nil {
+		if err := up.Notify(ctx, closed(m.env.ID, previous.ix.Id, pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED)); err != nil {
+			return p, err
+		}
+	}
+	return p, up.Notify(ctx, opened(m.env.ID, ix))
 }
 
 func (m *Interactions) release(id string, p *pendingIx) {
@@ -222,6 +251,10 @@ func (m *Interactions) release(id string, p *pendingIx) {
 
 // finish closes an interaction once and tells the hub why.
 func (m *Interactions) finish(ctx context.Context, id string, p *pendingIx, err error, reason pb.InteractionCloseReason) {
+	if p.screen != nil {
+		p.screen.publish.Lock()
+		defer p.screen.publish.Unlock()
+	}
 	m.mu.Lock()
 	select {
 	case <-p.done:
@@ -236,6 +269,18 @@ func (m *Interactions) finish(ctx context.Context, id string, p *pendingIx, err 
 	}
 	up := m.uplink
 	m.mu.Unlock()
+	if call := p.hook.FormCallID(); p.screen != nil && call != "" {
+		fw := p.screen
+		if fw.handled == nil {
+			fw.handled = make(map[string]pb.InteractionCloseReason)
+		}
+		fw.handled[call] = reason
+		fw.covered, fw.coveredRev = p.ix.GetQuestion(), ""
+		if reason == pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED {
+			// Claude may now draw the form even if its transcript is unavailable.
+			fw.covered = nil
+		}
+	}
 	if up != nil {
 		if e := up.Notify(ctx, closed(m.env.ID, id, reason)); e != nil {
 			m.log.Debug("interaction close not sent", "id", id, "err", e)

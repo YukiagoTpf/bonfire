@@ -426,6 +426,7 @@ struct SessionView: View {
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
+            model.setWorking(state == .working)
             checkOpenAtAskOnAppear()
         }
         .onChange(of: nav?.askToken ?? 0) { _, token in
@@ -452,6 +453,7 @@ struct SessionView: View {
             if p == .active && state == .unread { Task { await model.markSeen() } }
         }
         .onChange(of: state) { _, s in
+            model.setWorking(s == .working)
             if s == .unread { Task { await model.markSeen() } }
             // Stopped without taking what was queued: the transcript would
             // have shown it by now.
@@ -883,7 +885,6 @@ struct SessionView: View {
                 id: id,
                 clearDraft: clearDraft,
                 queuedTexts: { summary.map(TurnFold.queued)?.yours.map(\.1) ?? [] },
-                isWorking: { state == .working },
                 agent: { summary?.agent ?? "" },
                 onRefused: { refusal, msg in
                     if !refusal.clearable.isEmpty {
@@ -1449,7 +1450,6 @@ private struct Composer: View {
                 id: bubbleID,
                 clearDraft: clear,
                 queuedTexts: { session.map(TurnFold.queued)?.yours.map(\.1) ?? [] },
-                isWorking: { working },
                 agent: { session?.agent ?? "" },
                 onSent: {
                     sent += 1

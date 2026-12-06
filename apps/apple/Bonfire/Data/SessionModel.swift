@@ -60,7 +60,13 @@ final class SessionModel {
     @ObservationIgnored private var retries: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var matchedEntryKeys: Set<TranscriptEntryKey> = []
     @ObservationIgnored private var sendingTimers: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var confirmedExpiryTask: Task<Void, Never>?
+    @ObservationIgnored private var scheduledConfirmedDeadline: Date?
+    @ObservationIgnored private var explicitWorking: Bool?
     @ObservationIgnored var sendingNoticeDelay: Duration = .milliseconds(600)
+    @ObservationIgnored var confirmedIdleTimeout: TimeInterval = OutgoingMatcher.confirmedIdleTimeout
+    @ObservationIgnored var now: () -> Date = Date.init
+    @ObservationIgnored var sleepFor: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored var sendTransport: ((Bonfire_V1_SendMessage) async throws -> Envelope)?
 
     /// How long a subscription may go without its snapshot before it is
@@ -277,6 +283,27 @@ final class SessionModel {
     }
     #endif
 
+    /// Whether the session is currently working (`explicitWorking` synced by the
+    /// hosting view when present, falling back to running turns).
+    var isEffectivelyWorking: Bool {
+        explicitWorking ?? turns.contains { $0.state == .running }
+    }
+
+    /// Updates whether the session is working, pausing/restarting the 20 s
+    /// grace timer for unmatched `.confirmed` bubbles.
+    func setWorking(_ working: Bool) {
+        explicitWorking = working
+        if working {
+            confirmedExpiryTask?.cancel()
+            confirmedExpiryTask = nil
+            scheduledConfirmedDeadline = nil
+        }
+        OutgoingMatcher.syncConfirmedIdleTimers(in: &outgoing, working: working, at: now())
+        if !working {
+            rescheduleConfirmedExpiry()
+        }
+    }
+
     /// Follows the session until cancelled, subscribing again whenever the
     /// link comes back.
     private func run() async {
@@ -379,6 +406,7 @@ final class SessionModel {
             snapshots += 1
             prunePending()
             reconcileTranscript()
+            rescheduleConfirmedExpiry()
             appLog.info("snapshot of \(self.ref.sessionID, privacy: .public): \(s.turns.count, privacy: .public) turns")
         case .sessionItems(let s) where mine(s.session):
             for i in s.items { items[i.seq] = i }
@@ -387,6 +415,7 @@ final class SessionModel {
             turns = merge(turns, u.turns)
             prunePending()
             reconcileTranscript()
+            rescheduleConfirmedExpiry()
         case .liveTail(let t) where mine(t.session):
             liveTail = t.text
             suggestion = t.suggestion
@@ -409,6 +438,7 @@ final class SessionModel {
         guard !result.matchedIDs.isEmpty else { return }
         for id in result.matchedIDs { cancelSendingTimer(for: id) }
         outgoing.removeAll { result.matchedIDs.contains($0.id) }
+        rescheduleConfirmedExpiry()
     }
 
     /// Reconciles local outgoing bubbles against `SessionSummary.queued` (for
@@ -421,7 +451,63 @@ final class SessionModel {
         guard !matched.isEmpty else { return [] }
         for id in matched { cancelSendingTimer(for: id) }
         outgoing.removeAll { matched.contains($0.id) }
+        rescheduleConfirmedExpiry()
         return matched
+    }
+
+    private func rescheduleConfirmedExpiry() {
+        let workingNow = isEffectivelyWorking
+        OutgoingMatcher.syncConfirmedIdleTimers(in: &outgoing, working: workingNow, at: now())
+        let target = OutgoingMatcher.nextConfirmedExpiry(
+            in: outgoing,
+            working: workingNow,
+            timeout: confirmedIdleTimeout
+        )
+        guard let target else {
+            confirmedExpiryTask?.cancel()
+            confirmedExpiryTask = nil
+            scheduledConfirmedDeadline = nil
+            return
+        }
+        if target == scheduledConfirmedDeadline, confirmedExpiryTask != nil {
+            return
+        }
+        confirmedExpiryTask?.cancel()
+        scheduledConfirmedDeadline = target
+        confirmedExpiryTask = Task { [weak self] in
+            await self?.runConfirmedExpiryLoop()
+        }
+    }
+
+    private func runConfirmedExpiryLoop() async {
+        while !Task.isCancelled {
+            let workingNow = isEffectivelyWorking
+            let expired = OutgoingMatcher.expiredConfirmedIDs(
+                in: outgoing,
+                working: workingNow,
+                at: now(),
+                timeout: confirmedIdleTimeout
+            )
+            if !expired.isEmpty {
+                for id in expired { cancelSendingTimer(for: id) }
+                outgoing.removeAll { expired.contains($0.id) }
+            }
+            guard let nextDeadline = OutgoingMatcher.nextConfirmedExpiry(
+                in: outgoing,
+                working: workingNow,
+                timeout: confirmedIdleTimeout
+            ) else {
+                confirmedExpiryTask = nil
+                scheduledConfirmedDeadline = nil
+                return
+            }
+            scheduledConfirmedDeadline = nextDeadline
+            let delay = nextDeadline.timeIntervalSince(now())
+            if delay > 0 {
+                try? await sleepFor(.seconds(delay))
+                guard !Task.isCancelled else { return }
+            }
+        }
     }
 
     private func startSendingTimer(for id: UUID) {
@@ -590,7 +676,7 @@ final class SessionModel {
         id: UUID,
         clearDraft: String = "",
         queuedTexts: @escaping () -> [String] = { [] },
-        isWorking: @escaping () -> Bool = { false },
+        isWorking: (() -> Bool)? = nil,
         agent: @escaping () -> String = { "" },
         onSent: @escaping () -> Void = {},
         onRefused: @escaping (Bonfire_V1_SendRefusal, String) -> Void = { _, _ in },
@@ -620,7 +706,7 @@ final class SessionModel {
         id: UUID,
         clearDraft: String = "",
         queuedTexts: @escaping () -> [String] = { [] },
-        isWorking: @escaping () -> Bool = { false },
+        isWorking: (() -> Bool)? = nil,
         agent: @escaping () -> String = { "" },
         onSent: @escaping () -> Void = {},
         onRefused: @escaping (Bonfire_V1_SendRefusal, String) -> Void = { _, _ in },
@@ -660,7 +746,7 @@ final class SessionModel {
         for id: UUID,
         removeOnDefinitiveFailure: Bool,
         queuedTexts: () -> [String],
-        isWorking: () -> Bool,
+        isWorking: (() -> Bool)?,
         agent: () -> String,
         onSent: () -> Void,
         onRefused: (Bonfire_V1_SendRefusal, String) -> Void,
@@ -679,18 +765,27 @@ final class SessionModel {
                 onSent()
                 return
             }
+            let workingAtAck = isWorking?() ?? isEffectivelyWorking
             let trimmed = outgoing[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if isWorking() && agent() != "claude" && !trimmed.isEmpty {
+            if workingAtAck && agent() != "claude" && !trimmed.isEmpty {
                 let text = outgoing[idx].text
                 outgoing.remove(at: idx)
                 notePending(text)
+                rescheduleConfirmedExpiry()
                 onSent()
             } else {
                 outgoing[idx].phase = .confirmed
+                outgoing[idx].confirmedIdleSince = workingAtAck ? nil : now()
+                if explicitWorking == nil, workingAtAck {
+                    explicitWorking = true
+                }
+                rescheduleConfirmedExpiry()
                 onSent()
             }
         case .unknown(let retryable, _):
             outgoing[idx].phase = retryable ? .unsure(retrying: false) : .plainUnknown
+            outgoing[idx].confirmedIdleSince = nil
+            rescheduleConfirmedExpiry()
             onUnknown()
         case .refused(let refusal, let message):
             if removeOnDefinitiveFailure {
@@ -700,6 +795,7 @@ final class SessionModel {
                 // unsure bubble intact instead of dropping it back as never sent.
                 outgoing[idx].phase = .unsure(retrying: false)
             }
+            rescheduleConfirmedExpiry()
             onRefused(refusal, message)
         case .failed(let message):
             if removeOnDefinitiveFailure {
@@ -707,6 +803,7 @@ final class SessionModel {
             } else {
                 outgoing[idx].phase = .unsure(retrying: false)
             }
+            rescheduleConfirmedExpiry()
             onFailed(message)
         }
     }

@@ -480,4 +480,176 @@ struct OutgoingBubbleTests {
         #expect(model.outgoing.isEmpty)
         #expect(model.turns.contains { $0.prompt == "请帮我重发这一条" })
     }
+
+    // MARK: - Confirmed idle grace period (20 s)
+
+    @Test func confirmedBubbleDropsAfter20sNotWorking() async {
+        let clock = TestClock()
+        let model = makeModel()
+        model.now = { clock.now }
+        model.sleepFor = { try await clock.sleep(for: $0) }
+        model.setWorking(false)
+        model.handle(makeSnapshot(turns: []))
+
+        // Simulate RPC taking 5 s before YES arrives -> 20 s counts from confirmation, not send start.
+        var gate: CheckedContinuation<Envelope, Error>?
+        model.sendTransport = { _ in
+            try await withCheckedThrowingContinuation { gate = $0 }
+        }
+        let id = model.beginOutgoing("/compact", msgID: "slash-1")
+        let task = Task { await model.performOutgoing(id: id) }
+        await clock.advance(by: .seconds(5))
+        gate?.resume(returning: .with { $0.sendResult = .with { $0.delivery = .yes } })
+        await task.value
+        #expect(model.outgoing.first?.phase == .confirmed)
+
+        // Confirm a second bubble 10 s later while still idle to verify staggered deadlines.
+        await clock.advance(by: .seconds(10))
+        model.sendTransport = { _ in .with { $0.sendResult = .with { $0.delivery = .yes } } }
+        let id2 = model.beginOutgoing("/cost", msgID: "slash-staggered")
+        await model.performOutgoing(id: id2)
+
+        // At +19 s since first confirmation (10 + 9), both stay; at +20 s, first drops while second stays.
+        await clock.advance(by: .seconds(9))
+        #expect(model.outgoing.map(\.id) == [id, id2])
+
+        await clock.advance(by: .seconds(1))
+        #expect(model.outgoing.map(\.id) == [id2])
+
+        await clock.advance(by: .seconds(9))
+        #expect(model.outgoing.map(\.id) == [id2])
+
+        await clock.advance(by: .seconds(1))
+        #expect(model.outgoing.isEmpty)
+    }
+
+    @Test func confirmedBubbleKeptWhileWorkingAndRestarts20sFromNextNotWorking() async {
+        let clock = TestClock()
+        let model = makeModel()
+        model.now = { clock.now }
+        model.sleepFor = { try await clock.sleep(for: $0) }
+        model.handle(makeSnapshot(turns: []))
+        model.sendTransport = { _ in .with { $0.sendResult = .with { $0.delivery = .yes } } }
+
+        // Confirmed while working (e.g. Claude non-queued or slash command): kept past 20 s.
+        model.setWorking(true)
+        let id = model.beginOutgoing("/model opus", msgID: "slash-2")
+        await model.performOutgoing(id: id, agent: { "claude" })
+        #expect(model.outgoing.map(\.id) == [id])
+
+        await clock.advance(by: .seconds(35))
+        #expect(model.outgoing.map(\.id) == [id])
+
+        // Goes not-working -> starts 20 s timer; going working again resets it.
+        model.setWorking(false)
+        await clock.advance(by: .seconds(12))
+        #expect(model.outgoing.map(\.id) == [id])
+
+        model.setWorking(true)
+        await clock.advance(by: .seconds(30))
+        #expect(model.outgoing.map(\.id) == [id])
+
+        // Next not-working moment restarts a full 20 s countdown.
+        model.setWorking(false)
+        await clock.advance(by: .seconds(19))
+        #expect(model.outgoing.map(\.id) == [id])
+
+        await clock.advance(by: .seconds(1))
+        #expect(model.outgoing.isEmpty)
+    }
+
+    @Test func unsureAndPlainUnknownStayAfter20sIdle() async {
+        let clock = TestClock()
+        let model = makeModel()
+        model.now = { clock.now }
+        model.sleepFor = { try await clock.sleep(for: $0) }
+        model.setWorking(false)
+        model.handle(makeSnapshot(turns: []))
+
+        model.sendTransport = { _ in
+            throw self.refusalError(.notSubmitted, delivery: .unknown, inFlight: true)
+        }
+        let unsureID = model.beginOutgoing("可能没发出去的话", msgID: "keep-unsure")
+        await model.performOutgoing(id: unsureID)
+
+        model.sendTransport = { _ in throw HubError.disconnectedInFlight }
+        let unknownID = model.beginOutgoing("不明状态的话", msgID: "keep-unknown")
+        await model.performOutgoing(id: unknownID)
+
+        await clock.advance(by: .seconds(120))
+        #expect(model.outgoing.map(\.id) == [unsureID, unknownID])
+
+        // Still removed only when matching transcript arrives.
+        model.handle(makeItems([
+            userItem(1, text: "可能没发出去的话", clientMsgID: "keep-unsure"),
+            userItem(2, text: "不明状态的话", clientMsgID: "keep-unknown"),
+        ]))
+        model.handle(makeTurnUpdate([
+            userTurn("t1", seqFrom: 1, seqTo: 1, prompt: "可能没发出去的话"),
+            userTurn("t2", seqFrom: 2, seqTo: 2, prompt: "不明状态的话"),
+        ]))
+        #expect(model.outgoing.isEmpty)
+    }
+}
+
+@MainActor
+private final class TestClock {
+    var now: Date
+    private var waiters: [(id: UUID, deadline: Date, continuation: CheckedContinuation<Void, Error>)] = []
+
+    init(start: Date = Date(timeIntervalSince1970: 1_000_000)) {
+        self.now = start
+    }
+
+    func sleep(for duration: Duration) async throws {
+        let (seconds, attoseconds) = duration.components
+        let interval = TimeInterval(seconds) + TimeInterval(attoseconds) / 1e18
+        let deadline = now.addingTimeInterval(interval)
+        guard interval > 0 else { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    cont.resume(throwing: CancellationError())
+                    return
+                }
+                if deadline <= self.now {
+                    cont.resume(returning: ())
+                    return
+                }
+                self.waiters.append((id: id, deadline: deadline, continuation: cont))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelWaiter(id: id)
+            }
+        }
+    }
+
+    private func cancelWaiter(id: UUID) {
+        guard let i = waiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = waiters.remove(at: i)
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+
+    func advance(by duration: Duration) async {
+        let (seconds, attoseconds) = duration.components
+        let interval = TimeInterval(seconds) + TimeInterval(attoseconds) / 1e18
+        let target = now.addingTimeInterval(interval)
+        while true {
+            await Task.yield()
+            await Task.yield()
+            guard let idx = waiters.indices.min(by: { waiters[$0].deadline < waiters[$1].deadline }),
+                  waiters[idx].deadline <= target
+            else { break }
+            let next = waiters.remove(at: idx)
+            if next.deadline > now { now = next.deadline }
+            next.continuation.resume()
+            await Task.yield()
+            await Task.yield()
+        }
+        if target > now { now = target }
+        await Task.yield()
+        await Task.yield()
+    }
 }

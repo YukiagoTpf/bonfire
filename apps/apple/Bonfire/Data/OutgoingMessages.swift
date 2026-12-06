@@ -50,6 +50,9 @@ struct OutgoingMessage: Identifiable, Equatable {
     var sawRewriteSinceSend: Bool = false
     /// How many matching entries `SessionSummary.queued` already held at send time.
     let baselineQueuedMatches: Int
+    /// When this bubble started counting continuous not-working grace time
+    /// while `.confirmed`, or `nil` when working or not confirmed.
+    var confirmedIdleSince: Date? = nil
 
     var normalizedText: String { OutgoingMatcher.normalize(text) }
     var attachmentBlobIDs: [String] { attachments.map(\.blobID).filter { !$0.isEmpty } }
@@ -223,6 +226,64 @@ enum OutgoingMatcher {
             }
         }
         return matched
+    }
+
+    static let confirmedIdleTimeout: TimeInterval = 20
+
+    /// Updates `confirmedIdleSince` across `.confirmed` bubbles: cleared while
+    /// working, stamped with `now` when not working if unset, and cleared for
+    /// all other phases.
+    static func syncConfirmedIdleTimers(in outgoing: inout [OutgoingMessage], working: Bool, at now: Date) {
+        for i in outgoing.indices {
+            if case .confirmed = outgoing[i].phase {
+                if working {
+                    outgoing[i].confirmedIdleSince = nil
+                } else if outgoing[i].confirmedIdleSince == nil {
+                    outgoing[i].confirmedIdleSince = now
+                }
+            } else {
+                outgoing[i].confirmedIdleSince = nil
+            }
+        }
+    }
+
+    /// Returns IDs of unmatched `.confirmed` bubbles whose continuous not-working
+    /// window has reached `timeout`. Never expires `.sending`, `.unsure`, or `.plainUnknown`.
+    static func expiredConfirmedIDs(
+        in outgoing: [OutgoingMessage],
+        working: Bool,
+        at now: Date,
+        timeout: TimeInterval = confirmedIdleTimeout
+    ) -> Set<UUID> {
+        guard !working else { return [] }
+        var expired: Set<UUID> = []
+        for msg in outgoing {
+            guard case .confirmed = msg.phase, let idleSince = msg.confirmedIdleSince else { continue }
+            if now.timeIntervalSince(idleSince) >= timeout {
+                expired.insert(msg.id)
+            }
+        }
+        return expired
+    }
+
+    /// Earliest expiry deadline among pending `.confirmed` bubbles while not working.
+    static func nextConfirmedExpiry(
+        in outgoing: [OutgoingMessage],
+        working: Bool,
+        timeout: TimeInterval = confirmedIdleTimeout
+    ) -> Date? {
+        guard !working else { return nil }
+        var earliest: Date?
+        for msg in outgoing {
+            guard case .confirmed = msg.phase, let idleSince = msg.confirmedIdleSince else { continue }
+            let deadline = idleSince.addingTimeInterval(timeout)
+            if let current = earliest {
+                if deadline < current { earliest = deadline }
+            } else {
+                earliest = deadline
+            }
+        }
+        return earliest
     }
 
     private static func isEligibleFallback(_ entry: TranscriptUserEntry, for msg: OutgoingMessage) -> Bool {

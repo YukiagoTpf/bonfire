@@ -60,6 +60,7 @@ func (h *Hub) createTaskLocked(s *pb.SessionSummary, goal string) error {
 	return h.writeTaskLocked(t, "新任务："+t.Goal, "created", s)
 }
 
+// Interrupted tasks can still resume or be settled by the owner.
 func taskFinished(state pb.TaskState) bool {
 	return state == pb.TaskState_TASK_STATE_DONE || state == pb.TaskState_TASK_STATE_FAILED
 }
@@ -78,6 +79,8 @@ func taskStateName(state pb.TaskState) string {
 		return "已完成"
 	case pb.TaskState_TASK_STATE_FAILED:
 		return "失败"
+	case pb.TaskState_TASK_STATE_INTERRUPTED:
+		return "中断"
 	}
 	return ""
 }
@@ -87,30 +90,47 @@ func (h *Hub) taskAfterReportLocked(s *pb.SessionSummary) {
 	if old == nil {
 		return
 	}
-	t := proto.CloneOf(old)
-	if t.ProjectId == "" && s.ProjectId != "" {
+	if old.ProjectId == "" && s.ProjectId != "" {
+		t := proto.CloneOf(old)
 		t.ProjectId = s.ProjectId
 		if err := h.writeTaskLocked(t, "新任务："+t.Goal, "created"); err != nil {
 			h.log.Error("assigning task project failed", "err", err)
 			return
 		}
+		old = t
 	}
 	if s.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
-		h.finishTaskLocked(s)
+		if err := h.finishTaskLocked(s); err != nil {
+			h.log.Error("finishing task failed", "err", err)
+		}
+	} else if old.State == pb.TaskState_TASK_STATE_INTERRUPTED {
+		if err := h.setTaskStateLocked(old, pb.TaskState_TASK_STATE_WORKING, "继续"); err != nil {
+			h.log.Error("resuming task failed", "err", err)
+		}
 	}
 }
 
-func (h *Hub) finishTaskLocked(s *pb.SessionSummary) {
+func (h *Hub) finishTaskLocked(s *pb.SessionSummary) error {
 	old := h.findTaskLocked(sessionKey(s.Ref))
 	if old == nil || taskFinished(old.State) {
-		return
+		return nil
 	}
+	state := pb.TaskState_TASK_STATE_DONE
+	if s.DoneAtMs == 0 {
+		if old.State == pb.TaskState_TASK_STATE_INTERRUPTED {
+			return nil // acknowledgement alone leaves the task open
+		}
+		if s.Trouble.GetKind() == interruptedTrouble {
+			state = pb.TaskState_TASK_STATE_INTERRUPTED
+		}
+	}
+	return h.setTaskStateLocked(old, state, taskStateName(state))
+}
+
+func (h *Hub) setTaskStateLocked(old *pb.Task, state pb.TaskState, verb string, objects ...proto.Message) error {
 	t := proto.CloneOf(old)
-	t.State = pb.TaskState_TASK_STATE_DONE
-	t.UpdatedAtMs = h.now().UnixMilli()
-	if err := h.writeTaskLocked(t, "已完成："+t.Goal, fmt.Sprintf("state:%d", h.rev+1)); err != nil {
-		h.log.Error("finishing task failed", "err", err)
-	}
+	t.State, t.UpdatedAtMs = state, h.now().UnixMilli()
+	return h.writeTaskLocked(t, verb+"："+t.Goal, fmt.Sprintf("state:%d", h.rev+1), objects...)
 }
 
 func (h *Hub) moveTaskLocked(from, to string) {
@@ -142,7 +162,7 @@ func (h *Hub) editTaskLocked(s *pb.SessionSummary, op *pb.EditTask) (*pb.Task, e
 	switch change := op.GetChange().(type) {
 	case *pb.EditTask_State:
 		name := taskStateName(change.State)
-		if name == "" {
+		if name == "" || change.State == pb.TaskState_TASK_STATE_INTERRUPTED {
 			return nil, invalidf("unknown task state")
 		}
 		if old.State == change.State {

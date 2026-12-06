@@ -149,6 +149,8 @@ message DaemonSession {
   Brief digest_brief = 55;
   string turn_digest = 56;
   uint64 turn_digest_seq = 57;
+  // Hub links only: the source hub's trouble, including its routing and batch.
+  SessionTrouble trouble = 58;
   // The board column the session is in (BoardColumn.id), when its
   // environment has a board (docs/protocol.md §11.11); empty: none.
   string board_column = 60;

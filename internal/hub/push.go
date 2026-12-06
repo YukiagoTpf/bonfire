@@ -155,6 +155,8 @@ type pusher struct {
 	// Cards held back until the hub knows whose they are, by card id
 	// (push_team.go).
 	teamHeld map[string]*teamHold
+	// Interruption notifications wait for their environment's batch to fill.
+	troubleBatches map[string]*pendingTroublePush
 }
 
 // heldDismiss is a take-down waiting for cardSettle.
@@ -183,7 +185,7 @@ func (h *Hub) runPusher(ctx context.Context) {
 	p := &pusher{h: h, in: make(chan *pb.FleetUpdate, pushQueue), ixs: map[string]*pb.Interaction{},
 		sessions: map[string]*pb.SessionSummary{}, machines: map[string]string{}, timers: map[string]*time.Timer{},
 		cards: map[string]map[string]bool{}, shown: map[string]shownCard{}, held: map[string]*heldDismiss{},
-		watched: map[string]*watchedHold{}, teamHeld: map[string]*teamHold{}}
+		watched: map[string]*watchedHold{}, teamHeld: map[string]*teamHold{}, troubleBatches: map[string]*pendingTroublePush{}}
 	if err := h.subscribeFleet(p, 0); err != nil {
 		h.log.Error("push: following the fleet failed", "err", err)
 		return
@@ -201,6 +203,10 @@ func (h *Hub) runPusher(ctx context.Context) {
 			}
 			p.stopWatchedLocked()
 			p.stopTeamHeldLocked()
+			for _, batch := range p.troubleBatches {
+				batch.timer.Stop()
+			}
+			clear(p.troubleBatches)
 			p.mu.Unlock()
 			return
 		case u := <-p.in:
@@ -210,7 +216,8 @@ func (h *Hub) runPusher(ctx context.Context) {
 }
 
 func (p *pusher) handle(u *pb.FleetUpdate) {
-	// The first update is how things stand; only later changes push.
+	// Most pushes follow later changes. Trouble carries a durable delivery
+	// mark, so an outstanding incident can also be recovered from a snapshot.
 	first := !p.started
 	p.started = true
 	p.mu.Lock()
@@ -229,6 +236,9 @@ func (p *pusher) handle(u *pb.FleetUpdate) {
 		key := sessionKey(s.Ref)
 		prev := p.sessions[key]
 		p.sessions[key] = s
+		if s.Trouble != nil {
+			p.scheduleTroubleLocked(s, prev, u.Full)
+		}
 		if !first && prev != nil && s.LastTurnEndedAtMs > prev.LastTurnEndedAtMs {
 			ended = append(ended, s)
 		}

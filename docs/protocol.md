@@ -842,15 +842,17 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
   - Leader 有任务、任务还没定（不是 `done` / `failed`）：任务进 `interrupted`，流水写「中断：<目标>」；卡片上「恢复会话」「标为完成」（`ResolveTrouble{task_state: DONE}`）、「放弃」（`ResolveTrouble{task_state: FAILED}`）。
   - Worker：`trouble` 也记上、`parent_told`，告诉它的 Leader（`TeamWait`「<名字> 在工作中中断了」），不进用户的等你。
 - 一轮做完（宿主报 `idle` / `done`，这一轮已结束）以后退出、或者 Leader 熄火（`done_at_ms`）的，照旧算完成：任务没定就进 `done`。
-- 同一个环境 10 秒内中断了 2 个以上：同一个 `batch_id`，只推一条「N 个会话中断」（可能是 herdr 重启了）。
+- 同一个环境从首个中断起合并 10 秒。首个会话的 `batch_size` 为 1，后来的会话共用它的 `batch_id`，已有会话的数量也随之更新。同一会话在窗口内只计一次。窗口结束时还有会话等用户处理，就推一条「N 个会话中断」。只有 Worker 中断时由上级处理。
 - 恢复以后（会话又在宿主里跑起来，或者它的续接会话报上来）`trouble` 清掉；`interrupted` 的任务回到 `working`，流水写「继续：<目标>」。
 
 **请求**：
 
 | 请求 | 应答 | 说明 |
 | --- | --- | --- |
-| `NudgeSession{session}`（293） | `Ok` | 打断并继续：hub 发 `Interrupt`，等它停下（最多 15 秒），再以用户的身份发「继续」。停不下来回 `internal`，不发「继续」。owner |
-| `ResolveTrouble{session, task_state}`（294） | `Ok` | 清掉 `trouble`。`task_state` 是 `DONE` / `FAILED` 时把这个会话的 `interrupted` 任务定成它（流水「已完成：」/「放弃：」），别的值回 `invalid`。没有 `trouble` 回 `Ok`。owner |
+| `NudgeSession{session}`（293） | `Ok` | hub 发 `Interrupt`，从发出起最多等 15 秒，确认停下后以用户身份发「继续」。超时回 `internal`，会话未运行回 `invalid`。owner |
+| `ResolveTrouble{session, task_state}`（294） | `Ok` | 清掉 `trouble`。`task_state` 是 `DONE` / `FAILED` 时把这个会话的 `interrupted` 任务定成它（流水「已完成：」/「放弃：」）。其余非零值回 `invalid`。请求有效且没有 `trouble` 时回 `Ok`。owner |
+
+省略 `task_state` 只确认提醒，中断的任务仍可在恢复时继续。确认过的卡住不会因 daemon 重报同一个 `since_ms` 再出现。Keeper 每次卡住最多自动打断一次，hub 重启后也记得。手动和自动打断都要等会话可以接收输入才发「继续」。正在等答卡片时保留输入框。
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -1710,7 +1712,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 - 带 `renamed_from` 的会话，是同一个会话换了 id（比如 Codex 第一轮开始前用的临时 id）。hub 删掉旧 id 的会话。
 - 带 `continued_by` 的，是这个窗格里换了一个会话接着干，hub 记进会话摘要。
-- 消失的会话，hub 标成 `not_running`。如果 hub 上这个会话一条条目都没有，直接删掉。
+- 消失的会话，hub 标成 `not_running`。一条条目都没有的独行会话干净退出时删除，在工作中中断时保留提醒（第 5.10 节）。队伍成员保留位置。插件明确报 `forget` 时按第 11.11 节删除，Leader 的任务先按退出情况写流水。
 
 会话在跑的时候，daemon 一直把条目推给 hub，不管有没有人订阅。这样 hub 才能算状态、折叠轮次、决定推送，机器离线时也能在手机上看到历史。工具输出和图片照第 6.1 节截断或延迟加载。
 
@@ -1813,6 +1815,8 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
 
 远端 hub 不发 `PaneSeen`、`UsageReport`：已读、用量、账号已经在会话列表和 `LinkMachine` 里了。
 
+远端还在 `DaemonSession.trouble`（58）里传完整的卡住或中断信息，清空也跟着报告。Keeper 的 `team_role` 让汇聚 hub 能识别由 Keeper 自己处理的第一道等待。分批、给上级发话、自动打断都由来源 hub 执行。
+
 **条目**：远端 hub 从它存的那份里发，游标是 `seq`（十进制字符串，0 写成空串）。
 
 - 每个会话同时只有一批在路上：汇聚 hub 回了 `ItemsAck{machine_id, …}` 才发下一批，一批最多 500 条、1 MB（第 6.2 节的分页）。30 秒没回就重发。
@@ -1827,6 +1831,7 @@ hub 发给 daemon 的 `WatchLive{session, on}`（事件）：开始、续上或�
   - `StopBackgroundTask` 现在不经过链路，远端 hub 回 `unsupported`。
   - 新建会话、结束会话、`FocusSession`、`TunnelOpen`、`UpdateMachine`、终端接管：只有 owner 范围的链路能发（`-limited` 的回 `forbidden`）。`UpdateMachine` 代替 `UpdateDaemon`（那个不带机器 id）。
   - `MarkSeen`：汇聚 hub 上标为已看时也转过去。
+  - `NudgeSession`、`ResolveTrouble` 由来源 hub 执行。两端都要求 owner 权限，确认中断时更新来源 hub 的任务和账本。
   - `SetSessionEmoji`、`SetSessionTitle`：汇聚 hub 先转过去，远端存好了再改自己的（第 5.2、5.5 节）。人设图不经过链路，各 hub 各有各的（第 5.3 节）。
   - `TerminalOpen`：远端 hub 把链路当成一个终端订阅者。不带 `control` 是看（链路在驾驶就先放手），带了就接管。回 `TerminalState`：`mirror`、`control`、`busy`、`unsupported`、`ended`。
   - `PutFile`：每一块直接转给那台机器，远端 hub 不存。`ReadBlob`：远端 hub 有这个文件就从自己那里读，没有就转给那台机器。

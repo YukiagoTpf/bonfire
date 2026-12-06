@@ -15,11 +15,11 @@ export type ReplyPart =
   | { kind: "bubble"; id: string; text: string; streaming: boolean; wide: boolean }
   | { kind: "card"; block: Exclude<Block, { kind: "text" | "thinking" | "tools" | "subagent" | "workflow" | "interjection" }> }
   /** Words the user sent while it worked: a bubble on their side, in place. */
-  | { kind: "interjection"; id: string; text: string; attachments?: AttachmentView[] };
+  | { kind: "interjection"; id: string; text: string; attachments?: AttachmentView[]; clientMsgId?: string };
 
 export type ChatItem =
   | { kind: "line"; id: string; text: string }
-  | { kind: "you"; id: string; text: string; attachments?: AttachmentView[] }
+  | { kind: "you"; id: string; text: string; attachments?: AttachmentView[]; clientMsgId?: string }
   /** Not the user's words: a wake-up, a background task. One small centred line. */
   | { kind: "cause"; id: string; text: string }
   /** A hub-tracked Fire Keeper handoff placed in the timeline by created_at_ms (docs/layout.md 12.7). */
@@ -96,14 +96,29 @@ export function chatItems(turns: TurnView[], now: number, handoffs: readonly Han
     pushDateLine(turn.id, at);
     last = turn.endedAt ?? at;
 
-    if (turn.cause === "you") items.push({ kind: "you", id: `you-${turn.id}`, text: turn.prompt, ...(turn.attachments?.length ? { attachments: turn.attachments } : {}) });
-    else items.push({ kind: "cause", id: `cause-${turn.id}`, text: turn.prompt });
+    if (turn.cause === "you") {
+      items.push({
+        kind: "you",
+        id: `you-${turn.id}`,
+        text: turn.prompt,
+        ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
+        ...(turn.clientMsgId ? { clientMsgId: turn.clientMsgId } : {}),
+      });
+    } else items.push({ kind: "cause", id: `cause-${turn.id}`, text: turn.prompt });
 
     const parts: ReplyPart[] = [];
     const steps: ProcessBlock[] = [];
     for (const block of turn.blocks) {
       if (block.kind === "text") parts.push({ kind: "bubble", id: block.id, text: block.text, streaming: Boolean(block.streaming), wide: isWide(block.text) });
-      else if (block.kind === "interjection") parts.push({ kind: "interjection", id: block.id, text: block.text, ...(block.attachments?.length ? { attachments: block.attachments } : {}) });
+      else if (block.kind === "interjection") {
+        parts.push({
+          kind: "interjection",
+          id: block.id,
+          text: block.text,
+          ...(block.attachments?.length ? { attachments: block.attachments } : {}),
+          ...(block.clientMsgId ? { clientMsgId: block.clientMsgId } : {}),
+        });
+      }
       // Thinking is not shown in a chat; tools, subagents and workflows go to the tool line.
       else if (isStep(block)) {
         if (block.kind === "tools" || block.kind === "subagent") steps.push(block);

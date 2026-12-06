@@ -466,6 +466,29 @@ describe("HubTransport", () => {
     expect(e).not.toBeInstanceOf(MaybeDoneError);
   });
 
+  it("maps NOT_SUBMITTED and NOT_CONFIRMED send refusals to SendUnconfirmedError and sends retryOf", async () => {
+    const { t, last } = setup();
+    await online(last());
+
+    const notSubmitted = t.send(KEY, "first try", undefined, "m-1");
+    await flush();
+    last().replyError(last().requests("sendMessage")[0]!.id, "refused", "submit not verified", {
+      detail: { case: "refusal", value: create(SendRefusalSchema, { delivery: Delivery.UNKNOWN, refusal: Refusal.NOT_SUBMITTED, draft: "first try" }) },
+    });
+    const err1 = await notSubmitted.catch((err: unknown) => err);
+    expect(err1).toMatchObject({ name: "SendUnconfirmedError", reason: "not_submitted", draft: "first try" });
+
+    const notConfirmed = t.send(KEY, "retry try", undefined, "m-2", [], { retryOf: "m-1" });
+    await flush();
+    const req2 = last().requests("sendMessage")[1]!;
+    expect(req2.body.value).toMatchObject({ clientMsgId: "m-2", retryOf: "m-1" });
+    last().replyError(req2.id, "refused", "submit could not be confirmed", {
+      detail: { case: "refusal", value: create(SendRefusalSchema, { delivery: Delivery.UNKNOWN, refusal: Refusal.NOT_CONFIRMED }) },
+    });
+    const err2 = await notConfirmed.catch((err: unknown) => err);
+    expect(err2).toMatchObject({ name: "SendUnconfirmedError", reason: "not_confirmed" });
+  });
+
   it("lists models only on demand via ListModels, never on watch, and maps descriptions and relaunch", async () => {
     const { t, last } = setup();
     await online(last(), [create(SessionSummarySchema, { ref: ref("claude:a"), agent: "claude", model: "claude-opus-5-5[1m]", cwd: "/home/me/app", launcher: "claude", workspaceName: "acme-api", permissionMode: "acceptEdits" })]);

@@ -287,6 +287,34 @@ describe("turns", () => {
     expect(turnView(turn({ prompt: "Do part 2", fromTeam: true }), loaded([]), 0).cause).toBe("team");
   });
 
+  it("carries Item.clientMsgId onto TurnView prompts and interjection blocks", () => {
+    const t = turn({
+      prompt: "First ask",
+      seqFrom: 1n,
+      seqTo: 4n,
+      interjections: ["Follow up"],
+      interjectionSeqs: [3n],
+    });
+    const items = [
+      item(1, { kind: ItemKind.TEXT, role: Role.USER, text: "First ask", clientMsgId: "cm-1", turnStart: true }),
+      item(2, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "Working." }),
+      item(3, { kind: ItemKind.TEXT, role: Role.USER, text: "Follow up", clientMsgId: "cm-2" }),
+      item(4, { kind: ItemKind.TEXT, role: Role.ASSISTANT, text: "Done.", turnEnd: true }),
+    ];
+    const coveredView = turnView(t, loaded([t], items), 0);
+    expect(coveredView.clientMsgId).toBe("cm-1");
+    expect(coveredView.blocks.find((b) => b.kind === "interjection")).toMatchObject({ text: "Follow up", clientMsgId: "cm-2" });
+
+    // Even when items are only partially cached (!covered), interjections from steps keep their clientMsgId.
+    const partial = turnView(
+      turn({ ...t, steps: [create(StepSchema, { kind: StepKind.TEXT, seqFrom: 2n, seqTo: 4n, text: "Done." })] }),
+      loaded([t], [items[0]!, items[2]!]),
+      0,
+    );
+    expect(partial.clientMsgId).toBe("cm-1");
+    expect(partial.blocks.find((b) => b.kind === "interjection")).toMatchObject({ text: "Follow up", clientMsgId: "cm-2" });
+  });
+
   it("leaves out unchanged turns left behind by closing a model picker (§8.3)", () => {
     const s = summary("claude:a");
     const real = turn({ turnId: "t1", seqFrom: 1n, seqTo: 2n, prompt: "hello" });

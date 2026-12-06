@@ -4,6 +4,7 @@ import {
   HubPluginDecideLostError,
   MaybeDoneError,
   PluginApprovalExpiredError,
+  SendUnconfirmedError,
   hostProblemMessage,
   type AddProjectInput,
   type BrowseFoldersInput,
@@ -12,6 +13,7 @@ import {
   type PluginChangeResult,
   type Resolution,
   type SaveLedgerNoteInput,
+  type SendOptions,
   type SessionOption,
   type Transport,
   type UploadedFile,
@@ -31,6 +33,7 @@ import { attachmentKind } from "@/model/attachments";
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { boardForSession, boardsOf } from "@/model/boards";
 import { clearDraftFiles } from "@/model/draftFiles";
+import { clearOutgoingMessages, outgoingMessagesFor } from "@/model/outgoingMessages";
 import { isValidPersonaFamily } from "@/model/personas";
 import { canForwardPorts } from "@/model/ports";
 import { MAX_DRAFT_BYTES, SessionDraftStore } from "@/model/sessionDrafts";
@@ -184,6 +187,17 @@ export class FakeTransport implements Transport {
     for (const noteId of this.options.conflictNoteIds ?? []) {
       this.conflictOnce.add(noteId);
     }
+    if (this.options.seedOutgoing?.length) {
+      const bySession = new Map<string, NonNullable<Scenario["fake"]>["seedOutgoing"]>();
+      for (const item of this.options.seedOutgoing) {
+        const list = bySession.get(item.sessionId) ?? [];
+        list.push(item);
+        bySession.set(item.sessionId, list);
+      }
+      for (const [sid, list] of bySession) {
+        outgoingMessagesFor(this, sid).seed(list ?? []);
+      }
+    }
   }
 
   getSnapshot = (): HubSnapshot => this.state;
@@ -307,7 +321,8 @@ export class FakeTransport implements Transport {
   }
 
   terminalAccess(sessionId: string): TerminalAccess {
-    if (sessionId !== AGENT_SHOWCASE.claude || this.session(sessionId)?.ended) return NO_TERMINAL;
+    const allowed = sessionId === AGENT_SHOWCASE.claude || Boolean(this.options.terminalSessionIds?.includes(sessionId));
+    if (!allowed || this.session(sessionId)?.ended) return NO_TERMINAL;
     return { mirror: true, control: true, focus: true };
   }
 
@@ -373,6 +388,7 @@ export class FakeTransport implements Transport {
   dispose(): void {
     this.drafts.dispose();
     clearDraftFiles(this);
+    clearOutgoingMessages(this);
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
   }
@@ -394,8 +410,12 @@ export class FakeTransport implements Transport {
     return { blobId: crypto.randomUUID().replaceAll("-", ""), name, mime: file.type || "application/octet-stream", size: file.size };
   }
 
-  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments: UploadedFile[] = []): Promise<void> {
-    await this.pause(150);
+  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments: UploadedFile[] = [], options?: SendOptions): Promise<void> {
+    const outcome = options?.retryOf && this.options.retryOutcome ? this.options.retryOutcome : (this.options.sendOutcome ?? "yes");
+    if (outcome === "pending") {
+      await new Promise<void>(() => undefined);
+    }
+    await this.pause(this.options.sendDelayMs ?? 150);
     if (messageId && this.sentIds.has(messageId)) return;
     const session = this.session(sessionId);
     if (!session) throw new Error("会话不在了");
@@ -406,12 +426,16 @@ export class FakeTransport implements Transport {
     // Like the daemon: steering needs the agent to steer (contract v4).
     if (session.attention === "working" && way === "steer" && !session.caps.steer) throw new Error("这个 agent 不能中途插话，消息没发出去");
     if (session.attention === "working" && way === "steer" && files.length && !session.caps.steerWithAttachments) throw new Error("带文件的消息不能中途插话");
+    if (outcome === "not_submitted") throw new SendUnconfirmedError("可能没发出去", "not_submitted", text);
+    if (outcome === "not_confirmed") throw new SendUnconfirmedError("可能没发出去", "not_confirmed");
+    if (outcome === "unknown") throw new MaybeDoneError("可能已经发出去了，先看看对话里有没有，再决定要不要重发");
+    if (outcome === "none") throw new Error("终端里有对话框挡着，先处理它");
     // Only now does it count as typed: a refused one may be sent again under its id.
     if (messageId) this.sentIds.add(messageId);
     if (session.attention === "working") {
       if (way === "steer") {
         this.update(sessionId, (_s, d) => {
-          this.running(d)?.blocks.push({ kind: "interjection", id: this.id("int"), text, attachments: files });
+          this.running(d)?.blocks.push({ kind: "interjection", id: this.id("int"), text, attachments: files, ...(messageId ? { clientMsgId: messageId } : {}) });
         });
       } else {
         const id = this.id("q");
@@ -420,7 +444,7 @@ export class FakeTransport implements Transport {
       }
       return;
     }
-    this.startTurn(sessionId, text, files);
+    this.startTurn(sessionId, text, files, messageId);
   }
 
   async interrupt(sessionId: string): Promise<void> {
@@ -1503,7 +1527,7 @@ export class FakeTransport implements Transport {
 
   // --- simulation ------------------------------------------------------
 
-  private startTurn(sessionId: string, prompt: string, attachments?: AttachmentView[]) {
+  private startTurn(sessionId: string, prompt: string, attachments?: AttachmentView[], clientMsgId?: string) {
     const role = this.session(sessionId)?.role;
     this.update(sessionId, (s, d) => {
       // A question with no card is answered by this message.
@@ -1514,6 +1538,7 @@ export class FakeTransport implements Transport {
       d.turns.push({
         id: this.id("turn"),
         cause: "you",
+        ...(clientMsgId ? { clientMsgId } : {}),
         prompt,
         attachments,
         startedAt: this.state.now,

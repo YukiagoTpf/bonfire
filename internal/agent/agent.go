@@ -312,6 +312,9 @@ type Hook interface {
 	// DialogVisible: while this hook waits, the agent also shows its own
 	// dialog, so the answer may come from the terminal instead.
 	DialogVisible() bool
+	// FormCallID identifies the same question call in the transcript.
+	// It is empty for hooks that do not handle a question form.
+	FormCallID() string
 	Interaction(ref *pb.SessionRef, attempt string) *pb.Interaction
 	// Encode returns the hook's stdout for an answer; nil means print
 	// nothing and let the agent ask in the terminal.

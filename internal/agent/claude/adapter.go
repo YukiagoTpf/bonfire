@@ -170,6 +170,12 @@ func (h hook) Event() string       { return h.in.Event }
 func (h hook) SessionID() string   { return h.in.SessionID }
 func (h hook) NeedsAnswer() bool   { return h.in.NeedsAnswer() }
 func (h hook) DialogVisible() bool { return h.in.Event == EventPermissionRequest }
+func (h hook) FormCallID() string {
+	if h.in.Event == EventPreToolUse && h.in.ToolName == toolAskUserQuestion {
+		return h.in.ToolUseID
+	}
+	return ""
+}
 func (h hook) Interaction(ref *pb.SessionRef, attempt string) *pb.Interaction {
 	return h.in.Interaction(ref, attempt)
 }

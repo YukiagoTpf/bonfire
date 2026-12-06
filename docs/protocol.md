@@ -1155,7 +1155,7 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 - 成功：hub 把交互标为 `resolved`，通过 `fleet` 推给所有端。其它端收到以后立刻收起卡片，显示「已在 某设备 上回答：允许」。
 - `already_resolved`：别的端先答了。`detail` 里带 `resolved_by` 和 `resolution`。
 - `prompt_changed`：`dialog` 的 `rev` 和 daemon 按键前重读屏幕算出来的不一致，什么都没按。hub 按当前屏幕再建一张新卡。
-- `expired`：交互已经不在等了：过期、交回终端、取消了。
+- `expired` 表示交互已经结束。卡片可能已过期、已交回终端或已取消。hook 接管时也会让原来的读屏卡过期。
 - `not_found`：没有这张卡片；`env_offline`：那台机器不在线。
 - 同一个 `request_id` 重发（第一次已经生效）：直接回成功。
 - daemon 回 `prompt_changed`、`expired`、`not_found`：hub 把卡片标成 `expired`，新卡片由 daemon 再报。daemon 回别的错（比如 `refused`、`invalid`）：卡片回到 `pending`，清掉 `resolved_by`、`resolution`，可以再答。
@@ -1223,14 +1223,16 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 
 ### 7.4 Claude 的提问表单
 
-Claude 没挂 Bonfire 的 hook，或 hook 已放行、超时后，`AskUserQuestion` 会在终端里弹出表单。每题一个标签页，一次显示一题。以下行为用 Claude Code 2.1.308 和 2.1.325 的实屏验证。
+Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一次显示一题。表单布局取自 Claude Code 2.1.308 和 2.1.325 的实屏。
 
 **卡片**：一次提问一张，几道题一起答。
 
-- daemon 跟踪主对话记录中仍在等待的 `tool_use`。卡片取调用里的全部题目、标签、选项说明、预览和多选标志。卡片 id 由会话和工具调用 id 算出，`via` 是 `screen`。在电脑上切题、勾选、进入确认页，都沿用同一张卡。
-- 只要有调用在等，就检查屏幕，不依赖 herdr 的工作状态。读到表单，或连输入框也看不到时，显示整张调用卡。此时即使屏幕被读成普通选择器，也只用调用里的题目。若输入框已经回来且没有对话框，收起卡片。
+- 会话有 hook 等待回答时，只显示 hook 卡。若已有读屏卡，daemon 先以 `expired` 收起旧卡，再发 hook 卡。
+- 读屏卡从主对话记录里仍在等待的 `tool_use` 取全部题目、标签、选项说明、预览和多选标志。卡片 id 由会话和工具调用 id 算出，`via` 是 `screen`。在电脑上切题、勾选、进入确认页，都沿用同一张卡。
+- 没有 hook 等待时，daemon 按调用检查屏幕，不依赖 herdr 的工作状态。认出这次调用的表单就立即显示整张卡。只读到调用时先等 3 秒。届时 hook 仍未接管，屏幕也没有回到普通输入框，才按调用出卡。普通输入框回来就收卡。
+- hook 已回答、已交回电脑或已退出，同一个 `tool_use_id` 不再出卡，即使 `tool_result` 还没写入。hook 等满 30 分钟后，只有读到这次调用的表单才出卡。
 - 匹配的 `tool_result`（包括拒绝）到达，调用就结束。主对话里随后出现另一个 `message.id` 的助手消息，或用户消息里有工具结果以外的内容，也表示已经翻篇。旁支记录和其他工具的结果不结束这次调用。
-- 调用结束即以 `answered_locally` 收卡，即便上一帧仍是表单。比如在电脑上选 `Chat about this`，拒绝结果一写入就收卡，随后 Claude 回复的项目符号和编号列表照常显示为正文。
+- 在电脑上结束调用时，以 `answered_locally` 收起读屏卡，即便上一帧仍是表单。比如在电脑上选 `Chat about this`，拒绝结果一写入就收卡，随后 Claude 回复的项目符号和编号列表照常显示为正文。
 - 已知对话记录路径但暂时没有调用时，给记录 3 秒写入。仍然没有调用，或无法取得记录路径，就用屏幕上能读到的当前题出卡。确认页用通用对话框卡片。
 
 **读屏**。先按终端显示列找右侧面板。大多数行的 `│` 对齐时，裁去这些行的右侧文字和样式，保留下面全宽的输入框。中文宽字符占两列。普通选择器须有光标和紧邻选项的操作页脚。无编号选项每项占一行，最多十项。
@@ -1665,11 +1667,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
    - `id` 是确定性的。hook 用会话、事件、工具名和 tool_use_id（或 hook 进程编号）算哈希。读屏卡片用会话和对话框 `rev`，Claude 整张提问卡用会话和工具调用 id。无界面运行时用 `session_id | holder_id | native_key` 算哈希，既保证重报去重，又避免重启新进程后递增请求号撞上旧卡。
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
 3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，或者把回答作为一条消息发给 agent，然后应答 hub。
-4. 结束有三种情况：
-   - 回答生效；
-   - 用户在电脑上自己答了；
-   - hook 超时退出了。
-   这三种都由 daemon 推 `InteractionClosed{id, reason}`。`reason`：`resolved`、`answered_locally`、`hook_exited`、`expired`、`handed_back`、`session_gone`。
+4. 交互结束时，daemon 推 `InteractionClosed{id, reason}`。回答生效用 `resolved`，在电脑上答了用 `answered_locally`，交回电脑用 `handed_back`。hook 进程退出用 `hook_exited`，会话结束用 `session_gone`。hook 等待超时或读屏卡被 hook 接管都用 `expired`。
 5. 重连以后：
    - daemon 把还开着的交互重新推一遍。同一个 id 不会产生新卡片，也不会重复推送。
    - hub 把已经有回答、但还没收到 daemon 应答的交互重新发一遍。

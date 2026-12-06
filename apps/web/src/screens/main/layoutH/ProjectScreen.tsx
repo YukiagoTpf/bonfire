@@ -2,18 +2,22 @@ import { useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
+import { canRemoveProject } from "@/model/removeProject";
 import { lastWords, projectById } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { BackButton } from "@/ui/BackButton";
-import { ForwardIcon, LedgerIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
+import { ForwardIcon, LedgerIcon, MoreIcon, ProjectIcon, TaskIcon } from "@/ui/icons";
+import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
+import { Menu } from "@/ui/Menu";
 import { Reveal } from "@/ui/Reveal";
 import { SectionHeader } from "@/ui/SectionHeader";
 
 import { BoardEntryRow } from "@/screens/board/BoardEntryRow";
 import { boardsForProject } from "@/screens/board/boardState";
+import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "../../project/ProjectDialogs";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import type { Repo } from "../layoutI/model";
 import { ConnectionLine, type OpenSession } from "../parts";
@@ -43,6 +47,7 @@ export function ProjectScreen({
   onOpenNoSmith,
   onOpenProjectTab,
   onOpenBoard,
+  onProjectRemoved,
 }: {
   repo: Repo;
   asks: AskControls;
@@ -55,10 +60,12 @@ export function ProjectScreen({
   onOpenNoSmith: (repo: Repo) => void;
   onOpenProjectTab: (tab: ProjectSegment) => void;
   onOpenBoard?: (boardId: string) => void;
+  onProjectRemoved?: (projectId: string) => void;
 }) {
   const hub = useHub();
   const [dispatchTo, setDispatchTo] = useState<string | null>(null);
   const [endedOpen, setEndedOpen] = useState(false);
+  const [sheet, setSheet] = useState<ProjectActionSheet>(null);
   const { edge, onScrollCapture } = useScrollEdgeKey(`project:${repo.key}`);
   const { scroller, onScroll } = useScreenScroll(`project:${repo.key}`);
 
@@ -66,8 +73,8 @@ export function ProjectScreen({
   const liveLeaders = repo.leaders.filter((l) => !l.ended);
   const endedLeaders = repo.leaders.filter((l) => l.ended);
   const projectId = repo.projectId ?? repo.project;
-  const canonical = projectById(hub, repo.projectId);
-  const repoAvatar = canonical?.repoAvatar ?? smiths[0]?.repoAvatar ?? repo.lastSmith?.repoAvatar;
+  const canonical = hub.hub.caps.ledger ? projectById(hub, repo.projectId) : undefined;
+  const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? smiths[0]?.repoAvatar ?? repo.lastSmith?.repoAvatar;
   const projectBoards = boardsForProject(hub, repo.projectId, repo.project);
   const hasLedger = Boolean(hub.hub.caps.ledger && canonical);
   const ledger = hasLedger ? hub.ledgers[projectId] : undefined;
@@ -97,8 +104,38 @@ export function ProjectScreen({
           >
             {repo.project}
           </span>
+          {canonical ? (
+            <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${repo.project} 的更多操作`} noTooltip />}>
+              <ProjectMenuItems
+                project={canonical}
+                onRename={() => setSheet("rename")}
+                onRemove={() => setSheet("remove")}
+              />
+            </Menu>
+          ) : null}
         </div>
       </header>
+      {canonical && hub.hub.caps.ledger && hub.hub.role === "owner" ? (
+        <RenameProjectSheet
+          key={`rename-${canonical.id}-${canonical.rev}`}
+          project={canonical}
+          open={sheet === "rename"}
+          onOpenChange={(open) => {
+            if (!open) setSheet(null);
+          }}
+        />
+      ) : null}
+      {canonical && canRemoveProject(hub.hub) ? (
+        <RemoveProjectDialog
+          key={`remove-${canonical.id}`}
+          project={canonical}
+          open={sheet === "remove"}
+          onOpenChange={(open) => {
+            if (!open) setSheet(null);
+          }}
+          onRemoved={(id) => (onProjectRemoved ? onProjectRemoved(id) : onBack())}
+        />
+      ) : null}
 
       <div
         ref={scroller}

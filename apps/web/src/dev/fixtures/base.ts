@@ -1228,7 +1228,7 @@ export function baseSnapshot(): HubSnapshot {
       connected: true,
       role: "owner",
       canEditPersonas: true,
-      caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true, addProject: true },
+      caps: { ledger: true, teams: true, runtime: true, terminal: true, plugins: true, hubPlugins: true, addProject: true, removeProject: true },
     },
     now: NOW,
     boards: [],

@@ -109,6 +109,7 @@ export function ConversationScreen({
   onOpenSession,
   onOpenWorker,
   onOpenProject,
+  onProjectRemoved,
   onDispatch,
   onSmithStarted,
 }: {
@@ -124,6 +125,7 @@ export function ConversationScreen({
   onOpenSession: OpenSession;
   onOpenWorker: (workerId: string) => void;
   onOpenProject: (projectId: string, tab?: ProjectSegment) => void;
+  onProjectRemoved?: (projectId: string) => void;
   onDispatch?: (projectId: string) => void;
   onSmithStarted?: OpenSession;
 }) {
@@ -301,6 +303,10 @@ export function ConversationScreen({
               onOpenProject={(id) => {
                 setInspectorOpen(false);
                 onOpenProject(id);
+              }}
+              onRemoved={(id) => {
+                setInspectorOpen(false);
+                onProjectRemoved?.(id);
               }}
               onDispatch={
                 onDispatch

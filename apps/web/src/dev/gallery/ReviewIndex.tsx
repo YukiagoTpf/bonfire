@@ -92,6 +92,8 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
       { screen: "session", state: "superagent", label: "会话页：Fire Keeper 聊天" },
       { screen: "session", state: "port-chips", label: "会话回复：本机端口胶囊" },
       { screen: "project", state: "log", label: "项目页与账本" },
+      { screen: "project", state: "remove-menu", label: "项目操作菜单（含移除项目）" },
+      { screen: "project", state: "remove", label: "移除项目确认弹窗" },
       { screen: "plugins", state: "installed", label: "插件管理" },
       { screen: "pair-approval", state: "pending", label: "批准桌面登录" },
       { screen: "pair-approval", state: "expired", label: "桌面登录请求过期" },

@@ -395,6 +395,7 @@ export interface HubCapabilities {
   /** Owner-only Firelink plugin target and tool-call approvals (protocol §11.14). */
   hubPlugins: boolean;
   addProject?: boolean;
+  removeProject?: boolean;
   fireKeeperSwap?: boolean;
   pairRequests?: boolean;
   invites?: boolean;

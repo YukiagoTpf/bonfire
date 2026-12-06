@@ -183,6 +183,8 @@ export interface Transport {
   browseFolders(input: BrowseFoldersInput): Promise<FolderListView>;
   /** Adds a folder on an environment as a project (owner only, AddProject). Throws MaybeDoneError on timeout/in-flight. */
   addProject(input: AddProjectInput): Promise<ProjectView>;
+  /** Archives a canonical project off the fleet (owner only, RemoveProject). Throws MaybeDoneError on timeout/in-flight. */
+  removeProject(projectId: string): Promise<void>;
   /** Merges source project into target project (owner only, MergeProjects). */
   mergeProjects(sourceId: string, targetId: string): Promise<ProjectView>;
   /** Toggles pinned state for a project locally (honoring hub Project.pinned as initial value). */

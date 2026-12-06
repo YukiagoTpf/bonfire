@@ -7,6 +7,7 @@ import { preloadPluginsPage } from "@/screens/plugins/LazyPluginsPage";
 import { preloadProjectPage } from "@/screens/project/LazyProjectPage";
 import { preloadMarkdown } from "@/ui/LazyMarkdown";
 import { LiveRegionProvider } from "@/ui/LiveRegion";
+import { ToastProvider } from "@/ui/Toast";
 import { TooltipProvider } from "@/ui/Tooltip";
 
 import "./gallery/motion.css";
@@ -117,7 +118,9 @@ export async function mountDev(root: Root) {
     <StrictMode>
       <TooltipProvider>
         <LiveRegionProvider>
-          <DevRoutes />
+          <ToastProvider>
+            <DevRoutes />
+          </ToastProvider>
         </LiveRegionProvider>
       </TooltipProvider>
     </StrictMode>,

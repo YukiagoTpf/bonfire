@@ -1,6 +1,4 @@
-import { homeSessions } from "@/model/boards";
 import { useHub } from "@/model/hub";
-import { isListed } from "@/model/selectors";
 import type { SessionView as Session } from "@/model/types";
 import { ATTENTION_WORD } from "@/model/words";
 import { SectionHeader } from "@/ui/SectionHeader";
@@ -8,6 +6,7 @@ import { SectionHeader } from "@/ui/SectionHeader";
 import type { PluginsInitial } from "../../plugins/PluginsPage";
 import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
+import { soloSessionsOf } from "../layoutI/model";
 import { MachinePage } from "../MachinePage";
 import { ManagePage, SubPage } from "../ManagePage";
 import type { OpenSession } from "../parts";
@@ -15,15 +14,13 @@ import { SoloRow, type AskControls } from "./rows";
 
 /** Secondary pages pushed onto Phone or shown in Fold right pane. */
 export type Route =
-  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" }
+  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "remove" }
   | { kind: "machine"; name: string }
   | { kind: "solo" }
   | { kind: "manage"; plugins?: PluginsInitial | true; addSpaceSheet?: boolean };
 
-const live = (s: Session) => isListed(s) && s.role !== "worker" && s.role !== "super";
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 
-/** 独行: sessions without a team, by attention (docs/layout.md 11.2); the ones asking among them, with their red dot. */
 export function SoloPage({
   asks,
   onOpen,
@@ -38,7 +35,7 @@ export function SoloPage({
   short: boolean;
 }) {
   const hub = useHub();
-  const solo = homeSessions(hub).filter((s) => s.role === "solo" && live(s)).sort(byStart);
+  const solo = [...soloSessionsOf(hub)].sort(byStart);
   const groups = (["waiting", "new", "working", "quiet"] as const)
     .map((attention) => ({ attention, list: solo.filter((s) => s.attention === attention) }))
     .filter((g) => g.list.length);

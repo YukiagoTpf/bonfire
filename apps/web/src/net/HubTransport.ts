@@ -10,6 +10,7 @@ import {
   mapAddProjectHubError,
   mapBrowseFoldersHubError,
 } from "@/model/addProject";
+import { mapRemoveProjectHubError, REMOVE_PROJECT_MAYBE } from "@/model/removeProject";
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
 import { clearDraftFiles } from "@/model/draftFiles";
@@ -113,6 +114,7 @@ import {
   LedgerNotesSchema,
   LedgerPageSchema,
   MergeProjectsSchema,
+  RemoveProjectSchema,
   RenameProjectSchema,
   SaveLedgerNoteSchema,
   SwapFireKeeperSchema,
@@ -182,7 +184,17 @@ export const PLATFORM = "web";
  * structured capabilities and the whole queue, `terminal` streams, and
  * `ledger` for projects, tasks, ledger and Fire Keeper.
  */
-export const CAPABILITIES = ["runtime", "terminal", "ledger", "plugins", "hub_plugins", "fire_keeper_swap", "hub_update", "add_project"];
+export const CAPABILITIES = [
+  "runtime",
+  "terminal",
+  "ledger",
+  "plugins",
+  "hub_plugins",
+  "fire_keeper_swap",
+  "hub_update",
+  "add_project",
+  "remove_project",
+];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
   [FireKeeperSwapPhase.WAITING]: "waiting",
@@ -534,6 +546,7 @@ export class HubTransport implements Transport {
           plugins: welcome.capabilities.includes("plugins"),
           hubPlugins: welcome.capabilities.includes("hub_plugins"),
           addProject: welcome.capabilities.includes("add_project"),
+          removeProject: welcome.capabilities.includes("remove_project"),
           fireKeeperSwap: welcome.capabilities.includes("fire_keeper_swap"),
           pairRequests: Boolean(opts.announcePairRequests && welcome.role === DeviceRole.OWNER && welcome.capabilities.includes("pair_requests")),
           invites: welcome.capabilities.includes("invites"),
@@ -1435,6 +1448,34 @@ export class HubTransport implements Transport {
     // Publish immediately so opening the added project's Smith view finds it in snapshot right away.
     this.flushSnapshot();
     return projectView(reply.body.value, this.fleet, this.pinnedOverrides.get(reply.body.value.id));
+  }
+
+  async removeProject(projectId: string): Promise<void> {
+    if (this.link.getStatus().kind !== "online") throw new Error(mapRemoveProjectHubError("disconnected"));
+    if (this.role !== "owner") throw new Error(mapRemoveProjectHubError("forbidden"));
+    if (!this.caps.ledger || !this.caps.removeProject) throw new Error(mapRemoveProjectHubError("unsupported"));
+    let reply: Envelope;
+    try {
+      reply = await this.link.callOnline({
+        case: "removeProject",
+        value: create(RemoveProjectSchema, { projectId }),
+      });
+    } catch (error) {
+      if (error instanceof HubError) {
+        if (error.inFlight || error.code === "timeout") {
+          throw new MaybeDoneError(REMOVE_PROJECT_MAYBE, { cause: error });
+        }
+        throw new Error(mapRemoveProjectHubError(error.code, error.message), { cause: error });
+      }
+      throw error;
+    }
+    if (reply.body.case !== "ok") throw new MaybeDoneError(REMOVE_PROJECT_MAYBE);
+    if (!this.fleet.projects.has(projectId)) return;
+    const projects = new Map(this.fleet.projects);
+    projects.delete(projectId);
+    this.fleet = { ...this.fleet, projects };
+    this.pinnedOverrides.delete(projectId);
+    this.flushSnapshot();
   }
 
   async mergeProjects(sourceId: string, targetId: string): Promise<ProjectView> {

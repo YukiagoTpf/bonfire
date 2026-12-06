@@ -52,6 +52,10 @@ struct SessionView: View {
     @State private var cardShown: String?
     @State private var confirmStopTeam = false
     @State private var confirmEnd = false
+    /// Incrementing token passed to `Composer` when a non-empty draft arrives from the hub (interrupt-restore / other device).
+    @State private var remoteDraftNonce = 0
+    /// Draft on computer blocking a bubble retry (`input_draft` with `clearable`).
+    @State private var retryDraftAlert: (bubbleID: UUID, text: String, clearable: String)?
     /// The page's one line of feedback, above the box (docs/ui-guidelines.md 5.10).
     @State private var board = NoticeBoard()
     /// The photo picker hangs here, on the page, not on the bar that
@@ -188,9 +192,26 @@ struct SessionView: View {
                 }
                 // Turns the conversation went back past are no longer in it (docs/protocol.md §6.6).
                 let shown = model.turns.filter { !isUnchanged($0) && !$0.abandoned }
+                let queued = summary.map(TurnFold.queued) ?? (yours: [], team: 0, teamAt: 0)
+                let queueEmpty = queued.yours.isEmpty && queued.team == 0 && model.pending.isEmpty
+                let canOpenTerminal = summary?.hostStatus != .notRunning && caps.terminal
                 if chat {
                     // The Fire Keeper: a chat, not an agent's turns (docs/layout.md 12.4).
-                    ChatTimeline(hubs: hubs, hub: hub, key: key, turns: shown, items: model.items, live: live ? model.liveTail : "", waiting: waiting, loadItems: { await model.loadItems(from: $0, to: $1) }, onOpen: onOpen)
+                    ChatTimeline(
+                        hubs: hubs,
+                        hub: hub,
+                        key: key,
+                        turns: shown,
+                        items: model.items,
+                        live: live ? model.liveTail : "",
+                        waiting: waiting,
+                        outgoing: queueEmpty ? model.outgoing : [],
+                        canOpenTerminal: canOpenTerminal,
+                        onRetryOutgoing: { retryOutgoing($0) },
+                        onOpenTerminal: { terminal = true },
+                        loadItems: { await model.loadItems(from: $0, to: $1) },
+                        onOpen: onOpen
+                    )
                 } else {
                     // Every turn in order, none folded away; a finished turn's
                     // process is its 已处理 line (docs/layout.md §11.3).
@@ -231,6 +252,28 @@ struct SessionView: View {
                     }
                 }
                 queue
+                if !chat {
+                    ForEach(Array(model.outgoing.enumerated()), id: \.element.id) { i, m in
+                        if i == 0 && !shown.isEmpty && queueEmpty && state != .working { Divider() }
+                        OutgoingTurnBubbleRow(
+                            message: m,
+                            canOpenTerminal: canOpenTerminal,
+                            onRetry: { retryOutgoing(m.id) },
+                            onOpenTerminal: { terminal = true }
+                        )
+                        .transition(.identity)
+                    }
+                } else if !queueEmpty {
+                    ForEach(model.outgoing) { m in
+                        OutgoingChatBubbleRow(
+                            message: m,
+                            canOpenTerminal: canOpenTerminal,
+                            onRetry: { retryOutgoing(m.id) },
+                            onOpenTerminal: { terminal = true }
+                        )
+                        .transition(.identity)
+                    }
+                }
                 ForEach(cards, id: \.id) { ix in
                     InteractionPanel(ix: ix, agent: summary?.agent ?? "") {
                         await answerCard(hubs, hub: hub.id, interaction: ix.id, $0)
@@ -252,7 +295,8 @@ struct SessionView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 56)
             .frame(maxWidth: readableWidth)
             .frame(maxWidth: .infinity)
             .animation(.smooth, value: cards.map(\.id))
@@ -299,10 +343,17 @@ struct SessionView: View {
         // A tap on the page, off any control, puts the keyboard away.
         .onTapGesture { hideKeyboard() }
         .onChange(of: draft) { _, t in hub.editDraft(key, t) }
-        // Edited later on another device: go on from there.
+        // Edited later on another device or restored after interrupt: go on from there.
         .onChange(of: summary?.draft.editedAtMs) {
             let t = Drafts.text(hub: hub.id, session: key)
-            if t != draft { draft = t }
+            if t != draft {
+                if !t.isEmpty { remoteDraftNonce += 1 }
+                draft = t
+            }
+        }
+        .onChange(of: summary?.queued) {
+            let yours = summary.map(TurnFold.queued)?.yours.map(\.1) ?? []
+            model.reconcileQueued(yours)
         }
         // A bar, not an inset: the scroll edge softens under the glass.
         .safeAreaBar(edge: .bottom) {
@@ -314,7 +365,12 @@ struct SessionView: View {
                          session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,
                          focusFirst: focusFirst, caps: caps,
                          interrupts: false,
-                         chat: chat, quick: chat ? chatSuggestions : [])
+                         chat: chat, quick: chat ? chatSuggestions : [],
+                         remoteDraftNonce: remoteDraftNonce,
+                         onSendStarted: {
+                             nearBottom = true
+                             position.scrollTo(edge: .bottom)
+                         })
                     .background { BarFade() }
             }
         }
@@ -357,9 +413,20 @@ struct SessionView: View {
         } message: {
             Text("Leader 和它的 Worker 都会结束，页签关掉，改动留在各自的目录里")
         }
+        .alert(
+            "电脑上有没发出去的字",
+            isPresented: Binding(get: { retryDraftAlert != nil }, set: { if !$0 { retryDraftAlert = nil } }),
+            presenting: retryDraftAlert
+        ) { d in
+            Button("清空并发送", role: .destructive) { retryOutgoing(d.bubbleID, clearDraft: d.clearable) }
+            Button("取消", role: .cancel) {}
+        } message: { d in
+            Text("输入框里现在是：\n\(d.text)\n\n清空它再发你的消息？")
+        }
         .onAppear {
             if following == nil { following = SessionModel.Following(model) }
             SessionModel.taken(key)
+            model.setWorking(state == .working)
             checkOpenAtAskOnAppear()
         }
         .onChange(of: nav?.askToken ?? 0) { _, token in
@@ -386,6 +453,7 @@ struct SessionView: View {
             if p == .active && state == .unread { Task { await model.markSeen() } }
         }
         .onChange(of: state) { _, s in
+            model.setWorking(s == .working)
             if s == .unread { Task { await model.markSeen() } }
             // Stopped without taking what was queued: the transcript would
             // have shown it by now.
@@ -803,8 +871,32 @@ struct SessionView: View {
             switch await model.send("继续", msgID: UUID().uuidString) {
             case .sent: board.clear()
             case .refused(let r, _): board.fail("没重试成：" + refusalText(r))
-            case .failed(let why, _): board.fail("没重试成：" + why)
+            case .unknown(let retryable, _):
+                board.fail(retryable ? "可能没发出去，去终端看看" : "可能已经发出去了，先看看对话里有没有")
+            case .failed(let why): board.fail("没重试成：" + why)
             }
+        }
+    }
+
+    private func retryOutgoing(_ id: UUID, clearDraft: String = "") {
+        board.clear()
+        Task {
+            await model.retryOutgoing(
+                id: id,
+                clearDraft: clearDraft,
+                queuedTexts: { summary.map(TurnFold.queued)?.yours.map(\.1) ?? [] },
+                agent: { summary?.agent ?? "" },
+                onRefused: { refusal, msg in
+                    if !refusal.clearable.isEmpty {
+                        retryDraftAlert = (id, refusal.draft, refusal.clearable)
+                    } else {
+                        board.fail(msg + (!refusal.draft.isEmpty ? "：「\(refusal.draft)」" : ""))
+                    }
+                },
+                onFailed: { msg in
+                    board.fail(msg)
+                }
+            )
         }
     }
 
@@ -1053,11 +1145,12 @@ private struct Composer: View {
     /// the box, and up to two quick replies (docs/layout.md 12.4).
     var chat = false
     var quick: [String] = []
+    var remoteDraftNonce = 0
+    var onSendStarted: () -> Void = {}
 
     @State private var focusedFirst = false
     @State private var askInterrupt = false
     @State private var interruptAgreed = false
-    @State private var sending = false
     @State private var resuming = false
     @Environment(NoticeBoard.self) private var board
     /// A draft on the computer that blocks sending, and the key that clears it.
@@ -1087,14 +1180,14 @@ private struct Composer: View {
         text.hasPrefix("/") && !text.contains(where: \.isWhitespace) ? String(text.dropFirst()) : nil
     }
     private var stop: Bool { working && caps.interrupt && !typed && outgoing.isEmpty }
-    private var canSend: Bool { !sending && outgoing.ready && (typed || !outgoing.files.isEmpty) }
+    private var canSend: Bool { outgoing.ready && (typed || !outgoing.files.isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // What the agent suggests sending next, over the bar; a tap puts
             // it in the box to edit and send (docs/ui-polish.md U7, F18, F25).
             if chat {
-                if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !sending && !quick.isEmpty {
+                if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !quick.isEmpty {
                     // Two side by side when they fit, else the first (F25).
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { ForEach(quick.prefix(2), id: \.self) { quickReply($0) } }
@@ -1103,7 +1196,7 @@ private struct Composer: View {
                     .frame(maxWidth: .infinity)
                     .transition(.blurReplace)
                 }
-            } else if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !sending && !model.suggestion.isEmpty {
+            } else if caps.send && !ended && !working && !typed && outgoing.files.isEmpty && !model.suggestion.isEmpty {
                 Button {
                     text = model.suggestion
                     focused = true
@@ -1138,7 +1231,7 @@ private struct Composer: View {
                             }
                         }
                         // Typing a slash command: the agent's commands to pick from.
-                        if caps.send, caps.commands, let q = slashQuery, outgoing.files.isEmpty, !sending {
+                        if caps.send, caps.commands, let q = slashQuery, outgoing.files.isEmpty {
                             CommandPalette(commands: model.commands, query: q) { name in
                                 text = "/" + name
                                 send()
@@ -1147,7 +1240,7 @@ private struct Composer: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         // Typing "@": the directory's files to pick from.
-                        if caps.send, caps.files, let q = atQuery, !sending {
+                        if caps.send, caps.files, let q = atQuery {
                             FilePalette(model: model, query: q) { path in
                                 if let r = text.range(of: #"@[^\s@]*$"#, options: .regularExpression) {
                                     text.replaceSubrange(r, with: "@" + path + " ")
@@ -1161,13 +1254,16 @@ private struct Composer: View {
                         }
                         if caps.send {
                             HStack(alignment: .bottom, spacing: 10) {
-                                AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos, disabled: sending)
+                                AddFilesButton(outgoing: outgoing, focused: $focused, pickPhotos: $pickPhotos, photos: $photos)
                                 // While it works, say how it lands (docs/ui-guidelines.md 8.13).
                                 TextField(working ? sendWhileWorking(session?.busyDefault) : chat ? "跟 \(HNames.fireKeeper) 说…" : "发给 agent", text: $text, axis: .vertical)
                                     .lineLimit(1...8)
                                     // Not disabled while sending: that took the
                                     // keyboard away and brought it back (F5, F6).
                                     .focused($focused)
+                                    .onChange(of: remoteDraftNonce) { _, _ in
+                                        lastSent = nil
+                                    }
                                     .onChange(of: text) { _, t in
                                         guard let l = lastSent, Date.now.timeIntervalSince(l.at) < 5, !t.isEmpty else { return }
                                         if Drafts.sameWords(t, l.text) { text = "" }
@@ -1227,17 +1323,11 @@ private struct Composer: View {
     /// The round key: sends; with nothing typed while the agent works, stops it.
     private var key: some View {
         Button(action: tapKey) {
-            ZStack {
-                if sending {
-                    ProgressView().tint(Color(uiColor: .systemBackground))
-                } else {
-                    Image(systemName: stop ? "stop.fill" : "arrow.up")
-                        .contentTransition(.symbolEffect(.replace))
-                }
-            }
-            .font(.body.weight(.bold))
-            .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
-            .frame(width: 32, height: 32)
+            Image(systemName: stop ? "stop.fill" : "arrow.up")
+                .contentTransition(.symbolEffect(.replace))
+                .font(.body.weight(.bold))
+                .foregroundStyle(stop ? .white : Color(uiColor: .systemBackground))
+                .frame(width: 32, height: 32)
         }
         .buttonStyle(.glassProminent)
         .buttonBorderShape(.circle)
@@ -1335,32 +1425,62 @@ private struct Composer: View {
     }
 
     private func send(clear: String = "") {
-        sending = true
         board.clear()
         let message = text
+        let sentAttachments = outgoing.sent
+        let savedFiles = outgoing.files
+        let currentMsgID = msgID
+        let currentQueued = session.map(TurnFold.queued)?.yours.map(\.1) ?? []
+
+        let bubbleID = model.beginOutgoing(
+            message,
+            attachments: sentAttachments,
+            msgID: currentMsgID,
+            queuedTexts: currentQueued
+        )
+        // What was typed meanwhile stays; the message as dictation rewrote it goes (F26).
+        text = Drafts.left(text, after: message)
+        lastSent = (message, .now)
+        outgoing.files = []
+        msgID = UUID().uuidString
+        onSendStarted()
+
         Task {
-            switch await model.send(message, attachments: outgoing.sent, msgID: msgID, clearDraft: clear) {
-            case .sent:
-                // Claude's transcript shows its queue; the others' do not.
-                if working && session?.agent != "claude" { model.notePending(message) }
-                // What was typed meanwhile stays; the message as dictation rewrote it goes (F26).
-                text = Drafts.left(text, after: message)
-                lastSent = (message, .now)
-                outgoing.files = []
-                msgID = UUID().uuidString
-                sent += 1
-                // Sent: the keyboard goes; refused or failed it stays, to fix and send again.
-                focused = false
-            case .refused(let r, let msg):
-                if !r.clearable.isEmpty { draft = (r.draft, r.clearable) }
-                board.fail(msg + (!r.draft.isEmpty && r.clearable.isEmpty ? "：「\(r.draft)」" : ""))
-                failed += 1
-            case .failed(let msg, let maybeSent):
-                board.fail(msg)
-                if maybeSent { msgID = UUID().uuidString }
-                failed += 1
-            }
-            sending = false
+            await model.performOutgoing(
+                id: bubbleID,
+                clearDraft: clear,
+                queuedTexts: { session.map(TurnFold.queued)?.yours.map(\.1) ?? [] },
+                agent: { session?.agent ?? "" },
+                onSent: {
+                    sent += 1
+                    // Sent: the keyboard goes unless the user already started typing the next message.
+                    if !typed && outgoing.isEmpty { focused = false }
+                },
+                onRefused: { refusal, msg in
+                    restoreDraft(message, files: savedFiles)
+                    if !refusal.clearable.isEmpty { draft = (refusal.draft, refusal.clearable) }
+                    board.fail(msg + (!refusal.draft.isEmpty && refusal.clearable.isEmpty ? "：「\(refusal.draft)」" : ""))
+                    failed += 1
+                },
+                onFailed: { msg in
+                    restoreDraft(message, files: savedFiles)
+                    board.fail(msg)
+                    failed += 1
+                },
+                onUnknown: {
+                    failed += 1
+                }
+            )
+        }
+    }
+
+    private func restoreDraft(_ message: String, files: [OutgoingFile]) {
+        lastSent = nil
+        if !message.isEmpty {
+            text = text.isEmpty ? message : message + "\n" + text
+        }
+        if !files.isEmpty {
+            outgoing.files = files + outgoing.files
         }
     }
 }

@@ -74,8 +74,8 @@ final class Starting {
         var kept: [String] = []
         for text in extra {
             switch await model.send(text, msgID: UUID().uuidString) {
-            case .sent, .failed(_, maybeSent: true): continue
-            default: kept.append(text)
+            case .sent, .unknown: continue
+            case .refused, .failed: kept.append(text)
             }
         }
         let left = kept + [typing.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }

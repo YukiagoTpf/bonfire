@@ -103,6 +103,7 @@ func (e *Env) useTeam(t teamPlaces) {
 
 type session struct {
 	id         string
+	input      *sessionInput
 	adapter    agent.Adapter
 	ident      *agent.Identity
 	paneID     string
@@ -396,7 +397,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		s := e.sessions[sid]
 		if s == nil {
 			// While attached, a new session reports from the start.
-			s = &session{id: sid, adapter: f.ad, synced: e.uplink != nil, nextSeq: 1}
+			s = &session{id: sid, input: &sessionInput{lockID: sid}, adapter: f.ad, synced: e.uplink != nil, nextSeq: 1}
 			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
 				if name, ok := e.expected[key]; ok {
 					s.launcher, s.launched = name, true
@@ -411,6 +412,9 @@ func (e *Env) reconcile(ctx context.Context) {
 				// The agent named its session: same session, new id.
 				delete(e.sessions, old.id)
 				s.renamed = old.id
+				if old.adapter.Kind() == f.ad.Kind() && old.ident.PID == f.ident.PID {
+					s.input = old.input
+				}
 				if !s.launched {
 					s.launcher, s.launched = old.launcher, old.launched
 				}
@@ -718,6 +722,7 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			return
 		}
 		e.files.Keep(b.Blobs)
+		s.input.annotate(s.ident.Transcript, b.Items)
 		e.files.Annotate(b.Items)
 		rep := &pb.ItemsReport{
 			EnvId: e.ID, SessionId: s.id, History: s.tr.History(),

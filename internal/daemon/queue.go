@@ -76,7 +76,7 @@ func (a *Actions) withdraw(ctx context.Context, paneID string, ad agent.Adapter,
 	if err != nil {
 		return "", err
 	}
-	src := agent.QueueSource{Screen: r.Text, Typed: a.typed(sid)}
+	src := agent.QueueSource{Screen: r.Text, Typed: a.submittedTexts(sid, "")}
 	if ident != nil {
 		src.Transcript = ident.Transcript
 	}
@@ -186,8 +186,8 @@ const (
 )
 
 type typedText struct {
-	text string
-	at   time.Time
+	*promptReceipt
+	text, transcriptText string
 }
 
 // noteTyped remembers a message typed into a session's prompt box.
@@ -195,25 +195,29 @@ func (a *Actions) noteTyped(sid, text string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.typedTexts == nil {
-		a.typedTexts = map[string][]typedText{}
+	if input := a.env.sessionInput(sid); input != nil {
+		input.remember(&typedText{text: text, promptReceipt: &promptReceipt{start: promptPosition{at: time.Now()}, submitted: true}})
 	}
-	l := append(a.typedTexts[sid], typedText{text, time.Now()})
-	if len(l) > typedLimit {
-		l = l[len(l)-typedLimit:]
-	}
-	a.typedTexts[sid] = l
 }
 
-// typed returns what was typed into a session lately, oldest first.
-func (a *Actions) typed(sid string) []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+// submittedTexts returns recent submissions, oldest first. A draft that
+// also matches an unconfirmed write cannot safely be cleared as a restore.
+func (a *Actions) submittedTexts(sid, draft string) []string {
+	input := a.env.sessionInput(sid)
+	if input == nil {
+		return nil
+	}
+	input.mu.Lock()
+	defer input.mu.Unlock()
 	var out []string
-	for _, t := range a.typedTexts[sid] {
-		if time.Since(t.at) < typedKeep {
+	for _, t := range input.typed {
+		if time.Since(t.start.at) >= typedKeep {
+			continue
+		}
+		if !t.submitted && stillTyped(draft, t.text) {
+			return nil
+		}
+		if t.submitted && t.text != "" {
 			out = append(out, t.text)
 		}
 	}

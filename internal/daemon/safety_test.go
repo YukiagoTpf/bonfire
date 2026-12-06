@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
@@ -16,9 +15,6 @@ import (
 // Send safety nets (docs/ui-research.md R18).
 
 func TestEnterAgainAfterImages(t *testing.T) {
-	old := submitRecheck
-	submitRecheck = 50 * time.Millisecond
-	t.Cleanup(func() { submitRecheck = old })
 	r := newActionRig(t)
 	r.env.files = NewFiles(t.TempDir())
 	r.host.setScreen("w1:p1", screenOf(t, "idle_fresh"))
@@ -34,7 +30,9 @@ func TestEnterAgainAfterImages(t *testing.T) {
 	if _, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "look at  this", Attachments: []*pb.Attachment{img}}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "Enter again", func() bool { return countPrefix(r.host.sentLog(), "keys w1:p1 enter") == 1 })
+	if n := countPrefix(r.host.sentLog(), "keys w1:p1 enter"); n != 1 {
+		t.Fatalf("send returned after %d extra Enters", n)
+	}
 
 	// Something else in the box (typed on the computer): left alone.
 	waitFor(t, "box empty", func() bool {
@@ -45,7 +43,6 @@ func TestEnterAgainAfterImages(t *testing.T) {
 	if _, err := r.act.SendMessage(r.ctx, &pb.SendMessage{Session: s1, Text: "and this", Attachments: []*pb.Attachment{img}, ClientMsgId: "m2"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(4 * submitRecheck)
 	if n := countPrefix(r.host.sentLog(), "keys w1:p1 enter"); n != 1 {
 		t.Fatalf("pressed Enter over someone's draft: %d", n)
 	}

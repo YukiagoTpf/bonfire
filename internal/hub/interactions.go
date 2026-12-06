@@ -51,6 +51,9 @@ func (h *Hub) interactionOpened(d *daemonConn, r *pb.InteractionOpened) {
 		// Expired while the machine was away, but the agent still waits.
 		it.ix = ix
 		it.closedAt, it.delivered = time.Time{}, false
+		if it.answerErr == nil {
+			it.requestID = ""
+		}
 	} else {
 		// Cards read off the screen or a transcript are in the terminal
 		// already, and headless runtime cards have no terminal to hand back
@@ -97,18 +100,43 @@ func (h *Hub) canAnswerLocked() bool {
 
 // deliver sends a resolution the hub already accepted to the machine.
 func (h *Hub) deliver(d *daemonConn, it *interaction, res *pb.Resolution) {
-	_, err := d.call(&pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
-		InteractionId: it.ix.GetId(), Resolution: res,
-	}}})
-	if err != nil {
-		d.log.Info("delivering an answer failed", "interaction", it.ix.GetId(), "err", err)
+	h.mu.Lock()
+	id := it.ix.GetId()
+	// A queued redelivery can outlive the saved answer. A direct
+	// hand-back has no entry in ixs.
+	stale := h.ixs[id] == it && it.ix.GetResolution() != res
+	h.mu.Unlock()
+	if stale {
 		return
 	}
+	_, err := d.call(&pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: id, Resolution: res,
+	}}})
 	h.mu.Lock()
 	if it.ix.GetResolution() == res {
-		it.delivered = true
+		if err == nil {
+			it.delivered = true
+		} else {
+			h.unconfirmedAnswerLocked(it, err)
+		}
 	}
 	h.mu.Unlock()
+	if err != nil {
+		d.log.Info("delivering an answer failed", "interaction", id, "err", err)
+	}
+}
+
+func (h *Hub) unconfirmedAnswerLocked(it *interaction, err error) bool {
+	if it.ix.Via != pb.InteractionVia_INTERACTION_VIA_TRANSCRIPT || !remember(nil, err) {
+		return false
+	}
+	// The daemon settled this answer because it may already have gone
+	// in. Drop the saved resolution so a re-announcement or a restart
+	// cannot automatically type it again.
+	it.delivered, it.answerErr = true, err
+	it.ix.Resolution = nil
+	h.publishIxLocked(it)
+	return true
 }
 
 // interactionClosed applies the machine's word that a card is over.
@@ -184,6 +212,13 @@ func (h *Hub) resolveFor(dev *Device, req *pb.ResolveInteraction, runtimeOK bool
 		h.mu.Unlock()
 		return errNotFound("interaction")
 	}
+	if it.answerErr != nil && req.RequestId != "" && req.RequestId == it.requestID {
+		// A re-announced question accepts a new answer, but a replay
+		// of the unknown request must still return its original error.
+		err := it.answerErr
+		h.mu.Unlock()
+		return err
+	}
 	switch it.ix.State {
 	case pb.InteractionState_INTERACTION_STATE_PENDING:
 	case pb.InteractionState_INTERACTION_STATE_RESOLVED:
@@ -220,13 +255,13 @@ func (h *Hub) resolveFor(dev *Device, req *pb.ResolveInteraction, runtimeOK bool
 	}
 	it.ix.ResolvedBy = &pb.ResolvedBy{DeviceId: dev.ID, DeviceName: dev.Name, AtMs: now.UnixMilli()}
 	it.ix.Resolution = res
-	it.requestID, it.delivered = req.RequestId, false
+	it.requestID, it.answerErr, it.delivered = req.RequestId, nil, false
 	h.closeLocked(it, st, now)
 	h.publishIxLocked(it)
 	h.mu.Unlock()
 
 	_, err := d.call(&pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
-		InteractionId: it.ix.Id, Resolution: res,
+		InteractionId: req.InteractionId, Resolution: res,
 	}}})
 
 	h.mu.Lock()
@@ -244,6 +279,9 @@ func (h *Hub) resolveFor(dev *Device, req *pb.ResolveInteraction, runtimeOK bool
 	if err == nil {
 		it.delivered = true
 		return nil
+	}
+	if h.unconfirmedAnswerLocked(it, err) {
+		return err
 	}
 	switch protocol.CodeOf(err) {
 	case protocol.CodeAlreadyResolved:

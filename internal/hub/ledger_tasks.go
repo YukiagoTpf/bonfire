@@ -16,6 +16,16 @@ func (h *Hub) findTaskLocked(leader string) *pb.Task {
 	return h.ledger.tasks[h.ledger.byLeader[leader]]
 }
 
+// A task stays keyed to its project while its Leader continues or ends.
+// Clients that last saw it before archival need a tombstone on catch-up.
+func (l *ledgerState) appendFleetTask(fleet *pb.FleetUpdate, t *pb.Task) {
+	if l.archived.projects[t.ProjectId] == nil {
+		fleet.Tasks = append(fleet.Tasks, t)
+	} else if !fleet.Full {
+		fleet.Deleted = append(fleet.Deleted, &pb.Deleted{Kind: kindTask, Key: t.Id})
+	}
+}
+
 func (h *Hub) writeTaskLocked(t *pb.Task, text, event string, objects ...proto.Message) error {
 	var entry *pb.LedgerEntry
 	var write func(*sql.Tx) error
@@ -120,7 +130,7 @@ func (h *Hub) editTaskLocked(s *pb.SessionSummary, op *pb.EditTask) (*pb.Task, e
 		return nil, forbiddenf("only a Leader may edit its task")
 	}
 	old := h.findTaskLocked(sessionKey(s.Ref))
-	if old == nil {
+	if old == nil || h.ledger.archived.projects[old.ProjectId] != nil {
 		return nil, errNotFound("your task")
 	}
 	t := proto.CloneOf(old)

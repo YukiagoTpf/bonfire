@@ -63,7 +63,7 @@ const (
 	// daemon announces it when it answers CheckFolder.
 	CapAddProject = "add_project"
 	// Removing a project from an app (docs/ledger.md §2.8): RemoveProject.
-	// The hub announces it to owners that announced it and support ledger.
+	// A hub with ledger support announces it to owners that requested it.
 	CapRemoveProject = "remove_project"
 )
 

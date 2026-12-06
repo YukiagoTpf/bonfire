@@ -137,6 +137,12 @@ func (h *Hub) teamSweep() {
 		}
 		h.tellIfIdleLocked(ix, hd)
 	}
+	// A parent may become idle on another machine, between child reports.
+	for _, s := range h.sessions {
+		if s.sum.Trouble.GetParentTold() {
+			h.tellTroubleIfIdleLocked(s)
+		}
+	}
 	h.publishLocked(changed, nil)
 }
 

@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -386,8 +387,15 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 	var dels []*pb.Deleted
 	present := map[string]bool{}
 	byPane := map[string]string{}
-	// Sessions another one went on from (continued_by): old key → new id.
-	var continued [][2]string
+	at := h.now()
+	// Cards can reach the hub before their first session report.
+	pending := make(map[string]uint32)
+	for _, it := range h.ixs {
+		ref := it.ix.GetSession()
+		if it.ix.State == pb.InteractionState_INTERACTION_STATE_PENDING && ref.GetMachineId() == m && ref.GetEnvId() == r.EnvId {
+			pending[ref.SessionId]++
+		}
+	}
 	for _, ds := range r.Sessions {
 		if !validID(ds.SessionId) {
 			continue
@@ -395,14 +403,14 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		ref := &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: ds.SessionId}
 		skey := sessionKey(ref)
 		present[skey] = true
-		if ds.PaneId != "" {
+		if ds.PaneId != "" && ds.HostStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING {
 			byPane[ds.PaneId] = ds.SessionId
 		}
-		var renamed *pb.SessionSummary
+		var previous *session
 		if old := ds.RenamedFrom; validID(old) && old != ds.SessionId {
 			okey := sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: old})
 			if o, ok := h.sessions[okey]; ok {
-				renamed = o.sum
+				previous = o
 				delete(h.sessions, okey)
 				dels = append(dels, &pb.Deleted{Kind: kindSession, Key: okey})
 			}
@@ -414,20 +422,38 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		before := proto.Clone(s.sum)
 		sum := s.sum
-		if renamed != nil && sum.Emoji == "" {
+		sum.PendingInteractions = pending[ds.SessionId]
+		if previous != nil && sum.Emoji == "" {
 			// The same session under its new id keeps its emoji.
-			sum.Emoji, sum.EmojiByUser, sum.AgentEmoji = renamed.Emoji, renamed.EmojiByUser, renamed.AgentEmoji
+			sum.Emoji, sum.EmojiByUser, sum.AgentEmoji = previous.sum.Emoji, previous.sum.EmojiByUser, previous.sum.AgentEmoji
 		}
-		if renamed != nil && renamed.TitleByUser && !sum.TitleByUser {
+		if previous != nil && previous.sum.TitleByUser && !sum.TitleByUser {
 			// And the name the user gave it.
-			sum.Title, sum.TitleByUser = renamed.Title, true
+			sum.Title, sum.TitleByUser = previous.sum.Title, true
 		}
-		if renamed != nil {
+		if previous != nil {
+			renamed := previous.sum
 			// And its place in its team.
 			changed = append(changed, h.teamRenamedLocked(renamed, sum)...)
 			sum.RepoKey, sum.ProjectId = renamed.RepoKey, renamed.ProjectId
 			sum.FireKeeperReplaces, sum.FireKeeperReplacedAgent = renamed.FireKeeperReplaces, renamed.FireKeeperReplacedAgent
+			sum.Trouble, s.trouble = renamed.Trouble, previous.trouble
 			h.moveTaskLocked(sessionKey(renamed.Ref), skey)
+		} else {
+			previous = s
+		}
+		if d.link == nil && ds.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+			if h.interruptedLocked(previous) {
+				s.markInterrupted(at)
+			}
+		} else if d.link != nil {
+			// Only the source hub decides what went wrong and who handles it.
+			sum.Trouble = proto.CloneOf(ds.Trouble)
+			// The Keeper handles its own first stall. Its role is sufficient
+			// to mirror that decision without importing a remote team tree.
+			if ds.TeamRole == pb.SessionRole_SESSION_ROLE_KEEPER || sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER {
+				sum.Role = ds.TeamRole
+			}
 		}
 		prevAt, prevStatus := sum.UpdatedAtMs, sum.HostStatus
 		sum.Agent, sum.Cwd, sum.Launcher = ds.Agent, ds.Cwd, ds.Launcher
@@ -474,7 +500,6 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		}
 		if ds.ContinuedBy != "" {
 			sum.ContinuedBy = ds.ContinuedBy
-			continued = append(continued, [2]string{skey, ds.ContinuedBy})
 		}
 		if sum.HostStatus == pb.HostStatus_HOST_STATUS_UNSPECIFIED {
 			sum.HostStatus = pb.HostStatus_HOST_STATUS_UNKNOWN
@@ -482,7 +507,9 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		s.noteStoppedLocked(prevStatus, h.now())
 		switch sum.HostStatus {
 		case pb.HostStatus_HOST_STATUS_NOT_RUNNING:
+			h.closeGoneTurnLocked(skey, s, prevStatus, at)
 			sum.Queued, sum.TeamQueued = nil, nil // the queue went with the agent
+			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		case pb.HostStatus_HOST_STATUS_IDLE, pb.HostStatus_HOST_STATUS_DONE:
 			// An agent that stopped working has taken all it queued; what
 			// the transcript did not say it took is stale (F15).
@@ -501,9 +528,10 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			forget[sessionKey(&pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: id})] = true
 		}
 	}
-	at := h.now()
 	now := at.UnixMilli()
-	for _, skey := range h.sessionsOfLocked(m + "/" + r.EnvId + "/") {
+	envKey := m + "/" + r.EnvId
+	keys := h.sessionsOfLocked(envKey + "/")
+	for _, skey := range keys {
 		s := h.sessions[skey]
 		if present[skey] {
 			continue
@@ -512,50 +540,94 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		if !s.teamStarted.IsZero() && at.Sub(s.teamStarted) < teamSpawnGrace {
 			continue
 		}
-		// Gone for good: no ended row, no transcript (docs/protocol.md §11.11).
+		if d.link == nil && h.interruptedLocked(s) {
+			s.markInterrupted(at)
+		} else if s.sum.Trouble != nil && (s.sum.Trouble.Kind == stalledTrouble || d.link != nil) {
+			s.sum.Trouble = nil
+			if !running(s.sum) {
+				changed = append(changed, s.sum)
+			}
+		}
+		// Gone for good: settle the task before dropping the row and stream.
 		if forget[skey] {
-			h.finishTaskLocked(s.sum)
+			if err := h.finishTaskLocked(s.sum); err != nil {
+				h.log.Error("settling forgotten session's task failed", "err", err)
+				continue
+			}
 			dels = append(dels, h.forgetLocked(skey)...)
 			continue
 		}
+		prevStatus := s.sum.HostStatus
+		s.sum.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+		closedTurn := h.closeGoneTurnLocked(skey, s, prevStatus, at)
 		// An ended session without a single item (e.g. one that never got
 		// past its first dialog) has nothing to show. A team member's place
-		// in its team does: it stays, ended.
-		if s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && h.emptyLocked(skey, s) {
+		// in its team does. Leave cold, already-ended streams on disk.
+		if s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil &&
+			(prevStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.loaded) && h.emptyLocked(skey, s) {
 			delete(h.sessions, skey)
 			dels = append(dels, &pb.Deleted{Kind: kindSession, Key: skey})
 			continue
 		}
-		if s.sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+		if prevStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+			if closedTurn {
+				changed = append(changed, s.sum)
+			}
 			continue
 		}
-		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
+		s.sum.UpdatedAtMs = now
 		s.sum.Queued, s.sum.TeamQueued = nil, nil
 		h.clearLiveLocked(s)
 		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs, s.sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		// The pane now runs another session (e.g. after /clear).
 		if next := byPane[s.sum.PaneId]; s.sum.PaneId != "" && next != "" {
 			s.sum.ContinuedBy = next
-			continued = append(continued, [2]string{skey, next})
 		}
 		s.sum.State = h.stateLocked(s.sum)
 		changed = append(changed, s.sum)
 	}
-	for _, c := range continued {
-		ref := &pb.SessionRef{MachineId: m, EnvId: r.EnvId, SessionId: c[1]}
-		changed = append(changed, h.teamContinuedLocked(c[0], ref)...)
-		if next := h.sessions[sessionKey(ref)]; next != nil && next.sum.Role == pb.SessionRole_SESSION_ROLE_LEADER {
-			h.moveTaskLocked(c[0], sessionKey(ref))
+	// The predecessor and successor need not arrive in the same report.
+	for _, key := range keys {
+		old := h.sessions[key]
+		if old == nil || !validID(old.sum.ContinuedBy) {
+			continue
+		}
+		next := h.sessions[envKey+"/"+old.sum.ContinuedBy]
+		if next == nil || old == next || !running(next.sum) {
+			continue
+		}
+		changed = append(changed, h.teamContinuedLocked(key, next.sum.Ref)...)
+		if next.sum.Role == pb.SessionRole_SESSION_ROLE_LEADER {
+			h.moveTaskLocked(key, sessionKey(next.sum.Ref))
+		}
+		if d.link == nil && old.sum.Trouble != nil {
+			old.sum.Trouble = nil
+			changed = append(changed, old.sum)
 		}
 	}
+	var writeBatch func(*sql.Tx) error
 	if d.link == nil {
 		changed = append(changed, h.teamHintsLocked(present, at)...)
+		for _, ds := range r.Sessions {
+			if s := h.sessions[envKey+"/"+ds.SessionId]; s != nil && h.reportStallLocked(s, ds, at) {
+				changed = append(changed, s.sum)
+			}
+		}
+		var batchChanges []proto.Message
+		batchChanges, writeBatch = h.batchInterruptionsLocked(envKey, keys, at)
+		changed = append(changed, batchChanges...)
+		h.tellTroubledChildrenLocked(keys)
 	}
-	h.publishLocked(changed, dels)
+	if err := h.publishWithLocked(changed, dels, writeBatch); err != nil {
+		h.log.Error("writing session report failed", "err", err)
+		return
+	}
 	h.reconcileFireKeeperSwapLocked()
-	for _, change := range changed {
-		if s, ok := change.(*pb.SessionSummary); ok {
-			h.taskAfterReportLocked(s)
+	if d.link == nil {
+		for _, key := range keys {
+			if s := h.sessions[key]; s != nil {
+				h.taskAfterReportLocked(s.sum)
+			}
 		}
 	}
 }

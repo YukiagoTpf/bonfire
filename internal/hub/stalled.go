@@ -49,46 +49,69 @@ func (h *Hub) closeStalledLocked() {
 	now := h.now()
 	var changed []proto.Message
 	for skey, s := range h.sessions {
-		if s.stoppedAt.IsZero() || now.Sub(s.stoppedAt) < stallGrace || now.Sub(s.itemsAt) < stallGrace {
+		// Transcript items can arrive after the report that ended this
+		// session. Only inspect a cached open turn in that case.
+		gone := s.sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING && s.hasOpenTurn()
+		if !gone && (!stopped(s.sum.HostStatus) || s.stoppedAt.IsZero() || now.Sub(s.stoppedAt) < stallGrace) {
+			continue
+		}
+		if now.Sub(s.itemsAt) < stallGrace {
 			continue
 		}
 		s.stoppedAt = time.Time{}
-		if !stopped(s.sum.HostStatus) {
-			continue
-		}
-		if err := h.streamLocked(skey, s); err != nil {
-			h.log.Warn("loading stream failed", "session", skey, "err", err)
-			continue
-		}
-		t := s.fold.cur
-		if t.GetState() != pb.TurnState_TURN_STATE_RUNNING {
-			continue
-		}
-		t.State, t.EndedAtMs = pb.TurnState_TURN_STATE_INTERRUPTED, now.UnixMilli()
-		t.Rev++
-		// No new item: seq_to stays put. state_seq is the next item seq, so a
-		// client whose since is seq_to still sees this turn on re-subscribe.
-		t.StateSeq = s.stream.NextSeq
-		setActivity(t, nil, 0)
-		s.fold.guessed = true
-		if err := h.store.PutTurn(skey, t); err != nil {
-			h.log.Warn("storing a stalled turn failed", "session", skey, "err", err)
-		}
-		h.log.Info("turn left open by a stopped agent: interrupted", "session", skey, "turn", t.TurnId)
-		sum := s.sum
-		sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
-		sum.LastTurnEndedAtMs = t.EndedAtMs
-		if s.watchedLocked() {
-			sum.SeenAtMs = sum.LastTurnEndedAtMs
-		}
-		sum.State = h.stateLocked(sum)
-		changed = append(changed, sum)
-		if len(s.subs) > 0 {
-			s.pushLocked(&pb.Envelope{Body: &pb.Envelope_TurnUpdate{TurnUpdate: &pb.TurnUpdate{
-				Session: splitKey(skey), Turns: []*pb.Turn{proto.Clone(t).(*pb.Turn)},
-			}}})
-			h.clearLiveLocked(s)
+		if h.interruptOpenTurnLocked(skey, s, now) {
+			changed = append(changed, s.sum)
 		}
 	}
 	h.publishLocked(changed, nil)
+}
+
+func (s *session) hasOpenTurn() bool {
+	return s.fold != nil && s.fold.cur.GetState() == pb.TurnState_TURN_STATE_RUNNING
+}
+
+// Close on the transition to NOT_RUNNING. A repeat report after restart
+// can leave its stream on disk.
+func (h *Hub) closeGoneTurnLocked(skey string, s *session, prev pb.HostStatus, at time.Time) bool {
+	if prev == pb.HostStatus_HOST_STATUS_NOT_RUNNING && !s.hasOpenTurn() {
+		return false
+	}
+	return h.interruptOpenTurnLocked(skey, s, at)
+}
+
+func (h *Hub) interruptOpenTurnLocked(skey string, s *session, at time.Time) bool {
+	if err := h.streamLocked(skey, s); err != nil {
+		h.log.Warn("loading stream failed", "session", skey, "err", err)
+		return false
+	}
+	if !s.hasOpenTurn() {
+		return false
+	}
+	t := proto.CloneOf(s.fold.cur)
+	t.State, t.EndedAtMs = pb.TurnState_TURN_STATE_INTERRUPTED, at.UnixMilli()
+	t.Rev++
+	// The next item sequence makes this change visible to a client
+	// resubscribing at seq_to, even though no new item arrived.
+	t.StateSeq = s.stream.NextSeq
+	setActivity(t, nil, 0)
+	if err := h.store.PutTurn(skey, t); err != nil {
+		h.log.Warn("storing an interrupted turn failed", "session", skey, "err", err)
+		return false
+	}
+	s.fold.cur, s.fold.guessed = t, true
+	h.log.Info("interrupted open turn of stopped agent", "session", skey, "turn", t.TurnId)
+	sum := s.sum
+	sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
+	sum.LastTurnEndedAtMs = t.EndedAtMs
+	if s.watchedLocked() {
+		sum.SeenAtMs = t.EndedAtMs
+	}
+	sum.State = h.stateLocked(sum)
+	if len(s.subs) > 0 {
+		s.pushLocked(&pb.Envelope{Body: &pb.Envelope_TurnUpdate{TurnUpdate: &pb.TurnUpdate{
+			Session: splitKey(skey), Turns: []*pb.Turn{proto.CloneOf(t)},
+		}}})
+	}
+	h.clearLiveLocked(s)
+	return true
 }

@@ -200,7 +200,7 @@ func (h *Hub) attentionLocked(skey string, s *pb.SessionSummary) pb.Attention {
 // handles), an escalation, a turn that failed, or a host blocked on
 // something no card shows.
 func (h *Hub) waitsOnUserLocked(skey string, s *pb.SessionSummary) bool {
-	if s.Escalation != nil {
+	if s.Escalation != nil || userTrouble(s) {
 		return true
 	}
 	if s.State == pb.SessionState_SESSION_STATE_OFFLINE {

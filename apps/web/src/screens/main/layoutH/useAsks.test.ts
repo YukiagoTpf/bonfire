@@ -242,6 +242,29 @@ describe("trouble ask building", () => {
       expect(batchEntry.group.items.map((i) => i.session.id)).toEqual(["claude:k-acme", "grok:l-ci", "grok:s-research"]);
     }
     expect(partitioned.filter((e) => e.kind === "item" && e.item.trouble?.batchId === "batch-herdr-restart")).toHaveLength(0);
+
+    // When one session in the batch leaves (while batchSize on the remaining 2 still says 3), count reflects the 2 listed sessions.
+    const twoLeft = {
+      ...batch,
+      sessions: batch.sessions.map((s) =>
+        s.id === "claude:k-acme" ? { ...s, ended: false, attention: "quiet" as const, trouble: undefined } : s,
+      ),
+    };
+    const twoPartitioned = partitionNeedYou(needYouItems(twoLeft), twoLeft);
+    const twoBatch = twoPartitioned.find((e) => e.kind === "batch");
+    expect(twoBatch?.kind === "batch" ? twoBatch.group.count : undefined).toBe(2);
+    expect(twoBatch?.kind === "batch" ? twoBatch.group.items.map((i) => i.session.id) : []).toEqual(["grok:l-ci", "grok:s-research"]);
+
+    // When only one session remains (even with stale batchId/batchSize > 1), render a normal interrupted ask instead of a group.
+    const oneLeft = {
+      ...twoLeft,
+      sessions: twoLeft.sessions.map((s) =>
+        s.id === "grok:l-ci" ? { ...s, ended: false, attention: "quiet" as const, trouble: undefined } : s,
+      ),
+    };
+    const onePartitioned = partitionNeedYou(needYouItems(oneLeft), oneLeft);
+    expect(onePartitioned.some((e) => e.kind === "batch")).toBe(false);
+    expect(onePartitioned.find((e) => e.kind === "item" && e.item.session.id === "grok:s-research")).toBeDefined();
   });
 
   it("shows stalled Worker at step >= 2 with parentTold=false in asks while keeping parentTold=true Workers out", () => {
@@ -291,5 +314,36 @@ describe("trouble ask building", () => {
     const baseRepo = treeReposOf(baseSnapshot()).find((r) => r.project === "acme-api")!;
     expect(projectTreeAskCount(step2Snap, acmeRepo)).toBe(projectTreeAskCount(baseSnapshot(), baseRepo) + 1);
     expect(repoAskCount(step2Snap, acmeRepo)).toBe(repoAskCount(baseSnapshot(), baseRepo) + 1);
+  });
+
+  it("keeps Keeper step 1 auto-nudge (parentTold=false, attention=working) out of asks", () => {
+    const keeperStep1Snap = baseSnapshot();
+    keeperStep1Snap.sessions = keeperStep1Snap.sessions.map((s) =>
+      s.id === "claude:k-acme"
+        ? {
+            ...s,
+            attention: "working" as const,
+            working: true,
+            trouble: {
+              kind: "stalled" as const,
+              sinceMs: minutesAgo(12),
+              step: 1,
+              parentTold: false,
+              nudgedAtMs: minutesAgo(0),
+            },
+          }
+        : s,
+    );
+    const keeper = keeperStep1Snap.sessions.find((s) => s.id === "claude:k-acme")!;
+    expect(hasUserTrouble(keeperStep1Snap, keeper)).toBe(false);
+    expect(asksUser(keeperStep1Snap, keeper)).toBe(false);
+    expect(sessionState(keeperStep1Snap, keeper)).toBe("working");
+    expect(asking(keeperStep1Snap).some((s) => s.id === keeper.id)).toBe(false);
+    expect(needYouItems(keeperStep1Snap).some((i) => i.session.id === keeper.id)).toBe(false);
+    expect(
+      partitionNeedYou(needYouItems(keeperStep1Snap), keeperStep1Snap).some(
+        (e) => e.kind === "item" && e.item.session.id === keeper.id,
+      ),
+    ).toBe(false);
   });
 });

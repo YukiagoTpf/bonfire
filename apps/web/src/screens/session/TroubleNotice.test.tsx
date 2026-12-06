@@ -98,6 +98,22 @@ const EMPTY_ASKS: AskControls = {
 const makeTransport = (snapshot: () => HubSnapshot, failActions = false) =>
   new FakeTransport({ title: "test", snapshot, fake: { failActions } });
 
+const batchTwoLeftSnapshot = (): HubSnapshot => {
+  const snap = troubleBatchInterruptedSnapshot();
+  snap.sessions = snap.sessions.map((s) =>
+    s.id === "claude:k-acme" ? { ...s, ended: false, attention: "quiet", trouble: undefined } : s,
+  );
+  return snap;
+};
+
+const batchOneLeftSnapshot = (): HubSnapshot => {
+  const snap = batchTwoLeftSnapshot();
+  snap.sessions = snap.sessions.map((s) =>
+    s.id === "grok:l-ci" ? { ...s, ended: false, attention: "quiet", trouble: undefined } : s,
+  );
+  return snap;
+};
+
 const step2WorkerSnapshot = (): HubSnapshot => {
   const snap = baseSnapshot();
   snap.sessions = snap.sessions.map((s) =>
@@ -107,6 +123,27 @@ const step2WorkerSnapshot = (): HubSnapshot => {
           attention: "waiting",
           working: true,
           trouble: { kind: "stalled", sinceMs: minutesAgo(32), step: 2, parentTold: false },
+        }
+      : s,
+  );
+  return snap;
+};
+
+const keeperStep1AutoNudgeSnapshot = (): HubSnapshot => {
+  const snap = baseSnapshot();
+  snap.sessions = snap.sessions.map((s) =>
+    s.id === "claude:k-acme"
+      ? {
+          ...s,
+          attention: "working",
+          working: true,
+          trouble: {
+            kind: "stalled",
+            sinceMs: minutesAgo(12),
+            step: 1,
+            parentTold: false,
+            nudgedAtMs: minutesAgo(0),
+          },
         }
       : s,
   );
@@ -362,6 +399,21 @@ describe("TroubleNotice & trouble UI integration", () => {
     await flushMicrotasks();
     expect(document.body.textContent).toContain("herdr 没在运行");
     transport.dispose();
+
+    // Two remaining (even with stale batchSize: 3) -> counts actually listed 2 sessions.
+    const twoLeftTransport = makeTransport(batchTwoLeftSnapshot);
+    await mountWith(twoLeftTransport, <NeedYouList onSelect={() => {}} />);
+    expect(host.textContent).toContain("2 个会话中断了，可能是 herdr 重启");
+    twoLeftTransport.dispose();
+
+    // One remaining (even with stale batchSize: 3) -> normal interrupted ask instead of a group.
+    const oneLeftTransport = makeTransport(batchOneLeftSnapshot);
+    await mountWith(oneLeftTransport, <NeedYouList onSelect={() => {}} />);
+    expect(host.textContent).not.toContain("个会话中断了，可能是 herdr 重启");
+    expect(host.querySelector('[data-batch-interrupted]')).toBeNull();
+    expect(host.querySelector('[data-need-you="grok:s-research"]')).not.toBeNull();
+    expect(host.textContent).toContain("工作中中断了 · 3 分钟前");
+    oneLeftTransport.dispose();
   });
 
   it("hides NudgeSession, ResolveTrouble, and trouble notices when hub did not announce trouble", async () => {
@@ -424,6 +476,24 @@ describe("TroubleNotice & trouble UI integration", () => {
     await flushMicrotasks();
     expect(nudgeSpy).toHaveBeenCalledTimes(1);
     expect(nudgeSpy).toHaveBeenCalledWith("claude:w-login-2");
+    transport.dispose();
+  });
+
+  it("does not surface Keeper step 1 auto-nudge (parentTold=false, attention=working) as an ask or trouble notice", async () => {
+    const transport = makeTransport(keeperStep1AutoNudgeSnapshot);
+    const keeper = transport.getSnapshot().sessions.find((s) => s.id === "claude:k-acme")!;
+
+    await mountWith(
+      transport,
+      <div>
+        <NeedYouList onSelect={() => {}} />
+        <SessionTroubleNotice session={keeper} />
+      </div>,
+    );
+
+    expect(host.querySelector('[data-need-you="claude:k-acme"]')).toBeNull();
+    expect(host.querySelector('[data-trouble-notice="claude:k-acme"]')).toBeNull();
+    expect(findButton(host, "打断并继续")).toBeUndefined();
     transport.dispose();
   });
 });

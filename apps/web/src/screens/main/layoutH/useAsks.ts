@@ -198,23 +198,18 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
   );
 }
 
-/** Collapses multi-session interruption batches (`batch_size > 1`) into a single grouped entry. */
+/**
+ * Collapses multiple interrupted sessions sharing a batch (more than one still
+ * waiting and listed) into a single grouped entry counted by listed members;
+ * when only one remains, keeps it as a normal interrupted ask.
+ */
 export function partitionNeedYou(items: readonly NeedYouItem[], hub: Pick<HubSnapshot, "hub">): NeedYouEntry[] {
   if (!hub.hub.caps.trouble) return items.map((item) => ({ kind: "item", item }));
-  const batchCounts = new Map<string, number>();
-  for (const item of items) {
-    if (item.trouble?.kind !== "interrupted") continue;
-    if (item.trouble.batchId) {
-      batchCounts.set(item.trouble.batchId, (batchCounts.get(item.trouble.batchId) ?? 0) + 1);
-    }
-  }
   const batchKey = (item: NeedYouItem): string | undefined => {
     const t = item.trouble;
     if (!t || t.kind !== "interrupted") return undefined;
-    const siblingCount = t.batchId ? (batchCounts.get(t.batchId) ?? 0) : 0;
-    if ((t.batchSize ?? 0) > 1 || siblingCount > 1) {
-      return t.batchId ? `batch:${t.batchId}` : "batch:__unnamed__";
-    }
+    if (t.batchId) return `batch:${t.batchId}`;
+    if ((t.batchSize ?? 0) > 1) return "batch:__unnamed__";
     return undefined;
   };
   const grouped = new Map<string, NeedYouItem[]>();
@@ -227,19 +222,18 @@ export function partitionNeedYou(items: readonly NeedYouItem[], hub: Pick<HubSna
   const out: NeedYouEntry[] = [];
   for (const item of items) {
     const key = batchKey(item);
-    if (!key) {
+    const members = key ? grouped.get(key) : undefined;
+    if (!key || !members || members.length <= 1) {
       out.push({ kind: "item", item });
       continue;
     }
     if (emitted.has(key)) continue;
     emitted.add(key);
-    const members = grouped.get(key) ?? [item];
-    const maxReported = Math.max(...members.map((m) => m.trouble?.batchSize ?? 1));
     out.push({
       kind: "batch",
       group: {
         key,
-        count: members.length > 1 ? members.length : maxReported,
+        count: members.length,
         items: members,
       },
     });

@@ -255,6 +255,9 @@ func (a *Actions) ready(ctx context.Context, sid string) (paneID string, done fu
 
 // lockTyping holds a session's typing lock; call the result to let go.
 func (a *Actions) lockTyping(sid string) func() {
+	if input := a.env.sessionInput(sid); input != nil {
+		sid = input.lockID
+	}
 	a.mu.Lock()
 	l := a.typing[sid]
 	if l == nil {

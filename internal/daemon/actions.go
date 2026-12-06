@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -45,12 +44,10 @@ type Actions struct {
 	log      *slog.Logger
 
 	mu   sync.Mutex
-	sent map[string]sentMsg // by client_msg_id
+	sent map[sentKey]sentMsg
 	// One writer at a time per session: a message must not land in a
 	// picker another request has open.
 	typing map[string]*sync.Mutex
-	// What was typed into each session lately (queue.go).
-	typedTexts map[string][]typedText
 	// Launch tokens and agent teams' panes (team.go).
 	team *teamState
 	// Optional authenticator for headless runtime session tokens (BONFIRE_SESSION_TOKEN),
@@ -73,9 +70,15 @@ func (a *Actions) getRuntimeCaller() func(token string) (envID, sessionID string
 }
 
 type sentMsg struct {
-	result *pb.SendResult
-	err    error
-	at     time.Time
+	result  *pb.SendResult
+	err     error
+	at      time.Time
+	receipt *promptReceipt
+}
+
+type sentKey struct {
+	session *sessionInput
+	id      string
 }
 
 // NewActions creates the action handler. hookCmd is the shell-quoted
@@ -92,7 +95,7 @@ func NewActions(env *Env, cfg *Config, adapters []agent.Adapter, stateDir, hookC
 	if stateDir != "" {
 		teamPath = filepath.Join(stateDir, teamFile)
 	}
-	a := &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[string]sentMsg{}, typing: map[string]*sync.Mutex{}, team: loadTeamState(teamPath)}
+	a := &Actions{env: env, cfg: cfg, adapters: m, stateDir: stateDir, hookCmd: hookCmd, log: log, sent: map[sentKey]sentMsg{}, typing: map[string]*sync.Mutex{}, team: loadTeamState(teamPath)}
 	env.useTeam(a.team)
 	return a
 }
@@ -106,16 +109,21 @@ func refused(r pb.Refusal, msg string) error {
 // pane resolves a live session to its pane after checking that the pane
 // still runs that session (docs/architecture.md §8.5, step 1).
 func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Adapter, error) {
+	pane, ad, _, err := a.paneWithTranscript(ctx, sessionID)
+	return pane, ad, err
+}
+
+func (a *Actions) paneWithTranscript(ctx context.Context, sessionID string) (string, agent.Adapter, string, error) {
 	paneID, ad, ident, live := a.env.lookup(sessionID)
 	if ad == nil {
-		return "", nil, protocol.Errorf(protocol.CodeNotFound, "no session %s", sessionID)
+		return "", nil, "", protocol.Errorf(protocol.CodeNotFound, "no session %s", sessionID)
 	}
 	if !live || paneID == "" {
-		return "", nil, refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "the agent is not running")
+		return "", nil, "", refused(pb.Refusal_REFUSAL_SESSION_OFFLINE, "the agent is not running")
 	}
 	info, err := a.env.host.ProcessInfo(ctx, paneID)
 	if err != nil {
-		return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "pane is gone")
+		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "pane is gone")
 	}
 	snap := a.env.paneOf(sessionID)
 	if snap.PaneID == "" {
@@ -126,13 +134,13 @@ func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Ada
 		// still name the previous conversation in the same process.
 		p, err := a.env.host.PaneGet(ctx, paneID)
 		if err != nil || p == nil || p.PaneID != paneID {
-			return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot confirm agy's pane")
+			return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot confirm agy's pane")
 		}
 		snap = *p
 	}
 	now, err := ad.Identify(&snap, info)
 	if err == nil && ad.Kind() == "agy" && ident.PID != now.PID {
-		return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs a different agy process")
+		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs a different agy process")
 	}
 	if err == nil && now.Provisional {
 		// Started by us and not written yet (Pi): known by our id.
@@ -141,9 +149,9 @@ func (a *Actions) pane(ctx context.Context, sessionID string) (string, agent.Ada
 		}
 	}
 	if err != nil || ad.Kind()+":"+now.SessionID != sessionID {
-		return "", nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs something else now")
+		return "", nil, "", refused(pb.Refusal_REFUSAL_PANE_CHANGED, "the pane runs something else now")
 	}
-	return paneID, ad, nil
+	return paneID, ad, now.Transcript, nil
 }
 
 func (a *Actions) readScreen(ctx context.Context, paneID string, ad agent.Adapter) (*screen.State, error) {
@@ -167,17 +175,32 @@ func (a *Actions) SendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendR
 	if len(m.GetImages()) > 0 {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "send images as attachments")
 	}
-	id := m.GetClientMsgId()
-	if prev, ok := a.lookupSent(id); ok {
+	id, retry := m.GetClientMsgId(), m.GetRetryOf()
+	input := a.env.sessionInput(m.GetSession().GetSessionId())
+	if retry != "" && (id == "" || retry == id) {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "a retry needs a new client message id")
+	}
+	if prev, ok := a.lookupSent(input, id); ok {
 		return prev.result, prev.err
 	}
-	res, err := a.sendMessage(ctx, m)
-	if id != "" && !typedNothing(err) {
+	attempt, known := a.lookupSent(input, retry)
+	attempt.err = a.sendMessage(ctx, m, &attempt)
+	attempt.result = nil
+	if attempt.err == nil {
+		attempt.result = &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}
+	}
+	if input != nil && id != "" && (attempt.err == nil || protocol.CodeOf(attempt.err) == protocol.CodeRefused && !typedNothing(attempt.err)) {
 		// Delivered or unknown: remember, so a resend (say, after the hub
 		// restarted and forgot it) never types it again.
-		a.rememberSent(id, res, err)
+		a.mu.Lock()
+		attempt.at = time.Now()
+		a.sent[sentKey{input, id}] = attempt
+		if retry != "" && !known && attempt.receipt != nil {
+			a.sent[sentKey{input, retry}] = attempt
+		}
+		a.mu.Unlock()
 	}
-	return res, err
+	return attempt.result, attempt.err
 }
 
 // typedNothing reports whether a failed send surely left the pane alone: a
@@ -190,100 +213,94 @@ func typedNothing(err error) bool {
 	return !pe.Msg.GetInFlight() && pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN
 }
 
-func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage) (*pb.SendResult, error) {
+func (a *Actions) sendMessage(ctx context.Context, m *pb.SendMessage, attempt *sentMsg) error {
 	sid := m.GetSession().GetSessionId()
-	paneID, ad, err := a.pane(ctx, sid)
+	paneID, ad, transcript, err := a.paneWithTranscript(ctx, sid)
 	if err != nil {
-		return nil, err
-	}
-	st, err := a.readScreen(ctx, paneID, ad)
-	if err != nil {
-		return nil, refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen")
-	}
-	if st.Dialog != nil {
-		return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
-	}
-	if !st.InputVisible {
-		return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "the prompt box is not on screen")
-	}
-	if st.Draft != "" {
-		if _, matched := a.restoredPrompt(ad, sid, st.Draft); matched {
-			if err := a.clearRestoredPrompt(ctx, paneID, ad, st.Draft); err != nil {
-				return nil, refused(pb.Refusal_REFUSAL_INPUT_DRAFT, "the restored draft did not clear")
-			}
-		} else if m.GetClearDraft() == "" || m.GetClearDraft() != st.Draft || st.DraftLines != 1 {
-			return nil, draftRefusal(st)
-		} else if err := a.clearDraft(ctx, paneID, ad); err != nil {
-			return nil, err
-		}
+		return err
 	}
 	files, err := a.sentFiles(sid, m.GetAttachments())
 	if err != nil {
-		return nil, err
+		return err
 	}
-	a.env.touch(sid)
-	rest, pasted, err := a.pasteImages(ctx, paneID, ad, files)
+	paste, rest := splitSentFiles(ad, files)
 	text := strings.TrimLeft(m.GetText()+note(rest), "\n")
+	check := a.deliveryCheck(sid, paneID, ad, transcript, text, paste)
+	retry := m.GetRetryOf() != ""
+	if retry {
+		var pe *protocol.Error
+		if errors.As(attempt.err, &pe) {
+			check.knownDraft = pe.Msg.GetRefusal().GetDraft()
+		}
+		if err := check.retry(ctx, attempt.receipt, m.GetRetryOf()); err != nil {
+			return err
+		}
+		attempt.receipt = check.typed.promptReceipt
+		if check.confirmed() {
+			return nil
+		}
+	} else {
+		check.typed.id = m.GetClientMsgId()
+	}
+	st, err := a.promptBox(ctx, paneID, ad)
+	if err != nil {
+		return err
+	}
+	enterOnly := false
+	if st.Draft != "" {
+		if retry {
+			if !check.retryDraft(st.Draft) {
+				return draftRefusal(st)
+			}
+			enterOnly = true
+		} else if _, matched := a.restoredPrompt(ad, sid, st.Draft); matched {
+			if err := a.clearRestoredPrompt(ctx, paneID, ad, st.Draft); err != nil {
+				return refused(pb.Refusal_REFUSAL_INPUT_DRAFT, "the restored draft did not clear")
+			}
+		} else if m.GetClearDraft() == "" || m.GetClearDraft() != st.Draft || st.DraftLines != 1 {
+			return draftRefusal(st)
+		} else if err := a.clearDraft(ctx, paneID, ad); err != nil {
+			return err
+		}
+	}
+	if err := check.begin(ctx, retry); err != nil {
+		return err
+	}
+	if retry {
+		found, complete := check.inTranscript(ctx)
+		if found || st.Draft == "" && check.before == herdr.StatusWorking {
+			check.accept()
+			check.input.remember(check.typed)
+			return nil
+		}
+		if !complete || st.Draft == "" && !canRetype(check.before) {
+			return deliveryRefusal(pb.Refusal_REFUSAL_NOT_CONFIRMED, "")
+		}
+	}
+	attempt.receipt = check.typed.promptReceipt
+	check.input.remember(check.typed)
+	a.env.touch(sid)
+	pasted := false
+	if !enterOnly {
+		pasted, err = a.pasteImages(ctx, paneID, paste)
+	}
 	if err == nil {
-		if strings.TrimSpace(text) == "" {
-			err = a.env.host.SendKeys(ctx, paneID, []string{"enter"}) // only pasted images
-		} else if _, err = a.env.host.AgentPrompt(ctx, paneID, text); err == nil {
-			a.noteTyped(sid, text)
+		if enterOnly || strings.TrimSpace(text) == "" {
+			err = a.env.host.SendKeys(ctx, paneID, []string{"enter"})
+		} else {
+			_, err = a.env.host.AgentPrompt(ctx, paneID, text)
 		}
 	}
 	if err != nil {
 		if herdr.IsCode(err, "agent_blocked") && !pasted {
-			return nil, refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog appeared")
+			check.input.forget(check.typed)
+			return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog appeared")
 		}
-		return nil, &protocol.Error{Msg: &pb.Error{
+		return &protocol.Error{Msg: &pb.Error{
 			Code: protocol.CodeRefused, Message: "typing failed midway", InFlight: true,
 			Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Delivery: pb.Delivery_DELIVERY_UNKNOWN}}}}
 	}
-	if pasted {
-		go a.recheckSubmit(sid, text, submitRecheck)
-	}
-	return &pb.SendResult{Delivery: pb.Delivery_DELIVERY_YES}, nil
-}
-
-// submitRecheck is how long after a message with pasted images its prompt
-// box is looked at again (a variable for tests).
-var submitRecheck = 2 * time.Second
-
-// recheckSubmit presses Enter once more if, a moment after a message with
-// pasted images went in, it still sits in the prompt box: the agent was
-// still taking the images in when its Enter came (ui-research.md R18).
-func (a *Actions) recheckSubmit(sid, text string, after time.Duration) {
-	time.Sleep(after)
-	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-	defer cancel()
-	defer a.lockTyping(sid)()
-	paneID, ad, err := a.pane(ctx, sid)
-	if err != nil {
-		return
-	}
-	st, err := a.readScreen(ctx, paneID, ad)
-	if err != nil || st.Dialog != nil || !st.InputVisible || !stillTyped(st.Draft, text) {
-		return
-	}
-	a.log.Info("a message with images still sits in the prompt box; pressing Enter again", "session", sid)
-	a.env.touch(sid)
-	if err := a.env.host.SendKeys(ctx, paneID, []string{"enter"}); err != nil {
-		a.log.Warn("pressing Enter again failed", "session", sid, "err", err)
-	}
-}
-
-// imageTag is how agents show a pasted image in the prompt box.
-var imageTag = regexp.MustCompile(`\[Image #\d+\]`)
-
-// stillTyped tells whether a prompt box holds the message just sent: the
-// same text, the images' tags left out, however the box wraps it.
-func stillTyped(draft, text string) bool {
-	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	d := squeeze(imageTag.ReplaceAllString(draft, " "))
-	if d == "" {
-		return imageTag.MatchString(draft) && squeeze(text) == ""
-	}
-	return d == squeeze(text)
+	return check.verifyDelivery(ctx)
 }
 
 // sentFiles finds the files sent with a message in the session's inbox.
@@ -303,26 +320,30 @@ func (a *Actions) sentFiles(sid string, atts []*pb.Attachment) ([]sentFile, erro
 	return out, nil
 }
 
-// pasteImages pastes each image's path on its own, for agents that take
-// that as an attachment (docs/features.md §4.2), and returns the files the
-// note still has to name. pasted tells whether anything was typed.
-func (a *Actions) pasteImages(ctx context.Context, paneID string, ad agent.Adapter, files []sentFile) (rest []sentFile, pasted bool, err error) {
+// Work out the exact prompt before retry checks or pane writes.
+func splitSentFiles(ad agent.Adapter, files []sentFile) (paste, rest []sentFile) {
 	pi, ok := ad.(agent.PastedImages)
 	for _, f := range files {
 		if !ok || !strings.HasPrefix(f.a.GetMime(), "image/") {
 			rest = append(rest, f)
 			continue
 		}
-		if err := a.env.host.SendInput(ctx, paneID, f.path, nil); err != nil {
-			return nil, pasted, err
-		}
-		pasted = true
-		time.Sleep(imagePasteSettle)
+		paste = append(paste, f)
 		if !pi.ImagesInTranscript() {
 			rest = append(rest, f)
 		}
 	}
-	return rest, pasted, nil
+	return paste, rest
+}
+
+func (a *Actions) pasteImages(ctx context.Context, paneID string, files []sentFile) (bool, error) {
+	for i, f := range files {
+		if err := a.env.host.SendInput(ctx, paneID, f.path, nil); err != nil {
+			return i > 0, err
+		}
+		time.Sleep(imagePasteSettle)
+	}
+	return len(files) > 0, nil
 }
 
 func draftRefusal(st *screen.State) error {
@@ -346,8 +367,8 @@ func (a *Actions) clearDraft(ctx context.Context, paneID string, ad agent.Adapte
 	return nil
 }
 
-func (a *Actions) lookupSent(id string) (sentMsg, bool) {
-	if id == "" {
+func (a *Actions) lookupSent(input *sessionInput, id string) (sentMsg, bool) {
+	if input == nil || id == "" {
 		return sentMsg{}, false
 	}
 	a.mu.Lock()
@@ -358,14 +379,8 @@ func (a *Actions) lookupSent(id string) (sentMsg, bool) {
 			delete(a.sent, k)
 		}
 	}
-	s, ok := a.sent[id]
+	s, ok := a.sent[sentKey{input, id}]
 	return s, ok
-}
-
-func (a *Actions) rememberSent(id string, res *pb.SendResult, err error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.sent[id] = sentMsg{result: res, err: err, at: time.Now()}
 }
 
 // SendKeys presses keys in a session's pane.
@@ -396,6 +411,9 @@ func (a *Actions) SendKeys(ctx context.Context, m *pb.SendKeys) error {
 // such a message back to Bonfire (restore.go).
 func (a *Actions) Interrupt(ctx context.Context, m *pb.Interrupt) error {
 	sid := m.GetSession().GetSessionId()
+	if input := a.env.sessionInput(sid); input != nil {
+		defer input.interrupt()()
+	}
 	paneID, ad, err := a.pane(ctx, sid)
 	if err != nil {
 		return err
@@ -670,6 +688,7 @@ func (a *Actions) SourceItems(m *pb.SourceItemsRequest) (*pb.SourceItemsPage, er
 		return nil, protocol.Errorf(protocol.CodeNotFound, "no transcript for %s", m.GetSession().GetSessionId())
 	}
 	tr := ad.OpenTranscript(ident.Transcript, m.GetHistory(), m.GetAfterCursor())
+	input := a.env.sessionInput(m.GetSession().GetSessionId())
 	limit := int(m.GetLimit())
 	if limit <= 0 || limit > 2000 {
 		limit = 500
@@ -681,6 +700,7 @@ func (a *Actions) SourceItems(m *pb.SourceItemsRequest) (*pb.SourceItemsPage, er
 			return nil, err
 		}
 		a.env.files.Keep(b.Blobs)
+		input.annotate(ident.Transcript, b.Items)
 		a.env.files.Annotate(b.Items)
 		page.Items = append(page.Items, truncate(b.Items)...)
 		page.Cursor = b.Cursor
@@ -703,6 +723,7 @@ func (a *Actions) SourceItemFull(m *pb.SourceItemFull) (*pb.Item, error) {
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeNotFound, "%v", err)
 	}
+	a.env.sessionInput(m.GetSession().GetSessionId()).annotate(ident.Transcript, []*pb.Item{it})
 	if len(it.Text) > 1<<20 {
 		it.FullSize, it.Text = uint64(len(it.Text)), cutUTF8(it.Text, 1<<20)
 	}

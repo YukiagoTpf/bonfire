@@ -23,6 +23,7 @@ import {
   Role as PRole,
   SessionRole,
   SessionState,
+  SessionTroubleKind,
   StepKind,
   TodoStatus,
   ToolKind as PToolKind,
@@ -86,6 +87,8 @@ import type {
   TaskView,
   ToolCall,
   ToolKind,
+  TroubleKind,
+  TroubleView,
   TurnCause,
   TurnView,
 } from "@/model/types";
@@ -295,6 +298,28 @@ export function attentionOf(s: SessionSummary): Attention {
   return "quiet";
 }
 
+const TROUBLE_KIND: Partial<Record<SessionTroubleKind, TroubleKind>> = {
+  [SessionTroubleKind.STALLED]: "stalled",
+  [SessionTroubleKind.INTERRUPTED]: "interrupted",
+};
+
+function troubleOf(s: SessionSummary): TroubleView | undefined {
+  const t = s.trouble;
+  if (!t) return undefined;
+  const kind = TROUBLE_KIND[t.kind];
+  if (!kind) return undefined;
+  const nudgedAtMs = ms(t.nudgedAtMs);
+  return {
+    kind,
+    sinceMs: ms(t.sinceMs),
+    step: t.step,
+    parentTold: t.parentTold,
+    ...(nudgedAtMs > 0 ? { nudgedAtMs } : {}),
+    ...(t.batchId ? { batchId: t.batchId } : {}),
+    ...(t.batchSize > 0 ? { batchSize: t.batchSize } : {}),
+  };
+}
+
 function briefOf(s: SessionSummary): Brief | undefined {
   const b = s.brief;
   if (!b) return undefined;
@@ -390,6 +415,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
   const parent = s.parent && s.parent.sessionId ? sessionKey(s.parent) : undefined;
   const activity = s.state === SessionState.WORKING ? activityLine(s) : undefined;
   const canonicalProject = s.projectId ? fleet.projects.get(s.projectId) : undefined;
+  const trouble = troubleOf(s);
   const project = ledgerCap
     ? (canonicalProject?.name || (s.projectId ? projectOf(s) : ""))
     : projectOf(s);
@@ -444,6 +470,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     archived: s.archivedAtMs > 0n,
     working: s.state === SessionState.WORKING,
     compacting: s.compacting,
+    ...(trouble ? { trouble } : {}),
     workers: team && s.role === SessionRole.LEADER ? { total: team.workers, working: team.working, waiting: team.waiting, failed: team.failed } : undefined,
     todos: s.todos.length ? s.todos.map((t) => ({ text: t.text, status: TODO[t.status] ?? "pending", ...(t.id ? { id: t.id } : {}) })) : undefined,
     editedFiles: s.editedFiles || undefined,
@@ -1201,6 +1228,7 @@ const DEFAULT_CAPS: HubCapabilities = {
   hubPlugins: false,
   addProject: false,
   removeProject: false,
+  trouble: false,
 };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
@@ -1210,6 +1238,7 @@ const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {
   [PTaskState.REVIEW]: "review",
   [PTaskState.DONE]: "done",
   [PTaskState.FAILED]: "failed",
+  [PTaskState.INTERRUPTED]: "interrupted",
 };
 
 export function projectView(p: PProject, fleet: Fleet, pinnedOverride?: boolean, repoAvatar?: string): ProjectView {

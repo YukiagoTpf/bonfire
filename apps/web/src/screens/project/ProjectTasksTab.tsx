@@ -167,6 +167,15 @@ function TaskStateBadge({ task }: { task: TaskView }) {
           </span>
         </Badge>
       );
+    case "interrupted":
+      return (
+        <Badge tone="warning">
+          <span className="inline-flex items-center gap-1">
+            <AlertIcon aria-hidden className="size-3.5 shrink-0" />
+            <span>{label}</span>
+          </span>
+        </Badge>
+      );
     case "planning":
       return <Badge tone="neutral">{label}</Badge>;
   }

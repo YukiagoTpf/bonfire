@@ -5,7 +5,8 @@ import { cn } from "@/ui/cn";
 import { BoardIcon, ForwardIcon } from "@/ui/icons";
 
 import { DraftMark } from "./DraftMark";
-import { needYouItems, type NeedYouItem } from "./layoutH/useAsks";
+import { needYouItems, partitionNeedYou, type NeedYouItem } from "./layoutH/useAsks";
+import { BatchInterruptedNotice, TroubleText } from "../session/TroubleNotice";
 
 /**
  * 「需要你 N」 (IA-1 UPDATE): every conversation waiting on the user, plus
@@ -28,9 +29,10 @@ export function NeedYouList({
 }) {
   const hub = useHub();
   const items = needYouItems(hub);
+  const entries = partitionNeedYou(items, hub);
   const waitingBoards = hub.boards.filter((b) => b.waiting > 0);
-  const waitingCount = items.length + boardsWaitingTotal(waitingBoards);
-  if (items.length === 0 && (!onSelectBoard || waitingBoards.length === 0)) return null;
+  const waitingCount = entries.length + boardsWaitingTotal(waitingBoards);
+  if (entries.length === 0 && (!onSelectBoard || waitingBoards.length === 0)) return null;
 
   return (
     <section aria-label="需要你" className={variant === "list" ? "flex flex-col gap-0.5" : undefined}>
@@ -41,14 +43,27 @@ export function NeedYouList({
         </span>
       </div>
       <ul className="flex flex-col gap-0.5">
-        {items.map((item) => {
+        {entries.map((entry) => {
+          if (entry.kind === "batch") {
+            return (
+              <li key={entry.group.key} className="py-0.5">
+                <BatchInterruptedNotice
+                  group={entry.group}
+                  variant={variant}
+                  selectedSessionId={activeSessionId}
+                  onSelect={onSelect}
+                />
+              </li>
+            );
+          }
+          const item = entry.item;
           const active = activeSessionId === item.session.id;
           return (
             <li key={item.session.id} className="flex">
               <button
                 type="button"
                 data-need-you={item.session.id}
-                aria-label={`${item.title}，${item.where}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
+                aria-label={`${item.title}，${item.where ? `${item.where}，` : ""}${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
                 onClick={() => onSelect(item)}
                 className={cn(
                   "flex min-w-0 flex-1 cursor-pointer flex-col items-stretch justify-center rounded-md px-2 py-1 text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
@@ -60,7 +75,10 @@ export function NeedYouList({
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{item.title}</span>
                   {hasSessionDraft(item.session) ? <DraftMark /> : null}
                 </span>
-                <span className="truncate text-xs text-tertiary">{`${item.where} · ${item.question}`}</span>
+                <span className="truncate text-xs text-tertiary">
+                  {item.where ? `${item.where} · ` : null}
+                  {item.trouble ? <TroubleText trouble={item.trouble} /> : item.question}
+                </span>
               </button>
             </li>
           );

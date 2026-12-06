@@ -93,6 +93,19 @@ export interface EscalationView {
   at: number;
 }
 
+export type TroubleKind = "stalled" | "interrupted";
+
+/** Stall or crash/restart interruption attached to a session summary (proto SessionTrouble). */
+export interface TroubleView {
+  kind: TroubleKind;
+  sinceMs: number;
+  step: number;
+  parentTold: boolean;
+  nudgedAtMs?: number;
+  batchId?: string;
+  batchSize?: number;
+}
+
 export interface SessionView {
   /** "<agent>:<the agent's own id>". */
   id: string;
@@ -155,6 +168,8 @@ export interface SessionView {
   archived?: boolean;
   working?: boolean;
   compacting?: boolean;
+  /** Non-progress stall or crash interruption tracked by the hub (proto SessionSummary.trouble). */
+  trouble?: TroubleView;
   /** A leader's workers (proto TeamCounts). */
   workers?: { total: number; working: number; waiting: number; failed: number };
   /** The agent's to-do list as it last wrote it, in its order (proto SessionSummary.todos). */
@@ -403,6 +418,7 @@ export interface HubCapabilities {
   invites?: boolean;
   titles?: boolean;
   briefs?: boolean;
+  trouble?: boolean;
 }
 
 export type InviteTarget = "device" | "machine";
@@ -545,7 +561,7 @@ export interface FolderListView {
   more: boolean;
 }
 
-export type TaskState = "planning" | "working" | "waiting" | "review" | "done" | "failed";
+export type TaskState = "planning" | "working" | "waiting" | "review" | "done" | "failed" | "interrupted";
 
 export interface TaskCriterionView {
   text: string;

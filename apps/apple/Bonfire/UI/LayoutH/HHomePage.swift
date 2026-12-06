@@ -66,13 +66,20 @@ struct HHomePage: View {
             }
             if !needYou.isEmpty {
                 Section {
-                    ForEach(needYou) { item in
-                        HNeedYouRow(
-                            hubs: hubs,
-                            item: item,
-                            card: card(item.worker ?? item.session),
-                            onOpen: { open(item.worker ?? item.session, atAsk: true) }
-                        )
+                    ForEach(HNeedYouEntry.group(needYou)) { entry in
+                        switch entry {
+                        case .single(let item):
+                            HNeedYouRow(
+                                hubs: hubs,
+                                item: item,
+                                card: card(item.worker ?? item.session),
+                                onOpen: { open(item.worker ?? item.session, atAsk: true) }
+                            )
+                        case .batch(let batch):
+                            HInterruptedBatchRow(hubs: hubs, batch: batch) { s in
+                                open(s, atAsk: true)
+                            }
+                        }
                     }
                 } header: {
                     needYouHeader(count: home.asking > 0 ? home.asking : needYou.count)
@@ -224,12 +231,11 @@ struct HHomePage: View {
         let stayed = kept.compactMap { id -> HNeedYouItem? in
             if let existing = byId[id] { return existing }
             guard let liveSession = live[id] else { return nil }
-            let isSolo = liveSession.role != .keeper && liveSession.role != .leader
             return HNeedYouItem(
                 session: liveSession,
                 worker: nil,
                 title: HNames.of(liveSession),
-                whereLabel: isSolo ? "独行" : projectTitle(liveSession.project),
+                whereLabel: HNames.whereLabel(liveSession),
                 question: liveSession.nowLine
             )
         }

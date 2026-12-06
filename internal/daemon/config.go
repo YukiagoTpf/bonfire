@@ -37,6 +37,10 @@ type Config struct {
 	AutoUpdate *bool   `toml:"auto_update"`
 	Avatars    Avatars `toml:"avatars"`
 	Digest     Digest  `toml:"digest"`
+	Stall      struct {
+		// The first wait in minutes. Omitted uses 12; zero disables detection.
+		Minutes *int `toml:"minutes"`
+	} `toml:"stall"`
 	// Programs that each serve one more environment of this machine
 	// (docs/architecture.md §5.7). Only this file adds them; the hub
 	// cannot.
@@ -189,6 +193,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if len(cfg.Launchers) == 0 {
 		cfg.Launchers = DefaultLaunchers()
+	}
+	if cfg.Stall.Minutes != nil && *cfg.Stall.Minutes < 0 {
+		return nil, fmt.Errorf("config %s: [stall] minutes must be nonnegative", path)
 	}
 	seen := map[string]bool{}
 	for _, l := range cfg.Launchers {

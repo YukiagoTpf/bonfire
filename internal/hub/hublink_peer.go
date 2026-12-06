@@ -396,7 +396,7 @@ func (p *linkPeer) sessionsLocked(key string) *pb.Envelope {
 // daemonSession is a session as a daemon reports it, with what this hub
 // knows of it beyond the host.
 func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
-	return &pb.DaemonSession{
+	ds := &pb.DaemonSession{
 		SessionId: s.GetRef().GetSessionId(), Agent: s.Agent, Title: agentTitle(s), Cwd: s.Cwd, Launcher: s.Launcher,
 		WorkspaceName: s.WorkspaceName, TabName: s.TabName, PaneId: s.PaneId, HostStatus: s.HostStatus,
 		LaunchedByBonfire: s.LaunchedByBonfire, HooksAttached: s.HooksAttached, Waiting: s.Waiting,
@@ -409,7 +409,12 @@ func daemonSession(s *pb.SessionSummary) *pb.DaemonSession {
 		Emoji: s.AgentEmoji, UserEmoji: userEmoji(s),
 		UserTitle:   userTitle(s),
 		DigestBrief: s.Brief,
+		Trouble:     proto.CloneOf(s.Trouble),
 	}
+	if s.Role == pb.SessionRole_SESSION_ROLE_KEEPER {
+		ds.TeamRole = s.Role
+	}
+	return ds
 }
 
 // userEmoji is the user's choice of a session's emoji, if any.
@@ -724,6 +729,11 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 			return nil, forbidden("end sessions")
 		}
 		return h.forwardSession(b.EndSession.GetSession(), req)
+	case *pb.Envelope_NudgeSession, *pb.Envelope_ResolveTrouble:
+		if !owner {
+			return nil, forbidden("handle session trouble")
+		}
+		return h.troubleRequest(req)
 	case *pb.Envelope_FocusSession:
 		if !owner {
 			return nil, forbidden("hand sessions back")

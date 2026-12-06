@@ -24,6 +24,21 @@ export function duration(ms: number): string {
   return `${Math.floor(hours / 24)} 天`;
 }
 
+/** Minute-granular elapsed duration for stalled sessions: 12 分钟, 1 小时 5 分钟. */
+export function troubleMinutes(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 1) return "不到 1 分钟";
+  if (minutes < 60) return `${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  const rem = minutes % 60;
+  return rem > 0 ? `${hours} 小时 ${rem} 分钟` : `${hours} 小时`;
+}
+
+/** 12 分钟没有进展 / 1 小时 5 分钟没有进展. */
+export function stalledProgressText(ms: number): string {
+  return `${troubleMinutes(ms)}没有进展`;
+}
+
 /** A step that runs, to the second: 12 秒, 1 分 3 秒, 1 小时 2 分. */
 export function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));

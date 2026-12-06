@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
+import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
@@ -99,7 +100,7 @@ function PaletteDialog({ onOpenChange, repos, soloSessions, onRepo, onProjectPag
     }),
     ...repos.flatMap((r) =>
       r.leaders
-        .filter((l) => !l.ended)
+        .filter((l) => isLiveOrUserTroubled(hub, l))
         .map(
           (s): Entry => ({
             key: s.id,

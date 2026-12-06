@@ -29,6 +29,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 	"github.com/YukiagoTpf/bonfire/internal/runtime"
+	"github.com/YukiagoTpf/bonfire/internal/stall"
 	"github.com/YukiagoTpf/bonfire/internal/sysproc"
 )
 
@@ -136,6 +137,7 @@ type Config struct {
 	Files             FileStore
 	Policy            Policy
 	IdleTimeout       time.Duration
+	StallMinutes      *int // nil uses the default; zero disables stall detection
 	IdleCheckInterval time.Duration
 	LiveTailInterval  time.Duration
 	PersistInterval   time.Duration
@@ -196,6 +198,7 @@ type rtSession struct {
 
 	hostStatus          pb.HostStatus
 	turnActive          bool
+	stall               stall.Tracker
 	activeTurnID        string
 	sleeping            bool
 	closed              bool
@@ -317,6 +320,7 @@ type Env struct {
 	folders           folders.Browser
 	policy            Policy
 	idleTimeout       time.Duration
+	stallMinutes      *int
 	idleCheckInterval time.Duration
 	liveTailInterval  time.Duration
 	persistInterval   time.Duration
@@ -472,6 +476,7 @@ func New(cfg Config) (*Env, error) {
 		files:             cfg.Files,
 		policy:            cfg.Policy,
 		idleTimeout:       cfg.IdleTimeout,
+		stallMinutes:      cfg.StallMinutes,
 		idleCheckInterval: cfg.IdleCheckInterval,
 		liveTailInterval:  cfg.LiveTailInterval,
 		persistInterval:   cfg.PersistInterval,
@@ -510,7 +515,7 @@ func (e *Env) ID() string { return e.id }
 
 // Capabilities returns the DaemonHello capabilities for this environment.
 func (e *Env) Capabilities() []string {
-	return []string{protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync, protocol.CapAddProject}
+	return []string{protocol.CapRuntime, protocol.CapLedger, protocol.CapLedgerSync, protocol.CapAddProject, protocol.CapStall}
 }
 
 // Info describes the headless runtime environment for DaemonHello / EnvUpdate.
@@ -999,6 +1004,7 @@ func (e *Env) sessionFromRecord(ad runtime.Adapter, rec *SessionRecord) *rtSessi
 	}
 	s := &rtSession{
 		key:            rec.SessionKey,
+		stall:          stall.New(e.stallMinutes),
 		id:             sid,
 		ref:            rec.State.Ref,
 		adapter:        ad,
@@ -1183,13 +1189,14 @@ func (e *Env) attachLiveHolder(ctx context.Context, ad runtime.Adapter, rec *Ses
 		s.ref = ref
 		s.id = ref.SessionID()
 	}
+	s.connectedAt = e.now()
 	if s.turnActive {
 		s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
+		s.stall.TurnStarted(s.connectedAt)
 	} else {
 		s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 	}
 	s.sleeping = false
-	s.connectedAt = e.now()
 	s.connectSeq = rec.State.LastSeq
 	s.attachHadActivity = false
 	loopDone := make(chan struct{})
@@ -1595,7 +1602,7 @@ func (e *Env) attachLocked(ctx context.Context, up Uplink, cursors []*pb.ItemCur
 	now := e.now()
 	e.mu.Lock()
 	e.uplink = up
-	sessionsRep := e.sessionsReportLocked()
+	sessionsRep, continued := e.sessionsReportLocked()
 	var openCards []*pb.Envelope
 	for _, ix := range e.interactions {
 		if ix.state == ixClosed || ix.proto == nil {
@@ -1613,10 +1620,8 @@ func (e *Env) attachLocked(ctx context.Context, up Uplink, cursors []*pb.ItemCur
 	}
 	e.mu.Unlock()
 
-	if sessionsRep != nil {
-		if err := up.Notify(ctx, sessionsRep); err != nil {
-			return err
-		}
+	if err := e.sendSessionsReport(ctx, up, sessionsRep, continued); err != nil {
+		return err
 	}
 	for _, card := range openCards {
 		if err := up.Notify(ctx, card); err != nil {
@@ -2323,6 +2328,7 @@ func (e *Env) openNewSession(
 	loopDone := make(chan struct{})
 	s := &rtSession{
 		key:            sessionKey,
+		stall:          stall.New(e.stallMinutes),
 		id:             sid,
 		ref:            ref,
 		adapter:        ad,
@@ -2997,13 +3003,7 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 		return protocol.Errorf(protocol.CodeExpired, "找不到这个请求，可能已过期")
 	}
 	if ix.expiresAt != nil && !now.Before(*ix.expiresAt) {
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
-		if s := e.sessions[ix.sessionID]; s != nil {
-			e.restoreHostStatusAfterIxLocked(s, now)
-			s.urgentPersist = true
-		}
+		e.closeInteractionLocked(e.sessions[ix.sessionID], id, now)
 		e.mu.Unlock()
 		e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
 			EnvId:         e.id,
@@ -3041,20 +3041,12 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 	now = e.now()
 	e.mu.Lock()
 	if err == nil {
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
+		e.closeInteractionLocked(s, id, now)
 		e.pruneClosedIxLocked(now)
 		s.lastActivityAt = now
-		s.urgentPersist = true
-		e.restoreHostStatusAfterIxLocked(s, now)
 	} else if errors.Is(err, runtime.ErrInteractionExpired) {
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
+		e.closeInteractionLocked(s, id, now)
 		e.pruneClosedIxLocked(now)
-		s.urgentPersist = true
-		e.restoreHostStatusAfterIxLocked(s, now)
 		notifyExpired = true
 	} else if ix.state == ixResolving {
 		ix.state = ixPending
@@ -4048,27 +4040,29 @@ func (e *Env) runIdleReaper(ctx context.Context) {
 	}
 }
 
-// CheckIdleOnce expires any past-due interactions (A3/B13), prunes closedIx,
-// and evaluates every live session against the R7 idle-release gate
+// CheckIdleOnce checks running turns for stalls, expires any past-due
+// interactions (A3/B13), and evaluates live sessions against the idle-release gate
 // (idle >= IdleTimeout && Caps.IdleRelease && Runner.CanIdleRelease()).
 func (e *Env) CheckIdleOnce(ctx context.Context) {
 	now := e.now()
 	var expiredEnvs []*pb.Envelope
 	var candidates []*rtSession
+	stallChanged := false
 
 	e.mu.Lock()
+	retryReport := e.uplink != nil && e.reported == nil
 	e.pruneClosedIxLocked(now)
+	// A pending send can make a session look WORKING while a card is open.
+	waiting := make(map[string]bool)
 	for id, ix := range e.interactions {
-		if ix.state == ixClosed || ix.expiresAt == nil || now.Before(*ix.expiresAt) {
+		if ix.state == ixClosed {
 			continue
 		}
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
-		if s := e.sessions[ix.sessionID]; s != nil {
-			e.restoreHostStatusAfterIxLocked(s, now)
-			s.urgentPersist = true
+		if ix.expiresAt == nil || now.Before(*ix.expiresAt) {
+			waiting[ix.sessionID] = true
+			continue
 		}
+		e.closeInteractionLocked(e.sessions[ix.sessionID], id, now)
 		expiredEnvs = append(expiredEnvs, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
 			EnvId:         e.id,
 			InteractionId: id,
@@ -4076,6 +4070,11 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 		}}})
 	}
 	for _, s := range e.sessions {
+		if s.monitoredTurn() && !waiting[s.id] {
+			if _, _, changed := s.stall.Check(now); changed {
+				stallChanged = true
+			}
+		}
 		if s.runner == nil || s.sleeping || s.closed || s.turnActive || s.releasingIdle || s.restarting {
 			continue
 		}
@@ -4089,7 +4088,7 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 		if now.Sub(s.lastActivityAt) < e.idleTimeout {
 			continue
 		}
-		if e.hasOpenInteractionLocked(s.id) {
+		if waiting[s.id] {
 			continue
 		}
 		candidates = append(candidates, s)
@@ -4099,8 +4098,10 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 	for _, ce := range expiredEnvs {
 		e.notifyEnvelope(ctx, ce)
 	}
-	if len(expiredEnvs) > 0 {
+	if len(expiredEnvs) > 0 || stallChanged || retryReport {
 		e.reportSessions(ctx)
+	}
+	if len(expiredEnvs) > 0 {
 		e.mu.Lock()
 		all := make([]*rtSession, 0, len(e.sessions))
 		for _, s := range e.sessions {
@@ -4291,23 +4292,28 @@ func (e *Env) consumeEvents(s *rtSession, runner runtime.Runner, dt *durableTran
 	var backlog []runtime.Event
 	ctx := withReloadBacklog(context.Background(), evCh, &backlog)
 	handle := func(ev runtime.Event) {
-		if _, isClosed := ev.(runtime.SessionClosedEvent); !isClosed && !e.isCurrentRunner(s, runner) {
+		closed, isClosed := ev.(runtime.SessionClosedEvent)
+		cp, isCP := ev.(runtime.CheckpointEvent)
+		e.mu.Lock()
+		current := s.runner == runner
+		cleared := current && s.observeRunnerEvent(ev, e.now())
+		if current && !isCP && (!isClosed || closed.Reason != runtime.CloseDetached) {
+			s.attachHadActivity = true
+			s.reconnectAttempt = 0
+		}
+		e.mu.Unlock()
+		if !isClosed && !current {
 			// Ignore non-terminal events from a stale/replaced runner.
 			return
 		}
-		if cp, isCP := ev.(runtime.CheckpointEvent); isCP {
+		if isCP {
 			e.handleCheckpoint(s, dt, cp)
-			return
+		} else {
+			e.handleEvent(ctx, s, runner, dt, ev)
 		}
-		if closedEv, isClosed := ev.(runtime.SessionClosedEvent); !isClosed || closedEv.Reason != runtime.CloseDetached {
-			e.mu.Lock()
-			if s.runner == runner {
-				s.attachHadActivity = true
-				s.reconnectAttempt = 0
-			}
-			e.mu.Unlock()
+		if cleared {
+			e.reportSessions(ctx)
 		}
-		e.handleEvent(ctx, s, runner, dt, ev)
 	}
 
 	for {
@@ -4502,6 +4508,7 @@ func (e *Env) handleEvent(ctx context.Context, s *rtSession, runner runtime.Runn
 		s.lastActivityAt = now
 		s.updatedAt = now
 		s.turnActive = true
+		s.stall.TurnStarted(now)
 		s.activeTurnID = ev.TurnID
 		s.live = liveTailState{turnID: ev.TurnID}
 		if s.runner != nil {
@@ -4763,6 +4770,7 @@ func (e *Env) handleSessionBound(ctx context.Context, s *rtSession, runner runti
 			_, prevNative, _ := strings.Cut(prevID, ":")
 			oldDS.AgentSessionId = prevNative
 			oldDS.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+			oldDS.StalledSinceMs, oldDS.StallStep = 0, 0
 			oldDS.RenamedFrom = ""
 			oldDS.ContinuedBy = newID
 			oldDS.Sleeping = false
@@ -4895,6 +4903,7 @@ func (e *Env) reloadedTurnStarted(ctx context.Context, s *rtSession, ev runtime.
 	s.lastActivityAt = now
 	s.updatedAt = now
 	s.turnActive = true
+	s.stall.TurnStarted(now)
 	s.activeTurnID = ev.TurnID
 	s.live = liveTailState{turnID: ev.TurnID}
 	if !e.hasOpenInteractionLocked(s.id) {
@@ -4932,6 +4941,9 @@ func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime
 			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED,
 		}}})
 	}
+	if len(closeEnvs) > 0 {
+		s.stall.Progress(now)
+	}
 	e.pruneClosedIxLocked(now)
 	e.mu.Unlock()
 	for _, ce := range closeEnvs {
@@ -4954,6 +4966,7 @@ func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime
 	e.mu.Lock()
 	s.turnEnds++
 	s.turnActive = false
+	s.stall.TurnEnded()
 	s.activeTurnID = ""
 	s.lastActivityAt = now
 	s.updatedAt = now
@@ -5029,6 +5042,7 @@ func (e *Env) handleInteractionOpened(ctx context.Context, s *rtSession, ev runt
 		return
 	}
 	e.interactions[pi.id] = pi
+	s.stall.Progress(now)
 	s.hostStatus = pb.HostStatus_HOST_STATUS_BLOCKED
 	s.updatedAt = now
 	s.lastActivityAt = now
@@ -5046,14 +5060,8 @@ func (e *Env) handleInteractionOpened(ctx context.Context, s *rtSession, ev runt
 func (e *Env) handleInteractionClosed(ctx context.Context, s *rtSession, ev runtime.InteractionClosedEvent) {
 	now := e.now()
 	e.mu.Lock()
-	if ix, ok := e.interactions[ev.ID]; ok {
-		ix.state = ixClosed
-		delete(e.interactions, ev.ID)
-	}
-	e.closedIx[ev.ID] = now
+	e.closeInteractionLocked(s, ev.ID, now)
 	e.pruneClosedIxLocked(now)
-	e.restoreHostStatusAfterIxLocked(s, now)
-	s.urgentPersist = true
 	e.mu.Unlock()
 
 	e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
@@ -5542,14 +5550,28 @@ func (e *Env) reportSessions(ctx context.Context) {
 		e.mu.Unlock()
 		return
 	}
-	rep := e.sessionsReportLocked()
+	rep, continued := e.sessionsReportLocked()
 	e.mu.Unlock()
-	if rep != nil {
-		_ = up.Notify(ctx, rep)
-	}
+	e.sendSessionsReport(ctx, up, rep, continued)
 }
 
-func (e *Env) sessionsReportLocked() *pb.Envelope {
+// The caller holds notifyMu. A failed write must leave the full list and
+// any one-shot continuations eligible for the next report.
+func (e *Env) sendSessionsReport(ctx context.Context, up Uplink, rep *pb.Envelope, continued []*pb.DaemonSession) error {
+	if rep == nil {
+		return nil
+	}
+	if err := up.Notify(ctx, rep); err != nil {
+		e.mu.Lock()
+		e.reported = nil
+		e.pendingContinued = append(continued, e.pendingContinued...)
+		e.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (e *Env) sessionsReportLocked() (*pb.Envelope, []*pb.DaemonSession) {
 	r := &pb.SessionsReport{EnvId: e.id}
 	ids := make([]string, 0, len(e.sessions))
 	for id, s := range e.sessions {
@@ -5564,18 +5586,19 @@ func (e *Env) sessionsReportLocked() *pb.Envelope {
 	}
 	// B8c: include one-shot NOT_RUNNING + ContinuedBy entries for sessions that
 	// transitioned via ContinuedFrom, then clear them once included in a report.
-	if len(e.pendingContinued) > 0 {
-		for _, oldDS := range e.pendingContinued {
+	continued := e.pendingContinued
+	if len(continued) > 0 {
+		for _, oldDS := range continued {
 			r.Sessions = append(r.Sessions, proto.Clone(oldDS).(*pb.DaemonSession))
 		}
 		e.pendingContinued = nil
 	}
 	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(r)
 	if string(b) == string(e.reported) {
-		return nil
+		return nil, nil
 	}
 	e.reported = b
-	return &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: r}}
+	return &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: r}}, continued
 }
 
 func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
@@ -5608,7 +5631,29 @@ func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
 		Sleeping:          s.sleeping,
 		BusyDefault:       protocol.BusyDefaultAfterTurn,
 	}
+	if s.monitoredTurn() {
+		ds.StalledSinceMs, ds.StallStep = s.stall.State()
+	}
 	return ds
+}
+
+func (s *rtSession) monitoredTurn() bool {
+	return s.turnActive && s.runner != nil && !s.importing && !s.sleeping && !s.closed && s.hostStatus != pb.HostStatus_HOST_STATUS_BLOCKED
+}
+
+// Turn boundaries and interactions update the tracker with their state changes.
+// Other events, including deltas and checkpoints, clear a stall even without items.
+func (s *rtSession) observeRunnerEvent(ev runtime.Event, now time.Time) bool {
+	if !s.monitoredTurn() {
+		return false
+	}
+	switch ev.(type) {
+	case runtime.TurnStartedEvent, runtime.TurnEndedEvent, runtime.InteractionOpenedEvent, runtime.InteractionClosedEvent:
+		return false
+	}
+	s.stall.Progress(now)
+	_, _, changed := s.stall.Check(now)
+	return changed
 }
 
 func (e *Env) sessionSummary(s *rtSession) *pb.SessionSummary {
@@ -5664,15 +5709,29 @@ func (e *Env) pruneClosedIxLocked(now time.Time) {
 	}
 }
 
-func (e *Env) restoreHostStatusAfterIxLocked(s *rtSession, now time.Time) {
-	if !e.hasOpenInteractionLocked(s.id) && !s.sleeping && !s.closed {
+func (e *Env) closeInteractionLocked(s *rtSession, id string, now time.Time) {
+	ix := e.interactions[id]
+	if ix != nil {
+		ix.state = ixClosed
+		delete(e.interactions, id)
+	}
+	e.closedIx[id] = now
+	if s == nil {
+		return
+	}
+	if !s.sleeping && !s.closed && !e.hasOpenInteractionLocked(s.id) {
 		if s.turnActive {
+			// Respond and the runner's close event can both close the same card.
+			if ix != nil || s.hostStatus == pb.HostStatus_HOST_STATUS_BLOCKED {
+				s.stall.Progress(now)
+			}
 			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
 		} else {
 			s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 		}
 	}
 	s.updatedAt = now
+	s.urgentPersist = true
 }
 
 func (e *Env) liveRunner(sessionID string) (*rtSession, runtime.Runner, error) {
@@ -6350,6 +6409,9 @@ func (e *Env) reattachSessionLocked(ctx context.Context, s *rtSession, allowFaul
 	}
 	s.connectedAt = e.now()
 	s.connectSeq = st.LastSeq
+	if s.turnActive {
+		s.stall.Progress(s.connectedAt)
+	}
 	s.attachHadActivity = false
 	s.loopDone = loopDone
 	// Review #7: ensure Rule 3 activeNative ownership is held on reattach.

@@ -59,6 +59,7 @@ struct SessionRow: View {
                 }
                 if shape == .stacked { when }
                 line.font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                ParentToldTroubleNote(item: item)
             }
         }
         .padding(.vertical, 2)

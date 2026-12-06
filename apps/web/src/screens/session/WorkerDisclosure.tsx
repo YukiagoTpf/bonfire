@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useHub } from "@/model/hub";
+import { hasParentToldTrouble } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { ForwardIcon } from "@/ui/icons";
@@ -9,6 +10,7 @@ import { Reveal } from "@/ui/Reveal";
 import { nameOf } from "../main/layoutH/names";
 import { mostPressing, sessionState } from "../main/layoutI/model";
 import { STATE_WORDS, StateMark } from "../main/layoutI/StateMark";
+import { ParentToldNote } from "./TroubleNotice";
 
 /**
  * Single-line disclosure of a Leader's Workers at the top of its conversation
@@ -87,6 +89,11 @@ export function WorkerDisclosure({
                   >
                     <StateMark state={state} />
                     <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(w)}</span>
+                    {hasParentToldTrouble(hub, w) ? (
+                      <span className="max-w-44 shrink-0 truncate">
+                        <ParentToldNote session={w} />
+                      </span>
+                    ) : null}
                   </button>
                 </li>
               );

@@ -15,10 +15,12 @@ extension HubSession {
     /// hub that does not, by its state.
     var attention: Attention {
         if stale { return .quiet }
-        let a = session.attention
-        if a != .unspecified { return a }
         let s = session
         if s.archivedAtMs > 0 || s.doneAtMs > 0 { return .archived }
+        if s.hasParentToldTrouble { return s.isInterruptedTrouble ? .quiet : .running }
+        if s.hasUserFacingTrouble && s.activeTrouble?.kind == .interrupted { return .waitingOnYou }
+        let a = s.attention
+        if a != .unspecified { return a }
         if s.role == .worker && !s.takenOver { return .team }
         if state == .needsYou { return .waitingOnYou }
         if s.muted { return .quiet }
@@ -29,7 +31,7 @@ extension HubSession {
         }
     }
 
-    var waitsOnYou: Bool { attention == .waitingOnYou }
+    var waitsOnYou: Bool { attention == .waitingOnYou && !session.hasParentToldTrouble }
 
     /// What it is for, one line: the brief's goal, else its title.
     var goal: String {
@@ -59,8 +61,8 @@ extension HubSession {
         return hubId + "|" + session.parent.key
     }
 
-    /// Ended, or a leader that is done ("熄火").
-    var finished: Bool { !running || session.doneAtMs > 0 }
+    /// Ended, or a leader that is done ("熄火"), excluding unresolved user-facing interrupts.
+    var finished: Bool { !keepsAliveForTrouble && (!running || session.doneAtMs > 0) }
 }
 
 func firstLine(_ s: String) -> String {
@@ -135,7 +137,7 @@ struct HomeSections: Equatable {
             if let p = s.parentID { children[p, default: []].append(s) }
         }
         var keeperByPlace: [String: HubSession] = [:]
-        for s in sessions where s.running && (includeStale || !s.stale) {
+        for s in sessions where (s.running || s.keepsAliveForTrouble) && (includeStale || !s.stale) {
             let a = s.attention
             if s.onBoard {
                 if a == .waitingOnYou { boardWaiting += 1 }
@@ -150,7 +152,9 @@ struct HomeSections: Equatable {
             case .leader:
                 if a != .archived && s.session.doneAtMs == 0 { leaderList.append(s) }
             case .worker:
-                if s.session.takenOver && a == .waitingOnYou { waiting.append(s) }
+                if a == .waitingOnYou && (s.session.takenOver || s.session.hasUserFacingTrouble) {
+                    waiting.append(s)
+                }
             default:
                 switch a {
                 case .waitingOnYou: waiting.append(s)
@@ -257,7 +261,7 @@ struct SoloSections: Equatable {
     var quiet: [HubSession] = []
 
     init(_ sessions: [HubSession]) {
-        for s in listOrder(sessions) where s.running && !s.stale && s.role == .unspecified && !s.onBoard {
+        for s in listOrder(sessions) where (s.running || s.keepsAliveForTrouble) && !s.stale && s.role == .unspecified && !s.onBoard {
             switch s.attention {
             case .waitingOnYou: waiting.append(s)
             case .running: working.append(s)
@@ -281,15 +285,15 @@ struct ProjectParts: Equatable {
     init(_ p: Project) {
         var solo: [HubSession] = []
         for s in p.sessions {
-            let gone = !s.running || s.attention == .archived
+            let gone = (!s.running && !s.keepsAliveForTrouble) || s.attention == .archived
             switch s.role {
             case .keeper:
                 if !s.running { finished.append(s) }
             case .leader:
                 if gone || s.session.doneAtMs > 0 { finished.append(s) } else { leaders.append(s) }
             case .worker:
-                // Its leader's; one taken over and its leader gone: on its own.
-                if s.session.takenOver && !gone { solo.append(s) }
+                // Its leader's; one taken over, or stalled/interrupted on its own, and its leader gone.
+                if (s.session.takenOver || s.session.hasUserFacingTrouble) && !gone { solo.append(s) }
             default:
                 if gone { finished.append(s) } else { solo.append(s) }
             }

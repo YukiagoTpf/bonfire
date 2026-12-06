@@ -82,7 +82,21 @@ func (h *Hub) waitHitsLocked(caller string, keys []string, until pb.TeamWaitUnti
 			continue
 		}
 		hit := false
-		if wantDone {
+		tr := s.sum.Trouble
+		parentTrouble := tr.GetParentTold() && caller == sessionKey(s.sum.Parent)
+		interrupted := parentTrouble && tr.Kind == interruptedTrouble
+		if interrupted {
+			h.team.seenTurn[caller+"\x00"+k+"\x00ended"] = 1
+			h.team.seenTurn[caller+"\x00"+k] = s.sum.LastTurnEndedAtMs
+		}
+		if parentTrouble && (wantCards || interrupted) {
+			if notice := noticeFor(s.sum); s.trouble.waited != notice {
+				s.trouble.waited = notice
+				hit = true
+				lines = append(lines, troubleLine(s.sum, h.now()))
+			}
+		}
+		if wantDone && !interrupted {
 			tk, ek := caller+"\x00"+k, caller+"\x00"+k+"\x00ended"
 			switch {
 			case !running(s.sum) && h.team.seenTurn[ek] == 0:
@@ -407,6 +421,9 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 	below := h.runningBelowLocked(caller)
 	now := h.now().UnixMilli()
 	c.sum.DoneAtMs, c.sum.Escalation = now, nil
+	if c.sum.Trouble.GetKind() == interruptedTrouble {
+		c.sum.Trouble = nil
+	}
 	if out := strings.TrimSpace(op.Outcome); out != "" {
 		b := &pb.Brief{}
 		if c.sum.Brief != nil {
@@ -416,7 +433,10 @@ func (h *Hub) teamDone(caller string, op *pb.TeamDone) (*pb.TeamReply, error) {
 		c.sum.Brief = b
 	}
 	h.publishLocked([]proto.Message{c.sum}, nil)
-	h.finishTaskLocked(c.sum)
+	if err := h.finishTaskLocked(c.sum); err != nil {
+		h.mu.Unlock()
+		return nil, err
+	}
 	self := cloneRef(c.sum.Ref)
 	h.mu.Unlock()
 	n, _ := h.endAll(below)

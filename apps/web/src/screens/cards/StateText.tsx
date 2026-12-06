@@ -17,7 +17,7 @@ export function StateText({ state }: { state: CardState }) {
   return (
     <span className="flex min-w-0 items-center gap-1 text-xs text-secondary">
       <span className="shrink-0">{state.tone ? <StateLabel tone={state.tone}>{state.text}</StateLabel> : state.text}</span>
-      {state.detail ? <span className="min-w-0 truncate">· {state.detail}</span> : null}
+      {state.detail ? <span className={state.detailTone === "warning" ? "min-w-0 truncate text-working-text" : "min-w-0 truncate"}>· {state.detail}</span> : null}
       {state.time ? (
         <span className="shrink-0">
           · <CardTimeText time={state.time} />

@@ -336,6 +336,7 @@ extension DemoFleet {
             },
         ]
         applyListsDemo(&f, now: now)
+        applyTroubleDemo(&f, now: now)
         augmentSessionDemo(&f, now: now)
         return f
     }

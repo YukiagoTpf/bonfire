@@ -43,6 +43,7 @@ export const TASK_STATE_WORD: Record<TaskState, string> = {
   review: "待验收",
   done: "已完成",
   failed: "失败",
+  interrupted: "中断",
 };
 
 export const TASK_STATE_TONE: Record<TaskState, StateTone> = {
@@ -51,8 +52,9 @@ export const TASK_STATE_TONE: Record<TaskState, StateTone> = {
   waiting: "waiting",
   review: "idle",
   done: "idle",
-  // Never shown as a dot: a failed task is the danger triangle (ui-guidelines 5.10), not the red dot of 要你回答.
+  // Never shown as a dot: failed/interrupted tasks use the AlertIcon triangle with danger/warning tone.
   failed: "offline",
+  interrupted: "offline",
 };
 
 /** Fixed order of 沉淀 groups (docs/layout.md 12.7). */

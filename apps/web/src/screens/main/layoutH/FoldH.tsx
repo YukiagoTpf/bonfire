@@ -157,6 +157,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
   };
 
   const openSession = (id: string, opts?: { jump?: boolean }) => {
+    if (asks.expanded === id) asks.collapse();
     const s = sessionById(hub, id);
     if (s?.role === "super") {
       setRightOverlay(null);

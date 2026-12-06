@@ -840,18 +840,14 @@ final class SessionModel {
     /// Resumes an ended session: runs the agent again with --resume, same
     /// conversation, in a fresh pane. The session comes back under this key.
     func resume(cwd: String, launcher: String, workspace: String, model: String = "", permissionMode: String = "") async -> String? {
-        await act(.with {
-            $0.startSession = .with {
-                $0.machineID = ref.machineID
-                $0.envID = ref.envID
-                $0.cwd = cwd
-                $0.launcher = launcher
-                $0.workspace = workspace
-                $0.resumeAgentSessionID = ref.sessionID
-                $0.model = model
-                $0.permissionMode = permissionMode
-            }
-        })
+        await act(Hubs.resumeEnvelope(
+            ref: ref,
+            cwd: cwd,
+            launcher: launcher,
+            workspace: workspace,
+            model: model,
+            permissionMode: permissionMode
+        ))
     }
 
     /// Ends the session and resumes it with a model the agent was started

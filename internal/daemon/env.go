@@ -21,6 +21,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/stall"
 )
 
 // Uplink carries reports to the hub; nil while disconnected.
@@ -42,11 +43,12 @@ const (
 
 // Env tracks the agent sessions of one host (one herdr) and reports them.
 type Env struct {
-	ID       string
-	host     Host
-	adapters map[string]agent.Adapter
-	log      *slog.Logger
-	now      func() time.Time
+	ID           string
+	host         Host
+	adapters     map[string]agent.Adapter
+	log          *slog.Logger
+	now          func() time.Time
+	stallMinutes *int
 
 	kick     chan struct{}
 	requests chan func()
@@ -109,6 +111,7 @@ type session struct {
 	paneID     string
 	pane       herdr.Pane
 	status     string
+	stall      paneStall
 	workspace  string
 	tab        string
 	title      string
@@ -382,6 +385,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	}
 
 	var events []*pb.Envelope
+	var samples []*session
 	e.mu.Lock()
 	e.workspaceDirs = workspaceDirs
 	now := e.now()
@@ -398,6 +402,7 @@ func (e *Env) reconcile(ctx context.Context) {
 		if s == nil {
 			// While attached, a new session reports from the start.
 			s = &session{id: sid, input: &sessionInput{lockID: sid}, adapter: f.ad, synced: e.uplink != nil, nextSeq: 1}
+			s.stall.tracker = stall.New(e.stallMinutes)
 			for _, key := range []string{sid, paneKey(f.pane.PaneID)} {
 				if name, ok := e.expected[key]; ok {
 					s.launcher, s.launched = name, true
@@ -407,6 +412,12 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.sessions[sid] = s
 			e.log.Info("session appeared", "session", sid, "pane", f.pane.PaneID, "hooks", f.ident.HooksAttached)
 		}
+		prevStatus := s.status
+		if !s.live || s.paneID != f.pane.PaneID {
+			prevStatus = ""
+			s.stall.endTurn()
+			s.stall.haveSeq = false
+		}
 		if old := e.byPane[f.pane.PaneID]; old != nil && old != s {
 			if old.ident != nil && old.ident.Provisional {
 				// The agent named its session: same session, new id.
@@ -415,6 +426,7 @@ func (e *Env) reconcile(ctx context.Context) {
 				if old.adapter.Kind() == f.ad.Kind() && old.ident.PID == f.ident.PID {
 					s.input = old.input
 				}
+				s.stall, prevStatus = old.stall, old.status
 				if !s.launched {
 					s.launcher, s.launched = old.launcher, old.launched
 				}
@@ -423,6 +435,7 @@ func (e *Env) reconcile(ctx context.Context) {
 				// The pane switched to a new session (e.g. /clear).
 				old.continued = sid
 				old.live = false
+				old.stall.endTurn()
 			}
 		}
 		e.byPane[f.pane.PaneID] = s
@@ -437,6 +450,10 @@ func (e *Env) reconcile(ctx context.Context) {
 		}
 		if s.status != status {
 			s.updatedAt = now.UnixMilli()
+		}
+		s.stall.observeStatus(prevStatus, status, f.agent, now)
+		if status == herdr.StatusWorking && s.stall.sampleDue(now) {
+			samples = append(samples, s)
 		}
 		s.status, s.paneID, s.pane, s.live = status, f.pane.PaneID, f.pane, true
 		s.workspace, s.tab = workspaces[f.pane.WorkspaceID], tabs[f.pane.TabID]
@@ -476,6 +493,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	for id, s := range e.sessions {
 		if !live[id] && s.live {
 			s.live = false
+			s.stall.endTurn()
 			s.updatedAt = now.UnixMilli()
 			e.log.Info("session ended", "session", id)
 		}
@@ -485,10 +503,22 @@ func (e *Env) reconcile(ctx context.Context) {
 			delete(e.byPane, pane)
 		}
 	}
-	report := e.sessionsReportLocked()
 	up := e.uplink
 	e.mu.Unlock()
 
+	for _, s := range samples {
+		e.sampleStall(ctx, s)
+	}
+	if err := e.reportSessions(ctx); err == nil {
+		e.send(ctx, up, events...)
+	}
+}
+
+func (e *Env) reportSessions(ctx context.Context) error {
+	e.mu.Lock()
+	report := e.sessionsReportLocked()
+	up := e.uplink
+	e.mu.Unlock()
 	if up != nil && report != nil {
 		if err := e.send(ctx, up, report); err != nil {
 			// Sent again next time, not taken for sent.
@@ -497,7 +527,7 @@ func (e *Env) reconcile(ctx context.Context) {
 				e.reported = nil
 			}
 			e.mu.Unlock()
-			return
+			return err
 		}
 		// The digests in it reached the hub's link: the sessions' next
 		// turns may be digested.
@@ -507,7 +537,7 @@ func (e *Env) reconcile(ctx context.Context) {
 			}
 		}
 	}
-	e.send(ctx, up, events...)
+	return nil
 }
 
 // sessionsReportLocked returns a SessionsReport if it differs from the last
@@ -568,6 +598,7 @@ func (s *session) proto() *pb.DaemonSession {
 		ContinuedBy:       s.continued,
 		UpdatedAtMs:       s.updatedAt,
 	}
+	d.StalledSinceMs, d.StallStep = s.stall.tracker.State()
 	if s.ident != nil {
 		d.AgentSessionId = s.ident.SessionID
 		d.Cwd = s.ident.Cwd
@@ -677,19 +708,32 @@ func (e *Env) tailAll(ctx context.Context) {
 	if up == nil {
 		return
 	}
+	cleared := false
 	for _, s := range todo {
-		e.tail(ctx, up, s)
+		if e.tail(ctx, up, s) {
+			cleared = true
+		}
+	}
+	if cleared {
+		e.reportSessions(ctx)
 	}
 }
 
-func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
+func (e *Env) tail(ctx context.Context, up Uplink, s *session) (cleared bool) {
 	for i := 0; i < 8; i++ { // bounded catch-up per tick
 		b, err := s.tr.Read(tailBudget)
 		if err != nil {
 			e.log.Debug("read transcript failed", "session", s.id, "err", err)
 			return
 		}
+		base := s.nextSeq
+		if b.Reset {
+			base = 1
+		}
 		e.mu.Lock()
+		if (len(b.Items) > 0 || b.Reset) && s.stall.observeItems(s.tr.History(), b, base, e.now()) {
+			cleared = true
+		}
 		seen := s.meta
 		s.meta = nil
 		e.mu.Unlock()
@@ -740,10 +784,6 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			return
 		}
 		s.prevCursor = b.Cursor
-		base := s.nextSeq
-		if b.Reset {
-			base = 1
-		}
 		if base > 0 {
 			s.nextSeq = base + uint64(len(b.Items))
 		}
@@ -754,6 +794,7 @@ func (e *Env) tail(ctx context.Context, up Uplink, s *session) {
 			e.mu.Unlock()
 		}
 	}
+	return
 }
 
 // firstPrompt is the first thing the user said in items read from the

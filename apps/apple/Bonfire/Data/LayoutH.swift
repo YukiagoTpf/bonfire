@@ -77,6 +77,11 @@ enum HNames {
         if s.session.isFireKeeper { return fireKeeper }
         return s.role == .keeper ? smith(s.project) : s.goal
     }
+
+    static func whereLabel(_ s: HubSession) -> String {
+        let isSolo = s.role != .keeper && s.role != .leader && !(s.role == .worker && !s.project.isEmpty)
+        return isSolo ? "独行" : projectTitle(s.project)
+    }
 }
 
 /// A session's name on its page. Layout H: a project's keeper is
@@ -129,7 +134,7 @@ struct SteadyRows: Equatable {
     /// Fire Keeper. When `includeStale` is true (offline cache view in Layout H),
     /// cached sessions remain visible while marked quiet.
     static func live(_ listed: [HubSession], includeStale: Bool = false) -> [String: HubSession] {
-        Dictionary(listed.filter { $0.running && !$0.finished && (includeStale || !$0.stale) && !$0.session.isFireKeeper }.map { ($0.id, $0) },
+        Dictionary(listed.filter { ($0.running || $0.keepsAliveForTrouble) && !$0.finished && (includeStale || !$0.stale) && !$0.session.isFireKeeper }.map { ($0.id, $0) },
                    uniquingKeysWith: { a, _ in a })
     }
 
@@ -163,6 +168,8 @@ enum HAnswer {
     /// one line typed right there, sent as a message to the session that
     /// asked (docs/layout.md 12.1).
     case reply(HubSession)
+    /// Stalled or interrupted trouble handled with TroubleActionsPanel.
+    case trouble
     /// Anything else: the session. A permission that cannot be undone, or
     /// that cannot be allowed just this once (its agent offers only wider
     /// grants, which take a second tap there: ui-guidelines 6.4), too.
@@ -210,6 +217,7 @@ struct HAsk {
     }
 
     var answer: HAnswer {
+        if (worker ?? item).session.hasUserFacingTrouble { return .trouble }
         guard let card else { return replyTo.map(HAnswer.reply) ?? .open }
         if permission != nil {
             // Undoable, offered once, and its command shown: else the session (6.4).
@@ -228,7 +236,7 @@ struct HAsk {
     /// Whether layout H allows answering this item inline on a list row (12.3).
     var canAnswerInPlace: Bool {
         switch answer {
-        case .allow, .choose, .reply: true
+        case .allow, .choose, .reply, .trouble: true
         case .open: false
         }
     }
@@ -252,6 +260,9 @@ struct HAsk {
     }
 
     private func ownLine(_ who: HubSession) -> String {
+        if who.session.hasUserFacingTrouble, let t = who.session.activeTrouble {
+            return troubleHeadline(t)
+        }
         if let p = permission { return "\(permissionVerb(p)) \(permissionSubject(p))" }
         let s = who.session
         if let e = s.escalation.text.trimmed.nonEmpty { return firstLine(e) }
@@ -347,15 +358,26 @@ func destructiveLine(_ p: Bonfire_V1_PermissionRequest) -> String {
 /// layout H's askTarget does. `children`: the sessions under the Leader.
 func askingWorker(_ leader: HubSession, children: [HubSession]) -> HubSession? {
     guard leader.role == .leader, !leader.waitsOnYou, !leader.finished else { return nil }
-    return children.first { $0.role == .worker && !$0.session.takenOver && $0.running && $0.waitsOnYou }
+    return children.first {
+        $0.role == .worker
+            && !$0.session.takenOver
+            && !$0.session.hasUserFacingTrouble
+            && $0.running
+            && $0.waitsOnYou
+    }
 }
 
 /// Whether a row has a red dot: it waits on the user, or (a Leader) one of
-/// its Workers does. Workers ask through their Leader, unless taken over;
-/// the Fire Keeper has a page of its own.
+/// its Workers does. Workers ask through their Leader unless taken over or
+/// carrying user-facing trouble (`step >= 2`); the Fire Keeper has a page of its own.
 func asksUser(_ s: HubSession, children: [HubSession] = []) -> Bool {
-    (s.waitsOnYou && (s.role != .worker || s.session.takenOver) && !s.session.isFireKeeper)
-        || askingWorker(s, children: children) != nil
+    if !s.session.hasParentToldTrouble,
+       s.waitsOnYou,
+       (s.role != .worker || s.session.takenOver || s.session.hasUserFacingTrouble),
+       !s.session.isFireKeeper {
+        return true
+    }
+    return askingWorker(s, children: children) != nil
 }
 
 /// What a red dot says to VoiceOver: 「有 1 件要你回答」.
@@ -402,9 +424,9 @@ struct LeaderStatus: Equatable {
 
 /// Status mark for a single session in Layout H lists and project pages (layout.md 12.1, ui-guidelines 4.3).
 func hStateMark(for s: HubSession, children: [HubSession] = []) -> HStateMarkKind {
-    if !s.running || s.finished { return .ended }
     if s.stale { return .idle }
     if asksUser(s, children: children) { return .asks }
+    if !s.running || s.finished { return .ended }
     if TeamLine(s, children: children).failed > 0 { return .error }
     if s.state == .working || s.attention == .running { return .working }
     if s.attention == .new || s.state == .unread { return .unseen }
@@ -413,7 +435,7 @@ func hStateMark(for s: HubSession, children: [HubSession] = []) -> HStateMarkKin
 
 /// Strongest status mark rolled up for a project row (Smiths + live Leaders + their live Workers).
 func projectTreeState(for project: Project, children: [String: [HubSession]]) -> HStateMarkKind {
-    let smiths = project.sessions.filter { $0.role == .keeper && $0.running && !$0.stale }
+    let smiths = project.sessions.filter { $0.role == .keeper && ($0.running || $0.keepsAliveForTrouble) && !$0.stale }
     let leaders = project.sessions.filter { $0.role == .leader && !$0.finished && $0.attention != .archived && !$0.stale }
     let workers = leaders.flatMap { l in
         (children[l.id] ?? []).filter { $0.role == .worker && $0.running && !$0.stale }
@@ -421,7 +443,7 @@ func projectTreeState(for project: Project, children: [String: [HubSession]]) ->
     let scope: [HubSession]
     if smiths.isEmpty && leaders.isEmpty && !project.isCanonical {
         // Legacy hub without roles: fall back to live sessions in the project.
-        scope = project.running.filter { !$0.stale }
+        scope = project.sessions.filter { ($0.running || $0.keepsAliveForTrouble) && !$0.stale }
     } else {
         scope = smiths + leaders + workers
     }
@@ -496,6 +518,8 @@ struct HHome: Equatable {
     var sections: HomeSections
     /// Waiting items across Smiths, Leaders (Worker asks rolled up), and solos.
     var needYou: [HNeedYouItem]
+    /// Need-you items with interrupted restart batches grouped into one notice per batch.
+    var needYouEntries: [HNeedYouEntry] { HNeedYouEntry.group(needYou) }
     /// All live solo sessions (including waiting/news/working/quiet).
     var solo: [HubSession]
     /// Count of all live solo sessions.
@@ -523,8 +547,7 @@ struct HHome: Equatable {
             let worker = askingWorker(s, children: children)
             let card = cardOf(worker ?? s)
             let ask = HAsk(item: s, card: card, worker: worker)
-            let isSolo = s.role != .keeper && s.role != .leader
-            let whereLabel = isSolo ? "独行" : projectTitle(s.project)
+            let whereLabel = HNames.whereLabel(s)
             let raw = ask.line.trimmed
             let question = (raw.isEmpty || raw.hasSuffix("：")) ? (s.nowLine.isEmpty ? "等你确认" : s.nowLine) : raw
             items.append(HNeedYouItem(

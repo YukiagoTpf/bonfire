@@ -170,6 +170,7 @@ type session struct {
 	// When the agent was seen to stop working, and when items last came:
 	// for a turn its transcript leaves open (stalled.go).
 	stoppedAt, itemsAt time.Time
+	trouble            troubleHistory
 }
 
 type interaction struct {
@@ -233,6 +234,7 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	if err := h.load(); err != nil {
 		return nil, fmt.Errorf("load: %w", err)
 	}
+	h.pruneTroubleMeta(h.now())
 	return h, nil
 }
 
@@ -421,6 +423,7 @@ func (h *Hub) sweep() {
 	if err := h.store.PruneTombstones(tombstoneRevs); err != nil {
 		h.log.Warn("pruning tombstones failed", "err", err)
 	}
+	h.pruneTroubleMeta(now)
 }
 
 // closeRevoked ends the connections of devices revoked meanwhile (e.g. by
@@ -797,6 +800,7 @@ func (h *Hub) streamLocked(skey string, s *session) error {
 	if len(turns) == 1 {
 		t := turns[0]
 		s.fold.cur = t
+		s.fold.guessed = t.State == pb.TurnState_TURN_STATE_INTERRUPTED && t.StateSeq > t.SeqTo
 		// Recover open calls and their first positions when a running
 		// turn spans a hub restart. Bound the read under the hub lock.
 		const maxRestoreItems = 4096
@@ -810,6 +814,7 @@ func (h *Hub) streamLocked(skey string, s *session) error {
 				f := &folder{}
 				f.apply(items)
 				if f.cur != nil && f.cur.TurnId == t.TurnId {
+					f.cur.Rev, f.cur.StateSeq = t.Rev, t.StateSeq
 					f.cur.Digest, f.cur.Abandoned = t.Digest, t.Abandoned
 					f.cur.FromTeam, f.cur.TeamInterjections = t.FromTeam, t.TeamInterjections
 					// Link the persisted recent lines to their calls if

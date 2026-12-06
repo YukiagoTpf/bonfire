@@ -5,6 +5,7 @@ import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, projectById } from "@/model/selectors";
+import { hasParentToldTrouble, isLiveOrUserTroubled, parentToldLabel, stalledParentToldText } from "@/model/trouble";
 import type { ProjectView } from "@/model/types";
 import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
@@ -21,6 +22,7 @@ import { Separator } from "@/ui/Separator";
 import { Tooltip } from "@/ui/Tooltip";
 
 import { DraftMark } from "../DraftMark";
+import { ParentToldNote } from "../../session/TroubleNotice";
 import { nameOf } from "../layoutH/names";
 import { askSpoken, type NeedYouItem } from "../layoutH/useAsks";
 import { NeedYouList } from "../NeedYouList";
@@ -80,15 +82,15 @@ export function RepoSidebar({
   const projects = treeReposOf(hub, local?.machineId);
   const soloSessions = soloSessionsOf(hub, local?.machineId);
   const idleBoards = hub.boards.filter((b) => b.waiting === 0);
-  const runningFk = hub.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
+  const runningFk = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
   const selectedSessionId = view.kind === "session" ? view.id : view.kind === "board" ? view.sessionId : undefined;
   const activeNeedYouId =
     selectedSessionId ??
     (view.kind === "project" ? projects.find((r) => r.key === view.key)?.smith?.id : undefined);
 
   const renderProject = (repo: Repo) => {
-    const liveLeaders = repo.leaders.filter((l) => !l.ended);
-    const endedLeaders = repo.leaders.filter((l) => l.ended);
+    const liveLeaders = repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l));
+    const endedLeaders = repo.leaders.filter((l) => !isLiveOrUserTroubled(hub, l));
     const hasChildren = liveLeaders.length > 0 || endedLeaders.length > 0;
     const isExpanded = hasChildren && Boolean(expanded[repo.key]);
     const isAsking = projectTreeState(hub, repo) === "asks";
@@ -183,16 +185,21 @@ export function RepoSidebar({
             {liveLeaders.map((l) => {
               const state = sessionState(hub, l);
               const active = selectedSessionId === l.id;
+              const parentTold = hasParentToldTrouble(hub, l) ? l.trouble : undefined;
+              const toldWords = parentTold
+                ? `，${stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, l))}`
+                : "";
               return (
                 <li key={l.id} className="flex">
                   <button
                     type="button"
                     data-tree-session={l.id}
                     aria-current={active ? "page" : undefined}
-                    aria-label={`${nameOf(l)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${hasSessionDraft(l) ? "，草稿" : ""}`}
+                    aria-label={`${nameOf(l)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${toldWords}${hasSessionDraft(l) ? "，草稿" : ""}`}
                     onClick={() => onView({ kind: "session", id: l.id })}
                     className={cn(
                       "flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                      parentTold && "py-1",
                       active
                         ? "bg-selected text-text"
                         : state === "unseen"
@@ -201,7 +208,14 @@ export function RepoSidebar({
                     )}
                   >
                     <StateMark state={state} />
-                    <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(l)}</span>
+                    {parentTold ? (
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">{nameOf(l)}</span>
+                        <ParentToldNote session={l} compact truncate />
+                      </span>
+                    ) : (
+                      <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(l)}</span>
+                    )}
                     {hasSessionDraft(l) ? <DraftMark /> : null}
                   </button>
                 </li>
@@ -316,21 +330,33 @@ export function RepoSidebar({
                 {soloSessions.map((s) => {
                   const state = sessionState(hub, s);
                   const active = selectedSessionId === s.id;
+                  const parentTold = hasParentToldTrouble(hub, s) ? s.trouble : undefined;
+                  const toldWords = parentTold
+                    ? `，${stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, s))}`
+                    : "";
                   return (
                     <li key={s.id} className="flex">
                       <button
                         type="button"
                         data-tree-session={s.id}
                         aria-current={active ? "page" : undefined}
-                        aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${hasSessionDraft(s) ? "，草稿" : ""}`}
+                        aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${toldWords}${hasSessionDraft(s) ? "，草稿" : ""}`}
                         onClick={() => onView({ kind: "session", id: s.id })}
                         className={cn(
                           "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+                          parentTold && "py-1",
                           active ? "bg-selected" : "hover:bg-hover active:bg-selected",
                         )}
                       >
                         <StateMark state={state} />
-                        <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
+                        {parentTold ? (
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate">{nameOf(s)}</span>
+                            <ParentToldNote session={s} compact truncate />
+                          </span>
+                        ) : (
+                          <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
+                        )}
                         {hasSessionDraft(s) ? <DraftMark /> : null}
                       </button>
                     </li>

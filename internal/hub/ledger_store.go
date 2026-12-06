@@ -6,6 +6,8 @@ import (
 	"math"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -13,6 +15,9 @@ import (
 const ledgerSchema = `
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY, rev INTEGER NOT NULL, data BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS archived_projects (
+  id TEXT PRIMARY KEY, data BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS project_keys (
   repo_key TEXT PRIMARY KEY, project_id TEXT NOT NULL
@@ -47,6 +52,35 @@ CREATE TABLE IF NOT EXISTS ledger_handoffs (
 CREATE INDEX IF NOT EXISTS ledger_handoffs_project ON ledger_handoffs(project_id);
 CREATE INDEX IF NOT EXISTS ledger_handoffs_state ON ledger_handoffs(state);
 `
+
+func (h *Hub) loadArchivedProjects() error {
+	rows, err := h.store.db.Query("SELECT data FROM archived_projects")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return err
+		}
+		p := &pb.Project{}
+		if err := proto.Unmarshal(data, p); err != nil {
+			return err
+		}
+		h.ledger.archived.retainProject(p)
+	}
+	return rows.Err()
+}
+
+func archiveProject(tx *sql.Tx, p *pb.Project) error {
+	data, err := proto.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT INTO archived_projects (id, data) VALUES (?, ?)", p.Id, data)
+	return err
+}
 
 func storeLedgerFleetObject(tx *sql.Tx, c Change, data []byte, rev uint64) error {
 	switch c.Kind {

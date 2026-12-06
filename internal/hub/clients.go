@@ -59,6 +59,7 @@ type clientConn struct {
 	runtime           atomic.Bool
 	ledger            atomic.Bool
 	addProject        atomic.Bool
+	removeProject     atomic.Bool
 	fireKeeperSwap    atomic.Bool
 	spaces            atomic.Bool
 	plugins           atomic.Bool
@@ -240,6 +241,16 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_AddProject:
 		q := b.AddProject
 		return c.projectFolderRequest(ctx, q.GetMachineId(), q.GetEnvId(), req)
+	case *pb.Envelope_RemoveProject:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, forbiddenf("only an owner may remove projects")
+		}
+		if !c.removeProject.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "remove_project capability is required")
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return okReply(h.removeProjectLocked(b.RemoveProject.GetProjectId()))
 	case *pb.Envelope_LedgerPage, *pb.Envelope_LedgerNotes, *pb.Envelope_AddLedgerEntry, *pb.Envelope_SaveLedgerNote,
 		*pb.Envelope_RenameProject, *pb.Envelope_MergeProjects, *pb.Envelope_ConfirmHandoff:
 		return c.ledgerRequest(req)
@@ -524,9 +535,15 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	logDrops(c.log, hello.GetDrops(), h.now())
 	c.replaceOlder()
 	caps := []string{protocol.CapTerminal, protocol.CapAvatars, protocol.CapTitles, protocol.CapTeams, protocol.CapBriefs, protocol.CapRuntime, protocol.CapLedger, protocol.CapSpaces}
-	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(hello.Capabilities, protocol.CapAddProject) && protocol.HasCap(caps, protocol.CapLedger) {
-		c.addProject.Store(true)
-		caps = append(caps, protocol.CapAddProject)
+	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(caps, protocol.CapLedger) {
+		if protocol.HasCap(hello.Capabilities, protocol.CapAddProject) {
+			c.addProject.Store(true)
+			caps = append(caps, protocol.CapAddProject)
+		}
+		if protocol.HasCap(hello.Capabilities, protocol.CapRemoveProject) {
+			c.removeProject.Store(true)
+			caps = append(caps, protocol.CapRemoveProject)
+		}
 	}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.fireKeeperSwap.Load() {
 		caps = append(caps, protocol.CapFireKeeperSwap)

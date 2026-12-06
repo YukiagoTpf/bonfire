@@ -262,9 +262,16 @@ func (h *Hub) draftHandoffLocked(s *pb.SessionSummary, m *pb.DraftHandoff) (*pb.
 func (h *Hub) confirmHandoff(id string) (*pb.Handoff, error) {
 	h.mu.Lock()
 	keeper, draft, err := h.handoffLocked(id)
-	if err != nil || draft.State != pb.HandoffState_HANDOFF_STATE_DRAFT {
+	if err == nil {
+		_, err = h.projectLocked(draft.ProjectId)
+	}
+	if err != nil {
 		h.mu.Unlock()
-		return draft, err
+		return nil, err
+	}
+	if draft.State != pb.HandoffState_HANDOFF_STATE_DRAFT {
+		h.mu.Unlock()
+		return draft, nil
 	}
 	if s := h.sessions[keeper]; s != nil && s.sum.Role == fireKeeperRole && !running(s.sum) {
 		h.mu.Unlock()

@@ -236,6 +236,9 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 }
 
 func (h *Hub) load() error {
+	if err := h.loadArchivedProjects(); err != nil {
+		return err
+	}
 	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction, kindPersona, kindProject, kindTask} {
 		objs, err := h.store.Load(kind)
 		if err != nil {
@@ -526,7 +529,7 @@ func (h *Hub) publishWithLocked(objs []proto.Message, dels []*pb.Deleted, write 
 		case *pb.Task:
 			m.Rev = rev
 			changes = append(changes, Change{kindTask, m.Id, m})
-			upd.Tasks = append(upd.Tasks, proto.CloneOf(m))
+			h.ledger.appendFleetTask(upd, proto.CloneOf(m))
 		}
 	}
 	for _, d := range dels {
@@ -708,7 +711,7 @@ func (h *Hub) subscribeFleet(s sink, since uint64) error {
 		case kindTask:
 			m := &pb.Task{}
 			err = proto.Unmarshal(o.Data, m)
-			upd.Tasks = append(upd.Tasks, m)
+			h.ledger.appendFleetTask(upd, m)
 		}
 		if err != nil {
 			return err

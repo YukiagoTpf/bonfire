@@ -65,6 +65,9 @@ func (h *Hub) agentProjectLocked(s *pb.SessionSummary, requested string) (string
 		return "", errNotFound("a project for this session")
 	}
 	if requested != "" && requested != s.ProjectId {
+		if len(requested) <= 128 && h.ledger.archived.projects[requested] != nil {
+			return "", errNotFound("project")
+		}
 		return "", forbiddenf("you may only use your own project's ledger")
 	}
 	return s.ProjectId, nil
@@ -173,7 +176,7 @@ func (h *Hub) agentFleetLocked() *pb.FleetUpdate {
 		fleet.Projects = append(fleet.Projects, p)
 	}
 	for _, t := range h.ledger.tasks {
-		fleet.Tasks = append(fleet.Tasks, t)
+		h.ledger.appendFleetTask(fleet, t)
 	}
 	return proto.CloneOf(fleet)
 }

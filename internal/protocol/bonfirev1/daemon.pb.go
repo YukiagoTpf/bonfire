@@ -662,11 +662,19 @@ type DaemonSession struct {
 	// Idle runtime session whose process has been released and resumes on send.
 	Sleeping bool `protobuf:"varint,61,opt,name=sleeping,proto3" json:"sleeping,omitempty"`
 	// Default mid-turn delivery mode ("steer", "after_turn", or "").
-	BusyDefault   string  `protobuf:"bytes,62,opt,name=busy_default,json=busyDefault,proto3" json:"busy_default,omitempty"`
-	RepoKey       *string `protobuf:"bytes,63,opt,name=repo_key,json=repoKey,proto3,oneof" json:"repo_key,omitempty"`
-	RepoRoot      *string `protobuf:"bytes,64,opt,name=repo_root,json=repoRoot,proto3,oneof" json:"repo_root,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BusyDefault string  `protobuf:"bytes,62,opt,name=busy_default,json=busyDefault,proto3" json:"busy_default,omitempty"`
+	RepoKey     *string `protobuf:"bytes,63,opt,name=repo_key,json=repoKey,proto3,oneof" json:"repo_key,omitempty"`
+	RepoRoot    *string `protobuf:"bytes,64,opt,name=repo_root,json=repoRoot,proto3,oneof" json:"repo_root,omitempty"`
+	// Working without progress (docs/protocol.md §5.10): the last progress
+	// seen (a new transcript entry, a screen change apart from spinner and
+	// clock, a runtime event), and how many waits passed since (1: the first,
+	// 12 minutes by default; 2: 30; 3: 60). 0: not stalled. A daemon that
+	// announces "stall" reports them; it clears them when progress resumes
+	// or the turn ends.
+	StalledSinceMs int64  `protobuf:"varint,65,opt,name=stalled_since_ms,json=stalledSinceMs,proto3" json:"stalled_since_ms,omitempty"`
+	StallStep      uint32 `protobuf:"varint,66,opt,name=stall_step,json=stallStep,proto3" json:"stall_step,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DaemonSession) Reset() {
@@ -956,6 +964,20 @@ func (x *DaemonSession) GetRepoRoot() string {
 		return *x.RepoRoot
 	}
 	return ""
+}
+
+func (x *DaemonSession) GetStalledSinceMs() int64 {
+	if x != nil {
+		return x.StalledSinceMs
+	}
+	return 0
+}
+
+func (x *DaemonSession) GetStallStep() uint32 {
+	if x != nil {
+		return x.StallStep
+	}
+	return 0
 }
 
 // Full list of live sessions in one environment.
@@ -3255,7 +3277,7 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tEnvUpdate\x12%\n" +
 	"\x03env\x18\x01 \x01(\v2\x13.bonfire.v1.EnvInfoR\x03env\x12\x1d\n" +
 	"\n" +
-	"machine_id\x182 \x01(\tR\tmachineId\"\x86\n" +
+	"machine_id\x182 \x01(\tR\tmachineId\"\xcf\n" +
 	"\n" +
 	"\rDaemonSession\x12\x1d\n" +
 	"\n" +
@@ -3303,7 +3325,10 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\bsleeping\x18= \x01(\bR\bsleeping\x12!\n" +
 	"\fbusy_default\x18> \x01(\tR\vbusyDefault\x12\x1e\n" +
 	"\brepo_key\x18? \x01(\tH\x00R\arepoKey\x88\x01\x01\x12 \n" +
-	"\trepo_root\x18@ \x01(\tH\x01R\brepoRoot\x88\x01\x01B\v\n" +
+	"\trepo_root\x18@ \x01(\tH\x01R\brepoRoot\x88\x01\x01\x12(\n" +
+	"\x10stalled_since_ms\x18A \x01(\x03R\x0estalledSinceMs\x12\x1d\n" +
+	"\n" +
+	"stall_step\x18B \x01(\rR\tstallStepB\v\n" +
 	"\t_repo_keyB\f\n" +
 	"\n" +
 	"_repo_root\"\x95\x01\n" +

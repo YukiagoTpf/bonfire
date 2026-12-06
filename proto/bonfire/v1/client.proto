@@ -724,6 +724,23 @@ message ArchiveSession {
   bool archived = 2;
 }
 
+// "打断并继续" on a stalled session (docs/protocol.md §5.10): the hub
+// interrupts it, waits for it to stop (at most 15 seconds), and sends
+// "继续" as the user. Reply: Ok once the message went out. owner.
+message NudgeSession {
+  SessionRef session = 1;
+}
+
+// Settle a session's trouble (docs/protocol.md §5.10): clears
+// SessionSummary.trouble. For an interrupted leader whose task is
+// interrupted, task_state DONE ("标为完成") or FAILED ("放弃") settles the
+// task too; unset leaves it. Resuming the session clears the trouble by
+// itself. Reply: Ok. owner.
+message ResolveTrouble {
+  SessionRef session = 1;
+  TaskState task_state = 2;
+}
+
 // End a leader and all its workers ("解散队伍"), closing its tab. Reply: Ok.
 message StopTeam {
   SessionRef leader = 1;

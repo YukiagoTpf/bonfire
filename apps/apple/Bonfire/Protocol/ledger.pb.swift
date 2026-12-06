@@ -29,6 +29,12 @@ public nonisolated enum Bonfire_V1_TaskState: SwiftProtobuf.Enum, Swift.CaseIter
   case review // = 4
   case done // = 5
   case failed // = 6
+
+  /// Its leader went away in the middle of a turn without saying the task
+  /// was done (a crash, a closed pane, a host restart): not done. The user
+  /// resumes it, marks it done, or gives it up (ResolveTrouble). Old apps
+  /// show it as unknown.
+  case interrupted // = 7
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -44,6 +50,7 @@ public nonisolated enum Bonfire_V1_TaskState: SwiftProtobuf.Enum, Swift.CaseIter
     case 4: self = .review
     case 5: self = .done
     case 6: self = .failed
+    case 7: self = .interrupted
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -57,6 +64,7 @@ public nonisolated enum Bonfire_V1_TaskState: SwiftProtobuf.Enum, Swift.CaseIter
     case .review: return 4
     case .done: return 5
     case .failed: return 6
+    case .interrupted: return 7
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -70,6 +78,7 @@ public nonisolated enum Bonfire_V1_TaskState: SwiftProtobuf.Enum, Swift.CaseIter
     .review,
     .done,
     .failed,
+    .interrupted,
   ]
 
 }
@@ -1173,7 +1182,7 @@ public nonisolated struct Bonfire_V1_FolderCheck: Sendable {
 fileprivate nonisolated let _protobuf_package = "bonfire.v1"
 
 nonisolated extension Bonfire_V1_TaskState: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TASK_STATE_UNSPECIFIED\0\u{1}TASK_STATE_PLANNING\0\u{1}TASK_STATE_WORKING\0\u{1}TASK_STATE_WAITING\0\u{1}TASK_STATE_REVIEW\0\u{1}TASK_STATE_DONE\0\u{1}TASK_STATE_FAILED\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0TASK_STATE_UNSPECIFIED\0\u{1}TASK_STATE_PLANNING\0\u{1}TASK_STATE_WORKING\0\u{1}TASK_STATE_WAITING\0\u{1}TASK_STATE_REVIEW\0\u{1}TASK_STATE_DONE\0\u{1}TASK_STATE_FAILED\0\u{1}TASK_STATE_INTERRUPTED\0")
 }
 
 nonisolated extension Bonfire_V1_LedgerSource: SwiftProtobuf._ProtoNameProviding {

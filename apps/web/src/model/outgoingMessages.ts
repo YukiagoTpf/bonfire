@@ -14,11 +14,15 @@ export const MAX_OUTGOING_MESSAGES = 20;
 /** Delay before showing `发送中` under an in-flight outgoing bubble. */
 export const SHOW_SENDING_DELAY_MS = 600;
 
+/** Idle window after `delivered` resolution before dropping unmatched commands/silent prompts. */
+export const DELIVERED_EXPIRE_IDLE_MS = 20_000;
+
 export type OutgoingStatus = "sending" | "delivered" | "unsure" | "maybe";
 
 export interface OutgoingAnchor {
   detail?: SessionDetail;
   draft?: DraftView;
+  working?: boolean;
 }
 
 export interface StartSendParams {
@@ -34,6 +38,7 @@ export interface ReconcileInput {
   detail?: SessionDetail;
   draft?: DraftView;
   composerDraft?: string;
+  working?: boolean;
 }
 
 export interface OutgoingMessage {
@@ -55,6 +60,7 @@ export interface OutgoingEntry extends OutgoingMessage {
   readonly baselineUserKeys: ReadonlySet<string>;
   readonly baselineQueuedCounts: ReadonlyMap<string, number>;
   readonly baselineDraftKey: string;
+  readonly deliveredIdleSince?: number;
 }
 
 export type FailSendOutcome = "handled" | "restore" | "ignored";
@@ -247,6 +253,9 @@ export class SessionOutgoingStore {
   private entries: OutgoingEntry[] = [];
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly listeners = new Set<() => void>();
+  private working = false;
+
+  constructor(private readonly now: () => number = () => Date.now()) {}
 
   getSnapshot = (): readonly OutgoingEntry[] => this.entries;
 
@@ -263,6 +272,7 @@ export class SessionOutgoingStore {
 
   /** Records a new outgoing send immediately at tap time and starts the 0.6 s delay timer. */
   startSend(params: StartSendParams): string {
+    if (params.anchor?.working !== undefined) this.working = params.anchor.working;
     const localId = crypto.randomUUID();
     const turns = params.anchor?.detail?.turns ?? [];
     const lastTurn = turns.at(-1);
@@ -296,14 +306,20 @@ export class SessionOutgoingStore {
   }
 
   /** Transitions an in-flight bubble to `delivered` (waiting silently for transcript swap). */
-  resolveSend(localId: string): void {
+  resolveSend(localId: string, working?: boolean): void {
+    if (working !== undefined) this.working = working;
     this.clearTimer(localId);
+    const idleSince = this.working ? undefined : this.now();
     this.updateEntry(localId, (entry) => ({
       ...entry,
       status: "delivered",
       showSendingLabel: false,
       retrying: false,
+      ...(idleSince !== undefined ? { deliveredIdleSince: idleSince } : { deliveredIdleSince: undefined }),
     }));
+    if (idleSince !== undefined && this.get(localId)) {
+      this.scheduleDeliveredExpiry(localId, DELIVERED_EXPIRE_IDLE_MS);
+    }
   }
 
   /**
@@ -320,6 +336,7 @@ export class SessionOutgoingStore {
         status: "unsure",
         showSendingLabel: false,
         retrying: false,
+        deliveredIdleSince: undefined,
       }));
       return "handled";
     }
@@ -329,6 +346,7 @@ export class SessionOutgoingStore {
         status: "maybe",
         showSendingLabel: false,
         retrying: false,
+        deliveredIdleSince: undefined,
       }));
       return "handled";
     }
@@ -349,6 +367,7 @@ export class SessionOutgoingStore {
         status: "sending",
         showSendingLabel: true,
         retrying: true,
+        deliveredIdleSince: undefined,
       };
       return updated;
     });
@@ -393,11 +412,13 @@ export class SessionOutgoingStore {
     this.notify();
   }
 
-  /** Reconciles stored entries against the latest transcript, queue, and restored draft. */
+  /** Reconciles stored entries against the latest transcript, queue, working state, and restored draft. */
   reconcile(input?: ReconcileInput): void {
+    if (input?.working !== undefined) this.working = input.working;
     if (this.entries.length === 0 || !input) return;
     const matched = findMatchedOutgoingIds(this.entries, input);
     const queuedCounts = countQueuedTexts(input.detail);
+    const now = this.now();
 
     let changed = matched.size > 0;
     const next: OutgoingEntry[] = [];
@@ -407,12 +428,37 @@ export class SessionOutgoingStore {
         continue;
       }
       const adjustedBaseline = shrinkBaselineQueue(entry.baselineQueuedCounts, queuedCounts);
-      if (adjustedBaseline !== entry.baselineQueuedCounts) {
-        changed = true;
-        next.push({ ...entry, baselineQueuedCounts: adjustedBaseline });
-      } else {
-        next.push(entry);
+      let updated = adjustedBaseline !== entry.baselineQueuedCounts
+        ? { ...entry, baselineQueuedCounts: adjustedBaseline }
+        : entry;
+      if (updated !== entry) changed = true;
+
+      if (updated.status === "delivered") {
+        if (this.working) {
+          this.clearTimer(updated.localId);
+          if (updated.deliveredIdleSince !== undefined) {
+            updated = { ...updated, deliveredIdleSince: undefined };
+            changed = true;
+          }
+        } else {
+          const idleSince = updated.deliveredIdleSince ?? now;
+          const elapsed = now - idleSince;
+          if (elapsed >= DELIVERED_EXPIRE_IDLE_MS) {
+            this.clearTimer(updated.localId);
+            changed = true;
+            continue;
+          }
+          if (updated.deliveredIdleSince === undefined) {
+            updated = { ...updated, deliveredIdleSince: idleSince };
+            changed = true;
+            this.scheduleDeliveredExpiry(updated.localId, DELIVERED_EXPIRE_IDLE_MS - elapsed);
+          } else if (!this.timers.has(updated.localId)) {
+            this.scheduleDeliveredExpiry(updated.localId, DELIVERED_EXPIRE_IDLE_MS - elapsed);
+          }
+        }
       }
+
+      next.push(updated);
     }
     if (!changed) return;
     this.entries = next.length === 0 ? (EMPTY_LIST as OutgoingEntry[]) : next;
@@ -443,6 +489,17 @@ export class SessionOutgoingStore {
       if (!entry || entry.status !== "sending" || entry.showSendingLabel) return;
       this.updateEntry(localId, (current) => ({ ...current, showSendingLabel: true }));
     }, SHOW_SENDING_DELAY_MS);
+    this.timers.set(localId, timer);
+  }
+
+  private scheduleDeliveredExpiry(localId: string, delayMs: number): void {
+    this.clearTimer(localId);
+    const timer = setTimeout(() => {
+      this.timers.delete(localId);
+      const entry = this.get(localId);
+      if (!entry || entry.status !== "delivered" || this.working || entry.deliveredIdleSince === undefined) return;
+      this.remove(localId);
+    }, Math.max(0, delayMs));
     this.timers.set(localId, timer);
   }
 
@@ -557,6 +614,7 @@ export function useOutgoingMessages(
   const detail = input?.detail;
   const draft = input?.draft;
   const composerDraft = input?.composerDraft;
+  const working = input?.working;
 
   const entries = useMemo(
     () => filterUnmatchedOutgoing(snapshot, { detail, draft, composerDraft }),
@@ -564,8 +622,8 @@ export function useOutgoingMessages(
   );
 
   useEffect(() => {
-    store.reconcile({ detail, draft, composerDraft });
-  }, [store, detail, draft, composerDraft]);
+    store.reconcile({ detail, draft, composerDraft, working });
+  }, [store, detail, draft, composerDraft, working]);
 
   return { store, entries };
 }

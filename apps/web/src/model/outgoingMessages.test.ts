@@ -179,4 +179,81 @@ describe("SessionOutgoingStore", () => {
     expect(store.getSnapshot()).toHaveLength(MAX_OUTGOING_MESSAGES);
     expect(store.getSnapshot()[0]?.text).toBe("msg 5");
   });
+
+  it("drops unmatched delivered bubbles after 20 s not-working, keeps them while working, and never expires unsure/maybe", async () => {
+    vi.useFakeTimers();
+    let now = 10_000;
+    const idleStore = new SessionOutgoingStore(() => now);
+    const deliveredId = idleStore.startSend({
+      clientMsgId: "slash-1",
+      text: "/compact",
+      anchor: { working: false },
+    });
+    const unsureId = idleStore.startSend({
+      clientMsgId: "u-1",
+      text: "unsure prompt",
+      anchor: { working: false },
+    });
+    const maybeId = idleStore.startSend({
+      clientMsgId: "m-1",
+      text: "maybe prompt",
+      anchor: { working: false },
+    });
+
+    idleStore.resolveSend(deliveredId);
+    idleStore.failSend(unsureId, new SendUnconfirmedError("可能没发出去", "not_submitted"));
+    idleStore.failSend(maybeId, new MaybeDoneError("可能已经发出去了"));
+
+    // Still present right before 20 s idle elapses.
+    now += 19_999;
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(idleStore.get(deliveredId)).toBeDefined();
+    expect(idleStore.get(unsureId)).toBeDefined();
+    expect(idleStore.get(maybeId)).toBeDefined();
+
+    // Dropped at 20 s not-working; unsure and maybe stay until transcript match or cap.
+    now += 1;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(idleStore.get(deliveredId)).toBeUndefined();
+    expect(idleStore.get(unsureId)).toBeDefined();
+    expect(idleStore.get(maybeId)).toBeDefined();
+
+    // Delivered while working stays past 20 s until work stops, then waits 20 s not-working.
+    const workingStore = new SessionOutgoingStore(() => now);
+    const workingId = workingStore.startSend({
+      clientMsgId: "w-1",
+      text: "queued by runtime",
+      anchor: { working: true },
+    });
+    workingStore.resolveSend(workingId);
+
+    now += 60_000;
+    await vi.advanceTimersByTimeAsync(60_000);
+    workingStore.reconcile({ working: true });
+    expect(workingStore.get(workingId)).toBeDefined();
+
+    workingStore.reconcile({ working: false });
+    now += 19_999;
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(workingStore.get(workingId)).toBeDefined();
+
+    now += 1;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(workingStore.get(workingId)).toBeUndefined();
+
+    // Injected clock advance also expires unmatched delivered entries during reconcile.
+    const clockStore = new SessionOutgoingStore(() => now);
+    const clockId = clockStore.startSend({ clientMsgId: "clk-1", text: "/model", anchor: { working: false } });
+    clockStore.resolveSend(clockId);
+    now += 19_999;
+    clockStore.reconcile({ working: false });
+    expect(clockStore.get(clockId)).toBeDefined();
+    now += 1;
+    clockStore.reconcile({ working: false });
+    expect(clockStore.get(clockId)).toBeUndefined();
+
+    idleStore.clear();
+    workingStore.clear();
+    clockStore.clear();
+  });
 });

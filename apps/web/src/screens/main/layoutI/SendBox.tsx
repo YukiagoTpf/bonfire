@@ -157,7 +157,7 @@ export const SendBox = forwardRef<SendBoxHandle, {
       ...(tracked.attachments.length ? { attachments: tracked.attachments } : {}),
       ...(tracked.uploaded.length ? { uploadedAttachments: tracked.uploaded } : {}),
       ...(delivery ? { delivery } : {}),
-      anchor: { detail: snapshot?.details[session.id], draft: session.draft },
+      anchor: { detail: snapshot?.details[session.id], draft: session.draft, working },
     });
     setValue("");
     setError(null);

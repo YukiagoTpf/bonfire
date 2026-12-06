@@ -164,6 +164,7 @@ export function SessionView({
     detail,
     draft: session?.draft,
     composerDraft: draft,
+    working: session?.attention === "working",
   });
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
@@ -764,7 +765,7 @@ function SessionComposer({
           ...(sent.attachments.length ? { attachments: sent.attachments } : {}),
           ...(sent.uploaded.length ? { uploadedAttachments: sent.uploaded } : {}),
           ...(delivery ? { delivery } : {}),
-          anchor: { detail: hub.details[session.id], draft: session.draft },
+          anchor: { detail: hub.details[session.id], draft: session.draft, working },
         });
         setTarget(null);
         onNotice(null);

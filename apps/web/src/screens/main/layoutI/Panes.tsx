@@ -164,6 +164,7 @@ function SessionPaneBody({
     detail,
     draft: session.draft,
     composerDraft,
+    working: session.attention === "working",
   });
   const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(session.id);
   const { edge, onScrollCapture } = useScrollEdgeKey(session.id);

@@ -37,6 +37,7 @@ export function IInspector({
   session,
   onOpen,
   onOpenProject,
+  onProjectRemoved,
   onOpenBoard,
   onDispatch,
   onClose,
@@ -50,12 +51,13 @@ export function IInspector({
   onOpen: OpenSession;
   onOpenWorker?: (workerId: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onProjectRemoved?: (projectId: string) => void;
   onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
   onClose: () => void;
   initialProjectTab?: ProjectSegment;
   initialProjectConflictNoteId?: string;
-  initialProjectSheet?: "rename";
+  initialProjectSheet?: "rename" | "remove";
 }) {
   const hub = useHub();
   const [tab, setTab] = useState<LeaderInspectorTab>("checklist");
@@ -88,6 +90,7 @@ export function IInspector({
               initialSheet={initialProjectSheet}
               onOpenSession={onOpen}
               onOpenProject={onOpenProject}
+              onRemoved={onProjectRemoved}
               onOpenBoard={onOpenBoard}
               onDispatch={onDispatch}
             />

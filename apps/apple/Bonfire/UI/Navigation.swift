@@ -66,6 +66,19 @@ enum Route: Hashable {
         return false
     }
 
+    func matchesProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) -> Bool {
+        guard case let .project(routeName, _, routeHubId, routeProjectId, _) = self else { return false }
+        return ProjectRemoval.matchesProjectRoute(
+            routeName: routeName,
+            routeHubId: routeHubId,
+            routeProjectId: routeProjectId,
+            hubId: hubId,
+            projectId: projectId,
+            name: name,
+            defaultHubId: defaultHubId
+        )
+    }
+
     static func == (lhs: Route, rhs: Route) -> Bool {
         switch (lhs, rhs) {
         case let (.project(la, lat, lh, lp, lt), .project(ra, rat, rh, rp, rt)):
@@ -130,9 +143,18 @@ enum Route: Hashable {
 /// session beside it.
 @Observable
 final class Navigator {
+    struct ClosedProject: Equatable {
+        let token: Int
+        let hubId: String
+        let projectId: String?
+        let name: String
+    }
+
     var path: [Route] = []
     /// The session in the detail column of a wide window.
     var detail: Route?
+    /// Signalled when a project is removed so split-view detail selection can leave it.
+    private(set) var lastClosedProject: ClosedProject?
     /// Incremented whenever a `.session(..., openAtAsk: true)` route is requested so an
     /// already-mounted `SessionView` can scroll straight to the pending question.
     private(set) var askToken = 0
@@ -210,6 +232,46 @@ final class Navigator {
     func close(_ r: Route) {
         if detail == r { detail = nil }
         path.removeAll { $0 == r }
+    }
+
+    /// Closes any open pages for a removed project across pushed stacks and detail columns.
+    func closeProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) {
+        if let d = detail, d.matchesProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: defaultHubId) {
+            detail = nil
+        }
+        path.removeAll { $0.matchesProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: defaultHubId) }
+        lastClosedProject = ClosedProject(
+            token: (lastClosedProject?.token ?? 0) + 1,
+            hubId: hubId,
+            projectId: projectId,
+            name: name
+        )
+    }
+
+    /// Closes open project routes when an explicit canonical `projectId` is missing from a loaded
+    /// ledger hub's fleet instead of falling back to another project with the same name.
+    @discardableResult
+    func closeIfMissingExplicitProject(
+        hubs: Hubs,
+        hubId: String?,
+        projectId: String?,
+        name: String,
+        defaultHubId: String? = nil
+    ) -> Bool {
+        guard case .missingExplicit(let missingHubId, let missingProjectId) = hubs.resolveProjectRoute(
+            hubId: hubId,
+            projectId: projectId,
+            name: name
+        ) else {
+            return false
+        }
+        closeProject(
+            hubId: missingHubId,
+            projectId: missingProjectId,
+            name: name,
+            defaultHubId: defaultHubId
+        )
+        return true
     }
 
     /// Wide to narrow, the session goes on the stack; back, beside it.

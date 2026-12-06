@@ -19,9 +19,14 @@ const (
 	ledgerTextMax = 500
 )
 
+type projectIndex struct {
+	projects map[string]*pb.Project
+	dirs     projectDirs
+}
+
 type ledgerState struct {
-	projects     map[string]*pb.Project
-	dirs         projectDirs
+	projectIndex
+	archived     projectIndex
 	tasks        map[string]*pb.Task
 	byLeader     map[string]string
 	subscribers  map[string]map[sink]bool
@@ -32,16 +37,33 @@ type ledgerState struct {
 
 func newLedgerState() ledgerState {
 	return ledgerState{
-		projects: map[string]*pb.Project{}, dirs: projectDirs{},
+		projectIndex: newProjectIndex(), archived: newProjectIndex(),
 		tasks: map[string]*pb.Task{}, byLeader: map[string]string{},
 		subscribers: map[string]map[sink]bool{},
 	}
 }
 
-func (l *ledgerState) retainProject(p *pb.Project) {
+func newProjectIndex() projectIndex {
+	return projectIndex{projects: map[string]*pb.Project{}, dirs: projectDirs{}}
+}
+
+func (l *projectIndex) projectAt(dir projectDir) *pb.Project {
+	return l.projects[l.dirs[dir]]
+}
+
+func (l *projectIndex) retainProject(p *pb.Project) {
 	l.projects[p.Id] = p
 	for _, loc := range p.Locations {
 		l.dirs[place(loc)] = p.Id
+	}
+}
+
+func (l *projectIndex) forgetProject(p *pb.Project) {
+	delete(l.projects, p.Id)
+	for _, loc := range p.Locations {
+		if at := place(loc); l.dirs[at] == p.Id {
+			delete(l.dirs, at)
+		}
 	}
 }
 
@@ -80,6 +102,9 @@ func (h *Hub) projectByNameLocked(name string) (*pb.Project, error) {
 	name = strings.TrimSpace(name)
 	if p := h.ledger.projects[name]; p != nil {
 		return p, nil
+	}
+	if h.ledger.archived.projects[name] != nil {
+		return nil, errNotFound("project")
 	}
 	var found *pb.Project
 	for _, p := range h.ledger.projects {
@@ -271,10 +296,7 @@ func (h *Hub) mergeProjectsLocked(m *pb.MergeProjects) (*pb.Project, error) {
 	if err := h.publishWithLocked(objs, []*pb.Deleted{{Kind: kindProject, Key: source.Id}}, write); err != nil {
 		return nil, err
 	}
-	delete(h.ledger.projects, source.Id)
-	for _, loc := range source.Locations {
-		delete(h.ledger.dirs, place(loc))
-	}
+	h.ledger.forgetProject(source)
 	h.ledger.retainProject(p)
 	for _, t := range tasks {
 		h.ledger.retainTask(t)

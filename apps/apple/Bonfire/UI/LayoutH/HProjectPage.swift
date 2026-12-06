@@ -20,6 +20,8 @@ struct HProjectPage: View {
     @State private var showFinished = false
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     private var effectiveHubId: String? { hubId ?? hubs.activeHub?.id }
 
@@ -31,15 +33,49 @@ struct HProjectPage: View {
     }
 
     private var project: Project {
-        let all = hubs.projects(hubId: effectiveHubId, hold.fleet)
-        if let projectId, !projectId.isEmpty,
-           let match = all.first(where: { $0.projectId == projectId }) {
-            return match
+        Self.resolve(hubs.projects(hubId: effectiveHubId, hold.fleet), name: name, projectId: projectId, hubId: effectiveHubId)
+    }
+
+    /// A route with a project ID shows only that project. Once it is removed
+    /// (or merged away) the page goes empty instead of falling back to another
+    /// project that happens to share the name. Name matching is for legacy
+    /// routes without an ID.
+    static func resolve(_ all: [Project], name: String, projectId: String?, hubId: String?) -> Project {
+        if let projectId, !projectId.isEmpty {
+            return all.first(where: { $0.projectId == projectId })
+                ?? Project(name: name, sessions: [], hubId: hubId, projectId: projectId)
         }
-        if let match = all.first(where: { $0.name == name }) {
-            return match
+        return all.first(where: { $0.name == name })
+            ?? Project(name: name, sessions: [], hubId: hubId, projectId: projectId)
+    }
+
+    private var missingExplicitKey: String? {
+        if case .missingExplicit(let missingHubId, let missingProjectId) = hubs.resolveProjectRoute(
+            hubId: effectiveHubId,
+            projectId: projectId,
+            name: name
+        ) {
+            return "\(missingHubId)|\(missingProjectId)"
         }
-        return Project(name: name, sessions: [], hubId: effectiveHubId, projectId: projectId)
+        return nil
+    }
+
+    @discardableResult
+    static func closeIfMissing(
+        hubs: Hubs,
+        hubId: String?,
+        projectId: String?,
+        name: String,
+        nav: Navigator
+    ) -> Bool {
+        let effectiveHubId = hubId ?? hubs.activeHub?.id
+        return nav.closeIfMissingExplicitProject(
+            hubs: hubs,
+            hubId: effectiveHubId,
+            projectId: projectId,
+            name: name,
+            defaultHubId: effectiveHubId
+        )
     }
 
     private var canDispatch: Bool {
@@ -85,56 +121,67 @@ struct HProjectPage: View {
         let parts = HProjectParts(project: p, children: home.children)
         let machinesLine = p.machines.joined(separator: " · ")
 
-        List {
-            smithSection(p, parts: parts, home: home)
+        Group {
+            if missingExplicitKey != nil {
+                Color.clear
+            } else {
+                List {
+                    smithSection(p, parts: parts, home: home)
 
-            if !parts.runningLeaders.isEmpty {
-                Section {
-                    ForEach(parts.runningLeaders) { l in
-                        HLeaderRow(
-                            hubs: hubs,
-                            item: l,
-                            team: home.team(l),
-                            card: card(l),
-                            children: home.children[l.id] ?? [],
-                            onOpen: { open(l) }
-                        )
-                        .sessionActions(l, hubs: hubs, board: board, onEnd: { ending = $0 })
-                    }
-                } header: {
-                    header("任务 \(parts.runningLeaders.count)")
-                }
-            }
-
-            if !parts.finishedLeaders.isEmpty {
-                Section {
-                    DisclosureGroup("已完成 \(parts.finishedLeaders.count)", isExpanded: $showFinished) {
-                        ForEach(parts.finishedLeaders) { l in
-                            Button { open(l) } label: {
-                                HFinishedLeaderRow(item: l)
+                    if !parts.runningLeaders.isEmpty {
+                        Section {
+                            ForEach(parts.runningLeaders) { l in
+                                HLeaderRow(
+                                    hubs: hubs,
+                                    item: l,
+                                    team: home.team(l),
+                                    card: card(l),
+                                    children: home.children[l.id] ?? [],
+                                    onOpen: { open(l) }
+                                )
+                                .sessionActions(l, hubs: hubs, board: board, onEnd: { ending = $0 })
                             }
-                            .buttonStyle(.plain)
-                            .sessionActions(l, hubs: hubs, board: board, onEnd: nil)
+                        } header: {
+                            header("任务 \(parts.runningLeaders.count)")
                         }
                     }
-                }
-            }
 
-            materialsSection(p)
+                    if !parts.finishedLeaders.isEmpty {
+                        Section {
+                            DisclosureGroup("已完成 \(parts.finishedLeaders.count)", isExpanded: $showFinished) {
+                                ForEach(parts.finishedLeaders) { l in
+                                    Button { open(l) } label: {
+                                        HFinishedLeaderRow(item: l)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .sessionActions(l, hubs: hubs, board: board, onEnd: nil)
+                                }
+                            }
+                        }
+                    }
+
+                    materialsSection(p)
+                }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(16)
+                .holdsFleets(hold, hubs)
+                .refreshable { await hubs.refresh() }
+                .navigationTitle(projectTitle(p.name))
+                .navigationBarTitleDisplayMode(.large)
+                .navigationSubtitle(machinesLine)
+                .toolbar { projectToolbar(p) }
+                .safeAreaInset(edge: .bottom) { noticeBar }
+                .animation(.snappy, value: board.shape)
+                .environment(board)
+                .environment(activeAsks)
+                .endConfirmation($ending, hubs: hubs, board: board)
+                .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+            }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(16)
-        .holdsFleets(hold, hubs)
-        .refreshable { await hubs.refresh() }
-        .navigationTitle(projectTitle(p.name))
-        .navigationBarTitleDisplayMode(.large)
-        .navigationSubtitle(machinesLine)
-        .toolbar { projectToolbar(p) }
-        .safeAreaInset(edge: .bottom) { noticeBar }
-        .animation(.snappy, value: board.shape)
-        .environment(board)
-        .environment(activeAsks)
-        .endConfirmation($ending, hubs: hubs, board: board)
+        .onChange(of: missingExplicitKey, initial: true) { _, key in
+            guard key != nil else { return }
+            Self.closeIfMissing(hubs: hubs, hubId: hubId, projectId: projectId, name: name, nav: nav)
+        }
     }
 
     @ViewBuilder
@@ -277,7 +324,8 @@ struct HProjectPage: View {
     private func projectToolbar(_ p: Project) -> some ToolbarContent {
         let fleet = resolvedHub.map { hold.fleet($0) }
         let seed = newSessionSeed(p, fleet: fleet)
-        let hasMenu = canDispatch || (actions.newSession != nil && seed != nil) || pins != nil || !p.directories.isEmpty
+        let canRemove = hubs.canRemoveProject(p)
+        let hasMenu = canDispatch || (actions.newSession != nil && seed != nil) || pins != nil || !p.directories.isEmpty || canRemove
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canDispatch {
                 Button("新任务", systemImage: "plus") {
@@ -306,6 +354,14 @@ struct HProjectPage: View {
                         Button("复制目录", systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = dir
                             board.done("已复制路径")
+                        }
+                    }
+                    if canRemove {
+                        Section {
+                            Button("移除项目", systemImage: "trash", role: .destructive) {
+                                removingProject = p
+                            }
+                            .disabled(removingProjectId == p.projectId)
                         }
                     }
                 }
@@ -412,6 +468,8 @@ struct HSoloAllPage: View {
     @State private var hold = FleetHold()
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     private var activeSpaceId: String? { spaceId ?? hubs.activeHub?.id }
     private var activeAsks: HAsks { asks ?? fallbackAsks }
@@ -451,6 +509,7 @@ struct HSoloAllPage: View {
         .environment(board)
         .environment(activeAsks)
         .endConfirmation($ending, hubs: hubs, board: board)
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }
 
     private func open(_ s: HubSession) {

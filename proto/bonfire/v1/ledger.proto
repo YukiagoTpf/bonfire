@@ -339,6 +339,15 @@ message AddProject {
   string dir = 3;
 }
 
+// Owner only. Takes a project off the list (docs/ledger.md §2.8). The hub
+// archives it instead of deleting it: running and ended sessions move to the
+// deepest remaining project root or to none, while its tasks, ledger, notes
+// and handoffs stay with the archived project. Adding the same folder again
+// (AddProject) restores it with its ID. Reply: Ok.
+message RemoveProject {
+  string project_id = 1;
+}
+
 // Hub to daemon, for AddProject: is dir a readable folder, and which
 // checkout is it in. Reply: FolderCheck.
 message CheckFolder {

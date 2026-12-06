@@ -57,6 +57,8 @@ export interface Scenario {
     instantFolders?: boolean;
     /** Simulated error code for addProject in scenarios/tests. */
     addProjectError?: "not_found" | "forbidden" | "env_offline" | "timeout" | "internal";
+    /** Simulated error code for removeProject in scenarios/tests. */
+    removeProjectError?: "not_found" | "forbidden" | "disconnected" | "timeout" | "internal";
   };
 }
 
@@ -616,7 +618,7 @@ function noFireKeeperNonOwner(): HubSnapshot {
 /** Legacy hub that did not advertise `ledger` capability: degrades cleanly (§12.7). */
 function legacyHubNoLedger(): HubSnapshot {
   const snap = baseSnapshot();
-  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, ledger: false, plugins: false, addProject: false } };
+  snap.hub = { ...snap.hub, caps: { ...snap.hub.caps, ledger: false, plugins: false, addProject: false, removeProject: false } };
   snap.ledgers = {};
   snap.plugins = {};
   snap.sessions = snap.sessions.filter((s) => s.id !== "claude:s-scratch");

@@ -340,6 +340,9 @@ struct HSidebar: View {
     @Environment(Navigator.self) private var nav
     @Environment(\.appActions) private var actions
     @State private var searchQuery = ""
+    @State private var board = NoticeBoard()
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     var body: some View {
         let activeHub = hubs.activeHub
@@ -436,6 +439,16 @@ struct HSidebar: View {
                                     .contentShape(.rect)
                                 }
                                 .accessibilityLabel("项目 \(projectTitle(p.name))" + (note.map { "，\($0)" } ?? "") + (state == .idle ? "" : "，\(state.label)"))
+                                .contextMenu {
+                                    ProjectMenu(
+                                        project: p,
+                                        fleet: activeHub?.fleet,
+                                        canRemove: hubs.canRemoveProject(p),
+                                        isRemoving: removingProjectId == p.projectId
+                                    ) {
+                                        removingProject = p
+                                    }
+                                }
                             }
                         }
                     } header: {
@@ -505,7 +518,21 @@ struct HSidebar: View {
         .contentMargins(.top, 0, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .systemGroupedBackground))
+        .safeAreaInset(edge: .bottom) {
+            if let n = board.current {
+                NoticeLine(kind: n.kind, text: n.text, action: n.action)
+                    .font(.footnote)
+                    .noticeSurface()
+                    .contentShape(.rect)
+                    .onTapGesture { if n.kind != .progress { board.clear() } }
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .transition(.blurReplace)
+                    .id(n.id)
+            }
+        }
+        .animation(.snappy, value: board.shape)
         .onChange(of: activeId) { _, _ in searchQuery = "" }
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }
 
     @ViewBuilder
@@ -527,6 +554,16 @@ struct HSidebar: View {
                                 Text(projectTitle(p.name)).foregroundStyle(Color.primary).lineLimit(1)
                             }
                             .contentShape(.rect)
+                        }
+                        .contextMenu {
+                            ProjectMenu(
+                                project: p,
+                                fleet: hubs.hub(hubId)?.fleet,
+                                canRemove: hubs.canRemoveProject(p),
+                                isRemoving: removingProjectId == p.projectId
+                            ) {
+                                removingProject = p
+                            }
                         }
                     }
                 } header: { title("项目") }

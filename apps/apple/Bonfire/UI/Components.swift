@@ -335,6 +335,19 @@ final class NoticeBoard {
         }
     }
 
+    /// Shows a progress line until replaced or cleared, returning its id for race-safe updates.
+    @discardableResult
+    func progress(_ text: String) -> UUID {
+        let n = Notice(kind: .progress, text: text)
+        current = n
+        return n.id
+    }
+
+    func finish(_ id: UUID, done: String?) {
+        guard current?.id == id else { return }
+        if let done { self.done(done) } else { current = nil }
+    }
+
     /// Runs `work` with "text" and a spinner showing; its answer, nil for
     /// done, else why not, then says how it went: `done`, or the failure
     /// put after `failed` ("没压缩成：…").

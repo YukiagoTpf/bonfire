@@ -358,6 +358,7 @@ extension DemoFleet {
             $0.envID = "native"
             $0.hostKind = "herdr"
             $0.status = .online
+            $0.caps = ["folders"]
         }
         f.envs["work-mac/runtime"] = .with {
             $0.machineID = "work-mac"
@@ -683,13 +684,32 @@ extension DemoFleet {
             $0.remote = remote
         }
         fleet.projects[id] = proj
-        for (k, var s) in fleet.sessions where !s.isFireKeeper && s.ref.machineID == machineId && s.ref.envID == envId {
-            if s.cwd == cleanDir || s.cwd.hasPrefix(cleanDir + "/") {
-                s.projectID = id
-                fleet.sessions[k] = s
-            }
-        }
+        rehomeSessions(&fleet, machineId: machineId, envId: envId)
         return proj
+    }
+
+    @discardableResult
+    static func removeProject(_ fleet: inout Fleet, projectId: String) -> HubProject? {
+        ProjectRemoval.applyRemoval(&fleet, projectId: projectId)
+    }
+
+    static func restoreProject(_ fleet: inout Fleet, project: HubProject) {
+        fleet.projects[project.id] = project
+        for loc in project.locations {
+            rehomeSessions(&fleet, machineId: loc.machineID, envId: loc.envID)
+        }
+    }
+
+    private static func rehomeSessions(_ fleet: inout Fleet, machineId: String, envId: String) {
+        for (k, var s) in fleet.sessions where !s.isFireKeeper && s.ref.machineID == machineId && s.ref.envID == envId {
+            s.projectID = ProjectRemoval.deepestProjectId(
+                in: fleet.projects,
+                machineId: machineId,
+                envId: envId,
+                cwd: s.cwd
+            )
+            fleet.sessions[k] = s
+        }
     }
 }
 

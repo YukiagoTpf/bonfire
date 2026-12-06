@@ -143,14 +143,15 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
     const target = askTarget(hub, s);
     if (!target) continue;
     const projectKey = sessionProjectKey(hub, s);
+    const hasProject = Boolean(projectKey && projectById(hub, projectKey));
     const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? s.project;
     const raw = askLine(askData(hub, target.session)).trim();
     const question = !raw || raw.endsWith("：") ? (target.session.brief?.now || s.brief?.now || "等你确认") : raw;
     out.push({
       session: s,
       worker: target.worker,
-      title: s.role === "keeper" ? NAMES.keeper(projectName) : nameOf(s),
-      where: s.role === "solo" ? "独行" : projectName,
+      title: nameOf(s),
+      where: s.role === "solo" || (hub.hub.caps.ledger && !hasProject) ? "独行" : projectName || "独行",
       question,
     });
   }

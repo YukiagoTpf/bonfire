@@ -32,7 +32,7 @@ import type { NeedYouItem } from "./useAsks";
 
 type PhoneFrame =
   | { kind: "project"; repoKey: string }
-  | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" }
+  | { kind: "project-page"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "remove" }
   | { kind: "board"; id: string; backLabel: string }
   | { kind: "session"; id: string; backLabel: string; jumpSeq?: number }
   | { kind: "worker"; id: string; backLabel: string }
@@ -236,6 +236,22 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
 
   const pop = () => setStack((cur) => cur.slice(0, -1));
 
+  const frameBelongsToProject = (frame: PhoneFrame, projectId: string): boolean => {
+    if (frame.kind === "project-page") return frame.id === projectId;
+    if (frame.kind === "project" || frame.kind === "no-smith") {
+      const matched = repos.find((r) => r.key === frame.repoKey);
+      return (matched?.projectId ?? frame.repoKey) === projectId;
+    }
+    return false;
+  };
+
+  const handleProjectRemoved = (projectId: string) => {
+    setStack((cur) => {
+      const idx = cur.findIndex((f) => frameBelongsToProject(f, projectId));
+      return idx >= 0 ? cur.slice(0, idx) : cur;
+    });
+  };
+
   const openSession = (id: string, opts?: { backLabel?: string; jump?: boolean }) => {
     const target = sessionById(hub, id);
     const back = opts?.backLabel ?? currentScreenBackLabel(top);
@@ -308,6 +324,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
           onOpenFireKeeper={() => push({ kind: "fire-keeper", backLabel: rootTitle })}
           onJumpAsk={handleJumpAsk}
           onOpenProject={openProjectScreen}
+          onProjectRemoved={handleProjectRemoved}
           onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
           onOpenSolo={() => push({ kind: "solo", backLabel: rootTitle })}
           onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
@@ -341,6 +358,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenNoSmith={(r) => push({ kind: "no-smith", repoKey: r.key, backLabel: r.project })}
                 onOpenProjectTab={(tab) => push({ kind: "project-page", id: pid, tab })}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: repo.project })}
+                onProjectRemoved={handleProjectRemoved}
               />
             ) : (
               <LazyProjectPage
@@ -351,6 +369,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 short={short}
                 onOpenSession={(id) => openSession(id, { backLabel: rootTitle })}
                 onOpenProject={(id) => openProjectDetail(id)}
+                onRemoved={handleProjectRemoved}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
               />
@@ -373,6 +392,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 short={short}
                 onOpenSession={(id) => openSession(id, { backLabel: projectById(hub, frame.id)?.name ?? rootTitle })}
                 onOpenProject={(id) => openProjectDetail(id)}
+                onRemoved={handleProjectRemoved}
                 onOpenBoard={(id) => push({ kind: "board", id, backLabel: projectById(hub, frame.id)?.name ?? rootTitle })}
                 onDispatch={(id) => openDispatch(id)}
               />
@@ -413,6 +433,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
                 onOpenSession={(id) => openSession(id, { backLabel: workerBack })}
                 onOpenWorker={(workerId) => push({ kind: "worker", id: workerId, backLabel: workerBack })}
                 onOpenProject={openProjectDetail}
+                onProjectRemoved={handleProjectRemoved}
                 onDispatch={(pid) => openDispatch(pid)}
                 onSmithStarted={(id) => replaceWithSmith(id, sessionBack)}
               />

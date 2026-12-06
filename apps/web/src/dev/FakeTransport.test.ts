@@ -435,4 +435,129 @@ describe("FakeTransport", () => {
       t.dispose();
     }
   });
+
+  it("removes a project, re-attributes sessions to deepest root or 独行, keeps data, and restores on re-add", async () => {
+    const parentId = "dir:m-1:native:/home/me/work";
+    const childDir = "/home/me/work/ui-kit";
+    const childId = `dir:m-1:native:${childDir}`;
+    const t = new FakeTransport({
+      title: "remove-project",
+      snapshot: () => {
+        const snap = baseSnapshot();
+        snap.projects.push(
+          {
+            id: parentId,
+            name: "work",
+            keys: [parentId],
+            locations: [{ machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/work" }],
+            machines: ["my-mac"],
+            dirs: ["/home/me/work"],
+            createdAt: NOW,
+            rev: 1,
+          },
+          {
+            id: childId,
+            name: "ui-kit",
+            keys: [childId],
+            remote: "github.com/acme/ui-kit",
+            locations: [{ machineId: "m-1", machineName: "my-mac", envId: "native", dir: childDir }],
+            machines: ["my-mac"],
+            dirs: [childDir],
+            createdAt: NOW,
+            rev: 1,
+          },
+        );
+        snap.sessions.push(
+          {
+            id: "m-1/native/claude:live-ui",
+            title: "重构 Button",
+            project: "ui-kit",
+            projectId: childId,
+            machine: "my-mac",
+            agent: "claude",
+            role: "leader",
+            attention: "quiet",
+            cwd: "/home/me/work/ui-kit/packages/core",
+            models: ["claude-sonnet-4-6"],
+            model: "claude-sonnet-4-6",
+            efforts: ["low", "medium", "high"],
+            startedAt: NOW,
+            updatedAt: NOW,
+            busyDefault: "after_turn",
+            caps: snap.sessions[0]!.caps,
+            handoffs: [],
+          },
+          {
+            id: "m-1/native/codex:ended-ui",
+            title: "旧任务",
+            project: "ui-kit",
+            projectId: childId,
+            machine: "my-mac",
+            agent: "codex",
+            role: "leader",
+            attention: "quiet",
+            ended: true,
+            cwd: childDir,
+            models: ["gpt-5"],
+            model: "gpt-5",
+            efforts: ["medium"],
+            startedAt: NOW - 10_000,
+            updatedAt: NOW - 5_000,
+            busyDefault: "after_turn",
+            caps: snap.sessions[0]!.caps,
+            handoffs: [],
+          },
+        );
+        snap.tasks.push({
+          id: "t-ui-keep",
+          projectId: childId,
+          goal: "保留的任务",
+          state: "working",
+          leaderSessionId: "m-1/native/claude:live-ui",
+          dir: childDir,
+          acceptance: { criteria: [], tools: [], evidence: [] },
+          createdAt: NOW,
+          updatedAt: NOW,
+          rev: 1,
+        });
+        snap.ledgers[childId] = {
+          entries: [{ id: "le-ui-1", projectId: childId, at: NOW, source: "user", text: "保留的流水" }],
+          moreBefore: false,
+          notes: [],
+          loaded: true,
+        };
+        return snap;
+      },
+      fake: { instantFolders: true },
+    });
+
+    try {
+      // Remove child -> sessions re-attribute to parent work root; tasks & ledger remain under archived id.
+      await t.removeProject(childId);
+      expect(t.getSnapshot().projects.some((p) => p.id === childId)).toBe(false);
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/claude:live-ui")?.projectId).toBe(parentId);
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/codex:ended-ui")?.projectId).toBe(parentId);
+      expect(t.getSnapshot().tasks.some((task) => task.id === "t-ui-keep" && task.projectId === childId)).toBe(true);
+      expect(t.getSnapshot().ledgers[childId]?.entries[0]?.text).toBe("保留的流水");
+
+      // Removing a missing project throws not_found copy.
+      await expect(t.removeProject(childId)).rejects.toThrow("找不到这个项目");
+
+      // Remove parent too -> sessions fall back to ungrouped (独行).
+      await t.removeProject(parentId);
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/claude:live-ui")?.projectId).toBeUndefined();
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/claude:live-ui")?.project).toBe("");
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/codex:ended-ui")?.projectId).toBeUndefined();
+
+      // Re-add child folder -> restores archived project id & re-attaches both live and ended sessions.
+      const restored = await t.addProject({ machineId: "m-1", envId: "native", dir: childDir });
+      expect(restored.id).toBe(childId);
+      expect(restored.rev).toBe(2);
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/claude:live-ui")?.projectId).toBe(childId);
+      expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/codex:ended-ui")?.projectId).toBe(childId);
+      expect(t.getSnapshot().ledgers[childId]?.entries[0]?.text).toBe("保留的流水");
+    } finally {
+      t.dispose();
+    }
+  });
 });

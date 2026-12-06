@@ -134,7 +134,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
 
   const openSession = (id: string) => {
     const target = sessionById(hub, id);
-    if (!target || (hub.hub.caps.ledger && target.role === "keeper" && !target.projectId)) {
+    if (!target) {
       setPendingOpen(id);
       return;
     }
@@ -145,13 +145,15 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     }
     if (target.role === "keeper") {
       const repo = repoOfSession(hub, repos, target.id);
-      if (repo) goProject(repo.key, target.id);
-      return;
+      if (repo && !repo.isSolo) {
+        goProject(repo.key, target.id);
+        return;
+      }
     }
     if (target.role === "worker" && target.parentId) {
       const leaderId = target.parentId;
       const repo = repoOfSession(hub, repos, leaderId);
-      ensureExpanded(repo?.key);
+      if (repo && !repo.isSolo) ensureExpanded(repo.key);
       setOpenWorkers((prev) => ({ ...prev, [leaderId]: target.id }));
       setWorkerFocused(true);
       setInspector(false);
@@ -161,7 +163,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       return;
     }
     const repo = target.role === "leader" ? repoOfSession(hub, repos, target.id) : undefined;
-    ensureExpanded(repo?.key);
+    if (repo && !repo.isSolo) ensureExpanded(repo.key);
     setWorkerFocused(false);
     const next: View = { kind: "session", id: target.id };
     setLastTarget(next);
@@ -188,6 +190,20 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     const target = repos.find((r) => r.projectId === projectId || r.key === projectId);
     if (!target) return;
     goProject(target.key, undefined, true);
+  };
+
+  const handleProjectRemoved = (projectId: string) => {
+    setExpanded((prev) => {
+      if (!(projectId in prev)) return prev;
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
+    setLastTarget((cur) => (cur?.kind === "project" && cur.key === projectId ? undefined : cur));
+    if (view.kind === "project" && (activeRepo?.projectId === projectId || view.key === projectId)) {
+      setInspector(false);
+      setView({ kind: "fire-keeper" });
+    }
   };
 
   const openAddedProject = (project: ProjectView | string) => {
@@ -456,6 +472,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
           onJumpAsk={(item) => jumpToQuestion(item.session.id)}
           onNewSession={canLaunch ? () => setLaunching(true) : undefined}
           onAddProject={canAdd ? () => setAddingProject(true) : undefined}
+          onProjectRemoved={handleProjectRemoved}
         />
       </div>
       <main className="flex min-w-0 flex-1 flex-col">
@@ -499,6 +516,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               setWorkerFocused(true);
             }}
             onOpenProject={openProjectPage}
+            onProjectRemoved={handleProjectRemoved}
             onOpenBoard={(id) => setView({ kind: "board", id })}
             onDispatch={(project) => setDispatching({ project })}
             onClose={() => setInspector(false)}

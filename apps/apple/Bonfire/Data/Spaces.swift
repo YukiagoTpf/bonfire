@@ -380,6 +380,15 @@ final class SpaceViewMemory {
         agentsScrollY[hubId] = nil
     }
 
+    /// Navigates away from a removed project if it was active or remembered in this space.
+    func didRemoveProject(hubId: String, projectId: String?, name: String) {
+        if let dest = padDestinations[hubId],
+           dest.matchesProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: hubId) {
+            padDestinations[hubId] = .agents
+        }
+        navigator(for: hubId).closeProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: hubId)
+    }
+
     func cancelAllClears() {
         for asks in asksBySpace.values { asks.cancelClears() }
     }

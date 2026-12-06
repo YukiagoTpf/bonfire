@@ -12,6 +12,9 @@ struct ProjectsView: View {
     @State private var hold = FleetHold()
     @State private var query = ""
     @AppStorage("projects.showAll") private var showAll = false
+    @State private var board = NoticeBoard()
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     var body: some View {
         let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
@@ -39,6 +42,20 @@ struct ProjectsView: View {
         .navigationTitle("项目")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索项目、会话、电脑")
         .refreshable { await hubs.refresh() }
+        .safeAreaInset(edge: .bottom) {
+            if let n = board.current {
+                NoticeLine(kind: n.kind, text: n.text, action: n.action)
+                    .font(.footnote)
+                    .noticeSurface()
+                    .contentShape(.rect)
+                    .onTapGesture { if n.kind != .progress { board.clear() } }
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .transition(.blurReplace)
+                    .id(n.id)
+            }
+        }
+        .animation(.snappy, value: board.shape)
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
         .toolbar {
             if let new = actions.newSession {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -85,7 +102,15 @@ struct ProjectsView: View {
     private func link(_ p: Project) -> some View {
         let pinned = pins.contains(p.name)
         return NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) { ProjectRow(project: p) }
-            .contextMenu { ProjectMenu(project: p) }
+            .contextMenu {
+                ProjectMenu(
+                    project: p,
+                    canRemove: hubs.canRemoveProject(p),
+                    isRemoving: removingProjectId == p.projectId
+                ) {
+                    removingProject = p
+                }
+            }
             // The long press's main action, named for VoiceOver too (10.2).
             .accessibilityAction(named: pinned ? "取消置顶" : "置顶") { withAnimation(.smooth) { pins.toggle(p.name) } }
     }
@@ -194,10 +219,13 @@ struct FoldRow: View {
     }
 }
 
-/// A long press on a project: pin it, start a session in it.
+/// A long press on a project: pin it, start a session in it, or remove it (owner + cap).
 struct ProjectMenu: View {
     let project: Project
     var fleet: Fleet? = nil
+    var canRemove: Bool = false
+    var isRemoving: Bool = false
+    var onRemove: (() -> Void)? = nil
     @Environment(PinnedProjects.self) private var pins
     @Environment(\.appActions) private var actions
 
@@ -211,6 +239,93 @@ struct ProjectMenu: View {
         }
         if let dir = project.directories.first {
             Button("复制目录", systemImage: "doc.on.doc") { UIPasteboard.general.string = dir }
+        }
+        if canRemove, let onRemove {
+            Section {
+                Button("移除项目", systemImage: "trash", role: .destructive, action: onRemove)
+                    .disabled(isRemoving)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Asks before removing a canonical project from the list, then calls `RemoveProject`
+    /// and navigates back if that project is currently shown (docs/protocol.md §5.9).
+    func removeProjectConfirmation(
+        _ removing: Binding<Project?>,
+        inFlight: Binding<String?>? = nil,
+        hubs: Hubs,
+        board: NoticeBoard,
+        nav: Navigator? = nil,
+        onRemoved: ((Project) -> Void)? = nil
+    ) -> some View {
+        modifier(RemoveProjectConfirmation(
+            removing: removing,
+            inFlight: inFlight,
+            hubs: hubs,
+            board: board,
+            nav: nav,
+            onRemoved: onRemoved
+        ))
+    }
+}
+
+private struct RemoveProjectConfirmation: ViewModifier {
+    @Binding var removing: Project?
+    var inFlight: Binding<String?>?
+    let hubs: Hubs
+    let board: NoticeBoard
+    let nav: Navigator?
+    let onRemoved: ((Project) -> Void)?
+
+    @Environment(Navigator.self) private var envNav: Navigator?
+
+    func body(content: Content) -> some View {
+        content.alert(
+            removing.map { ProjectRemoval.confirmTitle(projectName: $0.name) } ?? "",
+            isPresented: Binding(
+                get: { removing != nil },
+                set: { if !$0 { removing = nil } }
+            ),
+            presenting: removing
+        ) { project in
+            Button("移除", role: .destructive) {
+                removing = nil
+                runRemove(project)
+            }
+            Button("取消", role: .cancel) {
+                removing = nil
+            }
+        } message: { _ in
+            Text(ProjectRemoval.confirmMessage)
+        }
+    }
+
+    private func runRemove(_ project: Project) {
+        guard let hubId = project.hubId, let projectId = project.projectId, !projectId.isEmpty else {
+            board.fail("没移除成：这个项目还不支持移除")
+            return
+        }
+        guard inFlight?.wrappedValue != projectId else { return }
+        inFlight?.wrappedValue = projectId
+        let noticeId = board.progress("正在移除项目…")
+        Task {
+            let res = await hubs.removeProjectResult(hubId, projectId: projectId)
+            if inFlight?.wrappedValue == projectId {
+                inFlight?.wrappedValue = nil
+            }
+            if let err = res.error {
+                if res.maybeDone {
+                    board.warn(err)
+                } else {
+                    board.fail(err)
+                }
+                return
+            }
+            board.finish(noticeId, done: "已移除项目「\(projectTitle(project.name))」")
+            (nav ?? envNav)?.closeProject(hubId: hubId, projectId: projectId, name: project.name)
+            onRemoved?(project)
         }
     }
 }
@@ -271,13 +386,54 @@ struct ProjectPage: View {
     @State private var teams: Set<String> = []
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
+    @State private var mergedProjectId: String?
+
+    private var effectiveProjectId: String? { mergedProjectId ?? projectId }
+
+    private var missingExplicitKey: String? {
+        let effectiveHubId = hubId ?? (AppLayout.current == .h ? hubs.activeHub?.id : nil)
+        if case .missingExplicit(let missingHubId, let missingProjectId) = hubs.resolveProjectRoute(
+            hubId: effectiveHubId,
+            projectId: effectiveProjectId,
+            name: name
+        ) {
+            return "\(missingHubId)|\(missingProjectId)"
+        }
+        return nil
+    }
 
     var body: some View {
         let effectiveHubId = hubId ?? (AppLayout.current == .h ? hubs.activeHub?.id : nil)
-        if let resolved = hubs.resolveCanonicalProject(hubId: effectiveHubId, projectId: projectId, name: name, fleet: hold.fleet) {
-            ProjectLedgerPage(hubs: hubs, hub: resolved.hub, initialProjectId: resolved.project.id, at: at, initialTab: initialTab)
-        } else {
-            legacyBody
+        Group {
+            if let resolved = hubs.resolveCanonicalProject(
+                hubId: effectiveHubId,
+                projectId: effectiveProjectId,
+                name: name,
+                fleet: hold.fleet
+            ), missingExplicitKey == nil {
+                ProjectLedgerPage(
+                    hubs: hubs,
+                    hub: resolved.hub,
+                    initialProjectId: resolved.project.id,
+                    at: at,
+                    initialTab: initialTab,
+                    onMergedProject: { mergedProjectId = $0 }
+                )
+            } else if missingExplicitKey != nil {
+                Color.clear
+            } else {
+                legacyBody
+            }
+        }
+        .onChange(of: missingExplicitKey, initial: true) { _, key in
+            guard key != nil else { return }
+            _ = nav.closeIfMissingExplicitProject(
+                hubs: hubs,
+                hubId: effectiveHubId,
+                projectId: effectiveProjectId,
+                name: name,
+                defaultHubId: effectiveHubId
+            )
         }
     }
 

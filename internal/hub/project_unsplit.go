@@ -26,10 +26,14 @@ func (s *Store) UnsplitProjects() error {
 	if err != nil {
 		return err
 	}
+	var undone string
 	switch state {
-	case "unsplit":
+	case unsplitV1, unsplitV2:
 		return nil
-	case "split":
+	case splitV1:
+		undone = unsplitV1
+	case splitV2:
+		undone = unsplitV2
 	default:
 		return fmt.Errorf("unknown project migration state %q", state)
 	}
@@ -37,16 +41,23 @@ func (s *Store) UnsplitProjects() error {
 	if err != nil {
 		return err
 	}
-	if len(u.originals) > 0 {
-		f, err := readProjectFleet(tx)
-		if err != nil {
-			return err
-		}
-		if err := u.restore(tx, f); err != nil {
-			return err
-		}
+	f, err := readProjectFleet(tx)
+	if err != nil {
+		return err
 	}
-	if _, err := tx.Exec("UPDATE meta SET value='unsplit' WHERE key=?", splitMarker); err != nil {
+	if state == splitV1 {
+		u.includeReaddedFolders(f)
+	}
+	if err := u.restore(tx, f); err != nil {
+		return err
+	}
+	if err := u.unarchive(tx); err != nil {
+		return err
+	}
+	if err := f.write(tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE meta SET value=? WHERE key=?", undone, splitMarker); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -137,19 +148,38 @@ func (u *projectSplits) owner(recorded map[string]string, key, current string) s
 	return current
 }
 
-func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {
-	for id, snapshot := range u.originals {
-		if f.projects[id] == nil {
-			f.projects[id] = proto.CloneOf(snapshot)
-		}
-	}
-	// A folder that was merged and later added again still belongs to its
-	// original location when restoring the pre-split project set.
+// A standalone v1 undo historically folded re-added folders by location.
+// The v2 upgrade keeps these explicit additions, even at an old location.
+func (u *projectSplits) includeReaddedFolders(f *projectFleet) {
 	for id, p := range f.projects {
 		if _, known := u.parent[id]; !known && len(p.Locations) == 1 {
 			if original := u.dirs[place(p.Locations[0])]; original != "" {
 				u.parent[id] = original
 			}
+		}
+	}
+}
+
+// The undo restores every pre-split project, including one an owner removed
+// after the migration: restore recreates it from its snapshot, so its archive
+// row must go or the hub would load the same ID as active and archived.
+func (u *projectSplits) unarchive(tx *sql.Tx) error {
+	var archive bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='archived_projects')").Scan(&archive); err != nil || !archive {
+		return err
+	}
+	for id := range u.originals {
+		if _, err := tx.Exec("DELETE FROM archived_projects WHERE id=?", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {
+	for id, snapshot := range u.originals {
+		if f.projects[id] == nil {
+			f.projects[id] = proto.CloneOf(snapshot)
 		}
 	}
 	// Restore recorded ownership first. Any later rows still belonging to a
@@ -171,13 +201,14 @@ func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {
 			f.projects[original].Pinned = true
 		}
 		if f.projects[id] != nil {
-			f.changes = append(f.changes, Change{Kind: kindProject, Key: id})
+			delete(f.projects, id)
+			f.change(kindProject, id, nil)
 		}
 	}
 	for id, snapshot := range u.originals {
 		p := f.projects[id]
 		p.Keys, p.Locations, p.Remote = snapshot.Keys, snapshot.Locations, snapshot.Remote
-		f.changes = append(f.changes, Change{kindProject, id, p})
+		f.change(kindProject, id, p)
 	}
 	for key, s := range f.sessions {
 		id := u.owner(u.sessions, key, s.ProjectId)
@@ -194,16 +225,16 @@ func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {
 			}
 		}
 		if changed {
-			f.changes = append(f.changes, Change{kindSession, key, s})
+			f.change(kindSession, key, s)
 		}
 	}
 	for key, t := range f.tasks {
 		if id := u.owner(u.tasks, key, t.ProjectId); id != t.ProjectId {
 			t.ProjectId = id
-			f.changes = append(f.changes, Change{kindTask, key, t})
+			f.change(kindTask, key, t)
 		}
 	}
-	return f.write(tx)
+	return nil
 }
 
 var splitLedgerTables = []struct{ kind, table string }{
@@ -215,7 +246,7 @@ var splitLedgerTables = []struct{ kind, table string }{
 // migration. This journal is committed with the merge.
 func (h *Hub) recordSplitMerge(tx *sql.Tx, source, target string, tasks []*pb.Task, sessions []*pb.SessionSummary) error {
 	var original string
-	err := tx.QueryRow("SELECT original_id FROM project_splits WHERE project_id=? AND (SELECT value FROM meta WHERE key=?)='split'", source, splitMarker).Scan(&original)
+	err := tx.QueryRow("SELECT original_id FROM project_splits WHERE project_id=? AND (SELECT value FROM meta WHERE key=?) IN (?,?)", source, splitMarker, splitV1, splitV2).Scan(&original)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -239,9 +270,23 @@ func (h *Hub) recordSplitMerge(tx *sql.Tx, source, target string, tasks []*pb.Ta
 	}
 	for _, s := range sessions {
 		key := sessionKey(s.Ref)
-		if h.sessions[key].sum.ProjectId == source {
+		before := h.sessions[key].sum
+		if before.ProjectId == source {
 			if err := record(kindSession, key); err != nil {
 				return err
+			}
+		}
+		for _, card := range before.Handoffs {
+			if card.ProjectId == source {
+				// Cards normally inherit the journaled handoff row. A card
+				// without such a row still needs its own original owner.
+				_, err := tx.Exec(`INSERT INTO project_split_moves(kind,id,original_id,project_id)
+					SELECT 'handoff_card',?,?,? WHERE NOT EXISTS
+					(SELECT 1 FROM project_split_moves WHERE kind='handoff' AND id=?)
+					ON CONFLICT(kind,id) DO NOTHING`, key+"/"+card.Id, original, target, card.Id)
+				if err != nil {
+					return err
+				}
 			}
 		}
 	}

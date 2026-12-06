@@ -3,15 +3,19 @@ import { useState } from "react";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
+import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, projectById } from "@/model/selectors";
+import type { ProjectView } from "@/model/types";
 import { SpaceSwitcher } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { boardEntryTitle } from "@/screens/board/boardState";
+import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "@/screens/project/ProjectDialogs";
 import { AddIcon, BoardIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
+import { ContextMenu } from "@/ui/Menu";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { Separator } from "@/ui/Separator";
 import { Tooltip } from "@/ui/Tooltip";
@@ -51,6 +55,7 @@ export function RepoSidebar({
   onJumpAsk,
   onNewSession,
   onAddProject,
+  onProjectRemoved,
 }: {
   view: View;
   expanded?: Readonly<Record<string, boolean>>;
@@ -59,10 +64,13 @@ export function RepoSidebar({
   onJumpAsk?: (item: NeedYouItem) => void;
   onNewSession?: () => void;
   onAddProject?: () => void;
+  onProjectRemoved?: (projectId: string) => void;
 }) {
   const hub = useHub();
   const local = useLocalMachine();
   const [localExpanded, setLocalExpanded] = useState<Record<string, boolean>>({});
+  const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
+  const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
   const expanded = controlledExpanded ?? localExpanded;
   const toggleProject = (key: string) => {
     if (onToggleProject) onToggleProject(key);
@@ -87,7 +95,54 @@ export function RepoSidebar({
     const askCount = isAsking ? projectTreeAskCount(hub, repo) : 0;
     const hasSmithDraft = Boolean(repo.smith && hasSessionDraft(repo.smith));
     const current = view.kind === "project" && view.key === repo.key;
+    const canonical = hub.hub.caps.ledger ? projectById(hub, repo.projectId) : undefined;
     const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar;
+
+    const rowButton = (
+      <button
+        type="button"
+        data-repo={repo.key}
+        aria-current={current ? "page" : undefined}
+        aria-label={[
+          repo.project,
+          repo.where ?? "",
+          isAsking ? askSpoken(Math.max(askCount, 1)) : "",
+          !isExpanded && liveLeaders.length ? `${liveLeaders.length} 个 Leader` : "",
+          hasSmithDraft ? "草稿" : "",
+        ]
+          .filter(Boolean)
+          .join("，")}
+        onClick={() => onView({ kind: "project", key: repo.key })}
+        className={cn(
+          "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+          repo.where && "py-1",
+          hasChildren ? "pr-1" : "pr-2",
+        )}
+      >
+        <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
+        {repo.where ? (
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">{repo.project}</span>
+            <span className="truncate text-xs text-secondary">{repo.where}</span>
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate">{repo.project}</span>
+        )}
+        {hasSmithDraft ? <DraftMark /> : null}
+        {isExpanded ? (
+          !repo.where && repo.machine ? (
+            <span className="max-w-16 shrink-0 truncate text-xs text-tertiary">{repo.machine.split(" · ")[0]}</span>
+          ) : null
+        ) : (
+          <>
+            {liveLeaders.length > 0 ? (
+              <span className="shrink-0 text-xs text-tertiary tabular-nums">{liveLeaders.length}</span>
+            ) : null}
+            {isAsking ? <StateMark state="asks" slot={false} /> : null}
+          </>
+        )}
+      </button>
+    );
 
     return (
       <li key={repo.key} className="flex flex-col">
@@ -97,49 +152,17 @@ export function RepoSidebar({
             current ? "bg-selected" : "hover:bg-hover active:bg-selected",
           )}
         >
-          <button
-            type="button"
-            data-repo={repo.key}
-            aria-current={current ? "page" : undefined}
-            aria-label={[
-              repo.project,
-              repo.where ?? "",
-              isAsking ? askSpoken(Math.max(askCount, 1)) : "",
-              !isExpanded && liveLeaders.length ? `${liveLeaders.length} 个 Leader` : "",
-              hasSmithDraft ? "草稿" : "",
-            ]
-              .filter(Boolean)
-              .join("，")}
-            onClick={() => onView({ kind: "project", key: repo.key })}
-            className={cn(
-              "flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-              repo.where && "py-1",
-              hasChildren ? "pr-1" : "pr-2",
-            )}
-          >
-            <ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="xs" />
-            {repo.where ? (
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate">{repo.project}</span>
-                <span className="truncate text-xs text-secondary">{repo.where}</span>
-              </span>
-            ) : (
-              <span className="min-w-0 flex-1 truncate">{repo.project}</span>
-            )}
-            {hasSmithDraft ? <DraftMark /> : null}
-            {isExpanded ? (
-              !repo.where && repo.machine ? (
-                <span className="max-w-16 shrink-0 truncate text-xs text-tertiary">{repo.machine.split(" · ")[0]}</span>
-              ) : null
-            ) : (
-              <>
-                {liveLeaders.length > 0 ? (
-                  <span className="shrink-0 text-xs text-tertiary tabular-nums">{liveLeaders.length}</span>
-                ) : null}
-                {isAsking ? <StateMark state="asks" slot={false} /> : null}
-              </>
-            )}
-          </button>
+          {canonical ? (
+            <ContextMenu trigger={rowButton}>
+              <ProjectMenuItems
+                project={canonical}
+                onRename={() => setMenuTarget({ project: canonical, sheet: "rename" })}
+                onRemove={() => setMenuTarget({ project: canonical, sheet: "remove" })}
+              />
+            </ContextMenu>
+          ) : (
+            rowButton
+          )}
           {hasChildren ? (
             <button
               type="button"
@@ -329,6 +352,27 @@ export function RepoSidebar({
           <span className="min-w-0 flex-1 truncate">设置</span>
         </button>
       </div>
+      {activeMenuProject && hub.hub.caps.ledger && hub.hub.role === "owner" ? (
+        <RenameProjectSheet
+          key={`rename-${activeMenuProject.id}-${activeMenuProject.rev}`}
+          project={activeMenuProject}
+          open={menuTarget?.sheet === "rename"}
+          onOpenChange={(open) => {
+            if (!open) setMenuTarget(null);
+          }}
+        />
+      ) : null}
+      {activeMenuProject && canRemoveProject(hub.hub) ? (
+        <RemoveProjectDialog
+          key={`remove-${activeMenuProject.id}`}
+          project={activeMenuProject}
+          open={menuTarget?.sheet === "remove"}
+          onOpenChange={(open) => {
+            if (!open) setMenuTarget(null);
+          }}
+          onRemoved={onProjectRemoved}
+        />
+      ) : null}
     </nav>
   );
 }

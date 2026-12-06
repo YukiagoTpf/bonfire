@@ -24,9 +24,10 @@ func legacyProjectStore(t *testing.T) (*Store, string, []*pb.Project) {
 	}
 	t.Cleanup(func() { s.Close() })
 	projects := []*pb.Project{
-		{Id: "old", Name: "Renamed", Pinned: true, Keys: []string{"forge.example.com/team/app", "forge.example.com/older/app"}, Locations: []*pb.ProjectLocation{oldLocation("/one"), oldLocation("/two")}},
+		{Id: "old", Name: "Renamed", Pinned: true, CreatedAtMs: 123, Keys: []string{"forge.example.com/team/app", "forge.example.com/older/app"}, Locations: []*pb.ProjectLocation{oldLocation("/one"), oldLocation("/two"), oldLocation("/two/.claude/worktrees/x")}},
 		{Id: "single", Name: "Single", Keys: []string{"local:machine:/local"}, Locations: []*pb.ProjectLocation{oldLocation("/local")}},
 		{Id: "no-smith", Name: "No Smith", Keys: []string{"forge.example.com/other/app"}, Locations: []*pb.ProjectLocation{oldLocation("/first"), oldLocation("/last")}},
+		{Id: "empty", Name: "Empty", Locations: []*pb.ProjectLocation{oldLocation("/empty"), oldLocation("/elsewhere")}},
 	}
 	var changes []Change
 	for _, p := range projects {
@@ -41,11 +42,20 @@ func legacyProjectStore(t *testing.T) (*Store, string, []*pb.Project) {
 		{"smith2", "/two/src", "old", pb.SessionRole_SESSION_ROLE_KEEPER, 4},
 		{"leader", "/two", "old", pb.SessionRole_SESSION_ROLE_LEADER, 3},
 		{"writer", "/one/src", "old", 0, 0},
+		{"worktree", "/two/.claude/worktrees/x/src", "old", 0, 100},
+		{"first", "/first", "no-smith", 0, 0},
+		{"last", "/last/src", "no-smith", 0, 5},
 		{"orphan", "/else", "old", 0, 0},
 		{"fire", "/one", "", fireKeeperRole, 0},
 	} {
 		ref := &pb.SessionRef{MachineId: "machine", EnvId: "native", SessionId: r.id}
 		sum := &pb.SessionSummary{Ref: ref, Cwd: r.cwd, ProjectId: r.project, Role: r.role, UpdatedAtMs: r.at}
+		if r.role == fireKeeperRole {
+			sum.Handoffs = []*pb.Handoff{
+				{Id: "draft", ProjectId: "old", State: pb.HandoffState_HANDOFF_STATE_DRAFT},
+				{Id: "card-only", ProjectId: "old"},
+			}
+		}
 		changes = append(changes, Change{kindSession, sessionKey(ref), sum})
 	}
 	for _, task := range []*pb.Task{
@@ -113,8 +123,8 @@ func TestProjectSplitMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h.ledger.projects) != 5 {
-		t.Fatalf("got %d projects, want 5 locations", len(h.ledger.projects))
+	if len(h.ledger.projects) != len(originals) {
+		t.Fatalf("got %d projects, want one per original (%d)", len(h.ledger.projects), len(originals))
 	}
 	check := func(ok bool, msg string) {
 		t.Helper()
@@ -137,31 +147,28 @@ func TestProjectSplitMigration(t *testing.T) {
 			published[object.Key] = true
 		}
 	}
-	check(len(published) == 5, "reconnecting client misses migrated folders")
+	check(len(published) == len(originals), "reconnecting client misses migrated projects")
 	old := h.ledger.projects["old"]
-	check(old.Name == "Renamed" && old.Pinned && old.Locations[0].Dir == "/two" && len(old.Locations) == 1, "most recent Smith did not keep original")
+	check(old.Name == "Renamed" && old.Pinned && old.CreatedAtMs == 123 && old.Locations[0].Dir == "/two" && len(old.Locations) == 1, "most recent Smith did not keep original")
 	check(slices.Equal(old.Keys, []string{"dir:machine:native:/two"}) && old.Remote == originals[0].Keys[0], "wrong migrated keys/remote")
-	check(h.ledger.projects["no-smith"].Locations[0].Dir == "/first" && h.ledger.projects["single"].Remote == "", "wrong fallback or local remote")
-	child := h.sessions["machine/native/writer"].sum.ProjectId
-	check(child != "" && child != "old" && h.ledger.projects[child].Name == "one" && h.ledger.projects[child].Pinned, "session split")
+	check(h.ledger.projects["no-smith"].Locations[0].Dir == "/last", "most active session did not choose the root")
+	check(h.ledger.projects["empty"].Locations[0].Dir == "/empty" && h.ledger.projects["single"].Remote == "", "wrong first location or local remote")
+	check(h.sessions["machine/native/writer"].sum.ProjectId == "" && h.sessions["machine/native/smith1"].sum.ProjectId == "", "abandoned checkout still has a project")
+	check(h.sessions["machine/native/worktree"].sum.ProjectId == "old", "worktree did not follow its enclosing project")
 	check(h.sessions["machine/native/orphan"].sum.ProjectId == "" && h.sessions["machine/native/fire"].sum.ProjectId == "", "unmatched or Fire Keeper attached")
-	check(h.ledger.tasks["task"].ProjectId == child && h.ledger.tasks["fallback"].ProjectId == child, "task placement")
+	check(h.ledger.tasks["task"].ProjectId == "old" && h.ledger.tasks["fallback"].ProjectId == "old", "task placement")
 	for _, id := range []string{"session", "task-entry", "unresolved", "unresolved-task", "user", "git", "plugin"} {
-		want := "old"
-		if id == "session" || id == "task-entry" {
-			want = child
-		}
-		check(projectSQLValue(t, s, "SELECT project_id FROM ledger_entries WHERE id=?", id) == want, "entry "+id)
+		check(projectSQLValue(t, s, "SELECT project_id FROM ledger_entries WHERE id=?", id) == "old", "entry "+id)
 	}
 	page, err := s.ledgerPage(&pb.LedgerPage{ProjectId: "old", SinceId: "session", Limit: 10})
-	if err != nil || len(page.GetEntries()) != 5 {
+	if err != nil || len(page.GetEntries()) != 6 {
 		t.Fatalf("Smith's pre-split cursor lost its position: %v, %v", page, err)
 	}
 	check(projectSQLValue(t, s, "SELECT project_id FROM ledger_notes WHERE id='note'") == "old", "note moved")
 	check(projectSQLValue(t, s, "SELECT project_id FROM ledger_handoffs WHERE id='draft'") == "old", "handoff moved")
-	check(projectSQLValue(t, s, "SELECT count(*) FROM project_splits WHERE original_id='old'") == "2", "missing original/split records")
-	check(projectSQLValue(t, s, "SELECT count(*) FROM project_split_moves WHERE original_id='old' AND project_id=?", child) == "6", "missing split moves")
-	backups, err := filepath.Glob(file + ".before-project-split-*")
+	check(projectSQLValue(t, s, "SELECT count(*) FROM project_splits WHERE original_id='old'") == "1", "wrong original snapshots")
+	check(projectSQLValue(t, s, "SELECT value FROM meta WHERE key=?", splitMarker) == "split2", "wrong migration state")
+	backups, err := filepath.Glob(file + ".before-project-resplit-*")
 	if err != nil || len(backups) != 1 {
 		t.Fatalf("backups %v, %v", backups, err)
 	}
@@ -171,7 +178,7 @@ func TestProjectSplitMigration(t *testing.T) {
 	}
 	defer backup.Close()
 	var n int
-	if err := backup.QueryRow("SELECT count(*) FROM projects").Scan(&n); err != nil || n != 3 {
+	if err := backup.QueryRow("SELECT count(*) FROM projects").Scan(&n); err != nil || n != len(originals) {
 		t.Fatal(n, err)
 	}
 	var before []byte
@@ -190,11 +197,11 @@ func TestProjectSplitMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(again.ledger.projects[child] != nil, "migration ran twice")
+	check(len(again.ledger.projects) == len(originals), "migration ran twice")
 	if after, _ := s.Rev(); after != rev {
 		t.Fatal("unchanged startup advanced revision", rev, after)
 	}
-	if files, _ := filepath.Glob(file + ".before-project-split-*"); len(files) != 1 {
+	if files, _ := filepath.Glob(file + ".before-project-resplit-*"); len(files) != 1 {
 		t.Fatal("repeat backup", files)
 	}
 }
@@ -202,7 +209,7 @@ func TestProjectSplitMigration(t *testing.T) {
 func TestProjectSplitRollsBackOnFailure(t *testing.T) {
 	s, file, old := legacyProjectStore(t)
 	before := projectSQLValue(t, s, "SELECT value FROM meta WHERE key='rev'")
-	_, err := s.db.Exec("CREATE TRIGGER fail_split BEFORE UPDATE OF project_id ON ledger_entries BEGIN SELECT RAISE(ABORT,'injected split failure'); END")
+	_, err := s.db.Exec("CREATE TRIGGER fail_split BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT,'injected split failure'); END")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +228,7 @@ func TestProjectSplitRollsBackOnFailure(t *testing.T) {
 	if got := projectSQLValue(t, s, "SELECT value FROM meta WHERE key='rev'"); got != before {
 		t.Fatal("revision changed", got)
 	}
-	if got := projectSQLValue(t, s, "SELECT count(*) FROM projects"); got != "3" {
+	if got := projectSQLValue(t, s, "SELECT count(*) FROM projects"); got != "4" {
 		t.Fatal("partial projects", got)
 	}
 	if got := projectSQLValue(t, s, "SELECT count(*) FROM ledger_entries WHERE project_id='old'"); got != "7" {
@@ -241,7 +248,7 @@ func TestProjectSplitRollsBackOnFailure(t *testing.T) {
 	if err := proto.Unmarshal(data, p); err != nil || !proto.Equal(p, old[0]) {
 		t.Fatal("project changed", p, err)
 	}
-	if files, _ := filepath.Glob(file + ".before-project-split-*"); len(files) != 1 {
+	if files, _ := filepath.Glob(file + ".before-project-resplit-*"); len(files) != 1 {
 		t.Fatal("missing backup", files)
 	}
 }

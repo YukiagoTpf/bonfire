@@ -67,7 +67,7 @@ export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[
 /** A session's name on lists: its custom title, brief goal, or agent title (docs/layout.md 11.1). */
 export function sessionName(s: SessionView): string {
   if (s.role === "super") return NAMES.superAgent;
-  if (s.role === "keeper") return NAMES.keeper(s.project);
+  if (s.role === "keeper") return s.project ? NAMES.keeper(s.project) : s.titleByUser ? s.title : s.brief?.goal || s.title || NAMES.keeper("");
   return s.titleByUser ? s.title : s.brief?.goal || s.title;
 }
 

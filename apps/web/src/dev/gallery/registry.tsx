@@ -15,6 +15,8 @@ import { PersonasPage } from "@/screens/main/PersonasPage";
 import { SessionTitleSheet } from "@/screens/session/SessionActions";
 import { CompactionStatus } from "@/screens/session/SessionCompaction";
 import { ContextRing } from "@/ui/ContextRing";
+import { DeleteIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
+import { MenuPreview } from "@/ui/Menu";
 
 import { AGENT_SHOWCASE } from "../fixtures/base";
 import { sampleInvite } from "../fixtures/invite";
@@ -342,6 +344,22 @@ export const GALLERY: Record<string, GalleryScreen> = {
       }),
       tasks: placeState("任务（6 种状态、验收标准与证据）", "default", { page: "agents", project: "acme-api", projectTab: "tasks" }),
       rename: placeState("改项目名（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "rename" }),
+      "remove-menu": showcase("项目操作菜单（置顶、改项目名、移除项目）", () => (
+        <Demo scenario={SCENARIOS.default}>
+          <div className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-bg p-6">
+            <MenuPreview
+              label="acme-api"
+              items={[
+                { kind: "item", label: "取消置顶", icon: UnpinIcon },
+                { kind: "separator" },
+                { kind: "item", label: "改项目名", icon: RenameIcon },
+                { kind: "item", label: "移除项目", icon: DeleteIcon, danger: true, highlighted: true },
+              ]}
+            />
+          </div>
+        </Demo>
+      )),
+      remove: placeState("移除项目（确认弹窗）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "remove" }),
       add: placeState("添加项目（分组建议、分支、已添加）", "add-project", { page: "agents", addProjectSheet: true }),
       legacy: placeState("旧 Firelink 降级（无 ledger 能力）", "legacy-hub", { page: "agents", project: "acme-api", projectTab: "tasks" }),
       "no-smith": placeState("还没有 Smith：底部输入栏开启会话", "no-smith", { page: "agents", project: "notes", openSmith: true }),

@@ -10,6 +10,7 @@ import {
   LauncherListSchema,
   ModelListSchema,
   ModelOptionSchema,
+  OkSchema,
   PersonaSchema,
   QueueActionResultSchema,
   SendResultSchema,
@@ -1393,5 +1394,70 @@ describe("HubTransport", () => {
     await expect(timeoutCall).rejects.toBeInstanceOf(MaybeDoneError);
 
     t.stop();
+  });
+
+  it("negotiates remove_project capability, sends RemoveProject, deletes from fleet immediately, and maps errors", async () => {
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["runtime", "ledger", "add_project", "remove_project"] });
+    await flush();
+    sock.okAll("subscribe");
+    sock.push({
+      case: "fleetUpdate",
+      value: create(FleetUpdateSchema, {
+        rev: 5n,
+        full: true,
+        projects: [
+          create(ProjectSchema, {
+            id: "p-remove",
+            name: "p-remove",
+            keys: ["p-remove"],
+            locations: [create(ProjectLocationSchema, { machineId: "m1", envId: "native", dir: "/home/me/p-remove" })],
+            createdAtMs: 5_000n,
+            rev: 1n,
+          }),
+        ],
+      }),
+    });
+    await flush();
+
+    expect(t.getSnapshot().hub.caps.removeProject).toBe(true);
+    const clientHello = sock.requests("clientHello").at(-1);
+    if (clientHello?.body.case !== "clientHello") throw new Error("expected clientHello");
+    expect(clientHello.body.value.capabilities).toContain("remove_project");
+    expect(t.getSnapshot().projects.some((p) => p.id === "p-remove")).toBe(true);
+
+    const removePromise = t.removeProject("p-remove");
+    await flush();
+    const removeReq = sock.requests("removeProject").at(-1)!;
+    if (removeReq.body.case !== "removeProject") throw new Error("expected removeProject");
+    expect(removeReq.body.value.projectId).toBe("p-remove");
+    sock.reply(removeReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await removePromise;
+    expect(t.getSnapshot().projects.some((p) => p.id === "p-remove")).toBe(false);
+
+    for (const [code, expected] of [
+      ["not_found", "找不到这个项目，可能已经移除了"],
+      ["permission_denied", "只有主人能移除"],
+      ["internal", "boom"],
+    ] as const) {
+      const failCall = t.removeProject("p-missing");
+      await flush();
+      const req = sock.requests("removeProject").at(-1)!;
+      sock.replyError(req.id, code, code === "internal" ? "boom" : "raw");
+      await expect(failCall).rejects.toThrowError(expected);
+    }
+
+    const timeoutCall = t.removeProject("p-slow");
+    await flush();
+    const timeoutReq = sock.requests("removeProject").at(-1)!;
+    sock.replyError(timeoutReq.id, "timeout", "timed out");
+    await expect(timeoutCall).rejects.toThrowError("可能已经移除了，看看项目列表");
+
+    const disconnected = setup().t;
+    await expect(disconnected.removeProject("p-remove")).rejects.toThrowError("连不上 Firelink");
+
+    t.stop();
+    disconnected.stop();
   });
 });

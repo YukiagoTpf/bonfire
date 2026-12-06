@@ -62,6 +62,9 @@ const (
 	// AddProject. The hub announces it to owners that announced it; the
 	// daemon announces it when it answers CheckFolder.
 	CapAddProject = "add_project"
+	// Removing a project from an app (docs/ledger.md §2.8): RemoveProject.
+	// A hub with ledger support announces it to owners that requested it.
+	CapRemoveProject = "remove_project"
 )
 
 // What clients may do in an environment whose host is not herdr: a

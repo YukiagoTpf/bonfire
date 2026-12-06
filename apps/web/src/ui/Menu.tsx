@@ -1,3 +1,4 @@
+import { ContextMenu as BaseContext } from "@base-ui/react/context-menu";
 import { Menu as Base } from "@base-ui/react/menu";
 import { cva } from "class-variance-authority";
 import { useRef, type ReactElement, type ReactNode } from "react";
@@ -51,6 +52,32 @@ export function Menu({
         </Base.Positioner>
       </Base.Portal>
     </Base.Root>
+  );
+}
+
+/**
+ * Context menu opened by right-click or touch long-press (ui-guidelines 7.2).
+ * Reuses MenuItem / MenuSeparator and the shared MenuSurface chrome.
+ */
+export function ContextMenu({
+  trigger,
+  children,
+  disabled = false,
+}: {
+  trigger: ReactElement;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  const popup = usePopupBack();
+  return (
+    <BaseContext.Root {...popup} disabled={disabled}>
+      <BaseContext.Trigger render={trigger} />
+      <BaseContext.Portal>
+        <BaseContext.Positioner className="z-50 outline-none">
+          <MenuSurface>{children}</MenuSurface>
+        </BaseContext.Positioner>
+      </BaseContext.Portal>
+    </BaseContext.Root>
   );
 }
 

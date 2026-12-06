@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"database/sql"
 	"net/url"
 	"path"
 	"strings"
@@ -175,30 +176,97 @@ func (h *Hub) addProjectLocked(machine, env string, check *pb.FolderCheck) (*pb.
 	if err != nil {
 		return nil, err
 	}
-	if existing := h.ledger.projects[h.ledger.dirs[at]]; existing != nil {
+	if existing := h.ledger.projectAt(at); existing != nil {
 		return existing, nil
 	}
-	p := &pb.Project{Id: ledgerID(), Name: projectFolderName(loc.Dir), Keys: []string{locationKey(loc)}, Locations: []*pb.ProjectLocation{loc}, Remote: remote, CreatedAtMs: h.now().UnixMilli()}
-	h.ledger.dirs[at] = p.Id // Include the new root while assigning under h.mu.
-	changes := []proto.Message{p}
-	var attached []*pb.SessionSummary
-	for _, s := range h.sessions {
-		sum := s.sum
-		if sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole || sum.Ref.MachineId != machine || sum.Ref.EnvId != env || h.ledger.dirs.deepest(machine, env, sum.Cwd) != p.Id {
-			continue
-		}
-		copy := proto.CloneOf(sum)
-		copy.ProjectId = p.Id
-		attached = append(attached, copy)
-		changes = append(changes, copy)
+	p := h.ledger.archived.projectAt(at)
+	if p != nil {
+		p = proto.CloneOf(p)
+	} else {
+		p = &pb.Project{Id: ledgerID(), Name: projectFolderName(loc.Dir), Keys: []string{locationKey(loc)}, Locations: []*pb.ProjectLocation{loc}, Remote: remote, CreatedAtMs: h.now().UnixMilli()}
 	}
-	if err := h.publishWithLocked(changes, nil, nil); err != nil {
-		delete(h.ledger.dirs, at)
+	if err := h.setProjectActiveLocked(p, true); err != nil {
 		return nil, err
 	}
-	h.ledger.retainProject(p)
-	for _, s := range attached {
-		h.sessions[sessionKey(s.Ref)].sum = s
-	}
 	return p, nil
+}
+
+func (h *Hub) removeProjectLocked(id string) error {
+	p, err := h.projectLocked(id)
+	if err != nil {
+		return err
+	}
+	return h.setProjectActiveLocked(p, false)
+}
+
+func (h *Hub) setProjectActiveLocked(p *pb.Project, active bool) error {
+	from, to := &h.ledger.archived, &h.ledger.projectIndex
+	var changes []proto.Message
+	var deleted []*pb.Deleted
+	var write func(*sql.Tx) error
+	if active {
+		changes = append(changes, p)
+		if from.projects[p.Id] != nil {
+			write = func(tx *sql.Tx) error {
+				_, err := tx.Exec("DELETE FROM archived_projects WHERE id = ?", p.Id)
+				return err
+			}
+		}
+	} else {
+		from, to = to, from
+		deleted = append(deleted, &pb.Deleted{Kind: kindProject, Key: p.Id})
+		write = func(tx *sql.Tx) error { return archiveProject(tx, p) }
+	}
+
+	// Stage the indexes under h.mu so both directory matching and fleet task
+	// visibility see the new state. Restore them if the transaction fails.
+	previous := from.projects[p.Id]
+	if previous != nil {
+		from.forgetProject(previous)
+	}
+	to.retainProject(p)
+	oldSummaries := map[*session]*pb.SessionSummary{}
+	for _, s := range h.sessions {
+		sum := s.sum
+		if sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole || !active && sum.ProjectId != p.Id {
+			continue
+		}
+		id := h.ledger.dirs.deepest(sum.Ref.MachineId, sum.Ref.EnvId, sum.Cwd)
+		if id == sum.ProjectId || active && id != p.Id {
+			continue
+		}
+		oldSummaries[s] = sum
+		s.sum = proto.CloneOf(sum)
+		s.sum.ProjectId = id
+		changes = append(changes, s.sum)
+	}
+	var tasks []*pb.Task
+	if previous != nil {
+		// Mark the task rows at this revision so a reconnect sees them
+		// disappear or return even when their contents have not changed.
+		for _, t := range h.ledger.tasks {
+			if t.ProjectId == p.Id {
+				task := proto.CloneOf(t)
+				tasks = append(tasks, task)
+				changes = append(changes, task)
+			}
+		}
+	}
+	if err := h.publishWithLocked(changes, deleted, write); err != nil {
+		to.forgetProject(p)
+		if previous != nil {
+			from.retainProject(previous)
+		}
+		for s, sum := range oldSummaries {
+			s.sum = sum
+		}
+		return err
+	}
+	for _, t := range tasks {
+		h.ledger.retainTask(t)
+	}
+	if !active {
+		delete(h.ledger.subscribers, p.Id)
+	}
+	return nil
 }

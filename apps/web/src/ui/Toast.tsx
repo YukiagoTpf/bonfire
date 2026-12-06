@@ -1,5 +1,5 @@
 import { Toast as BaseToast } from "@base-ui/react/toast";
-import { useCallback, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
 import { cn } from "./cn";
 import { AlertIcon, CloseIcon, DoneIcon, InfoIcon } from "./icons";
@@ -162,6 +162,16 @@ export interface ToastProviderProps {
   toastManager?: ReturnType<typeof BaseToast.createToastManager<ToastData>>;
 }
 
+type ToastManager = ReturnType<typeof BaseToast.useToastManager<ToastData>>;
+
+const ToastManagerContext = createContext<ToastManager | null>(null);
+const NOOP_TOASTS: ToastManager["toasts"] = [];
+
+function ToastManagerBridge({ children }: { children: ReactNode }) {
+  const manager = BaseToast.useToastManager<ToastData>();
+  return <ToastManagerContext.Provider value={manager}>{children}</ToastManagerContext.Provider>;
+}
+
 /**
  * Provides transient feedback toasts built on Base UI Toast. Bottom-centred on
  * narrow viewports, bottom-right on wide viewports, stacked up to 3, swipeable
@@ -170,7 +180,7 @@ export interface ToastProviderProps {
 export function ToastProvider({ children, limit = TOAST_LIMIT, toastManager }: ToastProviderProps) {
   return (
     <BaseToast.Provider limit={limit} timeout={TOAST_TIMEOUT_MS.info} toastManager={toastManager}>
-      {children}
+      <ToastManagerBridge>{children}</ToastManagerBridge>
       <ToastViewportList />
     </BaseToast.Provider>
   );
@@ -180,12 +190,12 @@ export function createToastManager() {
   return BaseToast.createToastManager<ToastData>();
 }
 
-/** Imperative handle to show, update or dismiss toasts within a <ToastProvider>. */
+/** Imperative handle to show, update or dismiss toasts within a <ToastProvider> (no-ops cleanly if none). */
 export function useToast() {
-  const manager = BaseToast.useToastManager<ToastData>();
+  const manager = useContext(ToastManagerContext);
 
   const show = useCallback(
-    (options: ToastOptions) => manager.add(resolveToastAddOptions(options)),
+    (options: ToastOptions) => (manager ? manager.add(resolveToastAddOptions(options)) : ""),
     [manager],
   );
 
@@ -216,6 +226,7 @@ export function useToast() {
 
   const update = useCallback(
     (id: string, options: Partial<ToastOptions>) => {
+      if (!manager) return;
       const tone = options.tone;
       manager.update(id, {
         ...(options.title !== undefined ? { title: options.title } : {}),
@@ -235,10 +246,12 @@ export function useToast() {
     [manager],
   );
 
-  const close = useCallback((id?: string) => manager.close(id), [manager]);
+  const close = useCallback((id?: string) => manager?.close(id), [manager]);
+
+  const toasts = manager?.toasts ?? NOOP_TOASTS;
 
   return useMemo(
-    () => ({ show, done, info, warning, error, progress, update, close, toasts: manager.toasts }),
-    [show, done, info, warning, error, progress, update, close, manager.toasts],
+    () => ({ show, done, info, warning, error, progress, update, close, toasts }),
+    [show, done, info, warning, error, progress, update, close, toasts],
   );
 }

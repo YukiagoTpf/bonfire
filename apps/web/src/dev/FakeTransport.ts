@@ -26,6 +26,7 @@ import {
   normalizePathKey,
   pathTailName,
 } from "@/model/addProject";
+import { canRemoveProject, mapRemoveProjectHubError, REMOVE_PROJECT_MAYBE } from "@/model/removeProject";
 import { attachmentKind } from "@/model/attachments";
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { boardForSession, boardsOf } from "@/model/boards";
@@ -160,6 +161,7 @@ export class FakeTransport implements Transport {
   private readonly options: NonNullable<Scenario["fake"]>;
   private readonly earlierPages = new Map<string, TurnView[][]>();
   private readonly conflictOnce = new Set<string>();
+  private readonly archivedProjects = new Map<string, { project: ProjectView; sessionIds: Set<string> }>();
   private readonly pluginPending = new Map<
     string,
     { machineId: string; pluginId: string; source: string; mode: "install" | "upgrade"; approval: PluginApprovalView }
@@ -886,6 +888,28 @@ export class FakeTransport implements Transport {
     );
     if (existing) return structuredClone(existing);
 
+    const archivedEntry = [...this.archivedProjects.entries()].find(([, entry]) =>
+      entry.project.locations.some(
+        (l) => l.machineId === input.machineId && l.envId === input.envId && normalizePathKey(l.dir) === dirKey,
+      ),
+    );
+    if (archivedEntry) {
+      const [archivedId, archived] = archivedEntry;
+      this.archivedProjects.delete(archivedId);
+      const restored: ProjectView = {
+        ...structuredClone(archived.project),
+        rev: archived.project.rev + 1,
+      };
+      this.mutate((next) => {
+        next.projects.push(structuredClone(restored));
+        reattributeSessions(next.sessions, next.projects, {
+          restoredId: restored.id,
+          restoredSessionIds: archived.sessionIds,
+        });
+      });
+      return restored;
+    }
+
     const known = [
       ...data.suggestions,
       ...Object.values(data.children).flat(),
@@ -907,17 +931,41 @@ export class FakeTransport implements Transport {
 
     this.mutate((next) => {
       next.projects.push(structuredClone(created));
-      // Mirror Hub re-attaching matching live sessions (deepest project root on same env).
-      for (const s of next.sessions) {
-        if (s.ended || s.role === "super" || s.role === "worker" || !s.cwd) continue;
-        if (!s.id.startsWith(`${input.machineId}/${input.envId}/`)) continue;
-        if (normalizePathKey(s.cwd) === dirKey || isStrictAncestorPath(cleaned, s.cwd)) {
-          s.projectId = id;
-          s.project = name;
-        }
-      }
+      // Mirror Hub re-attaching matching live/ended sessions (deepest remaining project root wins).
+      reattributeSessions(next.sessions, next.projects, { onlyMatchingProjectId: id });
     });
     return created;
+  }
+
+  async removeProject(projectId: string): Promise<void> {
+    if (!this.options.instantFolders) await this.pause(120);
+    if (this.options.removeProjectError === "timeout") {
+      throw new MaybeDoneError(REMOVE_PROJECT_MAYBE);
+    }
+    if (this.options.removeProjectError) {
+      throw new Error(mapRemoveProjectHubError(this.options.removeProjectError));
+    }
+    if (!this.state.hub.connected) throw new Error(mapRemoveProjectHubError("disconnected"));
+    if (this.state.hub.role !== "owner") throw new Error(mapRemoveProjectHubError("forbidden"));
+    if (!canRemoveProject(this.state.hub)) throw new Error(mapRemoveProjectHubError("unsupported"));
+
+    const target = this.state.projects.find((p) => p.id === projectId);
+    if (!target) throw new Error(mapRemoveProjectHubError("not_found"));
+
+    const sessionIds = new Set<string>();
+    for (const s of this.state.sessions) {
+      if (s.projectId === projectId || (!s.projectId && s.project === target.name)) {
+        sessionIds.add(s.id);
+      }
+    }
+    this.archivedProjects.set(projectId, { project: structuredClone(target), sessionIds });
+
+    this.mutate((next) => {
+      next.projects = next.projects.filter((p) => p.id !== projectId);
+      // Mirror Hub protocol §5.9: tasks and ledger remain untouched under archived project id;
+      // live and ended sessions re-attribute to deepest remaining project root or become ungrouped (独行).
+      reattributeSessions(next.sessions, next.projects, { removedProjectId: projectId, removedProjectName: target.name });
+    });
   }
 
   async mergeProjects(sourceId: string, targetId: string): Promise<ProjectView> {
@@ -1661,6 +1709,96 @@ export class FakeTransport implements Transport {
   private seq = 0;
   private id(prefix: string): string {
     return `${prefix}-live-${++this.seq}`;
+  }
+}
+
+function deepestProjectForSession(
+  projects: readonly ProjectView[],
+  session: SessionView,
+): ProjectView | undefined {
+  if (!session.cwd) return undefined;
+  const cwdKey = normalizePathKey(session.cwd);
+  // Real / env-prefixed session ids encode `<machineId>/<envId>/<session>` before `:`.
+  const slashBeforeColon = (() => {
+    const colon = session.id.indexOf(":");
+    const head = colon >= 0 ? session.id.slice(0, colon) : session.id;
+    const parts = head.split("/");
+    return parts.length >= 2 ? { machineId: parts[0], envId: parts[1] } : null;
+  })();
+
+  let best: ProjectView | undefined;
+  let bestLen = -1;
+  for (const project of projects) {
+    for (const loc of project.locations) {
+      const envMatch = slashBeforeColon
+        ? loc.machineId === slashBeforeColon.machineId && loc.envId === slashBeforeColon.envId
+        : loc.machineName === session.machine;
+      if (!envMatch) continue;
+      const rootKey = normalizePathKey(loc.dir);
+      if (cwdKey === rootKey || isStrictAncestorPath(loc.dir, session.cwd)) {
+        if (rootKey.length > bestLen) {
+          best = project;
+          bestLen = rootKey.length;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function reattributeSessions(
+  sessions: SessionView[],
+  projects: readonly ProjectView[],
+  opts: {
+    removedProjectId?: string;
+    removedProjectName?: string;
+    onlyMatchingProjectId?: string;
+    restoredId?: string;
+    restoredSessionIds?: ReadonlySet<string>;
+  },
+) {
+  for (const s of sessions) {
+    if (s.role === "super") continue;
+    const deepest = deepestProjectForSession(projects, s);
+
+    if (opts.removedProjectId) {
+      const belonged =
+        s.projectId === opts.removedProjectId || (!s.projectId && s.project === opts.removedProjectName);
+      if (!belonged) continue;
+      if (deepest) {
+        s.projectId = deepest.id;
+        s.project = deepest.name;
+      } else {
+        s.projectId = undefined;
+        s.project = "";
+      }
+      continue;
+    }
+
+    if (opts.onlyMatchingProjectId) {
+      if (s.ended || s.role === "worker") continue;
+      if (deepest?.id === opts.onlyMatchingProjectId) {
+        s.projectId = deepest.id;
+        s.project = deepest.name;
+      }
+      continue;
+    }
+
+    if (opts.restoredId) {
+      if (deepest) {
+        // Respect a deeper nested active project if one exists; otherwise re-attach to restored.
+        if (deepest.id === opts.restoredId || opts.restoredSessionIds?.has(s.id)) {
+          s.projectId = deepest.id;
+          s.project = deepest.name;
+        }
+      } else if (opts.restoredSessionIds?.has(s.id) && (!s.projectId || s.projectId === opts.restoredId)) {
+        const restored = projects.find((p) => p.id === opts.restoredId);
+        if (restored) {
+          s.projectId = restored.id;
+          s.project = restored.name;
+        }
+      }
+    }
   }
 }
 

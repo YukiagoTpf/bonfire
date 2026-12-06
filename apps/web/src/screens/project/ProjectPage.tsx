@@ -4,6 +4,7 @@ import { clock } from "@/model/format";
 import { useHub, useTransport, useWatchLedger } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
+import { canRemoveProject } from "@/model/removeProject";
 import { isLaunchEnv, projectById, sessionProjectKey } from "@/model/selectors";
 import type { ProjectLocationView } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
@@ -11,9 +12,9 @@ import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AddIcon, AskKeeperIcon, BackIcon, ChangesIcon, CopyIcon, DoneIcon, MoreIcon, PinIcon, RenameIcon, UnpinIcon } from "@/ui/icons";
+import { AddIcon, AskKeeperIcon, BackIcon, ChangesIcon, CopyIcon, DoneIcon, MoreIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
-import { Menu, MenuItem, MenuSeparator } from "@/ui/Menu";
+import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
@@ -29,7 +30,8 @@ import NewSessionForm from "../main/NewSessionForm";
 import { ConnectionLine, type OpenSession } from "../main/parts";
 import { LedgerLogTab } from "./LedgerLogTab";
 import { LedgerNotesTab } from "./LedgerNotesTab";
-import { EndedSessionsDisclosure, RenameProjectSheet } from "./ProjectActions";
+import { EndedSessionsDisclosure } from "./ProjectActions";
+import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet } from "./ProjectDialogs";
 import { formatLocation } from "./projectState";
 import { ProjectTasksTab } from "./ProjectTasksTab";
 
@@ -43,8 +45,8 @@ export interface ProjectPageProps {
   initialTab?: ProjectSegment;
   /** Gallery preview hook: pre-opens the note editor with a simulated conflict banner. */
   initialConflictNoteId?: string;
-  /** Gallery preview hook: pre-opens rename sheet. */
-  initialSheet?: "rename";
+  /** Gallery preview hook: pre-opens rename or remove dialog. */
+  initialSheet?: "rename" | "remove";
   /** Layout H ask controls (kept optional for callers). */
   asks?: AskControls;
   /** Back action (shown in header on phone; omitted on Fold right pane and Layout I inspector). */
@@ -56,6 +58,7 @@ export interface ProjectPageProps {
   sunken?: boolean;
   onOpenSession: OpenSession;
   onOpenProject?: (projectId: string) => void;
+  onRemoved?: (projectId: string) => void;
   onOpenBoard?: (boardId: string) => void;
   onDispatch?: (projectId: string) => void;
   onNewSession?: (projectId: string) => void;
@@ -83,6 +86,7 @@ export function ProjectPage({
   sunken = false,
   onOpenSession,
   onOpenProject,
+  onRemoved,
   onOpenBoard,
   onDispatch,
   onNewSession,
@@ -105,7 +109,7 @@ export function ProjectPage({
   const [tab, setTab] = useState<ProjectSegment>(initial);
   const [highlightTaskId, setHighlightTaskId] = useState<string | undefined>();
   const [allLocations, setAllLocations] = useState(false);
-  const [sheet, setSheet] = useState<"rename" | "new-session" | null>(initialSheet ?? null);
+  const [sheet, setSheet] = useState<"rename" | "remove" | "new-session" | null>(initialSheet ?? null);
   const pageScroll = useScrollEdgeKey(mode === "page" ? projectId : undefined);
   const { scroller, onScroll } = useScreenScroll(`project-page:${mode}:${projectId}`);
 
@@ -153,36 +157,31 @@ export function ProjectPage({
 
   const menu = (
     <Menu trigger={<IconButton icon={MoreIcon} size="sm" label={`${project.name} 的更多操作`} noTooltip />}>
-      {canLaunch ? (
-        <MenuItem
-          icon={AddIcon}
-          onSelect={() => {
-            if (onNewSession) onNewSession(project.id);
-            else setSheet("new-session");
-          }}
-        >
-          在这个项目里新建会话
-        </MenuItem>
-      ) : null}
-      {hub.hub.caps.teams && canWrite && onDispatch ? (
-        <MenuItem icon={AskKeeperIcon} onSelect={() => onDispatch(project.id)}>
-          {`派活给 ${NAMES.keeper(project.name)}`}
-        </MenuItem>
-      ) : null}
-      <MenuItem
-        icon={project.pinned ? UnpinIcon : PinIcon}
-        onSelect={() => transport.setProjectPinned(project.id, !project.pinned)}
-      >
-        {project.pinned ? "取消置顶" : "置顶项目"}
-      </MenuItem>
-      {hasLedger && isOwner ? (
-        <>
-          <MenuSeparator />
-          <MenuItem icon={RenameIcon} disabled={!hub.hub.connected} onSelect={() => setSheet("rename")}>
-            改项目名
-          </MenuItem>
-        </>
-      ) : null}
+      <ProjectMenuItems
+        project={project}
+        topItems={
+          <>
+            {canLaunch ? (
+              <MenuItem
+                icon={AddIcon}
+                onSelect={() => {
+                  if (onNewSession) onNewSession(project.id);
+                  else setSheet("new-session");
+                }}
+              >
+                在这个项目里新建会话
+              </MenuItem>
+            ) : null}
+            {hub.hub.caps.teams && canWrite && onDispatch ? (
+              <MenuItem icon={AskKeeperIcon} onSelect={() => onDispatch(project.id)}>
+                {`派活给 ${NAMES.keeper(project.name)}`}
+              </MenuItem>
+            ) : null}
+          </>
+        }
+        onRename={() => setSheet("rename")}
+        onRemove={() => setSheet("remove")}
+      />
     </Menu>
   );
 
@@ -334,6 +333,21 @@ export function ProjectPage({
           open={sheet === "rename"}
           onOpenChange={(open) => {
             if (!open) setSheet(null);
+          }}
+        />
+      ) : null}
+
+      {canRemoveProject(hub.hub) ? (
+        <RemoveProjectDialog
+          key={`remove-${project.id}`}
+          project={project}
+          open={sheet === "remove"}
+          onOpenChange={(open) => {
+            if (!open) setSheet(null);
+          }}
+          onRemoved={(id) => {
+            if (onRemoved) onRemoved(id);
+            else onBack?.();
           }}
         />
       ) : null}

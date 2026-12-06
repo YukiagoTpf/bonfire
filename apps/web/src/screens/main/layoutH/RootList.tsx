@@ -1,11 +1,12 @@
-import { use, useLayoutEffect, useRef } from "react";
+import { use, useLayoutEffect, useRef, useState } from "react";
 
 import { ago } from "@/model/format";
 import { useHub } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
+import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, lastWords, projectById } from "@/model/selectors";
-import type { HubSnapshot } from "@/model/types";
+import type { HubSnapshot, ProjectView } from "@/model/types";
 import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
@@ -15,12 +16,14 @@ import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { AddIcon, AskKeeperIcon, BoardIcon, ForwardIcon, SettingsIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow } from "@/ui/ListRow";
+import { ContextMenu } from "@/ui/Menu";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { StateLabel } from "@/ui/StatusDot";
 
 import { BoardEntryRow } from "../../board/BoardEntryRow";
 import { boardEntryTitle, boardsWaitingTotal } from "../../board/boardState";
 import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
+import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "../../project/ProjectDialogs";
 import { PairRequestCards } from "../PairRequests";
 import { DraftMark } from "../DraftMark";
 import { projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
@@ -85,6 +88,7 @@ export function RootList({
   onOpenFireKeeper,
   onJumpAsk,
   onOpenProject,
+  onProjectRemoved,
   onOpenSession,
   onOpenSolo,
   onOpenBoard,
@@ -104,6 +108,7 @@ export function RootList({
   onOpenFireKeeper: () => void;
   onJumpAsk: (item: NeedYouItem) => void;
   onOpenProject: (repo: Repo) => void;
+  onProjectRemoved?: (projectId: string) => void;
   onOpenSession: OpenSession;
   onOpenSolo: () => void;
   onOpenBoard?: (boardId: string) => void;
@@ -164,6 +169,8 @@ export function RootList({
 
   const navCompact = variant === "fold";
   const soloContainerRef = useRef<HTMLDivElement>(null);
+  const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
+  const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
 
   return (
     <div data-root-list="" className="flex h-full min-h-0 flex-col bg-bg">
@@ -344,8 +351,9 @@ export function RootList({
                       treeState === "idle" ? "" : STATE_WORDS[treeState],
                       hasDraft ? "草稿" : "",
                     ].filter(Boolean);
-                    return (
-                      <li key={repo.key} data-repo={repo.key}>
+                    const canonical = hub.hub.caps.ledger ? projectById(hub, repo.projectId) : undefined;
+                    const rowItem = (
+                      <li data-repo={repo.key}>
                         <ListRow
                           look="inset"
                           size="md"
@@ -359,6 +367,33 @@ export function RootList({
                           onOpen={() => onOpenProject(repo)}
                         />
                       </li>
+                    );
+                    if (!canonical) {
+                      return (
+                        <li key={repo.key} data-repo={repo.key}>
+                          <ListRow
+                            look="inset"
+                            size="md"
+                            avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
+                            title={repo.project}
+                            subtitle={subtitle}
+                            meta={rowMeta}
+                            chevron
+                            selected={selectedProjectKey === repo.key}
+                            label={`${repo.project}，${spokenParts.join("，")}`}
+                            onOpen={() => onOpenProject(repo)}
+                          />
+                        </li>
+                      );
+                    }
+                    return (
+                      <ContextMenu key={repo.key} trigger={rowItem}>
+                        <ProjectMenuItems
+                          project={canonical}
+                          onRename={() => setMenuTarget({ project: canonical, sheet: "rename" })}
+                          onRemove={() => setMenuTarget({ project: canonical, sheet: "remove" })}
+                        />
+                      </ContextMenu>
                     );
                   })}
                 </ul>
@@ -425,6 +460,27 @@ export function RootList({
           ) : null}
         </div>
       </div>
+      {activeMenuProject && hub.hub.caps.ledger && hub.hub.role === "owner" ? (
+        <RenameProjectSheet
+          key={`rename-${activeMenuProject.id}-${activeMenuProject.rev}`}
+          project={activeMenuProject}
+          open={menuTarget?.sheet === "rename"}
+          onOpenChange={(open) => {
+            if (!open) setMenuTarget(null);
+          }}
+        />
+      ) : null}
+      {activeMenuProject && canRemoveProject(hub.hub) ? (
+        <RemoveProjectDialog
+          key={`remove-${activeMenuProject.id}`}
+          project={activeMenuProject}
+          open={menuTarget?.sheet === "remove"}
+          onOpenChange={(open) => {
+            if (!open) setMenuTarget(null);
+          }}
+          onRemoved={onProjectRemoved}
+        />
+      ) : null}
     </div>
   );
 }

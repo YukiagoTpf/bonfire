@@ -37,7 +37,7 @@ type FoldDetail =
   | { kind: "session"; id: string; jumpSeq?: number }
   | { kind: "board"; id: string }
   | { kind: "no-smith"; repoKey: string }
-  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" }
+  | { kind: "project"; id: string; tab?: ProjectSegment; conflictNoteId?: string; sheet?: "rename" | "remove" }
   | { kind: "manage"; plugins?: PluginsInitial | true; addSpaceSheet?: boolean };
 
 type RightOverlay =
@@ -196,6 +196,33 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     setDetail({ kind: "project", id: projectId, tab });
   };
 
+  const leftFrameBelongsToProject = (frame: LeftFrame, projectId: string): boolean => {
+    if (frame.kind !== "project") return false;
+    const matched = repos.find((r) => r.key === frame.repoKey);
+    return (matched?.projectId ?? frame.repoKey) === projectId;
+  };
+
+  const handleProjectRemoved = (projectId: string) => {
+    const hadLeftFrame = leftStack.some((f) => leftFrameBelongsToProject(f, projectId));
+    setLeftStack((cur) => {
+      const idx = cur.findIndex((f) => leftFrameBelongsToProject(f, projectId));
+      return idx >= 0 ? cur.slice(0, idx) : cur;
+    });
+    setDetail((cur) => {
+      if (cur.kind === "project" && cur.id === projectId) return { kind: "fire-keeper" };
+      if (cur.kind === "no-smith") {
+        const matched = repos.find((r) => r.key === cur.repoKey);
+        if ((matched?.projectId ?? cur.repoKey) === projectId) return { kind: "fire-keeper" };
+      }
+      if (cur.kind === "session" && hadLeftFrame) {
+        const s = sessionById(hub, cur.id);
+        if (s?.role === "keeper") return { kind: "fire-keeper" };
+      }
+      return cur;
+    });
+    setRightOverlay(null);
+  };
+
   const openAddedProject = (project: ProjectView | string) => {
     const projectId = typeof project === "string" ? project : project.id;
     const latest = transport.getSnapshot();
@@ -239,6 +266,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           }}
           onJumpAsk={handleJumpAsk}
           onOpenProject={openProjectFromRoot}
+          onProjectRemoved={handleProjectRemoved}
           onOpenSession={(id) => openSession(id)}
           onOpenSolo={() => setLeftStack([{ kind: "solo" }])}
           onOpenBoard={(id) => {
@@ -298,6 +326,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
               setRightOverlay(null);
               setDetail({ kind: "board", id });
             }}
+            onProjectRemoved={handleProjectRemoved}
           />
         ) : (
           <SoloPage asks={asks} onOpen={(id) => openSession(id)} onBack={popToHere} backLabel={rootTitle} short={short} />
@@ -352,6 +381,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           onOpenSession={(id) => openSession(id)}
           onOpenWorker={(workerId) => setRightOverlay({ kind: "worker", id: workerId, backLabel: leaderLabel })}
           onOpenProject={(id, tab) => openProjectPage(id, tab)}
+          onProjectRemoved={handleProjectRemoved}
           onDispatch={(pid) => openDispatch(pid)}
           onSmithStarted={replaceWithSmith}
         />
@@ -389,6 +419,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
           short={short}
           onOpenSession={(id) => openSession(id)}
           onOpenProject={(id) => openProjectPage(id)}
+          onRemoved={handleProjectRemoved}
           onOpenBoard={(id) => {
             setRightOverlay(null);
             setDetail({ kind: "board", id });

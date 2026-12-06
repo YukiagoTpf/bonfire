@@ -1179,6 +1179,7 @@ const DEFAULT_CAPS: HubCapabilities = {
   plugins: false,
   hubPlugins: false,
   addProject: false,
+  removeProject: false,
 };
 
 const PROTO_TASK_STATE: Partial<Record<PTaskState, TaskState>> = {

@@ -26,7 +26,7 @@ export interface Names {
 
 export const NAMES: Names = {
   superAgent: SUPERAGENT_NAME,
-  keeper: (project) => `${project} Smith`,
+  keeper: (project) => (project ? `${project} Smith` : "独行 Smith"),
   keeperWord: "Smith",
   waiting: ATTENTION_WORD.waiting,
   pending: {
@@ -49,7 +49,7 @@ const IN_USE: NamesInUse = {
   ...NAMES,
   session: (s) => {
     if (s.role === "super") return NAMES.superAgent;
-    if (s.role === "keeper") return NAMES.keeper(s.project);
+    if (s.role === "keeper") return s.project ? NAMES.keeper(s.project) : s.titleByUser ? s.title : s.brief?.goal || s.title || NAMES.keeper("");
     return s.titleByUser ? s.title : s.brief?.goal || s.title;
   },
   attention: (a) => ATTENTION_WORD[a],

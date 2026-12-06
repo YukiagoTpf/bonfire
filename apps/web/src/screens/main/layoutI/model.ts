@@ -386,10 +386,18 @@ export function treeReposOf(hub: HubSnapshot, machineId?: string): Repo[] {
   });
 }
 
-/** Live solo sessions (独行) listed in their own sidebar section, stably ordered. */
+function isLiveSoloOrOrphaned(hub: HubSnapshot, s: Session): boolean {
+  if (s.ended || s.attention === "archived" || s.role === "super" || s.role === "worker") return false;
+  if (s.role === "solo") return true;
+  if (!hub.hub.caps.ledger) return false;
+  const key = sessionProjectKey(hub, s);
+  return !key || !hub.projects.some((p) => p.id === key);
+}
+
+/** Live solo or ungrouped sessions (独行) listed in their own sidebar section, stably ordered. */
 export function soloSessionsOf(hub: HubSnapshot, machineId?: string): Session[] {
   const order = machineId
     ? (a: Session, b: Session) => Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b)
     : byStart;
-  return homeSessions(hub).filter((s) => s.role === "solo" && !s.ended && s.attention !== "archived").sort(order);
+  return homeSessions(hub).filter((s) => isLiveSoloOrOrphaned(hub, s)).sort(order);
 }

@@ -5,6 +5,7 @@ import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
 import { outgoingMessagesFor, retryOutgoingMessage, useOutgoingMessages } from "@/model/outgoingMessages";
 import { projectById, sessionById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
+import { hasUserTrouble } from "@/model/trouble";
 import { appendWithdrawn, failureText, interruptFailureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
 import { BUSY_WAY, permissionModeName, SEND_WHILE_WORKING } from "@/model/words";
@@ -50,6 +51,7 @@ import { ChatExtras, withTarget } from "./ChatExtras";
 import { ChatTimeline } from "./ChatTimeline";
 import { Timeline } from "./Timeline";
 import { SessionCwdProvider } from "./ToolCalls";
+import { SessionTroubleNotice } from "./TroubleNotice";
 import { WorkerDisclosure } from "./WorkerDisclosure";
 import { WorkerPane } from "./WorkerPane";
 
@@ -187,6 +189,7 @@ export function SessionView({
       const target =
         root.querySelector<HTMLElement>("[data-pending-card]") ??
         root.querySelector<HTMLElement>("[data-pinned-ask]") ??
+        root.querySelector<HTMLElement>("[data-trouble-notice]") ??
         root.querySelector<HTMLElement>("[data-ask-line]");
       if (!target) return;
       target.scrollIntoView?.({ block: "center" });
@@ -212,8 +215,11 @@ export function SessionView({
   };
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
   const shownWorker = teamTab ? workers.find((w) => w.id === openWorkerId) : undefined;
+  const userTroubled = hasUserTrouble(hub, session);
+  const hideDuplicateResume = Boolean(userTroubled && session.trouble?.kind === "interrupted");
   const showPinnedAsk =
-    session.role === "keeper" || (session.role === "leader" && !session.escalation && !session.brief?.ask && workerAsks(hub, session).length > 0);
+    !userTroubled &&
+    (session.role === "keeper" || (session.role === "leader" && !session.escalation && !session.brief?.ask && workerAsks(hub, session).length > 0));
   const openWorkerOrSession = (id: string) => {
     if (workers.some((w) => w.id === id)) {
       if (teamTab) setOpenWorkerId(id);
@@ -327,35 +333,38 @@ export function SessionView({
                 <PinnedAsk session={session} onOpenWorker={openWorkerOrSession} />
               </SessionCwdProvider>
             ) : null}
-            <SessionComposer
-              key={session.id}
-              field={composer}
-              resumeSecondary={endedComposer !== undefined}
-              files={files}
-              chat={chat}
-              draft={draft}
-              onDraft={setDraft}
-              onDraftComposition={setDraftComposing}
-              suggestions={detail.suggestions ?? []}
-              session={session}
-              notice={notice}
-              onNotice={setNotice}
-              onSentBubble={() => requestAnimationFrame(scrollToBottom)}
-              compact={compact}
-              compactRing={compaction.ring}
-              defaultContextOpen={defaultContextOpen}
-              stopping={composerStopping}
-              pointer={
-                pendingOut ? (
-                  // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
-                  <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
-                    {names.pending[pendingOut]}
-                  </Notice>
-                ) : (
-                  (composerAccessory ?? null)
-                )
-              }
-            />
+            <SessionTroubleNotice session={session} />
+            {hideDuplicateResume ? null : (
+              <SessionComposer
+                key={session.id}
+                field={composer}
+                resumeSecondary={endedComposer !== undefined}
+                files={files}
+                chat={chat}
+                draft={draft}
+                onDraft={setDraft}
+                onDraftComposition={setDraftComposing}
+                suggestions={detail.suggestions ?? []}
+                session={session}
+                notice={notice}
+                onNotice={setNotice}
+                onSentBubble={() => requestAnimationFrame(scrollToBottom)}
+                compact={compact}
+                compactRing={compaction.ring}
+                defaultContextOpen={defaultContextOpen}
+                stopping={composerStopping}
+                pointer={
+                  pendingOut ? (
+                    // Not read out each time it shows: the card itself was (ui-guidelines 5.9).
+                    <Notice tone="info" live={false} onOpen={() => showPendingCard(scroller.current?.firstElementChild ?? null)}>
+                      {names.pending[pendingOut]}
+                    </Notice>
+                  ) : (
+                    (composerAccessory ?? null)
+                  )
+                }
+              />
+            )}
             {session.ended ? endedComposer : null}
           </div>
         </div>

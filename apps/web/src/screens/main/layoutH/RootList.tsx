@@ -6,6 +6,7 @@ import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { hasSessionDraft, lastWords, projectById } from "@/model/selectors";
+import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
 import type { HubSnapshot, ProjectView } from "@/model/types";
 import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
 import { ProjectAvatar } from "@/ui/Avatar";
@@ -33,7 +34,8 @@ import { PlatformSettings } from "../platformSettings";
 import { fleetLine } from "./FireKeeperPage";
 import "./safeArea.css";
 import { SoloRow, type AskControls } from "./rows";
-import { needYouItems, type NeedYouItem } from "./useAsks";
+import { needYouItems, partitionNeedYou, type NeedYouItem } from "./useAsks";
+import { BatchInterruptedNotice, TroubleText } from "../../session/TroubleNotice";
 import { useScreenScroll } from "./useScreenScroll";
 import { useScrollEdgeKey } from "./useScrollEdge";
 
@@ -41,7 +43,7 @@ const SHOW_SOLO_LIMIT = 6;
 
 /** No sessions anywhere except the Fire Keeper. */
 export function nothingAtAll(hub: HubSnapshot): boolean {
-  return hub.sessions.every((s) => s.role === "super" || s.role === "worker" || s.ended);
+  return hub.sessions.every((s) => s.role === "super" || s.role === "worker" || !isLiveOrUserTroubled(hub, s));
 }
 
 /** Empty hub prompt (ui-guidelines 5.1, 1.6). */
@@ -137,11 +139,12 @@ export function RootList({
     }
   }, [focus, scroller]);
 
-  const runningFk = hub.sessions.find((s) => s.role === "super" && !s.ended && s.attention !== "archived");
+  const runningFk = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
   const needYou = needYouItems(hub);
+  const needYouEntries = partitionNeedYou(needYou, hub);
   const waitingBoards = hub.boards.filter((b) => b.waiting > 0);
   const idleBoards = hub.boards.filter((b) => b.waiting === 0);
-  const waitingCount = needYou.length + boardsWaitingTotal(waitingBoards);
+  const waitingCount = needYouEntries.length + boardsWaitingTotal(waitingBoards);
   const rawRepos = treeReposOf(hub, localMachine);
   const repos = [...rawRepos].sort((a, b) => {
     const ap = projectById(hub, a.projectId)?.pinned ? 1 : 0;
@@ -155,8 +158,13 @@ export function RootList({
   const hasLedger = hub.hub.caps.ledger;
   const fkLast = runningFk ? lastWords(hub, runningFk.id) || runningFk.brief?.now : undefined;
   const fleet = fleetLine(hub);
+  const fkTroubled = Boolean(runningFk && hasUserTrouble(hub, runningFk));
   const fkSubtitle = runningFk ? (
-    runningFk.attention === "working" ? (
+    fkTroubled && runningFk.trouble ? (
+      <span className="text-waiting-text">
+        <TroubleText trouble={runningFk.trouble} />
+      </span>
+    ) : runningFk.attention === "working" ? (
       <StateLabel tone="working">{runningFk.activity || "正在回复"}</StateLabel>
     ) : (
       fkLast || fleet || `随手记、问问题，由你确认后转交给 ${NAMES.keeperWord}`
@@ -232,7 +240,7 @@ export function RootList({
                 subtitle={fkSubtitle}
                 meta={runningFk && hasSessionDraft(runningFk) ? <DraftMark /> : undefined}
                 time={runningFk ? ago(runningFk.updatedAt, hub.now) : undefined}
-                tone={runningFk?.attention === "working" ? "working" : undefined}
+                tone={fkTroubled ? "waiting" : runningFk?.attention === "working" ? "working" : undefined}
                 chevron={variant === "phone"}
                 selected={selectedFireKeeper}
                 label={
@@ -255,7 +263,20 @@ export function RootList({
               </div>
               {waitingCount === 0 ? <p className="px-1 text-sm text-secondary">现在没有需要你回答的会话</p> : <div className="rounded-lg bg-surface-sunken py-1">
                 <ul className="flex flex-col gap-0.5">
-                  {needYou.map((item) => {
+                  {needYouEntries.map((entry) => {
+                    if (entry.kind === "batch") {
+                      return (
+                        <li key={entry.group.key} data-row={entry.group.key} className="py-1">
+                          <BatchInterruptedNotice
+                            group={entry.group}
+                            variant="list"
+                            selectedSessionId={selectedSessionId}
+                            onSelect={onJumpAsk}
+                          />
+                        </li>
+                      );
+                    }
+                    const item = entry.item;
                     const active = selectedSessionId === item.session.id;
                     return (
                       <li key={item.session.id} data-row={item.session.id} className="flex">
@@ -263,7 +284,7 @@ export function RootList({
                           type="button"
                           data-need-you={item.session.id}
                           aria-current={active ? "true" : undefined}
-                          aria-label={`${item.title}，${item.where}，${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
+                          aria-label={`${item.title}，${item.where ? `${item.where}，` : ""}${item.question}${hasSessionDraft(item.session) ? "，草稿" : ""}`}
                           onClick={() => onJumpAsk(item)}
                           className={cn(
                             "mx-1 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left outline-none select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
@@ -276,7 +297,10 @@ export function RootList({
                               <span className="min-w-0 flex-1 truncate text-base font-medium text-text">{item.title}</span>
                               {hasSessionDraft(item.session) ? <DraftMark /> : null}
                             </span>
-                            <span className="truncate text-sm text-secondary">{`${item.where} · ${item.question}`}</span>
+                            <span className="truncate text-sm text-secondary">
+                              {item.where ? `${item.where} · ` : null}
+                              {item.trouble ? <TroubleText trouble={item.trouble} /> : item.question}
+                            </span>
                           </span>
                           <ForwardIcon aria-hidden className="size-3.5 shrink-0 text-tertiary" />
                         </button>

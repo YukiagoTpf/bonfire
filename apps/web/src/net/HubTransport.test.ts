@@ -33,6 +33,7 @@ import {
   FireKeeperSwapStatusSchema,
   ProjectLocationSchema,
   ProjectSchema,
+  TaskState as PTaskState,
 } from "@/protocol/bonfire/v1/ledger_pb";
 import {
   HubPluginAgentCallSchema,
@@ -1482,5 +1483,66 @@ describe("HubTransport", () => {
 
     t.stop();
     disconnected.stop();
+  });
+
+  it("negotiates trouble capability and sends NudgeSession and ResolveTrouble without retrying", async () => {
+    expect(CAPABILITIES).toContain("trouble");
+
+    const { t, last } = setup();
+    const sock = last();
+    await sock.welcome("Firelink", { role: DeviceRole.OWNER, capabilities: ["runtime", "ledger", "trouble"] });
+    await flush();
+    sock.okAll("subscribe");
+    await flush();
+
+    expect(t.getSnapshot().hub.caps.trouble).toBe(true);
+    const clientHello = sock.requests("clientHello").at(-1);
+    if (clientHello?.body.case !== "clientHello") throw new Error("expected clientHello");
+    expect(clientHello.body.value.capabilities).toContain("trouble");
+
+    const nudgePromise = t.nudgeSession(KEY);
+    await flush();
+    const nudgeReq = sock.requests("nudgeSession").at(-1)!;
+    expect(nudgeReq.body.case).toBe("nudgeSession");
+    if (nudgeReq.body.case !== "nudgeSession") throw new Error("expected nudgeSession");
+    expect(nudgeReq.body.value.session).toMatchObject({ machineId: "m1", envId: "native", sessionId: "claude:a" });
+    sock.reply(nudgeReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await nudgePromise;
+
+    const resolveAck = t.resolveTrouble(KEY);
+    await flush();
+    const ackReq = sock.requests("resolveTrouble").at(-1)!;
+    if (ackReq.body.case !== "resolveTrouble") throw new Error("expected resolveTrouble");
+    expect(ackReq.body.value.session).toMatchObject({ machineId: "m1", envId: "native", sessionId: "claude:a" });
+    expect(ackReq.body.value.taskState).toBe(PTaskState.UNSPECIFIED);
+    sock.reply(ackReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await resolveAck;
+
+    const resolveDone = t.resolveTrouble(KEY, "done");
+    await flush();
+    const doneReq = sock.requests("resolveTrouble").at(-1)!;
+    if (doneReq.body.case !== "resolveTrouble") throw new Error("expected resolveTrouble");
+    expect(doneReq.body.value.taskState).toBe(PTaskState.DONE);
+    sock.reply(doneReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await resolveDone;
+
+    const resolveFailed = t.resolveTrouble(KEY, "failed");
+    await flush();
+    const failedReq = sock.requests("resolveTrouble").at(-1)!;
+    if (failedReq.body.case !== "resolveTrouble") throw new Error("expected resolveTrouble");
+    expect(failedReq.body.value.taskState).toBe(PTaskState.FAILED);
+    sock.reply(failedReq.id, { case: "ok", value: create(OkSchema, {}) });
+    await resolveFailed;
+
+    // In-flight drop yields MaybeDoneError and never auto-retries on reconnect.
+    const dropCall = t.nudgeSession(KEY);
+    await flush();
+    sock.serverClose(1006);
+    await expect(dropCall).rejects.toBeInstanceOf(MaybeDoneError);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await online(last());
+    expect(last().requests("nudgeSession")).toHaveLength(0);
+
+    t.stop();
   });
 });

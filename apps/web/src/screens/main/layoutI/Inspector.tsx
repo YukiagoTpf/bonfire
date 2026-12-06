@@ -252,6 +252,11 @@ export function LeaderChecklist({ session }: { session: Session }) {
                   <AlertIcon aria-hidden className="size-3.5 shrink-0" />
                   {TASK_STATE_WORD.failed}
                 </span>
+              ) : task.state === "interrupted" ? (
+                <span className="inline-flex items-center gap-1.5 text-warning">
+                  <AlertIcon aria-hidden className="size-3.5 shrink-0" />
+                  {TASK_STATE_WORD.interrupted}
+                </span>
               ) : (
                 <StateLabel tone={TASK_STATE_TONE[task.state]}>{TASK_STATE_WORD[task.state]}</StateLabel>
               )}

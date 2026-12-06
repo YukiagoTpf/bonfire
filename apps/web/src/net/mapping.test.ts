@@ -50,6 +50,8 @@ import {
   SessionRole,
   SessionState,
   SessionSummarySchema,
+  SessionTroubleKind,
+  SessionTroubleSchema,
   StepKind,
   StepSchema,
   TeamCountsSchema,
@@ -1088,5 +1090,107 @@ describe("background task mapping", () => {
         },
       ],
     });
+  });
+
+  it("maps SessionSummary.trouble, TaskState.INTERRUPTED, and trouble hub capability", () => {
+    const stalled = summary("claude:stalled", {
+      state: SessionState.WORKING,
+      attention: Attention.WAITING_ON_YOU,
+      trouble: create(SessionTroubleSchema, {
+        kind: SessionTroubleKind.STALLED,
+        sinceMs: 120_000n,
+        step: 2,
+        parentTold: false,
+        nudgedAtMs: 90_000n,
+      }),
+    });
+    const interrupted = summary("codex:intr", {
+      hostStatus: HostStatus.NOT_RUNNING,
+      attention: Attention.WAITING_ON_YOU,
+      trouble: create(SessionTroubleSchema, {
+        kind: SessionTroubleKind.INTERRUPTED,
+        sinceMs: 300_000n,
+        batchId: "batch-herdr-1",
+        batchSize: 3,
+      }),
+    });
+    const parentTold = summary("codex:child", {
+      role: SessionRole.WORKER,
+      parent: ref("claude:stalled"),
+      state: SessionState.WORKING,
+      attention: Attention.RUNNING,
+      trouble: create(SessionTroubleSchema, {
+        kind: SessionTroubleKind.STALLED,
+        sinceMs: 60_000n,
+        step: 1,
+        parentTold: true,
+      }),
+    });
+    const task = create(TaskSchema, {
+      id: "task-intr",
+      projectId: "proj-1",
+      goal: "Fix interrupt",
+      state: PTaskState.INTERRUPTED,
+      leaderSessionId: "m1/native/claude:stalled",
+      dir: "/home/me/acme-api",
+      createdAtMs: 1_000n,
+      updatedAtMs: 5_000n,
+      rev: 2n,
+    });
+
+    const fleet = fleetOf({
+      projects: [create(ProjectSchema, { id: "proj-1", name: "acme-api" })],
+      tasks: [task],
+      sessions: [stalled, interrupted, parentTold],
+    });
+
+    const defaultSnap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 900_000,
+    });
+    expect(defaultSnap.hub.caps.trouble).toBe(false);
+    expect(defaultSnap.sessions.find((s) => s.id === "m1/native/claude:stalled")?.trouble).toEqual({
+      kind: "stalled",
+      sinceMs: 120_000,
+      step: 2,
+      parentTold: false,
+      nudgedAtMs: 90_000,
+    });
+    expect(defaultSnap.sessions.find((s) => s.id === "m1/native/codex:intr")).toMatchObject({
+      ended: true,
+      attention: "waiting",
+      trouble: {
+        kind: "interrupted",
+        sinceMs: 300_000,
+        step: 0,
+        parentTold: false,
+        batchId: "batch-herdr-1",
+        batchSize: 3,
+      },
+    });
+    expect(defaultSnap.sessions.find((s) => s.id === "m1/native/codex:child")?.trouble).toEqual({
+      kind: "stalled",
+      sinceMs: 60_000,
+      step: 1,
+      parentTold: true,
+    });
+
+    const troubleSnap = toSnapshot({
+      fleet,
+      sessions: new Map(),
+      open: new Set(),
+      placed: new Map(),
+      hubName: "Firelink",
+      connected: true,
+      now: 900_000,
+      caps: { ledger: true, trouble: true },
+    });
+    expect(troubleSnap.hub.caps.trouble).toBe(true);
+    expect(troubleSnap.tasks[0]?.state).toBe("interrupted");
   });
 });

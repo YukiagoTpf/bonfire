@@ -65,14 +65,15 @@ export function groupNotes(notes: readonly LedgerNote[], steadyIds?: ReadonlyMap
 }
 
 const ACTIVE_TASK_RANK: Partial<Record<TaskState, number>> = {
-  waiting: 0,
-  review: 1,
-  working: 2,
-  planning: 3,
+  interrupted: 0,
+  waiting: 1,
+  review: 2,
+  working: 3,
+  planning: 4,
 };
 
 /**
- * Splits project tasks into active (waiting -> review -> working -> planning,
+ * Splits project tasks into active (interrupted -> waiting -> review -> working -> planning,
  * ties by updatedAt desc) and ended (done + failed, folded under 「已完成 N 个」).
  */
 export function partitionTasks(tasks: readonly TaskView[]): { active: TaskView[]; ended: TaskView[] } {

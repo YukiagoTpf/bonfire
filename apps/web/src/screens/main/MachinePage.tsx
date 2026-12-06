@@ -3,6 +3,7 @@ import { useState } from "react";
 import { homeSessions } from "@/model/boards";
 import { useHub, useTransport } from "@/model/hub";
 import { isListed } from "@/model/selectors";
+import { isLiveOrUserTroubled } from "@/model/trouble";
 import { failureText } from "@/model/transport";
 import type { SessionView as Session } from "@/model/types";
 import { BoardEntryRow } from "@/screens/board/BoardEntryRow";
@@ -127,7 +128,9 @@ export function MachinePage({
 
   const machine = hub.machines.find((m) => m.name === name);
   const problems = setupProblemsCount(machine);
-  const here = homeSessions(hub).filter((s) => s.machine === name && isLiveSession(s)).sort(bySessionStart);
+  const here = homeSessions(hub)
+    .filter((s) => s.machine === name && isLiveOrUserTroubled(hub, s) && s.role !== "worker" && s.role !== "super")
+    .sort(bySessionStart);
   const boardsHere = machine ? hub.boards.filter((b) => b.machineId === machine.id) : [];
   const projectsHere = hub.projects.filter((p) => p.machines.includes(name));
   const shared = { asks, onOpen, dispatchTo, onDispatchTo: setDispatchTo };

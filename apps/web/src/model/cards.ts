@@ -7,9 +7,10 @@ import type { StateTone } from "@/ui/StatusDot";
 
 import { failedLine, resolutionLine } from "./answered";
 import { choicesOf } from "./choices";
-import { middleTruncate, rowTime } from "./format";
+import { middleTruncate, rowTime, stalledProgressText } from "./format";
 import { NAMES } from "./names";
 import { keeperState, keeperWhere, lastWords, leadersOf, sessionById, sessionName } from "./selectors";
+import { hasParentToldTrouble, hasUserTrouble, parentToldLabel, stalledParentToldText } from "./trouble";
 import type { Resolution, Transport } from "./transport";
 import type { AgentKind, HubSnapshot, InteractionView, SessionView } from "./types";
 import { ATTENTION_TONE, ATTENTION_WORD, permissionToolWords } from "./words";
@@ -26,6 +27,7 @@ export interface CardState {
   tone?: StateTone;
   text: string;
   detail?: string;
+  detailTone?: "warning";
   time?: CardTime;
 }
 
@@ -120,7 +122,15 @@ export function keeperRow(snapshot: HubSnapshot, keeper: SessionView): KeeperRow
  * counted: the user leaves them to their Leader, and when one's trouble
  * matters the Leader says so in its brief or asks.
  */
-function briefState(session: SessionView, now: number): CardState {
+function briefState(snapshot: HubSnapshot, session: SessionView, now: number): CardState {
+  if (hasParentToldTrouble(snapshot, session) && session.trouble) {
+    return {
+      tone: "working",
+      text: ATTENTION_WORD.working,
+      detail: stalledParentToldText(Math.max(0, now - session.trouble.sinceMs), parentToldLabel(snapshot, session)),
+      detailTone: "warning",
+    };
+  }
   const time: CardTime =
     session.attention === "working"
       ? { since: session.turnStartedAt ?? session.updatedAt, now, style: "for" }
@@ -140,7 +150,7 @@ export function leaderCard(snapshot: HubSnapshot, leader: SessionView): LeaderCa
     emoji: leader.emoji,
     title: sessionName(leader),
     now: now || "\u00a0",
-    state: briefState(leader, snapshot.now),
+    state: briefState(snapshot, leader, snapshot.now),
   };
 }
 
@@ -187,18 +197,35 @@ export function answerData(snapshot: HubSnapshot, session: SessionView): AnswerD
  * with the state's dot and words. A Worker is never named.
  */
 export function waitingCard(snapshot: HubSnapshot, session: SessionView, place: "home" | "beside"): WaitingCardData {
-  const at = session.escalation?.at ?? session.updatedAt;
+  const trouble = hasUserTrouble(snapshot, session) ? session.trouble : undefined;
   const isKeeper = session.role === "keeper";
+  const where = keeperWhere(snapshot, session);
+  const title = isKeeper ? `${NAMES.keeper(session.project)}${where ? ` · ${where}` : ""}` : sessionName(session);
+  if (trouble) {
+    const detail = [session.role === "solo" ? "独行" : null].filter(Boolean).join(" · ") || undefined;
+    const troubleTime: CardTime | undefined = trouble.kind === "interrupted" ? { since: trouble.sinceMs, now: snapshot.now, style: "ago" } : undefined;
+    return {
+      emoji: session.emoji,
+      title,
+      ask: trouble.kind === "stalled" ? stalledProgressText(Math.max(0, snapshot.now - trouble.sinceMs)) : "工作中中断了",
+      meta:
+        place === "home"
+          ? { text: session.project || sessionName(session), detail, ...(troubleTime ? { time: troubleTime } : {}) }
+          : { tone: "waiting", text: ATTENTION_WORD.waiting, ...(troubleTime ? { time: troubleTime } : {}) },
+      files: [],
+      answer: { kind: "open", label: "打开会话" },
+    };
+  }
+  const at = session.escalation?.at ?? session.updatedAt;
   const from = sessionById(snapshot, session.escalation?.fromId);
   const detail = [isKeeper && from ? `来自 Leader ${sessionName(from)}` : null, session.role === "solo" ? "独行" : null].filter(Boolean).join(" · ") || undefined;
   const card = escalationCard(snapshot, session);
   const permission = card?.kind === "permission" && card.state === "pending" ? card : undefined;
-  const where = keeperWhere(snapshot, session);
   return {
     emoji: session.emoji,
     subject: permission?.summary,
     card: card?.state === "pending" ? card.kind : undefined,
-    title: isKeeper ? `${NAMES.keeper(session.project)}${where ? ` · ${where}` : ""}` : sessionName(session),
+    title,
     // A permission says what it would run, in monospace (Android 11.7); a path keeps its end.
     ask: permission ? permissionToolWords(permission.tool).shortTitle : `${session.role === "leader" ? "Leader 求助：" : ""}${session.escalation?.text ?? session.brief?.ask ?? ""}`,
     code: permission ? (permission.tool === "edit" ? middleTruncate(permission.summary, 40) : permission.summary) : undefined,

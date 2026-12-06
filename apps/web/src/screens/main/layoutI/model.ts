@@ -1,6 +1,7 @@
 import { homeSessions } from "@/model/boards";
 import { sessionProjectKey, workersOf } from "@/model/selectors";
 import { runsOnMachine } from "@/model/localMachine";
+import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
 import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
 
 /** Synthetic sidebar workspace key for ungrouped solo sessions on a `ledger` hub (docs/layout.md §12.7). */
@@ -92,8 +93,9 @@ function lastTurnFailed(hub: HubSnapshot, s: Session): boolean {
   return Boolean(last?.blocks.some((b) => b.kind === "notice" && b.tone === "error"));
 }
 
-/** Waiting on the user: its own question, or for a Leader one of its Workers'. */
+/** Waiting on the user: its own question, user-facing trouble, or for a Leader one of its Workers'. */
 export function asks(hub: HubSnapshot, s: Session): boolean {
+  if (hasUserTrouble(hub, s)) return true;
   if (s.ended || s.role === "super") return false;
   if (s.attention === "waiting") return true;
   return s.role === "leader" && workerAsks(hub, s).length > 0;
@@ -101,13 +103,14 @@ export function asks(hub: HubSnapshot, s: Session): boolean {
 
 /**
  * The rule for who asks, shared by layouts H and I: the session to answer
- * for `s`, as the waiting card reads it. `s` when it asks itself; for a
- * Leader that does not but whose Worker does, the Leader with that
- * Worker's card as its escalation, so the answer goes to the card where it
- * lives (model/cards answer()) and the red dot is on the Leader's row
- * (Workers have no rows of their own).
+ * for `s`, as the waiting card reads it. `s` when it asks itself or has
+ * actionable trouble; for a Leader that does not but whose Worker does,
+ * the Leader with that Worker's card as its escalation, so the answer
+ * goes to the card where it lives (model/cards answer()) and the red dot
+ * is on the Leader's row (Workers have no rows of their own).
  */
 export function askTarget(hub: HubSnapshot, s: Session): { session: Session; worker?: Session } | undefined {
+  if (hasUserTrouble(hub, s)) return { session: s };
   if (s.ended || s.role === "super" || s.role === "worker") return undefined;
   if (s.attention === "waiting") {
     const from = s.escalation?.card ? hub.sessions.find((x) => x.id === s.escalation?.card?.sessionId && x.role === "worker") : undefined;
@@ -130,8 +133,8 @@ export function askTarget(hub: HubSnapshot, s: Session): { session: Session; wor
 
 /** A session's state; `own`: its own only, without a Worker's question rolled up (a Leader's header says what the Leader itself does). */
 export function sessionState(hub: HubSnapshot, s: Session, own = false): IState {
+  if (own ? (hasUserTrouble(hub, s) || (!s.ended && s.attention === "waiting")) : asks(hub, s)) return "asks";
   if (s.ended) return "ended";
-  if (own ? s.attention === "waiting" : asks(hub, s)) return "asks";
   if ((s.workers?.failed ?? 0) > 0 || lastTurnFailed(hub, s)) return "error";
   if (s.attention === "working") return "working";
   if (s.attention === "new") return "unseen";
@@ -142,35 +145,43 @@ const repoSmiths = (repo: Repo): Session[] => (repo.smiths && repo.smiths.length
 
 /** Everything in the repo rolled up: its Smith(s), its Leaders and their Workers, its solo sessions: the most pressing state of them all (docs/layout.md 12.5). Unreviewed notes/evidence never raise a red dot (4.3). */
 export function repoState(hub: HubSnapshot, repo: Repo): IState {
-  const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => !l.ended), ...repo.solo.filter((s) => !s.ended)];
+  const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l)), ...repo.solo.filter((s) => isLiveOrUserTroubled(hub, s))];
   const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
   return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
 }
 
-/** State inside a project's tree branch (Smiths, live Leaders, and their Workers; solo sessions live in 「独行」). */
+/** State inside a project's tree branch (Smiths, live/troubled Leaders, and their Workers; solo sessions live in 「独行」). */
 export function projectTreeState(hub: HubSnapshot, repo: Repo): IState {
-  const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => !l.ended)];
+  const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l))];
   const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
   return mostPressing([...all, ...workers].map((s) => sessionState(hub, s)));
 }
 
 /** Things inside a project's tree branch waiting on the user. */
 export function projectTreeAskCount(hub: HubSnapshot, repo: Repo): number {
-  const own = [...repoSmiths(repo), ...repo.leaders].filter((s) => !s.ended && s.attention === "waiting").length;
+  const own = [...repoSmiths(repo), ...repo.leaders].filter((s) => isLiveOrUserTroubled(hub, s) && (hasUserTrouble(hub, s) || s.attention === "waiting")).length;
   const fromWorkers = repo.leaders
-    .filter((l) => !l.ended && l.attention !== "waiting")
+    .filter((l) => !l.ended && !hasUserTrouble(hub, l) && l.attention !== "waiting")
     .reduce((n, l) => n + workerAsks(hub, l).length, 0);
-  return own + fromWorkers;
+  const workerTrouble = repo.leaders
+    .filter((l) => !l.ended)
+    .flatMap((l) => workersOf(hub, l.id))
+    .filter((w) => hasUserTrouble(hub, w)).length;
+  return own + fromWorkers + workerTrouble;
 }
 
 /** Things in the repo to answer, for the screen reader's 「有 2 件要你回答」. */
 export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
-  const own = [...repoSmiths(repo), ...repo.leaders, ...repo.solo].filter((s) => !s.ended && s.attention === "waiting").length;
+  const own = [...repoSmiths(repo), ...repo.leaders, ...repo.solo].filter((s) => isLiveOrUserTroubled(hub, s) && (hasUserTrouble(hub, s) || s.attention === "waiting")).length;
   // A Worker's card that its Leader does not pass up itself still counts once.
   const fromWorkers = repo.leaders
-    .filter((l) => !l.ended && l.attention !== "waiting")
+    .filter((l) => !l.ended && !hasUserTrouble(hub, l) && l.attention !== "waiting")
     .reduce((n, l) => n + workerAsks(hub, l).length, 0);
-  return own + fromWorkers;
+  const workerTrouble = repo.leaders
+    .filter((l) => !l.ended)
+    .flatMap((l) => workersOf(hub, l.id))
+    .filter((w) => hasUserTrouble(hub, w)).length;
+  return own + fromWorkers + workerTrouble;
 }
 
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
@@ -192,7 +203,7 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
     const knownIds = new Set(hub.projects.map((p) => p.id));
     for (const p of hub.projects) {
       const mine = sessions.filter((s) => sessionProjectKey(hub, s) === p.id);
-      const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(order);
+      const smiths = mine.filter((s) => s.role === "keeper" && isLiveOrUserTroubled(hub, s)).sort(order);
       const leaders = mine.filter((s) => s.role === "leader").sort(order);
       const solo = mine.filter((s) => s.role === "solo").sort(order);
       const machines = [...new Set([...p.machines, ...mine.map((s) => s.machine).filter(Boolean)])];
@@ -234,7 +245,7 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
   const out: Repo[] = [];
   for (const project of projects) {
     const mine = sessions.filter((s) => s.project === project);
-    const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(byStart);
+    const smiths = mine.filter((s) => s.role === "keeper" && isLiveOrUserTroubled(hub, s)).sort(byStart);
     const leaders = mine.filter((s) => s.role === "leader").sort(order);
     const solo = mine.filter((s) => s.role === "solo").sort(order);
     if (smiths.length === 0) {
@@ -368,7 +379,7 @@ export function treeReposOf(hub: HubSnapshot, machineId?: string): Repo[] {
   const projects = [...new Set([...hub.projects.map((p) => p.id), ...sessions.map((s) => s.project).filter(Boolean)])];
   return projects.map((project) => {
     const mine = sessions.filter((s) => s.project === project);
-    const smiths = mine.filter((s) => s.role === "keeper" && !s.ended).sort(order);
+    const smiths = mine.filter((s) => s.role === "keeper" && isLiveOrUserTroubled(hub, s)).sort(order);
     const leaders = mine.filter((s) => s.role === "leader").sort(order);
     const known = hub.projects.find((p) => p.id === project);
     const machines = [...new Set([...(known?.machines ?? []), ...mine.map((s) => s.machine).filter(Boolean)])];
@@ -387,7 +398,7 @@ export function treeReposOf(hub: HubSnapshot, machineId?: string): Repo[] {
 }
 
 function isLiveSoloOrOrphaned(hub: HubSnapshot, s: Session): boolean {
-  if (s.ended || s.attention === "archived" || s.role === "super" || s.role === "worker") return false;
+  if (!isLiveOrUserTroubled(hub, s) || s.role === "super" || s.role === "worker") return false;
   if (s.role === "solo") return true;
   if (!hub.hub.caps.ledger) return false;
   const key = sessionProjectKey(hub, s);

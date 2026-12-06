@@ -578,11 +578,28 @@ export class FakeTransport implements Transport {
     });
   }
 
+  private clearTrouble(next: HubSnapshot, session: SessionView) {
+    const batchId = session.trouble?.batchId;
+    session.trouble = undefined;
+    if (!batchId) return;
+    const remaining = next.sessions.filter((x) => x.trouble?.kind === "interrupted" && x.trouble.batchId === batchId);
+    for (const sibling of remaining) {
+      if (!sibling.trouble) continue;
+      if (remaining.length <= 1) {
+        sibling.trouble = { ...sibling.trouble, batchId: undefined, batchSize: undefined };
+      } else {
+        sibling.trouble = { ...sibling.trouble, batchSize: remaining.length };
+      }
+    }
+  }
+
   async endSession(sessionId: string): Promise<void> {
     await this.pause(500);
-    this.update(sessionId, (s) => {
+    this.failIfAsked("连不上 Firelink");
+    this.update(sessionId, (s, _d, next) => {
       s.ended = true;
       s.attention = "quiet";
+      this.clearTrouble(next, s);
     });
   }
 
@@ -624,9 +641,62 @@ export class FakeTransport implements Transport {
       await this.pause(500);
       this.failIfAsked("连不上 Firelink");
     }
-    this.update(sessionId, (s) => {
+    this.update(sessionId, (s, _d, next) => {
       s.ended = false;
       s.sleeping = false;
+      if (s.trouble?.kind === "interrupted" && s.attention === "waiting") {
+        s.attention = "quiet";
+      }
+      this.clearTrouble(next, s);
+      const task = next.tasks.find((t) => (t.leaderSessionId === s.id || t.id === s.taskId) && t.state === "interrupted");
+      if (task) {
+        task.state = "working";
+        task.updatedAt = next.now;
+        task.rev += 1;
+      }
+    });
+  }
+
+  async nudgeSession(sessionId: string): Promise<void> {
+    await this.pause(300);
+    if (!this.state.hub.connected || this.state.hub.role === "readonly") throw new Error("没连上 Firelink");
+    if (!this.state.hub.caps.trouble) throw new Error("当前 Firelink 不支持这项操作");
+    this.failIfAsked("打断没成功，再试一次");
+    this.update(sessionId, (s, detail, next) => {
+      this.clearTrouble(next, s);
+      s.attention = "working";
+      s.working = true;
+      s.turnStartedAt = next.now;
+      s.updatedAt = next.now;
+      detail.turns.push({
+        id: this.id("turn"),
+        cause: "you",
+        prompt: "继续",
+        state: "running",
+        startedAt: next.now,
+        blocks: [{ kind: "thinking", id: this.id("think"), text: "", seconds: 0, streaming: true }],
+      });
+    });
+  }
+
+  async resolveTrouble(sessionId: string, taskState?: "done" | "failed"): Promise<void> {
+    await this.pause(250);
+    if (!this.state.hub.connected || this.state.hub.role === "readonly") throw new Error("没连上 Firelink");
+    if (!this.state.hub.caps.trouble) throw new Error("当前 Firelink 不支持这项操作");
+    this.failIfAsked("连不上 Firelink，再试一次");
+    this.update(sessionId, (s, _d, next) => {
+      this.clearTrouble(next, s);
+      if (s.attention === "waiting" && !s.escalation && (s.pendingCards ?? 0) === 0) {
+        s.attention = "quiet";
+      }
+      if (taskState) {
+        const task = next.tasks.find((t) => (t.leaderSessionId === s.id || t.id === s.taskId) && t.state === "interrupted");
+        if (task) {
+          task.state = taskState;
+          task.updatedAt = next.now;
+          task.rev += 1;
+        }
+      }
     });
   }
 

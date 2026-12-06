@@ -90,6 +90,9 @@ export function useSessionAttachments(
     send: (text: string, way?: Delivery) => files.length && !canUpload
       ? undefined
       : draft.send(transport, sessionId, text, queueOnly ? "after_turn" : way),
+    startSend: (text: string, way?: Delivery) => files.length && !canUpload
+      ? undefined
+      : draft.startSend(transport, sessionId, text, queueOnly ? "after_turn" : way),
     showPicker,
     imagesOnly: Boolean(session?.caps.images && !session.caps.files),
     onAddFiles: editable ? (picked: File[], how: "picker" | "paste") =>

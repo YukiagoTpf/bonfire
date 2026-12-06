@@ -305,7 +305,7 @@ export type Block =
   /** Images, videos or shared files produced during a turn (Turn.images, Turn.shared, Item.image). */
   | { kind: "files"; id: string; files: AttachmentView[] }
   /** Words the user sent while it worked: a steer, or a queued one taken in. */
-  | { kind: "interjection"; id: string; text: string; attachments?: AttachmentView[] }
+  | { kind: "interjection"; id: string; text: string; attachments?: AttachmentView[]; clientMsgId?: string }
   /** Words the team passed between its members (docs/layout.md 11.3). */
   | { kind: "team"; id: string; texts: string[] }
   /** A Keeper opened this Leader here: shown as its brief card (docs/layout.md 11.3). */
@@ -343,6 +343,8 @@ export interface TurnView {
   id: string;
   seqTo?: number;
   cause: TurnCause;
+  /** Client-assigned id of the user prompt item when echoed from transcript. */
+  clientMsgId?: string;
   /** Your words, or what woke it. */
   prompt: string;
   /** Images and files sent with your prompt (proto Turn.prompt_attachments). */

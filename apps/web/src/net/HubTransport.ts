@@ -14,6 +14,7 @@ import { mapRemoveProjectHubError, REMOVE_PROJECT_MAYBE } from "@/model/removePr
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
 import { clearDraftFiles } from "@/model/draftFiles";
+import { clearOutgoingMessages } from "@/model/outgoingMessages";
 import { canInvite, validInviteName } from "@/model/invites";
 import { isValidPersonaFamily, personaImageUrl } from "@/model/personas";
 import { canForwardPorts } from "@/model/ports";
@@ -26,6 +27,7 @@ import {
   HubPluginDecideLostError,
   MaybeDoneError,
   PluginApprovalExpiredError,
+  SendUnconfirmedError,
   hostProblemMessage,
   type AddProjectInput,
   type BrowseFoldersInput,
@@ -36,6 +38,7 @@ import {
   type PluginChangeResult,
   type Resolution,
   type SaveLedgerNoteInput,
+  type SendOptions,
   type SessionOption,
   type Transport,
   type UploadedFile,
@@ -442,6 +445,7 @@ async function plain<T>(p: Promise<T>, maybe?: string): Promise<T> {
   try {
     return await p;
   } catch (e) {
+    if (e instanceof SendUnconfirmedError) throw e;
     const said = reasonOf(e, maybe);
     // Typed halfway (a refusal with delivery unknown) is a maybe too: the words may be in the agent's box.
     const typedHalfway = e instanceof HubError && e.detail?.detail.case === "refusal" && e.detail.detail.value.delivery === PDelivery.UNKNOWN;
@@ -613,6 +617,7 @@ export class HubTransport implements Transport {
     this.stopped = true;
     this.drafts.dispose();
     clearDraftFiles(this);
+    clearOutgoingMessages(this);
     this.mediaAbort.abort();
     void this.terminal?.close();
     clearInterval(this.ticker);
@@ -1030,11 +1035,11 @@ export class HubTransport implements Transport {
    * `messageId` identifies the draft across retries (docs/protocol.md §8.1).
    * Callers sending a one-off message can let the transport generate it.
    */
-  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments: UploadedFile[] = []): Promise<void> {
+  async send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments: UploadedFile[] = [], options?: SendOptions): Promise<void> {
     const s = this.summary(sessionId);
     const busy = s?.state === SessionState.WORKING;
-    const reply = await plain(
-      this.link.call({
+    const call = this.link
+      .call({
         case: "sendMessage",
         value: create(SendMessageSchema, {
           session: refOf(sessionId),
@@ -1042,10 +1047,25 @@ export class HubTransport implements Transport {
           attachments: attachments.map((file) => create(AttachmentSchema, { ...file, size: BigInt(file.size) })),
           clientMsgId: messageId ?? crypto.randomUUID(),
           delivery: busy && delivery ? delivery : "",
+          retryOf: options?.retryOf ?? "",
         }),
-      }),
-      MAYBE.sent,
-    );
+      })
+      .catch((e: unknown) => {
+        if (e instanceof HubError && e.detail?.detail.case === "refusal") {
+          const refusal = e.detail.detail.value;
+          const unconfirmed = refusal.refusal === Refusal.NOT_SUBMITTED || refusal.refusal === Refusal.NOT_CONFIRMED;
+          if (unconfirmed && (refusal.delivery === PDelivery.UNKNOWN || e.inFlight)) {
+            throw new SendUnconfirmedError(
+              "可能没发出去",
+              refusal.refusal === Refusal.NOT_SUBMITTED ? "not_submitted" : "not_confirmed",
+              refusal.draft || undefined,
+              { cause: e },
+            );
+          }
+        }
+        throw e;
+      });
+    const reply = await plain(call, MAYBE.sent);
     if (reply.body.case === "sendResult" && reply.body.value.delivery === PDelivery.UNKNOWN) {
       throw new MaybeDoneError(MAYBE.sent);
     }

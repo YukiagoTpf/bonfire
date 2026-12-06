@@ -95,6 +95,11 @@ export interface AddProjectInput {
   dir: string;
 }
 
+export interface SendOptions {
+  /** Message ID of the original attempt when retrying an unsure send. */
+  retryOf?: string;
+}
+
 /**
  * The connection to a Firelink, as the screens see it. The real one
  * (src/net/HubTransport.ts) speaks the protocol over a WebSocket; FakeTransport (src/dev/) plays
@@ -137,7 +142,7 @@ export interface Transport {
    * While the agent works, `delivery` picks how it lands, among those its caps allow; default: the session's.
    * `messageId`: the draft's (model/messageId.ts), reused when its text and attachments are retried.
    */
-  send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments?: UploadedFile[]): Promise<void>;
+  send(sessionId: string, text: string, delivery?: Delivery, messageId?: string, attachments?: UploadedFile[], options?: SendOptions): Promise<void>;
   canUpload(sessionId: string): boolean;
   upload(sessionId: string, file: Blob, name: string, signal?: AbortSignal): Promise<UploadedFile>;
   interrupt(sessionId: string): Promise<void>;
@@ -278,8 +283,26 @@ export class ConflictError extends Error {
  * whole, and what to look at; never 「没…成」 before it nor 「再点一次」 after,
  * or a retry does it twice (ui-guidelines 5.4, 5.7).
  */
+export type SendUnconfirmedReason = "not_submitted" | "not_confirmed";
+
 export class MaybeDoneError extends Error {
   override name = "MaybeDoneError";
+}
+
+/**
+ * Send failed after an ambiguous or interrupted submit where the prompt may
+ * not have reached the agent input box (`NOT_SUBMITTED` / `NOT_CONFIRMED`).
+ */
+export class SendUnconfirmedError extends MaybeDoneError {
+  override name = "SendUnconfirmedError";
+  readonly reason: SendUnconfirmedReason;
+  readonly draft?: string;
+
+  constructor(message: string, reason: SendUnconfirmedReason, draft?: string, options?: ErrorOptions) {
+    super(message, options);
+    this.reason = reason;
+    if (draft) this.draft = draft;
+  }
 }
 
 export type HostProblemCode = "missing" | "too_old" | "start_failed" | "autostart_off" | "unknown";

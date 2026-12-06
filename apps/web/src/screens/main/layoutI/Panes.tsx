@@ -4,11 +4,13 @@ import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { agoFor, duration, modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
+import { retryOutgoingMessage, useOutgoingMessages } from "@/model/outgoingMessages";
 import { projectById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
-import { failureText } from "@/model/transport";
+import { failureText, putBack } from "@/model/transport";
+import { useSessionDraft } from "@/model/useSessionDraft";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
@@ -157,6 +159,12 @@ function SessionPaneBody({
   const terminal = useTerminalActions(session, (tone, text) => setTerminalNotice({ tone, text }));
   const box = useRef<SendBoxHandle>(null);
   const files = useSessionAttachments(session.id, session, hub.hub.role !== "readonly", box, setNotice);
+  const [composerDraft] = useSessionDraft(transport, session.id, `sendbox:${session.id}`);
+  const { entries: outgoing } = useOutgoingMessages(transport, session.id, {
+    detail,
+    draft: session.draft,
+    composerDraft,
+  });
   const { scroller, onScroll, beginHold, endHold, atBottom, scrollToBottom } = useSessionScroll(session.id);
   const { edge, onScrollCapture } = useScrollEdgeKey(session.id);
   useMarkSeen(session);
@@ -168,6 +176,14 @@ function SessionPaneBody({
   const canOpenProject = Boolean(onOpenProject && projectKey && projectById(hub, projectKey));
   const fail = (e: unknown) => setNotice({ tone: "error", text: e instanceof Error ? e.message : String(e) });
   const failText = (text: string) => setNotice({ tone: "error", text });
+  const handleRetryOutgoing = (localId: string) => {
+    void retryOutgoingMessage(transport, session.id, localId, {
+      onRestore: (text, error) => {
+        if (putBack(error)) box.current?.appendDraft(text);
+        setNotice({ tone: "error", text: failureText("没发出去", error) });
+      },
+    });
+  };
   const sessionMenu = useSessionMenuActions(hub.hub, session, setNotice);
   const showBackToSmith = Boolean(isLeader && projectKey && onOpenSmith);
   const hasMenu = Boolean(showBackToSmith || canOpenProject || terminal.focus || sessionMenu.hasItems || !session.ended);
@@ -294,11 +310,14 @@ function SessionPaneBody({
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
           <Timeline
             turns={withoutPending(compaction.turns)}
+            outgoing={outgoing}
             session={session}
             cwd={session.cwd}
             live={working && !compaction.compacting}
             now={hub.now}
             onOpenSession={(id) => (workers.some((w) => w.id === id) ? onWorker(id) : onOpen(id))}
+            onOpenTerminal={terminal.open}
+            onRetryOutgoing={handleRetryOutgoing}
             onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
           />
           <CompactionStatus status={compaction.status} onRetry={compaction.retry} retryDisabled={compaction.retryDisabled} />
@@ -335,6 +354,8 @@ function SessionPaneBody({
               session={session}
               name={name}
               files={files}
+              showOutgoing
+              onSentBubble={() => requestAnimationFrame(scrollToBottom)}
               defaultContextOpen={defaultContextOpen}
               compactRing={compaction.ring}
               stopping={composerStopping}

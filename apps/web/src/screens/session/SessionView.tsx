@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { modelName } from "@/model/format";
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { useNames, type Names } from "@/model/names";
+import { outgoingMessagesFor, retryOutgoingMessage, useOutgoingMessages } from "@/model/outgoingMessages";
 import { projectById, sessionById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
 import { appendWithdrawn, failureText, interruptFailureText, putBack, type ModelOption, type SessionOption } from "@/model/transport";
 import type { Block, Delivery, SessionView as Session } from "@/model/types";
@@ -159,6 +160,11 @@ export function SessionView({
   const page = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const files = useSessionAttachments(sessionId, session, hub.hub.role !== "readonly", composer, setNotice);
+  const { entries: outgoing } = useOutgoingMessages(transport, sessionId, {
+    detail,
+    draft: session?.draft,
+    composerDraft: draft,
+  });
   const size = useSize(page, compactControls === "auto");
   const compact = compactControls === true || (compactControls === "auto" && composerIsCompact(size));
 
@@ -195,6 +201,14 @@ export function SessionView({
   }
 
   const fail = (text: string) => setNotice({ tone: "error", text });
+  const handleRetryOutgoing = (localId: string) => {
+    void retryOutgoingMessage(transport, sessionId, localId, {
+      onRestore: (text, error) => {
+        if (putBack(error)) setDraft((current) => appendWithdrawn(current, text));
+        setNotice({ tone: "error", text: failureText("没发出去", error) });
+      },
+    });
+  };
   const workers = session.role === "leader" ? workersOf(hub, session.id) : [];
   const shownWorker = teamTab ? workers.find((w) => w.id === openWorkerId) : undefined;
   const showPinnedAsk =
@@ -259,6 +273,7 @@ export function SessionView({
             {chat ? (
               <ChatTimeline
                 turns={compaction.turns}
+                outgoing={outgoing}
                 handoffs={session.handoffs}
                 session={session}
                 cwd={session.cwd}
@@ -267,16 +282,21 @@ export function SessionView({
                 now={hub.now}
                 onOpenSession={onOpenSession}
                 onOpenProject={onOpenProject}
+                onOpenTerminal={terminal.open}
+                onRetryOutgoing={handleRetryOutgoing}
                 onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
               />
             ) : (
               <Timeline
                 turns={compaction.turns}
+                outgoing={outgoing}
                 session={session}
                 cwd={session.cwd}
                 live={session.attention === "working" && !compaction.compacting}
                 now={hub.now}
                 onOpenSession={openWorkerOrSession}
+                onOpenTerminal={terminal.open}
+                onRetryOutgoing={handleRetryOutgoing}
                 // A failure is said under the card that failed (ui-guidelines 5.11).
                 onRespond={(interactionId, resolution) => transport.respond(session.id, interactionId, resolution)}
               />
@@ -319,6 +339,7 @@ export function SessionView({
               session={session}
               notice={notice}
               onNotice={setNotice}
+              onSentBubble={() => requestAnimationFrame(scrollToBottom)}
               compact={compact}
               compactRing={compaction.ring}
               defaultContextOpen={defaultContextOpen}
@@ -531,6 +552,7 @@ function SessionComposer({
   onDraftComposition,
   notice,
   onNotice,
+  onSentBubble,
   pointer,
   compact,
   compactRing,
@@ -551,6 +573,7 @@ function SessionComposer({
   suggestions: readonly string[];
   notice: { tone: NoticeTone; text: string } | null;
   onNotice: (n: { tone: NoticeTone; text: string } | null) => void;
+  onSentBubble?: () => void;
   /** The pills as one line that opens them in a sheet. */
   compact: boolean;
   compactRing?: ReturnType<typeof useSessionCompact>["ring"];
@@ -730,17 +753,37 @@ function SessionComposer({
       onRetryAttachment={files.onRetryAttachment}
       onSend={(text, other) => {
         const handTo = chat ? target : null;
-        const result = files.send(withTarget(text, handTo), working ? (other ? otherWay : way) : undefined);
-        if (!result) return false;
+        const payload = withTarget(text, handTo);
+        const delivery = working ? (other ? otherWay : way) : undefined;
+        const sent = files.startSend(payload, delivery);
+        if (!sent) return false;
+        const store = outgoingMessagesFor(transport, session.id);
+        const localId = store.startSend({
+          clientMsgId: sent.messageId,
+          text: payload,
+          ...(sent.attachments.length ? { attachments: sent.attachments } : {}),
+          ...(sent.uploaded.length ? { uploadedAttachments: sent.uploaded } : {}),
+          ...(delivery ? { delivery } : {}),
+          anchor: { detail: hub.details[session.id], draft: session.draft },
+        });
         setTarget(null);
         onNotice(null);
-        void result.catch((e: unknown) => {
-          if (putBack(e)) {
-            onDraft((current) => appendWithdrawn(current, text));
-            setTarget((current) => current ?? handTo);
-          }
-          onNotice({ tone: "error", text: failureText("没发出去", e) });
-        });
+        onSentBubble?.();
+        void sent.promise.then(
+          () => {
+            store.resolveSend(localId);
+          },
+          (e: unknown) => {
+            const outcome = store.failSend(localId, e);
+            if (outcome === "restore") {
+              if (putBack(e)) {
+                onDraft((current) => appendWithdrawn(current, text));
+                setTarget((current) => current ?? handTo);
+              }
+              onNotice({ tone: "error", text: failureText("没发出去", e) });
+            }
+          },
+        );
       }}
       stopping={stopping}
       sessionKey={session.id}

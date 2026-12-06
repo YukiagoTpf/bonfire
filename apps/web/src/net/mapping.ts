@@ -666,6 +666,23 @@ function noticeBlock(
 
 const seconds = (from: number, to: number) => (from > 0 && to > from ? Math.round((to - from) / 1000) : 0);
 
+function promptClientMsgId(t: Turn, items: ReadonlyMap<number, Item>): string | undefined {
+  const from = Number(t.seqFrom);
+  const to = Math.max(from, Number(t.seqTo));
+  const interjectionSeqs = new Set(t.interjectionSeqs.map(Number));
+  for (let seq = from; seq <= to; seq++) {
+    if (interjectionSeqs.has(seq)) continue;
+    const item = items.get(seq);
+    if (item && item.role === PRole.USER && !item.toolUseId && item.clientMsgId) return item.clientMsgId;
+  }
+  return undefined;
+}
+
+function interjectionClientMsgId(seq: number, items: ReadonlyMap<number, Item>): string | undefined {
+  const item = items.get(seq);
+  return item && item.role === PRole.USER && !item.toolUseId && item.clientMsgId ? item.clientMsgId : undefined;
+}
+
 /** Even as the first item, these notices are events inside the turn. */
 const showOpeningNotice = (kind: string): boolean => kind === "compacted" || kind.startsWith("raw:");
 
@@ -841,8 +858,9 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
       close();
       const text = t.interjections[i] ?? "";
       const attachments = interjFilesAt.get(seq);
+      const clientMsgId = interjectionClientMsgId(seq, items);
       if (fromTeam.has(i)) blocks.push({ kind: "team", id: `${t.turnId}-j${i}`, texts: [text] });
-      else blocks.push({ kind: "interjection", id: `${t.turnId}-j${i}`, text, ...(attachments?.length ? { attachments } : {}) });
+      else blocks.push({ kind: "interjection", id: `${t.turnId}-j${i}`, text, ...(attachments?.length ? { attachments } : {}), ...(clientMsgId ? { clientMsgId } : {}) });
     }
     if (item.parentToolUseId) continue; // in its subagent's block
     switch (item.kind) {
@@ -919,7 +937,7 @@ function blocksFromItems(t: Turn, items: ReadonlyMap<number, Item>, running: boo
   return blocks;
 }
 
-function blocksFromSteps(t: Turn, session = ""): Block[] {
+function blocksFromSteps(t: Turn, items: ReadonlyMap<number, Item>, session = ""): Block[] {
   const blocks: Block[] = [];
   const pending = t.interjectionSeqs.map((seq, i) => ({ seq: Number(seq), i }));
   const fromTeam = new Set(t.teamInterjections);
@@ -939,10 +957,11 @@ function blocksFromSteps(t: Turn, session = ""): Block[] {
       const { seq, i } = pending.shift() ?? { seq: 0, i: 0 };
       const text = t.interjections[i] ?? "";
       const attachments = interjFilesAt.get(seq);
+      const clientMsgId = interjectionClientMsgId(seq, items);
       blocks.push(
         fromTeam.has(i)
           ? { kind: "team", id: `${t.turnId}-j${i}`, texts: [text] }
-          : { kind: "interjection", id: `${t.turnId}-j${i}`, text, ...(attachments?.length ? { attachments } : {}) },
+          : { kind: "interjection", id: `${t.turnId}-j${i}`, text, ...(attachments?.length ? { attachments } : {}), ...(clientMsgId ? { clientMsgId } : {}) },
       );
     }
   };
@@ -1001,10 +1020,11 @@ export function turnView(t: Turn, data: SessionData, seenAt: number, session = "
   const running = t.state === TurnState.RUNNING;
   const live = running && data.live && (!data.live.turnId || data.live.turnId === t.turnId) ? data.live : undefined;
   const toolOutput = live?.toolUseId && live.toolOutput ? { id: live.toolUseId, text: live.toolOutput } : undefined;
-  const blocks = covered(t, data.items) ? blocksFromItems(t, data.items, running, toolOutput, session) : blocksFromSteps(t, session);
+  const blocks = covered(t, data.items) ? blocksFromItems(t, data.items, running, toolOutput, session) : blocksFromSteps(t, data.items, session);
   if (live?.thinking) blocks.push({ kind: "thinking", id: `${t.turnId}-live-th`, text: live.thinking, seconds: 0, streaming: true });
   if (live?.text) blocks.push({ kind: "text", id: `${t.turnId}-live`, text: live.text, streaming: true });
   const { cause, prompt } = causeOf(t, data.items);
+  const clientMsgId = cause === "you" ? promptClientMsgId(t, data.items) : undefined;
   const attachments = t.promptAttachments.map((a, i) => attachmentView(a, session, `${t.turnId}-pa${i}`));
   const endedAt = ms(t.endedAtMs) || undefined;
   const digest = t.digest.replace(/^你：/u, "").trim();
@@ -1012,6 +1032,7 @@ export function turnView(t: Turn, data: SessionData, seenAt: number, session = "
     id: t.turnId,
     seqTo: Number(t.seqTo),
     cause,
+    ...(clientMsgId ? { clientMsgId } : {}),
     prompt,
     ...(attachments.length ? { attachments } : {}),
     ...(digest ? { digest } : {}),

@@ -59,6 +59,23 @@ export interface Scenario {
     addProjectError?: "not_found" | "forbidden" | "env_offline" | "timeout" | "internal";
     /** Simulated error code for removeProject in scenarios/tests. */
     removeProjectError?: "not_found" | "forbidden" | "disconnected" | "timeout" | "internal";
+    /** Simulated sendMessage delivery result in dev/test scenarios. */
+    sendOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "pending";
+    /** Simulated delay in ms before FakeTransport.send settles (default 150). */
+    sendDelayMs?: number;
+    /** Outcome used when retrying (`retryOf` set); falls back to `sendOutcome`. */
+    retryOutcome?: "yes" | "not_submitted" | "not_confirmed" | "unknown" | "none" | "pending";
+    /** Static outgoing bubbles seeded at mount for paused-clock gallery/review states. */
+    seedOutgoing?: Array<{
+      sessionId: string;
+      text: string;
+      status: "sending" | "delivered" | "unsure" | "maybe";
+      showSendingLabel?: boolean;
+      retrying?: boolean;
+      clientMsgId?: string;
+    }>;
+    /** Session ids whose terminal overlay can be opened in FakeTransport. */
+    terminalSessionIds?: string[];
   };
 }
 
@@ -1076,6 +1093,67 @@ export const SCENARIOS = {
     snapshot: baseSnapshot,
     fake: { arrive: { sessionId: "grok:l-reading", afterMs: 4000, text: "Leader 求助：闲书那组要不要拆成小说和散文？", options: ["拆开", "不拆"] } },
   },
+  "delivery-sending": {
+    title: "发消息 · 超过 0.6 秒还在等确认（发送中）",
+    snapshot: () => deliveryShowcaseSnapshot(),
+    fake: {
+      sendOutcome: "pending",
+      seedOutgoing: [
+        { sessionId: "claude:l-login", text: "帮我把登录校验的边界情况再测一遍", status: "sending", showSendingLabel: true },
+      ],
+    },
+  },
+  "delivery-unsure": {
+    title: "发消息 · 可能没发出去（重发 + 看终端）",
+    snapshot: () => deliveryShowcaseSnapshot(),
+    fake: {
+      sendOutcome: "not_submitted",
+      retryOutcome: "yes",
+      seedOutgoing: [
+        { sessionId: "claude:l-login", text: "帮我把登录校验的边界情况再测一遍", status: "unsure" },
+      ],
+    },
+  },
+  "delivery-retrying": {
+    title: "发消息 · 正在重发（发送中 · 重发按钮转圈防连点）",
+    snapshot: () => deliveryShowcaseSnapshot(),
+    fake: {
+      sendOutcome: "pending",
+      seedOutgoing: [
+        { sessionId: "claude:l-login", text: "帮我把登录校验的边界情况再测一遍", status: "sending", showSendingLabel: true, retrying: true },
+      ],
+    },
+  },
+  "delivery-maybe": {
+    title: "发消息 · 可能已经发出去了（仅保留看终端）",
+    snapshot: () => deliveryShowcaseSnapshot(),
+    fake: {
+      sendOutcome: "unknown",
+      seedOutgoing: [
+        { sessionId: "claude:l-login", text: "帮我把登录校验的边界情况再测一遍", status: "maybe" },
+      ],
+    },
+  },
 } satisfies Record<string, Scenario>;
+
+function deliveryShowcaseSnapshot(): HubSnapshot {
+  const snap = baseSnapshot();
+  const s = snap.sessions.find((x) => x.id === "claude:l-login");
+  if (s) {
+    s.attention = "quiet";
+    delete s.activity;
+  }
+  const d = snap.details["claude:l-login"];
+  if (d) {
+    d.queued = [];
+    for (const turn of d.turns) {
+      if (turn.state === "running") {
+        turn.state = "done";
+        turn.endedAt = snap.now;
+      }
+    }
+  }
+  return snap;
+}
 
 export type ScenarioName = keyof typeof SCENARIOS;

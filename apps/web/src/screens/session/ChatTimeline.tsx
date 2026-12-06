@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { chatItems, doingNow, toolLine, type ChatItem, type ReplyPart } from "@/model/chat";
 import { clock, elapsed } from "@/model/format";
 import { mergeAdjacentTools } from "@/model/process";
+import type { OutgoingMessage } from "@/model/outgoingMessages";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, HandoffView, SessionView, TurnView } from "@/model/types";
 import { Elapsed } from "@/ui/Elapsed";
@@ -15,6 +16,7 @@ import { HandoffCard, handoffFromBlock } from "./HandoffCard";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
+import { OutgoingBubble } from "./OutgoingBubble";
 import { PortChips } from "./PortChips";
 import { RawNotice } from "./RawNotice";
 import { ProcessFold, SessionCwdProvider } from "./ToolCalls";
@@ -28,6 +30,7 @@ import { ProcessFold, SessionCwdProvider } from "./ToolCalls";
  */
 export function ChatTimeline({
   turns,
+  outgoing,
   handoffs,
   session,
   cwd,
@@ -37,8 +40,12 @@ export function ChatTimeline({
   onRespond,
   onOpenSession,
   onOpenProject,
+  onRetryOutgoing,
+  onOpenTerminal,
 }: {
   turns: TurnView[];
+  /** Optimistic local user bubbles for in-flight or unconfirmed sends. */
+  outgoing?: readonly OutgoingMessage[];
   handoffs?: readonly HandoffView[];
   session?: SessionView;
   cwd?: string;
@@ -48,6 +55,8 @@ export function ChatTimeline({
   onRespond: (interactionId: string, resolution: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
   onOpenProject?: (projectId: string) => void;
+  onRetryOutgoing?: (localId: string) => void;
+  onOpenTerminal?: () => void;
 }) {
   const items = chatItems(turns, now, handoffs);
   return (
@@ -66,6 +75,11 @@ export function ChatTimeline({
               onOpenSession={onOpenSession}
               onOpenProject={onOpenProject}
             />
+          </li>
+        ))}
+        {outgoing?.map((item) => (
+          <li key={item.localId} className="motion-appear flex flex-col">
+            <OutgoingBubble message={item} chat onRetry={onRetryOutgoing} onOpenTerminal={onOpenTerminal} />
           </li>
         ))}
       </ol>

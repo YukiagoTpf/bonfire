@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ConflictError, HostUnavailableError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError } from "@/model/transport";
+import { ConflictError, HostUnavailableError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError, SendUnconfirmedError } from "@/model/transport";
 
 import { NOW, baseSnapshot } from "./fixtures/base";
 import { SAMPLE_HUB_PLUGIN_APPROVAL, SCENARIOS } from "./fixtures/scenarios";
@@ -556,6 +556,32 @@ describe("FakeTransport", () => {
       expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/claude:live-ui")?.projectId).toBe(childId);
       expect(t.getSnapshot().sessions.find((s) => s.id === "m-1/native/codex:ended-ui")?.projectId).toBe(childId);
       expect(t.getSnapshot().ledgers[childId]?.entries[0]?.text).toBe("保留的流水");
+    } finally {
+      t.dispose();
+    }
+  });
+
+  it("simulates send delivery outcomes, retryOutcome, clientMsgId on turns, and terminalSessionIds", async () => {
+    const t = new FakeTransport({
+      title: "delivery",
+      snapshot: () => {
+        const snap = baseSnapshot();
+        const s = snap.sessions.find((x) => x.id === "claude:l-login")!;
+        s.attention = "quiet";
+        return snap;
+      },
+      fake: {
+        sendOutcome: "not_submitted",
+        retryOutcome: "yes",
+        terminalSessionIds: ["codex:w-login-1"],
+      },
+    });
+    try {
+      expect(t.terminalAccess("codex:w-login-1").mirror).toBe(true);
+      await expect(t.send("claude:l-login", "hello", undefined, "cid-1")).rejects.toBeInstanceOf(SendUnconfirmedError);
+      await t.send("claude:l-login", "hello", undefined, "cid-2", [], { retryOf: "cid-1" });
+      const lastTurn = t.getSnapshot().details["claude:l-login"]?.turns.at(-1);
+      expect(lastTurn).toMatchObject({ prompt: "hello", clientMsgId: "cid-2" });
     } finally {
       t.dispose();
     }

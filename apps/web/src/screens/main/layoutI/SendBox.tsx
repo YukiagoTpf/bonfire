@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useState } from "react";
 
 import { attachmentSendBlock } from "@/model/draftFiles";
 import { useTransport } from "@/model/hub";
+import { outgoingMessagesFor } from "@/model/outgoingMessages";
 import type { Delivery, SessionView as Session } from "@/model/types";
 import { appendWithdrawn, failureText, interruptFailureText, putBack } from "@/model/transport";
 import { useDraftId } from "@/model/messageId";
@@ -64,10 +65,12 @@ export const SendBox = forwardRef<SendBoxHandle, {
   defaultContextOpen?: boolean;
   compactRing?: ReturnType<typeof useSessionCompact>["ring"];
   stopping?: boolean;
+  showOutgoing?: boolean;
+  onSentBubble?: () => void;
   onSent?: (how: Sent) => void;
   onCancel?: () => void;
   files?: ReturnType<typeof useSessionAttachments>;
-}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, stopping, onSent, onCancel, files }, ref) {
+}>(function SendBox({ session, name, line = false, focusOnMount = false, defaultContextOpen = false, compactRing, stopping, showOutgoing = false, onSentBubble, onSent, onCancel, files }, ref) {
   const transport = useTransport();
   // One id per draft: sent again after a failure, the same words are not typed twice (docs/protocol.md §8.1).
   const draftId = useDraftId();
@@ -127,20 +130,51 @@ export const SendBox = forwardRef<SendBoxHandle, {
     const how: Sent = working ? way : "idle";
     const delivery = working ? way : undefined;
     const id = files ? undefined : draftId.for(text);
-    const result = files ? files.send(text, delivery) : transport.send(session.id, text, delivery, id);
-    if (!result) return;
+    const tracked = files
+      ? files.startSend(text, delivery)
+      : id
+        ? {
+            messageId: id,
+            uploaded: [],
+            attachments: [],
+            promise: transport.send(session.id, text, delivery, id).then(
+              () => {
+                draftId.sent(id);
+              },
+              (err: unknown) => {
+                if (!putBack(err)) draftId.sent(id);
+                throw err;
+              },
+            ),
+          }
+        : undefined;
+    if (!tracked) return;
+    const snapshot = showOutgoing ? transport.getSnapshot() : undefined;
+    const store = showOutgoing ? outgoingMessagesFor(transport, session.id) : undefined;
+    const localId = store?.startSend({
+      clientMsgId: tracked.messageId,
+      text,
+      ...(tracked.attachments.length ? { attachments: tracked.attachments } : {}),
+      ...(tracked.uploaded.length ? { uploadedAttachments: tracked.uploaded } : {}),
+      ...(delivery ? { delivery } : {}),
+      anchor: { detail: snapshot?.details[session.id], draft: session.draft },
+    });
     setValue("");
     setError(null);
     focus();
-    void result.then(
+    if (localId) onSentBubble?.();
+    void tracked.promise.then(
       () => {
-        if (id) draftId.sent(id);
-        setSaid(how);
+        if (localId) store?.resolveSend(localId);
+        else setSaid(how);
         onSent?.(how);
       },
       (e: unknown) => {
-        if (putBack(e)) setValue((current) => appendWithdrawn(current, text));
-        setError(failureText("没发出去", e));
+        const outcome = localId ? store?.failSend(localId, e) : "restore";
+        if (outcome === "restore") {
+          if (putBack(e)) setValue((current) => appendWithdrawn(current, text));
+          setError(failureText("没发出去", e));
+        }
       },
     );
   };

@@ -1,0 +1,10 @@
+[1m  Agent command center[0m[2m  Group: Project[0m
+[2m   All 3   Needs you 0   Working 1   Ready 2[0m
+[2m  ────────────────────────────────────────────────────────────────────────[0m
+[2m      Tasks                                              Status     Updated[0m
+[2m  /home/me/project[0m
+  › ○  Current task                                  Ready      now
+    ●  Working task                                  Working    1m ago
+    ○  Unloaded task                                 Inactive   2d ago
+
+[2m  ? help · esc back · ↑/↓ move · enter open[0m

@@ -20,6 +20,8 @@ struct HProjectPage: View {
     @State private var showFinished = false
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     private var effectiveHubId: String? { hubId ?? hubs.activeHub?.id }
 
@@ -135,6 +137,7 @@ struct HProjectPage: View {
         .environment(board)
         .environment(activeAsks)
         .endConfirmation($ending, hubs: hubs, board: board)
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }
 
     @ViewBuilder
@@ -277,7 +280,8 @@ struct HProjectPage: View {
     private func projectToolbar(_ p: Project) -> some ToolbarContent {
         let fleet = resolvedHub.map { hold.fleet($0) }
         let seed = newSessionSeed(p, fleet: fleet)
-        let hasMenu = canDispatch || (actions.newSession != nil && seed != nil) || pins != nil || !p.directories.isEmpty
+        let canRemove = hubs.canRemoveProject(p)
+        let hasMenu = canDispatch || (actions.newSession != nil && seed != nil) || pins != nil || !p.directories.isEmpty || canRemove
         ToolbarItemGroup(placement: .topBarTrailing) {
             if canDispatch {
                 Button("新任务", systemImage: "plus") {
@@ -306,6 +310,14 @@ struct HProjectPage: View {
                         Button("复制目录", systemImage: "doc.on.doc") {
                             UIPasteboard.general.string = dir
                             board.done("已复制路径")
+                        }
+                    }
+                    if canRemove {
+                        Section {
+                            Button("移除项目", systemImage: "trash", role: .destructive) {
+                                removingProject = p
+                            }
+                            .disabled(removingProjectId == p.projectId)
                         }
                     }
                 }
@@ -412,6 +424,8 @@ struct HSoloAllPage: View {
     @State private var hold = FleetHold()
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     private var activeSpaceId: String? { spaceId ?? hubs.activeHub?.id }
     private var activeAsks: HAsks { asks ?? fallbackAsks }
@@ -451,6 +465,7 @@ struct HSoloAllPage: View {
         .environment(board)
         .environment(activeAsks)
         .endConfirmation($ending, hubs: hubs, board: board)
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
     }
 
     private func open(_ s: HubSession) {

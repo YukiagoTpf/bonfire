@@ -25,6 +25,16 @@ enum HPadDestination: Hashable {
         if case .ask(let hubId, let key) = self { return .session(hubId: hubId, key: key) }
         return self
     }
+
+    func matchesProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) -> Bool {
+        guard case let .project(destName, destHubId, destProjectId, _) = self else { return false }
+        let effectiveDestHub = (destHubId?.isEmpty == false) ? destHubId : defaultHubId
+        if let effectiveDestHub, effectiveDestHub != hubId { return false }
+        if let destProjectId, !destProjectId.isEmpty, let projectId, !projectId.isEmpty {
+            return destProjectId == projectId
+        }
+        return destName == name
+    }
 }
 
 /// Layout H on iPad (`sizeClass == .regular`): a balanced `NavigationSplitView`
@@ -40,6 +50,9 @@ struct HPadShell: View {
     @State private var selection: HPadDestination? = .fireKeeper
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var searchQuery = ""
+    @State private var board = NoticeBoard()
+    @State private var removingProject: Project?
+    @State private var removingProjectId: String?
 
     /// The selected row's fill. The accent is near black in light and near
     /// white in dark, but the selected row's text is white either way: in
@@ -57,6 +70,19 @@ struct HPadShell: View {
         NavigationSplitView(columnVisibility: $columns) {
             sidebar
                 .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
+                .safeAreaInset(edge: .bottom) {
+                    if let n = board.current {
+                        NoticeLine(kind: n.kind, text: n.text, action: n.action)
+                            .font(.footnote)
+                            .noticeSurface()
+                            .contentShape(.rect)
+                            .onTapGesture { if n.kind != .progress { board.clear() } }
+                            .padding(.horizontal, 16).padding(.bottom, 8)
+                            .transition(.blurReplace)
+                            .id(n.id)
+                    }
+                }
+                .animation(.snappy, value: board.shape)
         } detail: {
             NavigationStack(path: $boundNav.path) {
                 detailRoot
@@ -101,6 +127,20 @@ struct HPadShell: View {
                 nav.path = [route]
             }
             nav.detail = nil
+        }
+        .onChange(of: nav.lastClosedProject) { _, closed in
+            guard let closed, closed.hubId == spaceId else { return }
+            if let sel = selection,
+               sel.matchesProject(hubId: closed.hubId, projectId: closed.projectId, name: closed.name, defaultHubId: spaceId) {
+                selection = .agents
+                if !spaceId.isEmpty {
+                    memory.setPadDestination(.agents, for: spaceId)
+                }
+            }
+        }
+        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board, nav: nav) { removed in
+            let targetHub = removed.hubId ?? spaceId
+            memory.didRemoveProject(hubId: targetHub, projectId: removed.projectId, name: removed.name)
         }
     }
 
@@ -221,6 +261,16 @@ struct HPadShell: View {
                                 }
                                 .accessibilityElement(children: .combine)
                                 .accessibilityLabel("\(projectTitle(p.name))，\(sub)" + (state == .idle ? "" : "，\(state.label)"))
+                                .contextMenu {
+                                    ProjectMenu(
+                                        project: p,
+                                        fleet: activeHub?.fleet,
+                                        canRemove: hubs.canRemoveProject(p),
+                                        isRemoving: removingProjectId == p.projectId
+                                    ) {
+                                        removingProject = p
+                                    }
+                                }
                                 .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
                             }
                         }
@@ -361,6 +411,16 @@ struct HPadShell: View {
                         HStack(spacing: 10) {
                             ProjectFace(project: p, size: 26)
                             Text(projectTitle(p.name)).lineLimit(1)
+                        }
+                        .contextMenu {
+                            ProjectMenu(
+                                project: p,
+                                fleet: hubs.hub(spaceId)?.fleet,
+                                canRemove: hubs.canRemoveProject(p),
+                                isRemoving: removingProjectId == p.projectId
+                            ) {
+                                removingProject = p
+                            }
                         }
                         .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
                     }

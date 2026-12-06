@@ -36,6 +36,7 @@ final class Hub: Identifiable {
     #if DEBUG
     @ObservationIgnored lazy var demoLedger = DemoLedgerStore()
     @ObservationIgnored lazy var demoPlugins = DemoPluginStore()
+    @ObservationIgnored var demoArchivedProjects: [String: HubProject] = [:]
     #endif
     var pluginApprovals = HubPluginApprovalStore()
     /// Pending desktop sign-in requests for this space (docs/protocol.md §9.8; owner only, in-memory).
@@ -796,6 +797,28 @@ extension Hub {
         return false
     }
 
+    /// The hub supports removing a canonical project (`remove_project` capability, docs/protocol.md §5.9).
+    var hasRemoveProject: Bool {
+        if demo { return demoTeams && !debugOffline }
+        if case .online(let w) = link.status { return w.capabilities.contains("remove_project") }
+        return false
+    }
+
+    /// Owner devices on online hubs granting `remove_project` may remove projects (ui-guidelines 1.11).
+    var canRemoveProjects: Bool {
+        guard account.role == "owner" else { return false }
+        if demo { return demoTeams && !debugOffline && hasLedger }
+        if case .online(let w) = link.status {
+            return ProjectRemoval.canRemove(
+                isOnline: true,
+                role: account.role,
+                capabilities: w.capabilities,
+                isCanonical: true
+            )
+        }
+        return false
+    }
+
     /// The hub supports canonical projects, tasks, ledger, and Fire Keeper (docs/protocol.md §5.9).
     var hasLedger: Bool {
         if demo { return demoTeams }
@@ -1065,23 +1088,13 @@ extension Hubs {
         if !projectId.isEmpty { return projectId }
         guard hasLedger || !fleet.projects.isEmpty else { return "" }
 
-        let cleanCwd = stripTrailingSeparator(cwd)
-        if !cleanCwd.isEmpty {
-            var bestId = ""
-            var bestLen = -1
-            for p in fleet.projects.values {
-                for loc in p.locations where loc.machineID == machineId && (envId.isEmpty || loc.envID == envId) {
-                    let root = stripTrailingSeparator(loc.dir)
-                    guard !root.isEmpty else { continue }
-                    let matches = isSubpath(cleanCwd, root: root)
-                    if matches && root.count > bestLen {
-                        bestLen = root.count
-                        bestId = p.id
-                    }
-                }
-            }
-            if !bestId.isEmpty { return bestId }
-        }
+        let byPath = ProjectRemoval.deepestProjectId(
+            in: fleet.projects,
+            machineId: machineId,
+            envId: envId,
+            cwd: cwd
+        )
+        if !byPath.isEmpty { return byPath }
 
         let nameMatches = fleet.projects.values.filter { p in
             guard p.name == project else { return false }
@@ -1089,28 +1102,6 @@ extension Hubs {
             return p.locations.contains { $0.machineID == machineId && (envId.isEmpty || $0.envID == envId) }
         }
         return nameMatches.count == 1 ? nameMatches[0].id : ""
-    }
-
-    private static func stripTrailingSeparator(_ path: String) -> String {
-        var s = path.trimmingCharacters(in: .whitespaces)
-        while s.count > 1 && (s.hasSuffix("/") || s.hasSuffix("\\")) {
-            s.removeLast()
-        }
-        return s
-    }
-
-    private static func isSubpath(_ cwd: String, root: String) -> Bool {
-        let isWin = root.contains("\\") || (root.count >= 2 && root[root.index(after: root.startIndex)] == ":")
-        if isWin {
-            let normCwd = cwd.replacingOccurrences(of: "/", with: "\\")
-            let normRoot = root.replacingOccurrences(of: "/", with: "\\")
-            if normCwd.caseInsensitiveCompare(normRoot) == .orderedSame { return true }
-            let prefix = normRoot.hasSuffix("\\") ? normRoot : normRoot + "\\"
-            return normCwd.lowercased().hasPrefix(prefix.lowercased())
-        }
-        if cwd == root { return true }
-        let prefix = root == "/" ? "/" : root + "/"
-        return cwd.hasPrefix(prefix)
     }
 
     /// Tells a project's keeper something ("跟 Keeper 说"): the keeper's
@@ -1352,6 +1343,59 @@ extension Hubs {
             }
         }
         return nil
+    }
+
+    /// True when this canonical project's hub allows the owner to remove it.
+    func canRemoveProject(_ project: Project) -> Bool {
+        guard project.isCanonical, let hubId = project.hubId, let h = hub(hubId) else { return false }
+        return h.canRemoveProjects
+    }
+
+    /// Removes a canonical project from the list (owner only, `RemoveProject`). Returns nil or an error line.
+    func removeProject(_ hubId: String, projectId: String) async -> String? {
+        await removeProjectResult(hubId, projectId: projectId).error
+    }
+
+    /// Removes a canonical project and distinguishes definite errors from uncertain timeout/in-flight outcomes.
+    func removeProjectResult(_ hubId: String, projectId: String) async -> (error: String?, maybeDone: Bool) {
+        await removeProjectResult(hubId, projectId: projectId) { h, body, timeout in
+            guard h.status.isOnline else { throw HubError.disconnected }
+            return try await h.link.call(body, timeout: timeout)
+        }
+    }
+
+    func removeProjectResult(
+        _ hubId: String,
+        projectId: String,
+        send: (Hub, Envelope, Duration) async throws -> Envelope
+    ) async -> (error: String?, maybeDone: Bool) {
+        let pid = projectId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pid.isEmpty else { return ("没移除成：这个项目已经不在了", false) }
+        guard let h = hub(hubId) else { return ("没移除成：没连上 Firelink", false) }
+        #if DEBUG
+        if h.demo {
+            if h.debugOffline { return ("没移除成：没连上 Firelink", false) }
+            guard h.account.role == "owner", h.demoTeams else {
+                return ("没移除成：只有 owner 设备能移除项目", false)
+            }
+            guard let removed = DemoFleet.removeProject(&h.fleet, projectId: pid) else {
+                return ("没移除成：这个项目已经不在了", false)
+            }
+            h.demoArchivedProjects[pid] = removed
+            h.fleet.rev += 1
+            return (nil, false)
+        }
+        #endif
+        do {
+            _ = try await send(h, .with {
+                $0.removeProject = .with { $0.projectID = pid }
+            }, HubLink.callTimeout)
+            _ = ProjectRemoval.applyRemoval(&h.fleet, projectId: pid)
+            return (nil, false)
+        } catch {
+            let mapped = ProjectRemoval.errorMessage(error)
+            return (mapped.text, mapped.maybeDone)
+        }
     }
 
     /// Renames a canonical project (owner only, `RenameProject`). Returns nil or an error line.
@@ -1604,6 +1648,17 @@ extension Hubs {
         #if DEBUG
         if h.demo {
             try? await Task.sleep(for: .milliseconds(350))
+            let cleanDir = ProjectRemoval.stripTrailingSeparator(dir)
+            if let archived = h.demoArchivedProjects.values.first(where: { p in
+                p.locations.contains {
+                    $0.machineID == machineId && $0.envID == envId && ProjectRemoval.stripTrailingSeparator($0.dir) == cleanDir
+                }
+            }) {
+                h.demoArchivedProjects[archived.id] = nil
+                DemoFleet.restoreProject(&h.fleet, project: archived)
+                h.fleet.rev += 1
+                return (archived, nil, false)
+            }
             let proj = DemoFleet.addProject(&h.fleet, machineId: machineId, envId: envId, dir: dir)
             h.fleet.rev += 1
             return (proj, nil, false)

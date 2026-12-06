@@ -66,6 +66,16 @@ enum Route: Hashable {
         return false
     }
 
+    func matchesProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) -> Bool {
+        guard case let .project(routeName, _, routeHubId, routeProjectId, _) = self else { return false }
+        let effectiveRouteHub = (routeHubId?.isEmpty == false) ? routeHubId : defaultHubId
+        if let effectiveRouteHub, effectiveRouteHub != hubId { return false }
+        if let routeProjectId, !routeProjectId.isEmpty, let projectId, !projectId.isEmpty {
+            return routeProjectId == projectId
+        }
+        return routeName == name
+    }
+
     static func == (lhs: Route, rhs: Route) -> Bool {
         switch (lhs, rhs) {
         case let (.project(la, lat, lh, lp, lt), .project(ra, rat, rh, rp, rt)):
@@ -130,9 +140,18 @@ enum Route: Hashable {
 /// session beside it.
 @Observable
 final class Navigator {
+    struct ClosedProject: Equatable {
+        let token: Int
+        let hubId: String
+        let projectId: String?
+        let name: String
+    }
+
     var path: [Route] = []
     /// The session in the detail column of a wide window.
     var detail: Route?
+    /// Signalled when a project is removed so split-view detail selection can leave it.
+    private(set) var lastClosedProject: ClosedProject?
     /// Incremented whenever a `.session(..., openAtAsk: true)` route is requested so an
     /// already-mounted `SessionView` can scroll straight to the pending question.
     private(set) var askToken = 0
@@ -210,6 +229,20 @@ final class Navigator {
     func close(_ r: Route) {
         if detail == r { detail = nil }
         path.removeAll { $0 == r }
+    }
+
+    /// Closes any open pages for a removed project across pushed stacks and detail columns.
+    func closeProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) {
+        if let d = detail, d.matchesProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: defaultHubId) {
+            detail = nil
+        }
+        path.removeAll { $0.matchesProject(hubId: hubId, projectId: projectId, name: name, defaultHubId: defaultHubId) }
+        lastClosedProject = ClosedProject(
+            token: (lastClosedProject?.token ?? 0) + 1,
+            hubId: hubId,
+            projectId: projectId,
+            name: name
+        )
     }
 
     /// Wide to narrow, the session goes on the stack; back, beside it.

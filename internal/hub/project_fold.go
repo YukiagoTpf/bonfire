@@ -16,20 +16,17 @@ type folderClaim struct {
 	project        *pb.Project
 	loc            *pb.ProjectLocation
 	smith, session *pb.SessionSummary
-	id             string // Resulting project ID. Empty for a claim won by another project.
 }
 
 type legacyFolders struct {
-	project              *pb.Project
-	claims               []*folderClaim // Original location order, with equivalent spellings deduplicated.
-	byDir                directoryIndex[*folderClaim]
-	formerAnchor, anchor *folderClaim
+	claims []*folderClaim // In recorded order, with equivalent spellings deduplicated.
+	byDir  directoryIndex[*folderClaim]
 }
 
 type folderSplit struct {
-	sources map[string]*legacyFolders
-	dirs    projectDirs       // Effective project ID for each winning location.
-	folded  map[string]string // Default destination for projects left with no location.
+	kept   map[string]*folderClaim // One choice per original, before resolving shared roots.
+	dirs   projectDirs             // All resulting roots, including user-added folders.
+	folded map[string]string       // Original ID to the owner of its chosen folder.
 }
 
 // A recorded session counts even if its previous hub did not supply a timestamp.
@@ -57,14 +54,31 @@ func (c *folderClaim) beats(other *folderClaim) bool {
 		cmp.Compare(other.project.CreatedAtMs, c.project.CreatedAtMs), strings.Compare(other.project.Id, c.project.Id)) > 0
 }
 
-func planFolderSplit(f *projectFleet) (*folderSplit, error) {
-	plan := &folderSplit{sources: map[string]*legacyFolders{}, dirs: projectDirs{}, folded: map[string]string{}}
+func (c *folderClaim) preferredTo(other *folderClaim) bool {
+	if other == nil {
+		return true
+	}
+	if c.smith != nil || other.smith != nil {
+		return laterSmith(c.smith, other.smith)
+	}
+	return activityOrder(c.session, other.session) > 0
+}
+
+func planFolderSplit(f *projectFleet, originals map[string]*pb.Project) (*folderSplit, error) {
+	plan := &folderSplit{kept: map[string]*folderClaim{}, dirs: projectDirs{}, folded: map[string]string{}}
+	sources := map[string]*legacyFolders{}
 	for id, p := range f.projects {
+		if originals != nil && originals[id] == nil {
+			for _, loc := range p.Locations {
+				plan.dirs[place(loc)] = id
+			}
+			continue
+		}
 		if len(p.Locations) == 0 {
 			return nil, fmt.Errorf("project %q has no recorded location", id)
 		}
-		source := &legacyFolders{project: p, byDir: directoryIndex[*folderClaim]{}}
-		plan.sources[id] = source
+		source := &legacyFolders{byDir: directoryIndex[*folderClaim]{}}
+		sources[id] = source
 		for _, loc := range p.Locations {
 			at := place(loc)
 			if !validID(at.machine) || !validID(at.env) || at.path == "" {
@@ -81,11 +95,11 @@ func planFolderSplit(f *projectFleet) (*folderSplit, error) {
 	// Count activity against the deepest recorded location of the session's
 	// original project. A Smith on a different checkout must not cast a vote.
 	for _, s := range f.sessions {
-		source := plan.sources[s.ProjectId]
+		source := sources[s.ProjectId]
 		if source == nil || s.Role == fireKeeperRole {
 			continue
 		}
-		c := source.byDir.deepest(s.Ref.MachineId, s.Ref.EnvId, s.Cwd)
+		c := source.byDir.deepest(s.Ref.GetMachineId(), s.Ref.GetEnvId(), s.Cwd)
 		if c == nil {
 			continue
 		}
@@ -97,54 +111,35 @@ func planFolderSplit(f *projectFleet) (*folderSplit, error) {
 		}
 	}
 	owners := map[projectDir]*folderClaim{}
-	for _, source := range plan.sources {
+	for id, source := range sources {
+		var kept *folderClaim
 		for _, c := range source.claims {
-			at := place(c.loc)
-			if c.beats(owners[at]) {
-				owners[at] = c
+			if c.preferredTo(kept) {
+				kept = c
 			}
 		}
-	}
-	for _, source := range plan.sources {
-		for _, c := range source.claims {
-			if source.formerAnchor == nil || laterSmith(c.smith, source.formerAnchor.smith) {
-				source.formerAnchor = c
-			}
-			if owners[place(c.loc)] == c && (source.anchor == nil || laterSmith(c.smith, source.anchor.smith)) {
-				source.anchor = c
-			}
+		plan.kept[id] = kept
+		at := place(kept.loc)
+		if plan.dirs[at] == "" && kept.beats(owners[at]) {
+			owners[at] = kept
 		}
 	}
 	for at, c := range owners {
-		if plan.sources[c.project.Id].anchor == c {
-			c.id = c.project.Id
-		} else {
-			c.id = ledgerID()
-		}
-		plan.dirs[at] = c.id
+		plan.dirs[at] = c.project.Id
 	}
-	for id, source := range plan.sources {
-		if source.anchor == nil {
-			plan.folded[id] = plan.dirs[place(source.formerAnchor.loc)]
+	for id, kept := range plan.kept {
+		if owner := plan.dirs[place(kept.loc)]; owner != id {
+			plan.folded[id] = owner
 		}
 	}
 	return plan, nil
 }
 
-// Work with a known old location follows that directory. Everything left
-// without a location on a tombstoned project follows its former Smith anchor.
-func (p *folderSplit) destination(old, machine, env, dir string) string {
-	if owner := p.folded[old]; owner != "" && p.sources[old].byDir.deepest(machine, env, dir) == nil {
-		return owner
-	}
-	return p.dirs.deepest(machine, env, dir)
-}
-
 func (f *projectFleet) writeSplitProjects(tx *sql.Tx, plan *folderSplit) error {
 	at := time.Now().UnixMilli()
-	for id, source := range plan.sources {
-		old := source.project
-		snapshot, err := proto.Marshal(old)
+	for id, kept := range plan.kept {
+		p := kept.project
+		snapshot, err := proto.Marshal(p)
 		if err != nil {
 			return err
 		}
@@ -157,35 +152,23 @@ func (f *projectFleet) writeSplitProjects(tx *sql.Tx, plan *folderSplit) error {
 			if err := recordProjectMove(tx, kindProject, id, id, owner); err != nil {
 				return err
 			}
-			f.changes = append(f.changes, Change{Kind: kindProject, Key: id})
+			f.change(kindProject, id, nil)
 			continue
 		}
-		remote := ""
-		for _, key := range old.Keys {
-			if !strings.HasPrefix(key, "local:") {
-				remote = key
-				break
+		if err := insertProjectSplit(tx, id, id, kept.loc, at, snapshot); err != nil {
+			return err
+		}
+		if p.Remote == "" {
+			for _, key := range p.Keys {
+				if key != "" && !strings.HasPrefix(key, "local:") && !strings.HasPrefix(key, "dir:") {
+					p.Remote = key
+					break
+				}
 			}
 		}
-		for _, c := range source.claims {
-			if c.id == "" {
-				continue
-			}
-			p := &pb.Project{
-				Id: c.id, Name: old.Name, Pinned: old.Pinned, CreatedAtMs: old.CreatedAtMs, Remote: remote,
-				Keys: []string{locationKey(c.loc)}, Locations: []*pb.ProjectLocation{c.loc},
-			}
-			var original []byte
-			if c == source.anchor {
-				original = snapshot
-			} else {
-				p.Name, p.CreatedAtMs = projectFolderName(c.loc.Dir), at
-			}
-			if err := insertProjectSplit(tx, p.Id, id, c.loc, at, original); err != nil {
-				return err
-			}
-			f.changes = append(f.changes, Change{kindProject, p.Id, p})
-		}
+		p.Keys = []string{locationKey(kept.loc)}
+		p.Locations = []*pb.ProjectLocation{kept.loc}
+		f.change(kindProject, id, p)
 	}
 	return nil
 }

@@ -12,7 +12,13 @@ import (
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-const splitMarker = "project_folder_migration"
+const (
+	splitMarker = "project_folder_migration"
+	splitV1     = "split"
+	unsplitV1   = "unsplit"
+	splitV2     = "split2"
+	unsplitV2   = "unsplit2"
+)
 
 const splitSchema = `
 CREATE TABLE project_splits (
@@ -40,9 +46,9 @@ func (s *Store) prepareProjectSplit() (bool, error) {
 		return false, err
 	}
 	switch state {
-	case "split", "unsplit":
+	case splitV2, unsplitV2:
 		return false, nil
-	case "":
+	case "", splitV1, unsplitV1:
 	default:
 		return false, fmt.Errorf("unknown project migration state %q", state)
 	}
@@ -55,28 +61,54 @@ func (s *Store) prepareProjectSplit() (bool, error) {
 }
 
 func splitProjects(tx *sql.Tx) error {
-	if _, err := tx.Exec(splitSchema); err != nil {
+	var state string
+	if err := tx.QueryRow("SELECT COALESCE((SELECT value FROM meta WHERE key=?), '')", splitMarker).Scan(&state); err != nil {
 		return err
 	}
-	var projects bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM objects WHERE kind='project' AND deleted=0)").Scan(&projects); err != nil {
+	if state == splitV2 || state == unsplitV2 {
+		return nil
+	}
+	f, err := readProjectFleet(tx)
+	if err != nil {
 		return err
 	}
-	if projects {
-		f, err := readProjectFleet(tx)
+	// Before v1 every project was a legacy project. After v1 the journal
+	// identifies them, including originals which v1 folded or a client merged.
+	var originals map[string]*pb.Project
+	switch state {
+	case "":
+		if _, err := tx.Exec(splitSchema); err != nil {
+			return err
+		}
+	case splitV1, unsplitV1:
+		u, err := readProjectSplits(tx)
 		if err != nil {
 			return err
 		}
-		if err := f.split(tx); err != nil {
+		originals = u.originals
+		if state == splitV1 {
+			if err := u.restore(tx, f); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("DELETE FROM project_split_moves; DELETE FROM project_splits"); err != nil {
 			return err
 		}
+	default:
+		return fmt.Errorf("unexpected project migration state %q", state)
 	}
-	_, err := tx.Exec("INSERT INTO meta(key,value) VALUES(?, 'split')", splitMarker)
+	if err := f.split(tx, originals); err != nil {
+		return err
+	}
+	if err := f.write(tx); err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT INTO meta(key,value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", splitMarker, splitV2)
 	return err
 }
 
 func (s *Store) backupProjectStore() error {
-	name := filepath.Base(s.path) + ".before-project-split-" + time.Now().UTC().Format("20060102T150405Z") + "-*"
+	name := filepath.Base(s.path) + ".before-project-resplit-" + time.Now().UTC().Format("20060102T150405Z") + "-*"
 	file, err := os.CreateTemp(filepath.Dir(s.path), name)
 	if err != nil {
 		return err
@@ -97,11 +129,14 @@ type projectFleet struct {
 	projects map[string]*pb.Project
 	sessions map[string]*pb.SessionSummary
 	tasks    map[string]*pb.Task
-	changes  []Change
+	changes  map[[2]string]Change
 }
 
 func readProjectFleet(tx *sql.Tx) (*projectFleet, error) {
-	f := &projectFleet{projects: map[string]*pb.Project{}, sessions: map[string]*pb.SessionSummary{}, tasks: map[string]*pb.Task{}}
+	f := &projectFleet{
+		projects: map[string]*pb.Project{}, sessions: map[string]*pb.SessionSummary{},
+		tasks: map[string]*pb.Task{}, changes: map[[2]string]Change{},
+	}
 	rows, err := tx.Query("SELECT kind,key,data FROM objects WHERE deleted=0 AND kind IN ('project','session','task')")
 	if err != nil {
 		return nil, err
@@ -149,6 +184,12 @@ func readProjectFleet(tx *sql.Tx) (*projectFleet, error) {
 	return f, rows.Err()
 }
 
+// Restoring v1 and applying v2 can touch the same object. Publish only its
+// final value (or tombstone), including in the SQL mirrors.
+func (f *projectFleet) change(kind, key string, msg proto.Message) {
+	f.changes[[2]string{kind, key}] = Change{kind, key, msg}
+}
+
 func (f *projectFleet) write(tx *sql.Tx) error {
 	if len(f.changes) == 0 {
 		return nil
@@ -157,6 +198,7 @@ func (f *projectFleet) write(tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	changes := make([]Change, 0, len(f.changes))
 	for _, c := range f.changes {
 		switch v := c.Msg.(type) {
 		case *pb.Project:
@@ -166,12 +208,13 @@ func (f *projectFleet) write(tx *sql.Tx) error {
 		case *pb.SessionSummary:
 			v.Rev = rev
 		}
+		changes = append(changes, c)
 	}
-	return storeFleetChanges(tx, f.changes, rev)
+	return storeFleetChanges(tx, changes, rev)
 }
 
-func (f *projectFleet) split(tx *sql.Tx) error {
-	plan, err := planFolderSplit(f)
+func (f *projectFleet) split(tx *sql.Tx, originals map[string]*pb.Project) error {
+	plan, err := planFolderSplit(f, originals)
 	if err != nil {
 		return err
 	}
@@ -181,7 +224,7 @@ func (f *projectFleet) split(tx *sql.Tx) error {
 	for key, s := range f.sessions {
 		id := ""
 		if s.Role != fireKeeperRole {
-			id = plan.destination(s.ProjectId, s.Ref.MachineId, s.Ref.EnvId, s.Cwd)
+			id = plan.dirs.deepest(s.Ref.GetMachineId(), s.Ref.GetEnvId(), s.Cwd)
 		}
 		changed := false
 		for _, card := range s.Handoffs {
@@ -201,31 +244,23 @@ func (f *projectFleet) split(tx *sql.Tx) error {
 			changed = true
 		}
 		if changed {
-			f.changes = append(f.changes, Change{kindSession, key, s})
+			f.change(kindSession, key, s)
 		}
 	}
 	for key, t := range f.tasks {
-		leader := splitKey(t.LeaderSessionId)
-		cwd := orElse(t.Dir, f.sessions[t.LeaderSessionId].GetCwd())
-		id := plan.destination(t.ProjectId, leader.MachineId, leader.EnvId, cwd)
-		if id != "" && id != t.ProjectId {
+		if id := plan.folded[t.ProjectId]; id != "" {
 			if err := recordProjectMove(tx, kindTask, key, t.ProjectId, id); err != nil {
 				return err
 			}
 			t.ProjectId = id
-			f.changes = append(f.changes, Change{kindTask, key, t})
+			f.change(kindTask, key, t)
 		}
 	}
-	if err := f.recordEntryMoves(tx); err != nil {
-		return err
-	}
 	for _, row := range splitLedgerTables {
-		// An attributable entry already has its precise destination. All
-		// remaining rows of a folded original follow its recorded owner.
 		journal := `INSERT INTO project_split_moves(kind,id,original_id,project_id)
 			SELECT ?,r.id,r.project_id,p.project_id
 			FROM ` + row.table + ` AS r JOIN project_split_moves AS p ON p.id=r.project_id
-			WHERE p.kind='project' ON CONFLICT(kind,id) DO NOTHING`
+			WHERE p.kind='project'`
 		if _, err := tx.Exec(journal, row.kind); err != nil {
 			return err
 		}
@@ -233,35 +268,10 @@ func (f *projectFleet) split(tx *sql.Tx) error {
 			return err
 		}
 	}
-	return f.write(tx)
+	return nil
 }
 
 func recordProjectMove(tx *sql.Tx, kind, key, old, next string) error {
 	_, err := tx.Exec("INSERT INTO project_split_moves(kind,id,original_id,project_id) VALUES(?,?,?,?)", kind, key, old, next)
 	return err
-}
-
-func (f *projectFleet) recordEntryMoves(tx *sql.Tx) error {
-	rows, err := tx.Query("SELECT id,project_id,source,ref FROM ledger_entries WHERE source IN (?,?)", pb.LedgerSource_LEDGER_SOURCE_SESSION, pb.LedgerSource_LEDGER_SOURCE_TASK)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, old, ref string
-		var source pb.LedgerSource
-		if err := rows.Scan(&id, &old, &source, &ref); err != nil {
-			return err
-		}
-		next := f.sessions[ref].GetProjectId()
-		if source == pb.LedgerSource_LEDGER_SOURCE_TASK {
-			next = f.tasks[ref].GetProjectId()
-		}
-		if next != "" && next != old {
-			if err := recordProjectMove(tx, "entry", id, old, next); err != nil {
-				return err
-			}
-		}
-	}
-	return rows.Err()
 }

@@ -14,7 +14,6 @@ func TestProjectUnsplitRestoresHistoryAndLaterWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := h.sessions["machine/native/writer"].sum.ProjectId
 	check := func(ok bool, msg string) {
 		t.Helper()
 		if !ok {
@@ -22,12 +21,12 @@ func TestProjectUnsplitRestoresHistoryAndLaterWork(t *testing.T) {
 		}
 	}
 	h.mu.Lock()
-	e, err := h.addLedgerLocked(child, "after migration", nil)
+	e, err := h.addLedgerLocked("old", "after migration", nil)
 	h.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := &pb.Task{Id: "later-task", ProjectId: child, LeaderSessionId: "machine/native/later"}
+	task := &pb.Task{Id: "later-task", ProjectId: "old", LeaderSessionId: "machine/native/later"}
 	if _, err := s.Put([]Change{{kindTask, task.Id, task}}); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +37,7 @@ func TestProjectUnsplitRestoresHistoryAndLaterWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(len(h.ledger.projects) == 3, "wrong restored project set")
+	check(len(h.ledger.projects) == len(originals), "wrong restored project set")
 	for _, want := range originals {
 		p := proto.CloneOf(h.ledger.projects[want.Id])
 		p.Rev = want.Rev
@@ -77,26 +76,25 @@ func TestProjectSplitWindowsLocationAliases(t *testing.T) {
 }
 
 func TestProjectUnsplitAfterClientMerge(t *testing.T) {
-	s, _, _ := legacyProjectStore(t)
+	s, _, originals := legacyProjectStore(t)
 	h, err := New(s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := h.sessions["machine/native/writer"].sum.ProjectId
-	if child == "" || child == "old" {
-		t.Fatal("missing split folder")
-	}
-	e, err := h.addLedgerLocked(child, "created after split", nil)
+	e, err := h.addLedgerLocked("old", "created after migration", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := h.saveLedgerNoteLocked(child, &pb.LedgerNote{Kind: pb.LedgerNoteKind_LEDGER_NOTE_KIND_DECISION, Title: "split note"}, "owner", true)
+	n, err := h.saveLedgerNoteLocked("old", &pb.LedgerNote{Kind: pb.LedgerNoteKind_LEDGER_NOTE_KIND_DECISION, Title: "split note"}, "owner", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{child, "old"} {
-		if _, err := h.mergeProjectsLocked(&pb.MergeProjects{SourceId: id, TargetId: "single"}); err != nil {
-			t.Fatal(err)
+	if _, err := h.mergeProjectsLocked(&pb.MergeProjects{SourceId: "old", TargetId: "single"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, card := range h.sessions["machine/native/fire"].sum.Handoffs {
+		if card.ProjectId != "single" {
+			t.Fatal("merge left the handoff card behind", card)
 		}
 	}
 	if err := s.UnsplitProjects(); err != nil {
@@ -112,7 +110,11 @@ func TestProjectUnsplitAfterClientMerge(t *testing.T) {
 		t.Fatal(p)
 	}
 	h, err = New(s, nil)
-	if err != nil || len(h.ledger.projects) != 3 || h.ledger.tasks["task"].ProjectId != "old" || h.sessions["machine/native/smith2"].sum.ProjectId != "old" {
+	if err != nil || len(h.ledger.projects) != len(originals) || h.ledger.tasks["task"].ProjectId != "old" || h.sessions["machine/native/smith2"].sum.ProjectId != "old" {
 		t.Fatal("did not restore merged owners", err)
+	}
+	cards := h.sessions["machine/native/fire"].sum.Handoffs
+	if len(cards) != 2 || cards[0].ProjectId != "old" || cards[1].ProjectId != "old" {
+		t.Fatal("did not restore handoff cards after merge", cards)
 	}
 }

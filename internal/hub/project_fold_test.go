@@ -11,11 +11,11 @@ import (
 func TestProjectFoldSharedLocation(t *testing.T) {
 	for _, tc := range []struct {
 		name, previousKey      string
-		withSmith, keepsFolder bool
+		withSmith, extraFolder bool
 	}{
 		{"changed remote", "forge.example.com/previous/app", true, false},
 		{"local then origin", "local:machine:C:/Work/App", false, false},
-		{"loser retains another folder", "forge.example.com/previous/app", true, true},
+		{"loser also recorded another folder", "forge.example.com/previous/app", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openTestStore(t)
@@ -24,7 +24,7 @@ func TestProjectFoldSharedLocation(t *testing.T) {
 			old := &pb.Project{Id: previous, Name: "Before", Pinned: true, CreatedAtMs: 1, Keys: []string{tc.previousKey}, Locations: []*pb.ProjectLocation{oldLocation(`C:\Work\App`)}}
 			current := &pb.Project{Id: winner, Name: "Current", CreatedAtMs: 2, Keys: []string{"forge.example.com/current/app"}, Locations: []*pb.ProjectLocation{oldLocation("c:/WORK/app")}}
 			other := &pb.Project{Id: "other", Keys: []string{"forge.example.com/other"}, Locations: []*pb.ProjectLocation{oldLocation("C:/other")}}
-			if tc.keepsFolder {
+			if tc.extraFolder {
 				old.Locations = append(old.Locations, oldLocation("C:/else"))
 			}
 			draft := &pb.Handoff{Id: "draft", ProjectId: previous, State: pb.HandoffState_HANDOFF_STATE_DRAFT, Text: "keep this draft"}
@@ -78,12 +78,10 @@ func TestProjectFoldSharedLocation(t *testing.T) {
 			}
 			// Each original is under the write limit. Folding must preserve both
 			// sets even when their combined note count exceeds it.
-			if !tc.keepsFolder {
-				for _, id := range []string{previous, winner} {
-					if _, err := tx.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<251)
-						INSERT INTO ledger_notes SELECT ? || i,?,1,'title','body',1,1,1,0 FROM n`, id, id); err != nil {
-						t.Fatal(err)
-					}
+			for _, id := range []string{previous, winner} {
+				if _, err := tx.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<251)
+					INSERT INTO ledger_notes SELECT ? || i,?,1,'title','body',1,1,1,0 FROM n`, id, id); err != nil {
+					t.Fatal(err)
 				}
 			}
 			blob, err := proto.Marshal(draft)
@@ -100,15 +98,9 @@ func TestProjectFoldSharedLocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			home := winner
-			if tc.keepsFolder {
-				home = previous
-			}
 			owner := func(table, id, want string) {
 				t.Helper()
-				if got := projectSQLValue(t, s, "SELECT project_id FROM "+table+" WHERE id=?", id); got != want {
-					t.Fatalf("%s %s belongs to %s, want %s", table, id, got, want)
-				}
+				checkProjectOwner(t, s, table, id, want)
 			}
 			if h.ledger.dirs.deepest("machine", "native", "c:/work/app/sub") != winner || h.sessions["machine/native/writer"].sum.ProjectId != winner || h.ledger.tasks["task"].ProjectId != winner {
 				t.Fatal("wrong directory, session or task owner")
@@ -116,52 +108,47 @@ func TestProjectFoldSharedLocation(t *testing.T) {
 			if currentProject := h.ledger.projects[winner]; currentProject == nil || currentProject.Name != current.Name || currentProject.Remote != current.Keys[0] || len(currentProject.Locations) != 1 {
 				t.Fatalf("winner metadata: %v", currentProject)
 			}
-			if tc.keepsFolder {
-				if p := h.ledger.projects[previous]; p == nil || p.Name != old.Name || len(p.Locations) != 1 || p.Locations[0].Dir != "C:/else" {
-					t.Fatalf("lost surviving folder: %v", p)
-				}
-			} else {
-				if h.ledger.projects[previous] != nil {
-					t.Fatal("folded project still visible")
-				}
-				delta, err := s.Since(rev)
-				if err != nil {
-					t.Fatal(err)
-				}
-				deleted := false
-				for _, o := range delta {
-					if o.Kind == kindProject && o.Key == previous && o.Deleted {
-						deleted = true
-					}
-				}
-				if !deleted {
-					t.Fatal("missing fleet tombstone")
+			if h.ledger.projects[previous] != nil || h.ledger.dirs.deepest("machine", "native", "C:/else") != "" {
+				t.Fatal("folded project or its abandoned location still visible")
+			}
+			delta, err := s.Since(rev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deleted := false
+			for _, o := range delta {
+				if o.Kind == kindProject && o.Key == previous && o.Deleted {
+					deleted = true
 				}
 			}
-			for _, id := range []string{"session", "task"} {
+			if !deleted {
+				t.Fatal("missing fleet tombstone")
+			}
+			for _, id := range []string{"cross", "session", "task", "git", "user", "unresolved"} {
 				owner("ledger_entries", id, winner)
 			}
-			for _, id := range []string{"git", "user", "unresolved"} {
-				owner("ledger_entries", id, home)
+			owner("tasks", "orphan", winner)
+			if count := projectSQLValue(t, s, "SELECT count(*) FROM ledger_notes WHERE project_id=?", winner); count != "503" {
+				t.Fatal("notes lost in fold", count)
 			}
-			owner("ledger_entries", "cross", "other")
-			owner("tasks", "orphan", home)
-			if !tc.keepsFolder {
-				if count := projectSQLValue(t, s, "SELECT count(*) FROM ledger_notes WHERE project_id=?", winner); count != "503" {
-					t.Fatal("notes lost in fold", count)
-				}
-				if got := h.sessions["machine/native/missing-dir"].sum.ProjectId; got != winner {
-					t.Fatal("stranded session", got)
+			if got := h.sessions["machine/native/missing-dir"].sum.ProjectId; got != "" {
+				t.Fatal("session outside all roots still assigned", got)
+			}
+			if tc.withSmith {
+				for _, id := range []string{"old-smith", "smith"} {
+					if got := h.sessions["machine/native/"+id].sum.ProjectId; got != winner {
+						t.Fatal("Smith assigned to wrong project", id, got)
+					}
 				}
 			}
-			owner("ledger_notes", "note", home)
-			owner("ledger_handoffs", "draft", home)
-			if fire := h.sessions["machine/native/fire"].sum; fire.ProjectId != "" || fire.Handoffs[0].ProjectId != home {
+			owner("ledger_notes", "note", winner)
+			owner("ledger_handoffs", "draft", winner)
+			if fire := h.sessions["machine/native/fire"].sum; fire.ProjectId != "" || fire.Handoffs[0].ProjectId != winner {
 				t.Fatal("incorrect fleet handoff", fire)
 			}
-			anchor, err := s.ledgerAnchor(home, "cross", 0)
+			anchor, err := s.ledgerAnchor(winner, "cross", 0)
 			if err != nil || anchor != 1 {
-				t.Fatalf("pre-fold cursor lost in %s: %d %v", home, anchor, err)
+				t.Fatalf("pre-fold cursor lost in %s: %d %v", winner, anchor, err)
 			}
 			if _, err := s.ledgerAnchor("unrelated", "cross", 0); err == nil {
 				t.Fatal("unrelated project accepted the cursor")
@@ -205,10 +192,8 @@ func TestProjectFoldSharedLocation(t *testing.T) {
 			owner("ledger_notes", "note", previous)
 			owner("ledger_handoffs", "draft", previous)
 			owner("ledger_entries", after.Id, winner)
-			if !tc.keepsFolder {
-				if count := projectSQLValue(t, s, "SELECT count(*) FROM ledger_notes WHERE project_id=?", previous); count != "252" {
-					t.Fatal("notes lost on undo", count)
-				}
+			if count := projectSQLValue(t, s, "SELECT count(*) FROM ledger_notes WHERE project_id=?", previous); count != "252" {
+				t.Fatal("notes lost on undo", count)
 			}
 			if !proto.Equal(restored.sessions["machine/native/fire"].sum.Handoffs[0], draft) {
 				t.Fatal("handoff card not restored")
@@ -240,7 +225,50 @@ func TestProjectFoldOldestProject(t *testing.T) {
 	}
 }
 
-func TestProjectFoldAcrossSeveralOwners(t *testing.T) {
+func TestProjectKeptFolderActivityTies(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		role pb.SessionRole
+		want string
+	}{
+		{"Smiths use session key", pb.SessionRole_SESSION_ROLE_KEEPER, "/repo/child"},
+		{"sessions use location order", pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "/repo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestStore(t)
+			p := &pb.Project{Id: "old", Locations: []*pb.ProjectLocation{
+				oldLocation("/unvisited"), oldLocation("/repo"), oldLocation("/repo/child"),
+			}}
+			changes := []Change{{kindProject, p.Id, p}}
+			for _, row := range []struct{ id, env, dir string }{
+				{"z", "native", "/repo"}, {"a", "native", "/repo/child/src"},
+				{"elsewhere", "other", "/unvisited"},
+			} {
+				sum := &pb.SessionSummary{Ref: &pb.SessionRef{MachineId: "machine", EnvId: row.env, SessionId: row.id},
+					Cwd: row.dir, ProjectId: p.Id, Role: tc.role}
+				if row.env == "other" {
+					sum.UpdatedAtMs = 100
+				}
+				changes = append(changes, Change{kindSession, sessionKey(sum.Ref), sum})
+			}
+			if _, err := s.Put(changes); err != nil {
+				t.Fatal(err)
+			}
+			h, err := New(s, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := h.ledger.projects[p.Id].Locations[0].Dir; got != tc.want {
+				t.Fatalf("kept %s, want %s", got, tc.want)
+			}
+			if got := h.sessions["machine/other/elsewhere"].sum.ProjectId; got != "" {
+				t.Fatal("session matched a root in a different environment", got)
+			}
+		})
+	}
+}
+
+func TestProjectFoldFollowsChosenRoot(t *testing.T) {
 	s := openTestStore(t)
 	var changes []Change
 	for _, p := range []*pb.Project{
@@ -281,21 +309,20 @@ func TestProjectFoldAcrossSeveralOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := h.ledger.dirs.deepest("machine", "native", "/b")
-	if child == "" || child == "b" || h.ledger.projects["folded"] != nil || h.sessions["machine/native/old-b"].sum.ProjectId != child {
-		t.Fatal("wrong split owners", child)
+	if len(h.ledger.projects) != 2 || h.ledger.projects["folded"] != nil || h.sessions["machine/native/old-b"].sum.ProjectId != "" {
+		t.Fatal("wrong retained projects or session ownership")
 	}
 	if p := projectSQLValue(t, s, "SELECT project_id FROM ledger_entries WHERE id='history'"); p != "a" {
 		t.Fatal("old Smith location lost its history", p)
 	}
-	if p := projectSQLValue(t, s, "SELECT project_id FROM ledger_entries WHERE id='at-b'"); p != child {
-		t.Fatal("attributable history went to the wrong owner", p)
+	if p := projectSQLValue(t, s, "SELECT project_id FROM ledger_entries WHERE id='at-b'"); p != "a" {
+		t.Fatal("entry at discarded location lost its original project's history", p)
 	}
-	beforeMerge, err := h.addLedgerLocked(child, "after fold", nil)
+	beforeMerge, err := h.addLedgerLocked("b", "after fold", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.mergeProjectsLocked(&pb.MergeProjects{SourceId: child, TargetId: "a"}); err != nil {
+	if _, err := h.mergeProjectsLocked(&pb.MergeProjects{SourceId: "b", TargetId: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	readded, err := h.addProjectLocked("machine", "native", &pb.FolderCheck{Dir: "/b"})
@@ -313,10 +340,10 @@ func TestProjectFoldAcrossSeveralOwners(t *testing.T) {
 	if err := s.UnsplitProjects(); err != nil {
 		t.Fatal(err)
 	}
-	if id := projectSQLValue(t, s, "SELECT project_id FROM ledger_notes WHERE id=?", newNote.Id); id != "b" {
+	if id := projectSQLValue(t, s, "SELECT project_id FROM ledger_notes WHERE id=?", newNote.Id); id != readded.Id {
 		t.Fatal("lost later note", id)
 	}
-	for id, want := range map[string]string{"history": "folded", "at-b": "folded", beforeMerge.Id: "b", afterMerge.Id: "b"} {
+	for id, want := range map[string]string{"history": "folded", "at-b": "folded", beforeMerge.Id: "b", afterMerge.Id: readded.Id} {
 		if got := projectSQLValue(t, s, "SELECT project_id FROM ledger_entries WHERE id=?", id); got != want {
 			t.Fatalf("%s restored to %s, want %s", id, got, want)
 		}
@@ -325,7 +352,7 @@ func TestProjectFoldAcrossSeveralOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(restored.ledger.projects) != 3 || len(restored.ledger.projects["folded"].GetLocations()) != 2 || restored.sessions["machine/native/old-b"].sum.ProjectId != "folded" {
+	if len(restored.ledger.projects) != 4 || restored.ledger.projects[readded.Id] == nil || len(restored.ledger.projects["folded"].GetLocations()) != 2 || restored.sessions["machine/native/old-b"].sum.ProjectId != "folded" {
 		t.Fatal("did not restore overlapping legacy identities")
 	}
 }

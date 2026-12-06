@@ -782,10 +782,10 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - owner 通过 `BrowseFolders{machine_id, env_id, path, query, limit}` 取建议或补全路径。hub 转给目标环境，在返回的 `FolderList` 中给已添加的目录填上 `project_id`。只匹配同一台电脑、同一环境中的确切目录。
 - owner 发 `AddProject{machine_id, env_id, dir}`。hub 用 `CheckFolder` 核实目录，将 daemon 返回的 `dir` 作为项目根。重复添加回同一个 `Project`（860）。新项目随 fleet 发布，即使还没有会话。
 - owner 发 `RemoveProject{project_id}`（874），回 `Ok`。hub 把项目归档（不在 fleet 里，对它发墓碑），运行中和已结束的会话按剩下的项目根重新归属，没有就留空。任务、流水、沉淀和转交留在归档的项目上。之后再 `AddProject` 同一个目录，回原来的 id，归档的数据跟着回来（`ledger.md` 第 2.8 节）。项目不存在或已归档回 `not_found`。
-- 身份为 `dir:<machine_id>:<env_id>:<根目录>`。默认名取目录名。Git 检出根和分支只供显示，规范化远端放在 `Project.remote`。相同远端的多个检出各有项目。
+- 身份为 `dir:<machine_id>:<env_id>:<根目录>`。默认名取目录名。Git 检出根和分支只供显示，规范化远端放在 `Project.remote`。用户分别添加的检出即使远端相同，也各有项目。
 - 会话归入同一电脑、环境中包含其工作目录的最深项目根。Windows 路径忽略大小写，两种分隔符等价。添加目录时立即更新运行中和已结束会话的归属。没有匹配目录时 `project_id` 留空，Fire Keeper 始终独立。
 - daemon 可继续上报 `repo_key` 和 `repo_root`。省略 `repo_key` 保留已有仓库信息，空串表示当前没有仓库。项目和任务共用 fleet 修订号。旧客户端和串联不收账本字段。
-- `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。返回结果不含游标对应的条目，游标须属于请求的项目。目录迁移后，原项目仍可用拆分前的游标从原顺序位置继续读取。默认 20 条，最多 100 条，新条目在前。合并后游标跟随条目迁入目标项目。
+- `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。返回结果不含游标对应的条目，游标须属于请求的项目。目录迁移保留流水 ID 和顺序。旧项目保留时用原 ID 续读，归并后用接收项目 ID 和原游标续读。默认 20 条，最多 100 条，新条目在前。之后合并项目时游标也随条目迁入目标项目。
 - `LedgerNotes{project_id}` → `LedgerNotesReply`，返回未删除的沉淀。订阅 `ledger/<project_id>` 推 `LedgerUpdate`，无回放，重连时重新取页面和沉淀。合并向源项目推 `merged_into` 后结束订阅，向目标项目推 `refetch`。
 - `AddLedgerEntry` 写一条用户流水。 `SaveLedgerNote` 空 id 新建，带 id 时必须给当前 `rev`，写入旧版本历史后才递增，版本不对回 `conflict`。带 `deleted` 记删除标记。设备能置 `reviewed`，Smith 的写入会清掉它。项目最多 500 条未删除沉淀。
 - `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，保留目标目录，迁入会话、任务、流水和沉淀，对源项目发 fleet 墓碑。

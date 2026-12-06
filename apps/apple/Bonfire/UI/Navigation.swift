@@ -47,11 +47,17 @@ enum Route: Hashable {
     case addDevice(hub: String)
     /// Per-space icon and colour settings (docs/spaces.md §2.1).
     case spaceSettings(hub: String?)
+    /// A terminal attached to a running session.
+    case terminal(hub: String, key: String)
     /// Owner-only machine plugin management (docs/layout.md §12.8).
     case plugins(hubId: String? = nil)
 
     var isBoard: Bool {
         if case .board = self { true } else { false }
+    }
+
+    var isTerminal: Bool {
+        if case .terminal = self { true } else { false }
     }
 
     var isSession: Bool {
@@ -135,6 +141,8 @@ enum Route: Hashable {
             hasher.combine(11); hasher.combine(hub)
         case let .plugins(hubId):
             hasher.combine(12); hasher.combine(hubId)
+        case let .terminal(hub, key):
+            hasher.combine(13); hasher.combine(hub); hasher.combine(key)
         }
     }
 }
@@ -186,7 +194,7 @@ final class Navigator {
     func open(_ r: Route) {
         recordAsk(r)
         // A wide window's board takes the whole width; its cards open beside it.
-        if (r.isSession || r.isBoard) && wide {
+        if (r.isSession || r.isBoard || r.isTerminal) && wide {
             detail = r
         } else if r.isSession, path.last?.isSession == true {
             path[path.count - 1] = r
@@ -414,6 +422,10 @@ struct RouteView: View {
             SpaceSettingsView(hubs: hubs, initialHubId: hubId)
         case .plugins(let hubId):
             PluginsPage(hubs: hubs, initialHubId: hubId)
+        case .terminal(let hubId, let key):
+            if let h = hubs.hub(hubId) {
+                TerminalView(hub: h, key: key)
+            }
         }
     }
 }

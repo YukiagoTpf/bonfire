@@ -60,7 +60,12 @@ struct NowView: View {
             }
             if !home.waiting.isEmpty {
                 Section {
-                    ForEach(home.waiting) { brief($0, home, showsProject: true) }
+                    ForEach(TroubleListEntry<HubSession>.group(home.waiting, eligibleSession: { $0 })) { entry in
+                        switch entry {
+                        case .single(let s): brief(s, home, showsProject: true)
+                        case .batch(let batch): HInterruptedBatchRow(hubs: hubs, batch: batch) { open($0) }
+                        }
+                    }
                 } header: {
                     header("等你", count: home.waiting.count)
                 }
@@ -259,6 +264,7 @@ struct NowView: View {
         return Button { open(s) } label: {
             BriefCard(item: s, team: home.team(s), card: card, showsProject: showsProject,
                       link: hub?.link, asker: hub.flatMap { hold.fleet($0).asker(of: s.session) },
+                      hubs: hubs,
                       onAnswer: { r in
                           guard let card else { return "这个问题不在了" }
                           return await answerCard(hubs, hub: s.hubId, interaction: card.id, r)
@@ -276,7 +282,9 @@ struct NowView: View {
         return Button { open(k) } label: {
             KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k), link: hubs.hub(k.hubId)?.link,
                       asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) },
-                      place: home.saysPlace(k) ? hubs.placeName(k) : nil)
+                      place: home.saysPlace(k) ? hubs.placeName(k) : nil,
+                      hubs: hubs,
+                      onOpen: { open(k) })
                 .padding(.vertical, 12)
                 .background { if nav.wide && nav.detail == route { Color.primary.opacity(0.06).padding(.horizontal, -16) } }
         }

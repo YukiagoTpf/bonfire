@@ -465,7 +465,9 @@ struct ProjectPage: View {
                         Button { open(k) } label: {
                             KeeperRow(item: k, team: home.team(k), leaders: home.leaders(of: k), link: hubs.hub(k.hubId)?.link,
                                       asker: hubs.hub(k.hubId).flatMap { hold.fleet($0).asker(of: k.session) },
-                                      place: keepers.count > 1 ? hubs.placeName(k) : nil)
+                                      place: keepers.count > 1 ? hubs.placeName(k) : nil,
+                                      hubs: hubs,
+                                      onOpen: { open(k) })
                         }
                         .buttonStyle(.plain)
                         .sessionActions(k, hubs: hubs, board: board, onEnd: { ending = $0 })
@@ -592,6 +594,7 @@ struct ProjectPage: View {
         return Button { open(l) } label: {
             BriefCard(item: l, team: home.team(l), card: card,
                       link: hub?.link, asker: hub.flatMap { hold.fleet($0).asker(of: l.session) },
+                      hubs: hubs,
                       onAnswer: { r in
                           guard let card else { return "这个问题不在了" }
                           return await answerCard(hubs, hub: l.hubId, interaction: card.id, r)

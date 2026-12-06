@@ -692,18 +692,112 @@ final class Hubs {
     /// Ends a session without opening it (a long press): the agent exits
     /// on its own. Nil once asked, else why not.
     func endSession(_ hubId: String, key: String, closePane: Bool = false) async -> String? {
-        guard let l = hub(hubId)?.link else { return "没连上 Firelink" }
-        do {
-            _ = try await l.call(.with { $0.endSession = .with { $0.session = SessionRef(key: key); $0.closePane = closePane } })
-            return nil
-        } catch let e as HubError {
-            if let d = e.detail, case .refusal(let r)? = d.detail { return refusalText(r) }
-            if e.code == "env_offline" { return "那台电脑离线了" }
-            if e.code == "disconnected" { return "没连上 Firelink" }
-            return plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)
-        } catch {
-            return plainReason(error) ?? "再试一次"
+        let body = Envelope.with { $0.endSession = .with { $0.session = SessionRef(key: key); $0.closePane = closePane } }
+        return await ask(hubId, body) { fleet in
+            guard var s = fleet.sessions[key] else { return }
+            s.hostStatus = .notRunning
+            s.state = .idle
+            s.attention = .quiet
+            s.clearTrouble()
+            fleet.sessions[key] = s
         }
+    }
+
+    /// Sends Escape + "继续" to nudge a stalled session (owner + `trouble` capability, docs/protocol.md §5.10).
+    func nudgeSession(_ hubId: String, key: String) async -> String? {
+        let body = Envelope.with { $0.nudgeSession = .with { $0.session = SessionRef(key: key) } }
+        return await ask(hubId, body) { fleet in
+            guard var s = fleet.sessions[key] else { return }
+            s.clearTrouble()
+            s.state = .working
+            s.attention = .running
+            s.hostStatus = .working
+            fleet.sessions[key] = s
+        }
+    }
+
+    /// Clears a trouble flag and optionally settles a Leader's interrupted task (`done` / `failed`).
+    func resolveTrouble(_ hubId: String, key: String, taskState: Bonfire_V1_TaskState = .unspecified) async -> String? {
+        let body = Envelope.with {
+            $0.resolveTrouble = .with {
+                $0.session = SessionRef(key: key)
+                $0.taskState = taskState
+            }
+        }
+        return await ask(hubId, body) { fleet in
+            guard var s = fleet.sessions[key] else { return }
+            s.clearTrouble()
+            if s.attention == .waitingOnYou { s.attention = .quiet }
+            fleet.sessions[key] = s
+            if taskState == .done || taskState == .failed {
+                for (tid, var t) in fleet.tasks where t.leaderSessionID == key && t.state == .interrupted {
+                    t.state = taskState
+                    t.updatedAtMs = nowMs()
+                    fleet.tasks[tid] = t
+                }
+            }
+        }
+    }
+
+    /// Shared `StartSession` payload for resuming an agent session.
+    nonisolated static func resumeEnvelope(
+        ref: SessionRef,
+        cwd: String,
+        launcher: String,
+        workspace: String,
+        model: String = "",
+        permissionMode: String = ""
+    ) -> Envelope {
+        Envelope.with {
+            $0.startSession = .with {
+                $0.machineID = ref.machineID
+                $0.envID = ref.envID
+                $0.cwd = cwd
+                $0.launcher = launcher
+                $0.workspace = workspace
+                $0.resumeAgentSessionID = ref.sessionID
+                $0.model = model
+                $0.permissionMode = permissionMode
+            }
+        }
+    }
+
+    /// Resumes an interrupted session with the same agent conversation.
+    func resumeSession(_ hubId: String, session s: SessionSummary) async -> String? {
+        let key = s.ref.key
+        let body = Self.resumeEnvelope(
+            ref: s.ref,
+            cwd: s.cwd,
+            launcher: s.launcher,
+            workspace: s.workspaceName,
+            model: s.model,
+            permissionMode: s.permissionMode
+        )
+        return await ask(hubId, body) { fleet in
+            guard var updated = fleet.sessions[key] else { return }
+            updated.clearTrouble()
+            updated.hostStatus = .working
+            updated.state = .working
+            updated.attention = .running
+            updated.turnStartedAtMs = nowMs()
+            fleet.sessions[key] = updated
+            for (tid, var t) in fleet.tasks where t.leaderSessionID == key && t.state == .interrupted {
+                t.state = .working
+                t.updatedAtMs = nowMs()
+                fleet.tasks[tid] = t
+            }
+        }
+    }
+
+    /// Resumes each session in an interrupted batch once (no automatic retry, ui-guidelines 5.7).
+    func resumeBatch(_ hubId: String, sessions: [SessionSummary]) async -> String? {
+        var firstError: String?
+        for s in sessions {
+            if let err = await resumeSession(hubId, session: s), firstError == nil {
+                firstError = err
+            }
+        }
+        return firstError
     }
 
     /// Tells every connected hub about this device's pushes again.
@@ -825,6 +919,21 @@ extension Hub {
         if case .online(let w) = link.status { return w.capabilities.contains("ledger") }
         return false
     }
+
+    /// The hub supports stalled and interrupted trouble actions (`trouble`, docs/protocol.md §5.10).
+    var hasTrouble: Bool {
+        if demo {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_NO_TROUBLE"] == "1" { return false }
+            #endif
+            return demoTeams
+        }
+        if case .online(let w) = link.status { return w.capabilities.contains("trouble") }
+        return false
+    }
+
+    /// Whether this device may issue `NudgeSession` / `ResolveTrouble` on this hub (ui-guidelines 1.11).
+    var canActOnTrouble: Bool { account.role == "owner" && hasTrouble }
 
     /// May add ledger entries and save/confirm/delete notes (owner or limited).
     var canWriteLedger: Bool { hasLedger && (account.role == "owner" || account.role == "limited") }

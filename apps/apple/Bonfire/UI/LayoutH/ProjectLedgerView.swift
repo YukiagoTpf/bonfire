@@ -1316,6 +1316,13 @@ struct ProjectLedgerPage: View {
         case .review:
             // Neutral tag, never a red dot (ui-guidelines 4.3).
             Tag(taskStateLabel(state))
+        case .interrupted:
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                Text(taskStateLabel(state))
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Color.warning)
         case .done:
             HStack(spacing: 4) {
                 Image(systemName: "checkmark")

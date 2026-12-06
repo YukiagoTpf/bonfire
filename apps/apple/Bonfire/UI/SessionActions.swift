@@ -128,13 +128,26 @@ private struct SessionActions: ViewModifier {
     }
 }
 
+private struct EndSessionEnvironmentKey: EnvironmentKey {
+    static let defaultValue: ((HubSession) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var endSession: ((HubSession) -> Void)? {
+        get { self[EndSessionEnvironmentKey.self] }
+        set { self[EndSessionEnvironmentKey.self] = newValue }
+    }
+}
+
 private struct EndConfirmation: ViewModifier {
     @Binding var ending: HubSession?
     let hubs: Hubs
     let board: NoticeBoard
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(title, isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
+        content
+            .environment(\.endSession) { ending = $0 }
+            .confirmationDialog(title, isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
                                    titleVisibility: .visible, presenting: ending) { s in
             if isTeam(s) {
                 Button("解散队伍", role: .destructive) { stopTeam(s) }

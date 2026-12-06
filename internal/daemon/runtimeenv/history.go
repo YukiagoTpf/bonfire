@@ -314,7 +314,7 @@ func runningTurnLeftOutLocked(s *rtSession, turns []recordedTurn) (recordedTurn,
 func (e *Env) skipReloadedEvent(s *rtSession, ev runtime.Event) bool {
 	switch ev.(type) {
 	case runtime.CheckpointEvent, runtime.QueueEvent, runtime.SessionBoundEvent, runtime.SessionMetaEvent,
-		runtime.SessionClosedEvent, runtime.HistoryRewrittenEvent, runtime.InteractionOpenedEvent:
+		runtime.SessionClosedEvent, runtime.HistoryRewrittenEvent, runtime.InteractionOpenedEvent, runtime.InteractionClosedEvent:
 		return false
 	}
 	e.mu.Lock()

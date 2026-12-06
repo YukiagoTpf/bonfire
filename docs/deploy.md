@@ -500,6 +500,9 @@ repo_avatars = false                  # 不给项目找仓库头像（不跑 git
 [digest]
 enabled = false                       # 不用这台电脑上的 Claude 给每一轮写简报
 
+[stall]
+minutes = 12                          # 工作中连续多少分钟没有进展算卡住，0 关闭
+
 # 手机新建会话时能选的启动配置
 [[launchers]]
 name = "claude-gw"
@@ -526,6 +529,7 @@ command = ["/home/me/bin/echo-plugin"]
 - **Agent 队伍**：`[team]` 由开 agent 的这台电脑查，hub 放宽不了。超了 `spawn` 报错，原因写给 agent 看。目录限制同 `[policy] allowed_dirs`。计数和队伍窗格记在 `~/.bonfire/team.json`，一天按本机时间算。
   - 队伍的会话默认不问权限（`ask_permissions = false`）：Leader 读个文件都开卡片，卡片又要 Leader、Keeper、用户一级级转，队伍就走不动。代价是这些 agent 能不经确认改文件、跑命令；要它们照常问，改成 `true`。用户自己开的会话不受影响。
 - `herdr_socket`、`herdr_path` 用来指定自定义 socket 或 herdr 程序。daemon 启动的服务用 `HERDR_SOCKET_PATH` 监听同一个 socket。
+- herdr 和无界面运行时共用 `[stall] minutes`。默认连续 12、30、60 分钟没有进展时各报一次。有进展就清除标记，同一轮下次从下一档开始等。改成 2 分钟时，三档分别是 2、5、10 分钟。见 `protocol.md` 第 5.10 节。
 - 顶层的 `herdr_autostart` 默认开启。原生 daemon 启动时会在后台启动未运行的 herdr，原生和 WSL 环境在新建或恢复会话时也会尝试。想手动启动就写 `herdr_autostart = false`。
 - macOS、Linux（含 WSL）用新的进程会话和用户的登录 shell 启动 herdr。Linux 的 systemd 用户服务优先为它另建 scope（独立的进程分组）。Windows 后台启动，尽量脱离 daemon 所在的 Job，不弹控制台。
 - daemon 退出或更新时会让 herdr 继续运行。启动的标准输出和错误输出追加到 `~/.bonfire/herdr-server.log`（使用 `BONFIRE_HOME` 时在该目录下），daemon 运行时定期限制文件大小。

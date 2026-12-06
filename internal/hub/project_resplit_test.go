@@ -334,3 +334,42 @@ func TestProjectMigrationRejectsUnknownMarker(t *testing.T) {
 		t.Fatal("unexpected state change", got, err)
 	}
 }
+
+// An owner may remove a migrated project before the operator undoes the
+// migration. The undo brings the pre-split project back as an active one.
+func TestProjectUnsplitAfterRemove(t *testing.T) {
+	s := openTestStore(t)
+	var changes []Change
+	for _, p := range []*pb.Project{
+		{Id: "p", Locations: []*pb.ProjectLocation{oldLocation("/a"), oldLocation("/a-wt")}},
+		{Id: "q", Locations: []*pb.ProjectLocation{oldLocation("/q")}},
+	} {
+		p.Keys = []string{"forge.example.com/team/" + p.Id}
+		changes = append(changes, Change{kindProject, p.Id, p})
+	}
+	ref := &pb.SessionRef{MachineId: "machine", EnvId: "native", SessionId: "smith"}
+	changes = append(changes, Change{kindSession, sessionKey(ref), &pb.SessionSummary{Ref: ref, ProjectId: "p", Cwd: "/a", Role: pb.SessionRole_SESSION_ROLE_KEEPER, UpdatedAtMs: 5}})
+	if _, err := s.Put(changes); err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.removeProjectLocked("p"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnsplitProjects(); err != nil {
+		t.Fatal(err)
+	}
+	if n := projectSQLValue(t, s, "SELECT count(*) FROM archived_projects"); n != "0" {
+		t.Fatal("undo kept the archive row", n)
+	}
+	restored, err := New(s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := restored.ledger.projects["p"]; len(p.GetLocations()) != 2 || restored.ledger.archived.projects["p"] != nil {
+		t.Fatal("undo did not restore the removed pre-split project", p)
+	}
+}

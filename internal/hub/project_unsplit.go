@@ -51,6 +51,9 @@ func (s *Store) UnsplitProjects() error {
 	if err := u.restore(tx, f); err != nil {
 		return err
 	}
+	if err := u.unarchive(tx); err != nil {
+		return err
+	}
 	if err := f.write(tx); err != nil {
 		return err
 	}
@@ -155,6 +158,22 @@ func (u *projectSplits) includeReaddedFolders(f *projectFleet) {
 			}
 		}
 	}
+}
+
+// The undo restores every pre-split project, including one an owner removed
+// after the migration: restore recreates it from its snapshot, so its archive
+// row must go or the hub would load the same ID as active and archived.
+func (u *projectSplits) unarchive(tx *sql.Tx) error {
+	var archive bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='archived_projects')").Scan(&archive); err != nil || !archive {
+		return err
+	}
+	for id := range u.originals {
+		if _, err := tx.Exec("DELETE FROM archived_projects WHERE id=?", id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (u *projectSplits) restore(tx *sql.Tx, f *projectFleet) error {

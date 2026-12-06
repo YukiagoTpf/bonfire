@@ -24,6 +24,18 @@ func troubleReport(h *testHub, rows ...*pb.DaemonSession) {
 	d.HandleEvent(context.Background(), sessionsReport(rows...))
 }
 
+func restartTroubleHub(t *testing.T, h *testHub) *testHub {
+	t.Helper()
+	loaded := reloadHub(t, h.store)
+	loaded.now = h.clock.now
+	next := &testHub{Hub: loaded, store: loaded.store, dev: h.dev, fleet: newMirror(), clock: h.clock}
+	if err := loaded.subscribeFleet(next.fleet, 0); err != nil {
+		t.Fatal(err)
+	}
+	next.connect(t)
+	return next
+}
+
 func troubleRow(id string, st pb.HostStatus) *pb.DaemonSession {
 	return &pb.DaemonSession{SessionId: id, Title: id, HostStatus: st, Cwd: "/home/me/proj"}
 }
@@ -248,6 +260,21 @@ func TestTroubleRestartBatch(t *testing.T) {
 				t.Fatal(m)
 			}
 		})
+	}
+}
+
+func TestTroubleSingleInterruptionText(t *testing.T) {
+	r := newPushRig(t, nil)
+	p := &pusher{h: r.Hub}
+	s := proto.CloneOf(r.fleet.session(r.skey("claude:a")))
+	for _, size := range []uint32{0, 1} {
+		s.Trouble = &pb.SessionTrouble{Kind: interruptedTrouble, BatchId: "batch", BatchSize: size, SinceMs: r.now().UnixMilli()}
+		p.pushTroubleLocked(s)
+		waitFor(t, "interruption push", func() bool { return len(r.fs.kinds()) == int(size)+1 })
+		m := r.fs.last()
+		if m.Data["text"] != "工作中中断了" || m.CollapseKey != "t:"+sessionKey(s.Ref) {
+			t.Errorf("batch size %d: %v", size, m)
+		}
 	}
 }
 
@@ -478,6 +505,52 @@ func TestTroubleHubLink(t *testing.T) {
 	})
 }
 
+func TestTroubleNudgeDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		delivery pb.Delivery
+		refusal  bool
+		wantCode string
+	}{
+		{"unknown result", pb.Delivery_DELIVERY_UNKNOWN, false, ""},
+		{"unknown refusal", pb.Delivery_DELIVERY_UNKNOWN, true, ""},
+		{"unspecified result", pb.Delivery_DELIVERY_UNSPECIFIED, false, ""},
+		{"none result", pb.Delivery_DELIVERY_NONE, false, protocol.CodeInternal},
+		{"none refusal", pb.Delivery_DELIVERY_NONE, true, protocol.CodeRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHub(t)
+			d := h.connect(t)
+			row := troubleRow("agent", ledgerIdle)
+			troubleReport(h, row)
+			d.mu.Lock()
+			d.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+				if req.GetInterrupt() != nil {
+					return okReply(nil)
+				}
+				if msg := req.GetSendMessage(); msg != nil {
+					d.sends <- msg
+					if tc.refusal {
+						return nil, &protocol.Error{Msg: &pb.Error{Code: protocol.CodeRefused, InFlight: tc.delivery == pb.Delivery_DELIVERY_UNKNOWN,
+							Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Delivery: tc.delivery}}}}
+					}
+					return &pb.Envelope{Body: &pb.Envelope_SendResult{SendResult: &pb.SendResult{Delivery: tc.delivery}}}, nil
+				}
+				return nil, nil
+			}
+			d.mu.Unlock()
+			ref := splitKey(h.skey(row.SessionId))
+			reply, err := h.client(t, ledgerOwner).call(t, &pb.Envelope{Body: &pb.Envelope_NudgeSession{NudgeSession: &pb.NudgeSession{Session: ref}}})
+			if code(err) != tc.wantCode || (tc.wantCode == "" && reply.GetOk() == nil) {
+				t.Fatalf("nudge reply: %v, %v", reply, err)
+			}
+			if len(d.sends) != 1 || (<-d.sends).Text != "继续" {
+				t.Fatal("expected exactly one continuation")
+			}
+		})
+	}
+}
+
 func TestTroubleLimitedHubLink(t *testing.T) {
 	p := newLinkPair(t, func(h *testHub) LinkScope {
 		scope := ownScope(h)
@@ -577,13 +650,7 @@ func TestTroubleRestartRecovery(t *testing.T) {
 	if first == nil || h.fleet.session(h.skey("stuck")).GetTrouble() != nil {
 		t.Fatal("missing interruption or repeated acknowledged stall")
 	}
-	loaded := reloadHub(t, h.store)
-	loaded.now = h.clock.now
-	restarted := &testHub{Hub: loaded, store: loaded.store, dev: h.dev, fleet: newMirror(), clock: h.clock}
-	if err := loaded.subscribeFleet(restarted.fleet, 0); err != nil {
-		t.Fatal(err)
-	}
-	restarted.connect(t)
+	restarted := restartTroubleHub(t, h)
 	restarted.clock.add(5 * time.Second)
 	troubleReport(restarted, stalled)
 	after := restarted.fleet.session(restarted.skey("b")).GetTrouble()

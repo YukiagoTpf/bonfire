@@ -1,8 +1,11 @@
 package hub
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -84,6 +87,108 @@ func TestStalledTurnInterrupted(t *testing.T) {
 	th.closeStalled()
 	if st := latest().State; st != pb.TurnState_TURN_STATE_DONE {
 		t.Fatalf("an ended turn changed: %v", st)
+	}
+}
+
+func TestTroubleClosesOpenTurn(t *testing.T) {
+	for _, mode := range []string{"vanished", "reported", "cold transition"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newTestHub(t)
+			d := h.connect(t)
+			row := troubleRow("agent", pb.HostStatus_HOST_STATUS_WORKING)
+			key := h.skey(row.SessionId)
+			troubleReport(h, row)
+			reportItems(d, t, row.SessionId, "", "1", []*pb.Item{{
+				Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, TurnStart: true, Text: "go", TsMs: h.now().UnixMilli(),
+			}})
+			row.TurnDigest, row.TurnDigestSeq = "started", 1
+			troubleReport(h, row)
+			before, err := h.store.TurnFrom(key, 1)
+			if err != nil || before.GetState() != pb.TurnState_TURN_STATE_RUNNING {
+				t.Fatal(before, err)
+			}
+			sub := newMirror()
+			if mode == "cold transition" {
+				h = restartTroubleHub(t, h)
+			} else if err := h.subscribeSession(sub, splitKey(key), before.SeqTo, "h1"); err != nil {
+				t.Fatal(err)
+			}
+			h.clock.add(time.Second)
+			if mode == "vanished" {
+				troubleReport(h)
+			} else {
+				row.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+				troubleReport(h, row)
+			}
+			got, err := h.store.TurnFrom(key, 1)
+			if err != nil || got.GetState() != pb.TurnState_TURN_STATE_INTERRUPTED || got.EndedAtMs != h.now().UnixMilli() ||
+				got.Rev != before.Rev+1 || got.SeqTo != before.SeqTo || got.StateSeq != before.SeqTo+1 {
+				t.Fatalf("open turn after stop: %v, %v (previous rev %d)", got, err, before.Rev)
+			}
+			if mode != "cold transition" && sub.count(func(e *pb.Envelope) bool {
+				turns := e.GetTurnUpdate().GetTurns()
+				return len(turns) == 1 && proto.Equal(turns[0], got)
+			}) != 1 {
+				t.Fatal("subscriber did not receive one matching TurnUpdate")
+			}
+			if s := h.fleet.session(key); s.GetLastTurnEndedAtMs() != got.EndedAtMs || s.GetTrouble().GetKind() != interruptedTrouble {
+				t.Fatal(s)
+			}
+			again := newMirror()
+			if err := h.subscribeSession(again, splitKey(key), before.SeqTo, "h1"); err != nil {
+				t.Fatal(err)
+			}
+			if again.count(func(e *pb.Envelope) bool {
+				turns := e.GetSessionSnapshot().GetTurns()
+				return len(turns) == 1 && proto.Equal(turns[0], got)
+			}) != 1 {
+				t.Fatal("resubscribing at the old cursor lost the interruption")
+			}
+			if mode == "vanished" {
+				reportItems(d, t, row.SessionId, "1", "2", []*pb.Item{{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_ASSISTANT, Text: "late output"}})
+				h.clock.add(stallGrace)
+				h.closeStalled()
+				late, err := h.store.TurnFrom(key, 1)
+				if err != nil || late.GetState() != pb.TurnState_TURN_STATE_INTERRUPTED || late.Answer != "late output" || late.StateSeq != late.SeqTo+1 {
+					t.Fatal(late, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTroubleAlreadyStoppedStaysCold(t *testing.T) {
+	h := newTestHub(t)
+	d := h.connect(t)
+	row := troubleRow("agent", ledgerIdle)
+	key := h.skey(row.SessionId)
+	troubleReport(h, row)
+	reportItems(d, t, row.SessionId, "", "1", chat("go", "done"))
+	row.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+	troubleReport(h, row)
+	h = restartTroubleHub(t, h)
+	// Holding the store's only connection makes a read as observable as a write.
+	conn, err := h.store.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		troubleReport(h, row)
+		troubleReport(h)
+		h.closeStalled()
+		close(done)
+	}()
+	select {
+	case <-done:
+		conn.Close()
+	case <-time.After(time.Second):
+		conn.Close()
+		<-done
+		t.Fatal("repeated stop accessed the store")
+	}
+	if s := h.sessions[key]; s == nil || s.loaded || s.fold != nil {
+		t.Fatal("repeated stop loaded the stream")
 	}
 }
 

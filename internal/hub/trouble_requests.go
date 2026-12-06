@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -204,11 +205,21 @@ func (h *Hub) nudge(ref *pb.SessionRef, line string, autoSince int64) error {
 	}
 	msg := &pb.SendMessage{Session: ref, Text: line, ClientMsgId: ledgerID(), Delivery: "now_if_idle"}
 	result, err := h.sendUnderLock(msg, false, d)
+	delivery := result.GetDelivery()
 	if err != nil {
-		return err
+		var pe *protocol.Error
+		if !errors.As(err, &pe) || pe.Msg.GetRefusal().GetDelivery() != pb.Delivery_DELIVERY_UNKNOWN {
+			return err
+		}
+		delivery = pb.Delivery_DELIVERY_UNKNOWN
 	}
-	if result.GetDelivery() != pb.Delivery_DELIVERY_YES {
-		return protocol.Errorf(protocol.CodeInternal, "continuation delivery was not confirmed")
+	if delivery == pb.Delivery_DELIVERY_NONE {
+		return protocol.Errorf(protocol.CodeInternal, "the continuation was not sent")
+	}
+	if delivery != pb.Delivery_DELIVERY_YES {
+		// An unknown or missing delivery status can follow a partial send.
+		h.log.Info("continuation delivery unknown", "session", key, "client_msg_id", msg.ClientMsgId, "delivery", delivery)
+		return nil
 	}
 	if autoSince == 0 {
 		h.answeredEscalation(key)

@@ -55,7 +55,7 @@ func (h *Hub) interruptedLocked(s *session) bool {
 		return true
 	}
 	if s.fold != nil {
-		return s.fold.cur.GetState() == pb.TurnState_TURN_STATE_RUNNING
+		return s.hasOpenTurn()
 	}
 	// A restored session may have a turn whose first item had no timestamp.
 	turns, err := h.store.Turns(sessionKey(sum.Ref), 0, 1)
@@ -96,7 +96,8 @@ func (h *Hub) reportStallLocked(s *session, ds *pb.DaemonSession, at time.Time) 
 		case pb.SessionRole_SESSION_ROLE_LEADER, pb.SessionRole_SESSION_ROLE_WORKER:
 			tr.ParentTold = h.liveTroubleParentLocked(sum.Parent) != nil
 		case pb.SessionRole_SESSION_ROLE_KEEPER:
-			if actions != nil && !actions.Attempted && sum.PendingInteractions == 0 && sum.State == pb.SessionState_SESSION_STATE_WORKING {
+			if actions != nil && !actions.Attempted && tr.SinceMs >= at.Add(-troubleRetention).UnixMilli() &&
+				sum.PendingInteractions == 0 && sum.State == pb.SessionState_SESSION_STATE_WORKING {
 				next := *actions
 				next.Attempted = true
 				if err := h.saveStallActionsLocked(s, next); err != nil {
@@ -180,7 +181,7 @@ func (h *Hub) tellTrouble(child *session, notice troubleNotice) {
 		return
 	}
 	mark := fmt.Sprintf("trouble_parent:%s/%d/%d/%s", sessionKey(child.sum.Ref), notice.kind, notice.since, notice.parent)
-	if !h.claimTroubleNotice(mark) {
+	if !h.claimTroubleNotice(mark, notice.since) {
 		h.mu.Unlock()
 		return
 	}
@@ -195,8 +196,11 @@ func (h *Hub) tellTrouble(child *session, notice troubleNotice) {
 
 // Reserve the notification before sending it: replaying a report after
 // a hub restart must not type twice into a parent or alert a phone twice.
-func (h *Hub) claimTroubleNotice(key string) bool {
-	result, err := h.store.db.Exec("INSERT OR IGNORE INTO meta(key,value) VALUES(?, '1')", key)
+func (h *Hub) claimTroubleNotice(key string, since int64) bool {
+	if since < h.now().Add(-troubleRetention).UnixMilli() {
+		return false // a replay may already have outlived its delivery mark
+	}
+	result, err := h.store.db.Exec("INSERT OR IGNORE INTO meta(key,value) VALUES(?, ?)", key, since)
 	if err == nil {
 		var n int64
 		n, err = result.RowsAffected()

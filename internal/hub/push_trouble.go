@@ -23,7 +23,7 @@ func (p *pusher) scheduleTroubleLocked(s, prev *pb.SessionSummary, snapshot bool
 		if !userTrouble(s) || (same && userTrouble(prev)) {
 			return
 		}
-		if p.h.claimTroubleNotice("stall_push:" + sessionKey(s.Ref) + "/" + strconv.FormatInt(tr.SinceMs, 10)) {
+		if p.h.claimTroubleNotice("stall_push:"+sessionKey(s.Ref)+"/"+strconv.FormatInt(tr.SinceMs, 10), tr.SinceMs) {
 			p.pushTroubleLocked(s)
 		}
 		return
@@ -65,7 +65,7 @@ func (p *pusher) pushInterrupted(key string) {
 	for _, member := range b.members {
 		s := p.sessions[member]
 		if s.GetTrouble().GetKind() == interruptedTrouble && interruptPushKey(s) == key && userTrouble(s) {
-			if p.h.claimTroubleNotice("interrupt_push:" + key) {
+			if p.h.claimTroubleNotice("interrupt_push:"+key, s.Trouble.SinceMs) {
 				p.pushTroubleLocked(s)
 			}
 			return
@@ -85,9 +85,12 @@ func (p *pusher) pushTroubleLocked(s *pb.SessionSummary) {
 		data["text"] = fmt.Sprintf("%d 分钟没有进展", stallMinutes(tr, p.h.now()))
 	} else {
 		data["trouble_kind"] = "interrupted"
-		data["text"] = fmt.Sprintf("%d 个会话中断", max(1, tr.BatchSize))
-		if tr.BatchSize > 1 && tr.BatchId != "" {
-			collapse = "b:" + tr.BatchId
+		data["text"] = "工作中中断了"
+		if tr.BatchSize > 1 {
+			data["text"] = fmt.Sprintf("%d 个会话中断", tr.BatchSize)
+			if tr.BatchId != "" {
+				collapse = "b:" + tr.BatchId
+			}
 		}
 	}
 	p.h.sendPush(PushMessage{Data: data, CollapseKey: collapse, TTL: cardTTL}, func(t PushTarget) bool {

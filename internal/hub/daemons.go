@@ -507,6 +507,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 		s.noteStoppedLocked(prevStatus, h.now())
 		switch sum.HostStatus {
 		case pb.HostStatus_HOST_STATUS_NOT_RUNNING:
+			h.closeGoneTurnLocked(skey, s, prevStatus, at)
 			sum.Queued, sum.TeamQueued = nil, nil // the queue went with the agent
 			sum.ActivityKind, sum.Activity, sum.ActivitySinceMs, sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0
 		case pb.HostStatus_HOST_STATUS_IDLE, pb.HostStatus_HOST_STATUS_DONE:
@@ -556,18 +557,25 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 			dels = append(dels, h.forgetLocked(skey)...)
 			continue
 		}
+		prevStatus := s.sum.HostStatus
+		s.sum.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
+		closedTurn := h.closeGoneTurnLocked(skey, s, prevStatus, at)
 		// An ended session without a single item (e.g. one that never got
 		// past its first dialog) has nothing to show. A team member's place
-		// in its team does: it stays, ended.
-		if s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil && h.emptyLocked(skey, s) {
+		// in its team does. Leave cold, already-ended streams on disk.
+		if s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED && s.sum.Trouble == nil &&
+			(prevStatus != pb.HostStatus_HOST_STATUS_NOT_RUNNING || s.loaded) && h.emptyLocked(skey, s) {
 			delete(h.sessions, skey)
 			dels = append(dels, &pb.Deleted{Kind: kindSession, Key: skey})
 			continue
 		}
-		if s.sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+		if prevStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
+			if closedTurn {
+				changed = append(changed, s.sum)
+			}
 			continue
 		}
-		s.sum.HostStatus, s.sum.UpdatedAtMs = pb.HostStatus_HOST_STATUS_NOT_RUNNING, now
+		s.sum.UpdatedAtMs = now
 		s.sum.Queued, s.sum.TeamQueued = nil, nil
 		h.clearLiveLocked(s)
 		s.sum.ActivityKind, s.sum.Activity, s.sum.ActivitySinceMs, s.sum.TurnStartedAtMs = pb.ToolKind_TOOL_KIND_UNSPECIFIED, "", 0, 0

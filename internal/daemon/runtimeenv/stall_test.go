@@ -83,6 +83,96 @@ func TestRestoredTurnStall(t *testing.T) {
 	})
 }
 
+func requireRuntimeStall(t *testing.T, r *v4Rig, step uint32, sinceMs int64) {
+	t.Helper()
+	reports := stallReports(r.up)
+	if len(reports) == 0 {
+		t.Fatal("no session report")
+	}
+	got := reports[len(reports)-1]
+	if got.StallStep != step || got.StalledSinceMs != sinceMs {
+		t.Fatalf("%s: got stall (%d, %d), want (%d, %d)", got.HostStatus, got.StallStep, got.StalledSinceMs, step, sinceMs)
+	}
+}
+
+func TestRuntimeStallWaitsForAnswer(t *testing.T) {
+	clock := newFakeClock()
+	r := newV4RigClock(t, runtime.KindClaude, clock, nil)
+	r.turnStart("t1", "", "hello")
+	seq := pushWire(r.h.tr, wireMsg{Type: "perm_req", TurnID: "t1", NativeKey: "approval", Tool: "Read"})
+	r.waitUntil("permission checkpoint", func() bool { return r.h.tr.AckedSeq() >= seq })
+	r.waitStatus(pb.HostStatus_HOST_STATUS_BLOCKED)
+	clock.Advance(20 * time.Minute)
+	r.env.CheckIdleOnce(r.ctx)
+	requireRuntimeStall(t, r, 0, 0)
+
+	answered := clock.Now()
+	id := runtime.InteractionID(r.ref.SessionId, r.h.holderID, "approval")
+	_, err := r.env.HandleRequest(r.ctx, &pb.Envelope{Body: &pb.Envelope_ResolveInteraction{ResolveInteraction: &pb.ResolveInteraction{
+		InteractionId: id,
+		Resolution:    &pb.Resolution{Decision: &pb.Resolution_Permission{Permission: &pb.PermissionDecision{OptionId: "opt-once"}}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	// Drain the runner's reply checkpoint before advancing fake time.
+	seq = r.h.tr.PushStdoutLine("")
+	r.waitUntil("reply checkpoint", func() bool { return r.h.tr.AckedSeq() >= seq })
+	clock.Advance(12*time.Minute - time.Second)
+	r.env.CheckIdleOnce(r.ctx)
+	requireRuntimeStall(t, r, 0, 0)
+	clock.Advance(time.Second)
+	r.env.CheckIdleOnce(r.ctx)
+	requireRuntimeStall(t, r, 1, answered.UnixMilli())
+}
+
+func TestRuntimeStallWaitsForLastCardToExpire(t *testing.T) {
+	clock := newFakeClock()
+	r := newV4RigClock(t, runtime.KindCodex, clock, nil)
+	start := clock.Now()
+	seq := pushWire(r.h.tr, wireMsg{Type: "turn_start", TurnID: "t1", Prompt: "hello"})
+	r.waitUntil("turn start checkpoint", func() bool { return r.h.tr.AckedSeq() >= seq })
+	clock.Advance(12 * time.Minute)
+	r.env.CheckIdleOnce(r.ctx)
+	requireRuntimeStall(t, r, 1, start.UnixMilli())
+
+	r.ad.mu.Lock()
+	runner := r.ad.activeRunner
+	r.ad.mu.Unlock()
+	first := clock.Now().Add(10 * time.Minute)
+	last := clock.Now().Add(time.Hour)
+	runner.emit(runtime.InteractionOpenedEvent{EventMeta: runner.nextMeta("t1"), ID: "question", Kind: runtime.InteractionQuestion, ExpiresAt: &first})
+	runner.emit(runtime.InteractionOpenedEvent{EventMeta: runner.nextMeta("t1"), ID: "form", Kind: runtime.InteractionForm, ExpiresAt: &last})
+	r.up.waitFor(t, "second card", func(evs []*pb.Envelope) bool {
+		for _, ev := range evs {
+			if ev.GetInteractionOpened().GetInteraction().GetId() == "form" {
+				return true
+			}
+		}
+		return false
+	})
+	r.waitStatus(pb.HostStatus_HOST_STATUS_BLOCKED)
+	requireRuntimeStall(t, r, 0, 0)
+	clock.Advance(10 * time.Minute)
+	r.env.CheckIdleOnce(r.ctx)
+	clock.Advance(40 * time.Minute)
+	r.env.CheckIdleOnce(r.ctx)
+	requireRuntimeStall(t, r, 0, 0)
+
+	// The last card expires locally, with no runner event to restart the clock.
+	clock.Advance(10 * time.Minute)
+	r.env.CheckIdleOnce(r.ctx)
+	r.waitStatus(pb.HostStatus_HOST_STATUS_WORKING)
+	requireRuntimeStall(t, r, 0, 0)
+	clock.Advance(30*time.Minute - time.Second)
+	r.env.CheckIdleOnce(r.ctx)
+	requireRuntimeStall(t, r, 0, 0)
+	clock.Advance(time.Second)
+	r.env.CheckIdleOnce(r.ctx)
+	requireRuntimeStall(t, r, 2, last.UnixMilli())
+}
+
 func TestRunnerStallReports(t *testing.T) {
 	for _, kind := range []runtime.Kind{runtime.KindClaude, runtime.KindCodex, runtime.KindPi, runtime.KindAgy, runtime.KindGrok} {
 		t.Run(string(kind), func(t *testing.T) {

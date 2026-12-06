@@ -63,6 +63,32 @@ func TestHerdrStallDisabled(t *testing.T) {
 	}
 }
 
+func TestHerdrStallWaitsForAnswer(t *testing.T) {
+	st, fake := newChildStack(t, "native")
+	host := &stallHost{fakeHost: fake}
+	host.snap.Agents = []herdr.Agent{{PaneID: "w1:p1", AgentStatus: herdr.StatusWorking}}
+	st.env.host = host
+	now := time.Unix(1000, 0)
+	st.env.now = func() time.Time { return now }
+	st.env.reconcile(t.Context())
+	host.snap.Agents[0].AgentStatus = herdr.StatusBlocked
+	st.env.reconcile(t.Context())
+	now = now.Add(20 * time.Minute)
+	st.env.reconcile(t.Context())
+	s := st.env.sessions["claude:s1"]
+	if ds := s.proto(); ds.StallStep != 0 || ds.StalledSinceMs != 0 || len(host.reads) != 0 {
+		t.Fatalf("waiting for an answer: step=%d since=%d reads=%d", ds.StallStep, ds.StalledSinceMs, len(host.reads))
+	}
+	answered := now
+	host.snap.Agents[0].AgentStatus = herdr.StatusWorking
+	st.env.reconcile(t.Context())
+	now = now.Add(12 * time.Minute)
+	st.env.reconcile(t.Context())
+	if ds := s.proto(); ds.StallStep != 1 || ds.StalledSinceMs != answered.UnixMilli() {
+		t.Fatalf("after the answer: step=%d since=%d, want step 1 since %d", ds.StallStep, ds.StalledSinceMs, answered.UnixMilli())
+	}
+}
+
 func TestHerdrStallHostTransitions(t *testing.T) {
 	st, host := newChildStack(t, "native")
 	host.snap.Agents = []herdr.Agent{{PaneID: "w1:p1", AgentStatus: herdr.StatusWorking}}

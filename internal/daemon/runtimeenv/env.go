@@ -3003,13 +3003,7 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 		return protocol.Errorf(protocol.CodeExpired, "找不到这个请求，可能已过期")
 	}
 	if ix.expiresAt != nil && !now.Before(*ix.expiresAt) {
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
-		if s := e.sessions[ix.sessionID]; s != nil {
-			e.restoreHostStatusAfterIxLocked(s, now)
-			s.urgentPersist = true
-		}
+		e.closeInteractionLocked(e.sessions[ix.sessionID], id, now)
 		e.mu.Unlock()
 		e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
 			EnvId:         e.id,
@@ -3047,20 +3041,12 @@ func (e *Env) resolveInteraction(ctx context.Context, req *pb.ResolveInteraction
 	now = e.now()
 	e.mu.Lock()
 	if err == nil {
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
+		e.closeInteractionLocked(s, id, now)
 		e.pruneClosedIxLocked(now)
 		s.lastActivityAt = now
-		s.urgentPersist = true
-		e.restoreHostStatusAfterIxLocked(s, now)
 	} else if errors.Is(err, runtime.ErrInteractionExpired) {
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
+		e.closeInteractionLocked(s, id, now)
 		e.pruneClosedIxLocked(now)
-		s.urgentPersist = true
-		e.restoreHostStatusAfterIxLocked(s, now)
 		notifyExpired = true
 	} else if ix.state == ixResolving {
 		ix.state = ixPending
@@ -4066,17 +4052,17 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 	e.mu.Lock()
 	retryReport := e.uplink != nil && e.reported == nil
 	e.pruneClosedIxLocked(now)
+	// A pending send can make a session look WORKING while a card is open.
+	waiting := make(map[string]bool)
 	for id, ix := range e.interactions {
-		if ix.state == ixClosed || ix.expiresAt == nil || now.Before(*ix.expiresAt) {
+		if ix.state == ixClosed {
 			continue
 		}
-		ix.state = ixClosed
-		delete(e.interactions, id)
-		e.closedIx[id] = now
-		if s := e.sessions[ix.sessionID]; s != nil {
-			e.restoreHostStatusAfterIxLocked(s, now)
-			s.urgentPersist = true
+		if ix.expiresAt == nil || now.Before(*ix.expiresAt) {
+			waiting[ix.sessionID] = true
+			continue
 		}
+		e.closeInteractionLocked(e.sessions[ix.sessionID], id, now)
 		expiredEnvs = append(expiredEnvs, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
 			EnvId:         e.id,
 			InteractionId: id,
@@ -4084,7 +4070,7 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 		}}})
 	}
 	for _, s := range e.sessions {
-		if s.monitoredTurn() {
+		if s.monitoredTurn() && !waiting[s.id] {
 			if _, _, changed := s.stall.Check(now); changed {
 				stallChanged = true
 			}
@@ -4102,7 +4088,7 @@ func (e *Env) CheckIdleOnce(ctx context.Context) {
 		if now.Sub(s.lastActivityAt) < e.idleTimeout {
 			continue
 		}
-		if e.hasOpenInteractionLocked(s.id) {
+		if waiting[s.id] {
 			continue
 		}
 		candidates = append(candidates, s)
@@ -4955,6 +4941,9 @@ func (e *Env) handleTurnEndedItems(ctx context.Context, s *rtSession, ev runtime
 			Reason:        pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_EXPIRED,
 		}}})
 	}
+	if len(closeEnvs) > 0 {
+		s.stall.Progress(now)
+	}
 	e.pruneClosedIxLocked(now)
 	e.mu.Unlock()
 	for _, ce := range closeEnvs {
@@ -5053,6 +5042,7 @@ func (e *Env) handleInteractionOpened(ctx context.Context, s *rtSession, ev runt
 		return
 	}
 	e.interactions[pi.id] = pi
+	s.stall.Progress(now)
 	s.hostStatus = pb.HostStatus_HOST_STATUS_BLOCKED
 	s.updatedAt = now
 	s.lastActivityAt = now
@@ -5070,14 +5060,8 @@ func (e *Env) handleInteractionOpened(ctx context.Context, s *rtSession, ev runt
 func (e *Env) handleInteractionClosed(ctx context.Context, s *rtSession, ev runtime.InteractionClosedEvent) {
 	now := e.now()
 	e.mu.Lock()
-	if ix, ok := e.interactions[ev.ID]; ok {
-		ix.state = ixClosed
-		delete(e.interactions, ev.ID)
-	}
-	e.closedIx[ev.ID] = now
+	e.closeInteractionLocked(s, ev.ID, now)
 	e.pruneClosedIxLocked(now)
-	e.restoreHostStatusAfterIxLocked(s, now)
-	s.urgentPersist = true
 	e.mu.Unlock()
 
 	e.notifyEnvelope(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
@@ -5654,17 +5638,17 @@ func (e *Env) daemonSessionLocked(s *rtSession) *pb.DaemonSession {
 }
 
 func (s *rtSession) monitoredTurn() bool {
-	return s.turnActive && s.runner != nil && !s.importing && !s.sleeping && !s.closed
+	return s.turnActive && s.runner != nil && !s.importing && !s.sleeping && !s.closed && s.hostStatus != pb.HostStatus_HOST_STATUS_BLOCKED
 }
 
-// Turn boundaries already report after their ItemsReport. Other events,
-// including deltas and checkpoints, clear a stall even if they emit no items.
+// Turn boundaries and interactions update the tracker with their state changes.
+// Other events, including deltas and checkpoints, clear a stall even without items.
 func (s *rtSession) observeRunnerEvent(ev runtime.Event, now time.Time) bool {
 	if !s.monitoredTurn() {
 		return false
 	}
 	switch ev.(type) {
-	case runtime.TurnStartedEvent, runtime.TurnEndedEvent:
+	case runtime.TurnStartedEvent, runtime.TurnEndedEvent, runtime.InteractionOpenedEvent, runtime.InteractionClosedEvent:
 		return false
 	}
 	s.stall.Progress(now)
@@ -5725,15 +5709,29 @@ func (e *Env) pruneClosedIxLocked(now time.Time) {
 	}
 }
 
-func (e *Env) restoreHostStatusAfterIxLocked(s *rtSession, now time.Time) {
-	if !e.hasOpenInteractionLocked(s.id) && !s.sleeping && !s.closed {
+func (e *Env) closeInteractionLocked(s *rtSession, id string, now time.Time) {
+	ix := e.interactions[id]
+	if ix != nil {
+		ix.state = ixClosed
+		delete(e.interactions, id)
+	}
+	e.closedIx[id] = now
+	if s == nil {
+		return
+	}
+	if !s.sleeping && !s.closed && !e.hasOpenInteractionLocked(s.id) {
 		if s.turnActive {
+			// Respond and the runner's close event can both close the same card.
+			if ix != nil || s.hostStatus == pb.HostStatus_HOST_STATUS_BLOCKED {
+				s.stall.Progress(now)
+			}
 			s.hostStatus = pb.HostStatus_HOST_STATUS_WORKING
 		} else {
 			s.hostStatus = pb.HostStatus_HOST_STATUS_IDLE
 		}
 	}
 	s.updatedAt = now
+	s.urgentPersist = true
 }
 
 func (e *Env) liveRunner(sessionID string) (*rtSession, runtime.Runner, error) {

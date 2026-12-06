@@ -62,6 +62,13 @@ const (
 	// AddProject. The hub announces it to owners that announced it; the
 	// daemon announces it when it answers CheckFolder.
 	CapAddProject = "add_project"
+	// Stall reports (docs/protocol.md §5.10): the daemon reports
+	// DaemonSession.stalled_since_ms and stall_step.
+	CapStall = "stall"
+	// Stalls and interruptions (docs/protocol.md §5.10): the hub fills
+	// SessionSummary.trouble and TASK_STATE_INTERRUPTED and takes
+	// NudgeSession and ResolveTrouble.
+	CapTrouble = "trouble"
 	// Removing a project from an app (docs/ledger.md §2.8): RemoveProject.
 	// A hub with ledger support announces it to owners that requested it.
 	CapRemoveProject = "remove_project"

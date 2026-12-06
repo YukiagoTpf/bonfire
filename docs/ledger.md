@@ -97,8 +97,12 @@ hub 启动时读取 `meta.project_folder_migration`。迁移已有数据库前�
 
 ## 3. 任务
 
-- hub 上的对象 `Task`：`id`、`project_id`、`goal`、`state`（planning、working、waiting、review、done、failed）、`leader_session_id`、`dir`、`acceptance`（`criteria[]`：文字和是否满足；`tools[]`；`evidence[]`：blob、种类、一句说明、看没看过）、`created_at_ms`、`updated_at_ms`、`rev`。
-- 来源：现在的队伍。开 Leader 的时候（`bonfire team` 起 Leader）hub 建一个任务，`goal` 取派活的那句话，Leader 是它的 `leader_session_id`。Leader 结束、熄火时任务进 done 或 failed（Leader 用 `bonfire task state` 自己定；没定的，Leader 结束算 done）。
+- hub 上的对象 `Task`：`id`、`project_id`、`goal`、`state`（planning、working、waiting、review、done、failed、interrupted）、`leader_session_id`、`dir`、`acceptance`（`criteria[]`：文字和是否满足；`tools[]`；`evidence[]`：blob、种类、一句说明、看没看过）、`created_at_ms`、`updated_at_ms`、`rev`。
+- 来源：现在的队伍。开 Leader 的时候（`bonfire team` 起 Leader）hub 建一个任务，`goal` 取派活的那句话，Leader 是它的 `leader_session_id`。Leader 结束、熄火时任务进 done 或 failed（Leader 用 `bonfire task state` 自己定）。
+- 没定的，分两种（2026-12-06，`protocol.md` 第 5.10 节）：
+  - Leader 熄火，或者一轮做完以后退出：算 done，流水「已完成：<目标>」。
+  - Leader 在一轮中间没了（崩溃、窗格关了、herdr 重启）：进 interrupted，流水「中断：<目标>」，Leader 进首页等你，卡片上「恢复会话」「标为完成」「放弃」。恢复以后回到 working（流水「继续：<目标>」）；标为完成进 done（「已完成：」）；放弃进 failed（「放弃：」）。
+  - 以前所有结束都算 done，崩溃也记成「已完成」。
 - Leader 用命令维护：`bonfire task state <state>`、`bonfire task criteria add <文字>`、`bonfire task criteria met <序号>`、`bonfire task criteria tools [工具…]`、`bonfire task evidence <文件> <说明>`（文件走现有的 share 流程变 blob）。只能改自己的任务。
 - 不经队伍开的会话不建任务。
 

@@ -439,7 +439,43 @@ message SessionSummary {
   repeated Handoff handoffs = 79;
   SessionRef fire_keeper_replaces = 80;
   string fire_keeper_replaced_agent = 81;
+  // Something went wrong that no card shows (docs/protocol.md §5.10): the
+  // agent stopped making progress at work, or went away in the middle of a
+  // turn. Unset: nothing. Old apps ignore it and show the host status.
+  SessionTrouble trouble = 82;
   uint64 rev = 31;
+}
+
+enum SessionTroubleKind {
+  SESSION_TROUBLE_KIND_UNSPECIFIED = 0;
+  // Working, and nothing moved for a while: no new transcript entry, the
+  // screen the same apart from its spinner and clock. "卡住了".
+  SESSION_TROUBLE_KIND_STALLED = 1;
+  // The agent went away while a turn ran: a crash, a closed pane, a host
+  // restart. "中断".
+  SESSION_TROUBLE_KIND_INTERRUPTED = 2;
+}
+
+// What went wrong with a session (SessionSummary.trouble), as the hub
+// works it out from its daemon's reports (docs/protocol.md §5.10).
+message SessionTrouble {
+  SessionTroubleKind kind = 1;
+  // Stalled: the last progress seen, so the apps say "12 分钟没有进展";
+  // interrupted: when the agent went away.
+  int64 since_ms = 2;
+  // Stalled: how many of the waits (12, 30, 60 minutes by default) passed
+  // without progress, from 1.
+  uint32 step = 3;
+  // Its leader or keeper was told and handles it for now: not the user's
+  // yet (attention stays as it was).
+  bool parent_told = 4;
+  // The hub pressed Esc and sent "继续" once on its own (a keeper's first
+  // stall); 0: not.
+  int64 nudged_at_ms = 5;
+  // Interrupted together with others in one go (a host restart): the same
+  // id on each, and how many there were.
+  string batch_id = 6;
+  uint32 batch_size = 7;
 }
 
 enum SessionRole {
@@ -525,7 +561,7 @@ message Brief {
 enum Attention {
   ATTENTION_UNSPECIFIED = 0;
   // Waits on the user: an open card for the user, an escalation, a
-  // failed turn ("等你").
+  // failed turn, a trouble that is the user's ("等你").
   ATTENTION_WAITING_ON_YOU = 1;
   // A turn ended since the user last looked ("新进展").
   ATTENTION_NEW = 2;

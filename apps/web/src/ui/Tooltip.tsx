@@ -5,8 +5,18 @@ import { installFocusModalityTracker, isPointerModality } from "./focusModality"
 
 installFocusModalityTracker();
 
-export const tooltipPanelClass =
-  "max-w-64 rounded-md bg-ink px-2 py-1 text-xs text-on-ink tabular-nums shadow-popover";
+const tooltipBaseClass =
+  "rounded-md bg-ink px-2 py-1 text-xs text-on-ink tabular-nums shadow-popover";
+
+export const tooltipPanelClass = `max-w-64 ${tooltipBaseClass}`;
+
+const TOOLTIP_PANEL_CLASS = {
+  default: tooltipPanelClass,
+  wrap: `max-w-64 break-words ${tooltipBaseClass}`,
+  path: `max-w-[min(32rem,90vw)] font-mono break-all ${tooltipBaseClass}`,
+} as const;
+
+export type TooltipVariant = keyof typeof TOOLTIP_PANEL_CLASS;
 
 /** Shares one hover delay among the tooltips under it; once per app. */
 export function TooltipProvider({ children }: { children: ReactNode }) {
@@ -37,7 +47,17 @@ export function focusQuietly(el: HTMLElement | null | undefined): void {
  * touch user needs is visible or in the screen reader name. Replaces the
  * native title attribute (lint: bonfire/no-native-title).
  */
-export function Tooltip({ label, disabled = false, children }: { label: string; disabled?: boolean; children: ReactElement }) {
+export function Tooltip({
+  label,
+  disabled = false,
+  variant = "default",
+  children,
+}: {
+  label: string;
+  disabled?: boolean;
+  variant?: TooltipVariant;
+  children: ReactElement;
+}) {
   return (
     <Base.Root
       disabled={disabled}
@@ -54,7 +74,7 @@ export function Tooltip({ label, disabled = false, children }: { label: string; 
       <Base.Trigger render={children} />
       <Base.Portal>
         <Base.Positioner sideOffset={6} className="z-50">
-          <Base.Popup className={`${tooltipPanelClass} motion-popup data-[instant]:transition-none`}>
+          <Base.Popup data-tooltip-popup="" className={`${TOOLTIP_PANEL_CLASS[variant]} motion-popup data-[instant]:transition-none`}>
             {label}
           </Base.Popup>
         </Base.Positioner>
@@ -64,6 +84,6 @@ export function Tooltip({ label, disabled = false, children }: { label: string; 
 }
 
 /** Static visual preview of Tooltip styling for the primitive gallery. */
-export function TooltipPreview({ label }: { label: string }) {
-  return <span className={`inline-block ${tooltipPanelClass}`}>{label}</span>;
+export function TooltipPreview({ label, variant = "default" }: { label: string; variant?: TooltipVariant }) {
+  return <span className={`inline-block ${TOOLTIP_PANEL_CLASS[variant]}`}>{label}</span>;
 }

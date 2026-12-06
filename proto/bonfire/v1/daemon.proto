@@ -158,6 +158,14 @@ message DaemonSession {
   string busy_default = 62;
   optional string repo_key = 63;
   optional string repo_root = 64;
+  // Working without progress (docs/protocol.md §5.10): the last progress
+  // seen (a new transcript entry, a screen change apart from spinner and
+  // clock, a runtime event), and how many waits passed since (1: the first,
+  // 12 minutes by default; 2: 30; 3: 60). 0: not stalled. A daemon that
+  // announces "stall" reports them; it clears them when progress resumes
+  // or the turn ends.
+  int64 stalled_since_ms = 65;
+  uint32 stall_step = 66;
 }
 
 // Full list of live sessions in one environment.

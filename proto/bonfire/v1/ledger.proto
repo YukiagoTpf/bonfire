@@ -34,6 +34,11 @@ enum TaskState {
   TASK_STATE_REVIEW = 4;
   TASK_STATE_DONE = 5;
   TASK_STATE_FAILED = 6;
+  // Its leader went away in the middle of a turn without saying the task
+  // was done (a crash, a closed pane, a host restart): not done. The user
+  // resumes it, marks it done, or gives it up (ResolveTrouble). Old apps
+  // show it as unknown.
+  TASK_STATE_INTERRUPTED = 7;
 }
 
 message Task {

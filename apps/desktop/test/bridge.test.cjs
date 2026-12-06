@@ -52,6 +52,19 @@ test('the preload sends links to the main process as strings only', async () => 
   assert.deepEqual(calls, [['desktop:open-external', 'https://example.com/'], ['desktop:open-external', 'http://127.0.0.1:1/']]);
 });
 
+test('the preload exposes text-only copy and passes the main process result through', async () => {
+  let bridge;
+  const calls = [];
+  loadSource('preload.cjs', {
+    require: () => ({
+      contextBridge: { exposeInMainWorld(_key, api) { bridge = api; } },
+      ipcRenderer: { invoke: async (...args) => { calls.push(args); return false; } },
+    }),
+  });
+  assert.equal(await bridge.copyText(42), false);
+  assert.deepEqual(calls, [['desktop:copy-text', '42']]);
+});
+
 test('the preload exposes pickFolder returning a directory path string or undefined', async () => {
   let bridge;
   let reply = '/home/me/acme-api';
@@ -70,10 +83,8 @@ test('the preload exposes pickFolder returning a directory path string or undefi
   assert.deepEqual(calls, [['desktop:pick-folder'], ['desktop:pick-folder'], ['desktop:pick-folder']]);
 });
 
-test('main registers desktop:pick-folder with openDirectory dialog gated to visible active window', async () => {
+function loadBridgeHandlers(overrides) {
   const handlers = new Map();
-  const dialogCalls = [];
-  let dialogReply = { canceled: false, filePaths: ['/home/me/selected'] };
   const fakeWin = {
     id: 1,
     destroyed: false,
@@ -86,9 +97,9 @@ test('main registers desktop:pick-folder with openDirectory dialog gated to visi
   const fakeMainFrame = { url: 'bonfire-app://ui/desktop.html' };
   const activeContext = { win: fakeWin, retired: false };
 
-  const handler = loadSource('main.cjs', {
-    AbortController, process, setTimeout() {},
-    fakeWin, handlers,
+  const setVisible = loadSource('main.cjs', {
+    AbortController, Buffer, process, setTimeout() {},
+    activeContext,
     require(name) {
       if (name === 'electron') {
         return {
@@ -98,12 +109,6 @@ test('main registers desktop:pick-folder with openDirectory dialog gated to visi
             whenReady: () => new Promise(() => {}),
           }),
           BrowserWindow: class {},
-          dialog: {
-            showOpenDialog: async (win, options) => {
-              dialogCalls.push({ win, options });
-              return dialogReply;
-            },
-          },
           ipcMain: {
             handle(channel, fn) { handlers.set(channel, fn); },
             on() {},
@@ -112,6 +117,7 @@ test('main registers desktop:pick-folder with openDirectory dialog gated to visi
           protocol: { registerSchemesAsPrivileged() {} },
           nativeTheme: {},
           shell: {},
+          ...overrides,
         };
       }
       if (name.startsWith('node:')) return require(name);
@@ -122,31 +128,76 @@ test('main registers desktop:pick-folder with openDirectory dialog gated to visi
       return {};
     },
   }, `
-    const activeContext = { win: fakeWin, retired: false };
     contexts.set(10, activeContext);
     visible = activeContext;
     registerBridge();
-    ({ handler: handlers.get('desktop:pick-folder'), setVisible: (next) => { visible = next; }, activeContext })
+    (next) => { visible = next; }
   `);
 
   const validEvent = { sender: { id: 10, mainFrame: fakeMainFrame }, senderFrame: fakeMainFrame };
-  assert.equal(await handler.handler(validEvent), '/home/me/selected');
+  return { handlers, validEvent, fakeWin, activeContext, setVisible };
+}
+
+test('main registers desktop:pick-folder with openDirectory dialog gated to visible active window', async () => {
+  const dialogCalls = [];
+  let dialogReply = { canceled: false, filePaths: ['/home/me/selected'] };
+  const { handlers, validEvent, fakeWin, setVisible } = loadBridgeHandlers({
+    dialog: { async showOpenDialog(win, options) {
+      dialogCalls.push({ win, options });
+      return dialogReply;
+    } },
+  });
+  const pickFolder = handlers.get('desktop:pick-folder');
+  assert.equal(await pickFolder(validEvent), '/home/me/selected');
   assert.equal(dialogCalls.length, 1);
   assert.equal(dialogCalls[0].win, fakeWin);
   assert.deepEqual(Array.from(dialogCalls[0].options.properties), ['openDirectory']);
 
   dialogReply = { canceled: true, filePaths: ['/home/me/ignored'] };
-  assert.equal(await handler.handler(validEvent), undefined);
+  assert.equal(await pickFolder(validEvent), undefined);
 
-  handler.setVisible(null);
+  setVisible(null);
   dialogReply = { canceled: false, filePaths: ['/home/me/selected'] };
-  assert.equal(await handler.handler(validEvent), undefined);
+  assert.equal(await pickFolder(validEvent), undefined);
   assert.equal(dialogCalls.length, 2);
 
   await assert.rejects(
-    handler.handler({ sender: { id: 99, mainFrame: fakeMainFrame }, senderFrame: fakeMainFrame }),
+    pickFolder({ ...validEvent, sender: { ...validEvent.sender, id: 99 } }),
     /invalid desktop sender/,
   );
+});
+
+test('main writes bounded text only for space main frames and reports native write failures', async () => {
+  const writes = [];
+  let fail = false;
+  const { handlers, validEvent, activeContext } = loadBridgeHandlers({
+    clipboard: { async writeText(text) {
+      if (fail) throw new Error('clipboard unavailable');
+      writes.push(text);
+    } },
+  });
+  const copyText = handlers.get('desktop:copy-text');
+  const limit = 1024 * 1024;
+  const atLimit = 'é'.repeat(limit / 2);
+  assert.equal(await copyText(validEvent, atLimit), true);
+  assert.equal(await copyText(validEvent, ''), true);
+  for (const input of [null, 42, {}, atLimit + 'x', 'x'.repeat(limit + 1)]) {
+    assert.equal(await copyText(validEvent, input), false);
+  }
+  const otherFrame = { url: 'https://example.com/' };
+  for (const event of [
+    { ...validEvent, sender: { ...validEvent.sender, id: 99 } },
+    { ...validEvent, senderFrame: { ...validEvent.senderFrame } },
+    { sender: { id: 10, mainFrame: otherFrame }, senderFrame: otherFrame },
+  ]) {
+    assert.equal(await copyText(event, 'foreign'), false);
+  }
+  activeContext.retired = true;
+  assert.equal(await copyText(validEvent, 'retired'), false);
+  activeContext.retired = false;
+  fail = true;
+  assert.equal(await copyText(validEvent, 'unavailable'), false);
+  assert.deepEqual(writes, [atLimit, '']);
 });
 
 test('space windows refuse navigation on drop and keep uploads scoped to their window and credentials', async () => {
@@ -177,7 +228,8 @@ test('space windows refuse navigation on drop and keep uploads scoped to their w
     }),
     BrowserWindow: Window,
     session: { fromPartition: () => ({
-      setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
+      setPermissionRequestHandler(handler) { this.requestPermission = handler; },
+      setPermissionCheckHandler(handler) { this.checkPermission = handler; },
       clearStorageData: async () => {},
       protocol: { handle() {} },
       webRequest: { onBeforeRequest(_filter, handler) { this.beforeRequest = handler; } },
@@ -212,6 +264,12 @@ test('space windows refuse navigation on drop and keep uploads scoped to their w
   assert.equal(privileges.supportFetchAPI, true);
   assert.equal(privileges.stream, true);
   const first = createSpaceWindow(records[0]);
+  for (const permission of ['clipboard-sanitized-write', 'clipboard-read']) {
+    assert.equal(first.session.checkPermission(first.win.webContents, permission), false);
+    let granted;
+    first.session.requestPermission(first.win.webContents, permission, (allowed) => { granted = allowed; });
+    assert.equal(granted, false);
+  }
   const signal = first.uploadController.signal;
   assert.equal(signal.aborted, false);
   assert.equal(showSpace('first'), first);

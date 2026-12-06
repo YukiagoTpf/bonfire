@@ -14,7 +14,7 @@ import { Card } from "@/ui/Card";
 import { ChoiceList, type ChoiceListHandle } from "@/ui/ChoiceList";
 import { ConfirmDialog } from "@/ui/ConfirmDialog";
 import { CodeBlock } from "@/ui/CodeBlock";
-import { BackIcon, CopyIcon, EditFileIcon } from "@/ui/icons";
+import { BackIcon, EditFileIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { LineInput } from "@/ui/LineInput";
 import { useAnnounce } from "@/ui/LiveRegion";
@@ -26,12 +26,11 @@ import { ScrollArea } from "@/ui/ScrollArea";
 import { StatusDot } from "@/ui/StatusDot";
 import { Textarea } from "@/ui/Textarea";
 import { Tooltip } from "@/ui/Tooltip";
+import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { AnsweredLine } from "../cards/AnsweredLine";
 import { FormCard } from "./FormCard";
 import { RunBox, useSessionCwd } from "./ToolCalls";
-
-const COPIED_MS = 1500;
 
 export interface InteractionHeader {
   title?: string;
@@ -138,14 +137,9 @@ function CardHeader({ title, header }: { title: string; header?: InteractionHead
 }
 
 function PermissionFileRow({ path, label }: { path: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const { state, copy } = useCopy();
   const cwd = useSessionCwd();
   const shown = relativeToCwd(path, cwd);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   return (
     <div className="flex min-h-ctl-md items-center gap-2 rounded-md border border-border bg-surface-sunken px-3 py-1.5">
@@ -156,19 +150,12 @@ function PermissionFileRow({ path, label }: { path: string; label: string }) {
         <span className="min-w-0 flex-1 font-mono text-xs break-all text-text select-text">{shown}</span>
       </Tooltip>
       <IconButton
-        icon={CopyIcon}
+        {...copyIconProps(state, `复制${label}`)}
         size="sm"
         shape="round"
         variant="ghost"
         insetFocus
-        label={copied ? "已复制" : `复制${label}`}
-        done={copied}
-        onClick={() => {
-          navigator.clipboard
-            ?.writeText(path)
-            .then(() => setCopied(true))
-            .catch(() => {});
-        }}
+        onClick={() => void copy(path)}
       />
     </div>
   );

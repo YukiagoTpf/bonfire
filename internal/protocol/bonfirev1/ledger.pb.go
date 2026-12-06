@@ -31,6 +31,11 @@ const (
 	TaskState_TASK_STATE_REVIEW      TaskState = 4
 	TaskState_TASK_STATE_DONE        TaskState = 5
 	TaskState_TASK_STATE_FAILED      TaskState = 6
+	// Its leader went away in the middle of a turn without saying the task
+	// was done (a crash, a closed pane, a host restart): not done. The user
+	// resumes it, marks it done, or gives it up (ResolveTrouble). Old apps
+	// show it as unknown.
+	TaskState_TASK_STATE_INTERRUPTED TaskState = 7
 )
 
 // Enum value maps for TaskState.
@@ -43,6 +48,7 @@ var (
 		4: "TASK_STATE_REVIEW",
 		5: "TASK_STATE_DONE",
 		6: "TASK_STATE_FAILED",
+		7: "TASK_STATE_INTERRUPTED",
 	}
 	TaskState_value = map[string]int32{
 		"TASK_STATE_UNSPECIFIED": 0,
@@ -52,6 +58,7 @@ var (
 		"TASK_STATE_REVIEW":      4,
 		"TASK_STATE_DONE":        5,
 		"TASK_STATE_FAILED":      6,
+		"TASK_STATE_INTERRUPTED": 7,
 	}
 )
 
@@ -3211,7 +3218,7 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x03dir\x18\x01 \x01(\tR\x03dir\x12\x1b\n" +
 	"\trepo_root\x18\x02 \x01(\tR\brepoRoot\x12\x19\n" +
 	"\brepo_key\x18\x03 \x01(\tR\arepoKey\x12\x16\n" +
-	"\x06branch\x18\x04 \x01(\tR\x06branch*\xb3\x01\n" +
+	"\x06branch\x18\x04 \x01(\tR\x06branch*\xcf\x01\n" +
 	"\tTaskState\x12\x1a\n" +
 	"\x16TASK_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TASK_STATE_PLANNING\x10\x01\x12\x16\n" +
@@ -3219,7 +3226,8 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\x12TASK_STATE_WAITING\x10\x03\x12\x15\n" +
 	"\x11TASK_STATE_REVIEW\x10\x04\x12\x13\n" +
 	"\x0fTASK_STATE_DONE\x10\x05\x12\x15\n" +
-	"\x11TASK_STATE_FAILED\x10\x06*\xa9\x01\n" +
+	"\x11TASK_STATE_FAILED\x10\x06\x12\x1a\n" +
+	"\x16TASK_STATE_INTERRUPTED\x10\a*\xa9\x01\n" +
 	"\fLedgerSource\x12\x1d\n" +
 	"\x19LEDGER_SOURCE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15LEDGER_SOURCE_SESSION\x10\x01\x12\x16\n" +

@@ -6,10 +6,10 @@ import type { PluginApprovalView } from "@/model/types";
 import { addedPermissions, isApprovalExpired, pluginProvideLabel, pluginRoleLabel, shortCommit, shortHash } from "@/net/pluginData";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
-import { CopyIcon, DoneIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
+import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 export interface PluginApprovalSheetProps {
   open: boolean;
@@ -41,7 +41,8 @@ export function PluginApprovalSheet({
   const [busy, setBusy] = useState<"confirm" | "preview" | null>(null);
   const [rejected, setRejected] = useState<{ token: string; reason: "expired" | "changed" } | null>(null);
   const [errorState, setErrorState] = useState<{ token: string; text: string } | null>(null);
-  const [copiedHash, setCopiedHash] = useState<"manifest" | "package" | null>(null);
+  const { state, copy } = useCopy();
+  const [hashKind, setHashKind] = useState<"manifest" | "package">();
   const [tickNow, setTickNow] = useState<number>(0);
 
   // Periodically check expiry against the approval deadline while open.
@@ -101,15 +102,9 @@ export function PluginApprovalSheet({
     }
   };
 
-  const copyHash = async (kind: "manifest" | "package", value: string) => {
-    if (!value) return;
-    try {
-      await navigator.clipboard?.writeText(value);
-      setCopiedHash(kind);
-      setTimeout(() => setCopiedHash((cur) => (cur === kind ? null : cur)), 1_800);
-    } catch {
-      // Ignore clipboard failures in restricted environments.
-    }
+  const copyHash = (kind: "manifest" | "package", value: string) => {
+    setHashKind(kind);
+    void copy(value);
   };
 
   const newPerms = approval ? addedPermissions(approval) : new Set<string>();
@@ -222,9 +217,8 @@ export function PluginApprovalSheet({
                   </code>
                   <IconButton
                     size="sm"
-                    icon={copiedHash === "manifest" ? DoneIcon : CopyIcon}
-                    label="复制清单哈希"
-                    onClick={() => void copyHash("manifest", approval.manifestSha256)}
+                    {...copyIconProps(hashKind === "manifest" ? state : "idle", "复制清单哈希")}
+                    onClick={() => copyHash("manifest", approval.manifestSha256)}
                   />
                 </div>
               ) : null}
@@ -236,9 +230,8 @@ export function PluginApprovalSheet({
                   </code>
                   <IconButton
                     size="sm"
-                    icon={copiedHash === "package" ? DoneIcon : CopyIcon}
-                    label="复制安装包哈希"
-                    onClick={() => void copyHash("package", approval.packageSha256)}
+                    {...copyIconProps(hashKind === "package" ? state : "idle", "复制安装包哈希")}
+                    onClick={() => copyHash("package", approval.packageSha256)}
                   />
                 </div>
               ) : null}

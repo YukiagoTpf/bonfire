@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, protocol, safeStorage, session, shell, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, protocol, safeStorage, session, shell, Tray } = require('electron');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { externalURL } = require('./links.cjs');
@@ -35,6 +35,7 @@ let updateNotice;
 const notices = new Set();
 const validWireId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id);
 const signInFeedbackMs = 900;
+const maxClipboardBytes = 1024 * 1024;
 
 function titleBarOverlay() {
   // Keep these in sync with --surface and --text in web/src/styles/tokens.css.
@@ -459,6 +460,16 @@ function registerBridge() {
     try { await daemon.perform(action); } catch { throw new Error('操作未确认，请查看当前本机状态'); }
   });
   handle('open-external', (_context, url) => openExternal(url));
+  ipcMain.handle('desktop:copy-text', async (event, text) => {
+    try {
+      withSender(event);
+      if (typeof text !== 'string' || text.length > maxClipboardBytes || Buffer.byteLength(text) > maxClipboardBytes) return false;
+      await clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  });
   handle('pick-folder', async (context) => {
     if (visible !== context || context.retired || context.win.isDestroyed() || !context.win.isVisible() || context.win.isMinimized()) {
       return undefined;

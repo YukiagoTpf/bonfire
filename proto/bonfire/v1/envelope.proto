@@ -117,6 +117,8 @@ message Envelope {
     MoveCard move_card = 290;
     HubUpdate hub_update = 291;
     DesktopNotification desktop_notification = 292;
+    NudgeSession nudge_session = 293;
+    ResolveTrouble resolve_trouble = 294;
 
     EnvUpdate env_update = 400;
     SessionsReport sessions_report = 401;

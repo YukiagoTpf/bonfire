@@ -131,6 +131,8 @@ message Error {
 | `briefs` | hub | 简报和首页：会话摘要带 `brief`、`attention`，轮次带 `digest`；接 `SetSessionMuted`、`ArchiveSession`、`GetAttentionRules`、`AttentionRules`（第 5.7 节） |
 | `teams` | hub（`Welcome` 和 `DaemonWelcome` 都报） | 队伍：App 能发 `StopTeam`、`AskKeeper`、`TakeOver`（第 5.7 节）；daemon 能发 `TeamRequest`（第 11.12 节） |
 | `restore_draft` | hub（`DaemonWelcome`） | 接收 daemon 从终端取回的草稿（第 8.4 节） |
+| `stall` | daemon（`DaemonHello`） | 报卡住：`DaemonSession.stalled_since_ms`、`stall_step`（第 5.10 节） |
+| `trouble` | hub（`Welcome`） | 卡住和中断：会话摘要带 `trouble`，任务有 `interrupted`；接 `NudgeSession`、`ResolveTrouble`（第 5.10 节）。没有这一项时客户端不显示这几个按钮 |
 | `board` | 插件（`DaemonHello`） | 插件报看板，接 `MoveCard`（第 11.11 节）。只在插件和 daemon 之间，daemon 自己不报 |
 | `runtime` | daemon（`DaemonHello`）、hub（两种 Welcome）、网页与桌面（`ClientHello`） | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
 | `ledger` | hub（两种 Welcome）、daemon（`DaemonHello`）、网页、桌面、iOS（`ClientHello`） | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
@@ -730,7 +732,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 **attention 怎么算**（hub，按顺序，先中先算）：
 
-1. 有给用户的卡片（不是 `handled_by` 别人的）、有 `escalation`、这一轮失败了 → 等你。
+1. 有给用户的卡片（不是 `handled_by` 别人的）、有 `escalation`、这一轮失败了、有轮到用户的 `trouble`（第 5.10 节）→ 等你。
 2. Worker、没被接管 → 队伍里。
 3. `archived_at_ms` 或 `done_at_ms` 有值 → 归档。
 4. 工作中 → 工作中。
@@ -738,7 +740,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 6. 其余 → 安静。
 7. 静音的：工作中、新进展算安静（等你照常出来；队伍里、归档的不变）。
 
-- 「等你」细一点：没结束、机器也在线的会话里，给用户的卡片、herdr 报 blocked 而没有一张 `handled_by` 别人的卡片、最近一轮以 API 报错结束；有 `escalation` 的不管结束没结束都算。
+- 「等你」细一点：没结束、机器也在线的会话里，给用户的卡片、herdr 报 blocked 而没有一张 `handled_by` 别人的卡片、最近一轮以 API 报错结束；有 `escalation` 的、有轮到用户的 `trouble` 的，不管结束没结束、机器在不在线都算。
 - 「新进展」：`last_turn_ended_at_ms` 比 `seen_at_ms` 新，会话结束了也算。
 - hub 每次发出摘要前重算一遍；卡片变了，它的会话跟着重算；另外每 30 秒按时间规则扫一遍。
 - 推送：队伍里的会话不推「做完了」，`handled_by` 有值的卡片、队伍里会话的卡片不推；静音的、插件看板上的（第 11.11 节）只在等你时推「做完了」，卡片照推。
@@ -796,6 +798,59 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - 启动成功后由 hub 在新会话摘要记录 `fire_keeper_replaces` 和 `fire_keeper_replaced_agent`（80、81）。hub 重启后把中途停止的操作标为失败或结果不明，由目标环境上报的活会话核对已发的启动，结果不明时不再发启动。
 - 双方报 `ledger_sync` 后，本 hub 的已认证 daemon 可以用 `ProjectContextRequest`（864）按环境和会话工作目录 `dir`（字段 5）要一份简报，匹配最深项目根。旧 daemon 省略 `dir` 时，只有本机该环境恰好一个项目带这个远端才返回上下文。带 `delta` 时按 `since_id` 取接下来的最多 30 条流水。省略游标或游标已经失效时取最近 30 条，结果按写入顺序排列。`ProjectContextReply`（865）带简报或流水及游标。没有匹配的项目时回空。
 - `ReportGitCommits`（866）最多报 50 个提交，包含 id、提交时间、主题行和作者名。hub 取同一台电脑、同一环境下根目录等于或位于该检出里的所有项目，逐项目按提交 id 去重。项目合并保留已有条目和游标，之后的提交上报按合并后的项目去重。完成整批持久化才回 `Ok`。
+
+### 5.10 卡住和中断
+
+2026-12-06 加。hub 声明 `trouble`，daemon 声明 `stall`。目的：出了问题用户一定知道，不再一直显示「工作中」或把崩溃记成「已完成」。
+
+会话摘要的 `trouble`（`SessionTrouble`，字段 82）：
+
+| 字段 | 说明 |
+| --- | --- |
+| `kind` | `stalled` 卡住（工作中，很久没有进展）；`interrupted` 中断（一轮还在跑时 agent 没了） |
+| `since_ms` | 卡住：最后一次有进展的时间，App 写「12 分钟没有进展」；中断：agent 没了的时间 |
+| `step` | 卡住：过了几道等待（默认 12、30、60 分钟），从 1 起 |
+| `parent_told` | 已经告诉它的 Leader / Keeper，暂时由上级处理，还不是用户的事 |
+| `nudged_at_ms` | hub 自动按过一次 Esc 并发了「继续」（只对 Keeper） |
+| `batch_id`、`batch_size` | 一次中断了好几个（herdr 重启）：同一个 id，一共几个 |
+
+**卡住怎么判断**（daemon，`stall`）：
+
+- 只看工作中的会话（herdr 报 `working`，运行时有一轮在跑）。有进展：对话记录有新条目；屏幕变了（去掉转圈和计时那一行、去掉所有数字后取哈希，没进展时每分钟读一次屏）；运行时来了任何事件；宿主状态变了。
+- 没有进展满 12 分钟报 `stall_step = 1`，`stalled_since_ms` 是最后一次进展的时间；还没有进展，满 30 分钟报 2，满 60 分钟报 3。
+- 同一轮里退避：卡住以后又有了进展，`trouble` 清掉，这一轮下一次要满 30 分钟才算卡住，再下一次 60 分钟。新的一轮从 12 分钟重新算。
+- 有了进展或这一轮结束，daemon 报 0，hub 清掉 `trouble`。
+- daemon 本机配置 `[stall] minutes = 12`（第一道等待；后面两道按 2.5 倍、5 倍算），0 关掉。
+- 只标记「拿不准」，不结束、不杀任何进程。用户自己的会话里 daemon 和 hub 都不自己按键。
+- 老 hub 不认这两个字段，照旧显示「工作中」。
+
+**卡住以后谁管**（hub）：
+
+| 会话 | `step` 1 | `step` ≥ 2 |
+| --- | --- | --- |
+| Worker、Leader（上级在跑） | 告诉上级：`TeamWait` 多一行「<名字> 12 分钟没有进展」，上级空闲时打进它的输入框一次；`parent_told`，首页位置不变 | 等你 |
+| Keeper | hub 自动打断并继续一次（同 `NudgeSession`，发的话是「继续（Bonfire：12 分钟没有进展，已自动打断）」，记在对话里），`nudged_at_ms` | 等你 |
+| 其它（用户自己的会话，或上级不在跑） | 等你 | 等你 |
+
+- 等你的卡片上：「12 分钟没有进展」，按钮「打断并继续」（`NudgeSession`）、「结束」（`EndSession`）、「看终端」（终端，第 9 节；运行时会话打开会话页）。
+- 推送：每次卡住只推一次（同一个 `since_ms` 不重推），进了等你才推，见第 13.2 节。
+
+**中断**（hub）：
+
+- 会话变成 `not_running`（daemon 报的，或者从报告里消失），之前它在一轮里：宿主报 `working` / `blocked`，或者这一轮还没结束，或者有待答的卡片。这时：
+  - 不是 Worker 的会话：`trouble = interrupted`，进等你，机器离线也算；卡片上「恢复会话」（`StartSession.resume_agent_session_id`，第 8.3 节）、「知道了」（`ResolveTrouble`）。
+  - Leader 有任务、任务还没定（不是 `done` / `failed`）：任务进 `interrupted`，流水写「中断：<目标>」；卡片上「恢复会话」「标为完成」（`ResolveTrouble{task_state: DONE}`）、「放弃」（`ResolveTrouble{task_state: FAILED}`）。
+  - Worker：`trouble` 也记上、`parent_told`，告诉它的 Leader（`TeamWait`「<名字> 在工作中中断了」），不进用户的等你。
+- 一轮做完（宿主报 `idle` / `done`，这一轮已结束）以后退出、或者 Leader 熄火（`done_at_ms`）的，照旧算完成：任务没定就进 `done`。
+- 同一个环境 10 秒内中断了 2 个以上：同一个 `batch_id`，只推一条「N 个会话中断」（可能是 herdr 重启了）。
+- 恢复以后（会话又在宿主里跑起来，或者它的续接会话报上来）`trouble` 清掉；`interrupted` 的任务回到 `working`，流水写「继续：<目标>」。
+
+**请求**：
+
+| 请求 | 应答 | 说明 |
+| --- | --- | --- |
+| `NudgeSession{session}`（293） | `Ok` | 打断并继续：hub 发 `Interrupt`，等它停下（最多 15 秒），再以用户的身份发「继续」。停不下来回 `internal`，不发「继续」。owner |
+| `ResolveTrouble{session, task_state}`（294） | `Ok` | 清掉 `trouble`。`task_state` 是 `DONE` / `FAILED` 时把这个会话的 `interrupted` 任务定成它（流水「已完成：」/「放弃：」），别的值回 `invalid`。没有 `trouble` 回 `Ok`。owner |
 
 ## 6. `session/<id>`：轮次和条目
 
@@ -2214,6 +2269,7 @@ daemon 启动 agent 时：
 | `dismiss` | 会话没有待处理的卡片了，撤掉它那一条（`ix` 是当初推的那张卡片）。在电脑上答掉的，等 3 秒再撤：读屏来的对话框一变（换到下一题、多打一个字）就是一张新卡片，3 秒内同一个会话又有新卡片，就当作同一件事，通知留着、不重推。会话里还有别的卡片时，挂着通知的那张在手机或别的设备上答掉了，撤掉它、给下一张推一条 |
 | `turn_done` | 一轮结束后等 60 秒。这期间有人看过（`seen_at` 不早于结束时间）、又开始干活、或者又结束了一轮，就不推。<br>推之前问那台电脑键盘鼠标多久没动（第 11.9 节）：2 分钟内动过、而且是这一轮开始 15 秒以后动的，算电脑前有人，不推；设备偏好开了 `push_at_computer` 的照推；点过「回到电脑」、还在 30 分钟静音期的设备不推（第 9.4 节）。<br>按首页规则也不推：队伍里的会话；静音的、插件看板上的只在等你时推（第 5.7 节） |
 | `pair_request` | 机器来源的登录请求建好时立即推给 owner 设备，见第 9.8 节 |
+| `trouble` | 会话的 `trouble` 轮到用户（进了等你）时推一次，第 5.10 节。卡住：同一个 `since_ms` 只推一次；中断：同一批（`batch_id`）只推一条，`text` 写「N 个会话中断」。字段多 `trouble_kind`（`stalled` / `interrupted`）、`since_ms`、`batch_size`；collapse key `t:<会话>`（一批的用 `b:<batch_id>`）。老 App 不认这个 `kind`：iOS 照样显示通知，Android 不显示 |
 
 ### 13.3 推送内容
 

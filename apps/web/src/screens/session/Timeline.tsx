@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { currentActivity } from "@/model/activity";
 import { clock, duration, elapsed } from "@/model/format";
@@ -21,7 +21,6 @@ import { Elapsed } from "@/ui/Elapsed";
 import {
   BackgroundTaskIcon,
   ContinuesIcon,
-  CopyIcon,
   EditFileIcon,
   TeamIcon,
   WakeIcon,
@@ -32,6 +31,7 @@ import { LazyMarkdown } from "@/ui/LazyMarkdown";
 import { Notice } from "@/ui/Notice";
 import { OrbitSpinner } from "@/ui/OrbitSpinner";
 import { Tooltip } from "@/ui/Tooltip";
+import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
@@ -50,8 +50,6 @@ import {
   useSessionCwd,
   WorkflowProgress,
 } from "./ToolCalls";
-
-const COPIED_MS = 1500;
 
 const CAUSE_ICON: Record<Exclude<TurnCause, "you">, Icon> = {
   background: BackgroundTaskIcon,
@@ -332,12 +330,7 @@ function UserMessageBubble({
   label?: string;
   appear?: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const { state, copy } = useCopy();
 
   const files = attachments ?? [];
   return (
@@ -349,20 +342,16 @@ function UserMessageBubble({
           <div className="rounded-bubble bg-bubble-out px-4 py-2 text-md break-words whitespace-pre-wrap text-text select-text">
             {text}
           </div>
-          <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-fast delay-200 group-hover/msg:opacity-100 group-hover/msg:delay-0 group-focus-within/msg:opacity-100 group-focus-within/msg:delay-0 pointer-coarse:opacity-100">
+          <div className={cn(
+            "flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-fast delay-200 group-hover/msg:opacity-100 group-hover/msg:delay-0 group-focus-within/msg:opacity-100 group-focus-within/msg:delay-0 pointer-coarse:opacity-100",
+            state !== "idle" && "opacity-100 delay-0",
+          )}>
             <IconButton
-              icon={CopyIcon}
+              {...copyIconProps(state, "复制消息")}
               size="sm"
               shape="round"
               variant="ghost"
-              label={copied ? "已复制" : "复制消息"}
-              done={copied}
-              onClick={() => {
-                navigator.clipboard
-                  ?.writeText(text)
-                  .then(() => setCopied(true))
-                  .catch(() => {});
-              }}
+              onClick={() => void copy(text)}
             />
           </div>
         </>

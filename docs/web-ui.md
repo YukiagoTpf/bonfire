@@ -52,6 +52,7 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `SectionHeader`、`EmptyState`、`Skeleton`、`SkeletonRow`、`Spinner`、`OrbitSpinner`、`CountBadge` | | 分组标题 `inset` 对齐卡片；空状态是一个凹底图标、一句标题、一句说明、最多一个按钮；骨架是静的（9.1）；按钮与加载转圈用细线圆弧 `Spinner`，会话页「工作中」指示用 16–18 px「轨道转圈」`OrbitSpinner`（减弱动态效果下为静态单帧），一个会话页只转一个圈（9.7）；角标 0 不显示 |
 | `Elapsed` | 在跑的时间 | 自己按秒或按分钟走，只重画它自己（7.8） |
 | `LiveRegionProvider`、`useAnnounce` | 读屏要念的变化 | 整个 App 一个隐藏的读屏区；新的等你、答完的结果各念一次（10.5） |
+| `copyText`、`useCopy` | 复制纯文本 | `src/lib/clipboard.ts` 优先调用桌面桥，失败或缺少接口时尝试安全上下文的 `navigator.clipboard.writeText`，最后用屏外文本框选中全文并执行 `execCommand("copy")`，随后恢复原焦点和选区。按钮通过 `useCopy` 显示并播报结果，反馈持续 1.5 秒（界面规范 3.7） |
 | `Composer`、`ComposerSendSlot` | 输入栏与发送/停止槽 | `rounded-3xl`、`shadow-composer`。附件在文字上方，底部是无边附件键、胶囊/`ContextRing` 与复用 `ComposerSendSlot` 的主操作位（空闲发消息；工作中且无字/无附件时切换为中性 `bg-ink` 圆停止键且支持空框 Esc；工作中含文字或附件时主按钮发消息，左侧出现 `sm` 圆 ghost 停止键；点停保持忙碌直至结束或报错）。布局 I 的 `SendBox` 共用 `ComposerAttachments.tsx` 的外壳样式及 `ComposerSendSlot`、`ContextRing`（`line` 单行除外）。单行插话用无阴影的小输入框。拖放层用虚线标出落点 |
 | `Markdown` | agent 的回答 | 正文 `text-md`（15/24），段距 12 px、标题 `h1`–`h6` 用 600 字重、嵌套列表（实心圆→空心圆→方块，有序数字等宽次要色，GFM 任务列表渲染为禁用的小勾选框）、行线表格（表头 13 px `semibold`、首尾列贴边、数字等宽、独立横滚）、3 px 圆角引用竖线、0.88 em 行内代码、1 px 下划线偏移 3 px 链接与 `hr`；不渲染原始 HTML，危险链接去掉，远程图片只给链接（U8）；普通围栏代码块传给 `CodeBlock` 并带精选语言语法高亮（`highlight.tsx` + `lowlight`，只打进 Markdown 懒加载块，未知语言或超过 2,000 行 / 100 KB 保持纯文本），`diff`/`patch` 围栏走 diff 样式 |
 | `CodeBlock` | 代码、命令、输出、diff | 围栏代码圆角 12、`surface-sunken` 底（`data-well` 内为 `surface`）、32 px 顶栏（左 12 px 等宽语言名或「代码」，右悬停/聚焦/触控显示换行开关与 1.5 s 复制确认）、13/20 等宽默认横滚、超过 24 行带 32 px 淡出与「显示全部 N 行」（展开不限高，流式未闭合不折起）；`diff` 为圆角 8、12/18 等宽、单列 `+/−` 符号、`@@` 全宽分隔行，超过 320 px 内滚并附「展开全部」；命令与输出默认 10 行折起、展开最高 30 行内滚，能滚时可键盘聚焦 |
@@ -62,7 +63,8 @@ Android 入口用 `android.html`，通过原生桥注入连接、前后台状态
 | `Input`、`Textarea` | 单行、多行输入 | `outline` 或 `filled`。Input 常规与 `sm` 在粗指针下均撑高到 48 px、字号扩至 `text-md`（16 px）以防移动浏览器聚焦缩放。输入聚焦用柔和的 2 px 环，出错用红边。支持路径等宽字，Input 有前后槽，Textarea 可按行数自动长高 |
 | `Checkbox`、`Switch`、`RadioGroup` | 勾选、开关、单选 | 点标签就切换；手指下点按区域补到 44（2.2）；开关的滑块用 `ease-spring`，按住变宽 2px |
 | `Select` | 下拉选择 | 触发器尺寸和变体同 `Input`，浮层用 `MenuHighlight`。选中项右边打勾，支持键盘选择 |
-| `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`，支持可选 `tooltip`（展开时自动禁用提示）和无可见标题时的 `ariaLabel`。Tooltip 为 8 px 圆角，使用 `bg-ink` |
+| `Popover`、`Tooltip` | 浮层、悬停提示 | Popover 为 12 px 圆角，无箭头，最宽 `max-w-popover`，支持可选 `tooltip`（展开时自动禁用提示）和无可见标题时的 `ariaLabel`。Tooltip 为 8 px 圆角，使用 `bg-ink`，支持路径提示加宽换行等宽样式 |
+| `TruncatedText`、`TruncatedPath` | 单行截断标识与路径 | 用 `ResizeObserver` 检测实际溢出（`scrollWidth > clientWidth`），仅截断时在悬停与键盘聚焦时弹出 `Tooltip` 并赋 `tabIndex={0}`（触屏无悬停设备及按钮内嵌场景不加焦点位）；`TruncatedPath` 将末 1–2 级目录拆入尾部 span 实现中间省略，保留完整路径供选中复制，并配合加宽换行等宽 `Tooltip` |
 | `Badge` | 行内的小标签 | 默认中性（`bg-surface-sunken`）；`info`、`warning`、`danger` 是白底描边加有色字（对比度够 4.5:1），`success` 用新进展的浅绿；只表示真的状态（4.3），不当装饰 |
 | `Kbd` | 快捷键 | 等宽 `text-2xs`、`rounded-xs` |
 | `ToastProvider`、`useToast` | 不挡操作的短提示 | 窄屏底部居中、宽屏右下，最多叠 3 条，手指可以滑走；时长同 `Notice`（5.10：完成 2 秒、说明 4 秒，提醒、出错、进行中不自己消失） |
@@ -217,7 +219,7 @@ Web 的 `LazyMarkdown` 在流式输出时按 Markdown 语法拆成顶层块，�
 
 ### 5.1 控件目录、审阅总览与动效
 
-- **原语目录**（`/dev/gallery/primitives/<状态>`）：`agent`、`buttons`、`notices`、`rows`、`avatars`、`controls`、`fields`、`composer`、`markdown`、`loading`、`surfaces`。按钮、表单和表面等页面并列展示可用的款式和状态，包括部分静态悬停、聚焦、按下、禁用及执行结果预览。
+- **原语目录**（`/dev/gallery/primitives/<状态>`）：`agent`、`buttons`、`notices`、`rows`、`truncated`、`avatars`、`controls`、`fields`、`composer`、`markdown`、`loading`、`surfaces`。按钮、表单和表面等页面并列展示可用的款式和状态，包括部分静态悬停、聚焦、按下、禁用及执行结果预览。
 - **审阅总览**（`src/dev/gallery/ReviewIndex.tsx`，路径 `/dev/review` 或静态包的 `#/review`）：分为「控件」「卡片」「页面（按布局）」「桌面端」「动效」。顶部可切换浅色、深色与宽度预设。默认并排展示 402、816、1440 三种宽度，可直接跳进完整 gallery。
 - **桌面端**（`desktop/*`）：登录各状态、「添加 Firelink」和已配对、未配对的「本机」面板，标题栏的「重启更新」提示（`desktop/update`、`desktop/update-windows`）。macOS 和 Windows 标题栏的系统按钮由审阅页模拟，其余复用桌面组件。登录与本机操作走审阅专用假 bridge。动效页另有登录状态切换、批准后打开空间和桌面面板开合。
 - **双空间场景**：`desktop/spaces` 展示个人空间与公司空间的待答红点。`desktop/spaces-relay` 展示经个人空间中转。`desktop/spaces-offline` 展示公司空间不可达时的缓存提示。

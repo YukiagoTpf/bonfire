@@ -32,6 +32,8 @@ struct ProjectLedgerPage: View {
 
     // Header & menus
     @State private var showAllLocations = false
+    /// Tapping a location line shows every path in full (they are cut in the middle by default).
+    @State private var showFullPaths = false
     @State private var renameOpen = false
     @State private var removingProject: Project?
     @State private var removingProjectId: String?
@@ -365,7 +367,9 @@ struct ProjectLedgerPage: View {
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
-                                .lineLimit(2)
+                                .lineLimit(showFullPaths ? nil : 2)
+                                .truncationMode(.middle)
+                                .onTapGesture { withAnimation(.snappy) { showFullPaths.toggle() } }
                             Spacer(minLength: 4)
                             Button {
                                 UIPasteboard.general.string = loc.dir

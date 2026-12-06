@@ -387,6 +387,8 @@ struct ProjectPage: View {
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
     @State private var mergedProjectId: String?
+    /// Tapping a directory in the header shows them in full (cut in the middle by default).
+    @State private var showFullDirs = false
 
     private var effectiveProjectId: String? { mergedProjectId ?? projectId }
 
@@ -613,8 +615,10 @@ struct ProjectPage: View {
                 Text(p.machines.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(p.directories.prefix(3), id: \.self) { d in
-                Text(d).font(.mono).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                Text(d).font(.mono).foregroundStyle(.secondary)
+                    .lineLimit(showFullDirs ? nil : 1).truncationMode(.middle)
                     .textSelection(.enabled)
+                    .onTapGesture { withAnimation(.snappy) { showFullDirs.toggle() } }
             }
             StateCounts(needsYou: p.count(.needsYou), working: p.count(.working), unread: p.count(.unread))
         }

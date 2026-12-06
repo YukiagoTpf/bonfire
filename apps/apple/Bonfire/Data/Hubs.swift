@@ -1065,8 +1065,12 @@ extension Hubs {
             }
             return nil
         } catch let e as HubError {
-            if e.code == "disconnected" { return "连不上 Firelink，再点一次" }
-            if let d = e.detail, case .refusal(let refusal)? = d.detail { return refusalText(refusal) }
+            if e.code == "disconnected" && !e.inFlight { return "连不上 Firelink，再点一次" }
+            if let d = e.detail, case .refusal(let refusal)? = d.detail {
+                if refusal.delivery == .unknown { return "不确定有没有发出去，再点一次不会重发" }
+                return refusalText(refusal)
+            }
+            if e.inFlight { return "不确定有没有发出去，再点一次不会重发" }
             return plainReason(e) ?? (e.message.isEmpty ? e.code : e.message)
         } catch {
             return plainReason(error) ?? "再点一次"

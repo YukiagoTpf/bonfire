@@ -151,6 +151,7 @@ struct ChatBubble: Identifiable, Equatable {
     var first = true
     /// Last of the run: more room after it.
     var last = true
+    var attachments: [Attachment] = []
 
     /// Code, a table, a list or a heading: the bubble takes the width.
     var rich: Bool {
@@ -201,11 +202,17 @@ enum ChatItems {
             if at > 0 { lastAt = at }
             // The user's words; a slash command is not a message.
             let prompt = t.prompt.trimmed
-            if !prompt.isEmpty && !prompt.hasPrefix("/") {
-                out.append(.bubble(ChatBubble(id: t.turnID + "-me", side: .me, text: prompt, at: at)))
+            if (!prompt.isEmpty && !prompt.hasPrefix("/")) || (prompt.isEmpty && !t.promptAttachments.isEmpty) {
+                out.append(.bubble(ChatBubble(id: t.turnID + "-me", side: .me, text: prompt, at: at, attachments: t.promptAttachments)))
             }
-            for (i, w) in t.interjections.enumerated() where !w.trimmed.isEmpty {
-                out.append(.bubble(ChatBubble(id: t.turnID + "-me\(i)", side: .me, text: w.trimmed, at: at)))
+            let teamInterjections = Set(t.teamInterjections.map(Int.init))
+            let interjectionAttachments = Dictionary(grouping: t.interjectionAttachments, by: \.seq)
+            for (i, w) in t.interjections.enumerated() where !teamInterjections.contains(i) {
+                let seq = i < t.interjectionSeqs.count ? t.interjectionSeqs[i] : 0
+                let files = seq > 0 ? (interjectionAttachments[seq] ?? []) : []
+                if !w.trimmed.isEmpty || !files.isEmpty {
+                    out.append(.bubble(ChatBubble(id: t.turnID + "-me\(i)", side: .me, text: w.trimmed, at: at, attachments: files)))
+                }
             }
             let process = TurnProcess(turn: t, items: items, live: live, waiting: waiting)
             var words: [String] = []

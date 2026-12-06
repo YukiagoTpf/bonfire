@@ -6,10 +6,14 @@ typealias Turn = Bonfire_V1_Turn
 typealias Item = Bonfire_V1_Item
 
 /// How a message went (docs/protocol.md §8.1).
-enum SendOutcome {
+enum SendOutcome: Equatable {
     case sent
     case refused(Bonfire_V1_SendRefusal, String)
-    case failed(String, maybeSent: Bool)
+    /// Delivery is unknown (`delivery == .unknown` or an in-flight failure
+    /// such as timeout or mid-request disconnect). `retryable` is true only
+    /// for `.notSubmitted` and `.notConfirmed`.
+    case unknown(retryable: Bool, refusal: Bonfire_V1_SendRefusal?)
+    case failed(String)
 }
 
 extension Bonfire_V1_SessionRef {
@@ -42,6 +46,9 @@ final class SessionModel {
     /// or the next prompt): for agents whose transcript has no queue
     /// (Codex, Pi; docs/protocol.md §6.5).
     private(set) var pending: [String] = []
+    /// Messages currently in flight, confirmed awaiting transcript arrival, or
+    /// unsure after delivery checks (docs/protocol.md §8.1).
+    private(set) var outgoing: [OutgoingMessage] = []
 
     let ref: SessionRef
     @ObservationIgnored private let link: HubLink
@@ -51,6 +58,10 @@ final class SessionModel {
     /// The transcript the turns here come from (docs/protocol.md §6.2).
     @ObservationIgnored private var history = ""
     @ObservationIgnored private var retries: AsyncStream<Void>.Continuation?
+    @ObservationIgnored private var matchedEntryKeys: Set<TranscriptEntryKey> = []
+    @ObservationIgnored private var sendingTimers: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var sendingNoticeDelay: Duration = .milliseconds(600)
+    @ObservationIgnored var sendTransport: ((Bonfire_V1_SendMessage) async throws -> Envelope)?
 
     /// How long a subscription may go without its snapshot before it is
     /// made again.
@@ -108,18 +119,119 @@ final class SessionModel {
         demo = true
         loaded = true
         hasEarlier = false
+        seedDemoDeliveryFixtures()
     }
 
     /// A made-up session (the demo): a message sent is answered here.
     private(set) var demo = false
+    @ObservationIgnored var demoSendDelay: Duration = .milliseconds(1200)
+    @ObservationIgnored var demoTurnStartDelay: Duration = .milliseconds(150)
+
+    private func demoConfig(_ key: String) -> String? {
+        ProcessInfo.processInfo.environment[key] ?? UserDefaults.standard.string(forKey: key)
+    }
+
+    private func seedDemoDeliveryFixtures() {
+        guard let preset = demoConfig("BONFIRE_DEMO_DELIVER"), !preset.isEmpty else { return }
+        if let filter = demoConfig("BONFIRE_DEMO_DELIVER_SESSION"), !filter.isEmpty, !ref.key.hasSuffix(filter) {
+            return
+        }
+        let entries = Set(OutgoingMatcher.extractEntries(turns: turns, items: items).map(\.key))
+        let baseSeq = max(turns.map(\.seqTo).max() ?? 0, items.keys.max() ?? 0)
+        func fixture(_ text: String, phase: OutgoingPhase) -> OutgoingMessage {
+            let msgID = UUID().uuidString
+            return OutgoingMessage(
+                id: UUID(),
+                originalMsgID: msgID,
+                latestMsgID: msgID,
+                text: text,
+                attachments: [],
+                createdAtMs: nowMs(),
+                phase: phase,
+                baselineSeq: baseSeq,
+                knownEntries: entries,
+                wasLoadedAtSend: true,
+                baselineQueuedMatches: 0
+            )
+        }
+        switch preset {
+        case "sending-quiet":
+            outgoing = [fixture("帮我看看今天几个 Smith 的进度", phase: .sending(showLabel: false))]
+        case "sending":
+            outgoing = [fixture("帮我看看今天几个 Smith 的进度", phase: .sending(showLabel: true))]
+        case "confirmed":
+            outgoing = [fixture("把刚才那个报错也写进流水", phase: .confirmed)]
+        case "unsure":
+            outgoing = [fixture("先把 CI 的重试逻辑改一下", phase: .unsure(retrying: false))]
+        case "unsure-retrying":
+            outgoing = [fixture("先把 CI 的重试逻辑改一下", phase: .unsure(retrying: true))]
+        case "plain-unknown":
+            outgoing = [fixture("跑一遍集成测试看看哪里挂了", phase: .plainUnknown)]
+        case "all":
+            outgoing = [
+                fixture("先把这份改动整理好", phase: .confirmed),
+                fixture("顺便跑一遍单元测试", phase: .sending(showLabel: true)),
+                fixture("把刚才的结论转给 bonfire Smith", phase: .unsure(retrying: false)),
+                fixture("等会儿提醒我看 CI 结果", phase: .plainUnknown),
+            ]
+        default:
+            break
+        }
+    }
+
+    private func demoSendOutcome(_ text: String, msgID: String, retryOf: String) async -> SendOutcome {
+        let mode = demoConfig("BONFIRE_DEMO_DELIVER") ?? ""
+        if retryOf.isEmpty {
+            if mode == "send-refuse" || text.contains("refuse") || text.contains("草稿") {
+                try? await Task.sleep(for: .milliseconds(350))
+                let refusal = Bonfire_V1_SendRefusal.with {
+                    $0.refusal = .inputDraft
+                    $0.delivery = .none
+                    $0.draft = "npm test --watch"
+                    $0.clearable = "npm test --watch"
+                }
+                return .refused(refusal, refusalText(refusal))
+            }
+            if mode == "send-unsure" || text.contains("unsure") || text.contains("重发") {
+                try? await Task.sleep(for: demoSendDelay)
+                let refusal = Bonfire_V1_SendRefusal.with {
+                    $0.refusal = .notSubmitted
+                    $0.delivery = .unknown
+                    $0.draft = text
+                }
+                return .unknown(retryable: true, refusal: refusal)
+            }
+            if mode == "send-unknown" || text.contains("unknown") || text.contains("不明") {
+                try? await Task.sleep(for: demoSendDelay)
+                return .unknown(retryable: false, refusal: nil)
+            }
+        }
+        try? await Task.sleep(for: demoSendDelay)
+        let matchedClientID = retryOf.isEmpty ? msgID : retryOf
+        Task {
+            try? await Task.sleep(for: demoTurnStartDelay)
+            demoSend(text, clientMsgID: matchedClientID)
+        }
+        return .sent
+    }
 
     /// The demo's reply to a message: a turn that says what it does, writes
     /// its words a few at a time as they come, then ends with its tools
     /// (DemoFleet.fireKeeperReply).
-    private func demoSend(_ text: String) {
-        let from = (turns.map(\.seqTo).max() ?? 0) + 100
+    private func demoSend(_ text: String, clientMsgID: String = "") {
+        let from = max(turns.map(\.seqTo).max() ?? 0, items.keys.max() ?? 0) + 100
         let id = "demo-\(from)"
         let reply = DemoFleet.fireKeeperReply(text)
+        if !clientMsgID.isEmpty {
+            items[from] = .with {
+                $0.seq = from
+                $0.kind = .text
+                $0.role = .user
+                $0.text = text
+                $0.clientMsgID = clientMsgID
+                $0.tsMs = nowMs()
+            }
+        }
         turns.append(.with {
             $0.turnID = id
             $0.seqFrom = from
@@ -130,6 +242,7 @@ final class SessionModel {
             $0.activity = reply.doing
             $0.activityKind = reply.kind
         })
+        reconcileTranscript()
         Task {
             try? await Task.sleep(for: .seconds(1.4))
             let chars = Array(reply.words)
@@ -160,6 +273,7 @@ final class SessionModel {
         suggestion = ""
         hasEarlier = false
         loaded = true
+        reconcileTranscript()
     }
     #endif
 
@@ -248,30 +362,84 @@ final class SessionModel {
 
     private func mine(_ r: SessionRef) -> Bool { r.key == ref.key }
 
-    private func handle(_ ev: Envelope) {
+    func handle(_ ev: Envelope) {
         switch ev.body {
         case .sessionSnapshot(let s) where mine(s.session):
             history = s.history
+            if s.rewritten {
+                items = [:]
+                matchedEntryKeys = []
+                for i in outgoing.indices { outgoing[i].sawRewriteSinceSend = true }
+            }
             turns = merge(s.rewritten || !loaded ? [] : turns, s.turns)
-            if s.rewritten { items = [:] }
             liveTail = "" // the hub sends what is being written after the snapshot
             suggestion = ""
             loaded = true
             error = nil
             snapshots += 1
             prunePending()
+            reconcileTranscript()
             appLog.info("snapshot of \(self.ref.sessionID, privacy: .public): \(s.turns.count, privacy: .public) turns")
         case .sessionItems(let s) where mine(s.session):
             for i in s.items { items[i.seq] = i }
+            reconcileTranscript()
         case .turnUpdate(let u) where mine(u.session):
             turns = merge(turns, u.turns)
             prunePending()
+            reconcileTranscript()
         case .liveTail(let t) where mine(t.session):
             liveTail = t.text
             suggestion = t.suggestion
         default:
             break
         }
+    }
+
+    /// Matches local outgoing bubbles against arriving transcript entries and swaps
+    /// matched bubbles out in place so both never appear together.
+    func reconcileTranscript() {
+        guard !outgoing.isEmpty else { return }
+        let entries = OutgoingMatcher.extractEntries(turns: turns, items: items)
+        let result = OutgoingMatcher.reconcileTranscript(
+            outgoing: outgoing,
+            entries: entries,
+            alreadyClaimed: matchedEntryKeys
+        )
+        matchedEntryKeys.formUnion(result.newlyClaimed)
+        guard !result.matchedIDs.isEmpty else { return }
+        for id in result.matchedIDs { cancelSendingTimer(for: id) }
+        outgoing.removeAll { result.matchedIDs.contains($0.id) }
+    }
+
+    /// Reconciles local outgoing bubbles against `SessionSummary.queued` (for
+    /// agents like Claude whose queue is pushed by the hub). Returns the IDs
+    /// that transitioned into the hub-managed queue.
+    @discardableResult
+    func reconcileQueued(_ queuedTexts: [String]) -> Set<UUID> {
+        guard !outgoing.isEmpty else { return [] }
+        let matched = OutgoingMatcher.reconcileQueued(outgoing: outgoing, queuedTexts: queuedTexts)
+        guard !matched.isEmpty else { return [] }
+        for id in matched { cancelSendingTimer(for: id) }
+        outgoing.removeAll { matched.contains($0.id) }
+        return matched
+    }
+
+    private func startSendingTimer(for id: UUID) {
+        sendingTimers[id]?.cancel()
+        let delay = sendingNoticeDelay
+        sendingTimers[id] = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.sendingTimers[id] = nil
+            guard let idx = self.outgoing.firstIndex(where: { $0.id == id }),
+                  case .sending(showLabel: false) = self.outgoing[idx].phase else { return }
+            self.outgoing[idx].phase = .sending(showLabel: true)
+        }
+    }
+
+    private func cancelSendingTimer(for id: UUID) {
+        sendingTimers[id]?.cancel()
+        sendingTimers[id] = nil
     }
 
     /// Shows a message as queued until a turn has it.
@@ -342,30 +510,204 @@ final class SessionModel {
         return try await Files.shared.upload(link, session: ref.key, file: f.url, name: f.name, mime: f.mime) { f.progress = $0 }
     }
 
-    func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "") async -> SendOutcome {
+    func send(_ text: String, attachments: [Attachment] = [], msgID: String, clearDraft: String = "", retryOf: String = "") async -> SendOutcome {
         #if DEBUG
         if demo {
-            demoSend(text)
-            return .sent
+            return await demoSendOutcome(text, msgID: msgID, retryOf: retryOf)
         }
         #endif
-        let unsure = "不确定有没有发出去，看看电脑上的终端"
         do {
-            let r = try await link.call(.with {
-                $0.sendMessage = .with {
-                    $0.session = ref; $0.text = text; $0.attachments = attachments; $0.clientMsgID = msgID; $0.clearDraft_p = clearDraft
-                }
-            })
-            if case .sendResult(let res) = r.body, res.delivery == .unknown { return .failed(unsure, maybeSent: true) }
+            let req = Bonfire_V1_SendMessage.with {
+                $0.session = ref
+                $0.text = text
+                $0.attachments = attachments
+                $0.clientMsgID = msgID
+                $0.clearDraft_p = clearDraft
+                if !retryOf.isEmpty { $0.retryOf = retryOf }
+            }
+            let r: Envelope
+            if let sendTransport {
+                r = try await sendTransport(req)
+            } else {
+                r = try await link.call(.with { $0.sendMessage = req })
+            }
+            if case .sendResult(let res) = r.body {
+                if res.delivery == .unknown { return .unknown(retryable: false, refusal: nil) }
+                if res.delivery == .none { return .failed("没发出去") }
+            }
             return .sent
         } catch let e as HubError {
             if let d = e.detail, case .refusal(let refusal)? = d.detail {
-                if refusal.delivery == .unknown { return .failed(unsure, maybeSent: true) }
+                if refusal.delivery == .unknown {
+                    let retryable = refusal.refusal == .notSubmitted || refusal.refusal == .notConfirmed
+                    return .unknown(retryable: retryable, refusal: refusal)
+                }
                 return .refused(refusal, refusalText(refusal))
             }
-            return .failed(e.message.isEmpty ? e.code : e.message, maybeSent: e.detail?.inFlight == true)
+            if e.inFlight {
+                return .unknown(retryable: false, refusal: nil)
+            }
+            return .failed(e.message.isEmpty ? e.code : e.message)
         } catch {
-            return .failed(failure("没发出去", error), maybeSent: false)
+            return .failed(failure("没发出去", error))
+        }
+    }
+
+    /// Creates a local outgoing bubble immediately and returns its identifier;
+    /// `performOutgoing` completes the RPC and transitions the bubble state.
+    @discardableResult
+    func beginOutgoing(
+        _ text: String,
+        attachments: [Attachment] = [],
+        msgID: String,
+        queuedTexts: [String] = []
+    ) -> UUID {
+        let id = UUID()
+        let entries = Set(OutgoingMatcher.extractEntries(turns: turns, items: items).map(\.key))
+        let baseSeq = max(turns.map(\.seqTo).max() ?? 0, items.keys.max() ?? 0)
+        let norm = OutgoingMatcher.normalize(text)
+        let baselineQueued = norm.isEmpty ? 0 : queuedTexts.count { OutgoingMatcher.normalize($0) == norm }
+        let msg = OutgoingMessage(
+            id: id,
+            originalMsgID: msgID,
+            latestMsgID: msgID,
+            text: text,
+            attachments: attachments,
+            createdAtMs: nowMs(),
+            phase: .sending(showLabel: false),
+            baselineSeq: baseSeq,
+            knownEntries: entries,
+            wasLoadedAtSend: loaded,
+            baselineQueuedMatches: baselineQueued
+        )
+        outgoing.append(msg)
+        startSendingTimer(for: id)
+        return id
+    }
+
+    /// Runs the `SendMessage` RPC for an outgoing bubble created by `beginOutgoing`.
+    func performOutgoing(
+        id: UUID,
+        clearDraft: String = "",
+        queuedTexts: @escaping () -> [String] = { [] },
+        isWorking: @escaping () -> Bool = { false },
+        agent: @escaping () -> String = { "" },
+        onSent: @escaping () -> Void = {},
+        onRefused: @escaping (Bonfire_V1_SendRefusal, String) -> Void = { _, _ in },
+        onFailed: @escaping (String) -> Void = { _ in },
+        onUnknown: @escaping () -> Void = {}
+    ) async {
+        guard let initial = outgoing.first(where: { $0.id == id }) else { return }
+        let outcome = await send(initial.text, attachments: initial.attachments, msgID: initial.latestMsgID, clearDraft: clearDraft)
+        cancelSendingTimer(for: id)
+        applySendOutcome(
+            outcome,
+            for: id,
+            removeOnDefinitiveFailure: true,
+            queuedTexts: queuedTexts,
+            isWorking: isWorking,
+            agent: agent,
+            onSent: onSent,
+            onRefused: onRefused,
+            onFailed: onFailed,
+            onUnknown: onUnknown
+        )
+    }
+
+    /// Retries an `.unsure` bubble in place with a fresh `clientMsgID` and
+    /// `retryOf = originalMsgID`, guarding against concurrent double taps.
+    func retryOutgoing(
+        id: UUID,
+        clearDraft: String = "",
+        queuedTexts: @escaping () -> [String] = { [] },
+        isWorking: @escaping () -> Bool = { false },
+        agent: @escaping () -> String = { "" },
+        onSent: @escaping () -> Void = {},
+        onRefused: @escaping (Bonfire_V1_SendRefusal, String) -> Void = { _, _ in },
+        onFailed: @escaping (String) -> Void = { _ in },
+        onUnknown: @escaping () -> Void = {}
+    ) async {
+        guard let idx = outgoing.firstIndex(where: { $0.id == id }),
+              case .unsure(retrying: false) = outgoing[idx].phase else { return }
+        let retryMsgID = UUID().uuidString
+        let snapshot = outgoing[idx]
+        outgoing[idx].latestMsgID = retryMsgID
+        outgoing[idx].phase = .unsure(retrying: true)
+
+        let outcome = await send(
+            snapshot.text,
+            attachments: snapshot.attachments,
+            msgID: retryMsgID,
+            clearDraft: clearDraft,
+            retryOf: snapshot.originalMsgID
+        )
+        applySendOutcome(
+            outcome,
+            for: id,
+            removeOnDefinitiveFailure: false,
+            queuedTexts: queuedTexts,
+            isWorking: isWorking,
+            agent: agent,
+            onSent: onSent,
+            onRefused: onRefused,
+            onFailed: onFailed,
+            onUnknown: onUnknown
+        )
+    }
+
+    private func applySendOutcome(
+        _ outcome: SendOutcome,
+        for id: UUID,
+        removeOnDefinitiveFailure: Bool,
+        queuedTexts: () -> [String],
+        isWorking: () -> Bool,
+        agent: () -> String,
+        onSent: () -> Void,
+        onRefused: (Bonfire_V1_SendRefusal, String) -> Void,
+        onFailed: (String) -> Void,
+        onUnknown: () -> Void
+    ) {
+        guard let idx = outgoing.firstIndex(where: { $0.id == id }) else {
+            // Transcript or queue already absorbed this message while in flight.
+            if case .sent = outcome { onSent() }
+            return
+        }
+        switch outcome {
+        case .sent:
+            let claimedByQueue = reconcileQueued(queuedTexts())
+            if claimedByQueue.contains(id) {
+                onSent()
+                return
+            }
+            let trimmed = outgoing[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isWorking() && agent() != "claude" && !trimmed.isEmpty {
+                let text = outgoing[idx].text
+                outgoing.remove(at: idx)
+                notePending(text)
+                onSent()
+            } else {
+                outgoing[idx].phase = .confirmed
+                onSent()
+            }
+        case .unknown(let retryable, _):
+            outgoing[idx].phase = retryable ? .unsure(retrying: false) : .plainUnknown
+            onUnknown()
+        case .refused(let refusal, let message):
+            if removeOnDefinitiveFailure {
+                outgoing.remove(at: idx)
+            } else {
+                // Earlier attempt already returned delivery UNKNOWN, so keep the
+                // unsure bubble intact instead of dropping it back as never sent.
+                outgoing[idx].phase = .unsure(retrying: false)
+            }
+            onRefused(refusal, message)
+        case .failed(let message):
+            if removeOnDefinitiveFailure {
+                outgoing.remove(at: idx)
+            } else {
+                outgoing[idx].phase = .unsure(retrying: false)
+            }
+            onFailed(message)
         }
     }
 
@@ -564,6 +906,7 @@ func refusalText(_ r: Bonfire_V1_SendRefusal) -> String {
     case .envOffline: "那台电脑离线了"
     case .busy: "Agent 正在工作，等这一轮做完"
     case .notConfirmed: "没改成，去终端看看"
+    case .notSubmitted: "可能没发出去，去终端看看"
     case .pinned: "电脑上用环境变量 CLAUDE_CODE_EFFORT_LEVEL 定了强度，在这里改不了"
     case .openElsewhere: "这个会话已经在电脑上的窗格里开着"
     default: "没发出去"

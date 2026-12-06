@@ -2055,7 +2055,14 @@ type SendMessage struct {
 	// already put them on the machine.
 	Attachments []*Attachment `protobuf:"bytes,6,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	// When to deliver relative to a running turn: "", "now_if_idle", "steer", "after_turn".
-	Delivery      string `protobuf:"bytes,7,opt,name=delivery,proto3" json:"delivery,omitempty"`
+	Delivery string `protobuf:"bytes,7,opt,name=delivery,proto3" json:"delivery,omitempty"`
+	// client_msg_id of an earlier send of this message that came back with
+	// delivery UNKNOWN (REFUSAL_NOT_SUBMITTED or REFUSAL_NOT_CONFIRMED). The
+	// daemon looks again before typing: already in the transcript or taken by
+	// the agent -> yes without typing; still in the prompt box -> Enter only;
+	// gone without trace -> typed again (docs/protocol.md §8.1). The retry
+	// has its own client_msg_id.
+	RetryOf       string `protobuf:"bytes,8,opt,name=retry_of,json=retryOf,proto3" json:"retry_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2135,6 +2142,13 @@ func (x *SendMessage) GetAttachments() []*Attachment {
 func (x *SendMessage) GetDelivery() string {
 	if x != nil {
 		return x.Delivery
+	}
+	return ""
+}
+
+func (x *SendMessage) GetRetryOf() string {
+	if x != nil {
+		return x.RetryOf
 	}
 	return ""
 }
@@ -6053,7 +6067,7 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\x19validate_fire_keeper_swap\x18\x10 \x01(\bR\x16validateFireKeeperSwap\"5\n" +
 	"\vImageUpload\x12\x12\n" +
 	"\x04mime\x18\x01 \x01(\tR\x04mime\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\x9f\x02\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"\xba\x02\n" +
 	"\vSendMessage\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12/\n" +
@@ -6062,7 +6076,8 @@ const file_bonfire_v1_client_proto_rawDesc = "" +
 	"\vclear_draft\x18\x05 \x01(\tR\n" +
 	"clearDraft\x128\n" +
 	"\vattachments\x18\x06 \x03(\v2\x16.bonfire.v1.AttachmentR\vattachments\x12\x1a\n" +
-	"\bdelivery\x18\a \x01(\tR\bdelivery\"Q\n" +
+	"\bdelivery\x18\a \x01(\tR\bdelivery\x12\x19\n" +
+	"\bretry_of\x18\b \x01(\tR\aretryOf\"Q\n" +
 	"\tFetchFile\x120\n" +
 	"\asession\x18\x01 \x01(\v2\x16.bonfire.v1.SessionRefR\asession\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\">\n" +

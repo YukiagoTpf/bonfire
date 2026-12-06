@@ -1213,6 +1213,11 @@ enum Refusal {
   REFUSAL_BUSY = 6;
   // Keys were pressed, but the change did not show.
   REFUSAL_NOT_CONFIRMED = 7;
+  // SendMessage: the message was typed and Enter pressed twice, but it still
+  // sits in the agent's prompt box (docs/protocol.md §8.1). Sent with
+  // delivery UNKNOWN and in_flight; draft holds the box. Resend with
+  // SendMessage.retry_of to press Enter again instead of typing it twice.
+  REFUSAL_NOT_SUBMITTED = 8;
   // The setting is fixed on the computer (Claude's effort by
   // CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
   REFUSAL_PINNED = 80;

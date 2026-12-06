@@ -1037,6 +1037,12 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
   /// Keys were pressed, but the change did not show.
   case notConfirmed // = 7
 
+  /// SendMessage: the message was typed and Enter pressed twice, but it still
+  /// sits in the agent's prompt box (docs/protocol.md §8.1). Sent with
+  /// delivery UNKNOWN and in_flight; draft holds the box. Resend with
+  /// SendMessage.retry_of to press Enter again instead of typing it twice.
+  case notSubmitted // = 8
+
   /// The setting is fixed on the computer (Claude's effort by
   /// CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
   case pinned // = 80
@@ -1059,6 +1065,7 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     case 5: self = .envOffline
     case 6: self = .busy
     case 7: self = .notConfirmed
+    case 8: self = .notSubmitted
     case 80: self = .pinned
     case 81: self = .openElsewhere
     default: self = .UNRECOGNIZED(rawValue)
@@ -1075,6 +1082,7 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     case .envOffline: return 5
     case .busy: return 6
     case .notConfirmed: return 7
+    case .notSubmitted: return 8
     case .pinned: return 80
     case .openElsewhere: return 81
     case .UNRECOGNIZED(let i): return i
@@ -1091,6 +1099,7 @@ public nonisolated enum Bonfire_V1_Refusal: SwiftProtobuf.Enum, Swift.CaseIterab
     .envOffline,
     .busy,
     .notConfirmed,
+    .notSubmitted,
     .pinned,
     .openElsewhere,
   ]
@@ -4029,7 +4038,7 @@ nonisolated extension Bonfire_V1_Delivery: SwiftProtobuf._ProtoNameProviding {
 }
 
 nonisolated extension Bonfire_V1_Refusal: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REFUSAL_UNSPECIFIED\0\u{1}REFUSAL_DIALOG_OPEN\0\u{1}REFUSAL_INPUT_DRAFT\0\u{1}REFUSAL_PANE_CHANGED\0\u{1}REFUSAL_SESSION_OFFLINE\0\u{1}REFUSAL_ENV_OFFLINE\0\u{1}REFUSAL_BUSY\0\u{1}REFUSAL_NOT_CONFIRMED\0\u{2}I\u{1}REFUSAL_PINNED\0\u{1}REFUSAL_OPEN_ELSEWHERE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0REFUSAL_UNSPECIFIED\0\u{1}REFUSAL_DIALOG_OPEN\0\u{1}REFUSAL_INPUT_DRAFT\0\u{1}REFUSAL_PANE_CHANGED\0\u{1}REFUSAL_SESSION_OFFLINE\0\u{1}REFUSAL_ENV_OFFLINE\0\u{1}REFUSAL_BUSY\0\u{1}REFUSAL_NOT_CONFIRMED\0\u{1}REFUSAL_NOT_SUBMITTED\0\u{2}H\u{1}REFUSAL_PINNED\0\u{1}REFUSAL_OPEN_ELSEWHERE\0")
 }
 
 nonisolated extension Bonfire_V1_HostProblemKind: SwiftProtobuf._ProtoNameProviding {

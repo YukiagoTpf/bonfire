@@ -1160,6 +1160,11 @@ const (
 	Refusal_REFUSAL_BUSY Refusal = 6
 	// Keys were pressed, but the change did not show.
 	Refusal_REFUSAL_NOT_CONFIRMED Refusal = 7
+	// SendMessage: the message was typed and Enter pressed twice, but it still
+	// sits in the agent's prompt box (docs/protocol.md §8.1). Sent with
+	// delivery UNKNOWN and in_flight; draft holds the box. Resend with
+	// SendMessage.retry_of to press Enter again instead of typing it twice.
+	Refusal_REFUSAL_NOT_SUBMITTED Refusal = 8
 	// The setting is fixed on the computer (Claude's effort by
 	// CLAUDE_CODE_EFFORT_LEVEL): changing it in the session has no effect.
 	Refusal_REFUSAL_PINNED Refusal = 80
@@ -1178,6 +1183,7 @@ var (
 		5:  "REFUSAL_ENV_OFFLINE",
 		6:  "REFUSAL_BUSY",
 		7:  "REFUSAL_NOT_CONFIRMED",
+		8:  "REFUSAL_NOT_SUBMITTED",
 		80: "REFUSAL_PINNED",
 		81: "REFUSAL_OPEN_ELSEWHERE",
 	}
@@ -1190,6 +1196,7 @@ var (
 		"REFUSAL_ENV_OFFLINE":     5,
 		"REFUSAL_BUSY":            6,
 		"REFUSAL_NOT_CONFIRMED":   7,
+		"REFUSAL_NOT_SUBMITTED":   8,
 		"REFUSAL_PINNED":          80,
 		"REFUSAL_OPEN_ELSEWHERE":  81,
 	}
@@ -8429,7 +8436,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x14DELIVERY_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fDELIVERY_YES\x10\x01\x12\x11\n" +
 	"\rDELIVERY_NONE\x10\x02\x12\x14\n" +
-	"\x10DELIVERY_UNKNOWN\x10\x03*\x81\x02\n" +
+	"\x10DELIVERY_UNKNOWN\x10\x03*\x9c\x02\n" +
 	"\aRefusal\x12\x17\n" +
 	"\x13REFUSAL_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13REFUSAL_DIALOG_OPEN\x10\x01\x12\x17\n" +
@@ -8438,7 +8445,8 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x17REFUSAL_SESSION_OFFLINE\x10\x04\x12\x17\n" +
 	"\x13REFUSAL_ENV_OFFLINE\x10\x05\x12\x10\n" +
 	"\fREFUSAL_BUSY\x10\x06\x12\x19\n" +
-	"\x15REFUSAL_NOT_CONFIRMED\x10\a\x12\x12\n" +
+	"\x15REFUSAL_NOT_CONFIRMED\x10\a\x12\x19\n" +
+	"\x15REFUSAL_NOT_SUBMITTED\x10\b\x12\x12\n" +
 	"\x0eREFUSAL_PINNED\x10P\x12\x1a\n" +
 	"\x16REFUSAL_OPEN_ELSEWHERE\x10Q*\xbb\x01\n" +
 	"\x0fHostProblemKind\x12!\n" +

@@ -875,6 +875,14 @@ public nonisolated struct Bonfire_V1_SendMessage: Sendable {
   /// When to deliver relative to a running turn: "", "now_if_idle", "steer", "after_turn".
   public var delivery: String = String()
 
+  /// client_msg_id of an earlier send of this message that came back with
+  /// delivery UNKNOWN (REFUSAL_NOT_SUBMITTED or REFUSAL_NOT_CONFIRMED). The
+  /// daemon looks again before typing: already in the transcript or taken by
+  /// the agent -> yes without typing; still in the prompt box -> Enter only;
+  /// gone without trace -> typed again (docs/protocol.md §8.1). The retry
+  /// has its own client_msg_id.
+  public var retryOf: String = String()
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -3463,7 +3471,7 @@ nonisolated extension Bonfire_V1_ImageUpload: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SendMessage"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}text\0\u{1}images\0\u{3}client_msg_id\0\u{3}clear_draft\0\u{1}attachments\0\u{1}delivery\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}text\0\u{1}images\0\u{3}client_msg_id\0\u{3}clear_draft\0\u{1}attachments\0\u{1}delivery\0\u{3}retry_of\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3478,6 +3486,7 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
       case 5: try { try decoder.decodeSingularStringField(value: &self.clearDraft_p) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.delivery) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.retryOf) }()
       default: break
       }
     }
@@ -3509,6 +3518,9 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
     if !self.delivery.isEmpty {
       try visitor.visitSingularStringField(value: self.delivery, fieldNumber: 7)
     }
+    if !self.retryOf.isEmpty {
+      try visitor.visitSingularStringField(value: self.retryOf, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3520,6 +3532,7 @@ nonisolated extension Bonfire_V1_SendMessage: SwiftProtobuf.Message, SwiftProtob
     if lhs.clearDraft_p != rhs.clearDraft_p {return false}
     if lhs.attachments != rhs.attachments {return false}
     if lhs.delivery != rhs.delivery {return false}
+    if lhs.retryOf != rhs.retryOf {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

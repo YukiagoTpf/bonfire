@@ -33,15 +33,20 @@ struct HProjectPage: View {
     }
 
     private var project: Project {
-        let all = hubs.projects(hubId: effectiveHubId, hold.fleet)
-        if let projectId, !projectId.isEmpty,
-           let match = all.first(where: { $0.projectId == projectId }) {
-            return match
+        Self.resolve(hubs.projects(hubId: effectiveHubId, hold.fleet), name: name, projectId: projectId, hubId: effectiveHubId)
+    }
+
+    /// A route with a project ID shows only that project. Once it is removed
+    /// (or merged away) the page goes empty instead of falling back to another
+    /// project that happens to share the name. Name matching is for legacy
+    /// routes without an ID.
+    static func resolve(_ all: [Project], name: String, projectId: String?, hubId: String?) -> Project {
+        if let projectId, !projectId.isEmpty {
+            return all.first(where: { $0.projectId == projectId })
+                ?? Project(name: name, sessions: [], hubId: hubId, projectId: projectId)
         }
-        if let match = all.first(where: { $0.name == name }) {
-            return match
-        }
-        return Project(name: name, sessions: [], hubId: effectiveHubId, projectId: projectId)
+        return all.first(where: { $0.name == name })
+            ?? Project(name: name, sessions: [], hubId: hubId, projectId: projectId)
     }
 
     private var canDispatch: Bool {

@@ -208,4 +208,15 @@ struct RemoveProjectTests {
         #expect(mem.navigator(for: "h1").path.isEmpty)
         #expect(mem.padDestination(for: "h2") == .project(name: "bonfire", hubId: "h2", projectId: "proj-bonfire", tab: .sessions))
     }
+
+    @Test func removedProjectRouteDoesNotFallBackToSameName() {
+        let other = Project(name: "app", sessions: [], hubId: "h1", projectId: "proj-other",
+                            hubProject: makeProject(id: "proj-other", name: "app", dir: "/home/me/other/app"))
+        let gone = HProjectPage.resolve([other], name: "app", projectId: "proj-removed", hubId: "h1")
+        #expect(gone.projectId == "proj-removed")
+        #expect(gone.hubProject == nil)
+        #expect(gone.sessions.isEmpty)
+        let legacy = HProjectPage.resolve([other], name: "app", projectId: nil, hubId: "h1")
+        #expect(legacy.projectId == "proj-other")
+    }
 }

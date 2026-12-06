@@ -163,7 +163,11 @@ export function projectTreeAskCount(hub: HubSnapshot, repo: Repo): number {
   const fromWorkers = repo.leaders
     .filter((l) => !l.ended && !hasUserTrouble(hub, l) && l.attention !== "waiting")
     .reduce((n, l) => n + workerAsks(hub, l).length, 0);
-  return own + fromWorkers;
+  const workerTrouble = repo.leaders
+    .filter((l) => !l.ended)
+    .flatMap((l) => workersOf(hub, l.id))
+    .filter((w) => hasUserTrouble(hub, w)).length;
+  return own + fromWorkers + workerTrouble;
 }
 
 /** Things in the repo to answer, for the screen reader's 「有 2 件要你回答」. */
@@ -173,7 +177,11 @@ export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
   const fromWorkers = repo.leaders
     .filter((l) => !l.ended && !hasUserTrouble(hub, l) && l.attention !== "waiting")
     .reduce((n, l) => n + workerAsks(hub, l).length, 0);
-  return own + fromWorkers;
+  const workerTrouble = repo.leaders
+    .filter((l) => !l.ended)
+    .flatMap((l) => workersOf(hub, l.id))
+    .filter((w) => hasUserTrouble(hub, w)).length;
+  return own + fromWorkers + workerTrouble;
 }
 
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);

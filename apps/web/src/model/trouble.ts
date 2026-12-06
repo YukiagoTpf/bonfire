@@ -13,10 +13,14 @@ export function hasParentToldTrouble(hub: Pick<HubSnapshot, "hub">, session: Ses
   return Boolean(trouble && trouble.kind === "stalled" && trouble.parentTold && !session?.ended);
 }
 
-/** Stall or interruption waiting for the user's decision (never a Worker, never `parent_told`). */
+/**
+ * Stall or interruption waiting for the user's decision (never `parent_told`).
+ * Includes stalled Workers escalated at step >= 2 (`parentTold === false`);
+ * interrupted Workers always arrive with `parentTold === true` per §5.10.
+ */
 export function hasUserTrouble(hub: Pick<HubSnapshot, "hub">, session: SessionView | undefined): boolean {
   const trouble = activeTrouble(hub, session);
-  if (!trouble || trouble.parentTold || !session || session.role === "worker") return false;
+  if (!trouble || trouble.parentTold || !session) return false;
   if (trouble.kind === "stalled") return !session.ended;
   return true;
 }

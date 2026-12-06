@@ -172,11 +172,21 @@ export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
       : !raw || raw.endsWith("：")
         ? (target.session.brief?.now || s.brief?.now || "等你确认")
         : raw;
+    const where =
+      s.role === "super"
+        ? ""
+        : s.role === "worker"
+          ? projectName
+            ? `${projectName} · Worker`
+            : "Worker"
+          : s.role === "solo" || (hub.hub.caps.ledger && !hasProject)
+            ? "独行"
+            : projectName || "独行";
     out.push({
       session: s,
       worker: target.worker,
       title: nameOf(s),
-      where: s.role === "super" ? "" : s.role === "solo" || (hub.hub.caps.ledger && !hasProject) ? "独行" : projectName || "独行",
+      where,
       question,
       ...(trouble ? { trouble } : {}),
     });

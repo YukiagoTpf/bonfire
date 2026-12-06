@@ -9,7 +9,7 @@ import {
   troubleStalledSnapshot,
 } from "@/dev/fixtures/trouble";
 
-import { askTarget, sessionState } from "../layoutI/model";
+import { askTarget, projectTreeAskCount, repoAskCount, sessionState, treeReposOf } from "../layoutI/model";
 import {
   ANSWERED_HOLD_MS,
   askKey,
@@ -242,5 +242,54 @@ describe("trouble ask building", () => {
       expect(batchEntry.group.items.map((i) => i.session.id)).toEqual(["claude:k-acme", "grok:l-ci", "grok:s-research"]);
     }
     expect(partitioned.filter((e) => e.kind === "item" && e.item.trouble?.batchId === "batch-herdr-restart")).toHaveLength(0);
+  });
+
+  it("shows stalled Worker at step >= 2 with parentTold=false in asks while keeping parentTold=true Workers out", () => {
+    const toldSnap = troubleStalledSnapshot();
+    const toldWorker = toldSnap.sessions.find((s) => s.id === "claude:w-login-2")!;
+    expect(hasUserTrouble(toldSnap, toldWorker)).toBe(false);
+    expect(asksUser(toldSnap, toldWorker)).toBe(false);
+    expect(sessionState(toldSnap, toldWorker)).toBe("working");
+    expect(needYouItems(toldSnap).some((i) => i.session.id === toldWorker.id)).toBe(false);
+    expect(
+      partitionNeedYou(needYouItems(toldSnap), toldSnap).some(
+        (e) => e.kind === "item" && e.item.session.id === toldWorker.id,
+      ),
+    ).toBe(false);
+
+    const step2Snap = baseSnapshot();
+    step2Snap.sessions = step2Snap.sessions.map((s) =>
+      s.id === "claude:w-login-2"
+        ? {
+            ...s,
+            attention: "waiting" as const,
+            working: true,
+            trouble: {
+              kind: "stalled" as const,
+              sinceMs: minutesAgo(32),
+              step: 2,
+              parentTold: false,
+            },
+          }
+        : s,
+    );
+    const worker = step2Snap.sessions.find((s) => s.id === "claude:w-login-2")!;
+    expect(hasUserTrouble(step2Snap, worker)).toBe(true);
+    expect(asksUser(step2Snap, worker)).toBe(true);
+    expect(sessionState(step2Snap, worker)).toBe("asks");
+
+    const items = needYouItems(step2Snap);
+    const entry = items.find((i) => i.session.id === worker.id);
+    expect(entry).toMatchObject({ where: "acme-api · Worker", question: "32 分钟没有进展" });
+    expect(
+      partitionNeedYou(items, step2Snap).some(
+        (e) => e.kind === "item" && e.item.session.id === worker.id,
+      ),
+    ).toBe(true);
+
+    const acmeRepo = treeReposOf(step2Snap).find((r) => r.project === "acme-api")!;
+    const baseRepo = treeReposOf(baseSnapshot()).find((r) => r.project === "acme-api")!;
+    expect(projectTreeAskCount(step2Snap, acmeRepo)).toBe(projectTreeAskCount(baseSnapshot(), baseRepo) + 1);
+    expect(repoAskCount(step2Snap, acmeRepo)).toBe(repoAskCount(baseSnapshot(), baseRepo) + 1);
   });
 });

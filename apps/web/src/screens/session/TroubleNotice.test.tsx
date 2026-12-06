@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeTransport } from "@/dev/FakeTransport";
-import { baseSnapshot } from "@/dev/fixtures/base";
+import { baseSnapshot, minutesAgo } from "@/dev/fixtures/base";
 import {
   troubleBatchInterruptedSnapshot,
   troubleInterruptedSnapshot,
@@ -97,6 +97,21 @@ const EMPTY_ASKS: AskControls = {
 
 const makeTransport = (snapshot: () => HubSnapshot, failActions = false) =>
   new FakeTransport({ title: "test", snapshot, fake: { failActions } });
+
+const step2WorkerSnapshot = (): HubSnapshot => {
+  const snap = baseSnapshot();
+  snap.sessions = snap.sessions.map((s) =>
+    s.id === "claude:w-login-2"
+      ? {
+          ...s,
+          attention: "waiting",
+          working: true,
+          trouble: { kind: "stalled", sinceMs: minutesAgo(32), step: 2, parentTold: false },
+        }
+      : s,
+  );
+  return snap;
+};
 
 describe("TroubleNotice & trouble UI integration", () => {
   let host: HTMLDivElement;
@@ -370,6 +385,45 @@ describe("TroubleNotice & trouble UI integration", () => {
     expect(host.textContent).not.toContain("已自动打断并继续过一次");
     const legacyBase = baseSnapshot();
     expect(legacyBase.hub.caps.trouble).toBe(true);
+    transport.dispose();
+  });
+
+  it("shows stalled Worker at step 2 with parentTold=false in ask list and WorkerPane with 打断并继续, while parentTold=true has no ask", async () => {
+    const toldTransport = makeTransport(troubleStalledSnapshot);
+    await mountWith(toldTransport, <NeedYouList onSelect={() => {}} />);
+    expect(host.querySelector('[data-need-you="claude:w-login-2"]')).toBeNull();
+    toldTransport.dispose();
+
+    const transport = makeTransport(step2WorkerSnapshot);
+    const worker = transport.getSnapshot().sessions.find((s) => s.id === "claude:w-login-2")!;
+    const nudgeSpy = vi.spyOn(transport, "nudgeSession").mockResolvedValue();
+
+    function WorkerAskHarness() {
+      const asks = useAsks({ announce: false });
+      const ask = asks.askOf(worker);
+      return (
+        <div>
+          <NeedYouList onSelect={() => {}} />
+          {ask ? <AskPanel ask={ask} onOpen={() => {}} onClose={() => {}} /> : null}
+          <WorkerPane worker={worker} />
+        </div>
+      );
+    }
+
+    await mountWith(transport, <WorkerAskHarness />);
+    expect(host.querySelector('[data-need-you="claude:w-login-2"]')).not.toBeNull();
+    expect(host.textContent).toContain("32 分钟没有进展");
+    const nudgeBtns = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).filter(
+      (b) => b.textContent?.trim() === "打断并继续",
+    );
+    expect(nudgeBtns).toHaveLength(2);
+
+    await act(async () => {
+      nudgeBtns[0]?.click();
+    });
+    await flushMicrotasks();
+    expect(nudgeSpy).toHaveBeenCalledTimes(1);
+    expect(nudgeSpy).toHaveBeenCalledWith("claude:w-login-2");
     transport.dispose();
   });
 });

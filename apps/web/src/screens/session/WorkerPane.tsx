@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { leaderStatus } from "@/model/leaderStatus";
-import { hasParentToldTrouble } from "@/model/trouble";
+import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { interruptFailureText } from "@/model/transport";
 import { SessionAvatar } from "@/ui/Avatar";
@@ -26,7 +26,7 @@ import { STATE_WORDS, StateMark } from "../main/layoutI/StateMark";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
 import { Timeline } from "./Timeline";
-import { ParentToldNote } from "./TroubleNotice";
+import { ParentToldNote, SessionTroubleNotice } from "./TroubleNotice";
 
 /** Seen once it shows (新进展 → quiet). */
 export function useMarkSeen(session: Session | undefined) {
@@ -188,6 +188,14 @@ export function WorkerPane({
       <div className="relative shrink-0">
         <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
         <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+        {hasUserTrouble(hub, worker) ? (
+          <div
+            data-safe-composer={safeBottom ? "" : undefined}
+            className={safeBottom ? "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3 sm:px-6"}
+          >
+            <SessionTroubleNotice session={worker} />
+          </div>
+        ) : null}
       </div>
     </section>
   );

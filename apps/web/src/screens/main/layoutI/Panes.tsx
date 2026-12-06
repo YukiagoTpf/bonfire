@@ -107,6 +107,8 @@ export function SessionPane(props: {
       </div>
       {shownWorker ? (
         <div
+          data-pane=""
+          data-focused={props.workerFocused ? "" : undefined}
           className={cn(
             "motion-fade flex shrink-0 flex-col border-l border-border bg-bg @max-2xl:absolute @max-2xl:inset-0 @max-2xl:z-10 @max-2xl:border-l-0 @2xl:w-2/5 @2xl:max-w-120",
             props.workerFocused && "ring-1 ring-inset ring-focus/40",

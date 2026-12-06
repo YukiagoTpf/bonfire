@@ -170,6 +170,7 @@ type session struct {
 	// When the agent was seen to stop working, and when items last came:
 	// for a turn its transcript leaves open (stalled.go).
 	stoppedAt, itemsAt time.Time
+	trouble            troubleHistory
 }
 
 type interaction struct {

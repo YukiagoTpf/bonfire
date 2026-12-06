@@ -1051,7 +1051,7 @@ func TestRenamedSessionReplacesTheOld(t *testing.T) {
 func TestEndedEmptySessionIsDeleted(t *testing.T) {
 	th := newTestHub(t)
 	d := th.connect(t)
-	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "codex:pane-w1:p1", Agent: "codex", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_BLOCKED}))
+	d.send(t, sessionsReport(&pb.DaemonSession{SessionId: "codex:pane-w1:p1", Agent: "codex", PaneId: "w1:p1", HostStatus: pb.HostStatus_HOST_STATUS_IDLE}))
 	waitFor(t, "session", func() bool { return th.fleet.session(th.skey("codex:pane-w1:p1")) != nil })
 	d.send(t, sessionsReport())
 	waitFor(t, "deleted", func() bool { return th.fleet.session(th.skey("codex:pane-w1:p1")) == nil })

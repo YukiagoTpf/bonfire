@@ -77,6 +77,11 @@ enum HNames {
         if s.session.isFireKeeper { return fireKeeper }
         return s.role == .keeper ? smith(s.project) : s.goal
     }
+
+    static func whereLabel(_ s: HubSession) -> String {
+        let isSolo = s.role != .keeper && s.role != .leader && !(s.role == .worker && !s.project.isEmpty)
+        return isSolo ? "独行" : projectTitle(s.project)
+    }
 }
 
 /// A session's name on its page. Layout H: a project's keeper is
@@ -353,16 +358,22 @@ func destructiveLine(_ p: Bonfire_V1_PermissionRequest) -> String {
 /// layout H's askTarget does. `children`: the sessions under the Leader.
 func askingWorker(_ leader: HubSession, children: [HubSession]) -> HubSession? {
     guard leader.role == .leader, !leader.waitsOnYou, !leader.finished else { return nil }
-    return children.first { $0.role == .worker && !$0.session.takenOver && $0.running && $0.waitsOnYou }
+    return children.first {
+        $0.role == .worker
+            && !$0.session.takenOver
+            && !$0.session.hasUserFacingTrouble
+            && $0.running
+            && $0.waitsOnYou
+    }
 }
 
 /// Whether a row has a red dot: it waits on the user, or (a Leader) one of
-/// its Workers does. Workers ask through their Leader, unless taken over;
-/// the Fire Keeper has a page of its own.
+/// its Workers does. Workers ask through their Leader unless taken over or
+/// carrying user-facing trouble (`step >= 2`); the Fire Keeper has a page of its own.
 func asksUser(_ s: HubSession, children: [HubSession] = []) -> Bool {
     if !s.session.hasParentToldTrouble,
        s.waitsOnYou,
-       (s.role != .worker || s.session.takenOver),
+       (s.role != .worker || s.session.takenOver || s.session.hasUserFacingTrouble),
        !s.session.isFireKeeper {
         return true
     }
@@ -536,8 +547,7 @@ struct HHome: Equatable {
             let worker = askingWorker(s, children: children)
             let card = cardOf(worker ?? s)
             let ask = HAsk(item: s, card: card, worker: worker)
-            let isSolo = s.role != .keeper && s.role != .leader
-            let whereLabel = isSolo ? "独行" : projectTitle(s.project)
+            let whereLabel = HNames.whereLabel(s)
             let raw = ask.line.trimmed
             let question = (raw.isEmpty || raw.hasSuffix("：")) ? (s.nowLine.isEmpty ? "等你确认" : s.nowLine) : raw
             items.append(HNeedYouItem(

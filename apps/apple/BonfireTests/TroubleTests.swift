@@ -302,8 +302,83 @@ struct TroubleTests {
             Issue.record("expected grouped batch first")
             return
         }
-        #expect(batch.totalCount == 3)
-        #expect(batch.headline == "3 个会话中断了，可能是 herdr 重启")
+        // Uses actually listed member count (2), not batchSize (3).
+        #expect(batch.totalCount == 2)
+        #expect(batch.headline == "2 个会话中断了，可能是 herdr 重启")
         #expect(batch.sessions.map(\.session.ref.sessionID) == ["b1", "b2"])
+
+        // When only one member remains in the batch, it falls back to a normal single interrupted ask.
+        let singleRemaining = HHome([b1, single])
+        #expect(singleRemaining.needYouEntries.count == 2)
+        for entry in singleRemaining.needYouEntries {
+            guard case .single = entry else {
+                Issue.record("expected single interrupted entry when only 1 member remains")
+                return
+            }
+        }
+    }
+
+    @Test func unTakenOverWorkerAtStallStep2EntersAskListWithNudgeWhileParentToldDoesNot() {
+        let now: Int64 = 100 * min
+        let leader = item(makeSession(
+            "l1",
+            role: .leader,
+            state: .working,
+            hostStatus: .working,
+            attention: .running
+        ))
+        let workerStep2 = item(makeSession(
+            "w-step2",
+            role: .worker,
+            state: .working,
+            hostStatus: .working,
+            attention: .waitingOnYou,
+            parent: "l1",
+            takenOver: false,
+            trouble: .with {
+                $0.kind = .stalled
+                $0.sinceMs = now - 30 * min
+                $0.step = 2
+                $0.parentTold = false
+            }
+        ))
+        let workerParentTold = item(makeSession(
+            "w-told",
+            role: .worker,
+            state: .working,
+            hostStatus: .working,
+            attention: .running,
+            parent: "l1",
+            takenOver: false,
+            trouble: .with {
+                $0.kind = .stalled
+                $0.sinceMs = now - 12 * min
+                $0.step = 1
+                $0.parentTold = true
+            }
+        ))
+
+        // Worker at stalled step >= 2 (`parentTold == false`, `attention == .waitingOnYou`): user-facing with 打断并继续.
+        #expect(workerStep2.session.hasUserFacingTrouble)
+        #expect(asksUser(workerStep2))
+        let specStep2 = TroubleSpec.build(
+            for: workerStep2, caps: .all, tasks: [:], hasTroubleCap: true, isOwner: true, inSession: false, now: now
+        )
+        #expect(specStep2?.actions.contains(.nudge) == true)
+        #expect(specStep2?.actions.first?.label == "打断并继续")
+
+        let homeStep2 = HHome([leader, workerStep2])
+        #expect(homeStep2.asking == 1)
+        #expect(homeStep2.needYou.map(\.session.session.ref.sessionID) == ["w-step2"])
+        #expect(homeStep2.sections.waiting.map(\.session.ref.sessionID) == ["w-step2"])
+        #expect(askingWorker(leader, children: homeStep2.sections.children[leader.id] ?? []) == nil)
+
+        // Worker with `parentTold == true`: no user-facing ask.
+        #expect(!workerParentTold.session.hasUserFacingTrouble)
+        #expect(!asksUser(workerParentTold))
+        let homeTold = HHome([leader, workerParentTold])
+        #expect(homeTold.asking == 0)
+        #expect(homeTold.needYou.isEmpty)
+        #expect(homeTold.sections.waiting.isEmpty)
     }
 }

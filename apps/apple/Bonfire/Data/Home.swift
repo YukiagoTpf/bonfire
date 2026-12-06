@@ -152,7 +152,9 @@ struct HomeSections: Equatable {
             case .leader:
                 if a != .archived && s.session.doneAtMs == 0 { leaderList.append(s) }
             case .worker:
-                if s.session.takenOver && a == .waitingOnYou { waiting.append(s) }
+                if a == .waitingOnYou && (s.session.takenOver || s.session.hasUserFacingTrouble) {
+                    waiting.append(s)
+                }
             default:
                 switch a {
                 case .waitingOnYou: waiting.append(s)
@@ -290,8 +292,8 @@ struct ProjectParts: Equatable {
             case .leader:
                 if gone || s.session.doneAtMs > 0 { finished.append(s) } else { leaders.append(s) }
             case .worker:
-                // Its leader's; one taken over and its leader gone: on its own.
-                if s.session.takenOver && !gone { solo.append(s) }
+                // Its leader's; one taken over, or stalled/interrupted on its own, and its leader gone.
+                if (s.session.takenOver || s.session.hasUserFacingTrouble) && !gone { solo.append(s) }
             default:
                 if gone { finished.append(s) } else { solo.append(s) }
             }

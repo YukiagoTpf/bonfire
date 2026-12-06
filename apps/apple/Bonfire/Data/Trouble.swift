@@ -65,10 +65,9 @@ extension SessionSummary {
         activeTrouble?.parentTold == true
     }
 
-    /// True when this trouble currently calls for user action (never `parentTold`, never un-taken-over worker).
+    /// True when this trouble currently calls for user action (`stalled`: waitingOnYou && !parentTold; `interrupted`: !parentTold).
     var hasUserFacingTrouble: Bool {
         guard let t = activeTrouble, !t.parentTold else { return false }
-        if role == .worker && !takenOver { return false }
         switch t.kind {
         case .stalled:
             return attention == .waitingOnYou
@@ -253,24 +252,22 @@ enum TroubleListEntry<Item: Identifiable & Equatable>: Identifiable, Equatable {
     }
 
     /// Groups items whose `eligibleSession` has `kind == .interrupted`, `!parentTold`,
-    /// non-empty `batchID`, and `batchSize > 1` into a single `InterruptedBatch` notice.
+    /// and a non-empty `batchID` when at least 2 members remain listed, titled by the actual listed count.
     static func group(_ items: [Item], eligibleSession: (Item) -> HubSession?) -> [TroubleListEntry<Item>] {
-        var batchesByKey: [String: (maxBatch: UInt32, hubId: String, batchId: String, sessions: [HubSession])] = [:]
+        var batchesByKey: [String: (hubId: String, batchId: String, sessions: [HubSession])] = [:]
         for item in items {
             guard let target = eligibleSession(item),
                   let t = target.session.activeTrouble,
                   t.kind == .interrupted,
                   !t.parentTold,
-                  !t.batchID.isEmpty,
-                  t.batchSize > 1
+                  !t.batchID.isEmpty
             else { continue }
             let batchKey = target.hubId + "|" + t.batchID
             if var existing = batchesByKey[batchKey] {
-                existing.maxBatch = max(existing.maxBatch, t.batchSize)
                 existing.sessions.append(target)
                 batchesByKey[batchKey] = existing
             } else {
-                batchesByKey[batchKey] = (t.batchSize, target.hubId, t.batchID, [target])
+                batchesByKey[batchKey] = (target.hubId, t.batchID, [target])
             }
         }
 
@@ -282,14 +279,15 @@ enum TroubleListEntry<Item: Identifiable & Equatable>: Identifiable, Equatable {
                t.kind == .interrupted,
                !t.parentTold,
                !t.batchID.isEmpty,
-               t.batchSize > 1 {
+               let b = batchesByKey[target.hubId + "|" + t.batchID],
+               b.sessions.count >= 2 {
                 let batchKey = target.hubId + "|" + t.batchID
-                if emitted.insert(batchKey).inserted, let b = batchesByKey[batchKey] {
+                if emitted.insert(batchKey).inserted {
                     result.append(.batch(InterruptedBatch(
                         id: batchKey,
                         hubId: b.hubId,
                         batchId: b.batchId,
-                        totalCount: max(Int(b.maxBatch), b.sessions.count),
+                        totalCount: b.sessions.count,
                         sessions: b.sessions
                     )))
                 }

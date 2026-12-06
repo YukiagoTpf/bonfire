@@ -566,26 +566,31 @@ struct SessionView: View {
     }
 
     @ViewBuilder
-    private func bottomBar(cards: [Interaction]) -> some View {
-        if isReadOnlyWorker {
-            readOnlyBottomBar(cards: cards)
-        } else {
-            let hideResume = item?.session.hasUserFacingTrouble == true && item?.session.isInterruptedTrouble == true
-            VStack(spacing: 8) {
-                if let currentItem = item, currentItem.session.hasUserFacingTrouble {
-                    SessionTroubleBar(
-                        hubs: hubs,
-                        item: currentItem,
-                        onOpenTerminal: { terminal = true },
-                        onEnd: {
-                            if currentItem.role == .leader && hub.canSteer {
-                                confirmStopTeam = true
-                            } else {
-                                confirmEnd = true
-                            }
-                        }
-                    )
+    private func troubleBarIfNeeded() -> some View {
+        if let currentItem = item, currentItem.session.hasUserFacingTrouble {
+            SessionTroubleBar(
+                hubs: hubs,
+                item: currentItem,
+                onOpenTerminal: { terminal = true },
+                onEnd: {
+                    if currentItem.role == .leader && hub.canSteer {
+                        confirmStopTeam = true
+                    } else {
+                        confirmEnd = true
+                    }
                 }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func bottomBar(cards: [Interaction]) -> some View {
+        let hideResume = item?.session.hasUserFacingTrouble == true && item?.session.isInterruptedTrouble == true
+        VStack(spacing: 8) {
+            troubleBarIfNeeded()
+            if isReadOnlyWorker {
+                readOnlyBottomBar(cards: cards)
+            } else {
                 Composer(model: model, text: $draft, working: state == .working, ended: summary?.hostStatus == .notRunning,
                          asking: cards.contains { if case .question = $0.content { true } else { false } },
                          session: summary, usage: usage, taskStop: taskStop, pickPhotos: $pickPhotos, photos: $photos,

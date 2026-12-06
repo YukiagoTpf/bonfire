@@ -231,12 +231,11 @@ struct HHomePage: View {
         let stayed = kept.compactMap { id -> HNeedYouItem? in
             if let existing = byId[id] { return existing }
             guard let liveSession = live[id] else { return nil }
-            let isSolo = liveSession.role != .keeper && liveSession.role != .leader
             return HNeedYouItem(
                 session: liveSession,
                 worker: nil,
                 title: HNames.of(liveSession),
-                whereLabel: isSolo ? "独行" : projectTitle(liveSession.project),
+                whereLabel: HNames.whereLabel(liveSession),
                 question: liveSession.nowLine
             )
         }

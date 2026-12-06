@@ -159,6 +159,10 @@ export interface Transport {
   archiveSession(sessionId: string, archived: boolean): Promise<void>;
   compactSession(sessionId: string): Promise<void>;
   resumeSession(sessionId: string): Promise<void>;
+  /** Interrupts a stalled session and asks it to continue (NudgeSession). */
+  nudgeSession(sessionId: string): Promise<void>;
+  /** Dismisses a session's trouble, optionally settling an interrupted Leader task (ResolveTrouble). */
+  resolveTrouble(sessionId: string, taskState?: "done" | "failed"): Promise<void>;
   markSeen(sessionId: string): void;
   /**
    * Tells a project's Smith; the hub starts one when the project has none (docs/protocol.md §5.7).

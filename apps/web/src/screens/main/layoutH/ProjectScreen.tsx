@@ -4,6 +4,7 @@ import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
 import { lastWords, projectById } from "@/model/selectors";
+import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
@@ -70,8 +71,8 @@ export function ProjectScreen({
   const { scroller, onScroll } = useScreenScroll(`project:${repo.key}`);
 
   const smiths = repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : [];
-  const liveLeaders = repo.leaders.filter((l) => !l.ended);
-  const endedLeaders = repo.leaders.filter((l) => l.ended);
+  const liveLeaders = repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l));
+  const endedLeaders = repo.leaders.filter((l) => !isLiveOrUserTroubled(hub, l));
   const projectId = repo.projectId ?? repo.project;
   const canonical = hub.hub.caps.ledger ? projectById(hub, repo.projectId) : undefined;
   const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? smiths[0]?.repoAvatar ?? repo.lastSmith?.repoAvatar;

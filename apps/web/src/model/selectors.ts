@@ -4,6 +4,7 @@
 
 import { homeSessions } from "./boards";
 import { NAMES } from "./names";
+import { hasUserTrouble, isLiveOrUserTroubled } from "./trouble";
 import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
 import type { EnvView, HubSnapshot, ProjectView, SessionView, TaskView } from "./types";
 
@@ -45,7 +46,7 @@ export function taskOfSession(snapshot: HubSnapshot, session: SessionView | unde
 }
 
 export function projectKeepers(snapshot: HubSnapshot, projectId: string): SessionView[] {
-  return snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId && s.role === "keeper" && !s.ended);
+  return snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId && s.role === "keeper" && isLiveOrUserTroubled(snapshot, s));
 }
 
 /**
@@ -87,9 +88,8 @@ export interface KeeperHome {
   solo: SessionView[];
 }
 
-const live = (s: SessionView) => !s.ended && s.attention !== "archived";
 const started = (s: SessionView) => s.turnStartedAt ?? s.startedAt;
-const since = (a: SessionView, b: SessionView) => (a.escalation?.at ?? a.updatedAt) - (b.escalation?.at ?? b.updatedAt);
+const since = (a: SessionView, b: SessionView) => (a.trouble?.sinceMs ?? a.escalation?.at ?? a.updatedAt) - (b.trouble?.sinceMs ?? b.escalation?.at ?? b.updatedAt);
 
 /**
  * The home page from top to bottom. Workers never appear: what they need
@@ -97,7 +97,7 @@ const since = (a: SessionView, b: SessionView) => (a.escalation?.at ?? a.updated
  * once, among those that ask, not again in its project's group (ui-guidelines 0.4).
  */
 export function keeperHome(snapshot: HubSnapshot): KeeperHome {
-  const sessions = homeSessions(snapshot).filter(live);
+  const sessions = homeSessions(snapshot).filter((s) => isLiveOrUserTroubled(snapshot, s));
   // By project, the pinned first, then by computer: never by state, so a row stays put (ui-guidelines 7.10).
   const pinned = new Set(snapshot.projects.filter((p) => p.pinned).map((p) => p.id));
   const isPinned = (s: SessionView) => {
@@ -109,36 +109,37 @@ export function keeperHome(snapshot: HubSnapshot): KeeperHome {
     .sort((a, b) => Number(isPinned(b)) - Number(isPinned(a)) || a.project.localeCompare(b.project) || a.machine.localeCompare(b.machine));
   const leaders = sessions.filter((s) => s.role === "leader");
   const solo = sessions.filter((s) => s.role === "solo");
+  const isWaiting = (s: SessionView) => s.attention === "waiting" || hasUserTrouble(snapshot, s);
   // The team's questions first, then solo sessions; the longest waiting first.
   const waiting = [
-    ...[...keepers, ...leaders].filter((s) => s.attention === "waiting").sort(since),
-    ...solo.filter((s) => s.attention === "waiting").sort(since),
+    ...[...keepers, ...leaders].filter(isWaiting).sort(since),
+    ...solo.filter(isWaiting).sort(since),
   ];
   const groups = new Map<string, SessionView[]>();
-  for (const leader of leaders.filter((s) => s.attention !== "waiting")) {
+  for (const leader of leaders.filter((s) => !isWaiting(s))) {
     const groupKey = sessionProjectKey(snapshot, leader) ?? leader.project;
     groups.set(groupKey, [...(groups.get(groupKey) ?? []), leader]);
   }
   return {
-    superAgent: snapshot.sessions.find((s) => s.role === "super" && live(s)),
+    superAgent: snapshot.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(snapshot, s)),
     waiting,
     keepers,
     leaderGroups: [...groups]
       .map(([project, list]) => ({ project, leaders: list.sort((a, b) => byAttention(a, b) || started(a) - started(b)) }))
       .sort((a, b) => a.project.localeCompare(b.project)),
-    solo: solo.filter((s) => s.attention !== "waiting").sort(byAttention),
+    solo: solo.filter((s) => !isWaiting(s)).sort(byAttention),
   };
 }
 
 /** A Keeper's Leaders that are not done, waiting first. */
 export function leadersOf(snapshot: HubSnapshot, keeperId: string): SessionView[] {
-  return snapshot.sessions.filter((s) => s.parentId === keeperId && s.role === "leader" && live(s)).sort(byAttention);
+  return snapshot.sessions.filter((s) => s.parentId === keeperId && s.role === "leader" && isLiveOrUserTroubled(snapshot, s)).sort(byAttention);
 }
 
 /** Where a Keeper runs, when its project has more than one: the words that tell them apart (ui-guidelines 7.7). */
 export function keeperWhere(snapshot: HubSnapshot, keeper: SessionView): string | undefined {
   const key = sessionProjectKey(snapshot, keeper);
-  const same = snapshot.sessions.filter((s) => s.role === "keeper" && sessionProjectKey(snapshot, s) === key && live(s));
+  const same = snapshot.sessions.filter((s) => s.role === "keeper" && sessionProjectKey(snapshot, s) === key && isLiveOrUserTroubled(snapshot, s));
   return same.length > 1 ? keeper.machine : undefined;
 }
 
@@ -150,7 +151,7 @@ export function keeperWhere(snapshot: HubSnapshot, keeper: SessionView): string 
 export function keeperState(snapshot: HubSnapshot, keeper: SessionView): { tone: "waiting" | "working" | "idle"; text: string } {
   const working = leadersOf(snapshot, keeper.id).filter((l) => l.attention === "working").length;
   const busy = working ? `${working} 个 Leader 在干` : "";
-  if (keeper.attention === "waiting") return { tone: "waiting", text: [ATTENTION_WORD.waiting, busy].filter(Boolean).join(" · ") };
+  if (keeper.attention === "waiting" || hasUserTrouble(snapshot, keeper)) return { tone: "waiting", text: [ATTENTION_WORD.waiting, busy].filter(Boolean).join(" · ") };
   if (busy) return { tone: "working", text: busy };
   if (keeper.attention === "working") return { tone: "working", text: ATTENTION_WORD.working };
   return { tone: "idle", text: "空闲" };

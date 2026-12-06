@@ -50,16 +50,17 @@ describe("projectState helpers", () => {
     expect(grouped[0]?.notes.map((n) => n.id)).toEqual(["n3", "n2"]);
   });
 
-  it("partitions tasks in waiting -> review -> working -> planning order and folds done/failed", () => {
+  it("partitions tasks in interrupted -> waiting -> review -> working -> planning order and folds done/failed", () => {
     const { active, ended } = partitionTasks([
       makeTask("plan", "planning", 900),
       makeTask("done", "done", 800),
       makeTask("work", "working", 700),
       makeTask("wait", "waiting", 100),
       makeTask("rev", "review", 200),
+      makeTask("intr", "interrupted", 50),
       makeTask("fail", "failed", 950),
     ]);
-    expect(active.map((t) => t.id)).toEqual(["wait", "rev", "work", "plan"]);
+    expect(active.map((t) => t.id)).toEqual(["intr", "wait", "rev", "work", "plan"]);
     expect(ended.map((t) => t.id)).toEqual(["fail", "done"]);
   });
 

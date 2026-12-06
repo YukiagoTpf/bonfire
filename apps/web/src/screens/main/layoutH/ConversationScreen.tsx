@@ -5,6 +5,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { isLaunchEnv, projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
+import { hasParentToldTrouble } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
 import { BackButton } from "@/ui/BackButton";
@@ -18,6 +19,7 @@ import { LazyProjectPage } from "../../project/LazyProjectPage";
 import type { ProjectSegment } from "../../project/ProjectPage";
 import { BackgroundTaskHistory } from "../../session/BackgroundHistory";
 import { SessionView } from "../../session/SessionView";
+import { ParentToldNote } from "../../session/TroubleNotice";
 import { WorkerPane } from "../../session/WorkerPane";
 import { Changes, editsOf, LeaderChecklist } from "../layoutI/Inspector";
 import { sessionState } from "../layoutI/model";
@@ -260,7 +262,15 @@ export function ConversationScreen({
                         />
                       }
                       title={nameOf(w)}
-                      subtitle={workerSubtitle(hub, w)}
+                      subtitle={
+                        hasParentToldTrouble(hub, w) ? (
+                          <span className="truncate">
+                            工作中 · <ParentToldNote session={w} />
+                          </span>
+                        ) : (
+                          workerSubtitle(hub, w)
+                        )
+                      }
                       meta={<StateMark state={wState} />}
                       chevron
                       label={`${nameOf(w)}，${STATE_WORDS[wState]}`}

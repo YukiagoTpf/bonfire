@@ -15,6 +15,7 @@ import { focusQuietly } from "@/ui/Tooltip";
 import { AnsweredLine } from "../../cards/AnsweredLine";
 import { FilesRow } from "../../cards/FilesRow";
 import { useCardAnswer } from "../../cards/useCardAnswer";
+import { TroubleActions } from "../../session/TroubleNotice";
 import type { Ask, ReplyControls } from "./useAsks";
 
 /**
@@ -35,7 +36,7 @@ import type { Ask, ReplyControls } from "./useAsks";
  * Answers are light buttons (1.6).
  */
 export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; onOpen: () => void; onClose: () => void; inset?: boolean }) {
-  const { data, permission, destructive } = ask;
+  const { data, permission, destructive, trouble } = ask;
   const { state: picking, send, dismiss } = useCardAnswer(data, ask.onAnswer);
   const reply = ask.reply;
   const announce = useAnnounce();
@@ -43,6 +44,28 @@ export function AskPanel({ ask, onOpen, onClose, inset = false }: { ask: Ask; on
   // Answered in words: said as a card's answer is (5.11), 「已回答：…」; kept by the row, so it outlives the panel.
   const state = reply?.sent === undefined ? picking : { kind: "done" as const, word: "已回答", line: `已回答：${reply.sent}` };
   const [picked, setPicked] = useState<number | null>(null);
+
+  if (trouble) {
+    return (
+      <section
+        ref={panel}
+        data-ask={ask.session.id}
+        aria-label={`${data.title}需要你处理`}
+        className={
+          inset
+            ? "mx-1 mt-1 mb-2 flex flex-col gap-2 rounded-lg border border-border bg-surface p-3 in-[[data-card]]:mx-0 in-[[data-card]]:mt-0 in-[[data-card]]:mb-0 in-[[data-card]]:rounded-none in-[[data-card]]:border-0 in-[[data-card]]:bg-transparent in-[[data-card]]:px-4 in-[[data-card]]:pt-1 in-[[data-card]]:pb-3"
+            : "flex flex-col gap-2 border-t border-border bg-surface px-4 py-3"
+        }
+      >
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <TroubleActions session={ask.session} onOpenSession={onOpen} />
+          </div>
+          <IconButton data-close="" icon={CloseIcon} size="sm" label={`收起「${data.title}」需要你处理的事`} onClick={onClose} />
+        </div>
+      </section>
+    );
+  }
   const busy = state.kind === "busy";
   const done = state.kind === "done" ? state.word : undefined;
   // While words are on their way the quick answers wait: one answer at a time.

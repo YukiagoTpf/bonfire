@@ -4,6 +4,12 @@ import type { HostProblemInput, ModelOption } from "@/model/transport";
 import type { AgentKind, EnvHostState, HubPluginToolApprovalView, HubSnapshot, PluginApprovalView, SessionView, TurnView } from "@/model/types";
 
 import { NOW, SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM, baseSnapshot, minutesAgo, todoList } from "./base";
+import {
+  troubleBatchInterruptedSnapshot,
+  troubleInterruptedSnapshot,
+  troubleLegacyHubSnapshot,
+  troubleStalledSnapshot,
+} from "./trouble";
 import { BUSY_DEFAULT, CAPS, MODELS } from "./caps";
 
 export interface Scenario {
@@ -1053,6 +1059,22 @@ export const SCENARIOS = {
     fake: { conflictNoteIds: ["ln-1"] },
   },
   "legacy-hub": { title: "旧 Firelink（无 ledger 能力，降级显示）", snapshot: legacyHubNoLedger },
+  "trouble-stalled": {
+    title: "卡住：用户接手（12 分 / 已自动继续）与已告诉上级",
+    snapshot: troubleStalledSnapshot,
+  },
+  "trouble-interrupted": {
+    title: "中断：普通会话与中断任务 Leader",
+    snapshot: troubleInterruptedSnapshot,
+  },
+  "trouble-batch": {
+    title: "批量中断（3 个会话合并提示 · 全部恢复与逐条恢复）",
+    snapshot: troubleBatchInterruptedSnapshot,
+  },
+  "trouble-legacy": {
+    title: "旧 Firelink（未声明 trouble 能力，不显示新按钮）",
+    snapshot: troubleLegacyHubSnapshot,
+  },
   "add-project": {
     title: "添加项目面板（分组建议、分支与远程提示）",
     snapshot: addProjectShowcase,

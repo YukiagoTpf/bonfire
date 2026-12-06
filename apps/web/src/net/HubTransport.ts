@@ -83,10 +83,12 @@ import {
   ListModelsSchema,
   MarkSeenSchema,
   MoveCardSchema,
+  NudgeSessionSchema,
   PersonaSchema,
   QueueActionKind,
   QueueActionSchema,
   ResolveInteractionSchema,
+  ResolveTroubleSchema,
   ReturnToComputerSchema,
   SaveDraftSchema,
   SendMessageSchema,
@@ -119,6 +121,7 @@ import {
   SaveLedgerNoteSchema,
   SwapFireKeeperSchema,
 } from "@/protocol/bonfire/v1/ledger_pb";
+import { TaskState as PTaskState } from "@/protocol/bonfire/v1/ledger_pb";
 import {
   PluginAddSourceSchema,
   PluginAuditSchema,
@@ -194,6 +197,7 @@ export const CAPABILITIES = [
   "hub_update",
   "add_project",
   "remove_project",
+  "trouble",
 ];
 
 const SWAP_PHASES: Partial<Record<FireKeeperSwapPhase, FireKeeperSwapView["phase"]>> = {
@@ -484,7 +488,7 @@ export class HubTransport implements Transport {
   private ticker: ReturnType<typeof setInterval> | undefined;
   private readonly offs: Array<() => void> = [];
   private terminal?: HubTerminal;
-  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false };
+  private caps: HubCapabilities = { ledger: false, teams: false, runtime: false, terminal: false, plugins: false, hubPlugins: false, trouble: false };
   private role: ViewDeviceRole = "readonly";
   private serverVersion?: string;
   private firelinkUpdate?: FirelinkUpdateView;
@@ -552,6 +556,7 @@ export class HubTransport implements Transport {
           invites: welcome.capabilities.includes("invites"),
           titles: welcome.capabilities.includes("titles"),
           briefs: welcome.capabilities.includes("briefs"),
+          trouble: welcome.capabilities.includes("trouble"),
         };
         this.role =
           welcome.role === DeviceRole.OWNER
@@ -1201,7 +1206,7 @@ export class HubTransport implements Transport {
     await plain(this.link.call({ case: "endSession", value: create(EndSessionSchema, { session: refOf(sessionId) }) }));
   }
 
-  /** The same conversation in a new pane, under the same key (docs/protocol.md §8.3). */
+  /** Same conversation in a new pane, under the same key (docs/protocol.md §8.3). */
   async resumeSession(sessionId: string): Promise<void> {
     const s = this.summary(sessionId);
     if (!s?.ref) throw new Error("已经不在了");
@@ -1219,6 +1224,20 @@ export class HubTransport implements Transport {
       }),
       MAYBE.resume,
     );
+  }
+
+  /** Interrupts a stalled session and asks it to continue (NudgeSession). */
+  async nudgeSession(sessionId: string): Promise<void> {
+    await this.sessionActionCall({ case: "nudgeSession", value: create(NudgeSessionSchema, { session: refOf(sessionId) }) });
+  }
+
+  /** Clears a session's trouble, optionally setting its interrupted Leader task to done/failed (ResolveTrouble). */
+  async resolveTrouble(sessionId: string, taskState?: "done" | "failed"): Promise<void> {
+    const mapped = taskState === "done" ? PTaskState.DONE : taskState === "failed" ? PTaskState.FAILED : PTaskState.UNSPECIFIED;
+    await this.sessionActionCall({
+      case: "resolveTrouble",
+      value: create(ResolveTroubleSchema, { session: refOf(sessionId), taskState: mapped }),
+    });
   }
 
   markSeen(sessionId: string): void {

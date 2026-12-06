@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { useHub } from "@/model/hub";
 import { keeperHome } from "@/model/selectors";
+import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { FireKeeperSwapView, HubSnapshot } from "@/model/types";
 import { NAMES } from "@/model/names";
 import { agentName } from "@/model/words";
@@ -77,9 +78,9 @@ export function FireKeeperPage({
   const [submitted, setSubmitted] = useState<{ message: string; before?: FireKeeperSwapView }>();
   const [terminalNotice, setTerminalNotice] = useState<{ tone: NoticeTone; text: string }>();
 
-  const running = hub.sessions.find((s) => s.role === "super" && !s.ended);
+  const running = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
   const terminal = useTerminalActions(running, (tone, text) => setTerminalNotice({ tone, text }));
-  const ended = hub.sessions.filter((s) => s.role === "super" && s.ended);
+  const ended = hub.sessions.filter((s) => s.role === "super" && !isLiveOrUserTroubled(hub, s));
   const previous = ended.find((s) => s.id === running?.fireKeeperReplaces) ??
     ended.sort((a, b) => b.updatedAt - a.updatedAt)[0];
   const swap = hub.fireKeeperSwap;

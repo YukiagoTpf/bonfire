@@ -236,6 +236,11 @@ export const GALLERY: Record<string, GalleryScreen> = {
       fresh: sessionState("新进展", "default", "claude:s-slog"),
       ended: sessionState("已结束（恢复会话）", "default", "codex:s-old"),
       interrupted: sessionState("中断过的一轮（末尾「已中断 · 时间」）", "default", "grok:s-research"),
+      "trouble-stalled": sessionState("卡住：打断并继续 / 结束 / 看终端（12 分钟没有进展）", "trouble-stalled", "claude:l-login"),
+      "trouble-stalled-nudged": sessionState("卡住：Smith 已自动继续一次（1 小时 5 分钟没有进展）", "trouble-stalled", "claude:k-acme"),
+      "trouble-parent-told": sessionState("卡住：已告诉上级（仍显示工作中与琥珀提示）", "trouble-stalled", "agy:l-checkout"),
+      "trouble-interrupted": sessionState("中断：普通会话（恢复会话 / 知道了）", "trouble-interrupted", "grok:s-research"),
+      "trouble-interrupted-leader": sessionState("中断：Leader 任务（恢复会话 / 标为完成 / 放弃）", "trouble-interrupted", "claude:l-login"),
       superagent: sessionState("Fire Keeper：聊天（气泡、工具行、转交卡）", "default", "claude:super"),
       "superagent-streaming": sessionState("Fire Keeper 正在回答（先转圈的空气泡，2 秒后出字）", "streaming", "claude:super"),
       "leader-asks": sessionState("Leader：Worker 的请求经它转上来", "default", "claude:l-index"),
@@ -343,6 +348,7 @@ export const GALLERY: Record<string, GalleryScreen> = {
         projectConflictNoteId: "ln-1",
       }),
       tasks: placeState("任务（6 种状态、验收标准与证据）", "default", { page: "agents", project: "acme-api", projectTab: "tasks" }),
+      "tasks-interrupted": placeState("任务（含中断态与置顶排序）", "trouble-interrupted", { page: "agents", project: "acme-api", projectTab: "tasks" }),
       rename: placeState("改项目名（owner 面板）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "rename" }),
       "remove-menu": showcase("项目操作菜单（置顶、改项目名、移除项目）", () => (
         <Demo scenario={SCENARIOS.default}>

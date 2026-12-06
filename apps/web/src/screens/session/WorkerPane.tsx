@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { useHub, useTransport, useWatch } from "@/model/hub";
 import { leaderStatus } from "@/model/leaderStatus";
+import { hasParentToldTrouble } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { interruptFailureText } from "@/model/transport";
 import { SessionAvatar } from "@/ui/Avatar";
@@ -25,6 +26,7 @@ import { STATE_WORDS, StateMark } from "../main/layoutI/StateMark";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import { EarlierTurns, ScrollToBottomButton, useSessionScroll } from "./EarlierTurns";
 import { Timeline } from "./Timeline";
+import { ParentToldNote } from "./TroubleNotice";
 
 /** Seen once it shows (新进展 → quiet). */
 export function useMarkSeen(session: Session | undefined) {
@@ -39,11 +41,16 @@ export function SessionStateWords({ session }: { session: Session }) {
   const hub = useHub();
   const state = sessionState(hub, session, true);
   const status = leaderStatus(session, hub.now);
+  const parentTold = hasParentToldTrouble(hub, session);
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden">
       <StateMark state={state} slot={false} />
       {state === "idle" ? null : <span className="shrink-0">{STATE_WORDS[state]}</span>}
-      {session.ended ? null : (
+      {parentTold ? (
+        <span className="min-w-0 truncate tabular-nums">
+          · <ParentToldNote session={session} />
+        </span>
+      ) : session.ended ? null : (
         <span className="min-w-0 truncate tabular-nums">
           {state === "idle" ? <CardTimeText time={status.time} /> : <>· <CardTimeText time={status.time} /></>}
         </span>

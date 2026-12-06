@@ -6,7 +6,8 @@ import { useHub, useTransport } from "@/model/hub";
 import { DraftId } from "@/model/messageId";
 import { keeperWhere, projectById, sessionById, sessionProjectKey } from "@/model/selectors";
 import { MaybeDoneError } from "@/model/transport";
-import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
+import { hasUserTrouble, troubleLineText } from "@/model/trouble";
+import type { HubSnapshot, InteractionView, SessionView as Session, TroubleView } from "@/model/types";
 import { NAMES } from "@/model/names";
 import { useAnnounce } from "@/ui/LiveRegion";
 
@@ -32,6 +33,8 @@ export interface Ask {
   permission?: PendingPermission;
   /** A permission that cannot be undone: never one click from a row (6.4); the row opens the session. */
   destructive: boolean;
+  /** Stall or interruption attached to `session` when `hub.caps.trouble` is active. */
+  trouble?: TroubleView;
   onAnswer: (pick: AnswerPick) => Promise<void>;
   /** An answer that may have gone through (MaybeDoneError) keeps the row until its notice is closed (5.7): close it. */
   letGo: () => void;
@@ -72,11 +75,15 @@ function hasCard(hub: HubSnapshot, s: Session): boolean {
  * into an agent showing a menu would land in the menu.
  */
 export function repliesInWords(hub: HubSnapshot, s: Session): boolean {
+  if (hasUserTrouble(hub, s)) return false;
   return s.attention === "waiting" && !s.escalation?.card && Boolean(s.escalation?.text || s.brief?.ask) && !hasCard(hub, s);
 }
 
 /** Tells one question from the next: its time and words. A new one starts with an empty line; one answered stays answered while the Firelink still shows it. */
 function questionKey(s: Session): string {
+  if (s.trouble && !s.trouble.parentTold) {
+    return `trouble:${s.trouble.kind}:${s.trouble.sinceMs}:${s.trouble.step}:${s.trouble.nudgedAtMs ?? 0}:${s.trouble.batchId ?? ""}:${s.trouble.batchSize ?? 0}`;
+  }
   return `${s.escalation?.at ?? ""}|${s.escalation?.text ?? s.brief?.ask ?? ""}`;
 }
 
@@ -103,7 +110,7 @@ export function asking(hub: HubSnapshot): Session[] {
       const target = askTarget(hub, s);
       return target ? [target.session] : [];
     })
-    .sort((a, b) => (a.escalation?.at ?? a.updatedAt) - (b.escalation?.at ?? b.updatedAt));
+    .sort((a, b) => (a.trouble?.sinceMs ?? a.escalation?.at ?? a.updatedAt) - (b.trouble?.sinceMs ?? b.escalation?.at ?? b.updatedAt));
 }
 
 function pendingPermission(hub: HubSnapshot, s: Session): PendingPermission | undefined {
@@ -116,6 +123,7 @@ export function askData(hub: HubSnapshot, s: Session): WaitingCardData {
   const data = waitingCard(hub, s, "beside");
   const where = s.role === "keeper" ? keeperWhere(hub, s) : undefined;
   const title = s.role === "keeper" ? `${NAMES.keeper(s.project)}${where ? ` · ${where}` : ""}` : nameOf(s);
+  if (hasUserTrouble(hub, s)) return { ...data, title };
   const permission = pendingPermission(hub, s);
   // On the Leader's own row 「Leader 求助：」 says what the row already says (0.4).
   const ask = permission ? data.ask : (s.escalation?.text ?? s.brief?.ask ?? data.ask);
@@ -134,28 +142,99 @@ export interface NeedYouItem {
   title: string;
   where: string;
   question: string;
+  trouble?: TroubleView;
 }
 
-/** Every conversation waiting on the user (Smiths, Leaders including Worker asks, and solo sessions). */
+/** Several sessions interrupted together (`batch_size > 1`), rendered as one grouped notice. */
+export interface BatchInterruptedGroup {
+  key: string;
+  count: number;
+  items: NeedYouItem[];
+}
+
+export type NeedYouEntry =
+  | { kind: "item"; item: NeedYouItem }
+  | { kind: "batch"; group: BatchInterruptedGroup };
+
+/** Every conversation waiting on the user (Smiths, Leaders including Worker asks, solo sessions, and user-facing trouble). */
 export function needYouItems(hub: HubSnapshot): NeedYouItem[] {
   const out: NeedYouItem[] = [];
   for (const s of homeSessions(hub)) {
     const target = askTarget(hub, s);
     if (!target) continue;
+    const trouble = hasUserTrouble(hub, target.session) ? target.session.trouble : undefined;
     const projectKey = sessionProjectKey(hub, s);
     const hasProject = Boolean(projectKey && projectById(hub, projectKey));
     const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? s.project;
     const raw = askLine(askData(hub, target.session)).trim();
-    const question = !raw || raw.endsWith("：") ? (target.session.brief?.now || s.brief?.now || "等你确认") : raw;
+    const question = trouble
+      ? troubleLineText(trouble, hub.now)
+      : !raw || raw.endsWith("：")
+        ? (target.session.brief?.now || s.brief?.now || "等你确认")
+        : raw;
     out.push({
       session: s,
       worker: target.worker,
       title: nameOf(s),
-      where: s.role === "solo" || (hub.hub.caps.ledger && !hasProject) ? "独行" : projectName || "独行",
+      where: s.role === "super" ? "" : s.role === "solo" || (hub.hub.caps.ledger && !hasProject) ? "独行" : projectName || "独行",
       question,
+      ...(trouble ? { trouble } : {}),
     });
   }
-  return out.sort((a, b) => (a.session.escalation?.at ?? a.session.updatedAt) - (b.session.escalation?.at ?? b.session.updatedAt));
+  return out.sort(
+    (a, b) =>
+      (a.session.trouble?.sinceMs ?? a.session.escalation?.at ?? a.session.updatedAt) -
+      (b.session.trouble?.sinceMs ?? b.session.escalation?.at ?? b.session.updatedAt),
+  );
+}
+
+/** Collapses multi-session interruption batches (`batch_size > 1`) into a single grouped entry. */
+export function partitionNeedYou(items: readonly NeedYouItem[], hub: Pick<HubSnapshot, "hub">): NeedYouEntry[] {
+  if (!hub.hub.caps.trouble) return items.map((item) => ({ kind: "item", item }));
+  const batchCounts = new Map<string, number>();
+  for (const item of items) {
+    if (item.trouble?.kind !== "interrupted") continue;
+    if (item.trouble.batchId) {
+      batchCounts.set(item.trouble.batchId, (batchCounts.get(item.trouble.batchId) ?? 0) + 1);
+    }
+  }
+  const batchKey = (item: NeedYouItem): string | undefined => {
+    const t = item.trouble;
+    if (!t || t.kind !== "interrupted") return undefined;
+    const siblingCount = t.batchId ? (batchCounts.get(t.batchId) ?? 0) : 0;
+    if ((t.batchSize ?? 0) > 1 || siblingCount > 1) {
+      return t.batchId ? `batch:${t.batchId}` : "batch:__unnamed__";
+    }
+    return undefined;
+  };
+  const grouped = new Map<string, NeedYouItem[]>();
+  for (const item of items) {
+    const key = batchKey(item);
+    if (!key) continue;
+    grouped.set(key, [...(grouped.get(key) ?? []), item]);
+  }
+  const emitted = new Set<string>();
+  const out: NeedYouEntry[] = [];
+  for (const item of items) {
+    const key = batchKey(item);
+    if (!key) {
+      out.push({ kind: "item", item });
+      continue;
+    }
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    const members = grouped.get(key) ?? [item];
+    const maxReported = Math.max(...members.map((m) => m.trouble?.batchSize ?? 1));
+    out.push({
+      kind: "batch",
+      group: {
+        key,
+        count: members.length > 1 ? members.length : maxReported,
+        items: members,
+      },
+    });
+  }
+  return out;
 }
 
 /** What a red dot says to screen readers (docs/layout.md 12.3): 「acme-api Smith，有 1 件要你回答」. */
@@ -182,6 +261,7 @@ interface Kept {
   worker?: Session;
   data: WaitingCardData;
   permission?: PendingPermission;
+  trouble?: TroubleView;
   words: boolean;
   key: string;
 }
@@ -377,6 +457,7 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
     data: kept.data,
     permission: kept.permission,
     destructive: Boolean(kept.permission?.destructive),
+    ...(kept.trouble ? { trouble: kept.trouble } : {}),
     onAnswer: (pick) => hold(id, kept, answerFor(kept.session)(pick)),
     letGo: () => release(id),
     reply: kept.words ? replyFor(id, kept, held) : undefined,
@@ -384,7 +465,8 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
 
   const fresh = (target: { session: Session; worker?: Session }): Kept => {
     const session = target.session;
-    const permission = pendingPermission(hub, session);
+    const trouble = hasUserTrouble(hub, session) ? session.trouble : undefined;
+    const permission = trouble ? undefined : pendingPermission(hub, session);
     const data = askData(hub, session);
     return {
       session,
@@ -392,6 +474,7 @@ export function useAsks({ announce: speaks, openLabel, replyInPlace = true }: As
       // One that cannot be undone is never one click from a row (6.4): it only opens where the whole card is.
       data: permission?.destructive && openLabel ? { ...data, answer: { kind: "open" as const, label: openLabel } } : data,
       permission,
+      trouble,
       words: replyInPlace && !permission && repliesInWords(hub, session),
       key: questionKey(session),
     };

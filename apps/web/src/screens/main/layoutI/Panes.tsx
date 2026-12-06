@@ -5,6 +5,7 @@ import { useHub, useTransport, useWatch } from "@/model/hub";
 import { agoFor, duration, modelName } from "@/model/format";
 import { leaderStatus } from "@/model/leaderStatus";
 import { projectById, sessionEnv, sessionProjectKey, workersOf } from "@/model/selectors";
+import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { SessionView as Session, TurnView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { NAMES } from "@/model/names";
@@ -28,6 +29,7 @@ import { BackgroundTasks, QueuedList } from "../../session/SessionParts";
 import { SessionView } from "../../session/SessionView";
 import { Timeline } from "../../session/Timeline";
 import { SessionCwdProvider } from "../../session/ToolCalls";
+import { ParentToldNote, SessionTroubleNotice } from "../../session/TroubleNotice";
 import { WorkerDisclosure } from "../../session/WorkerDisclosure";
 import { SessionStateWords, useMarkSeen, WorkerPane } from "../../session/WorkerPane";
 import { TerminalDock, useTerminalActions } from "../../terminal/TerminalOverlay";
@@ -327,8 +329,11 @@ function SessionPaneBody({
           <SessionCwdProvider cwd={session.cwd}>
             <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
           </SessionCwdProvider>
+          <SessionTroubleNotice session={session} />
           {session.ended ? (
-            <EndedBar session={session} />
+            hasUserTrouble(hub, session) && session.trouble?.kind === "interrupted" ? null : (
+              <EndedBar session={session} />
+            )
           ) : (
             <SendBox
               ref={box}
@@ -447,8 +452,16 @@ export function SmithPane({
               </div>
             ) : activeSmith ? (
               <Tooltip label={smithTooltip}>
-                <span className="w-fit max-w-full truncate text-xs text-secondary">
-                  {`${NAMES.keeperWord} · ${agentName(activeSmith.agent)}${activeSmith.machine ? ` · ${activeSmith.machine}` : ""}`}
+                <span className="flex w-fit max-w-full items-center gap-1.5 truncate text-xs text-secondary">
+                  <span className="truncate">
+                    {`${NAMES.keeperWord} · ${agentName(activeSmith.agent)}${activeSmith.machine ? ` · ${activeSmith.machine}` : ""}`}
+                  </span>
+                  {hasParentToldTrouble(hub, activeSmith) ? (
+                    <>
+                      <span aria-hidden>·</span>
+                      <ParentToldNote session={activeSmith} />
+                    </>
+                  ) : null}
                 </span>
               </Tooltip>
             ) : (

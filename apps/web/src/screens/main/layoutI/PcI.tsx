@@ -5,6 +5,7 @@ import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { isLaunchEnv, projectById, projectKeepers, sessionById } from "@/model/selectors";
+import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { ProjectView, SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
@@ -175,7 +176,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const el = document.querySelector<HTMLElement>(
-          "[data-pane][data-focused] [data-pinned-ask] button, [data-pane][data-focused] [data-pending-card] button, [data-pane][data-focused] [data-ask] button",
+          "[data-pane][data-focused] [data-pinned-ask] button, [data-pane][data-focused] [data-trouble-notice] button, [data-pane][data-focused] [data-pending-card] button, [data-pane][data-focused] [data-ask] button",
         );
         el?.scrollIntoView({ block: "nearest" });
         el?.focus();
@@ -271,7 +272,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         const candidates: Session[] = [
           ...repos.flatMap((r) => [
             ...(r.smiths && r.smiths.length > 0 ? r.smiths : r.smith ? [r.smith] : []),
-            ...r.leaders.filter((l) => !l.ended),
+            ...r.leaders.filter((l) => isLiveOrUserTroubled(hub, l)),
           ]),
           ...soloSessions,
         ].filter((s) => asksUser(hub, s));
@@ -320,7 +321,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
       label: smithRepo ? `去 ${NAMES.keeper(smithRepo.project)}` : canDispatch ? "派活" : "",
       go: smithRepo ? () => goProject(smithRepo.key) : canDispatch ? () => setDispatching({}) : undefined,
     };
-    const activeSuper = hub.sessions.find((session) => session.role === "super" && !session.ended && session.attention !== "archived");
+    const activeSuper = hub.sessions.find((session) => session.role === "super" && isLiveOrUserTroubled(hub, session));
     main = (
       <div className="flex h-full min-h-0 flex-col">
         <header

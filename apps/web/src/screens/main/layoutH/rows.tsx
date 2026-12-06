@@ -4,6 +4,7 @@ import { keeperRow } from "@/model/cards";
 import { useHub, useTransport } from "@/model/hub";
 import { leaderStatus, leaderStatusSpoken, ALL_LEADER_STATUS_PARTS, type LeaderStatusPart } from "@/model/leaderStatus";
 import { hasSessionDraft, keeperState, lastWords, projectById, sessionById } from "@/model/selectors";
+import { hasParentToldTrouble, parentToldLabel, stalledParentToldText, troubleLineText } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { agentName, ATTENTION_TONE, ATTENTION_WORD } from "@/model/words";
 import { NAMES } from "@/model/names";
@@ -21,6 +22,7 @@ import { Reveal } from "@/ui/Reveal";
 import { StateLabel, StatusDot } from "@/ui/StatusDot";
 
 import { LeaderStatusLine } from "../../cards/LeaderStatusLine";
+import { ParentToldNote, TroubleText } from "../../session/TroubleNotice";
 import { DraftMark } from "../DraftMark";
 import type { Repo } from "../layoutI/model";
 import type { OpenSession } from "../parts";
@@ -94,9 +96,11 @@ export function SmithRow({
   const name = NAMES.keeper(keeper.project);
   const displayTitle = titleOverride ?? name;
   const state = asks.answered(keeper.id) ? { tone: "idle" as const, text: ANSWERED_WORD } : keeperState(hub, keeper);
+  const parentTold = hasParentToldTrouble(hub, keeper) && keeper.trouble;
   const lastLine = showLastLine ? lastWords(hub, keeper.id) || keeper.brief?.now : undefined;
   const idleText = lastLine && state.tone === "idle" ? lastLine : state.text;
   const open = asks.expanded === keeper.id && ask;
+  const askSummary = ask ? (ask.trouble ? troubleLineText(ask.trouble, hub.now) : askLine(ask.data)) : "";
   const [sent, setSent] = useState<string | null>(null);
   useEffect(() => {
     if (!sent) return;
@@ -118,7 +122,7 @@ export function SmithRow({
               <span className="mr-1.5 inline-flex align-middle">
                 <AskDot inline />
               </span>
-              {askLine(ask.data)}
+              {ask.trouble ? <TroubleText trouble={ask.trouble} /> : askLine(ask.data)}
             </span>
           ) : (
             <span className={state.tone === "working" ? "text-working-text" : "text-idle-text"}>
@@ -126,7 +130,13 @@ export function SmithRow({
                 <StatusDot tone={state.tone === "working" ? "working" : "idle"} />
               </span>
               {/* Wraps rather than cuts in a narrow tree at large text (3.5). */}
-              {idleText}
+              {parentTold ? (
+                <>
+                  {idleText} · <ParentToldNote session={keeper} />
+                </>
+              ) : (
+                idleText
+              )}
             </span>
           )
         }
@@ -142,7 +152,7 @@ export function SmithRow({
         meta={hasSessionDraft(keeper) ? <DraftMark /> : undefined}
         selected={selected}
         expanded={ask ? Boolean(open) : undefined}
-        label={`${smithName(hub, keeper)}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : state.text}${hasSessionDraft(keeper) ? "，草稿" : ""}`}
+        label={`${smithName(hub, keeper)}，${ask ? `${askSpoken()}：${askSummary}` : state.text}${hasSessionDraft(keeper) ? "，草稿" : ""}`}
         onOpen={() => (ask ? asks.toggle(keeper.id) : onOpen(keeper.id))}
       />
       <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(keeper.id)} onClose={asks.collapse} /> : null}</Reveal>
@@ -248,11 +258,15 @@ export function LeaderRow({
   const name = nameOf(leader);
   const ask = asks.askOf(leader);
   const open = asks.expanded === leader.id && ask;
+  const parentTold = !ask && hasParentToldTrouble(hub, leader) && leader.trouble;
   // A Worker's question on its Leader's row says whose it is, as layout I's Leader table does.
-  const line = ask ? `${ask.worker ? `${nameOf(ask.worker)}（Worker）：` : ""}${askLine(ask.data)}` : "";
+  const askText = ask ? (ask.trouble ? troubleLineText(ask.trouble, hub.now) : askLine(ask.data)) : "";
+  const line = ask ? `${ask.worker ? `${nameOf(ask.worker)}（Worker）：` : ""}${askText}` : "";
   const answered = asks.answered(leader.id);
   const word = leader.ended ? "熄火" : answered ? ANSWERED_WORD : ATTENTION_WORD[leader.attention];
-  const spoken = leaderStatusSpoken(status, new Set(parts));
+  const spoken = parentTold
+    ? stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, leader))
+    : leaderStatusSpoken(status, new Set(parts));
   return (
     <div data-row={leader.id}>
       <ListRow
@@ -278,7 +292,8 @@ export function LeaderRow({
               <span className="mr-1.5 inline-flex align-middle">
                 <AskDot inline />
               </span>
-              {line}
+              {ask.worker ? `${nameOf(ask.worker)}（Worker）：` : null}
+              {ask.trouble ? <TroubleText trouble={ask.trouble} /> : askLine(ask.data)}
             </span>
           ) : (
             <span className="flex min-w-0 items-center gap-1 text-xs tabular-nums">
@@ -288,8 +303,8 @@ export function LeaderRow({
               <span aria-hidden className="shrink-0 text-secondary">
                 ·
               </span>
-              <span className="min-w-0 flex-1">
-                <LeaderStatusLine status={status} parts={parts} />
+              <span className="min-w-0 flex-1 truncate">
+                {parentTold ? <ParentToldNote session={leader} /> : <LeaderStatusLine status={status} parts={parts} />}
               </span>
             </span>
           )
@@ -434,12 +449,16 @@ export function SoloRow({
   selected?: boolean;
   look?: "auto" | "inset" | "bleed";
 }) {
+  const hub = useHub();
   const ask = asks.askOf(session);
   const name = nameOf(session);
   const open = asks.expanded === session.id && ask;
   const answered = asks.answered(session.id);
+  const parentTold = !ask && hasParentToldTrouble(hub, session) && session.trouble;
+  const askText = ask ? (ask.trouble ? troubleLineText(ask.trouble, hub.now) : askLine(ask.data)) : "";
   const word = answered ? ANSWERED_WORD : ATTENTION_WORD[session.attention];
   const where = [session.project, agentName(session.agent), session.machine].filter(Boolean).join(" · ");
+  const spokenNote = parentTold ? `，${stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, session))}` : "";
   return (
     <div data-row={session.id}>
       <ListRow
@@ -461,11 +480,16 @@ export function SoloRow({
               <span className="mr-1.5 inline-flex align-middle">
                 <AskDot inline />
               </span>
-              {askLine(ask.data)}
+              {ask.trouble ? <TroubleText trouble={ask.trouble} /> : askLine(ask.data)}
             </span>
           ) : (
             <>
               <span className="text-secondary">{word}</span>
+              {parentTold ? (
+                <>
+                  {" "}· <ParentToldNote session={session} />
+                </>
+              ) : null}
               {where ? <span className="text-tertiary"> · {where}</span> : null}
             </>
           )
@@ -474,7 +498,7 @@ export function SoloRow({
         meta={hasSessionDraft(session) ? <DraftMark /> : undefined}
         selected={selected}
         expanded={ask ? Boolean(open) : undefined}
-        label={`${name}，${ask ? `${askSpoken()}：${askLine(ask.data)}` : word}${hasSessionDraft(session) ? "，草稿" : ""}`}
+        label={`${name}，${ask ? `${askSpoken()}：${askText}` : `${word}${spokenNote}`}${hasSessionDraft(session) ? "，草稿" : ""}`}
         onOpen={() => (ask ? asks.toggle(session.id) : onOpen(session.id))}
       />
       <Reveal open={Boolean(open)}>{open ? <AskPanel key={ask.question} ask={ask} inset onOpen={() => onOpen(session.id)} onClose={asks.collapse} /> : null}</Reveal>

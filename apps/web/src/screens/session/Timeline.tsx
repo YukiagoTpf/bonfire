@@ -10,6 +10,7 @@ import {
   type TurnChanges,
   type TurnFileEdit,
 } from "@/model/process";
+import type { OutgoingMessage } from "@/model/outgoingMessages";
 import type { Resolution } from "@/model/transport";
 import type { AttachmentView, Block, SessionView, TurnCause, TurnView } from "@/model/types";
 import { Card } from "@/ui/Card";
@@ -35,6 +36,7 @@ import { copyIconProps, useCopy } from "@/ui/useCopy";
 import { InlineLeader } from "./LeaderEntry";
 import { InteractionCard } from "./InteractionCard";
 import { MediaBlock } from "./MediaBlock";
+import { OutgoingBubble } from "./OutgoingBubble";
 import { PortChips } from "./PortChips";
 import { RawNotice } from "./RawNotice";
 import {
@@ -72,14 +74,19 @@ function CauseMark({ cause }: { cause: TurnCause }) {
  */
 export function Timeline({
   turns,
+  outgoing,
   session,
   cwd,
   live,
   now,
   onRespond,
   onOpenSession,
+  onRetryOutgoing,
+  onOpenTerminal,
 }: {
   turns: TurnView[];
+  /** Optimistic local user bubbles for in-flight or unconfirmed sends. */
+  outgoing?: readonly OutgoingMessage[];
   /** Present on session screens so finished replies can offer localhost port shortcuts. */
   session?: SessionView;
   /** The session's working directory (`SessionView.cwd`), used to shorten paths inside it. */
@@ -90,6 +97,8 @@ export function Timeline({
   now: number;
   onRespond: (interactionId: string, resolution: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
+  onRetryOutgoing?: (localId: string) => void;
+  onOpenTerminal?: () => void;
 }) {
   return (
     <SessionCwdProvider cwd={cwd}>
@@ -97,6 +106,11 @@ export function Timeline({
         {turns.map((turn) => (
           <li key={turn.id} className="flex flex-col">
             <TurnBody turn={turn} session={session} appear live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
+          </li>
+        ))}
+        {outgoing?.map((item) => (
+          <li key={item.localId} className="flex flex-col">
+            <OutgoingBubble message={item} onRetry={onRetryOutgoing} onOpenTerminal={onOpenTerminal} />
           </li>
         ))}
       </ol>

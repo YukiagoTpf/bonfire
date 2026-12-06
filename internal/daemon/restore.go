@@ -14,7 +14,7 @@ const interruptRestoreWait = 2 * time.Second
 
 func (a *Actions) restoredPrompt(ad agent.Adapter, sid, draft string) (string, bool) {
 	if restorer, ok := ad.(agent.PromptRestorer); ok {
-		return restorer.RestoredPrompt(draft, a.typed(sid))
+		return restorer.RestoredPrompt(draft, a.submittedTexts(sid, draft))
 	}
 	return "", false
 }
@@ -29,9 +29,6 @@ func (a *Actions) clearRestoredPrompt(ctx context.Context, paneID string, ad age
 // (docs/protocol.md §8.2). It waits without the typing lock, so a message
 // sent right after the interrupt is not held up, and checks again under it.
 func (a *Actions) restoreInterruptedPrompt(sid, paneID string, ad agent.Adapter, restorer agent.PromptRestorer) {
-	if len(a.typed(sid)) == 0 {
-		return
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	watch, stop := context.WithTimeout(ctx, interruptRestoreWait)
@@ -50,7 +47,7 @@ func (a *Actions) restoreInterruptedPrompt(sid, paneID string, ad agent.Adapter,
 	if st, err = a.readScreen(ctx, paneID, ad); err != nil || st.Dialog != nil || !st.InputVisible || st.Draft == "" {
 		return
 	}
-	text, ok := restorer.RestoredPrompt(st.Draft, a.typed(sid))
+	text, ok := restorer.RestoredPrompt(st.Draft, a.submittedTexts(sid, st.Draft))
 	if !ok {
 		return
 	}

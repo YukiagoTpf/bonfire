@@ -60,6 +60,18 @@ func (t *Transcript) History() string { return t.history }
 
 func (t *Transcript) Cursor() string { return fmt.Sprintf("%d:%s", t.offset, t.last) }
 
+// PromptLog restricts a delivery check to entries on the active branch
+// of the suffix being searched.
+func (t *Transcript) PromptLog() jsonl.PromptLog {
+	return jsonl.PromptLog{Path: t.Path, Parse: parseLine, Active: func(data []byte) func([]byte) bool {
+		path := activePath(data)
+		return func(line []byte) bool {
+			var e entry
+			return json.Unmarshal(line, &e) == nil && e.ID != "" && path[e.ID]
+		}
+	}}
+}
+
 // entry is the part of a session entry that places it in the tree.
 type entry struct {
 	Type     string `json:"type"`

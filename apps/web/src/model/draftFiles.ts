@@ -1,10 +1,17 @@
 import { useSyncExternalStore } from "react";
 
-import { attachmentKind } from "./attachments";
+import { attachmentKind, blobUrl } from "./attachments";
 import { prepareDraftFile } from "./draftImage";
 import { DraftId } from "./messageId";
 import { putBack, type Transport, type UploadedFile } from "./transport";
-import type { Delivery } from "./types";
+import type { AttachmentView, Delivery } from "./types";
+
+export interface DraftSendStart {
+  messageId: string;
+  uploaded: UploadedFile[];
+  attachments: AttachmentView[];
+  promise: Promise<void>;
+}
 
 export interface DraftFile {
   id: string;
@@ -135,18 +142,28 @@ export class DraftFiles {
     this.messageId.sent();
   }
 
-  /** Send this snapshot. New files may still be added while waiting for the reply. */
-  send(transport: Transport, sessionId: string, text: string, delivery?: Delivery): Promise<void> | undefined {
+  /** Starts a send and exposes its message id and attachment metadata synchronously. */
+  startSend(transport: Transport, sessionId: string, text: string, delivery?: Delivery): DraftSendStart | undefined {
     const { files, sending } = this.snapshot;
     if (attachmentSendBlock(files, sending) || (!text && !files.length)) return undefined;
-    const attachments = files.flatMap(({ uploaded }) => uploaded ? [uploaded] : []);
-    const id = this.messageId.for(text, attachments.map(({ blobId }) => blobId));
+    const uploaded = files.flatMap(({ uploaded: item }) => item ? [item] : []);
+    const attachments: AttachmentView[] = uploaded.map((file) => {
+      const url = blobUrl(file.blobId, sessionId);
+      return {
+        id: file.blobId,
+        name: file.name,
+        mime: file.mime || "application/octet-stream",
+        size: file.size,
+        ...(url ? { url } : {}),
+      };
+    });
+    const messageId = this.messageId.for(text, uploaded.map(({ blobId }) => blobId));
     const clear = () => {
-      this.messageId.sent(id);
+      this.messageId.sent(messageId);
       this.removeFiles(new Set(files.map((file) => file.id)));
     };
     if (files.length) this.update({ ...this.snapshot, sending: true });
-    return transport.send(sessionId, text, delivery, id, attachments.length ? attachments : undefined).then(
+    const promise = transport.send(sessionId, text, delivery, messageId, uploaded.length ? uploaded : undefined).then(
       clear,
       (error: unknown) => {
         if (!putBack(error)) clear();
@@ -155,6 +172,12 @@ export class DraftFiles {
     ).finally(() => {
       if (files.length) this.update({ ...this.snapshot, sending: false });
     });
+    return { messageId, uploaded, attachments, promise };
+  }
+
+  /** Send this snapshot. New files may still be added while waiting for the reply. */
+  send(transport: Transport, sessionId: string, text: string, delivery?: Delivery): Promise<void> | undefined {
+    return this.startSend(transport, sessionId, text, delivery)?.promise;
   }
 }
 

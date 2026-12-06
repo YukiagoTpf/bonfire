@@ -604,6 +604,9 @@ func sendCmd(ctx context.Context, c *client.Client, f *client.Fleet, args []stri
 		var pe *protocol.Error
 		if errors.As(err, &pe) && pe.Msg.GetRefusal() != nil {
 			r := pe.Msg.GetRefusal()
+			if r.Delivery == pb.Delivery_DELIVERY_UNKNOWN {
+				return errors.New(protocol.UnconfirmedSend(r.Refusal))
+			}
 			out := "not sent: " + enumName(r.Refusal, "REFUSAL_")
 			if r.Draft != "" {
 				out += fmt.Sprintf(" (the input box holds %q)", r.Draft)

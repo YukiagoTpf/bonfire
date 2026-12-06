@@ -323,6 +323,14 @@ func promptImages(line []byte) []agent.Blob {
 // the answers.
 const questionReplyTag = "<send_user_message_question_reply>"
 
+// TranscriptPrompt is how a typed prompt appears in the user item.
+func (*Adapter) TranscriptPrompt(text string) string {
+	if strings.HasPrefix(text, questionReplyTag) {
+		return questionReply(text)
+	}
+	return text
+}
+
 // questionReply shows an answer to Codex's question as the user's words,
 // quoting the question as the apps quote an answer: 「question」 then the
 // answer.
@@ -463,14 +471,15 @@ func parseItem(it *item, raw json.RawMessage, add func(*pb.Item)) {
 	switch it.Type {
 	case "UserMessage":
 		t := joinText(it.Content)
-		if slices.ContainsFunc(it.Content, func(c text) bool { return c.Type == "local_image" }) {
+		hasImage := slices.ContainsFunc(it.Content, func(c text) bool { return c.Type == "local_image" })
+		if hasImage {
 			// "[Image #1]" where an image went; the images follow.
 			t = strings.TrimSpace(imageRef.ReplaceAllString(t, ""))
 		}
 		if strings.HasPrefix(t, questionReplyTag) {
 			// Always mid-turn: the turn waited for this answer.
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: questionReply(t), Queued: true})
-		} else if t != "" {
+		} else if t != "" || hasImage {
 			add(&pb.Item{Kind: pb.ItemKind_ITEM_KIND_TEXT, Role: pb.Role_ROLE_USER, Text: t})
 		}
 	case "AgentMessage":

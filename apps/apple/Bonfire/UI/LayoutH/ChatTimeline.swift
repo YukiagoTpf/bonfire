@@ -27,6 +27,10 @@ struct ChatTimeline: View {
     let live: String
     /// Waiting on the user: no streaming spinner (ui-guidelines 9.7).
     var waiting = false
+    var outgoing: [OutgoingMessage] = []
+    var canOpenTerminal = false
+    var onRetryOutgoing: (UUID) -> Void = { _ in }
+    var onOpenTerminal: () -> Void = {}
     var loadItems: (UInt64, UInt64) async -> Void = { _, _ in }
     /// Opens another session of the hub (a Smith), by key.
     let onOpen: (String) -> Void
@@ -49,8 +53,27 @@ struct ChatTimeline: View {
                     .padding(.top, i == 0 ? 0 : spacing(built[i - 1], item))
                     .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
             }
+            ForEach(Array(outgoing.enumerated()), id: \.element.id) { i, m in
+                OutgoingChatBubbleRow(
+                    message: m,
+                    canOpenTerminal: canOpenTerminal,
+                    onRetry: { onRetryOutgoing(m.id) },
+                    onOpenTerminal: onOpenTerminal
+                )
+                .padding(.top, outgoingSpacing(index: i, built: built, outgoing: outgoing))
+                .transition(.identity)
+            }
         }
         .animation(.smooth, value: built.map(\.id))
+    }
+
+    private func outgoingSpacing(index: Int, built: [ChatItem], outgoing: [OutgoingMessage]) -> CGFloat {
+        if index == 0 {
+            guard let last = built.last else { return 0 }
+            if case .bubble(let b) = last, b.side == .me { return 4 }
+            return 16
+        }
+        return outgoing[index - 1].phase == .confirmed ? 4 : 12
     }
 
     /// 4 within a run, 16 between runs and around cards and lines.
@@ -188,23 +211,40 @@ struct ChatBubbleRow: View {
                                      bottomTrailingRadius: bubble.last ? tail : r, topTrailingRadius: r, style: .continuous)
     }
 
-    private var bubbleView: some View {
-        content
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(bubble.side == .me ? Color.bubbleOut : Color.bubbleIn, in: shape)
-            .contentShape(.contextMenuPreview, shape)
-            .contextMenu {
-                Section(ChatItems.stamp(bubble.at)) {
-                    Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = bubble.text }
-                    if !smiths.isEmpty {
-                        Menu("交给 Smith", systemImage: "bubble.left") {
-                            ForEach(smiths) { s in
-                                Button(HNames.smith(s.project)) { onHandOff(s) }
-                            }
-                        }
+    @ViewBuilder private var bubbleView: some View {
+        if bubble.side == .me {
+            VStack(alignment: .trailing, spacing: 4) {
+                if !bubble.attachments.isEmpty {
+                    AttachmentList(attachments: bubble.attachments)
+                }
+                if !bubble.text.isEmpty {
+                    Text(bubble.text).textSelection(.enabled)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Color.bubbleOut, in: shape)
+                        .contentShape(.contextMenuPreview, shape)
+                        .contextMenu { bubbleMenu }
+                }
+            }
+        } else {
+            content
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Color.bubbleIn, in: shape)
+                .contentShape(.contextMenuPreview, shape)
+                .contextMenu { bubbleMenu }
+        }
+    }
+
+    @ViewBuilder private var bubbleMenu: some View {
+        Section(ChatItems.stamp(bubble.at)) {
+            Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = bubble.text }
+            if !smiths.isEmpty {
+                Menu("交给 Smith", systemImage: "bubble.left") {
+                    ForEach(smiths) { s in
+                        Button(HNames.smith(s.project)) { onHandOff(s) }
                     }
                 }
             }
+        }
     }
 
     @ViewBuilder private var content: some View {

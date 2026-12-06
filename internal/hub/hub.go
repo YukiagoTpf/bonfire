@@ -178,6 +178,7 @@ type interaction struct {
 	gen       uint64 // daemon connection that last announced it
 	delivered bool   // the daemon took the resolution
 	requestID string
+	answerErr error // an async answer may have reached the agent
 	closedAt  time.Time
 }
 

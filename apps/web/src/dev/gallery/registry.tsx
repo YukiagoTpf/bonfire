@@ -263,6 +263,10 @@ export const GALLERY: Record<string, GalleryScreen> = {
         session: "claude:l-login",
         composerStopping: true,
       }),
+      "delivery-sending": sessionState("发消息：正在发送（0.6 秒后显示「发送中」）", "delivery-sending", "claude:l-login"),
+      "delivery-unsure": sessionState("发消息：可能没发出去（重发 + 看终端）", "delivery-unsure", "claude:l-login"),
+      "delivery-retrying": sessionState("发消息：正在重发（按钮转圈防连点）", "delivery-retrying", "claude:l-login"),
+      "delivery-maybe": sessionState("发消息：可能已经发出去了（先看看对话里有没有 + 看终端）", "delivery-maybe", "claude:l-login"),
       "long-titles": sessionState("很长的标题", "long-titles", "agy:l-checkout"),
       disconnected: sessionState("没连上 Firelink", "disconnected", "claude:l-login"),
       rename: showcase("改会话名字", () => {

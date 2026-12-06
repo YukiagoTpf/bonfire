@@ -360,22 +360,20 @@ func (a *Actions) sendAnswer(ctx context.Context, sid, text string) error {
 	if a.cfg != nil && a.cfg.Policy.DisableSend {
 		return protocol.Errorf(protocol.CodeForbidden, "sending is disabled on this machine")
 	}
-	paneID, ad, err := a.pane(ctx, sid)
+	paneID, ad, transcript, err := a.paneWithTranscript(ctx, sid)
 	if err != nil {
 		return err
 	}
-	st, err := a.readScreen(ctx, paneID, ad)
+	st, err := a.promptBox(ctx, paneID, ad)
 	if err != nil {
-		return refused(pb.Refusal_REFUSAL_PANE_CHANGED, "cannot read the screen")
-	}
-	if st.Dialog != nil {
-		return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "a dialog is waiting for an answer")
-	}
-	if !st.InputVisible {
-		return refused(pb.Refusal_REFUSAL_DIALOG_OPEN, "the prompt box is not on screen")
+		return err
 	}
 	if st.Draft != "" {
 		return draftRefusal(st)
+	}
+	check := a.deliveryCheck(sid, paneID, ad, transcript, text, nil)
+	if err := check.begin(ctx, false); err != nil {
+		return err
 	}
 	a.env.touch(sid)
 	_, err = a.env.host.AgentPrompt(ctx, paneID, text)
@@ -390,5 +388,5 @@ func (a *Actions) sendAnswer(ctx context.Context, sid, text string) error {
 			Code: protocol.CodeRefused, Message: "typing failed midway", InFlight: true,
 			Detail: &pb.Error_Refusal{Refusal: &pb.SendRefusal{Delivery: pb.Delivery_DELIVERY_UNKNOWN}}}}
 	}
-	return nil
+	return check.verifyDelivery(ctx)
 }

@@ -299,6 +299,13 @@ message SendMessage {
   repeated Attachment attachments = 6;
   // When to deliver relative to a running turn: "", "now_if_idle", "steer", "after_turn".
   string delivery = 7;
+  // client_msg_id of an earlier send of this message that came back with
+  // delivery UNKNOWN (REFUSAL_NOT_SUBMITTED or REFUSAL_NOT_CONFIRMED). The
+  // daemon looks again before typing: already in the transcript or taken by
+  // the agent -> yes without typing; still in the prompt box -> Enter only;
+  // gone without trace -> typed again (docs/protocol.md §8.1). The retry
+  // has its own client_msg_id.
+  string retry_of = 8;
 }
 
 // A file an answer names (an image, a video, a PDF), fetched from the

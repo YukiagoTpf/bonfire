@@ -1214,8 +1214,8 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 - `prompt_changed`：`dialog` 的 `rev` 和 daemon 按键前重读屏幕算出来的不一致，什么都没按。hub 按当前屏幕再建一张新卡。
 - `expired` 表示交互已经结束。卡片可能已过期、已交回终端或已取消。hook 接管时也会让原来的读屏卡过期。
 - `not_found`：没有这张卡片；`env_offline`：那台机器不在线。
-- 同一个 `request_id` 重发（第一次已经生效）：直接回成功。
-- daemon 回 `prompt_changed`、`expired`、`not_found`：hub 把卡片标成 `expired`，新卡片由 daemon 再报。daemon 回别的错（比如 `refused`、`invalid`）：卡片回到 `pending`，清掉 `resolved_by`、`resolution`，可以再答。
+- 已处理的回答用同一个 `request_id` 再发时，复用原结果。异步回答送达不明时，即使问题再次出现，用原 ID 也只会收到原来的错误。
+- daemon 回 `prompt_changed`、`expired`、`not_found` 时，hub 把卡片标成 `expired`，新卡片由 daemon 再报。异步回答的送达结果为 `unknown` 时按第 7.3 节收起。其余拒绝或无效回答会让卡片回到 `pending`，清掉 `resolved_by`、`resolution`，可以再答。
 
 **谁先答算谁的**：hub 按交互 id 做一次比较并交换（compare-and-swap），只有第一个回答生效，并转给 daemon。daemon 那边同一个交互也只执行一次。
 
@@ -1271,7 +1271,7 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
   - Codex 认得它：界面上显示「↪ Re: 问题」，收起那道题；模型读到的就是回答。
   - 答案里词首的 `@`、`$` 写成 `@`、`$`：直接打进 Codex 的输入框会弹出文件、技能的选择器，回车就选了它，消息发不出去。
 - 发送：和发消息一样先看输入框，有对话框、有草稿就拒绝。herdr 不给 blocked 的 agent 发 prompt（`agent_blocked`），这时改成粘贴，再单独按回车。
-- 打到一半出错（`unknown`、`in_flight`）：卡片照样按「已回答」关掉，同一张卡片再答（hub 重发、用户再点）不会再打一遍。
+- 按回车后按第 8.1 节核对送达，对话记录里按 Codex 显示的题目和答案核对。打字途中出错或送达不明（`unknown`、`in_flight`）时，hub 把错误回给答题的人并收起卡片。问题稍后又出现时，等人重新作答。
 - 卡片什么时候收起：
   - 对话记录里出现回答它的消息，不管在哪答的；
   - 这一轮结束以后，用户又说了别的话（换话题了）。Codex 自己的界面在一轮结束时就收起提问，Bonfire 留着：模型什么时候收到这种回复都当回答。
@@ -1327,18 +1327,18 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 
 ### 8.1 发消息
 
-请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery}`。
+请求：`SendMessage{session, text, attachments[], client_msg_id, clear_draft, delivery, retry_of}`。
 
 - `delivery`（无界面运行时用）：指定干活时的投递方式——`now_if_idle`（仅空闲开新轮，忙时拒）、`steer`（中途插话，需 `AgentCaps.steer`）、`after_turn`（进 daemon 本地队列，等本轮结束后开新轮）。忙时留空（含老客户端）对所有 agent 统一默认按 `after_turn` 处理；空闲时留空或 `now_if_idle` 立即开新轮。
 
 - `attachments`：先用 `POST /v1/uploads` 传上去的文件（第 3.4 节），传完它们就已经在那台机器上了。有附件时 `text` 可以为空。daemon 怎么交给 agent 见 `features.md` 第 4.2 节。文件不在机器上（比如过了 7 天被清掉）回 `not_found`，什么都不打。
 - `images[]`（字节直接放在消息里）不再用，daemon 回 `unsupported`。
 
-- `client_msg_id`：客户端给每条待发消息生成一个 UUID，重发时沿用。
+- `client_msg_id`：客户端给每条待发消息生成一个 UUID。重试同一请求时沿用。用户点「重发」时生成新 ID，并用 `retry_of` 指向原消息。
   - hub 和 daemon 都记 10 分钟。
   - 已经送达的重发，直接回成功。
   - 被拒的（什么都没打）忘掉，可以再发。
-  - `unknown`（打到一半出错）两边都记着。hub 重启后忘了，客户端重发同一个 `client_msg_id`，daemon 照样回原来的错，不再打一遍。
+  - `unknown`（打字途中出错，或按回车后没有确认送达）两边都记着。hub 重启后忘了，客户端重发同一个 `client_msg_id`，daemon 照样回原来的错，不再打一遍。
 - 同一个会话的消息，hub 按到达顺序一条条交给 daemon。
 - 客户端先把消息显示出来，标成「发送中」，等应答。
 
@@ -1346,9 +1346,9 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 
 | 值 | 含义 |
 | --- | --- |
-| `yes` | 已经打进去并按了回车 |
+| `yes` | 已经打进去并按了回车；终端里的 agent 还核对过它收下了（下面「送达核对」） |
 | `none` | 什么都没打，原因见 `refusal` |
-| `unknown` | 打字途中出错，可能已经到了（错误带 `in_flight`）。同一个 `client_msg_id` 再发也只回同样的错误，不会打第二遍 |
+| `unknown` | 可能已经到了，错误带 `in_flight`。同一个 `client_msg_id` 再发也只回同样的错误，不会打第二遍 |
 
 电脑上的本机配置关掉了发消息（`[policy] disable_send`，`deploy.md` 第 2.4 节）时回 `forbidden`；会话不存在回 `not_found`；没有字也没有附件回 `invalid`。
 
@@ -1364,11 +1364,44 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 | `session_offline` | agent 不在运行 | 客户端可以提示「恢复会话再发」 |
 | `env_offline` | 那台机器的环境不在线 | |
 | `busy` | agent 正在工作（只有第 8.3 节的请求会回） | |
-| `not_confirmed` | 按了键，屏上没看到该有的变化（第 8.3 节） | |
+| `not_confirmed` | 按了键，屏上没看到该有的变化（第 8.3 节）；发消息时看不出有没有送达（下面「送达核对」） | |
 | `pinned` | 这个设置被电脑上定死了，改了也不生效：Claude 的强度被环境变量 `CLAUDE_CODE_EFFORT_LEVEL` 定住（第 8.3 节） | `Error.message` 里写是哪个变量、什么值 |
 | `open_elsewhere` | 要恢复的会话已经在好几个窗格里开着，或者开着却要换启动参数恢复（第 8.3 节） | |
+| `not_submitted` | 送达核对结束时，发出的消息或异步回答仍在输入框里。错误带 `delivery: unknown` 和 `in_flight` | `draft`（输入框里的字） |
 
-带图的消息：Claude、Codex 把贴进去的图片路径换成附件要一会儿，回车有时被吃掉。daemon 发完 2 秒再读一次屏，输入框里还是刚发的那段字（去掉「[Image #1]」这样的标记，不管怎么折行），就再按一次回车；是别的字（电脑上有人在打）就不动（`ui-research.md` R18）。
+#### 送达核对
+
+终端里的 agent 有时没收下：回车被吃掉（带图的消息，agent 还在收图），第一个字打开了面板，agent 太慢。daemon 打完字不马上回 `yes`，先核对，最多约 5 秒：
+
+1. 每 200 毫秒看一次，下面任一条成立就算送达，回 `yes`：
+   - 对话记录里出现了这条用户消息（打字之后出现的，按文字比，不管折行和图片标记）；
+   - agent 从空闲变成了工作中（发之前就在工作的不算）；
+   - 输入框还在、没有对话框，框里已经不是这段字（空了，或者是别的字：电脑上有人在打）。忙时 agent 把消息收进自己的队列，输入框也会空。
+2. 输入框里还是这段字（去掉「[Image #1]」这样的标记，长文本显示成「[Pasted text #N +K lines]」也认，不管怎么折行）：等 1.5 秒（带图的 2 秒）再按一次回车。只补一次。补之前再看一遍对话记录；这期间被中断过（`Interrupt`）就不补。
+3. 到时间还没送达：
+   - 还在输入框里：回 `refused`、`in_flight`、`delivery: unknown`、`not_submitted`，`draft` 是框里的字。
+   - 看不出来（出了对话框或面板、输入框不见了、读不了屏）：回 `refused`、`in_flight`、`delivery: unknown`、`not_confirmed`。
+   - 都不清掉框里的字，不再按别的键。
+4. 结果照上面按 `client_msg_id` 记 10 分钟。
+5. 对话记录里出现这条用户消息时，daemon 给那个条目填上 `Item.client_msg_id`（原来那条的；重发成功的也填原来那条），App 用它把自己先画的气泡换成对话记录里的，不重复显示。认不出的（电脑上打的、过了 10 分钟）不填，App 按文字对。
+
+App 收到 `not_submitted`、`not_confirmed` 时，在气泡下写「可能没发出去」，给「重发」和「看终端」。只有 `unknown` 没有原因的（老 daemon、打到一半出错）只给「看终端」。
+
+重发：新的 `client_msg_id`，`retry_of` 填原来那条的。daemon 先看，不会打第二遍已经到了的消息：
+
+| 现在的样子 | daemon 做什么 |
+| --- | --- |
+| 对话记录里已经有（原来那条打字之后），或者 agent 已经在工作、输入框空 | 什么都不按，回 `yes` |
+| 输入框里还是这段字 | 只按回车，再照上面核对 |
+| 输入框空、agent 空闲、对话记录里没有 | 重新打一遍，再核对 |
+| 有对话框、输入框不见了 | 什么都不按，回 `dialog_open` |
+| 输入框里是别的字 | 照常回 `input_draft` |
+
+- `retry_of` 那条 daemon 已经忘了（重启过、超过 10 分钟）：按对话记录里最近 10 分钟的用户消息去重，其余照上表。
+- 对话记录读不全、又没有其他送达证据时，回 `not_confirmed`。只剩折叠粘贴或图片编号时，必须能和原请求留下的草稿对上才按回车。
+- 老 daemon 不认 `retry_of`，但老 daemon 也不回 `not_submitted`、`not_confirmed`，App 不会给它「重发」。
+- 无界面运行时（第 6 节）在运行时接管请求后回 `yes`。立即发送按适配器的应答或 holder 接管输入确认，`after_turn` 在本地队列落盘后确认。依赖 holder 接管输入的适配器遇到不支持 `input_result` 的旧 holder 时，只能确认写入了连接。
+- 队伍里的转达（`bonfire team send`、求助的回答、Smith 的第一条消息、转交卡）走同一条发送，同样核对。Smith 的第一条消息没送达只记日志。
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
 

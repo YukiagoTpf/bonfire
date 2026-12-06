@@ -49,6 +49,35 @@ struct HProjectPage: View {
             ?? Project(name: name, sessions: [], hubId: hubId, projectId: projectId)
     }
 
+    private var missingExplicitKey: String? {
+        if case .missingExplicit(let missingHubId, let missingProjectId) = hubs.resolveProjectRoute(
+            hubId: effectiveHubId,
+            projectId: projectId,
+            name: name
+        ) {
+            return "\(missingHubId)|\(missingProjectId)"
+        }
+        return nil
+    }
+
+    @discardableResult
+    static func closeIfMissing(
+        hubs: Hubs,
+        hubId: String?,
+        projectId: String?,
+        name: String,
+        nav: Navigator
+    ) -> Bool {
+        let effectiveHubId = hubId ?? hubs.activeHub?.id
+        return nav.closeIfMissingExplicitProject(
+            hubs: hubs,
+            hubId: effectiveHubId,
+            projectId: projectId,
+            name: name,
+            defaultHubId: effectiveHubId
+        )
+    }
+
     private var canDispatch: Bool {
         resolvedHub?.hasTeams == true && resolvedHub?.canSteer == true
     }
@@ -92,57 +121,67 @@ struct HProjectPage: View {
         let parts = HProjectParts(project: p, children: home.children)
         let machinesLine = p.machines.joined(separator: " · ")
 
-        List {
-            smithSection(p, parts: parts, home: home)
+        Group {
+            if missingExplicitKey != nil {
+                Color.clear
+            } else {
+                List {
+                    smithSection(p, parts: parts, home: home)
 
-            if !parts.runningLeaders.isEmpty {
-                Section {
-                    ForEach(parts.runningLeaders) { l in
-                        HLeaderRow(
-                            hubs: hubs,
-                            item: l,
-                            team: home.team(l),
-                            card: card(l),
-                            children: home.children[l.id] ?? [],
-                            onOpen: { open(l) }
-                        )
-                        .sessionActions(l, hubs: hubs, board: board, onEnd: { ending = $0 })
-                    }
-                } header: {
-                    header("任务 \(parts.runningLeaders.count)")
-                }
-            }
-
-            if !parts.finishedLeaders.isEmpty {
-                Section {
-                    DisclosureGroup("已完成 \(parts.finishedLeaders.count)", isExpanded: $showFinished) {
-                        ForEach(parts.finishedLeaders) { l in
-                            Button { open(l) } label: {
-                                HFinishedLeaderRow(item: l)
+                    if !parts.runningLeaders.isEmpty {
+                        Section {
+                            ForEach(parts.runningLeaders) { l in
+                                HLeaderRow(
+                                    hubs: hubs,
+                                    item: l,
+                                    team: home.team(l),
+                                    card: card(l),
+                                    children: home.children[l.id] ?? [],
+                                    onOpen: { open(l) }
+                                )
+                                .sessionActions(l, hubs: hubs, board: board, onEnd: { ending = $0 })
                             }
-                            .buttonStyle(.plain)
-                            .sessionActions(l, hubs: hubs, board: board, onEnd: nil)
+                        } header: {
+                            header("任务 \(parts.runningLeaders.count)")
                         }
                     }
-                }
-            }
 
-            materialsSection(p)
+                    if !parts.finishedLeaders.isEmpty {
+                        Section {
+                            DisclosureGroup("已完成 \(parts.finishedLeaders.count)", isExpanded: $showFinished) {
+                                ForEach(parts.finishedLeaders) { l in
+                                    Button { open(l) } label: {
+                                        HFinishedLeaderRow(item: l)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .sessionActions(l, hubs: hubs, board: board, onEnd: nil)
+                                }
+                            }
+                        }
+                    }
+
+                    materialsSection(p)
+                }
+                .listStyle(.insetGrouped)
+                .listSectionSpacing(16)
+                .holdsFleets(hold, hubs)
+                .refreshable { await hubs.refresh() }
+                .navigationTitle(projectTitle(p.name))
+                .navigationBarTitleDisplayMode(.large)
+                .navigationSubtitle(machinesLine)
+                .toolbar { projectToolbar(p) }
+                .safeAreaInset(edge: .bottom) { noticeBar }
+                .animation(.snappy, value: board.shape)
+                .environment(board)
+                .environment(activeAsks)
+                .endConfirmation($ending, hubs: hubs, board: board)
+                .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+            }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(16)
-        .holdsFleets(hold, hubs)
-        .refreshable { await hubs.refresh() }
-        .navigationTitle(projectTitle(p.name))
-        .navigationBarTitleDisplayMode(.large)
-        .navigationSubtitle(machinesLine)
-        .toolbar { projectToolbar(p) }
-        .safeAreaInset(edge: .bottom) { noticeBar }
-        .animation(.snappy, value: board.shape)
-        .environment(board)
-        .environment(activeAsks)
-        .endConfirmation($ending, hubs: hubs, board: board)
-        .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+        .onChange(of: missingExplicitKey, initial: true) { _, key in
+            guard key != nil else { return }
+            Self.closeIfMissing(hubs: hubs, hubId: hubId, projectId: projectId, name: name, nav: nav)
+        }
     }
 
     @ViewBuilder

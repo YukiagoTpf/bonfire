@@ -28,12 +28,15 @@ enum HPadDestination: Hashable {
 
     func matchesProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) -> Bool {
         guard case let .project(destName, destHubId, destProjectId, _) = self else { return false }
-        let effectiveDestHub = (destHubId?.isEmpty == false) ? destHubId : defaultHubId
-        if let effectiveDestHub, effectiveDestHub != hubId { return false }
-        if let destProjectId, !destProjectId.isEmpty, let projectId, !projectId.isEmpty {
-            return destProjectId == projectId
-        }
-        return destName == name
+        return ProjectRemoval.matchesProjectRoute(
+            routeName: destName,
+            routeHubId: destHubId,
+            routeProjectId: destProjectId,
+            hubId: hubId,
+            projectId: projectId,
+            name: name,
+            defaultHubId: defaultHubId
+        )
     }
 }
 

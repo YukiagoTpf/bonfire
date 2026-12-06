@@ -386,13 +386,54 @@ struct ProjectPage: View {
     @State private var teams: Set<String> = []
     @State private var board = NoticeBoard()
     @State private var ending: HubSession?
+    @State private var mergedProjectId: String?
+
+    private var effectiveProjectId: String? { mergedProjectId ?? projectId }
+
+    private var missingExplicitKey: String? {
+        let effectiveHubId = hubId ?? (AppLayout.current == .h ? hubs.activeHub?.id : nil)
+        if case .missingExplicit(let missingHubId, let missingProjectId) = hubs.resolveProjectRoute(
+            hubId: effectiveHubId,
+            projectId: effectiveProjectId,
+            name: name
+        ) {
+            return "\(missingHubId)|\(missingProjectId)"
+        }
+        return nil
+    }
 
     var body: some View {
         let effectiveHubId = hubId ?? (AppLayout.current == .h ? hubs.activeHub?.id : nil)
-        if let resolved = hubs.resolveCanonicalProject(hubId: effectiveHubId, projectId: projectId, name: name, fleet: hold.fleet) {
-            ProjectLedgerPage(hubs: hubs, hub: resolved.hub, initialProjectId: resolved.project.id, at: at, initialTab: initialTab)
-        } else {
-            legacyBody
+        Group {
+            if let resolved = hubs.resolveCanonicalProject(
+                hubId: effectiveHubId,
+                projectId: effectiveProjectId,
+                name: name,
+                fleet: hold.fleet
+            ), missingExplicitKey == nil {
+                ProjectLedgerPage(
+                    hubs: hubs,
+                    hub: resolved.hub,
+                    initialProjectId: resolved.project.id,
+                    at: at,
+                    initialTab: initialTab,
+                    onMergedProject: { mergedProjectId = $0 }
+                )
+            } else if missingExplicitKey != nil {
+                Color.clear
+            } else {
+                legacyBody
+            }
+        }
+        .onChange(of: missingExplicitKey, initial: true) { _, key in
+            guard key != nil else { return }
+            _ = nav.closeIfMissingExplicitProject(
+                hubs: hubs,
+                hubId: effectiveHubId,
+                projectId: effectiveProjectId,
+                name: name,
+                defaultHubId: effectiveHubId
+            )
         }
     }
 

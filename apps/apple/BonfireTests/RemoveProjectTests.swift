@@ -219,4 +219,47 @@ struct RemoveProjectTests {
         let legacy = HProjectPage.resolve([other], name: "app", projectId: nil, hubId: "h1")
         #expect(legacy.projectId == "proj-other")
     }
+
+    @Test func hubsResolutionDoesNotFallBackByNameAfterRemovalAndNavigatesBack() async {
+        let first = makeProject(id: "proj-1", name: "bonfire", dir: "/home/me/work/bonfire")
+        let second = makeProject(id: "proj-2", name: "bonfire", dir: "/home/me/personal/bonfire")
+        var fleet = Fleet()
+        fleet.projects = [first.id: first, second.id: second]
+
+        let hubs = Hubs(testHubs: [(makeAccount(id: "h1", role: "owner"), fleet, true, false, nil)])
+        #expect(hubs.resolveCanonicalProject(hubId: "h1", projectId: first.id, name: "bonfire")?.project.id == first.id)
+        #expect(hubs.resolveCanonicalProject(hubId: nil, projectId: first.id, name: "bonfire")?.project.id == first.id)
+
+        let nav = Navigator()
+        let rRemoved = Route.project("bonfire", hubId: "h1", projectId: first.id, tab: .sessions)
+        let rRemovedLog = Route.project("bonfire", hubId: "h1", projectId: first.id, tab: .log)
+        let rSecond = Route.project("bonfire", hubId: "h1", projectId: second.id, tab: .sessions)
+        nav.path = [rSecond, rRemoved, rRemovedLog]
+
+        // Before removal, explicit route still exists and does not close.
+        #expect(!HProjectPage.closeIfMissing(hubs: hubs, hubId: "h1", projectId: first.id, name: "bonfire", nav: nav))
+        #expect(nav.path == [rSecond, rRemoved, rRemovedLog])
+
+        // Remove proj-1 while proj-2 with the exact same name remains.
+        let err = await hubs.removeProject("h1", projectId: first.id)
+        #expect(err == nil)
+
+        // Hubs.resolveCanonicalProject and resolveProjectRoute must NOT resolve proj-1 to proj-2.
+        #expect(hubs.resolveCanonicalProject(hubId: "h1", projectId: first.id, name: "bonfire") == nil)
+        #expect(hubs.resolveCanonicalProject(hubId: nil, projectId: first.id, name: "bonfire") == nil)
+        #expect(hubs.resolveCanonicalProject(hubId: "h1", projectId: nil, name: "bonfire")?.project.id == second.id)
+
+        if case .missingExplicit(let missingHub, let missingId) = hubs.resolveProjectRoute(hubId: "h1", projectId: first.id, name: "bonfire") {
+            #expect(missingHub == "h1")
+            #expect(missingId == first.id)
+        } else {
+            Issue.record("Expected .missingExplicit for removed explicit project ID even when same-named proj-2 exists")
+        }
+
+        // HProjectPage disappearance handling navigates back only for proj-1, keeping proj-2 open.
+        #expect(HProjectPage.closeIfMissing(hubs: hubs, hubId: "h1", projectId: first.id, name: "bonfire", nav: nav))
+        #expect(nav.path == [rSecond])
+        #expect(nav.lastClosedProject?.projectId == first.id)
+        #expect(nav.lastClosedProject?.hubId == "h1")
+    }
 }

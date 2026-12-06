@@ -16,6 +16,7 @@ struct ProjectLedgerPage: View {
     var embeddedSessionSections: () -> AnyView = { AnyView(EmptyView()) }
     var embeddedChangesSection: () -> AnyView = { AnyView(EmptyView()) }
     var embeddedOnOpenSession: ((String) -> Void)? = nil
+    var onMergedProject: ((String) -> Void)? = nil
 
     @Environment(Navigator.self) private var nav
     @Environment(PinnedProjects.self) private var pins
@@ -72,7 +73,8 @@ struct ProjectLedgerPage: View {
         embeddedInitialChanges: Bool = false,
         embeddedSessionSections: @escaping () -> AnyView = { AnyView(EmptyView()) },
         embeddedChangesSection: @escaping () -> AnyView = { AnyView(EmptyView()) },
-        embeddedOnOpenSession: ((String) -> Void)? = nil
+        embeddedOnOpenSession: ((String) -> Void)? = nil,
+        onMergedProject: ((String) -> Void)? = nil
     ) {
         self.hubs = hubs
         self.hub = hub
@@ -85,6 +87,7 @@ struct ProjectLedgerPage: View {
         self.embeddedSessionSections = embeddedSessionSections
         self.embeddedChangesSection = embeddedChangesSection
         self.embeddedOnOpenSession = embeddedOnOpenSession
+        self.onMergedProject = onMergedProject
         _activeProjectId = State(initialValue: initialProjectId)
         _tab = State(initialValue: embeddedMode && initialTab == .sessions ? .tasks : initialTab)
         _embeddedChangesActive = State(initialValue: embeddedMode && embeddedInitialChanges)
@@ -162,6 +165,7 @@ struct ProjectLedgerPage: View {
             .onAppear {
                 model.onMerged = { targetId in
                     activeProjectId = targetId
+                    onMergedProject?(targetId)
                 }
                 if following == nil {
                     following = LedgerModel.Following(model)

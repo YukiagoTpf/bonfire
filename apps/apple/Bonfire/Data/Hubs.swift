@@ -1322,23 +1322,78 @@ extension Hubs {
         return Projects.groupCanonical(inputs)
     }
 
-    /// Resolves a canonical project by explicit `(hubId, projectId)` or falls back by name.
+    /// Outcome of resolving a project route `(hubId, projectId, name)` for display.
+    enum ProjectRouteResolution {
+        case found(Project)
+        /// An explicit canonical `projectId` was requested, its hub's fleet has loaded with
+        /// `ledger`, and that ID is absent (for example after project removal). Callers must
+        /// navigate back instead of resolving another project with the same name.
+        case missingExplicit(hubId: String, projectId: String)
+        case notFound
+    }
+
+    /// Resolves a project route for `HProjectPage` and `ProjectPage`.
+    /// When `projectId` is explicit and non-empty, matches ONLY by ID (never falling back to
+    /// `name`) and reports `.missingExplicit` once the target ledger hub's fleet has loaded.
+    func resolveProjectRoute(
+        hubId: String?,
+        projectId: String?,
+        name: String,
+        fleet: (Hub) -> Fleet = { $0.fleet }
+    ) -> ProjectRouteResolution {
+        let all = projects(hubId: hubId, fleet)
+        let explicitId = projectId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let explicitId, !explicitId.isEmpty {
+            if let match = all.first(where: { $0.projectId == explicitId }) {
+                return .found(match)
+            }
+            if let hubId, !hubId.isEmpty {
+                if let h = hub(hubId), h.fleetLoaded, h.hasLedger, fleet(h).projects[explicitId] == nil {
+                    return .missingExplicit(hubId: h.id, projectId: explicitId)
+                }
+                return .notFound
+            }
+            let ledgerHubs = hubs.filter(\.hasLedger)
+            if !ledgerHubs.isEmpty,
+               ledgerHubs.allSatisfy(\.fleetLoaded),
+               ledgerHubs.allSatisfy({ fleet($0).projects[explicitId] == nil }),
+               let targetHubId = activeHub?.id ?? ledgerHubs.first?.id {
+                return .missingExplicit(hubId: targetHubId, projectId: explicitId)
+            }
+            return .notFound
+        }
+        if let match = all.first(where: { $0.name == name }) {
+            return .found(match)
+        }
+        return .notFound
+    }
+
+    /// Resolves a canonical project by explicit `(hubId, projectId)`.
+    /// Falls back to matching by `name` ONLY when `projectId` is nil or empty (never resolving
+    /// a missing/removed explicit `projectId` to another project with the same name).
     /// When `hubId` is specified, only that hub is inspected so same-named projects never cross spaces.
     func resolveCanonicalProject(hubId: String?, projectId: String?, name: String,
                                  fleet: (Hub) -> Fleet = { $0.fleet }) -> (hub: Hub, project: HubProject)? {
-        if let hubId, !hubId.isEmpty {
-            guard let h = hub(hubId), h.hasLedger else { return nil }
-            let f = fleet(h)
-            if let projectId, !projectId.isEmpty, let p = f.projects[projectId] { return (h, p) }
-            if !name.isEmpty, let p = f.projects.values.first(where: { $0.name == name }) { return (h, p) }
+        let explicitId = projectId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let explicitId, !explicitId.isEmpty {
+            if let hubId, !hubId.isEmpty {
+                guard let h = hub(hubId), h.hasLedger else { return nil }
+                return fleet(h).projects[explicitId].map { (h, $0) }
+            }
+            for h in hubs where h.hasLedger {
+                if let p = fleet(h).projects[explicitId] {
+                    return (h, p)
+                }
+            }
             return nil
         }
+        guard !name.isEmpty else { return nil }
+        if let hubId, !hubId.isEmpty {
+            guard let h = hub(hubId), h.hasLedger else { return nil }
+            return fleet(h).projects.values.first(where: { $0.name == name }).map { (h, $0) }
+        }
         for h in hubs where h.hasLedger {
-            let f = fleet(h)
-            if let projectId, !projectId.isEmpty, let p = f.projects[projectId] {
-                return (h, p)
-            }
-            if !name.isEmpty, let p = f.projects.values.first(where: { $0.name == name }) {
+            if let p = fleet(h).projects.values.first(where: { $0.name == name }) {
                 return (h, p)
             }
         }

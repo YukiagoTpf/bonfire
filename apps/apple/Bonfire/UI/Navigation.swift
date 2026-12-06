@@ -68,12 +68,15 @@ enum Route: Hashable {
 
     func matchesProject(hubId: String, projectId: String?, name: String, defaultHubId: String? = nil) -> Bool {
         guard case let .project(routeName, _, routeHubId, routeProjectId, _) = self else { return false }
-        let effectiveRouteHub = (routeHubId?.isEmpty == false) ? routeHubId : defaultHubId
-        if let effectiveRouteHub, effectiveRouteHub != hubId { return false }
-        if let routeProjectId, !routeProjectId.isEmpty, let projectId, !projectId.isEmpty {
-            return routeProjectId == projectId
-        }
-        return routeName == name
+        return ProjectRemoval.matchesProjectRoute(
+            routeName: routeName,
+            routeHubId: routeHubId,
+            routeProjectId: routeProjectId,
+            hubId: hubId,
+            projectId: projectId,
+            name: name,
+            defaultHubId: defaultHubId
+        )
     }
 
     static func == (lhs: Route, rhs: Route) -> Bool {
@@ -243,6 +246,32 @@ final class Navigator {
             projectId: projectId,
             name: name
         )
+    }
+
+    /// Closes open project routes when an explicit canonical `projectId` is missing from a loaded
+    /// ledger hub's fleet instead of falling back to another project with the same name.
+    @discardableResult
+    func closeIfMissingExplicitProject(
+        hubs: Hubs,
+        hubId: String?,
+        projectId: String?,
+        name: String,
+        defaultHubId: String? = nil
+    ) -> Bool {
+        guard case .missingExplicit(let missingHubId, let missingProjectId) = hubs.resolveProjectRoute(
+            hubId: hubId,
+            projectId: projectId,
+            name: name
+        ) else {
+            return false
+        }
+        closeProject(
+            hubId: missingHubId,
+            projectId: missingProjectId,
+            name: name,
+            defaultHubId: defaultHubId
+        )
+        return true
     }
 
     /// Wide to narrow, the session goes on the stack; back, beside it.

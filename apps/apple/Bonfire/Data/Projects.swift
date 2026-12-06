@@ -354,4 +354,24 @@ enum ProjectRemoval {
         let prefix = root == "/" ? "/" : root + "/"
         return cwd.hasPrefix(prefix)
     }
+
+    /// Matches a project route/destination against a removed or disappeared project.
+    /// When the route carries a non-empty `routeProjectId`, it matches ONLY that ID
+    /// (never falling back to another project with the same name).
+    static func matchesProjectRoute(
+        routeName: String,
+        routeHubId: String?,
+        routeProjectId: String?,
+        hubId: String,
+        projectId: String?,
+        name: String,
+        defaultHubId: String? = nil
+    ) -> Bool {
+        let effectiveRouteHub = (routeHubId?.isEmpty == false) ? routeHubId : defaultHubId
+        if let effectiveRouteHub, effectiveRouteHub != hubId { return false }
+        if let routeProjectId, !routeProjectId.isEmpty {
+            return routeProjectId == projectId
+        }
+        return routeName == name
+    }
 }

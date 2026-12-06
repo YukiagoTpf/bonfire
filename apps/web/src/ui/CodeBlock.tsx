@@ -1,9 +1,10 @@
 import { cva } from "class-variance-authority";
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import { cn } from "./cn";
-import { CopyIcon, WrapIcon } from "./icons";
+import { WrapIcon } from "./icons";
 import { IconButton } from "./IconButton";
+import { copyIconProps, useCopy } from "./useCopy";
 
 type DiffKind = "added" | "removed" | "context" | "hunk" | "meta";
 
@@ -75,8 +76,6 @@ const OPEN_MAX = "max-h-150";
 /** Diff lines that fit within the 320 px box before inner scroll + footer activate. */
 const DIFF_CAP_LINES = 16;
 
-const COPIED_MS = 1500;
-
 /**
  * Code, a command, a tool's output or a diff (ui-guidelines 3.3, 3.8):
  * monospace, selectable (3.7), with hover/focus actions. Fenced code folds
@@ -123,12 +122,7 @@ export function CodeBlock({
   const limit = lines ?? (kind === "diff" ? DIFF_CAP_LINES : 10);
   const [open, setOpen] = useState(false);
   const [wrapped, setWrapped] = useState(wrap);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const clipboard = useCopy();
 
   const long = !streaming && all.length > limit;
   const isWrapEnabled = kind === "diff" ? false : wrapped;
@@ -152,20 +146,12 @@ export function CodeBlock({
 
   const copyButton = copy ? (
     <IconButton
-      icon={CopyIcon}
-      label={copied ? "已复制" : `复制${label}`}
+      {...copyIconProps(clipboard.state, `复制${label}`)}
       size="sm"
       shape="round"
       variant="ghost"
       insetFocus
-      done={copied}
-      onClick={() => {
-        // Without clipboard access (an insecure page, no focus) nothing happens; the text stays selectable (3.7).
-        navigator.clipboard
-          ?.writeText(code)
-          .then(() => setCopied(true))
-          .catch(() => {});
-      }}
+      onClick={() => void clipboard.copy(code)}
     />
   ) : null;
 
@@ -234,7 +220,7 @@ export function CodeBlock({
             <span
               className={cn(
                 "-mr-1.5 flex shrink-0 items-center gap-2 opacity-0 transition-opacity duration-fast group-hover/code:opacity-100 group-focus-within/code:opacity-100 pointer-coarse:opacity-100",
-                copied && "opacity-100",
+                clipboard.state !== "idle" && "opacity-100",
               )}
             >
               {wrapButton}

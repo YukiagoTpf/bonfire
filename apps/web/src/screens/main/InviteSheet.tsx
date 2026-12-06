@@ -8,10 +8,12 @@ import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Field } from "@/ui/Field";
+import { AlertIcon, DoneIcon } from "@/ui/icons";
 import { Input } from "@/ui/Input";
-import { Notice, type NoticeTone } from "@/ui/Notice";
+import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 import { Switch } from "@/ui/Switch";
+import { COPY_FAILED, useCopy } from "@/ui/useCopy";
 
 import { SetupList, setupProblemsCount } from "./SetupList";
 
@@ -36,7 +38,9 @@ export function InviteSheet({
   const [windows, setWindows] = useState(false);
   const [known, setKnown] = useState<Set<string>>();
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ tone: NoticeTone; text: string }>();
+  const [error, setError] = useState<string>();
+  const { state, copy } = useCopy();
+  const [copyTarget, setCopyTarget] = useState<{ label: string; value: string }>();
   const [now, setNow] = useState(Date.now);
   const left = invite ? Math.floor((invite.expiresAtMs - now) / 1000) : 0;
   const joined =
@@ -54,39 +58,42 @@ export function InviteSheet({
   async function make() {
     if (!canCreate) return;
     setBusy(true);
-    setNotice(undefined);
+    setError(undefined);
     const machinesBefore = new Set(machines.map((machine) => machine.id));
     try {
       const next = await transport.createInvite(kind, name, limited);
       setNow(Date.now());
       setInvite(next);
       setKnown(machinesBefore);
-    } catch (error) {
-      setNotice({ tone: "error", text: failureText("没生成配对码", error) });
+    } catch (cause) {
+      setError(failureText("没生成配对码", cause));
     } finally {
       setBusy(false);
     }
   }
 
-  async function copy(label: string, value: string) {
-    if (!invite || Date.now() >= invite.expiresAtMs) return;
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice({ tone: "done", text: `已复制${label}` });
-    } catch {
-      setNotice({ tone: "error", text: "没复制成功，可以选中文字手动复制" });
-    }
-  }
-
-  const code = (label: string, value: string) => value ? (
-    <Card padding="sm">
-      <div className="flex flex-col items-start gap-2">
-        <p className="text-sm text-secondary">{label}</p>
-        <p className="break-all font-mono text-sm">{value}</p>
-        <Button size="sm" disabled={left <= 0} onClick={() => void copy(label, value)}>{`复制${label}`}</Button>
-      </div>
-    </Card>
-  ) : null;
+  const code = (label: string, value: string) => {
+    if (!value) return null;
+    const feedback = copyTarget?.label === label && copyTarget.value === value ? state : "idle";
+    const copiedLabel = `已复制${label}`;
+    return (
+      <Card padding="sm">
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm text-secondary">{label}</p>
+          <p className="break-all font-mono text-sm select-text">{value}</p>
+          <Button size="sm" disabled={left <= 0} onClick={() => {
+            if (!invite || Date.now() >= invite.expiresAtMs) return;
+            setCopyTarget({ label, value });
+            void copy(value, copiedLabel);
+          }}>
+            {feedback === "failed" ? (
+              <span className="inline-flex items-center gap-1.5 text-danger"><AlertIcon aria-hidden />{COPY_FAILED}</span>
+            ) : feedback === "copied" ? <><DoneIcon aria-hidden />{copiedLabel}</> : `复制${label}`}
+          </Button>
+        </div>
+      </Card>
+    );
+  };
 
   return (
     <Sheet open title={device ? "添加设备" : "添加电脑"} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
@@ -138,7 +145,7 @@ export function InviteSheet({
             {code("配对命令", invite.cli)}
           </>
         )}
-        {notice ? <Notice tone={notice.tone} onDismiss={() => setNotice(undefined)}>{notice.text}</Notice> : null}
+        {error ? <Notice tone="error" onDismiss={() => setError(undefined)}>{error}</Notice> : null}
       </div>
     </Sheet>
   );

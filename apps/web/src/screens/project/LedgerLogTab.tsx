@@ -12,8 +12,6 @@ import { enterSends } from "@/ui/enterToSend";
 import {
   AskKeeperIcon,
   CommitIcon,
-  CopyIcon,
-  DoneIcon,
   ForwardIcon,
   LedgerIcon,
   SendIcon,
@@ -26,6 +24,7 @@ import { Input } from "@/ui/Input";
 import { Notice } from "@/ui/Notice";
 import { SkeletonRow } from "@/ui/Skeleton";
 import { useComposerComposition } from "@/ui/useComposerComposition";
+import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { nameOf } from "../main/layoutH/names";
 import { ledgerTime, shortCommit } from "./projectState";
@@ -296,16 +295,8 @@ function EntryRow({
 }) {
   const hub = useHub();
   const [expanded, setExpanded] = useState(false);
-  const [copied, setCopied] = useState(false);
   const SourceGlyph = SOURCE_ICON[entry.source];
   const isLong = entry.text.length > LONG_ENTRY_CHARS || entry.text.includes("\n");
-
-  const copySha = () => {
-    if (!entry.ref) return;
-    void navigator.clipboard?.writeText(entry.ref);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
 
   return (
     <div className="flex flex-col gap-1.5 px-4 py-3">
@@ -332,7 +323,7 @@ function EntryRow({
           </Button>
         </div>
       ) : null}
-      <EntryRef entry={entry} hub={hub} onOpenSession={onOpenSession} onOpenTask={onOpenTask} copied={copied} onCopySha={copySha} />
+      <EntryRef entry={entry} hub={hub} onOpenSession={onOpenSession} onOpenTask={onOpenTask} />
     </div>
   );
 }
@@ -342,17 +333,15 @@ function EntryRef({
   hub,
   onOpenSession,
   onOpenTask,
-  copied,
-  onCopySha,
 }: {
   entry: LedgerEntry;
   hub: ReturnType<typeof useHub>;
   onOpenSession: (sessionId: string) => void;
   onOpenTask: (taskId: string) => void;
-  copied: boolean;
-  onCopySha: () => void;
 }) {
-  const ref = entry.ref?.trim();
+  const { state, copy } = useCopy();
+  const fullRef = entry.ref ?? "";
+  const ref = fullRef.trim();
   // Fire Keeper handoffs store an internal handoff id on `user` entries: never show or link it (docs/layout.md §12.7).
   if (!ref || entry.source === "user") return null;
 
@@ -391,10 +380,9 @@ function EntryRef({
       <div className="flex items-center gap-1.5">
         <code className="font-mono text-xs text-secondary select-text">{shortCommit(ref)}</code>
         <IconButton
-          icon={copied ? DoneIcon : CopyIcon}
+          {...copyIconProps(state, `复制提交号 ${shortCommit(ref)}`, "已复制提交号")}
           size="sm"
-          label={copied ? "已复制提交号" : `复制提交号 ${shortCommit(ref)}`}
-          onClick={onCopySha}
+          onClick={() => void copy(fullRef, "已复制提交号")}
         />
       </div>
     );

@@ -9,7 +9,7 @@
 | 层 | 做什么 |
 | --- | --- |
 | main | 窗口、托盘、系统通知、凭据、TLS、WebSocket、受限的附件读取和流式上传、安装与更新 |
-| preload | 每种操作单独定义参数和结果。配对和账户、连接和消息、附件、拖入文件的路径、系统目录选择器（`pickFolder`）、打开外部链接、窗口状态、深链、安装检查。事件监听返回取消函数 |
+| preload | 每种操作单独定义参数和结果。配对和账户、连接和消息、附件、拖入文件的路径、系统目录选择器（`pickFolder`）、复制纯文本（`copyText`）、打开外部链接、窗口状态、深链、安装检查。事件监听返回取消函数 |
 | renderer | 共享 React 页面、`HubTransport` 状态、草稿、xterm。连接与 HTTP 依赖由桌面入口注入 |
 
 - 打包资源从 `bonfire-app://ui/` 加载。显式开 `contextIsolation`、`sandbox`、`webSecurity`，关 Node、`webview`、子框架 preload。主进程校验 IPC 的窗口、主框架、来源、操作和大小。只暴露固定方法。Token、原始 IPC、任意网络请求、任意文件读取和命令执行无入口。
@@ -17,6 +17,7 @@
 - 上传请求空闲超时为 10 分钟。Firelink 等目标机器收齐文件后才回复，并按类型限额。见 [协议第 3.4 节](protocol.md#34-http-接口)。
 - 桌面页面用 `body: file.stream()`、`duplex: 'half'` 发送，并显式填写 `Content-Type`。Electron 45 直接收到 `Blob` 或 `File` 请求体时，会先在主进程读完再交给协议处理器。
 - `bonfireDesktop.pathForFile(file)` 只用于用户拖入的文件或目录。preload 调用 `webUtils.getPathForFile`，只向页面返回路径字符串。输入没有磁盘路径或处理失败时返回空字符串。窗口禁止拖放导航和新开窗口。
+- `bonfireDesktop.copyText(text)` 经 `desktop:copy-text` 请求主进程写入系统剪贴板。主进程只接受已登记空间窗口的包内主页面和最多 1 MiB 的 UTF-8 纯文本，等 `clipboard.writeText` 完成才返回 `true`。校验或写入失败返回 `false`。空间会话继续拒绝网页权限检查和申请，让复制按钮只获得写入纯文本所需的能力。[Electron 剪贴板](https://github.com/electron/electron/blob/v45.5.0/docs/api/clipboard.md#clipboardwritetexttext)
 - `bonfireDesktop.pickFolder()` 调用主进程 `dialog.showOpenDialog(win, { properties: ['openDirectory'] })`，只向可见当前主窗口提供，取消或旧外壳返回 `undefined`；页面只在添加了项目面板选定本机原生环境（`useLocalMachine()` 匹配的机器且 `envId === "native"`，不含 WSL 或其他电脑）时展示「选择文件夹…」。
 - 外部链接交给系统默认浏览器，窗口本身不跳转：
   - 回复、卡片、简报、账本等 Markdown 里的链接，点击时经 `bonfireDesktop.openExternal(url)` 交给主进程。主进程用 `shell.openExternal` 打开，结果为是否已交出；失败时页面提示「无法打开链接」。

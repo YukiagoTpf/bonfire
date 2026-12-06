@@ -71,6 +71,8 @@ export interface DesktopBridge {
   localAction(action: LocalAction): Promise<void>;
   /** Hand a link to the system browser; false when refused or it failed. Missing on older shells. */
   openExternal?(url: string): Promise<boolean>;
+  /** Writes plain text to the system clipboard. Missing on older shells. */
+  copyText?(text: string): Promise<boolean>;
   /** Open the native folder picker for the local machine; undefined when cancelled. Missing on older shells. */
   pickFolder?(): Promise<string | undefined>;
   /** Restart into the downloaded build; false when there is none any more. Missing on older shells. */

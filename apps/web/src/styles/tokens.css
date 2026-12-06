@@ -596,7 +596,8 @@
       [role="combobox"],
       [role="switch"],
       [role="checkbox"],
-      [role="radio"]
+      [role="radio"],
+      [data-truncated-text]
     ):focus-visible {
     outline: none;
     --tw-ring-shadow: 0 0 #0000;

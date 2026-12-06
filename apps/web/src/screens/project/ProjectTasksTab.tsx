@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useHub } from "@/model/hub";
 import { NAMES } from "@/model/names";
 import { sessionById } from "@/model/selectors";
-import type { ProjectView, TaskView } from "@/model/types";
+import type { ProjectView, SessionView, TaskView } from "@/model/types";
 import { TASK_STATE_WORD } from "@/model/words";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
@@ -14,6 +14,8 @@ import { AlertIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Reveal } from "@/ui/Reveal";
 import { StatusDot } from "@/ui/StatusDot";
+import { Tooltip } from "@/ui/Tooltip";
+import { TruncatedPath, TruncatedText } from "@/ui/TruncatedText";
 import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { nameOf } from "../main/layoutH/names";
@@ -208,19 +210,18 @@ function TaskRow({
       <Reveal open={expanded}>
         <div className="flex flex-col gap-3 border-t border-border px-4 py-3">
           {leader ? (
-            <span className="-ml-2 inline-flex max-w-full">
-              <Button variant="ghost" size="sm" onClick={() => onOpenSession(leader.id)}>
-                <span className="truncate">{`Leader：${nameOf(leader)}`}</span>
-                <ForwardIcon aria-hidden />
-              </Button>
-            </span>
+            <TaskLeaderButton leader={leader} onOpenSession={onOpenSession} />
           ) : task.leaderSessionId ? (
-            <p className="truncate font-mono text-xs text-secondary select-text">{`Leader：${task.leaderSessionId}`}</p>
+            <TruncatedPath as="p" tone="secondary" size="xs">
+              {`Leader：${task.leaderSessionId}`}
+            </TruncatedPath>
           ) : null}
 
           {showDir ? (
-            <div className="flex items-center gap-1.5">
-              <code className="min-w-0 flex-1 truncate font-mono text-xs text-secondary select-text">{task.dir}</code>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <TruncatedPath as="code" tone="secondary" size="xs" className="min-w-0 flex-1">
+                {task.dir}
+              </TruncatedPath>
               <IconButton
                 {...copyIconProps(state, "复制任务目录", "已复制任务目录")}
                 size="sm"
@@ -271,5 +272,22 @@ function TaskRow({
         </div>
       </Reveal>
     </div>
+  );
+}
+
+function TaskLeaderButton({ leader, onOpenSession }: { leader: SessionView; onOpenSession: (sessionId: string) => void }) {
+  const [truncated, setTruncated] = useState(false);
+  const label = `Leader：${nameOf(leader)}`;
+  return (
+    <span className="-ml-2 inline-flex max-w-full">
+      <Tooltip label={label} variant="wrap" disabled={!truncated}>
+        <Button variant="ghost" size="sm" className="max-w-full" onClick={() => onOpenSession(leader.id)}>
+          <TruncatedText focusable={false} noTooltip onTruncatedChange={setTruncated} className="min-w-0">
+            {label}
+          </TruncatedText>
+          <ForwardIcon aria-hidden />
+        </Button>
+      </Tooltip>
+    </span>
   );
 }

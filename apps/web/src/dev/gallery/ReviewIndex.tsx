@@ -46,6 +46,7 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
       { screen: "primitives", state: "controls", label: "胶囊、菜单、面板与折叠" },
       { screen: "primitives", state: "composer", label: "输入栏" },
       { screen: "primitives", state: "rows", label: "列表行、状态与卡片" },
+      { screen: "primitives", state: "truncated", label: "截断与完整提示" },
       { screen: "primitives", state: "notices", label: "提示行" },
       { screen: "primitives", state: "markdown", label: "代码与 Markdown" },
       { screen: "primitives", state: "loading", label: "加载与空态" },

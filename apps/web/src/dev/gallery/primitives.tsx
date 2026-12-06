@@ -31,6 +31,8 @@ import { Spinner } from "@/ui/Spinner";
 import { StateCounts } from "@/ui/StateCounts";
 import { StateLabel, StatusDot } from "@/ui/StatusDot";
 import { Tabs } from "@/ui/Tabs";
+import { TooltipPreview } from "@/ui/Tooltip";
+import { TruncatedPath, TruncatedText } from "@/ui/TruncatedText";
 
 import { SAMPLE_PNG_BLUE, SAMPLE_PNG_WARM } from "../fixtures/base";
 
@@ -978,6 +980,52 @@ export function LoadingShowcase() {
       </div>
       <Note title="空：说现在的情况，给下一步（5.1）" />
       <EmptyState title="都在自己跑，没有要你回答的" detail="新的进展和要你定的事会出现在这里。" action={<Button variant="primary">跟 Fire Keeper 说</Button>} />
+    </Page>
+  );
+}
+
+export function TruncatedShowcase() {
+  const longPath = "/home/me/code/github.com/acme/bonfire/apps/web/src/screens/project";
+  const shortPath = "/home/me/acme-api";
+  const longSession = "acme-api · 修复多集群长连接超时并保留旧地址跳转与全部异常回退逻辑";
+  return (
+    <Page>
+      <Note title="TruncatedText / TruncatedPath：超长时悬停与键盘聚焦显示完整提示，路径中间省略并保留末尾目录（3.7）" />
+      <div className="flex max-w-md flex-col gap-4 px-4 py-3">
+        <Card padding="sm">
+          <div className="flex w-72 max-w-full flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <span data-dev-note="" className="text-xs text-tertiary">
+                长路径（中间省略，保留最后目录且可选中复制全文）
+              </span>
+              <TruncatedPath tone="text" size="xs" className="w-full">
+                {longPath}
+              </TruncatedPath>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span data-dev-note="" className="text-xs text-tertiary">
+                短路径（未截断，无提示也不可聚焦）
+              </span>
+              <TruncatedPath tone="secondary" size="xs" className="w-full">
+                {shortPath}
+              </TruncatedPath>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span data-dev-note="" className="text-xs text-tertiary">
+                长会话名（末尾省略，悬停或聚焦提示全文）
+              </span>
+              <TruncatedText tone="text" size="sm" weight="medium" className="w-full">
+                {longSession}
+              </TruncatedText>
+            </div>
+          </div>
+        </Card>
+        <Note title="路径 Tooltip 静态样式预览（加宽换行等宽，不影响普通 Tooltip）" />
+        <div className="flex flex-col items-start gap-2">
+          <TooltipPreview label="普通提示：保持默认紧凑宽度" />
+          <TooltipPreview variant="path" label={longPath} />
+        </div>
+      </div>
     </Page>
   );
 }

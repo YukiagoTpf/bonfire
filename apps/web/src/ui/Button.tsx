@@ -106,8 +106,8 @@ export function Button({
     // Busy, the label is see-through rather than invisible: it stays the
     // button's name for screen readers (visibility: hidden would drop it).
     children: (
-      <span className="relative grid items-center justify-items-center">
-        <span className={cn("col-start-1 row-start-1 inline-flex items-center gap-1.5", done ? "invisible" : busy && "opacity-0")}>
+      <span className="relative grid min-w-0 max-w-full items-center justify-items-center">
+        <span className={cn("col-start-1 row-start-1 inline-flex min-w-0 max-w-full items-center gap-1.5", done ? "invisible" : busy && "opacity-0")}>
           {children}
         </span>
         {done !== undefined ? (

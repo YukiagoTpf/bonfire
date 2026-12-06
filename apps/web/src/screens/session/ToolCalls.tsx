@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { elapsed } from "@/model/format";
 import { useHub } from "@/model/hub";
@@ -20,7 +20,6 @@ import { Disclosure } from "@/ui/Disclosure";
 import { Elapsed } from "@/ui/Elapsed";
 import {
   AlertIcon,
-  CopyIcon,
   DoneIcon,
   EditFileIcon,
   ForwardIcon,
@@ -39,8 +38,7 @@ import { IconButton } from "@/ui/IconButton";
 import { ScrollArea } from "@/ui/ScrollArea";
 import { StatusDot } from "@/ui/StatusDot";
 import { Tooltip } from "@/ui/Tooltip";
-
-const COPIED_MS = 1500;
+import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 const SessionCwdContext = createContext<string | undefined>(undefined);
 
@@ -140,12 +138,7 @@ function StepOutputFrame({
   label: string;
 }) {
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const { state, copy } = useCopy();
 
   const { viewportRef, scrolledTop, onScroll } = useTailScroll(output, running);
   const copySource = output || command || "";
@@ -153,19 +146,12 @@ function StepOutputFrame({
 
   const copyButton = copySource ? (
     <IconButton
-      icon={CopyIcon}
+      {...copyIconProps(state, `复制${label}`)}
       size="sm"
       shape="round"
       variant="ghost"
       insetFocus
-      label={copied ? "已复制" : `复制${label}`}
-      done={copied}
-      onClick={() => {
-        navigator.clipboard
-          ?.writeText(copySource)
-          .then(() => setCopied(true))
-          .catch(() => {});
-      }}
+      onClick={() => void copy(copySource)}
     />
   ) : null;
 
@@ -210,7 +196,7 @@ function StepOutputFrame({
           <span
             className={cn(
               "relative z-20 mt-1 mr-1 shrink-0 font-sans opacity-0 transition-opacity duration-fast group-hover/run:opacity-100 group-focus-within/run:opacity-100 pointer-coarse:opacity-100",
-              copied && "opacity-100",
+              state !== "idle" && "opacity-100",
             )}
           >
             {copyButton}

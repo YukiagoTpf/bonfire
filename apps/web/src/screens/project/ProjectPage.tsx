@@ -12,12 +12,13 @@ import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
-import { AddIcon, AskKeeperIcon, BackIcon, ChangesIcon, CopyIcon, DoneIcon, MoreIcon } from "@/ui/icons";
+import { AddIcon, AskKeeperIcon, BackIcon, ChangesIcon, MoreIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, MenuItem } from "@/ui/Menu";
 import { Notice } from "@/ui/Notice";
 import { Sheet } from "@/ui/Sheet";
 import { Tabs } from "@/ui/Tabs";
+import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { BoardEntryRow } from "../board/BoardEntryRow";
 import { boardsForProject } from "../board/boardState";
@@ -428,21 +429,15 @@ function ProjectDiffTab({
 }
 
 function LocationRow({ loc }: { loc: ProjectLocationView }) {
-  const [copied, setCopied] = useState(false);
+  const { state, copy } = useCopy();
   const line = formatLocation(loc);
-  const copy = () => {
-    void navigator.clipboard?.writeText(loc.dir);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
   return (
     <li className="flex items-center gap-1.5 text-xs text-secondary">
       <span className="min-w-0 flex-1 truncate font-mono select-text">{line}</span>
       <IconButton
-        icon={copied ? DoneIcon : CopyIcon}
+        {...copyIconProps(state, `复制路径 ${loc.dir}`, "已复制路径")}
         size="sm"
-        label={copied ? "已复制路径" : `复制路径 ${loc.dir}`}
-        onClick={copy}
+        onClick={() => void copy(loc.dir, "已复制路径")}
       />
     </li>
   );

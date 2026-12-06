@@ -10,10 +10,11 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Disclosure } from "@/ui/Disclosure";
 import { EmptyState } from "@/ui/EmptyState";
-import { AlertIcon, CopyIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
+import { AlertIcon, DoneIcon, ForwardIcon } from "@/ui/icons";
 import { IconButton } from "@/ui/IconButton";
 import { Reveal } from "@/ui/Reveal";
 import { StatusDot } from "@/ui/StatusDot";
+import { copyIconProps, useCopy } from "@/ui/useCopy";
 
 import { nameOf } from "../main/layoutH/names";
 import { asks as asksUser } from "../main/layoutI/model";
@@ -183,16 +184,10 @@ function TaskRow({
   onOpenSession: (sessionId: string) => void;
 }) {
   const hub = useHub();
-  const [copiedDir, setCopiedDir] = useState(false);
+  const { state, copy } = useCopy();
   const leader = sessionById(hub, task.leaderSessionId);
   const summary = taskAcceptanceSummary(task);
   const showDir = Boolean(task.dir && task.dir !== primaryDir);
-
-  const copyDir = () => {
-    void navigator.clipboard?.writeText(task.dir);
-    setCopiedDir(true);
-    setTimeout(() => setCopiedDir(false), 1500);
-  };
 
   return (
     <div data-task={task.id} className="flex flex-col">
@@ -227,10 +222,9 @@ function TaskRow({
             <div className="flex items-center gap-1.5">
               <code className="min-w-0 flex-1 truncate font-mono text-xs text-secondary select-text">{task.dir}</code>
               <IconButton
-                icon={copiedDir ? DoneIcon : CopyIcon}
+                {...copyIconProps(state, "复制任务目录", "已复制任务目录")}
                 size="sm"
-                label={copiedDir ? "已复制任务目录" : "复制任务目录"}
-                onClick={copyDir}
+                onClick={() => void copy(task.dir, "已复制任务目录")}
               />
             </div>
           ) : null}

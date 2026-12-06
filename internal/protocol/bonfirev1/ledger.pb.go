@@ -2822,6 +2822,55 @@ func (x *AddProject) GetDir() string {
 	return ""
 }
 
+// Owner only. Takes a project off the list (docs/ledger.md §2.8). The hub
+// archives it instead of deleting it: running and ended sessions move to the
+// deepest remaining project root or to none, while its tasks, ledger, notes
+// and handoffs stay with the archived project. Adding the same folder again
+// (AddProject) restores it with its ID. Reply: Ok.
+type RemoveProject struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId     string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveProject) Reset() {
+	*x = RemoveProject{}
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveProject) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveProject) ProtoMessage() {}
+
+func (x *RemoveProject) ProtoReflect() protoreflect.Message {
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveProject.ProtoReflect.Descriptor instead.
+func (*RemoveProject) Descriptor() ([]byte, []int) {
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *RemoveProject) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
 // Hub to daemon, for AddProject: is dir a readable folder, and which
 // checkout is it in. Reply: FolderCheck.
 type CheckFolder struct {
@@ -2834,7 +2883,7 @@ type CheckFolder struct {
 
 func (x *CheckFolder) Reset() {
 	*x = CheckFolder{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[33]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2846,7 +2895,7 @@ func (x *CheckFolder) String() string {
 func (*CheckFolder) ProtoMessage() {}
 
 func (x *CheckFolder) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[33]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2859,7 +2908,7 @@ func (x *CheckFolder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckFolder.ProtoReflect.Descriptor instead.
 func (*CheckFolder) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{33}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CheckFolder) GetEnvId() string {
@@ -2892,7 +2941,7 @@ type FolderCheck struct {
 
 func (x *FolderCheck) Reset() {
 	*x = FolderCheck{}
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[34]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2904,7 +2953,7 @@ func (x *FolderCheck) String() string {
 func (*FolderCheck) ProtoMessage() {}
 
 func (x *FolderCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_bonfire_v1_ledger_proto_msgTypes[34]
+	mi := &file_bonfire_v1_ledger_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2917,7 +2966,7 @@ func (x *FolderCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FolderCheck.ProtoReflect.Descriptor instead.
 func (*FolderCheck) Descriptor() ([]byte, []int) {
-	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{34}
+	return file_bonfire_v1_ledger_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *FolderCheck) GetDir() string {
@@ -3151,7 +3200,10 @@ const file_bonfire_v1_ledger_proto_rawDesc = "" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
 	"\x06env_id\x18\x02 \x01(\tR\x05envId\x12\x10\n" +
-	"\x03dir\x18\x03 \x01(\tR\x03dir\"6\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\".\n" +
+	"\rRemoveProject\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\"6\n" +
 	"\vCheckFolder\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x10\n" +
 	"\x03dir\x18\x02 \x01(\tR\x03dir\"o\n" +
@@ -3209,7 +3261,7 @@ func file_bonfire_v1_ledger_proto_rawDescGZIP() []byte {
 }
 
 var file_bonfire_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_bonfire_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_bonfire_v1_ledger_proto_goTypes = []any{
 	(TaskState)(0),                // 0: bonfire.v1.TaskState
 	(LedgerSource)(0),             // 1: bonfire.v1.LedgerSource
@@ -3249,11 +3301,12 @@ var file_bonfire_v1_ledger_proto_goTypes = []any{
 	(*BrowseFolders)(nil),         // 35: bonfire.v1.BrowseFolders
 	(*FolderList)(nil),            // 36: bonfire.v1.FolderList
 	(*AddProject)(nil),            // 37: bonfire.v1.AddProject
-	(*CheckFolder)(nil),           // 38: bonfire.v1.CheckFolder
-	(*FolderCheck)(nil),           // 39: bonfire.v1.FolderCheck
-	(*Attachment)(nil),            // 40: bonfire.v1.Attachment
-	(*SessionRef)(nil),            // 41: bonfire.v1.SessionRef
-	(*Handoff)(nil),               // 42: bonfire.v1.Handoff
+	(*RemoveProject)(nil),         // 38: bonfire.v1.RemoveProject
+	(*CheckFolder)(nil),           // 39: bonfire.v1.CheckFolder
+	(*FolderCheck)(nil),           // 40: bonfire.v1.FolderCheck
+	(*Attachment)(nil),            // 41: bonfire.v1.Attachment
+	(*SessionRef)(nil),            // 42: bonfire.v1.SessionRef
+	(*Handoff)(nil),               // 43: bonfire.v1.Handoff
 }
 var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	6,  // 0: bonfire.v1.Project.locations:type_name -> bonfire.v1.ProjectLocation
@@ -3261,7 +3314,7 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	8,  // 2: bonfire.v1.Task.acceptance:type_name -> bonfire.v1.TaskAcceptance
 	9,  // 3: bonfire.v1.TaskAcceptance.criteria:type_name -> bonfire.v1.TaskCriterion
 	10, // 4: bonfire.v1.TaskAcceptance.evidence:type_name -> bonfire.v1.TaskEvidence
-	40, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
+	41, // 5: bonfire.v1.TaskEvidence.blob:type_name -> bonfire.v1.Attachment
 	1,  // 6: bonfire.v1.LedgerEntry.source:type_name -> bonfire.v1.LedgerSource
 	2,  // 7: bonfire.v1.LedgerNote.kind:type_name -> bonfire.v1.LedgerNoteKind
 	11, // 8: bonfire.v1.LedgerPageReply.entries:type_name -> bonfire.v1.LedgerEntry
@@ -3272,11 +3325,11 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	0,  // 13: bonfire.v1.EditTask.state:type_name -> bonfire.v1.TaskState
 	10, // 14: bonfire.v1.EditTask.evidence:type_name -> bonfire.v1.TaskEvidence
 	23, // 15: bonfire.v1.EditTask.tools:type_name -> bonfire.v1.TaskTools
-	41, // 16: bonfire.v1.SwapFireKeeper.previous:type_name -> bonfire.v1.SessionRef
+	42, // 16: bonfire.v1.SwapFireKeeper.previous:type_name -> bonfire.v1.SessionRef
 	3,  // 17: bonfire.v1.SwapFireKeeper.handoff:type_name -> bonfire.v1.FireKeeperSwapHandoff
 	26, // 18: bonfire.v1.FireKeeperSwapStatus.request:type_name -> bonfire.v1.SwapFireKeeper
 	4,  // 19: bonfire.v1.FireKeeperSwapStatus.phase:type_name -> bonfire.v1.FireKeeperSwapPhase
-	41, // 20: bonfire.v1.FireKeeperSwapStatus.replacement:type_name -> bonfire.v1.SessionRef
+	42, // 20: bonfire.v1.FireKeeperSwapStatus.replacement:type_name -> bonfire.v1.SessionRef
 	13, // 21: bonfire.v1.AgentLedgerRequest.page:type_name -> bonfire.v1.LedgerPage
 	15, // 22: bonfire.v1.AgentLedgerRequest.notes:type_name -> bonfire.v1.LedgerNotes
 	18, // 23: bonfire.v1.AgentLedgerRequest.add:type_name -> bonfire.v1.AddLedgerEntry
@@ -3288,7 +3341,7 @@ var file_bonfire_v1_ledger_proto_depIdxs = []int32{
 	11, // 29: bonfire.v1.AgentLedgerReply.entry:type_name -> bonfire.v1.LedgerEntry
 	12, // 30: bonfire.v1.AgentLedgerReply.note:type_name -> bonfire.v1.LedgerNote
 	7,  // 31: bonfire.v1.AgentLedgerReply.task:type_name -> bonfire.v1.Task
-	42, // 32: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
+	43, // 32: bonfire.v1.AgentLedgerReply.handoff:type_name -> bonfire.v1.Handoff
 	11, // 33: bonfire.v1.ProjectContextReply.entries:type_name -> bonfire.v1.LedgerEntry
 	33, // 34: bonfire.v1.ReportGitCommits.commits:type_name -> bonfire.v1.GitCommit
 	34, // 35: bonfire.v1.FolderList.folders:type_name -> bonfire.v1.FolderEntry
@@ -3335,7 +3388,7 @@ func file_bonfire_v1_ledger_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bonfire_v1_ledger_proto_rawDesc), len(file_bonfire_v1_ledger_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   35,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

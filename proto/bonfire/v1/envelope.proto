@@ -209,6 +209,7 @@ message Envelope {
     AddProject add_project = 871;
     CheckFolder check_folder = 872;
     FolderCheck folder_check = 873;
+    RemoveProject remove_project = 874;
 
     PluginState plugin_state = 950;
     PluginRequest plugin_request = 951;

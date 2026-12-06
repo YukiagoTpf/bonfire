@@ -93,7 +93,7 @@ message Error {
 | 760–779 | 电脑前有没有人：`InputIdleRequest` 760、`InputIdle` 761 |
 | 780–799 | agent 的动作：现在只有停掉后台任务 `StopBackgroundTask` 780 |
 | 800–849 | 无界面运行时（能力 `runtime`）：`ForkSession` 800（应答 `SessionSummary` 241）、`ListImportableSessions` 802、`ImportableSessionList` 803、`SideQuestion` 804、`SideQuestionReply` 805、`ReleaseSession` 806（应答 `Ok` 110） |
-| 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节）。目录请求为 `BrowseFolders` 869、`FolderList` 870、`AddProject` 871、`CheckFolder` 872、`FolderCheck` 873 |
+| 850–899 | 项目、任务、账本与 Fire Keeper（第 5.9 节）。目录请求为 `BrowseFolders` 869、`FolderList` 870、`AddProject` 871、`CheckFolder` 872、`FolderCheck` 873，移除项目 `RemoveProject` 874 |
 | 900–949 | 预留：信箱与队伍 v2 |
 | 950–969 | 机器插件管理（第 11.13 节）。单独分段，因为它同时走客户端和机器连接，且与环境自己的 400 段请求分开协商 |
 | 970–989 | Firelink 插件进程合同、agent 工具调用和 owner 审批（第 11.14 节） |
@@ -135,6 +135,7 @@ message Error {
 | `runtime` | daemon（`DaemonHello`）、hub（两种 Welcome）、网页与桌面（`ClientHello`） | 无界面运行时：结构化 `AgentCaps`、`INTERACTION_VIA_RUNTIME`、表单交互 `FormRequest` 和 800–849 号段请求（第 7.1、8.5、11.1 节） |
 | `ledger` | hub（两种 Welcome）、daemon（`DaemonHello`）、网页、桌面、iOS（`ClientHello`） | 项目和任务的 fleet 字段、账本请求和订阅。hub 的 `DaemonWelcome` 接受 `repo_key`；daemon 的 `DaemonHello` 支持在运行时直接启动 Fire Keeper（第 5.9 节） |
 | `add_project` | 客户端和 daemon 握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。支持的环境在 `EnvInfo.caps` 中列出 `folders`（第 5.9 节） |
+| `remove_project` | 客户端握手时声明 | hub 支持 `ledger` 时在 `Welcome` 中回给声明此能力的 owner。没有这一项时客户端不显示「移除项目」（第 5.9 节） |
 | `folders` | herdr 和运行时环境，含在线 WSL | 此环境接受 `BrowseFolders`、`CheckFolder`。插件环境省略此项 |
 | `ledger_sync` | daemon（`DaemonHello`）、hub（`DaemonWelcome`） | 仓库根目录、项目上下文和 Git 提交流水（第 5.9 节） |
 | `fire_keeper_swap` | 网页、桌面、iOS、Android（`ClientHello`）、hub（仅对报了此项的 owner 回 `Welcome`）、daemon（运行时的 `EnvInfo.caps`） | 更换 Fire Keeper 的启动配置和查看进度（第 5.9 节） |
@@ -780,6 +781,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 - owner 通过 `BrowseFolders{machine_id, env_id, path, query, limit}` 取建议或补全路径。hub 转给目标环境，在返回的 `FolderList` 中给已添加的目录填上 `project_id`。只匹配同一台电脑、同一环境中的确切目录。
 - owner 发 `AddProject{machine_id, env_id, dir}`。hub 用 `CheckFolder` 核实目录，将 daemon 返回的 `dir` 作为项目根。重复添加回同一个 `Project`（860）。新项目随 fleet 发布，即使还没有会话。
+- owner 发 `RemoveProject{project_id}`（874），回 `Ok`。hub 把项目归档（不在 fleet 里，对它发墓碑），运行中和已结束的会话按剩下的项目根重新归属，没有就留空。任务、流水、沉淀和转交留在归档的项目上。之后再 `AddProject` 同一个目录，回原来的 id，归档的数据跟着回来（`ledger.md` 第 2.8 节）。项目不存在或已归档回 `not_found`。
 - 身份为 `dir:<machine_id>:<env_id>:<根目录>`。默认名取目录名。Git 检出根和分支只供显示，规范化远端放在 `Project.remote`。相同远端的多个检出各有项目。
 - 会话归入同一电脑、环境中包含其工作目录的最深项目根。Windows 路径忽略大小写，两种分隔符等价。添加目录时立即更新运行中和已结束会话的归属。没有匹配目录时 `project_id` 留空，Fire Keeper 始终独立。
 - daemon 可继续上报 `repo_key` 和 `repo_root`。省略 `repo_key` 保留已有仓库信息，空串表示当前没有仓库。项目和任务共用 fleet 修订号。旧客户端和串联不收账本字段。

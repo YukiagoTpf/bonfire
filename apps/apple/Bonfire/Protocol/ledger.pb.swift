@@ -1113,6 +1113,23 @@ public nonisolated struct Bonfire_V1_AddProject: Sendable {
   public init() {}
 }
 
+/// Owner only. Takes a project off the list (docs/ledger.md §2.8). The hub
+/// archives it instead of deleting it: running and ended sessions move to the
+/// deepest remaining project root or to none, while its tasks, ledger, notes
+/// and handoffs stay with the archived project. Adding the same folder again
+/// (AddProject) restores it with its ID. Reply: Ok.
+public nonisolated struct Bonfire_V1_RemoveProject: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var projectID: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
 /// Hub to daemon, for AddProject: is dir a readable folder, and which
 /// checkout is it in. Reply: FolderCheck.
 public nonisolated struct Bonfire_V1_CheckFolder: Sendable {
@@ -2920,6 +2937,36 @@ nonisolated extension Bonfire_V1_AddProject: SwiftProtobuf.Message, SwiftProtobu
     if lhs.machineID != rhs.machineID {return false}
     if lhs.envID != rhs.envID {return false}
     if lhs.dir != rhs.dir {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Bonfire_V1_RemoveProject: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".RemoveProject"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}project_id\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.projectID) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.projectID.isEmpty {
+      try visitor.visitSingularStringField(value: self.projectID, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Bonfire_V1_RemoveProject, rhs: Bonfire_V1_RemoveProject) -> Bool {
+    if lhs.projectID != rhs.projectID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

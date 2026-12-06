@@ -120,8 +120,13 @@ func TestProjectsUnsplitRequiresStoppedHub(t *testing.T) {
 		}
 		return projects
 	}
-	if projects := readProjects(); len(projects) != 2 {
-		t.Fatalf("serve did not retain both migrated folders: %v", projects)
+	migrated := readProjects()
+	if len(migrated) != 1 || migrated[0].Key != original.Id {
+		t.Fatalf("serve did not retain one project for the original: %v", migrated)
+	}
+	folder := new(pb.Project)
+	if err := proto.Unmarshal(migrated[0].Data, folder); err != nil || len(folder.Locations) != 1 || folder.Locations[0].Dir != "/first" {
+		t.Fatalf("migrated folder: %v, %v", folder, err)
 	}
 	if out, err := run("projects", "unsplit"); err != nil {
 		t.Fatalf("offline unsplit: %v, %s", err, out)

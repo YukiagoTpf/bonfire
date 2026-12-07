@@ -1741,12 +1741,16 @@ extension Hubs {
     // MARK: - Add Project (docs/ledger.md §2, docs/protocol.md §5.9)
 
     /// Online environments eligible to browse and add projects from (`Env.caps` lists `"folders"`).
-    func addProjectPlaces(in hubId: String? = nil) -> [AddProjectPlace] {
+    /// Machine-first Add Project targets (spec R2/R3): one row per visible
+    /// online machine targeting its runtime env (which advertises folders),
+    /// plus folder-capable plugin envs; machines without a usable runtime
+    /// come back as disabled `missingRuntime` rows.
+    func addProjectPicks(in hubId: String? = nil) -> [MachinePick] {
         let targetHubs = hubId.flatMap { hub($0).map { [$0] } } ?? hubs
         return targetHubs.flatMap { h in
-            eligibleAddProjectPlaces(
+            MachinePicks.addProjectPicks(
                 hubId: h.id,
-                isOnline: h.demo ? !h.debugOffline : h.status.isOnline,
+                isHubOnline: h.demo ? !h.debugOffline : h.status.isOnline,
                 role: h.account.role,
                 hasAddProject: h.hasAddProject,
                 fleet: h.fleet
@@ -1754,9 +1758,10 @@ extension Hubs {
         }
     }
 
-    /// True when the scoped hub (or any hub) allows adding a project here and has an eligible env.
+    /// True when the scoped hub (or any hub) allows adding a project and has
+    /// at least one available machine-runtime or plugin target.
     func canAddProject(in hubId: String?) -> Bool {
-        !addProjectPlaces(in: hubId).isEmpty
+        addProjectPicks(in: hubId).contains { $0.available }
     }
 
     /// Lists suggested folders or subfolder completions on an environment (`BrowseFolders`).

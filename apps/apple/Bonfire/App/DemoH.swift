@@ -180,6 +180,15 @@ extension DemoFleet {
         }
         f.envs["my-mac/runtime"] = rtEnv
 
+        // my-pc's runtime too, so every demo machine is a valid R2 target.
+        f.envs["my-pc/runtime"] = Bonfire_V1_Env.with {
+            $0.machineID = "my-pc"
+            $0.envID = "runtime"
+            $0.hostKind = "runtime"
+            $0.status = .online
+            $0.caps = ["start", "folders"]
+        }
+
         // Canonical L3 projects (docs/layout.md §12.7).
         f.projects = [
             "proj-bonfire": .with {
@@ -366,7 +375,7 @@ extension DemoFleet {
             $0.envID = "runtime"
             $0.hostKind = "runtime"
             $0.status = .online
-            $0.caps = ["ledger"]
+            $0.caps = ["ledger", "fire_keeper_swap", "start", "send", "folders"]
         }
 
         func ref(_ id: String) -> SessionRef {

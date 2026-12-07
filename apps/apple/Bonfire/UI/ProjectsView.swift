@@ -199,13 +199,23 @@ struct ProjectsView: View {
         var all: [SearchAction] = []
         if let new = actions.newSession {
             all.append(SearchAction(id: "new", title: "新建会话", symbol: "plus", words: ["新建", "会话", "new", "start"]) { new(NewSessionSeed()) })
+            // R2/R3: one search action per machine runtime target (and plugin
+            // env); herdr envs and machines without a runtime are not offered.
             for h in hubs.hubs where h.account.role == "owner" {
-                for e in h.fleet.envs.values where e.status == .online && EnvCaps(e).start && hubs.shows(h, machineID: e.machineID) {
-                    let m = h.fleet.machines[e.machineID]?.name ?? e.machineID
-                    let place = e.envID == "native" ? m : "\(m) · \(e.envID)"
-                    all.append(SearchAction(id: "new|\(h.id)|\(e.machineID)|\(e.envID)", title: "在 \(place) 上新建会话", symbol: "desktopcomputer",
-                                            words: [m.lowercased(), e.envID.lowercased(), "新建"]) {
-                        new(NewSessionSeed(hubId: h.id, machineId: e.machineID, envId: e.envID))
+                let picks = MachinePicks.startPicks(
+                    hubId: h.id,
+                    isHubOnline: h.demo ? !h.debugOffline : h.status.isOnline,
+                    role: h.account.role,
+                    fleet: h.fleet
+                ) { hubs.shows(h, machineID: $0) }
+                for p in picks where p.available {
+                    all.append(SearchAction(
+                        id: "new|\(p.hubId)|\(p.machineId)|\(p.envId)",
+                        title: "在 \(p.label) 上新建会话",
+                        symbol: "desktopcomputer",
+                        words: [p.label.lowercased(), p.machineId.lowercased(), p.envId.lowercased(), "新建"]
+                    ) {
+                        new(NewSessionSeed(hubId: p.hubId, machineId: p.machineId, envId: p.envId))
                     })
                 }
             }
@@ -413,33 +423,122 @@ private struct RemoveProjectConfirmation: ViewModifier {
     }
 }
 
-/// A new session in a project (docs/layout.md §3.3): where its latest
-/// session ran, or from its canonical project locations when it has no
-/// sessions yet (first location prefilled, all locations in `locationCwds`).
+/// A new session in a project (docs/layout.md §3.3, spec R2): the seed names
+/// the project's machine and that machine's runtime env (host_kind "runtime",
+/// resolved by `MachineGroups`). The cwd is the project directory on that
+/// machine; `native` and `runtime` share one filesystem per R1. All known
+/// location directories are carried in `locationCwds` keyed by their recorded
+/// `"hubId|machine/env"` so switching machines in the sheet prefills a dir.
+/// With a fleet that has no runtime on the chosen machine this returns nil:
+/// the caller hides the start action and the picker shows the R3 guidance,
+/// never targeting the herdr env silently.
 func newSessionSeed(_ p: Project, fleet: Fleet? = nil) -> NewSessionSeed? {
     var locationCwds: [String: String] = [:]
-    var eligibleLocs: [Bonfire_V1_ProjectLocation] = []
+    /// Machine id -> hub id that owns the project presence.
+    var hubByMachine: [String: String] = [:]
+    /// Machine id -> project directories in canonical-location order.
+    var dirsByMachine: [String: [String]] = [:]
+
     if let hubId = p.hubId, let hp = p.hubProject {
         for loc in hp.locations where !loc.dir.isEmpty {
-            if let fleet {
-                if let env = fleet.envs["\(loc.machineID)/\(loc.envID)"] {
-                    guard env.status == .online, EnvCaps(env).start else { continue }
-                }
-                if let machine = fleet.machines[loc.machineID], !machine.online { continue }
-            }
-            eligibleLocs.append(loc)
             locationCwds["\(hubId)|\(loc.machineID)/\(loc.envID)"] = loc.dir
+            dirsByMachine[loc.machineID, default: []].append(loc.dir)
+            hubByMachine[loc.machineID] = hubId
         }
     }
-    if let h = (p.running.isEmpty ? p.sessions : p.running).filter(\.canStart).max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs }) {
-        let s = h.session
+    for s in p.sessions where !s.session.cwd.isEmpty {
+        let mid = s.session.ref.machineID
+        locationCwds["\(s.hubId)|\(mid)/\(s.session.ref.envID)"] = s.session.cwd
+        if !(dirsByMachine[mid] ?? []).contains(s.session.cwd) {
+            dirsByMachine[mid, default: []].append(s.session.cwd)
+        }
+        hubByMachine[mid] = s.hubId
+    }
+
+    let activeSessions = p.running.isEmpty ? p.sessions : p.running
+    let latestStartable = activeSessions.filter(\.canStart)
+        .max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs })
+
+    // Candidate machines in priority order: the latest startable session's
+    // machine, canonical locations in order, then any known directory machine.
+    var candidates: [(hubId: String, machineId: String)] = []
+    var seenCandidates = Set<String>()
+    func addCandidate(_ hubId: String, _ machineId: String) {
+        guard !machineId.isEmpty else { return }
+        let key = hubId + "|" + machineId
+        guard seenCandidates.insert(key).inserted else { return }
+        candidates.append((hubId, machineId))
+    }
+    if let latest = latestStartable {
+        addCandidate(latest.hubId, latest.session.ref.machineID)
+    }
+    if let hp = p.hubProject {
+        for loc in hp.locations where !loc.dir.isEmpty {
+            addCandidate(p.hubId ?? hubByMachine[loc.machineID] ?? "", loc.machineID)
+        }
+    }
+    for mid in dirsByMachine.keys.sorted() {
+        addCandidate(hubByMachine[mid] ?? p.hubId ?? "", mid)
+    }
+    guard let firstCandidate = candidates.first else { return nil }
+
+    var chosenHubId = firstCandidate.hubId
+    var chosenMachine = firstCandidate.machineId
+    var envId = ""
+
+    if let fleet {
+        // R2/R3: choose the first candidate machine that reports a runtime.
+        // A project presence on a runtime-less machine must not fall back to
+        // that machine's herdr env; with no runtime anywhere the seed is nil.
+        guard let chosen = candidates.first(where: {
+            MachineGroups.runtimeEnv(in: fleet, machineId: $0.machineId) != nil
+        }) else { return nil }
+        chosenHubId = chosen.hubId
+        chosenMachine = chosen.machineId
+        if let runtime = MachineGroups.startableRuntime(in: fleet, machineId: chosenMachine)
+            ?? MachineGroups.runtimeEnv(in: fleet, machineId: chosenMachine) {
+            envId = runtime.envID
+        } else {
+            return nil
+        }
+    } else {
+        // No fleet in this context (e.g. a context menu without a hold): keep
+        // the priority candidate's recorded env; the sheet remaps to runtime.
+        envId = latestStartable?.session.ref.envID
+            ?? p.hubProject?.locations.first(where: { $0.machineID == chosenMachine })?.envID
+            ?? "runtime"
+    }
+
+    // Best cwd on the chosen machine: a location recorded for the runtime
+    // env, else the latest session cwd there, else the first known directory.
+    let cwd: String = {
+        if let hp = p.hubProject,
+           let match = hp.locations.first(where: { $0.machineID == chosenMachine && $0.envID == envId && !$0.dir.isEmpty }) {
+            return match.dir
+        }
+        if let s = latestStartable,
+           s.hubId == chosenHubId,
+           s.session.ref.machineID == chosenMachine,
+           !s.session.cwd.isEmpty {
+            return s.session.cwd
+        }
+        return dirsByMachine[chosenMachine]?.first ?? ""
+    }()
+    if !cwd.isEmpty {
+        locationCwds["\(chosenHubId)|\(chosenMachine)/\(envId)"] = cwd
+    }
+
+    if let latest = latestStartable,
+       latest.hubId == chosenHubId,
+       latest.session.ref.machineID == chosenMachine {
+        let s = latest.session
         let ws = s.workspaceName.trimmingCharacters(in: .whitespaces)
-        return NewSessionSeed(hubId: h.hubId, machineId: s.ref.machineID, envId: s.ref.envID, cwd: s.cwd,
-                              launcher: s.launcher, agent: s.agent, workspace: ws == p.name ? ws : "",
+        return NewSessionSeed(hubId: chosenHubId, machineId: chosenMachine, envId: envId, cwd: cwd,
+                              launcher: s.launcher, agent: s.agent,
+                              workspace: ws == p.name ? ws : "",
                               locationCwds: locationCwds)
     }
-    guard let hubId = p.hubId, let first = eligibleLocs.first else { return nil }
-    return NewSessionSeed(hubId: hubId, machineId: first.machineID, envId: first.envID, cwd: first.dir,
+    return NewSessionSeed(hubId: chosenHubId, machineId: chosenMachine, envId: envId, cwd: cwd,
                           locationCwds: locationCwds)
 }
 

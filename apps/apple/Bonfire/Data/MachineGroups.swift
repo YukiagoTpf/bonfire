@@ -147,13 +147,22 @@ enum MachineGroups {
     }
 
     /// R2/R3 runtime resolution: the machine's env with the same machine id
-    /// and `host_kind == "runtime"`. Fleets from older daemons or demo
-    /// fixtures may omit `host_kind`; an env whose id is `"runtime"` and is
-    /// not a herdr env is accepted as the runtime in that case.
+    /// and `host_kind == "runtime"`. Prefer the canonical env id `"runtime"`,
+    /// then a runtime-kind env that advertises `start`, then any runtime-kind
+    /// env. Fleets from older daemons or demo fixtures may omit `host_kind`;
+    /// an env whose id is `"runtime"` and is not a herdr env is accepted in
+    /// that case.
     static func runtimeEnv(in fleet: Fleet, machineId: String) -> Bonfire_V1_Env? {
         let envs = fleet.envs.values.filter { $0.machineID == machineId }
-        if let runtime = envs.first(where: { $0.hostKind == runtimeHostKind }) {
-            return runtime
+        let runtimeKind = envs.filter { $0.hostKind == runtimeHostKind }
+        if let canonical = runtimeKind.first(where: { $0.envID == runtimeEnvID }) {
+            return canonical
+        }
+        if let startable = runtimeKind.first(where: { EnvCaps($0).start }) {
+            return startable
+        }
+        if let anyRuntime = runtimeKind.first {
+            return anyRuntime
         }
         return envs.first { $0.envID == runtimeEnvID && $0.hostKind != "herdr" }
     }

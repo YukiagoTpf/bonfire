@@ -297,11 +297,13 @@ private func canUpdate(_ hub: Hub, _ m: Bonfire_V1_Machine) -> Bool {
     hub.account.role == "owner" && !hub.isStale && m.online && m.updatesItself && m.latestBuild > m.daemonBuild
 }
 
-/// A new session on a machine: its first environment that is up.
+/// A new session on a machine (spec R2): the machine's same-machine runtime
+/// env. There is no herdr fallback; a machine without a usable runtime offers
+/// no direct start here (the New Session picker shows the R3 enable guidance).
 private func startSeed(_ hub: Hub, _ fleet: Fleet, _ m: Bonfire_V1_Machine) -> NewSessionSeed? {
     guard hub.account.role == "owner", !hub.isStale,
-          let e = fleet.envs(of: m.machineID).first(where: { $0.status == .online && EnvCaps($0).start }) else { return nil }
-    return NewSessionSeed(hubId: hub.id, machineId: m.machineID, envId: e.envID)
+          let runtime = MachineGroups.startableRuntime(in: fleet, machineId: m.machineID) else { return nil }
+    return NewSessionSeed(hubId: hub.id, machineId: m.machineID, envId: runtime.envID)
 }
 
 extension Fleet {

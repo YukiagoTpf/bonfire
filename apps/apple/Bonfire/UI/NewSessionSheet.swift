@@ -30,16 +30,9 @@ struct NewSessionSheet: View {
     /// Starts it: the session's page shows at once (Starting).
     let onStart: (Starting) -> Void
 
-    /// An environment a session can start in.
-    private struct Place: Hashable {
-        let hubId: String
-        let machineId: String
-        let envId: String
-        let label: String
-        let herdr: Bool
-    }
-
-    @State private var place: Place?
+    /// The picked machine-first target (a machine's runtime env or a plugin
+    /// env); see `MachinePick` and spec R2/R3.
+    @State private var place: MachinePick?
     @State private var launchers: [Bonfire_V1_Launcher] = []
     @State private var launcher: String?
     @State private var cwd = ""
@@ -74,16 +67,18 @@ struct NewSessionSheet: View {
     @State private var photos: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
 
-    private var places: [Place] {
+    /// Machine-first start targets (R2/R3): online owner hubs, one row per
+    /// visible machine targeting its same-machine runtime env, plus
+    /// start-capable plugin envs. herdr envs are excluded; a machine without
+    /// a usable runtime is a disabled `missingRuntime` row.
+    private var places: [MachinePick] {
         hubs.scopedHubs.filter { $0.status.isOnline && $0.account.role == "owner" }.flatMap { h in
-            // Only where a session can start: herdr, or a plugin that says it can (docs/protocol.md §11.11).
-            h.fleet.envs.values.filter { $0.status == .online && EnvCaps($0).start && hubs.shows(h, machineID: $0.machineID) }
-                .sorted { ($0.machineID, $0.envID) < ($1.machineID, $1.envID) }
-                .map { e in
-                    let m = h.fleet.machines[e.machineID]?.name ?? e.machineID
-                    return Place(hubId: h.id, machineId: e.machineID, envId: e.envID,
-                                 label: e.envID == "native" ? m : "\(m) · \(e.envID)", herdr: EnvCaps(e).herdr)
-                }
+            MachinePicks.startPicks(
+                hubId: h.id,
+                isHubOnline: true,
+                role: h.account.role,
+                fleet: h.fleet
+            ) { hubs.shows(h, machineID: $0) }
         }
     }
 
@@ -122,7 +117,7 @@ struct NewSessionSheet: View {
 
     /// Words, files, or both; the files on the computer already.
     private var canStart: Bool {
-        place != nil && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
+        place?.available == true && launcher != nil && !cwd.trimmingCharacters(in: .whitespaces).isEmpty
             && (!prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !outgoing.files.isEmpty) && outgoing.ready
     }
 
@@ -183,7 +178,12 @@ struct NewSessionSheet: View {
 
     private var bottom: some View {
         VStack(spacing: 10) {
-            if launchersFailed, let p = place {
+            if let p = place, p.missingRuntime {
+                NoticeLine(kind: .warning, text: MachinePicks.runtimeMissingMessage)
+                    .font(.footnote)
+                    .noticeSurface()
+                    .transition(.blurReplace)
+            } else if launchersFailed, let p = place {
                 NoticeLine(kind: .error, text: "读不到 \(p.label) 上的 agent",
                            action: NoticeAction(label: "再读一次 agent") { Task { await loadLaunchers() } })
                     .font(.footnote)
@@ -218,13 +218,20 @@ struct NewSessionSheet: View {
     private var machineRow: some View {
         Menu {
             Picker("电脑", selection: $place) {
-                ForEach(places, id: \.self) { Text($0.label).tag(Optional($0)) }
+                ForEach(places, id: \.self) { p in
+                    Text(p.label + (p.missingRuntime ? "（未启用 runtime）" : ""))
+                        .tag(Optional(p))
+                        .disabled(p.missingRuntime)
+                }
             }
             .pickerStyle(.inline)
         } label: {
-            PickRow(symbol: "desktopcomputer", text: place?.label ?? "选择电脑", placeholder: place == nil)
+            PickRow(symbol: "desktopcomputer", text: place?.label ?? "选择电脑",
+                    detail: place?.missingRuntime == true ? "runtime 不可用" : nil,
+                    placeholder: place == nil)
         }
         .disabled(places.isEmpty)
+        .accessibilityLabel("选择电脑")
     }
 
     private var projectRow: some View {
@@ -257,7 +264,7 @@ struct NewSessionSheet: View {
             PickRow(symbol: "folder", text: cwd.isEmpty ? "选择项目" : lastComponent(cwd),
                     detail: cwd.isEmpty ? nil : workspace.isEmpty ? cwd : "工作区 \(workspace) · \(cwd)", placeholder: cwd.isEmpty)
         }
-        .disabled(place == nil)
+        .disabled(place?.available != true)
     }
 
     private var agentRow: some View {
@@ -270,16 +277,27 @@ struct NewSessionSheet: View {
             .pickerStyle(.inline)
         } label: {
             let l = launchers.first { $0.name == launcher }
-            PickRow(symbol: "sparkle", text: l.map(launcherName) ?? (place == nil ? "选择 agent" : launchersFailed ? "读不到 agent" : "正在读取 agent…"),
-                    placeholder: l == nil)
+            let agentText: String
+            if l != nil {
+                agentText = l.map(launcherName) ?? ""
+            } else if place?.missingRuntime == true {
+                agentText = "runtime 不可用"
+            } else if place == nil {
+                agentText = "选择 agent"
+            } else if launchersFailed {
+                agentText = "读不到 agent"
+            } else {
+                agentText = "正在读取 agent…"
+            }
+            PickRow(symbol: "sparkle", text: agentText, placeholder: l == nil)
         }
-        .disabled(launchers.isEmpty)
+        .disabled(launchers.isEmpty || place?.available == false)
     }
 
     /// The agents are being read: the box keeps the chips' and the add
     /// button's places meanwhile, so that it does not jump when they come.
     private var readingAgents: Bool {
-        place != nil && launcher == nil && !launchersFailed && !noLaunchers
+        place?.available == true && launcher == nil && !launchersFailed && !noLaunchers
     }
 
     private var composer: some View {
@@ -390,10 +408,14 @@ struct NewSessionSheet: View {
 
     // MARK: - Loading and starting
 
-    /// The seed's picks, else the first machine and its latest project.
+    /// The seed's picks, else the seed's machine resolved to its runtime,
+    /// else the first available machine and its latest project.
     private func pickSeed() {
         guard place == nil else { return }
-        place = places.first { $0.hubId == seed.hubId && $0.machineId == seed.machineId && $0.envId == seed.envId } ?? places.first
+        place = places.first { $0.hubId == seed.hubId && $0.machineId == seed.machineId && $0.envId == seed.envId }
+            ?? places.first { $0.hubId == seed.hubId && $0.machineId == seed.machineId && $0.available }
+            ?? places.first(where: { $0.available })
+            ?? places.first
         cwd = seed.cwd.isEmpty ? recent.first ?? "" : seed.cwd
         workspace = seedWorkspace
     }
@@ -408,7 +430,11 @@ struct NewSessionSheet: View {
 
     private func loadLaunchers() async {
         let previous = launchers.first { $0.name == launcher }
-        guard let p = place, let link = hubs.hub(p.hubId)?.link else { return }
+        guard let p = place, p.available, let link = hubs.hub(p.hubId)?.link else {
+            launchers = []
+            launcher = nil
+            return
+        }
         // Another machine: use the project's location there when known, else its latest directory.
         let key = "\(p.hubId)|\(p.machineId)/\(p.envId)"
         if !(p.hubId == seed.hubId && p.machineId == seed.machineId && p.envId == seed.envId) {
@@ -442,7 +468,7 @@ struct NewSessionSheet: View {
 
     /// Sends the files to the picked computer: those picked for another one
     /// go again; one that cannot take them drops them, saying so.
-    private func filesGo(to p: Place, _ link: HubLink) {
+    private func filesGo(to p: MachinePick, _ link: HubLink) {
         let env = p.machineId + "/" + p.envId
         outgoing.upload = { f in
             if f.size > Files.limit(for: f.mime) { throw HubError(code: "too_large", message: "文件太大了") }

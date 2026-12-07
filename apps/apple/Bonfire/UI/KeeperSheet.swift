@@ -11,7 +11,7 @@ struct KeeperSheet: View {
     let onDone: (_ hubId: String, _ key: String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    /// KeeperTarget.id.
+    /// KeeperMachineChoice.id.
     @State private var picked = ""
     @State private var text = ""
     @State private var busy = false
@@ -23,7 +23,7 @@ struct KeeperSheet: View {
         self.ask = ask
         self.onDone = onDone
         // Picked from the first frame: the pickers never show no choice.
-        _picked = State(initialValue: KeeperTargets.pick(Self.targets(hubs), ask)?.id ?? "")
+        _picked = State(initialValue: KeeperMachineChoices.pick(Self.choices(hubs), ask)?.id ?? "")
     }
 
     private static func targets(_ hubs: Hubs) -> [KeeperTarget] {
@@ -41,7 +41,15 @@ struct KeeperSheet: View {
         )
     }
 
-    private var targets: [KeeperTarget] { Self.targets(hubs) }
+    /// Machine-level choices (spec R2/R3): the KeeperTarget candidates are
+    /// projected onto machines, each targeting that machine's runtime env.
+    private static func choices(_ hubs: Hubs) -> [KeeperMachineChoice] {
+        KeeperMachineChoices.build(from: targets(hubs)) { hubId in
+            hubs.hub(hubId)?.fleet ?? Fleet()
+        }
+    }
+
+    private var choices: [KeeperMachineChoice] { Self.choices(hubs) }
 
     /// Layout H keeps the shorter 「派活」 title; spec R5 makes the role word
     /// Keeper in every layout (ui-guidelines 11.10 superseded 2026-12-07).
@@ -49,29 +57,38 @@ struct KeeperSheet: View {
     private var keeperWord: String { "Keeper" }
 
     var body: some View {
-        let targets = targets
-        let target = targets.first { $0.id == picked }
+        let choices = choices
+        let choice = choices.first { $0.id == picked }
         NavigationStack {
             Form {
-                if targets.isEmpty {
+                if choices.isEmpty {
                     Section {
                         NoticeLine(kind: .info, text: "还没有能开 \(keeperWord) 的项目。先自己开一个会话，项目就有了").font(.subheadline)
                     }
                 } else {
                     Section {
-                        Picker("项目", selection: projectBinding(targets)) {
-                            ForEach(KeeperTargets.projects(targets), id: \.self) { Text($0).tag($0) }
+                        Picker("项目", selection: projectBinding(choices)) {
+                            ForEach(KeeperMachineChoices.projectNames(choices), id: \.self) { name in
+                                Text(name).tag(name)
+                            }
                         }
-                        // Always shown, to see and change where it goes.
+                        // Always shown, to see and change the machine it goes to.
                         Picker("电脑", selection: $picked) {
-                            ForEach(targets.filter { $0.project == target?.project }) { t in Text(place(t)).tag(t.id) }
+                            ForEach(choices.filter { $0.project == choice?.project }) { c in
+                                Text(place(c)).tag(c.id)
+                                    .disabled(c.runtimeMissing)
+                            }
                         }
-                        if let target {
-                            Text(target.whereLine).font(.footnote).foregroundStyle(.secondary)
+                        if let choice {
+                            Text(choice.whereLine).font(.footnote).foregroundStyle(.secondary)
+                            if choice.runtimeMissing {
+                                NoticeLine(kind: .warning, text: MachinePicks.runtimeMissingMessage)
+                                    .font(.footnote)
+                            }
                         }
                     }
                     Section {
-                        TextField(h ? "派活给 \(target.map { HNames.projectKeeper($0.project) } ?? "Keeper")" : "想让 Keeper 做什么", text: $text, axis: .vertical)
+                        TextField(h ? "派活给 \(choice.map { HNames.projectKeeper($0.project) } ?? "Keeper")" : "想让 Keeper 做什么", text: $text, axis: .vertical)
                             .lineLimit(3...8)
                             .focused($focused)
                     }
@@ -87,15 +104,16 @@ struct KeeperSheet: View {
                     Button("取消", systemImage: "xmark") { dismiss() }.disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { send(target) } label: {
-                        if busy { ProgressView() } else { Label("发给 \(h ? target.map { HNames.projectKeeper($0.project) } ?? "Keeper" : "Keeper")", systemImage: "arrow.up") }
+                    Button { send(choice) } label: {
+                        if busy { ProgressView() } else { Label("发给 \(h ? choice.map { HNames.projectKeeper($0.project) } ?? "Keeper" : "Keeper")", systemImage: "arrow.up") }
                     }
-                    .disabled(busy || target == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(busy || choice == nil || choice?.runtimeMissing == true
+                             || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .onAppear {
                 // Fleets that came after the sheet was made.
-                if !targets.contains(where: { $0.id == picked }) { picked = KeeperTargets.pick(targets, ask)?.id ?? "" }
+                if !choices.contains(where: { $0.id == picked }) { picked = KeeperMachineChoices.pick(choices, ask)?.id ?? "" }
                 focused = true
             }
         }
@@ -104,38 +122,47 @@ struct KeeperSheet: View {
     }
 
     /// Another project: where the user came from if it is there too, else
-    /// its latest.
-    private func projectBinding(_ targets: [KeeperTarget]) -> Binding<String> {
-        Binding(get: { targets.first { $0.id == picked }?.project ?? "" },
-                set: { p in picked = KeeperTargets.pick(targets, KeeperAsk(project: p, at: ask.at))?.id ?? "" })
+    /// its latest machine.
+    private func projectBinding(_ choices: [KeeperMachineChoice]) -> Binding<String> {
+        Binding(get: { choices.first { $0.id == picked }?.project ?? "" },
+                set: { p in picked = KeeperMachineChoices.pick(choices, KeeperAsk(project: p, at: ask.at))?.id ?? "" })
     }
 
-    private func place(_ t: KeeperTarget) -> String {
-        let base = hubs.placeName(hubId: t.hubId, machineId: t.machineId, envId: t.envId, machine: t.machine)
-        let dupes = targets.filter { $0.project == t.project && $0.hubId == t.hubId && $0.machineId == t.machineId && $0.envId == t.envId }.count
-        if dupes > 1, !t.cwd.isEmpty {
-            return "\(base) · \(t.cwd)"
+    /// The machine picker's label: the machine name (the runtime env is the
+    /// implicit target per R2), the hub name when several Firelinks are
+    /// paired, and the directory only when same-named projects share a machine.
+    private func place(_ c: KeeperMachineChoice) -> String {
+        var parts = [c.machine]
+        if hubs.hubs.count > 1, let hubName = hubs.hub(c.hubId)?.name, !hubName.isEmpty {
+            parts.append(hubName)
         }
-        return base
+        let sameName = choices.filter { $0.project == c.project }
+        let dupMachine = sameName.filter { $0.hubId == c.hubId && $0.machineId == c.machineId }.count > 1
+        if dupMachine, !c.cwd.isEmpty {
+            parts.append(c.cwd)
+        }
+        return parts.joined(separator: " · ")
     }
 
-    private func send(_ t: KeeperTarget?) {
-        guard let t else { return }
+    private func send(_ c: KeeperMachineChoice?) {
+        guard let c, !c.runtimeMissing, !c.envId.isEmpty else { return }
         busy = true
         error = nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The directory the user came from, if that is the same project and place.
-        let sameProject = ask.projectId.map { !$0.isEmpty && $0 == t.projectId } ?? (ask.project == t.project)
-        let from = sameProject ? ask.at.flatMap {
-            $0.hubId == t.hubId && $0.machineId == t.machineId && $0.envId == t.envId ? $0.cwd : nil
-        } : nil
-        let cwd = from.flatMap { $0.isEmpty ? nil : $0 } ?? t.cwd
+        // The directory the user came from on the same machine; native and
+        // runtime share the filesystem (R1), so it is valid for the runtime.
+        let cwd: String
+        if let at = ask.at, at.hubId == c.hubId, at.machineId == c.machineId, !at.cwd.isEmpty {
+            cwd = at.cwd
+        } else {
+            cwd = c.cwd
+        }
         Task {
-            let r = await hubs.askKeeper(t.hubId, project: t.project, projectId: t.projectId,
-                                         machineId: t.machineId, envId: t.envId, cwd: cwd, text: words)
+            let r = await hubs.askKeeper(c.hubId, project: c.project, projectId: c.projectId,
+                                         machineId: c.machineId, envId: c.envId, cwd: cwd, text: words)
             busy = false
             switch r {
-            case .success(let key): onDone(t.hubId, key)
+            case .success(let key): onDone(c.hubId, key)
             case .failure(let f): error = (h ? "没发出去：" : "没发给 Keeper：") + f.text
             }
         }

@@ -20,7 +20,7 @@ import { useDispatchDraft } from "../place";
 
 /**
  * 「派活」 from the bar (layout H): pick the project, write what to do, and
- * it goes to that project's Smith (one is opened when it has none). The
+ * it goes to that project's Keeper (one is opened when it has none). The
  * project starts at `project`, else the first. What happened is said here.
  */
 export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { open: boolean; onOpenChange: (open: boolean) => void; onOpen: OpenSession; project?: string }) {
@@ -56,7 +56,7 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
     setDraft("");
     transport.askKeeper(project, text).then(
       (opened) => {
-        // A Smith started for this opens right away; one that was running says where it went.
+        // A Keeper started for this opens right away; one that was running says where it went.
         if (opened && !keeper) {
           onOpenChange(false);
           onOpen(opened);

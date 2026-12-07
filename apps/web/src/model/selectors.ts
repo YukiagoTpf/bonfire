@@ -50,8 +50,8 @@ export function projectKeepers(snapshot: HubSnapshot, projectId: string): Sessio
 }
 
 /**
- * The computer a new Smith of the project starts on, as the hub is asked
- * (net/HubTransport askKeeper): the running Smith's, else where the
+ * The computer a new Keeper of the project starts on, as the hub is asked
+ * (net/HubTransport askKeeper): the running Keeper's, else where the
  * project last ran, else its first known location.
  */
 export function smithMachine(snapshot: HubSnapshot, projectId: string): string | undefined {

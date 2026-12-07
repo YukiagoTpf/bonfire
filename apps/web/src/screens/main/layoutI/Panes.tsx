@@ -79,7 +79,7 @@ export function SessionPane(props: {
   onWorker: (id: string | undefined) => void;
   onWorkerFocus?: (inWorker: boolean) => void;
   onOpen: (id: string) => void;
-  /** Clicking the project crumb in a Leader header opens its Smith chat. */
+  /** Clicking the project crumb in a Leader header opens its Keeper chat. */
   onOpenSmith?: (projectKey: string) => void;
   onOpenProject?: (projectId: string) => void;
   /** Preview helper: start with the context popover expanded. */
@@ -385,10 +385,10 @@ function SessionPaneBody({
 }
 
 /**
- * A project's Smith chat (IA-1, ia-common rules 2, 3, 4):
- * - Header: project avatar + project name + multi-computer sub-line 「my-mac · dev-box」 + Smith controls + inspector toggle.
- * - Body: full-width Smith conversation (InlineLeader shows single event lines, no LeaderBoard beside it).
- * - Without a running Smith: show the start composer below the last conversation or empty state.
+ * A project's Keeper chat (IA-1, ia-common rules 2, 3, 4):
+ * - Header: project avatar + project name + multi-computer sub-line 「my-mac · dev-box」 + Keeper controls + inspector toggle.
+ * - Body: full-width Keeper conversation (InlineLeader shows single event lines, no LeaderBoard beside it).
+ * - Without a running Keeper: show the start composer below the last conversation or empty state.
  */
 export function SmithPane({
   repo,

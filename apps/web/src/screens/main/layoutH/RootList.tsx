@@ -52,7 +52,7 @@ export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => vo
     <EmptyState
       icon={AskKeeperIcon}
       title="还没有会话"
-      detail="派活给一个 Smith，它会拆成任务、开会话。"
+      detail="派活给一个 Keeper，它会拆成任务、开会话。"
       action={
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="primary" onClick={onDispatch}>
@@ -200,7 +200,7 @@ export function RootList({
             {rootTitle}
           </span>
           <div className="flex shrink-0 items-center gap-2">
-            <IconButton icon={AskKeeperIcon} size="sm" variant="ghost" label="派活给一个 Smith" onClick={onDispatch} />
+            <IconButton icon={AskKeeperIcon} size="sm" variant="ghost" label="派活给一个 Keeper" onClick={onDispatch} />
             {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
             <IconButton icon={SettingsIcon} size="sm" variant="ghost" label="管理" onClick={onManage} />
           </div>

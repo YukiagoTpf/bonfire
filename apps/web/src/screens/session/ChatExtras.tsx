@@ -24,7 +24,7 @@ export function withTarget(text: string, project: string | null): string {
  * What sits over a chat's input instead of the model and effort pills
  * (docs/layout.md 12.4):
  * - after 「@」, the projects that match; picking one sets where the next
- *   message is to be handed, shown as 「交给 acme-api Smith ×」;
+ *   message is to be handed, shown as 「交给 acme-api Keeper ×」;
  * - while it is idle and the field is empty, up to two quick replies,
  *   centred, which fill the field and are not sent (F18).
  */

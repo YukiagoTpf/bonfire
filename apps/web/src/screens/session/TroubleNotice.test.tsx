@@ -255,7 +255,7 @@ describe("TroubleNotice & trouble UI integration", () => {
     await act(async () => {
       findButton(host, "结束")?.click();
     });
-    expect(document.body.textContent).toContain(`结束「${keeper.project} Smith」？`);
+    expect(document.body.textContent).toContain(`结束「${keeper.project} Keeper」？`);
     const confirmBtns = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'));
     const confirmEnd = confirmBtns.find((b) => b.textContent?.trim() === "结束");
     expect(confirmEnd).toBeDefined();
@@ -287,7 +287,7 @@ describe("TroubleNotice & trouble UI integration", () => {
       </div>,
     );
 
-    expect(host.textContent).toContain("12 分钟没有进展 · 已告诉 Smith");
+    expect(host.textContent).toContain("12 分钟没有进展 · 已告诉 Keeper");
     expect(host.textContent).toContain("14 分钟没有进展 · 已告诉 Leader");
     expect(host.querySelector('[data-mark="asks"][data-tree-session="agy:l-checkout"]')).toBeNull();
     // Leader's checkbox/askPanel shouldn't show trouble notice when parentTold is true.
@@ -433,7 +433,7 @@ describe("TroubleNotice & trouble UI integration", () => {
 
     expect(host.textContent).not.toContain("打断并继续");
     expect(host.textContent).not.toContain("没有进展");
-    expect(host.textContent).not.toContain("已告诉 Smith");
+    expect(host.textContent).not.toContain("已告诉 Keeper");
     expect(host.textContent).not.toContain("已自动打断并继续过一次");
     const legacyBase = baseSnapshot();
     expect(legacyBase.hub.caps.trouble).toBe(true);

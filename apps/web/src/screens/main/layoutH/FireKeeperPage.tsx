@@ -269,7 +269,7 @@ export function FireKeeperPage({
   );
 }
 
-/** 「3 个 Smith · 6 个 Leader 在跑」 (ui-guidelines 11.8, with layout H's names); nothing when there is nothing. */
+/** 「3 个 Keeper · 6 个 Leader 在跑」 (ui-guidelines 11.8, with layout H's names); nothing when there is nothing. */
 export function fleetLine(hub: HubSnapshot): string {
   const smiths = keeperHome(hub).keepers.length;
   const leaders = leaderGroups(hub).reduce((n, g) => n + g.leaders.filter((l) => !l.ended).length, 0);
@@ -325,5 +325,5 @@ function FireKeeperSwapLine({ swap, pending }: { swap?: FireKeeperSwapView; pend
   );
 }
 
-/** Layout H's line when there is no Fire Keeper: dispatching goes through a project's Smith (docs/layout.md 12.3). */
+/** Layout H's line when there is no Fire Keeper: dispatching goes through a project's Keeper (docs/layout.md 12.3). */
 export const NO_FIRE_KEEPER_H = { detail: `还没有 ${NAMES.superAgent}。要派活，打开项目找它的 ${NAMES.keeperWord}。`, label: "去项目" };

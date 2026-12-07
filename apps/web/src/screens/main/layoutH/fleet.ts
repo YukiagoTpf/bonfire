@@ -10,7 +10,7 @@ export interface ProjectBranch {
   /** Display name of the project. */
   project: string;
   keepers: Array<{ keeper: Session; leaders: Session[] }>;
-  /** Leaders whose Smith is gone. */
+  /** Leaders whose Keeper is gone. */
   orphans: Session[];
 }
 
@@ -19,7 +19,7 @@ const running = (s: Session) => !s.ended && s.attention !== "archived";
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 
 /**
- * Project → Smith → its running Leaders. The order never follows state,
+ * Project → Keeper → its running Leaders. The order never follows state,
  * so a row stays where it first was (ui-guidelines 7.10): projects as
  * keeperHome orders the Smiths (pinned first, then by name), Leaders by
  * when they started. On a `ledger` hub, groups strictly by `projectId`

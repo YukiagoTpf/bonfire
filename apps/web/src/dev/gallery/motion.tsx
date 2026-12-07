@@ -612,7 +612,7 @@ function MessageSendMotion({ factor, reduced }: { factor: number; reduced: boole
                 ...t,
                 state: "done",
                 endedAt: NOW + 1_000,
-                blocks: [{ kind: "text", id: `${id}-reply`, text: "收到，已经交给 acme-api Smith 处理。" }],
+                blocks: [{ kind: "text", id: `${id}-reply`, text: "收到，已经交给 acme-api Keeper 处理。" }],
               }
             : t,
         ),
@@ -1093,7 +1093,7 @@ function NoticeMotion() {
       <div className="flex flex-col gap-2">
         {showDone ? (
           <Notice key={`done-${gen}`} tone="done" onDismiss={autoDismiss ? () => setShowDone(false) : undefined}>
-            已发给 acme-api Smith（完成提示 2 秒后消失）
+            已发给 acme-api Keeper（完成提示 2 秒后消失）
           </Notice>
         ) : null}
         {showInfo ? (

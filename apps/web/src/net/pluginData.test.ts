@@ -296,7 +296,7 @@ describe("source validation and display helpers", () => {
 
   it("formats roles and audit actions in Chinese", () => {
     expect(pluginRoleLabel("fire_keeper")).toBe("Fire Keeper");
-    expect(pluginRoleLabel("keeper")).toBe("Smith");
+    expect(pluginRoleLabel("keeper")).toBe("Keeper");
     expect(pluginAuditActionLabel("set_secret")).toBe("设置密钥");
     expect(pluginAuditActionLabel("install")).toBe("安装");
   });

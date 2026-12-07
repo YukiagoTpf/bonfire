@@ -328,8 +328,8 @@ describe("HubTransport", () => {
     t.stop();
   });
 
-  // The desktop started a Smith for a project without one and then could not open it: the reply names the Smith.
-  it("starts a project's Smith and resolves with it, already in the fleet", async () => {
+  // The desktop started a Keeper for a project without one and then could not open it: the reply names the Keeper.
+  it("starts a project's Keeper and resolves with it, already in the fleet", async () => {
     const { t, last } = setup();
     const solo = create(SessionSummarySchema, { ref: ref("claude:s"), agent: "claude", role: SessionRole.UNSPECIFIED, workspaceName: "acme-api", cwd: "/home/me/acme-api" });
     await online(last(), [solo]);

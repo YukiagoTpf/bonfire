@@ -243,12 +243,12 @@ export function SurfacesShowcase() {
                     <ListRow
                       size="lg"
                       avatar={<ProjectAvatar project="acme-api" repoAvatar={SAMPLE_PNG_BLUE} />}
-                      title="acme-api Smith"
+                      title="acme-api Keeper"
                       qualifier="my-mac"
                       subtitle={<StateLabel tone="working">2 个 Leader 在跑</StateLabel>}
                       detail="正在修登录超时，并检查连接池配置"
                       aside={<StateCounts waiting={1} working={2} fresh={0} />}
-                      label="acme-api Smith · my-mac"
+                      label="acme-api Keeper · my-mac"
                       onOpen={() => {}}
                     />
                   </li>
@@ -427,7 +427,7 @@ export function SurfacesShowcase() {
               <EmptyState
                 icon={Icons.AskKeeperIcon}
                 title="还没有进行中的任务"
-                detail="告诉 Fire Keeper 你的目标，它会帮你拆解并转交给对应项目的 Smith。"
+                detail="告诉 Fire Keeper 你的目标，它会帮你拆解并转交给对应项目的 Keeper。"
                 action={<Button variant="primary">开一个 Fire Keeper</Button>}
               />
             </div>

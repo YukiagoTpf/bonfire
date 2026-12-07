@@ -17,7 +17,7 @@ const INLINE_STATE_WORD: Record<IState, string> = {
 };
 
 /**
- * Where Smith started a Leader (ia-common rule 3, IA-1 UPDATE): a calm single
+ * Where Keeper started a Leader (ia-common rule 3, IA-1 UPDATE): a calm single
  * surface-filled row 「开了 Leader  …  工作中」 with its state mark and
  * hover-revealed chevron (no dashed hairlines).
  */

@@ -1297,7 +1297,7 @@ export class HubTransport implements Transport {
       }, KEEPER_TIMEOUT),
       MAYBE.keeper,
     );
-    // The Smith it went to, a new one too: kept until the fleet says so, so it can be opened right away.
+    // The Keeper it went to, a new one too: kept until the fleet says so, so it can be opened right away.
     return reply.body.case === "keeperReply" && reply.body.value.keeper ? this.remember(reply.body.value.keeper) : undefined;
   }
 
@@ -1484,7 +1484,7 @@ export class HubTransport implements Transport {
     const projects = new Map(this.fleet.projects);
     projects.set(reply.body.value.id, reply.body.value);
     this.fleet = { ...this.fleet, projects };
-    // Publish immediately so opening the added project's Smith view finds it in snapshot right away.
+    // Publish immediately so opening the added project's Keeper view finds it in snapshot right away.
     this.flushSnapshot();
     return projectView(reply.body.value, this.fleet, this.pinnedOverrides.get(reply.body.value.id));
   }

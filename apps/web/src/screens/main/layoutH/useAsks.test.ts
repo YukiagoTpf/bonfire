@@ -73,7 +73,7 @@ const changed = (id: string, change: Partial<ReturnType<typeof get>>) => {
 describe("repliesInWords", () => {
 
 
-  it("is a question with no card: the web-shop Smith passing up a Leader's question", () => {
+  it("is a question with no card: the web-shop Keeper passing up a Leader's question", () => {
     expect(repliesInWords(hub, get("codex:k-shop"))).toBe(true);
   });
 

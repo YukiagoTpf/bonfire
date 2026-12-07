@@ -70,7 +70,7 @@ function frameKey(frame: PhoneFrame): string {
 /**
  * Layout H on a phone (< 600 px, IA-1):
  * - Root: one list (Fire Keeper, 需要你, 项目, 独行).
- * - Pushes: Project screen, Smith / Leader / Solo / Fire Keeper conversation,
+ * - Pushes: Project screen, Keeper / Leader / Solo / Fire Keeper conversation,
  *   read-only Worker screen, Project ledger/tasks page, 管理/电脑页.
  * - Stack stays mounted underneath for scroll/draft memory and swipe-back peek.
  */

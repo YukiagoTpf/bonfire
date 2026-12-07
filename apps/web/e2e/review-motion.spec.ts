@@ -150,7 +150,7 @@ test.describe("Motion showcase and UI review page", () => {
     const msgCard = page.locator('[data-motion-demo="message-send"]');
     await page.getByRole("button", { name: "重播：发送消息" }).click();
     await expect(msgCard.getByText("把登录超时改成 2 秒并补回归测试")).toBeVisible();
-    await expect(msgCard.getByText("收到，已经交给 acme-api Smith 处理。")).toBeVisible({ timeout: 5_000 });
+    await expect(msgCard.getByText("收到，已经交给 acme-api Keeper 处理。")).toBeVisible({ timeout: 5_000 });
 
     // Space switch & relay mark toggles work on the real SpaceSwitcher component.
     const spaceCard = page.locator('[data-motion-demo="space-switch"]');

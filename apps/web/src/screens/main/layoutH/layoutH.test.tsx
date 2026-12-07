@@ -93,7 +93,7 @@ describe("layoutH components", () => {
       </Demo>,
     );
     expect(projectHtml).toContain("acme-api");
-    expect(projectHtml).toContain("Smith");
+    expect(projectHtml).toContain("Keeper");
     expect(projectHtml).not.toContain("新任务");
     expect(projectHtml).toContain("已完成 1");
     expect(projectHtml).toContain("账本");
@@ -118,7 +118,7 @@ describe("layoutH components", () => {
     expect(stackHtml).toContain("shadow-dialog");
   });
 
-  it("shows a start composer below the ended Smith's resume action on phone", () => {
+  it("shows a start composer below the ended Keeper's resume action on phone", () => {
     const html = renderToStaticMarkup(
       <Demo scenario={SCENARIOS["no-smith"]}>
         <LiveRegionProvider>
@@ -126,7 +126,7 @@ describe("layoutH components", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Smith 说要做什么（会在 .+ 上开一个）"/u);
+    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Keeper 说要做什么（会在 .+ 上开一个）"/u);
     // The composer's send is the one primary (1.6); 恢复会话 steps back to secondary.
     expect(html).toMatch(/<button[^>]*class="[^"]*bg-control [^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*恢复会话/u);
   });

@@ -87,7 +87,7 @@ describe("Layout I shell & desktop title bar", () => {
     );
     expect(smithHtml).toContain("h-11");
     expect(smithHtml).toContain("acme-api");
-    expect(smithHtml).toContain("Smith · Claude Code · my-mac");
+    expect(smithHtml).toContain("Keeper · Claude Code · my-mac");
     expect(smithHtml).not.toContain("新任务");
     expect(smithHtml).not.toContain('role="tablist"');
     expect(smithHtml).not.toContain("Leader 面板");
@@ -104,14 +104,14 @@ describe("Layout I shell & desktop title bar", () => {
     expect(leaderHtml).toContain("acme-api");
     expect(leaderHtml).toContain("修登录超时");
     expect(leaderHtml).toContain("Leader · Claude Code");
-    expect(leaderHtml).not.toContain(">回 Smith<");
+    expect(leaderHtml).not.toContain(">回 Keeper<");
     expect(leaderHtml).not.toContain(">中断<");
     expect(leaderHtml).toContain("展开");
     expect(leaderHtml).toContain("2 个 Worker · 1 个要你回答 · 1 个在跑");
     expect(leaderHtml).not.toContain('role="tablist"');
   });
 
-  it("renders IInspector on a sunken 332 px panel: Leader gets 清单 N/M + 改动 only; Smith gets project tabs", () => {
+  it("renders IInspector on a sunken 332 px panel: Leader gets 清单 N/M + 改动 only; Keeper gets project tabs", () => {
     const transport = makeTransport();
     const snap = SCENARIOS.default.snapshot();
     const leader = snap.sessions.find((s) => s.role === "leader");
@@ -143,7 +143,7 @@ describe("Layout I shell & desktop title bar", () => {
     expect(projectHtml).toContain("项目");
   });
 
-  it("shows a start composer below the ended Smith's resume action", () => {
+  it("shows a start composer below the ended Keeper's resume action", () => {
     const transport = new FakeTransport(SCENARIOS["no-smith"]);
     const repo = treeReposOf(transport.getSnapshot()).find((r) => r.project === "web-shop")!;
     const html = renderToStaticMarkup(
@@ -153,7 +153,7 @@ describe("Layout I shell & desktop title bar", () => {
         </LiveRegionProvider>
       </TransportProvider>,
     );
-    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Smith 说要做什么（会在 .+ 上开一个）"/u);
+    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Keeper 说要做什么（会在 .+ 上开一个）"/u);
     // The composer's send is the one primary (1.6); 恢复会话 steps back to secondary.
     expect(html).toMatch(/<button[^>]*class="[^"]*bg-control [^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*恢复会话/u);
   });

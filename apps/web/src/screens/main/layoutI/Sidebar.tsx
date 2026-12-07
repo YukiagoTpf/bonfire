@@ -45,7 +45,7 @@ const navRow =
  * Layout I's project tree sidebar, 224 px (IA-1 UPDATE):
  * - Fire Keeper + 「新建会话」 (+) at the top.
  * - 「需要你 N」: every conversation waiting for an answer, clicking jumps to its question.
- * - 「项目」: one row per project; click opens Smith chat, chevron toggles nested Leaders + 「已完成 N」.
+ * - 「项目」: one row per project; click opens Keeper chat, chevron toggles nested Leaders + 「已完成 N」.
  * - 「独行」: standalone solo sessions at the bottom.
  * - 「设置」 pinned at the bottom.
  */

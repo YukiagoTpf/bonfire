@@ -158,7 +158,7 @@ export function LedgerNotesTab({
       ) : groups.length === 0 ? (
         <EmptyState
           title="还没有沉淀"
-          detail="Smith 会在任务结束后整理进来，你也可以自己记。"
+          detail="Keeper 会在任务结束后整理进来，你也可以自己记。"
           action={
             canWrite ? (
               <Button variant="secondary" size="sm" disabled={!online} onClick={() => setEditing({ mode: "create" })}>

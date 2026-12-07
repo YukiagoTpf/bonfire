@@ -36,7 +36,7 @@ describe("layout I: canonical projects and IA-1 project tree", () => {
     expect(solo?.project).toBe("独行");
     expect(solo?.solo.map((s) => s.id)).toContain("claude:s-scratch");
 
-    // In the IA-1 project tree, project branches own Smith + Leaders only; all live solo sessions sit in the bottom 独行 section.
+    // In the IA-1 project tree, project branches own Keeper + Leaders only; all live solo sessions sit in the bottom 独行 section.
     const tree = treeReposOf(hub);
     expect(tree.some((r) => r.isSolo)).toBe(false);
     const treeAcme = tree.find((r) => r.key === "acme-api");
@@ -45,7 +45,7 @@ describe("layout I: canonical projects and IA-1 project tree", () => {
     expect(solos.map((s) => s.id)).toEqual(expect.arrayContaining(["claude:s-plan", "claude:s-slog", "claude:s-scratch"]));
   });
 
-  it("computes project tree state and ask count from Smith, live Leaders, and Workers", () => {
+  it("computes project tree state and ask count from Keeper, live Leaders, and Workers", () => {
     const treeAcme = treeReposOf(hub).find((r) => r.key === "acme-api");
     if (!treeAcme) throw new Error("fixture changed: no acme-api in treeReposOf");
     expect(projectTreeState(hub, treeAcme)).toBe("asks");
@@ -87,15 +87,15 @@ describe("layout I: canonical projects and IA-1 project tree", () => {
   });
 });
 
-// The desktop could neither start a Smith for a project without one nor open
+// The desktop could neither start a Keeper for a project without one nor open
 // one that had ended.
-describe("layout I: projects without a running Smith", () => {
+describe("layout I: projects without a running Keeper", () => {
   const noSmith = SCENARIOS["no-smith"].snapshot();
   const repos = treeReposOf(noSmith);
   const notes = repos.find((r) => r.projectId === "notes");
   const shop = repos.find((r) => r.projectId === "web-shop");
 
-  it("keeps a tree entry for a project that never had a Smith", () => {
+  it("keeps a tree entry for a project that never had a Keeper", () => {
     if (!notes) throw new Error("fixture changed: no notes");
     expect(notes.smiths).toEqual([]);
     expect(notes.lastSmith).toBeUndefined();
@@ -103,7 +103,7 @@ describe("layout I: projects without a running Smith", () => {
     expect(projectTreeState(noSmith, notes)).toBe("unseen");
   });
 
-  it("keeps the last ended Smith so opening the project lands on it", () => {
+  it("keeps the last ended Keeper so opening the project lands on it", () => {
     if (!shop) throw new Error("fixture changed: no web-shop");
     expect(shop.smiths).toEqual([]);
     expect(shop.lastSmith?.id).toBe("codex:k-shop");
@@ -111,7 +111,7 @@ describe("layout I: projects without a running Smith", () => {
     expect(sessionState(noSmith, shop.lastSmith!)).toBe("ended");
   });
 
-  it("drops the ended Smith once a new one runs", () => {
+  it("drops the ended Keeper once a new one runs", () => {
     const ended = noSmith.sessions.find((s) => s.id === "codex:k-shop")!;
     const fresh = { ...ended, id: "codex:k-shop-2", ended: false, startedAt: ended.startedAt + 1 };
     const again = treeReposOf({ ...noSmith, sessions: [...noSmith.sessions, fresh] }).find((r) => r.projectId === "web-shop");
@@ -119,7 +119,7 @@ describe("layout I: projects without a running Smith", () => {
     expect(again?.lastSmith).toBeUndefined();
   });
 
-  it("finds an ended Smith's repo on a legacy hub too", () => {
+  it("finds an ended Keeper's repo on a legacy hub too", () => {
     const legacy = { ...noSmith, hub: { ...noSmith.hub, caps: { ...noSmith.hub.caps, ledger: false } } };
     const legacyRepos = treeReposOf(legacy);
     const repo = repoOfSession(legacy, legacyRepos, "codex:k-shop");
@@ -129,10 +129,10 @@ describe("layout I: projects without a running Smith", () => {
 });
 
 describe("layout I: legacy repos (without ledger cap)", () => {
-  it("lists a project once per computer its Smith runs on, with that Smith's Leaders", () => {
+  it("lists a project once per computer its Keeper runs on, with that Keeper's Leaders", () => {
     expect(legacyAcme?.machine).toBe("my-mac");
     expect(legacyAcme?.smith?.id).toBe("claude:k-acme");
-    // grok:l-ci runs on dev-box but its Smith is on my-mac: it stays with its Smith.
+    // grok:l-ci runs on dev-box but its Keeper is on my-mac: it stays with its Keeper.
     expect(legacyAcme?.leaders.map((l) => l.id)).toEqual(expect.arrayContaining(["claude:l-login", "grok:l-ci", "claude:l-index"]));
   });
 
@@ -145,7 +145,7 @@ describe("layout I: legacy repos (without ledger cap)", () => {
     expect(new Set(repos.map((r) => r.key)).size).toBe(2);
   });
 
-  it("keeps a repo's key while its Smith stops, restarts, or a twin comes and goes", () => {
+  it("keeps a repo's key while its Keeper stops, restarts, or a twin comes and goes", () => {
     const smith = legacyHub.sessions.find((s) => s.id === "claude:k-acme");
     if (!smith) throw new Error("fixture changed: no claude:k-acme");
     const reposAt = (sessions: typeof legacyHub.sessions) => reposOf({ ...legacyHub, sessions }).filter((r) => r.project === "acme-api" && r.machine === smith.machine);
@@ -178,7 +178,7 @@ describe("layout I: legacy repos (without ledger cap)", () => {
     if (!smith) throw new Error("fixture changed: no claude:k-acme");
     const twin = { ...smith, id: "claude:k-acme-2", startedAt: smith.startedAt + 1 };
     const twinKey = reposOf({ ...legacyHub, sessions: [...legacyHub.sessions, twin] })[1]?.key;
-    // The first Smith ends; the twin is the only one there now and takes project@computer.
+    // The first Keeper ends; the twin is the only one there now and takes project@computer.
     const repos = reposOf({ ...legacyHub, sessions: [...legacyHub.sessions.map((s) => (s.id === smith.id ? { ...s, ended: true } : s)), twin] });
     expect(findRepo(repos, twinKey)?.smith?.id).toBe("claude:k-acme-2");
     expect(findRepo(repos, "nowhere@my-mac")).toBeUndefined();

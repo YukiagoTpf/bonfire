@@ -49,7 +49,7 @@ describe("keeperHome", () => {
   });
 });
 
-describe("Smith helpers", () => {
+describe("Keeper helpers", () => {
   const snapshot = baseSnapshot();
   it("lists a Keeper's live Leaders, waiting first", () => {
     const leaders = leadersOf(snapshot, "claude:k-acme");

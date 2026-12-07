@@ -143,7 +143,7 @@ export function sessionState(hub: HubSnapshot, s: Session, own = false): IState 
 
 const repoSmiths = (repo: Repo): Session[] => (repo.smiths && repo.smiths.length > 0 ? repo.smiths : repo.smith ? [repo.smith] : []);
 
-/** Everything in the repo rolled up: its Smith(s), its Leaders and their Workers, its solo sessions: the most pressing state of them all (docs/layout.md 12.5). Unreviewed notes/evidence never raise a red dot (4.3). */
+/** Everything in the repo rolled up: its Keeper(s), its Leaders and their Workers, its solo sessions: the most pressing state of them all (docs/layout.md 12.5). Unreviewed notes/evidence never raise a red dot (4.3). */
 export function repoState(hub: HubSnapshot, repo: Repo): IState {
   const all = [...repoSmiths(repo), ...repo.leaders.filter((l) => isLiveOrUserTroubled(hub, l)), ...repo.solo.filter((s) => isLiveOrUserTroubled(hub, s))];
   const workers = repo.leaders.filter((l) => !l.ended).flatMap((l) => workersOf(hub, l.id));
@@ -324,8 +324,8 @@ function dirTail(dir: string | undefined): string | undefined {
 }
 
 /**
- * The repo `key` names, also when its key moved (a second Smith became
- * the first, the repo lost its last Smith): one with the same
+ * The repo `key` names, also when its key moved (a second Keeper became
+ * the first, the repo lost its last Keeper): one with the same
  * project@computer, the one holding `sessions` (the open tabs) first.
  */
 export function findRepo(repos: Repo[], key: string | undefined, sessions: readonly string[] = []): Repo | undefined {

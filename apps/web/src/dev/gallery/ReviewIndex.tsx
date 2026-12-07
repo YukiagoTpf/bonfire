@@ -100,7 +100,7 @@ export const REVIEW_SECTIONS: readonly ReviewSection[] = [
       { screen: "main", state: "trouble-batch", label: "批量中断：分组通知与全部恢复" },
       { screen: "session", state: "trouble-stalled", label: "会话页：卡住（打断并继续 / 结束 / 看终端）" },
       { screen: "session", state: "trouble-stalled-nudged", label: "会话页：卡住已自动继续过一次" },
-      { screen: "session", state: "trouble-parent-told", label: "会话页：卡住且已告诉 Smith" },
+      { screen: "session", state: "trouble-parent-told", label: "会话页：卡住且已告诉 Keeper" },
       { screen: "session", state: "trouble-interrupted", label: "会话页：普通会话中断（恢复 / 知道了）" },
       { screen: "session", state: "trouble-interrupted-leader", label: "会话页：Leader 中断与中断任务" },
       { screen: "project", state: "tasks-interrupted", label: "项目任务：中断状态置顶" },

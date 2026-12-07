@@ -36,7 +36,7 @@ const EMPTY_ASKS: AskControls = {
 export const isLiveSession = (s: Session) => isListed(s) && s.role !== "worker" && s.role !== "super";
 export const bySessionStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 
-/** A session in the right kind of row: a Smith with 「派活」, a Leader in two lines, the rest as solo rows. */
+/** A session in the right kind of row: a Keeper with 「派活」, a Leader in two lines, the rest as solo rows. */
 function AnyRow({
   session,
   asks,
@@ -236,7 +236,7 @@ export function MachinePage({
         ) : null}
 
         {here.length === 0 && boardsHere.length === 0 ? <EmptyState icon={ComputerIcon} title="这台电脑上没有在跑的会话" /> : null}
-        <SessionGroup title="Smith" sessions={here.filter((s) => s.role === "keeper")} {...shared} />
+        <SessionGroup title="Keeper" sessions={here.filter((s) => s.role === "keeper")} {...shared} />
         <SessionGroup title="Leader" sessions={here.filter((s) => s.role === "leader")} {...shared} />
         <SessionGroup title="独行" sessions={here.filter((s) => s.role === "solo")} {...shared} />
       </div>

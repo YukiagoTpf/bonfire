@@ -33,7 +33,7 @@ async function exercise(page, rig, step, shot) {
   const button = (name, scope = page) => scope.getByRole('button', typeof name === 'string' ? exact(name) : { name });
   const dialog = (name) => page.getByRole('dialog', exact(name));
   const composer = main.locator('textarea');
-  const smithMessage = 'Smoke Smith message';
+  const smithMessage = 'Smoke Keeper message';
   const reply = (prompt, scope = main) => scope.getByText('Echo: ' + prompt, { exact: true });
   const fireKeeper = () => button('Fire Keeper', nav).click();
   const selectProject = async (project) => {
@@ -45,21 +45,21 @@ async function exercise(page, rig, step, shot) {
   const awaitSmith = (project, prompt, sessionId) => rig.waitFleet((fleet) => fleet.sessions.find((session) =>
     session.role === role.smith && session.workspaceName === project && session.hostStatus !== ended &&
     (!prompt || session.lastText.includes(prompt)) && (!sessionId || session.ref.sessionId === sessionId)),
-  project + ' running Smith in the hub fleet');
+  project + ' running Keeper in the hub fleet');
   const smithId = rig.smith.ref.sessionId;
   const endSmith = async () => {
     await rig.owner.call('endSession', { session: rig.smith.ref, closePane: true });
     await rig.waitFleet((fleet) => fleet.sessions.some((session) =>
-      session.ref.sessionId === smithId && session.hostStatus === ended), 'hub to mark the original Smith ended');
+      session.ref.sessionId === smithId && session.hostStatus === ended), 'hub to mark the original Keeper ended');
   };
   const dispatchSmith = async (project, prompt, name) => {
     await button('新任务', main).click();
     const sheet = dialog('派活');
-    const field = sheet.getByRole('textbox', exact('派活给 ' + project + ' Smith'));
+    const field = sheet.getByRole('textbox', exact('派活给 ' + project + ' Keeper'));
     await visible(field);
     await shot(name + '-dispatch');
     await field.fill(prompt);
-    await button('发给 ' + project + ' Smith', sheet).click();
+    await button('发给 ' + project + ' Keeper', sheet).click();
     const smith = await awaitSmith(project, prompt);
     await expect(sheet).toBeHidden({ timeout });
     await visible(main.getByRole('heading', exact(project)));
@@ -83,41 +83,41 @@ async function exercise(page, rig, step, shot) {
   await step('02-start-smith', async () => {
     assert.ok(!(await rig.owner.fleet()).sessions.some((session) => session.workspaceName === empty && session.role === role.smith));
     await selectProject(empty);
-    await visible(main.getByText(empty + ' 还没有 Smith', { exact: true }));
+    await visible(main.getByText(empty + ' 还没有 Keeper', { exact: true }));
     await shot('02-no-smith');
-    await dispatchSmith(empty, 'Smoke start from Smith header', '02-start-smith');
+    await dispatchSmith(empty, 'Smoke start from Keeper header', '02-start-smith');
     await fireKeeper();
     await selectProject(empty);
-    await visible(reply('Smoke start from Smith header'));
-    return 'New task started Smith and delivered the prompt; the project row reopened its conversation';
+    await visible(reply('Smoke start from Keeper header'));
+    return 'New task started Keeper and delivered the prompt; the project row reopened its conversation';
   });
 
   await step('02-fire-keeper-handoff', async () => {
     await fireKeeper();
     await typeLine(composer, 'Smoke draft handoff');
-    const confirm = button('发给 ' + empty + ' Smith', main);
+    const confirm = button('发给 ' + empty + ' Keeper', main);
     await visible(confirm);
     await shot('02-fire-keeper-handoff-draft');
     await confirm.click();
-    const delivered = button(/^已交给 sample-empty Smith/, main);
+    const delivered = button(/^已交给 sample-empty Keeper/, main);
     await visible(delivered);
     await awaitSmith(empty);
     await shot('02-fire-keeper-handoff-confirmed');
     await delivered.click();
     await visible(main.getByText(/来自 Fire Keeper.*Smoke confirmed handoff/).first());
-    return 'Confirmed handoff opened the receiving Smith conversation';
+    return 'Confirmed handoff opened the receiving Keeper conversation';
   });
 
   await step('03-running-smith', async () => {
     await selectProject(active);
-    await visible(reply('Smoke seed Smith'));
-    return 'The sidebar project opened its running Smith';
+    await visible(reply('Smoke seed Keeper'));
+    return 'The sidebar project opened its running Keeper';
   });
   await step('03-send-smith', async () => {
     await typeLine(composer, smithMessage);
     await awaitSmith(active, smithMessage, smithId);
     await visible(reply(smithMessage));
-    return 'Smith displayed the fixture agent reply to the desktop message';
+    return 'Keeper displayed the fixture agent reply to the desktop message';
   });
   await step('03-leader', async () => {
     const tasks = nav.getByRole('list', exact(active + ' 的任务'));
@@ -140,10 +140,10 @@ async function exercise(page, rig, step, shot) {
     await expect(split.locator('textarea')).toHaveCount(0);
     await shot('03-worker-split');
     await button('关掉 Worker Smoke Worker', split).click();
-    // The header's project breadcrumb is the way back to the Smith (no separate 回 Smith button).
+    // The header's project breadcrumb is the way back to the Keeper (no separate 回 Keeper button).
     await button(active, main).click();
     await visible(reply(smithMessage));
-    return 'Worker opened in a read-only split; the project breadcrumb returned to the Smith transcript';
+    return 'Worker opened in a read-only split; the project breadcrumb returned to the Keeper transcript';
   });
 
   await step('04-ended-smith', async () => {
@@ -152,7 +152,7 @@ async function exercise(page, rig, step, shot) {
     await selectProject(active);
     await visible(reply(smithMessage));
     await visible(button('恢复会话', main));
-    return 'The project row reopened the ended Smith with its previous conversation and resume action';
+    return 'The project row reopened the ended Keeper with its previous conversation and resume action';
   });
   await step('04-resume-smith', async () => {
     await button('恢复会话', main).click();
@@ -161,7 +161,7 @@ async function exercise(page, rig, step, shot) {
       session.ref.sessionId === smithId && session.hostStatus !== ended);
     let resumed;
     try {
-      resumed = await rig.waitFleet(originalRunning, 'the original Smith session to resume');
+      resumed = await rig.waitFleet(originalRunning, 'the original Keeper session to resume');
     } catch (error) {
       const matches = (await rig.owner.fleet()).sessions.filter((session) => session.cwd === rig.smith.cwd);
       const statuses = matches.map(({ ref, role, hostStatus }) => ({ original: ref.sessionId === smithId, role, hostStatus }));
@@ -169,18 +169,18 @@ async function exercise(page, rig, step, shot) {
     }
     assert.equal(resumed.role, role.smith);
     await visible(reply(smithMessage));
-    const prompt = 'Smoke resumed Smith';
+    const prompt = 'Smoke resumed Keeper';
     await typeLine(composer, prompt);
-    await rig.waitFleet((fleet) => originalRunning(fleet)?.lastText.includes(prompt), 'a reply from the original Smith');
+    await rig.waitFleet((fleet) => originalRunning(fleet)?.lastText.includes(prompt), 'a reply from the original Keeper');
     await visible(reply(prompt));
-    return 'The original Smith ID resumed, retained its transcript and received a new reply';
+    return 'The original Keeper ID resumed, retained its transcript and received a new reply';
   });
   await step('04-start-replacement', async () => {
     await endSmith();
     await visible(button('恢复会话', main));
-    const replacement = await dispatchSmith(active, 'Smoke replacement Smith', '04-start-replacement');
+    const replacement = await dispatchSmith(active, 'Smoke replacement Keeper', '04-start-replacement');
     assert.notEqual(replacement.ref.sessionId, smithId);
-    return 'New task started a different Smith session and delivered its prompt';
+    return 'New task started a different Keeper session and delivered its prompt';
   });
 
   const solo = async (homePanel) => {

@@ -174,7 +174,7 @@ function fireKeeperAsked(): HubSnapshot {
     startedAt: NOW,
     state: "running",
     blocks: [
-      { kind: "thinking", id: "fk-th", text: "看一下各个 Smith 的账本。", seconds: 1, streaming: true },
+      { kind: "thinking", id: "fk-th", text: "看一下各个 Keeper 的账本。", seconds: 1, streaming: true },
       { kind: "tools", id: "fk-tools", calls: [{ id: "fk-read", kind: "read", summary: "ledger/acme-api.md", running: true, startedAt: NOW }] },
     ],
   });
@@ -454,7 +454,7 @@ function workingLeaderWithDraft(): HubSnapshot {
   return snap;
 }
 
-/** Questions asked in words, with no card (docs/web-ui.md 9): a solo session's and a Smith's, answered from the row with a line. */
+/** Questions asked in words, with no card (docs/web-ui.md 9): a solo session's and a Keeper's, answered from the row with a line. */
 function askedInWords(): HubSnapshot {
   const snap = baseSnapshot();
   for (const s of snap.sessions) {
@@ -532,7 +532,7 @@ const EARLIER_PAGES: TurnView[][] = [
     {
       id: "turn-earlier-1",
       cause: "team",
-      prompt: "Smith 派的任务：排查登录接口超时并给出修复方案。",
+      prompt: "Keeper 派的任务：排查登录接口超时并给出修复方案。",
       digest: "排查登录超时 → 从入口日志开始排查",
       startedAt: minutesAgo(180),
       endedAt: minutesAgo(176),
@@ -607,7 +607,7 @@ function noFireKeeperWithEnded(): HubSnapshot {
 }
 
 /**
- * Projects without a running Smith (docs/layout.md 12.5): 「notes」 never had
+ * Projects without a running Keeper (docs/layout.md 12.5): 「notes」 never had
  * one, 「web-shop」's ended; and no Fire Keeper, so nothing else starts one.
  */
 function noSmith(): HubSnapshot {
@@ -876,7 +876,7 @@ export const SAMPLE_INSTALL_APPROVAL: PluginApprovalView = {
     provides: ["agent_tools", "notify"],
     permissions: ["fleet.read", "notify", "network:alerts.example.com"],
     mcpServers: [{ name: "ops-alerts", roles: ["fire_keeper", "keeper"] }],
-    description: "把线上告警摘要同步到 Fire Keeper 与项目 Smith",
+    description: "把线上告警摘要同步到 Fire Keeper 与项目 Keeper",
   },
   manifestSha256: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff",
   packageSha256: "ffeeddccbbaa00998877665544332211ffeeddccbbaa00998877665544332211",

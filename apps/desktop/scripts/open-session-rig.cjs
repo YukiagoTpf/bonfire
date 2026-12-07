@@ -266,11 +266,11 @@ async function createRig({ binary, firelink, echoPlugin, spaceName = 'Smoke Fire
     owner = await connectOwner(invite('Smoke owner'), wire, cleanup);
     const waitFleet = (predicate, label) => until(async () => predicate(await owner.fleet()), label, 18_000);
     await waitFleet((fleet) => fleet.envs.some((env) => env.machineId === machineId && env.envId === envId), 'runtime environment');
-    await owner.call('askKeeper', { project: active, machineId, envId, cwd: dirs[active], text: 'Smoke seed Smith' });
+    await owner.call('askKeeper', { project: active, machineId, envId, cwd: dirs[active], text: 'Smoke seed Keeper' });
     const seeded = await waitFleet((fleet) =>
       ['smith', 'leader', 'worker'].every((name) => fleet.sessions.some((session) =>
         session.role === role[name] && session.hostStatus !== ended && session.workspaceName === active && session.lastTurnEndedAtMs > 0n)) && fleet,
-    'seeded Smith, Leader and Worker to finish their first turns');
+    'seeded Keeper, Leader and Worker to finish their first turns');
     assert.ok(seeded.projects.some((project) => project.name === active));
     assert.ok(seeded.projects.some((project) => project.id === empty));
     assert.ok(!seeded.sessions.some((session) => session.projectId === empty));

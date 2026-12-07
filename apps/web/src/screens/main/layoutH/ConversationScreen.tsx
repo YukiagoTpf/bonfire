@@ -95,7 +95,7 @@ function LeaderWorkersBar({
 /**
  * Conversation screen for Phone (pushed) and Fold right pane:
  * - Renders `SessionView` with compact nav bar, bottom-sheet Inspector
- *   (Leader 清单/改动, Smith 账本/任务/改动, Solo 改动), and Leader
+ *   (Leader 清单/改动, Keeper 账本/任务/改动, Solo 改动), and Leader
  *   Workers sheet -> pushed read-only `WorkerPane`.
  */
 export function ConversationScreen({
@@ -415,7 +415,7 @@ export function WorkerScreen({
   );
 }
 
-/** A project that has never had a Smith. */
+/** A project that has never had a Keeper. */
 export function NoSmithScreen({
   repo,
   backLabel = "Bonfire",

@@ -70,7 +70,7 @@ test.describe("Repo avatars and model-family persona faces", () => {
       projectScreen.locator('[data-row="claude:l-login"] [data-session-badge="persona"][data-persona-family="claude"] img'),
     );
 
-    // Right detail header opens on claude:l-login (Claude persona badge); switching to Smith shows repo avatar.
+    // Right detail header opens on claude:l-login (Claude persona badge); switching to Keeper shows repo avatar.
     const mainHeader = page.locator("main header");
     await expectImageLoaded(mainHeader.locator('[data-session-badge="persona"][data-persona-family="claude"] img'));
     await projectScreen.locator('[data-row="claude:k-acme"] button').first().click();

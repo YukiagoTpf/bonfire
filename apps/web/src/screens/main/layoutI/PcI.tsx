@@ -36,11 +36,11 @@ import { RepoSidebar, type View } from "./Sidebar";
 
 /**
  * Layout I on a desktop (IA-1, ia-common):
- * - 224 px sidebar project tree: Fire Keeper (+ 新建会话), Projects (click = Smith chat,
+ * - 224 px sidebar project tree: Fire Keeper (+ 新建会话), Projects (click = Keeper chat,
  *   chevron = nested Leaders + 「已完成 N」), bottom 「独行」, and Settings.
  * - Main area: single full-width reading column with breadcrumb header (no tab strip,
  *   no LeaderBoard). Workers fold under a Leader's header and split beside on click.
- * - 332 px inspector (⌘I): Project tabs (流水/沉淀/任务) for Smith chat,
+ * - 332 px inspector (⌘I): Project tabs (流水/沉淀/任务) for Keeper chat,
  *   checklist/Workers/改动 for Leaders, 改动 only for 独行.
  */
 export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {

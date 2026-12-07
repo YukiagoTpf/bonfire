@@ -12,8 +12,8 @@ import { TooltipProvider } from "@/ui/Tooltip";
 
 import { StartSmithComposer } from "./StartSmithComposer";
 
-const placeholder = "跟 Smith 说要做什么（会在 my-mac 上开一个）";
-const sendLabel = "发给 Smith，开一个新的";
+const placeholder = "跟 Keeper 说要做什么（会在 my-mac 上开一个）";
+const sendLabel = "发给 Keeper，开一个新的";
 
 function pendingRequest() {
   let resolve!: (id: string) => void;
@@ -64,7 +64,7 @@ describe("StartSmithComposer", () => {
 
   it("names the target computer, falling back to the project's computer when unknown", () => {
     expect(renderToStaticMarkup(composer("notes"))).toContain(`placeholder="${placeholder}"`);
-    expect(renderToStaticMarkup(composer("unknown"))).toContain('placeholder="跟 Smith 说要做什么（会在这个项目的电脑上开一个）"');
+    expect(renderToStaticMarkup(composer("unknown"))).toContain('placeholder="跟 Keeper 说要做什么（会在这个项目的电脑上开一个）"');
   });
 
   it("sends the draft once, keeps the field enabled, and carries new words into the new conversation", async () => {
@@ -78,7 +78,7 @@ describe("StartSmithComposer", () => {
       send().click();
     });
     expect(ask).toHaveBeenCalledExactlyOnceWith("notes", "整理测试笔记");
-    expect(host.textContent).toContain("正在开 Smith，可能要一分钟");
+    expect(host.textContent).toContain("正在开 Keeper，可能要一分钟");
     expect(field().disabled).toBe(false);
     expect(field().value).toBe("");
     typeDraft("补充一条");

@@ -318,7 +318,7 @@ function TurnEnd({ turn, live, now }: { turn: TurnView; live: boolean; now: numb
   );
 }
 
-/** Right-aligned user bubble in Smith/Leader timelines with hover copy action under the bubble (200 ms leave delay). */
+/** Right-aligned user bubble in Keeper/Leader timelines with hover copy action under the bubble (200 ms leave delay). */
 function UserMessageBubble({
   text,
   attachments,

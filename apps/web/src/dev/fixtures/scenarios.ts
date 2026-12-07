@@ -638,6 +638,45 @@ function noFireKeeperNonOwner(): HubSnapshot {
   return snap;
 }
 
+/** Two online machines, a WSL filesystem, one offline machine, and an online herdr-only machine without runtime. */
+function machineGroupsShowcase(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.machines.push(
+    { id: "m-3", name: "quiet-box", online: false, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
+    { id: "m-4", name: "no-runtime-box", online: true, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
+  );
+  snap.envs.push(
+    { machineId: "m-3", machineName: "quiet-box", envId: "native", name: "herdr", online: false, hostState: "down", launchable: false, hostKind: "herdr", caps: ["folders"] },
+    { machineId: "m-4", machineName: "no-runtime-box", envId: "native", name: "herdr", online: true, hostState: "ready", launchable: true, hostKind: "herdr", caps: ["folders"] },
+  );
+  const template = snap.projects.find((p) => p.id === "notes")!;
+  const offlineLocation = { machineId: "m-3", machineName: "quiet-box", envId: "native", dir: "/home/me/offline-notes" };
+  const noRuntimeLocation = { machineId: "m-4", machineName: "no-runtime-box", envId: "native", dir: "/home/me/legacy-tool" };
+  snap.projects.push(
+    {
+      ...template,
+      id: "offline-project",
+      name: "offline-notes",
+      keys: ["dir:m-3:native:/home/me/offline-notes"],
+      locations: [offlineLocation],
+      machines: ["quiet-box"],
+      dirs: ["/home/me/offline-notes"],
+      pinned: false,
+    },
+    {
+      ...template,
+      id: "no-runtime-project",
+      name: "legacy-tool",
+      keys: ["dir:m-4:native:/home/me/legacy-tool"],
+      locations: [noRuntimeLocation],
+      machines: ["no-runtime-box"],
+      dirs: ["/home/me/legacy-tool"],
+      pinned: false,
+    },
+  );
+  return snap;
+}
+
 /** Legacy hub that did not advertise `ledger` capability: degrades cleanly (§12.7). */
 function legacyHubNoLedger(): HubSnapshot {
   const snap = baseSnapshot();
@@ -1010,9 +1049,10 @@ export const SCENARIOS = {
   "composer-text": { title: "工作中、框里有字（发送为主，左侧小圆停止）", snapshot: workingLeaderWithDraft },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
-  "no-smith": { title: "项目没有在跑的 Smith（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },
+  "no-smith": { title: "项目没有在跑的 Keeper（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },
   "no-fire-keeper": { title: "还没有 Fire Keeper（owner 且有运行时）", snapshot: noFireKeeperWithEnded },
   "no-fire-keeper-no-runtime": { title: "还没有 Fire Keeper（无在线运行时）", snapshot: noFireKeeperNoRuntime },
+  "machine-groups": { title: "机器优先分组：两台在线、WSL、离线、无运行时", snapshot: machineGroupsShowcase },
   "no-fire-keeper-non-owner": { title: "还没有 Fire Keeper（非 owner 设备）", snapshot: noFireKeeperNonOwner },
   "fire-keeper-handoffs": { title: "Fire Keeper 转交卡 4 种状态（草稿/发送中/已发/失败）", snapshot: fireKeeperAllHandoffs },
   "fire-keeper-swap": { title: "换 agent 面板", snapshot: () => fireKeeperSwapFixture() },
@@ -1023,12 +1063,12 @@ export const SCENARIOS = {
   "fire-keeper-swap-herdr-too-old": { title: "换 agent 失败：herdr 太旧", snapshot: () => fireKeeperSwapFixture("failed", "herdr_too_old") },
   "fire-keeper-swap-herdr-down": { title: "换 agent 失败：herdr 没在运行", snapshot: () => fireKeeperSwapFixture("failed", "herdr_down") },
   "herdr-down": {
-    title: "herdr 未运行（仍可新建会话并自动启动）",
+    title: "herdr 未运行（只显示终端宿主状态，客户端会话走运行时）",
     snapshot: () => herdrHostSnapshot("down"),
     fake: { instantLaunchers: true },
   },
   "herdr-starting": {
-    title: "正在启动 herdr…",
+    title: "herdr 正在启动（终端宿主）",
     snapshot: () => herdrHostSnapshot("starting"),
     fake: { instantLaunchers: true },
   },

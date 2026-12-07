@@ -553,29 +553,14 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "local-herdr-starting": showcase("本机 · 正在启动 herdr…", () => (
         <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-starting"]} herdrHostState="starting" />
       )),
-      "new-session-herdr-starting": showcase("新建会话 · 正在启动 herdr…", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-starting"]} herdrHostState="starting" initialLaunching />
-      )),
-      "new-session-fail-missing": showcase("新建会话 · 失败：没装 herdr", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-missing"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-too-old": showcase("新建会话 · 失败：herdr 太旧", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-too-old"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-too-old-unknown": showcase("新建会话 · 失败：herdr 版本读不出来", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-too-old-unknown"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-start-failed": showcase("新建会话 · 失败：herdr 没能启动", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-start-failed"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-autostart-off": showcase("新建会话 · 失败：关了自动启动", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-autostart-off"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-no-detail": showcase("新建会话 · 失败：herdr 没在运行", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-no-detail"]} herdrHostState="down" initialLaunching />
-      )),
       "local-unpaired": showcase("本机 · 未配对", () => <DesktopDemo panel="local" />),
       "chrome-mac": showcase("macOS 标题栏", () => <DesktopDemo paired />),
+      "machine-groups": showcase("机器优先分组：本机、两台在线、WSL、离线、无运行时", () => (
+        <DesktopDemo paired scenario={SCENARIOS["machine-groups"]} />
+      )),
+      "new-session-no-runtime": showcase("新建会话 · 所选机器没有运行时", () => (
+        <DesktopDemo paired scenario={SCENARIOS["machine-groups"]} initialLaunching initialLaunchEnv="m-4/native" />
+      )),
       "chrome-windows": showcase("Windows 标题栏", () => <DesktopDemo paired platform="windows" />),
       update: showcase("新版本已就绪 · 重启更新", () => <DesktopDemo paired update={1301} />),
       "update-windows": showcase("新版本已就绪 · Windows 标题栏", () => <DesktopDemo paired platform="windows" update={1301} />),

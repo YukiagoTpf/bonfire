@@ -42,12 +42,16 @@ func (s *Store) prepareProjectFilesMerge() (bool, error) {
 	default:
 		return false, fmt.Errorf("unknown project files env migration state %q", state)
 	}
-	var projects bool
+	var projects, archived bool
 	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='objects')
 		AND EXISTS(SELECT 1 FROM objects WHERE kind=? AND deleted=0)`, kindProject).Scan(&projects); err != nil {
 		return false, err
 	}
-	if projects {
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='archived_projects')
+		AND EXISTS(SELECT 1 FROM archived_projects)`).Scan(&archived); err != nil {
+		return false, err
+	}
+	if projects || archived {
 		if err := s.backupProjectStore("before-project-files-env"); err != nil {
 			return false, fmt.Errorf("backing up projects: %w", err)
 		}
@@ -103,7 +107,9 @@ func mergeProjectsByFilesEnv(tx *sql.Tx) error {
 		}
 	}
 	for _, p := range append(slices.Collect(maps.Values(f.projects)), archived...) {
-		if len(p.Locations) == 0 {
+		// A project that is not one folder (a legacy one, back after the
+		// folder migration was undone) is left as it is.
+		if len(p.Locations) != 1 {
 			continue
 		}
 		loc := p.Locations[0]
@@ -134,10 +140,13 @@ func mergeProjectsByFilesEnv(tx *sql.Tx) error {
 		loc := &pb.ProjectLocation{MachineId: at.machine, EnvId: at.env, Dir: target.Locations[0].GetDir()}
 		target.Locations, target.Keys = []*pb.ProjectLocation{loc}, []string{locationKey(loc)}
 		var sources []*pb.Project
-		if len(g.active) > 1 {
-			sources = g.active[1:]
+		if targetActive {
+			sources = append(sources, g.active[1:]...)
+			sources = append(sources, g.archived...)
+		} else {
+			sources = g.archived[1:]
 		}
-		for _, src := range append(sources, g.archived...) {
+		for _, src := range sources {
 			if src.Pinned {
 				target.Pinned = true
 			}
@@ -173,6 +182,9 @@ func mergeProjectsByFilesEnv(tx *sql.Tx) error {
 // over: its tasks, sessions, handoff cards, ledger entries, notes and
 // handoffs. The folded id resolves to the target from then on.
 func foldProject(tx *sql.Tx, f *projectFleet, src, target *pb.Project) error {
+	if src.Id == target.Id {
+		return nil
+	}
 	for key, t := range f.tasks {
 		if t.ProjectId == src.Id {
 			t.ProjectId = target.Id

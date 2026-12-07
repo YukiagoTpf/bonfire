@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/YukiagoTpf/bonfire/internal/pluginstore"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -107,7 +109,7 @@ func (w *Remotes) sync() (news []*pb.Envelope, dropped []*remoteEnv) {
 	defer w.mu.Unlock()
 	for _, r := range want {
 		if w.envs[r.id] == nil {
-			r.w, r.ixs = w, map[string]bool{}
+			r.w, r.ixs = w, map[string]string{}
 			w.envs[r.id] = r
 			news = append(news, envUpdate(r.sleeping()))
 		}
@@ -228,14 +230,23 @@ func (w *Remotes) check(ctx context.Context, procs *sync.WaitGroup) {
 	}
 }
 
-// route is the remote environment with this id, or nil.
+// route is the remote environment with this id, or nil. An environment
+// daemon's other environment (its headless runtime) goes to that daemon.
 func (w *Remotes) route(envID string) *remoteEnv {
 	if w == nil || envID == "" {
 		return nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.envs[envID]
+	if r := w.envs[envID]; r != nil {
+		return r
+	}
+	for _, r := range w.envs {
+		if r.plugin == nil && r.owns(envID) {
+			return r
+		}
+	}
+	return nil
 }
 
 // owner is the remote environment that opened a card, or nil.
@@ -308,12 +319,15 @@ type remoteEnv struct {
 	w      *Remotes
 
 	mu      sync.Mutex
-	running bool            // a process is up or starting
-	conn    *protocol.Conn  // after its hello
-	pending *protocol.Conn  // before it
-	ixs     map[string]bool // its open cards
-	next    time.Time       // no new process before
-	cancel  context.CancelFunc
+	running bool              // a process is up or starting
+	conn    *protocol.Conn    // after its hello
+	pending *protocol.Conn    // before it
+	ixs     map[string]string // its open cards, by the environment each is in
+	// The other environments the same process serves (the headless
+	// runtime beside a WSL herdr environment), by id, as last reported.
+	extra  map[string]*pb.EnvInfo
+	next   time.Time // no new process before
+	cancel context.CancelFunc
 	// The plugin announced a board in its hello (protocol.CapBoard).
 	board bool
 }
@@ -351,7 +365,20 @@ func (r *remoteEnv) due(now time.Time) bool {
 func (r *remoteEnv) has(ixID string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.ixs[ixID]
+	_, ok := r.ixs[ixID]
+	return ok
+}
+
+// owns reports whether an environment id is one this process serves: its
+// own, or another environment of the same environment daemon.
+func (r *remoteEnv) owns(id string) bool {
+	if id == r.id || id == "" && r.plugin == nil {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.extra[id]
+	return ok
 }
 
 // run starts the environment's process and serves it until it ends.
@@ -404,7 +431,10 @@ func (r *remoteEnv) ended(rest time.Duration) {
 	r.running, r.conn, r.pending, r.cancel = false, nil, nil, nil
 	r.next = r.w.now().Add(rest)
 	ixs := r.ixs
-	r.ixs = map[string]bool{}
+	r.ixs = map[string]string{}
+	// The other environments stay its own while it sleeps, so that what
+	// names them is answered "asleep" rather than looked up elsewhere.
+	extra := r.extra
 	r.mu.Unlock()
 	up := r.w.uplink()
 	if up == nil {
@@ -414,9 +444,15 @@ func (r *remoteEnv) ended(rest time.Duration) {
 	defer cancel()
 	up.Notify(ctx, envUpdate(r.sleeping()))
 	up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: r.id}}})
-	for id := range ixs {
+	for id, info := range extra {
+		asleep := proto.CloneOf(info)
+		asleep.Status = pb.EnvStatus_ENV_STATUS_SLEEPING
+		up.Notify(ctx, envUpdate(asleep))
+		up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: id}}})
+	}
+	for id, env := range ixs {
 		up.Notify(ctx, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
-			EnvId: r.id, InteractionId: id, Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_SESSION_GONE,
+			EnvId: env, InteractionId: id, Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_SESSION_GONE,
 		}}})
 	}
 }
@@ -467,7 +503,7 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 		return r.forwardLedger(ctx, q.GetEnvId(), req)
 	}
 	if q := req.GetRestoreDraft(); q != nil {
-		if r.plugin != nil || q.GetEnvId() != r.id {
+		if r.plugin != nil || !r.owns(q.GetEnvId()) {
 			return nil, protocol.Errorf(protocol.CodeForbidden, "draft restore only for the environment's own sessions")
 		}
 		up, ok := r.w.uplink().(*connUplink)
@@ -483,16 +519,28 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	if hello.GetProtocolVersion() != protocol.Version {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "protocol version %d, want %d", hello.GetProtocolVersion(), protocol.Version)
 	}
+	// An environment daemon may serve its headless runtime beside
+	// its own environment (docs/protocol.md §11.4); a plugin serves one.
+	extra := map[string]*pb.EnvInfo{}
+	if r.plugin == nil {
+		for _, info := range hello.GetEnvs() {
+			// Only an environment derived from this one.s id, so that it
+			// cannot answer for an environment of the machine itself.
+			if id := info.GetEnvId(); strings.HasPrefix(id, r.id+":") {
+				extra[id] = proto.CloneOf(info)
+			}
+		}
+	}
 	r.w.mu.Lock()
 	var cursors []*pb.ItemCursor
 	for _, c := range r.w.cursors {
-		if c.GetEnvId() == r.id {
+		if c.GetEnvId() == r.id || extra[c.GetEnvId()] != nil {
 			cursors = append(cursors, c)
 		}
 	}
 	r.w.mu.Unlock()
 	r.mu.Lock()
-	r.conn = r.pending
+	r.conn, r.extra = r.pending, extra
 	r.board = r.plugin != nil && protocol.HasCap(hello.GetCapabilities(), protocol.CapBoard)
 	r.mu.Unlock()
 	r.w.log.Info("environment up", "env", r.id, "by", r.String(), "version", hello.GetDaemonVersion())
@@ -513,7 +561,7 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 }
 
 func (r *remoteEnv) forwardLedger(ctx context.Context, env string, req *pb.Envelope) (*pb.Envelope, error) {
-	if r.plugin != nil || env != r.id {
+	if r.plugin != nil || !r.owns(env) {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "ledger requests only for the environment's own repositories")
 	}
 	up, ok := r.w.uplink().(*connUplink)
@@ -531,10 +579,10 @@ func (r *remoteEnv) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		return // Only the machine's own plugin store reports this catalog.
 	}
 	id := envOf(ev)
-	own := id == r.id || id == "" && r.plugin == nil
+	own := r.owns(id)
 	if u := ev.GetEnvUpdate(); u != nil {
 		id = u.GetEnv().GetEnvId()
-		own = id == r.id
+		own = r.owns(id)
 		if info := u.GetEnv(); r.plugin != nil && info != nil {
 			info.Caps = slices.DeleteFunc(info.Caps, func(c string) bool { return c == protocol.EnvCapFolders })
 		}
@@ -550,7 +598,17 @@ func (r *remoteEnv) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		withoutBoard(ev)
 	}
 	if o := ev.GetInteractionOpened(); o != nil {
-		r.ixs[o.GetInteraction().GetId()] = true
+		env := o.GetEnvId()
+		if env == "" {
+			env = r.id
+		}
+		r.ixs[o.GetInteraction().GetId()] = env
+	}
+	if u := ev.GetEnvUpdate(); u != nil && id != r.id {
+		if r.extra == nil {
+			r.extra = map[string]*pb.EnvInfo{}
+		}
+		r.extra[id] = proto.CloneOf(u.GetEnv())
 	}
 	if c := ev.GetInteractionClosed(); c != nil {
 		delete(r.ixs, c.GetInteractionId())

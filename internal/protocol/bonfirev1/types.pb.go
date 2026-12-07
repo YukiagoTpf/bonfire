@@ -2358,6 +2358,9 @@ type Env struct {
 	// The machine's setup check; native environments only. Unset by older
 	// daemons.
 	Setup *SetupCheck `protobuf:"bytes,16,opt,name=setup,proto3" json:"setup,omitempty"`
+	// As EnvInfo.files_env_id: the environment whose filesystem this one
+	// shares; empty: its own.
+	FilesEnvId string `protobuf:"bytes,17,opt,name=files_env_id,json=filesEnvId,proto3" json:"files_env_id,omitempty"`
 	// The plugin's board, as EnvInfo.board; unset: none.
 	Board         *Board `protobuf:"bytes,30,opt,name=board,proto3" json:"board,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2483,6 +2486,13 @@ func (x *Env) GetSetup() *SetupCheck {
 		return x.Setup
 	}
 	return nil
+}
+
+func (x *Env) GetFilesEnvId() string {
+	if x != nil {
+		return x.FilesEnvId
+	}
+	return ""
 }
 
 func (x *Env) GetBoard() *Board {
@@ -7956,7 +7966,7 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	"\x0fMcpServerStatus\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xa4\x03\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xc6\x03\n" +
 	"\x03Env\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x15\n" +
@@ -7972,7 +7982,9 @@ const file_bonfire_v1_types_proto_rawDesc = "" +
 	" \x03(\v2\x15.bonfire.v1.AgentInfoR\x06agents\x12\x12\n" +
 	"\x04caps\x18\v \x03(\tR\x04caps\x12\x10\n" +
 	"\x03rev\x18\x0f \x01(\x04R\x03rev\x12,\n" +
-	"\x05setup\x18\x10 \x01(\v2\x16.bonfire.v1.SetupCheckR\x05setup\x12'\n" +
+	"\x05setup\x18\x10 \x01(\v2\x16.bonfire.v1.SetupCheckR\x05setup\x12 \n" +
+	"\ffiles_env_id\x18\x11 \x01(\tR\n" +
+	"filesEnvId\x12'\n" +
 	"\x05board\x18\x1e \x01(\v2\x11.bonfire.v1.BoardR\x05board\":\n" +
 	"\x05Board\x121\n" +
 	"\acolumns\x18\x01 \x03(\v2\x17.bonfire.v1.BoardColumnR\acolumns\"\x85\x01\n" +

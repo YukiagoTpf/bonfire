@@ -369,7 +369,12 @@ func (th *testHub) connectDev(t *testing.T, dev *Device, edit func(*pb.DaemonHel
 	})
 	hello := &pb.DaemonHello{
 		ProtocolVersion: protocol.Version, DaemonVersion: "test", Hostname: "host", Capabilities: []string{protocol.CapTerminal},
-		Envs: []*pb.EnvInfo{{EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "darwin", Arch: "arm64"}},
+		// A daemon as it is now: herdr, and the headless runtime beside it
+		// on the same filesystem.
+		Envs: []*pb.EnvInfo{
+			{EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "darwin", Arch: "arm64", HostKind: herdrHostKind},
+			{EnvId: "runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "darwin", Arch: "arm64", HostKind: runtimeHostKind, FilesEnvId: "native"},
+		},
 	}
 	if edit != nil {
 		edit(hello)

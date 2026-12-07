@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS project_keys (
   repo_key TEXT PRIMARY KEY, project_id TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS project_keys_project ON project_keys(project_id);
+CREATE TABLE IF NOT EXISTS project_aliases (
+  alias_id TEXT PRIMARY KEY, project_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, leader_session_id TEXT NOT NULL UNIQUE,
   rev INTEGER NOT NULL, data BLOB NOT NULL
@@ -68,7 +71,24 @@ func (h *Hub) loadArchivedProjects() error {
 		if err := proto.Unmarshal(data, p); err != nil {
 			return err
 		}
-		h.ledger.archived.retainProject(p)
+		h.retainProject(&h.ledger.archived, p)
+	}
+	return rows.Err()
+}
+
+// loadProjectAliases reads the ids of projects merged into another one.
+func (h *Hub) loadProjectAliases() error {
+	rows, err := h.store.db.Query("SELECT alias_id, project_id FROM project_aliases")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var alias, project string
+		if err := rows.Scan(&alias, &project); err != nil {
+			return err
+		}
+		h.ledger.aliases[alias] = project
 	}
 	return rows.Err()
 }

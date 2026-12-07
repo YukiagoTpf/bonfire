@@ -157,6 +157,10 @@ type EnvInfo struct {
 	Caps []string `protobuf:"bytes,11,rep,name=caps,proto3" json:"caps,omitempty"`
 	// The machine's setup check (Env.setup); unset: keep the last one.
 	Setup *SetupCheck `protobuf:"bytes,12,opt,name=setup,proto3" json:"setup,omitempty"`
+	// The environment whose filesystem this one shares (docs/protocol.md
+	// §11.1): a headless runtime names the herdr environment it runs beside.
+	// Empty: its own filesystem. Older daemons do not send it.
+	FilesEnvId string `protobuf:"bytes,13,opt,name=files_env_id,json=filesEnvId,proto3" json:"files_env_id,omitempty"`
 	// A plugin's board (capability "board", docs/protocol.md §11.11): its
 	// columns, in order. Each session says which it is in
 	// (DaemonSession.board_column). Unset: no board.
@@ -277,6 +281,13 @@ func (x *EnvInfo) GetSetup() *SetupCheck {
 		return x.Setup
 	}
 	return nil
+}
+
+func (x *EnvInfo) GetFilesEnvId() string {
+	if x != nil {
+		return x.FilesEnvId
+	}
+	return ""
 }
 
 func (x *EnvInfo) GetBoard() *Board {
@@ -3243,7 +3254,7 @@ var File_bonfire_v1_daemon_proto protoreflect.FileDescriptor
 const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\n" +
 	"\x17bonfire/v1/daemon.proto\x12\n" +
-	"bonfire.v1\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x17bonfire/v1/client.proto\"\xab\x03\n" +
+	"bonfire.v1\x1a\x16bonfire/v1/types.proto\x1a\x17bonfire/v1/ledger.proto\x1a\x17bonfire/v1/client.proto\"\xcd\x03\n" +
 	"\aEnvInfo\x12\x15\n" +
 	"\x06env_id\x18\x01 \x01(\tR\x05envId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
@@ -3257,7 +3268,9 @@ const file_bonfire_v1_daemon_proto_rawDesc = "" +
 	"\tlaunchers\x18\n" +
 	" \x03(\v2\x14.bonfire.v1.LauncherR\tlaunchers\x12\x12\n" +
 	"\x04caps\x18\v \x03(\tR\x04caps\x12,\n" +
-	"\x05setup\x18\f \x01(\v2\x16.bonfire.v1.SetupCheckR\x05setup\x12'\n" +
+	"\x05setup\x18\f \x01(\v2\x16.bonfire.v1.SetupCheckR\x05setup\x12 \n" +
+	"\ffiles_env_id\x18\r \x01(\tR\n" +
+	"filesEnvId\x12'\n" +
 	"\x05board\x18\x1e \x01(\v2\x11.bonfire.v1.BoardR\x05board\"\xeb\x01\n" +
 	"\vDaemonHello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12%\n" +

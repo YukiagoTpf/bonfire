@@ -54,7 +54,7 @@ func (s *Store) prepareProjectSplit() (bool, error) {
 	}
 	// The presence of the old schema is enough. A DB can contain valid
 	// devices or fleet rows even if its metadata is empty.
-	if err := s.backupProjectStore(); err != nil {
+	if err := s.backupProjectStore("before-project-resplit"); err != nil {
 		return false, fmt.Errorf("backing up projects: %w", err)
 	}
 	return true, nil
@@ -107,8 +107,8 @@ func splitProjects(tx *sql.Tx) error {
 	return err
 }
 
-func (s *Store) backupProjectStore() error {
-	name := filepath.Base(s.path) + ".before-project-resplit-" + time.Now().UTC().Format("20060102T150405Z") + "-*"
+func (s *Store) backupProjectStore(label string) error {
+	name := filepath.Base(s.path) + "." + label + "-" + time.Now().UTC().Format("20060102T150405Z") + "-*"
 	file, err := os.CreateTemp(filepath.Dir(s.path), name)
 	if err != nil {
 		return err

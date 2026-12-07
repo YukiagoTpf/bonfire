@@ -37,7 +37,7 @@ Bonfire 让手机、平板和 Telegram 查看和指挥各台电脑上 herdr 里�
 ## 命名
 
 - 魂系彩蛋只用在命令名和界面上：每台机器上的 daemon 叫 `bonfire`，hub 叫 `firelink`，配对叫 kindle，切换设备叫 warp。
-- 界面上的 Fire Keeper（用户自己的 agent）、「<项目> Smith」（项目的 Keeper）、Agents（Smith 和 Leader 那一页）也只在界面上；代码、字段、协议照旧叫 `keeper`，用户自己的 agent 在协议里还没有角色（`docs/ui-guidelines.md` 11.10）。
+- 界面上的 Fire Keeper（用户自己的 agent）、「<项目> Keeper」（项目的 Keeper）、Agents（Keeper 和 Leader 那一页）也只在界面上；代码、字段、协议照旧叫 `keeper`，用户自己的 agent 在协议里还没有角色（`docs/ui-guidelines.md` 11.10）。
 - 代码里的包名、类型名用直白的英文：`hub`、`daemon`、`pairing`、`handoff`。
 
 ## 界面

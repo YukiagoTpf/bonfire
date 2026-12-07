@@ -253,6 +253,7 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	mach.DaemonBuild, mach.UpdatesItself = build, protocol.HasCap(hello.Capabilities, protocol.CapUpdate)
 	changed := []proto.Message{mach}
 	seen := map[string]bool{}
+	moved := false
 	for _, info := range hello.Envs {
 		if !validID(info.EnvId) {
 			continue
@@ -261,7 +262,9 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 		if mach.Os == "" {
 			mach.Os, mach.Arch = info.Os, info.Arch
 		}
-		changed = append(changed, h.putEnvLocked(m, info))
+		e, envMoved := h.putEnvLocked(m, info)
+		changed = append(changed, e)
+		moved = moved || envMoved
 	}
 	setLatest(mach, latest)
 	for _, e := range h.envs {
@@ -269,6 +272,9 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 			e.Status = pb.EnvStatus_ENV_STATUS_OFFLINE
 			changed = append(changed, e)
 		}
+	}
+	if moved {
+		changed = append(changed, h.reindexProjectsLocked(m)...)
 	}
 	for _, skey := range h.sessionsOfLocked(m + "/") {
 		s := h.sessions[skey]
@@ -299,17 +305,27 @@ func (h *Hub) daemonHello(d *daemonConn, hello *pb.DaemonHello) (*pb.DaemonWelco
 	return w, nil
 }
 
-// putEnvLocked copies an environment report into the fleet.
-func (h *Hub) putEnvLocked(m string, info *pb.EnvInfo) *pb.Env {
+// putEnvLocked copies an environment report into the fleet. It also
+// reports whether this may have moved projects on filesystems: the
+// environment is new (a machine's "runtime" is paired with "native" once
+// both are known), or it names another filesystem than before.
+func (h *Hub) putEnvLocked(m string, info *pb.EnvInfo) (*pb.Env, bool) {
 	key := m + "/" + info.EnvId
 	e := h.envs[key]
-	if e == nil {
+	fresh := e == nil
+	if fresh {
 		e = &pb.Env{MachineId: m, EnvId: info.EnvId}
 		h.envs[key] = e
 	}
 	e.Name, e.Status, e.Error = info.Name, info.Status, info.Error
 	e.Os, e.Arch, e.HostKind, e.HostVersion, e.Agents = info.Os, info.Arch, info.HostKind, info.HostVersion, info.Agents
 	e.Caps = info.Caps
+	moved := fresh
+	if info.FilesEnvId != "" {
+		// Unset: keep the last one, as with the setup check.
+		moved = moved || e.FilesEnvId != info.FilesEnvId
+		e.FilesEnvId = info.FilesEnvId
+	}
 	if info.Setup != nil {
 		e.Setup = info.Setup // unset: keep the last check
 	}
@@ -317,7 +333,37 @@ func (h *Hub) putEnvLocked(m string, info *pb.EnvInfo) *pb.Env {
 	if e.Status == pb.EnvStatus_ENV_STATUS_UNSPECIFIED {
 		e.Status = pb.EnvStatus_ENV_STATUS_ONLINE
 	}
-	return e
+	return e, moved
+}
+
+// reindexProjectsLocked rebuilds where projects sit on filesystems, and
+// returns the sessions of a machine whose project changed with it.
+func (h *Hub) reindexProjectsLocked(machine string) []proto.Message {
+	for _, l := range []*projectIndex{&h.ledger.projectIndex, &h.ledger.archived} {
+		dirs := projectDirs{}
+		for _, p := range l.projects {
+			for _, loc := range p.Locations {
+				dirs[h.placeLocked(loc)] = p.Id
+			}
+		}
+		l.dirs = dirs
+	}
+	if d := h.daemons[machine]; d != nil && d.link != nil {
+		return nil // a chained machine's sessions belong to its own hub
+	}
+	var changed []proto.Message
+	for _, skey := range h.sessionsOfLocked(machine + "/") {
+		s := h.sessions[skey]
+		if s == nil || s.sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole {
+			continue
+		}
+		if id := h.deepestLocked(s.sum.Ref.MachineId, s.sum.Ref.EnvId, s.sum.Cwd); id != s.sum.ProjectId {
+			s.sum = proto.CloneOf(s.sum)
+			s.sum.ProjectId = id
+			changed = append(changed, s.sum)
+		}
+	}
+	return changed
 }
 
 func (h *Hub) daemonGone(d *daemonConn) {
@@ -364,7 +410,11 @@ func (h *Hub) envUpdate(d *daemonConn, info *pb.EnvInfo) {
 	m := d.dev.ID
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	changed := []proto.Message{h.putEnvLocked(m, info)}
+	e, moved := h.putEnvLocked(m, info)
+	changed := []proto.Message{e}
+	if moved {
+		changed = append(changed, h.reindexProjectsLocked(m)...)
+	}
 	for _, skey := range h.sessionsOfLocked(m + "/" + info.EnvId + "/") {
 		s := h.sessions[skey]
 		if st := h.stateLocked(s.sum); st != s.sum.State {
@@ -487,7 +537,7 @@ func (h *Hub) sessionsReport(d *daemonConn, r *pb.SessionsReport) {
 					h.log.Warn("repository identity rejected", "session", skey, "err", err)
 				}
 			}
-			sum.ProjectId = h.ledger.dirs.deepest(m, r.EnvId, sum.Cwd)
+			sum.ProjectId = h.deepestLocked(m, r.EnvId, sum.Cwd)
 			if sum.Role == fireKeeperRole || ds.TeamRole == fireKeeperRole {
 				sum.RepoKey, sum.ProjectId = "", ""
 			}

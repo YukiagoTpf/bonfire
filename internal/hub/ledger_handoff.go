@@ -315,18 +315,44 @@ func (h *Hub) sendProjectHandoff(id string) (*pb.SessionRef, error) {
 		h.mu.Unlock()
 		return nil, err
 	}
-	var location *pb.ProjectLocation
+	// A keeper that is already running hears it, wherever it runs on the
+	// project's filesystem.
+	var ref *pb.SessionRef
 	for _, loc := range p.Locations {
-		if daemon := h.daemons[loc.MachineId]; daemon != nil && daemon.link == nil && h.envOnlineLocked(loc.MachineId, loc.EnvId) {
-			location = loc
+		if ref, _ = h.keeperTargetLocked(p, loc); ref != nil {
 			break
 		}
 	}
-	if location == nil {
-		h.mu.Unlock()
-		return nil, errNotFound("an online directory for the project")
+	var start *pb.StartSession
+	if ref == nil {
+		var location *pb.ProjectLocation
+		var noRuntime bool
+		for _, loc := range p.Locations {
+			daemon := h.daemons[loc.MachineId]
+			if daemon == nil || daemon.link != nil {
+				continue
+			}
+			// A keeper starts in the runtime environment beside the
+			// project's filesystem, so that is the one that has to be up.
+			rt := h.runtimeEnvLocked(loc.MachineId, h.filesEnvLocked(loc.MachineId, loc.EnvId))
+			if rt == "" {
+				noRuntime = true
+				continue
+			}
+			if h.envOnlineLocked(loc.MachineId, rt) {
+				location = loc
+				break
+			}
+		}
+		if location == nil {
+			h.mu.Unlock()
+			if noRuntime {
+				return nil, errNoRuntime()
+			}
+			return nil, errNotFound("an online directory for the project")
+		}
+		_, start = h.keeperTargetLocked(p, location)
 	}
-	ref, start := h.keeperTargetLocked(p, location)
 	if ref != nil {
 		h.mu.Unlock()
 		result, err := h.sendMessage(&pb.SendMessage{Session: ref, Text: text, ClientMsgId: "handoff:" + d.Id})

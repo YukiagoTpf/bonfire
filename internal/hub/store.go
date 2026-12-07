@@ -164,10 +164,13 @@ func openStore(path string, server bool) (*Store, error) {
 }
 
 func (s *Store) initialize(server bool) error {
-	split := false
+	split, merge := false, false
 	if server {
 		var err error
 		if split, err = s.prepareProjectSplit(); err != nil {
+			return err
+		}
+		if merge, err = s.prepareProjectFilesMerge(); err != nil {
 			return err
 		}
 	}
@@ -187,6 +190,11 @@ func (s *Store) initialize(server bool) error {
 	if split {
 		if err := splitProjects(tx); err != nil {
 			return fmt.Errorf("project migration: %w", err)
+		}
+	}
+	if merge {
+		if err := mergeProjectsByFilesEnv(tx); err != nil {
+			return fmt.Errorf("project files env migration: %w", err)
 		}
 	}
 	return tx.Commit()

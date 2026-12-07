@@ -56,7 +56,7 @@ type Doctor struct {
 	Creds  *Credentials
 	Client func(pin string) *http.Client
 	// Optional headless runtime probing (via Adapter.Probe). Empty when
-	// [runtime] is disabled so legacy herdr checks stay unchanged.
+	// [runtime] is off so legacy herdr checks stay unchanged.
 	RuntimeAdapters  []runtime.Adapter
 	RuntimeLaunchers []runtime.LauncherConfig
 	RuntimeHost      runtime.Host

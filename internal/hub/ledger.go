@@ -26,10 +26,13 @@ type projectIndex struct {
 
 type ledgerState struct {
 	projectIndex
-	archived     projectIndex
-	tasks        map[string]*pb.Task
-	byLeader     map[string]string
-	subscribers  map[string]map[sink]bool
+	archived    projectIndex
+	tasks       map[string]*pb.Task
+	byLeader    map[string]string
+	subscribers map[string]map[sink]bool
+	// Ids of projects merged into another one, to the one that took them
+	// over: links and cursors that name the old id still resolve.
+	aliases      map[string]string
 	fireStarting bool
 	fireSwap     *pb.FireKeeperSwapStatus
 	keeperRoute  sync.Mutex
@@ -39,32 +42,12 @@ func newLedgerState() ledgerState {
 	return ledgerState{
 		projectIndex: newProjectIndex(), archived: newProjectIndex(),
 		tasks: map[string]*pb.Task{}, byLeader: map[string]string{},
-		subscribers: map[string]map[sink]bool{},
+		subscribers: map[string]map[sink]bool{}, aliases: map[string]string{},
 	}
 }
 
 func newProjectIndex() projectIndex {
 	return projectIndex{projects: map[string]*pb.Project{}, dirs: projectDirs{}}
-}
-
-func (l *projectIndex) projectAt(dir projectDir) *pb.Project {
-	return l.projects[l.dirs[dir]]
-}
-
-func (l *projectIndex) retainProject(p *pb.Project) {
-	l.projects[p.Id] = p
-	for _, loc := range p.Locations {
-		l.dirs[place(loc)] = p.Id
-	}
-}
-
-func (l *projectIndex) forgetProject(p *pb.Project) {
-	delete(l.projects, p.Id)
-	for _, loc := range p.Locations {
-		if at := place(loc); l.dirs[at] == p.Id {
-			delete(l.dirs, at)
-		}
-	}
 }
 
 func (l *ledgerState) retainTask(t *pb.Task) {
@@ -84,15 +67,27 @@ func boundedText(text string, limit int) bool {
 	return len(text) <= 4*limit && utf8.ValidString(text) && utf8.RuneCountInString(text) <= limit
 }
 
+// projectLocked finds a project by id, or by the id it had before it was
+// merged into another one.
 func (h *Hub) projectLocked(id string) (*pb.Project, error) {
 	if len(id) > 128 || !validID(id) {
 		return nil, invalidf("invalid project id")
 	}
-	p := h.ledger.projects[id]
+	p := h.ledger.projects[h.projectIDLocked(id)]
 	if p == nil {
 		return nil, errNotFound("project")
 	}
 	return p, nil
+}
+
+// projectIDLocked is the id a request's project id stands for now: the id
+// itself, or, when it was merged into another project, that one's. A
+// project merged a second time takes the ids that resolved to it along.
+func (h *Hub) projectIDLocked(id string) string {
+	for hops := 0; h.ledger.projects[id] == nil && h.ledger.aliases[id] != "" && hops < 16; hops++ {
+		id = h.ledger.aliases[id]
+	}
+	return id
 }
 
 func (h *Hub) projectByNameLocked(name string) (*pb.Project, error) {
@@ -100,7 +95,7 @@ func (h *Hub) projectByNameLocked(name string) (*pb.Project, error) {
 		return nil, invalidf("missing or invalid project")
 	}
 	name = strings.TrimSpace(name)
-	if p := h.ledger.projects[name]; p != nil {
+	if p := h.ledger.projects[h.projectIDLocked(name)]; p != nil {
 		return p, nil
 	}
 	if h.ledger.archived.projects[name] != nil {
@@ -130,13 +125,14 @@ func (h *Hub) pushLedgerLocked(update *pb.LedgerUpdate) {
 func (h *Hub) subscribeLedger(s sink, project string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, err := h.projectLocked(project); err != nil {
+	p, err := h.projectLocked(project)
+	if err != nil {
 		return err
 	}
-	if h.ledger.subscribers[project] == nil {
-		h.ledger.subscribers[project] = map[sink]bool{}
+	if h.ledger.subscribers[p.Id] == nil {
+		h.ledger.subscribers[p.Id] = map[sink]bool{}
 	}
-	h.ledger.subscribers[project][s] = true
+	h.ledger.subscribers[p.Id][s] = true
 	return nil
 }
 
@@ -164,24 +160,29 @@ func (h *Hub) appendLedgerLocked(e *pb.LedgerEntry, key string) error {
 }
 
 func (h *Hub) ledgerPageLocked(m *pb.LedgerPage) (*pb.LedgerPageReply, error) {
-	if _, err := h.projectLocked(m.GetProjectId()); err != nil {
+	p, err := h.projectLocked(m.GetProjectId())
+	if err != nil {
 		return nil, err
 	}
 	if len(m.BeforeId) > 128 || len(m.SinceId) > 128 {
 		return nil, invalidf("invalid ledger cursor")
 	}
-	return h.store.ledgerPage(m)
+	q := proto.CloneOf(m)
+	q.ProjectId = p.Id
+	return h.store.ledgerPage(q)
 }
 
 func (h *Hub) ledgerNotesLocked(project string) (*pb.LedgerNotesReply, error) {
-	if _, err := h.projectLocked(project); err != nil {
+	p, err := h.projectLocked(project)
+	if err != nil {
 		return nil, err
 	}
-	return h.store.ledgerNotes(project)
+	return h.store.ledgerNotes(p.Id)
 }
 
 func (h *Hub) addLedgerLocked(project, text string, author *pb.SessionSummary) (*pb.LedgerEntry, error) {
-	if _, err := h.projectLocked(project); err != nil {
+	p, err := h.projectLocked(project)
+	if err != nil {
 		return nil, err
 	}
 	text = strings.TrimSpace(text)
@@ -190,15 +191,16 @@ func (h *Hub) addLedgerLocked(project, text string, author *pb.SessionSummary) (
 	}
 	var e *pb.LedgerEntry
 	if author == nil {
-		e = h.entry(project, pb.LedgerSource_LEDGER_SOURCE_USER, text, "")
+		e = h.entry(p.Id, pb.LedgerSource_LEDGER_SOURCE_USER, text, "")
 	} else {
-		e = h.sessionLedgerEntry(project, author, text)
+		e = h.sessionLedgerEntry(p.Id, author, text)
 	}
 	return e, h.appendLedgerLocked(e, "")
 }
 
 func (h *Hub) saveLedgerNoteLocked(project string, input *pb.LedgerNote, actor string, review bool) (*pb.LedgerNote, error) {
-	if _, err := h.projectLocked(project); err != nil {
+	p, err := h.projectLocked(project)
+	if err != nil {
 		return nil, err
 	}
 	if input == nil || len(input.Id) > 128 {
@@ -210,7 +212,7 @@ func (h *Hub) saveLedgerNoteLocked(project string, input *pb.LedgerNote, actor s
 		n.Kind > pb.LedgerNoteKind_LEDGER_NOTE_KIND_PITFALL || n.Title == "" || !boundedText(n.Title, 128) || !boundedText(n.Body, 2000)) {
 		return nil, invalidf("a note needs a kind, a title of up to 128 characters and a body of up to 2000")
 	}
-	n.ProjectId, n.UpdatedAtMs, n.Reviewed = project, h.now().UnixMilli(), review && n.Reviewed
+	n.ProjectId, n.UpdatedAtMs, n.Reviewed = p.Id, h.now().UnixMilli(), review && n.Reviewed
 	tx, err := h.store.db.Begin()
 	if err != nil {
 		return nil, err
@@ -222,7 +224,7 @@ func (h *Hub) saveLedgerNoteLocked(project string, input *pb.LedgerNote, actor s
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	h.pushLedgerLocked(&pb.LedgerUpdate{ProjectId: project, Notes: []*pb.LedgerNote{n}})
+	h.pushLedgerLocked(&pb.LedgerUpdate{ProjectId: n.ProjectId, Notes: []*pb.LedgerNote{n}})
 	return n, nil
 }
 
@@ -243,7 +245,7 @@ func (h *Hub) renameProjectLocked(m *pb.RenameProject) (*pb.Project, error) {
 	if err := h.publishWithLocked([]proto.Message{p}, nil, nil); err != nil {
 		return nil, err
 	}
-	h.ledger.retainProject(p)
+	h.retainProject(&h.ledger.projectIndex, p)
 	return p, nil
 }
 
@@ -291,13 +293,23 @@ func (h *Hub) mergeProjectsLocked(m *pb.MergeProjects) (*pb.Project, error) {
 		if err := h.recordSplitMerge(tx, source.Id, p.Id, tasks, sessions); err != nil {
 			return err
 		}
-		return mergeLedgerRows(tx, source.Id, p.Id)
+		if err := mergeLedgerRows(tx, source.Id, p.Id); err != nil {
+			return err
+		}
+		// The merged id keeps resolving to the project that took it over,
+		// and so do the ids that already resolved to it.
+		if _, err := tx.Exec("UPDATE project_aliases SET project_id=? WHERE project_id=?", p.Id, source.Id); err != nil {
+			return err
+		}
+		_, err := tx.Exec("INSERT INTO project_aliases (alias_id, project_id) VALUES (?, ?) ON CONFLICT (alias_id) DO UPDATE SET project_id = excluded.project_id", source.Id, p.Id)
+		return err
 	}
 	if err := h.publishWithLocked(objs, []*pb.Deleted{{Kind: kindProject, Key: source.Id}}, write); err != nil {
 		return nil, err
 	}
-	h.ledger.forgetProject(source)
-	h.ledger.retainProject(p)
+	h.forgetProject(&h.ledger.projectIndex, source)
+	h.retainProject(&h.ledger.projectIndex, p)
+	h.ledger.aliases[source.Id] = p.Id
 	for _, t := range tasks {
 		h.ledger.retainTask(t)
 	}

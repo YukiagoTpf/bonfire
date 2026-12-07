@@ -4,6 +4,7 @@ package hub
 // §11.12), and the apps' team requests (StopTeam, AskKeeper, §5.7).
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -154,7 +155,8 @@ func (h *Hub) findMemberLocked(caller, name string) (*session, error) {
 
 // targetMachineLocked finds where a spawn goes: the caller's machine and
 // environment, or a machine by name or id and its environment of the same
-// id (else its first online one).
+// id (else an online environment of its own: its runtime first, then a
+// herdr one, never a plugin's).
 func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (string, string, error) {
 	mid, env := caller.Ref.MachineId, caller.Ref.EnvId
 	if name != "" {
@@ -176,11 +178,21 @@ func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (strin
 		env = ""
 		var ids []string
 		for k, e := range h.envs {
-			if strings.HasPrefix(k, mid+"/") && e.Status == pb.EnvStatus_ENV_STATUS_ONLINE {
+			if strings.HasPrefix(k, mid+"/") && e.Status == pb.EnvStatus_ENV_STATUS_ONLINE && e.GetHostKind() != pluginHostKind {
 				ids = append(ids, e.EnvId)
 			}
 		}
 		slices.Sort(ids)
+		// A team runs headless: its runtime environment comes first. A
+		// herdr environment is only the one that routeStartLocked refuses
+		// with the reason.
+		rank := func(id string) int {
+			if h.envs[mid+"/"+id].GetHostKind() == runtimeHostKind {
+				return 0
+			}
+			return 1
+		}
+		slices.SortStableFunc(ids, func(a, b string) int { return cmp.Compare(rank(a), rank(b)) })
 		if len(ids) == 0 || h.daemons[mid] == nil {
 			return "", "", protocol.Errorf(protocol.CodeEnvOffline, "that machine is offline")
 		}
@@ -190,8 +202,15 @@ func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (strin
 }
 
 // startTeamSession starts a session for a team and records its role and
-// parent.
+// parent. It runs in the runtime environment sharing the filesystem of the
+// environment it was meant for (docs/ledger.md §2.9).
 func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*session, error) {
+	h.mu.Lock()
+	err := h.routeStartLocked(m)
+	h.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	reply, err := h.forward(m.MachineId, m.EnvId, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: m}}, startTimeout)
 	if err != nil {
 		return nil, err
@@ -215,7 +234,7 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 	}
 	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
 	s.sum.Cwd = orElse(s.sum.Cwd, m.Cwd)
-	s.sum.ProjectId = h.ledger.dirs.deepest(ref.MachineId, ref.EnvId, s.sum.Cwd)
+	s.sum.ProjectId = h.deepestLocked(ref.MachineId, ref.EnvId, s.sum.Cwd)
 	if m.Role == fireKeeperRole {
 		s.sum.ProjectId = ""
 	}
@@ -232,7 +251,7 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 
 // resumedPlaceLocked gives a StartSession from an app that resumes a team
 // member (resume_agent_session_id) the member's place, from what the hub
-// holds for that session on the same machine and env. The app may not set
+// holds for that session on the same machine and filesystem. The app may not set
 // it (it is cleared before this), but the daemon starts a team member in
 // its place and in the mode that asks nothing (unless [team]
 // ask_permissions) only when StartSession says its role, so without this a
@@ -247,7 +266,9 @@ func (h *Hub) resumedPlaceLocked(m *pb.StartSession) {
 	if !validID(id) {
 		return
 	}
-	s := h.sessions[sessionKey(&pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: id})]
+	// The member may still be recorded on the herdr environment the start
+	// was routed away from: it is the same filesystem.
+	s := h.sessionOnFilesLocked(m.MachineId, m.EnvId, id)
 	if s == nil || s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || s.sum.Role == fireKeeperRole {
 		return
 	}

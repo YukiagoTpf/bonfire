@@ -191,7 +191,9 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	// Embedded hubs can be created from an ordinary administrative Store.
 	if marker, err := store.Meta(splitMarker); err != nil {
 		return nil, err
-	} else if marker != splitV2 && marker != unsplitV2 {
+	} else if merged, err := store.Meta(filesMergeMarker); err != nil {
+		return nil, err
+	} else if marker != splitV2 && marker != unsplitV2 || merged != filesMergedV1 {
 		if err := store.initialize(true); err != nil {
 			return nil, err
 		}
@@ -239,18 +241,22 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 }
 
 func (h *Hub) load() error {
+	// Machines and environments first: where a project sits on a
+	// filesystem is judged by the environments the machine has.
+	for _, kind := range []string{kindMachine, kindEnv} {
+		if err := h.loadKind(kind); err != nil {
+			return err
+		}
+	}
 	if err := h.loadArchivedProjects(); err != nil {
 		return err
 	}
-	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction, kindPersona, kindProject, kindTask} {
-		objs, err := h.store.Load(kind)
-		if err != nil {
+	if err := h.loadProjectAliases(); err != nil {
+		return err
+	}
+	for _, kind := range []string{kindSession, kindInteraction, kindPersona, kindProject, kindTask} {
+		if err := h.loadKind(kind); err != nil {
 			return err
-		}
-		for _, o := range objs {
-			if err := h.loadObject(o); err != nil {
-				h.log.Warn("skipping unreadable object", "kind", o.Kind, "key", o.Key, "err", err)
-			}
 		}
 	}
 	// Nothing is connected yet.
@@ -284,6 +290,19 @@ func (h *Hub) load() error {
 	return h.recoverHandoffsLocked()
 }
 
+func (h *Hub) loadKind(kind string) error {
+	objs, err := h.store.Load(kind)
+	if err != nil {
+		return err
+	}
+	for _, o := range objs {
+		if err := h.loadObject(o); err != nil {
+			h.log.Warn("skipping unreadable object", "kind", o.Kind, "key", o.Key, "err", err)
+		}
+	}
+	return nil
+}
+
 func (h *Hub) loadObject(o Object) error {
 	switch o.Kind {
 	case kindProject:
@@ -291,7 +310,7 @@ func (h *Hub) loadObject(o Object) error {
 		if err := proto.Unmarshal(o.Data, p); err != nil {
 			return err
 		}
-		h.ledger.retainProject(p)
+		h.retainProject(&h.ledger.projectIndex, p)
 	case kindTask:
 		t := &pb.Task{}
 		if err := proto.Unmarshal(o.Data, t); err != nil {

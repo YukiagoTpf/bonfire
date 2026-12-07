@@ -49,15 +49,15 @@ type Config struct {
 	// Limits on agent teams started here (docs/architecture.md §5.8).
 	Team TeamConfig `toml:"team"`
 	// Headless runtime environment settings (docs/architecture.md §5.9).
-	// Disabled by default so existing daemon behavior stays unchanged.
+	// On unless the configuration turns it off.
 	Runtime RuntimeConfig `toml:"runtime"`
 }
 
 // RuntimeConfig is the [runtime] table of config.toml.
 type RuntimeConfig struct {
 	// Enabled registers the headless runtime environment alongside herdr.
-	// Default: false.
-	Enabled bool `toml:"enabled"`
+	// Default: true. Set it to false to keep herdr only.
+	Enabled *bool `toml:"enabled"`
 	// EnvID names the runtime environment to the hub. Defaults to "runtime";
 	// must not be "native".
 	EnvID string `toml:"env_id"`
@@ -76,6 +76,10 @@ type RuntimeLauncher struct {
 	Env         map[string]string `toml:"env"`
 	Description string            `toml:"description"`
 }
+
+// IsEnabled reports whether the headless runtime environment runs: on
+// unless the configuration sets enabled = false.
+func (r RuntimeConfig) IsEnabled() bool { return r.Enabled == nil || *r.Enabled }
 
 // EffectiveEnvID returns the configured runtime env ID or runtimeenv.DefaultEnvID.
 func (r RuntimeConfig) EffectiveEnvID() string {

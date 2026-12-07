@@ -90,10 +90,10 @@ struct KeeperTarget: Identifiable, Equatable {
         self.id = id ?? "\(hubId)|\(machineId)/\(envId)|\(project)"
     }
 
-    /// "my-mac 上的 Keeper" (layout H: "my-mac 上的 acme Smith"), or where
-    /// a new one would start.
+    /// "my-mac 上的 <项目> Keeper" (spec R5: every layout uses Keeper), or
+    /// where a new one would start.
     var whereLine: String {
-        let who = AppLayout.current == .h ? HNames.smith(project) : "Keeper"
+        let who = HNames.projectKeeper(project)
         return keeper.map { "\($0.machine) 上的 \(who)" } ?? "还没有 \(who)，会在 \(machine) 上开一个"
     }
 }

@@ -161,7 +161,7 @@ struct HHomePage: View {
                     ContentUnavailableView {
                         Label("还没有会话", systemImage: "flame")
                     } description: {
-                        Text("派活给一个 Smith，它会拆成任务、开会话。")
+                        Text("派活给一个 Keeper，它会拆成任务、开会话。")
                     } actions: {
                         VStack(spacing: 10) {
                             Button { actions.askKeeper(KeeperAsk()) } label: { Text("派活").fixedSize() }

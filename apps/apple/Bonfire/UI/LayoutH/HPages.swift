@@ -205,13 +205,13 @@ struct HFireKeeperPage: View {
             }
         } description: {
             if !hasLedger {
-                Text("还没有 \(HNames.fireKeeper)。派活找各项目的 Smith，在 \(HNames.agents) 页。")
+                Text("还没有 \(HNames.fireKeeper)。派活找各项目的 Keeper，在 \(HNames.agents) 页。")
             } else if !isOwner {
                 Text("还没有 \(HNames.fireKeeper)，需由 owner 设备开启。")
             } else if places.isEmpty {
                 Text("需要一台在线且启用了运行时的电脑才能开启 \(HNames.fireKeeper)。")
             } else {
-                Text("记想法、存上下文，帮你跨项目协调各处的 Smith。")
+                Text("记想法、存上下文，帮你跨项目协调各处的 Keeper。")
             }
         } actions: {
             VStack(spacing: 10) {

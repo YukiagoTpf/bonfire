@@ -63,19 +63,18 @@ enum HNames {
     /// The rules page's name as the shown layout calls it.
     static var rules: String { AppLayout.current == .h ? agentsRules : "首页规则" }
 
-    /// A project's keeper: "acme-api Smith".
-    static func smith(_ project: String) -> String { "\(projectTitle(project)) Smith" }
+    /// A project's keeper on screen: "acme-api Keeper". Spec R5 (2026-12-07)
+    /// replaces the old "… Smith" copy in every layout; code and protocol
+    /// names still use `keeper`.
+    static func projectKeeper(_ project: String) -> String { "\(projectTitle(project)) Keeper" }
 
-    /// A project's keeper as the shown layout calls it: 「… Smith」 in
-    /// layout H, 「… Keeper」 in the tabs.
-    static func keeper(_ project: String) -> String {
-        AppLayout.current == .h ? smith(project) : "\(projectTitle(project)) Keeper"
-    }
+    /// A project's keeper's name; R5 makes both layouts use the same wording.
+    static func keeper(_ project: String) -> String { projectKeeper(project) }
 
-    /// A session's name on a row: a keeper's "… Smith", else its goal.
+    /// A session's name on a row: a keeper's "… Keeper", else its goal.
     static func of(_ s: HubSession) -> String {
         if s.session.isFireKeeper { return fireKeeper }
-        return s.role == .keeper ? smith(s.project) : s.goal
+        return s.role == .keeper ? projectKeeper(s.project) : s.goal
     }
 
     static func whereLabel(_ s: HubSession) -> String {
@@ -84,11 +83,10 @@ enum HNames {
     }
 }
 
-/// A session's name on its page. Layout H: a project's keeper is
-/// 「acme Smith」, not its agent's 「Keeper」, unless the user named it. The
-/// tabs keep its title.
+/// A session's name on its page. Layout H: a project's keeper is shown as
+/// 「<项目> Keeper」 (spec R5), unless the user named it. The tabs keep its title.
 func sessionTitle(_ s: SessionSummary, project: String) -> String {
-    AppLayout.current == .h && s.role == .keeper && !s.titleByUser && !project.isEmpty ? HNames.smith(project) : s.displayTitle
+    AppLayout.current == .h && s.role == .keeper && !s.titleByUser && !project.isEmpty ? HNames.projectKeeper(project) : s.displayTitle
 }
 
 /// Where each row first came on a page that keeps rows put (ui-guidelines
@@ -501,10 +499,10 @@ struct HProjectParts: Equatable {
         finishedLeaders = ended.sorted { ($0.session.updatedAtMs, $0.id) > ($1.session.updatedAtMs, $1.id) }
     }
 
-    /// Subtitle for the project row on Agents / iPad sidebar: 「2 个任务在跑」, 「Smith 工作中」, or 「空闲」.
+    /// Subtitle for the project row on Agents / iPad sidebar: 「2 个任务在跑」, 「Keeper 工作中」, or 「空闲」.
     var subtitle: String {
         if !runningLeaders.isEmpty { return "\(runningLeaders.count) 个任务在跑" }
-        if runningSmiths.contains(where: { $0.state == .working }) { return "Smith 工作中" }
+        if runningSmiths.contains(where: { $0.state == .working }) { return "Keeper 工作中" }
         return "空闲"
     }
 }
@@ -585,13 +583,13 @@ struct HHome: Equatable {
     /// Nothing but the Fire Keeper anywhere.
     var isEmpty: Bool { sections.keepers.isEmpty && sections.leaders.isEmpty && soloCount == 0 }
 
-    /// Fire Keeper hero line: 「3 个 Smith · 6 个 Leader 在跑」 (docs/layout.md 12.4).
+    /// Fire Keeper hero line: 「3 个 Keeper · 6 个 Leader 在跑」 (docs/layout.md 12.4; R5 wording).
     static func fleetLine(_ listed: [HubSession], includeStale: Bool = true) -> String {
         let home = HHome(listed, includeStale: includeStale)
         let smiths = home.sections.keepers.count
         let leaders = home.sections.leaderCount
         return [
-            smiths > 0 ? "\(smiths) 个 Smith" : "",
+            smiths > 0 ? "\(smiths) 个 Keeper" : "",
             leaders > 0 ? "\(leaders) 个 Leader 在跑" : "",
         ].filter { !$0.isEmpty }.joined(separator: " · ")
     }

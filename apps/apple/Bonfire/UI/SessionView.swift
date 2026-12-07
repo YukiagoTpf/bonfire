@@ -760,7 +760,7 @@ struct SessionView: View {
                         }
                         if let pk = parentKeeper {
                             let pname = projectName(pk.session)
-                            let label = pname.isEmpty ? "Smith" : HNames.smith(pname)
+                            let label = pname.isEmpty ? "Keeper" : HNames.projectKeeper(pname)
                             Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
                                 onUp(pk.session.ref.key)
                             }
@@ -798,7 +798,7 @@ struct SessionView: View {
                         }
                         if let pk = parentKeeper {
                             let pname = projectName(pk.session)
-                            let label = pname.isEmpty ? "Smith" : HNames.smith(pname)
+                            let label = pname.isEmpty ? "Keeper" : HNames.projectKeeper(pname)
                             Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
                                 onUp(pk.session.ref.key)
                             }

@@ -833,7 +833,7 @@ final class DemoLedgerStore {
             .with {
                 $0.id = "n-bf-5"; $0.projectID = "proj-bonfire"; $0.kind = .pitfall
                 $0.title = "ConfirmHandoff 对 FAILED 幂等不补发"
-                $0.body = "FAILED 状态的转交卡不要放重试按钮，提示错误并给「去 Smith 看看」，重发请 Fire Keeper 重新起草。"
+                $0.body = "FAILED 状态的转交卡不要放重试按钮，提示错误并给「去 Keeper 看看」，重发请 Fire Keeper 重新起草。"
                 $0.reviewed = true; $0.updatedAtMs = now - 28 * hour; $0.rev = 4
             },
         ]

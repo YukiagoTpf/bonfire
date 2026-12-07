@@ -35,8 +35,8 @@ struct LayoutHTests {
     }
 
     @Test func namesOnScreen() {
-        #expect(HNames.smith("acme-api") == "acme-api Smith")
-        #expect(HNames.of(item(session("k", role: .keeper))) == "acme-api Smith")
+        #expect(HNames.projectKeeper("acme-api") == "acme-api Keeper")
+        #expect(HNames.of(item(session("k", role: .keeper))) == "acme-api Keeper")
         #expect(HNames.of(item(session(fireKeeperSessionID))) == "Fire Keeper")
         #expect(HNames.agents == "Agents")
     }
@@ -419,7 +419,7 @@ struct LayoutHTests {
     @MainActor @Test func leavingThePageForgetsWhatWasHeld() {
         let asks = HAsks()
         asks.hold("x", "已回答：空格", line: "缩进用 Tab 还是空格？")
-        asks.didSend("k", "已发给 acme Smith")
+        asks.didSend("k", "已发给 acme Keeper")
         asks.cancelClears()
         #expect(asks.held.isEmpty && asks.sent.isEmpty && asks.holding.isEmpty)
     }
@@ -716,7 +716,7 @@ struct LayoutHTests {
 
         let home = HHome([item(fk), item(smith), item(leader), item(worker), item(solo)])
         #expect(home.needYou.map(\.id) == [item(smith).id, item(leader).id, item(solo).id])
-        #expect(home.needYou[0].title == "acme-api Smith")
+        #expect(home.needYou[0].title == "acme-api Keeper")
         #expect(home.needYou[0].whereLabel == "acme-api")
         #expect(home.needYou[0].subtitle == "acme-api · staging 还是 prod？")
         #expect(home.needYou[1].worker?.id == item(worker).id)
@@ -750,8 +750,8 @@ struct LayoutHTests {
             item(session("l1", .working, project: "a", role: .leader, attention: .running, parent: "k1")),
             item(session("l2", .idle, project: "b", role: .leader, attention: .quiet, parent: "k2")),
         ]
-        #expect(HHome.fleetLine(listed) == "3 个 Smith · 2 个 Leader 在跑")
-        #expect(HHome.fleetLine([item(session("k1", project: "a", role: .keeper))]) == "1 个 Smith")
+        #expect(HHome.fleetLine(listed) == "3 个 Keeper · 2 个 Leader 在跑")
+        #expect(HHome.fleetLine([item(session("k1", project: "a", role: .keeper))]) == "1 个 Keeper")
         #expect(HHome.fleetLine([item(session(fireKeeperSessionID))]) == "")
     }
 

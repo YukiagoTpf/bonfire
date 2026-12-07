@@ -77,7 +77,7 @@ struct ChatItemsTests {
 
     @Test func aHandoffIsACardAndSentOnesSaySo() {
         let h = ChatHandoff(id: "", project: "acme-api", machine: "my-mac", text: "把红点放大")
-        let t = turn("t", "交给 acme-api Smith", ["写好了："], at: noon, notices: [(ChatHandoff.label, h.encoded())])
+        let t = turn("t", "交给 acme-api Keeper", ["写好了："], at: noon, notices: [(ChatHandoff.label, h.encoded())])
         let draft = ChatItems.build([t], now: noon, calendar: utc)
         guard case .handoff(let d)? = draft.last else { Issue.record("no card"); return }
         #expect(d.sentAt == 0 && d.project == "acme-api" && d.id == "t-h1")

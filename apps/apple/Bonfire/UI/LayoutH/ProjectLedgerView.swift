@@ -296,7 +296,7 @@ struct ProjectLedgerPage: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu("项目操作", systemImage: "ellipsis.circle") {
                 if hub.hasTeams && hub.canSteer {
-                    Button("派活给 \(projectTitle(canonical.name)) Smith", systemImage: "bubble.left") {
+                    Button("派活给 \(projectTitle(canonical.name)) Keeper", systemImage: "bubble.left") {
                         actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                     }
                 }
@@ -578,7 +578,7 @@ struct ProjectLedgerPage: View {
                     }
                 }
             } header: {
-                Text("Smith").textCase(nil)
+                Text("Keeper").textCase(nil)
             }
         }
 
@@ -651,11 +651,11 @@ struct ProjectLedgerPage: View {
                 ContentUnavailableView {
                     Label("还没有会话", systemImage: "bubble.left.and.text.bubble.right")
                 } description: {
-                    Text("给 \(projectTitle(canonical.name)) Smith 派活，或在这里新建一个会话。")
+                    Text("给 \(projectTitle(canonical.name)) Keeper 派活，或在这里新建一个会话。")
                 } actions: {
                     VStack(spacing: 10) {
                         if hub.hasTeams && hub.canSteer {
-                            Button("派活给 \(projectTitle(canonical.name)) Smith") {
+                            Button("派活给 \(projectTitle(canonical.name)) Keeper") {
                                 actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                             }
                             .buttonStyle(.bordered)
@@ -1006,7 +1006,7 @@ struct ProjectLedgerPage: View {
                 ContentUnavailableView {
                     Label("还没有沉淀", systemImage: "book.closed")
                 } description: {
-                    Text("Smith 会在任务结束后整理进来，你也可以自己记。")
+                    Text("Keeper 会在任务结束后整理进来，你也可以自己记。")
                 } actions: {
                     if hub.canWriteLedger {
                         Button("新增沉淀") { editorState = .create() }
@@ -1187,10 +1187,10 @@ struct ProjectLedgerPage: View {
                 ContentUnavailableView {
                     Label("还没有任务", systemImage: "checklist")
                 } description: {
-                    Text("给 \(projectTitle(canonical.name)) Smith 派活时，它开的每个 Leader 都会在这里记成一个任务。")
+                    Text("给 \(projectTitle(canonical.name)) Keeper 派活时，它开的每个 Leader 都会在这里记成一个任务。")
                 } actions: {
                     if hub.hasTeams && hub.canSteer {
-                        Button("派活给 \(projectTitle(canonical.name)) Smith") {
+                        Button("派活给 \(projectTitle(canonical.name)) Keeper") {
                             actions.askKeeper(KeeperAsk(project: canonical.name, projectId: canonical.id, at: defaultKeeperPlace))
                         }
                         .buttonStyle(.bordered)

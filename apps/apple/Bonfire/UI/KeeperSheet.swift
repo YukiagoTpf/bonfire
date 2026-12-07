@@ -43,9 +43,10 @@ struct KeeperSheet: View {
 
     private var targets: [KeeperTarget] { Self.targets(hubs) }
 
-    /// Layout H's words: 「派活」 to a project's Smith (ui-guidelines 11.10).
+    /// Layout H keeps the shorter 「派活」 title; spec R5 makes the role word
+    /// Keeper in every layout (ui-guidelines 11.10 superseded 2026-12-07).
     private var h: Bool { AppLayout.current == .h }
-    private var keeperWord: String { h ? "Smith" : "Keeper" }
+    private var keeperWord: String { "Keeper" }
 
     var body: some View {
         let targets = targets
@@ -70,7 +71,7 @@ struct KeeperSheet: View {
                         }
                     }
                     Section {
-                        TextField(h ? "派活给 \(target.map { HNames.smith($0.project) } ?? "Smith")" : "想让 Keeper 做什么", text: $text, axis: .vertical)
+                        TextField(h ? "派活给 \(target.map { HNames.projectKeeper($0.project) } ?? "Keeper")" : "想让 Keeper 做什么", text: $text, axis: .vertical)
                             .lineLimit(3...8)
                             .focused($focused)
                     }
@@ -87,7 +88,7 @@ struct KeeperSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button { send(target) } label: {
-                        if busy { ProgressView() } else { Label("发给 \(h ? target.map { HNames.smith($0.project) } ?? "Smith" : "Keeper")", systemImage: "arrow.up") }
+                        if busy { ProgressView() } else { Label("发给 \(h ? target.map { HNames.projectKeeper($0.project) } ?? "Keeper" : "Keeper")", systemImage: "arrow.up") }
                     }
                     .disabled(busy || target == nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

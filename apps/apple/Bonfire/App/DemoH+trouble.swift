@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 extension DemoFleet {
@@ -210,3 +211,4 @@ extension DemoFleet {
         }
     }
 }
+#endif

@@ -206,6 +206,9 @@ message Env {
   // The machine's setup check; native environments only. Unset by older
   // daemons.
   SetupCheck setup = 16;
+  // As EnvInfo.files_env_id: the environment whose filesystem this one
+  // shares; empty: its own.
+  string files_env_id = 17;
   // The plugin's board, as EnvInfo.board; unset: none.
   Board board = 30;
 }

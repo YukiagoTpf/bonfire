@@ -36,6 +36,10 @@ message EnvInfo {
   repeated string caps = 11;
   // The machine's setup check (Env.setup); unset: keep the last one.
   SetupCheck setup = 12;
+  // The environment whose filesystem this one shares (docs/protocol.md
+  // §11.1): a headless runtime names the herdr environment it runs beside.
+  // Empty: its own filesystem. Older daemons do not send it.
+  string files_env_id = 13;
   // A plugin's board (capability "board", docs/protocol.md §11.11): its
   // columns, in order. Each session says which it is in
   // (DaemonSession.board_column). Unset: no board.

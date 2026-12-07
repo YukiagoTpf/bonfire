@@ -11,21 +11,30 @@ struct ProjectsView: View {
     @Environment(Navigator.self) private var nav
     @State private var hold = FleetHold()
     @State private var query = ""
-    @AppStorage("projects.showAll") private var showAll = false
+    /// R4 machine group expand/collapse overrides, persisted per group.
+    @State private var expansion = MachineGroupExpansion()
     @State private var board = NoticeBoard()
     @State private var removingProject: Project?
     @State private var removingProjectId: String?
+    @State private var ending: HubSession?
 
     var body: some View {
         let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
         let listed = hubs.listed(hubId: scopeId, hold.fleet)
         let projects = hubs.projects(hubId: scopeId, hold.fleet)
+        let scopeHubs = scopeId.flatMap { hubs.hub($0).map { [$0] } } ?? hubs.scopedHubs
+        let groups = scopeHubs.flatMap { h in
+            MachineGroups.build(hubId: h.id, fleet: hold.fleet(h), projects: projects, sessions: listed)
+        }
+        // Machines with no project and no solo session have nothing to show
+        // here; they remain in the Machines tab.
+        let visibleGroups = groups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
         List {
             if query.isEmpty && hubs.scopedHubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 Section { NoMachinesRow(hubs: hubs) }
             }
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                browse(projects)
+                browse(projects, groups: visibleGroups)
             } else {
                 found(projects, listed)
             }
@@ -33,6 +42,7 @@ struct ProjectsView: View {
         .listStyle(.insetGrouped)
         .holdsFleets(hold, hubs)
         .animation(.smooth, value: projects.map { "\($0.name)\($0.count(.needsYou))\($0.count(.working))\($0.count(.unread))" })
+        .animation(.smooth, value: groups.map { "\($0.id)\($0.projectCount)\($0.waitingCount)\($0.online)" })
         .overlay {
             if !query.isEmpty && searchActions.isEmpty && Projects.matching(projects, query).isEmpty
                         && !listed.contains(where: matches) && foundMachines.isEmpty {
@@ -56,6 +66,7 @@ struct ProjectsView: View {
         }
         .animation(.snappy, value: board.shape)
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+        .endConfirmation($ending, hubs: hubs, board: board)
         .toolbar {
             if let new = actions.newSession {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -65,35 +76,49 @@ struct ProjectsView: View {
         }
     }
 
-    // MARK: - Browsing
+    // MARK: - Browsing (R4: machine first)
 
-    @ViewBuilder private func browse(_ projects: [Project]) -> some View {
+    @ViewBuilder private func browse(_ projects: [Project], groups: [MachineGroup]) -> some View {
         let pinned = pins.names.map { n in projects.first { $0.name == n } ?? Project(name: n, sessions: []) }
         if !pinned.isEmpty {
             Section("置顶") {
                 ForEach(pinned) { link($0) }
             }
         }
-        // Pinned ones are above already.
-        let recent = Projects.recent(projects.filter { !pins.contains($0.name) })
-        if !recent.isEmpty {
-            Section("最近") {
-                ForEach(recent) { link($0) }
+        // Phone has no local machine: groups arrive ordered by latest
+        // activity and the most recent one starts expanded (spec R4).
+        let defaultExpandedId = groups.first?.id
+        ForEach(groups) { g in
+            machineSection(g, defaultExpanded: g.id == defaultExpandedId)
+        }
+        if groups.isEmpty && pinned.isEmpty && hubs.scopedHubs.contains(where: { !$0.fleet.machines.isEmpty }) {
+            Section {
+                ContentUnavailableView {
+                    Label("还没有项目", systemImage: "folder")
+                } description: {
+                    Text("在一台电脑上添加项目，或新建一个会话。")
+                } actions: {
+                    Button("添加项目", systemImage: "plus") { actions.addProject(nil) }
+                        .buttonStyle(.bordered)
+                }
             }
         }
-        if !projects.isEmpty {
-            Section {
-                Button { withAnimation(.snappy) { showAll.toggle() } } label: {
-                    HStack {
-                        Text("全部 \(projects.count) 个项目").foregroundStyle(.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(showAll ? 90 : 0))
-                    }
+    }
+
+    @ViewBuilder
+    private func machineSection(_ g: MachineGroup, defaultExpanded: Bool) -> some View {
+        let expanded = expansion.isExpanded(g.id, defaultExpanded: defaultExpanded)
+        Section {
+            if expanded {
+                ForEach(g.projects) { p in link(p) }
+                ForEach(g.solo) { s in
+                    SessionItem(hubs: hubs, item: s, showProject: false, quiet: s.waiting, onEnd: { ending = $0 })
+                        .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                 }
-                if showAll {
-                    ForEach(projects) { link($0) }
-                }
+            }
+        } header: {
+            MachineGroupHeader(group: g, expanded: expanded) {
+                withAnimation(.snappy) { expansion.toggle(g.id, defaultExpanded: defaultExpanded) }
             }
         }
     }
@@ -192,6 +217,64 @@ struct ProjectsView: View {
         all.append(SearchAction(id: "update", title: "检查更新", symbol: "arrow.down.circle", words: ["更新", "版本", "update"], run: actions.updates))
         all.append(SearchAction(id: "hub", title: "添加 Firelink", symbol: "plus", words: ["firelink", "hub", "配对", "添加"], run: actions.addHub))
         return all.filter { a in a.title.lowercased().contains(q) || a.words.contains { $0.contains(q) || (q.count > 1 && q.contains($0)) } }
+    }
+}
+
+/// A machine group's header (R4): the computer name, the waiting count as
+/// a badge, the project count and a fold chevron. The whole row is one
+/// VoiceOver element and a 44-point-ish tap target (ui-guidelines 2.2, 10.2).
+private struct MachineGroupHeader: View {
+    let group: MachineGroup
+    let expanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 8) {
+                Image(systemName: "desktopcomputer")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(group.online ? Color.secondary : Color.tertiary)
+                    .accessibilityHidden(true)
+                Text(group.name)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(group.online ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                if group.hasWaiting {
+                    Text("等你 \(group.waitingCount)")
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(StateTone.needsYouBadge, in: .capsule)
+                        .accessibilityHidden(true)
+                }
+                Spacer(minLength: 4)
+                Text("\(group.projectCount) 个项目")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.tertiary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(spokenLabel)
+        .accessibilityValue(expanded ? "已展开" : "已收起")
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var spokenLabel: String {
+        var parts = [group.name, "\(group.projectCount) 个项目"]
+        if group.hasWaiting { parts.append("\(group.waitingCount) 个等你") }
+        if !group.online { parts.append("离线") }
+        return parts.joined(separator: "，")
     }
 }
 

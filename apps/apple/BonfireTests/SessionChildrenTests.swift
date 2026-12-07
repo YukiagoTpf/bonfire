@@ -54,7 +54,7 @@ struct SessionChildrenTests {
     }
 
     @Test func smithWithNoLeadersReturnsNil() {
-        let smith = hubItem(session("kq", role: .keeper, goal: "quiz-plugin Smith"))
+        let smith = hubItem(session("kq", role: .keeper, goal: "quiz-plugin Keeper"))
         let summary = SessionChildren.summarize(parent: smith, allSessions: [smith], fleet: Fleet())
         #expect(summary == nil)
     }

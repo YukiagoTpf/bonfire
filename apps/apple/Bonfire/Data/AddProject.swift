@@ -1,69 +1,9 @@
 import Foundation
 
-/// An online environment eligible to add a project from (`Env.caps` contains `"folders"`,
-/// docs/protocol.md §5.9, docs/ledger.md §2).
-struct AddProjectPlace: Identifiable, Hashable {
-    let hubId: String
-    let machineId: String
-    let envId: String
-    let label: String
-    let lastActiveMs: Int64
-
-    var id: String { "\(hubId)|\(machineId)/\(envId)" }
-}
-
-/// Pure filter and sort for eligible add-project environments (tested directly in BonfireTests).
-/// Clients check only `"folders"` in `Env.caps` regardless of `hostKind`, and require the hub
-/// to be online, owner-owned, and advertising `add_project`.
-func eligibleAddProjectPlaces(
-    hubId: String,
-    isOnline: Bool,
-    role: String,
-    hasAddProject: Bool,
-    fleet: Fleet,
-    showsMachine: (String) -> Bool = { _ in true }
-) -> [AddProjectPlace] {
-    guard isOnline, role == "owner", hasAddProject else { return [] }
-    return fleet.envs.values
-        .filter { env in
-            guard env.status == .online, env.caps.contains("folders") else { return false }
-            guard showsMachine(env.machineID) else { return false }
-            if let machine = fleet.machines[env.machineID], !machine.online { return false }
-            return true
-        }
-        .map { env in
-            let machineName = fleet.machines[env.machineID]?.name.trimmingCharacters(in: .whitespaces)
-            let host = (machineName?.isEmpty == false ? machineName! : env.machineID)
-            let label: String
-            if env.envID == "native" {
-                label = host
-            } else if !env.name.isEmpty {
-                label = "\(host) · \(env.name)"
-            } else {
-                label = "\(host) · \(env.envID)"
-            }
-            let lastActiveMs = fleet.sessions.values
-                .filter { $0.ref.machineID == env.machineID && $0.ref.envID == env.envID }
-                .map(\.updatedAtMs)
-                .max() ?? 0
-            return AddProjectPlace(
-                hubId: hubId,
-                machineId: env.machineID,
-                envId: env.envID,
-                label: label,
-                lastActiveMs: lastActiveMs
-            )
-        }
-        .sorted { a, b in
-            if a.lastActiveMs != b.lastActiveMs { return a.lastActiveMs > b.lastActiveMs }
-            let aNative = a.envId == "native"
-            let bNative = b.envId == "native"
-            if aNative != bNative { return aNative }
-            let cmp = a.label.localizedStandardCompare(b.label)
-            if cmp != .orderedSame { return cmp == .orderedAscending }
-            return a.envId < b.envId
-        }
-}
+// The Add Project picker is machine-first per spec R2/R3: its rows are
+// `MachinePick` values built by `MachinePicks.addProjectPicks` (a machine
+// targets its same-machine runtime env; folder-capable plugin envs stay as
+// standalone rows; herdr envs are not offered).
 
 /// Path-vs-query detection and subfolder drilling helpers for the 「添加项目」 field.
 enum AddProjectQuery {

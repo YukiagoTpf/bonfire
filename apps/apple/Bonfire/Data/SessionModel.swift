@@ -162,9 +162,9 @@ final class SessionModel {
         }
         switch preset {
         case "sending-quiet":
-            outgoing = [fixture("帮我看看今天几个 Smith 的进度", phase: .sending(showLabel: false))]
+            outgoing = [fixture("帮我看看今天几个 Keeper 的进度", phase: .sending(showLabel: false))]
         case "sending":
-            outgoing = [fixture("帮我看看今天几个 Smith 的进度", phase: .sending(showLabel: true))]
+            outgoing = [fixture("帮我看看今天几个 Keeper 的进度", phase: .sending(showLabel: true))]
         case "confirmed":
             outgoing = [fixture("把刚才那个报错也写进流水", phase: .confirmed)]
         case "unsure":
@@ -177,7 +177,7 @@ final class SessionModel {
             outgoing = [
                 fixture("先把这份改动整理好", phase: .confirmed),
                 fixture("顺便跑一遍单元测试", phase: .sending(showLabel: true)),
-                fixture("把刚才的结论转给 bonfire Smith", phase: .unsure(retrying: false)),
+                fixture("把刚才的结论转给 bonfire Keeper", phase: .unsure(retrying: false)),
                 fixture("等会儿提醒我看 CI 结果", phase: .plainUnknown),
             ]
         default:

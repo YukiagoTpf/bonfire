@@ -354,7 +354,7 @@ struct HSmithRow: View {
         // What it asks now (card or words): a reply held for its question lets go once that changes.
         let now = asking ? shown?.ask.key : nil
         let ask = shown?.ask
-        let name = [HNames.smith(item.project), place].compactMap { $0 }.joined(separator: " · ")
+        let name = [HNames.projectKeeper(item.project), place].compactMap { $0 }.joined(separator: " · ")
         let dispatching = asks.dispatching == item.id
         let ownMark = hStateMark(for: item)
         let rowMark: HStateMarkKind = ask != nil ? .asks : (ownMark != .idle ? ownMark : (team.leadersWorking > 0 ? .working : .idle))
@@ -398,7 +398,7 @@ struct HSmithRow: View {
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
-                .accessibilityLabel(dispatching ? "收起派活给 \(HNames.smith(item.project)) 的输入框" : "派活给 \(HNames.smith(item.project))")
+                .accessibilityLabel(dispatching ? "收起派活给 \(HNames.projectKeeper(item.project)) 的输入框" : "派活给 \(HNames.projectKeeper(item.project))")
             }
             if asks.isOpen(item) {
                 HAskPanel(hubs: hubs, ask: ask ?? HAsk(item: item, card: card), onOpen: onOpen)
@@ -985,8 +985,8 @@ struct HReplyLine: View {
     }
 }
 
-/// 「派活」 in place: one line under the Smith's row, for that Smith. It
-/// says where the Smith runs and how a line lands while it works; return
+/// 「派活」 in place: one line under the Keeper's row, for that Keeper. It
+/// says where the Keeper runs and how a line lands while it works; return
 /// sends (not while the input method composes, 3.6); a failure keeps the
 /// words and says why, right here.
 struct HDispatchLine: View {
@@ -1002,7 +1002,7 @@ struct HDispatchLine: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let name = HNames.smith(keeper.project)
+        let name = HNames.projectKeeper(keeper.project)
         VStack(alignment: .leading, spacing: 6) {
             // Where it runs, and how a line lands while it works; its state
             // is on the row just above (0.4).
@@ -1059,8 +1059,8 @@ struct HDispatchLine: View {
                 sent += 1
                 text = ""
                 focused = false
-                asks.didSend(keeper.id, "已发给 \(HNames.smith(keeper.project))")
-                AccessibilityNotification.Announcement("已发给 \(HNames.smith(keeper.project))").post()
+                asks.didSend(keeper.id, "已发给 \(HNames.projectKeeper(keeper.project))")
+                AccessibilityNotification.Announcement("已发给 \(HNames.projectKeeper(keeper.project))").post()
             case .failure(let e):
                 error = "没发出去：\(e.text)"
                 failed += 1

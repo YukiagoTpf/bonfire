@@ -82,46 +82,9 @@ struct AddProjectTests {
         #expect(HubLink.clientCapabilities.contains("add_project"))
     }
 
-    @Test func eligibleAddProjectPlacesEnforcesHubRoleCapsAndSortsMRU() {
-        let fleet = makeFleet(
-            machines: [
-                ("m1", "my-mac", true),
-                ("m2", "my-pc", true),
-                ("m3", "offline-box", false),
-            ],
-            envs: [
-                ("m1", "native", "Native", "herdr", .online, ["folders"]),
-                ("m1", "rt", "Docker", "runtime", .online, ["folders"]),
-                ("m1", "old-herdr", "Old", "herdr", .online, []),
-                ("m1", "plugin", "Plugin", "plugin", .online, []),
-                ("m2", "wsl:Ubuntu", "wsl:Ubuntu", "herdr", .online, ["folders"]),
-                ("m2", "down", "Down", "runtime", .offline, ["folders"]),
-                ("m3", "native", "Native", "herdr", .online, ["folders"]),
-            ],
-            sessions: [
-                session(id: "s-old", machine: "m1", env: "native", updatedAtMs: 10),
-                session(id: "s-new", machine: "m2", env: "wsl:Ubuntu", updatedAtMs: 999),
-            ]
-        )
-
-        #expect(eligibleAddProjectPlaces(hubId: "h", isOnline: false, role: "owner", hasAddProject: true, fleet: fleet).isEmpty)
-        #expect(eligibleAddProjectPlaces(hubId: "h", isOnline: true, role: "guest", hasAddProject: true, fleet: fleet).isEmpty)
-        #expect(eligibleAddProjectPlaces(hubId: "h", isOnline: true, role: "owner", hasAddProject: false, fleet: fleet).isEmpty)
-
-        let places = eligibleAddProjectPlaces(hubId: "h", isOnline: true, role: "owner", hasAddProject: true, fleet: fleet)
-        #expect(places.map { "\($0.machineId)/\($0.envId)" } == ["m2/wsl:Ubuntu", "m1/native", "m1/rt"])
-        #expect(places.map(\.label) == ["my-pc · wsl:Ubuntu", "my-mac", "my-mac · Docker"])
-
-        let filtered = eligibleAddProjectPlaces(
-            hubId: "h",
-            isOnline: true,
-            role: "owner",
-            hasAddProject: true,
-            fleet: fleet,
-            showsMachine: { $0 == "m1" }
-        )
-        #expect(filtered.map { "\($0.machineId)/\($0.envId)" } == ["m1/native", "m1/rt"])
-    }
+    // The env-level eligibleAddProjectPlaces filter was replaced by the
+    // machine-first MachinePicks model (spec R2/R3); its coverage lives in
+    // MachinePicksTests.
 
     @Test func pathDetectionAndDrilling() {
         #expect(AddProjectQuery.isPath("/Users/demo/code"))
@@ -278,10 +241,14 @@ struct AddProjectTests {
 
         #expect(newSessionSeed(pOff, fleet: fleet) == nil)
         let seed = newSessionSeed(pMulti, fleet: fleet)
+        // R2: the seed names the machine's runtime env, not the herdr native
+        // env; the cwd is the project location recorded on that runtime env.
         #expect(seed?.machineId == "m1")
-        #expect(seed?.envId == "native")
-        #expect(seed?.cwd == "/Users/demo/m1-on")
+        #expect(seed?.envId == "rt")
+        #expect(seed?.cwd == "/workspace/rt-on")
         #expect(seed?.locationCwds == [
+            "h|m2/native": "/Users/demo/m2-off",
+            "h|m1/ro-rt": "/workspace/ro",
             "h|m1/native": "/Users/demo/m1-on",
             "h|m1/rt": "/workspace/rt-on",
         ])

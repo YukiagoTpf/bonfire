@@ -313,7 +313,7 @@ struct HBar: View {
                 .buttonStyle(.plain)
                 .hGlass(.circle)
                 .animation(.smooth, value: onHome)
-                .accessibilityLabel(onHome ? "派活给一个 Smith" : "新建会话")
+                .accessibilityLabel(onHome ? "派活给一个 Keeper" : "新建会话")
             }
         }
         .padding(.horizontal, 16)

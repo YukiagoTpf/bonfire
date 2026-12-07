@@ -327,7 +327,13 @@ struct AddMachineView: View {
                         }
                         .answerStyle(primary: true)
                     }
-                    Button { finish(.session(NewSessionSeed(hubId: hub.id, machineId: m.machineID, envId: "native"))) } label: {
+                    Button {
+                        // R2: start in the joined machine's runtime; with no
+                        // usable runtime pass an empty env so NewSessionSheet
+                        // selects the disabled R3 row and explains enablement.
+                        let runtimeEnv = MachineGroups.startableRuntime(in: hub.fleet, machineId: m.machineID)?.envID ?? ""
+                        finish(.session(NewSessionSeed(hubId: hub.id, machineId: m.machineID, envId: runtimeEnv)))
+                    } label: {
                         Text("自己开一个会话").frame(maxWidth: .infinity)
                     }
                     .answerStyle(primary: !hub.canSteer)

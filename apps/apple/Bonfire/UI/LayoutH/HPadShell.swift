@@ -56,6 +56,8 @@ struct HPadShell: View {
     @State private var board = NoticeBoard()
     @State private var removingProject: Project?
     @State private var removingProjectId: String?
+    /// R4 machine-group fold state for the sidebar project/solo groups.
+    @State private var machineExpansion = MachineGroupExpansion()
 
     /// The selected row's fill. The accent is near black in light and near
     /// white in dark, but the selected row's text is white either way: in
@@ -158,6 +160,14 @@ struct HPadShell: View {
         let projects = HHome.visibleProjects(from: allProjects, pinned: pinnedSet)
         let askingCount = home.asking + (activeHub?.visiblePairRequests.count ?? 0)
         let machines = activeHub.map { h in hubs.machines(h, h.fleet) } ?? []
+        // R4: machine-first groups for the sidebar, projects and solo sessions
+        // together, with the same ordering/fold persistence as the phone lists.
+        let machineGroups: [MachineGroup] = activeHub.map { h in
+            MachineGroups.build(hubId: spaceId, fleet: h.fleet, projects: projects, sessions: listed) {
+                hubs.shows(h, machineID: $0)
+            }
+        } ?? []
+        let visibleMachineGroups = machineGroups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return List(selection: $selection) {
@@ -232,13 +242,12 @@ struct HPadShell: View {
 
                 let canAdd = hubs.canAddProject(in: spaceId)
                 let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
-                if !projects.isEmpty || canAdd {
+                ForEach(visibleMachineGroups) { g in
+                    let defaultExpanded = g.id == visibleMachineGroups.first?.id
+                    let expanded = machineExpansion.isExpanded(g.id, defaultExpanded: defaultExpanded)
                     Section {
-                        if projects.isEmpty {
-                            Button("添加项目", systemImage: "plus") { actions.addProject(spaceId) }
-                                .buttonStyle(.bordered)
-                        } else {
-                            ForEach(projects) { p in
+                        if expanded {
+                            ForEach(g.projects) { p in
                                 let state = projectTreeState(for: p, children: home.sections.children)
                                 let parts = HProjectParts(project: p, children: home.sections.children)
                                 let disambig = duplicateNames.contains(p.name)
@@ -276,61 +285,55 @@ struct HPadShell: View {
                                 }
                                 .tag(HPadDestination.project(name: p.name, hubId: p.hubId, projectId: p.projectId))
                             }
-                        }
-                    } header: {
-                        HStack(spacing: 6) {
-                            Text(projects.isEmpty ? "项目" : "项目 \(projects.count)")
-                            Spacer(minLength: 0)
-                            if canAdd {
-                                Button { actions.addProject(spaceId) } label: {
-                                    Image(systemName: "plus")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 44, height: 32, alignment: .trailing)
-                                        .contentShape(.rect)
+                            ForEach(g.solo) { s in
+                                let state = hStateMark(for: s, children: home.sections.children[s.id] ?? [])
+                                HStack(spacing: 10) {
+                                    SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: 24)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(s.goal)
+                                            .fontWeight(state == .unseen ? .semibold : .regular)
+                                            .lineLimit(1)
+                                        let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
+                                        if !detail.isEmpty {
+                                            Text(detail)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    if state != .idle {
+                                        HStateMark(kind: state, size: 9)
+                                            .accessibilityHidden(true)
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("添加项目")
+                                .accessibilityElement(children: .combine)
+                                .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
+                                .tag(HPadDestination.session(hubId: s.hubId, key: s.session.ref.key))
                             }
                         }
-                        .textCase(nil)
+                    } header: {
+                        MachineGroupHeader(group: g, expanded: expanded) {
+                            withAnimation(.snappy) {
+                                machineExpansion.toggle(g.id, defaultExpanded: defaultExpanded)
+                            }
+                        }
+                    }
+                }
+
+                if canAdd {
+                    Section {
+                        Button("添加项目", systemImage: "plus") { actions.addProject(spaceId) }
+                            .buttonStyle(.bordered)
                     }
                 }
 
                 if home.soloCount > 0 {
-                    Section("独行 \(home.soloCount)") {
-                        ForEach(home.shownSolo) { s in
-                            let state = hStateMark(for: s, children: home.sections.children[s.id] ?? [])
-                            HStack(spacing: 10) {
-                                SessionFace(hubId: s.hubId, session: s.session, project: s.project, size: 24)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(s.goal)
-                                        .fontWeight(state == .unseen ? .semibold : .regular)
-                                        .lineLimit(1)
-                                    let detail = s.nowLine.isEmpty ? agentLabel(s.session.agent) : s.nowLine
-                                    if !detail.isEmpty {
-                                        Text(detail)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                Spacer(minLength: 4)
-                                if state != .idle {
-                                    HStateMark(kind: state, size: 9)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel("\(s.goal)" + (state == .idle ? "" : "，\(state.label)"))
-                            .tag(HPadDestination.session(hubId: s.hubId, key: s.session.ref.key))
-                        }
-                        if home.hasMoreSolo {
-                            Text("全部 \(home.soloCount) 个独行会话")
-                                .foregroundStyle(.secondary)
-                                .tag(HPadDestination.solo)
-                        }
+                    Section {
+                        Text("全部 \(home.soloCount) 个独行会话")
+                            .foregroundStyle(.secondary)
+                            .tag(HPadDestination.solo)
                     }
                 }
 

@@ -8,7 +8,7 @@ final class ChatHandoffs {
     static let shared = ChatHandoffs()
     /// Sent, by handoff id: when.
     var sent: [String: Int64] = [:]
-    /// The Smith each went to, by handoff id: its session's key.
+    /// The Keeper each went to, by handoff id: its session's key.
     var smith: [String: String] = [:]
     /// Drafted from a bubble's menu, after the conversation, by session.
     var drafts: [String: [ChatHandoff]] = [:]
@@ -238,9 +238,9 @@ struct ChatBubbleRow: View {
         Section(ChatItems.stamp(bubble.at)) {
             Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = bubble.text }
             if !smiths.isEmpty {
-                Menu("交给 Smith", systemImage: "bubble.left") {
+                Menu("交给 Keeper", systemImage: "bubble.left") {
                     ForEach(smiths) { s in
-                        Button(HNames.smith(s.project)) { onHandOff(s) }
+                        Button(HNames.projectKeeper(s.project)) { onHandOff(s) }
                     }
                 }
             }
@@ -303,10 +303,10 @@ struct StreamingBubble: View {
     }
 }
 
-/// 「交给 acme-api Smith」 as a card of its own, not in a bubble: where it
-/// goes, the words the Fire Keeper wrote, and one light 「发给 … Smith」
+/// 「交给 acme-api Keeper」 as a card of its own, not in a bubble: where it
+/// goes, the words the Fire Keeper wrote, and one light 「发给 … Keeper」
 /// (ui-guidelines 1.6). Sent: a tick for a moment, then one line
-/// 「已交给 … ›」 to the Smith (5.11). A failure stays on the card (5.7).
+/// 「已交给 … ›」 to the Keeper (5.11). A failure stays on the card (5.7).
 struct HandoffCard: View {
     let hubs: Hubs
     let hub: Hub
@@ -324,7 +324,7 @@ struct HandoffCard: View {
     @State private var failed = 0
     @State private var more = false
 
-    private var name: String { HNames.smith(handoff.project) }
+    private var name: String { HNames.projectKeeper(handoff.project) }
 
     var body: some View {
         Group {
@@ -366,7 +366,7 @@ struct HandoffCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.turn.up.right").foregroundStyle(.secondary)
                 // Where it goes is never cut (7.7).
-                Text(smithKey == nil ? "交给 \(projectTitle(handoff.project))（会在 \(handoff.machine) 上开一个 Smith）"
+                Text(smithKey == nil ? "交给 \(projectTitle(handoff.project))（会在 \(handoff.machine) 上开一个 Keeper）"
                                      : "交给 \(name) · \(handoff.machine)")
                     .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
@@ -457,7 +457,11 @@ struct HandoffCard: View {
             return !pid.isEmpty ? s.projectID == pid : projectName(s) == handoff.project
         }
         .max { $0.updatedAtMs < $1.updatedAtMs }
-        return (machine, latest?.ref.envID ?? "native", latest?.cwd ?? "", pid)
+        // R2: a new keeper handoff targets the machine's startable runtime.
+        // If none is usable, keep the latest recorded env so the hub answers
+        // with the authoritative R3/routing error instead of a client guess.
+        let runtimeEnv = MachineGroups.startableRuntime(in: hub.fleet, machineId: machine)?.envID
+        return (machine, runtimeEnv ?? latest?.ref.envID ?? "native", latest?.cwd ?? "", pid)
     }
 
     private func markDraft() {
@@ -492,7 +496,7 @@ struct ProtocolHandoffCard: View {
     @State private var sentPulse = 0
     @State private var failedPulse = 0
 
-    private var smithTitle: String { HNames.smith(handoff.projectName) }
+    private var smithTitle: String { HNames.projectKeeper(handoff.projectName) }
 
     var body: some View {
         Group {

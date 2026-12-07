@@ -781,7 +781,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 
 ### 5.9 项目、任务、账本和 Fire Keeper
 
-- owner 通过 `BrowseFolders{machine_id, env_id, path, query, limit}` 取建议或补全路径。hub 转给目标环境，在返回的 `FolderList` 中给已添加的目录填上 `project_id`。只匹配同一台电脑、同一环境中的确切目录。
+- owner 通过 `BrowseFolders{machine_id, env_id, path, query, limit}` 取建议或补全路径。hub 转给目标环境，在返回的 `FolderList` 中给已添加的目录填上 `project_id`。只匹配同一台电脑、同一文件系统中的确切目录。
 - owner 发 `AddProject{machine_id, env_id, dir}`。hub 用 `CheckFolder` 核实目录，将 daemon 返回的 `dir` 作为项目根，记在文件系统环境上（第 11.1 节的 `files_env_id`）。在共用文件系统的环境里重复添加同一个目录回同一个 `Project`（860）。新项目随 fleet 发布，即使还没有会话。
 - owner 发 `RemoveProject{project_id}`（874），回 `Ok`。hub 把项目归档（不在 fleet 里，对它发墓碑），运行中和已结束的会话按剩下的项目根重新归属，没有就留空。任务、流水、沉淀和转交留在归档的项目上。之后再 `AddProject` 同一个目录，回原来的 id，归档的数据跟着回来（`ledger.md` 第 2.8 节）。项目不存在或已归档回 `not_found`。
 - 身份为 `dir:<machine_id>:<文件系统环境>:<根目录>`，文件系统环境见第 11.1 节的 `files_env_id`。默认名取目录名。Git 检出根和分支只供显示，规范化远端放在 `Project.remote`。用户分别添加的检出即使远端相同，也各有项目。

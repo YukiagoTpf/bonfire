@@ -415,3 +415,54 @@ func TestLateEnvironmentReindexesProjects(t *testing.T) {
 		return s != nil && s.sum.ProjectId == p.Id
 	})
 }
+
+// A handoff reaches a keeper the user keeps in a terminal; it starts one
+// only when the project has none running.
+func TestHandoffGoesToAKeeperInATerminal(t *testing.T) {
+	r := newTeamRig(t)
+	p := seedProject(t, r.testHub, "native", "/home/me/proj", "")
+	r.put(t, &pb.DaemonSession{SessionId: "claude:k", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
+		WorkspaceName: "proj", HostStatus: ledgerIdle})
+	waitFor(t, "keeper", func() bool { return r.sum("claude:k") != nil })
+	r.setRole(t, "claude:k", pb.SessionRole_SESSION_ROLE_KEEPER)
+	r.Hub.mu.Lock()
+	fire := r.sessionLocked(&pb.SessionRef{MachineId: r.dev.ID, EnvId: "runtime", SessionId: "fire"})
+	fire.sum.Role = fireKeeperRole
+	draft, err := r.draftHandoffLocked(fire.sum, &pb.DraftHandoff{Project: p.Id, Text: "please do X"})
+	r.Hub.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := r.sendProjectHandoff(draft.Id)
+	if err != nil || ref.GetEnvId() != "native" || ref.GetSessionId() != "claude:k" {
+		t.Fatalf("handoff went to %v, %v", ref, err)
+	}
+	if m := <-r.d.sends; m.Session.SessionId != "claude:k" || !strings.Contains(m.Text, "please do X") {
+		t.Fatalf("sent %v", m)
+	}
+	if len(r.starts) != 0 {
+		t.Fatal("started a second keeper")
+	}
+}
+
+// With no keeper running and no runtime environment to start one in, a
+// handoff says how to get one.
+func TestHandoffWithoutRuntimeSaysSo(t *testing.T) {
+	h := newTestHub(t)
+	h.connectWith(t, func(m *pb.DaemonHello) {
+		m.Envs = m.Envs[:1]
+		m.Envs[0].HostKind = herdrHostKind
+	})
+	p := seedProject(t, h, "native", "/home/me/proj", "")
+	h.mu.Lock()
+	fire := h.sessionLocked(&pb.SessionRef{MachineId: h.dev.ID, EnvId: "native", SessionId: "fire"})
+	fire.sum.Role = fireKeeperRole
+	draft, err := h.draftHandoffLocked(fire.sum, &pb.DraftHandoff{Project: p.Id, Text: "please do X"})
+	h.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sendProjectHandoff(draft.Id); code(err) != protocol.CodeUnsupported || !strings.Contains(err.Error(), "无界面运行时环境") {
+		t.Fatalf("handoff without a runtime environment: %v", err)
+	}
+}

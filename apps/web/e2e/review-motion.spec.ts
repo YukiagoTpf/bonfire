@@ -305,7 +305,7 @@ test.describe("Motion showcase and UI review page", () => {
       await expect(desktop.getByRole("button", { name: "本机", exact: true })).toBeFocused();
       await expect(desktop.getByRole("img", { name: "Bonfire 登录二维码" })).toBeVisible();
 
-      await page.getByRole("link", { name: "Windows 标题栏" }).click();
+      await page.getByRole("link", { name: "Windows 标题栏", exact: true }).click();
       const add = desktop.getByRole("region", { name: "空间切换" }).getByRole("button", { name: "添加 Firelink…" });
       await add.click();
       await expect(desktop.getByRole("dialog", { name: "添加 Firelink" })).toBeVisible();

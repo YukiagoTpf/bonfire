@@ -134,7 +134,7 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await expect(cwdInput).toBeVisible();
 
     // Switching to dev-box (which advertises ledger cap) hides cwd and allows starting directly.
-    await sheet.getByRole("combobox", { name: "电脑与环境" }).click();
+    await sheet.getByRole("combobox", { name: "电脑" }).click();
     await page.getByRole("option", { name: /dev-box/ }).click();
     await expect(cwdInput).toHaveCount(0);
     await sheet.getByRole("button", { name: "开启 Fire Keeper" }).click();

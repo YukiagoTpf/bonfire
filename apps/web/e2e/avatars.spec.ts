@@ -23,10 +23,12 @@ test.describe("Repo avatars and model-family persona faces", () => {
     const acmeRepoImg = root.locator('[data-repo="acme-api"] [data-project-avatar="repo"] img');
     await expectImageLoaded(acmeRepoImg);
     await expect(root.locator('[data-repo="acme-api"] [data-project-avatar="repo"]')).toHaveClass(/bg-avatar-backing/);
+    const devBoxToggle = root.locator('[data-machine-toggle="m-2/native"]');
+    if (await devBoxToggle.getAttribute("aria-expanded") === "false") await devBoxToggle.click();
     await expect(root.locator('[data-repo="web-shop"] [data-project-avatar="folder"]')).toBeVisible();
     await expect(root.locator('[data-repo="web-shop"] img')).toHaveCount(0);
 
-    // Push into acme-api ProjectScreen: Smith shows repo avatar; Leaders show persona / fallback mark.
+    // Push into acme-api ProjectScreen: Keeper shows repo avatar; Leaders show persona / fallback mark.
     await root.locator('[data-repo="acme-api"]').click();
     const projectScreen = page.locator('[data-project-screen="acme-api"]');
     await expectImageLoaded(projectScreen.locator('[data-row="claude:k-acme"] [data-project-avatar="repo"] img'));
@@ -35,9 +37,8 @@ test.describe("Repo avatars and model-family persona faces", () => {
     await expect(claudeBadge).toHaveClass(/border-family-claude/);
     await expectImageLoaded(claudeBadge.locator("img"));
 
-    const grokMark = projectScreen.locator('[data-row="grok:l-ci"] [data-session-badge="mark"]');
-    await expect(grokMark).toBeVisible();
-    await expect(projectScreen.locator('[data-row="grok:l-ci"] img')).toHaveCount(0);
+    // grok:l-ci belongs to the dev-box checkout, not this local project row.
+    await expect(projectScreen.locator('[data-row="grok:l-ci"]')).toHaveCount(0);
 
     await expectImageLoaded(projectScreen.locator('[data-row="claude:l-index"] [data-project-avatar="repo"] img'));
     await expectImageLoaded(
@@ -58,6 +59,12 @@ test.describe("Repo avatars and model-family persona faces", () => {
 
     await acmeRepoImg.evaluate((el) => el.dispatchEvent(new Event("error")));
     await expect(root.locator('[data-repo="acme-api"] [data-project-avatar="folder"]')).toBeVisible();
+
+    // Open the dev-box checkout separately: its Grok leader has no persona image.
+    await root.locator('[data-repo="acme-api@m-2/native"]').click();
+    const devProject = page.locator('[data-project-screen="acme-api@m-2/native"]');
+    await expect(devProject.locator('[data-row="grok:l-ci"] [data-session-badge="mark"]')).toBeVisible();
+    await expect(devProject.locator('[data-row="grok:l-ci"] img')).toHaveCount(0);
   });
 
   test("fold layout H: Root, ProjectScreen, and right detail header render repo avatar and persona badge", async ({ page }) => {
@@ -80,10 +87,12 @@ test.describe("Repo avatars and model-family persona faces", () => {
     await projectScreen.getByRole("button", { name: /^回到列表/ }).click();
     const root = page.locator("[data-root-list]");
     await expectImageLoaded(root.locator('[data-repo="acme-api"] [data-project-avatar="repo"] img'));
+    const devBoxToggle = root.locator('[data-machine-toggle="m-2/native"]');
+    if (await devBoxToggle.getAttribute("aria-expanded") === "false") await devBoxToggle.click();
     await expect(root.locator('[data-repo="web-shop"] [data-project-avatar="folder"]')).toBeVisible();
   });
 
-  test("desktop layout I: sidebar, session pane, Smith pane, and inspector render repo avatars and personas", async ({
+  test("desktop layout I: sidebar, session pane, Keeper pane, and inspector render repo avatars and personas", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -91,12 +100,14 @@ test.describe("Repo avatars and model-family persona faces", () => {
 
     const nav = page.getByRole("navigation", { name: "Fire Keeper、项目和设置" });
     await expectImageLoaded(nav.locator('[data-repo="acme-api"] [data-project-avatar="repo"] img'));
+    const devBoxToggle = nav.locator('[data-machine-toggle="m-2/native"]');
+    if (await devBoxToggle.getAttribute("aria-expanded") === "false") await devBoxToggle.click();
     await expect(nav.locator('[data-repo="web-shop"] [data-project-avatar="folder"]')).toBeVisible();
 
     // Open Leader pane header shows Claude persona corner badge.
     await expectImageLoaded(page.locator('[data-pane] header [data-session-badge="persona"][data-persona-family="claude"] img'));
 
-    // Click acme-api in sidebar -> Smith pane header shows repo avatar; InlineLeader renders single event line.
+    // Click acme-api in sidebar -> Keeper pane header shows repo avatar; InlineLeader renders single event line.
     await nav.locator('[data-repo="acme-api"]').click();
     await expectImageLoaded(page.locator('[data-smith-pane] header [data-project-avatar="repo"] img'));
     await expect(nav.locator('[data-tree-session="claude:l-login"]')).toBeVisible();

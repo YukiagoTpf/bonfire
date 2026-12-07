@@ -310,7 +310,10 @@ func (h *Hub) putEnvLocked(m string, info *pb.EnvInfo) *pb.Env {
 	e.Name, e.Status, e.Error = info.Name, info.Status, info.Error
 	e.Os, e.Arch, e.HostKind, e.HostVersion, e.Agents = info.Os, info.Arch, info.HostKind, info.HostVersion, info.Agents
 	e.Caps = info.Caps
-	e.FilesEnvId = info.FilesEnvId
+	if info.FilesEnvId != "" {
+		// Unset: keep the last one, as with the setup check.
+		e.FilesEnvId = info.FilesEnvId
+	}
 	if info.Setup != nil {
 		e.Setup = info.Setup // unset: keep the last check
 	}

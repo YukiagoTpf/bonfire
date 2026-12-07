@@ -1775,18 +1775,18 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 
 - Windows 上的 daemon 用 `wsl.exe -d <发行版> -e sh -lc '... bonfire env --stdio --id wsl:<发行版>'` 拉起 WSL 里的 daemon（环境 daemon）。
 - stdin / stdout 上传和第 11 节一样的 `Envelope`。因为管道上没有天然的消息边界，每帧前面加 4 字节的大端长度。stderr 是日志，Windows 上的 daemon 收进自己的日志。
-- WSL 里的 daemon 只管一个环境，不自己连 hub，也没有自己的 token。
-- 握手：环境 daemon 发 `DaemonHello`（`envs` 里只有它自己）；Windows 上的 daemon 回 `DaemonWelcome`，带这个环境的游标和 hub 分配的机器 id，并转告账本和草稿恢复能力。WSL 里的仓库根目录照 Linux 路径上报。
+- WSL 里的 daemon 管这个发行版里的环境：herdr 环境，以及 `[runtime]` 开启时（默认开启）它旁边的无界面运行时环境。运行时环境的 id 是 `<环境 id>:<运行时环境 id>`（如 `wsl:Ubuntu:runtime`），`files_env_id` 是 herdr 环境的 id（第 11.1 节）；两个环境共用发行版的文件系统。它不自己连 hub，也没有自己的 token。
+- 握手：环境 daemon 发 `DaemonHello`（`envs` 里是它的环境，一个或两个）；Windows 上的 daemon 回 `DaemonWelcome`，带这个环境的游标和 hub 分配的机器 id，并转告账本和草稿恢复能力。WSL 里的仓库根目录照 Linux 路径上报。
 - 转发：
-  - hub 发来的请求和事件，按消息里的 `env_id` 或会话的 `env_id` 转给对应的环境；`TerminalKeepalive` 按环境拆开。
+  - hub 发来的请求和事件，按消息里的 `env_id` 或会话的 `env_id` 转给对应的环境（运行时环境的请求转给同一个环境 daemon，由它分给运行时环境）；`TerminalKeepalive` 按环境拆开。
   - `ResolveInteraction` 只有卡片 id：转给开这张卡片的环境（Windows 上的 daemon 记着每个环境的 `InteractionOpened`）。
-  - 环境 daemon 上报的事件原样转给 hub；`env_id` 不是它自己的，丢掉。
+  - 环境 daemon 上报的事件原样转给 hub；`env_id` 不是它自己的环境（herdr 环境或它的运行时环境）的，丢掉。
   - 环境在睡：请求回 `env_offline`。
 - 环境 daemon 只在 Windows 上的 daemon 连着 hub 时运行，断线就结束，重连后再拉起。
 - 环境 daemon 收到 `StartSession` 时可启动 herdr。
-- Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
-- 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）、账本同步请求（第 5.9 节）和 `RestoreDraft`（第 8.4 节）。Windows 上的 daemon 只转 `env_id` 是这个环境自己的，其他环境或插件发的一律回 `forbidden`。
-- 环境 daemon 结束时，Windows 上的 daemon 替它告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。
+- Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话（运行时环境里有在干活或等回答的会话也算）满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
+- 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）、账本同步请求（第 5.9 节）和 `RestoreDraft`（第 8.4 节）。Windows 上的 daemon 只转 `env_id` 是这个环境自己的（herdr 环境或它的运行时环境），其他环境或插件发的一律回 `forbidden`。
+- 环境 daemon 结束时，Windows 上的 daemon 替它的每个环境告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。
 
 ### 11.5 终端流
 

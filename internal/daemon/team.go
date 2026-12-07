@@ -473,7 +473,7 @@ func (u *connUplink) Call(ctx context.Context, req *pb.Envelope) (*pb.Envelope, 
 
 // forwardTeam passes a WSL environment's team request on to the hub.
 func (r *remoteEnv) forwardTeam(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
-	if r.plugin != nil || req.GetTeamRequest().GetEnvId() != r.id {
+	if r.plugin != nil || !r.owns(req.GetTeamRequest().GetEnvId()) {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "team requests only for the environment's own sessions")
 	}
 	c, _ := r.w.uplink().(hubCaller)

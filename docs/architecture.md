@@ -1094,6 +1094,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
   - WSL 里的 daemon 不自己连网，也没有自己的 token。
   - 拉起、转发、休眠这一套和插件共用一份代码（`internal/daemon/remotes.go`，第 5.7 节）。
   - App 里显示成同一台机器下的另一个环境。
+  - `[runtime]` 开启时（默认开启），环境 daemon 还管一个无界面运行时环境（`wsl:<发行版>:runtime`），和 herdr 环境共用发行版的文件系统：在这个发行版里从客户端开的会话和队伍成员都跑在它里面（`ledger.md` 第 2.9 节）。
 - **安装**：在 Windows 上运行 `bonfire wsl install <发行版>`：
   - 把 Linux 版的二进制（默认是 `bonfire.exe` 旁边的 `bonfire-linux` 或 `bonfire-linux-amd64`，`-bin` 能指定）经 stdin 拷到发行版里的 `~/.bonfire/bin/bonfire`，不用转换路径；
   - 以后每次拉起前，daemon 比一下发行版里那份和 `~/.bonfire/bin/bonfire-linux` 的校验和，不一样就拷进去（`syncLinux`，第 14.2 节）；
@@ -1103,7 +1104,7 @@ Web 和两个 App 都从 herdr 会话页打开终端。Web 用 xterm.js 画远�
   - Windows 上的 daemon 每 30 秒看一次发行版有没有在运行（`wsl.exe --list --running --quiet`）。在运行就拉起环境 daemon；没运行就不碰它。
   - 只在连着 hub 时运行，和插件一样（第 5.7 节）：断线时结束它，重连后马上拉起，不等。
   - 环境 daemon 只在收到新建或恢复会话的 `StartSession` 时按需启动 herdr。启动时只跟随已经运行的 herdr。
-  - 环境 daemon 发现 herdr 没在跑、而且 10 分钟里没有会话，就自己退出，让 WSL 能正常休眠。
+  - 环境 daemon 发现 herdr 没在跑、而且 10 分钟里没有会话（运行时环境里有在干活或等回答的会话也算），就自己退出，让 WSL 能正常休眠。
   - 环境 daemon 结束以后，等一会儿再拉起：自己退出的等 2 分钟（让发行版有时间停下来），别的原因等 1 分钟。
   - App 里在环境旁标「休眠」。点「唤醒」（启动发行版和 herdr）还没做。
 

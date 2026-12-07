@@ -260,7 +260,7 @@ func TestDoctorRuntimeAdapterProbe(t *testing.T) {
 	}
 	cfg.Runtime.Enabled = new(bool)
 	*cfg.Runtime.Enabled = true
-	rtEnv, err := BuildRuntimeEnv(home, cfg, "native", NewFiles(home), d.RuntimeAdapters, noopHolderMgr{}, nil)
+	rtEnv, err := BuildRuntimeEnv(home, cfg, cfg.Runtime.EffectiveEnvID(), "native", NewFiles(home), d.RuntimeAdapters, noopHolderMgr{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestHubLinkCoexistenceHerdrAndRuntime(t *testing.T) {
 	*cfg.Runtime.Enabled = true
 	files := NewFiles(home)
 	ad := &probeStubAdapter{kind: runtime.KindClaude, min: "2.1.325"}
-	rtEnv, err := BuildRuntimeEnv(home, cfg, "native", files, []runtime.Adapter{ad}, noopHolderMgr{}, nil)
+	rtEnv, err := BuildRuntimeEnv(home, cfg, cfg.Runtime.EffectiveEnvID(), "native", files, []runtime.Adapter{ad}, noopHolderMgr{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestRuntimeEnvAttachBeforeBackgroundStartSyncsSessions(t *testing.T) {
 	cfg.Runtime.Enabled = new(bool)
 	*cfg.Runtime.Enabled = true
 	ad := &probeStubAdapter{kind: runtime.KindClaude, min: "2.1.325"}
-	rtEnv, err := BuildRuntimeEnv(home, cfg, "native", NewFiles(home), []runtime.Adapter{ad}, noopHolderMgr{}, nil)
+	rtEnv, err := BuildRuntimeEnv(home, cfg, cfg.Runtime.EffectiveEnvID(), "native", NewFiles(home), []runtime.Adapter{ad}, noopHolderMgr{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

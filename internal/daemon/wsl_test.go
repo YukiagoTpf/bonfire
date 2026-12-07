@@ -92,7 +92,7 @@ func TestWSLFollow(t *testing.T) {
 		exit.Store(ccancel)
 		done := make(chan error, 1)
 		go func() {
-			done <- serveParent(cctx, child, inR, outW, nil)
+			done <- serveParent(cctx, child, nil, inR, outW, nil)
 			outW.Close()
 		}()
 		return &envProcess{stdout: outR, stdin: inW, wait: func() error { err := <-done; ccancel(); return err }}, nil

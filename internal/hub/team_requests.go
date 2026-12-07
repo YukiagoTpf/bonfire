@@ -545,7 +545,7 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 		return p, p.Locations[0], nil
 	}
 	name := strings.TrimSpace(m.Project)
-	id := name
+	id := h.projectIDLocked(name)
 	if h.ledger.projects[id] == nil {
 		id = h.deepestLocked(m.MachineId, m.EnvId, m.Cwd)
 	}

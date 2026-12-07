@@ -73,20 +73,19 @@ func (h *Hub) projectLocked(id string) (*pb.Project, error) {
 	if len(id) > 128 || !validID(id) {
 		return nil, invalidf("invalid project id")
 	}
-	p := h.ledger.projects[id]
-	if p == nil && h.ledger.aliases[id] != "" {
-		p = h.ledger.projects[h.ledger.aliases[id]]
-	}
+	p := h.ledger.projects[h.projectIDLocked(id)]
 	if p == nil {
 		return nil, errNotFound("project")
 	}
 	return p, nil
 }
 
-// projectIDLocked is the id a request's project id stands for now.
+// projectIDLocked is the id a request's project id stands for now: the id
+// itself, or, when it was merged into another project, that one's. A
+// project merged a second time takes the ids that resolved to it along.
 func (h *Hub) projectIDLocked(id string) string {
-	if id != "" && h.ledger.projects[id] == nil && h.ledger.aliases[id] != "" {
-		return h.ledger.aliases[id]
+	for hops := 0; h.ledger.projects[id] == nil && h.ledger.aliases[id] != "" && hops < 16; hops++ {
+		id = h.ledger.aliases[id]
 	}
 	return id
 }
@@ -96,7 +95,7 @@ func (h *Hub) projectByNameLocked(name string) (*pb.Project, error) {
 		return nil, invalidf("missing or invalid project")
 	}
 	name = strings.TrimSpace(name)
-	if p := h.ledger.projects[name]; p != nil {
+	if p := h.ledger.projects[h.projectIDLocked(name)]; p != nil {
 		return p, nil
 	}
 	if h.ledger.archived.projects[name] != nil {
@@ -297,7 +296,11 @@ func (h *Hub) mergeProjectsLocked(m *pb.MergeProjects) (*pb.Project, error) {
 		if err := mergeLedgerRows(tx, source.Id, p.Id); err != nil {
 			return err
 		}
-		// The merged id keeps resolving to the project that took it over.
+		// The merged id keeps resolving to the project that took it over,
+		// and so do the ids that already resolved to it.
+		if _, err := tx.Exec("UPDATE project_aliases SET project_id=? WHERE project_id=?", p.Id, source.Id); err != nil {
+			return err
+		}
 		_, err := tx.Exec("INSERT INTO project_aliases (alias_id, project_id) VALUES (?, ?) ON CONFLICT (alias_id) DO UPDATE SET project_id = excluded.project_id", source.Id, p.Id)
 		return err
 	}

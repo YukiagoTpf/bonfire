@@ -215,6 +215,11 @@ func foldProject(tx *sql.Tx, f *projectFleet, src, target *pb.Project) error {
 	if err := moveLedgerRows(tx, src.Id, target.Id); err != nil {
 		return err
 	}
+	// The folded id resolves to the target, and so does every id that
+	// already resolved to the folded one.
+	if _, err := tx.Exec("UPDATE project_aliases SET project_id=? WHERE project_id=?", target.Id, src.Id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("INSERT INTO project_aliases (alias_id, project_id) VALUES (?, ?) ON CONFLICT (alias_id) DO UPDATE SET project_id=excluded.project_id", src.Id, target.Id); err != nil {
 		return err
 	}

@@ -712,6 +712,7 @@ func (c *clientConn) unsubscribe(topic string) {
 		return
 	}
 	if project, ok := strings.CutPrefix(topic, ledgerTopic); ok {
+		project = h.projectIDLocked(project)
 		delete(h.ledger.subscribers[project], c)
 		if len(h.ledger.subscribers[project]) == 0 {
 			delete(h.ledger.subscribers, project)

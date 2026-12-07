@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"context"
+	"database/sql"
 	"slices"
 	"strings"
 	"testing"
@@ -323,4 +325,93 @@ func TestTeamSpawnSkipsPluginEnvironments(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A project merged a second time takes the ids that resolved to it along.
+func TestMergedProjectIdsFollowChains(t *testing.T) {
+	h := newTestHub(t)
+	a := seedProject(t, h, "native", "/a", "")
+	b := seedProject(t, h, "native", "/b", "")
+	c := seedProject(t, h, "native", "/c", "")
+	owner := ledgerClient(t, h, ledgerOwner)
+	callLedger(t, owner, addLedgerRequest(a.Id, "from a"))
+	callLedger(t, owner, addLedgerRequest(b.Id, "from b"))
+	merge := func(src, dst *pb.Project) {
+		t.Helper()
+		callLedger(t, owner, &pb.Envelope{Body: &pb.Envelope_MergeProjects{MergeProjects: &pb.MergeProjects{SourceId: src.Id, TargetId: dst.Id}}})
+	}
+	merge(a, b)
+	merge(b, c)
+	for _, id := range []string{a.Id, b.Id, c.Id} {
+		if got := callLedger(t, owner, ledgerPageRequest(id, "", "", 0)).GetLedgerPageReply().Entries; len(got) != 2 {
+			t.Errorf("%s: %d entries, want 2", id, len(got))
+		}
+	}
+	// A subscriber of the first project's topic follows it, and leaves with it.
+	callLedger(t, owner, subscribe("ledger/"+a.Id, 0, ""))
+	callLedger(t, owner, addLedgerRequest(a.Id, "after"))
+	if ev := owner.take(t, 1)[0].GetLedgerUpdate(); ev.GetProjectId() != c.Id || len(ev.GetEntries()) != 1 {
+		t.Fatalf("ledger update %v", ev)
+	}
+	callLedger(t, owner, &pb.Envelope{Body: &pb.Envelope_Unsubscribe{Unsubscribe: &pb.Unsubscribe{Topic: "ledger/" + a.Id}}})
+	h.mu.Lock()
+	left := len(h.ledger.subscribers[c.Id])
+	byName, nameErr := h.projectByNameLocked(a.Id)
+	asked, _, askErr := h.askedProjectLocked(&pb.AskKeeper{Project: a.Id})
+	h.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d subscribers left on the project", left)
+	}
+	if nameErr != nil || byName.Id != c.Id {
+		t.Errorf("Fire Keeper's project %v, %v", byName, nameErr)
+	}
+	if askErr != nil || asked.Id != c.Id {
+		t.Errorf("an old client's project %v, %v", asked, askErr)
+	}
+	if err := h.pluginNotification(context.Background(), &pb.HubPluginNotify{
+		Title: "build", Body: "done", Level: pb.HubPluginNotificationLevel_HUB_PLUGIN_NOTIFICATION_LEVEL_INFO,
+		Target: &pb.HubPluginNotify_ProjectId{ProjectId: a.Id},
+	}); err != nil {
+		t.Errorf("plugin notification: %v", err)
+	}
+}
+
+// A project removed while the hub knew a machine's runtime environment
+// only is found again after a restart, when the folder is added in the
+// herdr environment.
+func TestArchivedProjectFollowsTheFilesystemAfterRestart(t *testing.T) {
+	h := newTestHub(t)
+	folderDaemon(t, h, map[string]*pb.FolderCheck{"/home/me/proj": {Dir: "/home/me/proj"}})
+	p := &pb.Project{Id: "p1", Name: "proj", Keys: []string{"dir:" + h.dev.ID + ":runtime:/home/me/proj"},
+		Locations: []*pb.ProjectLocation{{MachineId: h.dev.ID, EnvId: "runtime", Dir: "/home/me/proj"}}}
+	h.mu.Lock()
+	if err := h.publishWithLocked(nil, []*pb.Deleted{{Kind: kindProject, Key: p.Id}}, func(tx *sql.Tx) error { return archiveProject(tx, p) }); err != nil {
+		h.mu.Unlock()
+		t.Fatal(err)
+	}
+	h.retainProject(&h.ledger.archived, p)
+	h.mu.Unlock()
+
+	restarted := reloadHub(t, h.store)
+	th := &testHub{Hub: restarted, store: restarted.store, dev: h.dev, clock: h.clock, fleet: newMirror()}
+	folderDaemon(t, th, map[string]*pb.FolderCheck{"/home/me/proj": {Dir: "/home/me/proj"}})
+	got := callLedger(t, projectClient(t, th, ledgerOwner), addFolderRequest(h.dev.ID, "native", "/home/me/proj")).GetProject()
+	if got.Id != p.Id {
+		t.Fatalf("added %s instead of restoring %s", got.Id, p.Id)
+	}
+}
+
+// A project added while the hub knew a machine's runtime environment only
+// moves to the filesystem once the machine reports its herdr environment.
+func TestLateEnvironmentReindexesProjects(t *testing.T) {
+	h := newTestHub(t)
+	p := seedProject(t, h, "runtime", "/home/me/proj", "")
+	d := h.connect(t)
+	d.send(t, sessionsReport(ledgerSession("claude:a", "", "/home/me/proj/src")))
+	waitFor(t, "the session in the project", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		s := h.sessions[h.dev.ID+"/native/claude:a"]
+		return s != nil && s.sum.ProjectId == p.Id
+	})
 }

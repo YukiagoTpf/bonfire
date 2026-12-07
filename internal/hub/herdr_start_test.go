@@ -100,8 +100,10 @@ func TestForwardsWithoutHerdr(t *testing.T) {
 				reply, err := peer.HandleRequest(t.Context(), &pb.Envelope{Body: &pb.Envelope_ListLaunchers{
 					ListLaunchers: &pb.ListLaunchers{MachineId: th.dev.ID, EnvId: envID},
 				}})
-				check(t, err, awake)
-				if awake && !proto.Equal(reply.GetLauncherList(), want) {
+				// Over a hub link too: the machine's own hub answers with
+				// the environment the session would run in.
+				check(t, err, true)
+				if !proto.Equal(reply.GetLauncherList(), want) {
 					t.Fatalf("linked launcher list: %v", reply)
 				}
 			})

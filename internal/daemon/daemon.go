@@ -46,8 +46,9 @@ var DefaultHolderManager = func(homeDir string) runtimeenv.HolderManager {
 
 // BuildRuntimeEnv constructs the headless runtime environment from daemon
 // config, reusing the daemon's file store, git diff/file listing, and team
-// guides.
-func BuildRuntimeEnv(home string, cfg *Config, files *Files, adapters []agentrt.Adapter, holders runtimeenv.HolderManager, log *slog.Logger) (*runtimeenv.Env, error) {
+// guides. filesEnvID is the herdr environment it runs beside: the runtime
+// sees the same folders (docs/ledger.md §2).
+func BuildRuntimeEnv(home string, cfg *Config, filesEnvID string, files *Files, adapters []agentrt.Adapter, holders runtimeenv.HolderManager, log *slog.Logger) (*runtimeenv.Env, error) {
 	if holders == nil {
 		holders = DefaultHolderManager(home)
 	}
@@ -57,6 +58,7 @@ func BuildRuntimeEnv(home string, cfg *Config, files *Files, adapters []agentrt.
 	}
 	return runtimeenv.New(runtimeenv.Config{
 		EnvID:      cfg.Runtime.EffectiveEnvID(),
+		FilesEnvID: filesEnvID,
 		HomeDir:    home,
 		SocketPath: SocketPath(home),
 		StateDir:   filepath.Join(home, "runtime"),
@@ -116,8 +118,8 @@ func Run(ctx context.Context, log *slog.Logger) error {
 	// Do NOT run rtEnv.Start synchronously before st.run: a wedged holder in
 	// runtimeenv must never block herdr startup or hub connection (R4 #4).
 	var rtEnv *runtimeenv.Env
-	if cfg.Runtime.Enabled {
-		candidate, rerr := BuildRuntimeEnv(home, cfg, st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
+	if cfg.Runtime.IsEnabled() {
+		candidate, rerr := BuildRuntimeEnv(home, cfg, "native", st.files, DefaultRuntimeAdapters(), DefaultHolderManager(home), log)
 		if rerr != nil {
 			log.Error("headless runtime env init failed; continuing with herdr only", "err", rerr)
 		} else {

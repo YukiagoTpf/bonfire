@@ -27,13 +27,19 @@ var (
 )
 
 func TestLoadConfigRuntimeSection(t *testing.T) {
-	// Default: runtime is OFF and has 5 default launchers when queried.
+	// Default: runtime is ON and has 5 default launchers when queried.
 	cfg, err := LoadConfig(filepath.Join(t.TempDir(), "missing.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Runtime.Enabled {
-		t.Fatal("[runtime] must be disabled by default")
+	if !cfg.Runtime.IsEnabled() {
+		t.Fatal("[runtime] must be enabled by default")
+	}
+	if off, err := LoadConfig(writeConfig(t, "[runtime]\nenabled = false\n")); err != nil || off.Runtime.IsEnabled() {
+		t.Fatalf("explicit enabled = false must keep the runtime off: %v, %v", off.Runtime, err)
+	}
+	if on, err := LoadConfig(writeConfig(t, "[runtime]\nenabled = true\n")); err != nil || !on.Runtime.IsEnabled() {
+		t.Fatalf("explicit enabled = true must keep the runtime on: %v, %v", on.Runtime, err)
 	}
 	if cfg.Runtime.EffectiveEnvID() != "runtime" {
 		t.Fatalf("EffectiveEnvID = %q, want runtime", cfg.Runtime.EffectiveEnvID())
@@ -66,7 +72,7 @@ description = "Custom Claude"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Runtime.Enabled || cfg.Runtime.EffectiveEnvID() != "runtime-lab" || cfg.Runtime.EffectiveIdleTimeout() != 45*time.Minute {
+	if !cfg.Runtime.IsEnabled() || cfg.Runtime.EffectiveEnvID() != "runtime-lab" || cfg.Runtime.EffectiveIdleTimeout() != 45*time.Minute {
 		t.Fatalf("unexpected runtime config: %+v", cfg.Runtime)
 	}
 	ls := cfg.Runtime.EffectiveLaunchers()
@@ -80,6 +86,16 @@ description = "Custom Claude"
 	if _, err := LoadConfig(bad); err == nil {
 		t.Fatal(`LoadConfig must reject [runtime] env_id = "native"`)
 	}
+}
+
+// writeConfig writes a config file with the given contents and returns its path.
+func writeConfig(t *testing.T, contents string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(p, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestTeamAuthRuntimeTokenAndSpoofRejection(t *testing.T) {
@@ -242,8 +258,9 @@ func TestDoctorRuntimeAdapterProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Runtime.Enabled = true
-	rtEnv, err := BuildRuntimeEnv(home, cfg, NewFiles(home), d.RuntimeAdapters, noopHolderMgr{}, nil)
+	cfg.Runtime.Enabled = new(bool)
+	*cfg.Runtime.Enabled = true
+	rtEnv, err := BuildRuntimeEnv(home, cfg, "native", NewFiles(home), d.RuntimeAdapters, noopHolderMgr{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,10 +318,11 @@ func TestHubLinkCoexistenceHerdrAndRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Runtime.Enabled = true
+	cfg.Runtime.Enabled = new(bool)
+	*cfg.Runtime.Enabled = true
 	files := NewFiles(home)
 	ad := &probeStubAdapter{kind: runtime.KindClaude, min: "2.1.325"}
-	rtEnv, err := BuildRuntimeEnv(home, cfg, files, []runtime.Adapter{ad}, noopHolderMgr{}, nil)
+	rtEnv, err := BuildRuntimeEnv(home, cfg, "native", files, []runtime.Adapter{ad}, noopHolderMgr{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +344,9 @@ func TestHubLinkCoexistenceHerdrAndRuntime(t *testing.T) {
 	}
 	if len(hello.Envs) != 2 || hello.Envs[0].EnvId != "native" || hello.Envs[1].EnvId != "runtime" {
 		t.Fatalf("hello envs = %+v", hello.Envs)
+	}
+	if hello.Envs[1].GetFilesEnvId() != "native" {
+		t.Fatalf("runtime env files_env_id = %q, want native", hello.Envs[1].GetFilesEnvId())
 	}
 
 	// Route ListLaunchers for env_id="runtime" to runtimeenv without hitting native.
@@ -402,9 +423,10 @@ func TestRuntimeEnvAttachBeforeBackgroundStartSyncsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Runtime.Enabled = true
+	cfg.Runtime.Enabled = new(bool)
+	*cfg.Runtime.Enabled = true
 	ad := &probeStubAdapter{kind: runtime.KindClaude, min: "2.1.325"}
-	rtEnv, err := BuildRuntimeEnv(home, cfg, NewFiles(home), []runtime.Adapter{ad}, noopHolderMgr{}, nil)
+	rtEnv, err := BuildRuntimeEnv(home, cfg, "native", NewFiles(home), []runtime.Adapter{ad}, noopHolderMgr{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

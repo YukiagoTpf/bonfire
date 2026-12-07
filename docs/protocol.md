@@ -436,7 +436,7 @@ Set-Cookie: __Host-bonfire=<token>; Path=/; Max-Age=34560000; HttpOnly; Secure; 
 
 hub 维护一个持久化的全局版本号 `rev`（uint64，只增）。每个对象都记着自己最后一次变化时的 `rev`。对象有这几种：
 
-- `Machine`、`Env`（`Env` 带就绪检查 `setup`，第 5.8 节；插件的看板 `board`，第 11.11 节）；
+- `Machine`、`Env`（`Env` 带就绪检查 `setup`，第 5.8 节；它共用的文件系统 `files_env_id`，第 11.1 节；插件的看板 `board`，第 11.11 节）；
 - `SessionSummary`；
 - `Interaction`；
 - `Persona`：人设图（第 5.3 节），在 `FleetUpdate.personas`；
@@ -1722,7 +1722,7 @@ Windows（`install_ps1`），贴进 PowerShell（cmd 里先输入 `powershell`�
 | `daemon_build` | build 号，本地编译的是 0 |
 | `hostname` | 配对时没起名字的话，hub 用它当机器名 |
 | `capabilities` | `DaemonHello.capabilities`：环境自己的（herdr 有终端和端口转发时带 `terminal`、`tunnel`；开了账本带 `ledger`、`ledger_sync`；无界面运行时带 `runtime`、`ledger`、`ledger_sync`，见第 8.5、9、9.6 节），会自更新时加 `update`（第 9.5 节），配了插件存储加 `plugins`（第 11.13 节），并且总是加 `hub_plugins`（第 11.14 节） |
-| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，由适配器 `runtime.Caps` 与 daemon 运行时统一提供的 5 项本地排队字段 `queue_after_turn`/`withdraw_queued`/`clear_queue`/`queue_send_now`/`busy_default` 合成）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节） |
+| `envs[]` | 每个环境（`EnvInfo`）的 `env_id`、名字、状态、操作系统、CPU 架构，以及宿主（`host_kind`、`host_version`）、`agents[]`（种类、版本、结构化能力 `caps`（`AgentCaps`，由适配器 `runtime.Caps` 与 daemon 运行时统一提供的 5 项本地排队字段 `queue_after_turn`/`withdraw_queued`/`clear_queue`/`queue_send_now`/`busy_default` 合成）以及兼容旧端的 `actions`：`queue.send_now`、`queue.withdraw`、`rewind`、`rewind.code`、`background.stop`、`background.stop_all`，见第 6.5–6.7 节）；插件的环境另有 `caps`（第 11.11 节）。`files_env_id`（字段 13）是与它共用文件系统的环境的 id，空表示它自己的文件系统：无界面运行时填它旁边的 herdr 环境 id（项目按文件系统归并，第 5.9 节）。旧 daemon 不报这个字段 |
 
 - `machine_id` 从 token 得出，daemon 自己报的不算数。
 - hub 回 `DaemonWelcome`，其中 `capabilities` 固定带 `teams`、`runtime`、`ledger`、`ledger_sync`、`restore_draft`。daemon 报了 `add_project`、`plugins` 时，分别回报对应能力。hub 开了插件宿主且 daemon 报了 `hub_plugins` 时再加 `hub_plugins`。应答还带每个会话的 `ItemCursor`，daemon 从这些位置接着报条目。

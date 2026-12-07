@@ -126,7 +126,10 @@ func (p Policy) DirAllowed(dir string) bool {
 type Config struct {
 	// EnvID identifies this environment to the hub. Defaults to DefaultEnvID
 	// ("runtime") and MUST NOT be "native" (Decision R5).
-	EnvID             string
+	EnvID string
+	// FilesEnvID is the environment whose filesystem this one shares: the
+	// herdr environment it runs beside. Empty: its own filesystem.
+	FilesEnvID        string
 	Name              string
 	HomeDir           string
 	SocketPath        string
@@ -312,6 +315,7 @@ type rtSession struct {
 // runtime.Adapter implementations and a HolderManager.
 type Env struct {
 	id                string
+	filesEnvID        string
 	name              string
 	stateDir          string
 	holders           HolderManager
@@ -469,6 +473,7 @@ func New(cfg Config) (*Env, error) {
 
 	return &Env{
 		id:                id,
+		filesEnvID:        cfg.FilesEnvID,
 		name:              name,
 		stateDir:          stateDir,
 		holders:           cfg.Holders,
@@ -527,14 +532,15 @@ func (e *Env) Info() *pb.EnvInfo {
 
 func (e *Env) infoLocked() *pb.EnvInfo {
 	info := &pb.EnvInfo{
-		EnvId:    e.id,
-		Name:     e.name,
-		Os:       goruntime.GOOS,
-		Arch:     goruntime.GOARCH,
-		Status:   pb.EnvStatus_ENV_STATUS_ONLINE,
-		HostKind: "runtime",
-		Caps:     slices.Clone(runtimeEnvCaps),
-		Setup:    e.setup,
+		EnvId:      e.id,
+		FilesEnvId: e.filesEnvID,
+		Name:       e.name,
+		Os:         goruntime.GOOS,
+		Arch:       goruntime.GOARCH,
+		Status:     pb.EnvStatus_ENV_STATUS_ONLINE,
+		HostKind:   "runtime",
+		Caps:       slices.Clone(runtimeEnvCaps),
+		Setup:      e.setup,
 	}
 	for kind, ad := range e.adapters {
 		caps := ad.Caps()

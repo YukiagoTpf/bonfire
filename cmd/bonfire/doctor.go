@@ -32,7 +32,7 @@ func doctorCmd(args []string) error {
 		return err
 	}
 	doc := daemon.NewDoctor(cfg, creds)
-	if cfg.Runtime.Enabled {
+	if cfg.Runtime.IsEnabled() {
 		doc.RuntimeAdapters = daemon.DefaultRuntimeAdapters()
 		doc.RuntimeLaunchers = cfg.Runtime.EffectiveLaunchers()
 		doc.RuntimeHost = runtimeenv.NewDaemonHost(runtimeenv.HostOptions{

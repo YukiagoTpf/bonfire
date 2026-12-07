@@ -4,6 +4,7 @@ package hub
 // §11.12), and the apps' team requests (StopTeam, AskKeeper, §5.7).
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -154,7 +155,8 @@ func (h *Hub) findMemberLocked(caller, name string) (*session, error) {
 
 // targetMachineLocked finds where a spawn goes: the caller's machine and
 // environment, or a machine by name or id and its environment of the same
-// id (else its first online one).
+// id (else an online environment of its own: its runtime first, then a
+// herdr one, never a plugin's).
 func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (string, string, error) {
 	mid, env := caller.Ref.MachineId, caller.Ref.EnvId
 	if name != "" {
@@ -176,11 +178,21 @@ func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (strin
 		env = ""
 		var ids []string
 		for k, e := range h.envs {
-			if strings.HasPrefix(k, mid+"/") && e.Status == pb.EnvStatus_ENV_STATUS_ONLINE {
+			if strings.HasPrefix(k, mid+"/") && e.Status == pb.EnvStatus_ENV_STATUS_ONLINE && e.GetHostKind() != pluginHostKind {
 				ids = append(ids, e.EnvId)
 			}
 		}
 		slices.Sort(ids)
+		// A team runs headless: its runtime environment comes first. A
+		// herdr environment is only the one that routeStartLocked refuses
+		// with the reason.
+		rank := func(id string) int {
+			if h.envs[mid+"/"+id].GetHostKind() == runtimeHostKind {
+				return 0
+			}
+			return 1
+		}
+		slices.SortStableFunc(ids, func(a, b string) int { return cmp.Compare(rank(a), rank(b)) })
 		if len(ids) == 0 || h.daemons[mid] == nil {
 			return "", "", protocol.Errorf(protocol.CodeEnvOffline, "that machine is offline")
 		}

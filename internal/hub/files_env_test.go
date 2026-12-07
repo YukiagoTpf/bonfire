@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
@@ -239,5 +240,87 @@ func TestStartWithoutRuntimeFails(t *testing.T) {
 	}
 	if l := <-got.launchers; l.EnvId != "native" {
 		t.Fatalf("launchers of %v", l)
+	}
+}
+
+// A machine that had a runtime environment and comes back without it
+// (`[runtime] enabled = false`) has none: the start is refused with the
+// reason, not sent to the environment the hub remembers as offline.
+func TestTurnedOffRuntimeIsNoRuntime(t *testing.T) {
+	h := newTestHub(t)
+	h.connect(t).disconnect()
+	d := h.connectWith(t, func(m *pb.DaemonHello) { m.Envs = m.Envs[:1] })
+	got := started(d)
+	p := seedProject(t, h, "native", "/home/me/proj", "")
+	owner := h.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	_, err := owner.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: h.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj",
+	}}})
+	if code(err) != protocol.CodeUnsupported || !strings.Contains(err.Error(), "无界面运行时环境") {
+		t.Fatalf("client start: %v", err)
+	}
+	if _, err := h.askKeeper(&pb.AskKeeper{ProjectId: p.Id, Text: "hi"}); code(err) != protocol.CodeUnsupported {
+		t.Fatalf("keeper start: %v", err)
+	}
+	if len(got.starts) != 0 {
+		t.Fatal("started in an environment the machine no longer has")
+	}
+	if _, err := owner.call(t, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{MachineId: h.dev.ID, EnvId: "native"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := <-got.launchers; l.EnvId != "native" {
+		t.Fatalf("launchers of %v", l)
+	}
+}
+
+// A team spawned on another machine goes to that machine's runtime
+// environment, never into a plugin's.
+func TestTeamSpawnSkipsPluginEnvironments(t *testing.T) {
+	h := newTestHub(t)
+	h.connect(t)
+	p := seedProject(t, h, "native", "/home/me/proj", "")
+	caller := h.dev.ID + "/native/claude:k"
+	h.mu.Lock()
+	h.sessions[caller] = &session{sum: &pb.SessionSummary{
+		Ref: &pb.SessionRef{MachineId: h.dev.ID, EnvId: "native", SessionId: "claude:k"}, HostStatus: pb.HostStatus_HOST_STATUS_IDLE,
+		Role: pb.SessionRole_SESSION_ROLE_KEEPER, ProjectId: p.Id, Cwd: "/home/me/proj",
+	}}
+	h.mu.Unlock()
+	for _, tc := range []struct {
+		name    string
+		envs    []*pb.EnvInfo
+		wantEnv string // empty: nothing may start
+	}{
+		{"runtime beside a plugin", []*pb.EnvInfo{
+			{EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_HOST_DOWN, HostKind: herdrHostKind},
+			{EnvId: "plugin:board", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: pluginHostKind},
+			{EnvId: "runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: runtimeHostKind, FilesEnvId: "native"},
+		}, "runtime"},
+		{"a plugin and herdr only", []*pb.EnvInfo{
+			{EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_HOST_DOWN, HostKind: herdrHostKind},
+			{EnvId: "plugin:board", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: pluginHostKind},
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pair, _ := h.store.CreatePairCode(pb.DeviceRole_DEVICE_ROLE_MACHINE, "box", time.Minute)
+			dev, _, err := h.store.RedeemPairCode(pair, "linux")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := started(h.connectDev(t, dev, func(m *pb.DaemonHello) { m.Envs = tc.envs }))
+			_, err = h.teamSpawn(caller, &pb.TeamSpawn{Machine: dev.ID, Prompt: "write the parser"})
+			if tc.wantEnv == "" {
+				if err == nil {
+					t.Fatal("spawned with no runtime environment")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			} else if st := <-got.starts; st.EnvId != tc.wantEnv || st.MachineId != dev.ID {
+				t.Fatalf("spawned at %v", st)
+			}
+			if len(got.starts) != 0 {
+				t.Fatal("started somewhere else too")
+			}
+		})
 	}
 }

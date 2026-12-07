@@ -24,6 +24,10 @@ const (
 // daemon reports none; it has no runtime environment either.
 const herdrHostKind = "herdr"
 
+// pluginHostKind is EnvInfo.host_kind of a plugin's environment: it serves
+// its own platform, not this machine's filesystem.
+const pluginHostKind = "plugin"
+
 // filesEnv is the environment whose filesystem env shares on a machine:
 // itself, unless it names the herdr environment it runs beside. A daemon
 // that does not report files_env_id has its "runtime" beside "native".
@@ -88,11 +92,14 @@ func (h *Hub) projectAtLocked(l *projectIndex, at projectDir) *pb.Project {
 }
 
 // runtimeEnvLocked is the headless runtime environment sharing a machine's
-// filesystem, "" when the machine has none.
+// filesystem, "" when the machine has none. An environment the connected
+// daemon no longer reports (it is offline, `[runtime]` was turned off) is
+// none; one that is merely asleep still is.
 func (h *Hub) runtimeEnvLocked(machine, files string) string {
 	var ids []string
 	for _, e := range h.envs {
-		if e.MachineId == machine && e.GetHostKind() == runtimeHostKind && h.filesEnvLocked(machine, e.EnvId) == files {
+		if e.MachineId == machine && e.GetHostKind() == runtimeHostKind && e.Status != pb.EnvStatus_ENV_STATUS_OFFLINE &&
+			h.filesEnvLocked(machine, e.EnvId) == files {
 			ids = append(ids, e.EnvId)
 		}
 	}

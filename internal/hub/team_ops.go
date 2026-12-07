@@ -239,7 +239,7 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 
 // resumedPlaceLocked gives a StartSession from an app that resumes a team
 // member (resume_agent_session_id) the member's place, from what the hub
-// holds for that session on the same machine and env. The app may not set
+// holds for that session on the same machine and filesystem. The app may not set
 // it (it is cleared before this), but the daemon starts a team member in
 // its place and in the mode that asks nothing (unless [team]
 // ask_permissions) only when StartSession says its role, so without this a

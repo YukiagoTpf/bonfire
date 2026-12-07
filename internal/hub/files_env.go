@@ -61,11 +61,6 @@ func (h *Hub) deepestLocked(machine, env, dir string) string {
 	return h.ledger.dirs.deepest(machine, h.filesEnvLocked(machine, env), dir)
 }
 
-// locationKeyLocked is the identity of a project location.
-func (h *Hub) locationKeyLocked(loc *pb.ProjectLocation) string {
-	return "dir:" + loc.GetMachineId() + ":" + h.filesEnvLocked(loc.GetMachineId(), loc.GetEnvId()) + ":" + loc.GetDir()
-}
-
 // canonicalLocation is loc with the environment whose filesystem it sits
 // on, as new projects record it.
 func (h *Hub) canonicalLocation(loc *pb.ProjectLocation) *pb.ProjectLocation {

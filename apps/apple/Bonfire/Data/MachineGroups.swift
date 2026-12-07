@@ -168,14 +168,18 @@ enum MachineGroups {
     }
 
     /// R2/R3 runtime resolution: the machine's env with the same machine id
-    /// and `host_kind == "runtime"`. Prefer the canonical env id `"runtime"`,
-    /// then a runtime-kind env that advertises `start`, then any runtime-kind
-    /// env. Fleets from older daemons or demo fixtures may omit `host_kind`;
-    /// an env whose id is `"runtime"` and is not a herdr env is accepted in
-    /// that case.
+    /// and `host_kind == "runtime"`. Selection is deterministic (candidates
+    /// sorted by env id): prefer the canonical env id `"runtime"`, then a
+    /// runtime-kind env that advertises `start`, then any runtime-kind env.
+    /// Fleets from older daemons or demo fixtures may omit `host_kind`; an
+    /// env whose id is `"runtime"` and is not a herdr env is accepted in that
+    /// case. Callers that need a usable target should use `startableRuntime`
+    /// or apply their own capability filter (e.g. `"folders"` for Add Project).
     static func runtimeEnv(in fleet: Fleet, machineId: String) -> Bonfire_V1_Env? {
         let envs = fleet.envs.values.filter { $0.machineID == machineId }
-        let runtimeKind = envs.filter { $0.hostKind == runtimeHostKind }
+        let runtimeKind = envs
+            .filter { $0.hostKind == runtimeHostKind }
+            .sorted { $0.envID < $1.envID }
         if let canonical = runtimeKind.first(where: { $0.envID == runtimeEnvID }) {
             return canonical
         }
@@ -185,17 +189,31 @@ enum MachineGroups {
         if let anyRuntime = runtimeKind.first {
             return anyRuntime
         }
-        return envs.first { $0.envID == runtimeEnvID && $0.hostKind != "herdr" }
+        return envs
+            .filter { $0.envID == runtimeEnvID && $0.hostKind != "herdr" }
+            .sorted { $0.envID < $1.envID }
+            .first
     }
 
-    /// The startable target for a machine picker row: the resolved runtime
-    /// env when it is online and advertises `start`. Returns nil when the
-    /// machine has no usable runtime; the UI then shows the R3 enable copy
-    /// and never falls back to a herdr env.
+    /// The runtime env a client may start a session in: machine online (when
+    /// the machine record is known), env online and advertising `start`.
+    /// Returns nil for an absent, offline or capability-less runtime so R3
+    /// callers show the enable guidance instead of falling back to herdr.
     static func startableRuntime(in fleet: Fleet, machineId: String) -> Bonfire_V1_Env? {
+        if let machine = fleet.machines[machineId], !machine.online { return nil }
         guard let env = runtimeEnv(in: fleet, machineId: machineId),
               env.status == .online,
               EnvCaps(env).start else { return nil }
         return env
+    }
+
+    /// Whether an env is a plugin environment rather than the machine's own
+    /// herdr or headless runtime. Live plugins report their own host kind
+    /// (e.g. `"plaza"`, `"echo"`) and an id like `"plugin:plaza"`; only the
+    /// sleeping placeholder reports `hostKind == "plugin"`.
+    static func isPluginEnv(_ env: Bonfire_V1_Env) -> Bool {
+        if env.envID.hasPrefix("plugin:") { return true }
+        let kind = env.hostKind
+        return !kind.isEmpty && kind != "herdr" && kind != runtimeHostKind
     }
 }

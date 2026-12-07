@@ -102,8 +102,10 @@ enum MachinePicks {
             }
 
             // Plugin environments stay selectable as before (spec R2 note).
+            // Live plugins report custom host kinds / "plugin:" ids, not the
+            // sleeping placeholder's hostKind "plugin" (review #3).
             let plugins = fleet.envs.values
-                .filter { $0.machineID == machineId && $0.hostKind == "plugin" && runtimeEligible($0) }
+                .filter { $0.machineID == machineId && MachineGroups.isPluginEnv($0) && runtimeEligible($0) }
                 .sorted { $0.envID < $1.envID }
             for env in plugins {
                 let envLabel = env.name.isEmpty ? env.envID : env.name
@@ -132,6 +134,9 @@ struct KeeperMachineChoice: Identifiable {
     let envId: String
     /// The directory the new/existing keeper should use on this machine.
     let cwd: String
+    /// Latest activity among the projected candidates (zero-session canonical
+    /// locations carry `KeeperTarget.lastActiveMs`).
+    let lastActiveMs: Int64
     /// The keeper already running at this place, when one exists.
     let keeper: HubSession?
     /// The most recent candidate session at this place.
@@ -147,6 +152,22 @@ struct KeeperMachineChoice: Identifiable {
             return "这台电脑的 runtime 不可用，不能在这里开 \(who)"
         }
         return keeper.map { "\($0.machine) 上的 \(who)" } ?? "还没有 \(who)，会在 \(machine) 上开一个"
+    }
+
+    /// The directory to send with the ask: the directory the user came from
+    /// only when the ask is for this same project (review #4), otherwise the
+    /// projected candidate directory. Native and runtime share the filesystem
+    /// (R1), so a came-from native cwd is valid for the runtime target.
+    func preferredCwd(ask: KeeperAsk) -> String {
+        let sameProject = ask.projectId.map { !$0.isEmpty && $0 == projectId } ?? (ask.project == project)
+        if sameProject,
+           let at = ask.at,
+           at.hubId == hubId,
+           at.machineId == machineId,
+           !at.cwd.isEmpty {
+            return at.cwd
+        }
+        return cwd
     }
 }
 
@@ -166,8 +187,11 @@ enum KeeperMachineChoices {
         return groups.values.map { list -> KeeperMachineChoice in
             let first = list[0]
             let fleet = fleetForHub(first.hubId)
-            let runtime = MachineGroups.runtimeEnv(in: fleet, machineId: first.machineId)
+            // R2/R3: only a machine-online, online, start-capable runtime is
+            // available; anything else is a missing row (review #5).
+            let runtime = MachineGroups.startableRuntime(in: fleet, machineId: first.machineId)
             let runtimeId = runtime?.envID ?? ""
+            let lastActiveMs = list.map(\.lastActiveMs).max() ?? 0
 
             let cwd = list.first(where: { $0.envId == runtimeId && !$0.cwd.isEmpty })?.cwd
                 ?? list.max(by: { $0.lastActiveMs < $1.lastActiveMs })?.cwd
@@ -186,15 +210,14 @@ enum KeeperMachineChoices {
                 projectId: first.projectId,
                 envId: runtimeId,
                 cwd: cwd,
+                lastActiveMs: lastActiveMs,
                 keeper: keeper,
                 latest: latest,
                 runtimeMissing: runtime == nil
             )
         }
         .sorted { a, b in
-            let at = a.latest?.session.updatedAtMs ?? 0
-            let bt = b.latest?.session.updatedAtMs ?? 0
-            if at != bt { return at > bt }
+            if a.lastActiveMs != b.lastActiveMs { return a.lastActiveMs > b.lastActiveMs }
             return a.id < b.id
         }
     }

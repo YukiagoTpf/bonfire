@@ -73,10 +73,10 @@ describe("layoutH components", () => {
     expect(rootHtml).not.toMatch(/["\s]divide-y["\s]/);
   });
 
-  it("renders ProjectScreen with Smith first, live Leaders, folded completed Leaders, and ledger/task links", () => {
+  it("renders ProjectScreen with Keeper first, live Leaders, folded completed Leaders, and ledger/task links", () => {
     const snap = SCENARIOS.default.snapshot();
     snap.sessions = snap.sessions.map((s) => (s.id === "grok:l-ci" ? { ...s, ended: true, attention: "quiet" } : s));
-    const repo = treeReposOf(snap).find((r) => r.project === "acme-api");
+    const repo = treeReposOf(snap).find((r) => r.project === "acme-api" && r.leaders.some((l) => l.id === "grok:l-ci"));
     expect(repo).toBeDefined();
     if (!repo) return;
 

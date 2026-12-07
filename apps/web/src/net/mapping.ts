@@ -437,6 +437,7 @@ export function sessionView(s: SessionSummary, fleet: Fleet, now = Date.now(), l
     fireKeeperReplacedAgent: (s.fireKeeperReplacedAgent || undefined) as AgentKind | undefined,
     fireKeeperBusy: s.state === SessionState.WORKING || s.pendingInteractions > 0 || s.queued.length > 0 || s.compacting,
     machine: machine?.name || ref?.machineId || "",
+    ...(ref ? { machineId: ref.machineId, envId: ref.envId } : {}),
     ...(s.boardColumn ? { boardColumn: s.boardColumn } : {}),
     ...(s.group.trim() ? { group: s.group.trim() } : {}),
     ...(s.subgroup.trim() ? { subgroup: s.subgroup.trim() } : {}),

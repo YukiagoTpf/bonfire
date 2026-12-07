@@ -8,6 +8,7 @@ import { hasSessionDraft, projectById } from "@/model/selectors";
 import { hasParentToldTrouble, isLiveOrUserTroubled, parentToldLabel, stalledParentToldText } from "@/model/trouble";
 import type { ProjectView } from "@/model/types";
 import { SpaceSwitcher } from "@/spaces";
+import { useMachineExpansion } from "@/spaces/useMachineExpansion";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
@@ -27,7 +28,7 @@ import { nameOf } from "../layoutH/names";
 import { askSpoken, type NeedYouItem } from "../layoutH/useAsks";
 import { NeedYouList } from "../NeedYouList";
 import { MOD } from "./keys";
-import { projectTreeAskCount, projectTreeState, sessionState, soloSessionsOf, treeReposOf, type Repo } from "./model";
+import { machineGroupsOf, projectTreeAskCount, projectTreeState, sessionState, soloSessionsOf, treeReposOf, type MachineGroup, type Repo } from "./model";
 import { STATE_WORDS, StateMark } from "./StateMark";
 
 /** Which thing the main area shows in layout I. */
@@ -81,6 +82,8 @@ export function RepoSidebar({
 
   const projects = treeReposOf(hub, local?.machineId);
   const soloSessions = soloSessionsOf(hub, local?.machineId);
+  const machineGroups = machineGroupsOf(hub, projects, soloSessions, local?.machineId);
+  const machineExpansion = useMachineExpansion(local?.spaceId);
   const idleBoards = hub.boards.filter((b) => b.waiting === 0);
   const runningFk = hub.sessions.find((s) => s.role === "super" && isLiveOrUserTroubled(hub, s));
   const selectedSessionId = view.kind === "session" ? view.id : view.kind === "board" ? view.sessionId : undefined;
@@ -131,11 +134,7 @@ export function RepoSidebar({
           <span className="min-w-0 flex-1 truncate">{repo.project}</span>
         )}
         {hasSmithDraft ? <DraftMark /> : null}
-        {isExpanded ? (
-          !repo.where && repo.machine ? (
-            <span className="max-w-16 shrink-0 truncate text-xs text-tertiary">{repo.machine.split(" · ")[0]}</span>
-          ) : null
-        ) : (
+        {isExpanded ? null : (
           <>
             {liveLeaders.length > 0 ? (
               <span className="shrink-0 text-xs text-tertiary tabular-nums">{liveLeaders.length}</span>
@@ -234,6 +233,91 @@ export function RepoSidebar({
     );
   };
 
+  const renderSolo = (s: (typeof soloSessions)[number]) => {
+    const state = sessionState(hub, s);
+    const active = selectedSessionId === s.id;
+    const parentTold = hasParentToldTrouble(hub, s) ? s.trouble : undefined;
+    const toldWords = parentTold
+      ? `，${stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, s))}`
+      : "";
+    return (
+      <li key={s.id} className="flex">
+        <button
+          type="button"
+          data-tree-session={s.id}
+          aria-current={active ? "page" : undefined}
+          aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${toldWords}${hasSessionDraft(s) ? "，草稿" : ""}`}
+          onClick={() => onView({ kind: "session", id: s.id })}
+          className={cn(
+            "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            parentTold && "py-1",
+            active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+          )}
+        >
+          <StateMark state={state} />
+          {parentTold ? (
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate">{nameOf(s)}</span>
+              <ParentToldNote session={s} compact truncate />
+            </span>
+          ) : (
+            <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
+          )}
+          {hasSessionDraft(s) ? <DraftMark /> : null}
+        </button>
+      </li>
+    );
+  };
+
+  const renderMachineGroup = (group: MachineGroup, index: number) => {
+    const fallbackExpanded = group.local
+      || (!local?.machineId && index === 0)
+      || group.repos.some((repo) => expanded[repo.key] || (view.kind === "project" && view.key === repo.key))
+      || group.solo.some((session) => session.id === selectedSessionId);
+    const isExpanded = machineExpansion.isExpanded(group.key, fallbackExpanded);
+    const label = group.local ? `本机 · ${group.label}` : group.label;
+    return (
+      <section
+        key={group.key}
+        aria-label={label}
+        data-machine-group={group.key}
+        data-machine-offline={group.online ? undefined : ""}
+        className={cn("flex flex-col", !group.online && "opacity-60")}
+      >
+        <button
+          type="button"
+          data-machine-toggle={group.key}
+          aria-expanded={isExpanded}
+          aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${isExpanded ? "收起" : "展开"}`}
+          onClick={() => machineExpansion.toggle(group.key)}
+          className="mx-2 mt-1 flex min-h-ctl-sm items-center gap-1.5 rounded-md px-2 text-left text-xs text-secondary outline-none select-none hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+        >
+          <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", isExpanded && "rotate-90")}>
+            <ForwardIcon className="size-3" />
+          </span>
+          <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+          <span className="shrink-0 tabular-nums text-tertiary">{group.projectCount} 个项目</span>
+          {group.waitingCount > 0 ? (
+            <span className="shrink-0 rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
+              {group.waitingCount} 等你
+            </span>
+          ) : null}
+        </button>
+        {isExpanded ? (
+          <>
+            {group.repos.length > 0 ? <ul className="flex flex-col gap-0.5">{group.repos.map(renderProject)}</ul> : null}
+            {group.solo.length > 0 ? (
+              <div className="mt-1 flex flex-col">
+                <h3 className="px-4 pt-1 pb-0.5 text-xs text-tertiary">独行</h3>
+                <ul className="flex flex-col gap-0.5">{group.solo.map(renderSolo)}</ul>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </section>
+    );
+  };
+
   return (
     <nav aria-label={`${NAMES.superAgent}、项目和设置`} className="flex h-full w-56 shrink-0 flex-col border-r border-border bg-surface-sunken">
       <SpaceSwitcher variant="rail" />
@@ -275,8 +359,8 @@ export function RepoSidebar({
               <h2 className="px-4 text-xs font-medium text-secondary">项目</h2>
               {onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : null}
             </div>
-            {projects.length > 0 ? (
-              <ul className="flex flex-col gap-0.5">{projects.map(renderProject)}</ul>
+            {machineGroups.length > 0 ? (
+              machineGroups.map(renderMachineGroup)
             ) : (
               <div className="flex flex-col items-start gap-2 px-4 py-1">
                 <p className="text-xs text-tertiary">还没有项目</p>
@@ -313,51 +397,6 @@ export function RepoSidebar({
                       >
                         <BoardIcon aria-hidden className="size-3.5 shrink-0 text-secondary" />
                         <span className="min-w-0 flex-1 truncate">{label}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ) : null}
-          {soloSessions.length > 0 ? (
-            <section aria-label="独行" className="pt-2">
-              <div className="px-4 pb-2">
-                <Separator />
-              </div>
-              <h2 className="px-4 pt-1 pb-1 text-xs font-medium text-secondary">独行</h2>
-              <ul className="flex flex-col gap-0.5">
-                {soloSessions.map((s) => {
-                  const state = sessionState(hub, s);
-                  const active = selectedSessionId === s.id;
-                  const parentTold = hasParentToldTrouble(hub, s) ? s.trouble : undefined;
-                  const toldWords = parentTold
-                    ? `，${stalledParentToldText(Math.max(0, hub.now - parentTold.sinceMs), parentToldLabel(hub, s))}`
-                    : "";
-                  return (
-                    <li key={s.id} className="flex">
-                      <button
-                        type="button"
-                        data-tree-session={s.id}
-                        aria-current={active ? "page" : undefined}
-                        aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${toldWords}${hasSessionDraft(s) ? "，草稿" : ""}`}
-                        onClick={() => onView({ kind: "session", id: s.id })}
-                        className={cn(
-                          "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
-                          parentTold && "py-1",
-                          active ? "bg-selected" : "hover:bg-hover active:bg-selected",
-                        )}
-                      >
-                        <StateMark state={state} />
-                        {parentTold ? (
-                          <span className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate">{nameOf(s)}</span>
-                            <ParentToldNote session={s} compact truncate />
-                          </span>
-                        ) : (
-                          <span className={cn("min-w-0 flex-1 truncate", state === "unseen" && "font-medium")}>{nameOf(s)}</span>
-                        )}
-                        {hasSessionDraft(s) ? <DraftMark /> : null}
                       </button>
                     </li>
                   );

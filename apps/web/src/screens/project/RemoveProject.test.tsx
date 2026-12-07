@@ -217,7 +217,7 @@ describe("RemoveProject UI & navigation", () => {
         />,
       );
       await flushMicrotasks();
-      const rootRow = host.querySelector<HTMLElement>('[data-repo="acme-api"]');
+      const rootRow = host.querySelector<HTMLElement>('[data-repo="acme-api"], [data-repo^="acme-api@"]');
       expect(rootRow).toBeTruthy();
       act(() => {
         rootRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 80 }));
@@ -228,7 +228,7 @@ describe("RemoveProject UI & navigation", () => {
       // Sidebar context menu (must never render extra trailing buttons either)
       renderTree(transport, <RepoSidebar view={{ kind: "fire-keeper" }} onView={() => {}} />);
       await flushMicrotasks();
-      const sidebarRow = host.querySelector<HTMLElement>('button[data-repo="acme-api"]');
+      const sidebarRow = host.querySelector<HTMLElement>('button[data-repo="acme-api"], button[data-repo^="acme-api@"]');
       expect(sidebarRow).toBeTruthy();
       act(() => {
         sidebarRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 80 }));
@@ -314,8 +314,8 @@ describe("RemoveProject UI & navigation", () => {
     await flushMicrotasks();
 
     expect(host.querySelector('[data-root-list] [data-repo="acme-api"]')).toBeNull();
-    const phoneSolo = host.querySelector('[data-root-list] section[aria-label="独行"]');
-    expect(phoneSolo?.textContent).toContain("独行 Smith");
+    const phoneSolo = host.querySelector('[data-root-list] [data-solo-group="m-1/native"]');
+    expect(phoneSolo?.textContent).toContain("独行 Keeper");
     const allSoloBtn = phoneSolo!.querySelector<HTMLButtonElement>('button[aria-label*="独行会话"]');
     expect(allSoloBtn).toBeTruthy();
     act(() => {

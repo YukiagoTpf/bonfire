@@ -1,8 +1,9 @@
 import { homeSessions } from "@/model/boards";
+import { machineScopeKey, scopeForLocation, scopeForSession, type MachineScope } from "@/model/machine";
 import { sessionProjectKey, workersOf } from "@/model/selectors";
 import { runsOnMachine } from "@/model/localMachine";
 import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
-import type { HubSnapshot, InteractionView, SessionView as Session } from "@/model/types";
+import type { HubSnapshot, InteractionView, ProjectView, SessionView as Session } from "@/model/types";
 
 /** Synthetic sidebar workspace key for ungrouped solo sessions on a `ledger` hub (docs/layout.md §12.7). */
 export const SOLO_REPO_KEY = "__solo__";
@@ -39,15 +40,19 @@ export interface Repo {
   isSolo?: boolean;
   project: string;
   machine: string;
-  /** Tells it from another repo of the project on the same computer (ui-guidelines 7.7), or from same-named projects across folders/machines. */
+  /** Machine id and filesystem scope for machine-first grouping. */
+  machineId?: string;
+  machineKey?: string;
+  wsl?: string;
+  /** Tells it from another repo of the project on the same computer (ui-guidelines 7.7), or from same-named projects in the same machine group. */
   where?: string;
   /** Primary directory path (first project location), used for disambiguation. */
   dir?: string;
-  /** Primary Smith (first live Smith in this workspace). */
+  /** Primary Keeper (first live Keeper in this workspace). */
   smith?: Session;
   /** All live Smiths in this workspace (multiple when a canonical project runs Smiths on more than one computer). */
   smiths?: Session[];
-  /** With no live Smith: the one that ran last, ended, so its conversation still opens in the Smith tab (and resumes). */
+  /** With no live Keeper: the one that ran last, ended, so its conversation still opens in the Keeper tab (and resumes). */
   lastSmith?: Session;
   /** Its Leaders in the order they started, the ended ones too (their tabs show a check). */
   leaders: Session[];
@@ -278,35 +283,25 @@ export function reposOf(hub: HubSnapshot, machineId?: string): Repo[] {
   return out;
 }
 
-/** The Smith that started last among `sessions`, all ended (callers ask only when none runs). */
+/** The Keeper that started last among `sessions`, all ended (callers ask only when none runs). */
 function lastEnded(sessions: Session[]): Session | undefined {
   return sessions.filter((s) => s.role === "keeper").sort(byStart).at(-1);
 }
 
-/** Adds a secondary machine/folder qualifier only when canonical projects share the same display name. */
+/** Adds a folder qualifier only when same-named projects share one machine group. */
 function assignDuplicateProjectWhere(repos: Repo[]) {
-  const byName = new Map<string, Repo[]>();
+  const byNameAndMachine = new Map<string, Repo[]>();
   for (const repo of repos) {
     if (repo.isSolo) continue;
-    const group = byName.get(repo.project);
+    const key = `${repo.project}\0${repo.machineKey ?? repo.machine}`;
+    const group = byNameAndMachine.get(key);
     if (group) group.push(repo);
-    else byName.set(repo.project, [repo]);
+    else byNameAndMachine.set(key, [repo]);
   }
-  for (const group of byName.values()) {
+  for (const group of byNameAndMachine.values()) {
     if (group.length <= 1) continue;
-    const machineCounts = new Map<string, number>();
-    for (const r of group) machineCounts.set(r.machine, (machineCounts.get(r.machine) ?? 0) + 1);
-    const hasDifferentMachines = machineCounts.size > 1;
-    for (const r of group) {
-      const sameMachineTwins = (machineCounts.get(r.machine) ?? 0) > 1;
-      const folderHint = shortDisambiguatingFolder(r.dir);
-      if (sameMachineTwins && folderHint) {
-        r.where = hasDifferentMachines && r.machine ? `${r.machine} · ${folderHint}` : folderHint;
-      } else if (r.machine) {
-        r.where = r.machine;
-      } else if (folderHint) {
-        r.where = folderHint;
-      }
+    for (const repo of group) {
+      repo.where = shortDisambiguatingFolder(repo.dir);
     }
   }
 }
@@ -365,37 +360,212 @@ export function runningLeaders(repo: Repo): number {
   return repo.leaders.filter((l) => !l.ended).length;
 }
 
+interface ProjectScope extends MachineScope {
+  dir?: string;
+}
+
+function projectScopes(hub: HubSnapshot, project: ProjectView, sessions: Session[]): ProjectScope[] {
+  const scopes = new Map<string, ProjectScope>();
+  for (const location of project.locations) {
+    const scope = scopeForLocation(location);
+    if (!scopes.has(scope.key)) scopes.set(scope.key, { ...scope, dir: location.dir });
+  }
+  for (const session of sessions) {
+    const scope = scopeForSession(hub, session);
+    if (!scopes.has(scope.key)) scopes.set(scope.key, scope);
+  }
+  if (scopes.size === 0) {
+    const machineName = project.machines[0] ?? "";
+    const machine = hub.machines.find((m) => m.name === machineName || m.id === machineName);
+    const machineId = machine?.id ?? machineName;
+    scopes.set(`${machineId}/native`, {
+      key: `${machineId}/native`,
+      machineId,
+      machineName: machineName || machineId,
+      dir: project.locations[0]?.dir,
+    });
+  }
+  return [...scopes.values()];
+}
+
 /**
- * Projects for the IA-1 sidebar tree: one row per project (no machine grouping
- * headers, multi-machine projects merged into one row even on legacy hubs).
+ * Projects for the IA-1 sidebar tree. R4: one row per project within its
+ * machine/filesystem scope; the machine headers are built separately. On
+ * legacy hubs `reposOf` already splits project@computer, so there is no second
+ * multi-machine merging path here.
  */
 export function treeReposOf(hub: HubSnapshot, machineId?: string): Repo[] {
   const home = homeSessions(hub);
-  if (hub.hub.caps.ledger) return reposOf({ ...hub, sessions: home }, machineId).filter((r) => !r.isSolo).map((r) => ({ ...r, solo: [] }));
-  const order = machineId
-    ? (a: Session, b: Session) => Number(runsOnMachine(b.id, machineId)) - Number(runsOnMachine(a.id, machineId)) || byStart(a, b)
-    : byStart;
+  if (!hub.hub.caps.ledger) {
+    return reposOf({ ...hub, sessions: home }, machineId)
+      .filter((r) => !r.isSolo)
+      .map((r) => ({ ...r, solo: [], ...repoScope(hub, r) }));
+  }
+
   const sessions = home.filter((s) => s.attention !== "archived" && s.role !== "super" && s.role !== "worker");
-  const projects = [...new Set([...hub.projects.map((p) => p.id), ...sessions.map((s) => s.project).filter(Boolean)])];
-  return projects.map((project) => {
-    const mine = sessions.filter((s) => s.project === project);
-    const smiths = mine.filter((s) => s.role === "keeper" && isLiveOrUserTroubled(hub, s)).sort(order);
-    const leaders = mine.filter((s) => s.role === "leader").sort(order);
-    const known = hub.projects.find((p) => p.id === project);
-    const machines = [...new Set([...(known?.machines ?? []), ...mine.map((s) => s.machine).filter(Boolean)])];
-    return {
-      key: project,
-      base: project,
-      project,
-      machine: machines.join(" · "),
-      smith: smiths[0],
-      smiths,
-      lastSmith: smiths.length === 0 ? lastEnded(mine) : undefined,
-      leaders,
-      solo: [],
-    };
-  });
+  const out: Repo[] = [];
+  for (const project of hub.projects) {
+    const mine = sessions.filter((s) => sessionProjectKey(hub, s) === project.id);
+    const scopes = projectScopes(hub, project, mine);
+    for (const [scopeIndex, scope] of scopes.entries()) {
+      const inScope = scopes.length === 1 ? mine : mine.filter((s) => scopeForSession(hub, s).key === scope.key);
+      const smiths = inScope.filter((s) => s.role === "keeper" && isLiveOrUserTroubled(hub, s)).sort(byStart);
+      const leaders = inScope.filter((s) => s.role === "leader").sort(byStart);
+      const key = scopes.length > 1 && scopeIndex > 0 ? `${project.id}@${scope.key}` : project.id;
+      out.push({
+        key,
+        base: project.id,
+        projectId: project.id,
+        project: project.name,
+        machine: scope.machineName,
+        machineId: scope.machineId,
+        machineKey: scope.key,
+        ...(scope.wsl ? { wsl: scope.wsl } : {}),
+        dir: scope.dir ?? project.locations[0]?.dir,
+        smith: smiths[0],
+        smiths,
+        lastSmith: smiths.length === 0 ? lastEnded(inScope) : undefined,
+        leaders,
+        solo: [],
+      });
+    }
+  }
+  assignDuplicateProjectWhere(out);
+  return out;
 }
+
+/** Resolves a legacy repo's display machine to a filesystem scope. */
+function repoScope(hub: HubSnapshot, repo: Repo): Partial<Repo> {
+  if (repo.machineKey) return {};
+  const sample = repo.smith ?? repo.smiths?.[0] ?? repo.lastSmith ?? repo.leaders[0] ?? repo.solo[0];
+  if (sample) {
+    const scope = scopeForSession(hub, sample);
+    return { machineId: scope.machineId, machineKey: scope.key, machine: scope.machineName, ...(scope.wsl ? { wsl: scope.wsl } : {}) };
+  }
+  const project = hub.projects.find((p) => p.id === repo.projectId || p.name === repo.project);
+  const location = project?.locations.find((l) => l.machineName === repo.machine) ?? project?.locations[0];
+  if (location) {
+    const scope = scopeForLocation(location);
+    return { machineId: scope.machineId, machineKey: scope.key, ...(scope.wsl ? { wsl: scope.wsl } : {}) };
+  }
+  const machine = hub.machines.find((m) => m.name === repo.machine || m.id === repo.machine);
+  const machineId = machine?.id ?? repo.machine;
+  return { machineId, machineKey: machineScopeKey(machineId, undefined) };
+}
+
+export interface MachineGroup {
+  key: string;
+  machineId: string;
+  name: string;
+  label: string;
+  wsl?: string;
+  online: boolean;
+  local: boolean;
+  repos: Repo[];
+  solo: Session[];
+  projectCount: number;
+  waitingCount: number;
+  latestAt: number;
+}
+
+/** Machine → projects and that machine's solo sessions (R4). */
+export function machineGroupsOf(
+  hub: HubSnapshot,
+  repos: readonly Repo[],
+  solo: readonly Session[],
+  localMachineId?: string,
+): MachineGroup[] {
+  const groups = new Map<string, MachineGroup>();
+  const multipleWsl = new Map<string, number>();
+  for (const env of hub.envs) {
+    if (!env.envId.startsWith("wsl:")) continue;
+    multipleWsl.set(env.machineId, (multipleWsl.get(env.machineId) ?? 0) + 1);
+  }
+
+  const ensure = (scope: MachineScope): MachineGroup => {
+    const existing = groups.get(scope.key);
+    if (existing) return existing;
+    const machine = hub.machines.find((m) => m.id === scope.machineId || m.name === scope.machineName);
+    const online = machine?.online ?? hub.envs.some((e) => e.machineId === scope.machineId && e.online);
+    const wslCount = multipleWsl.get(scope.machineId) ?? 0;
+    const label = scope.wsl && wslCount > 1
+      ? `${scope.machineName} · WSL (${scope.wsl})`
+      : scope.wsl ? `${scope.machineName} · WSL` : scope.machineName;
+    const group: MachineGroup = {
+      key: scope.key,
+      machineId: scope.machineId,
+      name: scope.machineName,
+      label,
+      ...(scope.wsl ? { wsl: scope.wsl } : {}),
+      online,
+      local: Boolean(localMachineId && scope.machineId === localMachineId),
+      repos: [],
+      solo: [],
+      projectCount: 0,
+      waitingCount: 0,
+      latestAt: 0,
+    };
+    groups.set(scope.key, group);
+    return group;
+  };
+
+  for (const repo of repos) {
+    if (repo.isSolo) continue;
+    const sample = repo.smith ?? repo.smiths?.[0] ?? repo.lastSmith ?? repo.leaders[0] ?? repo.solo[0];
+    const machine = hub.machines.find((m) => m.id === repo.machineId || m.name === repo.machine);
+    const fallbackId = repo.machineId ?? machine?.id ?? repo.machine;
+    const scope = repo.machineKey
+      ? {
+          key: repo.machineKey,
+          machineId: repo.machineId ?? fallbackId,
+          machineName: repo.machine || machine?.name || fallbackId,
+          ...(repo.wsl ? { wsl: repo.wsl } : {}),
+        }
+      : sample
+        ? scopeForSession(hub, sample)
+        : {
+            key: machineScopeKey(fallbackId, undefined),
+            machineId: fallbackId,
+            machineName: repo.machine || machine?.name || fallbackId,
+          };
+    const group = ensure(scope);
+    group.repos.push(repo);
+  }
+
+  for (const session of solo) {
+    const group = ensure(scopeForSession(hub, session));
+    group.solo.push(session);
+  }
+
+  for (const group of groups.values()) {
+    group.projectCount = group.repos.length;
+    group.waitingCount = group.repos.reduce((n, repo) => n + repoAskCount(hub, repo), 0)
+      + group.solo.filter((s) => asks(hub, s)).length;
+    const sessions = group.repos.flatMap((r) => [...repoSmiths(r), ...r.leaders, ...r.solo]);
+    group.latestAt = Math.max(
+      0,
+      ...sessions.map((s) => Math.max(s.updatedAt, s.startedAt)),
+      ...group.solo.map((s) => Math.max(s.updatedAt, s.startedAt)),
+      ...group.repos.map((r) => projectByIdForGroup(hub, r)?.createdAt ?? 0),
+    );
+    group.repos.sort((a, b) => {
+      const ap = projectByIdForGroup(hub, a)?.pinned ? 1 : 0;
+      const bp = projectByIdForGroup(hub, b)?.pinned ? 1 : 0;
+      return bp - ap || a.project.localeCompare(b.project) || (a.where ?? "").localeCompare(b.where ?? "");
+    });
+  }
+
+  return [...groups.values()].sort((a, b) =>
+    Number(b.online) - Number(a.online)
+      || Number(b.local) - Number(a.local)
+      || b.latestAt - a.latestAt
+      || a.label.localeCompare(b.label));
+}
+
+function projectByIdForGroup(hub: HubSnapshot, repo: Repo): ProjectView | undefined {
+  return hub.projects.find((p) => p.id === repo.projectId || p.id === repo.key);
+}
+
 
 function isLiveSoloOrOrphaned(hub: HubSnapshot, s: Session): boolean {
   if (!isLiveOrUserTroubled(hub, s) || s.role === "super" || s.role === "worker") return false;

@@ -60,7 +60,7 @@ describe("Layout I shell & desktop title bar", () => {
       <TransportProvider transport={withEndedLeader}>
         <RepoSidebar
           view={{ kind: "fire-keeper" }}
-          expanded={{ "acme-api": true }}
+          expanded={{ "acme-api@m-2/native": true }}
           onToggleProject={() => {}}
           onView={() => {}}
           onNewSession={() => {}}

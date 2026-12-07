@@ -14,6 +14,11 @@ import {
 const EXTRA_SPACES_KEY = "bonfire.spaces.v1";
 const SERVING_APPEARANCE_KEY = "bonfire.space.serving.v1";
 const ACTIVE_SPACE_KEY = "bonfire.activeSpace.v1";
+const MACHINE_EXPANSION_PREFIX = "bonfire.machineGroups.expanded.v1:";
+
+export function machineExpansionStorageKey(spaceId: string): string {
+  return `${MACHINE_EXPANSION_PREFIX}${spaceId}`;
+}
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -151,6 +156,7 @@ export function clearSpaceLocalData(spaceId: string, storage: StorageLike | null
   if (!storage || spaceId === SERVING_SPACE_ID) return;
   try {
     storage.removeItem(pinnedStorageKeyForSpace(spaceId));
+    storage.removeItem(machineExpansionStorageKey(spaceId));
   } catch {
     // Ignore storage errors.
   }

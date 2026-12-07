@@ -6,6 +6,7 @@ import { SCENARIOS } from "@/dev/fixtures/scenarios";
 import { keyAction } from "./keys";
 import {
   findRepo,
+  machineGroupsOf,
   projectTreeAskCount,
   projectTreeState,
   repoAskCount,
@@ -20,6 +21,10 @@ import {
 
 const hub = baseSnapshot();
 const legacyHub = { ...hub, hub: { ...hub.hub, caps: { ...hub.hub.caps, ledger: false } } };
+
+function machineGroupList(snap = baseSnapshot(), local?: string) {
+  return machineGroupsOf(snap, treeReposOf(snap), soloSessionsOf(snap), local);
+}
 const legacyAcme = reposOf(legacyHub).find((r) => r.project === "acme-api");
 const canonicalAcme = reposOf(hub).find((r) => r.projectId === "acme-api");
 
@@ -191,6 +196,33 @@ describe("layout I: legacy repos (without ledger cap)", () => {
     expect(login && sessionState(legacyHub, login, true)).toBe("working");
     expect(legacyAcme && repoState(legacyHub, legacyAcme)).toBe("asks");
     expect(legacyAcme && repoAskCount(legacyHub, legacyAcme)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("layout I: machine-first groups", () => {
+  it("separates normal and WSL project rows and includes that machine's solo sessions", () => {
+    const list = machineGroupList();
+    expect(list.map((g) => g.key)).toEqual(expect.arrayContaining(["m-1/native", "m-2/native", "m-2/wsl:Ubuntu"]));
+    const mac = list.find((g) => g.key === "m-1/native")!;
+    expect(mac.repos.map((r) => r.projectId)).toContain("notes");
+    expect(mac.solo.length).toBeGreaterThan(0);
+    expect(mac.projectCount).toBe(mac.repos.length);
+    expect(mac.waitingCount).toBeGreaterThan(0);
+    expect(list.find((g) => g.key === "m-2/wsl:Ubuntu")?.repos.map((r) => r.projectId)).toEqual(["acme-api"]);
+  });
+
+  it("puts the local machine first among online machines", () => {
+    const list = machineGroupList(baseSnapshot(), "m-2");
+    expect(list.filter((g) => g.online)[0]?.machineId).toBe("m-2");
+    expect(list.find((g) => g.key === "m-2/native")?.local).toBe(true);
+  });
+
+  it("sorts offline machines last and marks them offline for dimming", () => {
+    const snap = baseSnapshot();
+    snap.machines.find((m) => m.id === "m-1")!.online = false;
+    const list = machineGroupList(snap, "m-1");
+    expect(list.at(-1)?.key).toBe("m-1/native");
+    expect(list.at(-1)?.online).toBe(false);
   });
 });
 

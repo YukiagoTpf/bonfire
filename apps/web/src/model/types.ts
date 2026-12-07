@@ -121,6 +121,10 @@ export interface SessionView {
   /** Safe `/v1/blobs/{id}?session=...` URL for the session's repo avatar (proto SessionSummary.repo_avatar). */
   repoAvatar?: string;
   machine: string;
+  /** Machine id from the session ref when known (client-only view field). */
+  machineId?: string;
+  /** Environment id from the session ref when known (client-only view field). */
+  envId?: string;
   boardColumn?: string;
   group?: string;
   subgroup?: string;

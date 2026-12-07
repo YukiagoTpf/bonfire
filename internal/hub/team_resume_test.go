@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -137,8 +138,26 @@ func TestStartSessionOverLinkHasNoRole(t *testing.T) {
 		}}}); err != nil {
 			t.Fatal(err)
 		}
-		if st := <-r.starts; st.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || st.ParentPaneId != "" || st.TaskTitle != "" {
+		if st := <-r.starts; st.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || st.ParentPaneId != "" || st.TaskTitle != "" || st.EnvId != "runtime" {
 			t.Fatalf("resume %q forwarded %v", resume, st)
 		}
+	}
+
+	// A session that still runs in a terminal stays there, over a link too.
+	reply, err := p.HandleRequest(context.Background(), &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: r.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj", ResumeAgentSessionId: "claude:k",
+	}}})
+	if err != nil || reply.GetSessionSummary().GetRef().GetEnvId() != "native" || len(r.starts) != 0 {
+		t.Fatalf("running keeper: %v, %v", reply.GetSessionSummary().GetRef(), err)
+	}
+
+	// A link scoped to one environment does not reach the runtime beside it.
+	narrow := &linkPeer{h: r.Hub, scope: LinkScope{Envs: []string{r.dev.ID + "/native"}}, dev: &Device{ID: "l2", Role: pb.DeviceRole_DEVICE_ROLE_OWNER}}
+	narrow.welcomed.Store(true)
+	_, err = narrow.HandleRequest(context.Background(), &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: r.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj",
+	}}})
+	if protocol.CodeOf(err) != protocol.CodeForbidden || len(r.starts) != 0 {
+		t.Fatalf("link scoped to herdr: %v", err)
 	}
 }

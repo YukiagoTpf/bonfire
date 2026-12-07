@@ -582,3 +582,51 @@ func TestRedactTailcat(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// What a client of the aggregating hub starts on a chained machine runs
+// in that machine's runtime environment, as it would on its own hub.
+func TestHubLinkStartsGoToTheRuntime(t *testing.T) {
+	lp := newLinkPair(t, ownScope)
+	lp.linked(t)
+	starts := make(chan *pb.StartSession, 4)
+	launchers := make(chan *pb.ListLaunchers, 4)
+	lp.daemon.mu.Lock()
+	lp.daemon.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+		switch m := req.GetStartSession(); {
+		case m != nil:
+			starts <- m
+			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
+				Ref: &pb.SessionRef{EnvId: m.EnvId, SessionId: "claude:new"},
+			}}}, nil
+		case req.GetListLaunchers() != nil:
+			launchers <- req.GetListLaunchers()
+			return &pb.Envelope{Body: &pb.Envelope_LauncherList{LauncherList: &pb.LauncherList{}}}, nil
+		}
+		return nil, nil
+	}
+	lp.daemon.mu.Unlock()
+	c := lp.agg.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	if _, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: lp.machine, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-starts; st.EnvId != "runtime" || st.MachineId != lp.remote.dev.ID {
+		t.Fatalf("started at %v", st)
+	}
+	if _, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{
+		MachineId: lp.machine, EnvId: "native",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := <-launchers; l.EnvId != "runtime" {
+		t.Fatalf("launchers of %v", l)
+	}
+	// The chained environment says which filesystem it shares.
+	lp.agg.mu.Lock()
+	env := lp.agg.envs[lp.machine+"/runtime"]
+	lp.agg.mu.Unlock()
+	if env.GetFilesEnvId() != "native" {
+		t.Fatalf("chained runtime environment: %v", env)
+	}
+}

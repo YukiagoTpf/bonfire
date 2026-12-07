@@ -97,9 +97,10 @@ struct HAddProjectSheet: View {
                     Section {
                         Picker("电脑", selection: $selectedPickId) {
                             ForEach(picks) { pick in
+                                // Selectable so the R3 notice can explain the
+                                // missing runtime; submit stays disabled (review #7).
                                 Text(pick.label + (pick.missingRuntime ? "（未启用 runtime）" : ""))
                                     .tag(pick.id)
-                                    .disabled(pick.missingRuntime)
                             }
                         }
                     }

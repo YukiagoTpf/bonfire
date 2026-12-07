@@ -457,7 +457,11 @@ struct HandoffCard: View {
             return !pid.isEmpty ? s.projectID == pid : projectName(s) == handoff.project
         }
         .max { $0.updatedAtMs < $1.updatedAtMs }
-        return (machine, latest?.ref.envID ?? "native", latest?.cwd ?? "", pid)
+        // R2: a new keeper handoff targets the machine's startable runtime.
+        // If none is usable, keep the latest recorded env so the hub answers
+        // with the authoritative R3/routing error instead of a client guess.
+        let runtimeEnv = MachineGroups.startableRuntime(in: hub.fleet, machineId: machine)?.envID
+        return (machine, runtimeEnv ?? latest?.ref.envID ?? "native", latest?.cwd ?? "", pid)
     }
 
     private func markDraft() {

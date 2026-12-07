@@ -42,12 +42,16 @@ struct HHomePage: View {
         let pinnedSet = Set(pins?.names ?? [])
         let projects = HHome.visibleProjects(from: hubs.projects(hubId: activeSpaceId, hold.fleet), pinned: pinnedSet)
         let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
-        let activeFleet = hubs.hub(activeSpaceId ?? "").map { hold.fleet($0) }
+        let activeHub = hubs.hub(activeSpaceId ?? "")
+        let activeFleet = activeHub.map { hold.fleet($0) }
         let canAdd = hubs.canAddProject(in: activeSpaceId)
-        // R4: machine-first project groups for this space; the Agents page's
-        // own 需要你 and 独行 sections stay above/below these groups.
-        let machineGroups: [MachineGroup] = activeFleet.map { fleet in
-            MachineGroups.build(hubId: activeSpaceId ?? "", fleet: fleet, projects: projects, sessions: listed)
+        // R4: machine-first groups for this space; each group holds its
+        // projects and that machine's solo sessions (review #8). The Agents
+        // page's own 需要你 section stays above the groups.
+        let machineGroups: [MachineGroup] = activeHub.map { h in
+            MachineGroups.build(hubId: h.id, fleet: hold.fleet(h), projects: projects, sessions: listed) {
+                hubs.shows(h, machineID: $0)
+            }
         } ?? []
         let visibleMachineGroups = machineGroups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
         let solo = SteadyRows.rows(HHome.stable(home.shownSolo, seen: soloSeen.places), kept: kept?.solo, live: live)
@@ -102,6 +106,11 @@ struct HHomePage: View {
                             ForEach(g.projects) { p in
                                 projectRow(p, home: home, duplicateNames: duplicateNames, activeFleet: activeFleet)
                             }
+                            // R4: this machine's 独行 sessions fold under its group.
+                            ForEach(g.solo) { s in
+                                HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
+                                    .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
+                            }
                         }
                     } header: {
                         MachineGroupHeader(group: g, expanded: expanded) {
@@ -123,22 +132,16 @@ struct HHomePage: View {
                         .buttonStyle(.bordered)
                 }
             }
+            // Solo sessions now live under their machine groups; keep the full
+            // global solo page reachable (Route.solo -> HSoloAllPage).
             if home.soloCount > 0 {
                 Section {
-                    ForEach(solo) { s in
-                        HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
-                            .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
+                    NavigationLink(value: Route.solo) {
+                        Text("全部 \(home.soloCount) 个独行会话")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 32)
                     }
-                    if home.hasMoreSolo {
-                        NavigationLink(value: Route.solo) {
-                            Text("全部 \(home.soloCount) 个独行会话")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .frame(minHeight: 32)
-                        }
-                    }
-                } header: {
-                    header("独行 \(home.soloCount)")
                 }
             }
             if home.isEmpty && projects.isEmpty {

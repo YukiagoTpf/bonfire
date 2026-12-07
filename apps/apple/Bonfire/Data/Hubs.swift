@@ -1759,9 +1759,11 @@ extension Hubs {
     }
 
     /// True when the scoped hub (or any hub) allows adding a project and has
-    /// at least one available machine-runtime or plugin target.
+    /// at least one visible machine target. Rows for machines without a usable
+    /// runtime are included so the sheet can show the R3 enable guidance
+    /// instead of hiding the entry (review #7).
     func canAddProject(in hubId: String?) -> Bool {
-        addProjectPicks(in: hubId).contains { $0.available }
+        !addProjectPicks(in: hubId).isEmpty
     }
 
     /// Lists suggested folders or subfolder completions on an environment (`BrowseFolders`).

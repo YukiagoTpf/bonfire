@@ -23,9 +23,14 @@ struct ProjectsView: View {
         let listed = hubs.listed(hubId: scopeId, hold.fleet)
         let projects = hubs.projects(hubId: scopeId, hold.fleet)
         let scopeHubs = scopeId.flatMap { hubs.hub($0).map { [$0] } } ?? hubs.scopedHubs
-        let groups = scopeHubs.flatMap { h in
-            MachineGroups.build(hubId: h.id, fleet: hold.fleet(h), projects: projects, sessions: listed)
+        let allGroups = scopeHubs.flatMap { h in
+            MachineGroups.build(hubId: h.id, fleet: hold.fleet(h), projects: projects, sessions: listed) {
+                hubs.shows(h, machineID: $0)
+            }
         }
+        // One global R4 order across hubs (online first, latest activity,
+        // offline last) so the default-expanded group is the newest overall.
+        let groups = MachineGroups.order(allGroups)
         // Machines with no project and no solo session have nothing to show
         // here; they remain in the Machines tab.
         let visibleGroups = groups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
@@ -67,6 +72,7 @@ struct ProjectsView: View {
         .animation(.snappy, value: board.shape)
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
         .endConfirmation($ending, hubs: hubs, board: board)
+        .environment(board)
         .toolbar {
             if let new = actions.newSession {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -112,8 +118,10 @@ struct ProjectsView: View {
             if expanded {
                 ForEach(g.projects) { p in link(p) }
                 ForEach(g.solo) { s in
+                    // SessionItem already attaches sessionActions internally
+                    // and forwards onEnd/board; applying the modifier again
+                    // would duplicate the context menu/swipe actions (review #9).
                     SessionItem(hubs: hubs, item: s, showProject: false, quiet: s.waiting, onEnd: { ending = $0 })
-                        .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
                 }
             }
         } header: {
@@ -429,20 +437,17 @@ func newSessionSeed(_ p: Project, fleet: Fleet? = nil) -> NewSessionSeed? {
     var envId = ""
 
     if let fleet {
-        // R2/R3: choose the first candidate machine that reports a runtime.
-        // A project presence on a runtime-less machine must not fall back to
-        // that machine's herdr env; with no runtime anywhere the seed is nil.
+        // R2/R3: choose the first candidate machine with a usable runtime
+        // (machine online, env online and `start` cap). A project presence on
+        // a runtime-less or dead-runtime machine must not produce a seed that
+        // targets herdr or an unstartable env; with no usable runtime the seed
+        // is nil so callers hide the start action and the picker shows R3.
         guard let chosen = candidates.first(where: {
-            MachineGroups.runtimeEnv(in: fleet, machineId: $0.machineId) != nil
+            MachineGroups.startableRuntime(in: fleet, machineId: $0.machineId) != nil
         }) else { return nil }
         chosenHubId = chosen.hubId
         chosenMachine = chosen.machineId
-        if let runtime = MachineGroups.startableRuntime(in: fleet, machineId: chosenMachine)
-            ?? MachineGroups.runtimeEnv(in: fleet, machineId: chosenMachine) {
-            envId = runtime.envID
-        } else {
-            return nil
-        }
+        envId = MachineGroups.startableRuntime(in: fleet, machineId: chosenMachine)!.envID
     } else {
         // No fleet in this context (e.g. a context menu without a hold): keep
         // the priority candidate's recorded env; the sheet remaps to runtime.

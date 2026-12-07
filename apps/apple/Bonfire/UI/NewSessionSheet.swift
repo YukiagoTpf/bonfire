@@ -87,12 +87,25 @@ struct NewSessionSheet: View {
         guard let p = place, let h = hubs.hub(p.hubId) else { return [] }
         var seen = Set<String>()
         var list: [String] = []
-        if let locCwd = seed.locationCwds["\(p.hubId)|\(p.machineId)/\(p.envId)"],
-           !locCwd.isEmpty, seen.insert(locCwd).inserted {
+        let exactKey = "\(p.hubId)|\(p.machineId)/\(p.envId)"
+        if let locCwd = seed.locationCwds[exactKey], !locCwd.isEmpty, seen.insert(locCwd).inserted {
             list.append(locCwd)
         }
+        // A seed recorded against the machine's herdr env still applies when the
+        // picker remapped to the runtime: native and runtime share the filesystem (R1).
+        if !p.isPlugin {
+            let prefix = "\(p.hubId)|\(p.machineId)/"
+            for (key, dir) in seed.locationCwds where key.hasPrefix(prefix) && !dir.isEmpty && seen.insert(dir).inserted {
+                list.append(dir)
+            }
+        }
         for d in h.fleet.sessions.values
-            .filter({ $0.ref.machineID == p.machineId && $0.ref.envID == p.envId && !$0.cwd.isEmpty })
+            .filter({ s in
+                guard !s.cwd.isEmpty, s.ref.machineID == p.machineId else { return false }
+                // Machine runtime rows share the machine filesystem with herdr
+                // sessions; plugin rows stay env-specific (review #6).
+                return p.isPlugin ? s.ref.envID == p.envId : true
+            })
             .sorted(by: { $0.updatedAtMs > $1.updatedAtMs })
             .map(\.cwd) where seen.insert(d).inserted {
             list.append(d)
@@ -219,9 +232,10 @@ struct NewSessionSheet: View {
         Menu {
             Picker("电脑", selection: $place) {
                 ForEach(places, id: \.self) { p in
+                    // Missing-runtime rows stay selectable so the R3 guidance
+                    // is visible; the send/start controls stay disabled (review #7).
                     Text(p.label + (p.missingRuntime ? "（未启用 runtime）" : ""))
                         .tag(Optional(p))
-                        .disabled(p.missingRuntime)
                 }
             }
             .pickerStyle(.inline)
@@ -276,22 +290,21 @@ struct NewSessionSheet: View {
             }
             .pickerStyle(.inline)
         } label: {
-            let l = launchers.first { $0.name == launcher }
-            let agentText: String
-            if l != nil {
-                agentText = l.map(launcherName) ?? ""
-            } else if place?.missingRuntime == true {
-                agentText = "runtime 不可用"
-            } else if place == nil {
-                agentText = "选择 agent"
-            } else if launchersFailed {
-                agentText = "读不到 agent"
-            } else {
-                agentText = "正在读取 agent…"
-            }
-            PickRow(symbol: "sparkle", text: agentText, placeholder: l == nil)
+            PickRow(symbol: "sparkle", text: agentRowText,
+                    placeholder: launchers.first { $0.name == launcher } == nil)
         }
         .disabled(launchers.isEmpty || place?.available == false)
+    }
+
+    /// The agent picker's label text while launchers load or the target is unavailable.
+    private var agentRowText: String {
+        if let l = launchers.first(where: { $0.name == launcher }) {
+            return launcherName(l)
+        }
+        if place?.missingRuntime == true { return "runtime 不可用" }
+        if place == nil { return "选择 agent" }
+        if launchersFailed { return "读不到 agent" }
+        return "正在读取 agent…"
     }
 
     /// The agents are being read: the box keeps the chips' and the add
@@ -435,12 +448,24 @@ struct NewSessionSheet: View {
             launcher = nil
             return
         }
-        // Another machine: use the project's location there when known, else its latest directory.
+        // Prefill the directory for the picked place. A same-machine env remap
+        // (seed herdr/native -> picked runtime) keeps the seed cwd because the
+        // filesystems are shared (R1); only a real machine switch replaces it.
         let key = "\(p.hubId)|\(p.machineId)/\(p.envId)"
-        if !(p.hubId == seed.hubId && p.machineId == seed.machineId && p.envId == seed.envId) {
+        let sameMachineAsSeed = p.hubId == seed.hubId && p.machineId == seed.machineId
+        let exactSeedPlace = sameMachineAsSeed && p.envId == seed.envId
+        if exactSeedPlace {
+            if cwd.isEmpty {
+                cwd = seed.locationCwds[key] ?? recent.first ?? ""
+            }
+        } else if sameMachineAsSeed {
+            if cwd.isEmpty {
+                cwd = seed.locationCwds[key]
+                    ?? seed.locationCwds.first(where: { $0.key.hasPrefix("\(p.hubId)|\(p.machineId)/") })?.value
+                    ?? recent.first ?? ""
+            }
+        } else {
             cwd = seed.locationCwds[key] ?? (recent.contains(cwd) ? cwd : recent.first ?? "")
-        } else if cwd.isEmpty {
-            cwd = seed.locationCwds[key] ?? recent.first ?? ""
         }
         do {
             let r = try await link.call(.with { $0.listLaunchers = .with { $0.machineID = p.machineId; $0.envID = p.envId } })

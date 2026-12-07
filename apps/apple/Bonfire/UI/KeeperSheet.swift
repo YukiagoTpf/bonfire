@@ -75,8 +75,10 @@ struct KeeperSheet: View {
                         // Always shown, to see and change the machine it goes to.
                         Picker("电脑", selection: $picked) {
                             ForEach(choices.filter { $0.project == choice?.project }) { c in
-                                Text(place(c)).tag(c.id)
-                                    .disabled(c.runtimeMissing)
+                                // Keep the missing-runtime row selectable to reveal
+                                // the R3 notice; the send button stays disabled (review #7).
+                                Text(place(c) + (c.runtimeMissing ? "（未启用 runtime）" : ""))
+                                    .tag(c.id)
                             }
                         }
                         if let choice {
@@ -149,14 +151,9 @@ struct KeeperSheet: View {
         busy = true
         error = nil
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The directory the user came from on the same machine; native and
-        // runtime share the filesystem (R1), so it is valid for the runtime.
-        let cwd: String
-        if let at = ask.at, at.hubId == c.hubId, at.machineId == c.machineId, !at.cwd.isEmpty {
-            cwd = at.cwd
-        } else {
-            cwd = c.cwd
-        }
+        // The came-from directory is used only for the same project (review #4);
+        // native and runtime share the filesystem (R1).
+        let cwd = c.preferredCwd(ask: ask)
         Task {
             let r = await hubs.askKeeper(c.hubId, project: c.project, projectId: c.projectId,
                                          machineId: c.machineId, envId: c.envId, cwd: cwd, text: words)

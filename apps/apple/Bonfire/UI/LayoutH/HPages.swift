@@ -343,6 +343,8 @@ struct HSidebar: View {
     @State private var board = NoticeBoard()
     @State private var removingProject: Project?
     @State private var removingProjectId: String?
+    /// R4 machine-group fold state for the drawer's project groups.
+    @State private var machineExpansion = MachineGroupExpansion()
 
     var body: some View {
         let activeHub = hubs.activeHub
@@ -350,8 +352,18 @@ struct HSidebar: View {
         let allProjects = hubs.projects(hubId: activeId)
         let projects = Projects.recent(allProjects.filter { $0.isCanonical || !$0.running.isEmpty }, limit: .max)
         let listed = hubs.listed(hubId: activeId)
+        let home = HHome(listed, includeStale: true)
         let machines = activeHub.map { h in hubs.machines(h, h.fleet) } ?? []
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canAdd = hubs.canAddProject(in: activeId)
+        let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
+        // R4: the drawer's project list is machine-first (review #10).
+        let machineGroups: [MachineGroup] = activeHub.map { h in
+            MachineGroups.build(hubId: h.id, fleet: h.fleet, projects: projects, sessions: listed) {
+                hubs.shows(h, machineID: $0)
+            }
+        } ?? []
+        let visibleMachineGroups = machineGroups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
 
         List {
             Section {
@@ -397,12 +409,9 @@ struct HSidebar: View {
             if !query.isEmpty {
                 searchSections(query: query, projects: allProjects, sessions: listed, machines: machines, hubId: activeId ?? "")
             } else {
-                let canAdd = hubs.canAddProject(in: activeId)
-                let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
-                if !projects.isEmpty || canAdd {
-                    let home = HHome(listed, includeStale: true)
-                    Section {
-                        if projects.isEmpty {
+                if visibleMachineGroups.isEmpty {
+                    if canAdd {
+                        Section {
                             Button { actions.addProject(activeId) } label: {
                                 Label("添加项目", systemImage: "plus")
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -410,62 +419,66 @@ struct HSidebar: View {
                             .buttonStyle(.bordered)
                             .listRowBackground(Color.clear)
                             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                        } else {
-                            ForEach(projects) { p in
-                                // A Leader whose Worker asks counts, as its row on the home shows (askingWorker).
-                                // Unreviewed notes / evidence never get a red dot (ui-guidelines 4.3).
-                                let state = projectTreeState(for: p, children: home.sections.children)
-                                let note: String? = duplicateNames.contains(p.name)
-                                    ? AddProjectDisplay.disambiguator(for: p, fleet: activeHub?.fleet)
-                                    : (p.machines.count > 1 ? p.machines.joined(separator: " · ") : nil)
-                                Button { nav.open(.project(p.name, hubId: p.hubId, projectId: p.projectId)) } label: {
-                                    HStack(spacing: 10) {
-                                        ProjectFace(project: p, size: 28)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(projectTitle(p.name)).foregroundStyle(Color.primary).lineLimit(1)
-                                            if let note, !note.isEmpty {
-                                                Text(note)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
+                        }
+                    }
+                } else {
+                    ForEach(visibleMachineGroups) { g in
+                        let defaultExpanded = g.id == visibleMachineGroups.first?.id
+                        let expanded = machineExpansion.isExpanded(g.id, defaultExpanded: defaultExpanded)
+                        Section {
+                            if expanded {
+                                ForEach(g.projects) { p in
+                                    // A Leader whose Worker asks counts, as its row on the home shows (askingWorker).
+                                    // Unreviewed notes / evidence never get a red dot (ui-guidelines 4.3).
+                                    let state = projectTreeState(for: p, children: home.sections.children)
+                                    let note: String? = duplicateNames.contains(p.name)
+                                        ? AddProjectDisplay.disambiguator(for: p, fleet: activeHub?.fleet)
+                                        : (p.machines.count > 1 ? p.machines.joined(separator: " · ") : nil)
+                                    Button { nav.open(.project(p.name, hubId: p.hubId, projectId: p.projectId)) } label: {
+                                        HStack(spacing: 10) {
+                                            ProjectFace(project: p, size: 28)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(projectTitle(p.name)).foregroundStyle(Color.primary).lineLimit(1)
+                                                if let note, !note.isEmpty {
+                                                    Text(note)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer(minLength: 4)
+                                            if state != .idle {
+                                                HStateMark(kind: state, size: 9)
+                                                    .accessibilityHidden(true)
                                             }
                                         }
-                                        Spacer(minLength: 4)
-                                        if state != .idle {
-                                            HStateMark(kind: state, size: 9)
-                                                .accessibilityHidden(true)
+                                        .contentShape(.rect)
+                                    }
+                                    .accessibilityLabel("项目 \(projectTitle(p.name))" + (note.map { "，\($0)" } ?? "") + (state == .idle ? "" : "，\(state.label)"))
+                                    .contextMenu {
+                                        ProjectMenu(
+                                            project: p,
+                                            fleet: activeHub?.fleet,
+                                            canRemove: hubs.canRemoveProject(p),
+                                            isRemoving: removingProjectId == p.projectId
+                                        ) {
+                                            removingProject = p
                                         }
                                     }
-                                    .contentShape(.rect)
                                 }
-                                .accessibilityLabel("项目 \(projectTitle(p.name))" + (note.map { "，\($0)" } ?? "") + (state == .idle ? "" : "，\(state.label)"))
-                                .contextMenu {
-                                    ProjectMenu(
-                                        project: p,
-                                        fleet: activeHub?.fleet,
-                                        canRemove: hubs.canRemoveProject(p),
-                                        isRemoving: removingProjectId == p.projectId
-                                    ) {
-                                        removingProject = p
-                                    }
+                            }
+                        } header: {
+                            MachineGroupHeader(group: g, expanded: expanded) {
+                                withAnimation(.snappy) {
+                                    machineExpansion.toggle(g.id, defaultExpanded: defaultExpanded)
                                 }
                             }
                         }
-                    } header: {
-                        HStack(spacing: 6) {
-                            title("项目")
-                            Spacer(minLength: 0)
-                            if canAdd {
-                                Button { actions.addProject(activeId) } label: {
-                                    Image(systemName: "plus")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 44, height: 32, alignment: .trailing)
-                                        .contentShape(.rect)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("添加项目")
-                            }
+                    }
+                    if canAdd {
+                        Section {
+                            Button("添加项目", systemImage: "plus") { actions.addProject(activeId) }
+                                .buttonStyle(.bordered)
                         }
                     }
                 }

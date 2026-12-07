@@ -19,3 +19,17 @@ func (e *Env) LocalAttention() (working, waiting int) {
 	}
 	return working, waiting
 }
+
+// Idle reports whether nothing is open: no session is at work, waiting
+// for an answer or held ready for the next message. A closed session and
+// one whose process was released while it sleeps do not count.
+func (e *Env) Idle() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, session := range e.sessions {
+		if !session.closed && !session.sleeping {
+			return false
+		}
+	}
+	return true
+}

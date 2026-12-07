@@ -1784,7 +1784,7 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
   - 环境在睡：请求回 `env_offline`。
 - 环境 daemon 只在 Windows 上的 daemon 连着 hub 时运行，断线就结束，重连后再拉起。
 - 环境 daemon 收到 `StartSession` 时可启动 herdr。
-- Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话（运行时环境里有在干活或等回答的会话也算）满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
+- Windows 上的 daemon 每 30 秒看一次哪些发行版在运行，只跟着在运行的。环境 daemon 里 herdr 没在跑、也没有会话（运行时环境里没结束、没休眠的会话也算）满 10 分钟，就自己退出，好让发行版能停下。退出后至少过 1 分钟才再拉起，自己退出的等 2 分钟。
 - 环境 daemon 也能往上发 `TeamRequest`（第 11.12 节）、账本同步请求（第 5.9 节）和 `RestoreDraft`（第 8.4 节）。Windows 上的 daemon 只转 `env_id` 是这个环境自己的（herdr 环境或它的运行时环境），其他环境或插件发的一律回 `forbidden`。
 - 环境 daemon 结束时，Windows 上的 daemon 替它的每个环境告诉 hub：`EnvUpdate{status: sleeping}`、空的 `SessionsReport`、它还开着的卡片发 `InteractionClosed{reason: session_gone}`。
 

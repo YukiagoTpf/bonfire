@@ -524,7 +524,9 @@ func (r *remoteEnv) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.En
 	extra := map[string]*pb.EnvInfo{}
 	if r.plugin == nil {
 		for _, info := range hello.GetEnvs() {
-			if id := info.GetEnvId(); id != "" && id != r.id {
+			// Only an environment derived from this one.s id, so that it
+			// cannot answer for an environment of the machine itself.
+			if id := info.GetEnvId(); strings.HasPrefix(id, r.id+":") {
 				extra[id] = proto.CloneOf(info)
 			}
 		}
@@ -602,7 +604,7 @@ func (r *remoteEnv) HandleEvent(ctx context.Context, ev *pb.Envelope) {
 		}
 		r.ixs[o.GetInteraction().GetId()] = env
 	}
-	if u := ev.GetEnvUpdate(); u != nil && id != r.id && r.extra[id] == nil {
+	if u := ev.GetEnvUpdate(); u != nil && id != r.id {
 		if r.extra == nil {
 			r.extra = map[string]*pb.EnvInfo{}
 		}

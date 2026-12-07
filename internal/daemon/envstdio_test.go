@@ -2,15 +2,23 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/agent"
+	"github.com/YukiagoTpf/bonfire/internal/agent/claude"
+	"github.com/YukiagoTpf/bonfire/internal/host/herdr"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/repogit"
 )
 
 // fakeExtraEnv is a second environment of an environment daemon: what the
@@ -21,6 +29,7 @@ type fakeExtraEnv struct {
 	reqs  []*pb.Envelope
 	evs   []*pb.Envelope
 	cards map[string]bool
+	busy  atomic.Bool // has an open session
 }
 
 func (f *fakeExtraEnv) ID() string { return f.id }
@@ -50,6 +59,9 @@ func (f *fakeExtraEnv) HandleRequest(_ context.Context, req *pb.Envelope) (*pb.E
 			Ref: &pb.SessionRef{EnvId: m.EnvId, SessionId: "claude:headless"},
 		}}}, nil
 	}
+	if q := req.GetCheckFolder(); q != nil {
+		return &pb.Envelope{Body: &pb.Envelope_FolderCheck{FolderCheck: &pb.FolderCheck{Dir: q.Dir, RepoRoot: q.Dir, RepoKey: "local:m1:" + q.Dir}}}, nil
+	}
 	return &pb.Envelope{Body: &pb.Envelope_Ok{Ok: &pb.Ok{}}}, nil
 }
 
@@ -61,7 +73,7 @@ func (f *fakeExtraEnv) HandleEvent(_ context.Context, ev *pb.Envelope) {
 
 func (f *fakeExtraEnv) OwnsInteraction(id string) bool { return f.cards[id] }
 
-func (f *fakeExtraEnv) LocalAttention() (int, int) { return 0, 0 }
+func (f *fakeExtraEnv) Idle() bool { return !f.busy.Load() }
 
 func (f *fakeExtraEnv) got(what func(*pb.Envelope) bool) bool {
 	f.mu.Lock()
@@ -238,4 +250,130 @@ func TestWSLFollowWithRuntime(t *testing.T) {
 		t.Fatalf("asleep: %v", err)
 	}
 	w.detach(ctx)
+}
+
+// downHost is herdr that is not running.
+type downHost struct{ *fakeHost }
+
+func (h *downHost) Ping(context.Context) (*herdr.Pong, error) {
+	return nil, errors.New("herdr is down")
+}
+
+func (h *downHost) Snapshot(context.Context) (*herdr.Snapshot, error) {
+	return nil, errors.New("herdr is down")
+}
+
+func (h *downHost) Watch(context.Context, []herdr.Subscription) (<-chan herdr.Event, error) {
+	return nil, errors.New("herdr is down")
+}
+
+// idleStack is an environment daemon.s herdr side with herdr down and no
+// terminal session: nothing keeps it up.
+func idleStack(t *testing.T, ctx context.Context) *stack {
+	t.Helper()
+	cfg, _, _ := claudeSetup(t, 0)
+	ad := []agent.Adapter{&claude.Adapter{ConfigDir: cfg}}
+	env := NewEnv("wsl:Ubuntu", &downHost{newFakeHost()}, ad, nil)
+	ix := NewInteractions(env, ad, nil)
+	act := NewActions(env, &Config{Launchers: DefaultLaunchers()}, ad, t.TempDir(), "bonfire hook", nil)
+	st := &stack{env: env, ix: ix, actions: act, dialogs: NewScreenDialogs(env, ix, act, nil), live: NewLiveTails(env, nil)}
+	go env.Run(ctx)
+	return st
+}
+
+// helloParent is the other end of an environment daemon.s stdio: it only
+// has to welcome it, and says when the daemon first reports.
+type helloParent struct{ ready chan struct{} }
+
+func (helloParent) HandleRequest(context.Context, *pb.Envelope) (*pb.Envelope, error) {
+	return &pb.Envelope{Body: &pb.Envelope_DaemonWelcome{DaemonWelcome: &pb.DaemonWelcome{}}}, nil
+}
+
+func (p helloParent) HandleEvent(context.Context, *pb.Envelope) {
+	select {
+	case p.ready <- struct{}{}:
+	default:
+	}
+}
+
+// An open headless session keeps the environment daemon up, idle or not;
+// with nothing open it still lets the distribution sleep.
+func TestEnvDaemonStaysForOpenHeadlessSessions(t *testing.T) {
+	every, after := idleCheckEvery, idleExitAfter
+	idleCheckEvery, idleExitAfter = 20*time.Millisecond, 80*time.Millisecond
+	t.Cleanup(func() { idleCheckEvery, idleExitAfter = every, after })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := idleStack(t, ctx)
+	rt := &fakeExtraEnv{id: "wsl:Ubuntu:runtime"}
+	rt.busy.Store(true)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- serveParent(ctx, st, rt, inR, outW, nil)
+		outW.Close()
+	}()
+	ready := make(chan struct{}, 1)
+	parent := protocol.NewConn(protocol.NewStream(outR, inW, inW), helloParent{ready: ready}, nil)
+	go parent.Run(ctx)
+	defer parent.Close("bye")
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("the environment daemon ended: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the environment daemon never reported")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("exited with an open headless session: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	rt.busy.Store(false)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not exit with nothing open")
+	}
+}
+
+// A folder checked in the runtime environment is watched for commits, as
+// one checked in the herdr environment is.
+func TestEnvMuxWatchesRuntimeCheckouts(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "ledger-git.json")
+	m := &envMux{primary: &fakeExtraEnv{id: "wsl:Ubuntu"}, extra: &fakeExtraEnv{id: "wsl:Ubuntu:runtime"}, ledger: repogit.NewTracker(file, nil)}
+	if _, err := m.HandleRequest(context.Background(), &pb.Envelope{Body: &pb.Envelope_CheckFolder{CheckFolder: &pb.CheckFolder{EnvId: "wsl:Ubuntu:runtime", Dir: "/home/me/proj"}}}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(data), `"Env":"wsl:Ubuntu:runtime"`) || !strings.Contains(string(data), `"/home/me/proj"`) {
+		t.Fatalf("git cursor file: %s, %v", data, err)
+	}
+}
+
+// An environment daemon's second environment belongs to it: it cannot
+// answer for an environment of the machine itself.
+func TestRemoteEnvExtraMustBelongToIt(t *testing.T) {
+	ctx := context.Background()
+	r := &remoteEnv{id: "wsl:Ubuntu", w: &Remotes{log: slog.Default()}, ixs: map[string]string{}}
+	hello := &pb.DaemonHello{ProtocolVersion: protocol.Version, Envs: []*pb.EnvInfo{
+		{EnvId: "wsl:Ubuntu"}, {EnvId: "wsl:Ubuntu:runtime"}, {EnvId: "native"}, {EnvId: "runtime"},
+	}}
+	if _, err := r.HandleRequest(ctx, &pb.Envelope{Body: &pb.Envelope_DaemonHello{DaemonHello: hello}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"wsl:Ubuntu": true, "wsl:Ubuntu:runtime": true, "native": false, "runtime": false} {
+		if got := r.owns(id); got != want {
+			t.Errorf("owns %s = %v", id, got)
+		}
+	}
+	// What the daemon reports later replaces what it said in its hello.
+	r.HandleEvent(ctx, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: &pb.EnvInfo{EnvId: "wsl:Ubuntu:runtime", Name: "Headless"}}}})
+	r.mu.Lock()
+	info := r.extra["wsl:Ubuntu:runtime"]
+	r.mu.Unlock()
+	if info.GetName() != "Headless" {
+		t.Fatalf("remembered %v", info)
+	}
 }

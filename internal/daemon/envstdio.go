@@ -11,6 +11,7 @@ import (
 	"github.com/YukiagoTpf/bonfire/internal/daemon/runtimeenv"
 	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+	"github.com/YukiagoTpf/bonfire/internal/repogit"
 	"github.com/YukiagoTpf/bonfire/internal/version"
 )
 
@@ -98,10 +99,17 @@ func RunEnv(ctx context.Context, id string, r io.Reader, w io.Writer, log *slog.
 // opened.
 type envMux struct {
 	primary, extra Environment
+	ledger         *repogit.Tracker
 }
 
 func (m *envMux) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope, error) {
-	return m.pick(req).HandleRequest(ctx, req)
+	env := m.pick(req)
+	reply, err := env.HandleRequest(ctx, req)
+	// A folder checked in either environment is watched for commits.
+	if checked := reply.GetFolderCheck(); checked != nil && m.ledger != nil {
+		m.ledger.WatchCheckout(env.ID(), checked.RepoRoot, checked.RepoKey)
+	}
+	return reply, err
 }
 
 func (m *envMux) HandleEvent(ctx context.Context, ev *pb.Envelope) {
@@ -148,14 +156,30 @@ func cursorsOf(all []*pb.ItemCursor, env string) []*pb.ItemCursor {
 	return out
 }
 
-// attentionCounter is an environment with sessions that keep its daemon
-// up: at work or waiting for an answer.
-type attentionCounter interface {
-	LocalAttention() (working, waiting int)
+// idleReporter is an environment that can say whether it has nothing
+// open: no session at work, waiting or held ready for the next message.
+type idleReporter interface {
+	Idle() bool
+}
+
+// envDaemonBusy reports whether an environment daemon has something to
+// stay up for: herdr or a terminal session, or a headless session that
+// is not closed or released.
+func envDaemonBusy(st *stack, rt Environment) bool {
+	if !st.env.Idle() {
+		return true
+	}
+	if r, ok := rt.(idleReporter); ok {
+		return !r.Idle()
+	}
+	return false
 }
 
 func serveParent(ctx context.Context, st *stack, rt Environment, r io.Reader, w io.Writer, log *slog.Logger) error {
-	conn := protocol.NewConn(protocol.NewStream(r, w, nil), &envMux{primary: st, extra: rt}, log)
+	if log == nil {
+		log = slog.Default()
+	}
+	conn := protocol.NewConn(protocol.NewStream(r, w, nil), &envMux{primary: st, extra: rt, ledger: st.ledger}, log)
 	runErr := make(chan error, 1)
 	go func() { runErr <- conn.Run(ctx) }()
 	defer conn.Close("bye")
@@ -212,13 +236,7 @@ func serveParent(ctx context.Context, st *stack, rt Environment, r io.Reader, w 
 		case <-ctx.Done():
 			return nil
 		case now := <-t.C:
-			// A headless session at work or waiting keeps the daemon up
-			// as much as a terminal one.
-			busy := !st.env.Idle()
-			if a, ok := rt.(attentionCounter); ok {
-				working, waiting := a.LocalAttention()
-				busy = busy || working+waiting > 0
-			}
+			busy := envDaemonBusy(st, rt)
 			switch {
 			case busy:
 				idleSince = time.Time{}

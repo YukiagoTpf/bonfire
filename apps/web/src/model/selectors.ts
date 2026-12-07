@@ -3,6 +3,7 @@
 // it on fixtures and stay pure so they can be tested.
 
 import { homeSessions } from "./boards";
+import { runtimeForScope, scopeForLocation, scopeForSession, type MachineScope } from "./machine";
 import { NAMES } from "./names";
 import { hasUserTrouble, isLiveOrUserTroubled } from "./trouble";
 import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
@@ -59,6 +60,21 @@ export function smithMachine(snapshot: HubSnapshot, projectId: string): string |
   if (keeper) return keeper.machine || undefined;
   const last = snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
   return last?.machine || projectById(snapshot, projectId)?.locations[0]?.machineName || undefined;
+}
+
+/** The filesystem where a new Keeper for this project will start, when it can be known. */
+export function projectTargetScope(snapshot: HubSnapshot, projectId: string): MachineScope | undefined {
+  const last = snapshot.sessions
+    .filter((s) => sessionProjectKey(snapshot, s) === projectId)
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  if (last) return scopeForSession(snapshot, last);
+  const location = projectById(snapshot, projectId)?.locations[0];
+  return location ? scopeForLocation(location) : undefined;
+}
+
+export function projectRuntime(snapshot: HubSnapshot, projectId: string) {
+  const scope = projectTargetScope(snapshot, projectId);
+  return scope ? runtimeForScope(snapshot.envs, scope) : undefined;
 }
 
 export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[] {
@@ -174,9 +190,14 @@ export function hasSessionDraft(session: Pick<SessionView, "draft"> | undefined)
   return Boolean(session?.draft?.text.trim());
 }
 
-/** Environments where 「新建会话」 can launch sessions (runtime or herdr when `launchable`). */
+/** Environments where 「新建会话」 can launch: headless runtimes only (R2/R3). */
 export function isLaunchEnv(env: EnvView): boolean {
-  return env.launchable && (env.hostKind === "runtime" || env.hostKind === "herdr");
+  return env.launchable && env.hostKind === "runtime";
+}
+
+/** Show the machine picker whenever the fleet knows a machine, so a missing runtime can be explained instead of silently hiding the action. */
+export function canOpenNewSession(hub: Pick<HubSnapshot, "hub" | "envs">): boolean {
+  return hub.hub.role === "owner" && hub.hub.connected && hub.envs.length > 0;
 }
 
 /** Finds the environment owning a `machine/env/session` key, if known in the snapshot. */

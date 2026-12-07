@@ -87,6 +87,22 @@ describe("StartSmithComposer", () => {
     expect(transport.drafts.get("new-smith")).toBe("补充一条");
   });
 
+  it("does not ask herdr to start when the project machine has no runtime, and restores the draft", async () => {
+    const scenario = SCENARIOS["no-smith"];
+    const snapshot = scenario.snapshot();
+    snapshot.envs = snapshot.envs.filter((env) => env.hostKind !== "runtime");
+    transport.dispose();
+    transport = new FakeTransport({ title: "no runtime", snapshot: () => snapshot });
+    const ask = vi.spyOn(transport, "askKeeper");
+    act(() => root.render(composer("notes")));
+    expect(host.textContent).toContain("enabled = true");
+    typeDraft("整理测试笔记");
+    await act(async () => send().click());
+    expect(ask).not.toHaveBeenCalled();
+    expect(field().value).toContain("整理测试笔记");
+    expect(host.textContent).toContain("不会改用 herdr");
+  });
+
   it("puts back the unsent words without replacing anything typed while starting", async () => {
     const request = pendingRequest();
     vi.spyOn(transport, "askKeeper").mockReturnValue(request.promise);

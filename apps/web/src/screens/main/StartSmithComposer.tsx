@@ -2,8 +2,9 @@ import { useRef, useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
+import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, smithMachine } from "@/model/selectors";
+import { canOpenNewSession, projectById, projectRuntime, projectTargetScope, smithMachine } from "@/model/selectors";
 import { appendWithdrawn, failureText, putBack, type Transport } from "@/model/transport";
 import { useSpaceDraft } from "@/spaces";
 import { Button } from "@/ui/Button";
@@ -31,10 +32,19 @@ export function StartSmithComposer({ projectId, onStarted }: {
   const smith = NAMES.keeperWord;
   const machine = smithMachine(hub, projectId);
   const where = machine ? `在 ${machine} 上` : "在这个项目的电脑上";
+  const targetScope = projectTargetScope(hub, projectId);
+  const missingRuntime = Boolean(targetScope && !projectRuntime(hub, projectId));
 
   const start = async (text: string, projects: Set<string>) => {
     let sessionId: string | undefined;
     try {
+      if (missingRuntime) {
+        // Let the composer clear the sent text before putting it back.
+        await Promise.resolve();
+        setDraft((current) => appendWithdrawn(current, text));
+        setError(RUNTIME_DISABLED_MESSAGE);
+        return;
+      }
       sessionId = await transport.askKeeper(projectId, text);
     } catch (e) {
       if (putBack(e)) setDraft((current) => appendWithdrawn(current, text));
@@ -65,6 +75,8 @@ export function StartSmithComposer({ projectId, onStarted }: {
         sending={busy}
         notice={busy ? <Notice tone="info">{`正在开 ${smith}，可能要一分钟`}</Notice> : error ? (
           <Notice tone="error" onDismiss={() => setError(undefined)}>{error}</Notice>
+        ) : missingRuntime ? (
+          <Notice tone="warning">{RUNTIME_DISABLED_MESSAGE}</Notice>
         ) : null}
         onSend={(text) => {
           const projects = starting.get(transport) ?? new Set<string>();
@@ -92,8 +104,7 @@ export function NoSmith({ project, projectId, safeBottom = false, onStarted, onS
   const localMachine = useLocalMachine()?.machineId;
   const [launching, setLaunching] = useState(false);
 
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
-  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+  const canLaunch = canOpenNewSession(hub);
   const locations = projectById(hub, projectId)?.locations;
 
   return (
@@ -118,7 +129,8 @@ export function NoSmith({ project, projectId, safeBottom = false, onStarted, onS
         <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
           {launching ? (
             <NewSessionForm
-              envs={launchEnvs}
+              envs={hub.envs}
+              machines={hub.machines}
               machineId={localMachine}
               locations={locations}
               transport={transport}

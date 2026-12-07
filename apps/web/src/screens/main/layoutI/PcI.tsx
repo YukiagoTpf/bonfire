@@ -4,7 +4,7 @@ import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, projectKeepers, sessionById } from "@/model/selectors";
+import { canOpenNewSession, projectById, projectKeepers, sessionById } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { ProjectView, SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
@@ -193,6 +193,11 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     goProject(target.key, undefined, true);
   };
 
+  const openSmithProject = (projectKey: string) => {
+    const target = repos.find((r) => r.key === projectKey) ?? repos.find((r) => r.projectId === projectKey);
+    if (target) goProject(target.key);
+  };
+
   const handleProjectRemoved = (projectId: string) => {
     setExpanded((prev) => {
       if (!(projectId in prev)) return prev;
@@ -308,8 +313,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     setView(next);
   };
 
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
-  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+  const canLaunch = canOpenNewSession(hub);
 
   let main;
   if (view.kind === "fire-keeper") {
@@ -433,7 +437,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         }}
         onWorkerFocus={setWorkerFocused}
         onOpen={openSession}
-        onOpenSmith={(projectKey) => goProject(projectKey)}
+        onOpenSmith={openSmithProject}
         onOpenProject={openProjectPage}
         defaultContextOpen={initial?.contextOpen}
         composerStopping={initial?.composerStopping}
@@ -550,7 +554,8 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
           {launching ? (
             <NewSessionForm
-              envs={launchEnvs}
+              envs={hub.envs}
+              machines={hub.machines}
               machineId={localMachine}
               locations={projectById(hub, activeRepo?.projectId)?.locations}
               transport={transport}

@@ -38,7 +38,7 @@ describe("LocalPanel herdr env states", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows 「herdr 未运行」 and 「正在启动 herdr…」 while staying launchable, and 「离线」 for non-launchable sleeping env", () => {
+  it("shows herdr status without offering it as a client launch target", () => {
     const onNewSession = vi.fn();
     act(() => {
       root.render(
@@ -62,13 +62,11 @@ describe("LocalPanel herdr env states", () => {
     expect(panel.textContent).toContain("正在启动 herdr…");
 
     const downBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="在 herdr 开启会话，herdr 未运行"]');
-    expect(downBtn).not.toBeNull();
-    act(() => downBtn!.click());
-    expect(onNewSession).toHaveBeenCalledWith("m-1/herdr");
+    expect(downBtn).toBeNull();
+    expect(onNewSession).not.toHaveBeenCalled();
 
     const startingBtn = document.body.querySelector<HTMLButtonElement>('button[aria-label="在 herdr-boot 开启会话，正在启动 herdr…"]');
-    expect(startingBtn).not.toBeNull();
-    expect(startingBtn!.closest("li")?.querySelector("svg.animate-spin")).not.toBeNull();
+    expect(startingBtn).toBeNull();
 
     // Non-launchable sleeping WSL stays non-clickable and shows 「离线」.
     expect(document.body.querySelector('button[aria-label*="Ubuntu"]')).toBeNull();

@@ -5,7 +5,7 @@ import { useHub, useTransport, useWatchLedger } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
 import { canRemoveProject } from "@/model/removeProject";
-import { isLaunchEnv, projectById, sessionProjectKey } from "@/model/selectors";
+import { projectById, sessionProjectKey } from "@/model/selectors";
 import type { ProjectLocationView } from "@/model/types";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
@@ -100,8 +100,7 @@ export function ProjectPage({
   const hasLedger = hub.hub.caps.ledger;
   const isOwner = hub.hub.role === "owner";
   const canWrite = isOwner || hub.hub.role === "limited";
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
-  const canLaunch = isOwner && hub.hub.connected && launchEnvs.length > 0;
+  const canLaunch = isOwner && hub.hub.connected && hub.envs.length > 0;
 
   useWatchLedger(hasLedger ? projectId : undefined);
 
@@ -369,7 +368,8 @@ export function ProjectPage({
         >
           {sheet === "new-session" ? (
             <NewSessionForm
-              envs={launchEnvs}
+              envs={hub.envs}
+              machines={hub.machines}
               machineId={localMachine}
               locations={locations}
               transport={transport}

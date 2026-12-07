@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useHub } from "@/model/hub";
+import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import { keeperHome } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { FireKeeperSwapView, HubSnapshot } from "@/model/types";
@@ -232,7 +233,9 @@ export function FireKeeperPage({
   let detail = elsewhere?.detail ?? `还没有 ${NAMES.superAgent}。`;
   if (hasLedger) {
     if (!isOwner) detail = `还没有 ${NAMES.superAgent}，需由 owner 设备开启`;
-    else if (runtimeEnvs.length === 0) detail = `需要一台在线且启用了运行时的电脑才能开启 ${NAMES.superAgent}`;
+    else if (runtimeEnvs.length === 0) detail = hub.envs.length > 0
+      ? RUNTIME_DISABLED_MESSAGE
+      : `还没有电脑连接到 Firelink；需要一台在线且启用了运行时的电脑才能开启 ${NAMES.superAgent}`;
     else detail = `随手记、问问题，由你确认后转交给各项目的 ${NAMES.keeperWord}。`;
   }
 

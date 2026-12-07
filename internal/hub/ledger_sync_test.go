@@ -164,7 +164,7 @@ func TestLedgerSyncProjectContextRequiresRegisteredLocation(t *testing.T) {
 	capable := func(m *pb.DaemonHello) { m.Capabilities = append(m.Capabilities, protocol.CapLedgerSync) }
 	d := h.connectWith(t, func(m *pb.DaemonHello) {
 		capable(m)
-		m.Envs = append(m.Envs, &pb.EnvInfo{EnvId: "runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE})
+		m.Envs = append(m.Envs, &pb.EnvInfo{EnvId: "wsl:Ubuntu", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: herdrHostKind, Os: "linux"})
 	})
 	const key = "example.com/team/project"
 	s := ledgerSession("claude:project", key, "/home/me/project")
@@ -198,7 +198,8 @@ func TestLedgerSyncProjectContextRequiresRegisteredLocation(t *testing.T) {
 		allowed        bool
 	}{
 		{"registered location with no session", "native", key, d, true},
-		{"same machine, different environment", "runtime", key, d, false},
+		{"the runtime beside it, same filesystem", "runtime", key, d, true},
+		{"same machine, another filesystem", "wsl:Ubuntu", key, d, false},
 		{"different machine, same environment", "native", key, otherDaemon, false},
 		{"unknown repository", "native", "example.com/team/unknown", d, false},
 	} {

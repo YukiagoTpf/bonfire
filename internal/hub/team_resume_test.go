@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"testing"
+	"time"
 
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
@@ -17,7 +18,13 @@ func (r *teamRig) resume(t *testing.T, c *fakeClient, id string) *pb.StartSessio
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	return <-r.starts
+	select {
+	case st := <-r.starts:
+		return st
+	case <-time.After(5 * time.Second):
+		t.Fatalf("resuming %s started nothing", id)
+		return nil
+	}
 }
 
 // ended reports a session gone from its pane and waits for the hub to see it.
@@ -90,6 +97,17 @@ func TestResumeWithoutRoleHasNone(t *testing.T) {
 	r.put(t, &pb.DaemonSession{SessionId: "claude:plain", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
 		Title: "plain", WorkspaceName: "proj", PaneId: "w1:p8", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
 	waitFor(t, "plain", func() bool { return r.sum("claude:plain") != nil })
+	// It still runs in a terminal: the app gets that session back, and no
+	// second agent starts on its conversation.
+	reply, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: r.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj", ResumeAgentSessionId: "claude:plain",
+	}}})
+	if got := reply.GetSessionSummary().GetRef(); err != nil || got.GetSessionId() != "claude:plain" || got.GetEnvId() != "native" || len(r.starts) != 0 {
+		t.Fatalf("running session: %v, %v", got, err)
+	}
+	// Ended, it is a session the hub does not know either.
+	r.put(t, &pb.DaemonSession{SessionId: "claude:plain", HostStatus: pb.HostStatus_HOST_STATUS_NOT_RUNNING})
+	waitFor(t, "plain gone", func() bool { return r.sum("claude:plain") == nil })
 	for _, id := range []string{"claude:plain", "claude:unknown"} {
 		if st := r.resume(t, c, id); st.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || st.ParentPaneId != "" || st.TaskTitle != "" {
 			t.Fatalf("%s %v", id, st)

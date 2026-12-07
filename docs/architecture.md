@@ -451,7 +451,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `worker` | Worker | 每个 Leader 0–N 个 | 干具体的活。是真的 agent 进程，不是 subagent |
 | 空 | 独行 | 任意 | 用户自己开的会话，照旧 |
 
-- 每个项目对应一台电脑、一个环境里的一个目录。`AskKeeper` 按项目 id 找 Smith。两个同名项目各有自己的 Smith。
+- 每个项目对应一台电脑、一个文件系统里的一个目录（同一文件系统上的环境算同一个地方，`ledger.md` 第 2.1.1 节）。`AskKeeper` 按项目 id 找 Smith。两个同名项目各有自己的 Smith。
+- 队伍成员（Keeper、Leader、Worker）都在无界面运行时环境里跑（2026-12-07 用户定，`ledger.md` 第 2.9 节）：从终端里的 Smith 派出的 Leader 也一样。没有运行时环境的电脑启动失败并说明怎么开。
 - 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
 - 叫法：命令和协议用英文直白的词；界面用「等你」「求助」「队伍」「解散队伍」「独行」「熄火」（`layout.md` 第 11 节）。
 
@@ -544,11 +545,11 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **跑飞了怎么办**：Leader 的简报上显示开了几个 agent、跑了多久；App 里「解散队伍」（`StopTeam`）一键结束 Leader 和它的 Worker，忙着的也结束（直接关窗格）；到了本机上限，`spawn` 报错，Leader 自己求助。
 
-**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、环境和所选目录保存项目。会话按工作目录归到最深的项目根。没有匹配项目时归入独行。Git 远端只供显示。队伍开 Leader 时创建任务，终止时收尾，显式失败保留；Leader 在一轮中间没了的，任务记「中断」而不是「已完成」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
+**项目与任务**（`ledger.md`）：owner 添加目录后，hub 按电脑、文件系统和所选目录保存项目。会话按工作目录归到最深的项目根。没有匹配项目时归入独行。Git 远端只供显示。队伍开 Leader 时创建任务，终止时收尾，显式失败保留；Leader 在一轮中间没了的，任务记「中断」而不是「已完成」（`protocol.md` 第 5.10 节）。续接同一个 Leader 的会话时任务随它走。项目身份有了以后，轮次摘要和任务事件写入流水，重复上报按事件去重。项目添加流水、沉淀和任务验收用 `bonfire project` 和 `bonfire task`，同 `team` 走本机 socket，由 daemon 验会话 token。
 
 agent 手动记的流水带会话名和会话标识，和轮次摘要用同一来源。
 
-**Fire Keeper**：owner 可在运行时环境开一个，hub 和支持 `ledger` 的 daemon 都保留它的角色。省略工作目录时运行时创建权限为 `0700` 的 `~/.bonfire/fire-keeper/`。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时，hub 在项目登记的电脑、环境和目录里启动一个。
+**Fire Keeper**：owner 可在运行时环境开一个，hub 和支持 `ledger` 的 daemon 都保留它的角色。省略工作目录时运行时创建权限为 `0700` 的 `~/.bonfire/fire-keeper/`。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时，hub 在项目登记的电脑、文件系统和目录里、用旁边的运行时环境启动一个。
 
 换 agent 由 hub 执行和记录（`ledger.md` 第 6 节），进度独立于客户端连接。正在换 agent 时互斥普通开启和另一项换 agent。运行时确认旧会话已停止后才启动目标，会话历史仍按原标识读取。记忆目录随运行时位置，hub 不传输里面的文件。
 
@@ -557,7 +558,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 `internal/daemon/runtimeenv` 实现 `daemon.Environment`，通过 `internal/runtime` 适配器直接驱动无界面 coding agent，与 herdr 环境（`native`）在同一 daemon 的 `HubLink` 上并存。
 
 - **项目账本**：herdr 和运行时的会话报告携带仓库身份和根目录，daemon 按 Git 检出位置扫描主干并保存游标。hub 按会话所在电脑、环境和工作目录匹配项目上下文。新运行时会话通过适配器获得项目简报，Smith 开新一轮前读流水增量，交付后将游标写进会话记录。daemon 清理上报给客户端的用户文字，保留用于交付核对的原始轮次记录。Git 扫描和运行时的读取限制见 `ledger.md` 第 5 节。
-- **配置开关与默认行为**：在 `~/.bonfire/config.toml` 的 `[runtime]` 表配置，**默认开启**（2026-12-07 起）；写明 `enabled = false` 的既有配置照旧关闭。开启后注册为独立环境（默认 `env_id = "runtime"`，禁止复用 `"native"`），`host_kind = "runtime"`。它和同一 daemon 的 herdr 环境共用一个文件系统，`EnvInfo.files_env_id` 报出那个环境的 id（本机 daemon 是 `native`）；项目和会话按文件系统归并，见 `ledger.md` 第 2 节。
+- **配置开关与默认行为**：在 `~/.bonfire/config.toml` 的 `[runtime]` 表配置，**默认开启**（2026-12-07 起）；写明 `enabled = false` 的既有配置照旧关闭。开启后注册为独立环境（默认 `env_id = "runtime"`，禁止复用 `"native"`），`host_kind = "runtime"`。它和同一 daemon 的 herdr 环境共用一个文件系统，`EnvInfo.files_env_id` 报出那个环境的 id（本机 daemon 是 `native`）；项目和会话按文件系统归并，见 `ledger.md` 第 2 节。客户端和队伍启动的会话都转到这里（`ledger.md` 第 2.9 节）。
 - **默认启动配置**：内置五家无界面默认 launcher，用户可在 `[[runtime.launchers]]` 覆盖命令行与环境变量：
 
 | 名称 | Agent | 默认命令 |

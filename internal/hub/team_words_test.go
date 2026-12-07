@@ -25,7 +25,7 @@ func (r *teamRig) feed(t *testing.T, id string, rewritten bool, items ...*pb.Ite
 		pc = strconv.Itoa(prev)
 	}
 	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
-		EnvId: "native", SessionId: id, History: "h1", PrevCursor: pc, Cursor: strconv.Itoa(prev + 1), Items: items, Rewritten: rewritten,
+		EnvId: r.envOf(id), SessionId: id, History: "h1", PrevCursor: pc, Cursor: strconv.Itoa(prev + 1), Items: items, Rewritten: rewritten,
 	}}})
 	if a := <-r.d.acks; a.Resync {
 		t.Fatalf("ack %v", a)

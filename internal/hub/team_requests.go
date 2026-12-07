@@ -287,10 +287,10 @@ func (h *Hub) withFilesLocked(c *session, e *pb.Escalation, own []*pb.Attachment
 		}
 		h.team.relay[ck] = slices.Delete(slices.Clone(q), i, i+1)
 		e.FilesFrom = cloneRef(r.from)
-		// The asker's own files are on its machine, so they only join
-		// when the one it came from is on the same one.
+		// The asker's own files are on its machine's filesystem, so they
+		// only join when the one it came from shares it.
 		e.Attachments = r.files
-		if sameEnv(r.from, c.sum.Ref) {
+		if h.sameFilesLocked(r.from, c.sum.Ref) {
 			e.Attachments = mergeFiles(r.files, own)
 		}
 		return true
@@ -356,8 +356,11 @@ func fileNames(files []*pb.Attachment) string {
 	return strings.Join(names, "、")
 }
 
-func sameEnv(a, b *pb.SessionRef) bool {
-	return a.GetMachineId() == b.GetMachineId() && a.GetEnvId() == b.GetEnvId()
+// sameFilesLocked reports whether two sessions are on one machine's
+// filesystem: a herdr session and a headless one beside it share the
+// machine's files.
+func (h *Hub) sameFilesLocked(a, b *pb.SessionRef) bool {
+	return a.GetMachineId() == b.GetMachineId() && h.filesEnvLocked(a.GetMachineId(), a.GetEnvId()) == h.filesEnvLocked(b.GetMachineId(), b.GetEnvId())
 }
 
 // endSession ends a team member and closes its pane; with force, also when
@@ -533,8 +536,8 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 		// to this project. The registered location works on its own.
 		if m.MachineId != "" && m.Cwd != "" {
 			for _, loc := range p.Locations {
-				if loc.MachineId == m.MachineId && (m.EnvId == "" || m.EnvId == loc.EnvId) &&
-					h.ledger.dirs.deepest(loc.MachineId, loc.EnvId, m.Cwd) == p.Id {
+				if loc.MachineId == m.MachineId && (m.EnvId == "" || h.filesEnvLocked(m.MachineId, m.EnvId) == h.filesEnvLocked(loc.MachineId, loc.EnvId)) &&
+					h.deepestLocked(loc.MachineId, loc.EnvId, m.Cwd) == p.Id {
 					return p, &pb.ProjectLocation{MachineId: loc.MachineId, EnvId: loc.EnvId, Dir: m.Cwd}, nil
 				}
 			}
@@ -544,7 +547,7 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 	name := strings.TrimSpace(m.Project)
 	id := name
 	if h.ledger.projects[id] == nil {
-		id = h.ledger.dirs.deepest(m.MachineId, m.EnvId, m.Cwd)
+		id = h.deepestLocked(m.MachineId, m.EnvId, m.Cwd)
 	}
 	cwd := directoryPath(m.Cwd)
 	var found *pb.Project
@@ -554,7 +557,7 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 			continue
 		}
 		for _, loc := range p.Locations {
-			if m.MachineId != "" && loc.MachineId != m.MachineId || m.EnvId != "" && loc.EnvId != m.EnvId ||
+			if m.MachineId != "" && loc.MachineId != m.MachineId || m.EnvId != "" && h.filesEnvLocked(m.MachineId, m.EnvId) != h.filesEnvLocked(loc.MachineId, loc.EnvId) ||
 				m.Cwd != "" && !containsDir(directoryPath(loc.Dir), cwd) {
 				continue
 			}
@@ -574,9 +577,10 @@ func (h *Hub) askedProjectLocked(m *pb.AskKeeper) (*pb.Project, *pb.ProjectLocat
 
 func (h *Hub) keeperTargetLocked(p *pb.Project, loc *pb.ProjectLocation) (*pb.SessionRef, *pb.StartSession) {
 	var keeper, last *pb.SessionSummary
+	files := h.filesEnvLocked(loc.MachineId, loc.EnvId)
 	for _, s := range h.sessions {
 		sum := s.sum
-		if sum.ProjectId != p.Id || sum.Ref.MachineId != loc.MachineId || sum.Ref.EnvId != loc.EnvId {
+		if sum.ProjectId != p.Id || sum.Ref.MachineId != loc.MachineId || h.filesEnvLocked(sum.Ref.MachineId, sum.Ref.EnvId) != files {
 			continue
 		}
 		if sum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && running(sum) && (keeper == nil || sum.UpdatedAtMs > keeper.UpdatedAtMs) {

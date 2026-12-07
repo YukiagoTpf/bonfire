@@ -17,20 +17,21 @@ import (
 // docs/ledger.md §3. The daemon's SessionsReport is the input; summary,
 // attention, task ledger and push are the output.
 
-func liveSummary(t *testing.T, h *testHub, id string) *pb.SessionSummary {
+func liveSummary(t *testing.T, p sessionPlaces, id string) *pb.SessionSummary {
 	t.Helper()
+	h := p.places()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := h.sessions[h.skey(id)]
+	s := h.sessions[p.keyOf(id)]
 	if s == nil {
 		t.Fatalf("no session %s", id)
 	}
 	return proto.Clone(s.sum).(*pb.SessionSummary)
 }
 
-func sessionRefOf(t *testing.T, h *testHub, id string) *pb.SessionRef {
+func sessionRefOf(t *testing.T, p sessionPlaces, id string) *pb.SessionRef {
 	t.Helper()
-	return liveSummary(t, h, id).Ref
+	return liveSummary(t, p, id).Ref
 }
 
 func nudgeRequest(ref *pb.SessionRef) *pb.Envelope {
@@ -161,9 +162,9 @@ func TestScenarioOwnSessionStall(t *testing.T) {
 	row := troubleRow("claude:a", pb.HostStatus_HOST_STATUS_WORKING)
 	row.PaneId = "p1"
 	stallOn(row, since, 1)
-	troubleReport(r.testHub, row)
+	troubleReport(r, row)
 
-	s := liveSummary(t, r.testHub, row.SessionId)
+	s := liveSummary(t, r, row.SessionId)
 	if s.GetTrouble().GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_STALLED ||
 		s.GetTrouble().GetStep() != 1 || s.GetTrouble().GetSinceMs() != since || s.GetTrouble().GetParentTold() ||
 		s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
@@ -178,8 +179,8 @@ func TestScenarioOwnSessionStall(t *testing.T) {
 
 	for _, step := range []uint32{2, 3, 2} {
 		stallOn(row, since, step)
-		troubleReport(r.testHub, row)
-		s = liveSummary(t, r.testHub, row.SessionId)
+		troubleReport(r, row)
+		s = liveSummary(t, r, row.SessionId)
 		if s.GetTrouble().GetStep() != step || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 			t.Fatalf("step %d: %+v attention %v", step, s.GetTrouble(), s.Attention)
 		}
@@ -190,13 +191,13 @@ func TestScenarioOwnSessionStall(t *testing.T) {
 	}
 
 	row.StallStep, row.StalledSinceMs = 0, 0
-	troubleReport(r.testHub, row)
-	s = liveSummary(t, r.testHub, row.SessionId)
+	troubleReport(r, row)
+	s = liveSummary(t, r, row.SessionId)
 	if s.GetTrouble() != nil || s.Attention != pb.Attention_ATTENTION_RUNNING {
 		t.Fatalf("cleared stall: %+v attention %v", s.GetTrouble(), s.Attention)
 	}
 	stallOn(row, since, 1)
-	troubleReport(r.testHub, row)
+	troubleReport(r, row)
 	time.Sleep(50 * time.Millisecond)
 	if n := len(troubleMessages(r.fs)); n != 1 {
 		t.Fatalf("replaying the same since_ms pushed %d times", n)
@@ -204,7 +205,7 @@ func TestScenarioOwnSessionStall(t *testing.T) {
 
 	next := since + int64(time.Minute/time.Millisecond)
 	stallOn(row, next, 1)
-	troubleReport(r.testHub, row)
+	troubleReport(r, row)
 	got = waitTroublePushes(t, r.fs, 2, 2*time.Second)
 	if got[1].Data["since_ms"] != fmt.Sprint(next) || got[1].Data["text"] != "11 分钟没有进展" {
 		t.Fatalf("second stall push %+v", got[1])
@@ -224,9 +225,9 @@ func TestScenarioWorkerStall(t *testing.T) {
 	leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
 	worker := stallOn(teamRow(t, r, "claude:s2", pb.HostStatus_HOST_STATUS_WORKING), since, 1)
 	worker.Title = "tests"
-	troubleReport(r.testHub, keeper, leader, worker)
+	troubleReport(r, keeper, leader, worker)
 
-	s := liveSummary(t, r.testHub, worker.SessionId)
+	s := liveSummary(t, r, worker.SessionId)
 	if !s.GetTrouble().GetParentTold() || s.GetTrouble().GetStep() != 1 || s.Attention != pb.Attention_ATTENTION_TEAM {
 		t.Fatalf("worker step 1: %+v attention %v", s.GetTrouble(), s.Attention)
 	}
@@ -238,20 +239,20 @@ func TestScenarioWorkerStall(t *testing.T) {
 
 	leader.HostStatus = ledgerIdle
 	for range 3 {
-		troubleReport(r.testHub, keeper, leader, worker)
+		troubleReport(r, keeper, leader, worker)
 	}
 	sent := takeSend(t, r.d)
 	if sent.Text != "tests 12 分钟没有进展" || sent.Session.GetSessionId() != leader.SessionId {
 		t.Fatalf("idle parent got %+v", sent)
 	}
 	expectNoSend(t, r.d, 50*time.Millisecond)
-	if liveSummary(t, r.testHub, worker.SessionId).Attention != pb.Attention_ATTENTION_TEAM {
+	if liveSummary(t, r, worker.SessionId).Attention != pb.Attention_ATTENTION_TEAM {
 		t.Fatal("telling the parent put the worker on the user's list")
 	}
 
 	stallOn(worker, since, 2)
-	troubleReport(r.testHub, keeper, leader, worker)
-	s = liveSummary(t, r.testHub, worker.SessionId)
+	troubleReport(r, keeper, leader, worker)
+	s = liveSummary(t, r, worker.SessionId)
 	if s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 		t.Fatalf("worker step 2: %+v attention %v", s.GetTrouble(), s.Attention)
 	}
@@ -260,14 +261,14 @@ func TestScenarioWorkerStall(t *testing.T) {
 		got[0].Data["since_ms"] != fmt.Sprint(since) || got[0].CollapseKey != "t:"+r.skey(worker.SessionId) {
 		t.Fatalf("step 2 push %+v", got[0])
 	}
-	troubleReport(r.testHub, keeper, leader, worker)
+	troubleReport(r, keeper, leader, worker)
 	time.Sleep(50 * time.Millisecond)
 	if n := len(troubleMessages(fs)); n != 1 {
 		t.Fatalf("worker stall pushed %d times", n)
 	}
 
-	troubleReport(r.testHub, keeper, leader)
-	s = liveSummary(t, r.testHub, worker.SessionId)
+	troubleReport(r, keeper, leader)
+	s = liveSummary(t, r, worker.SessionId)
 	if s.GetTrouble().GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED || !s.GetTrouble().GetParentTold() ||
 		s.Attention != pb.Attention_ATTENTION_TEAM || s.State != pb.SessionState_SESSION_STATE_OFFLINE {
 		t.Fatalf("worker crash: %+v attention %v state %v", s.GetTrouble(), s.Attention, s.State)
@@ -293,9 +294,9 @@ func TestScenarioLeaderStall(t *testing.T) {
 	leader := stallOn(teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING), since, 1)
 	leader.Title = "parser"
 	worker := teamRow(t, r, "claude:s2", ledgerIdle)
-	troubleReport(r.testHub, keeper, leader, worker)
+	troubleReport(r, keeper, leader, worker)
 
-	s := liveSummary(t, r.testHub, leader.SessionId)
+	s := liveSummary(t, r, leader.SessionId)
 	if !s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_RUNNING {
 		t.Fatalf("leader step 1 with a running keeper: %+v attention %v", s.GetTrouble(), s.Attention)
 	}
@@ -306,7 +307,7 @@ func TestScenarioLeaderStall(t *testing.T) {
 	expectNoTroublePush(t, fs, 50*time.Millisecond)
 
 	keeper.HostStatus = ledgerIdle
-	troubleReport(r.testHub, keeper, leader, worker)
+	troubleReport(r, keeper, leader, worker)
 	sent := takeSend(t, r.d)
 	if sent.Text != "parser 12 分钟没有进展" || sent.Session.GetSessionId() != keeper.SessionId {
 		t.Fatalf("idle keeper got %+v", sent)
@@ -314,8 +315,8 @@ func TestScenarioLeaderStall(t *testing.T) {
 	expectNoSend(t, r.d, 50*time.Millisecond)
 
 	stallOn(leader, since, 2)
-	troubleReport(r.testHub, keeper, leader, worker)
-	s = liveSummary(t, r.testHub, leader.SessionId)
+	troubleReport(r, keeper, leader, worker)
+	s = liveSummary(t, r, leader.SessionId)
 	if s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 		t.Fatalf("leader step 2: %+v attention %v", s.GetTrouble(), s.Attention)
 	}
@@ -330,8 +331,8 @@ func TestScenarioLeaderStall(t *testing.T) {
 	since = r2.now().Add(-12 * time.Minute).UnixMilli()
 	leader = stallOn(teamRow(t, r2, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING), since, 1)
 	worker = teamRow(t, r2, "claude:s2", ledgerIdle)
-	troubleReport(r2.testHub, leader, worker)
-	s = liveSummary(t, r2.testHub, leader.SessionId)
+	troubleReport(r2, leader, worker)
+	s = liveSummary(t, r2, leader.SessionId)
 	if s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 		t.Fatalf("leader whose keeper is gone: %+v attention %v", s.GetTrouble(), s.Attention)
 	}
@@ -352,11 +353,11 @@ func TestScenarioKeeperStall(t *testing.T) {
 		row := troubleRow("keeper", pb.HostStatus_HOST_STATUS_WORKING)
 		row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
 		row.PaneId = "p1"
-		troubleReport(r.testHub, row)
+		troubleReport(r, row)
 		since := r.now().Add(-12 * time.Minute).UnixMilli()
 		stallOn(row, since, 1)
 		for range 3 {
-			troubleReport(r.testHub, row)
+			troubleReport(r, row)
 		}
 		var got *pb.Interrupt
 		select {
@@ -364,7 +365,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("keeper stall did not interrupt")
 		}
-		ref := sessionRefOf(t, r.testHub, row.SessionId)
+		ref := sessionRefOf(t, r, row.SessionId)
 		if !proto.Equal(got.Session, ref) {
 			t.Fatalf("interrupt session %+v", got)
 		}
@@ -373,7 +374,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 			t.Fatalf("second interrupt for one stall: %+v", extra)
 		case <-time.After(50 * time.Millisecond):
 		}
-		s := liveSummary(t, r.testHub, row.SessionId)
+		s := liveSummary(t, r, row.SessionId)
 		if s.Attention == pb.Attention_ATTENTION_WAITING_ON_YOU || s.GetTrouble().GetParentTold() {
 			t.Fatalf("keeper step 1 should stay at work: %+v attention %v", s.GetTrouble(), s.Attention)
 		}
@@ -381,19 +382,19 @@ func TestScenarioKeeperStall(t *testing.T) {
 		expectNoTroublePush(t, fs, 50*time.Millisecond)
 
 		row.HostStatus = ledgerIdle
-		troubleReport(r.testHub, row)
+		troubleReport(r, row)
 		sent := takeSend(t, r.d)
 		if sent.Text != "继续（Bonfire：12 分钟没有进展，已自动打断）" || sent.ClientMsgId == "" || !proto.Equal(sent.Session, ref) {
 			t.Fatalf("continuation %+v", sent)
 		}
 		expectNoSend(t, r.d, 50*time.Millisecond)
 		row.HostStatus = pb.HostStatus_HOST_STATUS_WORKING
-		troubleReport(r.testHub, row)
-		waitFor(t, "nudged_at", func() bool { return liveSummary(t, r.testHub, row.SessionId).GetTrouble().GetNudgedAtMs() != 0 })
+		troubleReport(r, row)
+		waitFor(t, "nudged_at", func() bool { return liveSummary(t, r, row.SessionId).GetTrouble().GetNudgedAtMs() != 0 })
 
 		stallOn(row, since, 2)
-		troubleReport(r.testHub, row)
-		s = liveSummary(t, r.testHub, row.SessionId)
+		troubleReport(r, row)
+		s = liveSummary(t, r, row.SessionId)
 		if s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU || s.GetTrouble().GetNudgedAtMs() == 0 {
 			t.Fatalf("keeper step 2: %+v attention %v", s.GetTrouble(), s.Attention)
 		}
@@ -410,7 +411,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 		// The next stall, a new since_ms, may interrupt once more.
 		next := since + 60_000
 		stallOn(row, next, 1)
-		troubleReport(r.testHub, row)
+		troubleReport(r, row)
 		select {
 		case got = <-interrupts:
 			if !proto.Equal(got.Session, ref) {
@@ -420,7 +421,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 			t.Fatal("a new stall did not interrupt")
 		}
 		row.HostStatus = ledgerIdle
-		troubleReport(r.testHub, row)
+		troubleReport(r, row)
 		sent = takeSend(t, r.d)
 		if sent.Text != "继续（Bonfire：11 分钟没有进展，已自动打断）" {
 			t.Fatalf("second continuation %+v", sent)
@@ -433,16 +434,16 @@ func TestScenarioKeeperStall(t *testing.T) {
 		row := troubleRow("keeper", pb.HostStatus_HOST_STATUS_WORKING)
 		row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
 		row.PaneId = "p1"
-		troubleReport(r.testHub, row)
-		ref := sessionRefOf(t, r.testHub, row.SessionId)
+		troubleReport(r, row)
+		ref := sessionRefOf(t, r, row.SessionId)
 		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
 			EnvId: "native", Interaction: &pb.Interaction{Id: "q", Session: ref, Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
 				Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{Question: "Pick a color"}}}}},
 		}}})
-		waitFor(t, "pending card", func() bool { return liveSummary(t, r.testHub, row.SessionId).PendingInteractions == 1 })
+		waitFor(t, "pending card", func() bool { return liveSummary(t, r, row.SessionId).PendingInteractions == 1 })
 		stallOn(row, r.now().Add(-12*time.Minute).UnixMilli(), 1)
 		for range 3 {
-			troubleReport(r.testHub, row)
+			troubleReport(r, row)
 		}
 		select {
 		case got := <-interrupts:
@@ -452,8 +453,8 @@ func TestScenarioKeeperStall(t *testing.T) {
 		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
 			EnvId: "native", InteractionId: "q", Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY,
 		}}})
-		waitFor(t, "card closed", func() bool { return liveSummary(t, r.testHub, row.SessionId).PendingInteractions == 0 })
-		troubleReport(r.testHub, row)
+		waitFor(t, "card closed", func() bool { return liveSummary(t, r, row.SessionId).PendingInteractions == 0 })
+		troubleReport(r, row)
 		select {
 		case <-interrupts:
 		case <-time.After(2 * time.Second):
@@ -461,7 +462,7 @@ func TestScenarioKeeperStall(t *testing.T) {
 		}
 		expectNoSend(t, r.d, 50*time.Millisecond)
 		row.HostStatus = ledgerIdle
-		troubleReport(r.testHub, row)
+		troubleReport(r, row)
 		if sent := takeSend(t, r.d); sent.Text != "继续（Bonfire：12 分钟没有进展，已自动打断）" {
 			t.Fatalf("continuation after the card %+v", sent)
 		}
@@ -474,14 +475,14 @@ func TestScenarioKeeperStall(t *testing.T) {
 		row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
 		since := r.now().Add(-12 * time.Minute).UnixMilli()
 		stallOn(row, since, 1)
-		troubleReport(r.testHub, row)
+		troubleReport(r, row)
 		select {
 		case <-interrupts:
 		case <-time.After(2 * time.Second):
 			t.Fatal("no interrupt")
 		}
 		row.HostStatus = ledgerIdle
-		troubleReport(r.testHub, row)
+		troubleReport(r, row)
 		takeSend(t, r.d)
 
 		loaded := reloadHub(t, r.store)
@@ -512,9 +513,9 @@ func TestScenarioLeaderExit(t *testing.T) {
 		r := keeperLeaderWorker(t)
 		keeper := teamRow(t, r, "claude:k", ledgerIdle)
 		leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-		troubleReport(r.testHub, keeper, leader)
-		troubleReport(r.testHub, keeper)
-		s := liveSummary(t, r.testHub, leader.SessionId)
+		troubleReport(r, keeper, leader)
+		troubleReport(r, keeper)
+		s := liveSummary(t, r, leader.SessionId)
 		if s.GetTrouble().GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED ||
 			s.State != pb.SessionState_SESSION_STATE_OFFLINE || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 			t.Fatalf("mid-turn exit: state %v attention %v trouble %v", s.State, s.Attention, s.GetTrouble())
@@ -524,7 +525,7 @@ func TestScenarioLeaderExit(t *testing.T) {
 		r.d.disconnect()
 		r.clock.add(48 * time.Hour)
 		r.sweepAttention()
-		s = liveSummary(t, r.testHub, leader.SessionId)
+		s = liveSummary(t, r, leader.SessionId)
 		if s.GetTrouble().GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED ||
 			s.State != pb.SessionState_SESSION_STATE_OFFLINE || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU ||
 			s.ArchivedAtMs != 0 {
@@ -537,12 +538,12 @@ func TestScenarioLeaderExit(t *testing.T) {
 		r := keeperLeaderWorker(t)
 		keeper := teamRow(t, r, "claude:k", ledgerIdle)
 		leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-		troubleReport(r.testHub, keeper, leader)
-		reportItems(r.d, t, leader.SessionId, "", "1", chat("test", "passed"))
+		troubleReport(r, keeper, leader)
+		r.items(t, leader.SessionId, "", "1", chat("test", "passed"))
 		leader.HostStatus = ledgerIdle
-		troubleReport(r.testHub, keeper, leader)
-		troubleReport(r.testHub, keeper)
-		s := liveSummary(t, r.testHub, leader.SessionId)
+		troubleReport(r, keeper, leader)
+		troubleReport(r, keeper)
+		s := liveSummary(t, r, leader.SessionId)
 		if s.GetTrouble() != nil || s.Attention == pb.Attention_ATTENTION_WAITING_ON_YOU {
 			t.Fatalf("clean exit: attention %v trouble %v", s.Attention, s.GetTrouble())
 		}
@@ -553,13 +554,13 @@ func TestScenarioLeaderExit(t *testing.T) {
 		r := keeperLeaderWorker(t)
 		keeper := teamRow(t, r, "claude:k", ledgerIdle)
 		leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-		troubleReport(r.testHub, keeper, leader)
+		troubleReport(r, keeper, leader)
 		if _, err := r.team(t, leader.SessionId, &pb.TeamRequest{Op: &pb.TeamRequest_Done{Done: &pb.TeamDone{}}}); err != nil {
 			t.Fatal(err)
 		}
 		troubleTask(t, r, leader.SessionId, pb.TaskState_TASK_STATE_DONE, "已完成：")
-		troubleReport(r.testHub, keeper)
-		s := liveSummary(t, r.testHub, leader.SessionId)
+		troubleReport(r, keeper)
+		s := liveSummary(t, r, leader.SessionId)
 		if s.GetTrouble() != nil || s.Attention == pb.Attention_ATTENTION_WAITING_ON_YOU {
 			t.Fatalf("team done then gone: attention %v trouble %v", s.Attention, s.GetTrouble())
 		}
@@ -572,13 +573,13 @@ func TestScenarioResumeAfterInterrupt(t *testing.T) {
 		r := keeperLeaderWorker(t)
 		keeper := teamRow(t, r, "claude:k", ledgerIdle)
 		leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-		troubleReport(r.testHub, keeper, leader)
-		troubleReport(r.testHub, keeper)
+		troubleReport(r, keeper, leader)
+		troubleReport(r, keeper)
 		troubleTask(t, r, leader.SessionId, pb.TaskState_TASK_STATE_INTERRUPTED, "中断：")
 		leader.HostStatus = pb.HostStatus_HOST_STATUS_WORKING
-		troubleReport(r.testHub, keeper, leader)
-		troubleReport(r.testHub, keeper, leader)
-		if liveSummary(t, r.testHub, leader.SessionId).GetTrouble() != nil {
+		troubleReport(r, keeper, leader)
+		troubleReport(r, keeper, leader)
+		if liveSummary(t, r, leader.SessionId).GetTrouble() != nil {
 			t.Fatal("resuming left trouble behind")
 		}
 		troubleTask(t, r, leader.SessionId, pb.TaskState_TASK_STATE_WORKING, "继续：")
@@ -588,16 +589,17 @@ func TestScenarioResumeAfterInterrupt(t *testing.T) {
 		r := keeperLeaderWorker(t)
 		keeper := teamRow(t, r, "claude:k", ledgerIdle)
 		leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-		troubleReport(r.testHub, keeper, leader)
-		troubleReport(r.testHub, keeper)
+		troubleReport(r, keeper, leader)
+		troubleReport(r, keeper)
 		troubleTask(t, r, leader.SessionId, pb.TaskState_TASK_STATE_INTERRUPTED, "中断：")
 		next := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
 		next.SessionId = "claude:s1-next"
+		r.follows("claude:s1", next.SessionId)
 		leader.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
 		leader.ContinuedBy = next.SessionId
-		troubleReport(r.testHub, keeper, leader)
-		troubleReport(r.testHub, keeper, next)
-		if liveSummary(t, r.testHub, leader.SessionId).GetTrouble() != nil || liveSummary(t, r.testHub, next.SessionId).GetTrouble() != nil {
+		troubleReport(r, keeper, leader)
+		troubleReport(r, keeper, next)
+		if liveSummary(t, r, leader.SessionId).GetTrouble() != nil || liveSummary(t, r, next.SessionId).GetTrouble() != nil {
 			t.Fatal("the continued session left trouble on the predecessor or the successor")
 		}
 		troubleTask(t, r, next.SessionId, pb.TaskState_TASK_STATE_WORKING, "继续：")
@@ -613,11 +615,11 @@ func TestScenarioMassRestart(t *testing.T) {
 			row.PaneId = "p-" + id
 			rows = append(rows, row)
 		}
-		troubleReport(r.testHub, rows...)
+		troubleReport(r, rows...)
 		troubleReport(r.testHub)
 		var batch string
 		for _, row := range rows {
-			tr := liveSummary(t, r.testHub, row.SessionId).GetTrouble()
+			tr := liveSummary(t, r, row.SessionId).GetTrouble()
 			if tr.GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED || tr.GetBatchId() == "" || tr.GetBatchSize() != 3 {
 				t.Fatalf("batch on %s = %+v", row.SessionId, tr)
 			}
@@ -626,7 +628,7 @@ func TestScenarioMassRestart(t *testing.T) {
 			} else if tr.BatchId != batch {
 				t.Fatalf("batch ids %s and %s", batch, tr.BatchId)
 			}
-			if liveSummary(t, r.testHub, row.SessionId).Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
+			if liveSummary(t, r, row.SessionId).Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 				t.Fatalf("%s did not wait on the user", row.SessionId)
 			}
 		}
@@ -693,11 +695,11 @@ func TestScenarioMassRestart(t *testing.T) {
 		two := troubleRow("two", pb.HostStatus_HOST_STATUS_WORKING)
 		two.Title = "two"
 		two.TeamRole, two.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
-		troubleReport(r.testHub, parent, one, two)
-		troubleReport(r.testHub, parent)
+		troubleReport(r, parent, one, two)
+		troubleReport(r, parent)
 		var batch string
 		for _, id := range []string{"one", "two"} {
-			s := liveSummary(t, r.testHub, id)
+			s := liveSummary(t, r, id)
 			tr := s.GetTrouble()
 			if tr.GetKind() != pb.SessionTroubleKind_SESSION_TROUBLE_KIND_INTERRUPTED || !tr.GetParentTold() ||
 				tr.GetBatchSize() != 2 || s.Attention != pb.Attention_ATTENTION_TEAM {
@@ -720,9 +722,9 @@ func TestScenarioResolveAndNudge(t *testing.T) {
 	t.Run("not owner and bad task state", func(t *testing.T) {
 		r := keeperLeaderWorker(t)
 		leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-		troubleReport(r.testHub, leader)
+		troubleReport(r, leader)
 		troubleReport(r.testHub)
-		ref := sessionRefOf(t, r.testHub, leader.SessionId)
+		ref := sessionRefOf(t, r, leader.SessionId)
 		limited := r.client(t, pb.DeviceRole_DEVICE_ROLE_LIMITED)
 		if _, err := limited.call(t, resolveRequest(ref, pb.TaskState_TASK_STATE_DONE)); code(err) != protocol.CodeForbidden {
 			t.Fatalf("limited resolve: %v", err)
@@ -730,7 +732,7 @@ func TestScenarioResolveAndNudge(t *testing.T) {
 		if _, err := limited.call(t, nudgeRequest(ref)); code(err) != protocol.CodeForbidden {
 			t.Fatalf("limited nudge: %v", err)
 		}
-		if liveSummary(t, r.testHub, leader.SessionId).GetTrouble() == nil {
+		if liveSummary(t, r, leader.SessionId).GetTrouble() == nil {
 			t.Fatal("a refused resolve cleared the trouble")
 		}
 		owner := r.client(t, ledgerOwner)
@@ -743,7 +745,7 @@ func TestScenarioResolveAndNudge(t *testing.T) {
 			if _, err := owner.call(t, resolveRequest(ref, state)); code(err) != protocol.CodeInvalid {
 				t.Fatalf("task state %v: %v", state, err)
 			}
-			if liveSummary(t, r.testHub, leader.SessionId).GetTrouble() == nil {
+			if liveSummary(t, r, leader.SessionId).GetTrouble() == nil {
 				t.Fatalf("invalid state %v cleared the trouble", state)
 			}
 		}
@@ -752,7 +754,7 @@ func TestScenarioResolveAndNudge(t *testing.T) {
 		if rep, err := owner.call(t, resolveRequest(ref, pb.TaskState_TASK_STATE_UNSPECIFIED)); err != nil || rep.GetOk() == nil {
 			t.Fatal(rep, err)
 		}
-		if liveSummary(t, r.testHub, leader.SessionId).GetTrouble() != nil {
+		if liveSummary(t, r, leader.SessionId).GetTrouble() != nil {
 			t.Fatal("acknowledging left the trouble")
 		}
 		troubleTask(t, r, leader.SessionId, pb.TaskState_TASK_STATE_INTERRUPTED, "中断：")
@@ -760,7 +762,7 @@ func TestScenarioResolveAndNudge(t *testing.T) {
 			t.Fatalf("resolve with no trouble: %v %v", rep, err)
 		}
 		leader.HostStatus = pb.HostStatus_HOST_STATUS_WORKING
-		troubleReport(r.testHub, leader)
+		troubleReport(r, leader)
 		troubleTask(t, r, leader.SessionId, pb.TaskState_TASK_STATE_WORKING, "继续：")
 	})
 
@@ -775,20 +777,20 @@ func TestScenarioResolveAndNudge(t *testing.T) {
 			t.Run(tc.line, func(t *testing.T) {
 				r := keeperLeaderWorker(t)
 				leader := teamRow(t, r, "claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-				troubleReport(r.testHub, leader)
+				troubleReport(r, leader)
 				troubleReport(r.testHub)
 				owner := r.client(t, ledgerOwner)
-				ref := sessionRefOf(t, r.testHub, leader.SessionId)
+				ref := sessionRefOf(t, r, leader.SessionId)
 				if rep, err := owner.call(t, resolveRequest(ref, tc.state)); err != nil || rep.GetOk() == nil {
 					t.Fatal(rep, err)
 				}
-				if liveSummary(t, r.testHub, leader.SessionId).GetTrouble() != nil {
+				if liveSummary(t, r, leader.SessionId).GetTrouble() != nil {
 					t.Fatal("settled trouble stayed")
 				}
 				troubleTask(t, r, leader.SessionId, tc.state, tc.line)
-				troubleReport(r.testHub, leader)
+				troubleReport(r, leader)
 				troubleTask(t, r, leader.SessionId, tc.state, tc.line)
-				if liveSummary(t, r.testHub, leader.SessionId).GetTrouble() != nil {
+				if liveSummary(t, r, leader.SessionId).GetTrouble() != nil {
 					t.Fatal("coming back reopened a settled interruption")
 				}
 			})

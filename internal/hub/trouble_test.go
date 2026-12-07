@@ -15,13 +15,46 @@ import (
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
-// Apply a full report synchronously, through the connected fake daemon's
-// report handler. The next assertion can also check an unchanged revision.
-func troubleReport(h *testHub, rows ...*pb.DaemonSession) {
+// items reports a session.s items in the environment it runs in.
+func (r *teamRig) items(t *testing.T, id, prev, cur string, items []*pb.Item) *pb.ItemsAck {
+	t.Helper()
+	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_ItemsReport{ItemsReport: &pb.ItemsReport{
+		EnvId: r.envOf(id), SessionId: id, History: "h1", PrevCursor: prev, Cursor: cur, Items: items,
+	}}})
+	return <-r.d.acks
+}
+
+// sessionPlaces is a test hub and where its sessions run: herdr for a
+// plain hub, each session.s own environment for a team rig.
+type sessionPlaces interface {
+	places() *testHub
+	envOf(id string) string
+	keyOf(id string) string
+}
+
+func (th *testHub) places() *testHub       { return th }
+func (th *testHub) envOf(string) string    { return "native" }
+func (th *testHub) keyOf(id string) string { return th.skey(id) }
+
+func (r *teamRig) places() *testHub       { return r.testHub }
+func (r *teamRig) keyOf(id string) string { return r.skey(id) }
+
+// Apply a full report synchronously, through the connected fake daemon.s
+// report handler, each environment with its own sessions. The next
+// assertion can also check an unchanged revision.
+func troubleReport(p sessionPlaces, rows ...*pb.DaemonSession) {
+	h := p.places()
 	h.mu.Lock()
 	d := h.daemons[h.dev.ID]
 	h.mu.Unlock()
-	d.HandleEvent(context.Background(), sessionsReport(rows...))
+	byEnv := map[string][]*pb.DaemonSession{}
+	for _, row := range rows {
+		env := p.envOf(row.SessionId)
+		byEnv[env] = append(byEnv[env], row)
+	}
+	for _, env := range []string{"native", "runtime"} {
+		d.HandleEvent(context.Background(), &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: env, Sessions: byEnv[env]}}})
+	}
 }
 
 func restartTroubleHub(t *testing.T, h *testHub) *testHub {
@@ -73,30 +106,31 @@ func TestTroubleLeaderLifecycle(t *testing.T) {
 			r := keeperLeaderWorker(t)
 			leader := troubleRow("claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
 			keeper := troubleRow("claude:k", ledgerIdle)
-			troubleReport(r.testHub, keeper, leader)
+			troubleReport(r, keeper, leader)
 			switch mode {
 			case "team done":
 				if _, err := r.team(t, leader.SessionId, &pb.TeamRequest{Op: &pb.TeamRequest_Done{Done: &pb.TeamDone{}}}); err != nil {
 					t.Fatal(err)
 				}
 			case "clean":
-				reportItems(r.d, t, leader.SessionId, "", "1", chat("test", "passed"))
+				r.items(t, leader.SessionId, "", "1", chat("test", "passed"))
 				leader.HostStatus = ledgerIdle
-				troubleReport(r.testHub, keeper, leader)
+				troubleReport(r, keeper, leader)
 			}
 			switch mode {
 			case "reported":
 				leader.HostStatus = pb.HostStatus_HOST_STATUS_NOT_RUNNING
-				troubleReport(r.testHub, keeper, leader)
+				troubleReport(r, keeper, leader)
 			case "forget":
 				r.mu.Lock()
 				d := r.daemons[r.dev.ID]
 				r.mu.Unlock()
-				r.sessionsReport(d, &pb.SessionsReport{EnvId: "native", Sessions: []*pb.DaemonSession{keeper}, Forget: []string{leader.SessionId}})
+				r.sessionsReport(d, &pb.SessionsReport{EnvId: "native", Sessions: []*pb.DaemonSession{keeper}})
+				r.sessionsReport(d, &pb.SessionsReport{EnvId: r.envOf(leader.SessionId), Forget: []string{leader.SessionId}})
 				troubleTask(t, r, leader.SessionId, pb.TaskState_TASK_STATE_INTERRUPTED, "中断：")
 				return
 			default:
-				troubleReport(r.testHub, keeper)
+				troubleReport(r, keeper)
 			}
 			s := r.sum(leader.SessionId)
 			if mode == "clean" || mode == "team done" {
@@ -116,14 +150,15 @@ func TestTroubleLeaderLifecycle(t *testing.T) {
 			case "continued":
 				next.SessionId += "-next"
 				leader.HostStatus, leader.ContinuedBy = pb.HostStatus_HOST_STATUS_NOT_RUNNING, next.SessionId
-				troubleReport(r.testHub, keeper, leader)
+				troubleReport(r, keeper, leader)
 				// The successor may arrive in a later report.
 			case "renamed":
 				next.SessionId += "-new"
 				next.RenamedFrom = leader.SessionId
 			}
-			troubleReport(r.testHub, keeper, next)
-			troubleReport(r.testHub, keeper, next)
+			r.follows(leader.SessionId, next.SessionId)
+			troubleReport(r, keeper, next)
+			troubleReport(r, keeper, next)
 			if r.sum(leader.SessionId).GetTrouble() != nil || r.sum(next.SessionId).GetTrouble() != nil {
 				t.Fatal("resuming left trouble on the predecessor or successor")
 			}
@@ -137,7 +172,7 @@ func TestTroubleResolve(t *testing.T) {
 		t.Run(state.String(), func(t *testing.T) {
 			r := keeperLeaderWorker(t)
 			leader := troubleRow("claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
-			troubleReport(r.testHub, leader)
+			troubleReport(r, leader)
 			_, err := r.team(t, leader.SessionId, &pb.TeamRequest{Op: &pb.TeamRequest_Ledger{Ledger: &pb.AgentLedgerRequest{
 				Operation: &pb.AgentLedgerRequest_Task{Task: &pb.EditTask{Change: &pb.EditTask_State{State: pb.TaskState_TASK_STATE_INTERRUPTED}}},
 			}}})
@@ -164,7 +199,7 @@ func TestTroubleResolve(t *testing.T) {
 				if rep, err := owner.call(t, resolveRequest(ref, state)); err != nil || rep.GetOk() == nil {
 					t.Fatal(rep, err)
 				}
-				troubleReport(r.testHub, troubleRow(leader.SessionId, pb.HostStatus_HOST_STATUS_NOT_RUNNING))
+				troubleReport(r, troubleRow(leader.SessionId, pb.HostStatus_HOST_STATUS_NOT_RUNNING))
 				if r.sum(leader.SessionId).GetTrouble() != nil {
 					t.Fatal("acknowledged trouble returned")
 				}
@@ -176,7 +211,7 @@ func TestTroubleResolve(t *testing.T) {
 				troubleTask(t, r, ref.SessionId, state, "放弃：")
 			default:
 				troubleTask(t, r, ref.SessionId, pb.TaskState_TASK_STATE_INTERRUPTED, "中断：")
-				troubleReport(r.testHub, leader)
+				troubleReport(r, leader)
 				troubleTask(t, r, ref.SessionId, pb.TaskState_TASK_STATE_WORKING, "继续：")
 			}
 		})
@@ -188,7 +223,7 @@ func TestTroublePushAndAttention(t *testing.T) {
 	row := troubleRow("claude:a", pb.HostStatus_HOST_STATUS_WORKING)
 	row.StallStep, row.StalledSinceMs = 1, r.now().Add(-12*time.Minute).UnixMilli()
 	row.Title = "Authorization: Bearer secret-token"
-	troubleReport(r.testHub, row)
+	troubleReport(r, row)
 	key := r.skey(row.SessionId)
 	if s := r.fleet.session(key); s.GetTrouble().GetSinceMs() != row.StalledSinceMs || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 		t.Fatal(s)
@@ -207,16 +242,16 @@ func TestTroublePushAndAttention(t *testing.T) {
 		t.Fatalf("APNs payload %s", apple.Payload)
 	}
 	row.StallStep = 2
-	troubleReport(r.testHub, row)
+	troubleReport(r, row)
 	cleared := proto.CloneOf(row)
 	cleared.StallStep, cleared.StalledSinceMs = 0, 0
-	troubleReport(r.testHub, cleared)
+	troubleReport(r, cleared)
 	if s := r.fleet.session(key); s.GetTrouble() != nil || s.Attention != pb.Attention_ATTENTION_RUNNING {
 		t.Fatal(s)
 	}
-	troubleReport(r.testHub, row)
+	troubleReport(r, row)
 	row.StalledSinceMs++
-	troubleReport(r.testHub, row)
+	troubleReport(r, row)
 	waitFor(t, "next stall push", func() bool { return r.fs.last().Data["since_ms"] == fmt.Sprint(row.StalledSinceMs) })
 	if len(r.fs.kinds()) != 2 {
 		t.Fatalf("same stall pushed twice: %v", r.fs.kinds())
@@ -232,10 +267,10 @@ func TestTroubleRestartBatch(t *testing.T) {
 				rows = append(rows, troubleRow(id, pb.HostStatus_HOST_STATUS_WORKING))
 			}
 			rows[3].TeamRole = pb.SessionRole_SESSION_ROLE_WORKER
-			troubleReport(r.testHub, rows...)
+			troubleReport(r, rows...)
 			if split {
 				// The parent handles the batch's first interruption.
-				troubleReport(r.testHub, rows[:3]...)
+				troubleReport(r, rows[:3]...)
 				r.clock.add(3 * time.Second)
 			}
 			troubleReport(r.testHub)
@@ -285,7 +320,7 @@ func TestTroublePushOnEscalation(t *testing.T) {
 	child := troubleRow("worker", pb.HostStatus_HOST_STATUS_WORKING)
 	child.TeamRole, child.TeamParentPane = pb.SessionRole_SESSION_ROLE_WORKER, parent.PaneId
 	child.StalledSinceMs, child.StallStep = r.now().Add(-12*time.Minute).UnixMilli(), 1
-	troubleReport(r.testHub, parent, child)
+	troubleReport(r, parent, child)
 	if !r.fleet.session(r.skey(child.SessionId)).GetTrouble().GetParentTold() {
 		t.Fatal("the parent did not take the first step")
 	}
@@ -294,11 +329,11 @@ func TestTroublePushOnEscalation(t *testing.T) {
 		t.Fatal(got)
 	}
 	child.StallStep = 2
-	troubleReport(r.testHub, parent, child)
+	troubleReport(r, parent, child)
 	waitFor(t, "promoted stall push", func() bool { return len(r.fs.kinds()) != 0 })
 	for _, step := range []uint32{1, 2} {
 		child.StallStep = step
-		troubleReport(r.testHub, parent, child)
+		troubleReport(r, parent, child)
 	}
 	time.Sleep(50 * time.Millisecond)
 	if !slices.Equal(r.fs.kinds(), []string{"trouble"}) || r.fs.last().Data["session"] != r.skey(child.SessionId) {
@@ -311,7 +346,7 @@ func TestTroubleWorkerRouting(t *testing.T) {
 	leader := troubleRow("claude:s1", pb.HostStatus_HOST_STATUS_WORKING)
 	worker := troubleRow("claude:s2", pb.HostStatus_HOST_STATUS_WORKING)
 	worker.StallStep, worker.StalledSinceMs = 1, r.now().Add(-12*time.Minute).UnixMilli()
-	troubleReport(r.testHub, worker, leader)
+	troubleReport(r, worker, leader)
 	if s := r.sum(worker.SessionId); !s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_TEAM {
 		t.Fatal(s)
 	}
@@ -326,7 +361,7 @@ func TestTroubleWorkerRouting(t *testing.T) {
 	checkWait(line)
 	leader.HostStatus = ledgerIdle
 	for range 3 {
-		troubleReport(r.testHub, worker, leader)
+		troubleReport(r, worker, leader)
 	}
 	select {
 	case sent := <-r.d.sends:
@@ -337,11 +372,11 @@ func TestTroubleWorkerRouting(t *testing.T) {
 		t.Fatal("idle parent did not receive stall")
 	}
 	worker.StallStep = 2
-	troubleReport(r.testHub, worker, leader)
+	troubleReport(r, worker, leader)
 	if s := r.sum(worker.SessionId); s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 		t.Fatal(s)
 	}
-	troubleReport(r.testHub, leader)
+	troubleReport(r, leader)
 	if s := r.sum(worker.SessionId); !s.GetTrouble().GetParentTold() || s.Attention != pb.Attention_ATTENTION_TEAM {
 		t.Fatal(s)
 	}
@@ -381,7 +416,7 @@ func TestTroubleNudge(t *testing.T) {
 			}
 			interrupts := watchInterrupts(r.d, ackDelay)
 			row := troubleRow("agent", pb.HostStatus_HOST_STATUS_WORKING)
-			troubleReport(r.testHub, row)
+			troubleReport(r, row)
 			ref := r.sum(row.SessionId).Ref
 			req := &pb.Envelope{Body: &pb.Envelope_NudgeSession{NudgeSession: &pb.NudgeSession{Session: ref}}}
 			result := make(chan error, 1)
@@ -389,7 +424,7 @@ func TestTroubleNudge(t *testing.T) {
 				row.TeamRole = pb.SessionRole_SESSION_ROLE_KEEPER
 				row.StallStep, row.StalledSinceMs = 1, r.now().Add(-12*time.Minute).UnixMilli()
 				for range 3 {
-					troubleReport(r.testHub, row)
+					troubleReport(r, row)
 				}
 				if s := r.sum(row.SessionId); s.GetAttention() != pb.Attention_ATTENTION_RUNNING {
 					t.Fatal(s)
@@ -433,7 +468,7 @@ func TestTroubleNudge(t *testing.T) {
 				r.mu.Unlock()
 				r.interactionOpened(d, &pb.InteractionOpened{EnvId: "native", Interaction: &pb.Interaction{Id: "q", Session: ref}})
 				row.HostStatus = ledgerIdle
-				troubleReport(r.testHub, row)
+				troubleReport(r, row)
 				select {
 				case m := <-r.d.sends:
 					t.Fatal("typed into a pending card", m)
@@ -445,7 +480,7 @@ func TestTroubleNudge(t *testing.T) {
 				}
 			} else {
 				row.HostStatus = ledgerIdle
-				troubleReport(r.testHub, row)
+				troubleReport(r, row)
 				if mode == "manual" {
 					if err := <-result; err != nil {
 						t.Fatal(err)
@@ -465,10 +500,10 @@ func TestTroubleNudge(t *testing.T) {
 				}
 				if mode == "keeper" {
 					row.HostStatus = pb.HostStatus_HOST_STATUS_WORKING
-					troubleReport(r.testHub, row)
+					troubleReport(r, row)
 					waitFor(t, "keeper nudge recorded", func() bool { return r.sum(row.SessionId).GetTrouble().GetNudgedAtMs() != 0 })
 					row.StallStep = 2
-					troubleReport(r.testHub, row)
+					troubleReport(r, row)
 					if r.sum(row.SessionId).Attention != pb.Attention_ATTENTION_WAITING_ON_YOU {
 						t.Fatal("keeper's second step did not reach the owner")
 					}

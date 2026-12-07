@@ -68,10 +68,11 @@ func (d *daemonConn) validateLedgerSync(env, key, dir string) error {
 }
 
 func (h *Hub) projectContextLocked(machine string, q *pb.ProjectContextRequest) (*pb.ProjectContextReply, error) {
-	id := h.ledger.dirs.deepest(machine, q.EnvId, q.Dir)
+	id := h.deepestLocked(machine, q.EnvId, q.Dir)
 	if q.Dir == "" && q.RepoKey != "" {
+		files := h.filesEnvLocked(machine, q.EnvId)
 		for at, candidate := range h.ledger.dirs {
-			if at.machine != machine || at.env != q.EnvId || h.ledger.projects[candidate].Remote != q.RepoKey {
+			if at.machine != machine || h.filesEnvLocked(machine, at.env) != files || h.ledger.projects[candidate].Remote != q.RepoKey {
 				continue
 			}
 			if id != "" && id != candidate {
@@ -146,8 +147,9 @@ func (h *Hub) reportGitCommitsLocked(machine string, report *pb.ReportGitCommits
 	}
 	updates := map[string]*pb.LedgerUpdate{}
 	checkout := directoryPath(root)
+	files := h.filesEnvLocked(machine, report.EnvId)
 	for at, id := range h.ledger.dirs {
-		if at.machine == machine && at.env == report.EnvId && containsDir(checkout, at.path) {
+		if at.machine == machine && h.filesEnvLocked(machine, at.env) == files && containsDir(checkout, at.path) {
 			updates[id] = &pb.LedgerUpdate{ProjectId: id}
 		}
 	}

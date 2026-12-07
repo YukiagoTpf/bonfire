@@ -191,7 +191,9 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	// Embedded hubs can be created from an ordinary administrative Store.
 	if marker, err := store.Meta(splitMarker); err != nil {
 		return nil, err
-	} else if marker != splitV2 && marker != unsplitV2 {
+	} else if merged, err := store.Meta(filesMergeMarker); err != nil {
+		return nil, err
+	} else if marker != splitV2 && marker != unsplitV2 || merged != filesMergedV1 {
 		if err := store.initialize(true); err != nil {
 			return nil, err
 		}
@@ -240,6 +242,9 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 
 func (h *Hub) load() error {
 	if err := h.loadArchivedProjects(); err != nil {
+		return err
+	}
+	if err := h.loadProjectAliases(); err != nil {
 		return err
 	}
 	for _, kind := range []string{kindMachine, kindEnv, kindSession, kindInteraction, kindPersona, kindProject, kindTask} {
@@ -291,7 +296,7 @@ func (h *Hub) loadObject(o Object) error {
 		if err := proto.Unmarshal(o.Data, p); err != nil {
 			return err
 		}
-		h.ledger.retainProject(p)
+		h.retainProject(&h.ledger.projectIndex, p)
 	case kindTask:
 		t := &pb.Task{}
 		if err := proto.Unmarshal(o.Data, t); err != nil {

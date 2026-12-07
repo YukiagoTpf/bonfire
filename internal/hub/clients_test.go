@@ -121,7 +121,7 @@ func TestClientSubscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := c.take(t, 1)[0].GetFleetUpdate()
-	if !full.Full || len(full.Sessions) != 1 || len(full.Machines) != 1 || len(full.Envs) != 1 {
+	if !full.Full || len(full.Sessions) != 1 || len(full.Machines) != 1 || len(full.Envs) != 2 {
 		t.Fatalf("full fleet %v", full)
 	}
 

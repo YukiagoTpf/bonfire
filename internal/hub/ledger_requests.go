@@ -65,6 +65,9 @@ func (h *Hub) agentProjectLocked(s *pb.SessionSummary, requested string) (string
 		return "", errNotFound("a project for this session")
 	}
 	if requested != "" && requested != s.ProjectId {
+		requested = h.projectIDLocked(requested)
+	}
+	if requested != "" && requested != s.ProjectId {
 		if len(requested) <= 128 && h.ledger.archived.projects[requested] != nil {
 			return "", errNotFound("project")
 		}

@@ -190,8 +190,15 @@ func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (strin
 }
 
 // startTeamSession starts a session for a team and records its role and
-// parent.
+// parent. It runs in the runtime environment sharing the filesystem of the
+// environment it was meant for (docs/ledger.md §2.9).
 func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*session, error) {
+	h.mu.Lock()
+	err := h.routeStartLocked(m)
+	h.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	reply, err := h.forward(m.MachineId, m.EnvId, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: m}}, startTimeout)
 	if err != nil {
 		return nil, err
@@ -215,7 +222,7 @@ func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*sess
 	}
 	s.sum.Role, s.sum.Parent = m.Role, cloneRef(parent)
 	s.sum.Cwd = orElse(s.sum.Cwd, m.Cwd)
-	s.sum.ProjectId = h.ledger.dirs.deepest(ref.MachineId, ref.EnvId, s.sum.Cwd)
+	s.sum.ProjectId = h.deepestLocked(ref.MachineId, ref.EnvId, s.sum.Cwd)
 	if m.Role == fireKeeperRole {
 		s.sum.ProjectId = ""
 	}
@@ -247,7 +254,9 @@ func (h *Hub) resumedPlaceLocked(m *pb.StartSession) {
 	if !validID(id) {
 		return
 	}
-	s := h.sessions[sessionKey(&pb.SessionRef{MachineId: m.MachineId, EnvId: m.EnvId, SessionId: id})]
+	// The member may still be recorded on the herdr environment the start
+	// was routed away from: it is the same filesystem.
+	s := h.sessionOnFilesLocked(m.MachineId, m.EnvId, id)
 	if s == nil || s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || s.sum.Role == fireKeeperRole {
 		return
 	}

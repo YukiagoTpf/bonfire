@@ -317,7 +317,13 @@ func (h *Hub) sendProjectHandoff(id string) (*pb.SessionRef, error) {
 	}
 	var location *pb.ProjectLocation
 	for _, loc := range p.Locations {
-		if daemon := h.daemons[loc.MachineId]; daemon != nil && daemon.link == nil && h.envOnlineLocked(loc.MachineId, loc.EnvId) {
+		daemon := h.daemons[loc.MachineId]
+		if daemon == nil || daemon.link != nil {
+			continue
+		}
+		// A keeper starts in the runtime environment beside the project's
+		// filesystem, so that is the one that has to be up.
+		if rt := h.runtimeEnvLocked(loc.MachineId, h.filesEnvLocked(loc.MachineId, loc.EnvId)); rt != "" && h.envOnlineLocked(loc.MachineId, rt) {
 			location = loc
 			break
 		}

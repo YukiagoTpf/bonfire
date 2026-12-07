@@ -403,22 +403,29 @@ func (h *Hub) teamHintsLocked(present map[string]bool, now time.Time) []proto.Me
 }
 
 // hintedParentLocked finds a session's parent from its daemon's word: for
-// a worker, the running session in the pane it names; for a leader, the
-// running keeper of its project on the same machine and env.
+// a worker, the running session in the pane it names, in its environment;
+// for a leader, the running keeper of its project on the same machine and
+// filesystem (a keeper may be in a terminal while its leader runs headless).
 func (h *Hub) hintedParentLocked(s *session) *session {
 	ref := s.sum.Ref
 	var found *session
 	for _, o := range h.sessions {
 		osum := o.sum
-		if o == s || osum.Ref.MachineId != ref.MachineId || osum.Ref.EnvId != ref.EnvId || !running(osum) {
+		if o == s || osum.Ref.MachineId != ref.MachineId || !running(osum) {
 			continue
 		}
 		switch s.teamHint {
 		case pb.SessionRole_SESSION_ROLE_WORKER:
+			if osum.Ref.EnvId != ref.EnvId {
+				continue
+			}
 			if s.teamParentPane != "" && osum.PaneId == s.teamParentPane {
 				return o
 			}
 		case pb.SessionRole_SESSION_ROLE_LEADER:
+			if h.filesEnvLocked(ref.MachineId, osum.Ref.EnvId) != h.filesEnvLocked(ref.MachineId, ref.EnvId) {
+				continue
+			}
 			if osum.Role == pb.SessionRole_SESSION_ROLE_KEEPER && s.sum.ProjectId != "" && osum.ProjectId == s.sum.ProjectId &&
 				(found == nil || osum.UpdatedAtMs > found.sum.UpdatedAtMs) {
 				found = o

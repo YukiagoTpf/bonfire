@@ -1,0 +1,243 @@
+package hub
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
+	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
+)
+
+// startSpy captures the starts and launcher lists the hub forwards.
+type startSpy struct {
+	starts    chan *pb.StartSession
+	launchers chan *pb.ListLaunchers
+}
+
+func started(d *fakeDaemon) *startSpy {
+	got := &startSpy{make(chan *pb.StartSession, 8), make(chan *pb.ListLaunchers, 8)}
+	d.mu.Lock()
+	d.onRequest = func(req *pb.Envelope) (*pb.Envelope, error) {
+		switch m := req.GetStartSession(); {
+		case m != nil:
+			got.starts <- m
+			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
+				Ref: &pb.SessionRef{EnvId: m.EnvId, SessionId: "claude:new"}, Agent: "claude", Cwd: m.Cwd,
+				HostStatus: pb.HostStatus_HOST_STATUS_WORKING,
+			}}}, nil
+		case req.GetListLaunchers() != nil:
+			got.launchers <- req.GetListLaunchers()
+			return &pb.Envelope{Body: &pb.Envelope_LauncherList{LauncherList: &pb.LauncherList{}}}, nil
+		case req.GetCheckFolder() != nil:
+			return &pb.Envelope{Body: &pb.Envelope_FolderCheck{FolderCheck: &pb.FolderCheck{Dir: req.GetCheckFolder().Dir}}}, nil
+		}
+		return nil, nil
+	}
+	d.mu.Unlock()
+	return got
+}
+
+func reportIn(env string, sessions ...*pb.DaemonSession) *pb.Envelope {
+	return &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: env, Sessions: sessions}}}
+}
+
+// One folder on one filesystem is one project, whichever environment it
+// was added in and whichever its sessions run in.
+func TestProjectsAreOnePerFilesystem(t *testing.T) {
+	h := newTestHub(t)
+	const root = "/home/me/code"
+	d := folderDaemon(t, h, map[string]*pb.FolderCheck{root: {Dir: root, RepoRoot: root, RepoKey: "example.com/me/code"}})
+	c := projectClient(t, h, ledgerOwner)
+	viaRuntime := callLedger(t, c, addFolderRequest(h.dev.ID, "runtime", root)).GetProject()
+	viaNative := callLedger(t, c, addFolderRequest(h.dev.ID, "native", root)).GetProject()
+	want := []string{"dir:" + h.dev.ID + ":native:" + root}
+	if viaRuntime.Id != viaNative.Id || len(viaRuntime.Locations) != 1 || viaRuntime.Locations[0].EnvId != "native" || !slices.Equal(viaRuntime.Keys, want) {
+		t.Fatalf("added in both environments: %v, %v", viaRuntime, viaNative)
+	}
+	callLedger(t, c, addLedgerRequest(viaRuntime.Id, "a note from the app"))
+
+	// Sessions of both environments are in it, by their working directory.
+	d.send(t, reportIn("native", ledgerSession("claude:term", "", root+"/src")))
+	d.send(t, reportIn("runtime", ledgerSession("claude:headless", "", root+"/app")))
+	waitFor(t, "both sessions in the project", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		term, headless := h.sessions[h.dev.ID+"/native/claude:term"], h.sessions[h.dev.ID+"/runtime/claude:headless"]
+		return term != nil && headless != nil && term.sum.ProjectId == viaRuntime.Id && headless.sum.ProjectId == viaRuntime.Id
+	})
+
+	// So are the project context and the commits the runtime reports.
+	ctx, err := d.conn.Call(t.Context(), &pb.Envelope{Body: &pb.Envelope_ProjectContextRequest{ProjectContextRequest: &pb.ProjectContextRequest{
+		EnvId: "runtime", Dir: root + "/app", RepoKey: "example.com/me/code",
+	}}})
+	if err != nil || !strings.Contains(ctx.GetProjectContextReply().GetBrief(), "a note from the app") {
+		t.Fatalf("runtime project context: %v, %v", ctx.GetProjectContextReply(), err)
+	}
+	if _, err := d.conn.Call(t.Context(), &pb.Envelope{Body: &pb.Envelope_ReportGitCommits{ReportGitCommits: &pb.ReportGitCommits{
+		EnvId: "runtime", RepoRoot: root, RepoKey: "example.com/me/code", Commits: []*pb.GitCommit{{Id: strings.Repeat("a", 40), Subject: "ship"}},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := callLedger(t, c, ledgerPageRequest(viaRuntime.Id, "", "", 0)).GetLedgerPageReply().Entries; len(got) != 2 {
+		t.Fatalf("ledger of the one project: %v", got)
+	}
+}
+
+// A WSL environment and its runtime share their filesystem; the Windows
+// one is another.
+func TestFilesEnvWSL(t *testing.T) {
+	h := newTestHub(t)
+	d := h.connectWith(t, func(m *pb.DaemonHello) {
+		m.Envs = append(m.Envs,
+			&pb.EnvInfo{EnvId: "wsl:Ubuntu", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "linux", Arch: "amd64", HostKind: herdrHostKind},
+			&pb.EnvInfo{EnvId: "wsl:Ubuntu:runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "linux", Arch: "amd64", HostKind: runtimeHostKind, FilesEnvId: "wsl:Ubuntu"})
+	})
+	got := started(d)
+	wsl := seedProject(t, h, "wsl:Ubuntu", "/home/me/wsl/proj", "")
+	seedProject(t, h, "native", "/home/me/win/proj", "")
+	d.send(t, reportIn("native", ledgerSession("claude:win", "", "/home/me/wsl/proj")))
+	d.send(t, reportIn("wsl:Ubuntu", ledgerSession("claude:wsl", "", "/home/me/wsl/proj/src")))
+	d.send(t, reportIn("wsl:Ubuntu:runtime", ledgerSession("claude:wsl-headless", "", "/home/me/wsl/proj/app")))
+	waitFor(t, "wsl sessions", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.sessions[h.dev.ID+"/wsl:Ubuntu/claude:wsl"] != nil && h.sessions[h.dev.ID+"/wsl:Ubuntu:runtime/claude:wsl-headless"] != nil
+	})
+	h.mu.Lock()
+	for env, id := range map[string]string{"wsl:Ubuntu": "claude:wsl", "wsl:Ubuntu:runtime": "claude:wsl-headless"} {
+		if got := h.sessions[h.dev.ID+"/"+env+"/"+id].sum.ProjectId; got != wsl.Id {
+			t.Errorf("%s/%s in project %q, want %q", env, id, got, wsl.Id)
+		}
+	}
+	if got := h.sessions[h.dev.ID+"/native/claude:win"].sum.ProjectId; got != "" {
+		t.Errorf("a Windows session in the WSL project %q", got)
+	}
+	h.mu.Unlock()
+
+	// Its keeper starts in the WSL runtime, not the Windows one.
+	if _, err := h.askKeeper(&pb.AskKeeper{ProjectId: wsl.Id, Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-got.starts; st.EnvId != "wsl:Ubuntu:runtime" || st.Cwd != "/home/me/wsl/proj" {
+		t.Fatalf("wsl keeper started at %v", st)
+	}
+}
+
+// A daemon that does not report files_env_id: its "runtime" sits beside
+// "native".
+func TestFilesEnvOldDaemon(t *testing.T) {
+	h := newTestHub(t)
+	d := h.connectWith(t, func(m *pb.DaemonHello) {
+		m.Capabilities = append(m.Capabilities, protocol.CapAddProject, protocol.CapLedgerSync)
+		m.Envs = []*pb.EnvInfo{
+			{EnvId: "native", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "darwin", Arch: "arm64", Caps: []string{protocol.EnvCapFolders}},
+			{EnvId: "runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "darwin", Arch: "arm64", HostKind: runtimeHostKind, Caps: []string{protocol.EnvCapFolders}},
+		}
+	})
+	got := started(d)
+	c := projectClient(t, h, ledgerOwner)
+	const root = "/home/me/code"
+	p := callLedger(t, c, addFolderRequest(h.dev.ID, "runtime", root)).GetProject()
+	if p.Locations[0].EnvId != "native" || !slices.Equal(p.Keys, []string{"dir:" + h.dev.ID + ":native:" + root}) {
+		t.Fatalf("old daemon's runtime project: %v", p)
+	}
+	if again := callLedger(t, c, addFolderRequest(h.dev.ID, "native", root)).GetProject(); again.Id != p.Id {
+		t.Fatalf("added twice: %v, %v", p, again)
+	}
+	if _, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: h.dev.ID, EnvId: "native", Launcher: "claude", Cwd: root,
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-got.starts; st.EnvId != "runtime" {
+		t.Fatalf("started in %v", st)
+	}
+}
+
+// What a client or a team starts runs in the runtime environment sharing
+// the filesystem; a plugin's environment is its own.
+func TestStartsGoToTheRuntime(t *testing.T) {
+	h := newTestHub(t)
+	d := h.connectWith(t, func(m *pb.DaemonHello) {
+		m.Envs = append(m.Envs, &pb.EnvInfo{EnvId: "plugin:board", Status: pb.EnvStatus_ENV_STATUS_ONLINE, HostKind: "plugin"})
+	})
+	got := started(d)
+	p := seedProject(t, h, "native", "/home/me/proj", "")
+	owner := h.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	start := func(env string) *pb.StartSession {
+		t.Helper()
+		if _, err := owner.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+			MachineId: h.dev.ID, EnvId: env, Launcher: "claude", Cwd: "/home/me/proj",
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+		return <-got.starts
+	}
+	if st := start("native"); st.EnvId != "runtime" {
+		t.Fatalf("client start in %v", st)
+	}
+	if st := start("runtime"); st.EnvId != "runtime" {
+		t.Fatalf("client start in %v", st)
+	}
+	if st := start("plugin:board"); st.EnvId != "plugin:board" {
+		t.Fatalf("plugin start moved to %v", st)
+	}
+	if _, err := owner.call(t, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{MachineId: h.dev.ID, EnvId: "native"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := <-got.launchers; l.EnvId != "runtime" {
+		t.Fatalf("launchers of %v", l)
+	}
+	if _, err := h.askKeeper(&pb.AskKeeper{ProjectId: p.Id, Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-got.starts; st.EnvId != "runtime" || st.Role != pb.SessionRole_SESSION_ROLE_KEEPER {
+		t.Fatalf("keeper start %v", st)
+	}
+	// A keeper in a terminal spawns its leader in the runtime.
+	h.mu.Lock()
+	h.sessions[h.dev.ID+"/native/claude:k"] = &session{sum: &pb.SessionSummary{
+		Ref: &pb.SessionRef{MachineId: h.dev.ID, EnvId: "native", SessionId: "claude:k"}, HostStatus: pb.HostStatus_HOST_STATUS_IDLE,
+		Role: pb.SessionRole_SESSION_ROLE_KEEPER, ProjectId: p.Id, Cwd: "/home/me/proj",
+	}}
+	h.mu.Unlock()
+	if _, err := h.teamSpawn(h.dev.ID+"/native/claude:k", &pb.TeamSpawn{Prompt: "write the parser"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-got.starts; st.EnvId != "runtime" || st.Role != pb.SessionRole_SESSION_ROLE_LEADER {
+		t.Fatalf("leader start %v", st)
+	}
+}
+
+// A machine without a runtime environment starts nothing, and says how to
+// get one.
+func TestStartWithoutRuntimeFails(t *testing.T) {
+	h := newTestHub(t)
+	d := h.connectWith(t, func(m *pb.DaemonHello) {
+		m.Envs = m.Envs[:1]
+		m.Envs[0].HostKind = herdrHostKind
+	})
+	got := started(d)
+	p := seedProject(t, h, "native", "/home/me/proj", "")
+	owner := h.client(t, pb.DeviceRole_DEVICE_ROLE_OWNER)
+	_, err := owner.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: h.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj",
+	}}})
+	if code(err) != protocol.CodeUnsupported || !strings.Contains(err.Error(), "无界面运行时环境") || !strings.Contains(err.Error(), "[runtime]") {
+		t.Fatalf("client start: %v", err)
+	}
+	if _, err := h.askKeeper(&pb.AskKeeper{ProjectId: p.Id, Text: "hi"}); code(err) != protocol.CodeUnsupported || !strings.Contains(err.Error(), "无界面运行时环境") {
+		t.Fatalf("keeper start: %v", err)
+	}
+	if len(got.starts) != 0 {
+		t.Fatal("fell back to herdr")
+	}
+	// The environment still answers what is not a start.
+	if _, err := owner.call(t, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{ListLaunchers: &pb.ListLaunchers{MachineId: h.dev.ID, EnvId: "native"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := <-got.launchers; l.EnvId != "native" {
+		t.Fatalf("launchers of %v", l)
+	}
+}

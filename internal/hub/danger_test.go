@@ -18,7 +18,7 @@ func permit(allow bool, scope pb.PermissionScope) *pb.Resolution {
 func TestDestructiveWorkerCardIsTheUsers(t *testing.T) {
 	r := keeperLeaderWorker(t)
 	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
-		EnvId: "native",
+		EnvId: r.envOf("claude:s2"),
 		Interaction: &pb.Interaction{
 			Id: "ix_rm", Session: &pb.SessionRef{SessionId: "claude:s2"}, Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
 			Content: &pb.Interaction_Permission{Permission: &pb.PermissionRequest{

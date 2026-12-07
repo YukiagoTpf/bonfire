@@ -34,10 +34,10 @@ struct KeeperTargetsTests {
         #expect(KeeperTargets.projects(ts) == ["tidepool"])
         // The other hub's keeper is not this machine's.
         #expect(ts[1].keeper == nil)
-        #expect(ts[1].whereLine == "还没有 Keeper，会在 mac-mini 上开一个")
+        #expect(ts[1].whereLine == "还没有 tidepool Keeper，会在 mac-mini 上开一个")
         #expect(ts[1].cwd == "/home/me/tidepool")
-        #expect(ts[0].keeper?.id == "work|my-pc/native/k")
-        #expect(ts[0].whereLine == "my-pc 上的 Keeper")
+        #expect(ts[0].keeper?.id == "work|my-pc/native|k")
+        #expect(ts[0].whereLine == "my-pc 上的 tidepool Keeper")
     }
 
     @Test func fromAMachineItsPlaceIsPicked() {

@@ -15,7 +15,7 @@ struct MachineGroupHeader: View {
             HStack(spacing: 8) {
                 Image(systemName: "desktopcomputer")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(group.online ? Color.secondary : Color.tertiary)
+                    .foregroundStyle(group.online ? HierarchicalShapeStyle.secondary : HierarchicalShapeStyle.tertiary)
                     .accessibilityHidden(true)
                 Text(group.name)
                     .font(.footnote.weight(.semibold))
@@ -38,7 +38,7 @@ struct MachineGroupHeader: View {
                     .accessibilityHidden(true)
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.tertiary)
+                    .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .accessibilityHidden(true)
             }

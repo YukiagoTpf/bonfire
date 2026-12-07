@@ -14,6 +14,8 @@ struct HHomePage: View {
     @Environment(\.appActions) private var actions
     @Environment(HAsks.self) private var asks
     @State private var hold = FleetHold()
+    /// R4 machine-group expand/collapse overrides (shared key with Projects tab).
+    @State private var machineExpansion = MachineGroupExpansion()
     /// Where rows first came, so rows stay put while answering/updating (ui-guidelines 7.10).
     @State private var needYouSeen = RowOrder()
     @State private var soloSeen = RowOrder()
@@ -42,6 +44,12 @@ struct HHomePage: View {
         let duplicateNames = AddProjectDisplay.duplicateNames(in: projects)
         let activeFleet = hubs.hub(activeSpaceId ?? "").map { hold.fleet($0) }
         let canAdd = hubs.canAddProject(in: activeSpaceId)
+        // R4: machine-first project groups for this space; the Agents page's
+        // own 需要你 and 独行 sections stay above/below these groups.
+        let machineGroups: [MachineGroup] = activeFleet.map { fleet in
+            MachineGroups.build(hubId: activeSpaceId ?? "", fleet: fleet, projects: projects, sessions: listed)
+        } ?? []
+        let visibleMachineGroups = machineGroups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
         let solo = SteadyRows.rows(HHome.stable(home.shownSolo, seen: soloSeen.places), kept: kept?.solo, live: live)
 
         List {
@@ -85,57 +93,34 @@ struct HHomePage: View {
                     needYouHeader(count: home.asking > 0 ? home.asking : needYou.count)
                 }
             }
-            if !projects.isEmpty || (canAdd && !home.isEmpty) {
-                Section {
-                    if projects.isEmpty {
+            if !visibleMachineGroups.isEmpty {
+                ForEach(visibleMachineGroups) { g in
+                    let defaultExpanded = g.id == visibleMachineGroups.first?.id
+                    let expanded = machineExpansion.isExpanded(g.id, defaultExpanded: defaultExpanded)
+                    Section {
+                        if expanded {
+                            ForEach(g.projects) { p in
+                                projectRow(p, home: home, duplicateNames: duplicateNames, activeFleet: activeFleet)
+                            }
+                        }
+                    } header: {
+                        MachineGroupHeader(group: g, expanded: expanded) {
+                            withAnimation(.snappy) {
+                                machineExpansion.toggle(g.id, defaultExpanded: defaultExpanded)
+                            }
+                        }
+                    }
+                }
+                if canAdd {
+                    Section {
                         Button("添加项目", systemImage: "plus") { actions.addProject(activeSpaceId) }
                             .buttonStyle(.bordered)
-                    } else {
-                        ForEach(projects) { p in
-                            let state = projectTreeState(for: p, children: home.sections.children)
-                            let parts = HProjectParts(project: p, children: home.sections.children)
-                            let note = duplicateNames.contains(p.name)
-                                ? AddProjectDisplay.disambiguator(for: p, fleet: activeFleet)
-                                : nil
-                            let pinned = pinnedSet.contains(p.name)
-                            NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) {
-                                HProjectListRow(project: p, subtitle: parts.subtitle, placeNote: note, state: state)
-                            }
-                            .contextMenu {
-                                ProjectMenu(
-                                    project: p,
-                                    fleet: activeFleet,
-                                    canRemove: hubs.canRemoveProject(p),
-                                    isRemoving: removingProjectId == p.projectId
-                                ) {
-                                    removingProject = p
-                                }
-                            }
-                            .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
-                                withAnimation(.smooth) { pins?.toggle(p.name) }
-                            }
-                        }
                     }
-                } header: {
-                    HStack(spacing: 6) {
-                        Text(projects.isEmpty ? "项目" : "项目 \(projects.count)")
-                        Spacer(minLength: 0)
-                        if canAdd {
-                            Button { actions.addProject(activeSpaceId) } label: {
-                                Image(systemName: "plus")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 44, height: 32, alignment: .trailing)
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("添加项目")
-                        }
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .textCase(nil)
-                    .accessibilityAddTraits(.isHeader)
+                }
+            } else if canAdd && !home.isEmpty {
+                Section {
+                    Button("添加项目", systemImage: "plus") { actions.addProject(activeSpaceId) }
+                        .buttonStyle(.bordered)
                 }
             }
             if home.soloCount > 0 {
@@ -250,6 +235,39 @@ struct HHomePage: View {
 
     private func card(_ s: HubSession) -> Interaction? {
         hubs.hub(s.hubId).flatMap { hold.fleet($0).userCard(s.session) }
+    }
+
+    /// One project row inside a machine group: the same navigation, context
+    /// menu and long-press pin action as the former flat project section.
+    @ViewBuilder
+    private func projectRow(
+        _ p: Project,
+        home: HHome,
+        duplicateNames: Set<String>,
+        activeFleet: Fleet?
+    ) -> some View {
+        let state = projectTreeState(for: p, children: home.sections.children)
+        let parts = HProjectParts(project: p, children: home.sections.children)
+        let note = duplicateNames.contains(p.name)
+            ? AddProjectDisplay.disambiguator(for: p, fleet: activeFleet)
+            : nil
+        let pinned = pins?.names.contains(p.name) ?? false
+        NavigationLink(value: Route.project(p.name, hubId: p.hubId, projectId: p.projectId)) {
+            HProjectListRow(project: p, subtitle: parts.subtitle, placeNote: note, state: state)
+        }
+        .contextMenu {
+            ProjectMenu(
+                project: p,
+                fleet: activeFleet,
+                canRemove: hubs.canRemoveProject(p),
+                isRemoving: removingProjectId == p.projectId
+            ) {
+                removingProject = p
+            }
+        }
+        .accessibilityAction(named: pinned ? "取消置顶" : "置顶") {
+            withAnimation(.smooth) { pins?.toggle(p.name) }
+        }
     }
 
     private func needYouHeader(count: Int) -> some View {

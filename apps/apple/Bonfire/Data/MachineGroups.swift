@@ -79,7 +79,7 @@ enum MachineGroups {
             projectSessionIds.formUnion(p.sessions.map(\.id))
         }
 
-        let groups = machineIds.map { machineId -> MachineGroup in
+        var groups = machineIds.map { machineId -> MachineGroup in
             let machine = fleet.machines[machineId]
             let trimmedName = machine?.name.trimmingCharacters(in: .whitespaces) ?? ""
             let name = trimmedName.isEmpty ? (machineId.isEmpty ? "未知电脑" : machineId) : trimmedName
@@ -107,6 +107,27 @@ enum MachineGroups {
                 waitingCount: waitingCount,
                 runtimeEnvId: runtimeEnv(in: fleet, machineId: machineId)?.envID
             )
+        }
+
+        // Projects with no machine presence (no locations and no sessions) get
+        // a fallback group so they never vanish from a machine-first list.
+        let assignedProjectIds = Set(groups.flatMap { $0.projects.map(\.id) })
+        let orphans = projects.filter {
+            projectBelongsToHub($0, hubId: hubId) && !assignedProjectIds.contains($0.id)
+        }
+        if !orphans.isEmpty {
+            let sortedOrphans = orphans.sorted { $0.lastActiveMs > $1.lastActiveMs }
+            groups.append(MachineGroup(
+                hubId: hubId,
+                machineId: "",
+                name: "未知电脑",
+                online: false,
+                lastActiveMs: sortedOrphans.map(\.lastActiveMs).max() ?? 0,
+                projects: sortedOrphans,
+                solo: [],
+                waitingCount: 0,
+                runtimeEnvId: nil
+            ))
         }
         return order(groups)
     }

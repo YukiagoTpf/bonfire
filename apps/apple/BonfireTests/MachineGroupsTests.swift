@@ -185,6 +185,17 @@ struct MachineGroupsTests {
         #expect(byId["m3"]?.projects.isEmpty == true)
     }
 
+    @Test func projectWithoutMachinePresenceGetsFallbackGroup() {
+        let fleet = makeFleet()
+        let orphan = Project(name: "ghost", sessions: [], hubId: "h", projectId: "p-ghost")
+
+        let groups = MachineGroups.build(hubId: "h", fleet: fleet, projects: [orphan], sessions: [])
+        let fallback = groups.first { $0.machineId.isEmpty }
+        #expect(fallback?.name == "未知电脑")
+        #expect(fallback?.projects.map(\.name) == ["ghost"])
+        #expect(fallback?.online == false)
+    }
+
     @Test func expansionStorePersistsManualOverrides() {
         let suiteName = "bonfire.machine-groups.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

@@ -186,6 +186,7 @@ message Envelope {
     SideQuestion side_question = 804;
     SideQuestionReply side_question_reply = 805;
     ReleaseSession release_session = 806;
+    MoveToHeadless move_to_headless = 807;
 
     LedgerPage ledger_page = 850;
     LedgerPageReply ledger_page_reply = 851;

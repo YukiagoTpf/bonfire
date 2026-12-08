@@ -446,7 +446,81 @@ message SessionSummary {
   // agent stopped making progress at work, or went away in the middle of a
   // turn. Unset: nothing. Old apps ignore it and show the host status.
   SessionTrouble trouble = 82;
+  // Moving this terminal (herdr) session to the headless runtime, or where
+  // it came from (docs/protocol.md §5.11). Set by the hub; unset: nothing
+  // to offer or show. Old apps ignore it.
+  HeadlessMove headless_move = 83;
   uint64 rev = 31;
+}
+
+// How a move to the headless runtime goes on (HeadlessMove.phase).
+enum HeadlessMovePhase {
+  HEADLESS_MOVE_PHASE_UNSPECIFIED = 0;
+  // Checking the runtime can take it, then waiting for the running turn
+  // to end (or interrupting it, MoveToHeadless.interrupt). "等这一轮结束".
+  HEADLESS_MOVE_PHASE_WAITING = 1;
+  // The handoff method only: the old agent writes handoff.md. "写交接".
+  HEADLESS_MOVE_PHASE_HANDOFF = 2;
+  // Ending the terminal session and waiting until it is gone. "结束旧的".
+  HEADLESS_MOVE_PHASE_ENDING = 3;
+  // Starting the headless session. "启动新的".
+  HEADLESS_MOVE_PHASE_STARTING = 4;
+  HEADLESS_MOVE_PHASE_SUCCEEDED = 5;
+  // Stopped; problem says why, old_running whether the old one still runs.
+  HEADLESS_MOVE_PHASE_FAILED = 6;
+  // The start was sent and its answer lost: the hub matches the runtime's
+  // reports and never sends a second start.
+  HEADLESS_MOVE_PHASE_UNKNOWN = 7;
+}
+
+enum HeadlessMoveMethod {
+  HEADLESS_MOVE_METHOD_UNSPECIFIED = 0;
+  // The runtime resumes the same conversation (Claude session, Codex
+  // thread): the full context stays.
+  HEADLESS_MOVE_METHOD_RESUME = 1;
+  // The old agent writes handoff.md; a new conversation starts in the same
+  // folder and reads it first.
+  HEADLESS_MOVE_METHOD_HANDOFF = 2;
+}
+
+// SessionSummary.headless_move (docs/protocol.md §5.11). On a terminal
+// session: the offer and the progress of its move. On the headless
+// session that took over: moved_from.
+message HeadlessMove {
+  // The runtime environment this running terminal session can move to
+  // now; empty: no offer (not hosted by herdr, no runtime environment that
+  // supports headless_move on its machine and filesystem, a Fire Keeper, a
+  // hub link, not running, or a move under way). The hub keeps it current.
+  string target_env_id = 1;
+  // The method the hub expects to use: RESUME when the agent can resume
+  // in the runtime (Claude, Codex) and the session has a native id, else
+  // HANDOFF. The check before ending may still fall back to HANDOFF.
+  HeadlessMoveMethod offer_method = 2;
+  // Unspecified: no move asked for, or one was cancelled.
+  HeadlessMovePhase phase = 3;
+  // The method chosen once the runtime was checked.
+  HeadlessMoveMethod method = 4;
+  // The request asked to interrupt a running turn instead of waiting.
+  bool interrupt = 5;
+  // FAILED and UNKNOWN: why, as a word the apps translate:
+  // "cancelled", "old_busy" (the turn ran past 5 minutes), "target_unavailable",
+  // "handoff_failed", "end_failed", "end_unconfirmed", "start_failed",
+  // "start_unknown", "hub_restarted", "old_changed".
+  string problem = 6;
+  // The machine's own words for the problem, if any (shown under it).
+  string detail = 7;
+  // FAILED: the terminal session still runs (never ended, or started
+  // again in the terminal after the headless start failed).
+  bool old_running = 8;
+  // SUCCEEDED: the headless session that took over. Apps show
+  // "已切到无头 ›" on the old session and open this one.
+  SessionRef replacement = 9;
+  // HANDOFF method: the old agent did not confirm handoff.md.
+  bool handoff_unconfirmed = 10;
+  int64 started_at_ms = 11;
+  int64 updated_at_ms = 12;
+  // On the headless session: the terminal session it took over from.
+  SessionRef moved_from = 13;
 }
 
 enum SessionTroubleKind {

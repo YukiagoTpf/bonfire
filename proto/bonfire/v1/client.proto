@@ -277,6 +277,31 @@ message StartSession {
   string sandbox_mode = 15;
   // Hub-only preflight for replacing a Fire Keeper. Never launches an agent.
   bool validate_fire_keeper_swap = 16;
+  // Hub-only preflight for moving a terminal session to the headless
+  // runtime (docs/protocol.md §5.11), to runtime environments that list
+  // headless_move. Never launches an agent. Checks policy, folder, launcher
+  // (or agent) and options as a start would; with resume_agent_session_id
+  // also that the agent's own store has that conversation in cwd
+  // (not_found otherwise). Reply: Ok.
+  bool validate_headless_move = 17;
+  // Set by the hub for a headless move: when launcher is not configured
+  // here, use the first launcher of this agent ("claude", "codex", ...).
+  string agent = 18;
+}
+
+// Client → hub: move a running terminal (herdr) session to the headless
+// runtime environment of its machine (docs/protocol.md §5.11). Owners
+// only, after both sides announced headless_move. Reply: Ok once the hub
+// has recorded the move; progress comes in SessionSummary.headless_move.
+message MoveToHeadless {
+  SessionRef session = 1;
+  // The session is at work: interrupt the running turn instead of waiting
+  // for it to end (up to 5 minutes). Sent again with interrupt while the
+  // move is still waiting: interrupt now.
+  bool interrupt = 2;
+  // Stop a move that is still waiting for the turn to end; later phases
+  // answer conflict.
+  bool cancel = 3;
 }
 
 // Not used: files go up with POST /v1/uploads and are sent as attachments.

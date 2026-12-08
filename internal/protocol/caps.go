@@ -72,6 +72,12 @@ const (
 	// Removing a project from an app (docs/ledger.md §2.8): RemoveProject.
 	// A hub with ledger support announces it to owners that requested it.
 	CapRemoveProject = "remove_project"
+	// Moving a terminal session to the headless runtime (docs/protocol.md
+	// §5.11): MoveToHeadless and SessionSummary.headless_move. The hub
+	// announces it to owners that announced it; a runtime environment lists
+	// it in EnvInfo.caps when it answers StartSession.validate_headless_move
+	// and StartSession.agent.
+	CapHeadlessMove = "headless_move"
 )
 
 // What clients may do in an environment whose host is not herdr: a

@@ -64,6 +64,45 @@ func TestAgyAskQuestionReplay(t *testing.T) {
 	}
 }
 
+func TestAgyInteractionPermissionReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name, pick, want string
+	}{
+		{"id", "1", `{"outcome":{"outcome":"selected","optionId":"1"}}`},
+		{"label", "Needs review", `{"outcome":{"outcome":"selected","optionId":"2"}}`},
+		{"cancel", "", `{"outcome":{"outcome":"cancelled"}}`},
+		{"stop", "", `{"outcome":{"outcome":"cancelled"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := loadFixtureTransport(t, "agy/22-interaction-question.jsonl")
+			r, ctx := openAgyQuestionTest(t, tr)
+			opened := receiveAgyInteraction(t, ctx, r)
+			if opened.Kind != runtime.InteractionQuestion || len(opened.Questions) != 1 {
+				t.Fatalf("got %s, want single question card", opened.Kind)
+			}
+			q := opened.Questions[0]
+			if q.ID != "interaction_example" || q.Question != "How was the check?" || q.MultiSelect ||
+				q.AllowCustom || len(q.Options) != 2 || q.Options[1].Value != "2" {
+				t.Fatalf("unexpected question: %+v", q)
+			}
+			if tc.name == "stop" {
+				if _, err := r.Interrupt(ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				res := runtime.Resolution{Kind: runtime.InteractionQuestion, Cancel: tc.pick == ""}
+				if !res.Cancel {
+					res.Answers = []runtime.QuestionAnswer{{QuestionID: q.ID, Selected: []string{tc.pick}}}
+				}
+				if err := r.Respond(ctx, opened.ID, res); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertAgyReply(t, tr, `"request-1"`, tc.want)
+		})
+	}
+}
+
 func openAgyQuestionTest(t *testing.T, tr *runtimetest.ReplayTransport) (runtime.Runner, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -1215,6 +1215,8 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 
 Agy 的 ACP `ask_question` 表单按 `qN` 数字顺序转成提问卡。选项回传原始值，多选用数组。自定义文字写入 `qN_other`，多选可同时回传选项和文字。取消回 `action: "cancel"`。其它 schema 走表单卡。
 
+Agy 的 `interaction_*` 单选在 ACP 权限请求里传送。所有选项都是 `allow_once` 且没有安全警告时，转成单选提问卡。回答回传原始 `optionId`，关闭卡片或打断回 `cancelled`。普通审批走权限卡。
+
 结果：
 
 - 成功：hub 把交互标为 `resolved`，通过 `fleet` 推给所有端。其它端收到以后立刻收起卡片，显示「已在 某设备 上回答：允许」。

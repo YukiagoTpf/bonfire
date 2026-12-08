@@ -125,6 +125,17 @@ func extractAgyQuestions(p elicitationCreateParams) ([]runtime.Question, []strin
 
 func (f *agyFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method string, params json.RawMessage) bool {
 	switch method {
+	case "session/request_permission":
+		var p requestPermissionParams
+		if json.Unmarshal(params, &p) != nil {
+			return false
+		}
+		q, ok := extractAgyPermissionQuestion(p)
+		if !ok {
+			return false
+		}
+		openAgyQuestion(r, id, p.SessionID, q.ID, "perm:"+q.ID, q.Question, []runtime.Question{q}, nil)
+		return true
 	case "elicitation/create", "session/elicitation", "_session/elicitation":
 		var p elicitationCreateParams
 		if json.Unmarshal(params, &p) != nil {
@@ -144,6 +155,28 @@ func (f *agyFlavor) HandleExtRequest(r *acpRunner, id json.RawMessage, method st
 	default:
 		return false
 	}
+}
+
+func extractAgyPermissionQuestion(p requestPermissionParams) (runtime.Question, bool) {
+	if !strings.HasPrefix(p.ToolCall.ToolCallID, "interaction_") || len(p.Options) == 0 {
+		return runtime.Question{}, false
+	}
+	q := runtime.Question{
+		ID:       p.ToolCall.ToolCallID,
+		Header:   "Question",
+		Question: firstToolValue(strings.TrimSpace(p.ToolCall.Title), "Choose an option."),
+	}
+	seen := make(map[string]bool, len(p.Options))
+	for _, o := range p.Options {
+		if strings.TrimSpace(o.OptionID) == "" || seen[o.OptionID] || o.Kind != "allow_once" ||
+			o.Meta["agy.security.warning"] != nil {
+			return runtime.Question{}, false
+		}
+		seen[o.OptionID] = true
+		label := firstToolValue(strings.TrimSpace(o.Name), o.OptionID)
+		q.Options = append(q.Options, runtime.QuestionOption{Value: o.OptionID, Label: label})
+	}
+	return q, true
 }
 
 func openAgyQuestion(r *acpRunner, rpcID json.RawMessage, sessionID, toolID, nativeKey, title string, questions []runtime.Question, required []string) {
@@ -246,7 +279,29 @@ func agyFormAnswer(questions []runtime.Question, answers []runtime.QuestionAnswe
 }
 
 func (f *agyFlavor) RespondInteraction(_ *acpRunner, _ context.Context, ix pendingInteraction, res runtime.Resolution) (bool, []byte, error) {
-	if ix.Kind != runtime.InteractionQuestion || !strings.HasPrefix(ix.NativeKey, "form:") {
+	if ix.Kind != runtime.InteractionQuestion {
+		return false, nil, nil
+	}
+	if strings.HasPrefix(ix.NativeKey, "perm:") {
+		q := ix.Opened.Questions[0]
+		if len(res.Answers) != 1 {
+			return true, nil, runtime.ErrInvalidOption
+		}
+		a := res.Answers[0]
+		if (a.QuestionID != q.ID && (a.QuestionID != "" || a.Question != q.Question)) ||
+			len(a.Selected) != 1 || strings.TrimSpace(a.Text) != "" {
+			return true, nil, runtime.ErrInvalidOption
+		}
+		value, ok := agyAnswerOption(q, a.Selected[0])
+		if !ok {
+			return true, nil, runtime.ErrInvalidOption
+		}
+		b, err := marshalResponse(ix.RPCID, map[string]any{
+			"outcome": map[string]any{"outcome": "selected", "optionId": value},
+		}, nil)
+		return true, b, err
+	}
+	if !strings.HasPrefix(ix.NativeKey, "form:") {
 		return false, nil, nil
 	}
 	content, err := agyFormAnswer(ix.Opened.Questions, res.Answers)
@@ -264,8 +319,13 @@ func (f *agyFlavor) RespondInteraction(_ *acpRunner, _ context.Context, ix pendi
 }
 
 func (f *agyFlavor) CancelInteraction(ix pendingInteraction) ([]byte, bool) {
-	if ix.Kind == runtime.InteractionQuestion && strings.HasPrefix(ix.NativeKey, "form:") {
-		ix.Kind = runtime.InteractionForm
+	if ix.Kind == runtime.InteractionQuestion {
+		switch {
+		case strings.HasPrefix(ix.NativeKey, "form:"):
+			ix.Kind = runtime.InteractionForm
+		case strings.HasPrefix(ix.NativeKey, "perm:"):
+			ix.Kind = runtime.InteractionPermission
+		}
 	}
 	return f.baseFlavor.CancelInteraction(ix)
 }

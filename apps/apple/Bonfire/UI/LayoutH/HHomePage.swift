@@ -106,10 +106,24 @@ struct HHomePage: View {
                             ForEach(g.projects) { p in
                                 projectRow(p, home: home, duplicateNames: duplicateNames, activeFleet: activeFleet)
                             }
-                            // R4: this machine's 独行 sessions fold under its group.
-                            ForEach(g.solo) { s in
-                                HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
-                                    .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
+                            // R4: this machine's 独行 sessions collapse into one project-like row
+                            // and expand in place one level indented (ui-guidelines 1.9, 4.3, 7.6).
+                            if !g.solo.isEmpty {
+                                let soloId = HSoloGroup.expansionId(for: g.id)
+                                let soloExpanded = machineExpansion.isExpanded(soloId, defaultExpanded: false)
+                                let soloSummary = HSoloGroup(sessions: g.solo, children: home.sections.children)
+                                HSoloGroupRow(summary: soloSummary, expanded: soloExpanded, style: .phoneList) {
+                                    withAnimation(.snappy) {
+                                        machineExpansion.toggle(soloId, defaultExpanded: false)
+                                    }
+                                }
+                                if soloExpanded {
+                                    ForEach(g.solo) { s in
+                                        HSoloRow(hubs: hubs, item: s, card: card(s), onOpen: { open(s) })
+                                            .padding(.leading, HSoloGroupRow.Style.phoneList.childIndent)
+                                            .sessionActions(s, hubs: hubs, board: board, onEnd: { ending = $0 })
+                                    }
+                                }
                             }
                         }
                     } header: {

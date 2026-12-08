@@ -3,6 +3,7 @@ package runtimeenv
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -24,19 +25,45 @@ import (
 //     (ItemsReport.Rewritten) when the adapter resets the batch or its
 //     transcript has no stable anchors (HistoryBatch.UnstableAnchors).
 
+// Store readers have no launcher parameter. Give them the same store
+// environment as the process that writes the conversation.
+type launcherStoreHost struct {
+	runtime.Host
+	env map[string]string
+}
+
+func (e *Env) storeHost(l runtime.LauncherConfig) runtime.Host {
+	if len(l.Env) == 0 {
+		return e.host
+	}
+	return launcherStoreHost{Host: e.host, env: l.Env}
+}
+
+func (h launcherStoreHost) BaseEnv() map[string]string {
+	return runtime.SanitizeEnv(h.Host.BaseEnv(), h.env)
+}
+
+func (h launcherStoreHost) Exec(ctx context.Context, spec runtime.LaunchSpec) (runtime.ExecStream, error) {
+	env := maps.Clone(h.env)
+	maps.Copy(env, spec.Env)
+	spec.Env = env
+	return h.Host.Exec(ctx, spec)
+}
+
 // readNativeHistory reads the session's transcript after cursor, bounded
 // by importTimeout. It returns nil when the adapter cannot read history.
 func (e *Env) readNativeHistory(ctx context.Context, s *rtSession, historyID, cursor string) *runtime.HistoryBatch {
 	e.mu.Lock()
 	ad := s.adapter
 	ref := s.ref
+	launcher := s.launcher
 	e.mu.Unlock()
 	if ad == nil || !ad.Caps().ReadNativeHistory || ref.NativeID == "" || isProvisionalID(ref.NativeID) {
 		return nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, e.importTimeout)
 	defer cancel()
-	batch, err := ad.ReadHistory(rctx, e.host, ref, historyID, cursor)
+	batch, err := ad.ReadHistory(rctx, e.storeHost(launcher), ref, historyID, cursor)
 	if err != nil {
 		e.log.Warn("cannot read the agent's transcript", "session", s.id, "err", err)
 		return nil

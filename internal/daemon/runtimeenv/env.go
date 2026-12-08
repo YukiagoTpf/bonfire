@@ -100,6 +100,7 @@ var runtimeEnvCaps = []string{
 	// (the daemon uses its memory directory, docs/ledger.md §6).
 	protocol.CapLedger,
 	protocol.CapFireKeeperSwap,
+	protocol.CapHeadlessMove,
 	protocol.EnvCapStart,
 	protocol.EnvCapSend,
 	protocol.EnvCapInterrupt,
@@ -1423,7 +1424,7 @@ func (e *Env) fallbackImportHistory(ctx context.Context, ad runtime.Adapter, rec
 	_ = e.holders.Cleanup(ctx, h.HolderID)
 
 	if ad != nil && ad.Caps().ReadNativeHistory && rec.State.Ref.NativeID != "" {
-		batch, err := ad.ReadHistory(ctx, e.host, rec.State.Ref, rec.State.HistoryID, "")
+		batch, err := ad.ReadHistory(ctx, e.storeHost(rec.State.Launcher), rec.State.Ref, rec.State.HistoryID, "")
 		if err == nil && batch != nil && len(batch.Events) > 0 {
 			s := e.sessionFromRecord(ad, rec)
 			s.closed = true
@@ -1692,6 +1693,7 @@ func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor u
 	cur := s.itemCursor
 	ad := s.adapter
 	ref := s.ref
+	launcher := s.launcher
 	options := s.options
 
 	var buffered []*pb.Item
@@ -1737,7 +1739,7 @@ func (e *Env) buildReplayReport(ctx context.Context, s *rtSession, afterCursor u
 	// B12: gap detected — try full native history first, otherwise rewrite with
 	// surviving buffered items so hub replaces cleanly instead of silently gapping.
 	if ad != nil && ad.Caps().ReadNativeHistory && ref.NativeID != "" {
-		if batch, err := ad.ReadHistory(ctx, e.host, ref, hist, ""); err == nil && batch != nil && len(batch.Events) > 0 {
+		if batch, err := ad.ReadHistory(ctx, e.storeHost(launcher), ref, hist, ""); err == nil && batch != nil && len(batch.Events) > 0 {
 			now := e.now()
 			var full []*pb.Item
 			for _, ev := range batch.Events {
@@ -1901,7 +1903,7 @@ func (e *Env) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Envelope
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_FolderCheck{FolderCheck: r}}, err)
 	case *pb.Envelope_StartSession:
 		sum, err := e.startSession(ctx, b.StartSession)
-		if b.StartSession.GetValidateFireKeeperSwap() {
+		if b.StartSession.GetValidateFireKeeperSwap() || b.StartSession.GetValidateHeadlessMove() {
 			return nil, err
 		}
 		return wrapEnv(&pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: sum}}, err)
@@ -2039,22 +2041,26 @@ func (e *Env) launcherListLocked() *pb.LauncherList {
 	return out
 }
 
-func (e *Env) findLauncher(name string, resumeID string, role pb.SessionRole) (runtime.LauncherConfig, bool) {
+func (e *Env) findLauncher(name, agent, resumeID string, role pb.SessionRole) (runtime.LauncherConfig, bool) {
 	for _, l := range e.launchers {
 		if l.Name == name && name != "" {
 			return cloneLauncher(l), true
 		}
 	}
-	if name == "" && resumeID != "" {
+	fallbackAgent := agent
+	if fallbackAgent == "" && name == "" {
 		if prefix, _, ok := strings.Cut(resumeID, ":"); ok {
-			for _, l := range e.launchers {
-				if string(l.Agent) == prefix {
-					return cloneLauncher(l), true
-				}
+			fallbackAgent = prefix
+		}
+	}
+	if fallbackAgent != "" {
+		for _, l := range e.launchers {
+			if string(l.Agent) == fallbackAgent {
+				return cloneLauncher(l), true
 			}
 		}
 	}
-	if name == "" && role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
+	if name == "" && agent == "" && role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED {
 		for _, l := range e.launchers {
 			if l.Agent == runtime.KindClaude && e.adapters[l.Agent] != nil {
 				return cloneLauncher(l), true
@@ -2075,10 +2081,11 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 	if e.policy.DisableStartSession {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑禁止新建会话")
 	}
-	if m.GetValidateFireKeeperSwap() && e.policy.DisableSend {
+	validateMove := m.GetValidateHeadlessMove()
+	if (m.GetValidateFireKeeperSwap() || validateMove) && e.policy.DisableSend {
 		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑禁止发送消息")
 	}
-	l, ok := e.findLauncher(m.GetLauncher(), m.GetResumeAgentSessionId(), m.GetRole())
+	l, ok := e.findLauncher(m.GetLauncher(), m.GetAgent(), m.GetResumeAgentSessionId(), m.GetRole())
 	if !ok {
 		if m.GetLauncher() == "" {
 			return nil, protocol.Errorf(protocol.CodeInvalid, "这台电脑上没有可用的启动配置")
@@ -2108,7 +2115,7 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 			return nil, protocol.Errorf(protocol.CodeInvalid, "附件编号无效")
 		}
 	}
-	if useMemoryDir {
+	if useMemoryDir && !validateMove {
 		if err := ensureFireKeeperMemory(cwd); err != nil {
 			e.log.Warn("cannot open Fire Keeper memory directory", "err", err)
 			return nil, protocol.Errorf(protocol.CodeForbidden, "无法打开 Fire Keeper 的记忆目录")
@@ -2123,13 +2130,25 @@ func (e *Env) startSession(ctx context.Context, m *pb.StartSession) (*pb.Session
 		}
 		return nil, nil
 	}
+	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+		return nil, protocol.Errorf(protocol.CodeForbidden, "这台电脑无法打开该工作目录")
+	}
 
 	resumeNative := m.GetResumeAgentSessionId()
 	if prefix, rest, cut := strings.Cut(resumeNative, ":"); cut && prefix == string(l.Agent) {
 		resumeNative = rest
 	}
+	if resumeNative == "" && m.GetResumeAgentSessionId() != "" {
+		return nil, protocol.Errorf(protocol.CodeInvalid, "要恢复的会话编号无效")
+	}
 	if resumeNative != "" && !ad.Caps().Resume {
 		return nil, protocol.Errorf(protocol.CodeUnsupported, "%s 不支持恢复历史会话", l.Agent)
+	}
+	if validateMove {
+		if resumeNative == "" {
+			return nil, nil
+		}
+		return nil, e.validateHeadlessResume(ctx, ad, l, cwd, resumeNative)
 	}
 
 	permMode, sandboxMode := splitLegacyPermissionMode(m.GetPermissionMode(), m.GetSandboxMode())
@@ -2219,11 +2238,14 @@ func (e *Env) openNewSession(
 	}
 	token := randomHex(16)
 	guide := ""
-	if e.teamGuide != nil && m != nil && m.GetRole() != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && resumeNativeID == "" {
-		guide = e.teamGuide(m.GetRole())
+	role := m.GetRole()
+	teamResume := role == pb.SessionRole_SESSION_ROLE_KEEPER || role == pb.SessionRole_SESSION_ROLE_LEADER
+	withContext := resumeNativeID == "" || teamResume
+	if e.teamGuide != nil && role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED && withContext {
+		guide = e.teamGuide(role)
 	}
 	cursor := ""
-	if resumeNativeID == "" && forkFrom == nil && m.GetRole() != pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
+	if withContext && forkFrom == nil && role != pb.SessionRole_SESSION_ROLE_FIRE_KEEPER {
 		if background := e.projectContext(ctx, cwd, false, ""); background != nil && background.GetBrief() != "" {
 			projectGuide := projectBriefHeader + background.GetBrief()
 			if guide == "" {
@@ -2231,7 +2253,7 @@ func (e *Env) openNewSession(
 			} else {
 				guide = joinPendingPrompt(guide, projectGuide)
 			}
-			if m.GetRole() == pb.SessionRole_SESSION_ROLE_KEEPER {
+			if role == pb.SessionRole_SESSION_ROLE_KEEPER {
 				cursor = background.GetLastId()
 			}
 		}
@@ -2324,12 +2346,7 @@ func (e *Env) openNewSession(
 	if m != nil && m.GetTaskTitle() != "" {
 		title = m.GetTaskTitle()
 	}
-	role := pb.SessionRole_SESSION_ROLE_UNSPECIFIED
-	parent := ""
-	if m != nil {
-		role = m.GetRole()
-		parent = m.GetParentPaneId()
-	}
+	parent := m.GetParentPaneId()
 
 	loopDone := make(chan struct{})
 	s := &rtSession{
@@ -3670,7 +3687,7 @@ func (e *Env) listModels(ctx context.Context, m *pb.ListModels) (*pb.ModelList, 
 		return out, nil
 	}
 
-	l, ok := e.findLauncher(m.GetLauncher(), "", pb.SessionRole_SESSION_ROLE_UNSPECIFIED)
+	l, ok := e.findLauncher(m.GetLauncher(), "", "", pb.SessionRole_SESSION_ROLE_UNSPECIFIED)
 	if !ok {
 		if m.GetLauncher() == "" {
 			return nil, protocol.Errorf(protocol.CodeInvalid, "这台电脑上没有可用的启动配置")
@@ -3852,10 +3869,11 @@ func (e *Env) sourceItems(ctx context.Context, m *pb.SourceItemsRequest) (*pb.So
 	}
 	ad := s.adapter
 	ref := s.ref
+	launcher := s.launcher
 	e.mu.Unlock()
 
 	if len(page.Items) == 0 && after == 0 && ad != nil && ad.Caps().ReadNativeHistory {
-		batch, err := ad.ReadHistory(ctx, e.host, ref, m.GetHistory(), m.GetAfterCursor())
+		batch, err := ad.ReadHistory(ctx, e.storeHost(launcher), ref, m.GetHistory(), m.GetAfterCursor())
 		if err == nil && batch != nil {
 			page.History = batch.HistoryID
 			page.Cursor = batch.Cursor

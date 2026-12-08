@@ -557,6 +557,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
               envs={hub.envs}
               machines={hub.machines}
               machineId={localMachine}
+              initialEnvKey={activeRepo?.machineKey}
               locations={projectById(hub, activeRepo?.projectId)?.locations}
               transport={transport}
               close={() => setLaunching(false)}

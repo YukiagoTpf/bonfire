@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { baseSnapshot } from "@/dev/fixtures/base";
 
 import { middleTruncate } from "./format";
-import { isListed, keeperHome, keeperState, lastWords, leadersOf } from "./selectors";
+import { isListed, keeperHome, keeperState, lastWords, leadersOf, projectRuntimeIssue, projectTargetScope } from "./selectors";
 
 // The Keeper-first home (docs/layout.md 11.2): Workers never show, a waiting
 // Leader is listed once, the SuperAgent is its own card.
@@ -63,6 +63,19 @@ describe("Keeper helpers", () => {
     expect(keeperState(snapshot, { ...get("claude:k-notes"), attention: "working" })).toEqual({ tone: "working", text: "工作中" });
     expect(keeperState(snapshot, get("claude:k-notes"))).toEqual({ tone: "idle", text: "空闲" });
   });
+  it("uses the project's own location and the selected machine scope, not the latest session env", () => {
+    const snap = baseSnapshot();
+    expect(projectTargetScope(snap, "acme-api")?.key).toBe("m-1/native");
+    expect(projectTargetScope(snap, "acme-api", "m-2/wsl:Ubuntu")?.key).toBe("m-2/wsl:Ubuntu");
+    expect(projectRuntimeIssue(snap, "acme-api")).toBeUndefined();
+
+    for (const env of snap.envs) if (env.machineId === "m-1" && env.hostKind === "runtime") env.online = false;
+    expect(projectRuntimeIssue(snap, "acme-api")).toBe("offline");
+
+    snap.envs = snap.envs.filter((env) => !(env.machineId === "m-1" && env.hostKind === "runtime"));
+    expect(projectRuntimeIssue(snap, "acme-api")).toBe("missing");
+  });
+
   it("cuts a path in the middle so its end stays", () => {
     expect(middleTruncate("src/server/auth/session/refresh.ts", 24)).toBe("src/…/session/refresh.ts");
     expect(middleTruncate("short.ts", 24)).toBe("short.ts");

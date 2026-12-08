@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
-import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
-import { projectById, projectKeepers, projectRuntime, projectTargetScope, smithMachine } from "@/model/selectors";
+import { RUNTIME_DISABLED_MESSAGE, RUNTIME_OFFLINE_MESSAGE } from "@/model/machine";
+import { projectById, projectKeepers, projectRuntimeIssue, smithMachine } from "@/model/selectors";
 import { NAMES } from "@/model/names";
 import { failureText, putBack } from "@/model/transport";
 import { Button } from "@/ui/Button";
@@ -47,11 +47,14 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
     ? `${keeper.machine} · ${keeper.attention === "working" ? "工作中，等这轮结束再发" : "空闲"}`
     : `还没有 ${name}，会在 ${smithMachine(hub, project) ?? "这台电脑"} 上开一个`;
   const trimmed = draft.trim();
-  const missingRuntime = Boolean(project && !keeper && projectTargetScope(hub, project) && !projectRuntime(hub, project));
-  const canSend = Boolean(project && trimmed.length > 0 && !busy) && !missingRuntime;
+  const runtimeIssue = project && !keeper ? projectRuntimeIssue(hub, project) : undefined;
+  const blockingMessage = runtimeIssue === "missing"
+    ? RUNTIME_DISABLED_MESSAGE
+    : runtimeIssue === "offline" ? RUNTIME_OFFLINE_MESSAGE : undefined;
+  const canSend = Boolean(project && trimmed.length > 0 && !busy) && !blockingMessage;
 
   const submit = () => {
-    if (!project || !trimmed || busy) return;
+    if (!canSend) return;
     const text = trimmed;
     setBusy(true);
     setResult(null);
@@ -129,7 +132,7 @@ export function DispatchSheet({ open, onOpenChange, onOpen, project: given }: { 
                 placeholder={`告诉 ${name} 要做什么`}
               />
             </Field>
-            {missingRuntime ? <Notice tone="warning">{RUNTIME_DISABLED_MESSAGE}</Notice> : null}
+            {blockingMessage ? <Notice tone="warning">{blockingMessage}</Notice> : null}
             {result ? (
               <Notice
                 tone={result.tone}

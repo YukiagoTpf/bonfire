@@ -10,6 +10,7 @@ import {
   mapAddProjectHubError,
   mapBrowseFoldersHubError,
 } from "@/model/addProject";
+import { RUNTIME_DISABLED_MESSAGE, machineScopeKey, runtimeForScope } from "@/model/machine";
 import { mapRemoveProjectHubError, REMOVE_PROJECT_MAYBE } from "@/model/removeProject";
 import { FIRE_KEEPER_FAMILY, MAX_AVATAR_BYTES } from "@/model/avatarImage";
 import { canEditAttentionRules, validAttentionRules } from "@/model/attentionRules";
@@ -1269,7 +1270,7 @@ export class HubTransport implements Transport {
    * (docs/protocol.md §5.7). Always on a computer, as the apps do: the
    * Keeper's, else where the project last ran (docs/layout.md 11.2).
    */
-  async askKeeper(projectId: string, text: string): Promise<string | undefined> {
+  async askKeeper(projectId: string, text: string, machineKey?: string): Promise<string | undefined> {
     const project = this.fleet.projects.get(projectId);
     const canonicalProjectId = this.caps.ledger && project ? project.id : undefined;
     const inProject = [...this.fleet.sessions.values()].filter((s) =>
@@ -1282,16 +1283,28 @@ export class HubTransport implements Transport {
     const keeper = inProject.find((s) => s.role === SessionRole.KEEPER && s.hostStatus !== HostStatus.NOT_RUNNING);
     const last = [...inProject].sort((a, b) => Number(b.updatedAtMs - a.updatedAtMs))[0];
     const where = keeper ?? last;
-    const loc = project?.locations[0];
+    const view = this.snapshot.projects.find((p) => p.id === projectId);
+    const locations = view?.locations ?? [];
+    const key = machineKey?.startsWith("machine:") ? machineKey.slice("machine:".length) : machineKey;
+    const loc = key
+      ? locations.find((location) => machineScopeKey(location.machineId, location.envId) === key)
+      : locations[0];
+    const scopeKey = loc
+      ? machineScopeKey(loc.machineId, loc.envId)
+      : key ?? (where?.ref ? machineScopeKey(where.ref.machineId, where.ref.envId) : undefined);
+    const slash = scopeKey?.indexOf("/") ?? -1;
+    const scope = scopeKey && slash > 0 ? { key: scopeKey, machineId: scopeKey.slice(0, slash) } : undefined;
+    const runtime = scope ? runtimeForScope(this.snapshot.envs, scope) : undefined;
+    if (!keeper && !runtime) throw new Error(RUNTIME_DISABLED_MESSAGE);
     const reply = await plain(
       this.link.call({
         case: "askKeeper",
         value: create(AskKeeperSchema, {
           project: where?.workspaceName || project?.name || projectId,
           ...(canonicalProjectId ? { projectId: canonicalProjectId } : {}),
-          machineId: where?.ref?.machineId ?? loc?.machineId ?? "",
-          envId: where?.ref?.envId ?? loc?.envId ?? "",
-          cwd: keeper ? "" : (last?.cwd ?? loc?.dir ?? ""),
+          machineId: runtime?.machineId ?? "",
+          envId: runtime?.envId ?? "",
+          cwd: keeper ? "" : (loc?.dir ?? last?.cwd ?? ""),
           text,
         }),
       }, KEEPER_TIMEOUT),

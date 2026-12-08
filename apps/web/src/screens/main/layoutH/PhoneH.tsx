@@ -182,17 +182,20 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
 
   const canLaunch = canOpenNewSession(hub);
 
-  const activeProjectId = useMemo(() => {
-    for (let i = stack.length - 1; i >= 0; i--) {
-      const f = stack[i]!;
-      if (f.kind === "project" || f.kind === "no-smith") {
-        const repo = repos.find((r) => r.key === f.repoKey);
-        return repo?.projectId ?? repo?.project;
-      }
-      if (f.kind === "project-page") return f.id;
+  let activeProjectId: string | undefined;
+  let activeRepo: Repo | undefined;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const frame = stack[i]!;
+    if (frame.kind === "project" || frame.kind === "no-smith") {
+      activeRepo = repos.find((item) => item.key === frame.repoKey);
+      activeProjectId = activeRepo?.projectId ?? activeRepo?.project;
+      break;
     }
-    return undefined;
-  }, [stack, repos]);
+    if (frame.kind === "project-page") {
+      activeProjectId = frame.id;
+      break;
+    }
+  }
 
   const currentScreenBackLabel = (frame: PhoneFrame | undefined): string => {
     if (!frame) return rootTitle;
@@ -563,6 +566,7 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
               envs={hub.envs}
               machines={hub.machines}
               machineId={localMachine}
+              initialEnvKey={activeRepo?.machineKey}
               locations={projectById(hub, activeProjectId)?.locations}
               transport={transport}
               close={() => setLaunching(false)}

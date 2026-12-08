@@ -150,6 +150,12 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
     return undefined;
   }, [detail, leftStack, repos]);
 
+  const activeRepo = useMemo(() => {
+    if (detail.kind === "no-smith") return repos.find((repo) => repo.key === detail.repoKey);
+    const topLeft = leftStack[leftStack.length - 1];
+    return topLeft?.kind === "project" ? repos.find((repo) => repo.key === topLeft.repoKey) : undefined;
+  }, [detail, leftStack, repos]);
+
   const openDispatch = (projectId?: string) => {
     setDispatchProject(projectId);
     setDispatching(true);
@@ -525,6 +531,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
               envs={hub.envs}
               machines={hub.machines}
               machineId={localMachine}
+              initialEnvKey={activeRepo?.machineKey}
               locations={projectById(hub, activeProjectId)?.locations}
               transport={transport}
               close={() => setLaunching(false)}

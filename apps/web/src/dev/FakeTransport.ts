@@ -709,7 +709,7 @@ export class FakeTransport implements Transport {
     });
   }
 
-  async askKeeper(projectId: string, text: string): Promise<string | undefined> {
+  async askKeeper(projectId: string, text: string, _machineKey?: string): Promise<string | undefined> {
     await this.pause(200);
     this.failIfAsked("连不上 Firelink，再点一次");
     const inProject = (s: SessionView) => s.projectId === projectId || s.project === projectId;

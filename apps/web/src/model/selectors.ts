@@ -3,7 +3,7 @@
 // it on fixtures and stay pure so they can be tested.
 
 import { homeSessions } from "./boards";
-import { runtimeForScope, scopeForLocation, scopeForSession, type MachineScope } from "./machine";
+import { runtimeForScope, machineScopeKey, scopeForLocation, type MachineScope } from "./machine";
 import { NAMES } from "./names";
 import { hasUserTrouble, isLiveOrUserTroubled } from "./trouble";
 import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
@@ -50,31 +50,57 @@ export function projectKeepers(snapshot: HubSnapshot, projectId: string): Sessio
   return snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId && s.role === "keeper" && isLiveOrUserTroubled(snapshot, s));
 }
 
+/** The project's own registered location, optionally the selected machine group's copy. */
+export function projectLocation(snapshot: HubSnapshot, projectId: string, machineKey?: string) {
+  const locations = projectById(snapshot, projectId)?.locations ?? [];
+  if (!machineKey) return locations[0];
+  const key = machineKey.startsWith("machine:") ? machineKey.slice("machine:".length) : machineKey;
+  return locations.find((location) => machineScopeKey(location.machineId, location.envId) === key);
+}
+
 /**
- * The computer a new Keeper of the project starts on, as the hub is asked
- * (net/HubTransport askKeeper): the running Keeper's, else where the
- * project last ran, else its first known location.
+ * The computer a new Keeper of the project starts on. Use the project's own
+ * location, never the latest session's environment (R1/R2).
  */
-export function smithMachine(snapshot: HubSnapshot, projectId: string): string | undefined {
-  const keeper = projectKeepers(snapshot, projectId)[0];
-  if (keeper) return keeper.machine || undefined;
-  const last = snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  return last?.machine || projectById(snapshot, projectId)?.locations[0]?.machineName || undefined;
+export function smithMachine(snapshot: HubSnapshot, projectId: string, machineKey?: string): string | undefined {
+  const location = projectLocation(snapshot, projectId, machineKey);
+  if (location) return location.machineName || location.machineId;
+  return projectKeepers(snapshot, projectId)[0]?.machine || undefined;
 }
 
 /** The filesystem where a new Keeper for this project will start, when it can be known. */
-export function projectTargetScope(snapshot: HubSnapshot, projectId: string): MachineScope | undefined {
-  const last = snapshot.sessions
-    .filter((s) => sessionProjectKey(snapshot, s) === projectId)
-    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  if (last) return scopeForSession(snapshot, last);
-  const location = projectById(snapshot, projectId)?.locations[0];
-  return location ? scopeForLocation(location) : undefined;
+export function projectTargetScope(snapshot: HubSnapshot, projectId: string, machineKey?: string): MachineScope | undefined {
+  const location = projectLocation(snapshot, projectId, machineKey);
+  if (location) return scopeForLocation(location);
+  if (!machineKey) return undefined;
+  const key = machineKey.startsWith("machine:") ? machineKey.slice("machine:".length) : machineKey;
+  const slash = key.indexOf("/");
+  if (slash <= 0) return undefined;
+  const machineId = key.slice(0, slash);
+  return {
+    key,
+    machineId,
+    machineName: snapshot.machines.find((machine) => machine.id === machineId)?.name ?? machineId,
+  };
 }
 
-export function projectRuntime(snapshot: HubSnapshot, projectId: string) {
-  const scope = projectTargetScope(snapshot, projectId);
+export function projectRuntime(snapshot: HubSnapshot, projectId: string, machineKey?: string) {
+  const scope = projectTargetScope(snapshot, projectId, machineKey);
   return scope ? runtimeForScope(snapshot.envs, scope) : undefined;
+}
+
+/** Why a new Keeper cannot be started at the project's own location. */
+export function projectRuntimeIssue(
+  snapshot: HubSnapshot,
+  projectId: string,
+  machineKey?: string,
+): "missing" | "offline" | undefined {
+  const scope = projectTargetScope(snapshot, projectId, machineKey);
+  if (!scope) return undefined;
+  const runtime = runtimeForScope(snapshot.envs, scope);
+  if (!runtime) return "missing";
+  if (!runtime.online) return "offline";
+  return undefined;
 }
 
 export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[] {

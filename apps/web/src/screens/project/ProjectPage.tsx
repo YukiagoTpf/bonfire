@@ -148,12 +148,16 @@ export function ProjectPage({
   const locations: ProjectLocationView[] =
     project.locations.length > 0
       ? project.locations
-      : project.dirs.map((dir) => ({
-          machineId: project.machines[0] ?? "",
-          machineName: project.machines[0] ?? "",
-          envId: "native",
-          dir,
-        }));
+      : project.dirs.map((dir) => {
+          const machineRef = project.machines[0] ?? "";
+          const machine = hub.machines.find((item) => item.id === machineRef || item.name === machineRef);
+          return {
+            machineId: machine?.id ?? machineRef,
+            machineName: machine?.name ?? machineRef,
+            envId: "native",
+            dir,
+          };
+        });
   const shownLocations = allLocations ? locations : locations.slice(0, MAX_SHOWN_LOCATIONS);
   const hiddenLocations = locations.length - shownLocations.length;
 

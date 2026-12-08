@@ -544,13 +544,13 @@ export function SmithPane({
               compactControls="auto"
               defaultContextOpen={defaultContextOpen}
               composerStopping={composerStopping}
-              endedComposer={activeSmith.ended ? <StartSmithComposer projectId={projectId} /> : undefined}
+              endedComposer={activeSmith.ended ? <StartSmithComposer projectId={projectId} machineKey={repo.machineKey} /> : undefined}
               onOpenSession={onOpen}
               onOpenProject={onOpenProject}
             />
           </TerminalDock>
         ) : (
-          <NoSmith project={repo.project} projectId={projectId} onSessionCreated={onOpen} />
+          <NoSmith project={repo.project} projectId={projectId} machineKey={repo.machineKey} onSessionCreated={onOpen} />
         )}
       </div>
       {activeSmith ? (

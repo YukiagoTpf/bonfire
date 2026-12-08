@@ -935,6 +935,71 @@ extension Hub {
     /// Whether this device may issue `NudgeSession` / `ResolveTrouble` on this hub (ui-guidelines 1.11).
     var canActOnTrouble: Bool { account.role == "owner" && hasTrouble }
 
+    /// Whether this owner device may request moving a terminal session to the headless runtime
+    /// (`headless_move`, docs/protocol.md §5.11).
+    var canMoveHeadless: Bool {
+        guard account.role == "owner" else { return false }
+        #if DEBUG
+        if demo {
+            if ProcessInfo.processInfo.environment["BONFIRE_DEMO_NO_HEADLESS_MOVE"] == "1" { return false }
+            return demoTeams && !debugOffline
+        }
+        #endif
+        guard case .online(let w) = link.status else { return false }
+        return HeadlessMoveRules.canMoveHeadless(isOnline: true, role: account.role, capabilities: w.capabilities)
+    }
+
+    /// Requests moving a terminal session to the headless runtime (`MoveToHeadless`, envelope 807, reply `Ok`).
+    /// On Ok, the hub's `SessionSummary.headless_move` update drives the UI (no fake local phase on live hubs).
+    func moveToHeadless(_ ref: SessionRef, interrupt: Bool = false, cancel: Bool = false) async -> String? {
+        await moveToHeadless(ref, interrupt: interrupt, cancel: cancel) { [link] body in
+            try await link.call(body)
+        }
+    }
+
+    func moveToHeadless(
+        _ ref: SessionRef,
+        interrupt: Bool = false,
+        cancel: Bool = false,
+        send: (Envelope) async throws -> Envelope
+    ) async -> String? {
+        guard canMoveHeadless else { return "Firelink 暂不支持切到无头" }
+        #if DEBUG
+        if demo {
+            let key = ref.key
+            guard var s = fleet.sessions[key] else { return "会话不在了" }
+            var move = s.headlessMove
+            if cancel {
+                move.phase = .unspecified
+                move.interrupt = false
+                move.problem = ""
+                move.detail = ""
+                if move.targetEnvID.isEmpty { move.targetEnvID = "runtime" }
+                if move.offerMethod == .unspecified { move.offerMethod = .resume }
+            } else {
+                move.phase = .waiting
+                move.method = move.offerMethod == .unspecified ? .resume : move.offerMethod
+                move.interrupt = interrupt
+                move.targetEnvID = ""
+                move.problem = ""
+                move.detail = ""
+                move.updatedAtMs = nowMs()
+                if move.startedAtMs == 0 { move.startedAtMs = move.updatedAtMs }
+            }
+            s.headlessMove = move
+            fleet.sessions[key] = s
+            fleet.rev += 1
+            return nil
+        }
+        #endif
+        do {
+            _ = try await send(HeadlessMoveRules.requestEnvelope(ref, interrupt: interrupt, cancel: cancel))
+            return nil
+        } catch {
+            return HeadlessMoveRules.requestErrorMessage(error, cancel: cancel)
+        }
+    }
+
     /// May add ledger entries and save/confirm/delete notes (owner or limited).
     var canWriteLedger: Bool { hasLedger && (account.role == "owner" || account.role == "limited") }
 

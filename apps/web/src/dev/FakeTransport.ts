@@ -2,6 +2,7 @@ import {
   ConflictError,
   HostUnavailableError,
   HubPluginDecideLostError,
+  InteractionUnconfirmedError,
   MaybeDoneError,
   PluginApprovalExpiredError,
   SendUnconfirmedError,
@@ -465,6 +466,9 @@ export class FakeTransport implements Transport {
 
   async respond(sessionId: string, interactionId: string, resolution: Resolution): Promise<void> {
     await this.pause(500);
+    if (resolution.kind === "answer" && this.options.respondOutcome === "not_confirmed") {
+      throw new InteractionUnconfirmedError("没答上，去终端看看");
+    }
     // The reason only: the card says what did not go through (「没允许成：…」).
     this.failIfAsked("连不上 Firelink，再点一次");
     this.update(sessionId, (s, d) => {

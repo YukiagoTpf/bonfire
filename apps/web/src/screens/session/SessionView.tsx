@@ -35,7 +35,7 @@ import { Sheet } from "@/ui/Sheet";
 import { Spinner } from "@/ui/Spinner";
 import { usePaneVisible } from "@/ui/paneVisible";
 
-import { PinnedAsk } from "../main/layoutI/PinnedAsk";
+import { PinnedAsk, pinnedItems } from "../main/layoutI/PinnedAsk";
 import { workerAsks } from "../main/layoutI/model";
 import { useTerminalActions } from "../terminal/TerminalOverlay";
 import "../main/layoutH/safeArea.css";
@@ -219,7 +219,8 @@ export function SessionView({
   const hideDuplicateResume = Boolean(userTroubled && session.trouble?.kind === "interrupted");
   const showPinnedAsk =
     !userTroubled &&
-    (session.role === "keeper" || (session.role === "leader" && !session.escalation && !session.brief?.ask && workerAsks(hub, session).length > 0));
+    (session.role === "keeper" || (session.role === "leader" && !session.escalation && !session.brief?.ask && workerAsks(hub, session).length > 0)) &&
+    pinnedItems(hub, session).length > 0;
   const openWorkerOrSession = (id: string) => {
     if (workers.some((w) => w.id === id)) {
       if (teamTab) setOpenWorkerId(id);
@@ -271,8 +272,13 @@ export function SessionView({
           </div>
         ) : null}
         {topSlot}
-        <div ref={scroller} data-session-scroller="" onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6">
+        <div
+          ref={scroller}
+          data-session-scroller=""
+          onScroll={onScroll}
+          className={showPinnedAsk ? "min-h-0 flex-initial overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}
+        >
+          <div className={showPinnedAsk ? "mx-auto flex w-full max-w-chat flex-col gap-4 px-4 pt-4 pb-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-4 px-4 py-4 sm:px-6"}>
             {intro}
             {teamTab ? <WorkerBanner session={session} onOpenSession={onOpenSession} /> : null}
             <BriefLines session={session} onOpenSession={onOpenSession} />
@@ -321,18 +327,28 @@ export function SessionView({
             />
           </div>
         </div>
-        <div className="relative bg-bg">
-          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-          <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+        {showPinnedAsk ? (
+          <div className="relative shrink-0 bg-bg">
+            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+            <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+            <div className="mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-1 pb-2 sm:px-6">
+              <SessionCwdProvider cwd={session.cwd}>
+                <PinnedAsk session={session} onOpenWorker={openWorkerOrSession} />
+              </SessionCwdProvider>
+            </div>
+          </div>
+        ) : null}
+        <div className={showPinnedAsk ? "relative mt-auto bg-bg" : "relative bg-bg"}>
+          {!showPinnedAsk ? (
+            <>
+              <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+              <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+            </>
+          ) : null}
           <div
             data-safe-composer={safeBottom ? "" : undefined}
             className={safeBottom ? "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 sm:px-6" : "mx-auto flex w-full max-w-chat flex-col gap-2 px-4 pt-2 pb-3 sm:px-6"}
           >
-            {showPinnedAsk ? (
-              <SessionCwdProvider cwd={session.cwd}>
-                <PinnedAsk session={session} onOpenWorker={openWorkerOrSession} />
-              </SessionCwdProvider>
-            ) : null}
             <SessionTroubleNotice session={session} />
             {hideDuplicateResume ? null : (
               <SessionComposer

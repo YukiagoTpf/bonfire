@@ -6,7 +6,7 @@
 import type { StateTone } from "@/ui/StatusDot";
 
 import { failedLine, resolutionLine } from "./answered";
-import { choicesOf } from "./choices";
+import { choicesOf, questionHasPreviews } from "./choices";
 import { middleTruncate, rowTime, stalledProgressText } from "./format";
 import { NAMES } from "./names";
 import { keeperState, keeperWhere, lastWords, leadersOf, sessionById, sessionName } from "./selectors";
@@ -184,7 +184,7 @@ export function answerData(snapshot: HubSnapshot, session: SessionView): AnswerD
     if (interaction.kind === "plan") return { kind: "open", label: "看计划" };
     if (interaction.kind === "form") return { kind: "open", label: "填写表单" };
     const only = interaction.questions.length === 1 ? interaction.questions[0] : undefined;
-    if (only && !only.multiSelect) return { kind: "choose", choices: quick(only.options) };
+    if (only && !only.multiSelect && !questionHasPreviews(only.options)) return { kind: "choose", choices: quick(only.options) };
   }
   if (!escalation?.card && escalation?.options?.length) return { kind: "choose", choices: quick(escalation.options.map((label) => ({ label }))) };
   return { kind: "open", label: "回答" };

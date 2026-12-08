@@ -105,7 +105,16 @@ export function Timeline({
       <ol className="flex flex-col gap-6">
         {turns.map((turn) => (
           <li key={turn.id} className="flex flex-col">
-            <TurnBody turn={turn} session={session} appear live={live} now={now} onRespond={onRespond} onOpenSession={onOpenSession} />
+            <TurnBody
+              turn={turn}
+              session={session}
+              appear
+              live={live}
+              now={now}
+              onRespond={onRespond}
+              onOpenSession={onOpenSession}
+              onOpenTerminal={onOpenTerminal}
+            />
           </li>
         ))}
         {outgoing?.map((item) => (
@@ -126,6 +135,7 @@ function TurnBody({
   now,
   onRespond,
   onOpenSession,
+  onOpenTerminal,
 }: {
   turn: TurnView;
   session?: SessionView;
@@ -134,15 +144,16 @@ function TurnBody({
   now: number;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
+  onOpenTerminal?: () => void;
 }) {
   const finished = turn.state === "done" || turn.state === "interrupted";
   const lastText = turn.blocks.findLast((b) => b.kind === "text" && b.text.trim() !== "");
   const renderOutside = (block: Block) => {
-    const node = <BlockView key={block.id} block={block} onRespond={onRespond} onOpenSession={onOpenSession} />;
+    const node = <BlockView key={block.id} block={block} onRespond={onRespond} onOpenSession={onOpenSession} onOpenTerminal={onOpenTerminal} />;
     if (block.kind === "text" && block === lastText && session) {
       return (
         <div key={block.id} className="flex flex-col gap-2">
-          <BlockView block={block} onRespond={onRespond} onOpenSession={onOpenSession} />
+          <BlockView block={block} onRespond={onRespond} onOpenSession={onOpenSession} onOpenTerminal={onOpenTerminal} />
           <PortChips session={session} text={block.text} streaming={block.streaming} />
         </div>
       );
@@ -167,7 +178,7 @@ function TurnBody({
               blocks={piece.blocks}
               durationMs={turnDuration}
               autoOpen={piece.autoOpen}
-              renderBlock={(b) => <BlockView block={b} onRespond={onRespond} onOpenSession={onOpenSession} />}
+              renderBlock={(b) => <BlockView block={b} onRespond={onRespond} onOpenSession={onOpenSession} onOpenTerminal={onOpenTerminal} />}
             />
           ) : (
             renderOutside(piece.block)
@@ -401,10 +412,12 @@ function BlockView({
   block,
   onRespond,
   onOpenSession,
+  onOpenTerminal,
 }: {
   block: Block;
   onRespond: (id: string, r: Resolution) => Promise<void>;
   onOpenSession?: (id: string) => void;
+  onOpenTerminal?: () => void;
 }) {
   switch (block.kind) {
     case "text":
@@ -422,7 +435,7 @@ function BlockView({
     case "workflow":
       return <WorkflowProgress name={block.name} steps={block.steps} />;
     case "interaction":
-      return <InteractionCard interaction={block.interaction} onRespond={(r) => onRespond(block.interaction.id, r)} />;
+      return <InteractionCard interaction={block.interaction} onOpenTerminal={onOpenTerminal} onRespond={(r) => onRespond(block.interaction.id, r)} />;
     case "notice":
       return <Notice tone={block.tone}>{block.text}</Notice>;
     case "rawNotice":

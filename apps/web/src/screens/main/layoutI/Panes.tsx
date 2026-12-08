@@ -40,7 +40,7 @@ import { useScrollEdgeKey } from "../layoutH/useScrollEdge";
 import { NoSmith, StartSmithComposer } from "../StartSmithComposer";
 import { MOD } from "./keys";
 import { sessionState, type Repo } from "./model";
-import { PinnedAsk } from "./PinnedAsk";
+import { PinnedAsk, pinnedItems } from "./PinnedAsk";
 import { SendBox, type SendBoxHandle } from "./SendBox";
 import { STATE_WORDS } from "./StateMark";
 
@@ -176,6 +176,7 @@ function SessionPaneBody({
   useWatch(session.id);
   const working = session.attention === "working";
   const isLeader = session.role === "leader";
+  const hasPinnedAsk = pinnedItems(hub, session).length > 0;
   const projectKey = sessionProjectKey(hub, session);
   const projectName = (projectKey ? projectById(hub, projectKey)?.name : undefined) ?? session.project;
   const canOpenProject = Boolean(onOpenProject && projectKey && projectById(hub, projectKey));
@@ -309,8 +310,14 @@ function SessionPaneBody({
           </div>
         </div>
       ) : null}
-      <div ref={scroller} onScroll={onScroll} onScrollCapture={onScrollCapture} data-session-scroller="" className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-180 flex-col gap-3 px-4 py-4">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onScrollCapture={onScrollCapture}
+        data-session-scroller=""
+        className={hasPinnedAsk ? "min-h-0 flex-initial overflow-y-auto" : "min-h-0 flex-1 overflow-y-auto"}
+      >
+        <div className={hasPinnedAsk ? "mx-auto flex max-w-180 flex-col gap-3 px-4 pt-4 pb-2" : "mx-auto flex max-w-180 flex-col gap-3 px-4 py-4"}>
           <BriefHead session={session} />
           <EarlierTurns key={session.id} sessionId={session.id} hasEarlier={detail.hasEarlier} onBeforeLoad={beginHold} onAfterLoad={endHold} />
           <Timeline
@@ -338,9 +345,24 @@ function SessionPaneBody({
           />
         </div>
       </div>
-      <div className="relative shrink-0 bg-bg">
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
-        <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+      {hasPinnedAsk ? (
+        <div className="relative shrink-0 bg-bg">
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+          <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+          <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-1 pb-2">
+            <SessionCwdProvider cwd={session.cwd}>
+              <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
+            </SessionCwdProvider>
+          </div>
+        </div>
+      ) : null}
+      <div className={hasPinnedAsk ? "relative mt-auto shrink-0 bg-bg" : "relative shrink-0 bg-bg"}>
+        {!hasPinnedAsk ? (
+          <>
+            <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-full z-10 h-6 bg-linear-to-t from-bg to-transparent" />
+            <ScrollToBottomButton visible={!atBottom} onClick={scrollToBottom} />
+          </>
+        ) : null}
         <div className="mx-auto flex max-w-180 flex-col gap-2 px-4 pt-2 pb-3">
           {terminalNotice ? <Notice tone={terminalNotice.tone} onDismiss={() => setTerminalNotice(undefined)}>{terminalNotice.text}</Notice> : null}
           {notice ? (
@@ -348,9 +370,6 @@ function SessionPaneBody({
               {notice.text}
             </Notice>
           ) : null}
-          <SessionCwdProvider cwd={session.cwd}>
-            <PinnedAsk session={session} onOpenWorker={(id) => onWorker(id)} />
-          </SessionCwdProvider>
           <SessionTroubleNotice session={session} />
           {session.ended ? (
             hasUserTrouble(hub, session) && session.trouble?.kind === "interrupted" ? null : (

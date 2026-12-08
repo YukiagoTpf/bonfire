@@ -31,7 +31,7 @@ import { useScrollEdgeKey } from "./useScrollEdge";
  * Project screen (pushed on Phone, left-pane detail on Fold):
  * - Nav bar: 「‹ backLabel」
  * - Large title = project name, subtitle = computers
- * - First row: 「Smith」 (its last line, inline dispatch & answer-in-place)
+ * - First row: 「Keeper」 (its last line, inline dispatch & answer-in-place)
  * - Live Leaders (state dot, title, brief.now / question, answer-in-place)
  * - Folded 「已完成 N」 Leaders
  * - 「账本」 / 「任务」 entry (opens ProjectPage)

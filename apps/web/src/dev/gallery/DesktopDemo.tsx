@@ -6,7 +6,6 @@ import { UpdatePrompt } from "@/desktop/UpdatePrompt";
 import LocalPanel from "@/desktop/LocalPanel";
 import { PairForm } from "@/desktop/PairForm";
 import { useHub, useTransport } from "@/model/hub";
-import { isLaunchEnv } from "@/model/selectors";
 import { hostProblemMessage } from "@/model/transport";
 import type { EnvHostState, HubSnapshot } from "@/model/types";
 import { MainScreen } from "@/screens/main/MainScreen";
@@ -196,7 +195,7 @@ function PairedDesktop({
   const add = useRef<HTMLButtonElement>(null);
   const local = useRef<HTMLButtonElement>(null);
 
-  const launchEnvs = snapshot.envs.filter(isLaunchEnv);
+  const canLaunch = snapshot.envs.length > 0;
   const openSession = (id: string) => {
     setSession(id);
     setOpen(null);
@@ -260,13 +259,14 @@ function PairedDesktop({
           setLaunchEnv(undefined);
         }}
         openSession={openSession}
-        newSession={launchEnvs.length ? (envKey) => {
+        newSession={canLaunch ? (envKey) => {
           setLaunchEnv(envKey);
           setLaunching(true);
         } : undefined}
         launcher={launching ? (
           <NewSession
-            envs={launchEnvs}
+            envs={snapshot.envs}
+            machines={snapshot.machines}
             initialEnvKey={launchEnv}
             machineId={reviewLocal.machineId}
             locations={snapshot.projects[0]?.locations}
@@ -298,6 +298,7 @@ export function DesktopDemo({
   scenario,
   herdrHostState,
   initialLaunching = false,
+  initialLaunchEnv,
 }: {
   platform?: DesktopPlatform;
   update?: number;
@@ -308,6 +309,7 @@ export function DesktopDemo({
   scenario?: Scenario;
   herdrHostState?: EnvHostState;
   initialLaunching?: boolean;
+  initialLaunchEnv?: string;
 }) {
   const [open, setOpen] = useState<Panel | null>(panel ?? null);
   const [bridge] = useState(() => createDesktopReviewBridge(signIn));
@@ -330,7 +332,7 @@ export function DesktopDemo({
             bridge={bridge}
             initialPanel={panel}
             initialLaunching={initialLaunching}
-            initialLaunchEnv={initialLaunching ? "m-1/herdr" : undefined}
+            initialLaunchEnv={initialLaunchEnv ?? (initialLaunching ? "m-1/herdr" : undefined)}
             initialLaunchError={launchError}
             initialLaunchErrorDetail={launchErrorDetail}
             spaces={spaces}

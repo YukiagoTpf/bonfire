@@ -121,6 +121,10 @@ export interface SessionView {
   /** Safe `/v1/blobs/{id}?session=...` URL for the session's repo avatar (proto SessionSummary.repo_avatar). */
   repoAvatar?: string;
   machine: string;
+  /** Machine id from the session ref when known (client-only view field). */
+  machineId?: string;
+  /** Environment id from the session ref when known (client-only view field). */
+  envId?: string;
   boardColumn?: string;
   group?: string;
   subgroup?: string;
@@ -612,7 +616,7 @@ export interface LedgerEntry {
   ref?: string;
 }
 
-/** 沉淀: what was decided and learned, written by Smith or user (proto LedgerNote). */
+/** 沉淀: what was decided and learned, written by Keeper or user (proto LedgerNote). */
 export interface LedgerNote {
   id: string;
   projectId: string;
@@ -640,7 +644,7 @@ export interface ProjectLedgerState {
 
 export type HandoffState = "draft" | "sending" | "sent" | "failed";
 
-/** A Fire Keeper handoff to a project's Smith (proto Handoff). */
+/** A Fire Keeper handoff to a project's Keeper (proto Handoff). */
 export interface HandoffView {
   id: string;
   projectId: string;
@@ -648,7 +652,7 @@ export interface HandoffView {
   state: HandoffState;
   createdAt: number;
   error?: string;
-  /** Full session key of the target Smith session once known (proto Handoff.smith). */
+  /** Full session key of the target Keeper session once known (proto Handoff.smith). */
   smithId?: string;
 }
 

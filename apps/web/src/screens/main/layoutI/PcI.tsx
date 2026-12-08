@@ -4,7 +4,7 @@ import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, projectKeepers, sessionById } from "@/model/selectors";
+import { canOpenNewSession, projectById, projectKeepers, sessionById } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { ProjectView, SessionView as Session } from "@/model/types";
 import { cn } from "@/ui/cn";
@@ -36,11 +36,11 @@ import { RepoSidebar, type View } from "./Sidebar";
 
 /**
  * Layout I on a desktop (IA-1, ia-common):
- * - 224 px sidebar project tree: Fire Keeper (+ 新建会话), Projects (click = Smith chat,
+ * - 224 px sidebar project tree: Fire Keeper (+ 新建会话), Projects (click = Keeper chat,
  *   chevron = nested Leaders + 「已完成 N」), bottom 「独行」, and Settings.
  * - Main area: single full-width reading column with breadcrumb header (no tab strip,
  *   no LeaderBoard). Workers fold under a Leader's header and split beside on click.
- * - 332 px inspector (⌘I): Project tabs (流水/沉淀/任务) for Smith chat,
+ * - 332 px inspector (⌘I): Project tabs (流水/沉淀/任务) for Keeper chat,
  *   checklist/Workers/改动 for Leaders, 改动 only for 独行.
  */
 export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: Place) => void }) {
@@ -193,6 +193,11 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     goProject(target.key, undefined, true);
   };
 
+  const openSmithProject = (projectKey: string) => {
+    const target = repos.find((r) => r.key === projectKey) ?? repos.find((r) => r.projectId === projectKey);
+    if (target) goProject(target.key);
+  };
+
   const handleProjectRemoved = (projectId: string) => {
     setExpanded((prev) => {
       if (!(projectId in prev)) return prev;
@@ -308,8 +313,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
     setView(next);
   };
 
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
-  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+  const canLaunch = canOpenNewSession(hub);
 
   let main;
   if (view.kind === "fire-keeper") {
@@ -433,7 +437,7 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         }}
         onWorkerFocus={setWorkerFocused}
         onOpen={openSession}
-        onOpenSmith={(projectKey) => goProject(projectKey)}
+        onOpenSmith={openSmithProject}
         onOpenProject={openProjectPage}
         defaultContextOpen={initial?.contextOpen}
         composerStopping={initial?.composerStopping}
@@ -550,8 +554,10 @@ export function PcI({ initial, onPlace }: { initial?: Place; onPlace?: (place: P
         <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
           {launching ? (
             <NewSessionForm
-              envs={launchEnvs}
+              envs={hub.envs}
+              machines={hub.machines}
               machineId={localMachine}
+              initialEnvKey={activeRepo?.machineKey}
               locations={projectById(hub, activeRepo?.projectId)?.locations}
               transport={transport}
               close={() => setLaunching(false)}

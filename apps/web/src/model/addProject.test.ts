@@ -3,15 +3,17 @@ import { describe, expect, it } from "vitest";
 import {
   addProjectEnvLabel,
   addProjectFailureText,
+  addProjectTargets,
   canAddProject,
   canAddProjectEnv,
   defaultAddProjectEnv,
+  defaultAddProjectTarget,
   duplicateRemotesOf,
   findEnclosingCheckout,
   folderInputPrefix,
   formatHomePath,
   groupFolderSuggestions,
-  isLocalNativeEnv,
+  isLocalProjectTarget,
   isPathQuery,
   mapAddProjectHubError,
   mapBrowseFoldersHubError,
@@ -116,23 +118,43 @@ describe("addProject helpers", () => {
     expect(canAddProjectEnv({ ...ENV_LOCAL_HERDR, online: false })).toBe(false);
   });
 
-  it("identifies desktop local native env only (not WSL, herdr, or remote runtime)", () => {
-    expect(isLocalNativeEnv(ENV_LOCAL_NATIVE, "m-1")).toBe(true);
-    expect(isLocalNativeEnv(ENV_LOCAL_WSL, "m-1")).toBe(false);
-    expect(isLocalNativeEnv(ENV_LOCAL_HERDR, "m-1")).toBe(false);
-    expect(isLocalNativeEnv(ENV_REMOTE_NATIVE, "m-1")).toBe(false);
-    expect(isLocalNativeEnv(ENV_LOCAL_NATIVE, undefined)).toBe(false);
+  it("identifies the desktop local normal filesystem target (not WSL, plugin, or remote)", () => {
+    const targets = addProjectTargets([ENV_LOCAL_NATIVE, ENV_LOCAL_WSL, ENV_LOCAL_HERDR, ENV_REMOTE_NATIVE]);
+    const local = targets.find((t) => t.machineId === "m-1" && !t.wsl);
+    const wsl = targets.find((t) => t.wsl);
+    const remote = targets.find((t) => t.machineId === "m-2");
+    expect(isLocalProjectTarget(local, "m-1")).toBe(true);
+    expect(isLocalProjectTarget(wsl, "m-1")).toBe(false);
+    expect(isLocalProjectTarget(remote, "m-1")).toBe(false);
+    expect(isLocalProjectTarget(local, undefined)).toBe(false);
   });
 
-  it("picks default env preferring desktop local native, then last-used, then runtime", () => {
+  it("picks a machine target preferring desktop local, then last-used, then an unblocked machine", () => {
     const envs = [ENV_LOCAL_HERDR, ENV_REMOTE_NATIVE, ENV_LOCAL_WSL, ENV_LOCAL_NATIVE];
-    expect(defaultAddProjectEnv(envs, "m-1")?.machineId).toBe("m-1");
-    expect(defaultAddProjectEnv(envs, "m-1")?.envId).toBe("native");
-    expect(defaultAddProjectEnv(envs, undefined, "m-2/native")?.machineId).toBe("m-2");
+    const targets = addProjectTargets(envs);
+    expect(defaultAddProjectTarget(targets, "m-1")?.machineId).toBe("m-1");
+    expect(defaultAddProjectTarget(targets, "m-1")?.wsl).toBeUndefined();
+    expect(defaultAddProjectTarget(targets, undefined, "m-2/native")?.machineId).toBe("m-2");
     expect(defaultAddProjectEnv([ENV_LOCAL_HERDR, ENV_REMOTE_NATIVE], undefined)?.machineId).toBe("m-2");
+    expect(defaultAddProjectEnv([ENV_LOCAL_HERDR], undefined)).toBeUndefined();
     expect(addProjectEnvLabel(ENV_LOCAL_NATIVE)).toBe("my-mac");
-    expect(addProjectEnvLabel(ENV_LOCAL_WSL)).toBe("my-mac · wsl:Ubuntu");
-    expect(addProjectEnvLabel(ENV_LOCAL_HERDR)).toBe("my-mac · herdr");
+    expect(addProjectEnvLabel(ENV_LOCAL_WSL)).toBe("my-mac · WSL (Ubuntu)");
+    expect(addProjectEnvLabel(ENV_LOCAL_HERDR)).toBe("my-mac");
+  });
+
+  it("blocks a runtime that lacks folders instead of browsing through herdr", () => {
+    const runtimeWithoutFolders = { ...ENV_LOCAL_NATIVE, caps: [] };
+    const targets = addProjectTargets([ENV_LOCAL_HERDR, runtimeWithoutFolders]);
+    expect(targets).toHaveLength(1);
+    expect(targets[0]?.env?.envId).toBe("native");
+    expect(targets[0]?.blocked).toBe("folders-unsupported");
+  });
+
+  it("does not reuse a blocked last-used machine when an unblocked target exists", () => {
+    const targets = addProjectTargets([ENV_LOCAL_HERDR, ENV_REMOTE_NATIVE]);
+    const picked = defaultAddProjectTarget(targets, undefined, "m-1/native");
+    expect(picked?.machineId).toBe("m-2");
+    expect(picked?.blocked).toBeUndefined();
   });
 
   it("shortens paths relative to home and computes parent/child prefixes", () => {

@@ -4,7 +4,7 @@ import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
+import { canOpenNewSession, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
 import type { ProjectView } from "@/model/types";
 import { useActiveSpace, useSpaces } from "@/spaces";
 import { useBackHandler } from "@/ui/back";
@@ -138,8 +138,7 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
 
   useReportPlace(reportedPlace, initial, onPlace);
 
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
-  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+  const canLaunch = canOpenNewSession(hub);
 
   const activeProjectId = useMemo(() => {
     if (detail.kind === "project") return detail.id;
@@ -149,6 +148,12 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
       return repo?.projectId ?? repo?.project;
     }
     return undefined;
+  }, [detail, leftStack, repos]);
+
+  const activeRepo = useMemo(() => {
+    if (detail.kind === "no-smith") return repos.find((repo) => repo.key === detail.repoKey);
+    const topLeft = leftStack[leftStack.length - 1];
+    return topLeft?.kind === "project" ? repos.find((repo) => repo.key === topLeft.repoKey) : undefined;
   }, [detail, leftStack, repos]);
 
   const openDispatch = (projectId?: string) => {
@@ -523,8 +528,10 @@ export function FoldH({ initial, onPlace }: { initial?: Place; onPlace?: (place:
         <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
           {launching ? (
             <NewSessionForm
-              envs={launchEnvs}
+              envs={hub.envs}
+              machines={hub.machines}
               machineId={localMachine}
+              initialEnvKey={activeRepo?.machineKey}
               locations={projectById(hub, activeProjectId)?.locations}
               transport={transport}
               close={() => setLaunching(false)}

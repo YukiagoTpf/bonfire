@@ -17,7 +17,7 @@ export { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type Project
 const byStart = (a: Session, b: Session) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
 const live = (s: Session) => isListed(s) && s.role !== "worker" && s.role !== "super";
 
-/** Sessions tab for Layout H ProjectPage (Smith, Leaders, Solo, Ended). */
+/** Sessions tab for Layout H ProjectPage (Keeper, Leaders, Solo, Ended). */
 export function ProjectSessionsTab({
   project,
   asks,

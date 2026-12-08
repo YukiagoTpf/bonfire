@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { ConflictError, MaybeDoneError, failureText, type LauncherOption } from "@/model/transport";
+import { wslDistro } from "@/model/machine";
 import type { FireKeeperSwapChoice, SessionView } from "@/model/types";
 import { agentName } from "@/model/words";
 import { refParts } from "@/net/fleet";
@@ -64,7 +65,7 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
   const [selectedEnvKey, setSelectedEnvKey] = useState<string>(() => {
     if (current) return envKeyOf(current);
     const saved = readPref(ENV_KEY);
-    const local = envs.filter((env) => env.machineId === localMachine);
+    const local = envs.filter((env) => env.machineId === localMachine && !wslDistro(env.envId));
     if (local.length) return envKeyOf(local.find((env) => envKeyOf(env) === saved) ?? local[0]!);
     if (saved && envs.some((e) => envKeyOf(e) === saved)) return saved;
     const first = envs[0];
@@ -159,17 +160,21 @@ export function StartFireKeeperSheet({ open, onOpenChange, swap, onSubmitted }: 
   return (
     <Sheet open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }} title={swap ? "换 agent" : "开一个 Fire Keeper"}>
       <div className="flex flex-col gap-4">
-        <Field label="电脑与环境" disabled={busy}>
+        <Field label="电脑" disabled={busy}>
           <Select
             value={selectedEnv ? envKeyOf(selectedEnv) : ""}
             onValueChange={(value) => {
               setSelectedEnvKey(value);
               setError(null);
             }}
-            options={envs.map((env) => ({
-              value: envKeyOf(env),
-              label: `${env.machineName} · ${env.name}${env.machineId === localMachine ? " · 本机" : ""}`,
-            }))}
+            options={envs.map((env) => {
+              const wsl = wslDistro(env.envId);
+              const label = wsl ? `${env.machineName} · WSL (${wsl})` : env.machineName;
+              return {
+                value: envKeyOf(env),
+                label: `${label}${env.machineId === localMachine && !wsl ? " · 本机" : ""}`,
+              };
+            })}
           />
         </Field>
         {swap && selectedEnv && !sameEnv ? (

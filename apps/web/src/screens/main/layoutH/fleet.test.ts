@@ -8,7 +8,7 @@ const ids = (list: ReadonlyArray<{ id: string }>) => list.map((s) => s.id);
 
 // ui-guidelines 7.10: a row stays where it first was; a new turn does not move it.
 describe("fleetBranches", () => {
-  it("orders a Smith's Leaders by when they started, not by their latest turn", () => {
+  it("orders a Keeper's Leaders by when they started, not by their latest turn", () => {
     const hub = baseSnapshot();
     const leadersOf = (snapshot: typeof hub) =>
       fleetBranches(snapshot)

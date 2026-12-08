@@ -1,21 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 
 import {
-  addProjectEnvLabel,
   addProjectFailureText,
-  defaultAddProjectEnv,
+  addProjectTargets,
+  defaultAddProjectTarget,
   duplicateRemotesOf,
-  eligibleAddProjectEnvs,
-  envKey,
   findEnclosingCheckout,
   folderInputPrefix,
   formatHomePath,
   groupFolderSuggestions,
-  isLocalNativeEnv,
   isPathQuery,
+  isLocalProjectTarget,
+  locationMatchesTarget,
   normalizePathKey,
   parentPathWithSep,
 } from "@/model/addProject";
+import { RUNTIME_DISABLED_MESSAGE, targetByKey } from "@/model/machine";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { projectById } from "@/model/selectors";
@@ -81,7 +81,8 @@ export function AddProjectSheet({
   onOpenProject: (projectId: string) => void;
 }) {
   const hub = useHub();
-  const hasEligibleEnvs = eligibleAddProjectEnvs(hub.envs).length > 0;
+  const targets = addProjectTargets(hub.envs, hub.machines);
+  const hasTargets = targets.length > 0;
   const inputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -89,7 +90,7 @@ export function AddProjectSheet({
       open={open}
       onOpenChange={onOpenChange}
       title="添加项目"
-      layout={hasEligibleEnvs ? "fill" : "scroll"}
+      layout={hasTargets ? "fill" : "scroll"}
       initialFocus={(openType, panel) => {
         if (openType !== "touch" && isFinePointer() && inputRef.current) {
           return inputRef.current;
@@ -123,16 +124,17 @@ function AddProjectBody({
   const hub = useHub();
   const transport = useTransport();
   const localMachineId = useLocalMachine()?.machineId;
-  const eligibleEnvs = useMemo(() => eligibleAddProjectEnvs(hub.envs), [hub.envs]);
+  const targets = useMemo(() => addProjectTargets(hub.envs, hub.machines), [hub.envs, hub.machines]);
 
-  const [selectedEnvKey, setSelectedEnvKey] = useState(() => {
-    const picked = defaultAddProjectEnv(hub.envs, localMachineId, loadLastEnvKey());
-    return picked ? envKey(picked) : "";
+  const [selectedTargetKey, setSelectedTargetKey] = useState(() => {
+    const picked = defaultAddProjectTarget(targets, localMachineId, loadLastEnvKey(), hub.envs);
+    return picked?.key ?? "";
   });
-  const selectedEnv =
-    eligibleEnvs.find((e) => envKey(e) === selectedEnvKey) ??
-    defaultAddProjectEnv(hub.envs, localMachineId, loadLastEnvKey());
-  const activeKey = selectedEnv ? envKey(selectedEnv) : "";
+  const selectedTarget =
+    targetByKey(targets, selectedTargetKey) ??
+    defaultAddProjectTarget(targets, localMachineId, loadLastEnvKey(), hub.envs);
+  const selectedEnv = selectedTarget?.env;
+  const activeKey = selectedTarget?.key ?? "";
 
   const [queryText, setQueryText] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -166,7 +168,7 @@ function AddProjectBody({
   const requestKey = activeKey ? `${activeKey}#${isPathQuery(effectiveQuery) ? "p" : "q"}#${effectiveQuery}#${reloadTick}` : "";
 
   useEffect(() => {
-    if (!selectedEnv || !activeKey) return;
+    if (!selectedEnv || !activeKey || selectedTarget?.blocked) return;
     let alive = true;
     const isPath = isPathQuery(effectiveQuery);
     void transport
@@ -204,7 +206,7 @@ function AddProjectBody({
     return () => {
       alive = false;
     };
-  }, [activeKey, effectiveQuery, requestKey, selectedEnv, transport]);
+  }, [activeKey, effectiveQuery, requestKey, selectedEnv, selectedTarget?.blocked, transport]);
 
   const loadingList = Boolean(requestKey && listState.key !== requestKey);
   const currentError = listState.key === requestKey ? listState.error : undefined;
@@ -232,7 +234,7 @@ function AddProjectBody({
   const sharedRemotes = useMemo(() => duplicateRemotesOf(folders, hub.projects), [folders, hub.projects]);
 
   const canPickNativeFolder =
-    isLocalNativeEnv(selectedEnv, localMachineId) &&
+    isLocalProjectTarget(selectedTarget, localMachineId) &&
     typeof window !== "undefined" &&
     typeof window.bonfireDesktop?.pickFolder === "function";
 
@@ -251,12 +253,12 @@ function AddProjectBody({
   // Also check hub projects directly when a folder came from typed input or native dialog.
   const matchedExistingProjectId = useMemo(() => {
     if (matchedEntry?.projectId) return matchedEntry.projectId;
-    if (!pickedPath || !selectedEnv) return undefined;
+    if (!pickedPath || !selectedTarget) return undefined;
     const targetKey = normalizePathKey(pickedPath);
     return hub.projects.find((p) =>
-      p.locations.some((l) => l.machineId === selectedEnv.machineId && l.envId === selectedEnv.envId && normalizePathKey(l.dir) === targetKey),
+      p.locations.some((l) => locationMatchesTarget(l, selectedTarget) && normalizePathKey(l.dir) === targetKey),
     )?.id;
-  }, [hub.projects, matchedEntry, pickedPath, selectedEnv]);
+  }, [hub.projects, matchedEntry, pickedPath, selectedTarget]);
 
   const targetDir = useMemo(() => {
     if (pickedPath) return pickedPath;
@@ -343,14 +345,14 @@ function AddProjectBody({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedEnv || !targetDir || submitting) return;
+    if (!selectedEnv || !selectedTarget || selectedTarget.blocked || !targetDir || submitting) return;
     if (matchedExistingProjectId) {
       onOpenProject(matchedExistingProjectId);
       return;
     }
     setSubmitting(true);
     setSubmitError(undefined);
-    saveLastEnvKey(activeKey);
+    saveLastEnvKey(selectedTarget.key);
     try {
       const project = await transport.addProject({
         machineId: selectedEnv.machineId,
@@ -365,7 +367,7 @@ function AddProjectBody({
     }
   };
 
-  if (eligibleEnvs.length === 0) {
+  if (targets.length === 0) {
     return (
       <div className="flex flex-col gap-4">
         <Notice tone="info">需要至少一台在线且支持浏览目录的电脑，现在没有可用的电脑。</Notice>
@@ -378,11 +380,21 @@ function AddProjectBody({
     );
   }
 
-  const envOptions = eligibleEnvs.map((env) => ({
-    value: envKey(env),
-    label: addProjectEnvLabel(env),
-    detail: env.machineId === localMachineId ? "本机" : undefined,
-  }));
+  const envOptions = targets.map((target) => {
+    const baseLabel = target.kind === "plugin"
+      ? `${target.machineName} · ${target.env?.name || target.env?.envId}`
+      : target.wsl ? `${target.machineName} · WSL (${target.wsl})` : target.machineName;
+    const label = isLocalProjectTarget(target, localMachineId) ? `本机 · ${baseLabel}` : baseLabel;
+    const detail = [
+      target.kind === "plugin" ? "插件" : "",
+      target.blocked === "runtime-missing"
+        ? "未启用运行时"
+        : target.blocked === "offline"
+          ? "离线"
+          : target.blocked === "folders-unsupported" ? "不支持浏览目录" : "",
+    ].filter(Boolean);
+    return { value: target.key, label, detail: detail.join(" · ") };
+  });
 
   const isGitSummary = Boolean(matchedEntry?.git || enclosingCheckout);
   const summaryBranch = matchedEntry?.branch || enclosingCheckout?.branch;
@@ -450,12 +462,13 @@ function AddProjectBody({
   return (
     <form className="flex min-h-0 flex-1 flex-col gap-3" onSubmit={(e) => void handleSubmit(e)}>
       <div className="flex shrink-0 flex-col gap-3">
-        <Field id={envFieldId} label="电脑" disabled={submitting}>
+        <Field id={envFieldId} label="电脑与 WSL" disabled={submitting}>
           <Select
             value={activeKey || null}
             onValueChange={(next) => {
-              setSelectedEnvKey(next);
-              saveLastEnvKey(next);
+              const nextTarget = targetByKey(targets, next);
+              setSelectedTargetKey(next);
+              if (nextTarget && !nextTarget.blocked) saveLastEnvKey(next);
               setQueryText("");
               setDebouncedQuery("");
               setPickedPath("");
@@ -514,7 +527,19 @@ function AddProjectBody({
       </div>
 
       <div className="flex min-h-24 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-surface">
-        {currentError ? (
+        {selectedTarget?.blocked === "runtime-missing" ? (
+          <div className="p-3">
+            <Notice tone="warning">{RUNTIME_DISABLED_MESSAGE}</Notice>
+          </div>
+        ) : selectedTarget?.blocked === "offline" ? (
+          <div className="p-3">
+            <Notice tone="warning">这台电脑现在不在线，等它上线后再添加项目。</Notice>
+          </div>
+        ) : selectedTarget?.blocked === "folders-unsupported" ? (
+          <div className="p-3">
+            <Notice tone="warning">这个运行时还不支持浏览目录或添加项目。请升级电脑上的 bonfire；不会改用 herdr。</Notice>
+          </div>
+        ) : currentError ? (
           <div className="p-2">
             <Notice
               tone="error"
@@ -583,7 +608,7 @@ function AddProjectBody({
           <Button type="button" variant="ghost" disabled={submitting} onClick={onCancel}>
             取消
           </Button>
-          <Button type="submit" variant="primary" busy={submitting} disabled={!targetDir || !selectedEnv || submitting}>
+          <Button type="submit" variant="primary" busy={submitting} disabled={!targetDir || !selectedEnv || Boolean(selectedTarget?.blocked) || submitting}>
             {matchedExistingProjectId ? `打开 ${projectById(hub, matchedExistingProjectId)?.name ?? "项目"}` : "添加项目"}
           </Button>
         </div>

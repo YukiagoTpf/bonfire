@@ -2,9 +2,9 @@ import { expect, test } from "@playwright/test";
 
 // Phone & Fold IA-1 end-to-end navigation flows:
 // - Root: Fire Keeper, 需要你 (tap jumps & scrolls to question), 项目, 独行
-// - ProjectScreen: computers, Smith first, live Leaders, 账本 / 任务
+// - ProjectScreen: computers, Keeper first, live Leaders, 账本 / 任务
 // - Conversation: Leader's single Workers bar -> bottom sheet -> pushed read-only Worker
-// - Bottom sheet inspector for Smith & Leader
+// - Bottom sheet inspector for Keeper & Leader
 
 test.describe("phone IA-1 navigation", () => {
   test("root renders Fire Keeper, 需要你, 项目, 独行 and jumping from 需要你 scrolls to the question", async ({
@@ -51,7 +51,7 @@ test.describe("phone IA-1 navigation", () => {
     await expect(page.locator("[data-root-list]")).toBeVisible();
   });
 
-  test("project -> Smith (inspector sheet) -> 账本 / 任务 -> back to Root", async ({ page }) => {
+  test("project -> Keeper (inspector sheet) -> 账本 / 任务 -> back to Root", async ({ page }) => {
     await page.setViewportSize({ width: 402, height: 874 });
     await page.goto("/dev/frame/main/default");
 
@@ -59,11 +59,11 @@ test.describe("phone IA-1 navigation", () => {
     const projectScreen = page.locator('[data-project-screen="acme-api"]');
     await expect(projectScreen).toBeVisible();
     await expect(projectScreen.getByRole("heading", { name: "acme-api" })).toBeVisible();
-    await expect(projectScreen.getByRole("region", { name: "Smith" })).toBeVisible();
+    await expect(projectScreen.getByRole("region", { name: "Keeper" })).toBeVisible();
     await expect(projectScreen.getByRole("region", { name: "账本与任务" })).toBeVisible();
 
-    // Tap Smith -> open bottom-sheet ProjectPage inspector -> close -> back to ProjectScreen.
-    await projectScreen.getByRole("region", { name: "Smith" }).locator('[data-row="claude:k-acme"] button').first().click();
+    // Tap Keeper -> open bottom-sheet ProjectPage inspector -> close -> back to ProjectScreen.
+    await projectScreen.getByRole("region", { name: "Keeper" }).locator('[data-row="claude:k-acme"] button').first().click();
     await page.locator('[data-nav-layer="top"]').getByRole("button", { name: "账本与任务" }).click();
     const smithSheet = page.getByRole("dialog", { name: "acme-api" });
     await expect(smithSheet).toBeVisible();

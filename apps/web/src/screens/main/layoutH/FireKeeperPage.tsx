@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useHub } from "@/model/hub";
+import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import { keeperHome } from "@/model/selectors";
 import { isLiveOrUserTroubled } from "@/model/trouble";
 import type { FireKeeperSwapView, HubSnapshot } from "@/model/types";
@@ -232,7 +233,9 @@ export function FireKeeperPage({
   let detail = elsewhere?.detail ?? `还没有 ${NAMES.superAgent}。`;
   if (hasLedger) {
     if (!isOwner) detail = `还没有 ${NAMES.superAgent}，需由 owner 设备开启`;
-    else if (runtimeEnvs.length === 0) detail = `需要一台在线且启用了运行时的电脑才能开启 ${NAMES.superAgent}`;
+    else if (runtimeEnvs.length === 0) detail = hub.envs.length > 0
+      ? RUNTIME_DISABLED_MESSAGE
+      : `还没有电脑连接到 Firelink；需要一台在线且启用了运行时的电脑才能开启 ${NAMES.superAgent}`;
     else detail = `随手记、问问题，由你确认后转交给各项目的 ${NAMES.keeperWord}。`;
   }
 
@@ -269,7 +272,7 @@ export function FireKeeperPage({
   );
 }
 
-/** 「3 个 Smith · 6 个 Leader 在跑」 (ui-guidelines 11.8, with layout H's names); nothing when there is nothing. */
+/** 「3 个 Keeper · 6 个 Leader 在跑」 (ui-guidelines 11.8, with layout H's names); nothing when there is nothing. */
 export function fleetLine(hub: HubSnapshot): string {
   const smiths = keeperHome(hub).keepers.length;
   const leaders = leaderGroups(hub).reduce((n, g) => n + g.leaders.filter((l) => !l.ended).length, 0);
@@ -325,5 +328,5 @@ function FireKeeperSwapLine({ swap, pending }: { swap?: FireKeeperSwapView; pend
   );
 }
 
-/** Layout H's line when there is no Fire Keeper: dispatching goes through a project's Smith (docs/layout.md 12.3). */
+/** Layout H's line when there is no Fire Keeper: dispatching goes through a project's Keeper (docs/layout.md 12.3). */
 export const NO_FIRE_KEEPER_H = { detail: `还没有 ${NAMES.superAgent}。要派活，打开项目找它的 ${NAMES.keeperWord}。`, label: "去项目" };

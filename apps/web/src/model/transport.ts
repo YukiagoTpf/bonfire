@@ -170,10 +170,10 @@ export interface Transport {
   resolveTrouble(sessionId: string, taskState?: "done" | "failed"): Promise<void>;
   markSeen(sessionId: string): void;
   /**
-   * Tells a project's Smith; the hub starts one when the project has none (docs/protocol.md §5.7).
-   * Resolves with the Smith's session id when the hub says which (KeeperReply.keeper).
+   * Tells a project's Keeper; the hub starts one when the project has none (docs/protocol.md §5.7).
+   * Resolves with the Keeper's session id when the hub says which (KeeperReply.keeper).
    */
-  askKeeper(projectId: string, text: string): Promise<string | undefined>;
+  askKeeper(projectId: string, text: string, machineKey?: string): Promise<string | undefined>;
   /** Subscribes to ledger/<projectId> and loads initial entries (20) and notes (docs/layout.md 12.7). */
   watchLedger(projectId: string): () => void;
   /** Refetches initial ledger page and notes (retry after failure or manual reload). */

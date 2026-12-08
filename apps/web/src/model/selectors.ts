@@ -3,6 +3,7 @@
 // it on fixtures and stay pure so they can be tested.
 
 import { homeSessions } from "./boards";
+import { runtimeForScope, machineScopeKey, scopeForLocation, type MachineScope } from "./machine";
 import { NAMES } from "./names";
 import { hasUserTrouble, isLiveOrUserTroubled } from "./trouble";
 import { ATTENTION_RANK, ATTENTION_WORD } from "./words";
@@ -49,16 +50,57 @@ export function projectKeepers(snapshot: HubSnapshot, projectId: string): Sessio
   return snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId && s.role === "keeper" && isLiveOrUserTroubled(snapshot, s));
 }
 
+/** The project's own registered location, optionally the selected machine group's copy. */
+export function projectLocation(snapshot: HubSnapshot, projectId: string, machineKey?: string) {
+  const locations = projectById(snapshot, projectId)?.locations ?? [];
+  if (!machineKey) return locations[0];
+  const key = machineKey.startsWith("machine:") ? machineKey.slice("machine:".length) : machineKey;
+  return locations.find((location) => machineScopeKey(location.machineId, location.envId) === key);
+}
+
 /**
- * The computer a new Smith of the project starts on, as the hub is asked
- * (net/HubTransport askKeeper): the running Smith's, else where the
- * project last ran, else its first known location.
+ * The computer a new Keeper of the project starts on. Use the project's own
+ * location, never the latest session's environment (R1/R2).
  */
-export function smithMachine(snapshot: HubSnapshot, projectId: string): string | undefined {
-  const keeper = projectKeepers(snapshot, projectId)[0];
-  if (keeper) return keeper.machine || undefined;
-  const last = snapshot.sessions.filter((s) => sessionProjectKey(snapshot, s) === projectId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  return last?.machine || projectById(snapshot, projectId)?.locations[0]?.machineName || undefined;
+export function smithMachine(snapshot: HubSnapshot, projectId: string, machineKey?: string): string | undefined {
+  const location = projectLocation(snapshot, projectId, machineKey);
+  if (location) return location.machineName || location.machineId;
+  return projectKeepers(snapshot, projectId)[0]?.machine || undefined;
+}
+
+/** The filesystem where a new Keeper for this project will start, when it can be known. */
+export function projectTargetScope(snapshot: HubSnapshot, projectId: string, machineKey?: string): MachineScope | undefined {
+  const location = projectLocation(snapshot, projectId, machineKey);
+  if (location) return scopeForLocation(location);
+  if (!machineKey) return undefined;
+  const key = machineKey.startsWith("machine:") ? machineKey.slice("machine:".length) : machineKey;
+  const slash = key.indexOf("/");
+  if (slash <= 0) return undefined;
+  const machineId = key.slice(0, slash);
+  return {
+    key,
+    machineId,
+    machineName: snapshot.machines.find((machine) => machine.id === machineId)?.name ?? machineId,
+  };
+}
+
+export function projectRuntime(snapshot: HubSnapshot, projectId: string, machineKey?: string) {
+  const scope = projectTargetScope(snapshot, projectId, machineKey);
+  return scope ? runtimeForScope(snapshot.envs, scope) : undefined;
+}
+
+/** Why a new Keeper cannot be started at the project's own location. */
+export function projectRuntimeIssue(
+  snapshot: HubSnapshot,
+  projectId: string,
+  machineKey?: string,
+): "missing" | "offline" | undefined {
+  const scope = projectTargetScope(snapshot, projectId, machineKey);
+  if (!scope) return undefined;
+  const runtime = runtimeForScope(snapshot.envs, scope);
+  if (!runtime) return "missing";
+  if (!runtime.online) return "offline";
+  return undefined;
 }
 
 export function workersOf(snapshot: HubSnapshot, leaderId: string): SessionView[] {
@@ -174,9 +216,14 @@ export function hasSessionDraft(session: Pick<SessionView, "draft"> | undefined)
   return Boolean(session?.draft?.text.trim());
 }
 
-/** Environments where 「新建会话」 can launch sessions (runtime or herdr when `launchable`). */
+/** Environments where 「新建会话」 can launch: headless runtimes only (R2/R3). */
 export function isLaunchEnv(env: EnvView): boolean {
-  return env.launchable && (env.hostKind === "runtime" || env.hostKind === "herdr");
+  return env.launchable && env.hostKind === "runtime";
+}
+
+/** Show the machine picker whenever the fleet knows a machine, so a missing runtime can be explained instead of silently hiding the action. */
+export function canOpenNewSession(hub: Pick<HubSnapshot, "hub" | "envs">): boolean {
+  return hub.hub.role === "owner" && hub.hub.connected && hub.envs.length > 0;
 }
 
 /** Finds the environment owning a `machine/env/session` key, if known in the snapshot. */

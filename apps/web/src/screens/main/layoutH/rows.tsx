@@ -59,8 +59,8 @@ export function AskDot({ inline = false }: { inline?: boolean }) {
 }
 
 /**
- * A Smith's row (layout H's phone and Fold home): the project's avatar,
- * 「acme-api Smith」 and where it runs, then its state, or what it asks
+ * A Keeper's row (layout H's phone and Fold home): the project's avatar,
+ * 「acme-api Keeper」 and where it runs, then its state, or what it asks
  * beside a red dot. Its Leaders' faces are left out: the Leaders are
  * listed right under it (0.4). The row opens its conversation; with a red dot it
  * opens the question right under it instead. The one trailing control
@@ -179,8 +179,8 @@ export function SmithRow({
 }
 
 /**
- * 「派活」 in place (layout H): one line under the Smith's row, for that
- * Smith. It says where the Smith runs and how a line lands while it
+ * 「派活」 in place (layout H): one line under the Keeper's row, for that
+ * Keeper. It says where the Keeper runs and how a line lands while it
  * works; Enter sends (not while the input method composes, 3.6); a
  * failure keeps the words and says why, right here.
  */
@@ -249,7 +249,7 @@ export function LeaderRow({
   /** Say the project too: off under a project's title (0.4). */
   project?: boolean;
   parts?: readonly LeaderStatusPart[];
-  /** One step in, under its Smith in a tree. */
+  /** One step in, under its Keeper in a tree. */
   depth?: 0 | 1;
   look?: "auto" | "inset" | "bleed";
 }) {
@@ -322,9 +322,9 @@ export function LeaderRow({
 
 /**
  * A project group header row in layout H's tree (IA-1):
- * project avatar, project name, Smith state (or red dot when Smith asks — one
- * mark per row), and trailing 「派活」 icon. Tap opens Smith chat (or expands
- * AskPanel when Smith asks).
+ * project avatar, project name, Keeper state (or red dot when Keeper asks — one
+ * mark per row), and trailing 「派活」 icon. Tap opens Keeper chat (or expands
+ * AskPanel when Keeper asks).
  */
 export function ProjectTreeRow({
   repo,
@@ -367,8 +367,8 @@ export function ProjectTreeRow({
       ? { tone: "idle" as const, text: ANSWERED_WORD }
       : keeperState(hub, liveSmith)
     : repo.lastSmith
-      ? { tone: "offline" as const, text: "Smith 已结束" }
-      : { tone: "idle" as const, text: "还没有 Smith" };
+      ? { tone: "offline" as const, text: "Keeper 已结束" }
+      : { tone: "idle" as const, text: "还没有 Keeper" };
 
   return (
     <div data-row={anySmith?.id ?? `project:${repo.key}`}>

@@ -1,5 +1,13 @@
 import { MaybeDoneError } from "./transport";
-import type { EnvView, FolderEntryView, HubSnapshot, ProjectView } from "./types";
+import {
+  isPluginEnv,
+  machineTargets,
+  machineScopeKey,
+  targetByKey,
+  wslDistro,
+  type MachineTarget,
+} from "./machine";
+import type { EnvView, FolderEntryView, HubSnapshot, MachineView, ProjectView } from "./types";
 
 export const ADD_PROJECT_MAYBE = "可能已经加上了，看看项目列表";
 
@@ -18,33 +26,90 @@ export function canAddProject(hub: HubSnapshot["hub"], envs: readonly EnvView[])
   return Boolean(hub.caps.addProject) && hub.role === "owner" && hub.connected && envs.some(canAddProjectEnv);
 }
 
-/** True only when the selected environment is the desktop shell's local machine native env (not WSL or runtime of another machine). */
-export function isLocalNativeEnv(env: EnvView | undefined, localMachineId: string | undefined): boolean {
-  return Boolean(env && localMachineId && env.machineId === localMachineId && env.envId === "native");
+/** True when the target is the desktop's own normal filesystem, where the native folder picker can run. */
+export function isLocalProjectTarget(target: MachineTarget | undefined, localMachineId: string | undefined): boolean {
+  return Boolean(target && target.kind === "machine" && !target.wsl && localMachineId && target.machineId === localMachineId);
 }
 
-/** Environment display label in the 「添加项目」 computer picker (`my-mac`, `my-mac · wsl:Ubuntu`, `my-mac · herdr`). */
+/** Machine label in the 添加项目 picker: WSL is its own machine row. */
 export function addProjectEnvLabel(env: EnvView): string {
-  if (env.envId === "native") return env.machineName;
-  if (env.envId.startsWith("wsl:")) return `${env.machineName} · ${env.envId}`;
-  return `${env.machineName} · ${env.name || env.envId}`;
+  const wsl = wslDistro(env.envId);
+  if (isPluginEnv(env)) return `${env.machineName} · ${env.name || env.envId}`;
+  return wsl ? `${env.machineName} · WSL (${wsl})` : env.machineName;
 }
 
 export function envKey(env: Pick<EnvView, "machineId" | "envId">): string {
   return `${env.machineId}/${env.envId}`;
 }
 
-/** Default env: desktop local machine's native env first, then most recently used, then first eligible runtime, else first eligible env. */
+/**
+ * Machine-first targets for adding a folder. A machine with only herdr still
+ * appears if it can browse folders, so the UI can explain that runtime is off
+ * instead of silently using herdr. Plugin envs remain separate selectable targets.
+ */
+export function addProjectTargets(envs: readonly EnvView[], machines: readonly MachineView[] = []): MachineTarget[] {
+  const byKey = new Map(envs.map((env) => [envKey(env), env]));
+  const out: MachineTarget[] = [];
+  for (const target of machineTargets(envs, machines, { includePlugins: true, includeOfflineMachines: true })) {
+    if (target.kind === "plugin") {
+      if (target.env && canAddProjectEnv(target.env)) out.push(target);
+      continue;
+    }
+    const hasFolderCapableEnv = target.envKeys.some((key) => {
+      const env = byKey.get(key);
+      return Boolean(env && canAddProjectEnv(env));
+    });
+    if (!hasFolderCapableEnv) continue;
+    if (target.env && !canAddProjectEnv(target.env) && !target.blocked) {
+      out.push({ ...target, blocked: "folders-unsupported" });
+    } else {
+      out.push(target);
+    }
+  }
+  return out;
+}
+
+export function defaultAddProjectTarget(
+  targets: readonly MachineTarget[],
+  localMachineId?: string,
+  lastUsedKey?: string,
+  envOrder: readonly EnvView[] = [],
+): MachineTarget | undefined {
+  const local = targets.find((target) => isLocalProjectTarget(target, localMachineId));
+  if (local) return local;
+  const recent = targetByKey(targets, lastUsedKey);
+  if (recent && !recent.blocked) return recent;
+  for (const env of envOrder) {
+    if (env.hostKind === "herdr" || !canAddProjectEnv(env)) continue;
+    const target = targetByKey(targets, envKey(env));
+    if (target) return target;
+  }
+  return targets.find((target) => target.kind === "plugin" || !target.blocked) ?? targets[0];
+}
+
+/** Whether a project location is on the same filesystem as the selected target. */
+export function locationMatchesTarget(
+  location: Pick<ProjectView["locations"][number], "machineId" | "envId">,
+  target: MachineTarget | undefined,
+): boolean {
+  if (!target) return false;
+  if (target.kind === "plugin") {
+    return Boolean(target.env && location.machineId === target.env.machineId && location.envId === target.env.envId);
+  }
+  return machineScopeKey(location.machineId, location.envId) === target.key.slice("machine:".length);
+}
+
+/** Default env helper retained for callers that only have eligible runtime/plugin envs. */
 export function defaultAddProjectEnv(
   envs: readonly EnvView[],
   localMachineId?: string,
   lastUsedKey?: string,
 ): EnvView | undefined {
-  const eligible = eligibleAddProjectEnvs(envs);
+  const eligible = eligibleAddProjectEnvs(envs).filter((env) => env.hostKind !== "herdr");
   if (eligible.length === 0) return undefined;
   if (localMachineId) {
-    const localNative = eligible.find((e) => e.machineId === localMachineId && e.envId === "native");
-    if (localNative) return localNative;
+    const localRuntime = eligible.find((e) => e.machineId === localMachineId && e.hostKind === "runtime" && !wslDistro(e.envId));
+    if (localRuntime) return localRuntime;
   }
   if (lastUsedKey) {
     const recent = eligible.find((e) => envKey(e) === lastUsedKey);

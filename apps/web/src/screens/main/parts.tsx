@@ -94,7 +94,7 @@ export function LedgerView({ projectIds }: { projectIds: string[] }) {
           </ol>
         )
       ) : notes.length === 0 ? (
-        <EmptyState title="还没有沉淀" detail="Smith 会在任务结束后整理进来。" />
+        <EmptyState title="还没有沉淀" detail="Keeper 会在任务结束后整理进来。" />
       ) : (
         <ul className="flex flex-col gap-2 px-4">
           {notes.map((n) => (
@@ -130,7 +130,7 @@ export interface Place {
   session?: string;
   board?: string;
   project?: string;
-  /** Open the project's Smith conversation or empty state, instead of project details. */
+  /** Open the project's Keeper conversation or empty state, instead of project details. */
   openSmith?: boolean;
   projectTab?: "sessions" | "log" | "notes" | "tasks" | "diff";
   projectConflictNoteId?: string;

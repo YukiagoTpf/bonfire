@@ -2,8 +2,9 @@ import { useRef, useState } from "react";
 
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
+import { RUNTIME_DISABLED_MESSAGE, RUNTIME_OFFLINE_MESSAGE } from "@/model/machine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, smithMachine } from "@/model/selectors";
+import { canOpenNewSession, projectById, projectRuntimeIssue, smithMachine } from "@/model/selectors";
 import { appendWithdrawn, failureText, putBack, type Transport } from "@/model/transport";
 import { useSpaceDraft } from "@/spaces";
 import { Button } from "@/ui/Button";
@@ -18,8 +19,10 @@ import NewSessionForm from "./NewSessionForm";
 // in this transport, even if the user leaves the pane and mounts it again.
 const starting = new WeakMap<Transport, Set<string>>();
 
-export function StartSmithComposer({ projectId, onStarted }: {
+export function StartSmithComposer({ projectId, machineKey, onStarted }: {
   projectId: string;
+  /** Selected machine/filesystem group when a legacy project has several locations. */
+  machineKey?: string;
   onStarted?: (sessionId: string) => void;
 }) {
   const hub = useHub();
@@ -29,13 +32,24 @@ export function StartSmithComposer({ projectId, onStarted }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const smith = NAMES.keeperWord;
-  const machine = smithMachine(hub, projectId);
+  const machine = smithMachine(hub, projectId, machineKey);
   const where = machine ? `在 ${machine} 上` : "在这个项目的电脑上";
+  const runtimeIssue = projectRuntimeIssue(hub, projectId, machineKey);
+  const blockingMessage = runtimeIssue === "missing"
+    ? RUNTIME_DISABLED_MESSAGE
+    : runtimeIssue === "offline" ? RUNTIME_OFFLINE_MESSAGE : undefined;
 
   const start = async (text: string, projects: Set<string>) => {
     let sessionId: string | undefined;
     try {
-      sessionId = await transport.askKeeper(projectId, text);
+      if (blockingMessage) {
+        // Let the composer clear the sent text before putting it back.
+        await Promise.resolve();
+        setDraft((current) => appendWithdrawn(current, text));
+        setError(blockingMessage);
+        return;
+      }
+      sessionId = await transport.askKeeper(projectId, text, ...(machineKey ? [machineKey] : []));
     } catch (e) {
       if (putBack(e)) setDraft((current) => appendWithdrawn(current, text));
       setError(failureText("没开成", e));
@@ -65,6 +79,8 @@ export function StartSmithComposer({ projectId, onStarted }: {
         sending={busy}
         notice={busy ? <Notice tone="info">{`正在开 ${smith}，可能要一分钟`}</Notice> : error ? (
           <Notice tone="error" onDismiss={() => setError(undefined)}>{error}</Notice>
+        ) : blockingMessage ? (
+          <Notice tone="warning">{blockingMessage}</Notice>
         ) : null}
         onSend={(text) => {
           const projects = starting.get(transport) ?? new Set<string>();
@@ -80,9 +96,10 @@ export function StartSmithComposer({ projectId, onStarted }: {
   );
 }
 
-export function NoSmith({ project, projectId, safeBottom = false, onStarted, onSessionCreated }: {
+export function NoSmith({ project, projectId, machineKey, safeBottom = false, onStarted, onSessionCreated }: {
   project: string;
   projectId: string;
+  machineKey?: string;
   safeBottom?: boolean;
   onStarted?: (sessionId: string) => void;
   onSessionCreated?: (sessionId: string) => void;
@@ -92,8 +109,7 @@ export function NoSmith({ project, projectId, safeBottom = false, onStarted, onS
   const localMachine = useLocalMachine()?.machineId;
   const [launching, setLaunching] = useState(false);
 
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
-  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+  const canLaunch = canOpenNewSession(hub);
   const locations = projectById(hub, projectId)?.locations;
 
   return (
@@ -105,7 +121,7 @@ export function NoSmith({ project, projectId, safeBottom = false, onStarted, onS
         data-safe-composer={safeBottom ? "" : undefined}
         className={safeBottom ? "mx-auto w-full max-w-chat px-4 pt-2 sm:px-6" : "mx-auto w-full max-w-chat px-4 pt-2 pb-3 sm:px-6"}
       >
-        <StartSmithComposer projectId={projectId} onStarted={onStarted} />
+        <StartSmithComposer projectId={projectId} machineKey={machineKey} onStarted={onStarted} />
         {canLaunch ? (
           <div className="mt-2 flex justify-center">
             <Button variant="secondary" size="sm" onClick={() => setLaunching(true)}>
@@ -118,8 +134,10 @@ export function NoSmith({ project, projectId, safeBottom = false, onStarted, onS
         <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
           {launching ? (
             <NewSessionForm
-              envs={launchEnvs}
+              envs={hub.envs}
+              machines={hub.machines}
               machineId={localMachine}
+              initialEnvKey={machineKey}
               locations={locations}
               transport={transport}
               close={() => setLaunching(false)}

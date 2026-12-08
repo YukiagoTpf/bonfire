@@ -147,7 +147,7 @@ export function buildCompanyScenario(waiting: boolean, offlineAt?: number): Scen
                 machine: "work-box",
                 project: "acme-api",
                 projectId: "proj-work-acme",
-                title: "公司 acme-api Smith",
+                title: "公司 acme-api Keeper",
               },
             ]
           : []),

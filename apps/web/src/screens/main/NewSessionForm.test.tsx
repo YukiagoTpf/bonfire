@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import { HostUnavailableError, hostProblemMessage, type Transport } from "@/model/transport";
 import type { EnvView, SessionView } from "@/model/types";
 import { TooltipProvider } from "@/ui/Tooltip";
@@ -50,7 +51,7 @@ describe("NewSessionForm", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders Field+Select comboboxes, mono Input for working directory, and bottom-right buttons", () => {
+  it("renders the machine picker, launcher and directory fields, and prefills the project directory", () => {
     const html = renderToStaticMarkup(
       <NewSessionForm
         envs={ENVS}
@@ -61,11 +62,10 @@ describe("NewSessionForm", () => {
         opened={() => {}}
       />,
     );
-    expect(html).toContain("电脑与环境");
+    expect(html).toContain("本机 · my-mac");
     expect(html).toContain("启动配置");
     expect(html).toContain("工作目录");
     expect(html).toContain('role="combobox"');
-    expect(html).toContain("my-mac · 本机");
     expect(html).toContain("font-mono");
     expect(html).toContain('value="/home/me/acme-api"');
     expect(html).toContain("返回本机");
@@ -73,114 +73,109 @@ describe("NewSessionForm", () => {
     expect(html).toContain("justify-end");
   });
 
-  it("renders EmptyState when no launchable environments exist", () => {
+  it("renders EmptyState when no machine is known", () => {
     const html = renderToStaticMarkup(
       <NewSessionForm envs={[]} transport={stubTransport} close={() => {}} closeLabel="取消" opened={() => {}} />,
     );
-    expect(html).toContain("没有可用的运行环境");
+    expect(html).toContain("没有可用的电脑");
     expect(html).toContain("取消");
   });
 
-  it("shows 「正在启动 herdr…」 with spinner when chosen env is HOST_STARTING", async () => {
-    const startingEnv: EnvView = {
+  it("explains how to enable runtime and never offers herdr as a fallback", async () => {
+    const herdrOnly: EnvView = {
       machineId: "m-1",
       machineName: "my-mac",
-      envId: "herdr",
+      envId: "native",
       name: "herdr",
-      online: false,
-      hostState: "starting",
+      online: true,
+      hostState: "ready",
       launchable: true,
       hostKind: "herdr",
-      caps: [],
+      caps: ["folders"],
     };
+    const listLaunchers = vi.fn(async () => []);
+    const startSession = vi.fn();
+    const transport = { listLaunchers, startSession } as unknown as Transport;
     await act(async () => {
       root.render(
         <TooltipProvider>
-          <NewSessionForm envs={[startingEnv]} machineId="m-1" transport={stubTransport} close={() => {}} opened={() => {}} />
+          <NewSessionForm envs={[herdrOnly]} machineId="m-1" transport={transport} close={() => {}} opened={() => {}} />
         </TooltipProvider>,
       );
       await Promise.resolve();
     });
-    const status = host.querySelector('[role="status"]');
-    expect(status?.textContent).toContain("正在启动 herdr…");
-    expect(status?.querySelector("svg.animate-spin")).not.toBeNull();
-    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain(RUNTIME_DISABLED_MESSAGE);
+    expect(host.textContent).not.toContain("正在启动 herdr");
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    expect(listLaunchers).not.toHaveBeenCalled();
+    expect(startSession).not.toHaveBeenCalled();
   });
 
-  it("shows 「正在启动 herdr…」 while start on HOST_DOWN is in flight, proceeds once ready, and formats HostUnavailableError cleanly", async () => {
-    const downEnv: EnvView = {
-      machineId: "m-1",
-      machineName: "my-mac",
-      envId: "herdr",
-      name: "herdr",
-      online: false,
-      hostState: "down",
-      launchable: true,
-      hostKind: "herdr",
-      caps: [],
+  it("starts in the runtime env for the selected machine", async () => {
+    const runtime: EnvView = {
+      machineId: "m-1", machineName: "my-mac", envId: "runtime", name: "runtime", online: true,
+      hostState: "ready", launchable: true, hostKind: "runtime", caps: [],
     };
     const pending = deferred<SessionView>();
+    const startSession = vi.fn(() => pending.promise);
     const transport = {
       listLaunchers: async () => [{ name: "claude-main", agent: "claude" }],
-      startSession: vi.fn(() => pending.promise),
+      startSession,
     } as unknown as Transport;
     const opened = vi.fn();
 
-    const renderForm = (env: EnvView) => (
-      <TooltipProvider>
-        <NewSessionForm
-          envs={[env]}
-          machineId="m-1"
-          locations={[{ machineId: "m-1", machineName: "my-mac", envId: "herdr", dir: "/home/me/acme-api" }]}
-          transport={transport}
-          close={() => {}}
-          opened={opened}
-        />
-      </TooltipProvider>
-    );
-
     await act(async () => {
-      root.render(renderForm(downEnv));
+      root.render(
+        <TooltipProvider>
+          <NewSessionForm
+            envs={[runtime]}
+            machineId="m-1"
+            locations={[{ machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/acme-api" }]}
+            transport={transport}
+            close={() => {}}
+            opened={opened}
+          />
+        </TooltipProvider>,
+      );
       await Promise.resolve();
     });
-    expect(host.textContent).not.toContain("正在启动 herdr…");
-
     const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    act(() => submit().click());
-    expect(host.querySelector('[role="status"]')?.textContent).toContain("正在启动 herdr…");
+    await act(async () => {
+      submit().click();
+      await Promise.resolve();
+    });
+    expect(startSession).toHaveBeenCalledWith({
+      machineId: "m-1", envId: "runtime", cwd: "/home/me/acme-api", launcher: "claude-main",
+    });
+    expect(submit().getAttribute("aria-busy")).toBe("true");
     expect(host.querySelector('[role="alert"]')).toBeNull();
 
-    // Once daemon finishes starting herdr, the form drops the herdr notice and proceeds as a normal start.
-    act(() => {
-      root.render(renderForm({ ...downEnv, online: true, hostState: "ready" }));
-    });
-    expect(host.querySelector('[role="status"]')).toBeNull();
-    expect(submit().getAttribute("aria-busy")).toBe("true");
-
     await act(async () => {
-      pending.resolve({ id: "m-1/herdr/claude:1" } as SessionView);
+      pending.resolve({ id: "m-1/runtime/claude:1" } as SessionView);
       await Promise.resolve();
     });
-    expect(opened).toHaveBeenCalledWith("m-1/herdr/claude:1");
+    expect(opened).toHaveBeenCalledWith("m-1/runtime/claude:1");
+  });
 
-    // Failed start with HostUnavailableError shows plain sentence without 「没开成会话：」 prefix and keeps detail collapsed.
-    const failTransport = {
+  it("formats HostUnavailableError cleanly and keeps technical details collapsed", async () => {
+    const runtime: EnvView = {
+      machineId: "m-1", machineName: "my-mac", envId: "runtime", name: "runtime", online: true,
+      hostState: "ready", launchable: true, hostKind: "runtime", caps: [],
+    };
+    const transport = {
       listLaunchers: async () => [{ name: "claude-main", agent: "claude" }],
       startSession: async () => {
-        throw new HostUnavailableError(
-          hostProblemMessage({ kind: "start_failed" }),
-          "exit status 1: socket in use",
-        );
+        throw new HostUnavailableError(hostProblemMessage({ kind: "start_failed" }), "exit status 1: socket in use");
       },
     } as unknown as Transport;
     await act(async () => {
       root.render(
         <TooltipProvider>
           <NewSessionForm
-            envs={[downEnv]}
+            envs={[runtime]}
             machineId="m-1"
-            locations={[{ machineId: "m-1", machineName: "my-mac", envId: "herdr", dir: "/home/me/acme-api" }]}
-            transport={failTransport}
+            locations={[{ machineId: "m-1", machineName: "my-mac", envId: "native", dir: "/home/me/acme-api" }]}
+            transport={transport}
             close={() => {}}
             opened={() => {}}
           />
@@ -189,7 +184,8 @@ describe("NewSessionForm", () => {
       await Promise.resolve();
     });
     await act(async () => {
-      submit().click();
+      host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+      await Promise.resolve();
       await Promise.resolve();
     });
     const alert = host.querySelector('[role="alert"]');

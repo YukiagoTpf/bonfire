@@ -73,10 +73,10 @@ describe("layoutH components", () => {
     expect(rootHtml).not.toMatch(/["\s]divide-y["\s]/);
   });
 
-  it("renders ProjectScreen with Smith first, live Leaders, folded completed Leaders, and ledger/task links", () => {
+  it("renders ProjectScreen with Keeper first, live Leaders, folded completed Leaders, and ledger/task links", () => {
     const snap = SCENARIOS.default.snapshot();
     snap.sessions = snap.sessions.map((s) => (s.id === "grok:l-ci" ? { ...s, ended: true, attention: "quiet" } : s));
-    const repo = treeReposOf(snap).find((r) => r.project === "acme-api");
+    const repo = treeReposOf(snap).find((r) => r.project === "acme-api" && r.leaders.some((l) => l.id === "grok:l-ci"));
     expect(repo).toBeDefined();
     if (!repo) return;
 
@@ -93,7 +93,7 @@ describe("layoutH components", () => {
       </Demo>,
     );
     expect(projectHtml).toContain("acme-api");
-    expect(projectHtml).toContain("Smith");
+    expect(projectHtml).toContain("Keeper");
     expect(projectHtml).not.toContain("新任务");
     expect(projectHtml).toContain("已完成 1");
     expect(projectHtml).toContain("账本");
@@ -118,7 +118,7 @@ describe("layoutH components", () => {
     expect(stackHtml).toContain("shadow-dialog");
   });
 
-  it("shows a start composer below the ended Smith's resume action on phone", () => {
+  it("shows a start composer below the ended Keeper's resume action on phone", () => {
     const html = renderToStaticMarkup(
       <Demo scenario={SCENARIOS["no-smith"]}>
         <LiveRegionProvider>
@@ -126,7 +126,7 @@ describe("layoutH components", () => {
         </LiveRegionProvider>
       </Demo>,
     );
-    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Smith 说要做什么（会在 .+ 上开一个）"/u);
+    expect(html).toMatch(/恢复会话[\s\S]*<textarea[^>]+placeholder="跟 Keeper 说要做什么（会在 .+ 上开一个）"/u);
     // The composer's send is the one primary (1.6); 恢复会话 steps back to secondary.
     expect(html).toMatch(/<button[^>]*class="[^"]*bg-control [^"]*"[^>]*>(?:(?!<\/button>)[\s\S])*恢复会话/u);
   });

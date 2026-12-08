@@ -9,6 +9,7 @@ import { hasSessionDraft, lastWords, projectById } from "@/model/selectors";
 import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
 import type { HubSnapshot, ProjectView } from "@/model/types";
 import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
+import { useMachineExpansion } from "@/spaces/useMachineExpansion";
 import { ProjectAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
@@ -27,7 +28,7 @@ import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "../../project/ProjectDialogs";
 import { PairRequestCards } from "../PairRequests";
 import { DraftMark } from "../DraftMark";
-import { projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type Repo } from "../layoutI/model";
+import { machineGroupsOf, projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type MachineGroup, type Repo } from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { PlatformSettings } from "../platformSettings";
@@ -52,7 +53,7 @@ export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => vo
     <EmptyState
       icon={AskKeeperIcon}
       title="还没有会话"
-      detail="派活给一个 Smith，它会拆成任务、开会话。"
+      detail="派活给一个 Keeper，它会拆成任务、开会话。"
       action={
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="primary" onClick={onDispatch}>
@@ -122,7 +123,8 @@ export function RootList({
 }) {
   const hub = useHub();
   const platform = use(PlatformSettings);
-  const localMachine = useLocalMachine()?.machineId;
+  const local = useLocalMachine();
+  const localMachine = local?.machineId;
   const activeSpace = useActiveSpace();
   const spaces = useSpaces();
   const multiSpace = Boolean(spaces && spaces.visible.length > 1);
@@ -145,14 +147,10 @@ export function RootList({
   const waitingBoards = hub.boards.filter((b) => b.waiting > 0);
   const idleBoards = hub.boards.filter((b) => b.waiting === 0);
   const waitingCount = needYouEntries.length + boardsWaitingTotal(waitingBoards);
-  const rawRepos = treeReposOf(hub, localMachine);
-  const repos = [...rawRepos].sort((a, b) => {
-    const ap = projectById(hub, a.projectId)?.pinned ? 1 : 0;
-    const bp = projectById(hub, b.projectId)?.pinned ? 1 : 0;
-    return bp - ap;
-  });
+  const repos = treeReposOf(hub, localMachine);
   const soloSessions = soloSessionsOf(hub, localMachine);
-  const shownSolo = soloSessions.length > SHOW_SOLO_LIMIT ? soloSessions.slice(0, SHOW_SOLO_LIMIT - 1) : soloSessions;
+  const machineGroups = machineGroupsOf(hub, repos, soloSessions, localMachine);
+  const machineExpansion = useMachineExpansion(local?.spaceId ?? activeSpace?.id);
 
   const isOwner = hub.hub.role === "owner";
   const hasLedger = hub.hub.caps.ledger;
@@ -176,9 +174,154 @@ export function RootList({
   );
 
   const navCompact = variant === "fold";
-  const soloContainerRef = useRef<HTMLDivElement>(null);
   const [menuTarget, setMenuTarget] = useState<{ project: ProjectView; sheet: Exclude<ProjectActionSheet, null> } | null>(null);
   const activeMenuProject = menuTarget ? projectById(hub, menuTarget.project.id) : undefined;
+
+  const renderRepoRow = (repo: Repo) => {
+    const runningCount = runningLeaders(repo);
+    const liveKeeper = repo.smith ?? repo.smiths?.[0];
+    const hasDraft = Boolean(liveKeeper && hasSessionDraft(liveKeeper));
+    const treeState = projectTreeState(hub, repo);
+    const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? liveKeeper?.repoAvatar ?? repo.lastSmith?.repoAvatar;
+    const statusText =
+      runningCount > 0
+        ? `${runningCount} 个任务在跑`
+        : liveKeeper?.attention === "working"
+          ? `${NAMES.keeperWord} 工作中`
+          : "空闲";
+    const subtitle = repo.where ? `${repo.where} · ${statusText}` : statusText;
+    const mark =
+      treeState === "asks" || treeState === "error" || treeState === "working" || treeState === "unseen" ? (
+        <StateMark state={treeState} />
+      ) : undefined;
+    const rowMeta =
+      hasDraft || mark ? (
+        <>
+          {hasDraft ? <DraftMark /> : null}
+          {mark}
+        </>
+      ) : undefined;
+    const spokenParts = [
+      repo.where ?? "",
+      statusText,
+      treeState === "idle" ? "" : STATE_WORDS[treeState],
+      hasDraft ? "草稿" : "",
+    ].filter(Boolean);
+    const canonical = hub.hub.caps.ledger ? projectById(hub, repo.projectId) : undefined;
+    const rowItem = (
+      <li data-repo={repo.key}>
+        <ListRow
+          look="inset"
+          size="md"
+          avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
+          title={repo.project}
+          subtitle={subtitle}
+          meta={rowMeta}
+          chevron
+          selected={selectedProjectKey === repo.key}
+          label={`${repo.project}，${spokenParts.join("，")}`}
+          onOpen={() => onOpenProject(repo)}
+        />
+      </li>
+    );
+    return canonical ? (
+      <ContextMenu key={repo.key} trigger={rowItem}>
+        <ProjectMenuItems
+          project={canonical}
+          onRename={() => setMenuTarget({ project: canonical, sheet: "rename" })}
+          onRemove={() => setMenuTarget({ project: canonical, sheet: "remove" })}
+        />
+      </ContextMenu>
+    ) : (
+      <li key={repo.key} data-repo={repo.key}>
+        <ListRow
+          look="inset"
+          size="md"
+          avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
+          title={repo.project}
+          subtitle={subtitle}
+          meta={rowMeta}
+          chevron
+          selected={selectedProjectKey === repo.key}
+          label={`${repo.project}，${spokenParts.join("，")}`}
+          onOpen={() => onOpenProject(repo)}
+        />
+      </li>
+    );
+  };
+
+  const renderMachineGroup = (group: MachineGroup, index: number) => {
+    const fallbackExpanded = group.local
+      || (!localMachine && index === 0)
+      || group.repos.some((repo) => repo.key === selectedProjectKey)
+      || group.solo.some((session) => session.id === selectedSessionId);
+    const expanded = machineExpansion.isExpanded(group.key, fallbackExpanded);
+    const label = group.local ? `本机 · ${group.label}` : group.label;
+    const shownSolo = group.solo.length > SHOW_SOLO_LIMIT ? group.solo.slice(0, SHOW_SOLO_LIMIT - 1) : group.solo;
+    return (
+      <section
+        key={group.key}
+        aria-label={label}
+        data-machine-group={group.key}
+        data-machine-offline={group.online ? undefined : ""}
+        className={cn("flex flex-col gap-1.5", !group.online && "opacity-60")}
+      >
+        <button
+          type="button"
+          data-machine-toggle={group.key}
+          aria-expanded={expanded}
+          aria-label={`${label}，${group.projectCount} 个项目${group.waitingCount ? `，${group.waitingCount} 件等你` : ""}，${expanded ? "收起" : "展开"}`}
+          onClick={() => machineExpansion.toggle(group.key, fallbackExpanded)}
+          className="flex min-h-ctl-row items-center gap-2 px-1 text-left text-xs font-medium text-secondary outline-none select-none hover:text-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        >
+          <span aria-hidden className={cn("inline-flex shrink-0 transition-transform duration-fast ease-standard", expanded && "rotate-90")}>
+            <ForwardIcon className="size-3" />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          <span className="shrink-0 font-normal text-tertiary">{group.projectCount} 个项目</span>
+          {group.waitingCount > 0 ? (
+            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-badge px-1.5 text-2xs font-medium text-on-badge tabular-nums">
+              {group.waitingCount} 等你
+            </span>
+          ) : null}
+        </button>
+        {expanded ? (
+          <>
+            {group.repos.length > 0 ? (
+              <div className="rounded-lg bg-surface-sunken py-1">
+                <ul className="flex flex-col gap-0.5">{group.repos.map(renderRepoRow)}</ul>
+              </div>
+            ) : null}
+            {group.solo.length > 0 ? (
+              <section aria-label="独行" className="flex flex-col gap-1.5" data-solo-group={group.key}>
+                <h3 className="px-1 text-xs font-normal text-tertiary">独行 · {group.solo.length}</h3>
+                <div className="rounded-lg bg-surface-sunken py-1">
+                  <ul className="flex flex-col gap-0.5">
+                    {shownSolo.map((s) => (
+                      <li key={s.id}>
+                        <SoloRow session={s} asks={asks} look="inset" selected={selectedSessionId === s.id} onOpen={onOpenSession} />
+                      </li>
+                    ))}
+                    {group.solo.length > SHOW_SOLO_LIMIT ? (
+                      <li>
+                        <ListRow
+                          look="inset"
+                          title={`全部 ${group.solo.length} 个独行会话`}
+                          chevron
+                          label={`查看全部 ${group.solo.length} 个独行会话`}
+                          onOpen={onOpenSolo}
+                        />
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+              </section>
+            ) : null}
+          </>
+        ) : null}
+      </section>
+    );
+  };
 
   return (
     <div data-root-list="" className="flex h-full min-h-0 flex-col bg-bg">
@@ -200,7 +343,7 @@ export function RootList({
             {rootTitle}
           </span>
           <div className="flex shrink-0 items-center gap-2">
-            <IconButton icon={AskKeeperIcon} size="sm" variant="ghost" label="派活给一个 Smith" onClick={onDispatch} />
+            <IconButton icon={AskKeeperIcon} size="sm" variant="ghost" label="派活给一个 Keeper" onClick={onDispatch} />
             {onNewSession ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="新建会话" onClick={onNewSession} /> : null}
             <IconButton icon={SettingsIcon} size="sm" variant="ghost" label="管理" onClick={onManage} />
           </div>
@@ -342,87 +485,9 @@ export function RootList({
               trailing={onAddProject ? <IconButton icon={AddIcon} size="sm" variant="ghost" label="添加项目" onClick={onAddProject} /> : undefined}
               inset
             />
-            {repos.length > 0 ? (
-              <div className="rounded-lg bg-surface-sunken py-1">
-                <ul className="flex flex-col gap-0.5">
-                  {repos.map((repo) => {
-                    const runningCount = runningLeaders(repo);
-                    const liveSmith = repo.smith ?? repo.smiths?.[0];
-                    const hasDraft = Boolean(liveSmith && hasSessionDraft(liveSmith));
-                    const treeState = projectTreeState(hub, repo);
-                    const repoAvatar = projectById(hub, repo.projectId)?.repoAvatar ?? liveSmith?.repoAvatar ?? repo.lastSmith?.repoAvatar;
-                    const statusText =
-                      runningCount > 0
-                        ? `${runningCount} 个任务在跑`
-                        : liveSmith?.attention === "working"
-                          ? `${NAMES.keeperWord} 工作中`
-                          : "空闲";
-                    const subtitle = repo.where ? `${repo.where} · ${statusText}` : statusText;
-                    const mark =
-                      treeState === "asks" || treeState === "error" || treeState === "working" || treeState === "unseen" ? (
-                        <StateMark state={treeState} />
-                      ) : undefined;
-                    const rowMeta =
-                      hasDraft || mark ? (
-                        <>
-                          {hasDraft ? <DraftMark /> : null}
-                          {mark}
-                        </>
-                      ) : undefined;
-                    const spokenParts = [
-                      repo.where ?? "",
-                      statusText,
-                      treeState === "idle" ? "" : STATE_WORDS[treeState],
-                      hasDraft ? "草稿" : "",
-                    ].filter(Boolean);
-                    const canonical = hub.hub.caps.ledger ? projectById(hub, repo.projectId) : undefined;
-                    const rowItem = (
-                      <li data-repo={repo.key}>
-                        <ListRow
-                          look="inset"
-                          size="md"
-                          avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
-                          title={repo.project}
-                          subtitle={subtitle}
-                          meta={rowMeta}
-                          chevron
-                          selected={selectedProjectKey === repo.key}
-                          label={`${repo.project}，${spokenParts.join("，")}`}
-                          onOpen={() => onOpenProject(repo)}
-                        />
-                      </li>
-                    );
-                    if (!canonical) {
-                      return (
-                        <li key={repo.key} data-repo={repo.key}>
-                          <ListRow
-                            look="inset"
-                            size="md"
-                            avatar={<ProjectAvatar project={repo.project} projectId={repo.projectId} repoAvatar={repoAvatar} size="md" />}
-                            title={repo.project}
-                            subtitle={subtitle}
-                            meta={rowMeta}
-                            chevron
-                            selected={selectedProjectKey === repo.key}
-                            label={`${repo.project}，${spokenParts.join("，")}`}
-                            onOpen={() => onOpenProject(repo)}
-                          />
-                        </li>
-                      );
-                    }
-                    return (
-                      <ContextMenu key={repo.key} trigger={rowItem}>
-                        <ProjectMenuItems
-                          project={canonical}
-                          onRename={() => setMenuTarget({ project: canonical, sheet: "rename" })}
-                          onRemove={() => setMenuTarget({ project: canonical, sheet: "remove" })}
-                        />
-                      </ContextMenu>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : soloSessions.length === 0 && hub.boards.length === 0 && !runningFk ? (
+            {machineGroups.length > 0 ? (
+              <div className="flex flex-col gap-4">{machineGroups.map(renderMachineGroup)}</div>
+            ) : hub.boards.length === 0 && !runningFk ? (
               <NoSessionsH onDispatch={onDispatch} onAddProject={onAddProject} />
             ) : (
               <div className="flex flex-col items-start gap-2 px-1">
@@ -446,38 +511,6 @@ export function RootList({
                       <BoardEntryRow board={board} selected={selectedBoardId === board.id} onOpen={(id) => onOpenBoard?.(id)} />
                     </li>
                   ))}
-                </ul>
-              </div>
-            </section>
-          ) : null}
-
-          {soloSessions.length > 0 ? (
-            <section ref={soloContainerRef} aria-label="独行" className="flex flex-col gap-1.5">
-              <SectionHeader title="独行" count={soloSessions.length} inset />
-              <div className="rounded-lg bg-surface-sunken py-1">
-                <ul className="flex flex-col gap-0.5">
-                  {shownSolo.map((s) => (
-                    <li key={s.id}>
-                      <SoloRow
-                        session={s}
-                        asks={asks}
-                        look="inset"
-                        selected={selectedSessionId === s.id}
-                        onOpen={onOpenSession}
-                      />
-                    </li>
-                  ))}
-                  {soloSessions.length > SHOW_SOLO_LIMIT ? (
-                    <li>
-                      <ListRow
-                        look="inset"
-                        title={`全部 ${soloSessions.length} 个独行会话`}
-                        chevron
-                        label={`查看全部 ${soloSessions.length} 个独行会话`}
-                        onOpen={onOpenSolo}
-                      />
-                    </li>
-                  ) : null}
                 </ul>
               </div>
             </section>

@@ -97,8 +97,9 @@ test("phone Layout H: switches spaces right on Root and keeps red dot", async ({
   await expect(page.locator("[data-space-switcher]")).toHaveAttribute("data-active-space", "space-work");
   await expect(page.locator("[data-root-list] h1")).toHaveText("公司");
   await page.getByRole("region", { name: "项目" }).getByRole("button", { name: /^acme-api/ }).click();
-  await expect(page.getByText("work-box")).toBeVisible();
-  await expect(page.getByText("my-mac")).toHaveCount(0);
+  const projectScreen = page.locator("[data-project-screen]");
+  await expect(projectScreen.getByText("work-box", { exact: true })).toBeVisible();
+  await expect(projectScreen.getByText("my-mac")).toHaveCount(0);
 });
 
 test("unreachable space stays hidden from switcher, shows 「现在连不上」 in settings, and active drop falls back after next check", async ({

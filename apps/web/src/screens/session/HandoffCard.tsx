@@ -32,13 +32,13 @@ export function handoffFromBlock(block: HandoffBlock): HandoffView {
 
 /**
  * Fire Keeper handoff card mapped from proto `SessionSummary.handoffs` (docs/layout.md 12.4, 12.7):
- * - `draft`: target project name, selectable text, owner gets light button 「发给 <项目> Smith」;
+ * - `draft`: target project name, selectable text, owner gets light button 「发给 <项目> Keeper」;
  *   non-owner sees 「需由 owner 确认发送」 (1.11).
  * - `sending`: button stays in place with spinner and fixed width (1.8); no auto-retry (5.7).
- * - `sent`: folds into one clickable line 「已交给 <项目> Smith ›」 with checkmark (1.12, 11.5);
- *   opens Smith session if present, else target project page.
+ * - `sent`: folds into one clickable line 「已交给 <项目> Keeper ›」 with checkmark (1.12, 11.5);
+ *   opens Keeper session if present, else target project page.
  * - `failed`: keeps text, shows 「没交成：<error>」 underneath with NO retry button (L1 returns
- *   existing non-DRAFT state unchanged and already logged the entry); offers 「去 <项目> Smith 看看」
+ *   existing non-DRAFT state unchanged and already logged the entry); offers 「去 <项目> Keeper 看看」
  *   when `smithId` is known.
  * - `MaybeDoneError` on ConfirmHandoff shows uncertain warning and waits for reconnected state.
  */

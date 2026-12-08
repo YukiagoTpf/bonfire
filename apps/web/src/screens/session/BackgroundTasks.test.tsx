@@ -192,7 +192,7 @@ describe("BackgroundTasks timeline bar & inspector history", () => {
     expect(host.textContent).toBe("");
   });
 
-  it("renders docked collapsed-by-default 「后台任务 · N」 in Layout I Inspector across Smith, solo, and Leader panels", async () => {
+  it("renders docked collapsed-by-default 「后台任务 · N」 in Layout I Inspector across Keeper, solo, and Leader panels", async () => {
     const tasks: BackgroundTaskView[] = [
       makeTask("live-1", { kind: "monitor", description: "tail error logs", state: "running", startedAt: 100_000 }),
       ...Array.from({ length: 22 }, (_, i) => {

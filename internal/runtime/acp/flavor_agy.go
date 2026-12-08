@@ -232,6 +232,13 @@ func (f *agyFlavor) SendSteer(r *acpRunner, ctx context.Context, in runtime.Turn
 		r.mu.Unlock()
 		return nil, runtime.ErrSessionClosed
 	}
+	for _, ix := range r.openIxs {
+		if ix.Kind == runtime.InteractionQuestion {
+			// RuntimeEnv keeps refused steers in its persistent queue.
+			r.mu.Unlock()
+			return nil, runtime.ErrTurnBusy
+		}
+	}
 	if !r.inTurn {
 		r.mu.Unlock()
 		return &runtime.SendResult{

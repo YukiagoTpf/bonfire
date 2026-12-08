@@ -581,6 +581,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
   - `SendMessage.client_msg_id` 保留 10 分钟幂等表，未写入传输层的拒绝不缓存；遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次；
   - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。有排队消息的会话不释放。
 - **排队（合同 v4）**：agent 忙时发的话进 `runtimeenv` 自己的队列，不交给 agent。
+  - Agy ACP 有待答提问时拒绝写入插话。插话留在 daemon 队列里，等当前轮结束再发。
   - 每个会话一份 `<sessionKey>.queue`，每次改动原子写；每条记 `client_msg_id`、文字、附件、状态（`queued`/`sending`/`failed`）、加入时间。
   - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
   - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent.Idle`（它自己排的活没跑就走了）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。送没送到说不准的，单独提示「可能已经发出」。

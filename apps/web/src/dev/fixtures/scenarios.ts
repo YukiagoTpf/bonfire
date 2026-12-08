@@ -174,7 +174,7 @@ function fireKeeperAsked(): HubSnapshot {
     startedAt: NOW,
     state: "running",
     blocks: [
-      { kind: "thinking", id: "fk-th", text: "看一下各个 Smith 的账本。", seconds: 1, streaming: true },
+      { kind: "thinking", id: "fk-th", text: "看一下各个 Keeper 的账本。", seconds: 1, streaming: true },
       { kind: "tools", id: "fk-tools", calls: [{ id: "fk-read", kind: "read", summary: "ledger/acme-api.md", running: true, startedAt: NOW }] },
     ],
   });
@@ -454,7 +454,7 @@ function workingLeaderWithDraft(): HubSnapshot {
   return snap;
 }
 
-/** Questions asked in words, with no card (docs/web-ui.md 9): a solo session's and a Smith's, answered from the row with a line. */
+/** Questions asked in words, with no card (docs/web-ui.md 9): a solo session's and a Keeper's, answered from the row with a line. */
 function askedInWords(): HubSnapshot {
   const snap = baseSnapshot();
   for (const s of snap.sessions) {
@@ -532,7 +532,7 @@ const EARLIER_PAGES: TurnView[][] = [
     {
       id: "turn-earlier-1",
       cause: "team",
-      prompt: "Smith 派的任务：排查登录接口超时并给出修复方案。",
+      prompt: "Keeper 派的任务：排查登录接口超时并给出修复方案。",
       digest: "排查登录超时 → 从入口日志开始排查",
       startedAt: minutesAgo(180),
       endedAt: minutesAgo(176),
@@ -607,7 +607,7 @@ function noFireKeeperWithEnded(): HubSnapshot {
 }
 
 /**
- * Projects without a running Smith (docs/layout.md 12.5): 「notes」 never had
+ * Projects without a running Keeper (docs/layout.md 12.5): 「notes」 never had
  * one, 「web-shop」's ended; and no Fire Keeper, so nothing else starts one.
  */
 function noSmith(): HubSnapshot {
@@ -635,6 +635,45 @@ function noFireKeeperNoRuntime(): HubSnapshot {
 function noFireKeeperNonOwner(): HubSnapshot {
   const snap = noFireKeeper();
   snap.hub = { ...snap.hub, role: "limited" };
+  return snap;
+}
+
+/** Two online machines, a WSL filesystem, one offline machine, and an online herdr-only machine without runtime. */
+function machineGroupsShowcase(): HubSnapshot {
+  const snap = baseSnapshot();
+  snap.machines.push(
+    { id: "m-3", name: "quiet-box", online: false, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
+    { id: "m-4", name: "no-runtime-box", online: true, build: 0, latestBuild: 0, updatesItself: false, behind: false, canUpdate: false, setupProblems: 0 },
+  );
+  snap.envs.push(
+    { machineId: "m-3", machineName: "quiet-box", envId: "native", name: "herdr", online: false, hostState: "down", launchable: false, hostKind: "herdr", caps: ["folders"] },
+    { machineId: "m-4", machineName: "no-runtime-box", envId: "native", name: "herdr", online: true, hostState: "ready", launchable: true, hostKind: "herdr", caps: ["folders"] },
+  );
+  const template = snap.projects.find((p) => p.id === "notes")!;
+  const offlineLocation = { machineId: "m-3", machineName: "quiet-box", envId: "native", dir: "/home/me/offline-notes" };
+  const noRuntimeLocation = { machineId: "m-4", machineName: "no-runtime-box", envId: "native", dir: "/home/me/legacy-tool" };
+  snap.projects.push(
+    {
+      ...template,
+      id: "offline-project",
+      name: "offline-notes",
+      keys: ["dir:m-3:native:/home/me/offline-notes"],
+      locations: [offlineLocation],
+      machines: ["quiet-box"],
+      dirs: ["/home/me/offline-notes"],
+      pinned: false,
+    },
+    {
+      ...template,
+      id: "no-runtime-project",
+      name: "legacy-tool",
+      keys: ["dir:m-4:native:/home/me/legacy-tool"],
+      locations: [noRuntimeLocation],
+      machines: ["no-runtime-box"],
+      dirs: ["/home/me/legacy-tool"],
+      pinned: false,
+    },
+  );
   return snap;
 }
 
@@ -876,7 +915,7 @@ export const SAMPLE_INSTALL_APPROVAL: PluginApprovalView = {
     provides: ["agent_tools", "notify"],
     permissions: ["fleet.read", "notify", "network:alerts.example.com"],
     mcpServers: [{ name: "ops-alerts", roles: ["fire_keeper", "keeper"] }],
-    description: "把线上告警摘要同步到 Fire Keeper 与项目 Smith",
+    description: "把线上告警摘要同步到 Fire Keeper 与项目 Keeper",
   },
   manifestSha256: "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff",
   packageSha256: "ffeeddccbbaa00998877665544332211ffeeddccbbaa00998877665544332211",
@@ -1010,9 +1049,10 @@ export const SCENARIOS = {
   "composer-text": { title: "工作中、框里有字（发送为主，左侧小圆停止）", snapshot: workingLeaderWithDraft },
   busy: { title: "Codex 在干活：忙时发话默认等这轮结束，也能立即发送", snapshot: codexAtWork },
   words: { title: "用话问你的（没有卡）：行上直接写回答", snapshot: askedInWords },
-  "no-smith": { title: "项目没有在跑的 Smith（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },
+  "no-smith": { title: "项目没有在跑的 Keeper（一个从没开过、一个已结束），也没有 Fire Keeper", snapshot: noSmith },
   "no-fire-keeper": { title: "还没有 Fire Keeper（owner 且有运行时）", snapshot: noFireKeeperWithEnded },
   "no-fire-keeper-no-runtime": { title: "还没有 Fire Keeper（无在线运行时）", snapshot: noFireKeeperNoRuntime },
+  "machine-groups": { title: "机器优先分组：两台在线、WSL、离线、无运行时", snapshot: machineGroupsShowcase },
   "no-fire-keeper-non-owner": { title: "还没有 Fire Keeper（非 owner 设备）", snapshot: noFireKeeperNonOwner },
   "fire-keeper-handoffs": { title: "Fire Keeper 转交卡 4 种状态（草稿/发送中/已发/失败）", snapshot: fireKeeperAllHandoffs },
   "fire-keeper-swap": { title: "换 agent 面板", snapshot: () => fireKeeperSwapFixture() },
@@ -1023,12 +1063,12 @@ export const SCENARIOS = {
   "fire-keeper-swap-herdr-too-old": { title: "换 agent 失败：herdr 太旧", snapshot: () => fireKeeperSwapFixture("failed", "herdr_too_old") },
   "fire-keeper-swap-herdr-down": { title: "换 agent 失败：herdr 没在运行", snapshot: () => fireKeeperSwapFixture("failed", "herdr_down") },
   "herdr-down": {
-    title: "herdr 未运行（仍可新建会话并自动启动）",
+    title: "herdr 未运行（只显示终端宿主状态，客户端会话走运行时）",
     snapshot: () => herdrHostSnapshot("down"),
     fake: { instantLaunchers: true },
   },
   "herdr-starting": {
-    title: "正在启动 herdr…",
+    title: "herdr 正在启动（终端宿主）",
     snapshot: () => herdrHostSnapshot("starting"),
     fake: { instantLaunchers: true },
   },

@@ -24,11 +24,13 @@ func folderDaemon(t *testing.T, h *testHub, checks map[string]*pb.FolderCheck) *
 	t.Helper()
 	d := h.connectWith(t, func(m *pb.DaemonHello) {
 		m.Capabilities = append(m.Capabilities, protocol.CapAddProject, protocol.CapLedgerSync)
-		m.Envs[0].Caps = []string{protocol.EnvCapFolders}
+		for _, env := range m.Envs {
+			env.Caps = []string{protocol.EnvCapFolders}
+		}
 	})
 	d.mu.Lock()
 	d.onRequest = func(e *pb.Envelope) (*pb.Envelope, error) {
-		if q := e.GetCheckFolder(); q != nil && q.EnvId == "native" {
+		if q := e.GetCheckFolder(); q != nil && (q.EnvId == "native" || q.EnvId == "runtime") {
 			if f := checks[q.Dir]; f != nil {
 				return &pb.Envelope{Body: &pb.Envelope_FolderCheck{FolderCheck: f}}, nil
 			}
@@ -98,7 +100,7 @@ func seedProject(t *testing.T, h *testHub, env, dir, remote string) *pb.Project 
 	if err := h.publishWithLocked([]proto.Message{p}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	h.ledger.retainProject(p)
+	h.retainProject(&h.ledger.projectIndex, p)
 	return p
 }
 
@@ -149,7 +151,7 @@ func TestAskKeeperProjectIDOnWire(t *testing.T) {
 			}
 			start := <-r.starts
 			loc := tc.project.Locations[0]
-			if start.MachineId != loc.MachineId || start.EnvId != loc.EnvId || start.Cwd != loc.Dir || start.Workspace != tc.project.Name {
+			if start.MachineId != loc.MachineId || start.EnvId != "runtime" || start.Cwd != loc.Dir || start.Workspace != tc.project.Name {
 				t.Fatalf("Smith started at %v, want %v", start, loc)
 			}
 		})
@@ -212,7 +214,7 @@ func TestAskKeeperProjectStartFolder(t *testing.T) {
 				want = q.Cwd
 			}
 			start := <-r.starts
-			if start.Cwd != want || start.EnvId != "native" || start.MachineId != r.dev.ID {
+			if start.Cwd != want || start.EnvId != "runtime" || start.MachineId != r.dev.ID {
 				t.Fatalf("started at %v, want %s", start, want)
 			}
 		})

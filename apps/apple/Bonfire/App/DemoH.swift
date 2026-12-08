@@ -132,7 +132,7 @@ extension DemoFleet {
                 .with {
                     $0.id = "ho-draft"
                     $0.projectID = "proj-bonfire"
-                    $0.text = "首页的红点太小，手机上看不清。把 Smith、Leader 行上的红点从 9 点放大到 11 点，深色模式下也要看得清；改完截一张浅色、一张深色的图给我。"
+                    $0.text = "首页的红点太小，手机上看不清。把 Keeper、Leader 行上的红点从 9 点放大到 11 点，深色模式下也要看得清；改完截一张浅色、一张深色的图给我。"
                     $0.state = .draft
                     $0.createdAtMs = now - 79 * min
                 },
@@ -157,7 +157,7 @@ extension DemoFleet {
                     $0.text = "核对新证书链之后清理 certs.old，顺手检查 nginx reload 日志。"
                     $0.state = .failed
                     $0.createdAtMs = now - 14 * min
-                    $0.error = "my-pc 上的 gateway Smith 暂时离线"
+                    $0.error = "my-pc 上的 gateway Keeper 暂时离线"
                     $0.smith = gk
                 },
             ]
@@ -179,6 +179,15 @@ extension DemoFleet {
             $0.caps = ["start", "folders"]
         }
         f.envs["my-mac/runtime"] = rtEnv
+
+        // my-pc's runtime too, so every demo machine is a valid R2 target.
+        f.envs["my-pc/runtime"] = Bonfire_V1_Env.with {
+            $0.machineID = "my-pc"
+            $0.envID = "runtime"
+            $0.hostKind = "runtime"
+            $0.status = .online
+            $0.caps = ["start", "folders"]
+        }
 
         // Canonical L3 projects (docs/layout.md §12.7).
         f.projects = [
@@ -366,7 +375,7 @@ extension DemoFleet {
             $0.envID = "runtime"
             $0.hostKind = "runtime"
             $0.status = .online
-            $0.caps = ["ledger"]
+            $0.caps = ["ledger", "fire_keeper_swap", "start", "send", "folders"]
         }
 
         func ref(_ id: String) -> SessionRef {
@@ -520,7 +529,7 @@ extension DemoFleet {
             }
         }
         let draft = ChatHandoff(id: "", project: "bonfire", machine: "my-mac",
-                                text: "首页的红点太小，手机上看不清。把 Smith、Leader 行上的红点从 9 点放大到 11 点，深色模式下也要看得清；改完截一张浅色、一张深色的图给我。")
+                                text: "首页的红点太小，手机上看不清。把 Keeper、Leader 行上的红点从 9 点放大到 11 点，深色模式下也要看得清；改完截一张浅色、一张深色的图给我。")
         let sent = ChatHandoff(id: "", project: "quiz-plugin", machine: "my-mac",
                                text: "港股题型排进 backlog，等 #22 日股题型合并以后再开。", sentAt: now - 49 * min)
         let go = """
@@ -551,21 +560,21 @@ extension DemoFleet {
         要我把这段记进 blog 的「Go 1.27 迭代器」那篇草稿吗？
         """
         return [
-            turn(1, "记一下：首页红点太小，手机上看不清", ["记下了，放在 bonfire 的想法里。", "要不要顺便交给 bonfire Smith？"],
+            turn(1, "记一下：首页红点太小，手机上看不清", ["记下了，放在 bonfire 的想法里。", "要不要顺便交给 bonfire Keeper？"],
                  at: 26 * 60, tools: [(.edit, 1)]),
             turn(2, "Go 1.27 的迭代器怎么写？给个例子", [go], at: 3 * 60, tools: [(.web, 2), (.read, 3)]),
-            turn(3, "交给 bonfire Smith 吧", ["好，写好了，你看一眼再发："], at: 80),
-            turn(4, "quiz-plugin 那边把港股题也排进 backlog", ["交给 quiz-plugin Smith 了，等 #22 合并以后它再开。"], at: 50,
+            turn(3, "交给 bonfire Keeper 吧", ["好，写好了，你看一眼再发："], at: 80),
+            turn(4, "quiz-plugin 那边把港股题也排进 backlog", ["交给 quiz-plugin Keeper 了，等 #22 合并以后它再开。"], at: 50,
                  tools: [(.read, 1)]),
             turn(5, "今天各处怎么样？",
-                 ["三个 Smith 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。"],
+                 ["三个 Keeper 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。"],
                  at: 12, tools: [(.read, 4), (.search, 2), (.edit, 1)],
                  notices: [("tool_error", "读 gateway 的账本超时，用的是 20 分钟前的缓存")]),
         ]
     }
 
     /// What the Fire Keeper suggests saying next (two at most).
-    static let fireKeeperSuggestions = ["交给 gateway Smith", "今天还有什么要我定的？"]
+    static let fireKeeperSuggestions = ["交给 gateway Keeper", "今天还有什么要我定的？"]
 
     /// The Fire Keeper's demo reply to a line: what it does first, its
     /// words, and what comes after them (its tools, a handoff to send).
@@ -578,7 +587,7 @@ extension DemoFleet {
                     [.with { $0.kind = .tools; $0.tools = [.with { $0.kind = .read; $0.count = 2 }] },
                      .with { $0.kind = .notice; $0.label = ChatHandoff.label; $0.text = h.encoded() }])
         }
-        return ("翻之前的笔记", .search, "记下了：「\(text)」。\n\n要交给哪个 Smith，跟我说一声，我把前后的想法一起写给它。",
+        return ("翻之前的笔记", .search, "记下了：「\(text)」。\n\n要交给哪个 Keeper，跟我说一声，我把前后的想法一起写给它。",
                 [.with { $0.kind = .tools; $0.tools = [.with { $0.kind = .search; $0.count = 1 }, .with { $0.kind = .edit; $0.count = 1 }] }])
     }
 

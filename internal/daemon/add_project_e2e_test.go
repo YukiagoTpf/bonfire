@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -265,20 +266,13 @@ func TestAddProjectWire(t *testing.T) {
 	until(t, ctx, "added projects published", func() bool {
 		return sameIDs(added, fleet.projectIDs())
 	})
-	reply, err := owner.Call(ctx, &pb.Envelope{Body: &pb.Envelope_AskKeeper{AskKeeper: &pb.AskKeeper{
+	// This machine runs no headless runtime: its keeper does not open a
+	// terminal pane, and the hub says how to get one.
+	_, err = owner.Call(ctx, &pb.Envelope{Body: &pb.Envelope_AskKeeper{AskKeeper: &pb.AskKeeper{
 		ProjectId: plain.GetId(), Text: "work",
 	}}})
-	if err != nil {
-		t.Fatalf("AskKeeper: %v", err)
-	}
-	keeper := reply.GetKeeperReply()
-	if !keeper.GetStarted() || keeper.GetKeeper().GetCwd() != plainDir ||
-		keeper.GetKeeper().GetProjectId() != plain.GetId() ||
-		keeper.GetKeeper().GetRole() != pb.SessionRole_SESSION_ROLE_KEEPER ||
-		keeper.GetKeeper().GetRef().GetMachineId() != machine.ID ||
-		keeper.GetKeeper().GetRef().GetEnvId() != "native" ||
-		keeper.GetKeeper().GetRef().GetSessionId() == "" {
-		t.Fatalf("Smith start: %+v", keeper)
+	if protocol.CodeOf(err) != protocol.CodeUnsupported || !strings.Contains(err.Error(), "无界面运行时环境") {
+		t.Fatalf("AskKeeper without a runtime environment: %v", err)
 	}
 	if !sameIDs(added, fleet.projectIDs()) {
 		t.Fatalf("AskKeeper created a project: %v", fleet.projectIDs())

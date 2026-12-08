@@ -11,7 +11,7 @@ struct HAddProjectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    @State private var selectedPlaceId = ""
+    @State private var selectedPickId = ""
     @State private var input = ""
     @State private var folderList: Bonfire_V1_FolderList?
     @State private var loading = false
@@ -32,12 +32,17 @@ struct HAddProjectSheet: View {
         return trimmed?.isEmpty == false ? trimmed : hubs.activeHub?.id
     }
 
-    private var places: [AddProjectPlace] {
-        hubs.addProjectPlaces(in: effectiveHubId)
+    /// Machine-first targets (spec R2/R3): a machine row resolves to its
+    /// same-machine runtime env; plugin envs are standalone rows; machines
+    /// without a usable runtime are disabled rows with the R3 guidance.
+    private var picks: [MachinePick] {
+        hubs.addProjectPicks(in: effectiveHubId)
     }
 
-    private var selectedPlace: AddProjectPlace? {
-        places.first { $0.id == selectedPlaceId } ?? places.first
+    private var selectedPick: MachinePick? {
+        picks.first { $0.id == selectedPickId }
+            ?? picks.first(where: { $0.available })
+            ?? picks.first
     }
 
     private var trimmedInput: String {
@@ -61,7 +66,7 @@ struct HAddProjectSheet: View {
     }
 
     private var canSubmit: Bool {
-        selectedPlace != nil && !effectiveDir.isEmpty && !adding
+        selectedPick?.available == true && !effectiveDir.isEmpty && !adding
     }
 
     private var homeDir: String {
@@ -69,7 +74,7 @@ struct HAddProjectSheet: View {
     }
 
     private var existingProjectsInHub: [HubProject] {
-        guard let p = selectedPlace, let h = hubs.hub(p.hubId) else { return [] }
+        guard let p = selectedPick, let h = hubs.hub(p.hubId) else { return [] }
         return Array(h.fleet.projects.values)
     }
 
@@ -83,20 +88,29 @@ struct HAddProjectSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if places.isEmpty {
+                if picks.isEmpty {
                     Section {
                         NoticeLine(kind: .info, text: "需要一台在线且支持浏览目录的电脑才能添加项目。")
                             .font(.subheadline)
                     }
                 } else {
                     Section {
-                        Picker("电脑", selection: $selectedPlaceId) {
-                            ForEach(places) { place in
-                                Text(place.label).tag(place.id)
+                        Picker("电脑", selection: $selectedPickId) {
+                            ForEach(picks) { pick in
+                                // Selectable so the R3 notice can explain the
+                                // missing runtime; submit stays disabled (review #7).
+                                Text(pick.label + (pick.missingRuntime ? "（未启用 runtime）" : ""))
+                                    .tag(pick.id)
                             }
                         }
                     }
-
+                    if let pick = selectedPick, pick.missingRuntime {
+                        Section {
+                            NoticeLine(kind: .warning, text: MachinePicks.runtimeMissingMessage)
+                                .font(.footnote)
+                        }
+                    }
+                    if selectedPick?.available == true {
                     Section {
                         HStack(spacing: 8) {
                             Image(systemName: isPathMode ? "folder" : "magnifyingglass")
@@ -143,6 +157,7 @@ struct HAddProjectSheet: View {
                     } else if let folderList {
                         folderSections(folderList)
                     }
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -158,11 +173,11 @@ struct HAddProjectSheet: View {
                 bottomBar
             }
             .onAppear {
-                if selectedPlaceId.isEmpty || !places.contains(where: { $0.id == selectedPlaceId }) {
-                    selectedPlaceId = places.first?.id ?? ""
+                if selectedPickId.isEmpty || !picks.contains(where: { $0.id == selectedPickId }) {
+                    selectedPickId = picks.first(where: { $0.available })?.id ?? picks.first?.id ?? ""
                 }
             }
-            .onChange(of: selectedPlaceId) { oldValue, _ in
+            .onChange(of: selectedPickId) { oldValue, _ in
                 guard !oldValue.isEmpty else { return }
                 selectedEntry = nil
                 selectedPath = ""
@@ -172,7 +187,7 @@ struct HAddProjectSheet: View {
                 submitMaybeDone = false
                 hasLoadedOnce = false
             }
-            .task(id: "\(selectedPlace?.id ?? "")|\(trimmedInput)|\(retryToken)") {
+            .task(id: "\(selectedPick?.id ?? "")|\(trimmedInput)|\(retryToken)") {
                 await loadFolders()
             }
             .sensoryFeedback(.success, trigger: addedFeedback)
@@ -337,7 +352,7 @@ struct HAddProjectSheet: View {
 
     @ViewBuilder
     private var bottomBar: some View {
-        if let place = selectedPlace {
+        if let pick = selectedPick {
             VStack(alignment: .leading, spacing: 10) {
                 if let submitError {
                     NoticeLine(kind: submitMaybeDone ? .warning : .error, text: submitError)
@@ -364,7 +379,7 @@ struct HAddProjectSheet: View {
                 }
 
                 Button {
-                    submit(place: place)
+                    submit(pick: pick)
                 } label: {
                     ZStack {
                         Text("添加项目")
@@ -393,18 +408,18 @@ struct HAddProjectSheet: View {
     private func handleTap(_ entry: Bonfire_V1_FolderEntry) {
         submitError = nil
         submitMaybeDone = false
-        if !entry.projectID.isEmpty, let place = selectedPlace {
-            let proj = hubs.hub(place.hubId)?.fleet.projects[entry.projectID] ?? HubProject.with {
+        if !entry.projectID.isEmpty, let pick = selectedPick {
+            let proj = hubs.hub(pick.hubId)?.fleet.projects[entry.projectID] ?? HubProject.with {
                 $0.id = entry.projectID
                 $0.name = entry.name
                 $0.remote = entry.remote
                 $0.locations = [.with {
-                    $0.machineID = place.machineId
-                    $0.envID = place.envId
+                    $0.machineID = pick.machineId
+                    $0.envID = pick.envId
                     $0.dir = entry.path
                 }]
             }
-            onOpenProject(place.hubId, proj)
+            onOpenProject(pick.hubId, proj)
             return
         }
         selectedEntry = entry
@@ -421,7 +436,7 @@ struct HAddProjectSheet: View {
     }
 
     private func loadFolders() async {
-        guard let place = selectedPlace else {
+        guard let pick = selectedPick, pick.available else {
             folderList = nil
             browseError = nil
             return
@@ -436,9 +451,9 @@ struct HAddProjectSheet: View {
         let q = trimmedInput
         let pathMode = AddProjectQuery.isPath(q)
         let res = await hubs.browseFolders(
-            place.hubId,
-            machineId: place.machineId,
-            envId: place.envId,
+            pick.hubId,
+            machineId: pick.machineId,
+            envId: pick.envId,
             path: pathMode ? q : "",
             query: pathMode ? "" : q,
             limit: 50
@@ -453,18 +468,18 @@ struct HAddProjectSheet: View {
         }
     }
 
-    private func submit(place: AddProjectPlace) {
+    private func submit(pick: MachinePick) {
         let dir = effectiveDir.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !dir.isEmpty, !adding else { return }
+        guard !dir.isEmpty, !adding, pick.available else { return }
         adding = true
         submitError = nil
         submitMaybeDone = false
         Task {
-            let res = await hubs.addProject(place.hubId, machineId: place.machineId, envId: place.envId, dir: dir)
+            let res = await hubs.addProject(pick.hubId, machineId: pick.machineId, envId: pick.envId, dir: dir)
             adding = false
             if let proj = res.project {
                 addedFeedback += 1
-                onOpenProject(place.hubId, proj)
+                onOpenProject(pick.hubId, proj)
                 return
             }
             submitError = res.error ?? "没加成，再试一次"

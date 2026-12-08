@@ -68,7 +68,7 @@ function hasCard(hub: HubSnapshot, s: Session): boolean {
 }
 
 /**
- * A question asked in words, with no card: a Leader or a Smith asking in
+ * A question asked in words, with no card: a Leader or a Keeper asking in
  * its reply, or the row's escalation without an interaction. Its row
  * answers with a line of text, sent as a message (docs/web-ui.md 9). Never
  * while any card waits on that session, placed here or not: words typed
@@ -96,7 +96,7 @@ export function askKey(hub: HubSnapshot, id: string): string | undefined {
 
 /**
  * Waiting on the user, as layouts H and I mark it: a red dot on the
- * Smith's, the Leader's or the solo session's row. A Worker asks through
+ * Keeper's, the Leader's or the solo session's row. A Worker asks through
  * its Leader's row, whether or not the Leader itself waits (askTarget).
  */
 export function asksUser(hub: HubSnapshot, s: Session): boolean {
@@ -241,7 +241,7 @@ export function partitionNeedYou(items: readonly NeedYouItem[], hub: Pick<HubSna
   return out;
 }
 
-/** What a red dot says to screen readers (docs/layout.md 12.3): 「acme-api Smith，有 1 件要你回答」. */
+/** What a red dot says to screen readers (docs/layout.md 12.3): 「acme-api Keeper，有 1 件要你回答」. */
 export function askSpoken(count = 1): string {
   return `有 ${count} 件要你回答`;
 }

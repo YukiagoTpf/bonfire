@@ -533,7 +533,7 @@ extension DemoFleet {
             $0.seq = 510
             $0.kind = .text
             $0.role = .assistant
-            $0.text = "三个 Smith 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。"
+            $0.text = "三个 Keeper 都在：\n\n- **quiz-plugin**：#22 日股题型在问港股，#23 题库去重在比对办法\n- **bonfire**：团队页和页签布局都在写\n- **gateway**：换证书要你允许 `systemctl restart`；清旧证书那一步改不回来，我没替你批\n\nAgents 页上有红点的就是要你回答的。"
             $0.tsMs = t0 + 20_000
         })
         items.append(Item.with {

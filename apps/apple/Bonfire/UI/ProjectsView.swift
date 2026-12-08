@@ -11,21 +11,35 @@ struct ProjectsView: View {
     @Environment(Navigator.self) private var nav
     @State private var hold = FleetHold()
     @State private var query = ""
-    @AppStorage("projects.showAll") private var showAll = false
+    /// R4 machine group expand/collapse overrides, persisted per group.
+    @State private var expansion = MachineGroupExpansion()
     @State private var board = NoticeBoard()
     @State private var removingProject: Project?
     @State private var removingProjectId: String?
+    @State private var ending: HubSession?
 
     var body: some View {
         let scopeId = AppLayout.current == .h ? hubs.activeHub?.id : nil
         let listed = hubs.listed(hubId: scopeId, hold.fleet)
         let projects = hubs.projects(hubId: scopeId, hold.fleet)
+        let scopeHubs = scopeId.flatMap { hubs.hub($0).map { [$0] } } ?? hubs.scopedHubs
+        let allGroups = scopeHubs.flatMap { h in
+            MachineGroups.build(hubId: h.id, fleet: hold.fleet(h), projects: projects, sessions: listed) {
+                hubs.shows(h, machineID: $0)
+            }
+        }
+        // One global R4 order across hubs (online first, latest activity,
+        // offline last) so the default-expanded group is the newest overall.
+        let groups = MachineGroups.order(allGroups)
+        // Machines with no project and no solo session have nothing to show
+        // here; they remain in the Machines tab.
+        let visibleGroups = groups.filter { !$0.projects.isEmpty || !$0.solo.isEmpty }
         List {
             if query.isEmpty && hubs.scopedHubs.allSatisfy({ $0.fleet.machines.isEmpty }) {
                 Section { NoMachinesRow(hubs: hubs) }
             }
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                browse(projects)
+                browse(projects, groups: visibleGroups)
             } else {
                 found(projects, listed)
             }
@@ -33,6 +47,7 @@ struct ProjectsView: View {
         .listStyle(.insetGrouped)
         .holdsFleets(hold, hubs)
         .animation(.smooth, value: projects.map { "\($0.name)\($0.count(.needsYou))\($0.count(.working))\($0.count(.unread))" })
+        .animation(.smooth, value: groups.map { "\($0.id)\($0.projectCount)\($0.waitingCount)\($0.online)" })
         .overlay {
             if !query.isEmpty && searchActions.isEmpty && Projects.matching(projects, query).isEmpty
                         && !listed.contains(where: matches) && foundMachines.isEmpty {
@@ -56,6 +71,8 @@ struct ProjectsView: View {
         }
         .animation(.snappy, value: board.shape)
         .removeProjectConfirmation($removingProject, inFlight: $removingProjectId, hubs: hubs, board: board)
+        .endConfirmation($ending, hubs: hubs, board: board)
+        .environment(board)
         .toolbar {
             if let new = actions.newSession {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -65,35 +82,51 @@ struct ProjectsView: View {
         }
     }
 
-    // MARK: - Browsing
+    // MARK: - Browsing (R4: machine first)
 
-    @ViewBuilder private func browse(_ projects: [Project]) -> some View {
+    @ViewBuilder private func browse(_ projects: [Project], groups: [MachineGroup]) -> some View {
         let pinned = pins.names.map { n in projects.first { $0.name == n } ?? Project(name: n, sessions: []) }
         if !pinned.isEmpty {
             Section("置顶") {
                 ForEach(pinned) { link($0) }
             }
         }
-        // Pinned ones are above already.
-        let recent = Projects.recent(projects.filter { !pins.contains($0.name) })
-        if !recent.isEmpty {
-            Section("最近") {
-                ForEach(recent) { link($0) }
+        // Phone has no local machine: groups arrive ordered by latest
+        // activity and the most recent one starts expanded (spec R4).
+        let defaultExpandedId = groups.first?.id
+        ForEach(groups) { g in
+            machineSection(g, defaultExpanded: g.id == defaultExpandedId)
+        }
+        if groups.isEmpty && pinned.isEmpty && hubs.scopedHubs.contains(where: { !$0.fleet.machines.isEmpty }) {
+            Section {
+                ContentUnavailableView {
+                    Label("还没有项目", systemImage: "folder")
+                } description: {
+                    Text("在一台电脑上添加项目，或新建一个会话。")
+                } actions: {
+                    Button("添加项目", systemImage: "plus") { actions.addProject(nil) }
+                        .buttonStyle(.bordered)
+                }
             }
         }
-        if !projects.isEmpty {
-            Section {
-                Button { withAnimation(.snappy) { showAll.toggle() } } label: {
-                    HStack {
-                        Text("全部 \(projects.count) 个项目").foregroundStyle(.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(showAll ? 90 : 0))
-                    }
+    }
+
+    @ViewBuilder
+    private func machineSection(_ g: MachineGroup, defaultExpanded: Bool) -> some View {
+        let expanded = expansion.isExpanded(g.id, defaultExpanded: defaultExpanded)
+        Section {
+            if expanded {
+                ForEach(g.projects) { p in link(p) }
+                ForEach(g.solo) { s in
+                    // SessionItem already attaches sessionActions internally
+                    // and forwards onEnd/board; applying the modifier again
+                    // would duplicate the context menu/swipe actions (review #9).
+                    SessionItem(hubs: hubs, item: s, showProject: false, quiet: s.waiting, onEnd: { ending = $0 })
                 }
-                if showAll {
-                    ForEach(projects) { link($0) }
-                }
+            }
+        } header: {
+            MachineGroupHeader(group: g, expanded: expanded) {
+                withAnimation(.snappy) { expansion.toggle(g.id, defaultExpanded: defaultExpanded) }
             }
         }
     }
@@ -174,13 +207,23 @@ struct ProjectsView: View {
         var all: [SearchAction] = []
         if let new = actions.newSession {
             all.append(SearchAction(id: "new", title: "新建会话", symbol: "plus", words: ["新建", "会话", "new", "start"]) { new(NewSessionSeed()) })
+            // R2/R3: one search action per machine runtime target (and plugin
+            // env); herdr envs and machines without a runtime are not offered.
             for h in hubs.hubs where h.account.role == "owner" {
-                for e in h.fleet.envs.values where e.status == .online && EnvCaps(e).start && hubs.shows(h, machineID: e.machineID) {
-                    let m = h.fleet.machines[e.machineID]?.name ?? e.machineID
-                    let place = e.envID == "native" ? m : "\(m) · \(e.envID)"
-                    all.append(SearchAction(id: "new|\(h.id)|\(e.machineID)|\(e.envID)", title: "在 \(place) 上新建会话", symbol: "desktopcomputer",
-                                            words: [m.lowercased(), e.envID.lowercased(), "新建"]) {
-                        new(NewSessionSeed(hubId: h.id, machineId: e.machineID, envId: e.envID))
+                let picks = MachinePicks.startPicks(
+                    hubId: h.id,
+                    isHubOnline: h.demo ? !h.debugOffline : h.status.isOnline,
+                    role: h.account.role,
+                    fleet: h.fleet
+                ) { hubs.shows(h, machineID: $0) }
+                for p in picks where p.available {
+                    all.append(SearchAction(
+                        id: "new|\(p.hubId)|\(p.machineId)|\(p.envId)",
+                        title: "在 \(p.label) 上新建会话",
+                        symbol: "desktopcomputer",
+                        words: [p.label.lowercased(), p.machineId.lowercased(), p.envId.lowercased(), "新建"]
+                    ) {
+                        new(NewSessionSeed(hubId: p.hubId, machineId: p.machineId, envId: p.envId))
                     })
                 }
             }
@@ -330,33 +373,128 @@ private struct RemoveProjectConfirmation: ViewModifier {
     }
 }
 
-/// A new session in a project (docs/layout.md §3.3): where its latest
-/// session ran, or from its canonical project locations when it has no
-/// sessions yet (first location prefilled, all locations in `locationCwds`).
+/// A new session in a project (docs/layout.md §3.3, spec R2 + WSL follow-up):
+/// the seed names the project's filesystem scope (the host native FS or one
+/// WSL distro) and that scope's runtime env (`runtime` or
+/// `wsl:<distro>:runtime`), resolved via `MachineGroups`/`MachineFilesystem`
+/// so a WSL project never starts in the Windows runtime with a Linux path.
+/// The cwd is the project directory in that scope; a scope's herdr and
+/// runtime share one filesystem (R1). All known location directories are
+/// carried in `locationCwds` keyed by their recorded `"hubId|machine/env"`.
+/// With a fleet that has no usable runtime for the project's scope this
+/// returns nil: the caller hides the start action and the picker shows R3,
+/// never targeting the herdr env or another filesystem's runtime silently.
 func newSessionSeed(_ p: Project, fleet: Fleet? = nil) -> NewSessionSeed? {
     var locationCwds: [String: String] = [:]
-    var eligibleLocs: [Bonfire_V1_ProjectLocation] = []
+    /// Scope key "hub|machine|fs" -> project directories in canonical order.
+    var dirsByScope: [String: [String]] = [:]
+
+    func fsKey(envId: String) -> String { MachineFilesystem.key(forEnvID: envId) }
+    func scopeKey(hub: String, machine: String, envId: String) -> String {
+        "\(hub)|\(machine)|\(fsKey(envId: envId))"
+    }
+    func addDir(_ sk: String, _ dir: String) {
+        guard !dir.isEmpty else { return }
+        dirsByScope[sk, default: []].append(dir)
+    }
+
     if let hubId = p.hubId, let hp = p.hubProject {
         for loc in hp.locations where !loc.dir.isEmpty {
-            if let fleet {
-                if let env = fleet.envs["\(loc.machineID)/\(loc.envID)"] {
-                    guard env.status == .online, EnvCaps(env).start else { continue }
-                }
-                if let machine = fleet.machines[loc.machineID], !machine.online { continue }
-            }
-            eligibleLocs.append(loc)
             locationCwds["\(hubId)|\(loc.machineID)/\(loc.envID)"] = loc.dir
+            addDir(scopeKey(hub: hubId, machine: loc.machineID, envId: loc.envID), loc.dir)
         }
     }
-    if let h = (p.running.isEmpty ? p.sessions : p.running).filter(\.canStart).max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs }) {
-        let s = h.session
+    for s in p.sessions where !s.session.cwd.isEmpty {
+        let mid = s.session.ref.machineID
+        let envId = s.session.ref.envID
+        locationCwds["\(s.hubId)|\(mid)/\(envId)"] = s.session.cwd
+        let sk = scopeKey(hub: s.hubId, machine: mid, envId: envId)
+        if !(dirsByScope[sk] ?? []).contains(s.session.cwd) {
+            addDir(sk, s.session.cwd)
+        }
+    }
+
+    let activeSessions = p.running.isEmpty ? p.sessions : p.running
+    let latestStartable = activeSessions.filter(\.canStart)
+        .max(by: { $0.session.updatedAtMs < $1.session.updatedAtMs })
+
+    // Candidate scopes in priority order: latest startable session's scope,
+    // then canonical locations in order, then session cwd scopes.
+    var candidates: [(hubId: String, machineId: String, fsKey: String, envId: String)] = []
+    var seenCandidates = Set<String>()
+    func addCandidate(_ hubId: String, _ machineId: String, _ envId: String) {
+        guard !machineId.isEmpty else { return }
+        let fs = fsKey(envId: envId)
+        let key = "\(hubId)|\(machineId)|\(fs)"
+        guard seenCandidates.insert(key).inserted else { return }
+        candidates.append((hubId, machineId, fs, envId))
+    }
+    if let latest = latestStartable {
+        addCandidate(latest.hubId, latest.session.ref.machineID, latest.session.ref.envID)
+    }
+    if let hp = p.hubProject {
+        for loc in hp.locations where !loc.dir.isEmpty {
+            addCandidate(p.hubId ?? "", loc.machineID, loc.envID)
+        }
+    }
+    for s in p.sessions where !s.session.cwd.isEmpty {
+        addCandidate(s.hubId, s.session.ref.machineID, s.session.ref.envID)
+    }
+    guard let firstCandidate = candidates.first else { return nil }
+
+    var chosen = firstCandidate
+    var envId = ""
+
+    if let fleet {
+        // R2/R3 + WSL: choose the first candidate scope with a usable runtime
+        // in THAT filesystem (never the machine's native runtime for a WSL scope).
+        guard let c = candidates.first(where: {
+            MachineGroups.startableRuntime(in: fleet, machineId: $0.machineId, fsKey: $0.fsKey) != nil
+        }) else { return nil }
+        chosen = c
+        envId = MachineGroups.startableRuntime(in: fleet, machineId: chosen.machineId, fsKey: chosen.fsKey)!.envID
+    } else {
+        // No fleet (context menu without a hold): keep the priority scope's
+        // recorded env; the sheet remaps to that scope's runtime.
+        envId = chosen.envId
+    }
+
+    let chosenScopeKey = "\(chosen.hubId)|\(chosen.machineId)|\(chosen.fsKey)"
+    // Best cwd: a canonical location recorded for the resolved runtime env
+    // (older data), else the latest session cwd in the scope, else the first
+    // canonical directory in the scope (the hub now keys locations by files env).
+    let cwd: String = {
+        if let hp = p.hubProject,
+           let exact = hp.locations.first(where: {
+               $0.machineID == chosen.machineId && $0.envID == envId && !$0.dir.isEmpty
+           }) {
+            return exact.dir
+        }
+        if let s = latestStartable,
+           s.hubId == chosen.hubId,
+           s.session.ref.machineID == chosen.machineId,
+           fsKey(envId: s.session.ref.envID) == chosen.fsKey,
+           !s.session.cwd.isEmpty {
+            return s.session.cwd
+        }
+        return dirsByScope[chosenScopeKey]?.first ?? ""
+    }()
+    if !cwd.isEmpty {
+        locationCwds["\(chosen.hubId)|\(chosen.machineId)/\(envId)"] = cwd
+    }
+
+    if let latest = latestStartable,
+       latest.hubId == chosen.hubId,
+       latest.session.ref.machineID == chosen.machineId,
+       fsKey(envId: latest.session.ref.envID) == chosen.fsKey {
+        let s = latest.session
         let ws = s.workspaceName.trimmingCharacters(in: .whitespaces)
-        return NewSessionSeed(hubId: h.hubId, machineId: s.ref.machineID, envId: s.ref.envID, cwd: s.cwd,
-                              launcher: s.launcher, agent: s.agent, workspace: ws == p.name ? ws : "",
+        return NewSessionSeed(hubId: chosen.hubId, machineId: chosen.machineId, envId: envId, cwd: cwd,
+                              launcher: s.launcher, agent: s.agent,
+                              workspace: ws == p.name ? ws : "",
                               locationCwds: locationCwds)
     }
-    guard let hubId = p.hubId, let first = eligibleLocs.first else { return nil }
-    return NewSessionSeed(hubId: hubId, machineId: first.machineID, envId: first.envID, cwd: first.dir,
+    return NewSessionSeed(hubId: chosen.hubId, machineId: chosen.machineId, envId: envId, cwd: cwd,
                           locationCwds: locationCwds)
 }
 

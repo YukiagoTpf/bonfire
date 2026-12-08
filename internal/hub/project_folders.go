@@ -152,7 +152,7 @@ func (c *clientConn) projectFolderRequest(ctx context.Context, machine, env stri
 			if f == nil {
 				return nil, protocol.Errorf(protocol.CodeInternal, "missing folder entry")
 			}
-			f.ProjectId = h.ledger.dirs[projectDir{machine, env, directoryPath(f.Path)}]
+			f.ProjectId = h.ledger.dirs[h.placeLocked(&pb.ProjectLocation{MachineId: machine, EnvId: env, Dir: f.Path})]
 		}
 		return &pb.Envelope{Body: &pb.Envelope_FolderList{FolderList: list}}, nil
 	}
@@ -164,7 +164,9 @@ func (c *clientConn) projectFolderRequest(ctx context.Context, machine, env stri
 }
 
 func (h *Hub) addProjectLocked(machine, env string, check *pb.FolderCheck) (*pb.Project, error) {
-	loc := &pb.ProjectLocation{MachineId: machine, EnvId: env, Dir: check.GetDir()}
+	// The project is the folder on the filesystem: wherever it is added,
+	// it is recorded on the environment that owns the filesystem.
+	loc := h.canonicalLocation(&pb.ProjectLocation{MachineId: machine, EnvId: env, Dir: check.GetDir()})
 	at := place(loc)
 	if at.path == "" {
 		return nil, invalidf("invalid checked folder")
@@ -176,10 +178,10 @@ func (h *Hub) addProjectLocked(machine, env string, check *pb.FolderCheck) (*pb.
 	if err != nil {
 		return nil, err
 	}
-	if existing := h.ledger.projectAt(at); existing != nil {
+	if existing := h.projectAtLocked(&h.ledger.projectIndex, at); existing != nil {
 		return existing, nil
 	}
-	p := h.ledger.archived.projectAt(at)
+	p := h.projectAtLocked(&h.ledger.archived, at)
 	if p != nil {
 		p = proto.CloneOf(p)
 	} else {
@@ -222,16 +224,16 @@ func (h *Hub) setProjectActiveLocked(p *pb.Project, active bool) error {
 	// visibility see the new state. Restore them if the transaction fails.
 	previous := from.projects[p.Id]
 	if previous != nil {
-		from.forgetProject(previous)
+		h.forgetProject(from, previous)
 	}
-	to.retainProject(p)
+	h.retainProject(to, p)
 	oldSummaries := map[*session]*pb.SessionSummary{}
 	for _, s := range h.sessions {
 		sum := s.sum
 		if sum.Role == fireKeeperRole || s.teamHint == fireKeeperRole || !active && sum.ProjectId != p.Id {
 			continue
 		}
-		id := h.ledger.dirs.deepest(sum.Ref.MachineId, sum.Ref.EnvId, sum.Cwd)
+		id := h.deepestLocked(sum.Ref.MachineId, sum.Ref.EnvId, sum.Cwd)
 		if id == sum.ProjectId || active && id != p.Id {
 			continue
 		}
@@ -253,9 +255,9 @@ func (h *Hub) setProjectActiveLocked(p *pb.Project, active bool) error {
 		}
 	}
 	if err := h.publishWithLocked(changes, deleted, write); err != nil {
-		to.forgetProject(p)
+		h.forgetProject(to, p)
 		if previous != nil {
-			from.retainProject(previous)
+			h.retainProject(from, previous)
 		}
 		for s, sum := range oldSummaries {
 			s.sum = sum

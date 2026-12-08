@@ -763,7 +763,7 @@ describe("L3 ledger, project, task and Fire Keeper mapping", () => {
       role: SessionRole.FIRE_KEEPER,
       handoffs: [
         create(HandoffSchema, { id: "h1", projectId: "proj-1", text: "Fix timeout", state: HandoffState.DRAFT, createdAtMs: 1_000n }),
-        create(HandoffSchema, { id: "h2", projectId: "proj-1", text: "Retry login", state: HandoffState.FAILED, createdAtMs: 2_000n, error: "Smith offline" }),
+        create(HandoffSchema, { id: "h2", projectId: "proj-1", text: "Retry login", state: HandoffState.FAILED, createdAtMs: 2_000n, error: "Keeper offline" }),
       ],
     });
     let fleet = applyFleet(

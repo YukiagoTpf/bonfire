@@ -210,7 +210,7 @@ describe("AddProjectSheet & entry points", () => {
       const envTrigger = activeDialog().querySelector<HTMLElement>('[role="combobox"]')!;
       act(() => envTrigger.click());
       await flushMicrotasks();
-      const wslOption = Array.from(document.body.querySelectorAll('[role="option"]')).find((el) => el.textContent?.includes("wsl:Ubuntu")) as HTMLElement | undefined;
+      const wslOption = Array.from(document.body.querySelectorAll('[role="option"]')).find((el) => el.textContent?.includes("WSL") && el.textContent?.includes("Ubuntu")) as HTMLElement | undefined;
       expect(wslOption).toBeDefined();
       act(() => wslOption!.click());
       await flushMicrotasks();

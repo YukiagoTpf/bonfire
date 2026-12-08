@@ -28,7 +28,7 @@ type LeaderInspectorTab = "checklist" | "changes";
 
 /**
  * Layout I's inspector, 332 px, opened with ⌘I (IA-1 UPDATE, ia-common rule 4):
- * - In a Smith chat (project context): the project's ledger / tasks / changes (LazyProjectPage).
+ * - In a Keeper chat (project context): the project's ledger / tasks / changes (LazyProjectPage).
  * - In a Leader (or its Worker): its 清单 N/M (checklist/task criteria) and 改动 only (no Workers or 账本).
  * - In a 独行 session: 改动 only.
  */
@@ -65,7 +65,7 @@ export function IInspector({
   const targetKey = project ? `project:${project.key}` : session?.id ?? "none";
   const { edge, onScrollCapture } = useScrollEdgeKey(`${targetKey}:${tab}`);
 
-  // 1. Smith chat / Project view -> ProjectPage (流水 / 沉淀 / 任务 / 改动 + computers).
+  // 1. Keeper chat / Project view -> ProjectPage (流水 / 沉淀 / 任务 / 改动 + computers).
   if (project && (!session || session.role === "keeper")) {
     const hasLedger = Boolean(hub.hub.caps.ledger && project.projectId && projectById(hub, project.projectId));
     return (

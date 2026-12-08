@@ -52,6 +52,8 @@ import {
 } from "@/protocol/bonfire/v1/plugins_pb";
 import {
   Delivery,
+  EnvSchema,
+  EnvStatus,
   HandoffSchema,
   HandoffState,
   HostProblemKind,
@@ -68,6 +70,7 @@ import {
   TurnState,
 } from "@/protocol/bonfire/v1/types_pb";
 
+import { RUNTIME_DISABLED_MESSAGE } from "@/model/machine";
 import { ConflictError, HostUnavailableError, HubPluginDecideLostError, MaybeDoneError, PluginApprovalExpiredError, failureText } from "@/model/transport";
 
 import { CAPABILITIES, HubTransport } from "./HubTransport";
@@ -106,6 +109,22 @@ async function online(s: FakeSocket, sessions = [create(SessionSummarySchema, { 
 }
 
 const lastBody = (s: FakeSocket, kind: Parameters<FakeSocket["requests"]>[0]) => s.requests(kind).at(-1)!.body.value as never;
+
+function runtimeEnv(machineId: string, envId = "runtime") {
+  return create(EnvSchema, {
+    machineId,
+    envId,
+    name: envId,
+    hostKind: "runtime",
+    status: EnvStatus.ONLINE,
+    caps: ["folders", "ledger"],
+  });
+}
+
+async function pushEnvs(s: FakeSocket, envs: ReturnType<typeof runtimeEnv>[]) {
+  s.push({ case: "fleetUpdate", value: create(FleetUpdateSchema, { rev: 6n, envs }) });
+  await flush();
+}
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -264,9 +283,10 @@ describe("HubTransport", () => {
     const { t, last } = setup();
     const keeper = create(SessionSummarySchema, { ref: ref("claude:k"), agent: "claude", role: SessionRole.KEEPER, workspaceName: "acme-api" });
     await online(last(), [keeper]);
+    await pushEnvs(last(), [runtimeEnv("m1")]);
     void t.askKeeper("acme-api", "ship it").catch(() => undefined);
     await flush();
-    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", projectId: "", machineId: "m1", envId: "native", text: "ship it" });
+    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", projectId: "", machineId: "m1", envId: "runtime", text: "ship it" });
   });
 
   it("sets AskKeeper.projectId for canonical projects on ledger hubs and disambiguates same-named projects", async () => {
@@ -300,6 +320,7 @@ describe("HubTransport", () => {
       value: create(FleetUpdateSchema, { rev: 5n, full: true, projects: [projA, projB], sessions: [keeperA] }),
     });
     await flush();
+    await pushEnvs(sock, [runtimeEnv("m1"), runtimeEnv("m2")]);
 
     // Asking projB routes by canonical projectId and projB's location rather than projA's same-named session.
     void t.askKeeper(projB.id, "start b").catch(() => undefined);
@@ -308,7 +329,7 @@ describe("HubTransport", () => {
       project: "app",
       projectId: projB.id,
       machineId: "m2",
-      envId: "native",
+      envId: "runtime",
       cwd: "/home/me/b/app",
       text: "start b",
     });
@@ -320,7 +341,7 @@ describe("HubTransport", () => {
       project: "app",
       projectId: projA.id,
       machineId: "m1",
-      envId: "native",
+      envId: "runtime",
       cwd: "",
       text: "ask a",
     });
@@ -328,19 +349,29 @@ describe("HubTransport", () => {
     t.stop();
   });
 
-  // The desktop started a Smith for a project without one and then could not open it: the reply names the Smith.
-  it("starts a project's Smith and resolves with it, already in the fleet", async () => {
+  // The desktop started a Keeper for a project without one and then could not open it: the reply names the Keeper.
+  it("starts a project's Keeper and resolves with it, already in the fleet", async () => {
     const { t, last } = setup();
     const solo = create(SessionSummarySchema, { ref: ref("claude:s"), agent: "claude", role: SessionRole.UNSPECIFIED, workspaceName: "acme-api", cwd: "/home/me/acme-api" });
     await online(last(), [solo]);
+    await pushEnvs(last(), [runtimeEnv("m1")]);
     const asked = t.askKeeper("acme-api", "ship it");
     await flush();
-    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", machineId: "m1", envId: "native", cwd: "/home/me/acme-api" });
+    expect(lastBody(last(), "askKeeper")).toMatchObject({ project: "acme-api", machineId: "m1", envId: "runtime", cwd: "/home/me/acme-api" });
     const keeper = create(SessionSummarySchema, { ref: ref("claude:k-new"), agent: "claude", role: SessionRole.KEEPER, workspaceName: "acme-api" });
     last().reply(last().requests("askKeeper").at(-1)!.id, { case: "keeperReply", value: create(KeeperReplySchema, { keeper, started: true }) });
     const id = await asked;
     expect(id).toBe("m1/native/claude:k-new");
     expect(t.getSnapshot().sessions.find((s) => s.id === id)?.role).toBe("keeper");
+  });
+
+  it("refuses to start a Keeper without a runtime instead of sending a herdr env", async () => {
+    const { t, last } = setup();
+    const solo = create(SessionSummarySchema, { ref: ref("claude:s"), agent: "claude", role: SessionRole.UNSPECIFIED, workspaceName: "acme-api", cwd: "/home/me/acme-api" });
+    await online(last(), [solo]);
+    await expect(t.askKeeper("acme-api", "ship it")).rejects.toThrow(RUNTIME_DISABLED_MESSAGE);
+    expect(last().requests("askKeeper")).toHaveLength(0);
+    t.stop();
   });
 
   it("says connected through a short drop, and not after 5 s", async () => {

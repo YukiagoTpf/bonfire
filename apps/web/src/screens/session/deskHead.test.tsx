@@ -93,7 +93,7 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
       </TransportProvider>,
     );
     expect(leaderHtml).not.toContain(">中断<");
-    expect(leaderHtml).not.toContain(">回 Smith<");
+    expect(leaderHtml).not.toContain(">回 Keeper<");
 
     const smithHtml = renderToStaticMarkup(
       <TransportProvider transport={transport}>
@@ -153,7 +153,7 @@ describe("desk-head requirements (header, send/stop slot, context ring & compact
     const menuItems = [...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent ?? "");
     expect(menuItems.join(" ")).not.toContain("压缩上下文");
     expect(menuItems.join(" ")).not.toContain("插话");
-    expect(menuItems.join(" ")).toContain("回到 Smith");
+    expect(menuItems.join(" ")).toContain("回到 Keeper");
   });
 
   it("removes 压缩上下文 from useSessionMenuActions, omits disabled 已结束, and hides empty menu", async () => {

@@ -41,7 +41,7 @@ export function troubleStalledSnapshot(): HubSnapshot {
         nudgedAtMs: minutesAgo(35),
       },
     });
-    // Stalled Leader whose parent Smith was told (stays working, quiet amber note).
+    // Stalled Leader whose parent Keeper was told (stays working, quiet amber note).
     updateSession(snap, "agy:l-checkout", {
       attention: "working",
       working: true,

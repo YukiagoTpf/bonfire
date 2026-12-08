@@ -27,29 +27,29 @@ describe("HandoffCard (4 states + owner gate)", () => {
 
   it("renders draft with send button for owner and read-only note for non-owner", () => {
     const ownerHtml = renderCard(base, "owner");
-    expect(ownerHtml).toContain("发给 acme-api Smith");
+    expect(ownerHtml).toContain("发给 acme-api Keeper");
     const limitedHtml = renderCard(base, "limited");
     expect(limitedHtml).toContain("需由 owner 确认发送");
-    expect(limitedHtml).not.toContain("发给 acme-api Smith");
+    expect(limitedHtml).not.toContain("发给 acme-api Keeper");
   });
 
   it("renders sending with busy spinner and keeps the send label", () => {
     const html = renderCard({ ...base, state: "sending" }, "owner");
     expect(html).toContain('aria-busy="true"');
-    expect(html).toContain("发给 acme-api Smith");
+    expect(html).toContain("发给 acme-api Keeper");
   });
 
   it("renders sent folded into one clickable line", () => {
     const html = renderCard({ ...base, state: "sent", smithId: "claude:k-acme" }, "owner");
-    expect(html).toContain("已交给 acme-api Smith");
-    expect(html).not.toContain("发给 acme-api Smith");
+    expect(html).toContain("已交给 acme-api Keeper");
+    expect(html).not.toContain("发给 acme-api Keeper");
   });
 
-  it("renders failed with error notice, no retry button, and optional Smith link", () => {
+  it("renders failed with error notice, no retry button, and optional Keeper link", () => {
     const html = renderCard({ ...base, state: "failed", error: "电脑离线", smithId: "claude:k-acme" }, "owner");
     expect(html).toContain("没交成：电脑离线");
-    expect(html).toContain("去 acme-api Smith 看看");
+    expect(html).toContain("去 acme-api Keeper 看看");
     expect(html).not.toContain("重试");
-    expect(html).not.toContain("发给 acme-api Smith");
+    expect(html).not.toContain("发给 acme-api Keeper");
   });
 });

@@ -245,6 +245,7 @@ func (h *Hub) pluginNotification(ctx context.Context, q *pb.HubPluginNotify) err
 		exists = h.sessions[key] != nil
 		data["session"] = key
 	} else if projectID != "" {
+		projectID = h.projectIDLocked(projectID)
 		data["project"] = projectID
 		if project := h.ledger.projects[projectID]; project != nil {
 			exists = true

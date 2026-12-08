@@ -3,7 +3,9 @@ package hub
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/YukiagoTpf/bonfire/internal/protocol"
 	pb "github.com/YukiagoTpf/bonfire/internal/protocol/bonfirev1"
 )
 
@@ -17,7 +19,13 @@ func (r *teamRig) resume(t *testing.T, c *fakeClient, id string) *pb.StartSessio
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	return <-r.starts
+	select {
+	case st := <-r.starts:
+		return st
+	case <-time.After(5 * time.Second):
+		t.Fatalf("resuming %s started nothing", id)
+		return nil
+	}
 }
 
 // ended reports a session gone from its pane and waits for the hub to see it.
@@ -90,6 +98,17 @@ func TestResumeWithoutRoleHasNone(t *testing.T) {
 	r.put(t, &pb.DaemonSession{SessionId: "claude:plain", Agent: "claude", Launcher: "claude", Cwd: "/home/me/proj",
 		Title: "plain", WorkspaceName: "proj", PaneId: "w1:p8", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
 	waitFor(t, "plain", func() bool { return r.sum("claude:plain") != nil })
+	// It still runs in a terminal: the app gets that session back, and no
+	// second agent starts on its conversation.
+	reply, err := c.call(t, &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: r.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj", ResumeAgentSessionId: "claude:plain",
+	}}})
+	if got := reply.GetSessionSummary().GetRef(); err != nil || got.GetSessionId() != "claude:plain" || got.GetEnvId() != "native" || len(r.starts) != 0 {
+		t.Fatalf("running session: %v, %v", got, err)
+	}
+	// Ended, it is a session the hub does not know either.
+	r.put(t, &pb.DaemonSession{SessionId: "claude:plain", HostStatus: pb.HostStatus_HOST_STATUS_NOT_RUNNING})
+	waitFor(t, "plain gone", func() bool { return r.sum("claude:plain") == nil })
 	for _, id := range []string{"claude:plain", "claude:unknown"} {
 		if st := r.resume(t, c, id); st.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || st.ParentPaneId != "" || st.TaskTitle != "" {
 			t.Fatalf("%s %v", id, st)
@@ -119,8 +138,26 @@ func TestStartSessionOverLinkHasNoRole(t *testing.T) {
 		}}}); err != nil {
 			t.Fatal(err)
 		}
-		if st := <-r.starts; st.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || st.ParentPaneId != "" || st.TaskTitle != "" {
+		if st := <-r.starts; st.Role != pb.SessionRole_SESSION_ROLE_UNSPECIFIED || st.ParentPaneId != "" || st.TaskTitle != "" || st.EnvId != "runtime" {
 			t.Fatalf("resume %q forwarded %v", resume, st)
 		}
+	}
+
+	// A session that still runs in a terminal stays there, over a link too.
+	reply, err := p.HandleRequest(context.Background(), &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: r.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj", ResumeAgentSessionId: "claude:k",
+	}}})
+	if err != nil || reply.GetSessionSummary().GetRef().GetEnvId() != "native" || len(r.starts) != 0 {
+		t.Fatalf("running keeper: %v, %v", reply.GetSessionSummary().GetRef(), err)
+	}
+
+	// A link scoped to one environment does not reach the runtime beside it.
+	narrow := &linkPeer{h: r.Hub, scope: LinkScope{Envs: []string{r.dev.ID + "/native"}}, dev: &Device{ID: "l2", Role: pb.DeviceRole_DEVICE_ROLE_OWNER}}
+	narrow.welcomed.Store(true)
+	_, err = narrow.HandleRequest(context.Background(), &pb.Envelope{Body: &pb.Envelope_StartSession{StartSession: &pb.StartSession{
+		MachineId: r.dev.ID, EnvId: "native", Launcher: "claude", Cwd: "/home/me/proj",
+	}}})
+	if protocol.CodeOf(err) != protocol.CodeForbidden || len(r.starts) != 0 {
+		t.Fatalf("link scoped to herdr: %v", err)
 	}
 }

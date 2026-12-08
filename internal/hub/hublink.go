@@ -581,7 +581,7 @@ func (u *uplink) attach(lm *pb.LinkMachine) string {
 		if e != nil {
 			old = proto.Clone(e)
 		}
-		e = h.putEnvLocked(id, info)
+		e, _ = h.putEnvLocked(id, info)
 		if old == nil || !proto.Equal(old, e) {
 			changed = append(changed, e)
 		}

@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,9 @@ type teamRig struct {
 	rmu    sync.Mutex
 	n      int
 	report map[string]*pb.DaemonSession
+	// Where each session runs: "native" unless the hub started it, which
+	// is in the runtime environment.
+	envs   map[string]string
 	starts chan *pb.StartSession
 	ends   chan *pb.EndSession
 	// The cursor of each session's last items report (feed).
@@ -32,7 +36,7 @@ func newTeamRig(t *testing.T) *teamRig {
 	t.Helper()
 	th := newTestHub(t)
 	th.answerers = 1
-	r := &teamRig{testHub: th, report: map[string]*pb.DaemonSession{},
+	r := &teamRig{testHub: th, report: map[string]*pb.DaemonSession{}, envs: map[string]string{},
 		starts: make(chan *pb.StartSession, 16), ends: make(chan *pb.EndSession, 16)}
 	r.d = th.connect(t)
 	r.d.mu.Lock()
@@ -43,6 +47,7 @@ func newTeamRig(t *testing.T) *teamRig {
 			r.rmu.Lock()
 			r.n++
 			id := fmt.Sprintf("claude:s%d", r.n)
+			r.envs[id] = m.EnvId
 			r.rmu.Unlock()
 			r.starts <- m
 			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: &pb.SessionSummary{
@@ -59,21 +64,69 @@ func newTeamRig(t *testing.T) *teamRig {
 	return r
 }
 
-// put reports a session as the daemon sees it, with all the others.
+// envOf is the environment a session runs in.
+func (r *teamRig) envOf(id string) string {
+	r.rmu.Lock()
+	defer r.rmu.Unlock()
+	if env := r.envs[id]; env != "" {
+		return env
+	}
+	return "native"
+}
+
+// skey is the session's key where it runs.
+func (r *teamRig) skey(id string) string { return r.dev.ID + "/" + r.envOf(id) + "/" + id }
+
+// put reports a session as the daemon sees it, with all the others, each
+// environment with its own.
 func (r *teamRig) put(t *testing.T, ds *pb.DaemonSession) {
 	t.Helper()
 	r.rmu.Lock()
+	if ds.RenamedFrom != "" && r.envs[ds.RenamedFrom] != "" {
+		r.envs[ds.SessionId] = r.envs[ds.RenamedFrom]
+	}
 	if ds.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING {
 		delete(r.report, ds.SessionId)
 	} else {
 		r.report[ds.SessionId] = ds
 	}
-	var all []*pb.DaemonSession
-	for _, s := range r.report {
-		all = append(all, proto.Clone(s).(*pb.DaemonSession))
+	r.rmu.Unlock()
+	r.reportAll(t, r.d)
+}
+
+// follows has a session reported where another one runs: the same
+// environment, as the pane it takes over.
+func (r *teamRig) follows(old, id string) {
+	r.rmu.Lock()
+	defer r.rmu.Unlock()
+	if env := r.envs[old]; env != "" {
+		r.envs[id] = env
+	}
+}
+
+// reportAll has the daemon report every session it holds.
+func (r *teamRig) reportAll(t *testing.T, d *fakeDaemon) {
+	t.Helper()
+	r.rmu.Lock()
+	byEnv := map[string][]*pb.DaemonSession{}
+	envs := []string{"native", "runtime"}
+	for id, env := range r.envs {
+		if !slices.Contains(envs, env) {
+			envs = append(envs, env)
+		}
+		if s := r.report[id]; s != nil {
+			byEnv[env] = append(byEnv[env], proto.Clone(s).(*pb.DaemonSession))
+		}
+	}
+	for id, s := range r.report {
+		if r.envs[id] == "" {
+			byEnv["native"] = append(byEnv["native"], proto.Clone(s).(*pb.DaemonSession))
+		}
 	}
 	r.rmu.Unlock()
-	r.d.send(t, sessionsReport(all...))
+	for _, env := range envs {
+		d.send(t, &pb.Envelope{Body: &pb.Envelope_SessionsReport{SessionsReport: &pb.SessionsReport{EnvId: env, Sessions: byEnv[env]}}})
+	}
 }
 
 func (r *teamRig) sum(id string) *pb.SessionSummary {
@@ -95,7 +148,7 @@ func (r *teamRig) setRole(t *testing.T, id string, role pb.SessionRole) {
 // team asks the hub as an agent in session id.
 func (r *teamRig) team(t *testing.T, id string, op *pb.TeamRequest) (*pb.TeamReply, error) {
 	t.Helper()
-	op.EnvId, op.SessionId = "native", id
+	op.EnvId, op.SessionId = r.envOf(id), id
 	reply, err := r.d.conn.Call(context.Background(), &pb.Envelope{Body: &pb.Envelope_TeamRequest{TeamRequest: op}})
 	return reply.GetTeamReply(), err
 }
@@ -279,7 +332,7 @@ func TestTeamWait(t *testing.T) {
 
 func workerCard(r *teamRig, t *testing.T, id string) {
 	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionOpened{InteractionOpened: &pb.InteractionOpened{
-		EnvId: "native",
+		EnvId: r.envOf("claude:s2"),
 		Interaction: &pb.Interaction{
 			Id: id, Session: &pb.SessionRef{SessionId: "claude:s2"}, Via: pb.InteractionVia_INTERACTION_VIA_HOOK,
 			Content: &pb.Interaction_Question{Question: &pb.Questions{Questions: []*pb.Question{{Question: "Pick a color"}}}},
@@ -327,7 +380,7 @@ func TestWorkerCardsGoUpTheTeam(t *testing.T) {
 
 	// Answered: the escalation goes.
 	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_InteractionClosed{InteractionClosed: &pb.InteractionClosed{
-		EnvId: "native", InteractionId: "ix_w", Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY,
+		EnvId: r.envOf("claude:s2"), InteractionId: "ix_w", Reason: pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_ANSWERED_LOCALLY,
 	}}})
 	waitFor(t, "escalation cleared", func() bool { return r.sum("claude:k").Escalation == nil })
 }
@@ -467,8 +520,9 @@ func TestAskKeeper(t *testing.T) {
 	}
 }
 
-// A project on several machines and envs has a keeper each: an ask goes to
-// the one on its machine and env, or starts one there.
+// A project on several machines and filesystems has a keeper each: an ask
+// goes to the one on its machine and filesystem, or starts one there in
+// the runtime environment.
 func TestAskKeeperOnlyThere(t *testing.T) {
 	r := newTeamRig(t)
 	seedProject(t, r.testHub, "native", "/home/me/proj", "")
@@ -479,8 +533,12 @@ func TestAskKeeperOnlyThere(t *testing.T) {
 	r.Hub.mu.Lock()
 	r.sessions[r.skey("claude:k")].sum.Role = pb.SessionRole_SESSION_ROLE_KEEPER
 	r.Hub.mu.Unlock()
-	r.d.send(t, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: &pb.EnvInfo{
-		EnvId: "wsl:Ubuntu", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "linux", Arch: "amd64"}}}})
+	for _, env := range []*pb.EnvInfo{
+		{EnvId: "wsl:Ubuntu", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "linux", Arch: "amd64", HostKind: herdrHostKind},
+		{EnvId: "wsl:Ubuntu:runtime", Status: pb.EnvStatus_ENV_STATUS_ONLINE, Os: "linux", Arch: "amd64", HostKind: runtimeHostKind, FilesEnvId: "wsl:Ubuntu"},
+	} {
+		r.d.send(t, &pb.Envelope{Body: &pb.Envelope_EnvUpdate{EnvUpdate: &pb.EnvUpdate{Env: env}}})
+	}
 	wsl := sessionsReport(&pb.DaemonSession{SessionId: "claude:w", Agent: "claude", Cwd: "/home/me/wsl/proj",
 		WorkspaceName: "proj", HostStatus: pb.HostStatus_HOST_STATUS_IDLE, UpdatedAtMs: 9})
 	wsl.GetSessionsReport().EnvId = "wsl:Ubuntu"
@@ -497,7 +555,7 @@ func TestAskKeeperOnlyThere(t *testing.T) {
 	if err != nil || !rep.Started {
 		t.Fatalf("wsl ask %v %v", rep, err)
 	}
-	if st := <-r.starts; st.EnvId != "wsl:Ubuntu" || st.Cwd != "/home/me/wsl/proj" || st.MachineId != r.dev.ID {
+	if st := <-r.starts; st.EnvId != "wsl:Ubuntu:runtime" || st.Cwd != "/home/me/wsl/proj" || st.MachineId != r.dev.ID {
 		t.Fatalf("wsl start %v", st)
 	}
 	select {
@@ -671,13 +729,7 @@ func TestTeamRolesSurviveRestartAndReconnect(t *testing.T) {
 	}
 
 	d2 := r.connect(t)
-	r.rmu.Lock()
-	var all []*pb.DaemonSession
-	for _, s := range r.report {
-		all = append(all, proto.Clone(s).(*pb.DaemonSession))
-	}
-	r.rmu.Unlock()
-	d2.send(t, sessionsReport(all...))
+	r.reportAll(t, d2)
 	waitFor(t, "machine back", func() bool {
 		r.Hub.mu.Lock()
 		defer r.Hub.mu.Unlock()
@@ -703,6 +755,7 @@ func TestTeamClearKeepsThePlace(t *testing.T) {
 	r.rmu.Lock()
 	delete(r.report, "claude:s1")
 	r.rmu.Unlock()
+	r.follows("claude:s1", "claude:s1c")
 	r.put(t, &pb.DaemonSession{SessionId: "claude:s1c", Agent: "claude", Cwd: "/home/me/proj",
 		WorkspaceName: "proj", PaneId: "w1:p2", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
 	waitFor(t, "new leader", func() bool { return r.sum("claude:s1c") != nil })
@@ -727,6 +780,7 @@ func TestTeamClearKeepsThePlace(t *testing.T) {
 	r.rmu.Lock()
 	delete(r.report, "claude:s2")
 	r.rmu.Unlock()
+	r.follows("claude:s2", "claude:s2c")
 	r.put(t, &pb.DaemonSession{SessionId: "claude:s2c", Agent: "claude", Cwd: "/home/me/proj",
 		WorkspaceName: "proj", PaneId: "w1:p3", HostStatus: pb.HostStatus_HOST_STATUS_IDLE})
 	waitFor(t, "new worker", func() bool { return r.sum("claude:s2c") != nil })

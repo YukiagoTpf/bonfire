@@ -4,7 +4,7 @@ import { canAddProject } from "@/model/addProject";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
+import { canOpenNewSession, projectById, projectKeepers, sessionById, sessionProjectKey } from "@/model/selectors";
 import type { ProjectView } from "@/model/types";
 import { useActiveSpace, useSpaces } from "@/spaces";
 import { Sheet } from "@/ui/Sheet";
@@ -70,7 +70,7 @@ function frameKey(frame: PhoneFrame): string {
 /**
  * Layout H on a phone (< 600 px, IA-1):
  * - Root: one list (Fire Keeper, 需要你, 项目, 独行).
- * - Pushes: Project screen, Smith / Leader / Solo / Fire Keeper conversation,
+ * - Pushes: Project screen, Keeper / Leader / Solo / Fire Keeper conversation,
  *   read-only Worker screen, Project ledger/tasks page, 管理/电脑页.
  * - Stack stays mounted underneath for scroll/draft memory and swipe-back peek.
  */
@@ -180,20 +180,22 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
 
   useReportPlace(reportedPlace, initial, onPlace);
 
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
-  const canLaunch = hub.hub.role === "owner" && hub.hub.connected && launchEnvs.length > 0;
+  const canLaunch = canOpenNewSession(hub);
 
-  const activeProjectId = useMemo(() => {
-    for (let i = stack.length - 1; i >= 0; i--) {
-      const f = stack[i]!;
-      if (f.kind === "project" || f.kind === "no-smith") {
-        const repo = repos.find((r) => r.key === f.repoKey);
-        return repo?.projectId ?? repo?.project;
-      }
-      if (f.kind === "project-page") return f.id;
+  let activeProjectId: string | undefined;
+  let activeRepo: Repo | undefined;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const frame = stack[i]!;
+    if (frame.kind === "project" || frame.kind === "no-smith") {
+      activeRepo = repos.find((item) => item.key === frame.repoKey);
+      activeProjectId = activeRepo?.projectId ?? activeRepo?.project;
+      break;
     }
-    return undefined;
-  }, [stack, repos]);
+    if (frame.kind === "project-page") {
+      activeProjectId = frame.id;
+      break;
+    }
+  }
 
   const currentScreenBackLabel = (frame: PhoneFrame | undefined): string => {
     if (!frame) return rootTitle;
@@ -561,8 +563,10 @@ export function PhoneH({ initial, onPlace }: { initial?: Place; onPlace?: (place
         <Sheet open={launching} onOpenChange={setLaunching} title="新建会话">
           {launching ? (
             <NewSessionForm
-              envs={launchEnvs}
+              envs={hub.envs}
+              machines={hub.machines}
               machineId={localMachine}
+              initialEnvKey={activeRepo?.machineKey}
               locations={projectById(hub, activeProjectId)?.locations}
               transport={transport}
               close={() => setLaunching(false)}

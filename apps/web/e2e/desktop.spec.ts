@@ -45,14 +45,15 @@ test.describe("desktop sign-in and local panel", () => {
     await sheet.getByRole("button", { name: /在 Ubuntu 开启会话/ }).click();
     const wslLauncher = page.getByRole("dialog", { name: "新建会话" });
     await expect(wslLauncher).toBeVisible();
-    await expect(wslLauncher.getByRole("combobox", { name: "电脑与环境" })).toContainText("my-mac · wsl:Ubuntu");
+    await expect(wslLauncher.getByRole("combobox", { name: "电脑" })).toContainText("my-mac · WSL (Ubuntu)");
+    await expect(wslLauncher.getByRole("combobox", { name: "电脑" })).not.toContainText("本机");
     await wslLauncher.getByRole("button", { name: "返回本机" }).click();
 
     await sheet.getByRole("button", { name: "新建会话" }).click();
     const launcherDialog = page.getByRole("dialog", { name: "新建会话" });
     await expect(launcherDialog).toBeVisible();
-    const envSelect = launcherDialog.getByRole("combobox", { name: "电脑与环境" });
-    await expect(envSelect).toContainText("my-mac · 本机");
+    const envSelect = launcherDialog.getByRole("combobox", { name: "电脑" });
+    await expect(envSelect).toContainText("本机 · my-mac");
     const launcherSelect = launcherDialog.getByRole("combobox", { name: "启动配置" });
     await expect(launcherSelect).not.toBeDisabled();
     await launcherDialog.getByRole("textbox", { name: "工作目录" }).fill("/home/me/acme-api");

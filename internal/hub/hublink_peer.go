@@ -293,7 +293,8 @@ func (p *linkPeer) machineLocked(m *pb.Machine) *pb.LinkMachine {
 
 func envInfo(e *pb.Env) *pb.EnvInfo {
 	return &pb.EnvInfo{EnvId: e.EnvId, Name: e.Name, Os: e.Os, Arch: e.Arch, Status: e.Status, Error: e.Error,
-		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents, Caps: e.Caps, Setup: e.Setup, Board: e.Board}
+		HostKind: e.HostKind, HostVersion: e.HostVersion, Agents: e.Agents, Caps: e.Caps, Setup: e.Setup, Board: e.Board,
+		FilesEnvId: e.FilesEnvId}
 }
 
 // fleet turns a fleet change into the events a daemon of these machines
@@ -719,6 +720,28 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		// As from an app: team roles come from this hub's own team
 		// requests only, and teams do not reach over a link.
 		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
+		// As from an app, too: it runs in the runtime environment sharing
+		// the filesystem of the environment it names, and a session that
+		// still runs in a terminal stays there.
+		h.mu.Lock()
+		err := h.routeStartLocked(m)
+		if err == nil && !p.reachLocked(m.MachineId, m.EnvId) {
+			err = protocol.Errorf(protocol.CodeForbidden, "outside this link's scope")
+		}
+		var running *pb.SessionSummary
+		if err == nil {
+			running = h.runningElsewhereLocked(m)
+			if running == nil && h.resumesFireKeeperLocked(m) {
+				err = invalidf("start a new Fire Keeper instead of resuming the old session")
+			}
+		}
+		h.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if running != nil {
+			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: proto.CloneOf(running)}}, nil
+		}
 		reply, err := h.forward(m.MachineId, m.EnvId, req, startTimeout)
 		if s := reply.GetSessionSummary(); s != nil && s.Ref != nil {
 			s.Ref.MachineId = m.MachineId
@@ -748,9 +771,27 @@ func (p *linkPeer) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.Env
 		if s := b.ListModels.GetSession(); s != nil {
 			return h.forwardSession(s, req)
 		}
-		return h.forward(b.ListModels.MachineId, b.ListModels.EnvId, req, callTimeout)
+		m := b.ListModels
+		// The models of a new session come from the environment it would
+		// run in, as for an app.
+		h.mu.Lock()
+		m.EnvId = h.routeListLocked(m.MachineId, m.EnvId)
+		reach := p.reachLocked(m.MachineId, m.EnvId)
+		h.mu.Unlock()
+		if !reach {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "outside this link's scope")
+		}
+		return h.forward(m.MachineId, m.EnvId, req, callTimeout)
 	case *pb.Envelope_ListLaunchers:
-		return h.forward(b.ListLaunchers.MachineId, b.ListLaunchers.EnvId, req, callTimeout)
+		m := b.ListLaunchers
+		h.mu.Lock()
+		m.EnvId = h.routeListLocked(m.MachineId, m.EnvId)
+		reach := p.reachLocked(m.MachineId, m.EnvId)
+		h.mu.Unlock()
+		if !reach {
+			return nil, protocol.Errorf(protocol.CodeForbidden, "outside this link's scope")
+		}
+		return h.forward(m.MachineId, m.EnvId, req, callTimeout)
 	case *pb.Envelope_QueueAction:
 		return h.queueAction(b.QueueAction.GetSession(), req, callTimeout)
 	case *pb.Envelope_Rewind:

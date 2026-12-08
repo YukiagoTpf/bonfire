@@ -21,6 +21,8 @@ func testHostUnavailable(kind pb.HostProblemKind) *protocol.Error {
 }
 
 func TestStartSessionForwardsHerdrProblem(t *testing.T) {
+	// What the daemon answers to a start reaches the client unchanged.
+	// The start itself goes to the runtime environment beside herdr.
 	for _, status := range []pb.EnvStatus{pb.EnvStatus_ENV_STATUS_HOST_DOWN, pb.EnvStatus_ENV_STATUS_HOST_STARTING} {
 		t.Run(status.String(), func(t *testing.T) {
 			th := newTestHub(t)
@@ -87,8 +89,10 @@ func TestForwardsWithoutHerdr(t *testing.T) {
 				reply, err := client.call(t, &pb.Envelope{Body: &pb.Envelope_ListLaunchers{
 					ListLaunchers: &pb.ListLaunchers{MachineId: th.dev.ID, EnvId: envID},
 				}})
-				check(t, err, awake)
-				if awake && !proto.Equal(reply.GetLauncherList(), want) {
+				// The session would start in the runtime environment, so
+				// that one answers, whatever herdr is doing.
+				check(t, err, true)
+				if !proto.Equal(reply.GetLauncherList(), want) {
 					t.Fatalf("launcher list: %v", reply)
 				}
 			})
@@ -96,13 +100,18 @@ func TestForwardsWithoutHerdr(t *testing.T) {
 				reply, err := peer.HandleRequest(t.Context(), &pb.Envelope{Body: &pb.Envelope_ListLaunchers{
 					ListLaunchers: &pb.ListLaunchers{MachineId: th.dev.ID, EnvId: envID},
 				}})
-				check(t, err, awake)
-				if awake && !proto.Equal(reply.GetLauncherList(), want) {
+				// Over a hub link too: the machine's own hub answers with
+				// the environment the session would run in.
+				check(t, err, true)
+				if !proto.Equal(reply.GetLauncherList(), want) {
 					t.Fatalf("linked launcher list: %v", reply)
 				}
 			})
+			t.Run("client models for a new session", func(t *testing.T) {
+				_, err := client.call(t, &pb.Envelope{Body: &pb.Envelope_ListModels{ListModels: &pb.ListModels{MachineId: th.dev.ID, EnvId: envID, Launcher: "claude"}}})
+				check(t, err, true)
+			})
 			for _, req := range []*pb.Envelope{
-				{Body: &pb.Envelope_ListModels{ListModels: &pb.ListModels{MachineId: th.dev.ID, EnvId: envID, Launcher: "claude"}}},
 				{Body: &pb.Envelope_ListCommands{ListCommands: &pb.ListCommands{Session: ref}}},
 				{Body: &pb.Envelope_ListFiles{ListFiles: &pb.ListFiles{Session: ref}}},
 				{Body: &pb.Envelope_ListChanges{ListChanges: &pb.ListChanges{Session: ref}}},

@@ -760,7 +760,7 @@ struct SessionView: View {
                         }
                         if let pk = parentKeeper {
                             let pname = projectName(pk.session)
-                            let label = pname.isEmpty ? "Smith" : HNames.smith(pname)
+                            let label = pname.isEmpty ? "Keeper" : HNames.projectKeeper(pname)
                             Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
                                 onUp(pk.session.ref.key)
                             }
@@ -798,7 +798,7 @@ struct SessionView: View {
                         }
                         if let pk = parentKeeper {
                             let pname = projectName(pk.session)
-                            let label = pname.isEmpty ? "Smith" : HNames.smith(pname)
+                            let label = pname.isEmpty ? "Keeper" : HNames.projectKeeper(pname)
                             Button("回到 \(label)", systemImage: "arrow.uturn.backward") {
                                 onUp(pk.session.ref.key)
                             }
@@ -823,7 +823,11 @@ struct SessionView: View {
     private func commonMenuSections(running: Bool, newSession: ((NewSessionSeed) -> Void)?) -> some View {
         if let onNewSession = newSession, let s = summary {
             Button("新建会话", systemImage: "plus") {
-                onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: s.ref.envID,
+                // R2 + WSL: target the runtime sharing this session's filesystem
+                // (native or its WSL distro); empty env -> NewSessionSheet R3 row.
+                let fsKey = MachineFilesystem.key(forEnvID: s.ref.envID)
+                let runtimeEnv = MachineGroups.startableRuntime(in: hub.fleet, machineId: s.ref.machineID, fsKey: fsKey)?.envID ?? ""
+                onNewSession(NewSessionSeed(hubId: hub.id, machineId: s.ref.machineID, envId: runtimeEnv,
                                             cwd: s.cwd, launcher: s.launcher, agent: s.agent,
                                             workspace: s.workspaceName.trimmingCharacters(in: .whitespaces)))
             }

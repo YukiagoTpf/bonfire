@@ -7,7 +7,7 @@ export function activeTrouble(hub: Pick<HubSnapshot, "hub">, session: SessionVie
   return session.trouble;
 }
 
-/** Stalled and escalated to Leader/Smith rather than waiting directly on the user. */
+/** Stalled and escalated to Leader/Keeper rather than waiting directly on the user. */
 export function hasParentToldTrouble(hub: Pick<HubSnapshot, "hub">, session: SessionView | undefined): boolean {
   const trouble = activeTrouble(hub, session);
   return Boolean(trouble && trouble.kind === "stalled" && trouble.parentTold && !session?.ended);
@@ -33,16 +33,16 @@ export function isLiveOrUserTroubled(hub: Pick<HubSnapshot, "hub">, session: Ses
   return !session.ended || hasUserTrouble(hub, session);
 }
 
-/** Parent role named in the `已告诉 Leader/Smith` amber note. */
-export function parentToldLabel(hub: Pick<HubSnapshot, "sessions">, session: SessionView): "Smith" | "Leader" {
-  if (session.role === "leader") return "Smith";
+/** Parent role named in the `已告诉 Leader/Keeper` amber note. */
+export function parentToldLabel(hub: Pick<HubSnapshot, "sessions">, session: SessionView): "Keeper" | "Leader" {
+  if (session.role === "leader") return "Keeper";
   if (session.role === "worker") return "Leader";
   const parent = session.parentId ? hub.sessions.find((s) => s.id === session.parentId) : undefined;
-  return parent?.role === "keeper" ? "Smith" : "Leader";
+  return parent?.role === "keeper" ? "Keeper" : "Leader";
 }
 
 /** Quiet amber status note for a `parent_told` stalled session row or header. */
-export function stalledParentToldText(ms: number, parentRole: "Smith" | "Leader"): string {
+export function stalledParentToldText(ms: number, parentRole: "Keeper" | "Leader"): string {
   return `${stalledProgressText(ms)} · 已告诉 ${parentRole}`;
 }
 

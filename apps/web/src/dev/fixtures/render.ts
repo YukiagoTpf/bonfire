@@ -245,7 +245,7 @@ const gaps: RenderScenario = {
           ],
         },
       ]),
-      finished("gaps-handoff", "上次把什么验收步骤交给了 Smith？", minutesAgo(8), [
+      finished("gaps-handoff", "上次把什么验收步骤交给了 Keeper？", minutesAgo(8), [
         { ...legacyHandoff, sentAt: minutesAgo(7) },
       ]),
       running("gaps-running", "先看测试环境的日志，再问我用哪份回放数据。", [

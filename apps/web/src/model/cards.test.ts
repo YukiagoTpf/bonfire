@@ -91,7 +91,7 @@ describe("card data", () => {
     const data = keeperRow(snapshot, get("codex:k-shop"));
     expect(data.state).toMatchObject({ tone: "waiting", text: "要你回答 · 1 个 Leader 在干", detail: "来自 Leader 理清优惠券叠加规则" });
     expect(data.words).toBe("满减和折扣券能不能叠加？代码里都能，产品文档没写。");
-    expect(data.name).toBe("web-shop Smith");
+    expect(data.name).toBe("web-shop Keeper");
   });
 
 });

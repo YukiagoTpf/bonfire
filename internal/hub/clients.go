@@ -292,8 +292,20 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		// Team roles come from the hub's own team requests only
 		// (docs/architecture.md §5.8), never from a device.
 		m.Role, m.ParentPaneId, m.TaskTitle = pb.SessionRole_SESSION_ROLE_UNSPECIFIED, "", ""
-		// A team member resumed keeps its place, from the hub's word.
 		h.mu.Lock()
+		// What a client starts runs headless, in the runtime environment
+		// sharing the filesystem of the environment it named.
+		if err := h.routeStartLocked(m); err != nil {
+			h.mu.Unlock()
+			return nil, err
+		}
+		// A session that still runs in a terminal the user opened stays
+		// there: a second agent would write over the same conversation.
+		if s := h.runningElsewhereLocked(m); s != nil {
+			h.mu.Unlock()
+			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: proto.CloneOf(s)}}, nil
+		}
+		// A team member resumed keeps its place, from the hub's word.
 		if h.resumesFireKeeperLocked(m) {
 			h.mu.Unlock()
 			return nil, invalidf("start a new Fire Keeper instead of resuming the old session")
@@ -334,6 +346,9 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 	case *pb.Envelope_ListModels:
 		if m := b.ListModels; m.GetSession() == nil {
 			// For a new session: by machine and launcher.
+			h.mu.Lock()
+			m.EnvId = h.routeListLocked(m.MachineId, m.EnvId)
+			h.mu.Unlock()
 			return h.forward(m.MachineId, m.EnvId, req, callTimeout)
 		}
 		return h.forwardSession(b.ListModels.GetSession(), req)
@@ -352,6 +367,9 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		return h.forwardSession(b.ReadScreen.GetSession(), req)
 	case *pb.Envelope_ListLaunchers:
 		m := b.ListLaunchers
+		h.mu.Lock()
+		m.EnvId = h.routeListLocked(m.MachineId, m.EnvId)
+		h.mu.Unlock()
 		return h.forward(m.MachineId, m.EnvId, req, callTimeout)
 	case *pb.Envelope_SaveDraft:
 		if !canAnswer(c.dev.Role) {
@@ -694,6 +712,7 @@ func (c *clientConn) unsubscribe(topic string) {
 		return
 	}
 	if project, ok := strings.CutPrefix(topic, ledgerTopic); ok {
+		project = h.projectIDLocked(project)
 		delete(h.ledger.subscribers[project], c)
 		if len(h.ledger.subscribers[project]) == 0 {
 			delete(h.ledger.subscribers, project)

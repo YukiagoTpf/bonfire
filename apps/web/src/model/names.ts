@@ -4,16 +4,16 @@ import { ATTENTION_WORD, SUPERAGENT_NAME } from "./words";
 /**
  * What the screens call the user's own agent and a project's Keeper
  * (docs/layout.md section 12, ui-guidelines 11.8): 「Fire Keeper」 in every
- * language, a project's Keeper 「acme-api Smith」. Leader and Worker keep
+ * language, a project's Keeper 「acme-api Keeper」. Leader and Worker keep
  * theirs. A session waiting on the user is a red dot and 「要你回答」, never
  * 「等你」. Only the words on screen: code, fields and the protocol keep
  * `super` and `keeper`.
  */
 export interface Names {
   superAgent: string;
-  /** 「acme-api Smith」. */
+  /** 「acme-api Keeper」. */
   keeper: (project: string) => string;
-  /** The role alone: 「Smith 派的任务」. */
+  /** The role alone: 「Keeper 派的任务」. */
   keeperWord: string;
   /** The state word of a session waiting on the user: 「要你回答」. */
   waiting: string;
@@ -26,8 +26,8 @@ export interface Names {
 
 export const NAMES: Names = {
   superAgent: SUPERAGENT_NAME,
-  keeper: (project) => (project ? `${project} Smith` : "独行 Smith"),
-  keeperWord: "Smith",
+  keeper: (project) => (project ? `${project} Keeper` : "独行 Keeper"),
+  keeperWord: "Keeper",
   waiting: ATTENTION_WORD.waiting,
   pending: {
     permission: "有一个权限要你定",
@@ -39,7 +39,7 @@ export const NAMES: Names = {
 };
 
 export interface NamesInUse extends Names {
-  /** A session's name on screen: as `sessionName`, with these words for the Fire Keeper and a Smith. */
+  /** A session's name on screen: as `sessionName`, with these words for the Fire Keeper and a Keeper. */
   session: (s: SessionView) => string;
   /** A state's word with these names. */
   attention: (a: Attention) => string;

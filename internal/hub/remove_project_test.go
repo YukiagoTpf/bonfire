@@ -138,7 +138,7 @@ func TestRemoveProjectArchiveAndRestore(t *testing.T) {
 		h.mu.Unlock()
 		t.Fatal(err)
 	}
-	h.ledger.retainProject(project)
+	h.retainProject(&h.ledger.projectIndex, project)
 	h.ledger.retainTask(task)
 	keeper := h.sessions[h.skey("fire")].sum
 	keeper.Role = fireKeeperRole

@@ -150,7 +150,7 @@ test.describe("Motion showcase and UI review page", () => {
     const msgCard = page.locator('[data-motion-demo="message-send"]');
     await page.getByRole("button", { name: "重播：发送消息" }).click();
     await expect(msgCard.getByText("把登录超时改成 2 秒并补回归测试")).toBeVisible();
-    await expect(msgCard.getByText("收到，已经交给 acme-api Smith 处理。")).toBeVisible({ timeout: 5_000 });
+    await expect(msgCard.getByText("收到，已经交给 acme-api Keeper 处理。")).toBeVisible({ timeout: 5_000 });
 
     // Space switch & relay mark toggles work on the real SpaceSwitcher component.
     const spaceCard = page.locator('[data-motion-demo="space-switch"]');
@@ -305,7 +305,7 @@ test.describe("Motion showcase and UI review page", () => {
       await expect(desktop.getByRole("button", { name: "本机", exact: true })).toBeFocused();
       await expect(desktop.getByRole("img", { name: "Bonfire 登录二维码" })).toBeVisible();
 
-      await page.getByRole("link", { name: "Windows 标题栏" }).click();
+      await page.getByRole("link", { name: "Windows 标题栏", exact: true }).click();
       const add = desktop.getByRole("region", { name: "空间切换" }).getByRole("button", { name: "添加 Firelink…" });
       await add.click();
       await expect(desktop.getByRole("dialog", { name: "添加 Firelink" })).toBeVisible();

@@ -91,7 +91,7 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await expect(page.getByText("迁移旧定时任务到队列")).toBeVisible();
   });
 
-  test("desktop layout I: canonical sidebar, bottom 「独行」, breadcrumb to Smith + ⌘I project inspector, and owner rename", async ({ page }) => {
+  test("desktop layout I: canonical sidebar, bottom 「独行」, breadcrumb to Keeper + ⌘I project inspector, and owner rename", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/dev/frame/session/claude?theme=light");
 
@@ -101,7 +101,7 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await expect(nav.getByRole("heading", { name: "独行" })).toBeVisible();
     await expect(nav.locator('[data-tree-session="claude:s-plan"]')).toBeVisible();
 
-    // Jump from Leader breadcrumb to Smith chat, then open inspector to inspect project tabs.
+    // Jump from Leader breadcrumb to Keeper chat, then open inspector to inspect project tabs.
     await page.locator('[data-pane] header').getByRole("button", { name: "acme-api" }).click();
     await expect(page.locator("[data-smith-pane]")).toBeVisible();
     await page.getByRole("button", { name: /打开检视/ }).click();
@@ -134,7 +134,7 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     await expect(cwdInput).toBeVisible();
 
     // Switching to dev-box (which advertises ledger cap) hides cwd and allows starting directly.
-    await sheet.getByRole("combobox", { name: "电脑与环境" }).click();
+    await sheet.getByRole("combobox", { name: "电脑" }).click();
     await page.getByRole("option", { name: /dev-box/ }).click();
     await expect(cwdInput).toHaveCount(0);
     await sheet.getByRole("button", { name: "开启 Fire Keeper" }).click();
@@ -144,10 +144,10 @@ test.describe("L3 project page, ledger and Fire Keeper", () => {
     // 4-state handoffs screen: verify failed has no retry button, confirm draft moves it to sent.
     await page.goto("/dev/frame/fire-keeper/handoffs?theme=light");
     await expect(page.getByText("没交成：电脑 my-mac 离线，未能送达")).toBeVisible();
-    await expect(page.getByRole("button", { name: "去 notes Smith 看看" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "去 notes Keeper 看看" })).toBeVisible();
     const draftCard = page.locator('[data-handoff="fk-handoff-draft"]');
-    await draftCard.getByRole("button", { name: "发给 acme-api Smith" }).click();
-    await expect(page.getByRole("button", { name: /已交给 acme-api Smith/ })).toBeVisible();
+    await draftCard.getByRole("button", { name: "发给 acme-api Keeper" }).click();
+    await expect(page.getByRole("button", { name: /已交给 acme-api Keeper/ })).toBeVisible();
   });
 
   test("legacy hub without ledger capability hides ledger tabs and owner project mutations", async ({ page }) => {

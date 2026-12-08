@@ -103,7 +103,17 @@ struct HProjectPage: View {
 
     private var defaultMachineName: String? {
         if let place = defaultPlace, let hub = resolvedHub {
-            let name = hold.fleet(hub).machines[place.machineId]?.name.trimmingCharacters(in: .whitespaces)
+            let fleet = hold.fleet(hub)
+            // WSL project: name the distro scope ("my-pc · WSL[/ (Ubuntu)]"),
+            // not just the Windows host, so the hint matches the picker (WSL follow-up).
+            let fs = MachineFilesystem.key(forEnvID: place.envId)
+            if fs != MachineFilesystem.native,
+               let scope = MachineGroups.scopes(in: fleet).first(where: {
+                   $0.machineId == place.machineId && $0.fsKey == fs
+               }) {
+                return scope.label
+            }
+            let name = fleet.machines[place.machineId]?.name.trimmingCharacters(in: .whitespaces)
             if let name, !name.isEmpty { return name }
             if !place.machineId.isEmpty { return place.machineId }
         }
@@ -205,7 +215,7 @@ struct HProjectPage: View {
                         ProjectFace(project: p, size: 36)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(HNames.smith(p.name))
+                                Text(HNames.projectKeeper(p.name))
                                     .font(.headline)
                                     .foregroundStyle(.primary)
                                 Tag("已结束")
@@ -229,7 +239,7 @@ struct HProjectPage: View {
                 .buttonStyle(.plain)
                 .padding(.vertical, 4)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(HNames.smith(p.name))，\(HStateMarkKind.ended.label)")
+                .accessibilityLabel("\(HNames.projectKeeper(p.name))，\(HStateMarkKind.ended.label)")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("查看上次对话或恢复会话")
             } else {
@@ -237,9 +247,9 @@ struct HProjectPage: View {
                 let seed = newSessionSeed(p, fleet: fleet)
                 let smithHint: String = {
                     if canDispatch {
-                        return defaultMachineName.map { "跟 Smith 说要做什么（会在 \($0) 上开一个）" } ?? "跟 Smith 说要做什么"
+                        return defaultMachineName.map { "跟 Keeper 说要做什么（会在 \($0) 上开一个）" } ?? "跟 Keeper 说要做什么"
                     }
-                    return "还没有 Smith"
+                    return "还没有 Keeper"
                 }()
                 Button {
                     if canDispatch {
@@ -251,7 +261,7 @@ struct HProjectPage: View {
                     HStack(spacing: 12) {
                         ProjectFace(project: p, size: 36)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(HNames.smith(p.name))
+                            Text(HNames.projectKeeper(p.name))
                                 .font(.headline)
                                 .foregroundStyle(.primary)
                             Text(smithHint)
@@ -337,7 +347,7 @@ struct HProjectPage: View {
             if hasMenu {
                 Menu("更多项目操作", systemImage: "ellipsis.circle") {
                     if canDispatch {
-                        Button("派活给 \(HNames.smith(p.name))", systemImage: "bubble.left") {
+                        Button("派活给 \(HNames.projectKeeper(p.name))", systemImage: "bubble.left") {
                             actions.askKeeper(KeeperAsk(project: p.name, projectId: p.projectId, at: defaultPlace))
                         }
                     }

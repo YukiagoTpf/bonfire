@@ -709,19 +709,19 @@ export class FakeTransport implements Transport {
     });
   }
 
-  async askKeeper(projectId: string, text: string): Promise<string | undefined> {
+  async askKeeper(projectId: string, text: string, _machineKey?: string): Promise<string | undefined> {
     await this.pause(200);
     this.failIfAsked("连不上 Firelink，再点一次");
     const inProject = (s: SessionView) => s.projectId === projectId || s.project === projectId;
     let keeper = this.state.sessions.find((s) => inProject(s) && s.role === "keeper" && !s.ended);
     if (!keeper) {
-      // Like the hub: a project without a Smith gets one, where the project last ran.
+      // Like the hub: a project without a Keeper gets one, where the project last ran.
       const project = this.state.projects.find((p) => p.id === projectId);
       const last = [...this.state.sessions].filter(inProject).sort((a, b) => b.updatedAt - a.updatedAt)[0];
       const machine = last?.machine ?? project?.machines[0] ?? "my-mac";
       const env = this.state.envs.find((e) => e.machineName === machine) ?? this.state.envs[0];
       keeper = this.createSession({ machineId: env?.machineId ?? "m1", envId: env?.envId ?? "native", launcher: "claude", cwd: last?.cwd }, "keeper", {
-        title: "Smith",
+        title: "Keeper",
         project: project?.name ?? last?.project ?? projectId,
         projectId: project?.id ?? last?.projectId ?? projectId,
         machine,

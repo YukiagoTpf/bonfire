@@ -26,7 +26,7 @@
 | 拆成插件（先在仓库里，过接口） | 现在在哪 |
 | --- | --- |
 | 各家 agent 的适配（herdr 路径、运行时路径） | `internal/agent`、`internal/runtime`；内置插件，第 3.3 节 |
-| 队伍（Smith、Leader、Worker） | hub `team*.go`、daemon `team.go` |
+| 队伍（Keeper、Leader、Worker） | hub `team*.go`、daemon `team.go` |
 | 账本、项目、任务、Fire Keeper 转交 | hub `ledger*.go`、`internal/repogit` |
 | 简报、首页规则 | daemon `digest.go`、hub `attention.go` 的规则部分 |
 | 看板 | 已经是插件能力 |
@@ -214,10 +214,10 @@ env = { CLIENT_AGENT_TOKEN = "${secret.AGENT_TOKEN}" }
 
 ### 6.3 谁能拿到这些数据
 
-- 设备数据的工具只给 Fire Keeper（用户定）。项目的 Smith、Leader、Worker 拿不到原始的日历、健康数据。
-- Fire Keeper 整理出来的东西可以给 Smith 读：比如 Fire Keeper 从日历和消息里整理出「今日待办」，用户让某个 Smith 去读，Smith 直接开工。
+- 设备数据的工具只给 Fire Keeper（用户定）。项目的 Keeper、Leader、Worker 拿不到原始的日历、健康数据。
+- Fire Keeper 整理出来的东西可以给 Keeper 读：比如 Fire Keeper 从日历和消息里整理出「今日待办」，用户让某个 Keeper 去读，Keeper 直接开工。
   - Fire Keeper 用 `bonfire keeper-out add|done|list` 维护几张清单（今日待办之类），存在 hub 上；
-  - Smith、Leader 用 `bonfire keeper-out list` 只读；不能改，也读不到清单以外的设备数据；
+  - Keeper、Leader 用 `bonfire keeper-out list` 只读；不能改，也读不到清单以外的设备数据；
   - 客户端在 Fire Keeper 页能看到这些清单。
 - 健康数据单独一档权限，默认不给任何插件。
 
@@ -245,7 +245,7 @@ env = { CLIENT_AGENT_TOKEN = "${secret.AGENT_TOKEN}" }
 | P0 | 核心边界：架构测试（核心不 import 插件包）；列出要过接口的调用（摸底报告里的耦合点） |
 | P1a | 电脑这边：清单、源（`git`、`dir`，可设多个）、装卸升级、设置和密钥、`agent_tools`；把现有 `[[plugins]]` 环境插件并进清单；第一个插件（`bonfire-extensions` 里给 Fire Keeper 接工作 IM） |
 | P1b | hub 这边：hub 上的源和宿主、权限令牌、`events`、`notify`、`tools`；客户端「插件」页（列表、装卸、设置、填密钥、看状态） |
-| P2 | 主手机：设置里指定、iOS 提供日历和健康运动（含锁屏快照）、`bonfire device …` 只给 Fire Keeper；Fire Keeper 的清单（`bonfire keeper-out`），Smith 只读 |
+| P2 | 主手机：设置里指定、iOS 提供日历和健康运动（含锁屏快照）、`bonfire device …` 只给 Fire Keeper；Fire Keeper 的清单（`bonfire keeper-out`），Keeper 只读 |
 | P3 | 声明式界面 v1（第 5 节），三端一起画 |
 | P4 | 把内置功能挪到插件接口后面：看板、实时活动、人设图、终端、隧道、串联、账本数据源；最后队伍 |
 | P5 | 两套 agent 适配合成一份 |
@@ -255,7 +255,7 @@ env = { CLIENT_AGENT_TOKEN = "${secret.AGENT_TOKEN}" }
 | 问题 | 答复 |
 | --- | --- |
 | 别的手机「只负责看」 | 只是不提供数据，发话、答卡、派活照常 |
-| 设备数据给谁 | 只给 Fire Keeper；Smith 能读 Fire Keeper 整理出来的清单（第 6.3 节） |
+| 设备数据给谁 | 只给 Fire Keeper；Keeper 能读 Fire Keeper 整理出来的清单（第 6.3 节） |
 | 第一批数据 | 日历、健康运动。提醒事项、位置先不做 |
 | hub 上跑插件 | 同意 |
 | 主手机 | iPhone；Android（备用机）先当别的手机 |

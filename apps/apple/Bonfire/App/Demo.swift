@@ -13,6 +13,18 @@ enum DemoFleet {
         f.machines["my-pc"] = .with { $0.machineID = "my-pc"; $0.name = "my-pc"; $0.online = true; $0.os = "linux" }
         f.envs["my-mac/native"] = .with { $0.machineID = "my-mac"; $0.envID = "native" }
         f.envs["my-pc/native"] = .with { $0.machineID = "my-pc"; $0.envID = "native" }
+        // Spec R2: client-started sessions target the headless runtime env.
+        for machine in ["my-mac", "my-pc"] {
+            f.envs["\(machine)/runtime"] = .with {
+                $0.machineID = machine
+                $0.envID = "runtime"
+                $0.name = "Runtime"
+                $0.hostKind = "runtime"
+                $0.status = .online
+                $0.caps = ["ledger", "fire_keeper_swap", "start", "send", "interrupt", "end",
+                           "options", "files", "folders", "commands"]
+            }
+        }
 
         func ref(_ id: String, _ machine: String = "my-mac", agent: String = "claude") -> SessionRef {
             .with { $0.machineID = machine; $0.envID = "native"; $0.sessionID = "\(agent):\(id)" }
@@ -288,6 +300,14 @@ enum DemoFleet {
         var f = Fleet()
         f.machines["mac-mini"] = .with { $0.machineID = "mac-mini"; $0.name = "mac-mini"; $0.online = true; $0.os = "darwin" }
         f.envs["mac-mini/native"] = .with { $0.machineID = "mac-mini"; $0.envID = "native"; $0.status = .online }
+        f.envs["mac-mini/runtime"] = .with {
+            $0.machineID = "mac-mini"
+            $0.envID = "runtime"
+            $0.name = "Runtime"
+            $0.hostKind = "runtime"
+            $0.status = .online
+            $0.caps = ["start", "send", "folders"]
+        }
         func add(_ id: String, project: String, title: String, role: SessionRole = .unspecified, at: Int64) {
             let s = SessionSummary.with {
                 $0.ref = .with { $0.machineID = "mac-mini"; $0.envID = "native"; $0.sessionID = "claude:\(id)" }

@@ -12,8 +12,8 @@ import { TooltipProvider } from "@/ui/Tooltip";
 
 import { StartSmithComposer } from "./StartSmithComposer";
 
-const placeholder = "跟 Smith 说要做什么（会在 my-mac 上开一个）";
-const sendLabel = "发给 Smith，开一个新的";
+const placeholder = "跟 Keeper 说要做什么（会在 my-mac 上开一个）";
+const sendLabel = "发给 Keeper，开一个新的";
 
 function pendingRequest() {
   let resolve!: (id: string) => void;
@@ -64,7 +64,7 @@ describe("StartSmithComposer", () => {
 
   it("names the target computer, falling back to the project's computer when unknown", () => {
     expect(renderToStaticMarkup(composer("notes"))).toContain(`placeholder="${placeholder}"`);
-    expect(renderToStaticMarkup(composer("unknown"))).toContain('placeholder="跟 Smith 说要做什么（会在这个项目的电脑上开一个）"');
+    expect(renderToStaticMarkup(composer("unknown"))).toContain('placeholder="跟 Keeper 说要做什么（会在这个项目的电脑上开一个）"');
   });
 
   it("sends the draft once, keeps the field enabled, and carries new words into the new conversation", async () => {
@@ -78,13 +78,29 @@ describe("StartSmithComposer", () => {
       send().click();
     });
     expect(ask).toHaveBeenCalledExactlyOnceWith("notes", "整理测试笔记");
-    expect(host.textContent).toContain("正在开 Smith，可能要一分钟");
+    expect(host.textContent).toContain("正在开 Keeper，可能要一分钟");
     expect(field().disabled).toBe(false);
     expect(field().value).toBe("");
     typeDraft("补充一条");
     await act(async () => request.resolve("new-smith"));
     expect(onStarted).toHaveBeenCalledExactlyOnceWith("new-smith");
     expect(transport.drafts.get("new-smith")).toBe("补充一条");
+  });
+
+  it("does not ask herdr to start when the project machine has no runtime, and restores the draft", async () => {
+    const scenario = SCENARIOS["no-smith"];
+    const snapshot = scenario.snapshot();
+    snapshot.envs = snapshot.envs.filter((env) => env.hostKind !== "runtime");
+    transport.dispose();
+    transport = new FakeTransport({ title: "no runtime", snapshot: () => snapshot });
+    const ask = vi.spyOn(transport, "askKeeper");
+    act(() => root.render(composer("notes")));
+    expect(host.textContent).toContain("enabled = true");
+    typeDraft("整理测试笔记");
+    await act(async () => send().click());
+    expect(ask).not.toHaveBeenCalled();
+    expect(field().value).toContain("整理测试笔记");
+    expect(host.textContent).toContain("不会改用 herdr");
   });
 
   it("puts back the unsent words without replacing anything typed while starting", async () => {

@@ -65,7 +65,7 @@ if (process.argv.includes('--version')) {
         appendFileSync(transcript(), JSON.stringify({ user: message, assistant: answer }) + '\n', { mode: 0o600 });
         update('agent_message_chunk', answer);
         reply({ stopReason: 'end_turn' });
-        if (literal === 'Smoke seed Smith') {
+        if (literal === 'Smoke seed Keeper') {
           bonfire(['team', 'spawn', '-role', 'leader', '-title', 'Smoke Leader', 'Smoke seed Leader']);
         }
         if (literal === 'Smoke seed Leader') {

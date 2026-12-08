@@ -4,7 +4,7 @@ import { sessionHasBackgroundTasks } from "@/model/backgroundTasks";
 import { useHub, useTransport } from "@/model/hub";
 import { useLocalMachine } from "@/model/localMachine";
 import { NAMES } from "@/model/names";
-import { isLaunchEnv, projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
+import { projectById, projectKeepers, sessionById, sessionProjectKey, taskOfSession, workersOf } from "@/model/selectors";
 import { hasParentToldTrouble, hasUserTrouble } from "@/model/trouble";
 import type { SessionView as Session } from "@/model/types";
 import { ProjectAvatar, SessionAvatar } from "@/ui/Avatar";
@@ -95,7 +95,7 @@ function LeaderWorkersBar({
 /**
  * Conversation screen for Phone (pushed) and Fold right pane:
  * - Renders `SessionView` with compact nav bar, bottom-sheet Inspector
- *   (Leader 清单/改动, Smith 账本/任务/改动, Solo 改动), and Leader
+ *   (Leader 清单/改动, Keeper 账本/任务/改动, Solo 改动), and Leader
  *   Workers sheet -> pushed read-only `WorkerPane`.
  */
 export function ConversationScreen({
@@ -133,14 +133,12 @@ export function ConversationScreen({
 }) {
   const hub = useHub();
   const transport = useTransport();
-  const localMachine = useLocalMachine()?.machineId;
-  const session = sessionById(hub, sessionId);
+  const localMachine = useLocalMachine()?.machineId;  const session = sessionById(hub, sessionId);
   const [workersOpen, setWorkersOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [launchingProjectId, setLaunchingProjectId] = useState<string | null>(null);
   const [leaderTab, setLeaderTab] = useState<LeaderTab>("checklist");
   const [smithTab, setSmithTab] = useState<ProjectSegment>("log");
-  const launchEnvs = hub.envs.filter(isLaunchEnv);
 
   if (!session) {
     return (
@@ -351,7 +349,8 @@ export function ConversationScreen({
       >
         {launchingProjectId !== null ? (
           <NewSessionForm
-            envs={launchEnvs}
+            envs={hub.envs}
+            machines={hub.machines}
             machineId={localMachine}
             locations={projectById(hub, launchingProjectId)?.locations}
             transport={transport}
@@ -415,7 +414,7 @@ export function WorkerScreen({
   );
 }
 
-/** A project that has never had a Smith. */
+/** A project that has never had a Keeper. */
 export function NoSmithScreen({
   repo,
   backLabel = "Bonfire",

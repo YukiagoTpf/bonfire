@@ -202,6 +202,14 @@ public nonisolated struct Bonfire_V1_EnvInfo: @unchecked Sendable {
   /// Clears the value of `setup`. Subsequent reads from it will return its default value.
   public mutating func clearSetup() {_uniqueStorage()._setup = nil}
 
+  /// The environment whose filesystem this one shares (docs/protocol.md
+  /// §11.1): a headless runtime names the herdr environment it runs beside.
+  /// Empty: its own filesystem. Older daemons do not send it.
+  public var filesEnvID: String {
+    get {_storage._filesEnvID}
+    set {_uniqueStorage()._filesEnvID = newValue}
+  }
+
   /// A plugin's board (capability "board", docs/protocol.md §11.11): its
   /// columns, in order. Each session says which it is in
   /// (DaemonSession.board_column). Unset: no board.
@@ -520,6 +528,16 @@ public nonisolated struct Bonfire_V1_DaemonSession: @unchecked Sendable {
     get {_storage._turnDigestSeq}
     set {_uniqueStorage()._turnDigestSeq = newValue}
   }
+
+  /// Hub links only: the source hub's trouble, including its routing and batch.
+  public var trouble: Bonfire_V1_SessionTrouble {
+    get {_storage._trouble ?? Bonfire_V1_SessionTrouble()}
+    set {_uniqueStorage()._trouble = newValue}
+  }
+  /// Returns true if `trouble` has been explicitly set.
+  public var hasTrouble: Bool {_storage._trouble != nil}
+  /// Clears the value of `trouble`. Subsequent reads from it will return its default value.
+  public mutating func clearTrouble() {_uniqueStorage()._trouble = nil}
 
   /// The board column the session is in (BoardColumn.id), when its
   /// environment has a board (docs/protocol.md §11.11); empty: none.
@@ -1494,7 +1512,7 @@ nonisolated extension Bonfire_V1_TeamWaitUntil: SwiftProtobuf._ProtoNameProvidin
 
 nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".EnvInfo"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}name\0\u{1}os\0\u{1}arch\0\u{1}status\0\u{1}error\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}launchers\0\u{1}caps\0\u{1}setup\0\u{2}\u{12}board\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}env_id\0\u{1}name\0\u{1}os\0\u{1}arch\0\u{1}status\0\u{1}error\0\u{3}host_kind\0\u{3}host_version\0\u{1}agents\0\u{1}launchers\0\u{1}caps\0\u{1}setup\0\u{3}files_env_id\0\u{2}\u{11}board\0")
 
   fileprivate class _StorageClass {
     var _envID: String = String()
@@ -1509,6 +1527,7 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
     var _launchers: [Bonfire_V1_Launcher] = []
     var _caps: [String] = []
     var _setup: Bonfire_V1_SetupCheck? = nil
+    var _filesEnvID: String = String()
     var _board: Bonfire_V1_Board? = nil
 
       // This property is used as the initial default value for new instances of the type.
@@ -1532,6 +1551,7 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
       _launchers = source._launchers
       _caps = source._caps
       _setup = source._setup
+      _filesEnvID = source._filesEnvID
       _board = source._board
     }
   }
@@ -1563,6 +1583,7 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
         case 10: try { try decoder.decodeRepeatedMessageField(value: &_storage._launchers) }()
         case 11: try { try decoder.decodeRepeatedStringField(value: &_storage._caps) }()
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._setup) }()
+        case 13: try { try decoder.decodeSingularStringField(value: &_storage._filesEnvID) }()
         case 30: try { try decoder.decodeSingularMessageField(value: &_storage._board) }()
         default: break
         }
@@ -1612,6 +1633,9 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
       try { if let v = _storage._setup {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
       } }()
+      if !_storage._filesEnvID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._filesEnvID, fieldNumber: 13)
+      }
       try { if let v = _storage._board {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 30)
       } }()
@@ -1636,6 +1660,7 @@ nonisolated extension Bonfire_V1_EnvInfo: SwiftProtobuf.Message, SwiftProtobuf._
         if _storage._launchers != rhs_storage._launchers {return false}
         if _storage._caps != rhs_storage._caps {return false}
         if _storage._setup != rhs_storage._setup {return false}
+        if _storage._filesEnvID != rhs_storage._filesEnvID {return false}
         if _storage._board != rhs_storage._board {return false}
         return true
       }
@@ -1847,7 +1872,7 @@ nonisolated extension Bonfire_V1_EnvUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DaemonSession"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{4}\u{3}board_column\0\u{1}sleeping\0\u{3}busy_default\0\u{3}repo_key\0\u{3}repo_root\0\u{3}stalled_since_ms\0\u{3}stall_step\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}session_id\0\u{1}agent\0\u{3}agent_session_id\0\u{1}title\0\u{1}cwd\0\u{1}launcher\0\u{3}workspace_name\0\u{3}tab_name\0\u{3}pane_id\0\u{3}host_status\0\u{3}launched_by_bonfire\0\u{3}hooks_attached\0\u{1}waiting\0\u{3}renamed_from\0\u{3}continued_by\0\u{3}updated_at_ms\0\u{1}history\0\u{1}emoji\0\u{1}repo\0\u{3}repo_avatar\0\u{1}group\0\u{1}subgroup\0\u{3}team_role\0\u{3}team_parent_pane\0\u{2}\u{1a}settings\0\u{3}seen_at_ms\0\u{3}account_id\0\u{3}user_emoji\0\u{3}user_title\0\u{3}digest_brief\0\u{3}turn_digest\0\u{3}turn_digest_seq\0\u{1}trouble\0\u{4}\u{2}board_column\0\u{1}sleeping\0\u{3}busy_default\0\u{3}repo_key\0\u{3}repo_root\0\u{3}stalled_since_ms\0\u{3}stall_step\0")
 
   fileprivate class _StorageClass {
     var _sessionID: String = String()
@@ -1882,6 +1907,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
     var _digestBrief: Bonfire_V1_Brief? = nil
     var _turnDigest: String = String()
     var _turnDigestSeq: UInt64 = 0
+    var _trouble: Bonfire_V1_SessionTrouble? = nil
     var _boardColumn: String = String()
     var _sleeping: Bool = false
     var _busyDefault: String = String()
@@ -1931,6 +1957,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       _digestBrief = source._digestBrief
       _turnDigest = source._turnDigest
       _turnDigestSeq = source._turnDigestSeq
+      _trouble = source._trouble
       _boardColumn = source._boardColumn
       _sleeping = source._sleeping
       _busyDefault = source._busyDefault
@@ -1988,6 +2015,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         case 55: try { try decoder.decodeSingularMessageField(value: &_storage._digestBrief) }()
         case 56: try { try decoder.decodeSingularStringField(value: &_storage._turnDigest) }()
         case 57: try { try decoder.decodeSingularUInt64Field(value: &_storage._turnDigestSeq) }()
+        case 58: try { try decoder.decodeSingularMessageField(value: &_storage._trouble) }()
         case 60: try { try decoder.decodeSingularStringField(value: &_storage._boardColumn) }()
         case 61: try { try decoder.decodeSingularBoolField(value: &_storage._sleeping) }()
         case 62: try { try decoder.decodeSingularStringField(value: &_storage._busyDefault) }()
@@ -2103,6 +2131,9 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
       if _storage._turnDigestSeq != 0 {
         try visitor.visitSingularUInt64Field(value: _storage._turnDigestSeq, fieldNumber: 57)
       }
+      try { if let v = _storage._trouble {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 58)
+      } }()
       if !_storage._boardColumn.isEmpty {
         try visitor.visitSingularStringField(value: _storage._boardColumn, fieldNumber: 60)
       }
@@ -2165,6 +2196,7 @@ nonisolated extension Bonfire_V1_DaemonSession: SwiftProtobuf.Message, SwiftProt
         if _storage._digestBrief != rhs_storage._digestBrief {return false}
         if _storage._turnDigest != rhs_storage._turnDigest {return false}
         if _storage._turnDigestSeq != rhs_storage._turnDigestSeq {return false}
+        if _storage._trouble != rhs_storage._trouble {return false}
         if _storage._boardColumn != rhs_storage._boardColumn {return false}
         if _storage._sleeping != rhs_storage._sleeping {return false}
         if _storage._busyDefault != rhs_storage._busyDefault {return false}

@@ -350,7 +350,7 @@ function isValidGitUrl(raw: string): boolean {
 
 const ROLE_LABELS: Record<string, string> = {
   fire_keeper: "Fire Keeper",
-  keeper: "Smith",
+  keeper: "Keeper",
   leader: "Leader",
   worker: "Worker",
   solo: "独行",

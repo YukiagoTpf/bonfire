@@ -233,12 +233,12 @@ export const GALLERY: Record<string, GalleryScreen> = {
       agy: sessionState("Agy：只能等这轮结束再发（没有胶囊），定时唤醒", "default", AGENT_SHOWCASE.agy),
       plan: sessionState("计划卡", "default", "claude:s-plan"),
       questions: sessionState("提问卡：三道题一次一题，推荐项在前，「自己写…」", "default", "claude:s-onboard"),
-      keeper: sessionState("Smith", "default", "claude:k-acme"),
+      keeper: sessionState("Keeper", "default", "claude:k-acme"),
       fresh: sessionState("新进展", "default", "claude:s-slog"),
       ended: sessionState("已结束（恢复会话）", "default", "codex:s-old"),
       interrupted: sessionState("中断过的一轮（末尾「已中断 · 时间」）", "default", "grok:s-research"),
       "trouble-stalled": sessionState("卡住：打断并继续 / 结束 / 看终端（12 分钟没有进展）", "trouble-stalled", "claude:l-login"),
-      "trouble-stalled-nudged": sessionState("卡住：Smith 已自动继续一次（1 小时 5 分钟没有进展）", "trouble-stalled", "claude:k-acme"),
+      "trouble-stalled-nudged": sessionState("卡住：Keeper 已自动继续一次（1 小时 5 分钟没有进展）", "trouble-stalled", "claude:k-acme"),
       "trouble-parent-told": sessionState("卡住：已告诉上级（仍显示工作中与琥珀提示）", "trouble-stalled", "agy:l-checkout"),
       "trouble-interrupted": sessionState("中断：普通会话（恢复会话 / 知道了）", "trouble-interrupted", "grok:s-research"),
       "trouble-interrupted-leader": sessionState("中断：Leader 任务（恢复会话 / 标为完成 / 放弃）", "trouble-interrupted", "claude:l-login"),
@@ -373,8 +373,8 @@ export const GALLERY: Record<string, GalleryScreen> = {
       remove: placeState("移除项目（确认弹窗）", "default", { page: "agents", project: "acme-api", projectTab: "log", projectSheet: "remove" }),
       add: placeState("添加项目（分组建议、分支、已添加）", "add-project", { page: "agents", addProjectSheet: true }),
       legacy: placeState("旧 Firelink 降级（无 ledger 能力）", "legacy-hub", { page: "agents", project: "acme-api", projectTab: "tasks" }),
-      "no-smith": placeState("还没有 Smith：底部输入栏开启会话", "no-smith", { page: "agents", project: "notes", openSmith: true }),
-      "smith-ended": placeState("Smith 已结束：恢复会话或在输入栏开启新的", "no-smith", { page: "agents", project: "web-shop", openSmith: true }),
+      "no-smith": placeState("还没有 Keeper：底部输入栏开启会话", "no-smith", { page: "agents", project: "notes", openSmith: true }),
+      "smith-ended": placeState("Keeper 已结束：恢复会话或在输入栏开启新的", "no-smith", { page: "agents", project: "web-shop", openSmith: true }),
     },
   },
   "fire-keeper": {
@@ -553,29 +553,14 @@ export const GALLERY: Record<string, GalleryScreen> = {
       "local-herdr-starting": showcase("本机 · 正在启动 herdr…", () => (
         <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-starting"]} herdrHostState="starting" />
       )),
-      "new-session-herdr-starting": showcase("新建会话 · 正在启动 herdr…", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-starting"]} herdrHostState="starting" initialLaunching />
-      )),
-      "new-session-fail-missing": showcase("新建会话 · 失败：没装 herdr", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-missing"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-too-old": showcase("新建会话 · 失败：herdr 太旧", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-too-old"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-too-old-unknown": showcase("新建会话 · 失败：herdr 版本读不出来", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-too-old-unknown"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-start-failed": showcase("新建会话 · 失败：herdr 没能启动", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-start-failed"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-autostart-off": showcase("新建会话 · 失败：关了自动启动", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-autostart-off"]} herdrHostState="down" initialLaunching />
-      )),
-      "new-session-fail-no-detail": showcase("新建会话 · 失败：herdr 没在运行", () => (
-        <DesktopDemo paired panel="local" scenario={SCENARIOS["herdr-fail-no-detail"]} herdrHostState="down" initialLaunching />
-      )),
       "local-unpaired": showcase("本机 · 未配对", () => <DesktopDemo panel="local" />),
       "chrome-mac": showcase("macOS 标题栏", () => <DesktopDemo paired />),
+      "machine-groups": showcase("机器优先分组：本机、两台在线、WSL、离线、无运行时", () => (
+        <DesktopDemo paired scenario={SCENARIOS["machine-groups"]} />
+      )),
+      "new-session-no-runtime": showcase("新建会话 · 所选机器没有运行时", () => (
+        <DesktopDemo paired scenario={SCENARIOS["machine-groups"]} initialLaunching initialLaunchEnv="m-4/native" />
+      )),
       "chrome-windows": showcase("Windows 标题栏", () => <DesktopDemo paired platform="windows" />),
       update: showcase("新版本已就绪 · 重启更新", () => <DesktopDemo paired update={1301} />),
       "update-windows": showcase("新版本已就绪 · Windows 标题栏", () => <DesktopDemo paired platform="windows" update={1301} />),

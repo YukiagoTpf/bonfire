@@ -5,7 +5,7 @@ import { LeaderCard } from "@/screens/cards/LeaderCard";
 import { WaitingCard } from "@/screens/cards/WaitingCard";
 import { SectionHeader } from "@/ui/SectionHeader";
 
-// The cards a Smith's conversation shows inline, on their own, fed plain data: no hub, no
+// The cards a Keeper's conversation shows inline, on their own, fed plain data: no hub, no
 // transport. Each state of each card, including long words.
 
 const LONG_ZH = "把整个结账流程从旧的多页表单迁到单页，同时保留旧地址的跳转、埋点和所有 A/B 实验的分流逻辑";
@@ -38,7 +38,7 @@ const leaders: LeaderCardData[] = [
 const waiting: WaitingCardData[] = [
   { emoji: "🗂️", title: "给 sessions 表加索引", ask: "要运行", code: "psql \"$STAGING_URL\" -c 'CREATE INDEX CONCURRENTLY idx_sessions_token ON sessions (token)'", meta: { text: "acme-api", time: { text: "6 分钟前" } }, files: [], answer: { kind: "allow" } },
   { emoji: "📝", title: "改登录页文案", ask: "要改", code: "src/…/login/LoginForm.tsx", meta: { text: "web-shop", detail: "独行", time: { text: "2 分钟前" } }, files: [], answer: { kind: "allow" } },
-  { title: "web-shop Smith", ask: "满减和折扣券能不能叠加？", meta: { text: "web-shop", detail: "来自 Leader 理清优惠券叠加规则", time: { text: "5 分钟前" } }, files: [{ name: "coupon-rules.md", kind: "file" }], answer: { kind: "choose", choices: [{ label: "能叠加" }, { label: "只用力度大的那张" }] } },
+  { title: "web-shop Keeper", ask: "满减和折扣券能不能叠加？", meta: { text: "web-shop", detail: "来自 Leader 理清优惠券叠加规则", time: { text: "5 分钟前" } }, files: [{ name: "coupon-rules.md", kind: "file" }], answer: { kind: "choose", choices: [{ label: "能叠加" }, { label: "只用力度大的那张" }] } },
   { emoji: "🧩", title: "重写限流中间件", ask: "计划写好了，批准吗？", meta: { text: "acme-api", detail: "独行", time: { text: "9 分钟前" } }, files: [], answer: { kind: "open", label: "看计划" } },
   { emoji: "⏱️", title: LONG_EN, ask: `Leader 求助：${LONG_ZH}`, meta: { tone: "waiting", text: "要你回答", time: { text: "4 分钟前" } }, files: [{ name: "ci-timing.png", kind: "image" }, { name: "ci.yml", kind: "file" }], answer: { kind: "choose", choices: [{ label: "自建 S3", recommended: true }, { label: "GitHub Actions cache" }] } },
 ];

@@ -293,7 +293,7 @@ nonisolated enum PluginValidation {
     static func roleLabel(_ role: String) -> String {
         switch role {
         case "fire_keeper": "Fire Keeper"
-        case "keeper": "Smith"
+        case "keeper": "Keeper"
         case "leader": "Leader"
         case "worker": "Worker"
         case "solo": "独行"
@@ -1011,7 +1011,7 @@ final class DemoPluginStore {
                 $0.provides = ["agent_tools", "notify"]
                 $0.permissions = ["fleet.read", "notify", "network:alerts.example.com"]
                 $0.mcpServers = [.with { $0.name = "ops-alerts"; $0.roles = ["fire_keeper", "keeper"] }]
-                $0.description_p = "把线上告警摘要同步到 Fire Keeper 与项目 Smith"
+                $0.description_p = "把线上告警摘要同步到 Fire Keeper 与项目 Keeper"
             }
             $0.manifestSha256 = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
             $0.packageSha256 = "ffeeddccbbaa00998877665544332211ffeeddccbbaa00998877665544332211"

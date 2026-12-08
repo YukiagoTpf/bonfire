@@ -36,7 +36,7 @@ export const ALLOWED_WORDS = new Set(
     "worker",
     "code",
     // The UI's names (11.8, docs/layout.md section 12): the Fire Keeper,
-    // 「acme-api Smith」, the Agents page and its 「Agents 规则」.
+    // 「acme-api Keeper」, the Agents page and its 「Agents 规则」.
     "fire",
     "smith",
     "agents",

@@ -250,6 +250,29 @@ func TestAgyContractSuite(t *testing.T) {
 					}
 				},
 			},
+			{
+				Name: "agy_question",
+				Kind: runtime.InteractionQuestion,
+				Cancel: &runtimetest.CancelExpectation{VerifyWrite: func(t *testing.T, writes []string, _ runtime.InteractionOpenedEvent) {
+					if !strings.Contains(strings.Join(writes, "\n"), `"action":"cancel"`) {
+						t.Errorf("missing native cancel: %v", writes)
+					}
+				}},
+				Build: func(_ *testing.T, holderID string) runtimetest.Scenario {
+					return runtimetest.Scenario{
+						HolderID: holderID,
+						Transport: handshakeEntries(agyInitResp, agyNewResp,
+							runtimetest.RecordingEntry{T: 10, Dir: "in", Line: `{"jsonrpc":"2.0","id":"1","method":"elicitation/create","params":{"sessionId":"` + sid + `","toolCallId":"call-q1","mode":"form","message":"The agent has a question.","requestedSchema":{"type":"object","properties":{"q1":{"type":"string","title":"Pick one","oneOf":[{"const":"1","title":"A"}]}}}}}`},
+						),
+					}
+				},
+				Resolution: func(op runtime.InteractionOpenedEvent) runtime.Resolution {
+					return runtime.Resolution{
+						Kind:    runtime.InteractionQuestion,
+						Answers: []runtime.QuestionAnswer{{QuestionID: op.Questions[0].ID, Selected: []string{"1"}}},
+					}
+				},
+			},
 		},
 		Interrupt: func(_ *testing.T) runtimetest.Scenario {
 			return runtimetest.Scenario{

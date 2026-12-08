@@ -901,6 +901,14 @@ Keeper 每次卡住最多自动打断一次。手动和自动打断都要等会�
 
 ACP 的运行中帧可同时带输出和工具更新，两者都处理。ACP 重读历史时直接补齐第一条工具调用，保留原来按事件位置记录的历史游标。
 
+Agy 命令结束时读取原始输出里的退出码和合并输出。退出码非零时工具条目标为失败。
+
+ACP 工具取消时保留输出并结束工具条目。Agy 用 `_meta.antigravity.swarm` 标记的原生 worker 启动归入子代理工具。
+
+Agy 的 `update_steps` 工具更新转成待办列表。只上报工具标题时也能识别，步骤按工具给出的顺序显示。
+
+ACP 的 `refusal`、`max_tokens`、`max_turn_requests` 结束原因为失败，并记录原因。
+
 无界面运行时的压缩轮次用 `/compact` 用户条目开头，适配器用单独的 `compacted` 条目报告完成。自动续跑用系统提示开轮，`notice_kind` 留空。
 
 `Turn` 的主要字段：
@@ -1212,6 +1220,10 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 - 表单、计划用自己的 `cancel`/`abandon`，带 `cancel` 回 `invalid`「这类卡片不能直接关掉，请用卡片上的按钮回复」。
 - `cancel` 不能和回答一起发：回 `invalid`「关掉卡片时不能同时回答」，什么都不交给 agent。
 - 空回答（`answers` 里没选也没填）不算关掉：Claude 照旧当成拒绝回答。两端 App 现在不会发空回答：提交要每题都选了或填了字，关掉卡片只收起界面，什么都不发。
+
+Agy 的 ACP `ask_question` 表单按 `qN` 数字顺序转成提问卡。选项回传原始值，多选用数组。自定义文字写入 `qN_other`，多选可同时回传选项和文字。取消回 `action: "cancel"`。其它 schema 走表单卡。
+
+Agy 的 `interaction_*` 单选在 ACP 权限请求里传送。所有选项都是 `allow_once` 且没有安全警告时，转成单选提问卡。回答回传原始 `optionId`，关闭卡片或打断回 `cancelled`。普通审批走权限卡。
 
 结果：
 

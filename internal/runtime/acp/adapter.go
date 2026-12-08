@@ -540,12 +540,15 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 	if req.ResumeNativeID == "" {
 		sessMethod = "session/new"
 	} else {
-		// Prefer session/load when supported (Grok re-arms its scheduled tasks on
-		// load; both agents restore the transcript the model sees).
 		sc := initRes.AgentCapabilities.sessionCaps()
-		if initRes.AgentCapabilities.canLoad() {
+		canResume := sc != nil && sc.Resume != nil
+		if a.Kind() == runtime.KindAgy && canResume {
+			// Agy resumes without replaying tool calls. History is read separately.
+			sessMethod = "session/resume"
+		} else if initRes.AgentCapabilities.canLoad() {
+			// Grok re-arms its scheduled tasks on load.
 			sessMethod = "session/load"
-		} else if sc != nil && sc.Resume != nil {
+		} else if canResume {
 			sessMethod = "session/resume"
 		} else {
 			return failHandshake(runtime.ErrUnsupported)
@@ -558,6 +561,11 @@ func (a *Adapter) Open(ctx context.Context, host runtime.Host, req runtime.OpenR
 		// The peer explicitly refused setup. Retry without optional MCP
 		// servers. A transport error is ambiguous and must not be retried.
 		sessParams["mcpServers"] = []any{}
+		sessRaw, err = callSync(sessMethod, sessParams)
+	}
+	if a.Kind() == runtime.KindAgy && sessMethod == "session/resume" &&
+		peerRejected && errors.Is(err, runtime.ErrUnsupported) && initRes.AgentCapabilities.canLoad() {
+		sessMethod = "session/load"
 		sessRaw, err = callSync(sessMethod, sessParams)
 	}
 	if err != nil {
@@ -657,6 +665,10 @@ func (a *Adapter) Attach(_ context.Context, host runtime.Host, tr runtime.Transp
 	// Checkpoints written before contract v4 may say IdleRelease=true; no ACP flavor
 	// may release an idle process now, whatever the stored caps say.
 	caps.IdleRelease = caps.IdleRelease && a.Caps().IdleRelease
+	if a.Kind() == runtime.KindAgy {
+		// Native question mapping is a client capability, independent of the handshake.
+		caps.Questions = a.Caps().Questions
+	}
 	if a.opts.watchdogOverride != nil {
 		caps.WatchdogTimeout = *a.opts.watchdogOverride
 	}

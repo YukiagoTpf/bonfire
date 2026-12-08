@@ -219,6 +219,30 @@ type configOptionValue struct {
 	Description string `json:"description,omitempty"`
 }
 
+func (o *configOption) UnmarshalJSON(data []byte) error {
+	type plainOption configOption
+	var wire struct {
+		*plainOption
+		Options []struct {
+			configOptionValue
+			Options []configOptionValue `json:"options"`
+		} `json:"options"`
+	}
+	wire.plainOption = (*plainOption)(o)
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	o.Options = nil
+	for _, entry := range wire.Options {
+		if entry.Value != "" {
+			o.Options = append(o.Options, entry.configOptionValue)
+		} else {
+			o.Options = append(o.Options, entry.Options...)
+		}
+	}
+	return nil
+}
+
 type configOptionResponse struct {
 	ConfigOptions []configOption `json:"configOptions"`
 }
@@ -307,6 +331,17 @@ type toolCallPayload struct {
 	Meta          map[string]any    `json:"_meta,omitempty"`
 }
 
+func (u *toolCallPayload) UnmarshalJSON(data []byte) error {
+	type plainToolCall toolCallPayload
+	if err := json.Unmarshal(data, (*plainToolCall)(u)); err != nil {
+		return err
+	}
+	if u.Status == "cancelled" || u.Status == "canceled" {
+		u.Status = "failed"
+	}
+	return nil
+}
+
 type availableCommand struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
@@ -376,6 +411,8 @@ func mapToolKind(kind, name string) runtime.ToolKind {
 		return runtime.ToolSearch
 	case "fetch", "web":
 		return runtime.ToolWeb
+	case "agent":
+		return runtime.ToolAgent
 	case "think", "other", "":
 		// Fall through to name-based classification.
 	}

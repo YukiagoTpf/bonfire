@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `apps/android/gradlew`、`apps/android/gradlew.bat`、`apps/android/gradle/wrapper/gradle-wrapper.jar` | [Gradle](https://github.com/gradle/gradle) 9.8.2 生成的 wrapper | Apache-2.0 |
 | `apps/web/lint/rules/no-native-title.ts`、`apps/web/lint/rules/require-suppression-reason.ts` | 改写自 [t3code](https://github.com/pingdotgg/t3code) 的 `oxlint-plugin-t3code`（`no-native-title-tooltip`、`require-suppression-reason`）（Copyright (c) 2026 T3 Tools Inc.） | MIT |
+| `internal/runtime/acp/agy_questions.go` | 改写自 [t3code](https://github.com/pingdotgg/t3code) 的 `AntigravityProtocol.ts` 和 `elicitationForm.ts`（Copyright (c) 2026 T3 Tools Inc.） | MIT |
 
 通过包管理器引入、版本钉死、要单独说明的依赖：
 

@@ -3551,6 +3551,11 @@ func (r *acpRunner) handleToolCallStart(sessionID string, u toolCallPayload) {
 	if u.ToolCallID == "" {
 		return
 	}
+	if u.Status == "completed" || u.Status == "failed" {
+		// Some ACP agents report a finished call in a single tool_call frame.
+		r.handleToolCallUpdate(sessionID, u)
+		return
+	}
 	subject := u.subject()
 	fp, added, removed, diff := extractDiff(u.Content)
 	subject.path = firstToolValue(fp, subject.path)

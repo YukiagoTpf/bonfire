@@ -331,6 +331,17 @@ type toolCallPayload struct {
 	Meta          map[string]any    `json:"_meta,omitempty"`
 }
 
+func (u *toolCallPayload) UnmarshalJSON(data []byte) error {
+	type plainToolCall toolCallPayload
+	if err := json.Unmarshal(data, (*plainToolCall)(u)); err != nil {
+		return err
+	}
+	if u.Status == "cancelled" || u.Status == "canceled" {
+		u.Status = "failed"
+	}
+	return nil
+}
+
 type availableCommand struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
@@ -400,6 +411,8 @@ func mapToolKind(kind, name string) runtime.ToolKind {
 		return runtime.ToolSearch
 	case "fetch", "web":
 		return runtime.ToolWeb
+	case "agent":
+		return runtime.ToolAgent
 	case "think", "other", "":
 		// Fall through to name-based classification.
 	}

@@ -903,6 +903,8 @@ ACP 的运行中帧可同时带输出和工具更新，两者都处理。ACP 重
 
 Agy 命令结束时读取原始输出里的退出码和合并输出。退出码非零时工具条目标为失败。
 
+ACP 工具取消时保留输出并结束工具条目。Agy 用 `_meta.antigravity.swarm` 标记的原生 worker 启动归入子代理工具。
+
 Agy 的 `update_steps` 工具更新转成待办列表。只上报工具标题时也能识别，步骤按工具给出的顺序显示。
 
 ACP 的 `refusal`、`max_tokens`、`max_turn_requests` 结束原因为失败，并记录原因。

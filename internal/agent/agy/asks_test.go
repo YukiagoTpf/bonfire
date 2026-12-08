@@ -175,6 +175,9 @@ func TestAgyPermissionScreen(t *testing.T) {
 		t.Fatalf("screen = %+v", s)
 	}
 	a := s.Dialog.Approval
+	if !a.Proto().GetAllowRejectMessage() {
+		t.Fatal("command permission card must let the user deny with a reason")
+	}
 	if a.Summary != "printf hello" || a.Command != a.Summary || a.Once != "1" || a.Deny != "4" || len(a.Grants) != 2 || a.Grants[0].Note != "printf" || a.Grants[0].Scope != pb.PermissionScope_PERMISSION_SCOPE_SESSION || a.Grants[1].Scope != pb.PermissionScope_PERMISSION_SCOPE_ALWAYS {
 		t.Fatalf("approval = %+v", a)
 	}

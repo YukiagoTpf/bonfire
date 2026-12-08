@@ -68,6 +68,7 @@ func permissionDialog(title string, body []string, width int) *screen.Dialog {
 		if !commandApproval(a, lines[:q], rows[1:len(rows)-1], width) {
 			return nil
 		}
+		a.AllowRejectMessage = true
 	} else {
 		if len(rows) != 2 {
 			return nil

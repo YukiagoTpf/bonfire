@@ -39,7 +39,8 @@ func parseScreen(ansi string) (st *screen.State, form *questionForm, emptyPrompt
 		return st, nil, false
 	}
 	footer := lines[end-1]
-	if !strings.HasPrefix(footer, "󰝰 ") || !strings.Contains(footer, "󱙺 ") {
+	stock := stockStatusLine(rows[end-1])
+	if !stock && (!strings.HasPrefix(footer, "󰝰 ") || !strings.Contains(footer, "󱙺 ")) {
 		return st, nil, false
 	}
 	if panel, body, width := lastPanel(lines[:end-1]); panel != "" {
@@ -71,7 +72,11 @@ func parseScreen(ansi string) (st *screen.State, form *questionForm, emptyPrompt
 	row := rows[end-3]
 	raw := row.Text()
 	emptyPrompt = raw == ">"
-	if len(row.Spans) == 0 || row.Spans[0].Bold || row.Spans[0].FG != "38;2;138;180;248" {
+	if len(row.Spans) == 0 || row.Spans[0].Bold {
+		return st, nil, emptyPrompt
+	}
+	fg := row.Spans[0].FG
+	if fg != "38;2;138;180;248" && !(stock && fg == "38;5;12") {
 		return st, nil, emptyPrompt
 	}
 	if raw != ">" && !strings.HasPrefix(raw, "> ") {
@@ -96,6 +101,24 @@ func parseScreen(ansi string) (st *screen.State, form *questionForm, emptyPrompt
 		}
 	}
 	return st, nil, emptyPrompt
+}
+
+// The stock status line has a muted shortcut on the left and a dimmed
+// model on the right. The custom status line uses the project/model icons.
+func stockStatusLine(row screen.Line) bool {
+	if len(row.Spans) != 2 {
+		return false
+	}
+	hint, model := row.Spans[0], row.Spans[1]
+	if hint.FG != "38;5;8" || !strings.HasSuffix(hint.Text, "  ") || !model.Dim || strings.TrimSpace(model.Text) == "" {
+		return false
+	}
+	switch strings.TrimSpace(hint.Text) {
+	case "? for shortcuts", "esc to cancel":
+		return true
+	default:
+		return false
+	}
 }
 
 // lastPanel takes only the framed panel at the bottom, below history.

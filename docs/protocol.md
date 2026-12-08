@@ -1174,7 +1174,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | --- | --- |
 | `question` | `questions[]`，每题有 `id`（agent 按 id 键回答时填）、`header`、`question`、`multi_select`、`allow_custom`、`is_secret`（敏感输入，遮蔽且不记日志）、`options[]`（`value`、`label`、`description`、`preview`）。`preview` 是选了它是什么样子，agent 自己画的等宽文字（比如 ASCII 线框图），按原样显示、不折行；没有是空的（2026-11-03） |
 | `plan` | `plan_markdown`；无界面运行时还带 `plan_file_path`、`allow_mode_switch`（批准时是否可切换权限模式）和 `allowed_modes[]` |
-| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`、`note`、`agent_label`、`option_id`）。无界面运行时同时带 agent 原样给出的动态选项列表 `options[]`（`PermissionOption{id, label, kind, scope_note, destructive}`）与 `allow_reject_message`；老字段 `scopes`/`grants` 仍填供旧端兼容。`destructive`、`destructive_reason`：允许了就改不回来，和一句中文的原因，见下面「改不回来的权限」 |
+| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`、`note`、`agent_label`、`option_id`）。`allow_reject_message` 表示卡片可在拒绝时附上理由。无界面运行时同时带 agent 原样给出的动态选项列表 `options[]`（`PermissionOption{id, label, kind, scope_note, destructive}`）；老字段 `scopes`/`grants` 仍填供旧端兼容。`destructive`、`destructive_reason`：允许了就改不回来，和一句中文的原因，见下面「改不回来的权限」 |
 | `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`：空，或者 `type_something`，选了要打字）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示）；无界面扩展弹窗另带 `dialog_kind`（`select`/`confirm`/`input`/`editor`）、`prefill`、`placeholder` |
 | `form` | `FormRequest{title, message, schema_json}`：agent 通过协议发起的通用 JSON Schema 表单（能力 `runtime`） |
 

@@ -31,6 +31,8 @@ type Approval struct {
 	// time; Deny refuses and lets the agent go on; DenyAndTell refuses and
 	// stops the turn for the user to say what to do instead.
 	Once, Deny, DenyAndTell string
+	// Whether the card can collect a reason to send after denying.
+	AllowRejectMessage bool
 	// Ways to allow beyond this once.
 	Grants []Grant
 }
@@ -49,7 +51,8 @@ type Grant struct {
 func (a *Approval) Proto() *pb.PermissionRequest {
 	p := &pb.PermissionRequest{
 		ToolName: a.Tool, Summary: a.Summary, Input: a.Detail, Reason: a.Reason,
-		Scopes: []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_ONCE},
+		Scopes:             []pb.PermissionScope{pb.PermissionScope_PERMISSION_SCOPE_ONCE},
+		AllowRejectMessage: a.AllowRejectMessage,
 	}
 	for _, g := range a.Grants {
 		p.Scopes = append(p.Scopes, g.Scope)

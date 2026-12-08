@@ -1,0 +1,49 @@
+[0m[1m[38;2;138;180;248m> Apple, Cherry, also mango[0m
+[0m[1m[38;2;253;214;99m?[0m Pick a size
+[0m[1m[38;2;138;180;248m> Large[0m
+
+  [0m[38;2;232;234;237m回答：1. Green；2. Apple, Cherry, also mango；3. Large。                                                                                                                                        [0m
+
+[0m[38;2;60;64;67m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;2;138;180;248m> Again, no files. Call ask_question ONCE with ONE question: 'Pick a pet' single choice options Cat, Dog. Then reply with the answer in one line.[0m
+
+[0m[1m[38;2;253;214;99m?[0m Pick a pet
+[0m[1m[38;2;138;180;248m> a parrot, please[0m
+
+  [0m[38;2;232;234;237m回答：a parrot, please。                                                                                                                                                                        [0m
+
+[0m[38;2;60;64;67m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;2;138;180;248m> No files. Call ask_question ONCE with TWO questions: 'Pick a day' options Mon, Tue; 'Pick a time' options AM, PM. Then reply with what you got in one line.[0m
+
+[0m[1m[38;2;253;214;99m?[0m Pick a day
+[0m[38;2;189;193;198m(skipped)[0m
+[0m[1m[38;2;253;214;99m?[0m Pick a time
+[0m[38;2;189;193;198m(skipped)[0m
+
+  [0m[38;2;232;234;237m回答：1. User Skipped；2. User Skipped。                                                                                                                                                        [0m
+
+[0m[38;2;60;64;67m────────────────────────────────────────────────────────────[0m
+[0m[1m[38;2;138;180;248m> Run the shell command: echo hello > out.txt && cat out.txt . Then create a file note.md containing the word hi. Then reply done.[0m
+
+[0m[38;2;189;193;198m▸ Thought for 5s, 306 tokens[0m
+
+  [0m[38;2;232;234;237m正在执行命令生成并查看 [0m[38;2;138;180;248m[48;5;236mout.txt[0m[38;2;232;234;237m，随后创建 [0m[38;2;138;180;248m[48;5;236mnote.md[0m[38;2;232;234;237m。                                                                                                                                              [0m
+
+[0m[38;2;253;214;99m●[0m [0m[1m[38;2;253;214;99mRan[0m [0m[38;2;189;193;198m(echo hello > out.txt && cat out.txt)[0m [0m[38;2;189;193;198m(ctrl+o to expand)[0m
+
+[0m[1m[38;2;253;214;99mCommand[0m
+[0m[38;2;60;64;67m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+
+[0m[1m[38;2;189;193;198mRequesting permission for:[0m
+[0m[38;2;189;193;198m   echo hello > out.txt && cat out.txt[0m
+
+[0m[1mRun this command?[0m
+[0m[38;2;138;180;248m> 1. Yes, and tell Antigravity CLI what to do next[0m
+    [0m[38;2;138;180;248m>[0m [0m[7m [0m
+  2. Yes, and always allow in this conversation for commands that start with 'echo hello > out.txt && cat out.txt'
+  3. Yes, and always allow for commands that start with 'echo hello > out.txt && cat out.txt' (Persist to settings.json)
+  4. No, cancel
+
+  [0m[1m[38;2;138;180;248menter[0m[38;2;154;160;166m Submit[0m
+[0m[38;2;166;173;200m[48;2;54;56;72m 󰝰 project [0m[38;2;203;166;247m[48;2;69;55;94m 󱙺 Gemini 4 Neon[0m[38;2;166;173;200m[48;2;69;55;94m · xhigh       [0m[38;2;137;180;250m[48;2;40;58;90m 󰍛 ctx [0m[38;2;166;227;161m[48;2;40;58;90m▎            2%[0m[38;2;166;173;200m[48;2;40;58;90m 21k/1M  [0m[38;2;137;220;235m[48;2;30;72;80m 󰒓 tool_use [0m
+[0m[38;2;205;214;244m[48;2;42;44;58m 󰀄 ULTRA [0m[38;2;250;179;135m[48;2;74;48;32m 󱎫 5h  [0m[38;2;166;227;161m[48;2;74;48;32m▏            1%[0m[38;2;166;173;200m[48;2;74;48;32m 󰑐 4h58m [0m[38;2;137;180;250m[48;2;26;42;80m 󰃭 7d  [0m[38;2;166;227;161m[48;2;26;42;80m████▍       44%[0m[38;2;166;173;200m[48;2;26;42;80m 󰑐 4d21h [0m[38;2;137;220;235m[48;2;30;72;80m 󰓅 42 tok/s [0m

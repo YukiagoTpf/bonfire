@@ -8,12 +8,20 @@ import (
 
 const maxScreenBytes = 256 << 10
 
-// ParseScreen recognizes the workspace trust dialog and the terminal editor.
+// ParseScreen recognizes Agy dialogs and the terminal editor.
 // Unknown overlays leave the editor unavailable.
 func ParseScreen(ansi string) *screen.State {
-	st := &screen.State{}
+	st, _, _ := parseScreen(ansi)
+	return st
+}
+
+// emptyPrompt is confirmation for form submission only. Some herdr
+// snapshots omit the editor's foreground color, so the ordinary input
+// gate still requires its original ANSI signature.
+func parseScreen(ansi string) (st *screen.State, form *questionForm, emptyPrompt bool) {
+	st = &screen.State{}
 	if len(ansi) > maxScreenBytes {
-		return st
+		return st, nil, false
 	}
 	rows := screen.Parse(ansi)
 	lines := make([]string, len(rows))
@@ -28,31 +36,46 @@ func ParseScreen(ansi string) *screen.State {
 		end--
 	}
 	if end == 0 {
-		return st
+		return st, nil, false
 	}
 	footer := lines[end-1]
 	if !strings.HasPrefix(footer, "󰝰 ") || !strings.Contains(footer, "󱙺 ") {
-		return st
+		return st, nil, false
+	}
+	if panel, body, width := lastPanel(lines[:end-1]); panel != "" {
+		switch panel {
+		case "Question":
+			if f := parseQuestionForm(body, width); f != nil {
+				st.Dialog = f.dialog()
+				return st, f, false
+			}
+		default:
+			st.Dialog = permissionDialog(panel, body, width)
+			if st.Dialog != nil {
+				return st, nil, false
+			}
+		}
 	}
 	st.Dialog = trustDialog(lines[:end-1])
 	if st.Dialog != nil {
-		return st
+		return st, nil, false
 	}
 	if strings.Contains(footer, " · initializing") || end < 4 || !screen.IsRule(lines[end-2]) {
-		return st
+		return st, nil, false
 	}
 	// Agy draws one row between the rules on an empty editor. If more
 	// rows are present, input may be wrapped or a picker may be open.
 	if !screen.IsRule(lines[end-4]) {
-		return st
+		return st, nil, false
 	}
 	row := rows[end-3]
-	if len(row.Spans) == 0 || row.Spans[0].Bold || row.Spans[0].FG != "38;2;138;180;248" {
-		return st
-	}
 	raw := row.Text()
+	emptyPrompt = raw == ">"
+	if len(row.Spans) == 0 || row.Spans[0].Bold || row.Spans[0].FG != "38;2;138;180;248" {
+		return st, nil, emptyPrompt
+	}
 	if raw != ">" && !strings.HasPrefix(raw, "> ") {
-		return st
+		return st, nil, false
 	}
 	st.InputVisible = true
 	st.Draft = strings.TrimSpace(raw[1:])
@@ -72,7 +95,23 @@ func ParseScreen(ansi string) *screen.State {
 			st.PermissionMode = name
 		}
 	}
-	return st
+	return st, nil, emptyPrompt
+}
+
+// lastPanel takes only the framed panel at the bottom, below history.
+// A resumed editor has its own rule below any panel left in scrollback.
+func lastPanel(lines []string) (string, []string, int) {
+	for i := len(lines) - 1; i > 0; i-- {
+		if !screen.IsRule(lines[i]) {
+			continue
+		}
+		switch lines[i-1] {
+		case "Question", "Command", "Create file", "Pending edit":
+			return lines[i-1], lines[i+1:], screen.Width(lines[i])
+		}
+		break
+	}
+	return "", nil, 0
 }
 
 func trustDialog(lines []string) *screen.Dialog {

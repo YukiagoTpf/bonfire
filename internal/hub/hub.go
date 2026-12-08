@@ -170,7 +170,10 @@ type session struct {
 	// When the agent was seen to stop working, and when items last came:
 	// for a turn its transcript leaves open (stalled.go).
 	stoppedAt, itemsAt time.Time
-	trouble            troubleHistory
+	// A card of the open turn was handed back to the computer: the agent
+	// waits there, not stalled, until it writes or works again.
+	handedBack bool
+	trouble    troubleHistory
 }
 
 type interaction struct {

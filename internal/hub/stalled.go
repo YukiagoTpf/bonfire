@@ -15,6 +15,11 @@ import (
 // stop: a turn still open stallGrace after that, with nothing new from
 // the transcript either, is taken as interrupted. Should the agent write
 // on after all, the turn opens again (folder.guessed).
+//
+// An agent waiting on a card is not stopped, whatever herdr says: agy's
+// question form and permission prompts show as done. The grace starts
+// again once the card is gone; a card handed back to the computer keeps
+// the turn open until the agent writes or works again.
 const (
 	stallGrace = 5 * time.Second
 	stallEvery = 2 * time.Second
@@ -30,7 +35,7 @@ func stopped(st pb.HostStatus) bool {
 func (s *session) noteStoppedLocked(prev pb.HostStatus, now time.Time) {
 	switch {
 	case !stopped(s.sum.HostStatus):
-		s.stoppedAt = time.Time{}
+		s.stoppedAt, s.handedBack = time.Time{}, false
 	case s.stoppedAt.IsZero() && (prev != s.sum.HostStatus || s.fold == nil || s.fold.cur.GetState() == pb.TurnState_TURN_STATE_RUNNING):
 		// Newly stopped, or met stopped with a turn that may be open
 		// (after a hub restart the folder is read when needed).
@@ -52,6 +57,12 @@ func (h *Hub) closeStalledLocked() {
 		// Transcript items can arrive after the report that ended this
 		// session. Only inspect a cached open turn in that case.
 		gone := s.sum.HostStatus == pb.HostStatus_HOST_STATUS_NOT_RUNNING && s.hasOpenTurn()
+		if !gone && (s.sum.PendingInteractions > 0 || s.handedBack) {
+			if !s.stoppedAt.IsZero() {
+				s.stoppedAt = now
+			}
+			continue
+		}
 		if !gone && (!stopped(s.sum.HostStatus) || s.stoppedAt.IsZero() || now.Sub(s.stoppedAt) < stallGrace) {
 			continue
 		}
@@ -64,6 +75,13 @@ func (h *Hub) closeStalledLocked() {
 		}
 	}
 	h.publishLocked(changed, nil)
+}
+
+// noteHandedBackLocked: the open turn's card went back to the computer.
+func (h *Hub) noteHandedBackLocked(skey string) {
+	if s := h.sessions[skey]; s != nil && s.hasOpenTurn() {
+		s.handedBack = true
+	}
 }
 
 func (s *session) hasOpenTurn() bool {

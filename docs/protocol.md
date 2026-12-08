@@ -915,7 +915,7 @@ ACP 的运行中帧可同时带输出和工具更新，两者都处理。ACP 重
 | `edits` | 这一轮改过的文件，按第一次改的先后：路径、加减的行数。工具结果说成功了才算（被拒绝的不算），最多 200 个 |
 | `activity_kind`、`activity`、`activity_since_ms` | 这一轮还在跑时，agent 正在做什么：最近一个还没出结果的工具调用；没有的话是在想或在写（`activity_kind` 不设），从上一条条目算起 |
 | `stats` | 工具和思考的次数、总耗时 |
-| `state` | `running`、`done`、`interrupted`。会话变为 `not_running` 或从宿主报告里消失时，hub 立即把还开着的轮次记为 `interrupted`，写入结束时间，并向订阅者发 `TurnUpdate`。宿主只报空闲或做完时，等 5 秒仍无新条目才中断（例如 Claude 在回答前被 Esc 打断）。之后同一轮再写入条目就重新打开（`internal/hub/stalled.go`，`ui-polish.md` 的 F27） |
+| `state` | `running`、`done`、`interrupted`。会话变为 `not_running` 或从宿主报告里消失时，hub 立即把还开着的轮次记为 `interrupted`，写入结束时间，并向订阅者发 `TurnUpdate`。宿主只报空闲或做完时，等 5 秒仍无新条目才中断（例如 Claude 在回答前被 Esc 打断）。之后同一轮再写入条目就重新打开（`internal/hub/stalled.go`，`ui-polish.md` 的 F27）。会话有待答的卡片时不算停住（agy 等提问、等权限时宿主报做完），卡片没了再从头等 5 秒；卡片交回电脑的，等到 agent 再写条目或再工作 |
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
 | `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |
 | `interjection_seqs` | 每条 `interjections` 随哪一条条目进来，顺序相同。App 把气泡放在这个位置，它引出的过程和回答接在下面。hub 在这里切开过程：插话前后的工具调用是两段 |

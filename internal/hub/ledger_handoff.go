@@ -369,7 +369,7 @@ func (h *Hub) sendProjectHandoff(id string) (*pb.SessionRef, error) {
 	h.mu.Unlock()
 	s, err := h.startTeamSession(start, nil)
 	if err != nil {
-		return nil, fmt.Errorf("could not start Smith; check the workspace before confirming another draft: %w", err)
+		return nil, fmt.Errorf("could not start Keeper; check the workspace before confirming another draft: %w", err)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -129,7 +129,7 @@ func (h *Hub) agentLedger(caller string, m *pb.AgentLedgerRequest) (*pb.TeamRepl
 		reply.Result = &pb.AgentLedgerReply_Entry{Entry: entry}
 	case *pb.AgentLedgerRequest_Save:
 		if s.Role != pb.SessionRole_SESSION_ROLE_KEEPER || op.Save.GetNote().GetDeleted() {
-			return nil, forbiddenf("only Smith may write notes; deletion is a user action")
+			return nil, forbiddenf("only Keeper may write notes; deletion is a user action")
 		}
 		id, err := h.agentProjectLocked(s, op.Save.GetProjectId())
 		if err != nil {

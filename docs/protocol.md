@@ -759,7 +759,7 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 | `SetSessionMuted{session, muted}` | `Ok` | owner、limited |
 | `ArchiveSession{session, archived}` | `Ok` | owner、limited |
 | `StopTeam{leader}` | `Ok` | 解散队伍：结束 Worker 和 Leader、关页签。owner |
-| `AskKeeper{project, machine_id, env_id, cwd, text, attachments, project_id}` | `KeeperReply{keeper, started}` | 仅 owner。`project_id`（字段 7）有值时，支持 `ledger` 的 hub 只按此 ID 找 Smith，忽略 `project` 名字。ID 未知回 `not_found`。旧客户端省略字段 7 时按名字和位置匹配。目录尚未添加时回 `invalid`，提示先把目录添加为项目。 |
+| `AskKeeper{project, machine_id, env_id, cwd, text, attachments, project_id}` | `KeeperReply{keeper, started}` | 仅 owner。`project_id`（字段 7）有值时，支持 `ledger` 的 hub 只按此 ID 找 Keeper，忽略 `project` 名字。ID 未知回 `not_found`。旧客户端省略字段 7 时按名字和位置匹配。目录尚未添加时回 `invalid`，提示先把目录添加为项目。 |
 | `TakeOver{session}` | `Ok` | 接管 Worker。owner |
 | `GetAttentionRules{}` | `AttentionRules` | |
 | `AttentionRules{archive_idle_hours, archive_tests, escalate_after_minutes}` | `Ok` | 改规则，存在 hub 上，马上按新规则扫一遍。`archive_idle_hours` 最多一年（8760），`escalate_after_minutes` 最多一周（10080），超了回 `invalid`。owner |
@@ -789,11 +789,11 @@ agent 自己起的标题有时不对：比如 Claude 按第一条消息起名，
 - daemon 可继续上报 `repo_key` 和 `repo_root`。省略 `repo_key` 保留已有仓库信息，空串表示当前没有仓库。项目和任务共用 fleet 修订号。旧客户端和串联不收账本字段。
 - `LedgerPage{project_id, before_id, limit, since_id}` → `LedgerPageReply`。返回结果不含游标对应的条目，游标须属于请求的项目。目录迁移保留流水 ID 和顺序。旧项目保留时用原 ID 续读，归并后用接收项目 ID 和原游标续读。默认 20 条，最多 100 条，新条目在前。之后合并项目时游标也随条目迁入目标项目。
 - `LedgerNotes{project_id}` → `LedgerNotesReply`，返回未删除的沉淀。订阅 `ledger/<project_id>` 推 `LedgerUpdate`，无回放，重连时重新取页面和沉淀。合并向源项目推 `merged_into` 后结束订阅，向目标项目推 `refetch`。
-- `AddLedgerEntry` 写一条用户流水。 `SaveLedgerNote` 空 id 新建，带 id 时必须给当前 `rev`，写入旧版本历史后才递增，版本不对回 `conflict`。带 `deleted` 记删除标记。设备能置 `reviewed`，Smith 的写入会清掉它。项目最多 500 条未删除沉淀。
+- `AddLedgerEntry` 写一条用户流水。 `SaveLedgerNote` 空 id 新建，带 id 时必须给当前 `rev`，写入旧版本历史后才递增，版本不对回 `conflict`。带 `deleted` 记删除标记。设备能置 `reviewed`，Keeper 的写入会清掉它。项目最多 500 条未删除沉淀。
 - `RenameProject`、`MergeProjects` 只有 owner 能发，都回 `Project`。合并保留目标 id，保留目标目录，迁入会话、任务、流水和沉淀，对源项目发 fleet 墓碑；源 id 留作别名。
 - 被归并的项目 id（合并或启动时的文件系统归并，`ledger.md` 第 2.10 节）是别名：按 id 的请求（`LedgerPage`、`LedgerNotes`、`AddLedgerEntry`、`SaveLedgerNote`、`RenameProject`、`MergeProjects`、`RemoveProject`、`AskKeeper`、订阅 `ledger/<项目 id>`）都解析到接收的项目。
 - owner 用 `StartSession{role: FIRE_KEEPER}` 在本 hub 的运行时环境开 Fire Keeper。hub 保证只有一个活着的 Fire Keeper，在会话摘要里记录身份。报了 `ledger` 的 daemon 收到该角色，在 `cwd` 省略时使用权限为 `0700` 的 Fire Keeper 记忆目录。旧 daemon 收到普通运行时启动，请求需带允许的工作目录；hub 保存角色。
-- Fire Keeper 用会话 token 发 `DraftHandoff` 只起草。会话摘要带最近的 `Handoff`。owner 明确发 `ConfirmHandoff` 才写用户流水和投递给目标项目的 Smith，没有就开一个。重复确认同一个 id 回已有状态；hub 重启后不补发结果不明的转交。
+- Fire Keeper 用会话 token 发 `DraftHandoff` 只起草。会话摘要带最近的 `Handoff`。owner 明确发 `ConfirmHandoff` 才写用户流水和投递给目标项目的 Keeper，没有就开一个。重复确认同一个 id 回已有状态；hub 重启后不补发结果不明的转交。
 - owner 客户端与 hub 协商 `fire_keeper_swap`。旧会话和目标都需在本 hub 在线、支持 `fire_keeper_swap` 的运行时环境。客户端发 `SwapFireKeeper{previous, machine_id, env_id, launcher, handoff}`（867）；`previous` 是打开面板时的会话，模式必填（`WAIT`、`INTERRUPT`、`SKIP`）。旧会话已换或另一次换 agent 在进行时回 `conflict`。hub 先持久化再回 `Ok`；已发但未收到回复时查看进度。
 - 订阅 `fire_keeper_swap` 得到最新 `FireKeeperSwapStatus`（868），此后按阶段推送，重连重新订阅。hub 先向目标发 `StartSession{validate_fire_keeper_swap: true}` 检查策略、目录和启动配置。交接消息用 `now_if_idle`，运行时有待答卡片或排队消息时拒绝该消息。hub 从对话确认交接轮结束，再发 `EndSession`。收到结束应答后还要看到旧会话已经停止，才能发启动请求。
 - 启动成功后由 hub 在新会话摘要记录 `fire_keeper_replaces` 和 `fire_keeper_replaced_agent`（80、81）。hub 重启后把中途停止的操作标为失败或结果不明，由目标环境上报的活会话核对已发的启动，结果不明时不再发启动。
@@ -1407,7 +1407,7 @@ App 收到 `not_submitted`、`not_confirmed` 时，在气泡下写「可能没�
 - 对话记录读不全、又没有其他送达证据时，回 `not_confirmed`。只剩折叠粘贴或图片编号时，必须能和原请求留下的草稿对上才按回车。
 - 老 daemon 不认 `retry_of`，但老 daemon 也不回 `not_submitted`、`not_confirmed`，App 不会给它「重发」。
 - 无界面运行时（第 6 节）在运行时接管请求后回 `yes`。立即发送按适配器的应答或 holder 接管输入确认，`after_turn` 在本地队列落盘后确认。依赖 holder 接管输入的适配器遇到不支持 `input_result` 的旧 holder 时，只能确认写入了连接。
-- 队伍里的转达（`bonfire team send`、求助的回答、Smith 的第一条消息、转交卡）走同一条发送，同样核对。Smith 的第一条消息没送达只记日志。
+- 队伍里的转达（`bonfire team send`、求助的回答、Keeper 的第一条消息、转交卡）走同一条发送，同样核对。Keeper 的第一条消息没送达只记日志。
 
 `clear_draft`：用户在 App 里看到草稿以后选「清空并发送」，就带上刚才收到的 `clearable` 重发同一条。daemon 只在输入框里**还是这段字**时才清掉，清完再读一次屏幕，确认空了才发。
 
@@ -2085,7 +2085,7 @@ hub 自己发给 daemon 的请求，别的见第 9.4 节（`FocusSession`）、�
 
 agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认出它是哪个会话，发 `TeamRequest{env_id, session_id, op}` 给 hub，应答 `TeamReply{members, message, timed_out}`。hub 在 `DaemonWelcome.capabilities` 里带 `teams`，没有时 daemon 不发。
 
-- `bonfire project`、`bonfire task`、`bonfire handoff` 复用这个通道的 `ledger` 操作与回复。daemon 必须先验证会话 token，hub 用 daemon 的机器 id 和已验的环境、会话 id 定权限。普通会话只能读写自己项目的流水；agent 新写的条目来源为 `session`，`ref` 是完整会话标识。只有 Smith 能写沉淀，只有 Leader 能编辑自己的任务。Fire Keeper 能读本 hub 各项目和起草转交。它的 `bonfire fleet` 走同一通道，回 `ledger_fleet` 快照。收到 hub 的 `forbidden` 时，`fleet` 改用配对设备身份。
+- `bonfire project`、`bonfire task`、`bonfire handoff` 复用这个通道的 `ledger` 操作与回复。daemon 必须先验证会话 token，hub 用 daemon 的机器 id 和已验的环境、会话 id 定权限。普通会话只能读写自己项目的流水；agent 新写的条目来源为 `session`，`ref` 是完整会话标识。只有 Keeper 能写沉淀，只有 Leader 能编辑自己的任务。Fire Keeper 能读本 hub 各项目和起草转交。它的 `bonfire fleet` 走同一通道，回 `ledger_fleet` 快照。收到 hub 的 `forbidden` 时，`fleet` 改用配对设备身份。
 - daemon 为运行时获取项目上下文和汇报 Git 提交时用第 5.9 节的独立请求，权限取自机器连接。
 
 - hub 先查权限：调用者只能管自己的后代，`spawn` 的角色只能比自己低一级（Keeper → Leader → Worker；独行的会话能开 Worker）。Worker 也能要 Worker（在它自己的窗格里分屏），hub 放行，由那台电脑的 `[team] allow_worker_spawn` 决定，没开回 `forbidden`。不行回 `forbidden`，错误信息写原因给 agent 看。hub 还不认识的调用者回 `not_found`。
@@ -2137,7 +2137,7 @@ agent 运行 `bonfire team …`（`architecture.md` 第 5.8 节），daemon 认�
 - `from_team` 的轮：做完不推送，不算新进展（`attention` 不因它变成 `NEW`，`seen` 照旧：之前看过，`seen_at_ms` 跟到这一轮结束；之前有没看的，仍是 `NEW`）。`last_turn_ended_at_ms` 照常往前走，`TeamWait` 靠它。例外：Leader 调了 `done` 的那一轮照常推、算新进展，那是这件事的结果。
 - 用户要定的事还是走 `escalate`，到首页「等你」。
 - 结束队伍成员（`StopTeam`、`stop`、`done` 结束的 Worker）：hub 发 `EndSession{close_pane, force}`。agent 空着时照常让它自己退出；在干活、开着对话框或有草稿时，daemon 直接关它的窗格。`done` 之后结束 Leader 自己不带 `force`（等它这一轮结束）。旧 daemon 不认 `force`，忙着的成员会留下来。
-- `AskKeeper.project_id` 有值时，hub 按该 ID 找运行中的 Smith，同一环境的同名项目各收自己的消息。需要新开 Smith 时，省略 `machine_id` 或 `cwd` 就用项目登记的电脑、文件系统和目录，在旁边的运行时环境里启动。两者都给出且工作目录归属该项目时，在该目录启动。启动配置沿用项目里最近的会话，第一条消息随启动请求发送。
+- `AskKeeper.project_id` 有值时，hub 按该 ID 找运行中的 Keeper，同一环境的同名项目各收自己的消息。需要新开 Keeper 时，省略 `machine_id` 或 `cwd` 就用项目登记的电脑、文件系统和目录，在旁边的运行时环境里启动。两者都给出且工作目录归属该项目时，在该目录启动。启动配置沿用项目里最近的会话，第一条消息随启动请求发送。
 
 ### 11.13 机器插件管理
 

@@ -451,8 +451,8 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 | `worker` | Worker | 每个 Leader 0–N 个 | 干具体的活。是真的 agent 进程，不是 subagent |
 | 空 | 独行 | 任意 | 用户自己开的会话，照旧 |
 
-- 每个项目对应一台电脑、一个文件系统里的一个目录（同一文件系统上的环境算同一个地方，`ledger.md` 第 2.1.1 节）。`AskKeeper` 按项目 id 找 Smith。两个同名项目各有自己的 Smith。
-- 队伍成员（Keeper、Leader、Worker）都在无界面运行时环境里跑（2026-12-07 用户定，`ledger.md` 第 2.9 节）：从终端里的 Smith 派出的 Leader 也一样。没有运行时环境的电脑启动失败并说明怎么开。
+- 每个项目对应一台电脑、一个文件系统里的一个目录（同一文件系统上的环境算同一个地方，`ledger.md` 第 2.1.1 节）。`AskKeeper` 按项目 id 找 Keeper。两个同名项目各有自己的 Keeper。
+- 队伍成员（Keeper、Leader、Worker）都在无界面运行时环境里跑（2026-12-07 用户定，`ledger.md` 第 2.9 节）：从终端里的 Keeper 派出的 Leader 也一样。没有运行时环境的电脑启动失败并说明怎么开。
 - 一件事 = 一个 Leader 和它的 Worker。用户只看 Keeper 和 Leader；Worker 不上首页、不推送（卡片转到用户、或被用户接管以后例外），能从 Leader 的「队伍」点进去看、接管。
 - 叫法：命令和协议用英文直白的词；界面用「等你」「求助」「队伍」「解散队伍」「独行」「熄火」（`layout.md` 第 11 节）。
 
@@ -536,10 +536,10 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 **角色指南**：
 
-- Bonfire 内嵌 Smith、Leader 和 Fire Keeper 的指南（`integrations/team/`）。新会话启动时，daemon 按适配器能力追加系统提示，或者加到首条消息前。运行时展示用户文字时去掉指南前缀。
-- Smith 用项目账本做长期记忆。参考运行时提供的启动简报和每轮增量，按需读写沉淀和流水。账本命令不可用时用 `.bonfire/keeper.md`。
-- Leader 用 `bonfire task` 更新任务状态和验收，记录验证工具和证据。Smith 和 Leader 的指南仍说明怎么拆工作、验收、等下级和求助。
-- Fire Keeper 的指南说明如何在工作目录保存个人笔记、读取本 hub 的项目状态，以及按用户的明确请求起草转交。用户确认卡片才投递，派活由目标项目的 Smith 负责。
+- Bonfire 内嵌 Keeper、Leader 和 Fire Keeper 的指南（`integrations/team/`）。新会话启动时，daemon 按适配器能力追加系统提示，或者加到首条消息前。运行时展示用户文字时去掉指南前缀。
+- Keeper 用项目账本做长期记忆。参考运行时提供的启动简报和每轮增量，按需读写沉淀和流水。账本命令不可用时用 `.bonfire/keeper.md`。
+- Leader 用 `bonfire task` 更新任务状态和验收，记录验证工具和证据。Keeper 和 Leader 的指南仍说明怎么拆工作、验收、等下级和求助。
+- Fire Keeper 的指南说明如何在工作目录保存个人笔记、读取本 hub 的项目状态，以及按用户的明确请求起草转交。用户确认卡片才投递，派活由目标项目的 Keeper 负责。
 
 **简报**（`SessionSummary.brief`，`protocol.md` 第 5.7 节）：目标、现在、结果、要你定的，App 的简报卡就画这几行。Keeper、Leader 自己用 `bonfire team brief` 写；没写的，daemon 每轮结束后让电脑上的 Claude 写（第 5.4 节）。
 
@@ -549,7 +549,7 @@ M1 做完后按用户的反馈收窄了（2026-10-31）：展开时只看会话�
 
 agent 手动记的流水带会话名和会话标识，和轮次摘要用同一来源。
 
-**Fire Keeper**：owner 可在运行时环境开一个，hub 和支持 `ledger` 的 daemon 都保留它的角色。省略工作目录时运行时创建权限为 `0700` 的 `~/.bonfire/fire-keeper/`。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Smith 发话。没有 Smith 时，hub 在项目登记的电脑、文件系统和目录里、用旁边的运行时环境启动一个。
+**Fire Keeper**：owner 可在运行时环境开一个，hub 和支持 `ledger` 的 daemon 都保留它的角色。省略工作目录时运行时创建权限为 `0700` 的 `~/.bonfire/fire-keeper/`。它读取本 hub 的项目账本，用 `bonfire handoff` 起草。直到客户端确认才写流水并给目标 Keeper 发话。没有 Keeper 时，hub 在项目登记的电脑、文件系统和目录里、用旁边的运行时环境启动一个。
 
 换 agent 由 hub 执行和记录（`ledger.md` 第 6 节），进度独立于客户端连接。正在换 agent 时互斥普通开启和另一项换 agent。运行时确认旧会话已停止后才启动目标，会话历史仍按原标识读取。记忆目录随运行时位置，hub 不传输里面的文件。
 
@@ -557,7 +557,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 
 `internal/daemon/runtimeenv` 实现 `daemon.Environment`，通过 `internal/runtime` 适配器直接驱动无界面 coding agent，与 herdr 环境（`native`）在同一 daemon 的 `HubLink` 上并存。
 
-- **项目账本**：herdr 和运行时的会话报告携带仓库身份和根目录，daemon 按 Git 检出位置扫描主干并保存游标。hub 按会话所在电脑、环境和工作目录匹配项目上下文。新运行时会话通过适配器获得项目简报，Smith 开新一轮前读流水增量，交付后将游标写进会话记录。daemon 清理上报给客户端的用户文字，保留用于交付核对的原始轮次记录。Git 扫描和运行时的读取限制见 `ledger.md` 第 5 节。
+- **项目账本**：herdr 和运行时的会话报告携带仓库身份和根目录，daemon 按 Git 检出位置扫描主干并保存游标。hub 按会话所在电脑、环境和工作目录匹配项目上下文。新运行时会话通过适配器获得项目简报，Keeper 开新一轮前读流水增量，交付后将游标写进会话记录。daemon 清理上报给客户端的用户文字，保留用于交付核对的原始轮次记录。Git 扫描和运行时的读取限制见 `ledger.md` 第 5 节。
 - **配置开关与默认行为**：在 `~/.bonfire/config.toml` 的 `[runtime]` 表配置，**默认开启**（2026-12-07 起）；写明 `enabled = false` 的既有配置照旧关闭。开启后注册为独立环境（默认 `env_id = "runtime"`，禁止复用 `"native"`），`host_kind = "runtime"`。它和同一 daemon 的 herdr 环境共用一个文件系统，`EnvInfo.files_env_id` 报出那个环境的 id（本机 daemon 是 `native`）；项目和会话按文件系统归并，见 `ledger.md` 第 2 节。客户端和队伍启动的会话都转到这里（`ledger.md` 第 2.9 节）。
 - **默认启动配置**：内置五家无界面默认 launcher，用户可在 `[[runtime.launchers]]` 覆盖命令行与环境变量：
 
@@ -607,7 +607,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
   - 进程属于别的用户（`EPERM`）：身份对得上才报没有权限，对不上就当已经不在。
   - agent 已经退出、只剩它进程组里的后台进程（比如开发服务器）：不杀，也不挡清理，和 agent 正常退出时一样。
   - 结束一个没接上 holder 的会话（出错或连不上）要先停掉 holder，卡死的要十来秒：`EndSession` 最多等 2 秒就回复，之后在后台收尾；停不掉时会话留着，对话里出一条提示说明原因。每一步都看调用方的 `ctx`，中途放弃时保留目录，下次再收尾。
-- **环境隔离与进程身份**：`DaemonHost` 只剥离 12 项嵌套会话/终端环境变量（`HERDR_*`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_MESSAGING_*`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_EXECPATH`、`CLAUDE_CODE_SSE_PORT`、`PI_SESSION_*`），保留网关与模型配置；短命只读命令走 `RunOnce`、短命双向查询走 `Exec`（取消 `ctx` 或 `Close` 时杀整组子进程、持续排空 stderr），所有短命子进程统一调用 `sysproc.HideWindow`。收件箱按不可变的 `sessionKey` 建目录，避免临时 ID 改名后附件越界。启动时注入 `BONFIRE_ENV_ID`、`BONFIRE_SESSION_ID`、`BONFIRE_HOME`、`BONFIRE_SOCKET` 与每会话随机 `BONFIRE_SESSION_TOKEN`（该会话凭证在整个会话存活期间有效，空闲释放后仍在运行的子孙进程在会话记录删除前仍可能持有该凭证）；`bonfire team` 凭凭证经本地 socket 鉴权，老 herdr 的 `HERDR_PANE_ID` / `BONFIRE_LAUNCH` 路径保持不变。Spawn 还会把当前 bonfire 可执行文件所在目录放到 PATH 最前（Windows 上沿用已有的 `Path` 键），这样从 shell 启动、没有把 `~/.bonfire/bin` 写进服务 PATH 的 daemon，Smith 也能找到 `bonfire team`。
+- **环境隔离与进程身份**：`DaemonHost` 只剥离 12 项嵌套会话/终端环境变量（`HERDR_*`、`CLAUDECODE`、`CLAUDE_PID`、`CLAUDE_EFFORT`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID`、`CLAUDE_CODE_CHILD_SESSION`、`CLAUDE_CODE_MESSAGING_*`、`CLAUDE_CODE_SESSION_ATTENDED`、`CLAUDE_CODE_EXECPATH`、`CLAUDE_CODE_SSE_PORT`、`PI_SESSION_*`），保留网关与模型配置；短命只读命令走 `RunOnce`、短命双向查询走 `Exec`（取消 `ctx` 或 `Close` 时杀整组子进程、持续排空 stderr），所有短命子进程统一调用 `sysproc.HideWindow`。收件箱按不可变的 `sessionKey` 建目录，避免临时 ID 改名后附件越界。启动时注入 `BONFIRE_ENV_ID`、`BONFIRE_SESSION_ID`、`BONFIRE_HOME`、`BONFIRE_SOCKET` 与每会话随机 `BONFIRE_SESSION_TOKEN`（该会话凭证在整个会话存活期间有效，空闲释放后仍在运行的子孙进程在会话记录删除前仍可能持有该凭证）；`bonfire team` 凭凭证经本地 socket 鉴权，老 herdr 的 `HERDR_PANE_ID` / `BONFIRE_LAUNCH` 路径保持不变。Spawn 还会把当前 bonfire 可执行文件所在目录放到 PATH 最前（Windows 上沿用已有的 `Path` 键），这样从 shell 启动、没有把 `~/.bonfire/bin` 写进服务 PATH 的 daemon，Keeper 也能找到 `bonfire team`。
 
 ## 6. 数据模型
 

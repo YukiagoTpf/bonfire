@@ -762,7 +762,7 @@ func (h *Hub) itemsReport(d *daemonConn, r *pb.ItemsReport) *pb.ItemsAck {
 		h.log.Error("storing items failed", "session", skey, "err", err)
 		return nil // the next report will not follow, and the daemon resyncs
 	}
-	s.stream, s.fold, s.itemsAt = st, fold, h.now()
+	s.stream, s.fold, s.itemsAt, s.handedBack = st, fold, h.now(), false
 	h.kickLinksLocked(skey)
 
 	sum := s.sum

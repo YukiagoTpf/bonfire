@@ -41,3 +41,35 @@ func TestRecordedScreens(t *testing.T) {
 		})
 	}
 }
+
+func TestStockStatusLine(t *testing.T) {
+	const model = "\x1b[0m\x1b[2mGemini 4 Neon · high\x1b[0m"
+	footer := func(hint string) string {
+		return "\x1b[0m\x1b[38;5;8m" + hint + strings.Repeat(" ", 20) + model
+	}
+	t.Run("question form", func(t *testing.T) {
+		form := questionScreen(1, 1, "Pick a color", "> 1. Red\n  2. Green\n  3. Write-in...", formFooter)
+		form = strings.Replace(form, statusFooter, footer("esc to cancel"), 1)
+		if s := ParseScreen(form); s.Dialog == nil || s.Dialog.Form == nil || s.InputVisible {
+			t.Fatalf("expected question form, got %+v", s)
+		}
+	})
+	t.Run("command approval", func(t *testing.T) {
+		command := "Command\n" + rule + "Requesting permission for:\n   printf hello\n\nRun this command?\n" +
+			"> 1. Yes, run command\n  2. No, cancel\n\n  " + commandFooter + "\n" + footer("esc to cancel")
+		if s := ParseScreen(command); s.Dialog == nil || s.Dialog.Approval == nil || s.Dialog.Approval.Summary != "printf hello" || s.InputVisible {
+			t.Fatalf("expected command approval, got %+v", s)
+		}
+	})
+	t.Run("empty composer", func(t *testing.T) {
+		frame := rule + "\x1b[0m\x1b[38;5;12m>\x1b[0m\n" + rule
+		if s := ParseScreen(frame + footer("? for shortcuts")); !s.InputVisible || s.Draft != "" {
+			t.Fatalf("expected empty composer, got %+v", s)
+		}
+		for _, status := range []string{"? for shortcuts", footer("choose a model"), "? for shortcuts   Gemini 4 Neon · high"} {
+			if s := ParseScreen(frame + status); s.InputVisible {
+				t.Fatalf("unexpected composer for %q: %+v", status, s)
+			}
+		}
+	})
+}

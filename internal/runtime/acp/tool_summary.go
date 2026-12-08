@@ -19,7 +19,15 @@ func (u toolCallPayload) toolName() string {
 func (u toolCallPayload) toolKind() string {
 	meta, _ := u.Meta["x.ai/tool"].(map[string]any)
 	kind, _ := meta["kind"].(string)
-	return firstToolValue(u.Kind, kind)
+	kind = firstToolValue(u.Kind, kind)
+	if kind == "" || kind == "other" {
+		agy, _ := u.Meta["antigravity"].(map[string]any)
+		swarm, _ := agy["swarm"].(map[string]any)
+		if swarm["tool"] == "swarm" && swarm["action"] == "add" && u.Meta["is_mcp_tool_call"] != true {
+			return "agent"
+		}
+	}
+	return kind
 }
 
 func (u toolCallPayload) input() json.RawMessage {

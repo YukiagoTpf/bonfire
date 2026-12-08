@@ -81,17 +81,18 @@ func (s openToolState) updateEvent(m runtime.EventMeta) runtime.ToolUpdatedEvent
 }
 
 type pendingInteraction struct {
-	ID              string                         `json:"id"`
-	RPCID           json.RawMessage                `json:"rpc_id"`
-	Kind            runtime.InteractionKind        `json:"kind"`
-	ToolUseID       string                         `json:"tool_use_id,omitempty"`
-	NativeKey       string                         `json:"native_key"`
-	SessionID       string                         `json:"session_id,omitempty"`
-	TurnID          string                         `json:"turn_id,omitempty"`
-	SurvivesTurnEnd bool                           `json:"survives_turn_end,omitempty"`
-	OptionIDs       []string                       `json:"option_ids,omitempty"`
-	QuestionTexts   map[string]string              `json:"question_texts,omitempty"`
-	Opened          runtime.InteractionOpenedEvent `json:"opened"`
+	ID                  string                         `json:"id"`
+	RPCID               json.RawMessage                `json:"rpc_id"`
+	Kind                runtime.InteractionKind        `json:"kind"`
+	ToolUseID           string                         `json:"tool_use_id,omitempty"`
+	NativeKey           string                         `json:"native_key"`
+	SessionID           string                         `json:"session_id,omitempty"`
+	TurnID              string                         `json:"turn_id,omitempty"`
+	SurvivesTurnEnd     bool                           `json:"survives_turn_end,omitempty"`
+	OptionIDs           []string                       `json:"option_ids,omitempty"`
+	QuestionTexts       map[string]string              `json:"question_texts,omitempty"`
+	RequiredQuestionIDs []string                       `json:"required_question_ids,omitempty"`
+	Opened              runtime.InteractionOpenedEvent `json:"opened"`
 }
 
 // trackedQueueItem is an entry seen in Grok's own prompt queue (agent-generated
@@ -830,7 +831,7 @@ func (r *acpRunner) ingestSetupMetadata(initRes initResult, sessRes sessionSetup
 			}
 		}
 	}
-	if sessRes.Modes != nil && sessRes.Modes.CurrentModeID != "" {
+	if r.currentMode == "" && sessRes.Modes != nil && sessRes.Modes.CurrentModeID != "" {
 		r.currentMode = sessRes.Modes.CurrentModeID
 	}
 	ms := sessRes.Models
@@ -886,6 +887,7 @@ func (r *acpRunner) ingestSetupMetadata(initRes initResult, sessRes sessionSetup
 		}
 		r.models = models
 	}
+	r.refreshAgyConfigModelsLocked()
 	if initRes.Meta != nil && len(r.commands) == 0 {
 		if rawCmds, ok := initRes.Meta["availableCommands"]; ok {
 			if b, err := json.Marshal(rawCmds); err == nil {
@@ -1443,9 +1445,13 @@ func (r *acpRunner) Respond(ctx context.Context, interactionID string, res runti
 		return runtime.ErrUnsupported
 	}
 	// Mark in-flight ("answering") so concurrent callers cannot double-reply and
-	// turn-end settlement racing with Write closes it as IxResolved instead of IxExpired,
-	// while keeping ix in openIxs until Write succeeds so failures can roll back.
-	r.answeringIxs[interactionID] = runtime.IxResolved
+	// turn-end settlement racing with Write keeps the user's close reason.
+	// Keep ix in openIxs until Write succeeds so failures can roll back.
+	closeReason := runtime.IxResolved
+	if res.Cancel {
+		closeReason = runtime.IxCancelled
+	}
+	r.answeringIxs[interactionID] = closeReason
 	r.mu.Unlock()
 
 	rollback := func() {
@@ -1688,7 +1694,13 @@ func (r *acpRunner) callConfigOption(ctx context.Context, configID, value string
 func (r *acpRunner) Models(_ context.Context) ([]runtime.Model, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]runtime.Model(nil), r.models...), nil
+	models := slices.Clone(r.models)
+	if r.flavor.Kind() == runtime.KindAgy {
+		for i := range models {
+			models[i].Current = models[i].ID == r.currentModel
+		}
+	}
+	return models, nil
 }
 
 func (r *acpRunner) Commands(_ context.Context) ([]runtime.Command, error) {
@@ -2935,7 +2947,7 @@ func (r *acpRunner) handleRPCResponse(msg rpcMessage) {
 		var pr promptResult
 		_ = json.Unmarshal(msg.Result, &pr)
 		usage := r.flavor.ExtractPromptUsage(r, pr)
-		r.settleTurn(mapStopReason(pr.StopReason), usage, nil)
+		r.settleTurn(mapStopReason(pr.StopReason), usage, unfinishedPromptError(pr.StopReason))
 		return
 	}
 
@@ -3448,6 +3460,33 @@ func (r *acpRunner) applyConfigOptions(opts []configOption) {
 			r.currentMode = opt.CurrentValue
 		}
 	}
+	r.refreshAgyConfigModelsLocked()
+}
+
+func (r *acpRunner) refreshAgyConfigModelsLocked() {
+	if r.flavor.Kind() != runtime.KindAgy {
+		return
+	}
+	for _, cfg := range r.configOptions {
+		if cfg.Category != "model" || len(cfg.Options) == 0 {
+			continue
+		}
+		models := make([]runtime.Model, 0, len(cfg.Options))
+		for _, option := range cfg.Options {
+			if option.Value != "" {
+				models = append(models, runtime.Model{
+					ID:            option.Value,
+					Label:         firstToolValue(option.Name, option.Value),
+					Description:   option.Description,
+					SupportsImage: r.caps.Images,
+				})
+			}
+		}
+		if len(models) > 0 {
+			r.models = models
+		}
+		return
+	}
 }
 
 func (r *acpRunner) idleWithoutWakeSignal() bool {
@@ -3514,6 +3553,11 @@ func (r *acpRunner) ensureTurnForAgentOutput(promptID string) {
 
 func (r *acpRunner) handleToolCallStart(sessionID string, u toolCallPayload) {
 	if u.ToolCallID == "" {
+		return
+	}
+	if u.Status == "completed" || u.Status == "failed" {
+		// Some ACP agents report a finished call in a single tool_call frame.
+		r.handleToolCallUpdate(sessionID, u)
 		return
 	}
 	subject := u.subject()
@@ -3703,7 +3747,11 @@ func extractToolOutput(u toolCallPayload) (string, *int) {
 	if len(u.RawOutput) > 0 {
 		var obj map[string]any
 		if json.Unmarshal(u.RawOutput, &obj) == nil {
-			if ec, ok := obj["exit_code"].(float64); ok {
+			ec, hasExitCode := obj["exit_code"].(float64)
+			if !hasExitCode {
+				ec, hasExitCode = obj["exitCode"].(float64)
+			}
+			if hasExitCode {
 				v := int(ec)
 				exitCode = &v
 			}
@@ -3721,6 +3769,11 @@ func extractToolOutput(u toolCallPayload) (string, *int) {
 				out = s
 			} else if s, ok := obj["output"].(string); ok {
 				out = s
+			}
+			if out == "" {
+				combined, _ := obj["combinedOutput"].(string)
+				combinedSnake, _ := obj["combined_output"].(string)
+				out = firstToolValue(combined, combinedSnake)
 			}
 		} else {
 			var s string
@@ -4318,10 +4371,23 @@ func mapStopReason(stopReason string) runtime.TurnStatus {
 		return runtime.TurnCancelled
 	case "interrupted":
 		return runtime.TurnInterrupted
-	case "error", "failed", "rate_limit":
+	case "error", "failed", "rate_limit", "refusal", "max_tokens", "max_turn_requests":
 		return runtime.TurnFailed
 	default:
 		return runtime.TurnCompleted
+	}
+}
+
+func unfinishedPromptError(stopReason string) *runtime.APIError {
+	switch strings.ToLower(stopReason) {
+	case "refusal":
+		return &runtime.APIError{Kind: "other", Message: "The agent refused the request."}
+	case "max_tokens":
+		return &runtime.APIError{Kind: "other", Message: "The agent reached its output token limit."}
+	case "max_turn_requests":
+		return &runtime.APIError{Kind: "other", Message: "The agent reached its request limit for the turn."}
+	default:
+		return nil
 	}
 }
 

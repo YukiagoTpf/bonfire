@@ -240,7 +240,7 @@ Antigravity CLI（`agy`）通过 herdr 的 `antigravity-cli` 集成报告状态�
 | 会话身份 | 核对窗格的前台 agy 进程和 `herdr:antigravity_cli` 报的会话 UUID。上报前用窗格临时 id。没有集成时也不按目录猜历史。 |
 | 对话记录 | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`。按行增量读用户消息、回答、思考、工具调用和结果。普通回答写完算一轮结束。中断的实测记录只有用户消息，实时状态由 herdr 报告。 |
 | 启动和恢复 | 新会话让 agy 分配 id。恢复用 `agy --conversation <id>`。模型、强度和模式通过启动参数指定。 |
-| 终端操作 | 发消息前识别输入框和草稿。目录信任用通用对话框卡片。遇到选择器或无法确认输入框时拒绝发送。Esc 中断，`/exit` 退出。 |
+| 终端操作 | 发消息前用输入框边框、光标颜色和状态行确认输入框。支持默认状态行的快捷键提示与模型，也支持带工作区和模型图标的状态行。目录信任用通用对话框卡片。遇到选择器或无法确认输入框时拒绝发送。Esc 中断，`/exit` 退出。 |
 
 单条 Agy 对话记录超过 8 MiB 时，读到换行后用一条「有一条对话记录超过大小上限，已跳过。」替代，随后继续读取。提示的 `source` 用该行起始字节位置生成。按 `source` 重读时返回同一条提示。
 
@@ -570,6 +570,8 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
 | `grok` | `grok` | `grok agent --no-leader stdio`（附 `GROK_DISABLE_AUTOUPDATER=1`） |
 
 - **Grok 未指定权限模式时**沿用自身的配置，包括 `[ui] permission_mode`。为运行中的会话指定 `default` 或 `auto` 时，daemon 带启动参数恢复同一个会话。Grok 1.0.77 的 ACP 权限模式是只读的，`live_permission_switch` 为 false。
+- **Agy ACP 恢复会话时**优先用 `session/resume`，避免重放历史工具调用。未声明或明确拒绝该方法时，使用支持的 `session/load`。读取历史仍用 `session/load`。
+- **Agy ACP 模型列表**优先读取 `configOptions` 中的模型选项，展开分组并随配置通知刷新。旧会话仍可用 `models` 列表。
 - **Grok 上报项目内的编辑路径时**，实时事件和历史重放都用解析过符号链接的工作目录。同一个文件的多次编辑按同一路径汇总。
 - **健康检查**：`bonfire doctor` 通过各适配器的 `Adapter.Probe` 被动检查安装情况与最低版本要求，不启动 holder、不触发登录或 hook；运行时环境的探测结果独立上报到自身的 `SetupCheck` 与 `AgentInfo.version`，不混入 herdr 环境的 `SetupCheck`。
 - **终端切到无头**：运行时环境声明 `headless_move`（`protocol.md` 第 5.11 节）。预检通过启动和发送策略、工作目录和选项，再按所选启动配置查 agent 的本地记录。Claude 查工作目录对应的对话记录，Codex 按原生 id 查 rollout 文件。预检只读文件，不启动进程。恢复 Keeper 或 Leader 时，和新开队伍会话一样提供角色指南与项目简报。
@@ -582,6 +584,7 @@ agent 手动记的流水带会话名和会话标识，和轮次摘要用同一�
   - `SendMessage.client_msg_id` 保留 10 分钟幂等表，未写入传输层的拒绝不缓存；遇到 `DispositionNotThisTurn` 自动改用 `WhenNowIfIdle` 重试一次；
   - 默认空闲 30 分钟且 `Runner.CanIdleRelease()` 为真时优雅关闭进程（超时后强制关闭防卡死），会话仍留在 `SessionsReport` 报 `IDLE`（`sleeping: true`），下次发话自动透明恢复。有排队消息的会话不释放。
 - **排队（合同 v4）**：agent 忙时发的话进 `runtimeenv` 自己的队列，不交给 agent。
+  - Agy ACP 有待答提问时拒绝写入插话。插话留在 daemon 队列里，等当前轮结束再发。
   - 每个会话一份 `<sessionKey>.queue`，每次改动原子写；每条记 `client_msg_id`、文字、附件、状态（`queued`/`sending`/`failed`）、加入时间。
   - 本轮结束、没有开着的卡片、agent 没在跑自己开的轮时，按顺序用 `now_if_idle` 发队头；先把队头落盘成 `sending` 再发。
   - agent 回 `ErrTurnBusy` 不算失败，留在队头，等下一次轮结束、卡片答完，或 agent 报 `SessionMetaEvent.Idle`（它自己排的活没跑就走了）再试；别的错误把这条标失败、在对话里说明，后面的等用户撤回或立即发送。送没送到说不准的，单独提示「可能已经发出」。

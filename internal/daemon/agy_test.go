@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/YukiagoTpf/bonfire/internal/agent"
@@ -130,5 +131,89 @@ func TestAgyPaneActions(t *testing.T) {
 	want := []string{"prompt w1:p1 read example.txt", "keys w1:p1 esc", "prompt w1:p1 /exit"}
 	if !slices.Equal(host.sent, want) {
 		t.Fatalf("pane mutations = %v, want %v", host.sent, want)
+	}
+}
+
+func TestAgyScreenDenial(t *testing.T) {
+	const pane = "w1:p1"
+	const reason = "skip the command, just create note.md"
+	read := func(parts ...string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(append([]string{"..", "agent", "agy", "testdata"}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	base := read("ask", "perm-cmd.ansi")
+	unselected := strings.Replace(base, "> 1. Yes, run command", "  1. Yes, run command", 1)
+	moved := []string{
+		strings.Replace(unselected, "  2. Yes,", "> 2. Yes,", 1),
+		strings.Replace(unselected, "  3. Yes,", "> 3. Yes,", 1),
+		strings.Replace(unselected, "  4. No,", "> 4. No,", 1),
+	}
+	empty := read("ask", "perm-cmd-no-amend.ansi")
+	filled := read("ask", "perm-cmd-no-typed.ansi")
+	idle := read("idle.ansi")
+	for _, tc := range []struct {
+		name, afterTab string
+		want           []string
+		refusal        pb.Refusal
+	}{
+		{"native editor", empty, []string{"input " + pane + " " + reason + " ", "keys " + pane + " enter"}, 0},
+		{"missing editor falls back", moved[2], []string{"keys " + pane + " enter", "prompt " + pane + " " + reason}, 0},
+		{"existing local draft", filled, nil, pb.Refusal_REFUSAL_INPUT_DRAFT},
+		{"different approval", strings.ReplaceAll(moved[2], "out.txt", "changed.txt"), nil, pb.Refusal_REFUSAL_NOT_CONFIRMED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			host := newFakeHost()
+			host.snap.Panes = []herdr.Pane{{PaneID: pane, Agent: "agy", AgentStatus: herdr.StatusBlocked, Cwd: "/home/me/project"}}
+			host.procs[pane] = &herdr.ProcessInfo{PaneID: pane, Foreground: []herdr.Process{{PID: 23, Name: "agy"}}}
+			adapters := []agent.Adapter{&agy.Adapter{BrainDir: t.TempDir()}}
+			env := NewEnv("native", host, adapters, nil)
+			act := NewActions(env, &Config{Launchers: DefaultLaunchers()}, adapters, t.TempDir(), "", nil)
+			dialogs := NewScreenDialogs(env, NewInteractions(env, adapters, nil), act, nil)
+			up := &fakeUplink{}
+			dialogs.SetUplink(ctx, up)
+			host.setScreen(pane, base)
+			env.reconcile(ctx)
+			dialogs.scan(ctx)
+			card := openedIx(up)
+			if !card.GetPermission().GetAllowRejectMessage() {
+				t.Fatalf("expected command approval with reason, got %v", card)
+			}
+			row := 0
+			host.onKeys = func(_ string, keys []string) {
+				for _, key := range keys {
+					switch key {
+					case "down":
+						host.setScreen(pane, moved[row])
+						row++
+					case "tab":
+						host.setScreen(pane, tc.afterTab)
+					case "enter":
+						host.setScreen(pane, idle)
+					default:
+						t.Fatalf("unexpected key %q", key)
+					}
+				}
+			}
+			host.onInput = func(_, _ string) { host.setScreen(pane, filled) }
+			handled, err := dialogs.Resolve(ctx, card.Id, &pb.Resolution{Decision: &pb.Resolution_Permission{
+				Permission: &pb.PermissionDecision{Message: reason},
+			}})
+			if !handled || tc.refusal == 0 && err != nil || refusalOf(err) != tc.refusal {
+				t.Fatalf("resolve = %v, %v, want refusal %v", handled, err, tc.refusal)
+			}
+			want := append([]string{"keys " + pane + " down", "keys " + pane + " down", "keys " + pane + " down", "keys " + pane + " tab"}, tc.want...)
+			if got := host.sentLog(); !slices.Equal(got, want) {
+				t.Fatalf("pane mutations = %v, want %v", got, want)
+			}
+			closed := closeReason(up, card.Id)
+			if tc.refusal == 0 && closed != pb.InteractionCloseReason_INTERACTION_CLOSE_REASON_RESOLVED || tc.refusal != 0 && (closed != 0 || !dialogs.Pending(card.Id)) {
+				t.Fatalf("card close reason = %v, refusal = %v", closed, tc.refusal)
+			}
+		})
 	}
 }

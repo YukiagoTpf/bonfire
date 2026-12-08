@@ -943,6 +943,14 @@ hub 在会话报告、环境更新（同一台电脑的所有环境）和 daemon
 
 ACP 的运行中帧可同时带输出和工具更新，两者都处理。ACP 重读历史时直接补齐第一条工具调用，保留原来按事件位置记录的历史游标。
 
+Agy 命令结束时读取原始输出里的退出码和合并输出。退出码非零时工具条目标为失败。
+
+ACP 工具取消时保留输出并结束工具条目。Agy 用 `_meta.antigravity.swarm` 标记的原生 worker 启动归入子代理工具。
+
+Agy 的 `update_steps` 工具更新转成待办列表。只上报工具标题时也能识别，步骤按工具给出的顺序显示。
+
+ACP 的 `refusal`、`max_tokens`、`max_turn_requests` 结束原因为失败，并记录原因。
+
 无界面运行时的压缩轮次用 `/compact` 用户条目开头，适配器用单独的 `compacted` 条目报告完成。自动续跑用系统提示开轮，`notice_kind` 留空。
 
 `Turn` 的主要字段：
@@ -957,7 +965,7 @@ ACP 的运行中帧可同时带输出和工具更新，两者都处理。ACP 重
 | `edits` | 这一轮改过的文件，按第一次改的先后：路径、加减的行数。工具结果说成功了才算（被拒绝的不算），最多 200 个 |
 | `activity_kind`、`activity`、`activity_since_ms` | 这一轮还在跑时，agent 正在做什么：最近一个还没出结果的工具调用；没有的话是在想或在写（`activity_kind` 不设），从上一条条目算起 |
 | `stats` | 工具和思考的次数、总耗时 |
-| `state` | `running`、`done`、`interrupted`。会话变为 `not_running` 或从宿主报告里消失时，hub 立即把还开着的轮次记为 `interrupted`，写入结束时间，并向订阅者发 `TurnUpdate`。宿主只报空闲或做完时，等 5 秒仍无新条目才中断（例如 Claude 在回答前被 Esc 打断）。之后同一轮再写入条目就重新打开（`internal/hub/stalled.go`，`ui-polish.md` 的 F27） |
+| `state` | `running`、`done`、`interrupted`。会话变为 `not_running` 或从宿主报告里消失时，hub 立即把还开着的轮次记为 `interrupted`，写入结束时间，并向订阅者发 `TurnUpdate`。宿主只报空闲或做完时，等 5 秒仍无新条目才中断（例如 Claude 在回答前被 Esc 打断）。之后同一轮再写入条目就重新打开（`internal/hub/stalled.go`，`ui-polish.md` 的 F27）。会话有待答的卡片时不算停住（agy 等提问、等权限时宿主报做完），卡片没了再从头等 5 秒；卡片交回电脑的，等到 agent 再写条目或再工作 |
 | `seq_from`、`seq_to` | 这一轮的条目范围 |
 | `interjections` | agent 干活时用户发的、它在这一轮中途收下的消息（第 6.5 节） |
 | `interjection_seqs` | 每条 `interjections` 随哪一条条目进来，顺序相同。App 把气泡放在这个位置，它引出的过程和回答接在下面。hub 在这里切开过程：插话前后的工具调用是两段 |
@@ -1208,7 +1216,7 @@ agent 放到后台跑的东西（Claude 的后台命令、子 agent、工作流�
 | --- | --- |
 | `question` | `questions[]`，每题有 `id`（agent 按 id 键回答时填）、`header`、`question`、`multi_select`、`allow_custom`、`is_secret`（敏感输入，遮蔽且不记日志）、`options[]`（`value`、`label`、`description`、`preview`）。`preview` 是选了它是什么样子，agent 自己画的等宽文字（比如 ASCII 线框图），按原样显示、不折行；没有是空的（2026-11-03） |
 | `plan` | `plan_markdown`；无界面运行时还带 `plan_file_path`、`allow_mode_switch`（批准时是否可切换权限模式）和 `allowed_modes[]` |
-| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`、`note`、`agent_label`、`option_id`）。无界面运行时同时带 agent 原样给出的动态选项列表 `options[]`（`PermissionOption{id, label, kind, scope_note, destructive}`）与 `allow_reject_message`；老字段 `scopes`/`grants` 仍填供旧端兼容。`destructive`、`destructive_reason`：允许了就改不回来，和一句中文的原因，见下面「改不回来的权限」 |
+| `permission` | `tool_name`、`summary`（一行，比如 `rm -rf build`）、`input`（JSON 文本，或者对话框上显示的内容）、`reason`（agent 说的为什么要问，没说是空的）、`scopes`（agent 支持的允许范围）、`grants`（`once` 以外的每种允许方式：`scope`、`note`、`agent_label`、`option_id`）。`allow_reject_message` 表示卡片可在拒绝时附上理由。无界面运行时同时带 agent 原样给出的动态选项列表 `options[]`（`PermissionOption{id, label, kind, scope_note, destructive}`）；老字段 `scopes`/`grants` 仍填供旧端兼容。`destructive`、`destructive_reason`：允许了就改不回来，和一句中文的原因，见下面「改不回来的权限」 |
 | `dialog` | `header`、`question`、`detail`、`options[]`（`key`、`label`、`detail`、`kind`：空，或者 `type_something`，选了要打字）、`rev`（问题和选项的哈希，不含光标和转圈动画）、`secret`（是密码提示）；无界面扩展弹窗另带 `dialog_kind`（`select`/`confirm`/`input`/`editor`）、`prefill`、`placeholder` |
 | `form` | `FormRequest{title, message, schema_json}`：agent 通过协议发起的通用 JSON Schema 表单（能力 `runtime`） |
 
@@ -1254,6 +1262,10 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 - 表单、计划用自己的 `cancel`/`abandon`，带 `cancel` 回 `invalid`「这类卡片不能直接关掉，请用卡片上的按钮回复」。
 - `cancel` 不能和回答一起发：回 `invalid`「关掉卡片时不能同时回答」，什么都不交给 agent。
 - 空回答（`answers` 里没选也没填）不算关掉：Claude 照旧当成拒绝回答。两端 App 现在不会发空回答：提交要每题都选了或填了字，关掉卡片只收起界面，什么都不发。
+
+Agy 的 ACP `ask_question` 表单按 `qN` 数字顺序转成提问卡。选项回传原始值，多选用数组。自定义文字写入 `qN_other`，多选可同时回传选项和文字。取消回 `action: "cancel"`。其它 schema 走表单卡。
+
+Agy 的 `interaction_*` 单选在 ACP 权限请求里传送。所有选项都是 `allow_once` 且没有安全警告时，转成单选提问卡。回答回传原始 `optionId`，关闭卡片或打断回 `cancelled`。普通审批走权限卡。
 
 结果：
 
@@ -1326,7 +1338,9 @@ Agy 的目录信任使用 `dialog`。目录路径参与 `rev` 计算，回答前
 - 一次问的几题一张卡。电脑上答了其中几题，剩下的换一张新卡。手机上答了以后、对话记录里还没出现之前不再显示，2 分钟还没出现就当没发成，卡片回来。交回电脑的不再显示。
 - daemon 每秒读一次对话记录新写的部分；刚开始跟一个会话时只看最后 4 MB。
 
-### 7.4 Claude 的提问表单
+### 7.4 终端提问表单
+
+#### Claude
 
 Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一次显示一题。表单布局取自 Claude Code 2.1.308 和 2.1.325 的实屏。
 
@@ -1373,6 +1387,20 @@ Claude 在终端显示 `AskUserQuestion` 表单时，每题一个标签页，一
 - 读屏得来的单题卡片答的是那一题，不碰别的题，也不交表单。
 
 **Hook 回答**。等待中的 hook 优先处理，通过 `PreToolUse` 的 `updatedInput` 交回答案。带预览的单选题在 `answers` 里写选项标签，按题目在 `annotations` 里写所选项的 `preview` 和用户的 `notes`。Claude 用它们生成工具结果里的 `selected preview:` 和 `notes:`。多选题继续用普通 `answers`。
+
+#### Agy
+
+- Agy 1.5.26 的 `ask_question` 写在 `transcript_full.jsonl` 的 `PLANNER_RESPONSE` 里。整份表单一张卡，调用 id 和时间线相同。`GENERIC` 按工具调用顺序配对。对应结果、下一条用户输入或下一条 `PLANNER_RESPONSE` 到达后收卡。
+- 屏幕上用 `Question i/N` 对应当前题。没有调用记录时只显示当前题。多题表单的末题会提交整份表单，只有单题读屏卡时留给终端处理。
+- 先核对每题的题目和全部选项。左右键切题，上下键移到选项，单选按回车。多选按空格调整勾选，逐项核对，再按回车。`Write-in...` 用回车打开，填入一行文字，确认屏幕上显示了原文才按回车。单选同时选项和写字时，写成「选项, 文字」。
+- 已答的选项带 `✓`。和手机答案不同就停下。终端里已有文字时回 `input_draft`。每按一键都核对屏幕，末题后连续两次看到输入框回来才确认。答题期间禁止按 Esc，Agy 会跳题，末题还会提交。
+
+#### Agy 终端审批
+
+- 跑命令、创建文件、编辑文件各有权限卡。卡片显示真实命令或文件路径和差异。主体看不全或光标不明时留给终端处理。
+- 方向键选择，回车确认。允许本次对应 `once`。命令也可能提供本会话前缀规则，以及写入 `settings.json` 的永久前缀规则。两个范围在卡上分别显示。
+- 命令卡支持附理由拒绝。核对命令，逐键移到拒绝选项并确认光标，再按 Tab。确认附言输入框为空才填理由，核对文字后回车，并确认审批已关闭。Agy 把理由写成拒绝结果后的下一条用户消息。
+- Tab 等待超时且始终显示原命令的拒绝选项时，重新核对后按回车拒绝，等普通输入框回来再发理由。遇到不同的审批、无法确认的画面或已有草稿时停下。整个过程不按 Esc。终端已经打开附言输入框时，卡片让出键盘。
 
 ## 8. 发消息和按键
 
@@ -1805,9 +1833,9 @@ daemon 推给 hub 的都是事件，每个都带 `env_id`：
 不用一个一直挂着的请求来等回答，原因是：挂着的请求在连接断开以后很难接回来。
 
 1. daemon 发现需要人处理的事，推 `InteractionOpened{interaction}`。
-   - 来源可能是 hook、读屏对话框、对话记录里的异步提问（Codex，第 7.3 节），或无界面运行时协议（`via: runtime`）。Claude 的提问表单从对话记录取题和判断调用是否结束，开卡与按键时读屏（第 7.4 节）。
+   - 来源可能是 hook、读屏对话框、对话记录里的异步提问（Codex，第 7.3 节），或无界面运行时协议（`via: runtime`）。Claude 和 Agy 的提问表单从对话记录取题和判断调用是否结束，开卡与按键时读屏（第 7.4 节）。
    - 来自 hook 的，如果这时没有任何一端能回答（`architecture.md` 第 8.2 节），hub 立刻回 `hand_back`，不建卡片。`via: runtime` 无终端可交回，永不自动 `hand_back`，保持 `pending` 等待客户端上线。
-   - `id` 是确定性的。hook 用会话、事件、工具名和 tool_use_id（或 hook 进程编号）算哈希。读屏卡片用会话和对话框 `rev`，Claude 整张提问卡用会话和工具调用 id。无界面运行时用 `session_id | holder_id | native_key` 算哈希，既保证重报去重，又避免重启新进程后递增请求号撞上旧卡。
+   - `id` 是确定性的。hook 用会话、事件、工具名和 tool_use_id（或 hook 进程编号）算哈希。读屏卡片用会话和对话框 `rev`，整张提问卡用会话和工具调用 id。无界面运行时用 `session_id | holder_id | native_key` 算哈希，既保证重报去重，又避免重启新进程后递增请求号撞上旧卡。
 2. 有回答以后，hub 向 daemon 发**请求** `ResolveInteraction{id, resolution}`。
 3. daemon 把回答交给等着的 hook，或者核对完屏幕以后按键，或者把回答作为一条消息发给 agent，然后应答 hub。
 4. 交互结束时，daemon 推 `InteractionClosed{id, reason}`。回答生效用 `resolved`，在电脑上答了用 `answered_locally`，交回电脑用 `handed_back`。hook 进程退出用 `hook_exited`，会话结束用 `session_gone`。hook 等待超时或读屏卡被 hook 接管都用 `expired`。

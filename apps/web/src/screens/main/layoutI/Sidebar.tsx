@@ -9,7 +9,7 @@ import { hasParentToldTrouble, isLiveOrUserTroubled, parentToldLabel, stalledPar
 import type { ProjectView } from "@/model/types";
 import { SpaceSwitcher } from "@/spaces";
 import { useMachineExpansion } from "@/spaces/useMachineExpansion";
-import { ProjectAvatar } from "@/ui/Avatar";
+import { ProjectAvatar, SoloAvatar } from "@/ui/Avatar";
 import { cn } from "@/ui/cn";
 import { FireKeeperAvatar } from "@/ui/FireKeeperAvatar";
 import { boardEntryTitle } from "@/screens/board/boardState";
@@ -28,7 +28,18 @@ import { nameOf } from "../layoutH/names";
 import { askSpoken, type NeedYouItem } from "../layoutH/useAsks";
 import { NeedYouList } from "../NeedYouList";
 import { MOD } from "./keys";
-import { machineGroupsOf, projectTreeAskCount, projectTreeState, sessionState, soloSessionsOf, treeReposOf, type MachineGroup, type Repo } from "./model";
+import {
+  machineGroupsOf,
+  projectTreeAskCount,
+  projectTreeState,
+  sessionState,
+  soloBranchKey,
+  soloBranchState,
+  soloSessionsOf,
+  treeReposOf,
+  type MachineGroup,
+  type Repo,
+} from "./model";
 import { STATE_WORDS, StateMark } from "./StateMark";
 
 /** Which thing the main area shows in layout I. */
@@ -46,8 +57,8 @@ const navRow =
  * Layout I's project tree sidebar, 224 px (IA-1 UPDATE):
  * - Fire Keeper + 「新建会话」 (+) at the top.
  * - 「需要你 N」: every conversation waiting for an answer, clicking jumps to its question.
- * - 「项目」: one row per project; click opens Keeper chat, chevron toggles nested Leaders + 「已完成 N」.
- * - 「独行」: standalone solo sessions at the bottom.
+ * - 「项目」: computer groups; in each, one row per project (click opens Keeper chat, chevron toggles
+ *   nested Leaders + 「已完成 N」), then one 「独行」 row folding that computer's solo sessions.
  * - 「设置」 pinned at the bottom.
  */
 export function RepoSidebar({
@@ -249,9 +260,13 @@ export function RepoSidebar({
           aria-label={`${nameOf(s)}，${state === "asks" ? askSpoken() : STATE_WORDS[state]}${toldWords}${hasSessionDraft(s) ? "，草稿" : ""}`}
           onClick={() => onView({ kind: "session", id: s.id })}
           className={cn(
-            "mx-2 flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm text-text outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
+            "flex min-h-ctl-sm min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45",
             parentTold && "py-1",
-            active ? "bg-selected" : "hover:bg-hover active:bg-selected",
+            active
+              ? "bg-selected text-text"
+              : state === "unseen"
+                ? "text-text hover:bg-hover active:bg-selected"
+                : "text-secondary hover:bg-hover hover:text-text active:bg-selected",
           )}
         >
           <StateMark state={state} />
@@ -265,6 +280,54 @@ export function RepoSidebar({
           )}
           {hasSessionDraft(s) ? <DraftMark /> : null}
         </button>
+      </li>
+    );
+  };
+
+  // One row like a project's (docs/layout.md 12.1): this computer's solo sessions fold under it, closed until
+  // opened (remembered per computer and space) or holding the open session; folded, it rolls up their state.
+  const renderSoloBranch = (group: MachineGroup) => {
+    if (group.solo.length === 0) return null;
+    const key = soloBranchKey(group.key);
+    const holdsOpen = group.solo.some((s) => s.id === selectedSessionId);
+    const open = machineExpansion.isExpanded(key, holdsOpen);
+    const { state, asks } = soloBranchState(hub, group.solo);
+    const spoken = [
+      "独行",
+      `${group.solo.length} 个会话`,
+      !open && asks > 0 ? askSpoken(asks) : "",
+      !open && state !== "idle" && state !== "asks" ? STATE_WORDS[state] : "",
+    ].filter(Boolean);
+    return (
+      <li key="solo" className="flex flex-col" data-solo-branch={group.key}>
+        <button
+          type="button"
+          data-solo-toggle={group.key}
+          aria-expanded={open}
+          aria-label={spoken.join("，")}
+          onClick={() => machineExpansion.toggle(key, holdsOpen)}
+          className="mx-2 flex min-h-ctl-row min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md pl-2 text-left text-base text-text outline-none select-none hover:bg-hover active:bg-selected focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/45"
+        >
+          <SoloAvatar size="xs" />
+          <span className="min-w-0 flex-1 truncate">独行</span>
+          {/* Folded and someone waits: 「N 等你」 takes the count's place, so two numbers never sit side by side. */}
+          {!open && asks > 0 ? (
+            <span className="shrink-0 text-xs text-waiting-text tabular-nums">{asks} 等你</span>
+          ) : (
+            <span className="shrink-0 text-xs text-tertiary tabular-nums">{group.solo.length}</span>
+          )}
+          {!open && state !== "idle" ? <StateMark state={state} slot={false} /> : null}
+          <span aria-hidden className="mr-1 flex size-ctl-xs shrink-0 items-center justify-center text-tertiary">
+            <span className={cn("inline-flex transition-transform duration-fast ease-standard", open && "rotate-90")}>
+              <ForwardIcon className="size-3.5" />
+            </span>
+          </span>
+        </button>
+        {open ? (
+          <ul aria-label={`${group.label} 的独行会话`} className="mt-0.5 mr-2 mb-1 ml-6 flex flex-col gap-0.5 border-l border-border pl-2">
+            {group.solo.map(renderSolo)}
+          </ul>
+        ) : null}
       </li>
     );
   };
@@ -303,16 +366,11 @@ export function RepoSidebar({
             </span>
           ) : null}
         </button>
-        {isExpanded ? (
-          <>
-            {group.repos.length > 0 ? <ul className="flex flex-col gap-0.5">{group.repos.map(renderProject)}</ul> : null}
-            {group.solo.length > 0 ? (
-              <div className="mt-1 flex flex-col">
-                <h3 className="px-4 pt-1 pb-0.5 text-xs text-tertiary">独行</h3>
-                <ul className="flex flex-col gap-0.5">{group.solo.map(renderSolo)}</ul>
-              </div>
-            ) : null}
-          </>
+        {isExpanded && (group.repos.length > 0 || group.solo.length > 0) ? (
+          <ul className="flex flex-col gap-0.5">
+            {group.repos.map(renderProject)}
+            {renderSoloBranch(group)}
+          </ul>
         ) : null}
       </section>
     );

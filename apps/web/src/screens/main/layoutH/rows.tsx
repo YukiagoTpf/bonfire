@@ -442,12 +442,15 @@ export function SoloRow({
   onOpen,
   selected = false,
   look = "auto",
+  inset = false,
 }: {
   session: Session;
   asks: AskControls;
   onOpen: OpenSession;
   selected?: boolean;
   look?: "auto" | "inset" | "bleed";
+  /** One step in, under a computer's 「独行」 row (7.6). */
+  inset?: boolean;
 }) {
   const hub = useHub();
   const ask = asks.askOf(session);
@@ -463,6 +466,7 @@ export function SoloRow({
     <div data-row={session.id}>
       <ListRow
         look={look}
+        inset={inset}
         avatar={
           <SessionAvatar
             project={session.project}

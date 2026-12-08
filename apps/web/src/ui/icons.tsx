@@ -45,6 +45,7 @@ export {
   MessageCircle as AskKeeperIcon,
   ListFilter as HomeRulesIcon,
   Columns3 as BoardIcon,
+  CircleDashed as SoloIcon,
   // Not in 1.9 yet (web only so far); see docs/web-ui.md
   ChevronRight as ForwardIcon,
   ChevronDown as ExpandIcon,

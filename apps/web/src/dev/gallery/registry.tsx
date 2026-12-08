@@ -34,6 +34,7 @@ import { AndroidDemo } from "./AndroidDemo";
 import { BackgroundTasksShowcase } from "./BackgroundTasksShowcase";
 import { Demo } from "./Demo";
 import { DesktopDemo } from "./DesktopDemo";
+import { SOLO_STATES } from "./solo";
 import { FieldsShowcase } from "./fields";
 import { MotionShowcase } from "./motion";
 import { SpacesDemo } from "./SpacesDemo";
@@ -510,6 +511,10 @@ export const GALLERY: Record<string, GalleryScreen> = {
         openFireKeeper: true,
       }),
     },
+  },
+  solo: {
+    title: "每台电脑的独行",
+    states: SOLO_STATES,
   },
   spaces: {
     title: "空间（多 hub）",

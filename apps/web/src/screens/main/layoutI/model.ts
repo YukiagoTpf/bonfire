@@ -175,6 +175,19 @@ export function projectTreeAskCount(hub: HubSnapshot, repo: Repo): number {
   return own + fromWorkers + workerTrouble;
 }
 
+/** A computer's 「独行」 row rolled up while folded (docs/layout.md 12.1): the most pressing state of its sessions and how many wait on the user. */
+export function soloBranchState(hub: HubSnapshot, sessions: readonly Session[]): { state: IState; asks: number; working: number } {
+  const states = sessions.map((s) => sessionState(hub, s));
+  return {
+    state: mostPressing(states),
+    asks: states.filter((st) => st === "asks").length,
+    working: states.filter((st) => st === "working").length,
+  };
+}
+
+/** The expansion key of a computer's 「独行」 row, stored beside the computer groups' own (per space). */
+export const soloBranchKey = (groupKey: string): string => `solo:${groupKey}`;
+
 /** Things in the repo to answer, for the screen reader's 「有 2 件要你回答」. */
 export function repoAskCount(hub: HubSnapshot, repo: Repo): number {
   const own = [...repoSmiths(repo), ...repo.leaders, ...repo.solo].filter((s) => isLiveOrUserTroubled(hub, s) && (hasUserTrouble(hub, s) || s.attention === "waiting")).length;

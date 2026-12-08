@@ -10,7 +10,7 @@ import { hasUserTrouble, isLiveOrUserTroubled } from "@/model/trouble";
 import type { HubSnapshot, ProjectView } from "@/model/types";
 import { SpaceSwitcher, useActiveSpace, useSpaces } from "@/spaces";
 import { useMachineExpansion } from "@/spaces/useMachineExpansion";
-import { ProjectAvatar } from "@/ui/Avatar";
+import { ProjectAvatar, SoloAvatar } from "@/ui/Avatar";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { EmptyState } from "@/ui/EmptyState";
@@ -28,14 +28,24 @@ import { HubPluginApprovalNotice } from "../../plugins/HubPluginApprovalNotice";
 import { ProjectMenuItems, RemoveProjectDialog, RenameProjectSheet, type ProjectActionSheet } from "../../project/ProjectDialogs";
 import { PairRequestCards } from "../PairRequests";
 import { DraftMark } from "../DraftMark";
-import { machineGroupsOf, projectTreeState, runningLeaders, soloSessionsOf, treeReposOf, type MachineGroup, type Repo } from "../layoutI/model";
+import {
+  machineGroupsOf,
+  projectTreeState,
+  runningLeaders,
+  soloBranchKey,
+  soloBranchState,
+  soloSessionsOf,
+  treeReposOf,
+  type MachineGroup,
+  type Repo,
+} from "../layoutI/model";
 import { STATE_WORDS, StateMark } from "../layoutI/StateMark";
 import { ConnectionLine, type OpenSession, type Place } from "../parts";
 import { PlatformSettings } from "../platformSettings";
 import { fleetLine } from "./FireKeeperPage";
 import "./safeArea.css";
 import { SoloRow, type AskControls } from "./rows";
-import { needYouItems, partitionNeedYou, type NeedYouItem } from "./useAsks";
+import { askSpoken, needYouItems, partitionNeedYou, type NeedYouItem } from "./useAsks";
 import { BatchInterruptedNotice, TroubleText } from "../../session/TroubleNotice";
 import { useScreenScroll } from "./useScreenScroll";
 import { useScrollEdgeKey } from "./useScrollEdge";
@@ -77,8 +87,8 @@ export function NoSessionsH({ onDispatch, onAddProject }: { onDispatch: () => vo
  * - Sections in hairline-free inset groups:
  *   1. Fire Keeper (avatar + last line)
  *   2. 需要你 (red ring + title + 「project · question」, tap = jump to question)
- *   3. 项目 (avatar + name + 「N 个任务在跑」 or 空闲, tap = Project screen)
- *   4. 独行 (standalone sessions, folding past 6)
+ *   3. 项目 by computer: project rows (avatar + name + 「N 个任务在跑」 or 空闲, tap = Project screen),
+ *      then one 「独行」 row folding that computer's solo sessions in place (past 6: 「全部 N 个」)
  */
 export function RootList({
   asks,
@@ -250,6 +260,67 @@ export function RootList({
     );
   };
 
+  // One row like a project's (docs/layout.md 12.1): this computer's solo sessions fold under it in place,
+  // closed until opened (remembered per computer and space) or holding the selected session.
+  const renderSoloBranch = (group: MachineGroup) => {
+    if (group.solo.length === 0) return null;
+    const key = soloBranchKey(group.key);
+    const holdsSelected = group.solo.some((s) => s.id === selectedSessionId);
+    const open = machineExpansion.isExpanded(key, holdsSelected);
+    const { state, asks: asking, working } = soloBranchState(hub, group.solo);
+    const shownSolo = group.solo.length > SHOW_SOLO_LIMIT ? group.solo.slice(0, SHOW_SOLO_LIMIT - 1) : group.solo;
+    const status = asking > 0 ? `${asking} 件等你` : working > 0 ? `${working} 个在跑` : "空闲";
+    const mark = !open && state !== "idle" ? <StateMark state={state} /> : null;
+    const spoken = [
+      "独行",
+      `${group.solo.length} 个会话`,
+      asking > 0 ? askSpoken(asking) : status,
+      !open && state !== "idle" && state !== "asks" && state !== "working" ? STATE_WORDS[state] : "",
+    ].filter(Boolean);
+    return (
+      <li key="solo" data-solo-branch={group.key}>
+        <ListRow
+          look="inset"
+          size="md"
+          avatar={<SoloAvatar size="md" />}
+          title="独行"
+          subtitle={asking > 0 ? <span className="text-waiting-text">{status}</span> : status}
+          meta={
+            <>
+              <span className="text-xs text-tertiary tabular-nums">{group.solo.length}</span>
+              {mark}
+            </>
+          }
+          chevron
+          expanded={open}
+          label={spoken.join("，")}
+          onOpen={() => machineExpansion.toggle(key, holdsSelected)}
+        />
+        {open ? (
+          <ul aria-label={`${group.label} 的独行会话`} className="flex flex-col gap-0.5 pt-0.5">
+            {shownSolo.map((s) => (
+              <li key={s.id}>
+                <SoloRow session={s} asks={asks} look="inset" inset selected={selectedSessionId === s.id} onOpen={onOpenSession} />
+              </li>
+            ))}
+            {group.solo.length > SHOW_SOLO_LIMIT ? (
+              <li>
+                <ListRow
+                  look="inset"
+                  inset
+                  title={`全部 ${group.solo.length} 个独行会话`}
+                  chevron
+                  label={`查看全部 ${group.solo.length} 个独行会话`}
+                  onOpen={onOpenSolo}
+                />
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+      </li>
+    );
+  };
+
   const renderMachineGroup = (group: MachineGroup, index: number) => {
     const fallbackExpanded = group.local
       || (!localMachine && index === 0)
@@ -257,7 +328,6 @@ export function RootList({
       || group.solo.some((session) => session.id === selectedSessionId);
     const expanded = machineExpansion.isExpanded(group.key, fallbackExpanded);
     const label = group.local ? `本机 · ${group.label}` : group.label;
-    const shownSolo = group.solo.length > SHOW_SOLO_LIMIT ? group.solo.slice(0, SHOW_SOLO_LIMIT - 1) : group.solo;
     return (
       <section
         key={group.key}
@@ -285,39 +355,13 @@ export function RootList({
             </span>
           ) : null}
         </button>
-        {expanded ? (
-          <>
-            {group.repos.length > 0 ? (
-              <div className="rounded-lg bg-surface-sunken py-1">
-                <ul className="flex flex-col gap-0.5">{group.repos.map(renderRepoRow)}</ul>
-              </div>
-            ) : null}
-            {group.solo.length > 0 ? (
-              <section aria-label="独行" className="flex flex-col gap-1.5" data-solo-group={group.key}>
-                <h3 className="px-1 text-xs font-normal text-tertiary">独行 · {group.solo.length}</h3>
-                <div className="rounded-lg bg-surface-sunken py-1">
-                  <ul className="flex flex-col gap-0.5">
-                    {shownSolo.map((s) => (
-                      <li key={s.id}>
-                        <SoloRow session={s} asks={asks} look="inset" selected={selectedSessionId === s.id} onOpen={onOpenSession} />
-                      </li>
-                    ))}
-                    {group.solo.length > SHOW_SOLO_LIMIT ? (
-                      <li>
-                        <ListRow
-                          look="inset"
-                          title={`全部 ${group.solo.length} 个独行会话`}
-                          chevron
-                          label={`查看全部 ${group.solo.length} 个独行会话`}
-                          onOpen={onOpenSolo}
-                        />
-                      </li>
-                    ) : null}
-                  </ul>
-                </div>
-              </section>
-            ) : null}
-          </>
+        {expanded && (group.repos.length > 0 || group.solo.length > 0) ? (
+          <div className="rounded-lg bg-surface-sunken py-1">
+            <ul className="flex flex-col gap-0.5">
+              {group.repos.map(renderRepoRow)}
+              {renderSoloBranch(group)}
+            </ul>
+          </div>
         ) : null}
       </section>
     );

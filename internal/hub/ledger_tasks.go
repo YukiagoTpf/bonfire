@@ -86,6 +86,9 @@ func taskStateName(state pb.TaskState) string {
 }
 
 func (h *Hub) taskAfterReportLocked(s *pb.SessionSummary) {
+	if moveInProgress(s.HeadlessMove) {
+		return
+	}
 	old := h.findTaskLocked(sessionKey(s.Ref))
 	if old == nil {
 		return
@@ -134,15 +137,21 @@ func (h *Hub) setTaskStateLocked(old *pb.Task, state pb.TaskState, verb string, 
 }
 
 func (h *Hub) moveTaskLocked(from, to string) {
+	if t := h.movedTaskLocked(from, to); t != nil {
+		if err := h.writeTaskLocked(t, "", ""); err != nil {
+			h.log.Error("moving task to continued session failed", "err", err)
+		}
+	}
+}
+
+func (h *Hub) movedTaskLocked(from, to string) *pb.Task {
 	old := h.findTaskLocked(from)
 	if old == nil || h.findTaskLocked(to) != nil {
-		return
+		return nil
 	}
 	t := proto.CloneOf(old)
 	t.LeaderSessionId = to
-	if err := h.writeTaskLocked(t, "", ""); err != nil {
-		h.log.Error("moving task to continued session failed", "err", err)
-	}
+	return t
 }
 
 func (h *Hub) editTaskLocked(s *pb.SessionSummary, op *pb.EditTask) (*pb.Task, error) {

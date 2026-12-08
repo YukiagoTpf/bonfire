@@ -207,6 +207,9 @@ func (h *Hub) targetMachineLocked(caller *pb.SessionSummary, name string) (strin
 func (h *Hub) startTeamSession(m *pb.StartSession, parent *pb.SessionRef) (*session, error) {
 	h.mu.Lock()
 	err := h.routeStartLocked(m)
+	if err == nil && m.Role == pb.SessionRole_SESSION_ROLE_KEEPER && h.movingKeeperLocked(m) {
+		err = protocol.Errorf("conflict", "the project Keeper is moving to headless")
+	}
 	h.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -272,16 +275,20 @@ func (h *Hub) resumedPlaceLocked(m *pb.StartSession) {
 	if s == nil || s.sum.Role == pb.SessionRole_SESSION_ROLE_UNSPECIFIED || s.sum.Role == fireKeeperRole {
 		return
 	}
-	m.Role = s.sum.Role
+	h.sessionStartPlaceLocked(m, s.sum)
+}
+
+func (h *Hub) sessionStartPlaceLocked(m *pb.StartSession, s *pb.SessionSummary) {
+	m.Role = s.Role
 	if m.Role == pb.SessionRole_SESSION_ROLE_KEEPER {
 		m.TaskTitle = keeperTitle
-	} else if t := s.sum.TabName; m.Role == pb.SessionRole_SESSION_ROLE_LEADER && t != "" {
+	} else if t := s.TabName; m.Role == pb.SessionRole_SESSION_ROLE_LEADER && t != "" {
 		m.TaskTitle = clipTitle(t, teamTitleMax)
 	} else {
-		m.TaskTitle = clipTitle(sessionTitle(s.sum), teamTitleMax)
+		m.TaskTitle = clipTitle(sessionTitle(s), teamTitleMax)
 	}
 	if m.Role == pb.SessionRole_SESSION_ROLE_WORKER {
-		if p := h.liveLocked(s.sum.Parent); p != nil {
+		if p := h.liveLocked(s.Parent); p != nil {
 			m.ParentPaneId = p.sum.PaneId
 		}
 	}

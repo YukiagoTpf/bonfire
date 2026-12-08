@@ -131,6 +131,9 @@ type Hub struct {
 	// Agent teams beyond the summaries (team.go). Under mu.
 	team   teamState
 	ledger ledgerState
+	// Terminal-to-runtime moves, keyed by the old session. Under mu.
+	headlessMoves map[string]*headlessMove
+	headlessWaits headlessMoveWaits
 	// The home page (attention.go), under mu: per session, the rules, and
 	// the sessions brought back from the archive; nil until needed.
 	attn  map[string]*attnState
@@ -163,6 +166,9 @@ type session struct {
 	// When a team request started it and the daemon has not reported it
 	// yet; zero once reported (team.go teamSpawnGrace).
 	teamStarted time.Time
+	// Native conversation id and previous hub id, from the latest reports.
+	agentSessionID, reportRenamedFrom string
+	headlessStart                     *headlessStart
 	// The team place the daemon gave its pane, from the latest report
 	// (DaemonSession.team_role, team_parent_pane).
 	teamHint       pb.SessionRole
@@ -204,26 +210,28 @@ func New(store *Store, log *slog.Logger) (*Hub, error) {
 	}
 	h := &Hub{
 		store: store, log: log, now: time.Now, ID: id, Name: name,
-		machines:  map[string]*pb.Machine{},
-		envs:      map[string]*pb.Env{},
-		sessions:  map[string]*session{},
-		ixs:       map[string]*interaction{},
-		personas:  map[string]*pb.Persona{},
-		daemons:   map[string]*daemonConn{},
-		clients:   map[*clientConn]bool{},
-		offline:   map[string]time.Time{},
-		fleet:     map[sink]bool{},
-		sent:      map[string]sentEntry{},
-		sendLocks: map[string]*sync.Mutex{},
-		terms:     map[string]*term{},
-		senders:   map[pb.PushPlatform]PushSender{},
-		pulls:     map[string]*blobPull{},
-		quiet:     map[string]quiet{},
-		peers:     map[*linkPeer]bool{},
-		tunnels:   map[string]*tunnel{},
-		tunnelIDs: map[tunnelKey]string{},
-		team:      newTeamState(),
-		ledger:    newLedgerState(),
+		machines:      map[string]*pb.Machine{},
+		envs:          map[string]*pb.Env{},
+		sessions:      map[string]*session{},
+		ixs:           map[string]*interaction{},
+		personas:      map[string]*pb.Persona{},
+		daemons:       map[string]*daemonConn{},
+		clients:       map[*clientConn]bool{},
+		offline:       map[string]time.Time{},
+		fleet:         map[sink]bool{},
+		sent:          map[string]sentEntry{},
+		sendLocks:     map[string]*sync.Mutex{},
+		terms:         map[string]*term{},
+		senders:       map[pb.PushPlatform]PushSender{},
+		pulls:         map[string]*blobPull{},
+		quiet:         map[string]quiet{},
+		peers:         map[*linkPeer]bool{},
+		tunnels:       map[string]*tunnel{},
+		tunnelIDs:     map[tunnelKey]string{},
+		team:          newTeamState(),
+		ledger:        newLedgerState(),
+		headlessMoves: make(map[string]*headlessMove),
+		headlessWaits: headlessMoveWaits{idle: 5 * time.Minute, handoff: 5 * time.Minute, end: 30 * time.Second},
 		pairRequests: pairRequestStore{
 			entries: make(map[string]*pairRequestEntry),
 			created: make(map[string][]time.Time),
@@ -285,6 +293,9 @@ func (h *Hub) load() error {
 	}
 	h.publishLocked(changed, nil)
 	if err := h.recoverFireKeeperSwapLocked(); err != nil {
+		return err
+	}
+	if err := h.recoverHeadlessMovesLocked(); err != nil {
 		return err
 	}
 	return h.recoverHandoffsLocked()

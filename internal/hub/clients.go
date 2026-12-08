@@ -61,6 +61,7 @@ type clientConn struct {
 	addProject        atomic.Bool
 	removeProject     atomic.Bool
 	fireKeeperSwap    atomic.Bool
+	headlessMove      atomic.Bool
 	spaces            atomic.Bool
 	plugins           atomic.Bool
 	hubPlugins        atomic.Bool
@@ -235,6 +236,14 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 			return nil, err
 		}
 		return nil, h.beginFireKeeperSwap(b.SwapFireKeeper)
+	case *pb.Envelope_MoveToHeadless:
+		if c.dev.Role != pb.DeviceRole_DEVICE_ROLE_OWNER {
+			return nil, forbiddenf("only an owner may move a session to headless")
+		}
+		if !c.headlessMove.Load() {
+			return nil, protocol.Errorf(protocol.CodeUnsupported, "headless_move was not negotiated")
+		}
+		return okReply(h.moveToHeadless(b.MoveToHeadless))
 	case *pb.Envelope_BrowseFolders:
 		q := b.BrowseFolders
 		return c.projectFolderRequest(ctx, q.GetMachineId(), q.GetEnvId(), req)
@@ -282,6 +291,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		if m.GetValidateFireKeeperSwap() {
 			return nil, forbiddenf("only the hub may validate a Fire Keeper swap")
 		}
+		if m.GetValidateHeadlessMove() {
+			return nil, forbiddenf("only the hub may validate a headless move")
+		}
+		m.Agent = ""
 		if m.GetRole() == fireKeeperRole {
 			if !c.supportsLedger() {
 				return nil, ledgerUnsupported()
@@ -304,6 +317,10 @@ func (c *clientConn) HandleRequest(ctx context.Context, req *pb.Envelope) (*pb.E
 		if s := h.runningElsewhereLocked(m); s != nil {
 			h.mu.Unlock()
 			return &pb.Envelope{Body: &pb.Envelope_SessionSummary{SessionSummary: proto.CloneOf(s)}}, nil
+		}
+		if h.resumingMovingSessionLocked(m) {
+			h.mu.Unlock()
+			return nil, protocol.Errorf("conflict", "the session is moving to headless")
 		}
 		// A team member resumed keeps its place, from the hub's word.
 		if h.resumesFireKeeperLocked(m) {
@@ -540,6 +557,7 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	c.runtime.Store(protocol.HasCap(hello.Capabilities, protocol.CapRuntime))
 	c.ledger.Store(protocol.HasCap(hello.Capabilities, protocol.CapLedger))
 	c.fireKeeperSwap.Store(protocol.HasCap(hello.Capabilities, protocol.CapFireKeeperSwap))
+	c.headlessMove.Store(c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && protocol.HasCap(hello.Capabilities, protocol.CapHeadlessMove))
 	c.spaces.Store(protocol.HasCap(hello.Capabilities, protocol.CapSpaces))
 	c.plugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapPlugins))
 	c.hubPlugins.Store(protocol.HasCap(hello.Capabilities, protocol.CapHubPlugins))
@@ -573,6 +591,9 @@ func (c *clientConn) handleHello(hello *pb.ClientHello) (*pb.Envelope, error) {
 	}
 	if c.dev.Role == pb.DeviceRole_DEVICE_ROLE_OWNER && c.fireKeeperSwap.Load() {
 		caps = append(caps, protocol.CapFireKeeperSwap)
+	}
+	if c.headlessMove.Load() {
+		caps = append(caps, protocol.CapHeadlessMove)
 	}
 	if desktopNotify {
 		caps = append(caps, protocol.CapDesktopNotify)
@@ -1037,7 +1058,7 @@ func (h *Hub) sendMessage(m *pb.SendMessage) (*pb.SendResult, error) {
 	return h.sendSessionMessage(m, false)
 }
 
-func (h *Hub) sendSessionMessage(m *pb.SendMessage, swapHandoffMessage bool) (*pb.SendResult, error) {
+func (h *Hub) sendSessionMessage(m *pb.SendMessage, handoffMessage bool) (*pb.SendResult, error) {
 	ref := m.GetSession()
 	skey := sessionKey(ref)
 	lock := h.sendLock(skey)
@@ -1046,12 +1067,12 @@ func (h *Hub) sendSessionMessage(m *pb.SendMessage, swapHandoffMessage bool) (*p
 	}
 	lock.Lock()
 	defer lock.Unlock()
-	return h.sendUnderLock(m, swapHandoffMessage, nil)
+	return h.sendUnderLock(m, handoffMessage, nil)
 }
 
 // The caller owns the session's send lock, including when an interrupt
 // and its following message must be serialized with other typing.
-func (h *Hub) sendUnderLock(m *pb.SendMessage, swapHandoffMessage bool, expected *daemonConn) (*pb.SendResult, error) {
+func (h *Hub) sendUnderLock(m *pb.SendMessage, handoffMessage bool, expected *daemonConn) (*pb.SendResult, error) {
 	ref := m.GetSession()
 	skey := sessionKey(ref)
 	key := skey + "\x00" + m.ClientMsgId
@@ -1066,11 +1087,23 @@ func (h *Hub) sendUnderLock(m *pb.SendMessage, swapHandoffMessage bool, expected
 	h.mu.Lock()
 	swap := h.ledger.fireSwap
 	swapping := swapActive(swap) && sessionKey(swap.GetRequest().GetPrevious()) == skey
+	s := h.sessions[skey]
+	moving := s != nil && moveInProgress(s.sum.HeadlessMove)
+	ready := s != nil && canSwapHandoff(s.sum)
 	d := h.daemons[ref.GetMachineId()]
 	online := h.envOnlineLocked(ref.GetMachineId(), ref.GetEnvId())
+	if op := h.headlessMoves[skey]; handoffMessage && op != nil && op.daemon != d {
+		online = false
+	}
 	h.mu.Unlock()
-	if swapping && !swapHandoffMessage {
+	if swapping && !handoffMessage {
 		return nil, protocol.Errorf("conflict", "Fire Keeper is being replaced")
+	}
+	if moving && !handoffMessage {
+		return nil, protocol.Errorf("conflict", "the session is moving to headless")
+	}
+	if handoffMessage && !ready {
+		return nil, protocol.Errorf(protocol.CodeRefused, "the session is no longer ready for handoff")
 	}
 	if !online || (expected != nil && expected != d) {
 		return nil, protocol.Errorf(protocol.CodeEnvOffline, "the environment is offline")

@@ -17,13 +17,16 @@ func applyMeta(sum *pb.SessionSummary, m *pb.SessionMeta, items []*pb.Item) {
 	if m == nil {
 		return
 	}
-	for dst, v := range map[*string]string{&sum.Model: m.Model, &sum.Effort: m.Effort, &sum.PermissionMode: m.PermissionMode} {
+	for dst, v := range map[*string]string{&sum.Model: m.Model, &sum.Effort: m.Effort, &sum.PermissionMode: m.PermissionMode, &sum.SandboxMode: m.SandboxMode} {
 		if v != "" {
 			*dst = v
 		}
 	}
 	if len(m.Efforts) > 0 {
 		sum.Efforts = m.Efforts
+	}
+	if m.HasCompacting {
+		sum.Compacting = m.Compacting
 	}
 	if m.ContextTokens > 0 {
 		sum.ContextTokens = m.ContextTokens

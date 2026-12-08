@@ -49,6 +49,11 @@ func TestClaudeTerminalThenRuntimeHistory(t *testing.T) {
 		adapter:  claude.New(),
 		launcher: runtime.LauncherConfig{Env: map[string]string{"CLAUDE_CONFIG_DIR": config}},
 	}
+	s.historyID = s.key
+	e.sessions[s.id] = s
+	up := &settingsReplayUplink{}
+	e.uplink = up
+	ctx := t.Context()
 	type item struct {
 		kind       pb.ItemKind
 		role       pb.Role
@@ -56,14 +61,10 @@ func TestClaudeTerminalThenRuntimeHistory(t *testing.T) {
 		start, end bool
 	}
 	type turn struct{ anchor, prompt string }
-	check := func(wantItems []item, wantTurns []turn) {
+	check := func(gotItems []*pb.Item, wantItems []item, wantTurns []turn) {
 		t.Helper()
 		var items []item
-		for _, bi := range s.items {
-			it, err := decodeBufferedItem(bi)
-			if err != nil {
-				t.Fatal(err)
-			}
+		for _, it := range gotItems {
 			items = append(items, item{it.Kind, it.Role, it.Text, it.TurnStart, it.TurnEnd})
 		}
 		if !slices.Equal(items, wantItems) {
@@ -83,8 +84,35 @@ func TestClaudeTerminalThenRuntimeHistory(t *testing.T) {
 		{kind: pb.ItemKind_ITEM_KIND_TEXT, role: pb.Role_ROLE_ASSISTANT, text: "I will remember it."},
 		{kind: pb.ItemKind_ITEM_KIND_MARKER, end: true},
 	}
-	e.importNativeHistory(t.Context(), s)
-	check(terminal, []turn{{terminalAnchor, terminalPrompt}})
+	e.importNativeHistory(ctx, s)
+	if len(up.reports) != 1 {
+		t.Fatalf("initial import sent %d reports, want 1", len(up.reports))
+	}
+	initial := up.reports[0]
+	check(initial.Items, terminal, []turn{{terminalAnchor, terminalPrompt}})
+	// The hub acknowledges the imported items before Claude binds its native
+	// history ID. A subsequent settings report triggers a resync and the
+	// acknowledged items must be rebuilt from Claude's transcript.
+	ack := &pb.ItemsAck{EnvId: e.id, SessionId: s.id, History: initial.History, Cursor: initial.Cursor, NextSeq: 5}
+	e.handleItemsAck(ctx, ack)
+	if len(s.items) != 0 {
+		t.Fatal("acknowledged import still in buffer")
+	}
+	e.handleSessionBound(ctx, s, nil, runtime.SessionBoundEvent{Ref: s.ref, HistoryID: id}, e.now())
+	e.handleSessionMeta(ctx, s, runtime.SessionMetaEvent{Model: "test-model"}, e.now())
+	if len(up.reports) != 2 || up.reports[1].History != id {
+		t.Fatal("expected a settings report with the native history ID")
+	}
+	ack.Resync = true
+	e.handleItemsAck(ctx, ack)
+	if len(up.reports) != 3 {
+		t.Fatalf("history resync sent %d reports, want 3 total", len(up.reports))
+	}
+	replay := up.reports[2]
+	if !replay.Rewritten || replay.History != id || replay.PrevCursor != "" || replay.Cursor != initial.Cursor {
+		t.Fatalf("unexpected history rewrite: %v", replay)
+	}
+	check(replay.Items, terminal, []turn{{terminalAnchor, terminalPrompt}})
 
 	if err := os.WriteFile(path, fixture, 0o600); err != nil {
 		t.Fatal(err)
@@ -95,8 +123,13 @@ func TestClaudeTerminalThenRuntimeHistory(t *testing.T) {
 		item{kind: pb.ItemKind_ITEM_KIND_MARKER, end: true},
 	)
 	turns := []turn{{terminalAnchor, terminalPrompt}, {sdkAnchor, sdkPrompt}}
-	e.catchUpNativeHistory(t.Context(), s)
-	check(all, turns)
-	e.catchUpNativeHistory(t.Context(), s)
-	check(all, turns)
+	e.catchUpNativeHistory(ctx, s)
+	if len(up.reports) != 4 || up.reports[3].Rewritten || up.reports[3].PrevCursor != replay.Cursor {
+		t.Fatal("SDK turn did not append after the rewritten history")
+	}
+	check(slices.Concat(replay.Items, up.reports[3].Items), all, turns)
+	e.catchUpNativeHistory(ctx, s)
+	if len(up.reports) != 4 {
+		t.Fatal("catch-up replayed the SDK turn twice")
+	}
 }
